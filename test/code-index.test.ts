@@ -15,7 +15,7 @@ import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
 import { manifestSchema } from "../src/plugins/registry.ts";
 import { syncDirectoryLocally, syncDirectorySpace } from "../src/sources/import.ts";
 import { findSourceByUri, readSource, upsertSource } from "../src/sources/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

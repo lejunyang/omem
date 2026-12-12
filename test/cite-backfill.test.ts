@@ -10,7 +10,7 @@ import { dropWorktreeSpace, indexWorktree } from "../src/agents/worktree-index.t
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { citeText, findingHolder, gitBlobId, holderAnchors, type Anchor } from "../src/sources/cite-anchors.ts";
 import { backfillSlice, citeBackfillDone, citeBackfillReport, citeBackfillState, resumeCiteBackfill, setBackfillSliceForTests, startCiteBackfill } from "../src/sources/cite-backfill.ts";
 import { upsertSource } from "../src/sources/store.ts";

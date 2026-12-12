@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { getSpace, listSpaces } from "../src/core/spaces.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 // Exercise the Web API against a real Git HTTP server, without external accounts.

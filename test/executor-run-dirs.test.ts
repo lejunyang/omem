@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { prepareRun } from "../src/agents/runner.ts";
 import { launch } from "../src/agents/spawn.ts";
 import { createRun } from "../src/agents/runs.ts";

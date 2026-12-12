@@ -8,7 +8,7 @@ import { runBackend } from "../src/agents/dispatch.ts";
 import { recordReview, reviewFor, coderAI, independenceWarnings, defaultReviewSettings } from "../src/agents/review.ts";
 import { addTask, taskList, thirdFixText } from "../src/agents/code-tasks.ts";
 import { run } from "../src/core/db.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { markDown } from "../src/agents/capacity.ts";
 import { saveProbe } from "../src/agents/probe.ts";
 import type { Execution } from "../src/agents/execution.ts";

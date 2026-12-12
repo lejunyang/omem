@@ -8,7 +8,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId, scopeFor } from "../src/core/users.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { getRule, listRules, saveRule } from "../src/rules/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const notice = { trigger: { event: "message" }, conditions: { field: "message.text", op: "contains", value: "退款" }, judge: "code", actions: [{ type: "notify" }] };

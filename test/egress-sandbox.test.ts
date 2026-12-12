@@ -10,7 +10,7 @@ import { issueToolToken, revokeToolToken } from "../src/agents/tools.ts";
 import { catalogProfile } from "../src/agents/catalog.ts";
 import { mcpBridge } from "../src/agents/runner.ts";
 import { createRun, runEvents } from "../src/agents/runs.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const support = egressSupport();

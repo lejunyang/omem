@@ -20,7 +20,7 @@ import { digestFor, expireDue, itemExpiry } from "../src/items/expiry.ts";
 import { deliverDueReminders } from "../src/items/reminders.ts";
 import { getItem, itemEvents, listItems, upsertItem } from "../src/items/store.ts";
 import { replyStats } from "../src/mentions/reply-learn.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { testApp } from "./helpers.ts";
 

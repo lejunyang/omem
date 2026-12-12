@@ -12,7 +12,7 @@ import { createThread, threadMessages } from "../../../src/agents/threads.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { loadPlugins } from "../../../src/plugins/registry.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { setLintSpecForTests } from "../../../src/loops/uidesign/lint.ts";
 import { promoteProto } from "../../../src/loops/uidesign/protos/promote.ts";
 import { getProto, protoVersions, setProtoWaitForTests, startProto } from "../../../src/loops/uidesign/protos/index.ts";

@@ -16,7 +16,7 @@ import { run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { moduleConfig } from "../../src/kernel/modules/config.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
-import { startServer } from "../../src/server/http.ts";
+import { startServer } from "../../src/app/http/server.ts";
 import { config as designConfig } from "../../src/loops/uidesign/module/data.ts";
 import { listChecks } from "../../src/loops/uidesign/checks.ts";
 import { setOpenProductionForTests, watchMigratedCompare } from "../../src/loops/uidesign/compare-migrated.ts";

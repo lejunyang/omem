@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { all } from "../src/core/db.ts";
 import { forgetPlugin, getPlugin, loadPlugins, manifestSchema } from "../src/plugins/registry.ts";
 import { describeTelemetry } from "../src/plugins/telemetry.ts";

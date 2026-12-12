@@ -7,7 +7,7 @@ import { browserBridge } from "../src/remote/browser-bridge.ts";
 import { judgeBrowser } from "../src/remote/browser-bridge-gate.ts";
 import { setSandboxSupportForTests } from "../src/agents/sandbox.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 it("migrates the config file without changing ordered legacy approval settings", () => {

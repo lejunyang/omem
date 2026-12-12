@@ -9,7 +9,7 @@ import type { BrowserResult } from "../src/shared/bridge-protocol.ts";
 /** 真实 omem 的 HTTP 服务与运行工具令牌；运行只是一条测试记录，不创建或启动 Agent。 */
 const runRealReplay: BrowserCommand<[], void> = async ctx => {
   const { testApp } = await import("../../test/helpers.ts");
-  const { startServer } = await import("../../src/server/http.ts");
+  const { startServer } = await import("../../src/app/http/server.ts");
   const { issueToolToken, revokeToolToken } = await import("../../src/agents/tools.ts");
   const { createApiToken } = await import("../../src/core/users.ts");
   const { run } = await import("../../src/core/db.ts");

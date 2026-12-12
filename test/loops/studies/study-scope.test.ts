@@ -17,7 +17,7 @@ import { startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
 import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
 import { getRun } from "../../../src/agents/runs.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 
 const apps: App[] = [], servers: FastifyInstance[] = [];
 function fixture() { const app = testApp(); apps.push(app); app.config.flows.autoAdvance = 20; return app; }

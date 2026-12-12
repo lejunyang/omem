@@ -22,7 +22,7 @@ import { setParent } from "../src/items/parent.ts";
 import { getItem, upsertItem } from "../src/items/store.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import type { Notification } from "../src/core/notify.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];

@@ -10,7 +10,7 @@ import { startFlow } from "../src/loops/flows/engine.ts";
 import { emitPluginSignal } from "../src/plugins/signals.ts";
 import { attachOmemEvents, dispatchOmemEvent, reviewFinished } from "../src/rules/omem-events.ts";
 import { listFirings, saveRule } from "../src/rules/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { closeVault } from "../src/auth/vault.ts";
 import { testApp } from "./helpers.ts";
 

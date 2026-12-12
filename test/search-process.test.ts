@@ -9,7 +9,7 @@ import { upsertSource } from "../src/sources/store.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { search } from "../src/search/search.ts";
 import { searchLatency, searchRun } from "../src/search/trace.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { embedPending, embedQuery, resetEmbedder } from "../src/search/embeddings.ts";
 
 it("kills a synchronous read on its deadline, keeps HTTP responsive, and restarts read-only", async () => {

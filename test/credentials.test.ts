@@ -90,7 +90,7 @@ posixIt.each([
   { actor: "成员", backendPath: "/api/me/agent-accounts/echo", credentialPath: "/api/credentials/sample:sso" },
   { actor: "本人", backendPath: "/api/agent-accounts/ann/echo", credentialPath: "/api/credentials/ann/sample:sso" },
 ])("$actor 在凭据有效或检查缺失时退出单个后端均收到 409，整份退出后解除保护", async ({ actor, backendPath, credentialPath }) => {
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const kind = "sample:sso", home = accountHome(app, "ann");
   const backends = ["echo", "echo-lite"];
   const profiles = backends.map(id => agentProfileSchema.parse({ id, transport: "acp", command: "fixture-backend",
@@ -266,7 +266,7 @@ posixIt("只改出借设置或已整份退出时，重启后的检查不会认�
 });
 
 posixIt.each(["停用", "撤销信任"])("插件%s后成员和本人代办均可按持久声明清理，不再执行插件代码", async mode => {
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const dir = join(app.home, "plugins", "credprobe"), kind = "credprobe:sso";
   mkdirSync(dir, { recursive: true });
   const backend = "credprobe:echo", sharedKind = "credprobe:shared";
@@ -315,7 +315,7 @@ posixIt.each(["停用", "撤销信任"])("插件%s后成员和本人代办均可
 });
 
 posixIt("同种凭据从 A 改供 B，旧文件仍按持有退出，新后端要等供给成功", async () => {
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const kind = "sample:sso", home = accountHome(app, "ann");
   const [a, b] = ["echo-a", "echo-b"].map(id => agentProfileSchema.parse({
     id, transport: "acp", command: "fixture-backend", account: { owns: ["." + id] },
@@ -649,7 +649,7 @@ it("插件的凭据没注册上时（代码加载失败、待重新信任），�
   expect(hidden()).toContain(login);
 });
 it("凭据清单返回出借方式和至多 200 位可选成员，仅含 id 和显示名", async () => {
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   add();
   app.config.credentials.lending = "confirm";
   run(app.db, "insert into users(id,name,role,created_at,kind,status,disabled_at) values " +
@@ -677,7 +677,7 @@ it("凭据清单返回出借方式和至多 200 位可选成员，仅含 id 和�
 });
 
 it("观察者可读自己的凭据清单，出借策略和候选成员对其隐藏", async () => {
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   add();
   run(app.db, "update users set role='observer' where id='ann'");
   const server = await startServer(app, { port: 0, quiet: true });
@@ -693,7 +693,7 @@ it("观察者可读自己的凭据清单，出借策略和候选成员对其隐�
 });
 
 it("清单只显示 HOME 相对的安装声明，绝对路径只计入缺失数量", async () => {
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const privateDir = join(tmpdir(), "fixture-private-" + basename(app.home));
   const relative = "~/.fixture-install-missing";
   add({ provides: { commands: [{ name: "demo", install: [relative, privateDir] }] } });
@@ -708,7 +708,7 @@ it("清单只显示 HOME 相对的安装声明，绝对路径只计入缺失数�
 });
 
 it("成员可读出借的几项设置，授予安全区域编辑权限后也只能由本人改", async () => {
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const headers = { authorization: "Bearer " + createApiToken(app, "ann") };
@@ -885,7 +885,7 @@ posixIt("隔离会话恢复失败换出借人时，启动、审计、最近使�
 });
 
 posixIt("网页与机器人首次入口只发一次清单，成员只能管理自己的凭据", async () => {
-  const { startServer } = await import("../src/server/http.ts");
+  const { startServer } = await import("../src/app/http/server.ts");
   const { createApiToken } = await import("../src/core/users.ts");
   const { createLoginLink } = await import("../src/auth/login.ts");
   const { answerFromChannel } = await import("../src/channels/common.ts");

@@ -111,7 +111,7 @@ describe("事情型关注", () => {
     expect(getItem(app, item.id).dueAt).toBe("2026-12-08");
     // The 关注's page lists this pass as its handling (the item's follow does the reading, not the 关注's own handler).
     {
-      const { startServer } = await import("../src/server/http.ts");
+      const { startServer } = await import("../src/app/http/server.ts");
       const server = await startServer(app, { port: 0, quiet: true });
       try {
         const page = (await server.inject(`/api/listen/${itemContext(app, item.id)!.id}`)).json() as { handling: { id: string; outcome: string; reason: string }[] };
@@ -242,7 +242,7 @@ describe("事情型关注", () => {
     const { app, item, src } = await setup();
     const c = setItemListening(app, item.id, true)!;
     run(app.db, "insert into lark_cursors(chat_id,name,kind) values('oc_ops','值班群','group'), ('oc_dm','小王','p2p')");
-    const { startServer } = await import("../src/server/http.ts");
+    const { startServer } = await import("../src/app/http/server.ts");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const put = (chats: string[]) => server.inject({ method: "PUT", url: `/api/listen/${c.id}`, payload: { chats } });

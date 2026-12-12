@@ -16,7 +16,7 @@ import { run } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { loadPlugins } from "../../../src/plugins/registry.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { locate, lostPoint, overlayScript, selectorFor, stableClass, textStart, type ElLike } from "../../../src/loops/uidesign/comment-overlay.ts";
 import {
   addComment, getComment, handOffComments, larkReplyComment, listComments, noteVersionMessage, previewOfUrl, sceneFromPath,

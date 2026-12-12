@@ -1,0 +1,148 @@
+import { spacesWithCapability } from "../../../auth/capabilities.ts";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { LEVELS, setNodeLevel, sourceNotes } from "../../../sources/attention.ts";
+import type { App } from "../../../core/app.ts";
+import { all, one, run } from "../../../core/db.ts";
+import { HttpError } from "../../../core/util.ts";
+import { hiddenSourceIds, sourceReadable } from "../../../auth/visibility.ts";
+import { can } from "../../../auth/permissions.ts";
+import { readerAccessNow } from "../../../auth/chat-readers.ts";
+import { canWrite, OWNER, scopeFor } from "../../../core/users.ts";
+import { getSource, listSourcePaths, readSource, resolveSourceUris, sourceOutline } from "../../../sources/store.ts";
+import { anchorsOf, anchorSummary, citeView, holderCiteList } from "../../../sources/cite-anchors.ts";
+import { parserList } from "../../../plugins/formats.ts";
+import { q, who, ownerOnly, formatScope } from "../../../kernel/http/request.ts";
+
+export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
+  // The catalog of a space, one level at a time (sources/catalog.ts): counts and levels follow the filters.
+  server.get("/api/sources/tree", async (req) => {
+    // `fold=1` (the web tree): ignored sources are counted apart, lone knowledge-base pages share one folder.
+    const o = q(z.object({ space: z.string(), node: z.string().default(""), kind: z.string().optional(), level: z.enum(LEVELS).optional(), q: z.string().optional(), fold: z.string().optional() }), req.query);
+    if (!(scopeFor(app, who(req), [o.space]) ?? [o.space]).includes(o.space)) throw new HttpError(403, `不能访问空间 ${o.space}`);
+    const { treeChildren } = await import("../../../sources/catalog.ts");
+    return treeChildren(app, o.space, o.node, { hiddenSources: hiddenSourceIds(app, who(req), o.space), kind: o.kind, level: o.level, q: o.q, fold: o.fold === "1" });
+  });
+  // A level for a whole folder of the catalog (and what arrives there later).
+  server.put("/api/sources/node-level", async (req) => {
+    ownerOnly(req);
+    const b = q(z.object({ space: z.string(), node: z.string().min(1), level: z.enum(LEVELS).nullable() }), req.body);
+    return setNodeLevel(app, b.space, b.node, b.level, "owner", { reason: "本人在材料目录里设置" });
+  });
+  // A name for a knowledge base Feishu will not name (the owner is not a member). A name Feishu gives
+  // later (after joining) replaces it.
+  server.put("/api/sources/wiki-space-name", async (req) => {
+    ownerOnly(req);
+    const b = q(z.object({ id: z.string().min(1).max(80), name: z.string().trim().min(1).max(80) }), req.body);
+    if (!run(app.db, "update wiki_spaces set name = ? where id = ?", b.name, b.id).changes) throw new HttpError(404, "没有这个知识库");
+    const { catalogChanged } = await import("../../../sources/catalog.ts");
+    catalogChanged(app, undefined, undefined, "知识库命名");
+    return { ok: true };
+  });
+  server.get("/api/sources/paths", async (req) => {
+    const o = q(z.object({ space: z.string(), kind: z.string().optional(), q: z.string().optional() }), req.query);
+    return listSourcePaths(app, { userId: who(req), spaceId: o.space, kind: o.kind, q: o.q });
+  });
+  server.get("/api/sources/resolve", async (req) => {
+    const o = q(z.object({ uri: z.string().min(1), space: z.string().optional() }), req.query);
+    const [id] = await resolveSourceUris(app, [o]);
+    if (!id || !await sourceReadable(app, who(req), id)) throw new HttpError(404, `找不到材料 ${o.uri}`);
+    return { id };
+  });
+  server.get("/api/messages/:id", async (req) => {
+    const m = one<{ id: string; conversation_id: string; role: string; text: string; created_at: string }>(app.db, "select * from messages where id = ?", (req.params as { id: string }).id.replace(/^msg:/, ""));
+    // A message of someone else's conversation is as missing as one that never was.
+    if (!m || (who(req) !== OWNER && one<{ user_id: string }>(app.db, "select user_id from conversations where id = ?", m.conversation_id)?.user_id !== who(req))) throw new HttpError(404, "消息不存在");
+    return { id: m.id, conversationId: m.conversation_id, role: m.role, text: m.text, createdAt: m.created_at };
+  });
+  server.get("/api/sources/parsers", async req => parserList(formatScope(app, req, "sources.view"), who(req)));
+  // Marks on lists (designs, review findings, memories): per material, how many of its citations moved, changed or are gone,
+  // counting only citations of spaces this person may read originals of (docs/v2/cite-anchors.md §5).
+  server.get("/api/cite-anchors/summary", async (req) => {
+    const o = q(z.object({ holders: z.string().max(20000) }), req.query);
+    const holders = o.holders.split(",").map((h) => h.trim()).filter(Boolean).slice(0, 300);
+    return { holders: anchorSummary(app, holders, spacesWithCapability(app, who(req), "sources.view")) };
+  });
+  // Behind a list mark: which of one material's citations moved, changed or are gone, within the same spaces as the summary.
+  server.get("/api/cite-anchors", async (req) => {
+    const o = q(z.object({ holder: z.string().min(1).max(500) }), req.query);
+    return { holder: o.holder, cites: holderCiteList(app, o.holder, spacesWithCapability(app, who(req), "sources.view")) };
+  });
+  // Anchors for materials written before anchors existed (docs/v2/cite-anchors.md §13): what the last run did; run it (again).
+  server.get("/api/cite-anchors/backfill", async () => (await import("../../../sources/cite-backfill.ts")).citeBackfillReport(app));
+  server.post("/api/cite-anchors/backfill", async (req) => {
+    const o = q(z.object({ fresh: z.boolean().optional() }), req.body ?? {});
+    const m = await import("../../../sources/cite-backfill.ts");
+    const { started } = m.startCiteBackfill(app, o);
+    return { started, ...m.citeBackfillReport(app) };
+  });
+  server.get("/api/sources/:id", async (req) => {
+    const id = (req.params as { id: string }).id;
+    // `window`: that many lines to start with, a chat's latest and anything else's first.
+    // `holder`: the material whose citation this is (page:…, mem:…, design:<id>@<版本>, finding:…): `cite` says where its passage is now (sources/cite-anchors.ts).
+    const o = q(z.object({ from: z.coerce.number().optional(), to: z.coerce.number().optional(), window: z.coerce.number().optional(), holder: z.string().max(300).optional() }), req.query);
+    const anchor = o.holder ? anchorsOf(app, o.holder, id, o.from, o.to)[0] : undefined;
+    const cite = anchor ? citeView(app, anchor) : undefined;
+    // A source purged since (a delegation's worktree index): what was cited is all there is.
+    if (anchor && !one(app.db, "select 1 from sources where id = ?", anchor.source_id)) return { gone: true, source: null, text: "", lineStart: anchor.line_start, lineEnd: anchor.line_end, cite };
+    const chat = o.window && getSource(app, id).kind === "chat";
+    const r = o.window ? readSource(app, id, 1, chat ? undefined : o.window, chat ? o.window : undefined) : readSource(app, id, o.from, o.to);
+    // An old id of a merged duplicate opens the copy that was kept.
+    const sid = r.source.id;
+    // Read as one of their chats or documents (auth/routes.ts let it through): the text they see in Feishu, nothing of the space's own.
+    const user = who(req);
+    if (user !== OWNER && !can(app, user, "sources.view", r.source.spaceId)) {
+      const access = await readerAccessNow(app, user, sid);
+      if (!access) throw new HttpError(404, "要找的内容不存在");
+      const visible = access.kind === "chat" ? access.lines : null;
+      const text = visible ? r.text.split("\n").map((l, i) => (visible.has(r.lineStart + i) ? l : "（在你飞书里能看到的历史之前，不显示）")).join("\n") : r.text;
+      return { ...r, text, outline: access.kind === "chat" ? { sections: [], symbols: [] } : sourceOutline(app, sid), citedBy: [], notes: [], asReader: true, ...(cite ? { cite } : {}) };
+    }
+    const citedBy = all<{ page_id: string; title: string }>(app.db, "select distinct c.page_id, p.title from page_cites c join pages p on p.id = c.page_id where c.source_id = ?", sid);
+    return { ...r, outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid), ...(cite ? { cite } : {}) };
+  });
+  // 整理结果与画像 (docs/v2/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.
+  /** Whether this person may mark a finding or fact wrong: they may write the space of every source it cites (as the retract endpoints check). */
+  const retractableBy = (userId: string) => {
+    const spaces = new Map<string, boolean>();
+    return (sourceIds: string[]) => sourceIds.length > 0 && sourceIds.every((id) => {
+      const space = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id)?.space_id;
+      if (!space) return false;
+      if (!spaces.has(space)) spaces.set(space, canWrite(app, userId, space));
+      return spaces.get(space)!;
+    });
+  };
+  server.get("/api/findings", async (req) => {
+    const o = q(z.object({ item: z.string().optional(), source: z.string().optional(), chat: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).optional(), before: z.string().refine((v) => !Number.isNaN(Date.parse(v)), "before 要是 ISO 时间").optional() }), req.query);
+    if (!o.item && !o.source && !o.chat) throw new HttpError(400, "给 item、source 或 chat 之一");
+    const { listFindings } = await import("../../../sources/findings.ts");
+    const user = who(req);
+    const writable = retractableBy(user);
+    return { findings: listFindings(app, user, { item: o.item, source: o.source, chat: o.chat, limit: o.limit ?? 50, before: o.before && new Date(o.before).toISOString() }).map((f) => ({ ...f, canRetract: writable([f.sourceId]) })) };
+  });
+  server.post("/api/findings/:id/retract", async (req) => {
+    const b = q(z.object({ reason: z.string().trim().min(1).max(500) }), req.body);
+    const { retractFindingAs } = await import("../../../sources/findings.ts");
+    await retractFindingAs(app, (req.params as { id: string }).id, who(req), b.reason);
+    return { ok: true };
+  });
+  server.get("/api/profiles", async (req) => {
+    const o = q(z.object({ subject: z.string().min(1) }), req.query);
+    const { readProfile } = await import("../../../sources/profiles.ts");
+    const user = who(req);
+    const writable = retractableBy(user);
+    const p = readProfile(app, user, o.subject, { includeStale: true });
+    return { ...p, facts: p.facts.map((f) => ({ ...f, canRetract: writable(f.refs.map((r) => /^src:([A-Za-z0-9_-]+)/.exec(r)?.[1] ?? "")) })) };
+  });
+  server.get("/api/profiles/person-of-page", async (req) => {
+    const o = q(z.object({ page: z.string().min(1) }), req.query);
+    const { personOfPage } = await import("../../../sources/profiles.ts");
+    return { subject: personOfPage(app, o.page) };
+  });
+  server.post("/api/profile-facts/:id/retract", async (req) => {
+    const b = q(z.object({ reason: z.string().trim().min(1).max(500) }), req.body);
+    const { retractProfileFactAs } = await import("../../../sources/profiles.ts");
+    retractProfileFactAs(app, (req.params as { id: string }).id, who(req), b.reason);
+    return { ok: true };
+  });
+}

@@ -11,7 +11,7 @@ import { expireOverlays } from "../src/sources/code-index.ts";
 import { one, run as sql } from "../src/core/db.ts";
 import { createSpace, findSpace, listSpaces } from "../src/core/spaces.ts";
 import { search } from "../src/search/search.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

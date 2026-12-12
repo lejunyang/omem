@@ -25,7 +25,7 @@ import { pendingActions } from "../src/items/pending.ts";
 import { buildToday } from "../src/items/today.ts";
 import { upsertItem } from "../src/items/store.ts";
 import { appendToSource } from "../src/sources/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 vi.setConfig({ testTimeout: 60_000 });

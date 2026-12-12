@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createAsk, getAsk } from "../src/agents/asks.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 describe("the owner drops a question they do not need answered", () => {

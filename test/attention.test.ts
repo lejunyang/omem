@@ -11,7 +11,7 @@ import {
   addSourceNote, applyAttentionRulesToExisting, levelCounts, levelOf, saveAttentionRule, selectSources, setAttention, sourceNotes,
 } from "../src/sources/attention.ts";
 import { upsertSource } from "../src/sources/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

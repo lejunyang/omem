@@ -7,7 +7,7 @@ import { deleteSkill, deleteSkillFile, readSkillFile, saveSkill, saveSkillFile }
 import { operationRulesSchema } from "../src/core/config.ts";
 import { BROWSER_STEPS_FILE } from "../src/remote/browser-steps.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 
 function fixture() {
   const f = replayFixture();

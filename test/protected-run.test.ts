@@ -9,7 +9,7 @@ import { prepareRun, protectedCommandsNote } from "../src/agents/runner.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
 import { registerCredential } from "../src/agents/credential-registry.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const posixIt = it.runIf(process.platform !== "win32");

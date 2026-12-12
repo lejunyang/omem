@@ -13,7 +13,7 @@ import type { AgentEvent } from "../src/agents/types.ts";
 import type { App } from "../src/core/app.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 import { policySchema } from "../src/core/ai-policy-schema.ts";
 import { markOutOfQuota } from "../src/agents/capacity.ts";

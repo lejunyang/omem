@@ -6,7 +6,7 @@ import { currentRules, decide, saveOperationRules } from "../../../src/agents/op
 import { listRulePacks } from "../../../src/context/skills/rule-packs.ts";
 import { createApiToken, createUser, setUserRole } from "../../../src/core/users.ts";
 import { loadPlugins } from "../../../src/plugins/registry.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
 describe("owner-managed operation rule packs", () => {

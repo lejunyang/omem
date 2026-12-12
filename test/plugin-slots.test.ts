@@ -17,7 +17,7 @@ import { registerObject } from "../src/plugins/objects.ts";
 import { pluginStore } from "../src/plugins/store.ts";
 import type { PluginBlock, PluginSlot, PluginSlotContext } from "../src/plugins/types.ts";
 import type { PluginSlot as SdkSlot, PluginSlotContext as SdkSlotContext } from "../packages/plugin-sdk/slots.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 /**

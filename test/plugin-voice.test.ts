@@ -13,7 +13,7 @@ import { createSession, sessionView, submitBlock } from "../src/plugins/blocks.t
 import { getPlugin, loadPlugins } from "../src/plugins/registry.ts";
 import { pluginStore } from "../src/plugins/store.ts";
 import { snapshot } from "../plugins/english/learner.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 /**

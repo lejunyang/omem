@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { agentProfileSchema, keyedProfiles } from "../src/core/config.ts";
 import { prepareRun, mcpBridge } from "../src/agents/runner.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";

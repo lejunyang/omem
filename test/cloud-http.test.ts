@@ -22,7 +22,7 @@ import { revokeToolToken } from "../src/agents/tools.ts";
 import { sessionPrompt } from "../src/agents/types.ts";
 import { all, migrations, run } from "../src/core/db.ts";
 import { createUser, createApiToken, userForToken } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 async function loopbackProxy(upstream: string, headersFor: (req: IncomingMessage) => OutgoingHttpHeaders | null) {

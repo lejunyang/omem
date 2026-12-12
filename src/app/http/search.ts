@@ -1,0 +1,40 @@
+import { spacesWithCapability } from "../../auth/capabilities.ts";
+import { presentHits } from "../../search/present.ts";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { indexBranch } from "../../agents/worktree-index.ts";
+import type { App } from "../../core/app.ts";
+import { spaceFamily } from "../../core/spaces.ts";
+import { HttpError } from "../../core/util.ts";
+import { hitFilter, visibleHits } from "../../auth/visibility.ts";
+import { browserContext, browserContextSchema } from "../../search/browser-context.ts";
+import { search } from "../../search/search.ts";
+import { q, who } from "../../kernel/http/request.ts";
+
+export function registerSearchRoutes(server: FastifyInstance, app: App) {
+  // ------------------------------------------------------------------- search
+  server.get("/api/browser/context", async req => browserContext(app, who(req), q(browserContextSchema, req.query)));
+  server.post("/api/browser/context", async req => browserContext(app, who(req), q(browserContextSchema, req.body)));
+  // An id pasted into search (the run id under a Feishu answer, src:/mem:/msg:, an item…): what it names.
+  server.get("/api/lookup", async (req) => {
+    const o = q(z.object({ id: z.string() }), req.query);
+    const { lookupId } = await import("../../core/lookup.ts");
+    return { hits: lookupId(app, o.id, who(req)) };
+  });
+  server.get("/api/search", async (req) => {
+    const o = q(z.object({ q: z.string().min(1), space: z.string().optional(), types: z.string().optional(), limit: z.coerce.number().optional(), branch: z.string().optional() }), req.query);
+    // A business space covers its repositories, unless a branch of one repository is asked for.
+    const requested = o.space && o.space !== "*" ? (o.branch ? o.space.split(",") : [...new Set(o.space.split(",").flatMap((id) => spaceFamily(app, id)))]) : null;
+    const permitted = spacesWithCapability(app, who(req), "search.use");
+    let spaces = (requested ? requested.filter(id => !permitted || permitted.includes(id)) : permitted) ?? undefined;
+    // A repository space on one branch: its index of the branch stands in for the files it changed.
+    let branch: Awaited<ReturnType<typeof indexBranch>> | undefined;
+    if (o.branch) {
+      if (requested?.length !== 1 || !spaces?.length) throw new HttpError(400, "按分支检索时 space 填一个代码仓库空间");
+      branch = await indexBranch(app, spaces[0], o.branch);
+      spaces = [spaces[0], branch.space];
+    }
+    const found = visibleHits(app, who(req), await search(app, o.q, { userId: who(req), spaces, types: o.types ? (o.types.split(",") as never) : undefined, limit: o.limit ?? 30, perSource: 2, visible: hitFilter(app, who(req)) }));
+    return { hits: presentHits(app, found, o.q), branch };
+  });
+}

@@ -10,7 +10,7 @@ import { collectCase, loadFrozen } from "../src/evals/cases.ts";
 import { compareConfigs, getEval, startEval, parseConfig, resolveConfigs } from "../src/evals/run.ts";
 import { EvalPair, EvalSlots, latestUsage } from "../src/evals/pairing.ts";
 import { recordTool } from "../src/evals/tape.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { addSourceNote } from "../src/sources/attention.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";

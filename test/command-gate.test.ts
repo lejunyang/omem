@@ -14,7 +14,7 @@ import { createThread } from "../src/agents/threads.ts";
 import type { App } from "../src/core/app.ts";
 import { commandRuleSchema, type CommandRule } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 /**

@@ -30,7 +30,7 @@ import type { PluginObject } from "../src/plugins/types.ts";
 import type { PluginObject as SdkObject } from "../packages/plugin-sdk/objects.ts";
 import { listFirings, listRules, saveRule } from "../src/rules/store.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { mergePullRequest } from "../plugins/github/server.ts";
 import { testApp } from "./helpers.ts";
 

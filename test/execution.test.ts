@@ -10,7 +10,7 @@ import { codeChainFor, queueNextCodeRound } from "../src/agents/code-chain.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { sameJson } from "../src/core/util.ts";
 import { cachedProbe, saveProbe } from "../src/agents/probe.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const ownerScope = { spaces: ["personal"], userId: "owner", denyTools: [], lark: { chats: [] } };

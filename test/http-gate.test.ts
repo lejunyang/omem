@@ -6,7 +6,7 @@ import { saveOperationRules } from "../src/agents/operation-policy.ts";
 import { issueToolToken, type ToolContext } from "../src/agents/tools.ts";
 import { auditRows } from "../src/auth/audit-view.ts";
 import { run } from "../src/core/db.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const servers: FastifyInstance[] = [];

@@ -16,7 +16,7 @@ import { listBranches, resolveRef } from "../src/core/git.ts";
 import { createSpace, getSpace, updateSpace } from "../src/core/spaces.ts";
 import { managedSlot } from "../src/agents/workspaces.ts";
 import { search } from "../src/search/search.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

@@ -9,7 +9,7 @@ import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { rememberPerson } from "../src/channels/lark-people.ts";
 import { recordInteraction, setLarkClient } from "../src/channels/lark-send.ts";
 import { one } from "../src/core/db.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 

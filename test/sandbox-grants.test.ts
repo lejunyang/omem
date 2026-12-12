@@ -14,7 +14,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { createApiToken, createUser, OWNER, personalSpaceId } from "../src/core/users.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const posixIt = it.runIf(process.platform !== "win32");

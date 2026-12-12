@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { renderMessages } from "../src/agents/sessions.ts";
 import { threadMessages } from "../src/agents/threads.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a9f80000000049454e44ae426082", "hex");

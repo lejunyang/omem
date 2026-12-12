@@ -6,7 +6,7 @@ import { agentProfileSchema, loadConfig } from "../src/core/config.ts";
 import { acquire, clearDown, clearOutOfQuota, downReason, excluded, excludedReason, markDown, markOutOfQuota, noteFailure, noteQueueAbandoned, outOfQuotaUntil, queuePolicyOf, queueProfileOf, queueReport, queueUnavailableReason, sourceOf, usedOf } from "../src/agents/capacity.ts";
 import { openAcp, runAcp } from "../src/agents/acp.ts";
 import { runRole } from "../src/agents/runner.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import type { AgentEvent } from "../src/agents/types.ts";
 import { releaseAll, threadTurn } from "../src/agents/sessions.ts";
 import { addMessage, createThread, getThread, threadMessages } from "../src/agents/threads.ts";

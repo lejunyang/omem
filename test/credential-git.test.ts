@@ -12,7 +12,7 @@ import { createRun } from "../src/agents/runs.ts";
 import { launch } from "../src/agents/spawn.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import { sandboxSupport } from "../src/agents/sandbox.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { personalSpaceId } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";

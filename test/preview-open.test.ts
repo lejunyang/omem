@@ -11,7 +11,7 @@ import { createSession } from "../src/auth/sessions.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { notePreviewListener, previewSibling, sameOrigin } from "../src/server/origin.ts";
 import { rewriteLocation, rewriteSetCookie, upstreamHeaders } from "../src/server/preview-open.ts";
 import { testApp } from "./helpers.ts";

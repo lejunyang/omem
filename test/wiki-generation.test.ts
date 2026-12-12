@@ -8,7 +8,7 @@ import { agentProfileSchema } from "../src/core/config.ts";
 import { one } from "../src/core/db.ts";
 import { createSpace, relateSpaces } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { importText } from "../src/sources/import.ts";
 import { generateWiki } from "../src/wiki/generate.ts";
 import { pageExists } from "../src/wiki/store.ts";

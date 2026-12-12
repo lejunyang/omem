@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { forgetPlugin, getPlugin, loadPlugins, trustPlugin } from "../src/plugins/registry.ts";
 import { pluginSettings, savePluginSettings, settingFieldSchema } from "../src/plugins/settings.ts";
 import { readSettingsRecord } from "../src/plugins/store.ts";

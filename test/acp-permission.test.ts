@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { agentToolEnv } from "../src/agents/tool-cli.ts";
 import { commandGateDir } from "../src/agents/command-gate.ts";
 import { openAcp } from "../src/agents/acp.ts";

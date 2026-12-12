@@ -29,7 +29,7 @@ import { trials } from "../../../src/loops/studies/store.ts";
 import { checkEnvPeers } from "../../../src/loops/studies/envs.ts";
 import { acceptPeerTrial, findRepoByRemotes, MAX_EVIDENCE_FILE } from "../../../src/loops/studies/remote-host.ts";
 import { PEER_LOST_MS, PEER_RETRY_MS } from "../../../src/loops/studies/remote.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 
 /**
  * A trial handed to another of the owner's devices (docs/v2/studies.md §6): two apps in one process,

@@ -24,7 +24,7 @@ import { policyScope } from "../src/agents/ai-policy.ts";
 import { crossFamilyExecution } from "../src/agents/review-chain.ts";
 import { addTask, listTasks, updateTask } from "../src/agents/code-tasks.ts";
 import { reviewFor } from "../src/agents/review.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { fakeCloudReceipt } from "./fake-cloud-probe.ts";
 import { gitFixture, git, commit, hasGit } from "./run-git-helpers.ts";
 

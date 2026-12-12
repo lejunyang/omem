@@ -12,7 +12,7 @@ import { egressSupport } from "../src/agents/sandbox.ts";
 import { launch } from "../src/agents/spawn.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import { catalogProfile } from "../src/agents/catalog.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const support = egressSupport();

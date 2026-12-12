@@ -1,0 +1,175 @@
+import { generateWiki } from "../../../wiki/generate.ts";
+import { coverage, uncovered, runCoverage } from "../../../wiki/coverage.ts";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { PageBrief } from "../../../agents/jobs.ts";
+import { createRun } from "../../../agents/runs.ts";
+import type { App } from "../../../core/app.ts";
+import { all, one } from "../../../core/db.ts";
+import { HttpError } from "../../../core/util.ts";
+import { audit, can, isOwner } from "../../../auth/permissions.ts";
+import { canWrite } from "../../../core/users.ts";
+import { kindList, checkKind } from "../../../plugins/formats.ts";
+import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, staleDetail, syncWiki, wikiNav, writePage } from "../../../wiki/store.ts";
+import { upkeepStatus } from "../../../wiki/upkeep.ts";
+import { q, who, formatScope } from "../../../kernel/http/request.ts";
+
+export function registerWikiRoutes(server: FastifyInstance, app: App) {
+  // --------------------------------------------------------------------- wiki
+  server.get("/api/wiki/kinds", async req => kindList(formatScope(app, req, "wiki.view"), (req.query as { templates?: string }).templates === "1"));
+  server.get("/api/wiki/:space", async (req) => {
+    const space = (req.params as { space: string }).space;
+    syncWiki(app, space);
+    // An original that only grew (a chat with new lines) is not a change for the page: left out here, counted in upkeep.appendOnly.
+    const staleList = staleDetail(app, space)
+      .map((p) => ({ slug: p.slug, sources: p.sources.filter((s) => s.deleted || !APPEND_ONLY.has(s.kind)) }))
+      .filter((p) => p.sources.length);
+    const aliases = all<{ alias: string }>(app.db, "select alias from page_aliases where space_id = ?", space).map((r) => r.alias);
+    // stale: how many pages cite an original that changed; stalePages: which ones and what changed; upkeep: what checks itself.
+    return {
+      nav: wikiNav(app, space),
+      pages: listPages(app, space),
+      aliases,
+      stale: staleList.length,
+      stalePages: staleList,
+      upkeep: upkeepStatus(app, space),
+    };
+  });
+  server.get("/api/wiki/:space/page/*", async (req) => {
+    const { space, "*": slug } = req.params as { space: string; "*": string };
+    const v = (req.query as { version?: string }).version;
+    if (v) return pageVersion(app, space, slug, v);
+    const page = readPage(app, space, slug);
+    // What the checker found when the page was last written (wiki/verify.ts), and — for those who may
+    // write the Wiki — what the page leaves open (wiki/questions.ts); readers see only the page.
+    const { pageChecks } = await import("../../../wiki/verify.ts");
+    const writer = can(app, who(req), "wiki.write", space);
+    const questions = writer ? (await import("../../../wiki/questions.ts")).listQuestions(app, { spaceId: space, page: page.slug }) : undefined;
+    const audit = isOwner(app, who(req)) ? one(app.db, "select at, verdict from quality_audits where space_id = ? and target = ? order by at desc limit 1", space, page.slug) : undefined;
+    return { ...page, context: pageContext(app, space, page.slug, { history: true }), checks: pageChecks(app, space, page.slug), audit, ...(questions ? { questions } : {}) };
+  });
+  // Open questions of a space's pages (wiki/questions.ts): the list, answering one, dropping one,
+  // having an agent look into the ones nobody has, and putting existing pages through the checks again.
+  server.get("/api/wiki/:space/questions", async (req) => {
+    const space = (req.params as { space: string }).space;
+    const { listQuestions, questionCounts } = await import("../../../wiki/questions.ts");
+    const { migrateState } = await import("../../../wiki/migrate.ts");
+    const titles = new Map(listPages(app, space).map((p) => [p.slug, p.title]));
+    const status = q(z.object({ status: z.enum(["unsettled", "lapsed"]).default("unsettled") }), req.query ?? {}).status;
+    const questions = listQuestions(app, { spaceId: space, ...(status === "lapsed" ? { status: ["lapsed" as const] } : {}) }).map((q) => ({ ...q, pageTitle: titles.get(q.page) ?? q.page }));
+    const resolving = one<{ id: string }>(app.db, "select id from runs where kind = 'wiki-resolve' and space_id = ? and status in ('queued','running')", space)?.id ?? null;
+    const lapsed = one<{ n: number }>(app.db, "select count(*) n from wiki_questions where space_id = ? and status = 'lapsed'", space)?.n ?? 0;
+    return { questions, counts: questionCounts(app, space), lapsed, migration: migrateState(app), resolving };
+  });
+  server.post("/api/wiki/:space/questions/:id/answer", async (req) => {
+    const { space, id } = req.params as { space: string; id: string };
+    const b = q(z.object({ answer: z.string().min(1).max(4000) }), req.body);
+    const qs = await import("../../../wiki/questions.ts");
+    const item = qs.getQuestion(app, id);
+    if (!item || item.spaceId !== space) throw new HttpError(404, "没有这个未决问题");
+    const { writeAnswers } = await import("../../../wiki/verify.ts");
+    return { writeRuns: await writeAnswers(app, space, [{ id, answer: b.answer }], who(req)) };
+  });
+  server.post("/api/wiki/:space/questions/:id/drop", async (req) => {
+    const { space, id } = req.params as { space: string; id: string };
+    const b = q(z.object({ note: z.string().max(1000).optional() }), req.body ?? {});
+    const qs = await import("../../../wiki/questions.ts");
+    const item = qs.getQuestion(app, id);
+    if (!item || item.spaceId !== space) throw new HttpError(404, "没有这个未决问题");
+    return qs.updateQuestion(app, id, { status: "dropped", note: b.note ?? "本人说不用管" });
+  });
+  server.post("/api/wiki/:space/questions/:id/reopen", async (req) => {
+    const { space, id } = req.params as { space: string; id: string };
+    const qs = await import("../../../wiki/questions.ts");
+    const item = qs.getQuestion(app, id);
+    if (!item || item.spaceId !== space || item.status !== "lapsed") throw new HttpError(404, "没有这条过期问题");
+    return qs.reopenQuestion(app, id);
+  });
+  server.post("/api/wiki/:space/questions/resolve", async (req) => {
+    const space = (req.params as { space: string }).space;
+    return (await import("../../../wiki/verify.ts")).queueResolve(app, space, { userId: who(req) });
+  });
+  server.post("/api/wiki/:space/recheck", async (req) => {
+    const space = (req.params as { space: string }).space;
+    const b = q(z.object({ limit: z.number().int().min(1).max(50).optional() }), req.body ?? {});
+    return (await import("../../../wiki/verify.ts")).recheckPages(app, space, { limit: b.limit, userId: who(req) });
+  });
+  server.get("/api/wiki/:space/coverage", async (req) => {
+    const space = (req.params as { space: string }).space;
+    return { ...coverage(app, space), uncovered: uncovered(app, space, 20), perSpace: app.config.wiki.coverage.perSpace };
+  });
+  server.post("/api/wiki/:space/coverage/run", async (req) => {
+    return runCoverage(app, { spaceId: (req.params as { space: string }).space, userId: who(req) });
+  });
+  server.get("/api/wiki/:space/corrections", async (req) => {
+    const space = (req.params as { space: string }).space;
+    return (await import("../../../wiki/corrections.ts")).listCorrections(app, space);
+  });
+  server.post("/api/wiki/:space/corrections", async (req) => {
+    const space = (req.params as { space: string }).space;
+    const { correctionInput, createCorrection } = await import("../../../wiki/corrections.ts");
+    return createCorrection(app, space, q(correctionInput, req.body), { userId: who(req) });
+  });
+  server.put("/api/wiki/:space/asks/*", async (req) => {
+    const { space, "*": slug } = req.params as { space: string; "*": string };
+    const b = q(z.object({ asks: z.array(z.string()) }), req.body);
+    const before = readPage(app, space, slug);
+    const saved = replacePageAsks(app, space, slug, b.asks);
+    audit(app, who(req), "wiki.asks", saved.id, { before: (before.meta.asks ?? []).length, after: (saved.meta.asks ?? []).length });
+    return { asks: saved.meta.asks ?? [] };
+  });
+  server.put("/api/wiki/:space/page/*", async (req) => {
+    const { space, "*": slug } = req.params as { space: string; "*": string };
+    const b = q(z.object({ title: z.string(), summary: z.string().optional(), kind: z.string().optional(), body: z.string(), asks: z.array(z.string()).optional(), replaceAsks: z.boolean().optional() }), req.body);
+    const kind = b.kind ?? (pageExists(app, space, slug) ? readPage(app, space, slug).meta.kind : undefined);
+    const issues = await checkKind(app, space, who(req), kind, { slug, title: b.title, body: b.body });
+    if (issues.length) throw new HttpError(400, issues.map(i => i.text).join("\n"));
+    return writePage(app, space, slug, { meta: { title: b.title, summary: b.summary, kind, asks: b.asks }, body: b.body }, { actor: "user", replaceAsks: b.replaceAsks });
+  });
+  server.delete("/api/wiki/:space/page/*", async (req) => {
+    const { space, "*": slug } = req.params as { space: string; "*": string };
+    deletePage(app, space, slug);
+    return { ok: true };
+  });
+  server.post("/api/wiki/:space/plan", async (req) => {
+    const space = (req.params as { space: string }).space;
+    const b = q(z.object({ focus: z.string().optional(), autoWrite: z.boolean().default(true) }), req.body);
+    return generateWiki(app, { spaceId: space, ...b, userId: who(req) });
+  });
+  server.post("/api/wiki/:space/write", async (req) => {
+    const space = (req.params as { space: string }).space;
+    const b = q(
+      z.object({ slug: z.string(), title: z.string(), kind: z.string().default("guide"), question: z.string(), outline: z.string().default(""), entry_points: z.array(z.string()).default([]), instructions: z.string().optional() }),
+      req.body,
+    );
+    const brief: PageBrief = { slug: b.slug, title: b.title, kind: b.kind, question: b.question, outline: b.outline, entry_points: b.entry_points };
+    return createRun(app, { kind: "wiki-write", spaceId: space, userId: who(req), title: `写作：${b.title}`, input: { brief, instructions: b.instructions } });
+  });
+  server.post("/api/wiki/:space/lint", async (req) => {
+    const space = (req.params as { space: string }).space;
+    const b = q(z.object({ pages: z.array(z.string()).optional() }), req.body ?? {});
+    return createRun(app, { kind: "wiki-lint", spaceId: space, userId: who(req), title: b.pages?.length ? `检查 ${b.pages.length} 页` : "检查受影响页面", input: b.pages?.length ? { pages: b.pages } : {} });
+  });
+  // Move or rename pages / folders (a folder: from and to end in "/"); old paths keep opening the page.
+  server.post("/api/wiki/:space/move", async (req) => {
+    const space = (req.params as { space: string }).space;
+    if (!canWrite(app, who(req), space)) throw new HttpError(403, `不能修改空间 ${space} 的 Wiki`);
+    const b = q(z.object({ moves: z.array(z.object({ from: z.string(), to: z.string() })).min(1).max(300) }), req.body);
+    const r = movePages(app, space, b.moves, { actor: "user" });
+    return { moved: r.moved, linksFixed: r.linksFixed };
+  });
+  // Sort pages into folders: a run of the wiki-organizer role.
+  server.post("/api/wiki/:space/organize", async (req) => {
+    const space = (req.params as { space: string }).space;
+    if (!canWrite(app, who(req), space)) throw new HttpError(403, `不能修改空间 ${space} 的 Wiki`);
+    if (one(app.db, "select 1 from runs where kind = 'wiki-organize' and space_id = ? and status in ('queued','running')", space)) throw new HttpError(409, "已有整理目录的运行在进行");
+    return createRun(app, { kind: "wiki-organize", spaceId: space, title: "整理 Wiki 目录", userId: who(req) });
+  });
+  server.get("/api/graph", async (req) => {
+    const o = q(z.object({ space: z.string().optional() }), req.query);
+    const nodes = all<{ id: string; title: string; space_id: string; kind: string }>(app.db, `select id, title, space_id, kind from pages ${o.space ? "where space_id = ?" : ""}`, ...(o.space ? [o.space] : []));
+    const ids = new Set(nodes.map((n) => n.id));
+    const edges = all<{ from_id: string; to_id: string }>(app.db, "select from_id, to_id from page_links").filter((e) => ids.has(e.from_id) && ids.has(e.to_id));
+    return { nodes, edges };
+  });
+}

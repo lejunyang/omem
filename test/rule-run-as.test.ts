@@ -14,7 +14,7 @@ import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
 import { actingAs, consented, decideRunAs, endActing, reaskRunAs, runAsOf, switchIdentity } from "../src/rules/run-as.ts";
 import { deleteRule, getRule, saveRule } from "../src/rules/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const name = "sample-read", kind = "fixture:account";

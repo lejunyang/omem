@@ -28,7 +28,7 @@ import { closeDirection, direction, directions, recordFinding, setFindingState, 
 import { captureBaseline } from "../../../src/loops/studies/workspace.ts";
 import { planningMaterials } from "../../../src/loops/studies/materials.ts";
 import { fixFinding } from "../../../src/loops/studies/fix.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 
 const apps: App[] = [], servers: FastifyInstance[] = [];
 afterEach(async () => {

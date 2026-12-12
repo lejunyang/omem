@@ -7,7 +7,7 @@ import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, OWNER } from "../../../src/core/users.ts";
 import { upsertItem } from "../../../src/items/store.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { upsertSource } from "../../../src/sources/store.ts";
 import { designChanges } from "../../../src/loops/designs/changes.ts";
 import { designLine, designMarkdown } from "../../../src/loops/designs/render.ts";

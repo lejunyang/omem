@@ -9,7 +9,7 @@ import type { App } from "../src/core/app.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { clearStaleLock, profilesRoot, readAliases, readMeta, resolveName, sweepExpired } from "../src/remote/profiles.ts";
 import { profileDir } from "../src/remote/sessions.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 // Long-lived browser profiles on the 远程 page (src/remote/profiles.ts): what each holds, delete, rename with

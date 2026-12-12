@@ -12,7 +12,7 @@ import { upsertItem } from "../src/items/store.ts";
 import { createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
 import { answerFromOutlet, drainOutlets, startNotifierOutlets } from "../src/plugins/notifier.ts";
 import { forgetPlugin, loadPlugins, setPluginEnabled, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 const outlet = "localnotice:file";

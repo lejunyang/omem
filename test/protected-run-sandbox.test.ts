@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { prepareRun } from "../src/agents/runner.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { callTool, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";

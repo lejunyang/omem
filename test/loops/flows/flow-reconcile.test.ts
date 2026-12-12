@@ -20,7 +20,7 @@ import { itemFollowLane, queueReconcile, reconcileReminder } from "../../../src/
 import { recordFlowPush } from "../../../src/loops/flows/delivery.ts";
 import * as runner from "../../../src/agents/runner.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { setLarkClient } from "../../../src/channels/lark-send.ts";
 import { notificationCard } from "../../../src/channels/item-notification.ts";
 import { listNotifications } from "../../../src/core/notify.ts";

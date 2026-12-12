@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, removeMember } from "../src/core/users.ts";
 import { upsertItem } from "../src/items/store.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
 it("按事项归属和当前的空间授权列出、读取和修改事项", async () => {

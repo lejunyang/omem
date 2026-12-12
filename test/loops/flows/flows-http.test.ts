@@ -11,7 +11,7 @@ import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../.
 import { createSpace } from "../../../src/core/spaces.ts";
 import { answerAsk, getAsk } from "../../../src/agents/asks.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
-import { startServer } from "../../../src/server/http.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { appendToSource } from "../../../src/sources/store.ts";
 import { upsertItem } from "../../../src/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";

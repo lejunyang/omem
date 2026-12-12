@@ -11,7 +11,7 @@ import { resumeHelper } from "../src/agents/code-helpers.ts";
 import { runRole } from "../src/agents/runner.ts";
 import { detachHostsForShutdown, type HostRow } from "../src/agents/hosted.ts";
 import { one, run } from "../src/core/db.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { forgetToolTokensForTests } from "../src/agents/tools.ts";
 
 it("takes back a coding helper in its original workspace, then hands its result to the round", async () => {

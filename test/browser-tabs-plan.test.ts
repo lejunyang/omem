@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import "../src/agents/jobs.ts";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { createUser, createApiToken } from "../src/core/users.ts";
 import { all, run } from "../src/core/db.ts";

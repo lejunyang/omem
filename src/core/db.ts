@@ -76,7 +76,7 @@ type DriverExecution = {
 const executionDrivers = new WeakMap<Db, DriverExecution>();
 /** A feature that only exists for the SQLite file (vacuum, attach, dbstat, registered SQL functions). */
 export class SqliteOnlyError extends Error {
-  /** The HTTP answer when a route reaches it (server/http.ts reads statusCode). */
+  /** The HTTP answer when a route reaches it (app/http/server.ts reads statusCode). */
   readonly statusCode = 409;
   constructor(what: string) { super(`${what}只在 SQLite 数据库上可用；当前数据库是 PostgreSQL`); this.name = "SqliteOnlyError"; }
 }

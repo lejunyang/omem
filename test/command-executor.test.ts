@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, realpathSyn
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
-import { startServer } from "../src/server/http.ts";
+import { startServer } from "../src/app/http/server.ts";
 import { prepareRun } from "../src/agents/runner.ts";
 import { launch, stop } from "../src/agents/spawn.ts";
 import { registerCredential } from "../src/agents/credential-registry.ts";
