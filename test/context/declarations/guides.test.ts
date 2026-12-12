@@ -3,20 +3,24 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CORE_TOOLS, TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
+import { callTool } from "../../../src/agents/tools.ts";
 import { configSchema } from "../../../src/core/config.ts";
 import { all, openDb } from "../../../src/core/db.ts";
 import { contextDeclarations as skills } from "../../../src/context/skills/context.ts";
 import { contextDeclarations as profiles } from "../../../src/context/profiles/context.ts";
 import { skillBlock } from "../../../src/context/skills/skill-suggest.ts";
 import { contextDeclarations as agents } from "../../../src/kernel/agent/prompt/context.ts";
+import { roleOverlay } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
+import { findSkill, readAgentSpec, saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { runKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
 import {
-  clearContextRegistryForTests, contextDeclarations, registerContext, validateContextRegistry,
+  clearContextRegistryForTests, contextDeclarations, contextKindsForTool, registerContext, validateContextRegistry,
 } from "../../../src/kernel/modules/context-registry.ts";
 import type { ContextDeclaration } from "../../../src/kernel/modules/context-types.ts";
 import { contextDeclarations as cases } from "../../../src/loops/intake/context.ts";
 import { contextDeclarations as repoLessons } from "../../../src/loops/coding/context.ts";
 import { WATCH_EXPERIENCE } from "../../../src/loops/intake/watch-trial.ts";
+import { testApp } from "../../helpers.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const providers = [
@@ -73,6 +77,27 @@ describe("H0 指南声明", () => {
       const declared = [...d.read.tools ?? [], ...d.write.tools, ...d.read.injections.flatMap(i => i.condition?.tools?.flat() ?? [])];
       for (const name of declared) expect(tools.has(name), `${d.id}: ${name}`).toBe(true);
     }
+  });
+
+  it.each([
+    { target: "sample-profile", spec: "sample-profile", role: undefined, agent: undefined },
+    { target: "reviewer", spec: undefined, role: "reviewer", agent: undefined },
+    { target: "sample-profile", spec: undefined, role: undefined, agent: "sample-profile" },
+  ])("save_skill 默认挂到 $target，写种类同时覆盖技能和档案", async ({ target, spec, role, agent }) => {
+    const app = testApp();
+    try {
+      saveAgentSpec(app, { name: "sample-profile", description: "示例档案", prompt: "按材料回答。" }, "user");
+      const result = await callTool({
+        app, runId: null, spaceId: "personal", spaces: null, tools: null,
+        actor: "agent", userId: "owner", spec, role,
+      }, "save_skill", { name: "sample-method", description: "示例做法", body: "先查材料，再写结论。", agent });
+      expect(result.isError, result.text).toBe(false);
+      expect(result.text).toContain(`并挂到 ${target}`);
+      expect(findSkill(app, "sample-method")?.body).toBe("先查材料，再写结论。");
+      const mounted = role ? roleOverlay(app, role).skills.add : readAgentSpec(app, target).skills;
+      expect(mounted).toContain("sample-method");
+      expect(contextKindsForTool("save_skill", "write").slice().sort()).toEqual(["agents", "skills"]);
+    } finally { app.db.close(); }
   });
 
   it("存储表在经过现有迁移的临时数据库中存在", () => {

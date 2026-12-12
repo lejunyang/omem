@@ -19,7 +19,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
       condition: { tools: [["run_agent", "ask_agent"]], predicate: "agents.index" },
     }],
   },
-  write: { tools: ["save_agent", "propose_profile_change", "revise_proposal"], check: "agentSpecSchema / parseRoleText" },
+  write: { tools: ["save_agent", "save_skill", "propose_profile_change", "revise_proposal"], check: "agentSpecSchema / parseRoleText" },
   origin: { refs: ["Git 历史", "profile_proposals.run_id"], reader: "agentSpecHistory / roleHistory" },
   version: ["git"],
   maintenance: ["profile-review", "role-merge"],
