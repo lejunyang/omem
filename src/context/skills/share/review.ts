@@ -1,15 +1,16 @@
-import { createAsk, lapseAsk } from "../asks/asks.ts";
-import type { SkillShare } from "./proposals.ts";
-import type { App } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
-import { notify } from "../asks/notify.ts";
-import { findSpace } from "../../core/spaces.ts";
-import { accessibleSpaces, activeUser, findUser, userName } from "../../core/users.ts";
-import { HttpError, sha256, stableJson } from "../../core/util.ts";
-import { addressedTo, requireAnswerer, type AnswerPolicy } from "../asks/recipients.ts";
-import { spaceContext } from "../identity/context-ownership.ts";
-import { resourceSpace } from "../identity/permissions.ts";
-import { decisionMakers, type Decision } from "../identity/decisions.ts";
+import { createAsk, lapseAsk } from "../../../kernel/asks/asks.ts";
+import type { SkillShare } from "./schema.ts";
+import { shareChange, shareSchema } from "./schema.ts";
+import type { App } from "../../../core/app.ts";
+import { one } from "../../../core/db.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
+import { findSpace } from "../../../core/spaces.ts";
+import { accessibleSpaces, activeUser, findUser, userName } from "../../../core/users.ts";
+import { HttpError, sha256, stableJson } from "../../../core/util.ts";
+import { addressedTo, requireAnswerer, type AnswerPolicy } from "../../../kernel/asks/recipients.ts";
+import { spaceContext } from "../../../kernel/identity/context-ownership.ts";
+import { resourceSpace } from "../../../kernel/identity/permissions.ts";
+import { decisionMakers, type Decision } from "../../../kernel/identity/decisions.ts";
 
 export const SHARE_ALL = "*";
 export const shareWhere = (app: App, to: string) => to === SHARE_ALL ? "全库" : `空间「${findSpace(app, to)?.name ?? to}」`;
@@ -100,4 +101,11 @@ export function authorizeShare(app: App, proposal: string, s: SkillShare, by: st
     if (context.shareVersion !== sha256(stableJson(s))) throw new HttpError(409, "技能提议内容已变，请重新提交");
   }
   if (!decisionMakers(app, shareDecision(s.to)).includes(by)) throw new HttpError(403, "你不能决定这份技能提议");
+}
+
+/** Authorize the offered version before applying the adopter's edits. */
+export function prepareShare(app: App, proposal: string, content: unknown, by: string, change?: Partial<Pick<SkillShare, "name" | "description" | "body" | "to">>, askId?: string) {
+  authorizeShare(app, proposal, shareSchema.parse(content), by, askId);
+  const edits = shareChange.parse(change ?? {});
+  return shareSchema.parse({ ...content as SkillShare, ...Object.fromEntries(Object.entries(edits).filter(([, v]) => v !== undefined)) });
 }

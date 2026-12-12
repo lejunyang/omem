@@ -6,7 +6,7 @@ import { createUser, personalSpaceId, updateUser } from "../../../src/core/users
 import { contextLevels, spaceContext } from "../../../src/kernel/identity/context-ownership.ts";
 import { decisionMakers } from "../../../src/kernel/identity/decisions.ts";
 import { personalSpaceOwner } from "../../../src/kernel/identity/space-jobs.ts";
-import { checkShareTarget, shareRefsOutside, SHARE_ALL } from "../../../src/kernel/proposals/share-review.ts";
+import { checkShareTarget, shareRefsOutside, SHARE_ALL } from "../../../src/context/skills/share/review.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
