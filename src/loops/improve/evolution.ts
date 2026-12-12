@@ -15,7 +15,7 @@ import { isBuiltinRole } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { saveLesson } from "../coding/code-lessons.ts";
 import { followLinks, followOfRun } from "./evolution-follow.ts";
 import { applyProposal, applyProposalContent, PROPOSAL_DAYS, rejectProposal, shareWhere, type ProposalKind, type SkillShare } from "../../kernel/proposals/proposals.ts";
-import { canReviewShare } from "../../kernel/proposals/share-review.ts";
+import { canReviewShare } from "../../context/skills/share/review.ts";
 import { loadRole } from "../../kernel/agent/run/runner.ts";
 import { findAgentSpec, findSkill } from "../../kernel/agent/prompt/specs.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
