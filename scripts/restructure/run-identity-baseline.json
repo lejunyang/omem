@@ -4,7 +4,6 @@
   "missing | <top> | wiki-organize": 1,
   "missing | <top> | wiki-write": 1,
   "missing | acceptPeerTrial | peer-trial": 1,
-  "missing | applyEffects | wiki-lint": 1,
   "missing | askAsGuest | guest": 1,
   "missing | consider | rule-fire": 1,
   "missing | followProblemMessages | problem-follow": 1,
@@ -16,7 +15,6 @@
   "missing | queueResourceParsing | lark-resource-parse": 1,
   "missing | queueReturned | mention": 1,
   "missing | queueSkillOrganize | skill-organize": 1,
-  "missing | registerHandler(replay) | replay": 1,
   "missing | registerHandler(skill-organize) | skill-organize": 1,
   "missing | registerScheduleKind(brief) | brief": 1,
   "missing | registerScheduleKind(dream) | dream": 1,
@@ -28,9 +26,6 @@
   "missing | scheduleMemoryOrganize | memory-organize": 1,
   "missing | scheduleMemoryReview | memory-review": 1,
   "missing | scheduleNoteReview | note-review": 1,
-  "missing | scheduleReplays | replay": 2,
   "missing | scheduleScout | kb-scout": 1,
-  "missing | scheduleWeeklyReport | brief": 1,
-  "missing | startEval | eval": 1,
-  "parent | childRun | kind": 1
+  "missing | scheduleWeeklyReport | brief": 1
 }

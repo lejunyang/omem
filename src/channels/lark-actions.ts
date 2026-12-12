@@ -407,10 +407,11 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     if ((inter.payload as { digest?: boolean }).digest && replay) {
       const [, op, id] = replay;
       if (!((inter.payload as { effectIds?: string[] }).effectIds ?? []).includes(id)) return { toast: { type: "error", content: "按钮与建议不匹配" } };
-      if (operatorUser() !== OWNER) return { toast: { type: "error", content: `只有${nameForOthers(app, OWNER)}可以处理复盘建议` } };
+      const by = operatorUser();
+      if (by !== OWNER) return { toast: { type: "error", content: `只有${nameForOthers(app, OWNER)}可以处理复盘建议` } };
       try {
         const { resolveEffect } = await import("../agents/replay.ts");
-        const r = resolveEffect(app, id, op as "adopt" | "ignore");
+        const r = resolveEffect(app, id, op as "adopt" | "ignore", by);
         return { toast: { type: r.status === "pending" ? "info" : "success", content: r.message } };
       } catch (e) {
         return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };

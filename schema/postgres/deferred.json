@@ -1541,12 +1541,7 @@
         },
         {
           "file": "src/agents/replay.ts",
-          "line": 164,
-          "static": true
-        },
-        {
-          "file": "src/agents/replay.ts",
-          "line": 167,
+          "line": 166,
           "static": true
         },
         {
@@ -1556,12 +1551,12 @@
         },
         {
           "file": "src/agents/replay.ts",
-          "line": 183,
+          "line": 172,
           "static": true
         },
         {
           "file": "src/agents/replay.ts",
-          "line": 186,
+          "line": 175,
           "static": true
         },
         {
@@ -1582,6 +1577,11 @@
         {
           "file": "src/channels/lark-bot.ts",
           "line": 673,
+          "static": true
+        },
+        {
+          "file": "src/loops/improve/study-user.ts",
+          "line": 47,
           "static": true
         },
         {
@@ -2032,7 +2032,7 @@
         },
         {
           "file": "src/evals/turns.ts",
-          "line": 57,
+          "line": 55,
           "static": true
         },
         {
