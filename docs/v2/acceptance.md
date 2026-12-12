@@ -1171,7 +1171,7 @@ npx vue-tsc --noEmit -p web/tsconfig.json
 - `test/plugin-backends.test.ts` 两种模式验证未信任不可选、信任后统一目录和假 ACP 回合、停用后来源与拒绝启动、改启动参数重新确认；开发目录信任也绑定声明。只启动 `test/fake-acp-agent.ts`。
 - 安装 `examples/plugins/stagekit`，按 README 保存本机检查流程，由本人确认。先用 checks API 启用 write 阶段验收词检查，再写 ready 标记、启动事项。verified 为 false 时文件写“待复核”，本人点「仍然通过」后在阶段日志和 flow.gate-override 审计核对 stagekit:word。
 - 冷启动后分别打开角色和档案的编辑页，核对后端控件显示已保存的名称，旁边写明插件来源和停用原因；展开候选时只列可选的后端。HTTP 与表单渲染回归见 `test/web-review-entry.test.ts`。
-- 网页（2026-11-22，演示数据 `node scripts/doc-screens.ts --serve`，装了 stagekit 和只声明后端的 helperkit）：流程定义页打开“本机检查”，第一段把信号参数 file 改成另一个文件名、第二段把运行器的 verified 打开，保存后出现“已提交，等你启用才生效”和启用 / 不用，启用后重新打开 YAML 里两处都在；完成前的检查关掉强制、整条关掉再打开、取消一个阶段，每次重新读 `GET /api/flows` 的 checks 都对，空格键能切强制。事项“核对检查文件”在工作页顶部显示被检查拦下的原因、证据（站内运行、`src:` 材料、纯文字）和仍然通过 / 等处理，点仍然通过后 write 完成、confirm 进入等确认。“等标记文件”的阶段显示在等文件标记和上次看的时间。停用 stagekit 和 helperkit：流程定义页仍列出三段并标插件停用、检查标插件停用；等信号的阶段写“等的信号现在没人能判断”和手动完成；设置里选了 helperkit 后端的档位显示不可用、来源和去插件页。`/items/<id>/flow?stage=confirm` 改道到工作页后保留 `stage` 并标出那一段。1440 和 390 宽没有页面横向溢出。写下 ready 标记后演示服务四分钟内没巡检，信号自己推进没在网页上看到（服务端测试覆盖）。`test/web-flow-hooks.test.ts`，`test/web-review-entry.test.ts` 改成新的不可用写法。
+- 网页（2026-11-22，演示数据 `node scripts/doc-screens.ts --serve`，装了 stagekit 和只声明后端的 helperkit）：流程定义页打开“本机检查”，第一段把信号参数 file 改成另一个文件名、第二段把运行器的 verified 打开，保存后出现“已提交，等你启用才生效”和启用 / 不用，启用后重新打开 YAML 里两处都在；完成前的检查关掉强制、整条关掉再打开、取消一个阶段，每次重新读 `GET /api/flows` 的 checks 都对，空格键能切强制。事项“核对检查文件”在工作页顶部显示被检查拦下的原因、证据（站内运行、`src:` 材料、纯文字）和仍然通过 / 等处理，点仍然通过后 write 完成、confirm 进入等确认。“等标记文件”的阶段显示在等文件标记和上次看的时间。停用 stagekit 和 helperkit：流程定义页仍列出三段并标插件停用、检查标插件停用；等信号的阶段写“等的信号现在没人能判断”和手动完成；设置里选了 helperkit 后端的档位显示不可用、来源和去插件页。`/items/<id>/flow?stage=confirm` 改道到工作页后保留 `stage` 并标出那一段。1440 和 390 宽没有页面横向溢出。写下 ready 标记后演示服务四分钟内没巡检，信号自己推进没在网页上看到（服务端测试覆盖）。`test/loops/flows/web-flow-hooks.test.ts`，`test/web-review-entry.test.ts` 改成新的不可用写法。
 
 ## 设置接口的成员权限
 
@@ -1990,7 +1990,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 40pair-double-data | 查 doubles、空窗口、第二答与合成用量；摘要绑定和重复提交、成员访问、九十天清理 | 比例分母明确，无分母 null；缺摘要、缺报和回退原因单列；统计走时间、父轮、用量索引，在子进程聚合；只有本轮合成可交摘要，成员统计访问 403；本机表不随拉取携带 | `test/loops/insights/pair-double-insights.test.ts`、`test/pull-complete.test.ts` |
 | 40pair6 | 设置 → 自检与复盘 打开 `#/settings?card=pairing`：开关、换发法、把“帮查最多查多久”填 5 和 700、把“回答最多等多久”填得比时限大、把时限改到比等待小、清空渠道；再用只有查看权限的成员打开 | 选“查完再发”才出现“回答最多等多久”；越界的数字不保存并提示范围；时限改小时等待跟着改小并提示；渠道不能清空；只读的人看到同一张卡、标题旁“只读”、控件够不着 | 演示数据上看过 1440 / 390、浅色深色；只读身份没在真实成员上看过 |
 | 40pair7 | 网页对话里问一个会触发帮查的问题（`/pair 帮查`）；再看它的运行页、父轮运行页和数据页 | 回答下一行“Pair 提醒了 N 条，回答前送到 M 条”，点开是 `pair-scout` 运行；一条都没提醒时没有这行；先发后补的补充消息带“Pair 之后补的”；父轮“后续任务”里帮查一行写“Pair 帮查”；帮查运行页列出及时送到 / 晚到 / 干活的已看过 / 没送出各几条；数据 → omem 自己 → 回答 有“Pair”块的帮查部分，四种都没开过时写“还没开过 Pair”并链到设置卡，成员看不到这一块 | 演示数据上看过；真实模型未跑 |
-| 40pair-web | 设置 → 自检与复盘 的 Pair 卡依次选关 / 省 / 稳 / 自定义；在自定义下打开盯着和双答，双答第二答 AI 分别选自动、AI 组、指定一个；问一个会被检查的问题、一个长问题、一个 `/pair 双答` 问题，看回答小字、各运行页和数据页 | 固定档时帮查和检查行尾写“‘某’档开着 / 关着”不能拨，盯着和双答写“不在‘某’档里”；切回固定档后盯着和双答关掉、细项保留；回答小字出现“复核：通过 / 复核出 N 处，已补”“看了 N 次进展，提醒 M 条”“双答：…”，几种同时出声时链到主轮；检查运行页列五项和缺口依据，盯着运行页列信号、结论、建议、送达和本人选择，双答主轮、第二答、合成三页互链；数据页 Pair 块有检查、盯着、双答三部分，缺报用量单列；只读的人看到同一张卡但够不着控件 | `test/web-pairing.test.ts`；演示数据上 1440 / 390 宽度看过；只读视角和真实模型未验 |
+| 40pair-web | 设置 → 自检与复盘 的 Pair 卡依次选关 / 省 / 稳 / 自定义；在自定义下打开盯着和双答，双答第二答 AI 分别选自动、AI 组、指定一个；问一个会被检查的问题、一个长问题、一个 `/pair 双答` 问题，看回答小字、各运行页和数据页 | 固定档时帮查和检查行尾写“‘某’档开着 / 关着”不能拨，盯着和双答写“不在‘某’档里”；切回固定档后盯着和双答关掉、细项保留；回答小字出现“复核：通过 / 复核出 N 处，已补”“看了 N 次进展，提醒 M 条”“双答：…”，几种同时出声时链到主轮；检查运行页列五项和缺口依据，盯着运行页列信号、结论、建议、送达和本人选择，双答主轮、第二答、合成三页互链；数据页 Pair 块有检查、盯着、双答三部分，缺报用量单列；只读的人看到同一张卡但够不着控件 | `test/loops/chat/pair/web-pairing.test.ts`；演示数据上 1440 / 390 宽度看过；只读视角和真实模型未验 |
 | 40c4 | 你开着几个长对话，占满了“每人的对话同时最多”，这时同事找机器人 | 同事那一轮马上开始，不等你的对话；你自己再发新的一轮时运行页写“等…自己的对话空位：每人同时最多 N 个，正在运行 N 个” | `test/run-queue-per-person.test.ts`；待你验 |
 | 40c4-answer | 把“每人的对话（有人在等的回答）同时最多”设 1、后台设 1；一个会话里设个马上到点的唤醒，一个持续跟进正在处理例行信号；这时你在第三个会话里提问，再在唤醒的那个会话里问“看到哪了”，再发一条 `/claude 换它查` | 你的提问马上开始，不等唤醒和持续跟进；后台排着的那一轮运行页写“等后台任务空位”，排在整理新材料前面；同一个 API key 上有排队时你的这一轮先发出去，最多等 90 秒；唤醒那个会话里的追问马上由前台接住（不用等满 3 分钟），点名 Claude 的那条由前台交给之后用 Claude 另起的一轮 | `test/run-queue-answers.test.ts`、`ai-rate-limit.test.ts`、`ai-relay.test.ts`、`front-desk.test.ts`；待你验 |
 | 40c4-signal | 一个持续跟进关注的每天上限设 1，群里先后来几条例行消息；再有本人发言和有人提问 | 例行消息开的第一轮之后，后面的例行消息按每天上限和预筛跳过（关注页记原因）；本人发言和提问照样送进去，提问那一轮算有人在等的回答，占对话名额 | `test/situation-signals.test.ts`；待你验 |
@@ -5832,7 +5832,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 检查列表和详情 | 列表标种类、结果、错误和提醒数、场景、规范；详情按规则分组、组里错误在前，源码问题有“复制”（`文件:行`），页面问题显示选择器；筛选状态、级别、规则；多选后标成已改 / 忽略 / 重新打开，忽略时可勾“记成例外”（要写理由），成功后提示提了几条例外提议并链到规范的提议 | `#/uidesign/checks` |
 | 空间设置 | 设置 → 空间 → 一个空间里多一组“界面设计”：设计规范（仓库空间可选“跟所属业务空间”）；仓库空间还有原型约定（预览命令从上面的预览命令里选，场景参数、快速检查、目录、场景文件、技能、转正技能和检查）和预览转发层的 Mock 集；业务空间有独立页面的原型工作区。清空的项不存，保存时服务端校验 | 手动 |
 | 交任务时查界面规范 | 设置 → 推进工作 多一张卡“交任务时查界面规范”（`uidesign.lintOnFinish`），默认开 | `#/settings?card=uidesign-lint` |
-| 纯逻辑 | 来源判断、提议对照、问题分组和筛选、原型按钮、预览链接加票、批注归属、地址、空间设置的清理 | `test/web-uidesign.test.ts` |
+| 纯逻辑 | 来源判断、提议对照、问题分组和筛选、原型按钮、预览链接加票、批注归属、地址、空间设置的清理 | `test/loops/uidesign/web-uidesign.test.ts` |
 | 截图检查 | 上面各页在 1440 和 390 下 `scripts/screens.ts` 的溢出检查没有问题 | 手动 |
 
 ## 界面设计：扩展里走查这一页（X1，2026-12-10，docs/v2/ui-design.md §8.6）
@@ -5867,7 +5867,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 数据页 | 数据 → omem 自己 → 编码与流程 下面多“界面设计”：简报（份数和三种判断、提问到简报的中位用时、被推翻的比例；三份以上画三种判断的占比）、原型（个数和载体、到确认平均几版、发起到确认的中位用时、转成正式代码的个数和后两档）、检查（源码检查挡住和放行的次数、页面和对照检查的问题数、忽略的条数和例外提议）；选了空间时按那个空间（业务空间连同仓库）算；什么都没有时写“还没有界面设计的数据” | `#/insights?tab=omem` |
 | 统计接口 | `GET /api/uidesign/stats?space=&days=`（或 `from` / `to`）：成员只数能读的空间，指定读不到的空间 403 | `test/loops/uidesign/uidesign-stats.test.ts` |
 | 检查详情的只读字段 | `GET /api/uidesign/checks/:id` 带 `fix`（可读的仓库空间、能不能交和原因、分支），对照检查带 `compare`（基准、对应关系存在哪）；`?pairs=1` 再带人给的配对、用上的配对和“没找到”的基准节点 | `test/loops/uidesign/uidesign-stats.test.ts` |
-| 纯逻辑 | 对照问题分组、基准的说法和链接、配对的增删、“指给它”填什么、交给修复的可用判断、补丁的行和状态、统计的数和“还没有数据” | `test/web-uidesign.test.ts` |
+| 纯逻辑 | 对照问题分组、基准的说法和链接、配对的增删、“指给它”填什么、交给修复的可用判断、补丁的行和状态、统计的数和“还没有数据” | `test/loops/uidesign/web-uidesign.test.ts` |
 | 截图检查 | 对照检查（收起、展开对应关系、交给修复面板）、原型的两种补丁、转正后的原型、数据页的一块，1440 和 390 溢出检查没有问题 | 手动 |
 
 ## 操作认定、认不出的失败用本人登录重跑、沙箱兼容矩阵（2026-12-11，docs/v2/credentials.md、command-gate.md、sandbox-everyday.md）
@@ -5949,7 +5949,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | --- | --- | --- |
 | 旧分支对齐 | `pnpm exec vitest run test/structure` | 预览不落盘，已有目标文件不会被覆盖。重跑只修新增引用，旧目录和已搬走的测试不能重新出现 |
 | 已迁批次 | `node scripts/restructure/move-module.ts --all --check` | 待移动文件和待改写路径均为 0。目录内单独列出的文件按单文件规则定位 |
-| 界面设计、流程和 Pair | `pnpm exec vitest run test/loops/uidesign test/loops/flows test/loops/chat/pair test/loops/insights test/threads.test.ts test/web-pairing.test.ts` | 原型和技能路径可用，流程夹具能启动，帮查、检查、盯进展和双答的会话与统计行为不变 |
+| 界面设计、流程和 Pair | `pnpm exec vitest run test/loops/uidesign test/loops/flows test/loops/chat/pair test/loops/insights test/threads.test.ts test/work-web.test.ts test/web-code-work.test.ts` | 原型和技能路径可用，流程夹具能启动，帮查、检查、盯进展和双答的会话与统计行为不变 |
+| 网页入口 | `pnpm run build` 后用 `node scripts/doc-screens.ts --serve` 的示例商城。用 `scripts/screens.ts` 看设计四页、流程定义、事项流程、Pair 对话和设置 | 1440 和 390 宽度下原地址可用，按需加载的组件无报错或溢出，账号、设置和数据页中的模块入口仍可用 |
 | 分段登记工具 | `pnpm exec vitest run test/structure/move-tools.test.ts test/loops/learn test/evolution.test.ts test/behavior-changes.test.ts test/tool-help.test.ts test/permissions.test.ts` | 工具顺序、多行文案和动态引入保留，学习目标的空间检查、进化记录的权限和原有分组不变 |
 | 启动与业务行为 | `pnpm exec vitest run test/context test/loops test/kernel test/esm.test.ts` | Node 可直接加载各入口，模块开关、模拟调用、资源和夹具仍可用 |
 | SQL 检查 | `pnpm exec vitest run test/sql-inventory.test.ts test/sql-pg-check.test.ts test/sql-record-coverage.test.ts` | 计数不涨，生成的基线逐字节一致，测试覆盖率能区分各子目录下的同名文件 |

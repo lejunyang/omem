@@ -9,6 +9,8 @@ updated: 2026-12-12
 
 **第二期搬了哪些文件**？记忆、技能和 Agent 档案在 `src/context/`。研究、技术方案、学习、洞察、Mock、界面设计和流程在 `src/loops/`，Pair 在 `src/loops/chat/pair/`。对应测试在 `test/` 下按同样的目录找。
 
+**网页从哪里看**？在 `web/src/modules/` 下找界面设计的 `uidesign/`、流程的 `flows/` 和 Pair 的 `chat/`。各自的组件在 `components/`，前端库在 `lib/`。页面地址和模块开关没有变化。
+
 **工具在哪里登记**？工具上下文和来源参数在 `src/kernel/tools/`，原路径仍导出上下文类型。学习和进化提议的工具定义分别在 `src/loops/learn/tools/` 和 `src/loops/improve/tools/`。总表按原顺序调用登记函数。
 
 **在途分支怎么合**？先按 `docs/v2/restructure/move.md` 预览并重跑搬迁脚本，再用 `node scripts/restructure/move-module.ts --all --check` 检查有无遗漏。SQL 覆盖率脚本会递归查找各模块的测试。

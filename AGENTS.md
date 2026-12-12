@@ -92,7 +92,7 @@
 
 ## 界面
 
-- Vue 3 + TypeScript，在 web/。公共样式与 token 在 web/src/styles.css（浅色/深色），组件在 web/src/components；设计约定见 `.agents/skills/omem-design`。
+- Vue 3 + TypeScript，在 `web/`。公共样式与 token 在 `web/src/styles.css`（浅色/深色），公共组件在 `web/src/components/`。已迁的模块把页面、专用组件和前端库放在 `web/src/modules/<模块>/{views,components,lib}/`，设计约定见 `.agents/skills/omem-design`。
 - 阅读优先：正文限宽、标题衬线、引用贴近论断。引用统一走 CitationDrawer（逐层返回，Esc 退一层，关闭归还焦点）。
 - 采集来的内容一律经 DOMPurify；不直接 v-html 原始 HTML。
 - 列表和长文本可能很大：超过几百行的用 `components/VirtualList`（动态行高，跟随最近的滚动容器）；加载中用 `components/Skeleton`，不要让“加载中”看起来像“没有数据”。

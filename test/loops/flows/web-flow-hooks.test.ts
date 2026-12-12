@@ -19,7 +19,7 @@ stages:
     budget: { minutes: 5 }
 `;
 
-describe("plugin hooks in a flow definition (web/src/lib/flow-hooks.ts)", () => {
+describe("plugin hooks in a flow definition (web/src/modules/flows/lib/flow-hooks.ts)", () => {
   it("writes a plugin signal with its parameters into one stage and keeps the comments", () => {
     const [mark] = readStages(raw);
     const next = writeDone(raw, mark, { kind: "signal", id: "stagekit:mark", with: { file: "ready.txt" } });
