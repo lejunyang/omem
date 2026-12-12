@@ -12,6 +12,7 @@ import type { App } from "../../core/app.ts";
 import type { Table } from "../peers/pull-data.ts";
 import type { Schedule } from "../runs/scheduler.ts";
 import type { ExtensionPoints } from "./extension-points.ts";
+import type { ConsumerDeclaration, ContextDeclaration } from "./context-types.ts";
 
 export type ModuleManifest = {
   /** Lower-case letters and digits, as a plugin id. Names the settings key, the capability prefix and `/api/<id>/`. */
@@ -20,6 +21,12 @@ export type ModuleManifest = {
   description?: string;
   /** Other built-in modules this one needs. One of them off turns this one off too. */
   requires?: string[];
+  /** 提供的 context 种类；这一期还没有读取方。 */
+  context?: readonly ContextDeclaration[];
+  /** 消费者的 context 读写关系；这一期还没有读取方。 */
+  consumers?: readonly ConsumerDeclaration[];
+  /** 接管既有常驻登记的名字；这一期还没有读取方，不改变原登记。 */
+  adopts?: { roles?: readonly string[]; runKinds?: readonly string[]; schedules?: readonly string[] };
   /** The bundled plugin whose profiles and skills come with this module. */
   plugin?: string;
   /** Profiles and skills colocated with the module, resolved beside its manifest in src or dist. */
