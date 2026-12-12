@@ -164,6 +164,7 @@ const short = (c?: string | null) => (c ? c.slice(0, 8) : "?");
   min-width: 0;
 }
 .code-index .nowrap {
+  flex-shrink: 0;
   white-space: nowrap;
 }
 .code-index .ellipsis {
