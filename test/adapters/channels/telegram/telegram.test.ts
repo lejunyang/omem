@@ -24,6 +24,9 @@ let nextUpdate = 1;
 let nextMessage = 500;
 /** deleteMessage refuses, as it does for messages older than 48 hours. */
 let failDelete = false;
+/** Marking a message out of date fails too (say the network drops). */
+let failMark = false;
+const STALE = "（这条通知已有新状态，这里是旧内容）";
 setTelegramFetch((async (url: string | URL, init?: RequestInit) => {
   const method = String(url).split("/").at(-1)!;
   const body = JSON.parse(String(init?.body ?? "{}"));
@@ -36,6 +39,7 @@ setTelegramFetch((async (url: string | URL, init?: RequestInit) => {
   }
   if (method === "sendMessage") return reply({ message_id: nextMessage++, chat: { id: Number(body.chat_id) } });
   if (method === "deleteMessage" && failDelete) return new Response(JSON.stringify({ ok: false, description: "Bad Request: message can't be deleted" }));
+  if (method === "editMessageText" && failMark && body.text === STALE) return new Response(JSON.stringify({ ok: false, description: "Bad Request: message can't be edited" }));
   return reply(true);
 }) as typeof fetch);
 
@@ -141,7 +145,8 @@ describe("Telegram 渠道", async () => {
   });
 
   describe("长通知分片", () => {
-    const kept = (id: string) => JSON.parse(one<{ context: string }>(app.db, "select context from notifications where id=?", id)!.context).telegramMessage as string | undefined;
+    const context = (id: string) => JSON.parse(one<{ context: string }>(app.db, "select context from notifications where id=?", id)!.context) as { telegramMessage?: string; telegramStale?: string | null };
+    const kept = (id: string) => context(id).telegramMessage;
     const long = (tag: string) => Array.from({ length: 500 }, (_, i) => `${tag}第 ${i + 1} 行明细`).join("\n");
     const method = (m: string) => calls.filter((c) => c.method === m);
 
@@ -182,8 +187,29 @@ describe("Telegram 渠道", async () => {
         const second = notify(app, { title: "清单二已处理", body: "完成", urgency: "urgent", replaces: first.id });
         await until(() => kept(second.id));
         await until(() => method("editMessageText").length === 2);
-        expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单二已处理\n完成"], [ids[1], "（这条已过时，最新内容见上面）"]]);
+        expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单二已处理\n完成"], [ids[1], STALE]]);
+        expect(context(second.id).telegramStale).toBeNull();
       } finally { failDelete = false; }
+    });
+
+    it("多余的旧分片删不掉也标不上时记下来，下一次新状态再清", async () => {
+      failDelete = failMark = true;
+      let ids: string[];
+      let second: { id: string };
+      try {
+        const first = notify(app, { title: "长清单三", body: long("旧"), urgency: "urgent" });
+        ids = (await until(() => kept(first.id)?.includes(",") && kept(first.id)))!.split(",");
+        second = notify(app, { title: "清单三已处理", body: "完成", urgency: "urgent", replaces: first.id });
+        await until(() => kept(second.id));
+        expect(kept(second.id)).toBe(ids[0]);
+        expect(context(second.id).telegramStale).toBe(ids[1]);
+      } finally { failDelete = failMark = false; }
+      calls.length = 0;
+      const third = notify(app, { title: "清单三已归档", body: "完成", urgency: "urgent", replaces: second.id });
+      await until(() => kept(third.id));
+      expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单三已归档\n完成"]]);
+      expect(method("deleteMessage").map((c) => String(c.body.message_id))).toEqual([ids[1]]);
+      expect(context(third.id)).toMatchObject({ telegramMessage: ids[0], telegramStale: null });
     });
   });
 

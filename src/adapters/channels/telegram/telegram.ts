@@ -14,6 +14,10 @@ import { keepNoticeRefs, noticeRefs } from "./refs.ts";
 
 const ID = "telegram";
 const MAX = TG_MAX;
+/** What a message of an earlier state says when it is too old to delete. */
+const STALE = "（这条通知已有新状态，这里是旧内容）";
+/** The Bot API's answer for a message that is no longer there (deleted in the chat). */
+const GONE = /message to (delete|edit) not found/i;
 
 function telegramInstance(app: App, api: TelegramApi, stop: () => void) {
   const cfg = app.config.telegram;
@@ -25,9 +29,8 @@ function telegramInstance(app: App, api: TelegramApi, stop: () => void) {
     return { channel: ID, chatId: to.chatId, messageId: String(m.message_id), ...(to.topicId ? { topicId: to.topicId } : {}) };
   };
   /**
-   * Put a notification's new text over the messages its earlier state went out as: edit them part by part, send
-   * the parts there are no messages for, and delete the leftover ones (too old to delete: say they are out of date).
-   * The ids the new state now lives in, in order.
+   * Put a notification's new text over the messages its earlier state went out as: edit them part by part and
+   * send the parts there are no messages for. The ids the new state now lives in, in order.
    */
   const replaceParts = async (to: ChatAddress, earlier: SentRef[], parts: string[]) => {
     const ids: string[] = [];
@@ -37,12 +40,30 @@ function telegramInstance(app: App, api: TelegramApi, stop: () => void) {
         ids.push(earlier[i].messageId);
       } else ids.push((await send(to, part)).messageId);
     }
-    for (const old of earlier.slice(parts.length)) {
-      await api("deleteMessage", { chat_id: old.chatId, message_id: Number(old.messageId) })
-        .catch(() => editText(api, old, "（这条已过时，最新内容见上面）"))
-        .catch((e) => console.warn(`[omem] Telegram 收起旧通知的多余分片失败：${(e as Error).message}`));
-    }
     return ids;
+  };
+  /**
+   * Take messages a notification no longer lives in out of the chat: delete them, or (too old to delete) mark them
+   * out of date. Messages already gone count as done. The ones neither worked for, to try again with the next state.
+   */
+  const retire = async (refs: SentRef[]) => {
+    const left: SentRef[] = [];
+    for (const old of refs) {
+      try {
+        await api("deleteMessage", { chat_id: old.chatId, message_id: Number(old.messageId) });
+        continue;
+      } catch (e) {
+        if (GONE.test((e as Error).message)) continue;
+      }
+      try {
+        await editText(api, old, STALE);
+      } catch (e) {
+        if (GONE.test((e as Error).message)) continue;
+        console.warn(`[omem] Telegram 收起旧通知的消息失败，下次再试：${(e as Error).message}`);
+        left.push(old);
+      }
+    }
+    return left;
   };
   const inst: ChannelInstance = {
     id: ID,
@@ -63,20 +84,28 @@ function telegramInstance(app: App, api: TelegramApi, stop: () => void) {
       const to = inst.direct(n.userId);
       if (!to) return;
       const parts = chunkMessage(`${n.title}\n${n.body}`, MAX);
-      const earlier = n.replaces ? noticeRefs(app, n.replaces).filter((r) => r.chatId === to.chatId) : [];
-      if (earlier.length) {
+      const mine = (r: SentRef) => r.chatId === to.chatId;
+      const earlier = n.replaces ? noticeRefs(app, n.replaces) : { parts: [], stale: [] };
+      const old = earlier.parts.filter(mine);
+      // Out of date once this state is shown: what earlier states left behind, and the earlier messages it does not reuse.
+      const outdated = earlier.stale.filter(mine);
+      let ids: string[] | null = null;
+      if (old.length) {
         try {
-          keepNoticeRefs(app, n.id, to.chatId, await replaceParts(to, earlier, parts));
-          return;
+          ids = await replaceParts(to, old, parts);
+          outdated.push(...old.slice(parts.length));
         } catch (e) {
           console.warn(`[omem] Telegram 改原通知失败，改发新消息：${(e as Error).message}`);
         }
       }
-      // In-app only: it reaches here only as the newer state of a message there is none of to edit.
-      if (n.urgency === "silent") return;
-      const ids: string[] = [];
-      for (const part of parts) ids.push((await send(to, part)).messageId);
-      if (ids.length) keepNoticeRefs(app, n.id, to.chatId, ids);
+      if (!ids) {
+        // In-app only: it reaches here only as the newer state of a message there is none of to edit.
+        if (n.urgency === "silent") return;
+        ids = [];
+        for (const part of parts) ids.push((await send(to, part)).messageId);
+        outdated.push(...old);
+      }
+      keepNoticeRefs(app, n.id, to.chatId, ids, await retire(outdated));
     },
     stop,
   };
