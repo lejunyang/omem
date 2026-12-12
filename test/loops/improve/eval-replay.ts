@@ -10,7 +10,7 @@ import { evalRetrieval } from "../../../src/evals/retrieval.ts";
 import { compareConfigs, getEval } from "../../../src/evals/run.ts";
 import { readTape, recordTool } from "../../../src/evals/tape.ts";
 import { previewCase } from "../../../src/evals/turns.ts";
-import { deleteSource, upsertSource } from "../../../src/sources/store.ts";
+import { deleteSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { readyHome } from "../../helpers.ts";
 
 export function registerEvalReplay() {

@@ -6,8 +6,8 @@ import { ask, scheduleIngest } from "../../agents/jobs.ts";
 import type { App } from "../../core/app.ts";
 import { createSpace, findSpace, getSpace, kindLabel, listSpaces, relatedSpaces, relateSpaces, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { initRepository } from "../../core/repositories.ts";
-import { search } from "../../search/search.ts";
-import { importDirectory, importFile, importText, importUrl, syncDirectorySpace } from "../../sources/import.ts";
+import { search } from "../../context/search/search.ts";
+import { importDirectory, importFile, importText, importUrl, syncDirectorySpace } from "../../context/sources/import.ts";
 import type { CliRuntime } from "./runtime.ts";
 
 export function sourceCommands(program: Command, { open, runJob, loadImportFormats }: CliRuntime) {

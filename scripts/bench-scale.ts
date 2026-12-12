@@ -23,7 +23,7 @@ if (process.argv.includes("--directory-import")) {
   const { setTimeout: sleep } = await import("node:timers/promises");
   const { App } = await import("../src/core/app.ts");
   const { createSpace, ensurePersonalSpace } = await import("../src/core/spaces.ts");
-  const { syncDirectorySpace, syncDirectoryLocally } = await import("../src/sources/import.ts");
+  const { syncDirectorySpace, syncDirectoryLocally } = await import("../src/context/sources/import.ts");
   const at = process.argv.indexOf("--files");
   const count = at >= 0 ? Number(process.argv[at + 1]) : 1200;
   if (!Number.isSafeInteger(count) || count < 1) throw new Error("--files 要是正整数");
@@ -89,7 +89,7 @@ if (process.argv.includes("--source-purge")) {
   const { join } = await import("node:path");
   const { App } = await import("../src/core/app.ts");
   const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
-  const { purgeSource } = await import("../src/sources/store.ts");
+  const { purgeSource } = await import("../src/context/sources/store.ts");
   const results = [];
   for (const indexed of [false, true]) {
     const home = mkdtempSync(join(tmpdir(), "omem-bench-purge-"));
@@ -161,7 +161,7 @@ if (process.argv.includes("--vector-loading")) {
   const n = number("--chunks", 650_000), dims = number("--dims", 64);
   const count = number("--spaces", 130), filled = Math.min(count, number("--filled", 57));
   const engineAt = process.argv.indexOf("--engine");
-  const engine = engineAt < 0 ? await import("../src/search/vectors.ts") : await import(pathToFileURL(resolve(process.argv[engineAt + 1])).href);
+  const engine = engineAt < 0 ? await import("../src/context/search/vectors/vectors.ts") : await import(pathToFileURL(resolve(process.argv[engineAt + 1])).href);
   const { vectorIndex } = engine;
   const home = mkdtempSync(join(tmpdir(), "omem-bench-vectors-"));
   const db = new DatabaseSync(join(home, "omem.db"));
@@ -252,10 +252,10 @@ if (process.argv.includes("--requirements")) {
   const { App } = await import("../src/core/app.ts");
   const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
   const { createRun, setRunOutput } = await import("../src/agents/runs.ts");
-  const { saveReqs } = await import("../src/items/requirements.ts");
-  const { addLocalMaterials } = await import("../src/items/materials.ts");
-  const { upsertItem } = await import("../src/items/store.ts");
-  const { reqWork } = await import("../src/items/work.ts");
+  const { saveReqs } = await import("../src/context/items/work/requirements.ts");
+  const { addLocalMaterials } = await import("../src/context/items/work/materials.ts");
+  const { upsertItem } = await import("../src/context/items/store.ts");
+  const { reqWork } = await import("../src/context/items/work/work.ts");
   const option = (key: string, fallback: number) => {
     const at = process.argv.indexOf(key);
     const value = at < 0 ? fallback : Number(process.argv[at + 1]);
@@ -300,10 +300,10 @@ const { existsSync, readFileSync, statSync } = await import("node:fs");
 const { join } = await import("node:path");
 const { App } = await import("../src/core/app.ts");
 const { createSpace, ensurePersonalSpace, findSpace } = await import("../src/core/spaces.ts");
-const { upsertSource } = await import("../src/sources/store.ts");
-const { search } = await import("../src/search/search.ts");
+const { upsertSource } = await import("../src/context/sources/store.ts");
+const { search } = await import("../src/context/search/search.ts");
 const { one, run, tx } = await import("../src/core/db.ts");
-const embeddings = await import("../src/search/embeddings.ts");
+const embeddings = await import("../src/context/search/vectors/embeddings.ts");
 
 const args = process.argv.slice(2);
 const opt = (name: string, fallback: string) => {

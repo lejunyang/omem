@@ -8,16 +8,16 @@ import { all, one, run } from "../../../core/db.ts";
 import { notify, releaseLater } from "../../../core/notify.ts";
 import { listSpaces, relatedSpaces } from "../../../core/spaces.ts";
 import { now, truncate, localStamp } from "../../../core/util.ts";
-import { itemLessons } from "../../../items/auto.ts";
-import { deliverDueReminders } from "../../../items/reminders.ts";
-import { ITEM_ROLE, itemRunContext } from "../../../items/item-role.ts";
-import { listItems, UTC } from "../../../items/store.ts";
+import { itemLessons } from "../../../context/items/work/auto.ts";
+import { deliverDueReminders } from "../../../context/items/reminders.ts";
+import { ITEM_ROLE, itemRunContext } from "../../../context/items/item-role.ts";
+import { listItems, UTC } from "../../../context/items/store.ts";
 import { replyOf } from "../../../agents/types.ts";
 import { studyStats } from "../../../loops/learn/cards.ts";
 import { createRun, runUser, type RunContext } from "../../../agents/runs.ts";
 import { relationCandidates } from "../../../core/space-candidates.ts";
 import { sameTopicPairs } from "../../../context/memory/passive.ts";
-import { expireWorkFiles } from "../../../sources/work.ts";
+import { expireWorkFiles } from "../../../context/sources/work.ts";
 import { hasShortcomings, shortcomings, shortcomingsText } from "../../../context/memory/gaps.ts";
 import { digestMergeText } from "../../../context/memory/digest-merge.ts";
 import { dreamFolders, dreamFoldersText, markDreamFolders } from "../../../context/memory/dream-consolidate.ts";
@@ -54,11 +54,11 @@ const SETTLE_BATCH = 20;
  * not recurring business numbers are cleared (data/metrics.ts).
  */
 export async function sweepItems(app: App) {
-  const { expireDue, handledCandidates, candidatesTask, expiringForReview, expiringTask } = await import("../../../items/expiry.ts");
+  const { expireDue, handledCandidates, candidatesTask, expiringForReview, expiringTask } = await import("../../../context/items/changes/expiry.ts");
   const expired = expireDue(app);
-  (await import("../../../items/auto.ts")).sweepCandidates(app);
-  try { (await import("../../../items/update-proposals.ts")).settleItemUpdates(app); } catch (e) { console.warn(`[omem] 跨空间的事项进展没并入：${(e as Error).message}`); }
-  try { await (await import("../../../data/metrics.ts")).sweepMetricProposals(app); } catch (e) { console.warn(`[omem] 指标提议没清点：${(e as Error).message}`); }
+  (await import("../../../context/items/work/auto.ts")).sweepCandidates(app);
+  try { (await import("../../../context/items/changes/update-proposals.ts")).settleItemUpdates(app); } catch (e) { console.warn(`[omem] 跨空间的事项进展没并入：${(e as Error).message}`); }
+  try { await (await import("../../../context/metrics/metrics.ts")).sweepMetricProposals(app); } catch (e) { console.warn(`[omem] 指标提议没清点：${(e as Error).message}`); }
   // Each person's items in a run of their own (their AI login first, then the owner's: member-run-ai.ts
   // QUIET_MEMBER_KINDS), one at a time per person. The owner's id stays in `settle`; members' in `members`.
   const people = [OWNER, ...listUsers(app).filter((u) => u.id !== OWNER && activeUser(u) && u.kind === "person").map((u) => u.id)];
@@ -91,7 +91,7 @@ function itemsOfNote(ctx: RunContext) {
 
 export async function settleItems(ctx: RunContext) {
   if (typeof ctx.run.input.situationTeaching === "string") {
-    const { findItem } = await import("../../../items/store.ts");
+    const { findItem } = await import("../../../context/items/store.ts");
     const { teachingTask } = await import("../../../situations/teaching.ts");
     const item = findItem(ctx.app, ctx.run.input.situationTeaching);
     const task = item?.userId === OWNER && item.status === "done" ? teachingTask(ctx.app, item) : "";
@@ -103,7 +103,7 @@ export async function settleItems(ctx: RunContext) {
   // Items about to expire: looked at once each, whatever comes of the look (items/expiry.ts).
   const expiring = (ctx.run.input as { expiring?: string[] }).expiring;
   if (expiring?.length) {
-    const { markExpiryReviewed } = await import("../../../items/expiry.ts");
+    const { markExpiryReviewed } = await import("../../../context/items/changes/expiry.ts");
     for (const id of expiring) markExpiryReviewed(ctx.app, id, ctx.run.id);
     const known = await itemRunContext(ctx.app, expiring, runUser(ctx.app, ctx.run.id), null);
     const r = await agent(ctx, ITEM_ROLE, ctx.run.spaceId ?? "personal", `到期前看一眼：这些事项很久没有新进展，明天会自动过期（过期不是删除，事项页能恢复）。按角色说明里“到期前看一眼”判断，本人不会被问。${itemsOfNote(ctx)}\n\n${String(ctx.run.input.task ?? "")}${known ? `\n\n${known}` : ""}`, null);
@@ -114,7 +114,7 @@ export async function settleItems(ctx: RunContext) {
   const r = await agent(ctx, ITEM_ROLE, ctx.run.spaceId ?? "personal", `这些事项还开着，之后有了可能说明它已经办了的动静：${itemsOfNote(ctx)}\n\n${task}${known ? `\n\n${known}` : ""}`, null);
   // Judged once: the same lines and findings do not come back; a later reply of the owner's does. What
   // this run corrected of them is its own judgment, not new evidence.
-  const { markChecked } = await import("../../../items/expiry.ts");
+  const { markChecked } = await import("../../../context/items/changes/expiry.ts");
   const revised = all<{ id: string }>(ctx.app.db, "select id from source_findings where run_id = ?", ctx.run.id).map((x) => x.id);
   for (const c of checks) {
     try {
@@ -132,12 +132,12 @@ export async function settleItems(ctx: RunContext) {
  */
 /** The 09:30 schedule: with 今天 on, the owner gets no digest of their own (what matters of it is on that card, items/today.ts); members still get theirs. */
 export async function itemDigestDue(app: App) {
-  const { todayOn } = await import("../../../items/today-time.ts");
+  const { todayOn } = await import("../../../context/items/today-time.ts");
   return sendItemDigests(app, todayOn(app) ? { except: [OWNER] } : {});
 }
 
 export async function sendItemDigests(app: App, opts: { except?: string[] } = {}) {
-  const { digestFor, digestBody, isLineEnded, markDigestSent } = await import("../../../items/expiry.ts");
+  const { digestFor, digestBody, isLineEnded, markDigestSent } = await import("../../../context/items/changes/expiry.ts");
   const sent = [];
   // `except`: people whose digest goes on another card (the owner's on 今天, items/today.ts), replays included.
   const skip = new Set(opts.except ?? []);
@@ -200,17 +200,17 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   }
   // Metrics (src/data/metrics.ts): scheduled ones get their collection run; omem's own use is kept day by day.
   try {
-    const data = await import("../../../data/metrics.ts");
+    const data = await import("../../../context/metrics/metrics.ts");
     await data.collectDue(app);
     // Where each line stands (channels/listen-assist.ts), and once a day one card with their next steps (items/lines.ts).
     await (await import("../../../channels/listen-assist.ts")).assistDue(app);
     // Shared lines (items/shared-lines.ts): the same matter kept in someone's own space goes onto its line, and each line's new changes go to its people by what they care about.
-    try { await (await import("../../../items/shared-lines.ts")).sharedLinesDue(app); } catch (e) { console.warn(`[omem] 共同的线：${(e as Error).message}`); }
+    try { await (await import("../../../context/items/members/shared-lines.ts")).sharedLinesDue(app); } catch (e) { console.warn(`[omem] 共同的线：${(e as Error).message}`); }
     // With 今天 on (items/today.ts) the next steps go on its morning card instead of a card of their own.
-    await (await import("../../../items/today.ts")).morningDue(app);
+    await (await import("../../../context/items/today.ts")).morningDue(app);
     // Lines that look done go into 观察 without a question; watched ones past their window end by themselves (items/lifecycle.ts).
-    (await import("../../../items/lifecycle.ts")).lineLifecycleDue(app);
-    (await import("../../../data/omem-usage.ts")).snapshotOmemUsage(app);
+    (await import("../../../context/items/changes/lifecycle.ts")).lineLifecycleDue(app);
+    (await import("../../../context/metrics/omem-usage.ts")).snapshotOmemUsage(app);
   } catch (e) {
     console.warn(`[omem] 指标：${(e as Error).message}`);
   }
@@ -230,9 +230,9 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   // The sweep reads answers a day old, one stretch at a time (agents/outcome-review.ts).
   try { (await import("../../../agents/outcome-review.ts")).scheduleOutcomeReview(app); } catch (e) { console.warn("[omem] 回扫回答排队失败：", (e as Error).message); }
   // What the sweep and settled items nominated is written in batches by the Wiki roles (wiki/distill.ts).
-  try { await (await import("../../../wiki/distill.ts")).scheduleDistill(app); } catch (e) { console.warn("[omem] 沉淀提名排队失败：", (e as Error).message); }
+  try { await (await import("../../../context/wiki/distill.ts")).scheduleDistill(app); } catch (e) { console.warn("[omem] 沉淀提名排队失败：", (e as Error).message); }
   // Work files written before results and process records were told apart: filed once (sources/work.ts).
-  try { (await import("../../../sources/work.ts")).fileWorkRecordsOnce(app, (await import("../../../wiki/distill.ts")).backlogStarted(app, "files")); } catch (e) { console.warn("[omem] 工作文件归类失败：", (e as Error).message); }
+  try { (await import("../../../context/sources/work.ts")).fileWorkRecordsOnce(app, (await import("../../../context/wiki/distill.ts")).backlogStarted(app, "files")); } catch (e) { console.warn("[omem] 工作文件归类失败：", (e as Error).message); }
   // 2. Watches and waits only need attention when new material arrived.
   const last = one<{ value: string }>(app.db, "select value from kv where key = 'heartbeat_at'")?.value ?? new Date(Date.now() - 86400_000).toISOString();
   const started = now();
@@ -381,7 +381,7 @@ export async function dream(ctx: RunContext) {
   const stockPairs = sameTopicPairs(app, stock.ids, 15).filter((p) => !seen.has([p.a.id, p.b.id].sort().join("|")));
   // What the 关注, the assistant's own items, the rules and the metrics showed since (agents/proactive.ts):
   // material for proposals to the owner, read against what the owner works on these weeks.
-  const { workStateBrief } = await import("../../../agents/work-state.ts");
+  const { workStateBrief } = await import("../../../context/work/work-state.ts");
   const proactive = (await import("../../../agents/proactive.ts")).dreamMaterial(app, since, workStateBrief(app, 1500));
   const relations = listSpaces(app).flatMap((s) => relatedSpaces(app, s.id).filter((r) => s.id < r.space).map((r) => `- ${s.id} ↔ ${r.space}${r.note ? `：${r.note}` : ""}`));
   const task = [
@@ -455,10 +455,10 @@ export async function brief(ctx: RunContext, readsSince: (app: App, since: strin
   const runs = all<{ id: string; kind: string; title: string; status: string }>(app.db, "select id, kind, title, status from runs where finished_at > ? and kind in ('code','wiki-plan','wiki-write','ingest') order by finished_at desc limit 30", since);
   const exploration = studyBrief(app, since, until);
   // What the owner is working on these weeks (work-state.ts): the brief prepares the next step of each line where it can.
-  const { workStateBrief } = await import("../../../agents/work-state.ts");
+  const { workStateBrief } = await import("../../../context/work/work-state.ts");
   const lines = workStateBrief(app, 4000);
   // With 今天 on, the brief is that card's first paragraph (items/today.ts attachBrief), not a notification of its own.
-  const { todayOn } = await import("../../../items/today-time.ts");
+  const { todayOn } = await import("../../../context/items/today-time.ts");
   const merged = todayOn(app);
   const task = [
     merged
@@ -486,7 +486,7 @@ export async function brief(ctx: RunContext, readsSince: (app: App, since: strin
   run(app.db, "insert into kv(key,value) values('brief_at', ?) on conflict(key) do update set value = excluded.value", until);
   if (!merged) return { summary: r.text.trim() };
   const text = replyOf(r).trim();
-  const { attachBrief, todayTitle } = await import("../../../items/today.ts");
+  const { attachBrief, todayTitle } = await import("../../../context/items/today.ts");
   const where = await attachBrief(app, text);
   // The morning's card was answered before the brief was done: it goes out as it did before 今天.
   if (where === "late" && text) notify(app, { title: `简报 · ${todayTitle(app).replace(/^今天 · /, "")}`, body: truncate(text, 1500), runId: ctx.run.id, agentInitiated: true });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
 import { one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionCounts, reopenQuestion, updateQuestion } from "../src/wiki/questions.ts";
+import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionCounts, reopenQuestion, updateQuestion } from "../src/context/wiki/questions.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
@@ -83,7 +83,7 @@ describe("Wiki question backlog selection and lapse", () => {
     run(app.db, "update wiki_questions set created_at = ? where id = ?", new Date(Date.now() - 5 * 86400_000).toISOString(), a1);
     reads(app, "p1", 3);
     app.config.wiki.questions.nightly = 2;
-    const { resolveNightly } = await import("../src/wiki/verify.ts");
+    const { resolveNightly } = await import("../src/context/wiki/verify.ts");
     const first = resolveNightly(app);
     expect(first).toMatchObject({ lapsed: 1, questions: 2 });
     expect(first.runs).toHaveLength(1);

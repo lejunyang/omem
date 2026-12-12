@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
-import { requireItem } from "../../items/access.ts";
+import { requireItem } from "../../context/items/access.ts";
 import { HttpError } from "../../core/util.ts";
 import { def } from "../../kernel/tools/registry.ts";
-import { changeSchema } from "../../items/change-step-store.ts";
+import { changeSchema } from "../../context/items/changes/change-step-store.ts";
 import { getRun } from "../../agents/runs.ts";
 import { flowItem, flowActor } from "../../context/items/tools/flow.ts";
 import { flowRefs } from "../../loops/designs/tools/objects.ts";

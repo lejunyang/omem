@@ -6,11 +6,11 @@ import { importLarkDocument, startRefresh } from "../src/channels/lark-docs.ts";
 import { clearWikiLocationCache, wikiChildren } from "../src/channels/lark-wiki.ts";
 import { all, FILL_WIKI_NODES, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { search } from "../src/search/search.ts";
-import { applyNodeLevels, levelCounts, levelOf, reviewNodeLevel, setAttention, setNodeLevel } from "../src/sources/attention.ts";
-import { catalog, catalogChanged, chainOf, sourcesUnder, treeChildren } from "../src/sources/catalog.ts";
-import { appendToSource, upsertSource } from "../src/sources/store.ts";
-import { writeWorkFile } from "../src/sources/work.ts";
+import { search } from "../src/context/search/search.ts";
+import { applyNodeLevels, levelCounts, levelOf, reviewNodeLevel, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";
+import { catalog, catalogChanged, chainOf, sourcesUnder, treeChildren } from "../src/context/sources/catalog.ts";
+import { appendToSource, upsertSource } from "../src/context/sources/store.ts";
+import { writeWorkFile } from "../src/context/sources/work.ts";
 import { testApp } from "./helpers.ts";
 
 const ORIGIN = "https://tenant.larkoffice.com";

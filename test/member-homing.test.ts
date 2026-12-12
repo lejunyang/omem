@@ -5,10 +5,10 @@ import { docCaptureOf, setDocCapture } from "../src/channels/lark-doc-filter.ts"
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { adoptPending, saveArchiveRule, sourceRoute } from "../src/sources/archive.ts";
+import { adoptPending, saveArchiveRule, sourceRoute } from "../src/context/sources/intake/archive.ts";
 import { sourceVisible } from "../src/auth/visibility.ts";
-import { memberHomingOn, sweepMemberHoming, teamSpacesFor } from "../src/sources/member-homing.ts";
-import { getSource, upsertSource } from "../src/sources/store.ts";
+import { memberHomingOn, sweepMemberHoming, teamSpacesFor } from "../src/context/sources/intake/member-homing.ts";
+import { getSource, upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

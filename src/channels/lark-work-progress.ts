@@ -6,7 +6,7 @@ import { truncate, webBase, webLink } from "../core/util.ts";
 import { getRun, type Run } from "../agents/runs.ts";
 import { findPeer, nodeId } from "../core/peers.ts";
 import { findThread } from "../agents/threads.ts";
-import { progressMessages, refreshWork, workInConversation, type AgentWork } from "../agents/agent-work.ts";
+import { progressMessages, refreshWork, workInConversation, type AgentWork } from "../context/work/agent-work.ts";
 import { buildCard, sendLark, updateLarkCard } from "./lark-send.ts";
 
 /**

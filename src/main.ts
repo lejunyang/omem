@@ -1,9 +1,9 @@
-import { scheduleAsksBackfill } from "./search/asks-backfill.ts";
+import { scheduleAsksBackfill } from "./context/search/asks/asks-backfill.ts";
 import { recordIncident, installIncidentHandlers } from "./core/incidents.ts";
 import "./agents/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./agents/outcome-review.ts";
-import "./wiki/distill.ts";
+import "./context/wiki/distill.ts";
 import "./evals/run.ts";
 import { learningTick, scheduleMemoryOrganize, scheduleMemoryReview, scheduleNoteReview, itemDigestDue, sweepItems } from "./agents/jobs.ts";
 import { addRunEvent, createRun, listRuns, startWorker } from "./agents/runs.ts";
@@ -13,14 +13,14 @@ import { App } from "./core/app.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./core/scheduler.ts";
 import { backupOnly } from "./core/node-mode.ts";
 import { useProcessZone } from "./core/util.ts";
-import { runCoverage } from "./wiki/coverage.ts";
+import { runCoverage } from "./context/wiki/coverage.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
-import { embedPending, embedPendingMemories, embedPendingAsks } from "./search/embeddings.ts";
-import { readProcess } from "./search/read-process.ts";
+import { embedPending, embedPendingMemories, embedPendingAsks } from "./context/search/vectors/embeddings.ts";
+import { readProcess } from "./context/search/read-process.ts";
 import { startMemoryWatch } from "./core/memory-watch.ts";
 import { mark, startLoopMonitor } from "./core/loop-monitor.ts";
 import { startServer } from "./app/http/server.ts";
-import { syncWiki } from "./wiki/store.ts";
+import { syncWiki } from "./context/wiki/store.ts";
 
 registerScheduleKind("asks-backfill", (app, s) => { scheduleAsksBackfill(app, { spaceId: s.spaceId ?? undefined }); });
 registerScheduleKind("wiki-coverage", (app) => { runCoverage(app); });
@@ -34,11 +34,11 @@ registerScheduleKind("work-state", (app) => {
 });
 registerScheduleKind("dream", (app) => createRun(app, { kind: "dream", spaceId: "personal", title: "整理记忆与页面" }));
 // Fetch, sync the repositories whose baseline moved, refresh followed branches, expire overlays (sources/code-index.ts).
-registerScheduleKind("repo-sync", (app) => void import("./sources/code-index.ts").then((m) => m.repoSyncTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 同步代码仓库失败：${(e as Error).message}`); }));
+registerScheduleKind("repo-sync", (app) => void import("./context/sources/code/code-index.ts").then((m) => m.repoSyncTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 同步代码仓库失败：${(e as Error).message}`); }));
 
 registerScheduleKind("memory-review", (app) => scheduleMemoryReview(app));
 registerScheduleKind("note-review", (app) => scheduleNoteReview(app));
-registerScheduleKind("wiki-resolve", (app) => void import("./wiki/verify.ts").then((m) => m.resolveNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间处理 Wiki 未决问题失败：${(e as Error).message}`); }));
+registerScheduleKind("wiki-resolve", (app) => void import("./context/wiki/verify.ts").then((m) => m.resolveNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间处理 Wiki 未决问题失败：${(e as Error).message}`); }));
 registerScheduleKind("digest", (app) => import("./context/memory/digest.ts").then((m) => m.tickDigestJobs(app)));
 registerScheduleKind("memory-organize", (app) => scheduleMemoryOrganize(app));
 registerScheduleKind("item-sweep", (app) => {
@@ -47,7 +47,7 @@ registerScheduleKind("item-sweep", (app) => {
   void import("./agents/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); });
 });
 // What omem itself learned and changed since the last morning (insights/learning-digest.ts).
-registerScheduleKind("miss-scout", app => void import("./wiki/distill.ts").then(async m => {
+registerScheduleKind("miss-scout", app => void import("./context/wiki/distill.ts").then(async m => {
   m.queueLeads(app, true);
   await m.scheduleScout(app, Date.now(), { only: "miss-scout", force: true });
 }).catch(e => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 没搜到问题的核查排队失败", e); }));
@@ -70,7 +70,7 @@ registerScheduleKind("outcome-review", (app) => void import("./agents/outcome-re
 registerScheduleKind("rule", (app, s) => import("./rules/engine.ts").then((m) => m.fireScheduledRule(app, String((s.config as { ruleId?: string }).ruleId))));
 registerScheduleKind("learn", (app) => learningTick(app));
 registerScheduleKind("activity", (app) => {
-  import("./sources/activity.ts").then((m) => m.recordCodeActivity(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 记录代码活动失败：", e.message); });
+  import("./context/sources/activity.ts").then((m) => m.recordCodeActivity(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 记录代码活动失败：", e.message); });
 });
 registerScheduleKind("brief", (app) => createRun(app, { kind: "brief", spaceId: "personal", title: "简报" }));
 // The weekly report: the brief role on the week's material, written to a work file (agents/weekly-report.ts).
@@ -111,14 +111,14 @@ registerScheduleKind("lark-kb-discover", (app) => {
     .catch((e) => console.warn("[omem] 发现飞书知识库失败：", e.message));
 });
 // Material leaving the owner's personal space (sources/homing.ts): working files follow their item, new evidence is judged again.
-registerScheduleKind("quality-audit", (app) => void import("./quality/audit.ts").then((m) => m.scheduleAudit(app)).catch((e) => console.warn(`[omem] 抽检排队失败：${(e as Error).message}`)));
+registerScheduleKind("quality-audit", (app) => void import("./context/sources/quality/audit.ts").then((m) => m.scheduleAudit(app)).catch((e) => console.warn(`[omem] 抽检排队失败：${(e as Error).message}`)));
 registerScheduleKind("archive-sweep", (app) => {
-  import("./sources/homing.ts").then((m) => m.startSweep(app)).catch((e) => console.warn("[omem] 个人空间归位巡检失败：", e.message));
+  import("./context/sources/intake/homing.ts").then((m) => m.startSweep(app)).catch((e) => console.warn("[omem] 个人空间归位巡检失败：", e.message));
   // Members' documents from before filing into team spaces was on (sources/member-homing.ts): a bounded batch a night.
-  import("./sources/member-homing.ts").then((m) => m.sweepMemberHoming(app)).catch((e) => console.warn("[omem] 成员文档归入团队空间的巡检失败：", e.message));
+  import("./context/sources/intake/member-homing.ts").then((m) => m.sweepMemberHoming(app)).catch((e) => console.warn("[omem] 成员文档归入团队空间的巡检失败：", e.message));
 });
 registerScheduleKind("review-thread-sync", app => void import("./agents/review-sync.ts").then(m => m.refreshThreads(app)).catch(e => console.warn("[omem] 讨论同步失败", e)));
-registerScheduleKind("item-provider-sync", (app) => void import("./items/providers.ts").then(m => m.syncItemProviders(app)).catch(e => console.warn("[omem] 事项同步失败", e)));
+registerScheduleKind("item-provider-sync", (app) => void import("./context/items/providers.ts").then(m => m.syncItemProviders(app)).catch(e => console.warn("[omem] 事项同步失败", e)));
 registerScheduleKind("platform-sync", (app) => void import("./plugins/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 registerScheduleKind("lark-kb-read", (app) => {
   import("./channels/lark-knowledge.ts")
@@ -142,12 +142,12 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   for (const n of simplifyRoleCopies(app)) console.log(`[omem] 内置角色 ${n} 只多挂了技能或工具：改成叠加设置，以后跟着源码更新`);
   for (const s of listSpaces(app)) syncWiki(app, s.id);
   // Once: the old template's “还没查清” sections leave the pages for their open questions (wiki/migrate.ts).
-  (await import("./wiki/migrate.ts")).queueMigration(app);
+  (await import("./context/wiki/migrate.ts")).queueMigration(app);
   // Forms that put a space's Wiki questions to the owner are no longer sent: the ones still open are closed, their
   // questions stay on their pages (wiki/questions.ts). With a Feishu bot this waits until it is up, so the cards
   // already in the chat turn into closed records saying why.
   const retireWikiForms = async () => {
-    const r = (await import("./wiki/questions.ts")).retireQuestionAsks(app);
+    const r = (await import("./context/wiki/questions.ts")).retireQuestionAsks(app);
     if (r.asks || r.questions) console.log(`[omem] Wiki 未决问题不再发卡片问本人：关掉 ${r.asks} 张还开着的问题卡片，${r.questions} 个问题留在页面的未决问题清单里${r.restored ? `（其中 ${r.restored} 个从卡片补回）` : ""}`);
   };
   if (opts.background === false || !app.config.lark.enabled) await retireWikiForms();
@@ -156,7 +156,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   (await import("./core/pull-held.ts")).clearHeldSnapshots(app);
   {
     // repo-sync on for libraries that never ran it; overlays left from before they expired go now.
-    const ci = await import("./sources/code-index.ts");
+    const ci = await import("./context/sources/code/code-index.ts");
     if (ci.adoptRepoSyncDefault(app)) console.log("[omem] 打开了每小时同步代码仓库（之前关着、从没运行过）");
     void ci.expireOverlays(app).then((r) => r.dropped.length && console.log(`[omem] 清理了 ${r.dropped.length} 个过期的分支或交办索引`)).catch((e) => console.warn(`[omem] 清理分支索引失败：${(e as Error).message}`));
   }
@@ -198,7 +198,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   // Browsers others work in go through it (remote/browser-guard.ts); runs are given its address as they start.
   void import("./remote/browser-guard.ts").then((m) => m.startBrowserGuard());
   {
-    const { adoptPending, compactArchiveQueue } = await import("./sources/archive.ts");
+    const { adoptPending, compactArchiveQueue } = await import("./context/sources/intake/archive.ts");
     const n = compactArchiveQueue(app);
     if (n) console.log(`[omem] 合并了排队中的归属判断，取消 ${n} 个重复或已无事可做的任务`);
     // Waiting to be judged with no 整理 or 归属判断 run holding them (stored by a path that asked for no 整理, or before a restart).
@@ -313,7 +313,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     // CI of pushed work branches (agents/code-ci.ts): watches left from before a restart carry on.
     void import("./agents/code-ci.ts").then((m) => m.startCiWatch(app)).catch((e) => console.warn("[omem] 启动盯 CI 失败：", (e as Error).message));
     // Wiki pages whose originals changed are checked, and loose pages sorted into folders (src/wiki/upkeep.ts).
-    void import("./wiki/upkeep.ts").then((m) => m.startWikiUpkeep(app));
+    void import("./context/wiki/upkeep.ts").then((m) => m.startWikiUpkeep(app));
     // The agents' own skill folders (agents/agent-skills.ts): nothing while the takeover is off.
     {
       let last = 0;
@@ -358,13 +358,13 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       .then((m) => m.resumeRefresh(app))
       .catch((e) => console.warn("[omem] 继续重新读取飞书文档失败：", e.message));
     // Answers given before citations were counted count too (once).
-    import("./sources/cites.ts")
+    import("./context/sources/links/cites.ts")
       .then((m) => m.backfillCites(app))
       .catch((e) => console.warn("[omem] 统计材料被引用次数失败：", e.message));
     // Citations written before anchors existed get theirs, once, in slices; one cut short by a restart
     // continues (sources/cite-backfill.ts). A minute after start, when the start's own work has settled.
     setTimeout(() => {
-      import("./sources/cite-backfill.ts")
+      import("./context/sources/links/cite-backfill.ts")
         .then((m) => { if (m.resumeCiteBackfill(app)) console.log("[omem] 开始（或继续）为已有材料补建引用锚"); })
         .catch((e) => console.warn("[omem] 补建引用锚失败：", e.message));
     }, 60_000).unref();
@@ -402,15 +402,15 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     // Prompt texts no turn has used for a while (agents/prompt-log.ts).
     setInterval(() => {
       void import("./agents/prompt-log.ts").then((m) => m.prunePromptLog(app)).catch((e) => console.warn("[omem] 清理提示词原文失败：", (e as Error).message));
-      void import("./search/search-log.ts").then((m) => m.pruneSearchLog(app)).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
+      void import("./context/search/search-log.ts").then((m) => m.pruneSearchLog(app)).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
       void import("./loops/chat/pair/pair-notes.ts").then(m => m.prunePairNotes(app)).catch(e => console.warn("[omem] 清理 Pair 记录失败：", (e as Error).message));
     }, 3600_000).unref();
     // The vector change log keeps its recent part (search/vectors.ts).
     setInterval(() => {
-      void import("./search/vectors.ts").then((m) => m.pruneVectorLog(app)).catch((e) => console.warn("[omem] 清理向量变更记录失败：", (e as Error).message));
+      void import("./context/search/vectors/vectors.ts").then((m) => m.pruneVectorLog(app)).catch((e) => console.warn("[omem] 清理向量变更记录失败：", (e as Error).message));
     }, 3600_000).unref();
     // Rebuild question/tag FTS rows after an upgrade, independently of the vector provider.
-    void import("./search/asks-index.ts").then((m) => {
+    void import("./context/search/asks/asks-index.ts").then((m) => {
       const step = () => {
         try {
           if (m.rebuildAsksIndexBatch(app) > 0) setTimeout(step, 1000).unref();
@@ -422,7 +422,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       setTimeout(step, 3000).unref();
     });
     // Vectors stored as float32 values are stored packed, a small batch a second, until none are left (search/vectors.ts).
-    void import("./search/vectors.ts").then((m) => {
+    void import("./context/search/vectors/vectors.ts").then((m) => {
       const step = () => {
         try {
           if (m.packStoredVectors(app) > 0) setTimeout(step, 1000).unref();

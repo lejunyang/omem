@@ -5,7 +5,7 @@ import { HttpError } from "../../../core/util.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { executionSchema, validateExecution } from "../../../agents/execution.ts";
 import { policyScope } from "../../../agents/ai-policy.ts";
-import { getItem } from "../../../items/store.ts";
+import { getItem } from "../../../context/items/store.ts";
 import { OWNER } from "../../../core/users.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";
 import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";

@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { ensureAutoFollow } from "./auto-follow.ts";
-import type { AgentWork } from "./agent-work.ts";
+import type { AgentWork } from "../context/work/agent-work.ts";
 import { handOwnerTasksToFollow, updateTask } from "./code-tasks.ts";
 import { getRun, runUser } from "./runs.ts";
 import { getThread } from "./threads.ts";

@@ -10,7 +10,7 @@ import { fittingSkills, skillCandidates, skillTally } from "../src/agents/replay
 import { findSkill, saveAgentSpec, saveSkill, readSkill, skillEditedByOwner } from "../src/agents/specs.ts";
 import { createProposal, expireProposals } from "../src/agents/proposals.ts";
 import { profileDetail } from "../src/context/profiles/profiles.ts";
-import { setEmbedderForTests } from "../src/search/embeddings.ts";
+import { setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
 import { visibleLines, visibleMemories, type RunView } from "../src/agents/replay-view.ts";
 import { createRun, getRun, listRuns, runEvents, waitForRun } from "../src/agents/runs.ts";
 import { addMessage, ensureConversation } from "../src/agents/threads.ts";
@@ -18,8 +18,8 @@ import { callTool } from "../src/agents/tools.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { remember, retract, supersede } from "../src/context/memory/store.ts";
-import { setAttention } from "../src/sources/attention.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { setAttention } from "../src/context/sources/intake/attention.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { fakeEmbedder, readyHome, testApp as makeTestApp } from "./helpers.ts";
 
 // These tests exercise file writes and adoption without creating library Git history.
@@ -361,7 +361,7 @@ describe("replay end to end over ACP: both arms read only, the judge in both ord
   );
   const { boot } = await import("../src/main.ts");
   const { ask } = await import("../src/agents/jobs.ts");
-  const { importText } = await import("../src/sources/import.ts");
+  const { importText } = await import("../src/context/sources/import.ts");
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   cleanupApps.push(app);
   afterAll(async () => { await server.close(); });

@@ -6,7 +6,7 @@ import type { AgentProfile } from "../core/config.ts";
 import { one, run } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../core/util.ts";
-import { canonicalSourceId } from "../sources/duplicates.ts";
+import { canonicalSourceId } from "../context/sources/links/duplicates.ts";
 import { armTask, checkArm, childRun, finishChild, removeLater, sameFamily, type ArmCheck, type Question } from "../agents/replay.ts";
 import type { RunView } from "../agents/replay-view.ts";
 import { runRole } from "../agents/runner.ts";

@@ -6,10 +6,10 @@ import { createSpace } from "../src/core/spaces.ts";
 import { now } from "../src/core/util.ts";
 import { markReviewed } from "../src/context/memory/quality.ts";
 import { remember } from "../src/context/memory/store.ts";
-import { anchorHolder, citedForReview, holderAnchors } from "../src/sources/cite-anchors.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { pagesToCheck } from "../src/wiki/upkeep.ts";
-import { confirmPage, listPages, pageContext, staleDetail, writePage } from "../src/wiki/store.ts";
+import { anchorHolder, citedForReview, holderAnchors } from "../src/context/sources/links/cite-anchors.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { pagesToCheck } from "../src/context/wiki/upkeep.ts";
+import { confirmPage, listPages, pageContext, staleDetail, writePage } from "../src/context/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

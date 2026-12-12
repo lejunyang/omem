@@ -140,7 +140,7 @@ export function registerReportTestsTool() {
     }),
     handler: async (ctx, a) => {
       const art = await import("../../../agents/artifacts.ts");
-      const rt = await import("../../../items/req-tests.ts");
+      const rt = await import("../../../context/items/work/req-tests.ts");
       let runId: string;
       let roots: string[];
       let dirs: string[];

@@ -9,8 +9,8 @@ import type { PairScoutSettings, PairCheckSettings, PairWatchSettings } from "..
 import { run } from "../../../core/db.ts";
 import { now, truncate } from "../../../core/util.ts";
 import { recordIncident } from "../../../core/incidents.ts";
-import { isSearchAnswer, recordSearchCites } from "../../../search/search-log.ts";
-import { searchRun } from "../../../search/trace.ts";
+import { isSearchAnswer, recordSearchCites } from "../../../context/search/search-log.ts";
+import { searchRun } from "../../../context/search/trace.ts";
 import { addRunEvent, createRun, getRun, registerHandler, setRunOutput, trackAbort, waitForRun, type RunContext } from "../../../agents/runs.ts";
 import { releaseRun } from "../../../agents/capacity.ts";
 import { runRole } from "../../../agents/runner.ts";

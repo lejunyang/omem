@@ -2,7 +2,7 @@ import type { Command } from "commander";
 import { createRun, getRun } from "../../agents/runs.ts";
 import type { App } from "../../core/app.ts";
 import { getSpace } from "../../core/spaces.ts";
-import { listItems, upsertItem } from "../../items/store.ts";
+import { listItems, upsertItem } from "../../context/items/store.ts";
 import { listMemories } from "../../context/memory/store.ts";
 import type { CliRuntime } from "./runtime.ts";
 

@@ -5,7 +5,7 @@ import { sendLark, setLarkClient } from "../src/channels/lark-send.ts";
 import { notify } from "../src/core/notify.ts";
 import { run } from "../src/core/db.ts";
 import { createRun } from "../src/agents/runs.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

@@ -1,7 +1,7 @@
 import { spacesWithCapability } from "../../../auth/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { LEVELS, setNodeLevel, sourceNotes } from "../../../sources/attention.ts";
+import { LEVELS, setNodeLevel, sourceNotes } from "../intake/attention.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -9,8 +9,8 @@ import { hiddenSourceIds, sourceReadable } from "../../../auth/visibility.ts";
 import { can } from "../../../auth/permissions.ts";
 import { readerAccessNow } from "../../../auth/chat-readers.ts";
 import { canWrite, OWNER, scopeFor } from "../../../core/users.ts";
-import { getSource, listSourcePaths, readSource, resolveSourceUris, sourceOutline } from "../../../sources/store.ts";
-import { anchorsOf, anchorSummary, citeView, holderCiteList } from "../../../sources/cite-anchors.ts";
+import { getSource, listSourcePaths, readSource, resolveSourceUris, sourceOutline } from "../store.ts";
+import { anchorsOf, anchorSummary, citeView, holderCiteList } from "../links/cite-anchors.ts";
 import { parserList } from "../../../plugins/formats.ts";
 import { q, who, ownerOnly, formatScope } from "../../../kernel/http/request.ts";
 
@@ -20,7 +20,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     // `fold=1` (the web tree): ignored sources are counted apart, lone knowledge-base pages share one folder.
     const o = q(z.object({ space: z.string(), node: z.string().default(""), kind: z.string().optional(), level: z.enum(LEVELS).optional(), q: z.string().optional(), fold: z.string().optional() }), req.query);
     if (!(scopeFor(app, who(req), [o.space]) ?? [o.space]).includes(o.space)) throw new HttpError(403, `不能访问空间 ${o.space}`);
-    const { treeChildren } = await import("../../../sources/catalog.ts");
+    const { treeChildren } = await import("../catalog.ts");
     return treeChildren(app, o.space, o.node, { hiddenSources: hiddenSourceIds(app, who(req), o.space), kind: o.kind, level: o.level, q: o.q, fold: o.fold === "1" });
   });
   // A level for a whole folder of the catalog (and what arrives there later).
@@ -35,7 +35,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     ownerOnly(req);
     const b = q(z.object({ id: z.string().min(1).max(80), name: z.string().trim().min(1).max(80) }), req.body);
     if (!run(app.db, "update wiki_spaces set name = ? where id = ?", b.name, b.id).changes) throw new HttpError(404, "没有这个知识库");
-    const { catalogChanged } = await import("../../../sources/catalog.ts");
+    const { catalogChanged } = await import("../catalog.ts");
     catalogChanged(app, undefined, undefined, "知识库命名");
     return { ok: true };
   });
@@ -69,10 +69,10 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     return { holder: o.holder, cites: holderCiteList(app, o.holder, spacesWithCapability(app, who(req), "sources.view")) };
   });
   // Anchors for materials written before anchors existed (docs/v2/cite-anchors.md §13): what the last run did; run it (again).
-  server.get("/api/cite-anchors/backfill", async () => (await import("../../../sources/cite-backfill.ts")).citeBackfillReport(app));
+  server.get("/api/cite-anchors/backfill", async () => (await import("../links/cite-backfill.ts")).citeBackfillReport(app));
   server.post("/api/cite-anchors/backfill", async (req) => {
     const o = q(z.object({ fresh: z.boolean().optional() }), req.body ?? {});
-    const m = await import("../../../sources/cite-backfill.ts");
+    const m = await import("../links/cite-backfill.ts");
     const { started } = m.startCiteBackfill(app, o);
     return { started, ...m.citeBackfillReport(app) };
   });
@@ -115,20 +115,20 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
   server.get("/api/findings", async (req) => {
     const o = q(z.object({ item: z.string().optional(), source: z.string().optional(), chat: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).optional(), before: z.string().refine((v) => !Number.isNaN(Date.parse(v)), "before 要是 ISO 时间").optional() }), req.query);
     if (!o.item && !o.source && !o.chat) throw new HttpError(400, "给 item、source 或 chat 之一");
-    const { listFindings } = await import("../../../sources/findings.ts");
+    const { listFindings } = await import("../findings.ts");
     const user = who(req);
     const writable = retractableBy(user);
     return { findings: listFindings(app, user, { item: o.item, source: o.source, chat: o.chat, limit: o.limit ?? 50, before: o.before && new Date(o.before).toISOString() }).map((f) => ({ ...f, canRetract: writable([f.sourceId]) })) };
   });
   server.post("/api/findings/:id/retract", async (req) => {
     const b = q(z.object({ reason: z.string().trim().min(1).max(500) }), req.body);
-    const { retractFindingAs } = await import("../../../sources/findings.ts");
+    const { retractFindingAs } = await import("../findings.ts");
     await retractFindingAs(app, (req.params as { id: string }).id, who(req), b.reason);
     return { ok: true };
   });
   server.get("/api/profiles", async (req) => {
     const o = q(z.object({ subject: z.string().min(1) }), req.query);
-    const { readProfile } = await import("../../../sources/profiles.ts");
+    const { readProfile } = await import("../profiles.ts");
     const user = who(req);
     const writable = retractableBy(user);
     const p = readProfile(app, user, o.subject, { includeStale: true });
@@ -136,12 +136,12 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/profiles/person-of-page", async (req) => {
     const o = q(z.object({ page: z.string().min(1) }), req.query);
-    const { personOfPage } = await import("../../../sources/profiles.ts");
+    const { personOfPage } = await import("../profiles.ts");
     return { subject: personOfPage(app, o.page) };
   });
   server.post("/api/profile-facts/:id/retract", async (req) => {
     const b = q(z.object({ reason: z.string().trim().min(1).max(500) }), req.body);
-    const { retractProfileFactAs } = await import("../../../sources/profiles.ts");
+    const { retractProfileFactAs } = await import("../profiles.ts");
     retractProfileFactAs(app, (req.params as { id: string }).id, who(req), b.reason);
     return { ok: true };
   });

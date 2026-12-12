@@ -1,10 +1,10 @@
 import { missScoutCommand } from "../../cli-miss-scout.ts";
-import { generateWiki } from "../../wiki/generate.ts";
+import { generateWiki } from "../../context/wiki/generate.ts";
 import type { Command } from "commander";
 import type { PageBrief } from "../../agents/jobs.ts";
 import { createRun } from "../../agents/runs.ts";
 import { asksBackfillCommand } from "../../cli-asks.ts";
-import { listPages, readPage, syncWiki } from "../../wiki/store.ts";
+import { listPages, readPage, syncWiki } from "../../context/wiki/store.ts";
 import type { CliRuntime } from "./runtime.ts";
 
 export function wikiCommands(program: Command, { open, runJob }: CliRuntime) {
@@ -43,7 +43,7 @@ export function wikiCommands(program: Command, { open, runJob }: CliRuntime) {
     .command("move <space> <from> <to>")
     .description("移动或改名一页；整个目录写成 cases/ kb/cases/（旧路径的链接会自动指到新位置）")
     .action(async (sp, from, to) => {
-      const { movePages } = await import("../../wiki/store.ts");
+      const { movePages } = await import("../../context/wiki/store.ts");
       const r = movePages(open(), sp, [{ from, to }], { actor: "user" });
       console.log(`已移动 ${r.moved.length} 页，改了 ${r.linksFixed} 个页面里的链接。`);
     });
@@ -59,7 +59,7 @@ export function wikiCommands(program: Command, { open, runJob }: CliRuntime) {
     .description("把 Wiki 导出成普通 Markdown 目录（页面互链、材料引用改成仓库内相对链接，适合提交到仓库或在 GitHub 上看）")
     .option("--repo-root <dir>", "引用材料所在的仓库根目录（默认是空间关联的目录）")
     .action(async (sp, dir, o) => {
-      const { exportWiki } = await import("../../wiki/store.ts");
+      const { exportWiki } = await import("../../context/wiki/store.ts");
       const r = exportWiki(open(), sp, dir, { repoRoot: o.repoRoot });
       console.log(`已导出 ${r.pages} 页到 ${r.outDir}，${r.links} 处材料引用改成了相对链接。`);
     });

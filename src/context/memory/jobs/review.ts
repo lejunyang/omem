@@ -1,10 +1,10 @@
 import { firedBySchedule } from "../../../core/run-trigger.ts";
-import { noteReviewCandidates, NOTE_LABELS } from "../../../sources/attention.ts";
+import { noteReviewCandidates, NOTE_LABELS } from "../../sources/intake/attention.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { relatedIds } from "../../../core/spaces.ts";
 import { json, now, truncate } from "../../../core/util.ts";
-import { citeChanges, citeChangesText, citedForReview, type CiteChange } from "../../../sources/cite-anchors.ts";
+import { citeChanges, citeChangesText, citedForReview, type CiteChange } from "../../sources/links/cite-anchors.ts";
 import { runRole } from "../../../agents/runner.ts";
 import { createRun, listRuns, runUser, type RunContext } from "../../../agents/runs.ts";
 import { markReviewed, similarMemories, spacesWithUnreviewed, unreviewedMemories } from "../quality.ts";

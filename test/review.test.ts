@@ -14,7 +14,7 @@ import { answerAsk, listAsks } from "../src/agents/asks.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { all, run } from "../src/core/db.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { isSourceFile } from "../src/sources/chunk.ts";
+import { isSourceFile } from "../src/context/sources/chunk.ts";
 import { testApp } from "./helpers.ts";
 
 const metrics = (m: Partial<ReviewMetrics> = {}): ReviewMetrics => ({ "change.lines": 10, "change.codeLines": 10, "change.files": 1, "change.repos": 1, "change.paths": ["src/a.ts"], "change.checksPassed": true, "task.text": "改一下", ...m });

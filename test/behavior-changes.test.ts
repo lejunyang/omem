@@ -19,7 +19,7 @@ import { setLarkClient } from "../src/channels/lark-send.ts";
 import { findRule, saveRule } from "../src/rules/store.ts";
 import { behaviorChangeView, recentChanges, settleOldChanges, skillMarks } from "../src/agents/behavior-changes.ts";
 import { adoptDraftSkills, adoptPendingReviewSkills, applyProposal, createProposal } from "../src/agents/proposals.ts";
-import { pendingActions, pendingProfileProposals } from "../src/items/pending.ts";
+import { pendingActions, pendingProfileProposals } from "../src/context/items/pending.ts";
 import { all, run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { startServer } from "../src/app/http/server.ts";

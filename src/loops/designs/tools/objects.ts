@@ -2,7 +2,7 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { scopeFor, OWNER } from "../../../core/users.ts";
 import { one } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
-import { validateItemRefs } from "../../../items/evidence.ts";
+import { validateItemRefs } from "../../../context/items/work/evidence.ts";
 import { runThread } from "../../../kernel/tools/scope.ts";
 import { requireReadable } from "../../../auth/visibility.ts";
 import { getRun, runUser } from "../../../agents/runs.ts";

@@ -38,7 +38,7 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/insights/knowledge-gaps", async (req) => {
     const { normalizeFilters, insightFilters } = await import("../../loops/insights/insights.ts");
-    const { knowledgeGaps } = await import("../../wiki/miss-leads.ts");
+    const { knowledgeGaps } = await import("../../context/wiki/miss-leads.ts");
     const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
     return knowledgeGaps(app, { from: f.start, to: f.end, spaceId: f.space });
   });
@@ -62,13 +62,13 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     return reply.header("content-disposition", `attachment; filename="insights.${o.format}"`).type(o.format === "csv" ? "text/csv; charset=utf-8" : "text/markdown; charset=utf-8").send(exportInsights(app, who(req), o, o.format));
   });
   server.get("/api/quality", async () => {
-    const { qualityOverview } = await import("../../quality/audit.ts");
+    const { qualityOverview } = await import("../../context/sources/quality/audit.ts");
     const overview = qualityOverview(app);
-    const { catalog } = await import("../../sources/catalog.ts");
+    const { catalog } = await import("../../context/sources/catalog.ts");
     return { ...overview, recent: overview.recent.map((a) => ({ ...a, title: a.category === "level" ? (a.target.startsWith("level-source:") ? one<{ title: string }>(app.db, "select title from sources where id = ?", a.target.slice(13))?.title : catalog(app, a.spaceId).nodes.get(a.target.slice(11))?.title) : one<{ title: string }>(app.db, "select title from pages where space_id = ? and slug = ?", a.spaceId, a.target)?.title })) };
   });
   server.post("/api/quality/audit", async () => {
-    const { scheduleAudit } = await import("../../quality/audit.ts");
+    const { scheduleAudit } = await import("../../context/sources/quality/audit.ts");
     const active = one(app.db, "select 1 from runs where kind = 'quality-audit' and status in ('queued','running') limit 1");
     const queued = scheduleAudit(app);
     return queued ? { runId: queued.id } : { runId: null, reason: !app.config.quality.audit.enabled ? "disabled" : active ? "already under way" : "nothing to audit" };

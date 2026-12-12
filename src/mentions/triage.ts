@@ -11,7 +11,7 @@ import { loadRole, toolSections } from "../agents/runner.ts";
 import { listAgentSpecs } from "../agents/specs.ts";
 import { ownerContextParts } from "../agents/owner-now.ts";
 import { rulesNaming } from "../rules/store.ts";
-import { peopleChatsContext } from "../sources/run-context.ts";
+import { peopleChatsContext } from "../context/sources/run-context.ts";
 import type { MentionChannel, MentionMessage } from "./channel.ts";
 import { habitLine } from "./reply-learn.ts";
 import { casesText, nearCases, playbookOf } from "../channels/listen-cases.ts";
@@ -101,7 +101,7 @@ function itemLines(app: App, input: TriageInput, spaces: string[] | null) {
 /** One search over memories and Wiki pages: title and one line each. */
 async function hitLines(app: App, text: string, spaces: string[] | null) {
   try {
-    const { search } = await import("../search/search.ts");
+    const { search } = await import("../context/search/search.ts");
     const hits = await search(app, truncate(text, 300), { ...(spaces ? { spaces } : {}), types: ["memory", "page"], limit: LIMITS.hits });
     return hits.map((h) => `- [${h.type === "memory" ? "记忆" : "页面"}] ${truncate(h.title || h.path, 50)}：${truncate(h.snippet.replace(/\s+/g, " "), 90)}`);
   } catch (e) {

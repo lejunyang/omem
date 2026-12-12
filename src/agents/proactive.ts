@@ -4,8 +4,8 @@ import { json, localStamp, truncate } from "../core/util.ts";
 import { casesText, NOT_MEETING, type CaseLite } from "../channels/listen-cases.ts";
 import { listContexts, type ListenContext } from "../channels/listen.ts";
 import { OWNER } from "../core/users.ts";
-import { CASE_REASONS, creatorLabel } from "../items/auto-cases.ts";
-import { changeOf, describeChange, listMetrics, metricPoints, type Metric } from "../data/metrics.ts";
+import { CASE_REASONS, creatorLabel } from "../context/items/work/auto-cases.ts";
+import { changeOf, describeChange, listMetrics, metricPoints, type Metric } from "../context/metrics/metrics.ts";
 import { listRules, type Firing } from "../rules/store.ts";
 
 /**

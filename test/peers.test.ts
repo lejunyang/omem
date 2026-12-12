@@ -7,7 +7,7 @@ import { readyHome, sqliteOnly } from "./helpers.ts";
 import { addPeer, decodeInvite, findPeer, invite, localUrls, openPeerUi, peerJson, setPeerUrl } from "../src/core/peers.ts";
 import { cleanupFetched, fetchPeer, mergeLibrary } from "../src/core/pull.ts";
 import { remember, listMemories } from "../src/context/memory/store.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { all, openDb } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 

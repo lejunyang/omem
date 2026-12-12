@@ -9,12 +9,12 @@ import { createSpace } from "../src/core/spaces.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { listTaskTypes } from "../src/agents/task-types.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { researchTasks } from "../src/web/research.ts";
 import { reviewTask } from "../src/context/profiles/profile-jobs.ts";
-import { search } from "../src/search/search.ts";
-import * as readProcess from "../src/search/read-process.ts";
-import * as textIndex from "../src/search/text-index.ts";
+import { search } from "../src/context/search/search.ts";
+import * as readProcess from "../src/context/search/read-process.ts";
+import * as textIndex from "../src/context/search/text-index.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const fixture = () => { const app = testApp(); apps.push(app); return app; };
@@ -86,7 +86,7 @@ it("材料列表的组合筛选和更新时间排序返回对应材料", async (
   const app = fixture();
   const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "example:doc", title: "示例文档", text: "一行\n两行" });
   upsertSource(app, { spaceId: "personal", kind: "note", uri: "example:note", title: "另一份笔记", text: "笔记" });
-  const { listSources, listSourcePaths } = await import("../src/sources/store.ts");
+  const { listSources, listSourcePaths } = await import("../src/context/sources/store.ts");
   const result = listSources(app, { spaceId: "personal", kind: "doc", q: "示例", updatedSince: at, limit: 1 });
   expect(result.sources.map(s => s.id)).toEqual([doc.id]); expect(result.total).toBe(1);
   expect(listSourcePaths(app, { spaceId: "personal", kind: "doc", q: "示例" }).map(s => s.id)).toEqual([doc.id]);

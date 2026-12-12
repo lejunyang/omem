@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { prepareRun } from "../src/agents/runner.ts";
 import { revokeToolToken } from "../src/agents/tools.ts";
 import { agentProfileSchema, roleGroups, roleNames } from "../src/core/config.ts";
-import { ITEM_ROLE, itemRoleTools } from "../src/items/item-role.ts";
+import { ITEM_ROLE, itemRoleTools } from "../src/context/items/item-role.ts";
 import { testApp } from "./helpers.ts";
 
 /** 事项收尾 is part of item-follow: one role for an item's background upkeep, its parts chosen by the run's kind. */

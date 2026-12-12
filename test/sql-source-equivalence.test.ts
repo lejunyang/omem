@@ -44,9 +44,9 @@ const cases: Case[] = [
  { file: "src/loops/insights/learning-digest.ts", needle: "select w.space_id, w.slug", before: "select w.space_id,w.slug,not exists(select 1 from page_writes e where e.space_id=w.space_id and e.slug=w.slug and e.at<?) first,p.title from page_writes w left join pages p on p.id=w.space_id||'/'||w.slug where w.actor='agent' and w.at>=? and w.at<? group by w.space_id,w.slug order by max(w.at) desc", seed: "insert into pages values('s/a','Page A'); insert into page_writes values('s','a','2026-01','agent'),('s','a','2026-02','agent'),('s','b','2026-03','agent')", params: ["2026", "2026", "2027"] },
  { file: "src/agents/front-desk.ts", needle: "with recursive tree(id)", before: "with recursive tree(id) as (values(?) union select r.id from tree join runs r on r.parent_id=tree.id union select r.id from tree cross join runs r indexed by runs_continue_from on json_extract(r.input,'$.continueFrom')=+tree.id) select status from tree join runs using(id) where tree.id!=?", seed: `insert into runs(id,status,parent_id,input) values('r','running',null,'{}'),('a','done','r','{}'),('b','failed',null,'{"continueFrom":"r"}'),('c','queued','a','{"continueFrom":"b"}'),('other','done',null,'{}')`, params: ["r", "r"], unordered: true },
  { file: "src/plugins/notifier.ts", needle: "as \"grant\"", before: "select json_extract(context,'$.expiresAt') at,json_extract(context,'$.operationGrant.expiresAt') as 'grant' from asks where id=?", seed: `insert into asks values('a','{"expiresAt":"2026","operationGrant":{"expiresAt":10}}')`, params: ["a"] },
- { file: "src/wiki/corrections.ts", needle: "select wrong,", before: "select wrong,right from page_corrections where space_id=? order by at desc,rowid desc limit 20", seed: "insert into page_corrections(id,space_id,wrong,right,at) values('a','s','before','after','2026'),('b','s','old','new','2026')", params: ["s"] },
- { file: "src/wiki/corrections.ts", needle: "insert into page_corrections", before: 'insert into page_corrections(id,space_id,slug,wrong,right,"by",at,pipeline,updated_at) values(?,?,?,?,?,?,?,?,?)', seed: "", params: ["a", "s", "p", "before", "after", "u", "2026", null, "2026"], write: "select * from page_corrections" },
- { file: "src/sources/duplicates.ts", needle: "update item_materials set ref", before: "update or ignore item_materials set ref=? where kind='source' and ref=?", seed: "insert into item_materials values(1,'a','source','old'),(2,'a','source','kept'),(3,'b','source','old'),(4,'b','run','old')", params: ["kept", "old"], afterParams: ["kept", "old", "kept"], write: "select * from item_materials order by id" },
+ { file: "src/context/wiki/corrections.ts", needle: "select wrong,", before: "select wrong,right from page_corrections where space_id=? order by at desc,rowid desc limit 20", seed: "insert into page_corrections(id,space_id,wrong,right,at) values('a','s','before','after','2026'),('b','s','old','new','2026')", params: ["s"] },
+ { file: "src/context/wiki/corrections.ts", needle: "insert into page_corrections", before: 'insert into page_corrections(id,space_id,slug,wrong,right,"by",at,pipeline,updated_at) values(?,?,?,?,?,?,?,?,?)', seed: "", params: ["a", "s", "p", "before", "after", "u", "2026", null, "2026"], write: "select * from page_corrections" },
+ { file: "src/context/sources/links/duplicates.ts", needle: "update item_materials set ref", before: "update or ignore item_materials set ref=? where kind='source' and ref=?", seed: "insert into item_materials values(1,'a','source','old'),(2,'a','source','kept'),(3,'b','source','old'),(4,'b','run','old')", params: ["kept", "old"], afterParams: ["kept", "old", "kept"], write: "select * from item_materials order by id" },
  { file: "src/agents/credential-confirm.ts", needle: "insert or replace into credential_run_grants", before: "insert or replace into credential_run_grants select ?,?,?,?,? where exists(select 1 from runs where id=? and status in ('running','queued'))", seed: "insert into runs(id,status) values('r','running'); insert into credential_run_grants values('r','u','h','k','x')", params: ["r", "u", "h", "k", "x", "r"], write: "select rowid,* from credential_run_grants" },
  { file: "src/loops/flows/delivery.ts", needle: "partition by run_id", before: "select distinct run_id from item_events where item_id=? and kind='git-push' and at>? and at<=? order by id desc limit 8", seed: "insert into item_events values(1,'i','git-push','2026-02','a'),(2,'i','git-push','2026-01','b'),(3,'i','git-push','2026-03','a'),(4,'i','git-push','2026-01','c'),(5,'i','other','2026-02','x'),(6,'i','git-push','2026-04',null),(7,'i','git-push','2026-05',null)", params: ["i", "2026", "2027"] },
  { file: "src/channels/lark-messages.ts", needle: "select m.*, coalesce(l.line", before: "select m.*,coalesce(l.line,case when m.source_id=? then m.line end) line from lark_messages m left join lark_message_lines l on l.message_id=m.message_id and l.source_id=? where (l.source_id is not null or m.source_id=?) and (coalesce(l.line,case when m.source_id=? then m.line end) is null or coalesce(l.line,case when m.source_id=? then m.line end) between ? and ?) order by m.create_ms,line", seed: "insert into lark_messages values('a','old',20,1),('b','s',2,1),('c','s',null,1); insert into lark_message_lines values('a','s',1)", params: ["s", "s", "s", "s", "s", 1, 30] },
@@ -55,7 +55,7 @@ const cases: Case[] = [
 ];
 describe("源 SQL SQLite 回归", () => {
  it.each([0,1])('引用合并的 stale 数字参数显式非零，flag=%s 时改前改后同结果', flag => {
-   const after=sourceSql('src/sources/duplicates.ts','update source_notes set source_id = ?');
+   const after=sourceSql('src/context/sources/links/duplicates.ts','update source_notes set source_id = ?');
    const before=after.replace('case when ? <> 0 then','case when ? then');
    const rows=[before,after].map(sql=>{
      const db=openSqliteFile(':memory:');
@@ -106,8 +106,8 @@ describe("源 SQL SQLite 回归", () => {
    } finally { db.close(); }
  });
  it("missCandidates 的分组列由 run 唯一决定，SQLite 改前改后同结果", async () => {
-   const { knowledgeQuery } = await import("../src/wiki/miss-leads.ts");
-   const after = sourceSql("src/wiki/miss-leads.ts", "recent as materialized");
+   const { knowledgeQuery } = await import("../src/context/wiki/miss-leads.ts");
+   const after = sourceSql("src/context/wiki/miss-leads.ts", "recent as materialized");
    const db = openDb(":memory:");
    try {
      sqliteFunction(db, "miss_knowledge_query", { deterministic: true }, v => knowledgeQuery(String(v)) ? 1 : 0);
@@ -120,7 +120,7 @@ describe("源 SQL SQLite 回归", () => {
    } finally { db.close(); }
  });
  it("itemRuns 聚合重复 scope，同一运行优先 item，SQLite 改前改后同结果", () => {
-   const source = readFileSync("src/items/places.ts","utf8");
+   const source = readFileSync("src/context/items/members/places.ts","utf8");
    const text = source.slice(source.indexOf("`select r.id, r.kind, r.title"));
    const template = text.slice(1,text.indexOf("`,"));
    const after = template.replace(/\$\{shared[^}]+\}/g,"coalesce(r.user_id, 'owner')=?").replace(/\$\{visible[^}]+\}/g,"").replace(/\$\{convs[^}]+\}/g,"''").replace(/\$\{chatIds[^}]+\}/g,"''");

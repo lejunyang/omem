@@ -5,8 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { migrations } from "../src/core/db.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
-import { importText } from "../src/sources/import.ts";
-import { purgeSource } from "../src/sources/store.ts";
+import { importText } from "../src/context/sources/import.ts";
+import { purgeSource } from "../src/context/sources/store.ts";
 import { openHome, pgMode } from "./helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "./db-backends.ts";
 

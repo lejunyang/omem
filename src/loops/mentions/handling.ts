@@ -12,9 +12,9 @@ import { mentionChannel, MENTION_FOLLOW_MS, type MentionChannel, type MentionInf
 import { localTime, PEOPLE_CHATS, type Triage } from "../../mentions/triage.ts";
 import { noteDraft, noteHandling, replyHabits, typicalReplyLength, wrongDrafts } from "../../mentions/reply-learn.ts";
 import { replyRest } from "../../mentions/reply-ladder.ts";
-import { itemLessons } from "../../items/auto.ts";
+import { itemLessons } from "../../context/items/work/auto.ts";
 import { problemLine, problemsOf, type Problem } from "../../channels/listen-problems.ts";
-import { peopleChatsContext } from "../../sources/run-context.ts";
+import { peopleChatsContext } from "../../context/sources/run-context.ts";
 import { mentionTitle, pointText } from "../../mentions/wording.ts";
 
 /**

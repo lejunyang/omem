@@ -2,8 +2,8 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { activeUser, findUser, listUsers, nameForOthers, OWNER, type User } from "../../core/users.ts";
 import { HttpError, webLink } from "../../core/util.ts";
-import { itemAccess } from "../../items/access.ts";
-import { getItem, type Item } from "../../items/store.ts";
+import { itemAccess } from "../../context/items/access.ts";
+import { getItem, type Item } from "../../context/items/store.ts";
 
 /**
  * Stages a named person does or lets start (docs/v2/flows.md “谁来承担”, docs/v2/team-work.md 5.2):

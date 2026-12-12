@@ -3,8 +3,8 @@ import { all, one } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { json, localStamp, truncate } from "../core/util.ts";
 import { OWNER_WORDS } from "../situations/awareness.ts";
-import { workStateBrief } from "./work-state.ts";
-import { personBrief } from "../sources/run-context.ts";
+import { workStateBrief } from "../context/work/work-state.ts";
+import { personBrief } from "../context/sources/run-context.ts";
 
 /**
  * What the owner is doing, as far as omem can see, for the runs that decide whether to tell them

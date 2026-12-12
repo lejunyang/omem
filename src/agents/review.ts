@@ -6,7 +6,7 @@ import { excluded } from "./capacity.ts";
 import { allProfiles, defaultReviewTiers, excludedReviewModelsSchema } from "../core/config.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { HttpError, newId, now } from "../core/util.ts";
-import { anchorHolder, dropReviewAnchors, findingHolder } from "../sources/cite-anchors.ts";
+import { anchorHolder, dropReviewAnchors, findingHolder } from "../context/sources/links/cite-anchors.ts";
 import { leafMatches } from "../rules/conditions.ts";
 import { isBuiltinRole } from "./builtin-roles.ts";
 import { findAgentSpec, listAgentSpecs } from "./specs.ts";

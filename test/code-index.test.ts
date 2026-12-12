@@ -8,13 +8,13 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { branchSpaceId, indexBranch, runOverlaySpaces, worktreeSpacesOf } from "../src/agents/worktree-index.ts";
 import { all, one, run as sql } from "../src/core/db.ts";
 import { createSpace, findSpace, getSpace, updateSpace } from "../src/core/spaces.ts";
-import { search } from "../src/search/search.ts";
-import { syncBaselineLocally } from "../src/sources/code-baseline.ts";
-import { adoptRepoSyncDefault, codeVersion, expireOverlays, OVERLAY_DAYS, refreshRepoSpaces } from "../src/sources/code-index.ts";
+import { search } from "../src/context/search/search.ts";
+import { syncBaselineLocally } from "../src/context/sources/code/code-baseline.ts";
+import { adoptRepoSyncDefault, codeVersion, expireOverlays, OVERLAY_DAYS, refreshRepoSpaces } from "../src/context/sources/code/code-index.ts";
 import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
 import { manifestSchema } from "../src/plugins/registry.ts";
-import { syncDirectoryLocally, syncDirectorySpace } from "../src/sources/import.ts";
-import { findSourceByUri, readSource, upsertSource } from "../src/sources/store.ts";
+import { syncDirectoryLocally, syncDirectorySpace } from "../src/context/sources/import.ts";
+import { findSourceByUri, readSource, upsertSource } from "../src/context/sources/store.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

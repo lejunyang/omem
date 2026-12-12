@@ -12,8 +12,8 @@ import { fileHistory } from "../../../src/core/git.ts";
 import { setAssist } from "../../../src/core/member-assist.ts";
 import { createSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, OWNER, personalSpaceId } from "../../../src/core/users.ts";
-import { contentVersion, recordChoice } from "../../../src/items/choices.ts";
-import { importText } from "../../../src/sources/import.ts";
+import { contentVersion, recordChoice } from "../../../src/context/items/choices.ts";
+import { importText } from "../../../src/context/sources/import.ts";
 import type { App } from "../../../src/core/app.ts";
 import { testApp } from "../../helpers.ts";
 

@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { prepareRun, runRole } from "../src/agents/runner.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { startAgentWork, refreshWork } from "../src/agents/agent-work.ts";
+import { startAgentWork, refreshWork } from "../src/context/work/agent-work.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { saveAgentSpec, saveSkill } from "../src/agents/specs.ts";
 import { createRun, getRun, runEvents, runUser } from "../src/agents/runs.ts";

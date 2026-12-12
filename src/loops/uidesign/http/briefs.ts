@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { accessibleSpaces, nameForOthers } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { findItem } from "../../../items/store.ts";
+import { findItem } from "../../../context/items/store.ts";
 // Loaded at startup: the briefs' ask handler must be there when a designer answers after a restart.
 import { listBriefs, readBrief, type UiBrief } from "../briefs.ts";
 

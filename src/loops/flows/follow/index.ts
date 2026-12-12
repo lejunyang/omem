@@ -4,26 +4,26 @@ import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
 import { accessibleSpaces, canWrite, nameForOthers, OWNER } from "../../../core/users.ts";
 import { notify } from "../../../core/notify.ts";
-import { mayRunRoutine, routineRunInput } from "../../../items/member-routine.ts";
+import { mayRunRoutine, routineRunInput } from "../../../context/items/members/member-routine.ts";
 import { decideScene } from "../../../core/decision-log.ts";
 import { createRun, getRun, registerHandler, setRunOutput, type Run } from "../../../agents/runs.ts";
 import { answerAsk, cancelAsk, createAsk, registerAskHandler } from "../../../agents/asks.ts";
-import { addItemEvent, getItem, isClosed, upsertItem, type Item } from "../../../items/store.ts";
-import { prepareMaterials, materialsBrief } from "../../../items/materials.ts";
-import { findReq } from "../../../items/requirements.ts";
+import { addItemEvent, getItem, isClosed, upsertItem, type Item } from "../../../context/items/store.ts";
+import { prepareMaterials, materialsBrief } from "../../../context/items/work/materials.ts";
+import { findReq } from "../../../context/items/work/requirements.ts";
 import { held, itemFlow, itemStages, type ItemFlow } from "../store.ts";
 import { sourceVisible } from "../../../auth/visibility.ts";
 import { itemFollowLane } from "../reconcile.ts";
-import { recordChange } from "../../../items/changes.ts";
-import { changeSchema, saveChangeSteps, settleUnqueuedSteps, stepBrief, stepsOf, stepViews } from "../../../items/change-step-store.ts";
+import { recordChange } from "../../../context/items/changes/changes.ts";
+import { changeSchema, saveChangeSteps, settleUnqueuedSteps, stepBrief, stepsOf, stepViews } from "../../../context/items/changes/change-step-store.ts";
 import { checkDueChangeSteps, queueChangeSteps } from "../takeover.ts";
 import { otherItemForEvidence, reopenForEvidence, withFollowEvidence } from "./evidence.ts";
-import { applyDeadline, decidedDeadline } from "../../../items/change-deadline.ts";
+import { applyDeadline, decidedDeadline } from "../../../context/items/changes/change-deadline.ts";
 import { syncItemContexts } from "../../../channels/listen-items.ts";
 import { extraFollowNote, followLimit } from "./budget.ts";
 import { commitFindings, findingsBrief, findingsMark, ingestWaitMs, newFindings, ownerSaid, type FollowFinding } from "./findings.ts";
-import { parseLineRef, readsOf, wasRead } from "../../../sources/findings.ts";
-import { validateItemRefs } from "../../../items/evidence.ts";
+import { parseLineRef, readsOf, wasRead } from "../../../context/sources/findings.ts";
+import { validateItemRefs } from "../../../context/items/work/evidence.ts";
 import { type Source, type Cursor, type Mate, type Batch, sourcesOf, type GroupCache, followAnchor, initFollow, followView, chatRows, matesFor, matesBrief, collect, commitParts, commitBatch, mayCite } from "./sources.ts";
 
 export { itemsFollowing, reconcileChatLines, followAnchor, initFollow, followView } from "./sources.ts";
@@ -540,9 +540,9 @@ registerHandler("item-follow", async (ctx) => {
   }
   const { runRole } = await import("../../../agents/runner.ts");
   try {
-    const { ITEM_ROLE, itemRoleTools, itemRunContext } = await import("../../../items/item-role.ts");
+    const { ITEM_ROLE, itemRoleTools, itemRunContext } = await import("../../../context/items/item-role.ts");
     // The chats and people of the item and of this batch, as on record (sources/run-context.ts), read as the item's person.
-    const { speakersOfLines, sendersOfFindings } = await import("../../../sources/run-context.ts");
+    const { speakersOfLines, sendersOfFindings } = await import("../../../context/sources/run-context.ts");
     const spaces = ctx.run.input.spaces as string[];
     const known = await itemRunContext(ctx.app, [id], item.userId, spaces, [...batch.parts.flatMap((p) => speakersOfLines(ctx.app, p.source, p.from, p.to, 4)), ...sendersOfFindings(ctx.app, batch.findings?.ids ?? [])]);
     const task = known ? `${String(ctx.run.input.task)}\n\n${known}` : String(ctx.run.input.task);

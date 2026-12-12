@@ -6,11 +6,11 @@ import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../src/agents
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { search } from "../src/search/search.ts";
+import { search } from "../src/context/search/search.ts";
 import {
   addSourceNote, applyAttentionRulesToExisting, levelCounts, levelOf, saveAttentionRule, selectSources, setAttention, sourceNotes,
-} from "../src/sources/attention.ts";
-import { upsertSource } from "../src/sources/store.ts";
+} from "../src/context/sources/intake/attention.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

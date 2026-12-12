@@ -12,7 +12,7 @@ import { syncSchema, roundReviewSchema, checkedBranchSync, roundReviewOf } from 
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { checkSupervisorBasis } from "../../../agents/supervisor-code.ts";
 import { latestRound } from "../../../agents/code-steer.ts";
-import { getItem } from "../../../items/store.ts";
+import { getItem } from "../../../context/items/store.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";
 
 export function registerCodeSteeringTools() {

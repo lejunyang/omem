@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { addLocalMaterials, materialsBrief } from "../src/items/materials.ts";
-import { findReq, ownerCorrections, recordReqStatus, reqDetail, reqTree, reqVersions, saveReqs, type ReqOp, type ReqWriter } from "../src/items/requirements.ts";
-import { upsertItem } from "../src/items/store.ts";
-import { search } from "../src/search/search.ts";
+import { addLocalMaterials, materialsBrief } from "../src/context/items/work/materials.ts";
+import { findReq, ownerCorrections, recordReqStatus, reqDetail, reqTree, reqVersions, saveReqs, type ReqOp, type ReqWriter } from "../src/context/items/work/requirements.ts";
+import { upsertItem } from "../src/context/items/store.ts";
+import { search } from "../src/context/search/search.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

@@ -2,13 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { dreamSince, dreamStockBatch } from "../../../src/agents/jobs.ts";
 import { createRun, __testHandlers } from "../../../src/agents/runs.ts";
 import { one, run } from "../../../src/core/db.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { loadRole } from "../../../src/agents/runner.ts";
 import * as runner from "../../../src/agents/runner.ts";
 import { studyBrief } from "../../../src/loops/studies/study-brief.ts";
 import { CATCH_UP_WITHIN_MS, catchUpSchedules, ensureDefaultSchedules, listSchedules, registerScheduleKind, upsertSchedule } from "../../../src/core/scheduler.ts";
 import { digestExperienceCount, digestMergeGroups, digestMergeText } from "../../../src/context/memory/digest-merge.ts";
-import { upsertSource } from "../../../src/sources/store.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const vec = (...xs: number[]) => {

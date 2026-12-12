@@ -14,8 +14,8 @@ import { translate, RULES, type Translation } from "../src/core/sql-dialect/inde
 import { tokenize, isCode, word, identifier } from "../src/core/sql-dialect/lexer.ts";
 import { findPostgres, withPostgres, PG_NOT_FOUND, errorKind, splitStatements, type PgInstance } from "./sql-pg-check.ts";
 import { inspectSchema, quoteName, type CheckSchema, type CheckTable } from "./sql-pg-schema.ts";
-import { knowledgeQuery } from "../src/wiki/miss-leads.ts";
-import { registerBrowserUrlFunctions } from "../src/search/browser-context-query.ts";
+import { knowledgeQuery } from "../src/context/wiki/miss-leads.ts";
+import { registerBrowserUrlFunctions } from "../src/context/search/browser/browser-context-query.ts";
 import { insertConsumers } from './sql-write-contracts.ts';
 import deferredMetadata from '../schema/postgres/deferred.json' with { type: 'json' };
 import { instrumentTriggerSql } from './sql-pg-trigger-audit.ts';

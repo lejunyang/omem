@@ -10,12 +10,12 @@ import { all, one, run } from "../src/core/db.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";
 import { setKey } from "../src/core/ai-keys.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
-import { itemEvents, upsertItem } from "../src/items/store.ts";
-import { addMaterials } from "../src/items/materials.ts";
+import { itemEvents, upsertItem } from "../src/context/items/store.ts";
+import { addMaterials } from "../src/context/items/work/materials.ts";
 import { setItemListening } from "../src/channels/listen-items.ts";
 import { finishFollow, followContexts, followView } from "../src/loops/flows/follow/index.ts";
-import { docReaderOf } from "../src/sources/doc-copies.ts";
-import { appendToSource, upsertSource } from "../src/sources/store.ts";
+import { docReaderOf } from "../src/context/sources/intake/doc-copies.ts";
+import { appendToSource, upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 /**

@@ -7,7 +7,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { setRunOutput } from "../src/agents/runs.ts";
 import { askCard } from "../src/channels/lark-asks.ts";
 import { run } from "../src/core/db.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { notify } from "../src/core/notify.ts";
 import { testApp } from "./helpers.ts";
 

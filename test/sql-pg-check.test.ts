@@ -118,7 +118,7 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
     expect(existsSync(dir)).toBe(false); expect(alive(pid)).toBe(false);
   }, 30000);
   it("应用查询形状函数与 JavaScript 实现相同，typeof 保留列类型", async () => {
-    const { knowledgeQuery } = await import("../src/wiki/miss-leads.ts");
+    const { knowledgeQuery } = await import("../src/context/wiki/miss-leads.ts");
     const queries = ["", " abc ", "h2o", "1234", "123，45", "abcdef1", "abcd", "ABCD", "这是知识问题", "\u{20000}问题说明", "src:a", "id:123", "订单号 123", "abc-123", "查那条消息", "具体知识问题", "message id: 42", "file name demo.txt", "打开 demo.md", "demo/file.vue", "退款流程", "....", "a12345b", "\u00a0退款流程\u00a0"];
     await withPostgres(tools!, async pg => {
       await pg.psql(readFileSync(resolve("src/core/sql-dialect/compat.sql"), "utf8"), true);

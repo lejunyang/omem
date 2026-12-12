@@ -3,8 +3,8 @@ import { all, one } from "../core/db.ts";
 import { accessibleSpaces } from "../core/users.ts";
 import { localStamp, sha256, truncate } from "../core/util.ts";
 import { playbookPath } from "../channels/listen-cases.ts";
-import { changeOf, describeChange, listMetrics } from "../data/metrics.ts";
-import { descendantIds } from "../items/tree.ts";
+import { changeOf, describeChange, listMetrics } from "../context/metrics/metrics.ts";
+import { descendantIds } from "../context/items/tree.ts";
 import type { itemFocus } from "./turn-context.ts";
 
 type Focus = ReturnType<typeof itemFocus>;

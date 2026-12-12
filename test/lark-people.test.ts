@@ -8,8 +8,8 @@ import { setLarkClient } from "../src/channels/lark-send.ts";
 import { one } from "../src/core/db.ts";
 import { withBot } from "../src/core/bot-context.ts";
 import { setLarkBotClient } from "../src/channels/lark-send.ts";
-import { search } from "../src/search/search.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { search } from "../src/context/search/search.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const A = "ou_" + "a".repeat(32);

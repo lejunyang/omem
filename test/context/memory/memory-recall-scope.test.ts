@@ -15,8 +15,8 @@ import { boot } from "../../../src/main.ts";
 import { ensureFolder, ownFolderNote } from "../../../src/context/memory/folders.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { markUsed, memoriesWithRecall, recallPurpose, recallStats, recordRecalls } from "../../../src/context/memory/recall-stats.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/search/embeddings.ts";
-import { readProcess, SearchTimeout } from "../../../src/search/read-process.ts";
+import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { readProcess, SearchTimeout } from "../../../src/context/search/read-process.ts";
 import { fakeEmbedder, testApp, readyHome } from "../../helpers.ts";
 
 type TestApp = ReturnType<typeof testApp>;

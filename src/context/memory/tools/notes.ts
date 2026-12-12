@@ -12,7 +12,7 @@ import { relatedIds } from "../../../core/spaces.ts";
 import { memoryProblems, provenance } from "./validation.ts";
 import { ownProfile, checkProfile } from "../../../kernel/tools/turn.ts";
 import { one, run } from "../../../core/db.ts";
-import { refreshAnchors } from "../../../sources/cite-anchors.ts";
+import { refreshAnchors } from "../../sources/links/cite-anchors.ts";
 
 export function registerMemoryTools() {
   def({

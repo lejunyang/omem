@@ -5,7 +5,7 @@ import { approvalStreak, reportDone, rungOf, setRung } from "../src/agents/appro
 import { onLarkReaction, recordLarkSent } from "../src/channels/lark-feedback.ts";
 import { handleCardAction } from "../src/channels/lark-actions.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { one, run } from "../src/core/db.ts";
 import { addNotificationSink, listNotifications, markPushed, notify, setNotificationCard } from "../src/core/notify.ts";
 import { handleNegativeNotification } from "../src/core/notify-reactions.ts";

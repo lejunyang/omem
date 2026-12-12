@@ -5,7 +5,7 @@ import { one } from "../../../core/db.ts";
 import { accessibleSpaces, canWrite, nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { can } from "../../../auth/permissions.ts";
-import { findItem } from "../../../items/store.ts";
+import { findItem } from "../../../context/items/store.ts";
 // Loaded at startup: the confirm card's handler must be there when someone confirms after a restart.
 import { confirmProto, deliveryPackage, dropProto, listProtos, readProto, withSceneLinks, type UiProto } from "../protos/index.ts";
 import { promoteProto, protoStages, recordStage, settleProtoPromotion } from "../protos/promote.ts";

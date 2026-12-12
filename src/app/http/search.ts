@@ -1,5 +1,5 @@
 import { spacesWithCapability } from "../../auth/capabilities.ts";
-import { presentHits } from "../../search/present.ts";
+import { presentHits } from "../../context/search/present.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { indexBranch } from "../../agents/worktree-index.ts";
@@ -7,8 +7,8 @@ import type { App } from "../../core/app.ts";
 import { spaceFamily } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
 import { hitFilter, visibleHits } from "../../auth/visibility.ts";
-import { browserContext, browserContextSchema } from "../../search/browser-context.ts";
-import { search } from "../../search/search.ts";
+import { browserContext, browserContextSchema } from "../../context/search/browser/browser-context.ts";
+import { search } from "../../context/search/search.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerSearchRoutes(server: FastifyInstance, app: App) {

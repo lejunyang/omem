@@ -3,11 +3,11 @@ import { all, one, run, tx } from "../../../core/db.ts";
 import { accessibleSpaces, canWrite } from "../../../core/users.ts";
 import { now, truncate } from "../../../core/util.ts";
 import { restrictedSourceFilter, sourceVisible } from "../../../auth/visibility.ts";
-import { chatFollowChoices, chatFollowStates, chatMaterials, mainMaterialCopy } from "../../../items/chat-follow-state.ts";
-import { addChange } from "../../../items/changes.ts";
-import { prepareMaterials } from "../../../items/materials.ts";
-import { addItemEvent, findItem, isClosed, type Item } from "../../../items/store.ts";
-import { descendantIds } from "../../../items/tree.ts";
+import { chatFollowChoices, chatFollowStates, chatMaterials, mainMaterialCopy } from "../../../context/items/work/chat-follow-state.ts";
+import { addChange } from "../../../context/items/changes/changes.ts";
+import { prepareMaterials } from "../../../context/items/work/materials.ts";
+import { addItemEvent, findItem, isClosed, type Item } from "../../../context/items/store.ts";
+import { descendantIds } from "../../../context/items/tree.ts";
 import { syncFollowGroups } from "../../../channels/listen-items.ts";
 import { initFollow } from "./index.ts";
 

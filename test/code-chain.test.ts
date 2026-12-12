@@ -5,7 +5,7 @@ import { codeQuestionAnswers } from "../src/agents/code-questions.ts";
 import { createThread } from "../src/agents/threads.ts";
 import { createRun, getRun, listRuns, runUser, setRunOutput } from "../src/agents/runs.ts";
 import { createUser } from "../src/core/users.ts";
-import { pendingView } from "../src/items/pending.ts";
+import { pendingView } from "../src/context/items/pending.ts";
 import { requestSplit } from "../src/agents/review-chain.ts";
 import { run } from "../src/core/db.ts";
 import { callTool } from "../src/agents/tools.ts";

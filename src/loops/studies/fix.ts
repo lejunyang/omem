@@ -3,7 +3,7 @@ import { all, run } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
 import { canWrite } from "../../core/users.ts";
 import { can } from "../../auth/permissions.ts";
-import { getItem } from "../../items/store.ts";
+import { getItem } from "../../context/items/store.ts";
 import { codeWork } from "../../agents/code-works.ts";
 import { queueCodeWork } from "../../agents/code-delegate.ts";
 import { fixExecutions, studyScope } from "./scope.ts";

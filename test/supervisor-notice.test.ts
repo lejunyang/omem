@@ -17,7 +17,7 @@ import { all, run } from "../src/core/db.ts";
 import { addNotificationSink, listNotifications, notificationHistory } from "../src/core/notify.ts";
 import { linkIdentity } from "../src/core/users.ts";
 import { zonedParts } from "../src/core/util.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 const BRIEF = "把退款回调改成异步。\n\n## 背景\n" + "回调现在同步等下游，超时会重复入账。".repeat(40);

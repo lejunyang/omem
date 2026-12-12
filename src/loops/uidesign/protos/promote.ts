@@ -104,7 +104,7 @@ function writeStage(app: App, p: UiProto, stage: ProtoStage, by: string, via: Pr
 }
 
 async function timeline(app: App, p: UiProto, r: ProtoStageRecord) {
-  const { addItemEvent, findItem } = await import("../../../items/store.ts");
+  const { addItemEvent, findItem } = await import("../../../context/items/store.ts");
   if (!findItem(app, p.itemId!)) return;
   addItemEvent(app, p.itemId!, "note", `原型「${p.title}」完成度：${recordText(app, r)}`, r.via === "person" ? "user" : "agent", [], r.runId);
 }
@@ -237,11 +237,11 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   let itemId: string | undefined;
   let contextItemId: string | undefined;
   if (p.itemId) {
-    const { findItem } = await import("../../../items/store.ts");
-    const { itemAccess } = await import("../../../items/access.ts");
+    const { findItem } = await import("../../../context/items/store.ts");
+    const { itemAccess } = await import("../../../context/items/access.ts");
     const item = findItem(app, p.itemId);
     if (item && itemAccess(app, a.userId, item, "write")) {
-      const { workItem } = await import("../../../items/materials.ts");
+      const { workItem } = await import("../../../context/items/work/materials.ts");
       ({ itemId, contextItemId } = workItem(app, p.itemId, [repo.id]));
     }
   }
@@ -269,7 +269,7 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   run(app.db, "update uidesign_protos set promote = ?, promote_run_id = ?, updated_at = ? where id = ?", JSON.stringify(promote), r.id, now(), p.id);
   const fresh = getProto(app, p.id);
   if (fresh.itemId) {
-    const { addItemEvent, findItem } = await import("../../../items/store.ts");
+    const { addItemEvent, findItem } = await import("../../../context/items/store.ts");
     if (findItem(app, fresh.itemId)) addItemEvent(app, fresh.itemId, "note", `原型「${fresh.title}」第 ${v.seq} 版开始转成正式代码：交办 ${r.id}，由${who(app, a.userId)}发起。`, "agent", [], r.id);
   }
   return { proto: fresh, runId: r.id, task };

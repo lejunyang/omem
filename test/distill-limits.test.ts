@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { distillLimitsSchema } from "../src/core/config.ts";
-import * as distill from "../src/wiki/distill.ts";
+import * as distill from "../src/context/wiki/distill.ts";
 import { testApp } from "./helpers.ts";
 
 describe("提名、核查与写作的批次上限", () => {

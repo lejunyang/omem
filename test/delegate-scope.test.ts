@@ -10,7 +10,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { OWNER } from "../src/core/users.ts";
 import { droppedFor, latestCodeWork } from "../src/loops/flows/objects.ts";
 import { listTasks, updateTask } from "../src/agents/code-tasks.ts";
-import { getItem, upsertItem } from "../src/items/store.ts";
+import { getItem, upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };

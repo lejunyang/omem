@@ -11,7 +11,7 @@ import { recordLarkSent } from "../src/channels/lark-feedback.ts";
 import { recordInteraction } from "../src/channels/lark-send.ts";
 import { listNotifications, notify } from "../src/core/notify.ts";
 import { run } from "../src/core/db.ts";
-import { addItemEvent, upsertItem } from "../src/items/store.ts";
+import { addItemEvent, upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 describe("unresolved quiet runs", () => {

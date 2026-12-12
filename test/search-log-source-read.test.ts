@@ -4,10 +4,10 @@ import { all, one, run } from "../src/core/db.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";
 import { readerAccess } from "../src/auth/chat-readers.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { beginSearchLog, recordSearch } from "../src/search/search-log.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { beginSearchLog, recordSearch } from "../src/context/search/search-log.ts";
 import { searchMisses } from "../src/loops/insights/search-funnel.ts";
-import { searchRun } from "../src/search/trace.ts";
+import { searchRun } from "../src/context/search/trace.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun } from "../src/agents/runs.ts";
 

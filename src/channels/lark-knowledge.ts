@@ -6,8 +6,8 @@ import { createSpace, findSpace, kindLabel, listSpaces, relatedSpaces } from "..
 import { HttpError, json, now, slugify } from "../core/util.ts";
 import { runRole } from "../agents/runner.ts";
 import { createRun, registerHandler } from "../agents/runs.ts";
-import { setNodeLevel } from "../sources/attention.ts";
-import { wikiNodesChanged } from "../sources/catalog.ts";
+import { setNodeLevel } from "../context/sources/intake/attention.ts";
+import { wikiNodesChanged } from "../context/sources/catalog.ts";
 import { asOwner, cliUser } from "./lark-auth.ts";
 import { larkCli } from "./lark-cli.ts";
 import { knowledgeOrigin } from "./lark-host.ts";

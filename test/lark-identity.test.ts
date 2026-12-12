@@ -11,7 +11,7 @@ import { setLarkBotClient } from "../src/channels/lark-send.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { createUser, resolveIdentity } from "../src/core/users.ts";
-import { sourceText, upsertSource } from "../src/sources/store.ts";
+import { sourceText, upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const CLI = "ou_" + "1".repeat(32);

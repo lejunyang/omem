@@ -14,7 +14,7 @@ import { cloudToolNames, loadConfig, saveConfig } from "../src/core/config.ts";
 import { expect, it, vi } from "vitest";
 import * as doubao from "../src/agents/doubao.ts";
 import * as capabilities from "../src/agents/capabilities.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { runBackend } from "../src/agents/dispatch.ts";
 import { prepareRun } from "../src/agents/runner.ts";
 import { addRunEvent, createRun, runEvents } from "../src/agents/runs.ts";

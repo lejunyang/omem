@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { all, one, run, tx } from "../src/core/db.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
 import { recordPrior, settleRereview } from "../src/agents/rereview.ts";
 import { setFindingDecision } from "../src/agents/review-fix.ts";

@@ -12,7 +12,7 @@ import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "./behav
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { expandTools } from "./tool-help.ts";
 import { OWNER, userName } from "../core/users.ts";
-import { contentVersion, fingerprint, mayPropose, recordChoice } from "../items/choices.ts";
+import { contentVersion, fingerprint, mayPropose, recordChoice } from "../context/items/choices.ts";
 
 /** A profile change as an object of the owner's choices: the profile, the kind and the title. */
 export const proposalTarget = (p: { target: string; kind: string; title: string }) => `${p.target}:${p.kind}:${fingerprint(p.title)}`;
@@ -390,7 +390,7 @@ export async function expireProposals(app: App, at = Date.now()) {
     soon, keepBelow,
   );
   // With 今天 on, the morning card lists them with the day each expires (items/today.ts profilePart).
-  const { todayOn } = await import("../items/today-time.ts");
+  const { todayOn } = await import("../context/items/today-time.ts");
   if (due.length && todayOn(app)) {
     const stamp = new Date(at).toISOString();
     for (const d of due) run(app.db, "update profile_proposals set expiry_notice_at = ? where id = ?", stamp, d.id);

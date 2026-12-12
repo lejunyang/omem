@@ -8,7 +8,7 @@ import { now } from "../../../src/core/util.ts";
 import { type ToolContext } from "../../../src/agents/tools.ts";
 import { answerAsk } from "../../../src/agents/asks.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";

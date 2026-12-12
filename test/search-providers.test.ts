@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
 import { manifestSchema } from "../src/plugins/registry.ts";
-import { searchProviderStatus } from "../src/search/providers.ts";
+import { searchProviderStatus } from "../src/context/search/providers.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { search } from "../src/search/search.ts";
-import { readProcess } from "../src/search/read-process.ts";
+import { search } from "../src/context/search/search.ts";
+import { readProcess } from "../src/context/search/read-process.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { createSpace, updateSpace } from "../src/core/spaces.ts";
@@ -12,10 +12,10 @@ import { setVisibility } from "../src/auth/visibility.ts";
 import { fedSearch, serviceAccount, setShares } from "../src/core/federation.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { passiveRecall } from "../src/context/memory/passive.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
-import { rerankStatus, setRerankerForTests } from "../src/search/rerank.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
+import { rerankStatus, setRerankerForTests } from "../src/context/search/rerank.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import type { Retriever, RetrievalRef } from "../src/plugins/types.ts";
 import { testApp, fakeEmbedder } from "./helpers.ts";
 

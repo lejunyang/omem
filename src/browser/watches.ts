@@ -6,7 +6,7 @@ import { isOwner } from "../auth/permissions.ts";
 import { getSpace } from "../core/spaces.ts";
 import { HttpError, newId, now, truncate } from "../core/util.ts";
 import { redactUrl } from "../remote/redact.ts";
-import { normalizeBrowserUrl } from "../search/browser-url.ts";
+import { normalizeBrowserUrl } from "../context/search/browser/browser-url.ts";
 import { deleteRule, findRule, saveRule } from "../rules/store.ts";
 import type { OmemFacts } from "../rules/types.ts";
 import type { BrowserWatchResult } from "./watch-results.ts";

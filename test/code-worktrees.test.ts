@@ -7,10 +7,10 @@ import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun 
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { dropWorktreeSpace, indexWorktree, setIndexSliceForTests, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../src/agents/worktree-index.ts";
-import { expireOverlays } from "../src/sources/code-index.ts";
+import { expireOverlays } from "../src/context/sources/code/code-index.ts";
 import { one, run as sql } from "../src/core/db.ts";
 import { createSpace, findSpace, listSpaces } from "../src/core/spaces.ts";
-import { search } from "../src/search/search.ts";
+import { search } from "../src/context/search/search.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

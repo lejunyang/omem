@@ -4,7 +4,7 @@ import { finishStage } from "../flows/plugins/gates.ts";
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
-import { getItem } from "../../items/store.ts";
+import { getItem } from "../../context/items/store.ts";
 import { describeStage } from "../flows/definitions.ts";
 import { answerAsk, getAsk, registerAskHandler } from "../../agents/asks.ts";
 import { artifactInbox, artifactsByIds, attachPath, attachText } from "../../agents/artifacts.ts";

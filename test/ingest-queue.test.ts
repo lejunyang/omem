@@ -5,7 +5,7 @@ import { __testHandlers, cancelRun, createRun, getRun, listRuns } from "../src/a
 import { createUser } from "../src/core/users.ts";
 import { run, one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { appendToSource, getSource, upsertSource } from "../src/sources/store.ts";
+import { appendToSource, getSource, upsertSource } from "../src/context/sources/store.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";
 import { testApp } from "./helpers.ts";
 

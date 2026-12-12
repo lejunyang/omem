@@ -4,7 +4,7 @@ import { getRun, waitForAnswerRun } from "../agents/runs.ts";
 import type { App } from "../core/app.ts";
 import { notify } from "../core/notify.ts";
 import { nameForOthers, OWNER } from "../core/users.ts";
-import { refExcerpt } from "../items/evidence.ts";
+import { refExcerpt } from "../context/items/work/evidence.ts";
 import { citationUrl, resolveCitations } from "./citations.ts";
 
 /**

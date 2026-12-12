@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { callTool } from "../src/agents/tools.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { itemEvents, listItems, upsertItem } from "../src/items/store.ts";
+import { itemEvents, listItems, upsertItem } from "../src/context/items/store.ts";
 import { createCard, dueCards, reviewCard } from "../src/loops/learn/cards.ts";
 import { listMemories, memoryHistory, remember, supersede } from "../src/context/memory/store.ts";
-import { search } from "../src/search/search.ts";
-import { importText } from "../src/sources/import.ts";
-import { appendToSource, deleteSource, markIngestedTo, readSource, upsertSource } from "../src/sources/store.ts";
-import { listPages, pageContext, readPage, writePage } from "../src/wiki/store.ts";
+import { search } from "../src/context/search/search.ts";
+import { importText } from "../src/context/sources/import.ts";
+import { appendToSource, deleteSource, markIngestedTo, readSource, upsertSource } from "../src/context/sources/store.ts";
+import { listPages, pageContext, readPage, writePage } from "../src/context/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
 describe("sources and search", () => {

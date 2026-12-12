@@ -3,7 +3,7 @@ import type { App } from "../core/app.ts";
 import { HttpError } from "../core/util.ts";
 import { findSpace } from "../core/spaces.ts";
 import { findUser, OWNER, updateUser } from "../core/users.ts";
-import { memberHomingByAccess, memberHomingOn, memberHomingWanted, teamSpacesFor } from "../sources/member-homing.ts";
+import { memberHomingByAccess, memberHomingOn, memberHomingWanted, teamSpacesFor } from "../context/sources/intake/member-homing.ts";
 import { larkCli } from "./lark-cli.ts";
 import { personalLibrary, wikiNode, type WikiNode } from "./lark-wiki.ts";
 

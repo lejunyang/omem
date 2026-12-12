@@ -4,19 +4,19 @@ import { getRun } from "../../agents/runs.ts";
 import { HttpError } from "../../core/util.ts";
 import { userName, nameForOthers, OWNER, scopeFor } from "../../core/users.ts";
 import { def } from "../../kernel/tools/registry.ts";
-import { ITEM_KINDS, upsertItem, addItemEvent, getItem, itemEvents } from "../../items/store.ts";
-import { NEXT_KINDS } from "../../items/line-schemas.ts";
-import { CHANGE_TYPES, addChange } from "../../items/changes.ts";
+import { ITEM_KINDS, upsertItem, addItemEvent, getItem, itemEvents } from "../../context/items/store.ts";
+import { NEXT_KINDS } from "../../context/items/work/line-schemas.ts";
+import { CHANGE_TYPES, addChange } from "../../context/items/changes/changes.ts";
 import { refs } from "../../kernel/tools/refs.ts";
-import { requireItem, itemAccess, writableParents, itemScope } from "../../items/access.ts";
+import { requireItem, itemAccess, writableParents, itemScope } from "../../context/items/access.ts";
 import { inScope, space, runThread } from "../../kernel/tools/scope.ts";
-import { validateItemRefs } from "../../items/evidence.ts";
+import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { all, one } from "../../core/db.ts";
-import { ancestorIds, MAX_DEPTH } from "../../items/tree.ts";
+import { ancestorIds, MAX_DEPTH } from "../../context/items/tree.ts";
 import { ownTurn, turnLine } from "../../kernel/tools/turn.ts";
 import { notOwnersBusiness } from "./lark.ts";
 import type { App } from "../../core/app.ts";
-import { citeText } from "../../sources/cite-anchors.ts";
+import { citeText } from "../../context/sources/links/cite-anchors.ts";
 import { can } from "../../auth/permissions.ts";
 
 /**
@@ -89,7 +89,7 @@ export function registerItemUpdateTool() {
         const r = forGroupMember(ctx, target, rest.source_refs ?? []);
         a = rest;
         if (r) {
-          const rf = await import("../../items/read-for.ts");
+          const rf = await import("../../context/items/members/read-for.ts");
           // A document read through someone else's copy is cited on their item by their own copy of it.
           const own = (refs?: string[]) => refs && rf.refsFor(ctx.app, r.user, refs);
           a = { ...a, ...(a.source_refs ? { source_refs: own(a.source_refs) } : {}), ...(a.why ? { why: a.why.replace(/src:[A-Za-z0-9_-]+(?:#L\d+(?:-L\d+)?)?/g, (x) => own([x])![0]) } : {}) };
@@ -127,7 +127,7 @@ export function registerItemUpdateTool() {
       if (a.source_refs_mode !== "remove") validateItemRefs(ctx.app, a.source_refs ?? [], ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
       // A 整理 may start a shared line (共同的线, items/shared-lines.ts sharedLinesTask) in a shared space where
       // several people push on one matter: the person it reads for is its 主人; the others join as their items go on it.
-      const people = await import("../../items/people.ts");
+      const people = await import("../../context/items/members/people.ts");
       const startsShared = onItsOwn && a.kind === "line" && !existing && !readFor && !!ctx.runId && getRun(ctx.app, ctx.runId).kind === "ingest" && people.isSharedSpace(ctx.app, spaceId);
       if (!existing && !startsShared) await notOwnersBusiness(ctx, a.source_refs ?? []);
       // Not the owner's own turn: a new item has to say why the owner would want it, and may start as a candidate (items/auto.ts).
@@ -147,21 +147,21 @@ export function registerItemUpdateTool() {
         inScope(ctx, p.spaceId, "上层事项", "items.edit");
         if (p.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能挂到本人自己的事项下");
       }
-      if (existing && a.parent) (await import("../../items/tree.ts")).checkParent(ctx.app, existing.id, a.parent);
+      if (existing && a.parent) (await import("../../context/items/tree.ts")).checkParent(ctx.app, existing.id, a.parent);
       if (existing?.status === "candidate" && onItsOwn && a.status)
         throw new HttpError(403, `「${existing.title}」是助手先自己跟着的事，转成正式事项或放下由宿主和本人定。可以记进展，不能改它的状态`);
       // The owner's own turn keeping or dropping an item the assistant made on its own is the owner's choice (items/auto-cases.ts).
-      const actor = existing && a.status && a.status !== existing.status && !onItsOwn && (await import("../../items/auto-cases.ts")).autoInfo(ctx.app, existing.id) ? "user" : ctx.actor;
-      let gate: import("../../items/auto.ts").GateVerdict | null = null;
+      const actor = existing && a.status && a.status !== existing.status && !onItsOwn && (await import("../../context/items/work/auto-cases.ts")).autoInfo(ctx.app, existing.id) ? "user" : ctx.actor;
+      let gate: import("../../context/items/work/auto.ts").GateVerdict | null = null;
       if (!existing && onItsOwn && !startsShared) {
-        const auto = await import("../../items/auto.ts");
+        const auto = await import("../../context/items/work/auto.ts");
         if (!a.why) throw new HttpError(400, "这件事不是本人这一轮要你建的：用 why 写一句本人为什么会要它（本人自己的话并带 src:/msg: 引用、它属于哪个「关注」或规则、或它服务本人近况里的哪条线）。说不出来就不要建，有价值的结论写进记忆或页面。");
         if (!a.follow) throw new HttpError(400, "还要用 follow 写清要跟的是什么：盯什么结果、出现什么信号算这件事完了。只写得出“留意一下”的不要建，有价值的结论写进记忆或页面。");
         validateItemRefs(ctx.app, auto.whyRefs(a.why), ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
         const same = auto.sameAutoItem(ctx.app, ctx.userId ?? OWNER, a.title ?? "");
         if (same?.candidate) return `同样的事助手已经自己跟着了：${same.id}「${same.title}」，不用再建。有新进展用 upsert_item(id) 记上。`;
         if (same) throw new HttpError(409, `本人最近不要过同样的事项（${same.id}「${same.title}」），不再建。真有新情况，写进记忆或在给本人的话里说`);
-        const { creatorOf } = await import("../../items/auto-cases.ts");
+        const { creatorOf } = await import("../../context/items/work/auto-cases.ts");
         gate = await auto.gateItem(ctx.app, { kind: a.kind ?? "todo", title: a.title ?? "", detail: a.detail, dueAt: a.due_at, remindAt: a.remind_at, why: a.why, follow: a.follow, step: a.my_step?.text, runId: ctx.runId, creator: creatorOf(ctx.app, ctx.runId), userId: ctx.userId ?? OWNER });
         if (gate.skip) return `没有建「${a.title ?? ""}」（${gate.how}）：看起来不是本人要亲自做、等或定的事，或者已经结束，或者说不清要跟什么。不要换个说法再建；有价值的结论写进记忆或页面，确实要本人知道的在给本人的话里说。`;
       }
@@ -194,7 +194,7 @@ export function registerItemUpdateTool() {
       );
       if (a.change_type) addChange(ctx.app, { itemId: item.id, type: a.change_type, summary: a.note!, origin: "owner", refs: a.source_refs, runId: ctx.runId });
       if (gate && a.why) {
-        const auto = await import("../../items/auto.ts");
+        const auto = await import("../../context/items/work/auto.ts");
         auto.markAuto(ctx.app, item.id, a.why, gate, ctx.runId, a.follow);
         // The one step the assistant offers to take: put to the owner once (items/lines.ts newNextSteps).
         if (myStep) auto.offerStep(ctx.app, item.id, myStep, ctx.runId);
@@ -202,7 +202,7 @@ export function registerItemUpdateTool() {
       // A shared line the 整理 started: the assistant's own until its 主人 keeps it (items/tentative.ts), and its 主人 on it.
       let sharedNote = "";
       if (startsShared) {
-        (await import("../../items/tentative.ts")).markTentative(ctx.app, item.id);
+        (await import("../../context/items/tentative.ts")).markTentative(ctx.app, item.id);
         addItemEvent(ctx.app, item.id, "note", `整理时建的共同的线：${a.why}`, "agent", [], ctx.runId ?? undefined);
         people.addPerson(ctx.app, item.id, item.userId, {}, "agent");
         sharedNote = `\n这是一条共同的线（主人：${nameForOthers(ctx.app, item.userId)}）。把各人在这件事上的事项用 parent=${item.id} 挂上来，挂上来的人自动成为跟进人。`;
@@ -210,21 +210,21 @@ export function registerItemUpdateTool() {
       // Hung under a line (or a requirement), or taken out: items/parent.ts checks the levels and folds its 关注.
       let parentLine = "";
       if (parent !== undefined && (parent ?? null) !== item.parentId) {
-        item = (await import("../../items/parent.ts")).setParent(ctx.app, item.id, parent, ctx.actor, ctx.runId ?? undefined);
+        item = (await import("../../context/items/parent.ts")).setParent(ctx.app, item.id, parent, ctx.actor, ctx.runId ?? undefined);
         const linked = !!parent && item.parentId !== parent;
         parentLine = implicit ? `\n已挂到《${implicit.title}》下，不属于它的话用 parent: null 移出。` : linked ? `\n它引用了只有${nameForOthers(ctx.app, item.userId)}读得到的材料，留在原处；共同的线 ${parent}「${getItem(ctx.app, parent!).title}」上登记了他也在跟。` : parent ? `\n归到 ${parent}「${getItem(ctx.app, parent).title}」下面${item.spaceId !== (existing?.spaceId ?? spaceId) ? `（移进了空间 ${item.spaceId}）` : ""}。` : "\n已从上层移出。";
       }
-      const { addMaterials, removeMaterials } = await import("../../items/materials.ts");
+      const { addMaterials, removeMaterials } = await import("../../context/items/work/materials.ts");
       const added = materialsAdd?.length ? await addMaterials(ctx.app, item.id, materialsAdd, ctx.userId ?? OWNER, !existing && !onItsOwn ? "user" : ctx.actor, ctx.runId ?? undefined) : [];
       const removed = materialsRemove?.length ? removeMaterials(ctx.app, item.id, materialsRemove, ctx.userId ?? OWNER, ctx.actor) : 0;
       const materialsLine = added.length || removed ? `\n材料：${added.length ? `加入 ${added.map((m) => `#${m.id} ${m.label}`).join("、")}` : ""}${added.length && removed ? "；" : ""}${removed ? `移除 ${removed} 项` : ""}` : "";
       // A problem worked through over several steps is worth keeping as a case (see roles/_common.md).
       const closedWithHistory = existing && item.status === "done" && existing.status !== "done" && itemEvents(ctx.app, item.id).length >= 4;
-      const { itemExpiry } = await import("../../items/expiry.ts");
+      const { itemExpiry } = await import("../../context/items/changes/expiry.ts");
       const expiry = existing ? null : itemExpiry(ctx.app, item);
-      const candidate = !existing && item.status === "candidate" ? `\n这件事先由助手自己跟着（${gate?.how ?? ""}）：不提醒、不进事项列表，也不问本人要不要；${(await import("../../items/auto.ts")).QUIET_DAYS} 天没有新动静就放下。有新进展用 upsert_item(id) 记上。给本人的话里不要说“已建事项、到时提醒”。${gate && myStep ? "你写的那一步会在明早的卡片上问本人一次。" : ""}` : gate && myStep ? "\n你写的那一步会在明早的卡片上问本人一次。" : "";
+      const candidate = !existing && item.status === "candidate" ? `\n这件事先由助手自己跟着（${gate?.how ?? ""}）：不提醒、不进事项列表，也不问本人要不要；${(await import("../../context/items/work/auto.ts")).QUIET_DAYS} 天没有新动静就放下。有新进展用 upsert_item(id) 记上。给本人的话里不要说“已建事项、到时提醒”。${gate && myStep ? "你写的那一步会在明早的卡片上问本人一次。" : ""}` : gate && myStep ? "\n你写的那一步会在明早的卡片上问本人一次。" : "";
       // For someone else: on the run's record, and in the one notice they get when the 整理 is done.
-      if (readFor && ctx.runId) (await import("../../items/read-for.ts")).recordReadFor(ctx.app, ctx.runId, { userId: readFor.user, itemId: item.id, title: item.title, created: !existing, status: item.status, refs: a.source_refs ?? [], via: readFor.via, ...(readFor.said ? { note: readFor.said } : {}) });
+      if (readFor && ctx.runId) (await import("../../context/items/members/read-for.ts")).recordReadFor(ctx.app, ctx.runId, { userId: readFor.user, itemId: item.id, title: item.title, created: !existing, status: item.status, refs: a.source_refs ?? [], via: readFor.via, ...(readFor.said ? { note: readFor.said } : {}) });
       const forWhom = readFor ? `（${nameForOthers(ctx.app, readFor.user)}的${item.status === "candidate" ? "" : "，宿主会在这次整理结束时告诉他"}）` : "";
       return `${existing ? "已更新" : "已创建"}${forWhom}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${sharedNote}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用材料），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
     },
@@ -270,12 +270,12 @@ export function registerReadItemTool() {
       const item = requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
       const readable = itemScope(ctx.app, ctx.userId ?? OWNER, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
       if (readable && !readable.includes(item.spaceId)) throw new HttpError(403, "不能读取该事项");
-      const { listWorkFiles } = await import("../../sources/work.ts");
+      const { listWorkFiles } = await import("../../context/sources/work.ts");
       const files = listWorkFiles(ctx.app, { item: item.id, spaces: readable, userId: ctx.userId ?? OWNER }).map((f) => ({ id: `src:${f.id}`, path: f.uri, title: f.title, updatedAt: f.updatedAt, expiresAt: f.expiresAt, lines: f.lines }));
-      const { materialViews } = await import("../../items/materials.ts");
+      const { materialViews } = await import("../../context/items/work/materials.ts");
       const materials = (await materialViews(ctx.app, item.id, ctx.userId ?? OWNER)).filter(m => !readable || (m.spaceId && readable.includes(m.spaceId))).map((m) => ({ id: m.id, kind: m.kind, ref: m.kind === "source" ? `src:${m.ref}` : m.ref, title: m.title, ...m.meta, hash: undefined, readable: m.readable, ...(m.changed ? { changedSinceAdded: true } : {}), ...(m.missing ? { missing: true } : {}) }));
       // Where the work goes on and what is running for it (items/places.ts).
-      const { itemPlaces, itemRuns } = await import("../../items/places.ts");
+      const { itemPlaces, itemRuns } = await import("../../context/items/members/places.ts");
       const places = (item.userId === (ctx.userId ?? OWNER) ? itemPlaces(ctx.app, item.id, ctx.userId ?? OWNER) : []).map(({ link: _, spaceId: __, ...p }) => ({ ...p, ref: p.kind === "source" ? `src:${p.ref}` : p.ref }));
       const runs = itemRuns(ctx.app, item.id, ctx.userId ?? OWNER, item.userId !== (ctx.userId ?? OWNER)).filter((r) => r.id !== ctx.runId);
       // Where it hangs and what hangs under it (items/tree.ts); a line's suggested next steps (items/lines.ts).

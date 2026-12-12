@@ -4,7 +4,7 @@ import type { App } from "../src/core/app.ts";
 import { run } from "../src/core/db.ts";
 import { createAsk } from "../src/agents/asks.ts";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { saveFlow } from "../src/loops/flows/definitions.ts";
 import { startFlow } from "../src/loops/flows/engine.ts";
 import { emitPluginSignal } from "../src/plugins/signals.ts";

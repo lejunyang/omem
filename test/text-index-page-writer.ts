@@ -2,8 +2,8 @@ import { parentPort, workerData } from "node:worker_threads";
 import type { App } from "../src/core/app.ts";
 import { PostgresDriver } from "../src/core/sql-driver/index.ts";
 import { sqlDriverDb, one, run, tx } from "../src/core/db.ts";
-import { PostgresTextSwitch } from "../src/search/postgres-text-switch.ts";
-import type { TextRecord } from "../src/search/text-index.ts";
+import { PostgresTextSwitch } from "../src/context/search/postgres/postgres-text-switch.ts";
+import type { TextRecord } from "../src/context/search/text-index.ts";
 const { connection, dir, parentPid, record } = workerData as { connection: { host: string; user: string; database: string }; dir: string; parentPid: number; record: TextRecord };
 const writer = new PostgresDriver({ dir, connection }), monitor = new PostgresDriver({ dir, connection });
 try {

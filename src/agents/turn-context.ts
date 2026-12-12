@@ -3,13 +3,13 @@ import { one } from "../core/db.ts";
 import type { RunContext } from "./runs.ts";
 import { contextOfConversation, itemContext } from "../channels/listen.ts";
 import { itemFlow, itemStages } from "../loops/flows/store.ts";
-import { candidatesAt, itemsAt, placesOfRun } from "../items/places.ts";
-import { canReadItem, findItem, getItem, isClosed, type Item } from "../items/store.ts";
-import { lineLike, rootOf } from "../items/tree.ts";
+import { candidatesAt, itemsAt, placesOfRun } from "../context/items/members/places.ts";
+import { canReadItem, findItem, getItem, isClosed, type Item } from "../context/items/store.ts";
+import { lineLike, rootOf } from "../context/items/tree.ts";
 import { addScope, scopeOf } from "./run-scope.ts";
 import type { Thread, ThreadMessage } from "./threads.ts";
 import { handlingText } from "../core/handling.ts";
-import { lineChoices } from "../items/choices.ts";
+import { lineChoices } from "../context/items/choices.ts";
 import { truncate } from "../core/util.ts";
 
 export type TurnContext = {

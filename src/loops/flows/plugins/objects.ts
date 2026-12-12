@@ -1,9 +1,9 @@
-import { itemAccess, requireItem } from "../../../items/access.ts";
+import { itemAccess, requireItem } from "../../../context/items/access.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { accessibleSpaces, canWrite, OWNER } from "../../../core/users.ts";
 import { HttpError, json, now, sha256 } from "../../../core/util.ts";
-import { addItemEvent, getItem, isClosed, type Item } from "../../../items/store.ts";
+import { addItemEvent, getItem, isClosed, type Item } from "../../../context/items/store.ts";
 import { pluginObjectKind, pluginObjectKinds, type RegisteredObject } from "../../../plugins/objects.ts";
 import { pluginContext } from "../../../plugins/blocks.ts";
 import type { PluginObjectAction, PluginObjectState } from "../../../plugins/types.ts";

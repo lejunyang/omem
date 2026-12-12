@@ -5,11 +5,11 @@ import { sendItemDigests, sweepItems } from "../src/agents/jobs.ts";
 import { createRun, getRun, listRuns, runUser } from "../src/agents/runs.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { applyBacklog, candidatesTask, digestBody, digestFor, dueItems, expireDue, expiringForReview, expiringTask, handledCandidates, itemExpiry, keepItem, LATER_DAYS, markChecked, markExpiryReviewed } from "../src/items/expiry.ts";
-import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/items/store.ts";
-import { chatOpenItems } from "../src/sources/profiles.ts";
-import { recordFinding, retractFindingAs, reviseFinding } from "../src/sources/findings.ts";
-import { markIngestRead, upsertSource } from "../src/sources/store.ts";
+import { applyBacklog, candidatesTask, digestBody, digestFor, dueItems, expireDue, expiringForReview, expiringTask, handledCandidates, itemExpiry, keepItem, LATER_DAYS, markChecked, markExpiryReviewed } from "../src/context/items/changes/expiry.ts";
+import { addItemEvent, getItem, itemEvents, upsertItem } from "../src/context/items/store.ts";
+import { chatOpenItems } from "../src/context/sources/profiles.ts";
+import { recordFinding, retractFindingAs, reviseFinding } from "../src/context/sources/findings.ts";
+import { markIngestRead, upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const DAY = 86_400_000;

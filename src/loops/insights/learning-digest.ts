@@ -4,7 +4,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../core/notify.ts";
 import { json, localStamp, now, truncate } from "../../core/util.ts";
-import { KIND_LABELS, LEAD_OUTCOMES, type NominationKind } from "../../wiki/distill.ts";
+import { KIND_LABELS, LEAD_OUTCOMES, type NominationKind } from "../../context/wiki/distill.ts";
 
 /**
  * 学到了什么 (schedule `learning-digest`, every morning): one notification to the owner on how omem itself

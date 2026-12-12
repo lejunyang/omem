@@ -11,7 +11,7 @@ import { HttpError } from "../../core/util.ts";
 import { can } from "../../auth/permissions.ts";
 import { readerAccessNow } from "../../auth/chat-readers.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
-import { getSource } from "../../sources/store.ts";
+import { getSource } from "../../context/sources/store.ts";
 import { categoryStatus } from "../../core/ai-keys.ts";
 import { registerLarkCaptureRoutes } from "../../adapters/channels/lark/http/capture.ts";
 import { q, who, ownerOnly } from "../../kernel/http/request.ts";
@@ -149,7 +149,7 @@ export function registerLarkKnowledgeRoutes(server: FastifyInstance, app: App) {
   server.get("/api/lark/kb", async (req) => {
     const o = q(z.object({ status: z.enum(["new", "proposed", "later", "mapped", "ignored", "gone", "all"]).optional() }), req.query ?? {});
     const k = await import("../../channels/lark-knowledge.ts");
-    const strays = await (await import("../../sources/kb-home.ts")).kbStrayCounts(app);
+    const strays = await (await import("../../context/sources/intake/kb-home.ts")).kbStrayCounts(app);
     return { ...k.knowledgeOverview(app), kbs: k.listKnowledgeBases(app, { status: o.status ?? "all" }).map((kb) => ({ ...kb, strays: strays.get(kb.id) ?? null })), origin: k.knowledgeOrigin(app) };
   });
   server.post("/api/lark/kb/discover", async (req) => {
@@ -203,18 +203,18 @@ export function registerLarkKnowledgeRoutes(server: FastifyInstance, app: App) {
   server.get("/api/lark/kb-home", async (req) => {
     ownerOnly(req);
     const o = q(z.object({ kb: z.string().max(80).optional() }), req.query ?? {});
-    const h = await import("../../sources/kb-home.ts");
+    const h = await import("../../context/sources/intake/kb-home.ts");
     return { ...(await h.rehomeKb(app, { kb: o.kb, dryRun: true })), dirs: h.listDirHomes(app) };
   });
   server.post("/api/lark/kb-home", async (req) => {
     ownerOnly(req);
     const b = q(z.object({ kb: z.string().max(80).optional(), dryRun: z.boolean().default(false) }), req.body ?? {});
-    return (await import("../../sources/kb-home.ts")).rehomeKb(app, b);
+    return (await import("../../context/sources/intake/kb-home.ts")).rehomeKb(app, b);
   });
   server.put("/api/lark/kb-home/dir", async (req) => {
     ownerOnly(req);
     const b = q(z.object({ token: z.string().min(1).max(80), space: z.string().max(80).nullable() }), req.body ?? {});
-    const h = await import("../../sources/kb-home.ts");
+    const h = await import("../../context/sources/intake/kb-home.ts");
     const dirs = h.setDirHome(app, b.token, b.space);
     // What is already read follows at once (the knowledge base's other strays with it).
     const kb = one<{ wiki_space_id: string | null }>(app.db, "select wiki_space_id from wiki_nodes where token = ?", b.token)?.wiki_space_id;

@@ -1,7 +1,7 @@
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { briefArgs, submitBrief } from "../briefs.ts";
 import { HttpError } from "../../../core/util.ts";
-import { requireItem } from "../../../items/access.ts";
+import { requireItem } from "../../../context/items/access.ts";
 import { OWNER } from "../../../core/users.ts";
 import { space, runThread, codeSpace } from "../../../kernel/tools/scope.ts";
 import { actingFor } from "../../../rules/acting.ts";

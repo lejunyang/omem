@@ -6,7 +6,7 @@ import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { historyPage, historyScan } from "../src/channels/lark-history.ts";
 import { backfillTick, backfillStatus, pollLark, requestBackfill, setSubscribed } from "../src/channels/lark-personal.ts";
 import { persistChatMessages, storeMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 
 const at = Date.now()-10*86400_000;
 const msg = (id:string, time=at):LarkMessage => ({message_id:id,chat_id:"oc_history",msg_type:"text",content:id,create_time:String(time),sender:{id:"ou_other",name:"小王"}});

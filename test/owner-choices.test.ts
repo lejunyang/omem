@@ -6,12 +6,12 @@ import { answerAsk, createAsk } from "../src/agents/asks.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { itemFocus } from "../src/agents/turn-context.ts";
 import { focusBlock } from "../src/agents/turn-focus.ts";
-import { defineMetric } from "../src/data/metrics.ts";
-import { choiceOn, fingerprint, mayPropose, recordChoice } from "../src/items/choices.ts";
-import { askLineEnd, mayAsk } from "../src/items/lifecycle.ts";
-import { dissolveLine, proposeLines } from "../src/items/lines.ts";
-import { decideCandidate, sameAutoItem } from "../src/items/auto.ts";
-import { getItem, upsertItem } from "../src/items/store.ts";
+import { defineMetric } from "../src/context/metrics/metrics.ts";
+import { choiceOn, fingerprint, mayPropose, recordChoice } from "../src/context/items/choices.ts";
+import { askLineEnd, mayAsk } from "../src/context/items/changes/lifecycle.ts";
+import { dissolveLine, proposeLines } from "../src/context/items/work/lines.ts";
+import { decideCandidate, sameAutoItem } from "../src/context/items/work/auto.ts";
+import { getItem, upsertItem } from "../src/context/items/store.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];
@@ -84,7 +84,7 @@ describe("本人取舍的统一记录", () => {
   it("复盘提的档案改动：说过不要的不再提，内容变了可以；以后再说的不进待处理", async () => {
     const app = fresh();
     const { createProposal, rejectProposal } = await import("../src/agents/proposals.ts");
-    const { pendingMetrics, pendingProfileProposals } = await import("../src/items/pending.ts");
+    const { pendingMetrics, pendingProfileProposals } = await import("../src/context/items/pending.ts");
     const input = { target: "assistant", kind: "prompt" as const, title: "回答先给结论", reason: "本人改过三次", content: { prompt: "先给结论。" }, runId: null };
     const id = createProposal(app, input);
     rejectProposal(app, id);

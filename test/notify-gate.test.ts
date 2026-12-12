@@ -16,7 +16,7 @@ describe("notify ignore rules", () => {
 
 import { ownerAlreadyHandled } from "../src/channels/notify-gate.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 
 describe("notify gate: owner already handled", () => {
   const line = (ms: number, who: string, text: string, id: string) => `[${new Date(ms).toISOString().slice(0, 16).replace("T", " ")}] ${who}: ${text} (${id})`;

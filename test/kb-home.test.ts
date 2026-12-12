@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { moveSource, sourceRoute } from "../src/sources/archive.ts";
-import { aliasTarget } from "../src/sources/duplicates.ts";
-import { kbHome, kbStrays, rehomeKb, setDirHome } from "../src/sources/kb-home.ts";
-import { getSource, upsertSource } from "../src/sources/store.ts";
-import { treeChildren } from "../src/sources/catalog.ts";
+import { moveSource, sourceRoute } from "../src/context/sources/intake/archive.ts";
+import { aliasTarget } from "../src/context/sources/links/duplicates.ts";
+import { kbHome, kbStrays, rehomeKb, setDirHome } from "../src/context/sources/intake/kb-home.ts";
+import { getSource, upsertSource } from "../src/context/sources/store.ts";
+import { treeChildren } from "../src/context/sources/catalog.ts";
 import { testApp } from "./helpers.ts";
 
 const ORIGIN = "https://tenant.larkoffice.com";

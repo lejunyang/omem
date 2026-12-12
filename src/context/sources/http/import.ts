@@ -1,4 +1,4 @@
-import { symbolRelations } from "../../../sources/callgraph.ts";
+import { symbolRelations } from "../code/callgraph.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,8 +7,8 @@ import { z } from "zod";
 import { scheduleIngest } from "../../../agents/jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { getSpace } from "../../../core/spaces.ts";
-import { importFile, importText, importUrl } from "../../../sources/import.ts";
-import { deleteSource } from "../../../sources/store.ts";
+import { importFile, importText, importUrl } from "../import.ts";
+import { deleteSource } from "../store.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
@@ -35,7 +35,7 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
   });
   // A clip from the browser extension's side panel (its 「选择」 page): screenshots as image originals, asked or kept as a note (sources/clips.ts).
   server.post("/api/clips", async (req) => {
-    const { clipSchema, saveClip } = await import("../../../sources/clips.ts");
+    const { clipSchema, saveClip } = await import("../intake/clips.ts");
     return saveClip(app, who(req), q(clipSchema, req.body));
   });
   server.post("/api/sources/upload", async (req) => {

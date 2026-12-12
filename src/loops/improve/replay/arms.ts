@@ -8,7 +8,7 @@ import { OWNER } from "../../../core/users.ts";
 import { now, truncate, localStamp } from "../../../core/util.ts";
 import { NOT_FOUND } from "../../../context/memory/gaps.ts";
 import { passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
-import { canonicalSourceId } from "../../../sources/duplicates.ts";
+import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
 import { READ_ONLY_TOOLS } from "../../../agents/peer-agent.ts";
 import { TIME_CUT_KINDS, visibleLines, visibleMemories, type RunView } from "../../../agents/replay-view.ts";
 import { lessonIdsForTask, runRole } from "../../../agents/runner.ts";

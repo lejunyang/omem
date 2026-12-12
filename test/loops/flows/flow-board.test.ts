@@ -5,7 +5,7 @@ import { testApp } from "../../helpers.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { ownerAction, reportStage, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { flowBoard, itemFlowSummaries } from "../../../src/loops/flows/http.ts";

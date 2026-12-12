@@ -4,8 +4,8 @@ import type { Notification, NotifyNeed } from "../core/notify.ts";
 import { resolveCitationsSync } from "./common.ts";
 import { citationUrl } from "./citations.ts";
 import { buildCard, cardText, uploadLark, type CardBlock, type CardButton } from "./lark-send.ts";
-import { refName } from "../items/evidence.ts";
-import { FEEDBACK } from "../items/notice.ts";
+import { refName } from "../context/items/work/evidence.ts";
+import { FEEDBACK } from "../context/items/notice.ts";
 import { truncate } from "../core/util.ts";
 import { mentionNotificationCard } from "./mention-card.ts";
 import { artifactPath, artifactsByIds } from "../agents/artifacts.ts";
@@ -160,7 +160,7 @@ export function flowProgressCard(app: App, n: Notification, images: CardImage[] 
   });
 }
 
-export { refName } from "../items/evidence.ts";
+export { refName } from "../context/items/work/evidence.ts";
 
 const CITED = /\[([^\]\n]*)\]\(((?:src|mem|msg):[^)\s]+)\)|(?<![\w/:.#(\[-])((?:src|mem|msg):[A-Za-z0-9_-]{6,}(?:#L\d+(?:-L?\d+)?)?)/g;
 /** A label that says nothing about what is cited: empty, a number, a footnote mark. */

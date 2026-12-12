@@ -9,7 +9,7 @@ import { truncate } from "../../../core/util.ts";
 import { setRunOutput, type Run } from "../../../agents/runs.ts";
 import type { WorktreeRef } from "../../../agents/worktree-index.ts";
 import { OWNER } from "../../../core/users.ts";
-import { linkRunToItem, workItem } from "../../../items/materials.ts";
+import { linkRunToItem, workItem } from "../../../context/items/work/materials.ts";
 import { worktreesOf, homeSpace, codeRepos } from "./worktrees.ts";
 
 export type CodeInput = {

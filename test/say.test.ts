@@ -13,7 +13,7 @@ import { setCotSdk } from "../src/channels/lark-cot.ts";
 import { setLarkBotClient } from "../src/channels/lark-send.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { boot } from "../src/main.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp, readyHome } from "./helpers.ts";
 
 const stamp = (at: number) => new Date(at).toISOString();

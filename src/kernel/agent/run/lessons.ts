@@ -7,10 +7,10 @@ import { all } from "../../../core/db.ts";
 import { OWNER, personalSpaceId } from "../../../core/users.ts";
 import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../../../agents/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
-import { askVectorMatches, memoryScore } from "../../../search/ask-vectors.ts";
-import { embeddingSpaces, embedQuery } from "../../../search/embeddings.ts";
+import { askVectorMatches, memoryScore } from "../../../context/search/asks/ask-vectors.ts";
+import { embeddingSpaces, embedQuery } from "../../../context/search/vectors/embeddings.ts";
 import { asOfContent, memoryWhere, type RunView } from "../../../agents/replay-view.ts";
-import { citeText } from "../../../sources/cite-anchors.ts";
+import { citeText } from "../../../context/sources/links/cite-anchors.ts";
 
 /**
  * Self-improvement loop: preferences the owner stated and lessons distilled by

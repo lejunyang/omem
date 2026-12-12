@@ -6,7 +6,7 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { runThread, space, inScope, writeSpace } from "../../../kernel/tools/scope.ts";
 import { getLongTask, longTaskInThread, startLongTaskSchema, startLongTask, changeLongTask } from "../../../agents/long-tasks.ts";
 import { OWNER, canWrite } from "../../../core/users.ts";
-import { itemAccess } from "../../../items/access.ts";
+import { itemAccess } from "../../../context/items/access.ts";
 import { findThread } from "../../../agents/threads.ts";
 import { longTaskText } from "../../../agents/supervisor-command.ts";
 import { ownTurn } from "../../../kernel/tools/turn.ts";

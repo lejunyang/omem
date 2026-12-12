@@ -8,8 +8,8 @@ import { addMember, createUser } from "../src/core/users.ts";
 import { saveRole } from "../src/auth/permissions.ts";
 import { trimTools } from "../src/auth/tools.ts";
 import { getMemory, remember } from "../src/context/memory/store.ts";
-import { readPage, writePage } from "../src/wiki/store.ts";
-import { draftOf, saveDraft } from "../src/wiki/verify.ts";
+import { readPage, writePage } from "../src/context/wiki/store.ts";
+import { draftOf, saveDraft } from "../src/context/wiki/verify.ts";
 
 function context(app = testApp()): ToolContext {
   return { app, runId: createRun(app, { kind: "agent", spaceId: "personal", title: "问法验证" }).id, spaceId: "personal", spaces: null, tools: null, actor: "user", userId: "owner" };

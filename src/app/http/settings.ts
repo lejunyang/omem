@@ -1,8 +1,8 @@
 import { groupsSchema, policySchema } from "../../core/ai-policy-schema.ts";
 import { policyBackends, policyUsage, validatePolicy } from "../../agents/ai-policy.ts";
 import { classIds, runClasses } from "../../agents/run-classes.ts";
-import { embeddingId, modelChange, replaceIndex, retainedIndexPreview } from "../../search/embedding-index.ts";
-import { resumeEmbedding } from "../../search/embeddings.ts";
+import { embeddingId, modelChange, replaceIndex, retainedIndexPreview } from "../../context/search/vectors/embedding-index.ts";
+import { resumeEmbedding } from "../../context/search/vectors/embeddings.ts";
 import { changedSettings, sectionByPath, sections, settingsPatch, settingsView, ownerSettings, type Section } from "../../auth/settings-sections.ts";
 import { capabilityAccess } from "../../auth/capabilities.ts";
 import { pollNetworkPolicies } from "../../agents/network-policy.ts";
@@ -20,8 +20,8 @@ import { rezoneScheduler } from "../../core/scheduler.ts";
 import { HttpError, useProcessZone, validZone } from "../../core/util.ts";
 import { audit } from "../../auth/permissions.ts";
 import { OWNER } from "../../core/users.ts";
-import { rerankStatus } from "../../search/rerank.ts";
-import { modelSource } from "../../search/local-models.ts";
+import { rerankStatus } from "../../context/search/rerank.ts";
+import { modelSource } from "../../context/search/local-models.ts";
 import { CATEGORY_KINDS, categoryStatus, decisionStatus, decisionStatuses, findAnthropicUrl, inheritedKeyVars, keyHint, keyOf, MODEL_CACHE_MS, type ModelField, modelChoices, readKeys, noteModelAccess, readModelCache, refreshModels, setKey, testProvider, tryBackendModel } from "../../core/ai-keys.ts";
 import { q, authOf, who } from "../../kernel/http/request.ts";
 

@@ -9,7 +9,7 @@ import { getRun } from "../../agents/runs.ts";
 import { worktreesOf } from "../../agents/code.ts";
 import { workDirOf } from "../../agents/workspaces.ts";
 import { getStage, itemFlow, type ItemFlow } from "../flows/store.ts";
-import { getItem } from "../../items/store.ts";
+import { getItem } from "../../context/items/store.ts";
 import { trial, direction } from "./store.ts";
 import { studyScope } from "./scope.ts";
 import { fixWorkspace } from "./workspace.ts";

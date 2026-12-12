@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
 import { all, one, run, type SqlParams } from "../src/core/db.ts";
-import { levelCandidates, levelEvidence, type LevelCandidate } from "../src/quality/levels.ts";
-import { levelOf, levelSql, reviewLevelAudit, reviewQueue, setAttention, setNodeLevel } from "../src/sources/attention.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { catalog, catalogSourceChanged, ROW_SQL } from "../src/sources/catalog.ts";
+import { levelCandidates, levelEvidence, type LevelCandidate } from "../src/context/sources/quality/levels.ts";
+import { levelOf, levelSql, reviewLevelAudit, reviewQueue, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { catalog, catalogSourceChanged, ROW_SQL } from "../src/context/sources/catalog.ts";
 import { rmSync } from "node:fs";
-import { auditCandidates, flaggedPipelines, pickSamples, pipelineStats, updateFlags, verdictOf, type Candidate } from "../src/quality/audit.ts";
-import { writePage } from "../src/wiki/store.ts";
+import { auditCandidates, flaggedPipelines, pickSamples, pipelineStats, updateFlags, verdictOf, type Candidate } from "../src/context/sources/quality/audit.ts";
+import { writePage } from "../src/context/wiki/store.ts";
 import { pgMode, testApp } from "./helpers.ts";
 import { postgresPlan, usesIndex } from "./db-backends.ts";
 

@@ -3,7 +3,7 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun, getRun } from "../src/agents/runs.ts";
 import { addMessage, createThread, updateThread } from "../src/agents/threads.ts";
 import { saveAgentSpec } from "../src/agents/specs.ts";
-import { onlyMovedOn, queueAgentRound, refreshWork, startAgentWork, type AgentWork } from "../src/agents/agent-work.ts";
+import { onlyMovedOn, queueAgentRound, refreshWork, startAgentWork, type AgentWork } from "../src/context/work/agent-work.ts";
 import { createAsk } from "../src/agents/asks.ts";
 import { showThinking, watchAgentBubbles } from "../src/channels/lark-agent-cot.ts";
 import { startReplyProgress } from "../src/channels/lark-progress.ts";

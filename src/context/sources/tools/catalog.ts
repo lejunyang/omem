@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { getSource, sourceOutline } from "../../../sources/store.ts";
+import { getSource, sourceOutline } from "../store.ts";
 import { requireReadable } from "../../../auth/visibility.ts";
 import { OWNER } from "../../../core/users.ts";
 import { truncate, HttpError } from "../../../core/util.ts";
@@ -9,9 +9,9 @@ import {
   LEVEL_LABELS, type Level, LEVELS, setNodeLevel, selectSources, setAttention, NOTE_KINDS, sourceNotes,
   removeSourceNote, addSourceNote, NOTE_LABELS, attentionRuleSchema, listAttentionRules, deleteAttentionRule,
   applyAttentionRulesToExisting, saveAttentionRule,
-} from "../../../sources/attention.ts";
+} from "../intake/attention.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { type TreeFilter, treeChildren, nodePath, catalog } from "../../../sources/catalog.ts";
+import { type TreeFilter, treeChildren, nodePath, catalog } from "../catalog.ts";
 import { inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
 import { addRunEvent } from "../../../agents/runs.ts";
 import { executionSchema, validateExecution } from "../../../agents/execution.ts";

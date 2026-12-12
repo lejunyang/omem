@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { createRun } from "../src/agents/runs.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { mentionTitle, ownerText, plainIds, pointText } from "../src/mentions/wording.ts";
 import { testApp } from "./helpers.ts";
 

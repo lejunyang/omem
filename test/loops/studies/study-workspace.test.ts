@@ -10,7 +10,7 @@ import { all, run } from "../../../src/core/db.ts";
 import { now } from "../../../src/core/util.ts";
 import { createSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { createApiToken, createUser, addMember } from "../../../src/core/users.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowReminders, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";

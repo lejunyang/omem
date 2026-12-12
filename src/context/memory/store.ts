@@ -1,10 +1,10 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
-import { cleanAsks } from "../../search/asks.ts";
-import { terms } from "../../search/tokenize.ts";
-import { textIndex } from "../../search/text-index.ts";
-import { anchorHolder } from "../../sources/cite-anchors.ts";
+import { cleanAsks } from "../search/asks.ts";
+import { terms } from "../search/tokenize.ts";
+import { textIndex } from "../search/text-index.ts";
+import { anchorHolder } from "../sources/links/cite-anchors.ts";
 
 export type MemoryKind = "fact" | "agreement" | "preference" | "experience" | "person" | "decision";
 export type Memory = {

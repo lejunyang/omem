@@ -2,8 +2,8 @@ import type { App } from "../core/app.ts";
 import { OWNER, scopeFor } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
 import { filterHits } from "../agents/replay-view.ts";
-import { search, type SearchOptions } from "../search/search.ts";
-import { canonicalSourceId } from "../sources/duplicates.ts";
+import { search, type SearchOptions } from "../context/search/search.ts";
+import { canonicalSourceId } from "../context/sources/links/duplicates.ts";
 import { getCase, loadFrozen, resolveSet, type EvalCase } from "./cases.ts";
 
 /**

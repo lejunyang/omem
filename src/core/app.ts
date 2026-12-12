@@ -81,7 +81,7 @@ export class App {
     const app = new App(home, config, openDatabase(home, config));
     if (dbBackend(app.db) === "postgres") {
       // Selects the full-text ranking (rebuilding beside the active index when it changed); queries go on meanwhile.
-      void import("../search/postgres-text.ts").then(({ preparePostgresTextIndex }) => preparePostgresTextIndex(app)).then(({ ready }) => ready)
+      void import("../context/search/postgres/postgres-text.ts").then(({ preparePostgresTextIndex }) => preparePostgresTextIndex(app)).then(({ ready }) => ready)
         .catch((error: unknown) => {
           if (!app.db.isOpen) return;
           recordIncident(app, { area: "search", code: "postgres-text-start", severity: "error", message: `PostgreSQL 全文检索启动失败：${String(error)}`, fingerprint: "postgres-text-start" });

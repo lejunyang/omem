@@ -15,16 +15,16 @@ import { setKey } from "../src/core/ai-keys.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../src/core/decision.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, linkIdentity, OWNER, personalSpaceId } from "../src/core/users.ts";
-import { addChange } from "../src/items/changes.ts";
-import { submitLineState } from "../src/items/lines.ts";
-import { addMaterials } from "../src/items/materials.ts";
-import { memberOverview, viewerOf, visibleTree } from "../src/items/member-work.ts";
-import { addPerson, linePeople, personOn, updatePerson } from "../src/items/people.ts";
-import { autoJoin, joinsOf, sharedLinesTask, tellLineChanges, undoJoin } from "../src/items/shared-lines.ts";
-import { getItem, upsertItem } from "../src/items/store.ts";
-import { buildToday } from "../src/items/today.ts";
+import { addChange } from "../src/context/items/changes/changes.ts";
+import { submitLineState } from "../src/context/items/work/lines.ts";
+import { addMaterials } from "../src/context/items/work/materials.ts";
+import { memberOverview, viewerOf, visibleTree } from "../src/context/items/members/member-work.ts";
+import { addPerson, linePeople, personOn, updatePerson } from "../src/context/items/members/people.ts";
+import { autoJoin, joinsOf, sharedLinesTask, tellLineChanges, undoJoin } from "../src/context/items/members/shared-lines.ts";
+import { getItem, upsertItem } from "../src/context/items/store.ts";
+import { buildToday } from "../src/context/items/today.ts";
 import { boot } from "../src/main.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp, readyHome } from "./helpers.ts";
 
 /**
@@ -368,7 +368,7 @@ describe("making a 关注 of a group a shared line already reads (sharedLinesFor
     const l = line(app);
     addPerson(app, l.id, "xw", { role: "产品" }, OWNER);
     saveContext(app, { kind: "item", itemId: l.id, chats: ["oc_g"] });
-    const { sharedLinesForChats } = await import("../src/items/shared-lines.ts");
+    const { sharedLinesForChats } = await import("../src/context/items/members/shared-lines.ts");
     expect(sharedLinesForChats(app, "xl", ["oc_g", "oc_other"])).toEqual([{ lineId: l.id, title: "退款改造", following: false, chats: ["oc_g"] }]);
     expect(sharedLinesForChats(app, "xw", ["oc_g"])[0]?.following).toBe(true);
     expect(sharedLinesForChats(app, OWNER, ["oc_g"])[0]?.following).toBe(true);

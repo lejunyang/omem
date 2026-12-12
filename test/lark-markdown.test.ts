@@ -3,7 +3,7 @@ import { marked } from "marked";
 import { larkCardMarkdown, larkMarkdown } from "../src/channels/lark-markdown.ts";
 import { buildCard, decidedBlocks, resultSummary, sendLark, setLarkClient, shortTime } from "../src/channels/lark-send.ts";
 import { resolveCitationsNow } from "../src/channels/citations.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 /** How a CommonMark parser reads it: the bold spans, or none. */

@@ -9,7 +9,7 @@ import { codeChainFor, queueNextCodeRound, trySettleCodeChain } from "../src/age
 import { queueCodeWork } from "../src/agents/code-delegate.ts";
 import { addTask, getTask, recordCheckpoint, toDecide, updateTask } from "../src/agents/code-tasks.ts";
 import { changeLongTask, confirmLongTaskBrief, getLongTask, startLongTask } from "../src/agents/long-tasks.ts";
-import { queueSupervisedAgent, onWorkRunSettled } from "../src/agents/agent-work.ts";
+import { queueSupervisedAgent, onWorkRunSettled } from "../src/context/work/agent-work.ts";
 import { checkTaskDuration } from "../src/agents/drift.ts";
 import { createRun, getRun, queuedInLane, setRunOutput, __testHandlers, startWorker, stopWorker, waitForRun } from "../src/agents/runs.ts";
 import { answerWorkerQuestion, checkSupervisorBasis, createWorkerAsk, longTaskForRun } from "../src/agents/supervisor-code.ts";

@@ -5,13 +5,13 @@ import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { json } from "../core/util.ts";
 import { hasStoredFile } from "../core/stored-files.ts";
-import { importFile, keepOriginal, needsDocumentConversion } from "../sources/import.ts";
+import { importFile, keepOriginal, needsDocumentConversion } from "../context/sources/import.ts";
 import { resourceKeys } from "./lark-resource-keys.ts";
 import { queueResourceParsing } from "./lark-resource-parse.ts";
-import { appendedStart, findSourceByUri, sourceText, upsertSource, type UpsertResult } from "../sources/store.ts";
+import { appendedStart, findSourceByUri, sourceText, upsertSource, type UpsertResult } from "../context/sources/store.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";
 import { rollChatSource, rollDue } from "./lark-chat-roll.ts";
-import { noteDocLinks } from "../sources/doc-links.ts";
+import { noteDocLinks } from "../context/sources/links/doc-links.ts";
 import { cliIdsIn, learnCliPeople, peopleByCliIds } from "./lark-people.ts";
 
 /**

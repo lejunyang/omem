@@ -9,7 +9,7 @@ import * as toolApi from "../src/agents/tools.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 import { storeConnection } from "../src/auth/vault.ts";
 import { DOUBAO_SCOPES } from "../src/agents/doubao.ts";

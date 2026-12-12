@@ -420,15 +420,15 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     if ((inter.payload as { digest?: boolean }).digest && digest) {
       const [, op, id] = digest;
       if (!((inter.payload as { itemIds?: string[] }).itemIds ?? []).includes(id)) return { toast: { type: "error", content: "按钮与事项不匹配" } };
-      const { getItem } = await import("../items/store.ts");
-      const { keepItem } = await import("../items/expiry.ts");
+      const { getItem } = await import("../context/items/store.ts");
+      const { keepItem } = await import("../context/items/changes/expiry.ts");
       const userId = operatorUser();
       const item = getItem(app, id);
       if (!userId || item.userId !== userId || !canWrite(app, userId, item.spaceId)) return { toast: { type: "error", content: "无权处理该事项" } };
       // A candidate the assistant made on its own (items/auto.ts): 留下 opens it, 不要 puts it down.
       if (op === "take" || op === "drop") {
         if (item.status !== "candidate") return { toast: { type: "info", content: `「${item.title}」已经处理过了` } };
-        const { decideCandidate } = await import("../items/auto.ts");
+        const { decideCandidate } = await import("../context/items/work/auto.ts");
         decideCandidate(app, id, op === "take", userId, "card");
         return { toast: { type: "success", content: op === "take" ? `已留下「${item.title}」` : `不要了「${item.title}」` } };
       }
@@ -455,7 +455,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
       const feedback = typeof form?.feedback === "string" ? form.feedback : "";
       if (!opt && !text && !feedback) return { toast: { type: "info", content: "先选一项，或写一句要助手做的" } };
       try {
-        const { answerNotice } = await import("../items/notice-actions.ts");
+        const { answerNotice } = await import("../context/items/notice-actions.ts");
         const answer = opt ? { option: Number(opt[1]) } : text ? { text } : { feedback: feedback as import("../core/notify.ts").NoticeFeedback };
         const r = await answerNotice(app, notificationId, itemId, answer, operatorUser() ?? null, opName === "本人" ? "你" : opName);
         // Words beside a choice from the list: the choice is recorded too, on top of starting the step.
@@ -473,7 +473,7 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
     const m = /^item:(done|cancel):([^:]+)$/.exec(act);
     if (itemId && m) {
       const [, op, id] = m;
-      const { getItem, upsertItem } = await import("../items/store.ts");
+      const { getItem, upsertItem } = await import("../context/items/store.ts");
       const result = tx(app.db, (): { toast: { type: string; content: string }; title?: string } => {
         const current = interactionForMessage(app, messageId);
         if (!current || current.id !== inter.id || current.status !== "open" || !sameJson(current.payload, inter.payload) || !sameJson(current.allowed, inter.allowed))

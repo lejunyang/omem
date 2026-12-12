@@ -9,9 +9,9 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { run } from "../src/core/db.ts";
 import { createSpace, relateSpaces, updateSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { checkPageWrite, citeIssues, codeRefIssues, lostEntries, HARD_LENGTH, mermaidIssues, staleCodeIndexes, textLength } from "../src/wiki/checks.ts";
-import { readPage, writePage } from "../src/wiki/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { checkPageWrite, citeIssues, codeRefIssues, lostEntries, HARD_LENGTH, mermaidIssues, staleCodeIndexes, textLength } from "../src/context/wiki/checks.ts";
+import { readPage, writePage } from "../src/context/wiki/store.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

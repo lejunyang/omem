@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
 import { json } from "../../../core/util.ts";
-import type { Item } from "../../../items/store.ts";
+import type { Item } from "../../../context/items/store.ts";
 
 /** Follow batches and mention handlers can race even when the engine serializes individual reopens. */
 const pending = new WeakMap<App, Map<string, Promise<unknown>>>();

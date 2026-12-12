@@ -19,8 +19,8 @@ import { canonical, commandKey, HEAD_KEEP, LIVE_TOOLS, NO_DATA, parseTape, plain
 import { answerMessageIds, previewCase } from "../../../src/evals/turns.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { deleteSource, upsertSource } from "../../../src/sources/store.ts";
-import { deletePage, writePage } from "../../../src/wiki/store.ts";
+import { deleteSource, upsertSource } from "../../../src/context/sources/store.ts";
+import { deletePage, writePage } from "../../../src/context/wiki/store.ts";
 import { registerEvalReplay } from "./eval-replay.ts";
 
 describe("the recording: what is kept and how a call is matched", () => {

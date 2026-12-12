@@ -1,4 +1,4 @@
-import { providerDeviceTables } from "../items/provider-schema.ts";
+import { providerDeviceTables } from "../context/items/provider-schema.ts";
 
 // Older SSH hosts use the original mapping table. Clear either name before the target it references.
 const snapshotProviderTables = providerDeviceTables.flatMap(t => t === "external_item_links" ? [t, "item_provider_links"] : [t]);

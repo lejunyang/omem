@@ -7,7 +7,7 @@ import { audit } from "../src/auth/permissions.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const servers: FastifyInstance[] = [];

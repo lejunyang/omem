@@ -2,10 +2,10 @@ import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { appendToSource, upsertSource } from "../src/sources/store.ts";
-import { upsertItem } from "../src/items/store.ts";
-import { addChange, lineTimeline, recordChange, sourceKeys } from "../src/items/changes.ts";
-import { defineMetric, recordPoints } from "../src/data/metrics.ts";
+import { appendToSource, upsertSource } from "../src/context/sources/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
+import { addChange, lineTimeline, recordChange, sourceKeys } from "../src/context/items/changes/changes.ts";
+import { defineMetric, recordPoints } from "../src/context/metrics/metrics.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];

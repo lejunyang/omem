@@ -1,4 +1,4 @@
-import { choosePostgresTextRanking, resolvePostgresTextRanking } from "../../search/postgres-text-ranking.ts";
+import { choosePostgresTextRanking, resolvePostgresTextRanking } from "../../context/search/postgres/postgres-text-ranking.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { confirm, input, password, select } from "@inquirer/prompts";

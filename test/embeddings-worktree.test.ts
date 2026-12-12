@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { one } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { embedPending, setEmbedderForTests } from "../src/search/embeddings.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { embedPending, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { fakeEmbedder, testApp } from "./helpers.ts";
 
 it("leaves the chunks of a worktree index unembedded: they are searched by text while the review lasts", async () => {

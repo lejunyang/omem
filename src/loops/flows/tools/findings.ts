@@ -2,18 +2,18 @@ import { z } from "zod";
 import {
   PERSON_ROLES, type Writer as FindingWriter, type Finding, FINDING_KINDS, recordFinding, listFindings,
   findingChain, currentFinding, requireReadBefore, reviseFinding,
-} from "../../../sources/findings.ts";
+} from "../../../context/sources/findings.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { OWNER } from "../../../core/users.ts";
-import { itemScope } from "../../../items/access.ts";
+import { itemScope } from "../../../context/items/access.ts";
 import { truncate, localStamp, HttpError } from "../../../core/util.ts";
 import { routeItemProgress } from "../../../context/items/tools/proposals.ts";
-import { findItem } from "../../../items/store.ts";
+import { findItem } from "../../../context/items/store.ts";
 import { one } from "../../../core/db.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
-import { citeText } from "../../../sources/cite-anchors.ts";
-import { CHAT_ASPECTS, PERSON_ASPECTS, currentFact, retractProfileFact, writeProfileFact, readProfile } from "../../../sources/profiles.ts";
+import { citeText } from "../../../context/sources/links/cite-anchors.ts";
+import { CHAT_ASPECTS, PERSON_ASPECTS, currentFact, retractProfileFact, writeProfileFact, readProfile } from "../../../context/sources/profiles.ts";
 
 // ------------------------------------------------------------------ 整理结果与画像 (docs/v2/source-findings.md)
 

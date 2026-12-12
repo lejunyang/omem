@@ -5,8 +5,8 @@ import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
 import { canReadRun } from "../../../auth/permissions.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { findSkill } from "../../../agents/specs.ts";
-import { findDefinition } from "../../../data/definitions.ts";
-import { pageExists } from "../../../wiki/store.ts";
+import { findDefinition } from "../../metrics/definitions.ts";
+import { pageExists } from "../store.ts";
 
 /**
  * What is worth keeping from the day's work, and who writes it.
@@ -304,7 +304,7 @@ export async function reviewCorrected(app: App, taskId: string) {
   }
   let pages = 0;
   if (w.pages?.length) {
-    const { generateWiki } = await import("../../../wiki/generate.ts");
+    const { generateWiki } = await import("../generate.ts");
     const bySpace = new Map<string, string[]>();
     for (const p of w.pages) { const [space, ...slug] = p.split("/"); bySpace.set(space, [...(bySpace.get(space) ?? []), slug.join("/")]); }
     for (const [space, slugs] of bySpace) {

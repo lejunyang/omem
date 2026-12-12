@@ -8,7 +8,7 @@ import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { all } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 import { redactBody, redactUrl } from "../src/remote/redact.ts";

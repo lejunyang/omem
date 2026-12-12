@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { findSpace, createSpace, listSpaces, setSpaceParent, updateSpace } from "../../../core/spaces.ts";
 import { HttpError, slugify } from "../../../core/util.ts";
-import { syncDirectorySpace, repoFiles } from "../../../sources/import.ts";
+import { syncDirectorySpace, repoFiles } from "../../../context/sources/import.ts";
 import { OWNER } from "../../../core/users.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { manageSpaces } from "../../../kernel/tools/turn.ts";

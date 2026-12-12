@@ -1,12 +1,12 @@
-import { testEmbedding } from "../../../search/embeddings.ts";
+import { testEmbedding } from "../vectors/embeddings.ts";
 import { settingsPatch } from "../../../auth/settings-sections.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { configSchema } from "../../../core/config.ts";
 import { OWNER } from "../../../core/users.ts";
-import { searchProviderStatus } from "../../../search/providers.ts";
-import { testReranker } from "../../../search/rerank.ts";
+import { searchProviderStatus } from "../providers.ts";
+import { testReranker } from "../rerank.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerSearchProviderRoutes(server: FastifyInstance, app: App) {

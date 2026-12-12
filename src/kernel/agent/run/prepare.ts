@@ -16,7 +16,7 @@ import { keyedModelInfo, allProfiles, type AgentProfile, type RoleName } from ".
 import { findSpace, kindLabel, relatedSpaces, spaceDir } from "../../../core/spaces.ts";
 import { one, run } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
-import { spaceGuide } from "../../../wiki/store.ts";
+import { spaceGuide } from "../../../context/wiki/store.ts";
 import { backendAvailable } from "../../../agents/availability.ts";
 import { networkReason } from "../../../agents/network-policy.ts";
 import { choosableProfiles, sourceOf } from "../../../agents/capacity.ts";

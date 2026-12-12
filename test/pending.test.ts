@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { saveSkill } from "../src/agents/specs.ts";
 import { run } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { pendingActions, type PendingAction } from "../src/items/pending.ts";
-import { workOverview } from "../src/items/work-http.ts";
+import { pendingActions, type PendingAction } from "../src/context/items/pending.ts";
+import { workOverview } from "../src/context/items/work/work-http.ts";
 import { testApp } from "./helpers.ts";
 
 describe("pending actions", () => {

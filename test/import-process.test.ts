@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createSpace, getSpace } from "../src/core/spaces.ts";
 import { startServer } from "../src/app/http/server.ts";
-import { importDirectory, syncDirectorySpace } from "../src/sources/import.ts";
-import { listSources } from "../src/sources/store.ts";
+import { importDirectory, syncDirectorySpace } from "../src/context/sources/import.ts";
+import { listSources } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 function fixture() {

@@ -6,12 +6,12 @@ import { all } from "../../core/db.ts";
 import { listNotifications } from "../../core/notify.ts";
 import { deleteIgnoreRule, listIgnoreRules } from "../../core/notify-lessons.ts";
 import { defaultSchedule, listSchedules, nextRuns, scheduleLabels, triggerSchedule, upsertSchedule } from "../../core/scheduler.ts";
-import { asksBackfillConfig, pendingAsks } from "../../search/asks-backfill.ts";
+import { asksBackfillConfig, pendingAsks } from "../../context/search/asks/asks-backfill.ts";
 import { HttpError } from "../../core/util.ts";
 import { can } from "../../auth/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { studyStats } from "../../loops/learn/cards.ts";
-import { listItems } from "../../items/store.ts";
+import { listItems } from "../../context/items/store.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerHomeRoutes(server: FastifyInstance, app: App) {

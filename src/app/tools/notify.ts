@@ -3,11 +3,11 @@ import { def } from "../../kernel/tools/registry.ts";
 import { refs } from "../../kernel/tools/refs.ts";
 import { actingFor } from "../../rules/acting.ts";
 import { OWNER } from "../../core/users.ts";
-import { requireItem } from "../../items/access.ts";
+import { requireItem } from "../../context/items/access.ts";
 import { inScope } from "../../kernel/tools/scope.ts";
 import { HttpError } from "../../core/util.ts";
-import { itemEvents } from "../../items/store.ts";
-import { validateItemRefs } from "../../items/evidence.ts";
+import { itemEvents } from "../../context/items/store.ts";
+import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { getRun } from "../../agents/runs.ts";
 import { isBackgroundNotification } from "../../agents/awareness.ts";
 import { stageNotice, withoutBareIds, keepFlowCard } from "../../loops/flows/stages/notice.ts";
@@ -56,7 +56,7 @@ export function registerNotifyTool() {
       const from = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
       // An item notice from work nobody waits on hands in what it is; the host decides whether it pings (items/notice.ts).
       const background = ctx.actor === "agent" && !!from && isBackgroundNotification(ctx.app, from);
-      const notice = a.entity_id ? await import("../../items/notice.ts") : null;
+      const notice = a.entity_id ? await import("../../context/items/notice.ts") : null;
       const need = a.entity_id ? a.need : undefined;
       if (notice && ctx.actor === "agent") {
         notice.checkItemNotice({ title: a.title, body: a.body, need, ask: a.ask, did: a.did, options: a.options }, { background, structured: background && notice.STRUCTURED_KINDS.has(from!.kind) });

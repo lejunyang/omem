@@ -6,7 +6,7 @@ import type { App } from "../../../src/core/app.ts";
 import { decide, decisionReady } from "../../../src/core/decision.ts";
 import { createAsk } from "../../../src/agents/asks.ts";
 import { createRun } from "../../../src/agents/runs.ts";
-import { upsertItem } from "../../../src/items/store.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { changeStage, getStage, itemFlow } from "../../../src/loops/flows/store.ts";

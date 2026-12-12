@@ -11,11 +11,11 @@ import { createThread } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { branchIndexes, indexBranch, sweepWorktreeSpaces } from "../src/agents/worktree-index.ts";
 import { one, run } from "../src/core/db.ts";
-import { getSource, upsertSource } from "../src/sources/store.ts";
+import { getSource, upsertSource } from "../src/context/sources/store.ts";
 import { listBranches, resolveRef } from "../src/core/git.ts";
 import { createSpace, getSpace, updateSpace } from "../src/core/spaces.ts";
 import { managedSlot } from "../src/agents/workspaces.ts";
-import { search } from "../src/search/search.ts";
+import { search } from "../src/context/search/search.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 
@@ -44,7 +44,7 @@ commit({ "notes.md": "# 发布说明\n\nmainOnlyChange\n" }, "main 上的新提�
 createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
 const repoFiles = ["refund.ts", "legacy.ts", "notes.md"];
 for (const f of repoFiles) {
-  const { upsertSource } = await import("../src/sources/store.ts");
+  const { upsertSource } = await import("../src/context/sources/store.ts");
   upsertSource(app, { spaceId: "shop-api", kind: f.endsWith(".md") ? "doc" : "code", uri: f, title: f, text: readFileSync(join(dir, f), "utf8") });
 }
 
@@ -231,9 +231,9 @@ describe("reviewing an existing branch", () => {
     fake();
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const { upsertItem, itemEvents } = await import("../src/items/store.ts");
-      const { addMaterials, itemMaterials } = await import("../src/items/materials.ts");
-      const { upsertSource } = await import("../src/sources/store.ts");
+      const { upsertItem, itemEvents } = await import("../src/context/items/store.ts");
+      const { addMaterials, itemMaterials } = await import("../src/context/items/work/materials.ts");
+      const { upsertSource } = await import("../src/context/sources/store.ts");
       const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "prd-refund.md", title: "退款需求", text: "# 退款\n\n只退未发货的行。\n" });
       const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款需求", kind: "todo" }, "user");
       await addMaterials(app, item.id, [{ kind: "source", ref: `src:${doc.id}#L1-L3`, note: "需求原文" }], "owner", "user");
@@ -263,8 +263,8 @@ describe("reviewing an existing branch", () => {
     fake();
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const { upsertItem, itemEvents } = await import("../src/items/store.ts");
-      const { materialsBrief } = await import("../src/items/materials.ts");
+      const { upsertItem, itemEvents } = await import("../src/context/items/store.ts");
+      const { materialsBrief } = await import("../src/context/items/work/materials.ts");
       const { decisionsBrief, setFindingDecision, workRuns } = await import("../src/agents/review-fix.ts");
       const { reviewsOf } = await import("../src/agents/review.ts");
       const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款需求（修改）", kind: "todo" }, "user");
@@ -550,8 +550,8 @@ describe("reviewing an existing branch", () => {
       expect(() => discardCodeRun(app, r.id)).toThrow(/确认过/);
 
       // The item the other one was for ends: its workspace is given back, its branch stays.
-      const { upsertItem } = await import("../src/items/store.ts");
-      const { linkRunToItem } = await import("../src/items/materials.ts");
+      const { upsertItem } = await import("../src/context/items/store.ts");
+      const { linkRunToItem } = await import("../src/context/items/work/materials.ts");
       const item = upsertItem(app, undefined, { spaceId: "personal", title: "另一处", kind: "todo" }, "user");
       linkRunToItem(app, getRun(app, r2.id), item.id, "owner");
       upsertItem(app, item.id, { status: "done" }, "user");
@@ -573,7 +573,7 @@ describe("reviewing an existing branch", () => {
     const start = git("rev-parse", "--abbrev-ref", "HEAD").trim();
     git("branch", "-q", "-f", "feature/rr", "feature/refund");
     try {
-      const { upsertItem, itemEvents } = await import("../src/items/store.ts");
+      const { upsertItem, itemEvents } = await import("../src/context/items/store.ts");
       const { reviewsOf } = await import("../src/agents/review.ts");
       const { openPrior, rereviewText } = await import("../src/agents/rereview.ts");
       const item = upsertItem(app, undefined, { spaceId: "shop-api", title: "退款需求的评审", kind: "todo" }, "user");

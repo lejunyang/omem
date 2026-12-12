@@ -11,7 +11,7 @@ import { HttpError } from "../../core/util.ts";
 import { can, canAccessRun, runAudience, canReadRun, runReadableSpaces } from "../../auth/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { runWrites, visibleRunEvent, writeVisible } from "../../agents/run-writes.ts";
-import { itemsOfRun } from "../../items/materials.ts";
+import { itemsOfRun } from "../../context/items/work/materials.ts";
 import { bearerToken as bearer } from "../../auth/http.ts";
 import { q, who } from "../../kernel/http/request.ts";
 

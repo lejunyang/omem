@@ -4,12 +4,12 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { sqliteTestApp } from "./helpers.ts";
 import { all, exec, run, tx, type Db } from "../src/core/db.ts";
-import { SQLiteTextIndex } from "../src/search/sqlite-text-index.ts";
-import { PostgresBm25TextIndex } from "../src/search/postgres-bm25-text-index.ts";
-import { bm25Tables, bm25Schema, BM25_TERM_CHARS } from "../src/search/postgres-bm25-schema.ts";
-import { reindexTextBatch } from "../src/search/text-reindex.ts";
-import { queryTerms, terms } from "../src/search/tokenize.ts";
-import type { TextKind, TextQuery } from "../src/search/text-index.ts";
+import { SQLiteTextIndex } from "../src/context/search/sqlite-text-index.ts";
+import { PostgresBm25TextIndex } from "../src/context/search/postgres/postgres-bm25-text-index.ts";
+import { bm25Tables, bm25Schema, BM25_TERM_CHARS } from "../src/context/search/postgres/postgres-bm25-schema.ts";
+import { reindexTextBatch } from "../src/context/search/text-reindex.ts";
+import { queryTerms, terms } from "../src/context/search/tokenize.ts";
+import type { TextKind, TextQuery } from "../src/context/search/text-index.ts";
 import { copyTextMainTables, textPostgresSkipReason, withTextPostgres } from "../scripts/text-index-pg-experiment.ts";
 import { queries, seedTextFixture } from "./text-index-fixture.ts";
 

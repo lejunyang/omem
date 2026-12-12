@@ -3,15 +3,15 @@ import { dirname, join, relative, sep } from "node:path";
 import YAML from "yaml";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
-import { canonicalSourceId } from "../../../sources/duplicates.ts";
-import { APPEND_ONLY } from "../../../sources/anchor.ts";
-import { anchorHolder, dropHolder, refreshAnchors } from "../../../sources/cite-anchors.ts";
+import { canonicalSourceId } from "../../sources/links/duplicates.ts";
+import { APPEND_ONLY } from "../../sources/links/anchor.ts";
+import { anchorHolder, dropHolder, refreshAnchors } from "../../sources/links/cite-anchors.ts";
 import { commitLibrary, fileAt, fileDiff, fileHistory } from "../../../core/git.ts";
 import { spaceDir } from "../../../core/spaces.ts";
 import { HttpError, now, sha256 } from "../../../core/util.ts";
-import { cleanAsks } from "../../../search/asks.ts";
-import { terms } from "../../../search/tokenize.ts";
-import { textIndex } from "../../../search/text-index.ts";
+import { cleanAsks } from "../../search/asks.ts";
+import { terms } from "../../search/tokenize.ts";
+import { textIndex } from "../../search/text-index.ts";
 
 export type PageMeta = {
   title: string;

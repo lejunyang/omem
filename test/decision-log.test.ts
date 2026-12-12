@@ -11,8 +11,8 @@ import { decideScene, decisionReport, describeScene, labelDecisions, recordDecis
 import { resetDecisionCooldownForTests, setDecisionFetchForTests, type DecisionQuestion } from "../src/core/decision.ts";
 import { createRun } from "../src/agents/runs.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { triage } from "../src/mentions/triage.ts";
 import { decisionCommands } from "../src/cli-decision.ts";
 import { configSchema } from "../src/core/config.ts";

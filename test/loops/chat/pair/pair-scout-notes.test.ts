@@ -1,14 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { openPairRecord, closePairRecord, finishPairWork, pairNotes, pairProgress, pairSummary, prunePairNotes, deliverLateNotes, observePairRevision } from "../../../../src/loops/chat/pair/pair-notes.ts";
-import { beginSearchLog, recordSearch, recordSearchOpen, recordSearchCites } from "../../../../src/search/search-log.ts";
-import { searchRun } from "../../../../src/search/trace.ts";
+import { beginSearchLog, recordSearch, recordSearchOpen, recordSearchCites } from "../../../../src/context/search/search-log.ts";
+import { searchRun } from "../../../../src/context/search/trace.ts";
 import { takeSteering, injectSteering } from "../../../../src/agents/steer.ts";
 import { addRunEvent, createRun } from "../../../../src/agents/runs.ts";
 import { createThread } from "../../../../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
-import { upsertSource } from "../../../../src/sources/store.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { setVisibility } from "../../../../src/auth/visibility.ts";
 import { testApp } from "../../../helpers.ts";
 

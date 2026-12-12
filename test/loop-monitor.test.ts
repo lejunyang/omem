@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { all, run } from "../src/core/db.ts";
 import { loopStats, mark, resetLoopStats, startLoopMonitor, stopLoopMonitor, syncSpan, takeLoopWindow, timed } from "../src/core/loop-monitor.ts";
-import { closeReadProcess, readProcess } from "../src/search/read-process.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { closeReadProcess, readProcess } from "../src/context/search/read-process.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const busy = (ms: number) => { const end = performance.now() + ms; while (performance.now() < end); };

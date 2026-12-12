@@ -6,7 +6,7 @@ import { captureSpace } from "../core/capture-space.ts";
 import { one, run } from "../core/db.ts";
 import { storedPath } from "../core/stored-files.ts";
 import { HttpError, json } from "../core/util.ts";
-import { importFile } from "../sources/import.ts";
+import { importFile } from "../context/sources/import.ts";
 import { larkActing, larkCli } from "./lark-cli.ts";
 import { messageResourceFile, type ResourceRef } from "./lark-messages.ts";
 import { resourceKeys } from "./lark-resource-keys.ts";

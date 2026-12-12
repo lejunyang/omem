@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { ITEM_KINDS, listItems, itemEvents } from "../../../items/store.ts";
-import { itemScope } from "../../../items/access.ts";
+import { ITEM_KINDS, listItems, itemEvents } from "../store.ts";
+import { itemScope } from "../access.ts";
 import { OWNER, canWrite } from "../../../core/users.ts";
 import { all } from "../../../core/db.ts";
 import { truncate, localStamp } from "../../../core/util.ts";

@@ -5,12 +5,12 @@ import { callTool, issueToolToken, toolContextForToken } from "../src/agents/too
 import { git } from "../src/core/git.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { HEADING, migratePage, migrateState, migrateUnresolved, queueMigration, splitUnresolved } from "../src/wiki/migrate.ts";
-import { addQuestions, getQuestion, listQuestions, questionCounts, READER_LIMIT, retireQuestionAsks } from "../src/wiki/questions.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
+import { HEADING, migratePage, migrateState, migrateUnresolved, queueMigration, splitUnresolved } from "../src/context/wiki/migrate.ts";
+import { addQuestions, getQuestion, listQuestions, questionCounts, READER_LIMIT, retireQuestionAsks } from "../src/context/wiki/questions.ts";
 import { createAsk, getAsk } from "../src/agents/asks.ts";
-import { pageContext, readPage, writePage } from "../src/wiki/store.ts";
-import { getGeneration, recheckPages, recordCheck, settleWikiRun, startGeneration } from "../src/wiki/verify.ts";
+import { pageContext, readPage, writePage } from "../src/context/wiki/store.ts";
+import { getGeneration, recheckPages, recordCheck, settleWikiRun, startGeneration } from "../src/context/wiki/verify.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

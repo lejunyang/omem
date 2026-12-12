@@ -2,11 +2,11 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, it } from "vitest";
 import { fakeEmbedder, testApp } from "./helpers.ts";
-import { search } from "../src/search/search.ts";
+import { search } from "../src/context/search/search.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { passiveRecall } from "../src/context/memory/passive.ts";
-import { rerankStatus } from "../src/search/rerank.ts";
-import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/search/embeddings.ts";
+import { rerankStatus } from "../src/context/search/rerank.ts";
+import { embedPending, embedPendingMemories, setEmbedderForTests } from "../src/context/search/vectors/embeddings.ts";
 
 it("云端按两种协议重排、按外部分数过门槛，超时和坏响应保持原顺序", async () => {
   const app = testApp();

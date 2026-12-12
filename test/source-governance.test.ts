@@ -3,11 +3,11 @@ import { addMessage, ensureConversation } from "../src/agents/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { search } from "../src/search/search.ts";
-import { addSourceNote, reviewQueue, reviewSourceNote, setNodeLevel, sourceNotes } from "../src/sources/attention.ts";
-import { citeBoost, citeCounts } from "../src/sources/cites.ts";
-import { locate, hashOf, quoteOf } from "../src/sources/anchor.ts";
-import { upsertSource } from "../src/sources/store.ts";
+import { search } from "../src/context/search/search.ts";
+import { addSourceNote, reviewQueue, reviewSourceNote, setNodeLevel, sourceNotes } from "../src/context/sources/intake/attention.ts";
+import { citeBoost, citeCounts } from "../src/context/sources/links/cites.ts";
+import { locate, hashOf, quoteOf } from "../src/context/sources/links/anchor.ts";
+import { upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const lines = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i + 1)).join("\n");

@@ -239,7 +239,7 @@ async function systemOne(url: string, headers: Record<string, string>, model: st
 }
 
 async function startlux(app: App, material: Material, questions: Questions, signal: AbortSignal, single: boolean) {
-  const { judgeDone, judgeUrl } = await import("../sources/judge.ts");
+  const { judgeDone, judgeUrl } = await import("../context/sources/judge.ts");
   try {
     const url = await judgeUrl(app);
     // The local server reads `state` as an object of named parts.

@@ -7,7 +7,7 @@ import { overrideFeatures } from "../auth/features.ts";
 import { loginProvider } from "../auth/providers.ts";
 import { markShareable } from "../auth/shareable-providers.ts";
 import { pluginConnection } from "../auth/connections.ts";
-import { deleteSource, findSourceByUri, upsertSource } from "../sources/store.ts";
+import { deleteSource, findSourceByUri, upsertSource } from "../context/sources/store.ts";
 import type { PlatformDoc, PlatformReader, PlatformWatch, PluginPlatform } from "./types.ts";
 
 /**

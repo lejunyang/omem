@@ -1,5 +1,5 @@
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { requireItem } from "../../../items/access.ts";
+import { requireItem } from "../access.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { inScope } from "../../../kernel/tools/scope.ts";

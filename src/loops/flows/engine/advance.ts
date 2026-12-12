@@ -10,7 +10,7 @@ import { notify } from "../../../core/notify.ts";
 import { HttpError, now, webBase } from "../../../core/util.ts";
 import { createAsk, getAsk, reviseAsk } from "../../../agents/asks.ts";
 import { getRun } from "../../../agents/runs.ts";
-import { getItem, isClosed } from "../../../items/store.ts";
+import { getItem, isClosed } from "../../../context/items/store.ts";
 import { hasRunner, parseFlowForSave, describeStage, describeFlow } from "../definitions.ts";
 import { stageTiming, nextRoundAt, roundDayMatches } from "../timing.ts";
 import { codeWorkSince, objectKind } from "../objects.ts";
@@ -485,7 +485,7 @@ async function end(app: App, id: string, note: string, how: FlowEnd, reconcile?:
   try { (await loadItemListeners()).flowEnded(app, id); } catch (e) { console.warn(`[omem] 事项的关注没有停下：${(e as Error).message}`); }
   // A top-level item whose flow ran to its end, with nothing open under it, goes into 观察 (items/lifecycle.ts).
   if (how === "completed") {
-    try { (await import("../../../items/lifecycle.ts")).flowCompleted(app, id); } catch (e) { console.warn(`[omem] 工作线没有进入观察：${(e as Error).message}`); }
+    try { (await import("../../../context/items/changes/lifecycle.ts")).flowCompleted(app, id); } catch (e) { console.warn(`[omem] 工作线没有进入观察：${(e as Error).message}`); }
   }
 }
 export function stopFlow(app: App, id: string, userId = "owner") {

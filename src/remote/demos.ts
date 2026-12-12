@@ -6,7 +6,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError, localStamp, now, truncate } from "../core/util.ts";
-import { getItem } from "../items/store.ts";
+import { getItem } from "../context/items/store.ts";
 import { fromExtension, getRecording, kindLabel, updateRecording, type Recording } from "./recordings.ts";
 
 /**

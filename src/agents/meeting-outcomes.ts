@@ -5,11 +5,11 @@ import { canWrite, scopeFor } from "../core/users.ts";
 import { HttpError, json, now, truncate } from "../core/util.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "./asks.ts";
 import { getRun, runUser } from "./runs.ts";
-import { decidedDeadline } from "../items/change-deadline.ts";
-import { recordChange } from "../items/changes.ts";
-import { itemsAt, materialCandidates, type Place } from "../items/places.ts";
-import { getItem, isClosed, upsertItem, type Item } from "../items/store.ts";
-import { mayPropose } from "../items/choices.ts";
+import { decidedDeadline } from "../context/items/changes/change-deadline.ts";
+import { recordChange } from "../context/items/changes/changes.ts";
+import { itemsAt, materialCandidates, type Place } from "../context/items/members/places.ts";
+import { getItem, isClosed, upsertItem, type Item } from "../context/items/store.ts";
+import { mayPropose } from "../context/items/choices.ts";
 
 /**
  * After a meeting: its decisions, to-dos and open questions as changes of the item it is about
@@ -189,7 +189,7 @@ registerAskHandler("meeting-outcomes", async (app, ask, ctx) => {
   const item = getItemOrNull(app, String(ctx.itemId));
   if (!m?.source_id || !item || isClosed(item.status)) return;
   // The owner said it is about this item: its record becomes a material, so the next meeting's outcomes go in directly.
-  const { addMaterials } = await import("../items/materials.ts");
+  const { addMaterials } = await import("../context/items/work/materials.ts");
   await addMaterials(app, item.id, [{ kind: "source", ref: m.source_id, note: `会议「${m.topic}」：本人确认和这件事有关` }], item.userId, "user").catch(() => []);
   const w = writeOutcomes(app, m, item, ctx.outcomes as Outcomes, ask.runId);
   run(app.db, "update asks set result = ? where id = ?", `已记到「${item.title}」：新记 ${w.created} 条，补进 ${w.updated} 条${w.deadline ? `；${w.deadline}` : ""}`, ask.id);

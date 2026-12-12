@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { getSource, readSource, sourceText } from "../src/sources/store.ts";
+import { getSource, readSource, sourceText } from "../src/context/sources/store.ts";
 import { persistChatMessages, sourceMessages, type LarkMessage } from "../src/channels/lark-messages.ts";
 import { CHAT_ROLL, rollCandidates, rollChatSource, runChatRollMigration } from "../src/channels/lark-chat-roll.ts";
-import { catalog } from "../src/sources/catalog.ts";
+import { catalog } from "../src/context/sources/catalog.ts";
 import type { App } from "../src/core/app.ts";
 import { OWNER } from "../src/core/users.ts";
-import { upsertItem } from "../src/items/store.ts";
+import { upsertItem } from "../src/context/items/store.ts";
 import { ownerAlreadyHandled, ownerFollowUp } from "../src/channels/notify-gate.ts";
 import { readChatHistory } from "../src/channels/lark-bot-history.ts";
 

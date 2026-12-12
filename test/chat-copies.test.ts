@@ -7,9 +7,9 @@ import { forgetReaders } from "../src/auth/chat-readers.ts";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";
-import { planCopyRead, readerOf } from "../src/sources/chat-copies.ts";
+import { planCopyRead, readerOf } from "../src/context/sources/intake/chat-copies.ts";
 import { getSpace, updateSpace } from "../src/core/spaces.ts";
-import { ingestedTo, sourceLineCount, upsertSource } from "../src/sources/store.ts";
+import { ingestedTo, sourceLineCount, upsertSource } from "../src/context/sources/store.ts";
 import { testApp } from "./helpers.ts";
 
 const apps: App[] = [];

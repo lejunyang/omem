@@ -4,13 +4,13 @@ import { HttpError, newId, now } from "../core/util.ts";
 import { OWNER, canWrite, accessibleSpaces } from "../core/users.ts";
 import { can, canAccessRun } from "../auth/permissions.ts";
 import { getRun, createRun, addRunEvent, runUser } from "../agents/runs.ts";
-import { AgentWorkBudgetError, queueAgentRound, refreshWork } from "../agents/agent-work.ts";
+import { AgentWorkBudgetError, queueAgentRound, refreshWork } from "../context/work/agent-work.ts";
 import { getLongTask } from "../agents/long-tasks.ts";
 import { autoFollowFor } from "../agents/auto-follow.ts";
 import { wakeSupervisor } from "../agents/supervisor.ts";
 import { type WakeTarget } from "../agents/wakes.ts";
 import { findThread } from "../agents/threads.ts";
-import { writeWorkFile } from "../sources/work.ts";
+import { writeWorkFile } from "../context/sources/work.ts";
 import { providers } from "./providers/index.ts";
 import { checkBlockTerms, providerKey, reserveUsage, recordWebError, researchMonth, selectProviders } from "./service.ts";
 import { isPlainHttpUrl, WebError } from "./http.ts";
@@ -109,7 +109,7 @@ const wakeResult: Wake = (app, target, task, note) => {
     input: { note, target, setAt: task.created_at, setBy: { runId: task.run_id, agent: "外部调研" } } });
   else if (task.run_id) {
     const origin = getRun(app, task.run_id);
-    const assistantScope = origin.input.assistantScope as import("../agents/agent-work.ts").AssistantScope | undefined
+    const assistantScope = origin.input.assistantScope as import("../context/work/agent-work.ts").AssistantScope | undefined
       ?? { userId: task.user_id, spaces: [task.space_id], readScope: [task.space_id], denyTools: target.denyTools ?? [], lark: { chats: [] } };
     const input = { ...origin.input, spec: target.spec, task: note, wake: true, resumeFromRun: origin.id,
       denyTools: [...new Set([...(origin.input.denyTools as string[] | undefined ?? []), ...(target.denyTools ?? [])])], assistantScope };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchQuery, terms } from "../src/search/tokenize.ts";
+import { matchQuery, terms } from "../src/context/search/tokenize.ts";
 
 describe("terms", () => {
   it("splits CJK into overlapping bigrams", () => {

@@ -274,7 +274,7 @@ async function backFetch(app: App, p: Peer, path: string, init: RequestInit & { 
   headers.host = `${p.id}.back`;
   let body = init.body == null ? null : typeof init.body === "string" ? init.body : Buffer.from(await new Response(init.body).arrayBuffer());
   if (p.url && path === "/api/peer/exec" && typeof body === "string") {
-    const { reverseWorkBody } = await import("../agents/peer-work.ts");
+    const { reverseWorkBody } = await import("../context/work/peer-work.ts");
     body = reverseWorkBody(body,p.token,p.back!.token);
   }
   if (body !== null) headers["content-length"] = String(Buffer.byteLength(body));
