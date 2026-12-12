@@ -4,7 +4,7 @@ import { __testHandlers, createRun, listRuns } from "../../../src/kernel/agent/r
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { nightlyProfileReviews, reviewTask } from "../../../src/context/profiles/profile-jobs.ts";
 import { ownerEdits, previousReport, scheduleWeeklyReport, weekLabel, weeklyPath } from "../../../src/loops/supervise/weekly-report.ts";
-import { DEFAULT_CONTEXT_ID, defaultContext, saveContext } from "../../../src/channels/listen.ts";
+import { DEFAULT_CONTEXT_ID, defaultContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { ensureDefaultSchedules, listSchedules } from "../../../src/kernel/runs/scheduler.ts";

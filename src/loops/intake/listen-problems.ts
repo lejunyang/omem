@@ -1,11 +1,11 @@
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { mergeOrigins, recordWatchMaterial, type Origins } from "../kernel/base/message-origins.ts";
-import { readWatchOrigins } from "../context/search/read-process.ts";
-import { HttpError, json, localStamp, newId, now, truncate } from "../core/util.ts";
-import { createRun, getRun, registerHandler } from "../kernel/agent/run/runs.ts";
-import { addChange } from "../context/items/changes/changes.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run } from "../../core/db.ts";
+import { mergeOrigins, recordWatchMaterial, type Origins } from "../../kernel/base/message-origins.ts";
+import { readWatchOrigins } from "../../context/search/read-process.ts";
+import { HttpError, json, localStamp, newId, now, truncate } from "../../core/util.ts";
+import { createRun, getRun, registerHandler } from "../../kernel/agent/run/runs.ts";
+import { addChange } from "../../context/items/changes/changes.ts";
 import { contextOfConversation, defaultContext, DEFAULT_CONTEXT_ID, getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 
 /**
@@ -210,9 +210,9 @@ export function newLines(app: App, p: Problem): NewLine[] {
  * confirming. Thanks, “稍等”, talk about something else: no. No decision model, or it fails: look.
  */
 export async function worthLooking(app: App, p: Problem, lines: string, opts: { signal?: AbortSignal; ref?: string } = {}): Promise<{ look: boolean; why: string }> {
-  const { decisionReady } = await import("../kernel/asks/decision.ts");
+  const { decisionReady } = await import("../../kernel/asks/decision.ts");
   if (!decisionReady(app)) return { look: true, why: "没有决策模型，直接看" };
-  const { decideScene, describeScene } = await import("../kernel/asks/decision-log.ts");
+  const { decideScene, describeScene } = await import("../../kernel/asks/decision-log.ts");
   try {
     const r = await decideScene(app, "watch", {
       在跟的问题: problemLine(app, p),
@@ -245,7 +245,7 @@ registerHandler("problem-follow", async (ctx) => {
       return { quiet: true, summary: `新消息没有给这个问题带来要做的：${w.why || "预筛判断不用看"}` };
     }
   }
-  const { continueProblem } = await import("../loops/mentions/mentions.ts");
+  const { continueProblem } = await import("../mentions/mentions.ts");
   const r = continueProblem(app, p, rows.map((x) => x.message_id), ctx.run, ctx.run.input.recheck ? "到了定的回查时间" : "有新消息");
   return r ? { summary: "交回给接着处理的那次运行（在下面的“后续任务”里）", handleRun: r.id } : { quiet: true, summary: "没能接着处理：原来的处理找不到了" };
 });
@@ -265,7 +265,7 @@ export async function problemsDue(app: App, at = now()) {
       continue;
     }
     if (!c.conversationId) continue;
-    const { receive } = await import("../kernel/agent/session/inbox.ts");
+    const { receive } = await import("../../kernel/agent/session/inbox.ts");
     // The 关注's person looks again: a member's own 关注 runs as him, within what he may run now (listen-member.ts).
     const { listenRunInput, memberRunBlock, noteSkip } = await import("./listen-member.ts");
     const block = memberRunBlock(app, c, { joining: false });

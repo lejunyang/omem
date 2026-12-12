@@ -434,7 +434,7 @@ describe("长任务跟进", () => {
       await expect(runSupervisor(own)).rejects.toMatchObject({ at: expect.any(String) });
       expect(stub).not.toHaveBeenCalled();
       const { ownerNotice } = await import("../../../src/loops/supervise/supervisor-report.ts");
-      const { longTaskCard } = await import("../../../src/channels/long-task-card.ts");
+      const { longTaskCard } = await import("../../../src/loops/supervise/long-task-card.ts");
       const current = getLongTask(app, task.id);
       const notice = ownerNotice(app, current);
       expect(notice.body).toContain(`今天的 ${task.budget.dailyWakes} 轮跟进用完了`);

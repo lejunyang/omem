@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { attachmentNote, describeLarkContent, firstDelivery, messageText } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
-import { notificationOrigins } from "../../../../src/channels/common.ts";
+import { notificationOrigins } from "../../../../src/kernel/channels/common.ts";
 import { refExcerpt } from "../../../../src/context/items/work/evidence.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";

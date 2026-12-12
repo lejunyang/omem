@@ -5,7 +5,7 @@ import { getThread } from "../../../src/kernel/agent/session/threads.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { queueMention } from "../../../src/adapters/channels/lark/messages/lark-mentions.ts";
 import { replyToAsker, type MentionInfo } from "../../../src/loops/mentions/mentions.ts";
-import { decideMentionReply, draftMentionReply } from "../../../src/channels/mention-reply.ts";
+import { decideMentionReply, draftMentionReply } from "../../../src/loops/mentions/mention-reply.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { mentionChannel } from "../../../src/loops/mentions/channel.ts";
 import { noteAsk, noteDraft, noteHandling, wrongDrafts } from "../../../src/loops/mentions/reply-learn.ts";

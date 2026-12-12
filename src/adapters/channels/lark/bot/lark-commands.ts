@@ -141,7 +141,7 @@ async function aiReply(ctx: RunContext, c: Command, transcript: string, other: {
   if (r.sessionId) kvSet(app, sessionKey, r.sessionId);
   const answer = replyOf(r).trim();
   if (!answer || /^NO_REPLY\s*$/i.test(answer)) return { answer, sent: false };
-  const { resolveCitations } = await import("../../../../channels/common.ts");
+  const { resolveCitations } = await import("../../../../kernel/channels/common.ts");
   const { larkMarkdown } = await import("../cards/lark-markdown.ts");
   const resolved = await resolveCitations(app, answer, { runId: ctx.run.id, chatId: c.chatId });
   if (cfg.signedVia === "doubao") return doubaoAnswer(ctx, c, `${resolved}\n\n${cfg.signature}`.trim(), other, name, answer);
@@ -157,7 +157,7 @@ async function aiReply(ctx: RunContext, c: Command, transcript: string, other: {
  */
 async function doubaoAnswer(ctx: RunContext, c: Command, body: string, other: { id: string; name: string } | null, name: string, answer: string) {
   const app = ctx.app;
-  const { sendViaDoubao, recipientOf, doubaoOutcomeLine } = await import("../../../../channels/doubao-send.ts");
+  const { sendViaDoubao, recipientOf, doubaoOutcomeLine } = await import("../../../backends/doubao/doubao-send.ts");
   const d = await sendViaDoubao(app, { body, to: recipientOf(app, other?.id ?? null, name, c.chatId), runId: ctx.run.id, signal: ctx.signal });
   const line = doubaoOutcomeLine(d);
   audit(app, OWNER, "lark.command-reply", c.chatId, { runId: ctx.run.id, command: c.messageId, via: "doubao", ok: d.ok, outcome: d.outcome, report: d.report, problem: d.problem, raw: d.raw, doubaoSession: d.sessionId, doubaoApp: d.appId, messageId: d.messageId, text: truncate(body, 1000) });
@@ -178,7 +178,7 @@ async function groupUp(ctx: RunContext, c: Command, transcript: string, other: {
   if (!chatId) throw new Error("建群没有返回群 id");
   ctx.event("status", { text: `已建群「${name}」` });
   const { sendLark } = await import("../messages/lark-send.ts");
-  const { answerFromChannel } = await import("../../../../channels/common.ts");
+  const { answerFromChannel } = await import("../../../../kernel/channels/common.ts");
   await sendLark({ chatId }, { markdown: `这个群由私聊转来，我先根据之前的私聊看一下${c.text ? `：${c.text}` : ""}。` });
   const answer = await answerFromChannel(app, {
     channel: "lark",

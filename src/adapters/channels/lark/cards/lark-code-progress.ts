@@ -1,4 +1,4 @@
-import { botOfChannel, withBot } from "../../../../core/bot-context.ts";
+import { botOfChannel, withBot } from "../bot-context.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";

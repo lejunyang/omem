@@ -5,8 +5,8 @@ import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { accessToken, disconnect, renewConnections } from "../../../../src/kernel/identity/connections/connections.ts";
 import { grantedFeatures, scopesFor } from "../../../../src/kernel/identity/features.ts";
-import { larkProvider } from "../../../../src/auth/lark.ts";
-import { asLarkUser, larkCliAs } from "../../../../src/auth/lark-user.ts";
+import { larkProvider } from "../../../../src/adapters/channels/lark/auth/lark.ts";
+import { asLarkUser, larkCliAs } from "../../../../src/adapters/channels/lark/auth/lark-user.ts";
 import { asOwner } from "../../../../src/adapters/channels/lark/identity/lark-auth.ts";
 import { personalLibrary } from "../../../../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { setAuthFetchForTests } from "../../../../src/kernel/identity/connections/providers.ts";
@@ -141,7 +141,7 @@ describe("connections", async () => {
 
   it("asks for the features ticked on the login page, and for nothing else without them", async () => {
     // Only what recognizes an account made ahead of time: the email; the enterprise email's scope only when the app has it.
-    const { larkProvider } = await import("../../../../src/auth/lark.ts");
+    const { larkProvider } = await import("../../../../src/adapters/channels/lark/auth/lark.ts");
     const real = larkProvider.grantedScopes;
     larkProvider.grantedScopes = async () => new Set(["contact:user.email:readonly"]);
     const plain = new URL((await remote("/api/auth/lark/start")).headers.get("location")!);

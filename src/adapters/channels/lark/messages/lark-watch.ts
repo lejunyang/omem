@@ -7,14 +7,14 @@ import { now } from "../../../../core/util.ts";
 import { receive } from "../../../../kernel/agent/session/inbox.ts";
 import { rulesNaming } from "../../../../loops/rules/store.ts";
 import { ownerContextParts } from "../../../../loops/chat/owner-now.ts";
-import { chatListened, contextOfConversation, contextsOfChat, expireContexts, LISTEN_CHANNEL, listContexts, type ListenContext } from "../../../../channels/listen.ts";
-import { briefText, lessonsText } from "../../../../channels/watch-trial.ts";
-import { followProblemMessages, problemsText } from "../../../../channels/listen-problems.ts";
+import { chatListened, contextOfConversation, contextsOfChat, expireContexts, LISTEN_CHANNEL, listContexts, type ListenContext } from "../../../../loops/intake/listen.ts";
+import { briefText, lessonsText } from "../../../../loops/intake/watch-trial.ts";
+import { followProblemMessages, problemsText } from "../../../../loops/intake/listen-problems.ts";
 import { HANDLERS, noteYield } from "../../../../kernel/runs/handling.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../../../../core/users.ts";
 import { queuedInLane } from "../../../../kernel/agent/run/runs.ts";
-import { listenRunInput, memberRunBlock, noteSkip, personOf, stillReads, type Person } from "../../../../channels/listen-member.ts";
-import { needsTriage, queueTriage } from "../../../../channels/listen-triage.ts";
+import { listenRunInput, memberRunBlock, noteSkip, personOf, stillReads, type Person } from "../../../../loops/intake/listen-member.ts";
+import { needsTriage, queueTriage } from "../../../../loops/intake/listen-triage.ts";
 
 /**
  * Feishu messages of the groups 「关注」 read (channels/listen.ts). Messages arrive from the bot (real
@@ -23,7 +23,7 @@ import { needsTriage, queueTriage } from "../../../../channels/listen-triage.ts"
  * that 关注's window; a message that @s the owner or the bot shortens it). When several got it, the most
  * specific one that may reply is its `lead`: the others read it and only that one answers in the group.
  */
-export { DEFAULT_BATCH_MINUTES } from "../../../../channels/listen.ts";
+export { DEFAULT_BATCH_MINUTES } from "../../../../loops/intake/listen.ts";
 
 /** A message that @s the owner or the bot is looked at within this, whatever the batch window. */
 const MENTION_MS = 30_000;
@@ -186,7 +186,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
     }
     // 快速通道: the one 关注 that answers here (or the first reading one) looks first, without waiting for its batch.
     const fast = (lead ?? takers[0]).knobs.firstLook ? (lead ?? takers[0]) : null;
-    if (fast && !before) (await import("../../../../channels/listen-first-look.ts")).queueListenLook(app, fast, { id: chatId, name: chatName }, { id: m.id, text: m.text, sender: m.sender || SYSTEM_SPEAKER, topicId: m.topicId ?? null, at: at ? new Date(at).toISOString() : now() }, { addressed: fast ? mentioned(m, whoOf(fast)) : anyAddressed });
+    if (fast && !before) (await import("../../../../loops/intake/listen-first-look.ts")).queueListenLook(app, fast, { id: chatId, name: chatName }, { id: m.id, text: m.text, sender: m.sender || SYSTEM_SPEAKER, topicId: m.topicId ?? null, at: at ? new Date(at).toISOString() : now() }, { addressed: fast ? mentioned(m, whoOf(fast)) : anyAddressed });
     n++;
   }
   return n;
@@ -272,7 +272,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
   const owner = before.filter((m) => m.role === "user" && typeof m.meta.speaker !== "string" && !m.meta.command).slice(-5);
   const group = before.filter((m) => typeof m.meta.speaker === "string").slice(-10);
   const batchText = batch.map((m) => `${String(m.meta.speaker ?? "?")}：${m.text.slice(0, 600)}`).join("\n");
-  const { playbookText } = await import("../../../../channels/watch-trial.ts");
+  const { playbookText } = await import("../../../../loops/intake/watch-trial.ts");
   try {
     const r = await decideScene(app, "watch", {
       关注: `${ctx.name}（${ctx.chats.length} 个群）`,
@@ -386,7 +386,7 @@ export async function seedContext(app: App, c: ListenContext) {
  * 关注 of that group alone is made or updated. The profile's instructions say what to do, so no brief is asked.
  */
 export async function watchChat(app: App, chatId: string, w: { spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: "none" | "draft" | "auto"; note?: string }) {
-  const { saveContext } = await import("../../../../channels/listen.ts");
+  const { saveContext } = await import("../../../../loops/intake/listen.ts");
   const prev = contextsOfChat(app, chatId, OWNER).find((c) => c.kind === "place" && c.chats.length === 1);
   return saveContext(app, {
     id: prev?.id,
@@ -401,7 +401,7 @@ export async function watchChat(app: App, chatId: string, w: { spec: string; on:
 
 /** Stop the place 关注 of a group (by 关注 id, or every place 关注 with that group). */
 export async function unwatchChat(app: App, idOrChat: string) {
-  const { getContext, saveContext } = await import("../../../../channels/listen.ts");
+  const { getContext, saveContext } = await import("../../../../loops/intake/listen.ts");
   const ctxs = idOrChat.startsWith("oc_") ? contextsOfChat(app, idOrChat, OWNER).filter((c) => c.kind === "place") : [getContext(app, idOrChat)].filter((c): c is ListenContext => !!c && c.userId === OWNER);
   for (const c of ctxs) saveContext(app, { id: c.id, kind: c.kind, status: "paused" });
   return ctxs.length;

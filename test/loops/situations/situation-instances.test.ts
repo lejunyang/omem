@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
 import { all, run } from "../../../src/core/db.ts";
-import { getContext, saveContext } from "../../../src/channels/listen.ts";
+import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { saveSituation } from "../../../src/loops/situations/settings.ts";
 import { closeDueSituations, endSituationSignal, finishSituation, listSituations, requireInstance, routeSituation, startSituation, touchSituation } from "../../../src/loops/situations/instances.ts";

@@ -1,10 +1,10 @@
-import { maybeSendCredentialOnboarding } from "../kernel/agent/credentials/credentials.ts";
-import { receive, type Inbound } from "../kernel/agent/session/inbox.ts";
-import { getRun, waitForAnswerRun } from "../kernel/agent/run/runs.ts";
-import type { App } from "../core/app.ts";
-import { notify } from "../kernel/asks/notify.ts";
-import { nameForOthers, OWNER } from "../core/users.ts";
-import { refExcerpt } from "../context/items/work/evidence.ts";
+import { maybeSendCredentialOnboarding } from "../agent/credentials/credentials.ts";
+import { receive, type Inbound } from "../agent/session/inbox.ts";
+import { getRun, waitForAnswerRun } from "../agent/run/runs.ts";
+import type { App } from "../../core/app.ts";
+import { notify } from "../asks/notify.ts";
+import { nameForOthers, OWNER } from "../../core/users.ts";
+import { refExcerpt } from "../../context/items/work/evidence.ts";
 import { citationUrl, resolveCitations } from "./citations.ts";
 
 /**

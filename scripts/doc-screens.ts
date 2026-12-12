@@ -50,7 +50,7 @@ import { addMaterials } from "../src/context/items/work/materials.ts";
 import type { ChangeType } from "../src/context/items/changes/changes.ts";
 import { createLine } from "../src/context/items/work/lines.ts";
 import { attachBrief, sendToday } from "../src/context/items/today.ts";
-import { itemContext, saveContext } from "../src/channels/listen.ts";
+import { itemContext, saveContext } from "../src/loops/intake/listen.ts";
 import { setParent } from "../src/context/items/parent.ts";
 import { parseFlow } from "../src/loops/flows/definitions.ts";
 import { proposeFlow, startFlow } from "../src/loops/flows/engine.ts";
@@ -62,7 +62,7 @@ import { recordReqStatus, saveReqs } from "../src/context/items/work/requirement
 import { recordTests } from "../src/context/items/work/req-tests.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { setLarkCliForTests } from "../src/adapters/channels/lark/lark-cli.ts";
-import { resolveCitationsNow } from "../src/channels/citations.ts";
+import { resolveCitationsNow } from "../src/kernel/channels/citations.ts";
 import { recordFiring, saveRule } from "../src/loops/rules/store.ts";
 import { saveProbe } from "../src/loops/rules/probes/probes.ts";
 import { startServer } from "../src/app/http/server.ts";

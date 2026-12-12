@@ -10,7 +10,7 @@ import { addLocalMaterials, removeMaterials } from "../../../src/context/items/w
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { callTool } from "../../../src/agents/tools.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { settleChange } from "../../../src/loops/flows/follow/index.ts";
 import { addChange } from "../../../src/context/items/changes/changes.ts";
 import { defineMetric } from "../../../src/context/metrics/metrics.ts";

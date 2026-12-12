@@ -18,7 +18,7 @@ export function registerStayQuietTool() {
       if (!r || !mayStayQuiet(ctx.app, r)) throw new HttpError(409, "这一轮在回答别人的消息，不能不回：直接写回答。");
       setRunOutput(ctx.app, r.id, { stayQuiet: a.reason, stayQuietState: a.state });
       // A 关注's batch looked at and left: a case of its own (channels/watch-trial.ts).
-      const trial = await import("../../channels/watch-trial.ts");
+      const trial = await import("../../loops/intake/watch-trial.ts");
       const listening = trial.contextOfRun(ctx.app, r.id);
       if (listening) trial.noteQuiet(ctx.app, listening, r.id, ((r.input as { messageIds?: string[] }).messageIds ?? []), a.reason.trim());
       addRunEvent(ctx.app, r.id, "status", { text: `这一轮不发回答：${a.reason.trim()}` });

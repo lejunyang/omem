@@ -9,7 +9,7 @@ import { findRole, requirePerm } from "../permissions.ts";
 import { saveConnection } from "../connections/connections.ts";
 import { findConnection } from "../vault.ts";
 import { canLogIn, enabledProviders, loginProvider, type LoginProvider, type ProviderIdentity } from "../connections/providers.ts";
-import "../../../auth/lark.ts";
+import "../../../adapters/channels/lark/auth/lark.ts";
 
 /**
  * Logging in and binding (docs/v2/kernel/multi-user.md, “账号与登录”). A provider's identity maps to a

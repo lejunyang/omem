@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { botOfChannel, withBot } from "../../core/bot-context.ts";
+import { botOfChannel, withBot } from "../../adapters/channels/lark/bot-context.ts";
 import { run } from "../../core/db.ts";
 import { turnSpaceFor } from "../../core/users.ts";
 import { truncate, webLink } from "../../core/util.ts";

@@ -11,7 +11,7 @@ import { inScope, runThread, writeSpace, canRead, codeSpace } from "../../kernel
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { manageSpaces, ownerAskedThisTurn, readerOf } from "../../kernel/tools/turn.ts";
 import { situationQuestionOfRun, situationOfRun, situationChatScope, situationSendError, allowSituationInvite } from "../../loops/situations/chat.ts";
-import { getContext } from "../../channels/listen.ts";
+import { getContext } from "../../loops/intake/listen.ts";
 import { recordSituationMark } from "../../loops/situations/marks.ts";
 import { actingFor, actingMember } from "../../loops/rules/acting.ts";
 import { type LarkTargetArgs, larkGuard, larkDelivery, deliveryNote, larkTarget, cardBlock } from "../../adapters/channels/lark/tools/delivery.ts";
@@ -31,8 +31,8 @@ import { noteRuleWrite, recordIdsIn } from "../../loops/rules/own-writes.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
 import { isLarkImportUrl } from "../../context/sources/import.ts";
 import type { App } from "../../core/app.ts";
-import { withBot } from "../../core/bot-context.ts";
-import { asRuleLarkUser, asLarkUser } from "../../auth/lark-user.ts";
+import { withBot } from "../../adapters/channels/lark/bot-context.ts";
+import { asRuleLarkUser, asLarkUser } from "../../adapters/channels/lark/auth/lark-user.ts";
 import { commandPath } from "../../adapters/channels/lark/lark-cli-tools.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { larkActor } from "../../adapters/channels/lark/lark-cli.ts";
@@ -91,7 +91,7 @@ export function registerRefreshItemNotificationTool() {
       manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
       const { getInteraction, updateLarkCard } = await import("../../adapters/channels/lark/messages/lark-send.ts");
-      const { itemNotificationCard } = await import("../../channels/item-notification.ts");
+      const { itemNotificationCard } = await import("../../context/items/item-notification.ts");
       const inter = getInteraction(ctx.app, a.interaction_id);
       if (!inter?.messageId || inter.conversationId || inter.status === "done") throw new HttpError(400, "需要未处理的独立事项通知卡片");
       if (ctx.larkChats !== null && (!inter.chatId || !ctx.larkChats?.includes(inter.chatId))) throw new HttpError(403, "本次任务不能更新此飞书会话的卡片");
@@ -133,7 +133,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   }
   const chat = await larkGuard(ctx, t);
   const delivery = await larkDelivery(ctx, t, chat);
-  const { resolveCitations, resolveCardCitations } = await import("../../channels/common.ts");
+  const { resolveCitations, resolveCardCitations } = await import("../../kernel/channels/common.ts");
   const cite = { runId: ctx.runId, chatId: chat ?? undefined };
   if ("text" in content) content = { text: await resolveCitations(ctx.app, content.text, cite) };
   else if ("markdown" in content) content = { ...content, markdown: await resolveCitations(ctx.app, content.markdown, cite) };
@@ -192,7 +192,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     const [convChat, topic] = (conv?.external_id ?? "").split("#");
     if (topic && convChat === chat && conv?.last) target = { replyTo: conv.last, inThread: true, bot: ctx.larkBot };
   }
-  const trial = await import("../../channels/watch-trial.ts");
+  const trial = await import("../../loops/intake/watch-trial.ts");
   // A 关注's handler posting in one of its groups (channels/listen.ts): one 关注 answers a message, and
   // what it posts is a case.
   const listening = chat && !t.user_id ? trial.contextOfRun(ctx.app, ctx.runId) : null;
@@ -295,7 +295,7 @@ export function registerLarkCardTool() {
       const card = a.raw_card ?? buildCard({ title: a.title, color: a.color, blocks: (a.blocks ?? []) as never, wide: a.wide });
       if (a.message_id) {
         await larkGuard(ctx, { reply_to: a.message_id });
-        const { resolveCardCitations } = await import("../../channels/common.ts");
+        const { resolveCardCitations } = await import("../../kernel/channels/common.ts");
         await updateLarkCard(a.message_id, await resolveCardCitations(ctx.app, card, { runId: ctx.runId }), ctx.larkBot);
         return "已更新卡片";
       }
@@ -376,8 +376,8 @@ export function registerLarkFileAndWatchTools() {
     }),
     handler: async (ctx, a) => {
       if ((ctx.userId ?? "owner") !== "owner") throw new HttpError(403, "只有本人可以设置关注");
-      const L = await import("../../channels/listen.ts");
-      const I = await import("../../channels/listen-items.ts");
+      const L = await import("../../loops/intake/listen.ts");
+      const I = await import("../../loops/intake/listen-items.ts");
       // A work item under a line is followed in the line's 关注 (items/tree.ts).
       if (a.item) a = { ...a, item: (await import("../../context/items/tree.ts")).rootOf(ctx.app, a.item) };
       // The owner names a 关注 the way they call it (“退款值班的关注”): its id or its name.
@@ -419,7 +419,7 @@ export function registerLarkFileAndWatchTools() {
       const brief = a.brief ? { ...a.brief, at: now() } : prev?.brief;
       if (wanted !== "none" && !brief)
         throw new HttpError(400, "要在群里回复的关注先拟一份 brief：读这些群最近的消息，按本人的话写要处理哪些、不处理哪些、什么样的结论值得发，宿主会发给本人确认");
-      const knobs: Partial<import("../../channels/listen.ts").ListenKnobs> = {
+      const knobs: Partial<import("../../loops/intake/listen.ts").ListenKnobs> = {
         reply: trial ? "draft" : wanted,
         ...(trial ? { wantsAuto: true } : a.reply ? { wantsAuto: false } : {}),
         ...(a.listen ? { listen: a.listen } : {}),
@@ -463,7 +463,7 @@ export function registerLarkFileAndWatchTools() {
       let briefNote = "";
       if (a.brief && wanted !== "none") {
         try {
-          const sent = await (await import("../../channels/watch-trial.ts")).askBrief(ctx.app, saved.id, !!prev?.brief);
+          const sent = await (await import("../../loops/intake/watch-trial.ts")).askBrief(ctx.app, saved.id, !!prev?.brief);
           briefNote = sent ? `关注说明已${sent.inGroup ? "在群里" : "私聊"}发给本人确认（只有本人看得到），确认前回复都只发草稿。` : "";
         } catch (e) {
           briefNote = `关注说明没能发给本人（${(e as Error).message}），告诉本人在 连接 → 飞书会话 里看一下。`;

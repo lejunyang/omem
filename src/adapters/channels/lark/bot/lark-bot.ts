@@ -14,9 +14,9 @@ import type { App } from "../../../../core/app.ts";
 import { one, run } from "../../../../core/db.ts";
 import { addNotificationSink, setPushChannel } from "../../../../kernel/asks/notify.ts";
 import { nameForOthers, OWNER } from "../../../../core/users.ts";
-import { withBot } from "../../../../core/bot-context.ts";
+import { withBot } from "../bot-context.ts";
 import { findSourceByUri, sourceText } from "../../../../context/sources/store.ts";
-import { answerFromChannel, resolveCitations } from "../../../../channels/common.ts";
+import { answerFromChannel, resolveCitations } from "../../../../kernel/channels/common.ts";
 import { registerCodeProgress } from "../cards/lark-code-progress.ts";
 import { registerLarkAsks } from "../cards/lark-asks.ts";
 import { showSuggestions } from "../../../../kernel/asks/asks.ts";
@@ -736,7 +736,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const people = (data.users ?? []).map((p: any) => ({ id: p.user_id?.open_id ?? p.open_id ?? p.user_id?.user_id ?? "", name: p.name ?? "" })).filter((p: { id: string }) => p.id);
       (await import("../../../../loops/situations/escalations.ts")).noteEscalationPresence(app, data.chat_id, people, Date.now(), true);
       // Who may read the group's captured talk changed (auth/chat-readers.ts): list it again at the next batch.
-      (await import("../../../../auth/lark-readers-sync.ts")).chatMembersChanged(app, data.chat_id);
+      (await import("../auth/lark-readers-sync.ts")).chatMembersChanged(app, data.chat_id);
       return {};
     },
     chatEvent: async (data: any, event: "updated" | "disbanded") => {

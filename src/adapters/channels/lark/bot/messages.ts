@@ -4,7 +4,7 @@ import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
-import { resolveCitations } from "../../../../channels/common.ts";
+import { resolveCitations } from "../../../../kernel/channels/common.ts";
 import { sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
 import { type Target, updateLarkCard } from "../messages/lark-send.ts";
 import { larkPrivateChat, type GoneReplyPlace } from "../messages/lark-send.ts";

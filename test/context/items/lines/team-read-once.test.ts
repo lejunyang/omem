@@ -12,7 +12,7 @@ import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { itemEvents, upsertItem } from "../../../../src/context/items/store.ts";
 import { addMaterials } from "../../../../src/context/items/work/materials.ts";
-import { setItemListening } from "../../../../src/channels/listen-items.ts";
+import { setItemListening } from "../../../../src/loops/intake/listen-items.ts";
 import { finishFollow, followContexts, followView } from "../../../../src/loops/flows/follow/index.ts";
 import { docReaderOf } from "../../../../src/context/sources/intake/doc-copies.ts";
 import { appendToSource, upsertSource } from "../../../../src/context/sources/store.ts";

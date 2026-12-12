@@ -2,7 +2,7 @@ import type { App } from "../../../../core/app.ts";
 import { OWNER, identitiesOf, registerChannelOwner, resolveIdentity } from "../../../../core/users.ts";
 import { addNotificationSink } from "../../../asks/notify.ts";
 import { registerThreadSender } from "../../../agent/session/inbox.ts";
-import { answerFromChannel, chunkMessage } from "../../../../channels/common.ts";
+import { answerFromChannel, chunkMessage } from "../../../channels/common.ts";
 import type { LoadedPlugin } from "../registry.ts";
 import type { PluginChannel, PluginChannelMessage } from "../types.ts";
 

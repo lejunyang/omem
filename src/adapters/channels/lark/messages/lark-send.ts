@@ -3,7 +3,7 @@ import { basename, extname } from "node:path";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../../../core/util.ts";
-import { currentBot } from "../../../../core/bot-context.ts";
+import { currentBot } from "../bot-context.ts";
 import type { SentPurpose } from "../cards/lark-feedback.ts";
 import { larkCardMarkdown } from "../cards/lark-markdown.ts";
 import type { Tone } from "../../../../kernel/asks/ui-blocks.ts";

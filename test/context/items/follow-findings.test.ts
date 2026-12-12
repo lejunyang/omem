@@ -19,8 +19,8 @@ import { finishFollow, followContexts, followView, itemsFollowing, noteItemChang
 import { FINDINGS_CURSOR } from "../../../src/loops/flows/follow/findings.ts";
 import { retractFindingAs } from "../../../src/context/sources/findings.ts";
 import { ingestChatContext } from "../../../src/context/sources/intake/ingest-context.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
-import { setItemListening } from "../../../src/channels/listen-items.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
+import { setItemListening } from "../../../src/loops/intake/listen-items.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: App[] = [];

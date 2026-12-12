@@ -4,7 +4,7 @@ import { notify, notifyRecurring, recurringOf } from "../../../../kernel/asks/no
 import { json, now, truncate } from "../../../../core/util.ts";
 import { accessibleSpaces, activeUser, findUser, OWNER } from "../../../../core/users.ts";
 import { usableFeatures } from "../../../../kernel/identity/connections/connections.ts";
-import { asLarkUser } from "../../../../auth/lark-user.ts";
+import { asLarkUser } from "../auth/lark-user.ts";
 import { findConnection } from "../../../../kernel/identity/vault.ts";
 import { sourceText, upsertSource, type UpsertResult } from "../../../../context/sources/store.ts";
 import { catalogSourceChanged } from "../../../../context/sources/catalog.ts";

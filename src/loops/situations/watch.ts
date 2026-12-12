@@ -156,7 +156,7 @@ async function deliverHits(app: App, instanceId: string, ids: string[]) {
   return serialSituation(app, row.contextId, async () => {
     const i = (() => { try { return requireInstance(app, row.userId, instanceId); } catch { return null; } })();
     if (!i || i.status !== "active" || i.closingRun) return 0;
-    const { getContext } = await import("../../channels/listen.ts");
+    const { getContext } = await import("../intake/listen.ts");
     const c = getContext(app, i.contextId);
     if (!c || c.kind !== "situation" || c.userId !== i.userId) return 0;
     const watch = watchOf(i.watch);

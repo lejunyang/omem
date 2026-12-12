@@ -1,5 +1,5 @@
 import { featuresOf } from "../../../../kernel/identity/features.ts";
-import { larkProvider } from "../../../../auth/lark.ts";
+import { larkProvider } from "../auth/lark.ts";
 import type { App } from "../../../../core/app.ts";
 import { reactionEventsQuiet } from "../cards/lark-feedback.ts";
 import { DOC_SCOPES } from "../docs/lark-doc-events.ts";

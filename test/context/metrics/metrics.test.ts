@@ -8,7 +8,7 @@ import { createRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { all, METRIC_ORIGIN_MIGRATION, one, openDb, run } from "../../../src/core/db.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { collectDue, defineMetric, getMetric, listMetrics, metricLessons, metricPoints, metricText, readMetric, recordPoints, HOST_DROPPED, sweepMetricProposals } from "../../../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../../../src/context/metrics/omem-usage.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";

@@ -8,8 +8,8 @@ import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/l
 import "../../../../src/adapters/channels/lark/messages/lark-mentions.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
 import { rememberPerson } from "../../../../src/adapters/channels/lark/identity/lark-people.ts";
-import { doubaoSelfTest, doubaoSendStatus, parseDoubaoReport, sendViaDoubao, setDoubaoVerifyDelaysForTests } from "../../../../src/channels/doubao-send.ts";
-import { decideMentionReply } from "../../../../src/channels/mention-reply.ts";
+import { doubaoSelfTest, doubaoSendStatus, parseDoubaoReport, sendViaDoubao, setDoubaoVerifyDelaysForTests } from "../../../../src/adapters/backends/doubao/doubao-send.ts";
+import { decideMentionReply } from "../../../../src/loops/mentions/mention-reply.ts";
 import { replyToAsker, type MentionInfo } from "../../../../src/loops/mentions/mentions.ts";
 import { testApp } from "../../../helpers.ts";
 

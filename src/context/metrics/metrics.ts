@@ -349,7 +349,7 @@ async function tellChange(app: App, m: Metric, lines: string[], itemId?: string,
     console.warn(`[omem] 指标「${m.name}」的变化没有通知本人：${(e as Error).message}`);
   }
   if (m.contextId) {
-    const { getContext } = await import("../../channels/listen.ts");
+    const { getContext } = await import("../../loops/intake/listen.ts");
     const c = getContext(app, m.contextId);
     if (c?.conversationId) {
       const { addMessage } = await import("../../kernel/agent/session/threads.ts");

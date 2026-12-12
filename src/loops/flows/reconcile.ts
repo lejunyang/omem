@@ -15,8 +15,8 @@ import { materialSpaces, materialsBrief } from "../../context/items/work/materia
 import { mayRunRoutine, routineRunInput } from "../../context/items/members/member-routine.ts";
 import { getItem, isClosed, upsertItem, type Item } from "../../context/items/store.ts";
 import { rootOf } from "../../context/items/tree.ts";
-import { itemContext } from "../../channels/listen.ts";
-import { itemChats } from "../../channels/listen-items.ts";
+import { itemContext } from "../intake/listen.ts";
+import { itemChats } from "../intake/listen-items.ts";
 import { reconcileChatLines } from "./follow/index.ts";
 import { extraFollowNote, followLimit } from "./follow/budget.ts";
 import { itemObjects, refreshObject } from "./plugins/objects.ts";

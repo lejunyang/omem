@@ -7,7 +7,7 @@ import { policySchema } from "../../../src/kernel/agent/ai/ai-policy-schema.ts";
 import { releaseAll, threadTurn } from "../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, getThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 
 const fake = (id: string) => agentProfileSchema.parse({ id, transport: "acp", source: id, model: "m1", command: process.execPath,
   args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" }, idleTimeoutMs: 20_000 });

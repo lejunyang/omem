@@ -18,7 +18,7 @@ import type { RuleEvent } from "../../../../src/loops/rules/types.ts";
 import { boot } from "../../../../src/main.ts";
 import { readyHome } from "../../../helpers.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
-import { setDoubaoVerifyDelaysForTests } from "../../../../src/channels/doubao-send.ts";
+import { setDoubaoVerifyDelaysForTests } from "../../../../src/adapters/backends/doubao/doubao-send.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });

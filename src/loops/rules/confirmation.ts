@@ -3,7 +3,7 @@ import { all } from "../../core/db.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError, sha256, stableJson } from "../../core/util.ts";
 import { cancelAsk, createAsk, registerAskAction } from "../../kernel/asks/asks.ts";
-import { getContext } from "../../channels/listen.ts";
+import { getContext } from "../intake/listen.ts";
 import { getRule, persistRule, saveRule, type RuleSaveInput } from "./store.ts";
 import { OMEM_TYPE_LABEL, type Rule } from "./types.ts";
 import { describe } from "./conditions.ts";

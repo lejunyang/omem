@@ -22,8 +22,8 @@ import { hasShortcomings, shortcomings, shortcomingsText } from "../../../contex
 import { digestMergeText } from "../../../context/memory/digest-merge.ts";
 import { dreamFolders, dreamFoldersText, markDreamFolders } from "../../../context/memory/dream-consolidate.ts";
 // 「关注」's lessons from its cases (channels/listen-coach.ts).
-import "../../../channels/listen-coach.ts";
-import "../../../channels/listen-problems.ts";
+import "../../../loops/intake/listen-coach.ts";
+import "../../../loops/intake/listen-problems.ts";
 import { helpedCounts, replayDreamText } from "../../../loops/improve/replay.ts";
 import { agent, quietOf } from "./role.ts";
 import { reviewMemories as reviewWithReplay } from "../../../context/memory/jobs/review.ts";
@@ -185,16 +185,16 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   expireWorkFiles(app);
   await pruneSandboxTmp(app.home).catch(logCleanupError);
   await expireTemporaryRules(app);
-  await (await import("../../../channels/listen.ts")).expireContexts(app);
+  await (await import("../../../loops/intake/listen.ts")).expireContexts(app);
   // Groups rules handed to a 关注 (`adopt`) whose problems are closed and that went quiet go back.
-  (await import("../../../channels/listen.ts")).releaseAdopted(app);
+  (await import("../../../loops/intake/listen.ts")).releaseAdopted(app);
   // 「关注」: the owner's own answers in its groups become cases; enough new cases and listen-coach writes lessons.
   try {
-    const coach = await import("../../../channels/listen-coach.ts");
+    const coach = await import("../../../loops/intake/listen-coach.ts");
     coach.collectOwnerReplies(app);
     coach.coachDue(app);
     // Problems a 关注 or 有人找你 is following whose time to look again came (listen-problems.ts).
-    await (await import("../../../channels/listen-problems.ts")).problemsDue(app);
+    await (await import("../../../loops/intake/listen-problems.ts")).problemsDue(app);
   } catch (e) {
     console.warn(`[omem] 关注的案例和经验：${(e as Error).message}`);
   }
@@ -203,7 +203,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
     const data = await import("../../../context/metrics/metrics.ts");
     await data.collectDue(app);
     // Where each line stands (channels/listen-assist.ts), and once a day one card with their next steps (items/lines.ts).
-    await (await import("../../../channels/listen-assist.ts")).assistDue(app);
+    await (await import("../../../loops/intake/listen-assist.ts")).assistDue(app);
     // Shared lines (items/shared-lines.ts): the same matter kept in someone's own space goes onto its line, and each line's new changes go to its people by what they care about.
     try { await (await import("../../../context/items/members/shared-lines.ts")).sharedLinesDue(app); } catch (e) { console.warn(`[omem] 共同的线：${(e as Error).message}`); }
     // With 今天 on (items/today.ts) the next steps go on its morning card instead of a card of their own.
@@ -219,7 +219,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   await (await import("../commands/command-gate.ts")).expireCommandAsks(app);
   // Questions nobody waits for any more lapse; notifications the owner read in Feishu count as read.
   (await import("../../asks/ask-expiry.ts")).sweepStaleAsks(app);
-  await (await import("../../../channels/notify-read.ts")).syncNotificationReads(app).catch((e: Error) => console.warn("[omem] 同步通知已读失败：", e.message));
+  await (await import("../../asks/notify-read.ts")).syncNotificationReads(app).catch((e: Error) => console.warn("[omem] 同步通知已读失败：", e.message));
   releaseLater(app);
   await (await deferredAsks()).releaseDeferredAsks(app);
   await (await import("../../../loops/flows/engine.ts")).flowReminders(app);

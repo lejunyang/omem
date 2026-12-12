@@ -1,11 +1,11 @@
-import type { App } from "../core/app.ts";
-import { one } from "../core/db.ts";
-import { OWNER, personalSpaceId } from "../core/users.ts";
-import { markQuiet, markReadIds, QUIET_HANDLED, type Notification } from "../kernel/asks/notify.ts";
-import { readMessageIds } from "../adapters/channels/lark/lark-read.ts";
-import { larkCli } from "../adapters/channels/lark/lark-cli.ts";
-import { ownerReactionsSeen } from "../adapters/channels/lark/cards/lark-feedback.ts";
-import { chatOfUri } from "./chat-uri.ts";
+import type { App } from "../../core/app.ts";
+import { one } from "../../core/db.ts";
+import { OWNER, personalSpaceId } from "../../core/users.ts";
+import { markQuiet, markReadIds, QUIET_HANDLED, type Notification } from "./notify.ts";
+import { readMessageIds } from "../../adapters/channels/lark/lark-read.ts";
+import { larkCli } from "../../adapters/channels/lark/lark-cli.ts";
+import { ownerReactionsSeen } from "../../adapters/channels/lark/cards/lark-feedback.ts";
+import { chatOfUri } from "../channels/chat-uri.ts";
 
 /**
  * Decide whether a notification should actually ping the owner.
@@ -64,7 +64,7 @@ export async function quietHandledNotification(app: App, n: Notification, deferr
   if (n.agentInitiated) {
     // What a patrol read in the owner's own working session with the assistant, or in a bot's receipts
     // for that work, the owner has in front of them: read status in Feishu says nothing about that.
-    const { ownerAlreadyThere } = await import("../loops/chat/owner-now.ts");
+    const { ownerAlreadyThere } = await import("../../loops/chat/owner-now.ts");
     const there = ownerAlreadyThere(app, n);
     if (there) {
       markQuiet(app, n.id, there);
@@ -75,7 +75,7 @@ export async function quietHandledNotification(app: App, n: Notification, deferr
     handled = await ownerKnowsBackgroundNotification(app, n).catch(() => false);
   } else if (app.config.notify.onlyUnread && n.sourceRefs?.length) {
     // An overnight delay gives the owner time to act even if the run already checked before sending.
-    const { checkedBeforeSend } = await import("../loops/chat/awareness.ts");
+    const { checkedBeforeSend } = await import("../../loops/chat/awareness.ts");
     handled = (deferred || !checkedBeforeSend(app, n.runId)) && await ownerAlreadyHandled(app, n).catch(() => false);
   }
   if (handled) {
@@ -137,7 +137,7 @@ export async function ownerReactions(app: App, messageId: string): Promise<strin
   const seen = ownerReactionsSeen(app, messageId);
   if (seen) return seen;
   // Reactions are read with lark-cli, whose ids belong to its own app: compare with the owner as it sees them.
-  if (!cliOwner || Date.now() - cliOwner.at > 3600_000) cliOwner = { at: Date.now(), id: await (await import("../adapters/channels/lark/lark-personal.ts")).ownerOpenId() };
+  if (!cliOwner || Date.now() - cliOwner.at > 3600_000) cliOwner = { at: Date.now(), id: await (await import("../../adapters/channels/lark/lark-personal.ts")).ownerOpenId() };
   const owner = cliOwner.id;
   if (!owner) return null;
   try {

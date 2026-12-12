@@ -5,7 +5,7 @@ import { accessibleSpaces, canWrite, nameForOthers, OWNER } from "../../../core/
 import { chatCopies, knownGroup } from "../../../context/sources/intake/chat-copies.ts";
 import { mayRunRoutine } from "../../../context/items/members/member-routine.ts";
 import { getItem, isClosed, type Item } from "../../../context/items/store.ts";
-import { itemContext } from "../../../channels/listen.ts";
+import { itemContext } from "../../intake/listen.ts";
 import { itemFlow, itemStages, type ItemFlow } from "../store.ts";
 import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { chatFollowChoices, chatFollowStates, larkChatOfUri, mainMaterialCopy } from "../../../context/items/work/chat-follow-state.ts";

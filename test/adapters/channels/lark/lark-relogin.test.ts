@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { resetLarkAuthForTests, watchOwnerLogin } from "../../../../src/adapters/channels/lark/identity/lark-auth.ts";
 import { larkCli, onOwnerLoginMissing, setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { all, run } from "../../../../src/core/db.ts";
-import { asLarkUser } from "../../../../src/auth/lark-user.ts";
+import { asLarkUser } from "../../../../src/adapters/channels/lark/auth/lark-user.ts";
 import { testApp } from "../../../helpers.ts";
 
 afterEach(() => {

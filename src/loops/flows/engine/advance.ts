@@ -30,7 +30,7 @@ import { scheduleStageRetry, resumeBlockedNow, escalateStage } from "./retry.ts"
 import { stageAI, stageItemStart, stopStageRun, deadlineAt, start, waitStage } from "./execution.ts";
 import { flowView } from "./view.ts";
 
-export const loadItemListeners = () => import("../../../channels/listen-items.ts");
+export const loadItemListeners = () => import("../../intake/listen-items.ts");
 
 function closeRound(app: App, f: ItemFlow, at: Date) {
   if (f.roundClosedAt) return;

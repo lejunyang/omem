@@ -35,7 +35,7 @@ import { changeLongTask, getLongTask, startLongTask } from "../src/loops/supervi
 import { patchSupervisorState, wakeSupervisor } from "../src/loops/supervise/supervisor.ts";
 import { ownerNotice, submitSupervisorReport } from "../src/loops/supervise/supervisor-report.ts";
 import { reportSchema } from "../src/loops/supervise/supervisor-schema.ts";
-import { longTaskCard } from "../src/channels/long-task-card.ts";
+import { longTaskCard } from "../src/loops/supervise/long-task-card.ts";
 import { run } from "../src/core/db.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import type { Design } from "../src/loops/designs/store.ts";
@@ -171,12 +171,12 @@ async function samples(): Promise<Record<string, Card>> {
       const { persistChatMessages } = await import("../src/adapters/channels/lark/messages/lark-messages.ts");
       const { createRun } = await import("../src/kernel/agent/run/runs.ts");
       const { notify } = await import("../src/kernel/asks/notify.ts");
-      const { notificationCard } = await import("../src/channels/item-notification.ts");
-      const { answeredSpec, decideMentionReply, draftCard } = await import("../src/channels/mention-reply.ts");
+      const { notificationCard } = await import("../src/context/items/item-notification.ts");
+      const { answeredSpec, decideMentionReply, draftCard } = await import("../src/loops/mentions/mention-reply.ts");
       const { askDecision } = await import("../src/loops/mentions/decide.ts");
       const { cardLinks } = await import("../src/loops/mentions/mentions.ts");
       const { mentionTitle } = await import("../src/loops/mentions/wording.ts");
-      const { resolveCitationsSync } = await import("../src/channels/common.ts");
+      const { resolveCitationsSync } = await import("../src/kernel/channels/common.ts");
       const { one, run } = await import("../src/core/db.ts");
       const earlier = { message_id: "om_demo1", chat_id: "oc_demo", msg_type: "text", content: "修复上线前先把这批测试账号退出白名单，免得漏消息。", create_time: String(Date.now() - 6 * 86400_000), sender: { id: "ou_wang", name: "小王", sender_type: "user" } };
       const asked = { message_id: "om_demo2", chat_id: "oc_demo", msg_type: "text", content: "@本人 修复周一上线了，两端都复测过，辛苦把这批账号加回白名单", create_time: String(Date.now() - 600_000), sender: { id: "ou_wang", name: "小王", sender_type: "user" }, mentions: [{ id: "ou_owner" }] };
@@ -211,7 +211,7 @@ async function samples(): Promise<Record<string, Card>> {
       }), { title: decideTitle });
 
       // 事项通知 (docs/v2/context/item-maintenance.md “事项通知”): one of each need, and a notice from before (numbered citation, 原话：).
-      const { itemNotificationCard } = await import("../src/channels/item-notification.ts");
+      const { itemNotificationCard } = await import("../src/context/items/item-notification.ts");
       const item = upsertItem(app, undefined, { title: "退款改造：测试账号加回白名单", sourceRefs: [ref("om_demo1"), ref("om_demo2")] });
       const looked = createRun(app, { kind: "heartbeat", title: "巡检", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString() }).id;
       const said = `小王说修复周一已经上线、两端都复测过，请你把测试账号加回白名单 [小王在项目 A 讨论群说的](${ref("om_demo2")})。`;

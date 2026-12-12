@@ -1,10 +1,10 @@
-import { beforeBehavior, noteBehavior } from "../loops/improve/behavior-changes.ts";
-import { situationCases } from "../loops/situations/instances.ts";
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { HttpError, now, truncate, sameJson } from "../core/util.ts";
-import { createRun, registerHandler, runsInLane } from "../kernel/agent/run/runs.ts";
-import { writeWorkFile } from "../context/sources/work.ts";
+import { beforeBehavior, noteBehavior } from "../improve/behavior-changes.ts";
+import { situationCases } from "../situations/instances.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run } from "../../core/db.ts";
+import { HttpError, now, truncate, sameJson } from "../../core/util.ts";
+import { createRun, registerHandler, runsInLane } from "../../kernel/agent/run/runs.ts";
+import { writeWorkFile } from "../../context/sources/work.ts";
 import { casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { defaultContext, getContext, listContexts, requireContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
@@ -100,7 +100,7 @@ export function coachTask(app: App, c: ListenContext) {
 registerHandler("listen-coach", async (ctx) => {
   const c = getContext(ctx.app, String(ctx.run.input.contextId));
   if (!c) return { quiet: true, summary: "关注已删除" };
-  const { runRole } = await import("../kernel/agent/run/runner.ts");
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const r = await runRole(ctx.app, { role: "listen-coach", spaceId: c.spaceId ?? "personal", task: coachTask(ctx.app, c), runId: ctx.run.id, userId: "owner", signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
   return { quiet: true, text: r.text };
 });

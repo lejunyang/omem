@@ -3,7 +3,7 @@ import { one, run } from "../../core/db.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { updateThread } from "../../kernel/agent/session/threads.ts";
-import { getContext, larkScopeOf } from "../../channels/listen.ts";
+import { getContext, larkScopeOf } from "../intake/listen.ts";
 import { addMaterials } from "../../context/items/work/materials.ts";
 import { addItemEvent } from "../../context/items/store.ts";
 import { deliverSituation, instanceOfThread, requireInstance, touchSituation, type SituationInstance } from "./instances.ts";

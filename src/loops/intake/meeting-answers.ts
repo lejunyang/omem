@@ -1,8 +1,8 @@
-import type { App } from "../core/app.ts";
-import { one } from "../core/db.ts";
-import { OWNER } from "../core/users.ts";
-import { HttpError, json, now, truncate } from "../core/util.ts";
-import { decidedBlocks, type CardBlock } from "../adapters/channels/lark/messages/lark-send.ts";
+import type { App } from "../../core/app.ts";
+import { one } from "../../core/db.ts";
+import { OWNER } from "../../core/users.ts";
+import { HttpError, json, now, truncate } from "../../core/util.ts";
+import { decidedBlocks, type CardBlock } from "../../adapters/channels/lark/messages/lark-send.ts";
 
 /**
  * The bot speaking in a meeting (a meeting rule, docs/v2/loops/rules.md “在会里回答和主动查”). Two ways in:
@@ -79,7 +79,7 @@ export function answerState(row: Pick<Meeting, "answers">): AnswerState {
 }
 
 async function meetings() {
-  return import("../adapters/channels/lark/lark-meetings.ts");
+  return import("../../adapters/channels/lark/lark-meetings.ts");
 }
 
 async function save(app: App, id: string, change: (s: AnswerState) => void) {
@@ -158,7 +158,7 @@ function holdReason(s: AnswerState, set: ReturnType<typeof answerSettings>, from
  */
 async function gate(app: App, row: Meeting, l: AnswerLine, calls: string[], via: "chat" | "spoken", context: string): Promise<{ go: boolean; why: string } | null> {
   if (!app.config.ai.decision.gatekeeper) return null;
-  const { decide, decisionReady, describeDecision } = await import("../kernel/asks/decision.ts");
+  const { decide, decisionReady, describeDecision } = await import("../../kernel/asks/decision.ts");
   if (!decisionReady(app)) return null;
   try {
     const r = await decide(
@@ -231,7 +231,7 @@ type Started = { runId: string; result: Promise<{ answer?: string; why: string }
 /** The guest role, in the guest's reach (lark-guest.ts): the gatekeeper there decides first. */
 async function startGuest(app: App, row: Meeting, l: AnswerLine, via: "chat" | "spoken", context: string): Promise<Started> {
   {
-    const { askAsGuest, waitGuest } = await import("../adapters/channels/lark/bot/lark-guest.ts");
+    const { askAsGuest, waitGuest } = await import("../../adapters/channels/lark/bot/lark-guest.ts");
     const r = askAsGuest(app, {
       chatId: `meeting:${row.meeting_id}`,
       chatType: "group",
@@ -259,8 +259,8 @@ async function startGuest(app: App, row: Meeting, l: AnswerLine, via: "chat" | "
 /** The main assistant, with the owner's reach; it posts nothing itself (its last words are the answer). */
 async function startAssistant(app: App, row: Meeting, set: ReturnType<typeof answerSettings>, bot: Bot, l: AnswerLine, via: "chat" | "spoken", context: string): Promise<Started> {
   {
-    const { createRun, waitForRun, getRun } = await import("../kernel/agent/run/runs.ts");
-    const { assistantScope } = await import("../loops/rules/actions.ts");
+    const { createRun, waitForRun, getRun } = await import("../../kernel/agent/run/runs.ts");
+    const { assistantScope } = await import("../rules/actions.ts");
     const scope = meetingScope(assistantScope("assistant", row.space_id ?? "personal", { chats: [], draft: false }));
     const task = [
       `# 会议里有人问你（会议「${row.topic || "无标题"}」）`,
@@ -305,7 +305,7 @@ async function startAssistant(app: App, row: Meeting, set: ReturnType<typeof ans
  * The assistant's reach for a meeting: everything the owner can read (the rule's run would be held to
  * one space), still without handing work on, changing code or rules (assistantScope's denials).
  */
-export function meetingScope(s: ReturnType<typeof import("../loops/rules/actions.ts").assistantScope>) {
+export function meetingScope(s: ReturnType<typeof import("../rules/actions.ts").assistantScope>) {
   if (!("assistantScope" in s) || !s.assistantScope) return s;
   const { spaces: _spaces, ...rest } = s.assistantScope;
   return { assistantScope: rest };
@@ -330,7 +330,7 @@ async function postAnswer(app: App, meetingId: string, bot: string, a: Omit<Sent
   const m = await meetings();
   await m.sendMeetingMessage(app, meetingId, bot, a.answer);
   await save(app, meetingId, (x) => void x.sent.push({ ...a, at: now(), via }));
-  const { audit } = await import("../kernel/identity/permissions.ts");
+  const { audit } = await import("../../kernel/identity/permissions.ts");
   audit(app, OWNER, "lark.meeting-answer", meetingId, { via, bot, asker: a.asker, question: a.question, answer: a.answer, run: a.runId });
 }
 
@@ -396,7 +396,7 @@ export function draftAnswerCard(d: DraftPayload, state?: DraftState, decided?: {
 }
 
 async function draftCard(app: App, d: DraftPayload) {
-  const send = await import("../adapters/channels/lark/messages/lark-send.ts");
+  const send = await import("../../adapters/channels/lark/messages/lark-send.ts");
   const owner = send.larkOwnerOpenId(app, "main");
   const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
   if (!owner && !dm) throw new HttpError(400, "主机器人还不知道你是谁，没法发卡片");

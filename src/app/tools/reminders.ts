@@ -128,7 +128,7 @@ export function registerWakeTools() {
       conclusion: z.string().optional().describe("closed：结论和依据"),
       recheck_after: z.string().optional().describe("多久以后没动静也回查一次：30m、2h、1d，最多 7 天"),
     }),
-    handler: async (ctx, a) => (await import("../../channels/listen-problems.ts")).trackProblem(ctx.app, ctx.runId, a),
+    handler: async (ctx, a) => (await import("../../loops/intake/listen-problems.ts")).trackProblem(ctx.app, ctx.runId, a),
   });
 
   def({

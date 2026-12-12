@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, now, truncate } from "../../../core/util.ts";
-import { chatOfUri } from "../../../channels/chat-uri.ts";
+import { chatOfUri } from "../../channels/chat-uri.ts";
 
 /**
  * What a run is working on (docs/v2/loops/awareness.md), kept as keys in `run_scope`: the Feishu chat and

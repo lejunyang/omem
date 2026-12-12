@@ -265,7 +265,7 @@ export async function proposeProbe(app: App, from: { runId: string | null; conve
   probeInputSchema.parse({ ...p, timeoutSec: p.timeout_sec });
   runtimeCommand(p.runtime);
   const { buildCard } = await import("../../../adapters/channels/lark/messages/lark-send.ts");
-  const { ownerCard } = await import("../../../channels/watch-trial.ts");
+  const { ownerCard } = await import("../../intake/watch-trial.ts");
   const sent = await ownerCard(app, null, buildCard(proposalCard(p) as never), "probe-proposal", { proposal: p, at: now() }, from.conversationId ?? null, from.runId);
   if (from.runId) addRunEvent(app, from.runId, "status", { text: `提议了预查「${p.name}」，等本人在卡片上决定` });
   return `已把预查「${p.name}」连同完整代码发给本人（${sent.inGroup ? "群里只有本人看得到的卡片" : "私聊卡片"}）。本人点“保存”后它才进预查库；点“不要”以后不再提同名的。`;

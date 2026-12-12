@@ -1,5 +1,5 @@
-import { playbookOf } from "../../channels/listen-cases.ts";
-import { defaultContext, DEFAULT_CONTEXT_ID } from "../../channels/listen.ts";
+import { playbookOf } from "../intake/listen-cases.ts";
+import { defaultContext, DEFAULT_CONTEXT_ID } from "../intake/listen.ts";
 import type { App } from "../../core/app.ts";
 import { CODE_STARTERS } from "../../agents/tool-help.ts";
 import { one, run } from "../../core/db.ts";
@@ -13,7 +13,7 @@ import { localTime, PEOPLE_CHATS, type Triage } from "./triage.ts";
 import { noteDraft, noteHandling, replyHabits, typicalReplyLength, wrongDrafts } from "./reply-learn.ts";
 import { replyRest } from "./reply-ladder.ts";
 import { itemLessons } from "../../context/items/work/auto.ts";
-import { problemLine, problemsOf, type Problem } from "../../channels/listen-problems.ts";
+import { problemLine, problemsOf, type Problem } from "../intake/listen-problems.ts";
 import { peopleChatsContext } from "../../context/sources/run-context.ts";
 import { mentionTitle, pointText } from "./wording.ts";
 
@@ -402,7 +402,7 @@ export function continueDecided(app: App, runId: string, decided: string) {
 
 /** The message itself and what the assistant looked up, as the links a card with its own buttons carries (channels/mention-card.ts). */
 export async function cardLinks(app: App, runId: string) {
-  const { mentionLinkList, mentionLinks, prepareMentionOrigin } = await import("../../channels/mention-card.ts");
+  const { mentionLinkList, mentionLinks, prepareMentionOrigin } = await import("./mention-card.ts");
   await prepareMentionOrigin(app, runId);
   return mentionLinkList(mentionLinks(app, runId));
 }

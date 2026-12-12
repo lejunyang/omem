@@ -55,7 +55,7 @@ registerAskHandler(MENTION_DECIDE, async (app, ask, context) => {
   if (!option?.then && !own) {
     // Nothing for the assistant to do after it: the owner has it from here.
     for (const id of m.messageIds) noteHandling(app, { event: id, actor: "mention", decision: "handed", runId: c.mentionRun, reason: `本人定了「${option?.label ?? answer}」，不用助手再做` });
-    (await import("../../channels/listen-problems.ts")).dropProblemOf(app, c.mentionRun, `本人定了「${option?.label ?? answer}」，不再跟`);
+    (await import("../intake/listen-problems.ts")).dropProblemOf(app, c.mentionRun, `本人定了「${option?.label ?? answer}」，不再跟`);
     return;
   }
   const text = [

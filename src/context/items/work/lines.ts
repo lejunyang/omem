@@ -334,7 +334,7 @@ export async function nextRunDone(app: App, nextId: string, runId: string, answe
   run(app.db, "update item_next set status = 'done', updated_at = ? where id = ?", at, nextId);
   const line = getItem(app, n.item_id);
   addItemEvent(app, line.id, "note", `下一步做完：${n.text}\n${truncate(answer, 600)}`, "agent", [], runId);
-  const { itemContext } = await import("../../../channels/listen.ts");
+  const { itemContext } = await import("../../../loops/intake/listen.ts");
   const c = itemContext(app, line.id);
   if (c?.conversationId) {
     const { addMessage } = await import("../../../kernel/agent/session/threads.ts");
@@ -472,7 +472,7 @@ export async function createLine(app: App, p: { name: string; goal?: string; ite
   const common = [...new Set(spaces)].sort((a, b) => spaces.filter((s) => s === b).length - spaces.filter((s) => s === a).length)[0];
   const line = upsertItem(app, undefined, { kind: "line", title: p.name, detail: p.goal ?? "", spaceId: p.spaceId ?? common ?? "personal", userId }, by);
   await intoLine(app, line.id, { items: p.items ?? [], sources: p.sources ?? [] }, by, userId);
-  const { setItemListening } = await import("../../../channels/listen-items.ts");
+  const { setItemListening } = await import("../../../loops/intake/listen-items.ts");
   setItemListening(app, line.id, true, { reply: "none" });
   return getItem(app, line.id);
 }

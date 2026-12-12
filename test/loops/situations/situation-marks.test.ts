@@ -3,7 +3,7 @@ import Fastify from "fastify";
 import { testApp } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { routeSituation, listSituations } from "../../../src/loops/situations/instances.ts";
 import { recordSituationMark, situationMarks } from "../../../src/loops/situations/marks.ts";
 import { situationPrompt } from "../../../src/loops/situations/prompt.ts";

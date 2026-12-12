@@ -6,7 +6,7 @@ import { callTool } from "../../../src/agents/tools.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { withBot } from "../../../src/core/bot-context.ts";
+import { withBot } from "../../../src/adapters/channels/lark/bot-context.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { registerLarkAsks } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { interactionForMessage, setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";

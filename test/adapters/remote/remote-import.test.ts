@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { readSkillFile } from "../../../src/kernel/agent/prompt/specs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { all } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";

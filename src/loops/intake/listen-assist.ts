@@ -1,20 +1,20 @@
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { HttpError, localStamp, now, truncate } from "../core/util.ts";
-import { itemFocus } from "../kernel/agent/session/turn-context.ts";
-import { itemFlow, itemStages } from "../loops/flows/store.ts";
-import { CODE_STARTERS } from "../agents/tool-help.ts";
-import { lineTimeline } from "../context/items/changes/changes.ts";
-import { stepBrief } from "../context/items/changes/change-step-store.ts";
-import { lineEndCases, md } from "../context/items/changes/lifecycle.ts";
-import { declinedNext, nextOf } from "../context/items/work/lines.ts";
-import { materialsBrief } from "../context/items/work/materials.ts";
-import { getItem, type Item } from "../context/items/store.ts";
-import { descendantIds } from "../context/items/tree.ts";
-import { metricLessons } from "../context/metrics/metrics.ts";
-import { accountProblem, byHandRunInput, mayRunRoutine, routineRunInput } from "../context/items/members/member-routine.ts";
-import { nameForOthers, OWNER } from "../core/users.ts";
-import { focusSet, focusText, isShared, linePeople } from "../context/items/members/people.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run } from "../../core/db.ts";
+import { HttpError, localStamp, now, truncate } from "../../core/util.ts";
+import { itemFocus } from "../../kernel/agent/session/turn-context.ts";
+import { itemFlow, itemStages } from "../flows/store.ts";
+import { CODE_STARTERS } from "../../agents/tool-help.ts";
+import { lineTimeline } from "../../context/items/changes/changes.ts";
+import { stepBrief } from "../../context/items/changes/change-step-store.ts";
+import { lineEndCases, md } from "../../context/items/changes/lifecycle.ts";
+import { declinedNext, nextOf } from "../../context/items/work/lines.ts";
+import { materialsBrief } from "../../context/items/work/materials.ts";
+import { getItem, type Item } from "../../context/items/store.ts";
+import { descendantIds } from "../../context/items/tree.ts";
+import { metricLessons } from "../../context/metrics/metrics.ts";
+import { accountProblem, byHandRunInput, mayRunRoutine, routineRunInput } from "../../context/items/members/member-routine.ts";
+import { nameForOthers, OWNER } from "../../core/users.ts";
+import { focusSet, focusText, isShared, linePeople } from "../../context/items/members/people.ts";
 import { itemContext, listContexts, type ListenContext } from "./listen.ts";
 
 /**
@@ -49,7 +49,7 @@ function lastMoved(app: App, item: Item) {
 }
 
 function queue(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", why: string, byHand = false) {
-  return import("../kernel/agent/run/runs.ts").then(async ({ createRun }) => {
+  return import("../../kernel/agent/run/runs.ts").then(async ({ createRun }) => {
     const focus = itemFocus(app, item, "explicit");
     const r = createRun(app, {
       kind: "agent",
@@ -80,7 +80,7 @@ function queue(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", 
  * hours, and at most PER_DAY looks a day for each person's lines.
  */
 export async function assistDue(app: App, at = Date.now()) {
-  const { runsInLane } = await import("../kernel/agent/run/runs.ts");
+  const { runsInLane } = await import("../../kernel/agent/run/runs.ts");
   const start = new Date(at);
   start.setHours(0, 0, 0, 0);
   const today = new Map(all<{ u: string; n: number }>(app.db, "select coalesce(user_id, 'owner') u, count(*) n from runs where kind = 'agent' and json_extract(input, '$.listenAssist') is not null and created_at >= ? group by coalesce(user_id, 'owner')", start.toISOString()).map((r) => [r.u, r.n]));
@@ -125,7 +125,7 @@ export async function refreshLine(app: App, itemId: string, by: string) {
     const { setItemListening } = await import("./listen-items.ts");
     c = setItemListening(app, item.id, true, c ? {} : { reply: "none" })!;
   }
-  const { runsInLane, getRun } = await import("../kernel/agent/run/runs.ts");
+  const { runsInLane, getRun } = await import("../../kernel/agent/run/runs.ts");
   const busy = runsInLane(app, lane(c.id));
   if (busy.length) return getRun(app, busy[0].id);
   const mode = c.knobs.assist && c.knobs.assist !== "off" ? c.knobs.assist : "suggest";
@@ -158,7 +158,7 @@ function itemLine(app: App, it: { id: string; title: string; kind: string; statu
 async function peopleTask(app: App, line: Item, ids: string[]) {
   const people = linePeople(app, line.id).filter((p) => !p.owner);
   if (!people.length) return "";
-  const { viewerOf, visibleTree } = await import("../context/items/members/member-work.ts");
+  const { viewerOf, visibleTree } = await import("../../context/items/members/member-work.ts");
   const rows = people.map((p) => {
     const sees = p.userId === OWNER ? ids : [...visibleTree(app, viewerOf(app, p.userId), line.id).visible].filter((x) => ids.includes(x));
     const items = sees.filter((x) => x !== line.id);

@@ -1,12 +1,12 @@
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { capabilityAccess, LISTEN_OWN } from "../kernel/identity/capabilities.ts";
-import { openIdsOf, readerChats } from "../kernel/identity/chat-readers.ts";
-import { ownerAssist } from "../kernel/identity/member-assist.ts";
-import { findUser, OWNER, userName } from "../core/users.ts";
-import { HttpError, now } from "../core/util.ts";
-import { knownGroup } from "../context/sources/intake/chat-copies.ts";
-import { accountProblem, routineRunInput, routineToday } from "../context/items/members/member-routine.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run } from "../../core/db.ts";
+import { capabilityAccess, LISTEN_OWN } from "../../kernel/identity/capabilities.ts";
+import { openIdsOf, readerChats } from "../../kernel/identity/chat-readers.ts";
+import { ownerAssist } from "../../kernel/identity/member-assist.ts";
+import { findUser, OWNER, userName } from "../../core/users.ts";
+import { HttpError, now } from "../../core/util.ts";
+import { knownGroup } from "../../context/sources/intake/chat-copies.ts";
+import { accountProblem, routineRunInput, routineToday } from "../../context/items/members/member-routine.ts";
 import { contextOfConversation, type ListenContext, type ListenKnobs } from "./listen.ts";
 
 /**
@@ -56,7 +56,7 @@ export async function botInGroup(chatId: string): Promise<boolean> {
   if (botCheckForTests) inChat = await botCheckForTests(chatId).catch(() => false);
   else {
     try {
-      const { larkClientFor } = await import("../adapters/channels/lark/messages/lark-send.ts");
+      const { larkClientFor } = await import("../../adapters/channels/lark/messages/lark-send.ts");
       const m = (await larkClientFor("main").request({ method: "GET", url: `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members/is_in_chat` })) as { code?: number; data?: { is_in_chat?: boolean } };
       inChat = !m?.code && m?.data?.is_in_chat === true;
     } catch {
@@ -84,7 +84,7 @@ export type ObservableChat = { id: string; name: string; via: "capture" | "bot" 
  * too. Private chats never. At most MAX_CANDIDATES of the second kind are asked about (each is a question to Feishu).
  */
 export async function observableChats(app: App, userId: string): Promise<ObservableChat[]> {
-  const { groupName } = await import("../adapters/channels/lark/messages/lark-watch.ts");
+  const { groupName } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
   const out = new Map<string, ObservableChat>();
   for (const id of capturedChats(app, userId)) if (knownGroup(app, id)) out.set(id, { id, name: groupName(app, id), via: "capture" });
   const theirs = [...readerChats(app, userId).keys()].filter((id) => !out.has(id)).slice(0, MAX_CANDIDATES);

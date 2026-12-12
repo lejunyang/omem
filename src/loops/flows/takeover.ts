@@ -10,7 +10,7 @@ import { ownerMoves } from "../chat/awareness.ts";
 import { createRun, getRun, runsInLane, runUser, registerHandler, ResumeAfterAiLogin, setRunOutput, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { addMessage } from "../../kernel/agent/session/threads.ts";
 import { itemFocus } from "../../kernel/agent/session/turn-context.ts";
-import { itemContext, larkScopeOf } from "../../channels/listen.ts";
+import { itemContext, larkScopeOf } from "../intake/listen.ts";
 import { addItemEvent, findItem, isClosed, type Item } from "../../context/items/store.ts";
 import { rootOf } from "../../context/items/tree.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";

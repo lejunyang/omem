@@ -1,20 +1,20 @@
-import { registerSituationRoutes } from "../loops/situations/http.ts";
-import { deleteSituation, saveSituation, situationRuleId } from "../loops/situations/settings.ts";
+import { registerSituationRoutes } from "../situations/http.ts";
+import { deleteSituation, saveSituation, situationRuleId } from "../situations/settings.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { accessibleSpaces, OWNER, userName } from "../core/users.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run } from "../../core/db.ts";
+import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { lastSkip, mayListen, memberKnobs, observableChats, requireListen, requireObservable } from "./listen-member.ts";
-import { HttpError, json, now, truncate } from "../core/util.ts";
-import { descendantIds } from "../context/items/tree.ts";
-import { getItem } from "../context/items/store.ts";
-import { findThread } from "../kernel/agent/session/threads.ts";
+import { HttpError, json, now, truncate } from "../../core/util.ts";
+import { descendantIds } from "../../context/items/tree.ts";
+import { getItem } from "../../context/items/store.ts";
+import { findThread } from "../../kernel/agent/session/threads.ts";
 import { playbookOf, playbookPath } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, listContexts, removeContext, requireContext, saveContext, type ListenContext, type ListenKnobs } from "./listen.ts";
-import { escalationsSchema } from "../loops/situations/escalation-schema.ts";
-import { conditionSchema } from "../loops/rules/types.ts";
-import { HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../loops/situations/limits.ts";
+import { escalationsSchema } from "../situations/escalation-schema.ts";
+import { conditionSchema } from "../rules/types.ts";
+import { HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
 import { VERDICTS } from "./watch-trial.ts";
 
 /**
@@ -223,7 +223,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
   server.get("/api/listen/shared-lines", async (req) => {
     const userId = caller(req);
     const { chats } = parse(z.object({ chats: z.string().max(8000).optional() }), req.query);
-    const { sharedLinesForChats } = await import("../context/items/members/shared-lines.ts");
+    const { sharedLinesForChats } = await import("../../context/items/members/shared-lines.ts");
     return { lines: sharedLinesForChats(app, userId, (chats ?? "").split(",").map((c) => c.trim()).filter(Boolean)) };
   });
 
@@ -264,7 +264,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     if ((knobs.reply ?? "draft") !== "none" && !b.brief?.handle.length) throw new HttpError(400, "要在群里回复的关注先写要处理哪些消息（或回复方式选“只看不回”）");
     const input = { chats: b.chats, spaceId: b.spaceId, spec: b.spec, knobs };
     await memberInput(userId, input);
-    const { groupName, seedContext } = await import("../adapters/channels/lark/messages/lark-watch.ts");
+    const { groupName, seedContext } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
     const c = saveContext(app, { kind: "place", userId, name: b.name, chats: input.chats, note: b.note, spec: input.spec, spaceId: input.spaceId, brief: b.brief ? { ...b.brief, at: now(), confirmedAt: now() } : undefined, knobs: input.knobs, expiresAt: b.expiresAt ?? null }, (id) => groupName(app, id));
     await seedContext(app, c).catch(() => 0);
     return view(app, getContext(app, c.id)!, userId);
@@ -333,7 +333,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
   // A rule that watches groups with an Agent becomes a 关注 (rules/to-listen.ts).
   server.post("/api/rules/:id/to-listen", async (req) => {
     owner(req);
-    const { ruleToContext } = await import("../loops/rules/listen/to-listen.ts");
+    const { ruleToContext } = await import("../rules/listen/to-listen.ts");
     return ruleToContext(app, (req.params as { id: string }).id);
   });
 

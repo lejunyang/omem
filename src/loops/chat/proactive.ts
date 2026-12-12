@@ -1,8 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, localStamp, truncate } from "../../core/util.ts";
-import { casesText, NOT_MEETING, type CaseLite } from "../../channels/listen-cases.ts";
-import { listContexts, type ListenContext } from "../../channels/listen.ts";
+import { casesText, NOT_MEETING, type CaseLite } from "../intake/listen-cases.ts";
+import { listContexts, type ListenContext } from "../intake/listen.ts";
 import { OWNER } from "../../core/users.ts";
 import { CASE_REASONS, creatorLabel } from "../../context/items/work/auto-cases.ts";
 import { changeOf, describeChange, listMetrics, metricPoints, type Metric } from "../../context/metrics/metrics.ts";

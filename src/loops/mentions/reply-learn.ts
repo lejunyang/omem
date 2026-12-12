@@ -1,5 +1,5 @@
-import { NOT_MEETING, nearCases } from "../../channels/listen-cases.ts";
-import { defaultContext } from "../../channels/listen.ts";
+import { NOT_MEETING, nearCases } from "../intake/listen-cases.ts";
+import { defaultContext } from "../intake/listen.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";

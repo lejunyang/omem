@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { botOfChannel, withBot } from "../../../../core/bot-context.ts";
+import { botOfChannel, withBot } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { truncate, webBase, webLink } from "../../../../core/util.ts";

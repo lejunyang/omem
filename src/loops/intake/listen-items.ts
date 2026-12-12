@@ -1,12 +1,12 @@
-import { stepBrief, stepViews } from "../context/items/changes/change-step-store.ts";
-import type { itemFocus } from "../kernel/agent/session/turn-context.ts";
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { HttpError, truncate, zonedParts } from "../core/util.ts";
-import { accessibleSpaces } from "../core/users.ts";
-import { getItem, isClosed, type Item } from "../context/items/store.ts";
-import { descendantIds, rootOf } from "../context/items/tree.ts";
-import { chatFollowStates, chatMaterials } from "../context/items/work/chat-follow-state.ts";
+import { stepBrief, stepViews } from "../../context/items/changes/change-step-store.ts";
+import type { itemFocus } from "../../kernel/agent/session/turn-context.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run } from "../../core/db.ts";
+import { HttpError, truncate, zonedParts } from "../../core/util.ts";
+import { accessibleSpaces } from "../../core/users.ts";
+import { getItem, isClosed, type Item } from "../../context/items/store.ts";
+import { descendantIds, rootOf } from "../../context/items/tree.ts";
+import { chatFollowStates, chatMaterials } from "../../context/items/work/chat-follow-state.ts";
 import { itemContext, listContexts, saveContext, type ContextInput, type ListenContext, type ListenKnobs } from "./listen.ts";
 
 /**
