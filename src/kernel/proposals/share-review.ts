@@ -7,6 +7,8 @@ import { findSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, activeUser, findUser, userName } from "../../core/users.ts";
 import { HttpError, sha256, stableJson } from "../../core/util.ts";
 import { addressedTo, requireAnswerer, type AnswerPolicy } from "../asks/recipients.ts";
+import { spaceContext } from "../identity/context-ownership.ts";
+import { resourceSpace } from "../identity/permissions.ts";
 import { decisionMakers, type Decision } from "../identity/decisions.ts";
 
 export const SHARE_ALL = "*";
@@ -16,9 +18,9 @@ export const shareDecision = (to: string): Decision => to === SHARE_ALL ? { acti
 export function checkShareTarget(app: App, userId: string, to: string) {
   if (!activeUser(findUser(app, userId))) throw new HttpError(403, "提议人已停用");
   if (to === SHARE_ALL) return;
-  const space = findSpace(app, to);
+  const space = spaceContext(app, "skill", to);
   const readable = accessibleSpaces(app, userId);
-  if (!space || space.kind === "personal" || space.kind === "worktree" || (readable && !readable.includes(to)))
+  if (space?.level !== "space" || (readable && !readable.includes(to)))
     throw new HttpError(400, `没有可以提过去的空间 ${to}。填你能读的团队空间的 id，或 all（全库）`);
 }
 
@@ -26,9 +28,10 @@ export function shareRefsOutside(app: App, text: string, to: string): string[] {
   const bad: string[] = [];
   for (const ref of new Set(text.match(/\b(?:src|mem):[A-Za-z0-9_-]+/g))) {
     const [kind, id] = ref.split(":");
-    const idOfSpace = one<{ space_id: string }>(app.db, kind === "src" ? "select space_id from sources where id = ?" : "select space_id from memories where id = ?", id)?.space_id;
-    const space = idOfSpace && findSpace(app, idOfSpace);
-    if (!space || space.kind === "personal" || space.kind === "worktree" || (to !== SHARE_ALL && space.id !== to)) bad.push(ref);
+    const context = kind === "src" ? "source" : "memory";
+    const spaceId = resourceSpace(app, context, id);
+    const home = spaceId ? spaceContext(app, context, spaceId) : null;
+    if (home?.level !== "space" || (to !== SHARE_ALL && home.spaceId !== to)) bad.push(ref);
   }
   return bad;
 }

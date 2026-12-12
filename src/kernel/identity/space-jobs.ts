@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { activeUser, findUser, OWNER, personalSpaceId } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
+import { spaceHome } from "./context-ownership.ts";
 import { runReadScope, runSpaceLimit, runUser } from "./run-subjects.ts";
 
 /** Unattended maintenance uses the space's recorded owner. A missing space grants no fallback. */
@@ -23,8 +24,8 @@ export function requireSpaceJob(app: App, job: { id: string; spaceId: string | n
 
 /** Legacy captures without an account can still be assigned to the holder of a personal space. */
 export function personalSpaceOwner(app: App, spaceId: string) {
-  const row = one<{ kind: string; owner_id: string | null }>(app.db, "select kind, owner_id from spaces where id=?", spaceId);
-  return row?.kind === "personal" ? row.owner_id : null;
+  const home = spaceHome(app, spaceId);
+  return home?.level === "personal" ? home.userId : null;
 }
 
 /** Local folders and the instance's personal schedules belong to the account that installed omem.

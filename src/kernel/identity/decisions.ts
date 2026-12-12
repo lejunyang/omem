@@ -2,8 +2,8 @@ import { can, findRole } from "./permissions.ts";
 import type { Capability } from "./capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
-import { findSpace } from "../../core/spaces.ts";
-import { activeUser, findUser, listUsers, personalSpaceId, type User } from "../../core/users.ts";
+import { spaceHome } from "./context-ownership.ts";
+import { activeUser, findUser, listUsers, type User } from "../../core/users.ts";
 import { activeAssignment } from "./run-subjects.ts";
 
 /** The host resolves resource ids and owners. An agent cannot supply a list of approvers. */
@@ -37,15 +37,15 @@ export function decisionMakers(app: App, decision: Decision): string[] {
   }
   const users = listUsers(app).filter(person);
   if (decision.action === "space.manage") {
-    const space = findSpace(app, decision.spaceId);
-    if (!space || space.kind === "worktree") return [];
-    if (space.kind === "personal") return users.filter(u => personalSpaceId(u.id) === space.id).map(u => u.id);
+    const space = spaceHome(app, decision.spaceId);
+    if (!space) return [];
+    if (space.level === "personal") return users.some(u => u.id === space.userId) ? [space.userId] : [];
 
     // Use an explicit management role first. A global grant alone does not make someone the team's contact.
     const members = all<{ user_id: string; role: string }>(app.db,
-      "select user_id,role from space_members where space_id in (?,?)", space.id, space.parentId ?? space.id);
+      "select user_id,role from space_members where space_id in (?,?)", space.spaceId, space.parentId ?? space.spaceId);
     const managers = new Set(members.filter(m => m.role === "owner" || findRole(app, m.role)?.permissions.includes("space.manage")).map(m => m.user_id));
-    const allowed = users.filter(u => can(app, u.id, "space.manage", space.id));
+    const allowed = users.filter(u => can(app, u.id, "space.manage", space.spaceId));
     const local = allowed.filter(u => managers.has(u.id));
     return (local.length ? local : allowed).map(u => u.id);
   }
