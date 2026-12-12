@@ -634,6 +634,8 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 
 **启动与命令**：先 `pnpm run build` 生成待验网页；复用 `node scripts/doc-screens.ts --serve` 的演示数据启动，由测试管理临时服务的地址、令牌、退出和清理。浏览器按 `scripts/screens.ts` 的 `CHROMIUM`/playwright 选择：设置 CHROMIUM 时传 executablePath，否则用 playwright 默认 chromium。运行 `pnpm exec vitest run test/e2e/proposals-team.test.ts`；耗时步骤在本用例设置 timeout，不放宽全库配置。
 
+**浏览器缺失**：本文件会被普通 `pnpm test` 收集。收集时先按上述选择检查 `CHROMIUM` 或 `chromium.executablePath()` 对应的可执行文件是否可用；缺失时用 `test.skipIf` 跳过场景 B，在启动演示服务和浏览器之前生效。报告显式写“未执行：无可用浏览器”，记录缺少的是 CHROMIUM 配置路径还是 playwright 默认浏览器，并列出执行数 0、跳过数及原因。环境安装浏览器后重跑才能取得场景 B 验收通过；文件可用却启动失败、服务失败或断言失败，按失败报告，不转成跳过。实现时新增“缺失时跳过且有回执”和“可用后实际执行”两条环境验证，保留 §4.1 的运行环境未确认项。
+
 **依据**：`vitest.config.ts` · `test.include/testTimeout` · 6；`scripts/doc-screens.ts` · `App.open/startServer/serveOnly/cleanup` · 87、2560–2597；`scripts/screens.ts` · `chromium.launch` · 10–20。仓库当前没有 Web 的 test/e2e 入口，P16 新建测试文件；复用的是演示服务与浏览器启动方式。浏览器请求走真实服务，提议/审批接口不由 page.route 伪造响应。
 
 | 顺序 | 用户真实入口与断言 |
@@ -647,7 +649,7 @@ function registerProposalKind(moduleId: string | null, kind: ProposalKind): void
 | **7 四种晋升** | 同一成员依次提记忆、Wiki、口径、材料，管理者在同一列表决定；检查源保留、目标可检索/可读、来源展示、不可读链接阻止、材料正文单份及撤销条目 |
 | **8 全库与现有部署** | 空间管理者无全库权，不能擅自扩全库；管理员恢复后按明确源范围许可采纳。全开回归保持旧 assertions；模块关闭时统一页无该种类动作 |
 
-**验证回执**：分别报网页/HTTP/真实调度/测试模型覆盖，不把 helper 或 mock 模型称作真实外部模型验收。截图、报告和关键日志放 `$OMEM_ARTIFACTS/P16/`，可按实际交办修改项改目录；不导出真实登录信息。现有 `test/kernel/skill-share-review.test.ts` 已有 HTTP 层用例覆盖技能主路径，新测试补浏览器入口、统一列表和后台三主体。
+**验证回执**：分别报网页/HTTP/真实调度/测试模型覆盖及通过、失败、跳过数；无浏览器的跳过单列“未执行”和原因，场景 B 保持未验收。不要把 helper 或 mock 模型称作真实外部模型验收。截图、报告和关键日志放 `$OMEM_ARTIFACTS/P16/`，可按实际交办修改项改目录；不导出真实登录信息。现有 `test/kernel/skill-share-review.test.ts` 已有 HTTP 层用例覆盖技能主路径，新测试补浏览器入口、统一列表和后台三主体。
 
 ## 4. 没确认的地方与方案调整
 
