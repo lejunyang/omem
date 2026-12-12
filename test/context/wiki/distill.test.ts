@@ -128,8 +128,8 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
 
   it("各类提名轮流成批：数据口径再多，也不会占满一天的批次", () => {
     const app = fresh();
-    const exp = [0, 1, 2].map((i) => { task(app, { id: `re${i}` }); return distill.nominate(app, { kind: "experience", conclusion: `退款失败先核对售后单的第 ${i + 1} 种情况`, taskId: `re${i}`, origin: "backfill" }).id; });
-    for (let i = 0; i < 40; i++) { task(app, { id: `rd${i}` }); distill.nominate(app, { kind: "data", conclusion: `退款表第 ${i + 1} 个字段的口径`, object: `refund_field_${i}`, taskId: `rd${i}`, origin: "backfill" }); }
+    const exp = [0, 1, 2].map((i) => { task(app, { id: `re${i}` }); return distill.nominate(app, { userId: "owner", kind: "experience", conclusion: `退款失败先核对售后单的第 ${i + 1} 种情况`, taskId: `re${i}`, origin: "backfill" }).id; });
+    for (let i = 0; i < 40; i++) { task(app, { id: `rd${i}` }); distill.nominate(app, { userId: "owner", kind: "data", conclusion: `退款表第 ${i + 1} 个字段的口径`, object: `refund_field_${i}`, taskId: `rd${i}`, origin: "backfill" }); }
     run(app.db, "update distill_nominations set created_at = ?", ago(30));
     // The larger group goes first while neither has been written.
     expect(distill.nextBatch(app)!.group).toBe("data");
@@ -144,10 +144,10 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     const app = fresh();
     const method = [0, 1, 2].map(i => {
       const id = task(app, { id: `rt${i}` });
-      return distill.nominate(app, { kind: "method", conclusion: `退款失败查售后后台的第 ${i + 1} 个字段`, taskId: `rt${i}`, refs: [`run:${id}`], origin: "backfill" }).id;
+      return distill.nominate(app, { userId: "owner", kind: "method", conclusion: `退款失败查售后后台的第 ${i + 1} 个字段`, taskId: `rt${i}`, refs: [`run:${id}`], origin: "backfill" }).id;
     });
-    distill.nominate(app, { kind: "case", conclusion: "退款失败的排查过程", taskId: "rt0", origin: "backfill" });
-    distill.nominate(app, { kind: "experience", conclusion: "退款需要先核对售后单", taskId: "rt1", origin: "backfill" });
+    distill.nominate(app, { userId: "owner", kind: "case", conclusion: "退款失败的排查过程", taskId: "rt0", origin: "backfill" });
+    distill.nominate(app, { userId: "owner", kind: "experience", conclusion: "退款需要先核对售后单", taskId: "rt1", origin: "backfill" });
     const [batch] = await distill.scheduleDistill(app);
     expect(batch.input).toMatchObject({ group: "method", ids: expect.arrayContaining(method) });
     expect(batch.input.ids).toHaveLength(3);
@@ -183,14 +183,14 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     createSpace(app, { id: "other", name: "别的业务" });
     const sweep = createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫" });
     task(app, { id: "rt1", space: "personal", sweepRun: sweep.id });
-    const a = distill.nominate(app, { kind: "knowledge", conclusion: "报销单超过 30 天走人工审核", space: "shop", taskId: "rt1", origin: "sweep" });
+    const a = distill.nominate(app, { userId: "owner", kind: "knowledge", conclusion: "报销单超过 30 天走人工审核", space: "shop", taskId: "rt1", origin: "sweep" });
     expect(a.status).toBe("owner");
     expect(a.note).toContain("留给主人看");
     // A member's task: a space the member cannot read is not where it goes.
     const member = createUser(app, { name: "小王", role: "member", spaces: ["shop"] } as never);
     task(app, { id: "rt2", space: "shop", sweepRun: sweep.id });
     run(app.db, "update reply_tasks set asker = ? where id = 'rt2'", `user:${member.id}`);
-    const b = distill.nominate(app, { kind: "knowledge", conclusion: "退款单号在订单详情页右上角", space: "other", taskId: "rt2", origin: "sweep" });
+    const b = distill.nominate(app, { userId: "owner", kind: "knowledge", conclusion: "退款单号在订单详情页右上角", space: "other", taskId: "rt2", origin: "sweep" });
     expect(one(app.db, "select space_id from distill_nominations where id = ?", b.id)).toEqual({ space_id: "shop" });
   });
 
@@ -201,9 +201,9 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     recordCommand(app, evidence.id, { command: "demo-cli", args: ["logs", "--since", "20m"], code: 0, stdout: "status=OPEN", stderr: "" });
     for (const [i, t] of ["退款失败排查", "退款失败排查", "退款单状态"].entries()) {
       task(app, { id: `rt${i}`, corrections: i === 0 ? 1 : 0, type: t });
-      distill.nominate(app, { kind: "case", conclusion: `退款失败的第 ${i + 1} 种原因`, taskId: `rt${i}`, origin: "backfill", space: "shop", refs: [`run:${evidence.id}`] });
+      distill.nominate(app, { userId: "owner", kind: "case", conclusion: `退款失败的第 ${i + 1} 种原因`, taskId: `rt${i}`, origin: "backfill", space: "shop", refs: [`run:${evidence.id}`] });
     }
-    distill.nominate(app, { kind: "experience", conclusion: "查退款先看售后单", taskId: "rt0", origin: "backfill", space: "shop" });
+    distill.nominate(app, { userId: "owner", kind: "experience", conclusion: "查退款先看售后单", taskId: "rt0", origin: "backfill", space: "shop" });
     const [batch] = await distill.scheduleDistill(app);
     expect(batch.kind).toBe("distill");
     expect(batch.input).toMatchObject({ group: "page" });
@@ -261,7 +261,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     const app = fresh();
     for (const i of [0, 1, 2]) {
       task(app, { id: `rt${i}` });
-      distill.nominate(app, { kind: "experience", conclusion: `第 ${i} 条做法`, taskId: `rt${i}`, origin: "backfill", space: "shop" });
+      distill.nominate(app, { userId: "owner", kind: "experience", conclusion: `第 ${i} 条做法`, taskId: `rt${i}`, origin: "backfill", space: "shop" });
     }
     const [batch] = await distill.scheduleDistill(app);
     const ids = batch.input.ids as string[];
@@ -300,7 +300,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(row.review_note).toMatch(/^回扫 rt1：.*后来被纠正（用错了表）/);
     expect(one(app.db, "select nominated_at is not null done from reply_tasks where id = 'rt1'")).toEqual({ done: 1 });
     run(app.db, "update memories set reviewed_at = ? where id = ?", ago(0), m.id);
-    expect((await distill.reviewCorrected(app, "rt1")).memories).toBe(0);
+    expect((await distill.reviewCorrected(app, "rt1", "owner")).memories).toBe(0);
   });
 });
 
@@ -317,7 +317,7 @@ describe("沉淀：事项收尾提名", () => {
     const settle = createRun(app, { userId: "owner", kind: "item-settle", spaceId: "shop", title: "收尾", input: { task: "", checks: [{ id: item.id, latestMs: 0 }] } });
     expect(distill.nominatorOf(app, settle.id, { item: item.id })).toBe("item");
     expect(() => distill.nominatorOf(app, settle.id, { item: other.id })).toThrow(/不在这次收尾/);
-    const r = distill.nominate(app, { kind: "experience", itemId: item.id, origin: "item", conclusion: "改版上线后先对比新旧两边同口径的提交率" });
+    const r = distill.nominate(app, { userId: "owner", kind: "experience", itemId: item.id, origin: "item", conclusion: "改版上线后先对比新旧两边同口径的提交率" });
     const row = one<{ space_id: string; existing: string; refs: string }>(app.db, "select space_id, existing, refs from distill_nominations where id = ?", r.id)!;
     expect(row.space_id).toBe("shop");
     expect(JSON.parse(row.existing).files).toEqual([file.id]);
@@ -382,15 +382,15 @@ describe("沉淀：以前回扫过的件补提名", () => {
   it("重新补扫的件只补以前没提名过的类别", async () => {
     const app = fresh();
     const answer = task(app, { id: "rt1", hours: 40 });
-    distill.nominate(app, { kind: "knowledge", conclusion: "退款单状态的含义", taskId: "rt1", origin: "backfill", runId: "r-old" });
+    distill.nominate(app, { userId: "owner", kind: "knowledge", conclusion: "退款单状态的含义", taskId: "rt1", origin: "backfill", runId: "r-old" });
     // Put back into the backfill (as after a new kind of nomination was added).
     run(app.db, "update reply_tasks set nominated_at = null where id = 'rt1'");
     expect(distill.backfillTask(app, ["rt1"])).toContain("以前已提名过：知识点");
-    expect(() => distill.nominate(app, { kind: "knowledge", conclusion: "退款单状态的含义（再提）", taskId: "rt1", origin: "backfill", runId: "r-new" })).toThrow(/以前已经提名过「知识点」/);
-    const method = distill.nominate(app, { kind: "method", conclusion: "退款失败先查售后后台的单据状态", taskId: "rt1", origin: "backfill", runId: "r-new", refs: [`run:${answer}`] });
+    expect(() => distill.nominate(app, { userId: "owner", kind: "knowledge", conclusion: "退款单状态的含义（再提）", taskId: "rt1", origin: "backfill", runId: "r-new" })).toThrow(/以前已经提名过「知识点」/);
+    const method = distill.nominate(app, { userId: "owner", kind: "method", conclusion: "退款失败先查售后后台的单据状态", taskId: "rt1", origin: "backfill", runId: "r-new", refs: [`run:${answer}`] });
     expect(method.status).toBe("pending");
     // The same run may still replace what it nominated.
-    expect(distill.nominate(app, { kind: "method", conclusion: "退款失败先查售后后台的单据状态和时间", taskId: "rt1", origin: "backfill", runId: "r-new", refs: [`run:${answer}`] }).id).toBe(method.id);
+    expect(distill.nominate(app, { userId: "owner", kind: "method", conclusion: "退款失败先查售后后台的单据状态和时间", taskId: "rt1", origin: "backfill", runId: "r-new", refs: [`run:${answer}`] }).id).toBe(method.id);
   });
 });
 
@@ -427,7 +427,7 @@ describe("数据口径条目", () => {
     run(app.db, "update data_queries set at = '2026-01-01T00:00:00.000Z' where id = 'dq1'");
     // A nomination the host once made of a lookup, one each, goes back to the leads.
     run(app.db, `insert into data_queries(id, task_id, run_id, space_id, question, definition, sources, result, at, updated_at) values('dq0', null, ?, 'shop', '退款单数', '', '["数仓 refund_orders"]', '', ?, ?)`, answer.id, ago(50), ago(50));
-    distill.nominate(app, { kind: "data", origin: "queries", queryId: "dq0", space: "shop", conclusion: "退款单数；口径：无", object: "数仓 refund_orders" });
+    distill.nominate(app, { userId: "owner", kind: "data", origin: "queries", queryId: "dq0", space: "shop", conclusion: "退款单数；口径：无", object: "数仓 refund_orders" });
     expect(distill.queueLeads(app)).toBe(0);
     expect(one(app.db, "select count(*) n from distill_nominations")).toEqual({ n: 0 });
     expect((await distill.backlogEstimate(app)).lookups).toEqual({ waiting: 2, batches: 1 });

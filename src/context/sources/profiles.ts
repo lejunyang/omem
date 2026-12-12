@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
-import { canWrite, normalEmail, OWNER } from "../../core/users.ts";
+import { canWrite, normalEmail } from "../../core/users.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { anchorHolder, refreshAnchors } from "./links/cite-anchors.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
@@ -490,8 +490,8 @@ export type BatchPerson = { id: string; subject: string; name: string | null; sa
  * work is the nightly write-up's), and so are apps and ids nobody knows. Most involved first (a
  * message counts one, being @-ed two), at most `limit`.
  */
-export function batchPeople(app: App, sourceId: string, from: number, reader: { userId?: string; scope?: string[] | null } = {}, limit = 8): BatchPerson[] {
-  const userId = reader.userId ?? OWNER;
+export function batchPeople(app: App, sourceId: string, from: number, reader: { userId: string; scope?: string[] | null }, limit = 8): BatchPerson[] {
+  const { userId } = reader;
   const said = all<{ id: string; n: number }>(app.db,
     "select sender_id id, count(*) n from lark_messages where source_id = ? and line >= ? and sender_kind = 'user' and sender_id is not null group by sender_id order by n desc limit 40", sourceId, from);
   const mentioned = all<{ id: string; n: number }>(app.db,
@@ -537,7 +537,7 @@ export function chatOpenItems(app: App, chatId: string, userId: string): { id: s
   const out: { id: string; title: string }[] = [];
   for (const id of ids) {
     const item = findItem(app, id);
-    if (!item || isClosed(item.status) || (item.userId ?? OWNER) !== userId || !itemAccess(app, userId, item, "read")) continue;
+    if (!item || isClosed(item.status) || item.userId !== userId || !itemAccess(app, userId, item, "read")) continue;
     if (one(app.db, "select 1 from item_chat_follow where item_id = ? and chat_id = ? and state = 'removed'", item.id, chatId) || chatFollowChoices(app, item.id).dropped.has(chatId)) continue;
     out.push({ id: item.id, title: item.title });
   }

@@ -77,7 +77,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       if (st.notice) console.log(st.notice);
       for (const c of listCases(app, { status: o.all ? "all" : "active", tag: o.tag, limit: o.limit ?? 50 }))
         console.log(`\n${c.createdAt.slice(0, 10)} ${c.id} [${c.addedBy === "assistant" ? "助手挑的" : "本人收的"}${c.status !== "active" ? `，${c.status === "stale" ? "过期" : "淘汰"}` : ""}${c.complete ? "" : "，材料不全"}${c.reference || c.rubric.length ? "" : "，没有参考答案"}]${c.tags.length ? ` #${c.tags.join(" #")}` : ""}\n  ${c.title}${c.missing.map((m) => `\n  · ${m}`).join("")}`);
-      const runs = listEvals(app, { limit: 10 });
+      const runs = listEvals(app, { userId: hostAccount(app).userId, limit: 10 });
       if (runs.length) console.log("\n最近的评测：");
       for (const r of runs) console.log(`${r.createdAt.slice(0, 16)} ${r.id} [${evalStatusWord[r.status] ?? r.status}] ${r.title}（${r.progress}/${r.cases} 题）${r.summary ? `\n  ${summaryLine(r.summary)}` : ""}`);
     });
@@ -226,7 +226,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       if (o.rerankTop) app.config.rerank = { ...app.config.rerank, top: o.rerankTop };
       const { evalRetrieval } = await import("../../loops/improve/evals/retrieval.ts");
       const routes = o.vector === false || o.fts === false ? { ...(o.vector === false ? { vector: false } : {}), ...(o.fts === false ? { fts: false, symbol: false } : {}) } : undefined;
-      const r = await evalRetrieval(app, { set: o.set, rerank: o.rerank === false ? false : undefined, routes, ftsWeight: o.ftsWeight });
+      const r = await evalRetrieval(app, { userId: hostAccount(app).userId, set: o.set, rerank: o.rerank === false ? false : undefined, routes, ftsWeight: o.ftsWeight });
       if (o.json) return void console.log(JSON.stringify(r, null, 1));
       const p = (x: number) => (100 * x).toFixed(2);
       console.log(`${r.mode} · ${r.cases} 题有标准证据${r.withoutEvidence ? `（另有 ${r.withoutEvidence} 题原回答没有引用，不计）` : ""}\nnDCG@10 ${p(r.ndcg10)} · Recall@10 ${p(r.recall10)} · Recall@50 ${p(r.recall50)} · MRR@10 ${p(r.mrr10)} · 平均 ${r.avgMs}ms`);

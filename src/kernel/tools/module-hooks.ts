@@ -8,7 +8,7 @@ export type FinishCheckResult =
 
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
-    finishChecks: (app: App, at: { rootId: string; runId: string; seq: number; worktrees: WorktreeRef[]; userId?: string }) => Promise<FinishCheckResult>;
+    finishChecks: (app: App, at: { rootId: string; runId: string; seq: number; worktrees: WorktreeRef[]; userId: string }) => Promise<FinishCheckResult>;
     runToolGrants: (app: App, userId: string, runId: string | null | undefined, tool: string) => boolean;
   }
 }

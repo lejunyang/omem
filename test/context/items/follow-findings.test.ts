@@ -286,7 +286,7 @@ describe("事项跟进读整理结果", () => {
     const doc = upsertSource(t.app, { spaceId: "personal", kind: "doc", uri: "doc:plan", title: "退款方案", text: "退商品款" });
     await addMaterials(t.app, t.item.id, [{ kind: "source", ref: doc.id }], "owner");
     expect(itemsFollowing(t.app, doc.id, "owner")).toEqual([{ id: t.item.id, title: "示例商城退款改造" }]);
-    expect(ingestChatContext(t.app, [doc.id], {}, { scope: null })).toContain(`${t.item.id}「示例商城退款改造」`);
+    expect(ingestChatContext(t.app, [doc.id], {}, { userId: "owner", scope: null })).toContain(`${t.item.id}「示例商城退款改造」`);
     // A chat added to an item's 关注 by hand.
     const watched = upsertItem(t.app, undefined, { title: "退款对账" }, "user");
     const context = setItemListening(t.app, watched.id, true)!;
@@ -294,7 +294,7 @@ describe("事项跟进读整理结果", () => {
     expect(itemsFollowing(t.app, other.id, "owner")).toEqual([]);
     saveContext(t.app, { id: context.id, kind: "item", added: ["oc_check"], dropped: [] });
     expect(itemsFollowing(t.app, other.id, "owner")).toEqual([{ id: watched.id, title: "退款对账" }]);
-    expect(ingestChatContext(t.app, [other.id], { [other.id]: 1 }, { scope: null })).toContain(watched.id);
+    expect(ingestChatContext(t.app, [other.id], { [other.id]: 1 }, { userId: "owner", scope: null })).toContain(watched.id);
     // Someone else's run does not see the owner's items.
     expect(itemsFollowing(t.app, doc.id, "member-x")).toEqual([]);
   });

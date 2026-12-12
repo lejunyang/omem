@@ -235,10 +235,10 @@ describe("the check on a busy server", () => {
     const s = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/OLDLINKED0001", title: "旧文档", text: "正文" });
     // Captured before lark_doc_links existed.
     run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms) values('old1', 'oc_old', '见 https://tenant.larkoffice.com/docx/OLDLINKED0001', 1)");
-    expect(archiveEvidence(app, s.id).linkedIn).toBeUndefined();
+    expect(archiveEvidence(app, s.id, { userId: "owner", scope: null }).linkedIn).toBeUndefined();
     const report = await sweepHoming(app);
     expect(report.links).toEqual({ read: 1, complete: true });
-    expect(archiveEvidence(app, s.id).linkedIn).toMatchObject([{ chat: "oc_old", messages: 1 }]);
+    expect(archiveEvidence(app, s.id, { userId: "owner", scope: null }).linkedIn).toMatchObject([{ chat: "oc_old", messages: 1 }]);
   });
 });
 

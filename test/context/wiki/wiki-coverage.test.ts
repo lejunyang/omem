@@ -119,7 +119,7 @@ describe("重点文档覆盖", () => {
       if (space === 'a') run(app.db, "insert into source_cites values(?, 'answer','answer',?)", id, at());
     }
     const spy = vi.spyOn(generation, 'generateWiki');
-    const made = runCoverage(app);
+    const made = runCoverage(app, { userId: "owner" });
     expect(made.flatMap((r) => r.sourceIds)).toHaveLength(3);
     expect(made.find((r) => r.spaceId === 'a')?.sourceIds).toHaveLength(2);
     expect(spy).toHaveBeenCalledTimes(made.length);
@@ -130,19 +130,19 @@ describe("重点文档覆盖", () => {
     createSpace(app, { id: 'off', name: '项目 A' }); createSpace(app, { id: 'repo', name: '仓库 A', kind: 'repo' });
     run(app.db, "update spaces set settings = '{\"autoOrganize\":false}' where id='off'");
     doc('off-doc', 'off'); doc('code-doc', 'repo'); doc('allowed');
-    expect(runCoverage(app).flatMap((r) => r.sourceIds)).toEqual(['allowed']);
-    expect(runCoverage(app, { spaceId: 'off' })[0].sourceIds).toEqual(['off-doc']);
-    expect(() => runCoverage(app, { spaceId: 'repo' })).toThrow('代码空间');
+    expect(runCoverage(app, { userId: "owner" }).flatMap((r) => r.sourceIds)).toEqual(['allowed']);
+    expect(runCoverage(app, { userId: "owner", spaceId: 'off' })[0].sourceIds).toEqual(['off-doc']);
+    expect(() => runCoverage(app, { userId: "owner", spaceId: 'repo' })).toThrow('代码空间');
   });
 
   it("zero disables nightly work, while a manual run keeps the per-space cap and retry rule", () => {
     for (const id of ['a','b','c']) doc(id);
     app.config.wiki.coverage.nightly = 0;
-    expect(runCoverage(app)).toEqual([]);
-    expect(runCoverage(app, { spaceId: 'personal' })[0].sourceIds).toHaveLength(2);
+    expect(runCoverage(app, { userId: "owner" })).toEqual([]);
+    expect(runCoverage(app, { userId: "owner", spaceId: 'personal' })[0].sourceIds).toHaveLength(2);
     expect(uncovered(app, 'personal', 20)).toHaveLength(1);
     app.config.wiki.coverage.perSpace = 0;
-    expect(runCoverage(app, { spaceId: 'personal' })).toEqual([]);
+    expect(runCoverage(app, { userId: "owner", spaceId: 'personal' })).toEqual([]);
   });
 
   it("the real nightly schedule calls the generation entry with selected source ids, without starting writing", () => {
@@ -158,7 +158,7 @@ describe("重点文档覆盖", () => {
 
   it("validates source ids in the generation entry and exposes read-only peer totals", async () => {
     doc('a');
-    expect(() => generation.generateWiki(app, { spaceId: 'personal', sourceIds: ['missing'] })).toThrow('所选材料');
+    expect(() => generation.generateWiki(app, { userId: "owner", spaceId: 'personal', sourceIds: ['missing'] })).toThrow('所选材料');
     expect(await runPeerCommand(app, 'wiki-coverage', {})).toEqual([expect.objectContaining({ spaceId: 'personal', covered: 0, total: 1 })]);
   });
 });

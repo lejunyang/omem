@@ -9,7 +9,6 @@ import { pluginConnectionFor } from "../../../identity/connections/connection-sh
 import { extensions } from "../../extension-points.ts";
 import { registerTool, saveSourceFor, watchesFor } from "../../../../agents/tools.ts";
 import type { ToolContext } from "../../../tools/context.ts";
-import { OWNER } from "../../../../core/users.ts";
 import { asActing } from "../../../../loops/rules/acting.ts";
 import { platformList, registerPlatform } from "../catalog/platforms.ts";
 import { registerObject, withObjectActions } from "../catalog/objects.ts";
@@ -148,7 +147,7 @@ export async function startSandbox(
         return { status: r.status, headers, body: Buffer.from(await r.arrayBuffer()).toString("base64") };
       }
       case "connection": {
-        const c = eventCtx ? await eventCtx.connection(String(a.provider)) : await pluginConnectionFor(app, need().userId ?? OWNER, String(a.provider));
+        const c = eventCtx ? await eventCtx.connection(String(a.provider)) : await pluginConnectionFor(app, need().userId, String(a.provider));
         return c ? connectionHandle(call!, c) : null;
       }
       case "store.get":
@@ -156,13 +155,13 @@ export async function startSandbox(
       case "store.list":
       case "store.delete": {
         const x = need();
-        const store = pluginStore(app, plugin.id, x.userId ?? OWNER, x.spaceId) as unknown as Record<string, (...args: unknown[]) => unknown>;
+        const store = pluginStore(app, plugin.id, x.userId, x.spaceId) as unknown as Record<string, (...args: unknown[]) => unknown>;
         return store[op.slice(6)](...(a.args ?? []));
       }
       case "settings.save": {
         const patch = a.patch;
         if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("设置要写成对象");
-        return opts.saveSettings(need().userId ?? OWNER, patch);
+        return opts.saveSettings(need().userId, patch);
       }
       case "runAs": {
         const runId = need().runId;
@@ -175,7 +174,7 @@ export async function startSandbox(
         const { savePluginArtifact, MAX_PLUGIN_ARTIFACT } = await import("../artifacts.ts");
         const data = typeof a.input?.data === "string" ? a.input.data : "";
         if (data.length > Math.ceil(MAX_PLUGIN_ARTIFACT / 3) * 4 + 4) throw new Error(`超过 ${MAX_PLUGIN_ARTIFACT / 1024 / 1024} MB 上限`);
-        return savePluginArtifact(app, { userId: x.userId ?? OWNER, runId: x.runId, plugin: plugin.id }, { name: String(a.input?.name ?? ""), caption: typeof a.input?.caption === "string" ? a.input.caption : undefined, data: new Uint8Array(Buffer.from(data, "base64")) });
+        return savePluginArtifact(app, { userId: x.userId, runId: x.runId, plugin: plugin.id }, { name: String(a.input?.name ?? ""), caption: typeof a.input?.caption === "string" ? a.input.caption : undefined, data: new Uint8Array(Buffer.from(data, "base64")) });
       }
       case "saveProbe": {
         const x = need();

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { scheduleIngest } from "../../../../kernel/agent/jobs.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
-import { importFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
+import { importCapturedFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import type { Inbound } from "./messages.ts";
 
 export function botResources(app: App, client: any, { cfg, groupName, groupSpace, botOpenId, extra }: {
@@ -36,7 +36,7 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
       const spaceId = m.chatType === "group" ? groupSpace(m.chatId) : cfg.defaultSpace;
       const stored = keepOriginal(app, file);
       const deferred = m.chatType === "group" && needsDocumentConversion(file);
-      const r = deferred ? null : await importFile(app, spaceId, file, inline ? `lark:${m.chatId}/${msg.message_id}/${key}/${key}` : `lark:${m.chatId}/${name}`);
+      const r = deferred ? null : await importCapturedFile(app, spaceId, file, inline ? `lark:${m.chatId}/${msg.message_id}/${key}/${key}` : `lark:${m.chatId}/${name}`);
       if (m.chatType === "group") {
         persistChatMessages(app, { chatId: m.chatId, spaceId, name: groupName(m.chatId), messages: [{ message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "file", content: m.text, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId, sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" } }], resources: new Map([[m.messageId, { [key]: { type, sourceId: r?.id, file: stored, name, ...(deferred ? { parse: { status: "pending" as const } } : {}) } }]]) });
       }

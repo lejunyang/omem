@@ -1,6 +1,5 @@
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { OWNER } from "../../../core/users.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { sumUsage, pairingSummary, type PairCost, type EvalUsage } from "./pairing.ts";
 import type { RubricPoint } from "./cases.ts";
@@ -84,8 +83,8 @@ const toItem = (app: App, r: EvalRow): EvalListItem => {
   };
 };
 
-export function listEvals(app: App, opts: { userId?: string; limit?: number } = {}): EvalListItem[] {
-  return all<EvalRow>(app.db, "select * from eval_runs where user_id = ? order by created_at desc limit ?", opts.userId ?? OWNER, Math.min(opts.limit ?? 50, 200)).map((r) => toItem(app, r));
+export function listEvals(app: App, opts: { userId: string; limit?: number }): EvalListItem[] {
+  return all<EvalRow>(app.db, "select * from eval_runs where user_id = ? order by created_at desc limit ?", opts.userId, Math.min(opts.limit ?? 50, 200)).map((r) => toItem(app, r));
 }
 
 export type ResultView = { config: string; status: string; health: string; healthNote: string; answer: string; score: number | null; turns: number; resolvedAt: number | null; resolutionChecked: boolean; points: (PointVerdict & { text: string })[]; misses: { t: string; name: string; args: string }[]; live: (Omit<TapeLiveCall, "args"> & { args: string })[]; frozenUsed: string[]; runId: string | null; ms: number; peak: number; calls: number; pairing?: PairCost[]; usage?: EvalUsage; error: string | null };

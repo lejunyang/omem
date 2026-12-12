@@ -100,7 +100,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
         ids = [r.id];
         console.log(`已保存 ${r.id}`);
       } else if (/^https?:\/\//.test(input)) {
-        const r = await importUrl(app, o.space, input);
+        const r = await importUrl(app, o.space, input, { user: hostAccount(app).userId });
         ids = [...(r.status === "unchanged" ? [] : [r.id]), ...(r.related ?? [])];
         console.log(`${r.status} ${r.id}`);
         if (r.related?.length) console.log(`链接的文档：新增或更新 ${r.related.length} 篇`);
@@ -110,7 +110,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
         ids = r.sourceIds;
         console.log(`新增 ${r.created}，更新 ${r.updated}，未变 ${r.unchanged}，跳过 ${r.skipped.length}`);
       } else if (existsSync(input)) {
-        const r = await importFile(app, o.space, input);
+        const r = await importFile(app, o.space, input, { user: hostAccount(app).userId });
         if (!r) return console.error("没有能读这种格式的解析器");
         ids = r.status === "unchanged" ? [] : [r.id];
         console.log(`${r.status} ${r.id}`);

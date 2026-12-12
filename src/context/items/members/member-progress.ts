@@ -66,11 +66,11 @@ const questionText = (app: App, item: Item, question: string, link: string, by: 
   `「${item.title}」的进展：${question.trim()}\n\n[打开这件事](${link})\n\n你的回答会原样记到这件事上，并告诉${displayName(app, by)}。`;
 
 /** Ask (or ask again, revising the open question). Checked first; the caller decided it may be sent now. */
-export async function askMemberProgress(app: App, input: { itemId: string; member: string; question: string; runId?: string | null; by?: string }) {
+export async function askMemberProgress(app: App, input: { itemId: string; member: string; question: string; runId?: string | null; by: string }) {
   const { item, member, link } = checkProgressAsk(app, input.itemId, input.member);
   const since = unableSince(app, item.id, member.id);
   if (since) throw new HttpError(409, `${member.name} 在 ${since.slice(0, 10)} 说了现在说不了，${PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问同一件事`);
-  const text = questionText(app, item, input.question, link, input.by ?? OWNER);
+  const text = questionText(app, item, input.question, link, input.by);
   const open = one<{ id: string }>(app.db, `select id from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = ?
     and json_extract(context, '$.progressItem') = ? order by created_at desc limit 1`, member.id, PROGRESS_HANDLER, item.id);
   let askId: string, updated = false;
@@ -82,10 +82,10 @@ export async function askMemberProgress(app: App, input: { itemId: string; membe
     // No run on the question: it is the member's, and the owner's run need not be one they may read.
     askId = createAsk(app, {
       runId: null, conversationId: null, userId: member.id, question: text, options: [{ label: UNABLE_OPTION }], allowText: true,
-      context: { handler: PROGRESS_HANDLER, progressItem: item.id, askedBy: input.by ?? OWNER, toName: member.name, fromRun: input.runId ?? null },
+      context: { handler: PROGRESS_HANDLER, progressItem: item.id, askedBy: input.by, toName: member.name, fromRun: input.runId ?? null },
     }).id;
   }
-  audit(app, input.by ?? OWNER, "member-progress.ask", member.id, { itemId: item.id, askId, updated, runId: input.runId ?? null, question: truncate(input.question, 300) });
+  audit(app, input.by, "member-progress.ask", member.id, { itemId: item.id, askId, updated, runId: input.runId ?? null, question: truncate(input.question, 300) });
   return { askId, updated, member: { id: member.id, name: member.name }, item: { id: item.id, title: item.title } };
 }
 

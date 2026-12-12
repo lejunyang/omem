@@ -76,8 +76,8 @@ describe("source archiving", () => {
     saveArchiveRule(app, rule);
     const file = join(app.home, "项目 A 说明.md");
     writeFileSync(file, "# 项目 A\n离线编辑功能的说明。");
-    const captured = await importFile(app, "personal", file, "attachment:auto", undefined, true);
-    const manual = await importFile(app, "personal", file, "attachment:manual");
+    const captured = await importFile(app, "personal", file, { user: "owner", uri: "attachment:auto", archive: true });
+    const manual = await importFile(app, "personal", file, { user: "owner", uri: "attachment:manual" });
     expect(getSource(app, captured!.id).spaceId).toBe("project-a");
     expect(sourceRoute(app, captured!.id)?.mode).toBe("rule");
     expect(getSource(app, manual!.id).spaceId).toBe("personal");

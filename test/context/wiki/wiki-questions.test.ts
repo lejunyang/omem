@@ -229,7 +229,7 @@ describe("rechecking existing pages", () => {
   it("puts pages never checked through writing and checking, a bounded batch at a time, oldest first", async () => {
     const before = listRuns(app, { kind: "wiki-write", limit: 500 }).length;
     recordCheck(app, "biz", "cases/a", { runId: "r_x", at: new Date().toISOString(), status: "passed", rounds: 1, fixed: 0, rejected: 0, restored: 0, open: [], notes: [], history: [] });
-    const r = await recheckPages(app, "biz", { limit: 2 });
+    const r = await recheckPages(app, "biz", { userId: "owner", limit: 2 });
     expect(r.pages).toHaveLength(2);
     expect(r.pages).not.toContain("cases/a");
     expect(r.remaining).toBeGreaterThan(0);
@@ -238,7 +238,7 @@ describe("rechecking existing pages", () => {
     expect(String((runs[0].input as { instructions?: string }).instructions)).toContain("重新核对这一页");
     for (const x of runs.slice(0, 2)) run(app.db, "update runs set status = 'cancelled' where id = ?", x.id);
     // At most RECHECK_MAX however much is asked.
-    expect((await recheckPages(app, "biz", { limit: 999 })).pages.length).toBeLessThanOrEqual(50);
+    expect((await recheckPages(app, "biz", { userId: "owner", limit: 999 })).pages.length).toBeLessThanOrEqual(50);
     for (const x of all<{ id: string }>(app.db, "select id from runs where kind = 'wiki-write' and status = 'queued'")) run(app.db, "update runs set status = 'cancelled' where id = ?", x.id);
   });
 });

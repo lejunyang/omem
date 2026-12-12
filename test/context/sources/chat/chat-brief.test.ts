@@ -96,9 +96,9 @@ describe("downstream runs read the chat's findings and profile", async () => {
   });
 
   it("puts it in the Wiki plan, for chosen sources and for a whole space, instead of sending the planner to read the chat", async () => {
-    const chosen = generateWiki(app, { spaceId: "proj", sourceIds: [team.id, doc.id] });
+    const chosen = generateWiki(app, { userId: "owner", spaceId: "proj", sourceIds: [team.id, doc.id] });
     await waitForRun(app, chosen.id);
-    const whole = generateWiki(app, { spaceId: "proj" });
+    const whole = generateWiki(app, { userId: "owner", spaceId: "proj" });
     await waitForRun(app, whole.id);
     for (const mark of ["只围绕以下材料规划", "为这个空间规划完整的 Wiki"]) {
       const prompt = promptLog().find((p) => p.includes(mark))!;
@@ -129,7 +129,10 @@ describe("downstream runs read the chat's findings and profile", async () => {
   });
 
   it("hands the archivist the chat's profile as evidence, and nothing for a chat without one", () => {
-    const e = archiveEvidenceFor(app, [team.id, fresh.id, doc.id]);
+    const ids = [team.id, fresh.id, doc.id];
+    expect(archiveEvidenceFor(app, ids, { userId: "owner", scope: ["elsewhere"] }).get(team.id)!.chatProfile).toBeUndefined();
+    expect(archiveEvidenceFor(app, ids, { userId: "wang", scope: null }).get(team.id)!.chatProfile).toBeUndefined();
+    const e = archiveEvidenceFor(app, ids, { userId: "owner", scope: ["proj"] });
     expect(e.get(team.id)!.chatProfile).toEqual(expect.arrayContaining([
       { aspect: "kind", text: "退款改造的项目群", refs: [`src:${team.id}#L31-L33`] },
       { aspect: "purpose", text: "定退款审核的规则和排期", refs: [`src:${team.id}#L31-L32`] },

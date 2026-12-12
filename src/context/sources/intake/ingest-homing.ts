@@ -136,8 +136,8 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
   }
   if (candidates.length) {
     // The facts the host has on where they belong (sources/homing.ts), for the whole batch at once.
-    const evidence = archiveEvidenceFor(app, candidates.map((c) => c.id));
     const spaces = runSpaceLimit(app, runId);
+    const evidence = archiveEvidenceFor(app, candidates.map((c) => c.id), { userId, scope: spaces });
     for (const c of candidates) {
       const e = evidence.get(c.id)!;
       if (spaces && c.allowed) c.allowed = c.allowed.filter(space => spaces.includes(space));

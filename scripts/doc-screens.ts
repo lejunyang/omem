@@ -2292,7 +2292,7 @@ const ownerToken = createApiToken(app, "owner", "演示");
   const { addChange } = await import("../src/context/items/changes/changes.ts");
   addChange(app, { itemId: fields.id, type: "decision", summary: "导出金额统一保留两位小数", origin: "owner" });
   const { askMemberProgress } = await import("../src/context/items/members/member-progress.ts");
-  await askMemberProgress(app, { itemId: refundLine.id, member: xiaolin.id, question: "退款接口的联调到哪了？这周能完吗？" });
+  await askMemberProgress(app, { by: "owner", itemId: refundLine.id, member: xiaolin.id, question: "退款接口的联调到哪了？这周能完吗？" });
 }
 
 // ---- 今天 (items/today.ts): this morning's card, put together from all of the above ----------------

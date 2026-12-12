@@ -13,6 +13,7 @@ import { syncBaselineLocally } from "../../../src/context/sources/code/code-base
 import { adoptRepoSyncDefault, codeVersion, expireOverlays, OVERLAY_DAYS, refreshRepoSpaces } from "../../../src/context/sources/code/code-index.ts";
 import { registerProcessHooks } from "../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { manifestSchema } from "../../../src/kernel/modules/plugins/registry.ts";
+import { fileParsers } from "../../../src/kernel/modules/plugins/catalog/formats.ts";
 import { syncDirectoryLocally, syncDirectorySpace } from "../../../src/context/sources/import.ts";
 import { findSourceByUri, readSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -105,7 +106,7 @@ describe("a repository indexed from its baseline", () => {
   });
 
   it("starts on the baseline for a new space with origin, and the working tree does not leak into it", async () => {
-    const first = await syncDirectoryLocally(app, "shop");
+    const first = await syncDirectoryLocally(app, "shop", fileParsers(app, "shop", "owner"));
     expect(first.created).toBe(3);
     const s = getSpace(app, "shop");
     expect((s.settings.codeIndex as { mode: string }).mode).toBe("baseline");
@@ -121,7 +122,7 @@ describe("a repository indexed from its baseline", () => {
     writeFileSync(join(local, "src/order.ts"), "export function orderTotal() {\n  return uncommittedTotal;\n}\n");
     writeFileSync(join(local, "src/scratch.ts"), "export const scratchOnly = 1;\n");
 
-    const again = await syncBaselineLocally(app, "shop", undefined, { force: true });
+    const again = await syncBaselineLocally(app, "shop", { parsers: fileParsers(app, "shop", "owner"), force: true });
     expect(again).toMatchObject({ created: 0, updated: 0, removed: 0, unchanged: 3 });
     expect(textOf("shop", "src/refund.ts")!.text).toContain("mainline");
     expect(textOf("shop", "src/order.ts")!.text).not.toContain("uncommittedTotal");
@@ -145,7 +146,7 @@ describe("a repository indexed from its baseline", () => {
     expect(one(app.db, "select 1 from runs where kind = 'sync' and space_id = 'shop' and status = 'queued'")).toBeTruthy();
     sql(app.db, "update runs set status = 'done' where kind = 'sync' and space_id = 'shop'");
 
-    const report = await syncBaselineLocally(app, "shop");
+    const report = await syncBaselineLocally(app, "shop", { parsers: fileParsers(app, "shop", "owner") });
     expect(report).toMatchObject({ created: 0, updated: 1, removed: 1, unchanged: 1 });
     expect(textOf("shop", "src/refund.ts")).toMatchObject({ id: refundId, deleted_at: null });
     expect(textOf("shop", "src/refund.ts")!.text).toContain("pushedRule");
@@ -239,16 +240,16 @@ describe("folders of one repository and the directory mode", () => {
     const { local, other } = remoteRepo({ "web/app.ts": "export const webApp = 1;\n", "api/server.ts": "export const apiServer = 1;\n" });
     createSpace(app, { id: "mono-web", name: "前端", kind: "repo", rootPath: join(local, "web") });
     createSpace(app, { id: "mono-api", name: "后端", kind: "repo", rootPath: join(local, "api") });
-    await syncDirectoryLocally(app, "mono-web");
-    await syncDirectoryLocally(app, "mono-api");
+    await syncDirectoryLocally(app, "mono-web", fileParsers(app, "mono-web", "owner"));
+    await syncDirectoryLocally(app, "mono-api", fileParsers(app, "mono-api", "owner"));
     expect(all<{ uri: string }>(app.db, "select uri from sources where space_id = 'mono-web'").map((r) => r.uri)).toEqual(["app.ts"]);
     expect(all<{ uri: string }>(app.db, "select uri from sources where space_id = 'mono-api'").map((r) => r.uri)).toEqual(["server.ts"]);
     push(other, { "web/app.ts": "export const webApp = 2;\n" });
     const r = await refreshRepoSpaces(app, { userId: "owner", spaces: ["mono-web", "mono-api"] });
     expect(r.fetches).toBe(1);
     sql(app.db, "update runs set status = 'done' where kind = 'sync'");
-    expect(await syncBaselineLocally(app, "mono-web")).toMatchObject({ updated: 1, unchanged: 0 });
-    expect(await syncBaselineLocally(app, "mono-api")).toMatchObject({ updated: 0, unchanged: 1 });
+    expect(await syncBaselineLocally(app, "mono-web", { parsers: fileParsers(app, "mono-web", "owner") })).toMatchObject({ updated: 1, unchanged: 0 });
+    expect(await syncBaselineLocally(app, "mono-api", { parsers: fileParsers(app, "mono-api", "owner") })).toMatchObject({ updated: 0, unchanged: 1 });
     // A followed branch that exists only here does not fail the fetch; nothing moved means no fetch at all.
     sh(local, "branch", "only-here", "origin/main");
     updateSpace(app, "mono-web", { settings: { ...getSpace(app, "mono-web").settings, codeIndex: { mode: "baseline", branches: ["only-here"] } } });
@@ -269,17 +270,17 @@ describe("folders of one repository and the directory mode", () => {
     sh(dir, "add", "-A");
     sh(dir, "commit", "-qm", "init");
     createSpace(app, { id: "plain", name: "本地仓库", kind: "repo", rootPath: dir });
-    await syncDirectoryLocally(app, "plain");
+    await syncDirectoryLocally(app, "plain", fileParsers(app, "plain", "owner"));
     const st = getSpace(app, "plain").settings.codeIndexState as { mode: string; ref: string; dirty: boolean };
     expect(st).toMatchObject({ mode: "directory", ref: "main", dirty: false });
     expect(codeVersion(app, "plain")).toMatch(/^按目录索引：当时检出 main/);
     const id = textOf("plain", "a.ts")!.id;
     writeFileSync(join(dir, "a.ts"), "export const a = 2;\n");
-    await syncDirectoryLocally(app, "plain");
+    await syncDirectoryLocally(app, "plain", fileParsers(app, "plain", "owner"));
     expect(textOf("plain", "a.ts")!.text).toContain("= 2");
     // Switched to a baseline (no origin: the local main): the committed text, same id.
     updateSpace(app, "plain", { settings: { ...getSpace(app, "plain").settings, codeIndex: { mode: "baseline", ref: "main" } } });
-    await syncDirectoryLocally(app, "plain");
+    await syncDirectoryLocally(app, "plain", fileParsers(app, "plain", "owner"));
     expect(textOf("plain", "a.ts")).toMatchObject({ id, deleted_at: null });
     expect(textOf("plain", "a.ts")!.text).toContain("= 1");
   });
@@ -298,7 +299,7 @@ describe("the change notification", () => {
   it("needs the hook token, and fetches the repository it names", async () => {
     const { local, bare, other } = remoteRepo({ "lib.ts": "export const libValue = 1;\n" });
     createSpace(app, { id: "hooked", name: "被通知的仓库", kind: "repo", rootPath: local });
-    await syncDirectoryLocally(app, "hooked");
+    await syncDirectoryLocally(app, "hooked", fileParsers(app, "hooked", "owner"));
     sh(local, "remote", "add", "upstream", "https://code.example.com/team/hooked.git");
     const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
     const ownerToken = app.config.token;

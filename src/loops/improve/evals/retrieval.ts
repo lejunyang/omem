@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { OWNER, scopeFor } from "../../../core/users.ts";
+import { scopeFor } from "../../../core/users.ts";
 import { truncate } from "../../../core/util.ts";
 import { filterHits } from "../replay-view.ts";
 import { search, type SearchOptions } from "../../../context/search/search.ts";
@@ -20,7 +20,7 @@ import { getCase, loadFrozen, resolveSet, type EvalCase } from "./cases.ts";
 export type RetrievalOptions = {
   set?: string;
   caseIds?: string[];
-  userId?: string;
+  userId: string;
   /** false: the fused order without reranking, even when reranking is on. */
   rerank?: boolean;
   routes?: SearchOptions["routes"];
@@ -31,8 +31,8 @@ export type RetrievalReport = { mode: string; cases: number; withoutEvidence: nu
 
 const dcg = (grades: number[]) => grades.reduce((s, g, i) => s + (2 ** g - 1) / Math.log2(i + 2), 0);
 
-export async function evalRetrieval(app: App, opts: RetrievalOptions = {}): Promise<RetrievalReport> {
-  const userId = opts.userId ?? OWNER;
+export async function evalRetrieval(app: App, opts: RetrievalOptions): Promise<RetrievalReport> {
+  const { userId } = opts;
   const cases: EvalCase[] = opts.caseIds?.length ? opts.caseIds.map((id) => getCase(app, id, userId)) : resolveSet(app, opts.set ?? "default", userId);
   const rows: RetrievalRow[] = [];
   let withoutEvidence = 0;

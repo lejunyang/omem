@@ -2,6 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
+import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { canReadRun } from "../../../kernel/identity/permissions.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
@@ -169,7 +170,7 @@ export type NominateInput = {
   detail?: string;
   /** The lead check: the leads this nomination answers. */
   leads?: string[];
-  taskId?: string; itemId?: string; findingId?: string; queryId?: string; origin: Origin; by?: string; runId?: string | null; userId?: string; readScope?: string[] | null;
+  taskId?: string; itemId?: string; findingId?: string; queryId?: string; origin: Origin; by?: string; runId?: string | null; userId: string; readScope?: string[] | null;
 };
 
 export const evidenceRunId = (ref: string) => ref.startsWith("run:") ? ref.slice(4) : null;
@@ -207,7 +208,7 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   const explicit = [...new Set((input.refs ?? []).map((r) => r.trim()).filter(Boolean))];
   const explicitRuns = explicit.map(evidenceRunId).filter((id): id is string => id !== null);
   if (input.kind === "method" && !explicitRuns.length) throw new HttpError(400, "查法的 refs 要写明实际执行查询的 run:<id>");
-  const user = input.userId ?? OWNER;
+  const user = input.userId;
   const scope = scopeFor(app, user, input.readScope ?? null);
   const locations = new Map<string, NonNullable<ReturnType<typeof runLocation>>>();
   const mayRead = (id: string) => {
@@ -289,7 +290,7 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
  * what came of it. Memories are reviewed again by the memory review (a rewrite supersedes the old one);
  * pages are rewritten through the checked writing run with the correction as the brief. Each only once.
  */
-export async function reviewCorrected(app: App, taskId: string) {
+export async function reviewCorrected(app: App, taskId: string, userId: string) {
   const t = one<{ id: string; title: string; corrections: number; outcome: string; note: string }>(app.db, "select id, title, corrections, outcome, note from reply_tasks where id = ?", taskId);
   if (!t || !t.corrections) return { memories: 0, pages: 0 };
   const missing = all<{ missing: string | null }>(app.db, "select missing from reply_outcomes where task_id = ? and missing is not null", taskId).map((r) => r.missing).filter(Boolean).join("；");
@@ -311,7 +312,7 @@ export async function reviewCorrected(app: App, taskId: string) {
       const live = slugs.filter((s) => pageExists(app, space, s) && !one(app.db, "select 1 from distill_rechecks where target = ?", `page:${space}/${s}`));
       if (!live.length) continue;
       try {
-        const r = generateWiki(app, { spaceId: space, pages: live, focus: `这页有内容来自一次后来被纠正的回答（${truncate(t.title, 60)}${missing ? `：${truncate(missing, 120)}` : ""}）。对照那次对话最后的结论和材料核对相关段落，错的改掉，其余不动。` }) as { writeRuns?: string[] };
+        const r = generateWiki(app, { userId, spaceId: space, pages: live, focus: `这页有内容来自一次后来被纠正的回答（${truncate(t.title, 60)}${missing ? `：${truncate(missing, 120)}` : ""}）。对照那次对话最后的结论和材料核对相关段落，错的改掉，其余不动。` }) as { writeRuns?: string[] };
         for (const [i, id] of (r.writeRuns ?? []).entries()) once(`page:${space}/${live[i]}`, id);
         pages += live.length;
       } catch (e) {
@@ -384,10 +385,11 @@ function pointsInto(app: App, ref: string, space: string) {
 export async function afterSweep(app: App, runId: string, ids?: string[]) {
   const tasks = ids ?? all<{ id: string }>(app.db, "select id from reply_tasks where run_id = ?", runId).map((r) => r.id);
   run(app.db, "update reply_tasks set nominated_at = ? where id in (select value from json_each(?)) and nominated_at is null", now(), JSON.stringify(tasks));
+  const userId = runUser(app, runId);
   let memories = 0, pages = 0;
   for (const id of tasks) {
     if (!one(app.db, "select 1 from reply_tasks where id = ? and corrections > 0", id)) continue;
-    const r = await reviewCorrected(app, id);
+    const r = await reviewCorrected(app, id, userId);
     memories += r.memories;
     pages += r.pages;
   }

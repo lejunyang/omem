@@ -305,6 +305,6 @@ export function mergeSubjects(...sets: Partial<ContextSubjects>[]): ContextSubje
  * 整理's fuller tier of this context (fact ids to revise by, this batch's speakers, the chat's last
  * findings, the items following a document): sources/ingest-context.ts, given as it is.
  */
-export async function ingestContext(app: App, sourceIds: string[], starts: Record<string, number | undefined>, opts: { userId?: string | null; scope: string[] | null }): Promise<string> {
+export async function ingestContext(app: App, sourceIds: string[], starts: Record<string, number | undefined>, opts: { userId: string; scope: string[] | null }): Promise<string> {
   return (await import("./intake/ingest-context.ts")).ingestChatContext(app, sourceIds, starts, opts);
 }
