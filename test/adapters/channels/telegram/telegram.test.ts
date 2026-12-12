@@ -22,6 +22,8 @@ const calls: Call[] = [];
 const queue: TgUpdate[] = [];
 let nextUpdate = 1;
 let nextMessage = 500;
+/** deleteMessage refuses, as it does for messages older than 48 hours. */
+let failDelete = false;
 setTelegramFetch((async (url: string | URL, init?: RequestInit) => {
   const method = String(url).split("/").at(-1)!;
   const body = JSON.parse(String(init?.body ?? "{}"));
@@ -33,6 +35,7 @@ setTelegramFetch((async (url: string | URL, init?: RequestInit) => {
     return reply(queue.splice(0));
   }
   if (method === "sendMessage") return reply({ message_id: nextMessage++, chat: { id: Number(body.chat_id) } });
+  if (method === "deleteMessage" && failDelete) return new Response(JSON.stringify({ ok: false, description: "Bad Request: message can't be deleted" }));
   return reply(true);
 }) as typeof fetch);
 
@@ -135,6 +138,53 @@ describe("Telegram 渠道", async () => {
     notify(app, { title: "只在网页上", urgency: "silent" });
     await settle();
     expect(sent(1001)).toHaveLength(1);
+  });
+
+  describe("长通知分片", () => {
+    const kept = (id: string) => JSON.parse(one<{ context: string }>(app.db, "select context from notifications where id=?", id)!.context).telegramMessage as string | undefined;
+    const long = (tag: string) => Array.from({ length: 500 }, (_, i) => `${tag}第 ${i + 1} 行明细`).join("\n");
+    const method = (m: string) => calls.filter((c) => c.method === m);
+
+    it("两条分片的旧通知换成一条：改第一条，删掉第二条，新通知只记一条", async () => {
+      const first = notify(app, { title: "长清单", body: long("旧"), urgency: "urgent" });
+      const ids = (await until(() => kept(first.id)?.includes(",") && kept(first.id)))!.split(",");
+      expect(ids).toHaveLength(2);
+      expect(sent(1001)).toHaveLength(2);
+      const second = notify(app, { title: "清单已处理", body: "全部完成", urgency: "urgent", replaces: first.id });
+      await until(() => kept(second.id));
+      expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单已处理\n全部完成"]]);
+      expect(method("deleteMessage").map((c) => String(c.body.message_id))).toEqual([ids[1]]);
+      expect(sent(1001)).toHaveLength(2);
+      expect(kept(second.id)).toBe(ids[0]);
+    });
+
+    it("一条的旧通知换成两条分片：改第一条，补发第二条，两条拼起来是完整的新正文", async () => {
+      const first = notify(app, { title: "短清单", body: "待处理", urgency: "urgent" });
+      const id = await until(() => kept(first.id));
+      const body = long("新");
+      const second = notify(app, { title: "清单展开", body, urgency: "urgent", replaces: first.id });
+      const ids = (await until(() => kept(second.id)?.includes(",") && kept(second.id)))!.split(",");
+      expect(ids[0]).toBe(id);
+      const [edit] = method("editMessageText");
+      expect(String(edit.body.message_id)).toBe(id);
+      const tail = sent(1001).at(-1)!;
+      expect(sent(1001)).toHaveLength(2);
+      expect(`${edit.body.text}\n${tail.body.text}`).toBe(`清单展开\n${body}`);
+      expect(edit.body.text.length).toBeLessThanOrEqual(3900);
+      expect(method("deleteMessage")).toEqual([]);
+    });
+
+    it("多余的旧分片删不掉（太久了）时改成“已过时”", async () => {
+      failDelete = true;
+      try {
+        const first = notify(app, { title: "长清单二", body: long("旧"), urgency: "urgent" });
+        const ids = (await until(() => kept(first.id)?.includes(",") && kept(first.id)))!.split(",");
+        const second = notify(app, { title: "清单二已处理", body: "完成", urgency: "urgent", replaces: first.id });
+        await until(() => kept(second.id));
+        await until(() => method("editMessageText").length === 2);
+        expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单二已处理\n完成"], [ids[1], "（这条已过时，最新内容见上面）"]]);
+      } finally { failDelete = false; }
+    });
   });
 
   describe("提问卡", () => {
