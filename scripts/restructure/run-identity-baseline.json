@@ -1,13 +1,8 @@
 {
   "missing | askAsGuest | guest": 1,
   "missing | consider | rule-fire": 1,
-  "missing | followProblemMessages | problem-follow": 1,
   "missing | pollOwnerCommands | lark-command": 1,
-  "missing | problemsDue | problem-follow": 1,
-  "missing | queueCoach | listen-coach": 1,
-  "missing | queueMentions | mention": 1,
   "missing | queueResourceParsing | lark-resource-parse": 1,
-  "missing | queueReturned | mention": 1,
   "missing | runActions | rule-fire": 2,
   "missing | scheduleScout | kb-scout": 1
 }

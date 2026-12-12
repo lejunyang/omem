@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { noteHandling } from "../../kernel/runs/handling.ts";
-import { OWNER } from "../../core/users.ts";
+import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { truncate } from "../../core/util.ts";
 import type { MentionInfo } from "./channel.ts";
 
@@ -34,7 +34,7 @@ export function askDecision(app: App, runId: string, m: MentionInfo, d: { title:
   return createAsk(app, {
     runId,
     conversationId: null,
-    userId: OWNER,
+    userId: requireHostRun(app, runId).userId,
     kind: "question",
     question: d.question,
     options: options.map((o) => ({ label: o.label })),

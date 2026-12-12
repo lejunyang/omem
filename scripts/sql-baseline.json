@@ -389,7 +389,7 @@
       }
     },
     "json_extract": {
-      "count": 702,
+      "count": 701,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -658,7 +658,6 @@
         "src/loops/intake/listen-assist.ts": 2,
         "src/loops/intake/listen-coach.ts": 1,
         "src/loops/intake/listen-first-look.ts": 4,
-        "src/loops/intake/listen-problems.ts": 1,
         "src/loops/intake/listen.ts": 1,
         "src/loops/intake/watch-trial.ts": 3,
         "src/loops/mentions/handling.ts": 2,

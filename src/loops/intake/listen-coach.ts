@@ -3,6 +3,8 @@ import { situationCases } from "../situations/instances.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, now, truncate, sameJson } from "../../core/util.ts";
+import { hostAccount, requireHostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
+import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { createRun, registerHandler, runsInLane } from "../../kernel/agent/run/runs.ts";
 import { writeWorkFile } from "../../context/sources/work.ts";
 import { casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
@@ -45,11 +47,27 @@ function problemsMaterial(app: App, c: ListenContext) {
   ].filter(Boolean).join("\n")).join("\n");
 }
 
+// Coaching uses examples from the local inbox. Member-owned watches have their own
+// handling and feedback but cannot use that inbox to generate a playbook.
+function coachAccount(app: App, c: ListenContext, runId?: string) {
+  const account = requireHostAccount(app, c.userId);
+  const spaceId = c.spaceId ?? account.spaceId;
+  const fileSpace = c.kind === "situation" ? account.spaceId : spaceId;
+  if (runId) {
+    const { runSpace } = requireHostRun(app, runId);
+    const allowed = runReadScope(app, runId, [spaceId, fileSpace]);
+    if ((runSpace !== null && runSpace !== spaceId) || !allowed.includes(spaceId) || !allowed.includes(fileSpace))
+      throw new HttpError(403, "关注的空间已变化，不能沿用上一次整理");
+  }
+  return { userId: c.userId, spaceId, fileSpace };
+}
+
 /** Queue listen-coach for a 关注 (by hand, or when it is due). Returns the run, or null when one is waiting. */
 export function queueCoach(app: App, contextId: string) {
   const c = requireContext(app, contextId);
-  if (runsInLane(app, lane(c.id)).length) return null;
-  return createRun(app, { kind: "listen-coach", spaceId: c.spaceId ?? "personal", lane: lane(c.id), title: `整理关注「${c.name}」的经验`, input: { contextId: c.id } });
+  const { userId, spaceId } = coachAccount(app, c);
+  if (runsInLane(app, lane(c.id)).some(r => r.kind === "listen-coach" && runUser(app, r.id) === userId && (!r.spaceId || r.spaceId === spaceId))) return null;
+  return createRun(app, { kind: "listen-coach", userId, spaceId, lane: lane(c.id), title: `整理关注「${c.name}」的经验`, input: { contextId: c.id } });
 }
 
 /** Heartbeat: 关注 with enough new cases and no lessons for a while get their coach run. */
@@ -57,7 +75,7 @@ export function coachDue(app: App) {
   defaultContext(app);
   let n = 0;
   // The owner's 关注 (and 有人找你): a member's own are not coached yet (listen-member.ts).
-  for (const c of listContexts(app, { userId: "owner" })) {
+  for (const c of listContexts(app, { userId: hostAccount(app).userId })) {
     if (c.status !== "active") continue;
     if (c.playbookAt && Date.now() - Date.parse(c.playbookAt) < COACH_GAP_MS) continue;
     if (freshCases(app, c) < COACH_AFTER) continue;
@@ -98,10 +116,11 @@ export function coachTask(app: App, c: ListenContext) {
 }
 
 registerHandler("listen-coach", async (ctx) => {
+  const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const c = getContext(ctx.app, String(ctx.run.input.contextId));
   if (!c) return { quiet: true, summary: "关注已删除" };
-  const { runRole } = await import("../../kernel/agent/run/runner.ts");
-  const r = await runRole(ctx.app, { role: "listen-coach", spaceId: c.spaceId ?? "personal", task: coachTask(ctx.app, c), runId: ctx.run.id, userId: "owner", signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+  const { userId, spaceId } = coachAccount(ctx.app, c, ctx.run.id);
+  const r = await runRole(ctx.app, { role: "listen-coach", spaceId, task: coachTask(ctx.app, c), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
   return { quiet: true, text: r.text };
 });
 
@@ -136,8 +155,9 @@ function render(c: ListenContext, scenes: Scene[], cases: Map<string, CaseLite>,
 /** listen-coach's hand-in (tool submit_playbook): write the lessons, file the cases, and maybe propose a new brief. */
 export async function submitPlaybook(app: App, runId: string | null, input: { scenes: Scene[]; case_scenes?: { case: string; scene: string }[]; brief?: { handle: string[]; skip: string[]; valid: string }; notes?: string; change_effect?: string; change_reason?: string }, actor: "agent" | "user" = "agent") {
   const contextId = runId ? (one<{ c: string | null }>(app.db, "select json_extract(input, '$.contextId') c from runs where id = ? and kind = 'listen-coach'", runId)?.c ?? null) : null;
-  if (!contextId) throw new HttpError(403, "只有整理关注经验的运行可以交经验");
+  if (!runId || !contextId) throw new HttpError(403, "只有整理关注经验的运行可以交经验");
   const c = requireContext(app, contextId);
+  const { fileSpace } = coachAccount(app, c, runId);
   const ids = [...new Set([...input.scenes.flatMap((s) => s.cases ?? []), ...(input.case_scenes ?? []).map((x) => x.case)])];
   const known = new Map(
     (ids.length ? all<CaseLite>(app.db, `select * from reply_samples where context_id = ? and id in (${ids.map(() => "?").join(",")})`, c.id, ...ids) : []).map((x) => [x.id, x]),
@@ -148,7 +168,7 @@ export async function submitPlaybook(app: App, runId: string | null, input: { sc
   const beforeLessons = beforeBehavior(tracking, lessons);
   const text = render(c, input.scenes, known, input.notes);
   const path = playbookPath(c);
-  const r = writeWorkFile(app, { spaceId: c.kind === "situation" ? "personal" : c.spaceId ?? "personal", path, title: `关注「${c.name}」的经验`, text, runId });
+  const r = writeWorkFile(app, { spaceId: fileSpace, path, title: `关注「${c.name}」的经验`, text, runId });
   for (const s of input.scenes) for (const id of s.cases ?? []) if (known.has(id)) run(app.db, "update reply_samples set scene = ? where id = ?", s.name, id);
   for (const x of input.case_scenes ?? []) if (known.has(x.case)) run(app.db, "update reply_samples set scene = ? where id = ?", x.scene, x.case);
   saveContext(app, { id: c.id, kind: c.kind, playbookAt: now(), playbookFile: path });
@@ -196,6 +216,7 @@ function ownCaseId(app: App, messageId: string, contextId: string) {
  */
 export function learnFromHistory(app: App, contextId: string, opts: { chats: string[]; days: number }) {
   const c = requireContext(app, contextId);
+  coachAccount(app, c);
   const since = Date.now() - Math.min(Math.max(opts.days, 1), 60) * 86400_000;
   const chats = [...new Set(opts.chats)].slice(0, 300);
   let added = 0, seen = 0;
@@ -238,7 +259,7 @@ export function collectOwnerReplies(app: App) {
   let latest = from;
   let n = 0;
   // The owner's replies teach the owner's 关注 only.
-  for (const c of listContexts(app, { activeOnly: true, userId: "owner" })) {
+  for (const c of listContexts(app, { activeOnly: true, userId: hostAccount(app).userId })) {
     if (!c.chats.length) continue;
     const mine = all<{ message_id: string; chat_id: string; parent_id: string | null; content: string; create_ms: number }>(
       app.db,

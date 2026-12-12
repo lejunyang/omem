@@ -4,7 +4,10 @@ import { all, one, run } from "../../core/db.ts";
 import { mergeOrigins, recordWatchMaterial, type Origins } from "../../kernel/base/message-origins.ts";
 import { readWatchOrigins } from "../../context/search/read-process.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../../core/util.ts";
-import { createRun, getRun, registerHandler } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, registerHandler, runsInLane } from "../../kernel/agent/run/runs.ts";
+import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
+import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
+import { ownWatchRun } from "./listen-member.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
 import { contextOfConversation, defaultContext, DEFAULT_CONTEXT_ID, getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 
@@ -101,9 +104,18 @@ export function problemsText(app: App, contextId: string, chats: string[], ancho
 function scopeOf(app: App, runId: string): { context: ListenContext; chats: string[]; chatId?: string; topicId?: string } {
   const r = getRun(app, runId);
   const m = r.input.mention as { chatId: string; topicId?: string | null } | undefined;
-  if (m) return { context: defaultContext(app), chats: [m.chatId], chatId: m.chatId, topicId: m.topicId ?? "" };
+  if (m) {
+    const { userId } = requireHostRun(app, runId);
+    const context = defaultContext(app);
+    if (context.userId !== userId) throw new HttpError(403, "运行与收件人不一致");
+    return { context, chats: [m.chatId], chatId: m.chatId, topicId: m.topicId ?? "" };
+  }
   const c = contextOfConversation(app, (r.input.conversationId as string | undefined) ?? r.lane);
-  if (c && c.kind !== "default") return { context: c, chats: c.chats };
+  if (c && c.kind !== "default") {
+    if (c.userId !== runUser(app, runId) || (!ownWatchRun(app, c.userId, runId) && c.userId !== hostAccount(app).userId))
+      throw new HttpError(403, "运行与关注的创建者不一致，或已无权处理");
+    return { context: c, chats: c.chats };
+  }
   throw new HttpError(403, "只有关注的处理和“有人找你”的处理能记在跟的问题");
 }
 
@@ -127,6 +139,10 @@ export async function trackProblem(app: App, runId: string | null | undefined, i
   const topicId = a.topic_id ?? (chatId === s.chatId ? s.topicId ?? "" : "");
   // Collect the actual input spaces even when embeddings are off or a different plugin is selected.
   const origins = s.context.kind === "default" ? null : (await readWatchOrigins(app, runId)) ?? null;
+  if (s.context.kind !== "default") {
+    const current = scopeOf(app, runId);
+    if (current.context.id !== s.context.id || !current.chats.includes(chatId)) throw new HttpError(403, "关注的范围已变化");
+  }
   const prev = one<Row>(app.db, "select * from listen_problems where context_id = ? and chat_id = ? and topic_id = ? order by state = 'closed', updated_at desc limit 1", s.context.id, chatId, topicId);
   if (a.state === "waiting" && !a.awaiting) throw new HttpError(400, "waiting 要写 awaiting：在等谁、等什么");
   if (a.state === "closed" && !a.conclusion) throw new HttpError(400, "closed 要写 conclusion：结论是什么、依据在哪（问题不用管了也写一句为什么）");
@@ -175,7 +191,36 @@ export function dropProblemOf(app: App, runId: string, why: string) {
 
 type ChatMessage = { id: string; time?: string; senderId?: string; topicId?: string };
 const msOf = (t: string | undefined) => !t ? Date.now() : /^\d+$/.test(t) ? (Number(t) < 1e12 ? Number(t) * 1000 : Number(t)) : Date.parse(t) || Date.now();
-const spaceOfRun = (app: App, runId: string | null) => (runId ? one<{ s: string | null }>(app.db, "select space_id s from runs where id = ?", runId)?.s : null) ?? "personal";
+
+/** Only the default inbox uses problem-follow. Member watches go through their own conversation
+ * in problemsDue, with the member's current permissions and quota. */
+function problemAccount(app: App, p: Problem) {
+  if (p.contextId !== DEFAULT_CONTEXT_ID || !p.runId) return null;
+  const c = getContext(app, p.contextId);
+  if (!c || c.kind !== "default" || c.status !== "active") return null;
+  const host = hostAccount(app);
+  if (c.userId !== host.userId) return null;
+  const source = one<{ space_id: string | null }>(app.db, "select space_id from runs where id=?", p.runId);
+  if (!source || runUser(app, p.runId) !== c.userId) return null;
+  const spaceId = source.space_id ?? host.spaceId;
+  if (!runReadScope(app, p.runId, [spaceId]).length) return null;
+  return { userId: c.userId, spaceId };
+}
+
+function queueProblem(app: App, p: Problem, recheck: boolean) {
+  const account = problemAccount(app, p);
+  if (!account) return null;
+  const { userId, spaceId } = account;
+  const lane = `problem:${p.id}`;
+  if (!recheck && runsInLane(app, lane).some(r => r.kind === "problem-follow" && runUser(app, r.id) === userId && (!r.spaceId || r.spaceId === spaceId))) return null;
+  return createRun(app, {
+    kind: "problem-follow", userId, spaceId, lane,
+    notBefore: recheck ? null : new Date(Date.now() + FOLLOW_BATCH_MS).toISOString(),
+    title: truncate(`${recheck ? "回查在跟的问题" : "在跟的问题有新消息"}：${p.title}`, 80),
+    input: recheck ? { problemId: p.id, recheck: true } : { problemId: p.id },
+  });
+}
+
 /**
  * New messages of a group where a 有人找你 problem is open: its follow-up is queued, once per problem, a
  * while later (more may come). Our own posts do not count. Returns how many follow-ups were queued.
@@ -186,9 +231,7 @@ export function followProblemMessages(app: App, chatId: string, messages: ChatMe
   for (const p of open) {
     const hit = messages.some((m) => (!p.topicId || m.topicId === p.topicId) && msOf(m.time) > sinceMs(p) && !(m.senderId && (m.senderId === who.botOpenId || m.senderId === app.config.lark.appId)));
     if (!hit) continue;
-    if (one(app.db, "select 1 from runs where kind = 'problem-follow' and status in ('queued','running') and json_extract(input, '$.problemId') = ?", p.id)) continue;
-    createRun(app, { kind: "problem-follow", spaceId: spaceOfRun(app, p.runId), lane: `problem:${p.id}`, notBefore: new Date(Date.now() + FOLLOW_BATCH_MS).toISOString(), title: truncate(`在跟的问题有新消息：${p.title}`, 80), input: { problemId: p.id } });
-    n++;
+    if (queueProblem(app, p, false)) n++;
   }
   return n;
 }
@@ -234,6 +277,17 @@ registerHandler("problem-follow", async (ctx) => {
   const { app } = ctx;
   const p = getProblem(app, String(ctx.run.input.problemId));
   if (!p || p.state === "closed") return { quiet: true, summary: "问题已经结了" };
+  const { userId, runSpace } = requireHostRun(app, ctx.run.id);
+  const account = problemAccount(app, p);
+  if (!account || userId !== account.userId || (runSpace && runSpace !== account.spaceId))
+    return { quiet: true, summary: "问题的处理人或空间已变化" };
+  // A reply may have closed or reassigned the problem during screening.
+  const stillCurrent = () => {
+    const current = getProblem(app, p.id);
+    if (!current || current.state === "closed" || current.runId !== p.runId || current.rounds !== p.rounds || current.updatedAt !== p.updatedAt) return false;
+    const source = problemAccount(app, current);
+    return source?.spaceId === account.spaceId && source.userId === account.userId;
+  };
   const rows = newLines(app, p);
   if (!rows.length && !ctx.run.input.recheck) return { quiet: true, summary: "没有新消息（找本人的已由“有人找你”处理）" };
   const lines = rows.map((r) => `${r.sender_name || "?"}${r.sender_kind === "owner" ? "（本人）" : ""}：${r.content.replace(/\s+/g, " ").slice(0, 600)}`).join("\n");
@@ -241,11 +295,13 @@ registerHandler("problem-follow", async (ctx) => {
     const w = await worthLooking(app, p, lines, { signal: ctx.signal, ref: ctx.run.id });
     ctx.event("status", { text: `预筛：${w.look ? "要看" : "不用看"}${w.why ? `（${w.why}）` : ""}` });
     if (!w.look) {
+      if (!stillCurrent()) return { quiet: true, summary: "问题已更新" };
       run(app.db, "update listen_problems set seen_ms = ? where id = ?", rows.at(-1)!.create_ms, p.id);
       return { quiet: true, summary: `新消息没有给这个问题带来要做的：${w.why || "预筛判断不用看"}` };
     }
   }
   const { continueProblem } = await import("../mentions/mentions.ts");
+  if (!stillCurrent()) return { quiet: true, summary: "问题已更新" };
   const r = continueProblem(app, p, rows.map((x) => x.message_id), ctx.run, ctx.run.input.recheck ? "到了定的回查时间" : "有新消息");
   return r ? { summary: "交回给接着处理的那次运行（在下面的“后续任务”里）", handleRun: r.id } : { quiet: true, summary: "没能接着处理：原来的处理找不到了" };
 });
@@ -261,7 +317,7 @@ export async function problemsDue(app: App, at = now()) {
     const c = getContext(app, p.contextId);
     if (!c || c.status !== "active") continue;
     if (c.kind === "default") {
-      createRun(app, { kind: "problem-follow", spaceId: spaceOfRun(app, p.runId), lane: `problem:${p.id}`, title: truncate(`回查在跟的问题：${p.title}`, 80), input: { problemId: p.id, recheck: true } });
+      queueProblem(app, p, true);
       continue;
     }
     if (!c.conversationId) continue;
