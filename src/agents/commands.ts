@@ -1,10 +1,8 @@
 import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "../loops/chat/pair/pair-labels.ts";
 import { doubleRequestAllowed } from "../loops/chat/pair/pair-double-request.ts";
-import { stopPair } from "../loops/chat/pair/pair-scout.ts";
 import { modelDisplayName } from "../core/ai-keys.ts";
 import { aiCommand, applyAiSpec, checkCommandPick, parseAiCommand, type CommandTask } from "./ai-command.ts";
 import type { AiSpec } from "./ai-spec.ts";
-import { parseAiSpec } from "./ai-spec.ts";
 import { effortsFor, userProbe, type ProbeInfo } from "./probe.ts";
 import { isAiMember } from "./accounts.ts";
 import { memberAi, memberThreadAi, setMemberAi, setMemberThreadAi } from "./member-ai.ts";
@@ -14,42 +12,20 @@ import { actorScope, resolveRunProfile } from "./runner.ts";
 import { resolveModelOption } from "./models.ts";
 import { backendAvailable } from "./availability.ts";
 import type { App } from "../core/app.ts";
-import { one } from "../core/db.ts";
 import { allProfiles, saveConfig, type Config } from "../core/config.ts";
-import { findSpace, listSpaces, relatedIds } from "../core/spaces.ts";
-import { truncate, webBase, webLink } from "../core/util.ts";
-import { upsertItem } from "../items/store.ts";
-import { dueCards, getCard, reviewCard, studyStats } from "../loops/learn/cards.ts";
+import { truncate, webLink } from "../core/util.ts";
 import { accessibleSpaces, nameForOthers, OWNER, userName } from "../core/users.ts";
-import { remember } from "../context/memory/store.ts";
-import { search } from "../search/search.ts";
 import type { Inbound } from "./inbox.ts";
-import { cancelRun, createRun, listRuns, runsInLane } from "./runs.ts";
-import { liveSessionInfo, maybeSummarize, releaseThreadSession } from "./sessions.ts";
-import { personSessions } from "./person-sessions.ts";
+import { createRun, listRuns } from "./runs.ts";
+import { releaseThreadSession } from "./sessions.ts";
 import { findAgentSpec, listAgentSpecs, listSkills, setSkillStatus, findSkill, saveAgentSpec } from "./specs.ts";
-import {
-  archiveThread,
-  chatSettings,
-  createThread,
-  describeThread,
-  findThread,
-  listThreads,
-  reattachThread,
-  resetAgentSession,
-  setChatSettings,
-  threadMessages,
-  updateThread,
-  type Thread,
-} from "./threads.ts";
+import { chatSettings, setChatSettings, threadMessages, updateThread, type Thread } from "./threads.ts";
+import { type Ctx, type CommandResult, type Refusal, refuse, isRefusal, type Command, chatKey } from "../loops/chat/commands/types.ts";
+import { sessionCommands } from "../loops/chat/commands/sessions.ts";
+import { knowledgeCommands } from "../loops/chat/commands/knowledge.ts";
 
-/** /stop stops the whole lane; a front reply may stop only the turn it was asked about. */
-export function stopConversationRuns(app: App, threadId: string, runId?: string) {
-  const runs = runsInLane(app, threadId).filter(r => !runId || r.id === runId);
-  for (const r of runs) cancelRun(app, r.id);
-  const paired = stopPair(app, threadId);
-  return runs.length + (paired ? 1 : 0);
-}
+export { stopConversationRuns } from "../loops/chat/commands/sessions.ts";
+export { reviewReply } from "../loops/chat/commands/knowledge.ts";
 
 /**
  * Slash commands talk to omem itself, without a model: thread control
@@ -58,29 +34,7 @@ export function stopConversationRuns(app: App, threadId: string, runId?: string)
  * /new and /topic can return a fresh conversation with a task for the model.
  * Unknown `/words` fall through to the assistant as ordinary text.
  */
-/** `chained`: one of several commands written together (`/opus5.5 /topic 问题`), see `runCommand`. */
-type Ctx = { app: App; thread: Thread; args: string; inb: Inbound; chained?: boolean };
-type CommandResult = string | CommandTask;
-/** A command that did not do what it was asked: alone it reads like any reply; in a chain it stops the rest. */
-type Refusal = { refused: string };
-const refuse = (refused: string): Refusal => ({ refused });
-const isRefusal = (r: unknown): r is Refusal => typeof r === "object" && r !== null && "refused" in r;
-/**
- * `chain`: how the command may be written together with others at the start of a message.
- * - `opens` starts a new conversation or topic: it runs first, the others then act on what it opened, and
- *   the words after the last command are its task.
- * - `sets` changes how this conversation is answered (AI, space, answerer, mode): its own words are its
- *   settings, and another command may follow them.
- * - none (the default): it answers with a result or takes free text; it is used alone, and a `/word` after
- *   it is its text. A new command lands here until it says otherwise.
- */
-type Command = {
-  usage: string; help: string; chain?: "opens" | "sets";
-  card?: (c: Ctx) => Record<string, unknown> | Promise<Record<string, unknown>>;
-  run: (c: Ctx) => CommandResult | Refusal | Promise<CommandResult | Refusal>;
-};
 
-const chatKey = (t: Thread) => (t.key ?? "").split("#")[0];
 const commandUser = (inb: Inbound) => inb.userId ?? OWNER;
 const commands: Record<string, Command> = {
   help: {
@@ -104,155 +58,7 @@ const commands: Record<string, Command> = {
         "其他文字照常交给助理。",
       ].join("\n"),
   },
-  new: {
-    chain: "opens",
-    usage: "/new [任务]",
-    help: "开始新会话并立即执行后面的任务；不带任务只开空白会话（旧会话可用 /resume 找回）",
-    run: async ({ app, thread, args, inb }) => {
-      releaseThreadSession(thread.id);
-      archiveThread(app, thread.id);
-      maybeSummarize(app, thread.id, 2);
-      const t = createThread(app, { spaceId: thread.spaceId, channel: thread.channel, key: thread.key, title: truncate(args.replace(/\s+/g, " "), 60), parentId: null, userId: inb.userId ?? OWNER, settings: freshSettings(thread) });
-      return { thread: t, task: args, reply: `已开始新会话 ${t.id}。上一个会话 ${thread.id} 已归档，需要时 /resume ${thread.id}。` };
-    },
-  },
-  topic: {
-    chain: "opens",
-    usage: "/topic [后端或组名 模型 强度] <任务>",
-    help: "把飞书群聊或机器人私聊中的本条消息作为话题根消息，在独立上下文中执行任务；话题内不接受此指令",
-    run: async ({ app, thread, args, inb, chained }) => {
-      if (inb.topicId) return "已经在话题中，不能使用 /topic。请直接发送任务，或回到聊天主界面发起新话题。";
-      if (inb.channel !== "lark" || !inb.chatId || !inb.openTopic) return "请在飞书群聊或机器人私聊的主界面发送 /topic 任务描述（群里需 @ 机器人）；其他渠道可用 /new 任务描述。";
-      // Written with other commands (`/opus5.5 /topic`), it may open the topic without a task yet.
-      if (!args && !chained) return "用法：/topic 任务描述";
-      const parsed = parseAiSpec(app, args, { userId: inb.userId });
-      if (parsed.unknown) return parsed.unknown;
-      const task = parsed.rest;
-      if (!task && !chained) return "用法：/topic [AI] 任务描述";
-      if (parsed.ai) checkCommandPick(app, thread, inb.userId ?? OWNER, parsed.ai, false);
-      const topic = await inb.openTopic();
-      const key = `${inb.chatId}#${topic.topicId}`;
-      const t = createThread(app, { spaceId: thread.spaceId, channel: "lark", key, title: truncate(task.replace(/\s+/g, " "), 60), userId: inb.userId ?? OWNER,
-        settings: { ...freshSettings(thread), isolatedTopic: true, lastMessageId: topic.messageId } });
-      if (parsed.ai || parsed.ambiguous) return applyAiSpec(app, t, inb.userId ?? OWNER, parsed, "topic");
-      return { thread: t, task, ...(task ? {} : { reply: "已开新话题，在话题里接着说要做什么。" }) };
-    },
-  },
-  status: {
-    usage: "/status",
-    help: "当前会话的空间、Agent、会话状态和排队情况",
-    run: ({ app, thread }) => {
-      const t = findThread(app, thread.id)!;
-      const liveInfo = liveSessionInfo(t.id);
-      const lane = runsInLane(app, t.id);
-      const cs = t.key ? chatSettings(app, t.channel, chatKey(t)) : {};
-      const [profileId, actor] = (t.agentProfile ?? "").split("|");
-      const people = personSessions(app, t);
-      return [
-        `会话 ${t.id}「${t.title || "(无标题)"}」 · ${t.channel}${t.key ? ` ${t.key}` : ""}`,
-        `空间：${t.spaceId} · 回答者：${t.settings.spec ? `Agent 档案 ${t.settings.spec}` : "助理"}${t.settings.profile ? ` · 后端 ${t.settings.profile}` : ""}${t.settings.model || t.settings.effort ? ` · 本会话模型 ${t.settings.model ?? "默认"}/${t.settings.effort ?? "默认"}` : ""}`,
-        `Agent 会话：${liveInfo ? `在线（${liveInfo.agent}，空闲 ${liveInfo.idleSeconds} 秒）` : t.agentSession ? `可恢复（${profileId ?? ""}${actor ? " / " + actor : ""}）` : "无（下一条消息新建）"} · 已进行 ${t.agentTurns} 轮${people.length > 1 ? `（会话里 ${people.length} 人各有自己的 Agent 会话）` : ""}`,
-        lane.length ? `进行中：${lane.map((r) => `${r.id} ${r.status === "running" ? "运行中" : "排队"}「${truncate(r.title, 30)}」`).join("；")}` : "没有进行中的任务",
-        t.key ? `群设置：${cs.mode === "topic" ? "每个话题独立会话" : cs.mode === "chat" ? "整个群一个会话" : "默认（有话题时按话题）"}${cs.spaceId ? ` · 空间 ${cs.spaceId}` : ""}` : "",
-        t.parentId ? `上一段会话：${t.parentId}` : "",
-        t.settings.links?.length ? `关联会话：${t.settings.links.join(", ")}` : "",
-        t.summary ? `摘要：${truncate(t.summary.replace(/\s+/g, " "), 200)}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    },
-  },
-  stop: {
-    usage: "/stop",
-    help: "停止本会话正在运行和排队的任务",
-    run: async ({ app, thread, inb }) => {
-      const { isTurnAuthor, turnPerson } = await import("./turn-others.ts");
-      const person = inb.asker ? (inb.larkSenderId || inb.askerId ? `guest:${inb.larkSenderId ?? inb.askerId}` : "guest:") : inb.userId ?? OWNER;
-      const lane = runsInLane(app, thread.id);
-      const paired = !inb.asker && !inb.speaker && person !== OWNER && stopPair(app, thread.id, person);
-      const count = person === OWNER && !inb.speaker ? stopConversationRuns(app, thread.id) : lane.filter(r => r.kind === "ask" && !inb.speaker && isTurnAuthor(person, turnPerson(app, r)))
-        .map(r => cancelRun(app, r.id)).length + (paired ? 1 : 0);
-      if (!count && lane.length) return `只有这轮的发起人或${nameForOthers(app, OWNER)}可以停止它。`;
-      return count ? `已停止 ${count} 个任务。` : "没有正在运行的任务。";
-    },
-  },
-  sessions: {
-    usage: "/sessions [关键词]",
-    help: "最近的会话（含其他群和渠道）",
-    run: ({ app, args, inb }) => {
-      const list = listThreads(app, { query: args || undefined, limit: 12, includeArchived: !!args, userId: inb.userId ?? OWNER });
-      return list.length ? list.map((t) => describeThread(t, app.config.timezone)).join("\n") : "没有找到会话。";
-    },
-  },
-  resume: {
-    usage: "/resume <会话id>",
-    help: "在这里继续一个以前的会话（包括它的 Agent 会话）",
-    run: ({ app, thread, args }) => {
-      const target = findThread(app, args.trim());
-      if (!target) return `找不到会话 ${args}。用 /sessions 查看。`;
-      if (target.settings.conversationReview) return "复盘会话只能在网页里继续。";
-      if (target.id === thread.id) return "已经在这个会话里了。";
-      releaseThreadSession(thread.id);
-      if (thread.key) reattachThread(app, target.id, thread.channel, thread.key);
-      return `已切换到会话 ${target.id}「${target.title}」。${thread.key ? "" : "（网页里请直接打开该会话。）"}`;
-    },
-  },
-  link: {
-    usage: "/link <会话id>",
-    help: "把另一个会话的摘要作为本会话的背景（/link -<id> 取消）",
-    run: ({ app, thread, args }) => {
-      const id = args.trim().replace(/^-/, "");
-      const target = findThread(app, id);
-      if (!target) return `找不到会话 ${id}。`;
-      if (target.settings.conversationReview && !args.trim().startsWith("-")) return "不能把私人复盘会话作为其他会话的背景。";
-      const links = new Set(thread.settings.links ?? []);
-      args.trim().startsWith("-") ? links.delete(target.id) : links.add(target.id);
-      updateThread(app, thread.id, { settings: { links: [...links] } });
-      resetAgentSession(app, thread.id);
-      releaseThreadSession(thread.id);
-      maybeSummarize(app, target.id, 2);
-      return `${args.trim().startsWith("-") ? "已取消关联" : "已关联"}会话 ${target.id}「${target.title}」。下一条消息起生效。`;
-    },
-  },
-  summary: {
-    usage: "/summary [refresh]",
-    help: "查看本会话摘要；refresh 立即重新整理",
-    run: ({ app, thread, args }) => {
-      if (args.trim() === "refresh") {
-        const r = maybeSummarize(app, thread.id, 1);
-        return r ? `正在整理摘要（${r.id}）。` : "没有新的内容需要整理，或已在整理中。";
-      }
-      return thread.summary || "还没有摘要（消息够多时会自动整理，或 /summary refresh）。";
-    },
-  },
-  compact: {
-    usage: "/compact",
-    help: "整理摘要并换用新的 Agent 会话（上下文太长或跑偏时）",
-    run: ({ app, thread }) => {
-      releaseThreadSession(thread.id);
-      resetAgentSession(app, thread.id);
-      maybeSummarize(app, thread.id, 1);
-      return "下一条消息将从摘要和最近消息开始新的 Agent 会话。";
-    },
-  },
-  space: {
-    chain: "sets",
-    usage: "/space [空间id]",
-    help: "查看或切换本会话的空间（群里同时设为该群默认空间）",
-    run: ({ app, thread, args, inb }) => {
-      const id = args.trim();
-      if (!id) return `当前空间：${thread.spaceId}\n可选：${listSpaces(app).map((s) => s.id).join(", ")}`;
-      if (thread.settings.conversationReview) return refuse("复盘对话保存在个人空间；写知识时可明确指定领域空间。");
-      if (!findSpace(app, id)) return refuse(`没有空间 ${id}。可选：${listSpaces(app).map((s) => s.id).join(", ")}`);
-      const allowed = accessibleSpaces(app, inb.userId ?? OWNER);
-      if (allowed && !allowed.includes(id)) return refuse(`你不能访问空间 ${id}。`);
-      updateThread(app, thread.id, { spaceId: id });
-      if (thread.key) setChatSettings(app, thread.channel, chatKey(thread), { spaceId: id });
-      resetAgentSession(app, thread.id);
-      releaseThreadSession(thread.id);
-      return `本会话改用空间 ${id}。`;
-    },
-  },
+  ...sessionCommands,
   ai: {
     chain: "sets",
     usage: "/ai off | save <后端或组名> [模型] [强度]",
@@ -481,76 +287,7 @@ const commands: Record<string, Command> = {
       return h ? `空闲超过 ${h} 小时后的消息会开始新会话（会带上上一段的摘要）。` : "此聊天不再自动开始新会话。";
     },
   },
-  remember: {
-    usage: "/remember <内容>",
-    help: "直接记一条记忆（不经过助理）",
-    run: ({ app, thread, args, inb }) => {
-      if (!args.trim()) return "用法：/remember 内容";
-      const m = remember(app, { spaceId: thread.spaceId, kind: "fact", content: args.trim(), createdBy: "user", sourceRefs: [`conv:${thread.id}`], userId: inb.userId && inb.userId !== OWNER ? inb.userId : null });
-      return `已记住（${m.id}）。`;
-    },
-  },
-  todo: {
-    usage: "/todo <事项>",
-    help: "直接记一条待办",
-    run: ({ app, thread, args, inb }) => {
-      if (!args.trim()) return "用法：/todo 事项";
-      const i = upsertItem(app, undefined, { spaceId: thread.spaceId, kind: "todo", title: args.trim(), sourceRefs: [`conv:${thread.id}`], userId: inb.userId ?? OWNER }, "user");
-      return `已加待办（${i.id}）。`;
-    },
-  },
-  search: {
-    usage: "/search <关键词>",
-    help: "直接检索知识库（不经过助理）",
-    run: async ({ app, thread, args, inb }) => {
-      if (!args.trim()) return "用法：/search 关键词";
-      const own = inb.userId && inb.userId !== OWNER ? `personal-${inb.userId}` : "personal";
-      const allowed = accessibleSpaces(app, inb.userId ?? OWNER);
-      const related = relatedIds(app, thread.spaceId).filter((id) => !allowed || allowed.includes(id));
-      const hits = await search(app, args.trim(), { userId: inb.userId ?? OWNER, spaces: [...new Set([thread.spaceId, ...related, own])], limit: 8 });
-      return hits.length
-        ? hits.map((h, i) => `${i + 1}. ${h.spaceId !== thread.spaceId && h.type !== "page" ? `[${h.spaceId}] ` : ""}${h.type === "page" ? `页面 ${h.path}` : h.type === "memory" ? `记忆 ${h.id}` : `${h.uri ?? h.title}${h.lineStart ? `:${h.lineStart}` : ""}`}\n   ${truncate(h.snippet.replace(/\s+/g, " "), 120)}`).join("\n")
-        : "没有命中。";
-    },
-  },
-  review: {
-    usage: "/review [目标id|stop]",
-    help: "在聊天里复习到期的卡片：看题 → 回任意内容看答案 → 回 1～4 打分",
-    run: ({ app, thread, args, inb }) => {
-      const arg = args.trim();
-      if (arg === "stop") {
-        const done = thread.settings.review?.done ?? 0;
-        updateThread(app, thread.id, { settings: { review: null } });
-        return `已结束复习，本次复习了 ${done} 张。`;
-      }
-      return nextCard(app, thread, inb.userId ?? OWNER, arg || undefined, 0);
-    },
-  },
-  复盘: {
-    usage: "/复盘",
-    help: "在网页另开一段对话复盘最近问答；在飞书回复某条回答发此指令，可选中那一轮",
-    run: async ({ app, thread, args, inb }) => {
-      const lark = inb.channel === "lark" || inb.channel?.startsWith("lark:");
-      if (inb.userId !== OWNER || inb.asker || inb.speaker || inb.fromAsk || inb.meta) return "只有本人可以复盘对话。";
-      if (args) return "用法：/复盘。要选某一轮，请回复那条助手回答。";
-      if (lark && !webBase(app)) return "请先在设置 → 渠道填写 omem 的网页地址，再发 /复盘。";
-      const { startConversationReview } = await import("./conversation-review.ts");
-      let conversationId = thread.id;
-      let runId: string | undefined;
-      const quote = inb.quote?.messageId;
-      if (lark && quote) {
-        const sent = one<{ run_id: string }>(app.db, "select run_id from lark_sent where message_id = ? and chat_id = ? and purpose = 'answer' and run_id is not null", quote, inb.chatId ?? "");
-        runId = sent?.run_id ?? one<{ run_id: string }>(app.db, `select m.run_id from messages m join conversations c on c.id = m.conversation_id
-          where m.role = 'assistant' and m.run_id is not null and (c.external_id = ? or substr(c.external_id, 1, length(?) + 1) = ? || '#')
-            and json_extract(m.meta,'$.larkMessageId') = ? limit 1`, inb.chatId ?? "", inb.chatId ?? "", inb.chatId ?? "", quote)?.run_id;
-        const origin = runId && one<{ id: string }>(app.db, "select json_extract(input,'$.conversationId') id from runs where id = ? and kind = 'ask'", runId)?.id;
-        if (!origin) return "没找到这条回答的问答记录。请回复要复盘的助手回答，或到运行页打开复盘。";
-        conversationId = origin;
-      }
-      const review = startConversationReview(app, OWNER, conversationId, { runId });
-      return `已新建私人复盘对话。[在网页继续](${webLink(app, `#/ask/${review.id}`)})`;
-    },
-  },
+  ...knowledgeCommands,
   watch: {
     usage: "/watch <档案|off> [all|mention|keyword:<正则>] [none|draft|auto]",
     help: "（在群里或带 oc_ 群 id）把这个群的消息交给某个 Agent 档案处理",
@@ -706,36 +443,6 @@ const commands: Record<string, Command> = {
         .join("\n") || "没有任务。",
   },
 };
-
-function nextCard(app: App, thread: Thread, userId: string, goalId: string | undefined, done: number): string {
-  const [card] = dueCards(app, { userId, goalId }, 1);
-  if (!card) {
-    updateThread(app, thread.id, { settings: { review: null } });
-    return done ? `复习完了，本次 ${done} 张，暂时没有到期的卡。` : "现在没有到期的卡片。";
-  }
-  const left = studyStats(app, { userId, goalId }).due;
-  updateThread(app, thread.id, { settings: { review: { cardId: card.id, stage: "front", goalId, done } } });
-  return `**${card.front}**\n\n（还有 ${left} 张。先想一想，回复任意内容看答案；/review stop 结束）`;
-}
-
-/**
- * While a review is running in this thread, plain replies drive it instead of
- * going to the assistant. Returns null when no review is active.
- */
-export function reviewReply(app: App, thread: Thread, text: string, userId: string): string | null {
-  const r = thread.settings.review;
-  if (!r) return null;
-  const t = text.trim();
-  if (r.stage === "front") {
-    const card = getCard(app, r.cardId);
-    updateThread(app, thread.id, { settings: { review: { ...r, stage: "rate" } } });
-    return `${card.back}\n\n记得怎么样？回复 1 忘了 · 2 很吃力 · 3 记得 · 4 很轻松`;
-  }
-  const m = /^[1-4]$/.exec(t);
-  if (!m) return "回复 1～4 给这张卡打分，或 /review stop 结束复习。";
-  reviewCard(app, r.cardId, Number(t) as 1 | 2 | 3 | 4);
-  return nextCard(app, thread, userId, r.goalId, r.done + 1);
-}
 
 function line(name: string) {
   const c = commands[name];
@@ -953,12 +660,6 @@ export const builtinCommands = () => {
   if (others.length) groups.push(["其他", others]);
   return groups.map(([group, names]) => ({ group, commands: names.filter(n => commands[n]).map(name => ({ name, usage: commands[name].usage, help: commands[name].help })) }));
 };
-
-/** Keep routing and posting permissions, but leave history and temporary model/review state behind. */
-function freshSettings(thread: Thread): Thread["settings"] {
-  const { spec, profile, lark, isolatedTopic } = thread.settings;
-  return { spec, profile, lark, isolatedTopic };
-}
 
 /** Message history helper for /status-like views elsewhere. */
 export function lastMessages(app: App, threadId: string, n = 5) {
