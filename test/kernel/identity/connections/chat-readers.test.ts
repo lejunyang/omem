@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import { persistChatMessages } from "../../../../src/adapters/channels/lark/mess
 import type { App } from "../../../../src/core/app.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser, linkIdentity, personalSpaceId, updateUser } from "../../../../src/core/users.ts";
-import { validateItemRefs } from "../../../../src/context/items/work/evidence.ts";
+import { refExcerpt, refName, validateItemRefs } from "../../../../src/context/items/work/evidence.ts";
 import { boot } from "../../../../src/main.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
@@ -63,8 +63,8 @@ describe("a member reads what they can see in Feishu, though it is filed in the 
   afterAll(() => {
     setChatMemberListerForTests(null);
     setDocPublicityForTests(null);
+    // global-setup removes the temporary homes after the database workers have exited.
     app.db.close();
-    rmSync(app.home, { recursive: true, force: true });
   });
 
   it("a group they are in, whether or not they ever spoke there, all of its history", async () => {
@@ -156,6 +156,15 @@ describe("where someone's history starts, when their own Feishu says", () => {
       const read = (await callTool(ctx, "read_source", { source: team })).text;
       expect(read).toContain("上线时间定在周五");
       expect(read).not.toContain("预算方案");
+      const line = one<{ line: number }>(app.db, "select line from lark_message_lines where message_id = ?", "om_3")!.line;
+      const visible = `src:${team}#L${line}`;
+      expect(refExcerpt(app, visible, 120, "u2")?.text).toContain("上线时间定在周五");
+      expect(refName(app, visible, "u2")).toContain("小林");
+      for (const range of ["1", `1-L${line}`, `${line}-L1`, `1#L${line}`, "999999"]) {
+        const ref = `src:${team}#L${range}`;
+        expect(refExcerpt(app, ref, 120, "u2")).toBeNull();
+        expect(refName(app, ref, "u2")).toBeNull();
+      }
       expect((await callTool(ctx, "search", { query: "上线时间" })).text).toContain(team);
       expect((await callTool(ctx, "search", { query: "预算方案" })).text).not.toContain(team);
       expect(() => validateItemRefs(app, [`src:${team}#L1`], "u2", [mine], null)).toThrow(/无权引用/);
@@ -163,7 +172,6 @@ describe("where someone's history starts, when their own Feishu says", () => {
       setChatMemberListerForTests(null);
       setLarkCliForTests(null);
       app.db.close();
-      rmSync(app.home, { recursive: true, force: true });
     }
   });
 });
@@ -171,9 +179,9 @@ describe("where someone's history starts, when their own Feishu says", () => {
 describe("the web page of a chat, for a member in it", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-readers-"));
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(() => {
+  afterAll(async () => {
     setChatMemberListerForTests(null);
-    server.close();
+    await server.close();
   });
   for (const id of ["u2", "u3"]) createUser(app, { id, name: id });
   linkIdentity(app, "u2", "lark", "ou_wang");
@@ -228,7 +236,6 @@ describe("documents not open to all, asked as each person with their own Feishu"
     } finally {
       setAuthFetchForTests(null);
       app.db.close();
-      rmSync(app.home, { recursive: true, force: true });
     }
   });
 });
@@ -252,7 +259,6 @@ describe("who a listed member is", () => {
     } finally {
       setChatMemberListerForTests(null);
       app.db.close();
-      rmSync(app.home, { recursive: true, force: true });
     }
   });
 });

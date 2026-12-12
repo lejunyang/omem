@@ -25,7 +25,7 @@ const fixtures: Awaited<ReturnType<typeof studyFixture>>[] = [];
 async function setup(...args: Parameters<typeof studyFixture>) { const f = await studyFixture(...args); fixtures.push(f); return f; }
 afterEach(async () => {
   vi.restoreAllMocks();
-  for (const f of fixtures.splice(0)) { f.app.events.emit("close"); if (!itemFlow(f.app, f.item.id)?.endedAt) await stopFlow(f.app, f.item.id); await new Promise((r) => setImmediate(r)); f.app.db.close(); rmSync(f.app.home, { recursive: true, force: true }); }
+  for (const f of fixtures.splice(0)) { f.app.events.emit("close"); if (!itemFlow(f.app, f.item.id)?.endedAt) await stopFlow(f.app, f.item.id, "owner"); await new Promise((r) => setImmediate(r)); f.app.db.close(); rmSync(f.app.home, { recursive: true, force: true }); }
 });
 describe("研究逐条改缺陷", () => {
   it("fixes 接受 AI、默认两条、最多二十条，并给出人话", () => {
@@ -182,12 +182,12 @@ describe("研究逐条改缺陷", () => {
   it("流程停止时正在改的交办继续独立运行", async () => {
     const f = await setup(); await f.finishTrial(); f.finding(); await f.beginFix(); const id = f.stage().control.fixWorkId!;
     run(f.app.db, "update runs set status='running',started_at=? where id=?", now(), id);
-    await stopFlow(f.app, f.item.id); expect(getRun(f.app, id).status).toBe("running");
+    await stopFlow(f.app, f.item.id, "owner"); expect(getRun(f.app, id).status).toBe("running");
   });
   it.each(["stop", "skip", "reopen"])("%s 只取消重跑，交办保持原状", async (action) => {
     const f = await setup(); await f.finishTrial(); f.finding(); await f.beginFix(); const { work } = await f.approve();
     const rerun = f.stage().control.runId!;
-    if (action === "stop") await stopFlow(f.app, f.item.id);
+    if (action === "stop") await stopFlow(f.app, f.item.id, "owner");
     else if (action === "skip") await ownerAction(f.app, f.item.id, "fix", "skip", "本轮先停", "owner");
     else await reopenStage(f.app, f.item.id, "fix", "重新检查", [], { actor: "owner", userId: "owner" });
     expect(getRun(f.app, rerun).status).toBe("cancelled"); expect(getRun(f.app, work.id).status).toBe("done");

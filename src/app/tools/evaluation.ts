@@ -39,7 +39,7 @@ export function registerCollectEvalCaseTool() {
         for (const t of turns) space(ctx, t.spaceId);
       }
       const { collectCase } = await import("../../loops/improve/evals/cases.ts");
-      const options = { by: "assistant" as const, reference: a.reference, rubric: a.rubric, tags: a.tags, scope: a.scope, ...bounds };
+      const options = { by: "assistant" as const, userId: ctx.userId, reference: a.reference, rubric: a.rubric, tags: a.tags, scope: a.scope, ...bounds };
       const c = await collectCase(ctx.app, id, options);
       return `已收进评测集：${c.id}${c.missing.length ? `（有材料缺失：${c.missing.join("；")}）` : ""}。`;
     },

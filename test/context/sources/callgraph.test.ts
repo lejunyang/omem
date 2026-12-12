@@ -50,7 +50,7 @@ describe("call graph", () => {
       ].join("\n"),
     });
     createSpace(app, { id: "r", name: "r", kind: "repo", rootPath: root });
-    await syncDirectorySpace(app, "r");
+    await syncDirectorySpace(app, "r", undefined, "owner");
     const e = edges(app, "r");
     expect(e).toContain("src/main.ts#main -> src/util/format.ts#format");
     expect(e).toContain("src/main.ts#main -> src/util/format.ts#other");
@@ -71,7 +71,7 @@ describe("call graph", () => {
       "app.py": "from pkg import start\nfrom pkg.core import Engine\nimport pkg.util.text as text\n\ndef main():\n    start()\n    Engine().go()\n    text.clean(' x ')\n",
     });
     createSpace(app, { id: "py", name: "py", kind: "repo", rootPath: root });
-    await syncDirectorySpace(app, "py");
+    await syncDirectorySpace(app, "py", undefined, "owner");
     const e = edges(app, "py");
     expect(e).toContain("app.py#main -> pkg/core.py#run");
     expect(e).toContain("app.py#main -> pkg/core.py#Engine");
@@ -112,7 +112,7 @@ describe("call graph", () => {
       "server/helper.go": "package server\n\nfunc (s *Server) helper() {}\n\nfunc newThing() error { return nil }\n",
     });
     createSpace(app, { id: "go", name: "go", kind: "repo", rootPath: root });
-    await syncDirectorySpace(app, "go");
+    await syncDirectorySpace(app, "go", undefined, "owner");
     const e = edges(app, "go");
     expect(e).toContain("server/server.go#Server.Run -> internal/store/db.go#Open");
     expect(e).toContain("server/server.go#Server.Run -> server/helper.go#Server.helper");
@@ -146,7 +146,7 @@ describe("call graph", () => {
       ].join("\n"),
     });
     createSpace(app, { id: "rs", name: "rs", kind: "repo", rootPath: root });
-    await syncDirectorySpace(app, "rs");
+    await syncDirectorySpace(app, "rs", undefined, "owner");
     const e = edges(app, "rs");
     expect(e).toContain("src/server.rs#Server.run -> src/store/mod.rs#open");
     expect(e).toContain("src/server.rs#Server.run -> src/store/mod.rs#Db.connect");
@@ -200,7 +200,7 @@ describe("call graph", () => {
       ].join("\n"),
     });
     createSpace(app, { id: "jvm", name: "jvm", kind: "repo", rootPath: root });
-    await syncDirectorySpace(app, "jvm");
+    await syncDirectorySpace(app, "jvm", undefined, "owner");
     const e = edges(app, "jvm");
     const J = "src/main/java/com/ex";
     expect(e).toContain(`${J}/app/Server.java#Server.run -> ${J}/store/Db.java#Db.open`);
@@ -238,7 +238,7 @@ describe("call graph", () => {
       "Sources/App/Store.swift": "struct Store {\n    static let shared = Store()\n    static func make() -> Store { Store() }\n    func save() {}\n}\nstruct Worker {}\n",
     });
     createSpace(app, { id: "sw", name: "sw", kind: "repo", rootPath: root });
-    await syncDirectorySpace(app, "sw");
+    await syncDirectorySpace(app, "sw", undefined, "owner");
     const e = edges(app, "sw");
     const S = "Sources/App";
     expect(e).toContain(`${S}/Server.swift#Server.run -> ${S}/Server.swift#Server.helper`);
@@ -299,7 +299,7 @@ describe("call graph", () => {
       "el/app.el": "(require 'store)\n(defun app-helper (x) x)\n(defun app-run () (app-helper 1) (store-open))\n",
     });
     createSpace(app, { id: "poly", name: "poly", kind: "repo", rootPath: root });
-    await syncDirectorySpace(app, "poly");
+    await syncDirectorySpace(app, "poly", undefined, "owner");
     const e = edges(app, "poly");
     const want = [
       "c/main.c#main -> c/store.c#db_open",

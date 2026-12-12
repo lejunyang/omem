@@ -33,7 +33,7 @@ const taskView = (t: Task) => ({ id: t.id, provider: t.provider, question: t.que
   deliveryCancelledAt: t.delivery_cancelled_at, deliveryError: t.delivery_error,
   nextDeliveryAt: t.delivered_at || t.delivery_cancelled_at ? null : t.next_delivery_at || null });
 
-export function researchStatus(app: App, id: string, userId = OWNER, spaces: string[] | null = null) {
+export function researchStatus(app: App, id: string, userId: string, spaces: string[] | null = null) {
   const task = taskRow(app, id);
   if (!task || (userId !== OWNER && task.user_id !== userId) || (spaces && !spaces.includes(task.space_id)) || !can(app, userId, "space.read", task.space_id))
     throw new HttpError(404, "找不到这个调研任务");

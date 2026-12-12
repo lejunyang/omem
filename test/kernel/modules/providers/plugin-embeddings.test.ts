@@ -385,7 +385,7 @@ it("关注可查个人记忆时仍按群消息来源授权，混合批次不外�
   await embedPendingMemories(app);
   embed.mockClear();
   const watched = (text: string, spaceId: string | null, origins: string[]) =>
-    memoriesFor(app, text, { spaceId }, origins.map(id => ({ meta: { sourceSpaces: [id] } })));
+    memoriesFor(app, text, { userId: "owner", spaceId }, origins.map(id => ({ meta: { sourceSpaces: [id] } })));
   expect(await watched("项目群的原始消息", "allowed", ["allowed"])).toBe("");
   expect(await watched("两个群的合并消息", null, ["personal", "allowed"])).toBe("");
   expect(embed).not.toHaveBeenCalled();

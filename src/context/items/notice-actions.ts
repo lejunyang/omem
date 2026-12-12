@@ -31,7 +31,7 @@ export type NoticeAnswer = { option: number } | { feedback: NoticeFeedback } | {
 export async function answerNotice(app: App, notificationId: string, itemId: string, answer: NoticeAnswer, by: string | null, name = "你"): Promise<{ toast: string; said: string; runId?: string }> {
   const row = one<Row>(app.db, "select id, title, body, user_id, context from notifications where id = ?", notificationId);
   if (!row) throw new HttpError(404, "这条提醒已经不在了");
-  const n = { ...json<Partial<Notification>>(row.context, {}), id: row.id, title: row.title, body: row.body } as Notification;
+  const n = { ...json<Partial<Notification>>(row.context, {}), id: row.id, title: row.title, body: row.body, userId: row.user_id } as Notification;
   if (n.entityId !== itemId) throw new HttpError(400, "按钮与事项不匹配");
   const item = getItem(app, itemId);
   if (!by || item.userId !== by || row.user_id !== by || !canWrite(app, by, item.spaceId)) throw new HttpError(403, "只有这件事的本人能处理");

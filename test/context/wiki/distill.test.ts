@@ -490,7 +490,7 @@ describe("数据口径条目", () => {
     await handle(app, "distill", batch.id);
     expect(one(app.db, "select status from distill_nominations")).toEqual({ status: "written" });
     // An entry is a result: searched.
-    expect((await search(app, "refund_apply", { spaces: ["shop"] })).some((h) => h.title?.includes("refund_apply"))).toBe(true);
+    expect((await search(app, "refund_apply", { userId: "owner", spaces: ["shop"] })).some((h) => h.title?.includes("refund_apply"))).toBe(true);
   });
 
   it("核查没给结论的线索再等一次，两次都没有就放下", async () => {
@@ -562,10 +562,10 @@ describe("工作文件：成果和过程记录", () => {
     expect(report.process).toBe(false);
     expect(log.expiresAt).not.toBeNull();
     expect(report.expiresAt).toBeNull();
-    const hits = await search(app, "浮光掠影", { spaces: ["shop"] });
+    const hits = await search(app, "浮光掠影", { userId: "owner", spaces: ["shop"] });
     expect(hits.map((h) => h.sourceId ?? h.id)).not.toContain(log.id);
     expect(hits.length).toBeGreaterThan(0);
-    expect((await search(app, "浮光掠影", { spaces: ["shop"], includeIgnored: true })).some((h) => (h.sourceId ?? h.id) === log.id)).toBe(true);
+    expect((await search(app, "浮光掠影", { userId: "owner", spaces: ["shop"], includeIgnored: true })).some((h) => (h.sourceId ?? h.id) === log.id)).toBe(true);
     // Said otherwise by its writer: a result after all, searched, no expiry of its own.
     const kept = writeWorkFile(app, { spaceId: "shop", path: "数据/查数/2026-11-21 汇总.md", text: "汇总", process: false });
     expect(kept.process).toBe(false);

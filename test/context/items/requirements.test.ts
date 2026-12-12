@@ -34,9 +34,9 @@ describe("requirement trees", () => {
     expect(() => save([{ op: "add", kind: "test", title: "没有上级的测试点" }])).toThrow(/测试点不能放在最上层/);
     expect(() => save([{ op: "add", parent: r.keys.sys, kind: "system", title: "系统套系统" }])).toThrow(/不能放在/);
 
-    const hits = await search(app, "未发货 退款金额", { spaces: ["shop"], types: ["requirement"] });
+    const hits = await search(app, "未发货 退款金额", { userId: "owner", spaces: ["shop"], types: ["requirement"] });
     expect(hits[0].id).toBe(r.keys.amount);
-    expect(await search(app, "partial shipment 两行", { spaces: ["shop"], types: ["requirement"] })).toEqual([]);
+    expect(await search(app, "partial shipment 两行", { userId: "owner", spaces: ["shop"], types: ["requirement"] })).toEqual([]);
   });
 
   it("tells a correction from a business change, keeps every version, and removes subtrees", () => {

@@ -75,7 +75,7 @@ it("a sweep over a large library keeps every synchronous step short and finishes
   const evidenceMs = performance.now() - evStart;
   await new Promise((r) => setTimeout(r, 20));
   const reachStart = performance.now();
-  const reach = await citationReach(app, spaces[0]);
+  const reach = await citationReach(app, spaces[0], "owner");
   const reachMs = performance.now() - reachStart;
   const overviewStart = performance.now();
   homingOverview(app);

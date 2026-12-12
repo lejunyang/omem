@@ -126,7 +126,7 @@ describe("researcher role and command", () => {
     run(app.db, "update web_research_tasks set next_poll_at='2000-01-01' where id=?", id);
     setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Database comparison", grounding: [] } }));
     await pollWebResearch(app);
-    const done = researchStatus(app, id);
+    const done = researchStatus(app, id, "owner");
     expect(done).toMatchObject({ space: "project-a", threadId: root.id, status: "completed", deliveredAt: expect.any(String) });
     expect(one<{ space_id: string }>(app.db, "select space_id from sources where id=?", done.reportId!)!.space_id).toBe("project-a");
     expect(sourceText(app, done.reportId!)).toContain("Database comparison");
@@ -189,7 +189,7 @@ describe("researcher role and command", () => {
     run(app.db, "update web_research_tasks set next_poll_at='2000-01-01' where id=?", researchId);
     setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Database comparison", grounding: [] } }));
     await pollWebResearch(app);
-    const done = researchStatus(app, researchId);
+    const done = researchStatus(app, researchId, "owner");
     expect(done).toMatchObject({ status: "completed", deliveredAt: expect.any(String), reportId: expect.any(String) });
     const follow = getRun(app, one<{ id: string }>(app.db, "select id from runs where kind='supervise' and status='queued'")!.id);
     expect(follow.input).toMatchObject({ longTaskId: taskId, threadId: task.threadId, spaces: ["personal"] });
@@ -222,12 +222,12 @@ describe("researcher role and command", () => {
     setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Report", grounding: [] } }));
     if (status === "paused") {
       await pollWebResearch(app);
-      const done = researchStatus(app, id);
+      const done = researchStatus(app, id, "owner");
       expect(done).toMatchObject({ status: "completed", deliveredAt: expect.any(String) });
       expect(JSON.parse(one<{ state: string }>(app.db, "select state from long_tasks where id=?", task.id)!.state).pausedEvents).toEqual(expect.arrayContaining([expect.objectContaining({ note: expect.stringContaining(`#/sources/${done.reportId}`) })]));
     } else {
       const wake = vi.fn(); await pollWebResearch(app, { wake });
-      expect(researchStatus(app, id)).toMatchObject({ status: "completed", reportId: expect.any(String), deliveredAt: null,
+      expect(researchStatus(app, id, "owner")).toMatchObject({ status: "completed", reportId: expect.any(String), deliveredAt: null,
         deliveryCancelledAt: expect.any(String), deliveryError: expect.stringContaining("已完成") });
       expect(supervisorFacts(app, getLongTask(app, task.id)).active).toBe(0);
       await pollWebResearch(app, { wake }); expect(wake).not.toHaveBeenCalled();
@@ -264,7 +264,7 @@ describe("researcher role and command", () => {
     run(app.db, "update web_research_tasks set next_poll_at='2001-01-01' where id=?", next.research.id);
     setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Database comparison report", grounding: [] } }));
     await pollWebResearch(app);
-    const cancelled = researchStatus(app, old.research.id), delivered = researchStatus(app, next.research.id);
+    const cancelled = researchStatus(app, old.research.id, "owner"), delivered = researchStatus(app, next.research.id, "owner");
     expect(cancelled).toMatchObject({ status: "completed", deliveredAt: null, deliveryCancelledAt: expect.any(String), deliveryError: expect.stringContaining("已结束") });
     expect(sourceText(app, cancelled.reportId!)).toContain("Database comparison report");
     expect(delivered).toMatchObject({ status: "completed", deliveredAt: expect.any(String), deliveryCancelledAt: null });
@@ -307,7 +307,7 @@ describe("researcher role and command", () => {
       run(app.db, "update web_research_tasks set next_poll_at='2000-01-01' where id=?", id);
       setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "New comparison report", grounding: [] } }));
       await pollWebResearch(app);
-      const delivered = researchStatus(app, id);
+      const delivered = researchStatus(app, id, "owner");
       expect(delivered).toMatchObject({ status: "completed", deliveredAt: expect.any(String), deliveryCancelledAt: null, deliveryError: null, nextDeliveryAt: null });
       const next = getRun(app, one<{ id: string }>(app.db, "select id from runs where parent_id=? and kind=?", origin.id, delegated ? "agent" : "wake")!.id);
       expect(next.input).toMatchObject(delegated ? { spec: "researcher", threadId: task.threadId, resumeFromRun: origin.id } : { target: { conversationId: task.threadId } });
@@ -352,9 +352,9 @@ describe("researcher role and command", () => {
     });
     setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Database comparison report", grounding: [] } }));
     await pollWebResearch(app);
-    const delivered = researchStatus(app, id);
+    const delivered = researchStatus(app, id, "owner");
     expect(delivered).toMatchObject({ status: "completed", deliveredAt: expect.any(String), deliveryError: null, nextDeliveryAt: null });
-    expect(researchStatus(app, nextId).deliveredAt).toEqual(expect.any(String));
+    expect(researchStatus(app, nextId, "owner").deliveredAt).toEqual(expect.any(String));
     const follow = getRun(app, one<{ id: string }>(app.db, "select id from runs where kind='supervise' and status='queued' and json_extract(input,'$.longTaskId')=?", task.id)!.id);
     expect(follow.input.events).toEqual(expect.arrayContaining([expect.objectContaining({ note: expect.stringContaining(reason) })]));
     expect(follow.input.events).toEqual(expect.arrayContaining([expect.objectContaining({ note: expect.stringContaining(`#/sources/${delivered.reportId}`) })]));
@@ -389,7 +389,7 @@ describe("researcher role and command", () => {
     run(app.db, "update web_research_tasks set next_poll_at='2000-01-01' where id=?", id);
     setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Database comparison report", grounding: [] } }));
     await pollWebResearch(app);
-    const delivered = researchStatus(app, id);
+    const delivered = researchStatus(app, id, "owner");
     expect(delivered).toMatchObject({ deliveredAt: expect.any(String), deliveryError: null, nextDeliveryAt: null });
     const wake = getRun(app, one<{ id: string }>(app.db, "select id from runs where kind='wake' and parent_id=?", worker.id)!.id);
     expect(wake.input).toMatchObject({ target: { conversationId: root.id }, note: expect.stringContaining("多 Agent 循环已达上限 30 轮") });

@@ -300,7 +300,7 @@ export function staleCodeIndexes(app: App, spaces: string[]): IndexState[] {
 }
 
 /** Bring stale code indexes up to date before a page is planned or written; what could not be is returned to report. */
-export async function refreshCodeIndexes(app: App, spaces: string[], onStatus?: (text: string) => void, timeoutMs = 10 * 60_000, user = "owner") {
+export async function refreshCodeIndexes(app: App, spaces: string[], onStatus: ((text: string) => void) | undefined, timeoutMs = 10 * 60_000, user: string) {
   const notes: string[] = [];
   const synced: string[] = [];
   for (const st of staleCodeIndexes(app, spaces)) {

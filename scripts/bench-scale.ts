@@ -41,7 +41,7 @@ if (process.argv.includes("--directory-import")) {
     try {
       await sleep(10);
       const start = performance.now();
-      const report = await (isolated ? syncDirectorySpace(app, "example") : syncDirectoryLocally(app, "example"));
+      const report = await (isolated ? syncDirectorySpace(app, "example", undefined, "owner") : syncDirectoryLocally(app, "example"));
       const ms = performance.now() - start;
       await sleep(10);
       results.push({ isolated, files: count, imported: report.created, ms: +ms.toFixed(1), maxEventLoopGapMs: +maxGap.toFixed(1), ticks });
@@ -367,8 +367,8 @@ async function bench(label: string, f: (q: string) => Promise<unknown>) {
 }
 
 app.config.embeddings.provider = "none";
-await bench("fts, one space", (q) => search(app, q, { spaces: ["s3"], limit: 20 }));
-await bench("fts, all spaces", (q) => search(app, q, { limit: 20 }));
+await bench("fts, one space", (q) => search(app, q, { userId: "owner", spaces: ["s3"], limit: 20 }));
+await bench("fts, all spaces", (q) => search(app, q, { userId: "owner", limit: 20 }));
 
 // Vector search cost with a fake embedder: the query vector is random too.
 app.config.embeddings.provider = "local";
@@ -388,4 +388,4 @@ await bench("vector, one space", (q) => embeddings.vectorSearch(app, q, ["s3"], 
 const all = await time(() => embeddings.vectorSearch(app, "warm", undefined, 50));
 console.log(`vector cache load (all spaces)      ${all.ms.toFixed(0)} ms  rss ${mb()} MB`);
 await bench("vector, all spaces", (q) => embeddings.vectorSearch(app, q, undefined, 50));
-await bench("hybrid search, all spaces", (q) => search(app, q, { limit: 20 }));
+await bench("hybrid search, all spaces", (q) => search(app, q, { userId: "owner", limit: 20 }));

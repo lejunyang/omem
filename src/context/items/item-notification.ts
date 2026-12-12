@@ -172,17 +172,20 @@ const BARE_LABEL = /^\s*[(（[]?\s*\d{0,3}\s*[)）\]]?\s*$/;
  * one (`原话：[1](src:…) 「…」`) goes, since the link opens the original. Citations outside the
  * notice's own evidence keep their words without a link (they may be old history of the item).
  */
-export function namedCitations(app: App, n: Pick<Notification, "sourceRefs">, text: string): string {
+export function namedCitations(app: App, n: Pick<Notification, "sourceRefs" | "userId">, text: string): string {
   const own = new Set(n.sourceRefs ?? []);
   return text
+    .replace(/原话[:：]\s*(\[[^\]\n]*\]\((?:src|mem|msg):[^)\s]+\))\s*「[^」\n]*」/g, "$1")
     .replace(/原话[:：]\s*/g, "")
+    .replace(/(\]\((?:src|mem|msg):[^)\s]+\))\s*「[^」\n]{30,}」/g, "$1")
     .replace(CITED, (all, label: string | undefined, ref: string | undefined, bare: string | undefined) => {
       const r = (ref ?? bare)!;
       if (own.size && !own.has(r) && !own.has(r.replace(/#.*$/, ""))) return label && !BARE_LABEL.test(label) ? label : "";
-      const words = label && !BARE_LABEL.test(label) ? label : refName(app, r);
+      const name = refName(app, r, n.userId);
+      if (!name) return label && !BARE_LABEL.test(label) ? label : "原文";
+      const words = label && !BARE_LABEL.test(label) ? label : name;
       return `[${words.replace(/[[\]]/g, " ")}](${r})`;
-    })
-    .replace(/(\]\((?:src|mem|msg):[^)\s]+\))\s*「[^」\n]{30,}」/g, "$1");
+    });
 }
 
 const NEED_TAG: Record<NotifyNeed, { text: string; tone: "warning" | "success" | "neutral" | "info" }> = {
@@ -214,7 +217,7 @@ function askBlock(text: string, tone: "warning" | "info", head = "要你做"): C
 /** The message the notice is about, opened in its chat (the first chat line it cites). */
 function originUrl(app: App, n: Notification): string | null {
   for (const ref of n.sourceRefs ?? []) {
-    if (!/^src:/.test(ref) || !/#L\d+/.test(ref)) continue;
+    if (!/^src:/.test(ref) || !/#L\d+/.test(ref) || !refName(app, ref, n.userId)) continue;
     const url = citationUrl(app, ref);
     if (url && /applink\.feishu\.cn\/client\/chat\/open/.test(url)) return url;
   }
@@ -273,7 +276,10 @@ export function itemNotificationCard(app: App, n: Notification, images: CardImag
   for (const ref of n.sourceRefs ?? []) {
     if (!/^(src|msg):/.test(ref)) continue;
     const url = citationUrl(app, ref);
-    if (url && !opened.includes(url.replace(/&position=\d+$/, ""))) add(refName(app, ref), url);
+    if (url && !opened.includes(url.replace(/&position=\d+$/, ""))) {
+      const name = refName(app, ref, n.userId);
+      if (name) add(name, url);
+    }
   }
   // The notice's own link first (a flow page, a document) unless it is the item or the run, added below.
   for (const b of linkButton(app, n.link)) if (!/^#\/(?:items|work)\/[^/?#]+$|^#\/runs\//.test(n.link ?? "")) add(b.text, b.url);

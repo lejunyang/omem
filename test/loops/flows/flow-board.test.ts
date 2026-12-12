@@ -41,13 +41,13 @@ it("看板与事项摘要共用阶段选择：等本人或卡住优先，之后�
   // Pin the time-waiting stage independently of the wall-clock time at which this test runs.
   run(app.db, "update item_stages set state='pending',control=? where item_id=? and stage_id='a'", JSON.stringify({ waitUntil: "2099-01-01T00:00:00.000Z" }), id);
   check("c"); expect(flowBoard(app, "owner", "mine")).toHaveLength(1);
-  await ownerAction(app, id, "c", "skip", "无需核验"); check("b");
+  await ownerAction(app, id, "c", "skip", "无需核验", "owner"); check("b");
   await reportStage(app, id, "b", { state: "blocked", note: "等外部服务", waitingOn: "服务恢复" }, { actor: "assistant" }); check("b");
   run(app.db, "update item_stages set since=? where item_id=? and stage_id='b'", new Date(Date.now() - 3 * 86400000).toISOString(), id);
   expect(flowBoard(app, "owner", "blocked")[0]).toMatchObject({ itemId: id, title: "示例商城", spaceId: "personal", flowId: "demo", flowName: "示例交付", round: 1, stage: { id: "b", name: "进行中", state: "blocked" }, waiting: "blocked", stale: true, dueAt: "2026-12-01" });
   expect(flowBoard(app, "owner", "mine")).toEqual([]);
-  await ownerAction(app, id, "b", "done", "外部服务恢复"); check("a");
-  await stopFlow(app, id); expect(flowBoard(app, "owner")).toEqual([]);
+  await ownerAction(app, id, "b", "done", "外部服务恢复", "owner"); check("a");
+  await stopFlow(app, id, "owner"); expect(flowBoard(app, "owner")).toEqual([]);
 });
 
 it("HTTP 两个筛选按读权限与事项本人，完成和停止的流程均不出现", async () => {
@@ -55,8 +55,8 @@ it("HTTP 两个筛选按读权限与事项本人，完成和停止的流程均�
   createUser(app, { id: "reader", name: "成员甲" });
   createSpace(app, { id: "shared", name: "示例项目" }); addMember(app, "shared", "reader", "editor");
   const privateId = await next(), sharedId = await next("shared"), mine = await next("shared", "reader");
-  const ended = await next("shared"); await ownerAction(app, ended, "check", "done", "已核验");
-  const stopped = await next("shared"); await stopFlow(app, stopped);
+  const ended = await next("shared"); await ownerAction(app, ended, "check", "done", "已核验", "owner");
+  const stopped = await next("shared"); await stopFlow(app, stopped, "owner");
   const server = await startServer(app, { port: 0, quiet: true }); servers.push(server);
   const headers = { authorization: `Bearer ${createApiToken(app, "reader", "test")}` };
   const get = async (only = "") => (await server.inject({ url: `/api/flows/board${only ? `?only=${only}` : ""}`, headers })).json();

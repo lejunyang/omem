@@ -1,3 +1,4 @@
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { situationToday, answerSituationToday, markSituationToday } from "../../loops/situations/teaching.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -249,7 +250,7 @@ function briefCut(text: string) {
  * morning without anything to decide, anything due, any line that moved or a brief. Reads only:
  * `markToday` records what it offered.
  */
-export async function buildToday(app: App, at = new Date(), userId = OWNER): Promise<Built | null> {
+export async function buildToday(app: App, at = new Date(), userId: string): Promise<Built | null> {
   const fields: UiField[] = [];
   const since = kv(app, `today_card_at:${userId}`) ?? new Date(at.getTime() - DAY).toISOString();
   const decide = decidePart(app, userId, fields);
@@ -334,7 +335,7 @@ export async function todayDue(app: App, at = new Date()): Promise<Ask | null> {
 
 /** Heartbeat: 今天 at its time when on, else the next-step card of its own (lines.ts lineNextDue), as before; then the members' own cards. */
 export async function morningDue(app: App, at = new Date()) {
-  const own = todayOn(app) ? await todayDue(app, at) : lineNextDue(app, at);
+  const own = todayOn(app) ? await todayDue(app, at) : lineNextDue(app, at, hostAccount(app).userId);
   await memberTodayDue(app, at);
   return own;
 }
@@ -366,7 +367,7 @@ export async function memberTodayDue(app: App, at = new Date()): Promise<Ask[]> 
 }
 
 /** Put the card together and send it now (todayDue at its time; the demo data). */
-export async function sendToday(app: App, at = new Date(), userId = OWNER): Promise<Ask | null> {
+export async function sendToday(app: App, at = new Date(), userId: string): Promise<Ask | null> {
   const built = await buildToday(app, at, userId);
   if (!built) return null;
   // Yesterday's card nobody answered gives way: what it offered is still on the work page.

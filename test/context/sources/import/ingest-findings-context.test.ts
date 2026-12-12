@@ -97,6 +97,6 @@ describe("ingest task: the chat's profile, people, items and last findings", asy
     expect(prompt).toContain(`${linked.id}「退款对账」`);
     expect(one(app.db, "select state, empty_batches, last_batch from item_chat_follow where item_id = ? and chat_id = 'oc_refund'", linked.id)).toEqual({ state: "active", empty_batches: 1, last_batch: queued.id });
     // The lines this batch read are on record, so 事项收尾 takes them from its findings (items/expiry.ts).
-    expect(ingestReadRanges(app, team.id)).toEqual([[2, 3]]);
+    expect(ingestReadRanges(app, team.id, "owner")).toEqual([[2, 3]]);
   });
 });

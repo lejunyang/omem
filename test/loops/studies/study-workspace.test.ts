@@ -36,7 +36,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const a of apps.splice(0)) {
     a.events.emit("close");
-    for (const f of all<{ item_id: string }>(a.db, "select item_id from item_flows where ended_at is null")) await stopFlow(a, f.item_id);
+    for (const f of all<{ item_id: string }>(a.db, "select item_id from item_flows where ended_at is null")) await stopFlow(a, f.item_id, "owner");
     await new Promise((r) => setImmediate(r));
     a.db.close(); rmSync(a.home, { recursive: true, force: true });
   }
@@ -155,7 +155,7 @@ describe("研究的工作区", () => {
     });
     expect(enqueued.at(-1)!.input.cwd).toBeUndefined();
     await __testHandlers.get("study-trial")!({ app: f.app, run: enqueued.at(-1)!, signal: new AbortController().signal, event() {}, output() {} }); expect(fake).toHaveBeenCalledOnce();
-    await stopFlow(f.app, f.item.id); expect(worktreesOf(f.app, first.id)).toEqual([]); expect(direction(f.app, d.id).workspace_run_id).toBeNull(); expect(await git(cwd, "status", "--porcelain")).toBe("");
+    await stopFlow(f.app, f.item.id, "owner"); expect(worktreesOf(f.app, first.id)).toEqual([]); expect(direction(f.app, d.id).workspace_run_id).toBeNull(); expect(await git(cwd, "status", "--porcelain")).toBe("");
     expect(readFileSync(join(f.root, "owner-untracked.txt"), "utf8")).toBe("keep");
   });
   it("数据目录在链接过的路径下（/home 指向别处）也能租到槽位", async () => {
@@ -166,7 +166,7 @@ describe("研究的工作区", () => {
       await f.select();
       expect(trials(f.app, f.item.id)[0].result ?? "").not.toBe("blocked");
       expect(String(getRun(f.app, f.stage().by!).input.cwd)).toContain("workspaces");
-    } finally { for (const a of apps.splice(0)) { a.events.emit("close"); for (const r of all<{ item_id: string }>(a.db, "select item_id from item_flows where ended_at is null")) await stopFlow(a, r.item_id); await new Promise((r) => setImmediate(r)); a.db.close(); } rmSync(linked, { force: true, recursive: false }); rmSync(real, { recursive: true, force: true }); }
+    } finally { for (const a of apps.splice(0)) { a.events.emit("close"); for (const r of all<{ item_id: string }>(a.db, "select item_id from item_flows where ended_at is null")) await stopFlow(a, r.item_id, "owner"); await new Promise((r) => setImmediate(r)); a.db.close(); } rmSync(linked, { force: true, recursive: false }); rmSync(real, { recursive: true, force: true }); }
   });
   it("数据目录在链接过的路径下、槽位占满时，自建的工作区也能用", async () => {
     const real = mkdtempSync(join(tmpdir(), "omem-real-")), linked = `${real}-link`;
@@ -180,7 +180,7 @@ describe("研究的工作区", () => {
       await f.select(); const r = getRun(f.app, f.stage().by!);
       expect(trials(f.app, f.item.id)[0].result ?? "").not.toBe("blocked");
       expect(worktreesOf(f.app, r.id)[0].slot).toBeUndefined(); expect(r.input.cwd).toBe(join(f.app.runsDir, r.id, "work", "repo"));
-    } finally { for (const a of apps.splice(0)) { a.events.emit("close"); for (const r of all<{ item_id: string }>(a.db, "select item_id from item_flows where ended_at is null")) await stopFlow(a, r.item_id); await new Promise((r) => setImmediate(r)); a.db.close(); } rmSync(linked, { force: true, recursive: false }); rmSync(real, { recursive: true, force: true }); }
+    } finally { for (const a of apps.splice(0)) { a.events.emit("close"); for (const r of all<{ item_id: string }>(a.db, "select item_id from item_flows where ended_at is null")) await stopFlow(a, r.item_id, "owner"); await new Promise((r) => setImmediate(r)); a.db.close(); } rmSync(linked, { force: true, recursive: false }); rmSync(real, { recursive: true, force: true }); }
   });
   it("入队就唤醒的 worker 等工作区准备完，再读当前的运行目录", async () => {
     const f = await setup(1); let worker: Promise<unknown> | undefined;
@@ -211,7 +211,7 @@ describe("研究的工作区", () => {
     await f.select(); const r = getRun(f.app, f.stage().by!), refs = worktreesOf(f.app, r.id);
     expect(r.input.cwd).toBe(join(f.app.runsDir, r.id, "work", "repo")); expect(refs[0].slot).toBeUndefined(); expect(refs).toHaveLength(2);
     expect(r.input.task).toContain("repo-2"); expect(r.input.task).toContain(refs[1].slot!); expect(trials(f.app, f.item.id)[0].commits).toContain("repo-2");
-    await stopFlow(f.app, f.item.id); expect(existsSync(refs[0].path)).toBe(false);
+    await stopFlow(f.app, f.item.id, "owner"); expect(existsSync(refs[0].path)).toBe(false);
   });
   it.each(["direction", "item"])("%s 结束后释放工作区", async (kind) => {
     const f = await setup(); await f.select(); const r = getRun(f.app, f.stage().by!), d = directions(f.app, f.item.id)[0];

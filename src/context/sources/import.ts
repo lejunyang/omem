@@ -209,7 +209,7 @@ function globToRegex(pattern: string) {
  * Bring a repo/directory space up to date with its working tree. Only changed
  * files are re-chunked; files that disappeared become tombstones.
  */
-export async function syncDirectorySpace(app: App, spaceId: string, onProgress?: (done: number, total: number) => void, user = OWNER): Promise<ImportReport> {
+export async function syncDirectorySpace(app: App, spaceId: string, onProgress: ((done: number, total: number) => void) | undefined, user: string): Promise<ImportReport> {
   getSpace(app, spaceId);
   return directoryImport(app, { kind: "sync", spaceId, user }, onProgress);
 }
@@ -280,7 +280,7 @@ export async function syncDirectoryLocally(app: App, spaceId: string, onProgress
 }
 
 /** Import an arbitrary directory into a non-repo space (uri = path relative to that directory). */
-export async function importDirectory(app: App, spaceId: string, dir: string, user = OWNER): Promise<ImportReport> {
+export async function importDirectory(app: App, spaceId: string, dir: string, user: string): Promise<ImportReport> {
   getSpace(app, spaceId);
   return directoryImport(app, { kind: "directory", spaceId, user, dir: resolve(dir) });
 }

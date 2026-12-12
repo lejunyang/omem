@@ -144,7 +144,7 @@ it("本人移掉或从关注里拿掉的群，整理再说也不挂回，也不�
   const removed = chat(t.app, "oc_removed", "月牙桥退款评审"), dropped = chat(t.app, "oc_dropped", "月牙桥退款联调");
   const r1 = removed.say("月牙桥退款评审结论", t.base - 2000), d1 = dropped.say("月牙桥退款联调排期", t.base - 2000);
   await ingest(t.app).record([{ kind: "decision", summary: "评审通过", refs: [r1.ref], item_id: t.item.id, whole_chat: true }]);
-  expect(chatOpenItems(t.app, removed.chatId).map(i => i.id)).toEqual([t.item.id]);
+  expect(chatOpenItems(t.app, removed.chatId, "owner").map(i => i.id)).toEqual([t.item.id]);
   const [m] = itemMaterials(t.app, t.item.id);
   expect(lineTimeline(t.app, t.item.id).filter(c => c.origin === "context")).toHaveLength(1);
   removeMaterials(t.app, t.item.id, [m.id], "owner", "user");
@@ -156,11 +156,11 @@ it("本人移掉或从关注里拿掉的群，整理再说也不挂回，也不�
   expect(again).toContain("没有挂群：本人从这件事里移除过这个群，不再挂回");
   expect(itemMaterials(t.app, t.item.id)).toEqual([]);
   // The findings still point at the item, but the chat is not offered to 整理 as tied to it any more.
-  expect(chatOpenItems(t.app, removed.chatId)).toEqual([]);
+  expect(chatOpenItems(t.app, removed.chatId, "owner")).toEqual([]);
   // Taken out of the 关注's list of groups: the same.
   saveContext(t.app, { id: t.context.id, kind: "item", added: [], dropped: [dropped.chatId] });
   expect(await ingest(t.app).record([{ kind: "progress", summary: "联调排期", refs: [d1.ref], item_id: t.item.id, whole_chat: true }])).toContain("没有挂群：本人从这件事里移除过这个群");
-  expect(chatOpenItems(t.app, dropped.chatId)).toEqual([]);
+  expect(chatOpenItems(t.app, dropped.chatId, "owner")).toEqual([]);
   expect(itemMaterials(t.app, t.item.id)).toEqual([]);
 });
 
@@ -204,7 +204,7 @@ it("助手挂的群连续 5 批整理都没有这件事就不再跟进；有这�
   expect(itemContext(t.app, t.item.id)!.chats).toEqual([mine.chatId]);
   expect(state(t.app, t.item.id, mine.chatId)?.empty_batches ?? 0).toBe(0);
   // Put down, it is still tied to the item for 整理; said to be about it as a whole again, it is followed again.
-  expect(chatOpenItems(t.app, team.chatId).map(i => i.id)).toEqual([t.item.id]);
+  expect(chatOpenItems(t.app, team.chatId, "owner").map(i => i.id)).toEqual([t.item.id]);
   const back = await ingest(t.app).record([{ kind: "progress", summary: "又开始联调", refs: [team.say("月牙桥退款又开始联调", t.base + 200).ref], item_id: t.item.id, whole_chat: true }]);
   expect(back).toContain("重新跟进这个群");
   expect(state(t.app, t.item.id, team.chatId)).toEqual({ state: "active", empty_batches: 0 });

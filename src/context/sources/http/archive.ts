@@ -72,7 +72,7 @@ export function registerArchiveRoutes(server: FastifyInstance, app: App) {
     return (await import("../intake/homing.ts")).startSweep(app, b);
   });
   server.get("/api/spaces/:id/citation-reach", async req => (await import("../links/reach.ts")).citationReach(app, (req.params as { id: string }).id, who(req)));
-  server.post("/api/spaces/:id/citation-reach/recheck", async req => (await import("../links/reach.ts")).queueUnreachable(app, (req.params as { id: string }).id));
+  server.post("/api/spaces/:id/citation-reach/recheck", async req => (await import("../links/reach.ts")).queueUnreachable(app, (req.params as { id: string }).id, who(req)));
   server.get("/api/sources/:id/archive", async req => {
     const id = (req.params as { id: string }).id;
     getSource(app, id);

@@ -81,7 +81,7 @@ function caseStats(app: App, c: ListenContext) {
   )!;
 }
 
-function view(app: App, c: ListenContext, viewer = OWNER) {
+function view(app: App, c: ListenContext, viewer: string) {
   const t = c.conversationId ? findThread(app, c.conversationId) : null;
   const s = caseStats(app, c);
   return {
@@ -113,7 +113,7 @@ function casesOf(app: App, where: { contextId?: string; chatId?: string }, limit
  * Memories drawn from these groups' messages (their sources cited in source_refs). The owner's are stored
  * without a user (only preferences carry one). For a member's 关注: his own and the shared ones in spaces he reads.
  */
-function memoriesFrom(app: App, chats: string[], userId = OWNER, limit = 30) {
+function memoriesFrom(app: App, chats: string[], userId: string, limit = 30) {
   if (!chats.length) return [];
   const spaces = accessibleSpaces(app, userId);
   if (spaces && !spaces.length) return [];
@@ -232,7 +232,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     owner(req);
     const id = (req.params as { id: string }).id;
     if (id === OWNER) throw new HttpError(400, "本人的关注在关注页里看");
-    return { allowed: mayListen(app, id), skipped: lastSkip(app, id), contexts: listContexts(app, { userId: id }).map((c) => view(app, c)) };
+    return { allowed: mayListen(app, id), skipped: lastSkip(app, id), contexts: listContexts(app, { userId: id }).map((c) => view(app, c, who(req))) };
   });
 
   server.get("/api/listen/:id", async (req) => {
@@ -259,7 +259,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     const knobs = cleanKnobs(b.knobs);
     if (b.kind === "situation") {
       if (userId !== OWNER) throw new HttpError(403, "持续跟进规则只有本人能建");
-      return view(app, (await saveSituation(app, OWNER, { ...b, ...startRule(req.body), knobs })).context);
+      return view(app, (await saveSituation(app, OWNER, { ...b, ...startRule(req.body), knobs })).context, who(req));
     }
     if ((knobs.reply ?? "draft") !== "none" && !b.brief?.handle.length) throw new HttpError(400, "要在群里回复的关注先写要处理哪些消息（或回复方式选“只看不回”）");
     const input = { chats: b.chats, spaceId: b.spaceId, spec: b.spec, knobs };
@@ -275,7 +275,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     const b = parse(z.object({ recognize: z.string().max(1000).optional(), name: z.string().trim().min(1).max(80).optional(), chats: z.array(z.string()).max(200).optional(), note: z.string().max(2000).optional(), spec: z.string().optional(), spaceId: z.string().nullable().optional(), brief: briefSchema.optional(), knobs: knobsSchema.optional(), status: z.enum(["active", "paused"]).optional(), expiresAt: z.string().nullable().optional() }), req.body);
     if (c.kind === "situation") {
       const r = await saveSituation(app, OWNER, { ...b, ...startRule(req.body), id: c.id, knobs: cleanKnobs(b.knobs) });
-      return { ...view(app, r.context), ...(r.conditionsKept ? { conditionsKept: true } : {}) };
+      return { ...view(app, r.context, who(req)), ...(r.conditionsKept ? { conditionsKept: true } : {}) };
     }
     const input = { chats: b.chats, spaceId: b.spaceId, spec: b.spec, knobs: cleanKnobs(b.knobs) };
     await memberInput(userId, input, c.chats);
@@ -315,10 +315,10 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
   server.get("/api/lark/chats/:id/detail", async (req) => {
     owner(req);
     const chatId = (req.params as { id: string }).id;
-    const contexts = contextsOfChat(app, chatId).map((c) => view(app, c));
-    const paused = listContexts(app).filter((c) => c.status !== "active" && c.chats.includes(chatId)).map((c) => view(app, c));
+    const contexts = contextsOfChat(app, chatId).map((c) => view(app, c, who(req)));
+    const paused = listContexts(app).filter((c) => c.status !== "active" && c.chats.includes(chatId)).map((c) => view(app, c, who(req)));
     const [group] = groupNames(app, [chatId]);
-    return { chat: group, contexts, paused, cases: casesOf(app, { chatId }, 50), memories: memoriesFrom(app, [chatId]) };
+    return { chat: group, contexts, paused, cases: casesOf(app, { chatId }, 50), memories: memoriesFrom(app, [chatId], who(req)) };
   });
 
   // A matter's 关注 on the item page (channels/listen-items.ts).
@@ -327,7 +327,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     const b = parse(z.object({ on: z.boolean(), knobs: knobsSchema.optional() }), req.body);
     const { setItemListening } = await import("./listen-items.ts");
     const c = setItemListening(app, (req.params as { id: string }).id, b.on, cleanKnobs(b.knobs));
-    return c ? view(app, c) : { ok: true };
+    return c ? view(app, c, who(req)) : { ok: true };
   });
 
   // A rule that watches groups with an Agent becomes a 关注 (rules/to-listen.ts).

@@ -51,7 +51,7 @@ it("uploads by MIME, captures a matching URL, and imports a directory through th
   expect(detail).toMatchObject({ text: "第一行\n第二行", source: { meta: {
     parser: { id: "formats:jsonl", version: "1" }, display: { kind: "records", items: [{ title: "directoryrecord", lines: [1, 3] }] },
   } } });
-  expect((await search(app, "directoryrecord", { spaces: ["personal"], routes: { vector: false } })).some(h => h.sourceId === upload.id)).toBe(true);
+  expect((await search(app, "directoryrecord", { userId: "owner", spaces: ["personal"], routes: { vector: false } })).some(h => h.sourceId === upload.id)).toBe(true);
   const url = "https://example.org/records.jsonl";
   const mock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(payload));
   try {
@@ -59,7 +59,7 @@ it("uploads by MIME, captures a matching URL, and imports a directory through th
     expect(findSourceByUri(app, "personal", url)?.meta.parser).toEqual(detail.source.meta.parser);
   } finally { mock.mockRestore(); }
   writeFileSync(join(dir, "records.jsonl"), payload);
-  const report = await importDirectory(app, "personal", dir);
+  const report = await importDirectory(app, "personal", dir, "owner");
   expect(report).toMatchObject({ created: 1, skipped: [] });
   expect(readSource(app, report.sourceIds[0]).source.meta.display).toEqual(detail.source.meta.display);
   expect((await server.inject("/api/sources/parsers?space=personal")).json()).toContainEqual(expect.objectContaining({ id: "formats:jsonl", lastError: null }));

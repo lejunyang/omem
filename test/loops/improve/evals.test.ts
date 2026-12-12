@@ -153,7 +153,7 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
   let base: ReturnType<typeof pastAsk>;
   const view = (id: string) => {
     const { pack, tape } = loadFrozen(app, id);
-    const c = getCase(app, id);
+    const c = getCase(app, id, "owner");
     return { ctx: { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId: "owner", view: { asOf: c.asOf, cache: new Map(), frozen: pack, tape: new TapeReplay(tape) } }, pack, tape, c };
   };
 
@@ -168,7 +168,7 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
     recordTool(app, base.runId, "lark_read", { command: ["calendar", "+agenda", "--day", "thu"] }, { text: "周四 15:00 项目 A 周会", isError: false }, 300, false);
     recordCommand(app, base.runId, { command: "acmectl", args: ["oncall", "--team", "a"], code: 0, stdout: "小王\n", stderr: "" });
 
-    const c = await collectCase(app, base.runId, { by: "owner", reference: "每周四下午三点。", rubric: ["说出每周四下午三点", "引用了约定原文"], tags: ["项目 A"] });
+    const c = await collectCase(app, base.runId, { userId: "owner", by: "owner", reference: "每周四下午三点。", rubric: ["说出每周四下午三点", "引用了约定原文"], tags: ["项目 A"] });
     caseId = c.id;
     expect(c.id).toMatch(/^ec[0-9a-z]+$/);
     expect(c).toMatchObject({ kind: "ask", status: "active", spaceId: "personal", baseRunId: base.runId, asOf: base.asOf, addedBy: "owner", complete: true, missing: [], tags: ["项目 A"], reference: "每周四下午三点。" });
@@ -188,9 +188,9 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
     expect(JSON.parse(readFileSync(join(dir, "case.json"), "utf8")).id).toBe(c.id);
 
     // The same answer is one case; other kinds of runs are refused in plain words.
-    await expect(collectCase(app, base.runId, { by: "owner" })).rejects.toThrow(/已经在评测集里/);
+    await expect(collectCase(app, base.runId, { userId: "owner", by: "owner" })).rejects.toThrow(/已经在评测集里/);
     const other = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理", input: {} });
-    await expect(collectCase(app, other.id, { by: "owner" })).rejects.toThrow(/只能把助手回答过的问答/);
+    await expect(collectCase(app, other.id, { userId: "owner", by: "owner" })).rejects.toThrow(/只能把助手回答过的问答/);
   });
 
   it("while the library still has the evidence as it was, a re-run reads the library", async () => {
@@ -220,7 +220,7 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
     expect(found.text).not.toContain("每周四下午三点");
     // Outside the evaluation the library reads as it is now.
     expect((await callTool({ ...ctx, view: undefined }, "read_source", { source: sourceId })).text).toContain("每周二");
-    expect(caseMaterials(app, caseId).sources[0]).toMatchObject({ id: sourceId, standing: "frozen", role: "cited" });
+    expect(caseMaterials(app, caseId, "owner").sources[0]).toMatchObject({ id: sourceId, standing: "frozen", role: "cited" });
   });
 
   it("a removed source is read from the frozen copy too; one that was never frozen makes the case drift", async () => {
@@ -252,27 +252,27 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
   });
 
   it("a case that keeps drifting leaves the default set, unless the owner pinned it; edits and deletion are the owner's", async () => {
-    let c = getCase(app, caseId);
+    let c = getCase(app, caseId, "owner");
     for (let i = 0; i < STALE_AFTER; i++) {
       noteHealth(app, c, "drifted");
-      c = getCase(app, caseId);
+      c = getCase(app, caseId, "owner");
     }
     expect(c).toMatchObject({ status: "stale", driftStreak: STALE_AFTER });
-    expect(defaultSet(app).map((x) => x.id)).not.toContain(caseId);
-    expect(resolveSet(app, "all").map((x) => x.id)).toContain(caseId);
-    c = await updateCase(app, caseId, { status: "active", pinned: true, rubric: ["说出每周四下午三点"], reference: "" });
+    expect(defaultSet(app, "owner").map((x) => x.id)).not.toContain(caseId);
+    expect(resolveSet(app, "all", "owner").map((x) => x.id)).toContain(caseId);
+    c = await updateCase(app, caseId, { status: "active", pinned: true, rubric: ["说出每周四下午三点"], reference: "" }, "owner");
     expect(c).toMatchObject({ status: "active", driftStreak: 0, pinned: true, reference: "", rubric: [{ id: 1, text: "说出每周四下午三点" }] });
-    for (let i = 0; i < STALE_AFTER; i++) noteHealth(app, getCase(app, caseId), "drifted");
-    expect(getCase(app, caseId).status).toBe("active");
-    noteHealth(app, getCase(app, caseId), "stable");
-    expect(getCase(app, caseId).driftStreak).toBe(0);
-    expect(resolveSet(app, "tag:项目 A").map((x) => x.id)).toEqual([caseId]);
+    for (let i = 0; i < STALE_AFTER; i++) noteHealth(app, getCase(app, caseId, "owner"), "drifted");
+    expect(getCase(app, caseId, "owner").status).toBe("active");
+    noteHealth(app, getCase(app, caseId, "owner"), "stable");
+    expect(getCase(app, caseId, "owner").driftStreak).toBe(0);
+    expect(resolveSet(app, "tag:项目 A", "owner").map((x) => x.id)).toEqual([caseId]);
 
-    deleteCase(app, caseId);
+    deleteCase(app, caseId, "owner");
     expect(existsSync(caseDir(app, caseId))).toBe(false);
-    expect(() => getCase(app, caseId)).toThrow(/没有这道评测题/);
+    expect(() => getCase(app, caseId, "owner")).toThrow(/没有这道评测题/);
     // The answer can be collected again; the deleted one keeps its id for old results.
-    expect((await collectCase(app, base.runId, { by: "owner" })).id).not.toBe(caseId);
+    expect((await collectCase(app, base.runId, { userId: "owner", by: "owner" })).id).not.toBe(caseId);
   });
 
   it("says what could not be frozen instead of refusing: the case is kept and marked incomplete", async () => {
@@ -281,7 +281,7 @@ describe("collecting a case: the evidence is frozen, and stands in only for what
     addRunEvent(app, q.runId, "tool", { id: "t1", title: "mcp__omem__lark_read", status: "in_progress", input: { command: ["docs", "+fetch", "--doc", "d9"] } });
     addRunEvent(app, q.runId, "tool", { id: "t1", title: "mcp__omem__lark_read", status: "completed", output: `…${"正文".repeat(1500)}` });
     deleteSource(app, gone);
-    const c = await collectCase(app, q.runId, { by: "owner" });
+    const c = await collectCase(app, q.runId, { userId: "owner", by: "owner" });
     expect(c.complete).toBe(false);
     expect(c.missing).toEqual([expect.stringContaining("早于工具录像"), expect.stringContaining("《旧排期》已经移除")]);
     expect(c.materials).toMatchObject({ tape: "events", calls: { lost: 1 }, sources: 0 });
@@ -322,8 +322,8 @@ describe("collecting a session", () => {
     expect(() => previewCase(app, middle.runId, { from: last.runId, to: first.runId }, "owner")).toThrow(/起止运行/);
     expect(() => previewCase(app, middle.runId, {}, "another-user")).toThrow(/没有这次运行/);
 
-    const single = await collectCase(app, middle.runId, { by: "owner", scope: "turn" });
-    const c = await collectCase(app, middle.runId, { by: "owner" });
+    const single = await collectCase(app, middle.runId, { userId: "owner", by: "owner", scope: "turn" });
+    const c = await collectCase(app, middle.runId, { userId: "owner", by: "owner" });
     expect(c).toMatchObject({ kind: "session", question: "查一下出库状态", asOf: first.asOf, baseRunId: middle.runId });
     expect(c.context).toContain("小林（");
     expect(c.context).toContain("前一段的长回答" + "甲".repeat(1800) + "末尾");
@@ -332,8 +332,8 @@ describe("collecting a session", () => {
     expect(c.turns[1].question).toContain("示例.png");
     expect(c.turns[0].original).toMatchObject({ said: "继续查一下", emoji: ["ThumbsDown"], ms: 60_000, ai: { profile: "fake", model: "m1" } });
     expect(c.turns[2].original.answer).toBe(lastAnswer);
-    expect(getCase(app, single.id).kind).toBe("ask");
-    await expect(collectCase(app, last.runId, { by: "owner", scope: "turn" })).rejects.toMatchObject({ status: 409, caseId: c.id });
+    expect(getCase(app, single.id, "owner").kind).toBe("ask");
+    await expect(collectCase(app, last.runId, { userId: "owner", by: "owner", scope: "turn" })).rejects.toMatchObject({ status: 409, caseId: c.id });
   });
 
   it("lists a follow-up exactly six hours after the answer, but not one after that gap, and collects it only when asked", () => {
@@ -383,12 +383,12 @@ describe("collecting a session", () => {
     recordTool(app, first.runId, "read_source", { source: before }, { text: "库存记录", isError: false }, 10, false);
     recordTool(app, second.runId, "list_rules", {}, { text: "该时段已出库", isError: false }, 10, false);
     recordTool(app, second.runId, "read_page", { page: "personal/outbound" }, { text: "出库纪要", isError: false }, 10, false);
-    const c = await collectCase(app, second.runId, { by: "owner" });
+    const c = await collectCase(app, second.runId, { userId: "owner", by: "owner" });
     const { pack, tape } = loadFrozen(app, c.id);
     expect(c.materials.gold.sources.map((s) => s.id)).toEqual([before, later, chat.id]);
     expect([...pack.memories.keys()]).toEqual([mem.id]);
     expect([...pack.pages.keys()]).toEqual(["personal/outbound"]);
-    expect(caseMaterials(app, c.id).calls.map((t) => [t.name, t.turn])).toEqual([["read_source", 1], ["list_rules", 2], ["read_page", 2]]);
+    expect(caseMaterials(app, c.id, "owner").calls.map((t) => [t.name, t.turn])).toEqual([["read_source", 1], ["list_rules", 2], ["read_page", 2]]);
     expect(new TapeReplay(tape).tool("list_rules", {}).text).toBe("该时段已出库");
     deleteSource(app, later);
     deleteSource(app, chat.id);
@@ -432,7 +432,7 @@ describe("the assistant's own picks", () => {
     expect(picked).toEqual(new Set([bad.runId, ...more.map((m) => m.runId)]));
     // One the owner deleted does not come back the next night.
     const one_ = all<{ id: string }>(app.db, "select id from eval_cases limit 1")[0].id;
-    deleteCase(app, one_);
+    deleteCase(app, one_, "owner");
     expect(collectNightly(app).added).toHaveLength(0);
   });
 });

@@ -100,11 +100,11 @@ export function chunkMessage(text: string, max: number) {
  * title, followed by short excerpts of the cited lines. Sources without an external URL keep
  * their excerpt as plain text.
  */
-export function notificationOrigins(app: App, refs: string[]) {
+export function notificationOrigins(app: App, refs: string[], userId: string) {
   const groups = new Map<string, { url: string | null; title: string; excerpts: string[] }>();
   for (const ref of refs) {
     if (!/^(src|mem|msg):/.test(ref)) continue;
-    const ex = refExcerpt(app, ref);
+    const ex = refExcerpt(app, ref, undefined, userId);
     if (!ex) continue;
     const url = /^(src|msg):/.test(ref) ? citationUrl(app, ref) : null;
     // Lines of one chat share an entry (opening at the first one cited).

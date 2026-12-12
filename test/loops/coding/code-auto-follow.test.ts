@@ -265,7 +265,7 @@ it("研究里改缺陷的交办归研究的跟进，不另起一件；本人不�
     expect(JSON.stringify(queuedInLane(f.app, "supervisor:" + again.id, "supervise")!.input.events)).toContain("修改项问题");
   } finally {
     f.app.events.emit("close");
-    if (!itemFlow(f.app, f.item.id)?.endedAt) await stopFlow(f.app, f.item.id);
+    if (!itemFlow(f.app, f.item.id)?.endedAt) await stopFlow(f.app, f.item.id, "owner");
     await new Promise((r) => setImmediate(r));
     f.app.db.close();
   }

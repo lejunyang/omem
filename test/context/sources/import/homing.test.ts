@@ -177,19 +177,19 @@ describe("citations readers cannot open", async () => {
     run(app.db, "insert into source_aliases(alias_id, source_id, reason, created_at) values('s_old', ?, 'merge', ?)", mine, now());
     page(app, "project-a", "refund", ["s_old", own, other]);
     // Only the owner reads project A: nothing is out of reach.
-    expect((await citationReach(app, "project-a")).entries).toHaveLength(0);
+    expect((await citationReach(app, "project-a", "owner")).entries).toHaveLength(0);
     createUser(app, { id: "colleague", name: "小王" });
     addMember(app, "project-a", "colleague", "reader");
-    const r = await citationReach(app, "project-a");
+    const r = await citationReach(app, "project-a", "owner");
     expect(r.readers.sort()).toEqual(["colleague", "owner"]);
     expect(r.entries.map((e) => [e.sourceId, e.blocked, e.rejudgeable]).sort()).toEqual([[mine, ["colleague"], true], [other, ["colleague"], false]].sort());
     // The colleague asking sees no title of what they may not read.
     expect((await citationReach(app, "project-a", "colleague")).entries.every((e) => e.title === "")).toBe(true);
-    expect(await queueUnreachable(app, "project-a")).toEqual({ queued: 1, found: 1 });
+    expect(await queueUnreachable(app, "project-a", "owner")).toEqual({ queued: 1, found: 1 });
     expect(one<{ priority: number; source_id: string }>(app.db, "select priority, source_id from archive_recheck")).toEqual({ priority: 0, source_id: mine });
     // Readable once it is filed into project A.
     moveSource(app, mine, "project-a", "本人指定");
-    expect((await citationReach(app, "project-a")).entries.map((e) => e.sourceId)).toEqual([other]);
+    expect((await citationReach(app, "project-a", "owner")).entries.map((e) => e.sourceId)).toEqual([other]);
   });
 });
 
@@ -199,12 +199,12 @@ describe("a moved source is still found", async () => {
     const s = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://example.com/refund", title: "退款对账说明", text: "退款对账每天凌晨跑一次", archive: true });
     page(app, "project-a", "x", [s.id]);
     moveSource(app, s.id, "project-a", "旁证都指向项目 A", "ai");
-    const inA = await search(app, "退款对账", { spaces: ["project-a"] });
+    const inA = await search(app, "退款对账", { userId: "owner", spaces: ["project-a"] });
     expect(inA.some((h) => h.sourceId === s.id)).toBe(true);
-    const inPersonal = await search(app, "退款对账", { spaces: ["personal"] });
+    const inPersonal = await search(app, "退款对账", { userId: "owner", spaces: ["personal"] });
     expect(inPersonal.some((h) => h.sourceId === s.id)).toBe(false);
     expect(readSource(app, s.id).source.spaceId).toBe("project-a");
-    expect((await citationReach(app, "project-a")).citedSources).toBe(1);
+    expect((await citationReach(app, "project-a", "owner")).citedSources).toBe(1);
     const again = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://example.com/refund", title: "退款对账说明", text: "退款对账每天凌晨两点跑一次", archive: true });
     expect(again.id).toBe(s.id);
     expect(getSource(app, s.id).spaceId).toBe("project-a");

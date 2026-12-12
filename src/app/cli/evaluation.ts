@@ -1,3 +1,4 @@
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { type Command, Option } from "commander";
 import { waitForRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
@@ -38,7 +39,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       const booted = await boot(home(), { port: 0, quiet: true, background: false });
       try {
         const m = await import("../../loops/improve/replay.ts");
-        const r = await m.scheduleReplays(booted.app, { runId: o.run, axis: o.axis });
+        const r = await m.scheduleReplays(booted.app, { runId: o.run, axis: o.axis }, hostAccount(booted.app).userId);
         if (r.skipped) return void console.log(r.skipped);
         if (!r.runs.length) return void console.log("最近没有可以复盘的问题");
         for (const id of r.runs) {
@@ -94,7 +95,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       const local = open();
       const input = { scope: o.scope, from: o.from, to: o.to, reference: o.reference, rubric: o.point, tags: o.tag };
       const { collectCase } = await import("../../loops/improve/evals/cases.ts");
-      const c = (await evalApi<Awaited<ReturnType<typeof collectCase>>>(local, "POST", "/api/evals/cases", { runId: o.run, ...input })) ?? await collectCase(local, o.run, { ...input, by: "owner" });
+      const c = (await evalApi<Awaited<ReturnType<typeof collectCase>>>(local, "POST", "/api/evals/cases", { runId: o.run, ...input })) ?? await collectCase(local, o.run, { ...input, by: "owner", userId: hostAccount(local).userId });
       console.log(`已收进评测集：${c.id} ${c.title}${c.kind === "session" ? `（${c.turns.length} 轮）` : ""}\n  冻结了 ${c.materials.sources} 份材料、${c.materials.memories} 条记忆、${c.materials.pages} 个页面；外部查询 ${c.materials.calls.outside + c.materials.calls.commands} 次${c.materials.calls.lost ? `（${c.materials.calls.lost} 次没录全）` : ""}`);
       for (const m of c.missing) console.log(`  · 材料不全：${m}`);
     });
@@ -103,7 +104,8 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .description("看一道题：参考答案、评分要点、冻结了哪些材料和哪些调用、现在还稳不稳")
     .action(async (id: string) => {
       const { caseMaterials } = await import("../../loops/improve/evals/cases.ts");
-      const m = caseMaterials(open(), id);
+      const local = open();
+      const m = caseMaterials(local, id, hostAccount(local).userId);
       const c = m.case;
       const standing = { live: "和库里一致", frozen: "库里变了，用冻结的", gone: "没有了" } as const;
       console.log(`${c.id} ${c.title}\n提问时间：${c.asOf} · 空间 ${c.spaceId} · ${c.addedBy === "assistant" ? "助手挑的" : "本人收的"}${c.baseRunId ? ` · 来自运行 ${c.baseRunId}` : ""}`);
@@ -128,7 +130,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       const local = open();
       const patch = { ...(o.reference !== undefined ? { reference: o.reference } : {}), ...(o.point ? { rubric: o.point } : {}), ...(o.tag ? { tags: o.tag } : {}), ...(o.pin ? { pinned: true } : o.unpin ? { pinned: false } : {}), ...(o.restore ? { status: "active" as const } : {}) };
       const { updateCase } = await import("../../loops/improve/evals/cases.ts");
-      const c = (await evalApi<Awaited<ReturnType<typeof updateCase>>>(local, "PATCH", `/api/evals/cases/${id}`, patch)) ?? await updateCase(local, id, patch);
+      const c = (await evalApi<Awaited<ReturnType<typeof updateCase>>>(local, "PATCH", `/api/evals/cases/${id}`, patch)) ?? await updateCase(local, id, patch, hostAccount(local).userId);
       console.log(`已更新 ${c.id}：${c.reference ? "有参考答案" : "没有参考答案"}，${c.rubric.length} 条评分要点${c.pinned ? "，已固定" : ""}`);
     });
   evals
@@ -136,7 +138,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
     .description("从评测集删掉一道题（冻结的材料一起删）")
     .action(async (id: string) => {
       const local = open();
-      if (!(await evalApi(local, "DELETE", `/api/evals/cases/${id}`))) (await import("../../loops/improve/evals/cases.ts")).deleteCase(local, id);
+      if (!(await evalApi(local, "DELETE", `/api/evals/cases/${id}`))) (await import("../../loops/improve/evals/cases.ts")).deleteCase(local, id, hostAccount(local).userId);
       console.log("已删除");
     });
   evals
@@ -173,7 +175,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       const booted = await boot(home(), { port: 0, quiet: true, background: false });
       try {
         const m = await import("../../loops/improve/evals/run.ts");
-        const started = m.startEval(booted.app, body);
+        const started = m.startEval(booted.app, { ...body, userId: hostAccount(booted.app).userId });
         console.log(`评测 ${started.id}：${started.cases} 题 × ${started.configs.map((c) => `${c.key} ${c.label}`).join(" / ")}`);
         const done = await waitForRun(booted.app, started.runId);
         console.log(`${done.status === "done" ? "✓" : "✗"} ${done.error ?? (done.output as { summary?: string }).summary ?? ""}\n对照：omem eval show ${started.id} --compare A,B`);
@@ -191,7 +193,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
       const m = await import("../../loops/improve/evals/run.ts");
       if (o.compare) {
         const [a, b] = String(o.compare).split(/[,\s]+/);
-        const c = m.compareConfigs(app, id, a, b);
+        const c = m.compareConfigs(app, id, a, b, hostAccount(app).userId);
         if (o.json) return void console.log(JSON.stringify(c, null, 1));
         console.log(`${c.a.key} ${c.a.label}  对  ${c.b.key} ${c.b.label}\n${c.a.key} 更好 ${c.tally.a} 题 · 持平 ${c.tally.tie} 题 · ${c.b.key} 更好 ${c.tally.b} 题${c.tally.none ? ` · ${c.tally.none} 题没比出来` : ""}`);
         const word = { met: "达到", partial: "部分", missed: "没达到" } as Record<string, string>;
@@ -199,7 +201,7 @@ export function evaluationCommands(program: Command, { home, open, runningServer
           console.log(`\n${r.better === "a" ? `${c.a.key} 更好` : r.better === "b" ? `${c.b.key} 更好` : r.better === "tie" ? "持平" : "没比"}  ${r.title}  （${c.a.key} ${r.a ? (r.a.status === "done" ? pctOf(r.a.score) : r.a.status) : "—"} / ${c.b.key} ${r.b ? (r.b.status === "done" ? pctOf(r.b.score) : r.b.status) : "—"}）${r.a?.live || r.b?.live ? ` · 实时查询：${c.a.key} ${r.a?.live ?? 0} 次 / ${c.b.key} ${r.b?.live ?? 0} 次` : ""}${r.reason ? `\n  ${r.reason}` : ""}${r.points.map((p) => `\n  · 要点 ${p.id}「${p.text}」：${c.a.key} ${word[p.a]}，${c.b.key} ${word[p.b]}`).join("")}`);
         return;
       }
-      const e = m.getEval(app, id);
+      const e = m.getEval(app, id, hostAccount(app).userId);
       if (o.json) return void console.log(JSON.stringify(e, null, 1));
       console.log(`${e.id} [${evalStatusWord[e.status] ?? e.status}] ${e.title}\n题集：${e.set} · ${e.progress}/${e.cases} 题 · 评判：${[e.judge.profile, e.judge.model].filter(Boolean).join(" · ") || "—"}${e.judge.sameFamily ? "（和被测的同一家，可能偏向同类回答）" : ""}`);
       if (e.summary) console.log(m.summaryLine(e.summary));

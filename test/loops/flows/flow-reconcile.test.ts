@@ -118,7 +118,7 @@ it.each(["stage", "approved", "push"])("新交付 %s 触发卡住事项对账，
   const work = createRun(app, { kind: "code", title: "项目 A 修复", input: { itemId: item.id }, userId: "owner" });
   addLocalMaterials(app, item.id, [{ kind: "run", ref: work.id }], "owner");
   run(app.db, "update item_flows set started_at=? where item_id=?", clock(-1).toISOString(), item.id);
-  if (type === "stage") await ownerAction(app, item.id, "delivery", "done", "复测完毕");
+  if (type === "stage") await ownerAction(app, item.id, "delivery", "done", "复测完毕", "owner");
   if (type === "approved") {
     const newer = createRun(app, { kind: "code", title: "其他修改", input: { itemId: item.id }, userId: "owner" });
     addLocalMaterials(app, item.id, [{ kind: "run", ref: newer.id }], "owner");
@@ -266,7 +266,7 @@ it.each([true, false])("有证据则直接停止循环第 2 轮（关闭事项=%
     { id: "last", name: "等作者", by: "wait", needs: [] },
   ] }), "owner");
   await startFlow(app, item.id, "loop", owner);
-  for (const id of ["start", "work", "last"]) await ownerAction(app, item.id, id, "done", "第一轮已做完");
+  for (const id of ["start", "work", "last"]) await ownerAction(app, item.id, id, "done", "第一轮已做完", "owner");
   expect(itemFlow(app, item.id)?.round).toBe(2);
   const gate = getStage(app, item.id, "start").askId!;
   const work = getStage(app, item.id, "work").control.runId!;
@@ -410,7 +410,7 @@ it.each(["assistant", "external"] as const)("对账的 %s 不发卡，复用阶�
 
 it("阶段自行安排的外部等待最多重试三次，依次退避，到上限才问本人", async () => {
   const { app, item, s, clock } = await setup([wait("verify", { by: { run: {} }, gate: "confirm", done: "confirm" })]);
-  await ownerAction(app, item.id, "verify", "confirm");
+  await ownerAction(app, item.id, "verify", "confirm", undefined, "owner");
   for (const [attempts, minutes] of [15, 30, 60, 0].entries()) {
     const carrier = s().by!, earliest = clock(0).toISOString();
     const note = `已经建单，回读时接口超时（第 ${attempts + 1} 次检查）`;

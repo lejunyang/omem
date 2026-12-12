@@ -236,7 +236,7 @@ describe("把试验派给另一台设备", () => {
     const g = await setup();
     await g.select();
     const [second] = g.remoteRuns();
-    await stopFlow(g.here, g.item.id);
+    await stopFlow(g.here, g.item.id, "owner");
     expect(getRun(g.there, second.id).status).toBe("cancelled");
     expect(trials(g.here, g.item.id)[0].state).toBe("queued");
   }, 90_000);

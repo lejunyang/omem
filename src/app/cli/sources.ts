@@ -1,3 +1,4 @@
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { slugify } from "../../core/util.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
@@ -65,7 +66,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
       console.log(`已创建空间 ${s.id}`);
       if (s.rootPath) {
         await loadImportFormats(app);
-        const r = await syncDirectorySpace(app, s.id);
+        const r = await syncDirectorySpace(app, s.id, undefined, hostAccount(app).userId);
         console.log(`已导入 ${r.created} 个文件（跳过 ${r.skipped.length}）`);
       }
     });
@@ -79,7 +80,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
       if (o.exclude) updateSpace(app, id, { settings: { ...getSpace(app, id).settings, exclude: o.exclude } });
       const { syncSubmodules } = await import("../../kernel/agent/jobs.ts");
       const sub = await syncSubmodules(app, id, (t) => console.log(t));
-      const r = await syncDirectorySpace(app, id);
+      const r = await syncDirectorySpace(app, id, undefined, hostAccount(app).userId);
       console.log(`新增 ${r.created}，更新 ${r.updated}，移除 ${r.removed}，未变 ${r.unchanged}${sub ? `；子模块 ${sub.ready}/${sub.total} 已检出` : ""}`);
     });
 
@@ -105,7 +106,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
         if (r.related?.length) console.log(`链接的文档：新增或更新 ${r.related.length} 篇`);
         for (const m of r.missing ?? []) console.log(`读不到：${m.title || m.url}（${m.error}）`);
       } else if (existsSync(input) && statSync(input).isDirectory()) {
-        const r = await importDirectory(app, o.space, input);
+        const r = await importDirectory(app, o.space, input, hostAccount(app).userId);
         ids = r.sourceIds;
         console.log(`新增 ${r.created}，更新 ${r.updated}，未变 ${r.unchanged}，跳过 ${r.skipped.length}`);
       } else if (existsSync(input)) {
@@ -140,7 +141,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
         console.log(`\x1b[2m分支 ${idx.branch}（${idx.commit.slice(0, 8)}）相对 ${idx.baseRef} 改了 ${idx.files} 个文件、删了 ${idx.deleted} 个\x1b[0m\n`);
         spaces = [o.space, idx.space];
       }
-      const hits = await search(app, query.join(" "), { spaces, limit: o.limit });
+      const hits = await search(app, query.join(" "), { userId: hostAccount(app).userId, spaces, limit: o.limit });
       for (const h of hits) {
         const where = h.type === "page" ? `[页面] ${h.spaceId}/${h.path}` : h.type === "memory" ? `[记忆] ${h.id}` : `[${h.sourceKind}] ${h.spaceId}:${h.uri}:${h.lineStart}`;
         console.log(`\x1b[1m${where}\x1b[0m ${h.path && h.type !== "page" ? h.path : ""} \x1b[2m${h.via.join("+")}\x1b[0m\n  ${h.snippet.replace(/\n/g, "\n  ").slice(0, 300)}\n`);
@@ -169,7 +170,7 @@ export function syncCommand(program: Command, { open, loadImportFormats }: CliRu
         if (s.rootPath) {
           const { syncSubmodules } = await import("../../kernel/agent/jobs.ts");
           const sub = await syncSubmodules(app, s.id, (t) => console.log(`${s.id}: ${t}`));
-          const r = await syncDirectorySpace(app, s.id);
+          const r = await syncDirectorySpace(app, s.id, undefined, hostAccount(app).userId);
           console.log(`${s.id}: 新增 ${r.created}，更新 ${r.updated}，移除 ${r.removed}${sub ? `；子模块 ${sub.ready}/${sub.total} 已检出` : ""}`);
         }
     });

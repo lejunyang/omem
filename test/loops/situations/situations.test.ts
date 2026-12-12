@@ -264,7 +264,7 @@ describe("持续跟进的规则", () => {
     expect(await proposeSituation(app, i.id, teaching.id, { ...args, gist: "核对范围后查记录收结论" })).toContain("明早的卡片上问本人一次");
     const p = (await pendingActions(app, "owner")).find(x => x.label === "持续跟进" && x.itemId === i.id)!;
     expect(p.askId).toBeTruthy();
-    expect((await buildToday(app))?.fields.find(f => f.id === `sit_${p.askId}`)).toMatchObject({ options: ["可以", "改一改", "不用"] });
+    expect((await buildToday(app, undefined, "owner"))?.fields.find(f => f.id === `sit_${p.askId}`)).toMatchObject({ options: ["可以", "改一改", "不用"] });
     await answerAsk(app, p.askId!, { choice: 2, by: "owner" });
     expect(await proposeSituation(app, i.id, teaching.id, args)).toContain("说过不用");
     fakeDecision(() => ({ type: "predicate", probability: 0.99 }));

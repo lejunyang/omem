@@ -4,6 +4,7 @@ import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { notify } from "../../../src/kernel/asks/notify.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem } from "../../../src/context/items/store.ts";
+import { createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { persistChatMessages, type LarkMessage } from "../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import "../../../src/adapters/channels/lark/messages/lark-mentions.ts";
@@ -143,10 +144,19 @@ describe("卡片：结论、要你做、助手已经做了、具名引用、反�
     expect(card).not.toContain("item:done:");
     // An older notice: numbered citation after 原话：, its long quote; named by who said it where.
     const old = `截止时间变了。\n原话：[1](${ref("om_a")}) 「周三上线需要负责人点头，大家看一下有没有别的问题，没有就按这个走」`;
-    const named = namedCitations(app, { sourceRefs: [ref("om_a")] }, old);
+    const member = createUser(app, { id: "notice-reader", name: "小林" });
+    const recipient = { userId: member.id, sourceRefs: [ref("om_a")] };
+    const hidden = namedCitations(app, recipient, old);
+    expect(hidden).toContain("原文");
+    expect(namedCitations(app, recipient, old.replace(/「.*」/, "「内部消息」"))).not.toContain("内部消息");
+    expect(hidden).not.toMatch(/项目 A 讨论群|src:|没有就按这个走/);
+    const memberCard = JSON.stringify(itemNotificationCard(app, { ...n, ...recipient, body: old }));
+    expect(memberCard).not.toMatch(/项目 A 讨论群|oc_team|om_a|没有就按这个走/);
+    const named = namedCitations(app, { userId: "owner", sourceRefs: [ref("om_a")] }, old);
     expect(named).not.toContain("原话");
     expect(named).not.toContain("[1]");
     expect(named).toContain("小王在「项目 A 讨论群」说的");
+    expect(named).toContain(ref("om_a"));
     expect(named).not.toContain("没有就按这个走");
   });
 

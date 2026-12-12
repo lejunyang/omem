@@ -62,7 +62,7 @@ describe("demonstrations", async () => {
   });
 
   it("keeps picks, imports, Feishu messages and 远程 recordings on its timeline without turns, then hands it over", async () => {
-    const d = currentDemo(app)!;
+    const d = currentDemo(app, "owner")!;
     // A pick from the extension: kept in the demonstration, no turn.
     const pick = await call("POST", "/api/clips", {
       mode: "ask", turn: false, conversationId: d.id, space: "personal", title: "可退金额",
@@ -123,7 +123,7 @@ describe("demonstrations", async () => {
     expect(organize).toContain("write_file 写到 关注/值班群/演示/值班群里有人报退款失败时怎么查.md（space personal");
 
     expect((await call("POST", `/api/demos/${d.id}/stop`, { organize: "none" })).status).toBe(409);
-    expect(currentDemo(app)).toBeNull();
+    expect(currentDemo(app, "owner")).toBeNull();
   });
 
   it("gives the 关注's handlers what was demonstrated, and leaves it out of the lessons the coach rewrites", () => {
@@ -152,10 +152,10 @@ describe("demonstrations", async () => {
     expect(await runCommand(app, group, "/演示", inb)).toMatch(/现在没有在演示/);
     expect(await runCommand(app, group, "/演示 退款", { ...inb, userId: "wang" })).toBe("只有主人可以演示。");
     expect(await runCommand(app, group, "/演示 有人催退款进度时怎么回", inb)).toMatch(/开始演示「有人催退款进度时怎么回」[^]*关注「值班群」[^]*默认整理成这个关注的经验/);
-    expect(currentDemo(app)).toMatchObject({ goal: "有人催退款进度时怎么回", context: { id: ctx.id } });
+    expect(currentDemo(app, "owner")).toMatchObject({ goal: "有人催退款进度时怎么回", context: { id: ctx.id } });
     expect(await runCommand(app, group, "/演示 另一件", inb)).toMatch(/命令失败：已经在演示「有人催退款进度时怎么回」/);
     expect(await runCommand(app, group, "/演示", inb)).toMatch(/正在演示「有人催退款进度时怎么回」[^]*还没记下东西/);
-    const d = currentDemo(app)!;
+    const d = currentDemo(app, "owner")!;
     expect(await runCommand(app, group, "/演示结束 不整理", inb)).toMatch(/演示「有人催退款进度时怎么回」结束，还没记下东西，先不整理。之后要整理，在 https:\/\/omem\.example\.test\/#\/ask\//);
     expect(turns(d.id)).toBe(0);
     expect(entries(d.id).at(-1)).toMatchObject({ demo: { kind: "stop" } });
@@ -165,7 +165,7 @@ describe("demonstrations", async () => {
     const item = upsertItem(app, undefined, { spaceId: "personal", title: "商户 B 退款权限", kind: "todo" }, "user");
     const web = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
     expect(await runCommand(app, web, "/演示 给商户开通退款权限", { text: "", channel: "web", userId: "owner" })).toMatch(/默认整理成技能/);
-    const d = currentDemo(app)!;
+    const d = currentDemo(app, "owner")!;
     expect(d.context).toBeNull();
     larkMessage("om_6", "oc_other", "owner", "商户 B 的退款开好了", Date.parse(d.startedAt) + 1);
     expect((await call("POST", `/api/demos/${d.id}/stop`, { organize: "lessons" })).status).toBe(400);

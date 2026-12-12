@@ -71,7 +71,7 @@ function sourceBlock(app: App, id: string, reader: { userId: string; scope: stri
   else if (all_.length) parts.push("整理结果都是事项往来（要本人做或答、本人的回复、改期），没有决定、结论或背景");
   // What 整理 actually read (finished runs), not the span its findings happen to cite: lines it read and
   // wrote nothing about held nothing to note; lines it never read are left to the original.
-  const read = ingestReadRanges(app, s.id).filter(([a]) => a <= lines);
+  const read = ingestReadRanges(app, s.id, reader.userId).filter(([a]) => a <= lines);
   const level = s.level?.level as Level | undefined;
   const span = (r: [number, number][]) => r.map(([a, b]) => (a === b ? `${a}` : `${a}–${Math.min(b, lines)}`)).join("、");
   if (read.length) {

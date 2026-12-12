@@ -154,7 +154,7 @@ describe("owner's conversation review", async () => {
     const result = await callTool(base, "collect_eval_case", args);
     expect(result.isError, result.text).toBe(false);
     const caseId = /ec\w+/.exec(result.text)![0];
-    expect(getCase(app, caseId)).toMatchObject({ reference: args.reference, rubric: [{ id: 1, text: args.rubric[0] }], tags: args.tags });
+    expect(getCase(app, caseId, "owner")).toMatchObject({ reference: args.reference, rubric: [{ id: 1, text: args.rubric[0] }], tags: args.tags });
     expect(conversationReviewContext(app, settings, "owner")).toContain(`## 已在评测集里\n- ${caseId}`);
     const input = { kind: "case", conclusion: "按订单状态排查失败", refs: [`run:${a}`], detail: "现象：订单状态停在处理中；检查：按订单号查状态机日志，看最后一次流转" };
     const nomination = await callTool(base, "nominate_distill", input);

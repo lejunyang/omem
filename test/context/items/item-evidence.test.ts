@@ -37,7 +37,7 @@ describe("item evidence and notification scope", () => {
     const first = notify(app, { userId: "owner", title: "创建", body: `[第一段](${refs[0]}) [第二段](${refs[1]}) [直链](https://example.com/plan)`, entityId: item.id });
     upsertItem(app, item.id, { sourceRefs: [fresh], note: "接口交付变化" });
     const second = notify(app, { userId: "owner", title: "进展", body: `[旧文](${refs[0]}) [新文](${fresh})`, entityId: item.id });
-    expect(notificationOrigins(app, refs).match(/https:\/\//g)).toHaveLength(1);
+    expect(notificationOrigins(app, refs, "owner").match(/https:\/\//g)).toHaveLength(1);
     expect(first.sourceRefs).toEqual(refs);
     const firstCard = JSON.stringify(itemNotificationCard(app, first));
     expect(firstCard.match(/https:\/\/example\.com\/plan/g)).toHaveLength(1);

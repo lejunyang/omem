@@ -43,7 +43,7 @@ const REF = /(src|msg):([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L(\d+))?)?/g;
 export const whyRefs = (why: string) => [...why.matchAll(REF)].map((m) => m[0]);
 
 /** The reason cites something the person said: their line in a chat (“（本人）”) or their own message to omem. */
-export function citesOwner(app: App, why: string, userId = "owner"): boolean {
+export function citesOwner(app: App, why: string, userId: string): boolean {
   for (const m of why.matchAll(REF)) {
     if (m[1] === "msg") {
       const own = one(app.db, `select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null
@@ -88,14 +88,14 @@ const caseLine = (c: ItemCase) => {
   return `- ${c.reason === "candidate-expired" ? "没下文" : CASE_SAID[c.decision] ?? c.decision}：「${flat(title, 60)}」${why ? `，理由“${flat(why, 90)}”` : ""}（${c.reason ? CASE_REASONS[c.reason] : ""}${c.creator ? `；${creatorLabel(c.creator)}建的` : ""}）`;
 };
 
-export type GateInput = { kind: ItemKind; title: string; detail?: string; dueAt?: string | null; remindAt?: string | null; why: string; follow?: string; step?: string; runId: string | null; creator: string; userId?: string };
+export type GateInput = { kind: ItemKind; title: string; detail?: string; dueAt?: string | null; remindAt?: string | null; why: string; follow?: string; step?: string; runId: string | null; creator: string; userId: string };
 
 /** What the decision model reads. */
 export async function gateMaterial(app: App, p: GateInput): Promise<Record<string, string>> {
   const { workStateBrief } = await import("../../work/work-state.ts");
   const { listIgnoreRules } = await import("../../../kernel/asks/notify-lessons.ts");
   // The work state, 关注, earlier choices and ignore rules are the owner's: a member's item is judged on itself.
-  const owner = (p.userId ?? "owner") === "owner";
+  const owner = p.userId === "owner";
   const listens = owner ? await activeListens(app) : [];
   const cases = owner ? itemCases(app, { creator: p.creator, limit: 10 }) : [];
   const rules = owner ? listIgnoreRules(app).slice(0, 20) : [];
@@ -133,7 +133,7 @@ export type GateVerdict = { keep: boolean; skip?: boolean; how: string };
 export async function gateItem(app: App, p: GateInput, signal?: AbortSignal): Promise<GateVerdict> {
   // A work line is never made this way (items/lines.ts: by the owner, or put together by the nightly work-state).
   if (p.kind === "line") throw new HttpError(403, "工作线只由本人建，后台运行不能自己建");
-  const owner = (p.userId ?? "owner") === "owner";
+  const owner = p.userId === "owner";
   // One of the owner's own rules made it (the rule's run, or a run that names the rule it follows): theirs.
   const rule = owner ? (p.creator === "rule" ? "本人的规则" : await namedRule(app, p.why).then((n) => (n ? `本人的规则「${n}」` : null))) : null;
   if (rule) return { keep: true, how: `${rule}让建的` };

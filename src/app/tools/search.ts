@@ -61,7 +61,7 @@ async function querySourceSpaces(ctx: ToolContext) {
  * Search as this run sees the library. A replay arm (ctx.view) searches wide (every level, the memory
  * history) through the cache it shares with the other arm, then keeps what its view lets through.
  */
-async function viewSearch(ctx: ToolContext, query: string, opts: SearchOptions) {
+async function viewSearch(ctx: ToolContext, query: string, opts: Omit<SearchOptions, "userId">) {
   const view = ctx.view;
   // Sources the person this run works for may not see (restricted, Feishu access) are left out (src/kernel/identity/visibility.ts).
   const visible = hitFilter(ctx.app, ctx.userId);

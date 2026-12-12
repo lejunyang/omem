@@ -1,3 +1,4 @@
+import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
@@ -278,7 +279,7 @@ function freshFindings(app: App, item: Item, ownerLines: OwnerLine[], seen: Set<
  * findings. `waiting`: some are in a 整理 batch still queued or running (not for longer than
  * INGEST_WAIT_MS), so the lines wait for it rather than being read twice.
  */
-function unreadOwnerLines(app: App, lines: OwnerLine[]): { unread: OwnerLine[]; waiting: boolean } {
+function unreadOwnerLines(app: App, lines: OwnerLine[], userId: string): { unread: OwnerLine[]; waiting: boolean } {
   const ranges = new Map<string, [number, number][]>();
   const pending = new Map<string, number | null>();
   const unread: OwnerLine[] = [];
@@ -286,12 +287,13 @@ function unreadOwnerLines(app: App, lines: OwnerLine[]): { unread: OwnerLine[]; 
   for (const l of lines) {
     const ref = parseLineRef(l.ref);
     if (!ref) { unread.push(l); continue; }
-    if (!ranges.has(ref.sourceId)) ranges.set(ref.sourceId, ingestReadRanges(app, ref.sourceId));
+    if (!ranges.has(ref.sourceId)) ranges.set(ref.sourceId, ingestReadRanges(app, ref.sourceId, userId));
     if (ranges.get(ref.sourceId)!.some(([a, b]) => a <= ref.from && ref.from <= b)) continue;
     if (!pending.has(ref.sourceId)) {
       // The earliest line a queued or running 整理 batch reads of this chat.
-      const starts = all<{ input: string }>(app.db,
-        "select input from runs where kind = 'ingest' and status in ('queued','running') and exists(select 1 from json_each(input, '$.sourceIds') where value = ?)", ref.sourceId)
+      const starts = all<{ id: string; user_id: string | null; input: string }>(app.db,
+        "select id, user_id, input from runs where kind = 'ingest' and status in ('queued','running') and exists(select 1 from json_each(input, '$.sourceIds') where value = ?)", ref.sourceId)
+        .filter((r) => (r.user_id ?? runUser(app, r.id)) === userId)
         .map((r) => json<{ sourceStarts?: Record<string, number> }>(r.input, {}).sourceStarts?.[ref.sourceId] ?? 1);
       pending.set(ref.sourceId, starts.length ? Math.min(...starts) : null);
     }
@@ -349,7 +351,7 @@ export async function handledCandidates(app: App, opts: { maxReactionChecks?: nu
     let lines: OwnerLine[] = [];
     let latestMs = check?.evidence_ms ?? 0;
     if (f?.lines.length) {
-      const { unread, waiting } = unreadOwnerLines(app, f.lines);
+      const { unread, waiting } = unreadOwnerLines(app, f.lines, item.userId);
       const newer = waiting ? [] : unread.filter((l) => l.atMs > latestMs);
       if (newer.length) {
         lines = newer.slice(-6);

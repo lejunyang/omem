@@ -52,7 +52,7 @@ export type Hit = {
 };
 
 export type SearchOptions = {
-  userId?: string;
+  userId: string;
   /** Additional sharing rules for sending candidates to a plugin (federation). */
   shared?: SharedSearchAccess;
   /** Origins of the query material, independent of the spaces searched. Null means an unknown origin. */
@@ -283,7 +283,7 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
   return ranked;
 }
 
-export async function search(app: App, query: string, opts: SearchOptions = {}): Promise<Hit[]> {
+export async function search(app: App, query: string, opts: SearchOptions): Promise<Hit[]> {
   if (opts.record === false) return searchInner(app, query, opts);
   return traceSearch(app, query, opts.spaces, () => searchInner(app, query, opts));
 }

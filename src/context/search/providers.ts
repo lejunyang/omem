@@ -2,7 +2,6 @@ import { z } from "zod";
 import { embeddingStatus } from "./vectors/embeddings.ts";
 import { rerankStatus } from "./rerank.ts";
 import type { App } from "../../core/app.ts";
-import { OWNER } from "../../core/users.ts";
 import { readableSourceIds } from "../../kernel/identity/visibility.ts";
 import { hasAllSpaces } from "../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -52,7 +51,7 @@ export type SharedSearchAccess = {
   allows(space: string, kind: RetrievalKind): boolean;
   filter(hits: Iterable<ReadableHit>): (hit: ReadableHit) => boolean;
 };
-export function pluginHitFilter(app: App, hits: Iterable<ReadableHit>, userId = OWNER, shared?: SharedSearchAccess) {
+export function pluginHitFilter(app: App, hits: Iterable<ReadableHit>, userId: string, shared?: SharedSearchAccess) {
   if (shared) return shared.filter(hits);
   if (hasAllSpaces(app, userId)) return () => true;
   const access = capabilityAccess(app, userId);
@@ -66,7 +65,7 @@ function memberSearchAccess(app: App, userId: string) {
 }
 
 export async function retrieve(app: App, query: string, opts: SearchOptions, types: Set<HitType>, excluded: Set<string>): Promise<Retrieved[]> {
-  const userId = opts.userId ?? OWNER;
+  const { userId } = opts;
   const access = opts.shared ?? memberSearchAccess(app, userId);
   const scope = access.spaces.filter(id => (!opts.spaces || opts.spaces.includes(id)) && !excluded.has(id));
   const routes = await Promise.all(app.config.search.retrievers.map(async cfg => {
