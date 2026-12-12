@@ -27,7 +27,7 @@ import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { proposeDirections, readLedger, studyView } from "../../../src/loops/studies/service.ts";
 import { trials } from "../../../src/loops/studies/store.ts";
 import { checkEnvPeers } from "../../../src/loops/studies/envs.ts";
-import { acceptPeerTrial, findRepoByRemotes, MAX_EVIDENCE_FILE } from "../../../src/loops/studies/remote-host.ts";
+import { acceptPeerTrial, cancelPeerTrialRun, peerTrialResult, findRepoByRemotes, MAX_EVIDENCE_FILE } from "../../../src/loops/studies/remote-host.ts";
 import { PEER_LOST_MS, PEER_RETRY_MS } from "../../../src/loops/studies/remote.ts";
 import { startServer } from "../../../src/server/http.ts";
 
@@ -119,6 +119,7 @@ describe("把试验派给另一台设备", () => {
     expect(trials(f.here, f.item.id)[0].state).toBe("running");
 
     await f.work(remote.id, async (input) => {
+      expect(input.userId).toBe("owner");
       const cwd = input.cwd!;
       expect(relative(f.there.home, cwd)).not.toMatch(/^\.\./); expect(resolve(cwd)).not.toBe(resolve(f.rootThere));
       expect(await git(cwd, "rev-parse", "HEAD")).toBe(f.base);
@@ -177,7 +178,17 @@ describe("把试验派给另一台设备", () => {
     await expect(acceptPeerTrial(f.there, "svc-someone", {})).rejects.toThrow(/只接受本人自己设备/);
     const body = { from: { node: "laptop", item: "i1", title: "示例研究", trial: "st_1" }, trial: { id: "st_1", object: "样本", check: "安装" }, direction: { goal: "g", approach: "a", note: "", thirdParty: true }, env: { name: "构建机", note: "", thirdParty: false }, repos: [], minutes: 30 };
     await expect(acceptPeerTrial(f.there, "owner", body)).rejects.toThrow(/不允许/);
-    expect((await acceptPeerTrial(f.there, "owner", { ...body, env: { ...body.env, thirdParty: true } })).runId).toMatch(/^r/);
+    const request = { ...body, env: { ...body.env, thirdParty: true } };
+    await expect(acceptPeerTrial(f.there, "owner", { ...request, userId: "other" })).rejects.toMatchObject({ status: 400 });
+    const { runId } = await acceptPeerTrial(f.there, "owner", request);
+    expect(runId).toMatch(/^r/);
+    expect(one(f.there.db, "select user_id,space_id from runs where id=?", runId)).toEqual({ user_id: "owner", space_id: "personal" });
+    expect(() => peerTrialResult(f.there, "other", runId)).toThrow(/只接受本人/);
+    expect(() => cancelPeerTrialRun(f.there, "other", runId)).toThrow(/只接受本人/);
+    run(f.there.db, "update runs set user_id='other' where id=?", runId);
+    expect(() => peerTrialResult(f.there, "owner", runId)).toThrow(/没有派来的试验/);
+    expect(() => cancelPeerTrialRun(f.there, "owner", runId)).toThrow(/没有派来的试验/);
+    await expect(f.work(runId, async () => { throw new Error("不该启动"); })).rejects.toThrow(/只接受本人/);
   }, 60_000);
 
   it("对方离线：派不出去等一会儿再试一次，还不行记跑不了；跑着的时候失联超过一小时同样处理", async () => {
