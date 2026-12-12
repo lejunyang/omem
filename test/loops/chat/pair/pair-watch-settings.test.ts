@@ -1,11 +1,11 @@
 import { expect, it, vi } from "vitest";
-import { configSchema, pairWatchSchema } from "../src/core/config.ts";
-import { settingsPatch } from "../src/auth/settings-sections.ts";
-import { runCommand } from "../src/agents/commands.ts";
-import { createThread, getThread } from "../src/agents/threads.ts";
-import { trackLiveProgress, noteLiveToolInput } from "../src/agents/live-progress.ts";
-import { progressSignals } from "../src/agents/pair-signals.ts";
-import { testApp } from "./helpers.ts";
+import { configSchema, pairWatchSchema } from "../../../../src/core/config.ts";
+import { settingsPatch } from "../../../../src/auth/settings-sections.ts";
+import { runCommand } from "../../../../src/agents/commands.ts";
+import { createThread, getThread } from "../../../../src/agents/threads.ts";
+import { trackLiveProgress, noteLiveToolInput } from "../../../../src/agents/live-progress.ts";
+import { progressSignals } from "../../../../src/loops/chat/pair/pair-signals.ts";
+import { testApp } from "../../../helpers.ts";
 
 it("defaults watch off, validates limits and excludes it from fixed presets", () => {
   expect(configSchema.parse({}).pairing.watch).toEqual({ enabled: false, afterMinutes: 5, afterToolCalls: 40,

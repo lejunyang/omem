@@ -1,12 +1,12 @@
 import { afterEach, expect, it } from "vitest";
-import { configSchema, pairScoutSchema, roleGroups, upkeepRoles } from "../src/core/config.ts";
-import { changedSettings, settingsPatch, settingsView } from "../src/auth/settings-sections.ts";
-import { runCommand } from "../src/agents/commands.ts";
-import { createThread, getThread } from "../src/agents/threads.ts";
-import { runClass } from "../src/agents/run-classes.ts";
-import { isSearchAnswer } from "../src/search/search-log.ts";
-import { recallPurpose } from "../src/context/memory/recall-stats.ts";
-import { testApp } from "./helpers.ts";
+import { configSchema, pairScoutSchema, roleGroups, upkeepRoles } from "../../../../src/core/config.ts";
+import { changedSettings, settingsPatch, settingsView } from "../../../../src/auth/settings-sections.ts";
+import { runCommand } from "../../../../src/agents/commands.ts";
+import { createThread, getThread } from "../../../../src/agents/threads.ts";
+import { runClass } from "../../../../src/agents/run-classes.ts";
+import { isSearchAnswer } from "../../../../src/search/search-log.ts";
+import { recallPurpose } from "../../../../src/context/memory/recall-stats.ts";
+import { testApp } from "../../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });

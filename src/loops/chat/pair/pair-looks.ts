@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { all, run } from "../core/db.ts";
+import type { App } from "../../../core/app.ts";
+import { all, run } from "../../../core/db.ts";
 
 export const pairLookSchema = z.object({
   verdict: z.enum(["ok", "nudge", "ask-owner"]), text: z.string().trim().min(1).max(300),

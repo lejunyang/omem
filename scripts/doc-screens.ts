@@ -34,7 +34,7 @@ import type { PluginManifest } from "../src/plugins/registry.ts";
 import { applyAttempt, type Attempt } from "../plugins/english/learner.ts";
 import { recordReview } from "../src/agents/review.ts";
 import { addRunEvent, createRun, setRunOutput } from "../src/agents/runs.ts";
-import { pairingLine } from "../src/agents/pair-labels.ts";
+import { pairingLine } from "../src/loops/chat/pair/pair-labels.ts";
 import { App } from "../src/core/app.ts";
 import { memberAssistValues, networkPolicySchema } from "../src/core/config.ts";
 import { registerCredential, setCredentialSharing, startCredentialLogin } from "../src/agents/credentials.ts";

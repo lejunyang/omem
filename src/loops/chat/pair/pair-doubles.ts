@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { App } from "../core/app.ts";
-import { one, run } from "../core/db.ts";
-import { HttpError } from "../core/util.ts";
+import type { App } from "../../../core/app.ts";
+import { one, run } from "../../../core/db.ts";
+import { HttpError } from "../../../core/util.ts";
 
 const count = z.number().int().nonnegative().max(10000);
 export const pairMergeSchema = z.object({ agreed: count, oneSided: count, conflicts: count, resolved: count, unresolved: count })

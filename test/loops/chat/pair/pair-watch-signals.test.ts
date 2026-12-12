@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { progressSignals } from "../src/agents/pair-signals.ts";
-import { noteLiveToolInput, trackLiveProgress } from "../src/agents/live-progress.ts";
-import { testApp } from "./helpers.ts";
+import { progressSignals } from "../../../../src/loops/chat/pair/pair-signals.ts";
+import { noteLiveToolInput, trackLiveProgress } from "../../../../src/agents/live-progress.ts";
+import { testApp } from "../../../helpers.ts";
 
 const orders = ["acp-first", "host-first"] as const;
 for (const order of orders) for (const finish of orders) {

@@ -17,7 +17,7 @@ import { resolveRunProfile, roleFromText, runRole } from "../agents/runner.ts";
 import { addRunEvent, createRun, registerHandler, type RunContext } from "../agents/runs.ts";
 import { readSkill } from "../agents/specs.ts";
 import { toolList } from "../agents/tools.ts";
-import { PAIR_TOOLS } from "../agents/pair-scout.ts";
+import { PAIR_TOOLS } from "../loops/chat/pair/pair-scout.ts";
 import { quickRoleAI } from "../agents/quick-role-ai.ts";
 import { EvalPair, EvalSlots, costEvent, evalPairingSchema, latestUsage, emptyUsage, sumUsage, pairingSummary, type EvalPairing, type PairCost, type EvalUsage } from "./pairing.ts";
 import { replyOf, type AgentEvent } from "../agents/types.ts";

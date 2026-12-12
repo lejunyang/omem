@@ -1,4 +1,4 @@
-import { PAIR_LABELS } from "./pair-labels.ts";
+import { PAIR_LABELS } from "../loops/chat/pair/pair-labels.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { relatedSpaces } from "../core/spaces.ts";

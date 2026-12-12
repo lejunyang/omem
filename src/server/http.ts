@@ -4451,7 +4451,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return insights(app, who(req), q(insightFilters, req.query));
   });
   server.get("/api/pairing/display", async () => {
-    const { PAIR_LABELS, PAIR_COMMAND_ALIASES } = await import("../agents/pair-labels.ts");
+    const { PAIR_LABELS, PAIR_COMMAND_ALIASES } = await import("../loops/chat/pair/pair-labels.ts");
     return { labels: PAIR_LABELS, commands: PAIR_COMMAND_ALIASES };
   });
   server.get("/api/insights/pairing", async (req) => {

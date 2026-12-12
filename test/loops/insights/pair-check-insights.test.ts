@@ -5,7 +5,7 @@ import { pairingInsights, pairingSql } from "../../../src/loops/insights/pairing
 import { closeReadProcess } from "../../../src/search/read-process.ts";
 import { startServer } from "../../../src/server/http.ts";
 import { answerNote } from "../../../src/channels/lark-bot.ts";
-import { PAIR_LABELS } from "../../../src/agents/pair-labels.ts";
+import { PAIR_LABELS } from "../../../src/loops/chat/pair/pair-labels.ts";
 import { testApp } from "../../helpers.ts";
 import { sqlitePlan } from "../../db-backends.ts";
 
