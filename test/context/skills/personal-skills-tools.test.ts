@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { evolutionDetail, listEvolution } from "../../../src/loops/improve/evolution.ts";
 import { findPersonalSkill, personalSkillByAgent, personalSkillLines, savePersonalSkill } from "../../../src/context/skills/personal-skills.ts";
-import { applyProposal, rejectProposal } from "../../../src/kernel/proposals/proposals.ts";
+import { applyProposal, rejectProposal } from "../../../src/context/profiles/proposals/apply.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { personalSkillUse } from "../../../src/context/skills/skill-promote.ts";
 import { findSkill, saveSkill, spaceSkillNames } from "../../../src/kernel/agent/prompt/specs.ts";

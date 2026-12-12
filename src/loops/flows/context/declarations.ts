@@ -1,0 +1,21 @@
+import type { ContextDeclaration } from "../../../kernel/modules/context-types.ts";
+
+export const contextDeclarations: readonly ContextDeclaration[] = [{
+  id: "flows",
+  label: "流程阶段",
+  switchable: true,
+  scopes: ["personal", "space", "library"],
+  storage: {
+    tables: ["item_flows", "item_stages", "item_stage_log", "item_flow_rounds", "flow_objects", "flow_signals", "flow_gate_grants", "item_flow_reviews"],
+    files: ["library/_flows/*.yaml"],
+  },
+  read: { tools: ["list_flows", "read_item", "read_flow_object", "read_flow_reviews"], search: false, injections: [] },
+  write: { tools: ["save_flow", "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile", "attach_object", "read_flow_object"], check: "parseFlowForSave" },
+  origin: { refs: ["evidence", "refs", "item_id"], reader: "itemFlow" },
+  version: ["latest", "append", "git"],
+  maintenance: ["flow-stage", "flow-runner", "flow-reconcile", "flow-blocker-check", "flow-review"],
+  promotion: [],
+  // startFlow 必须读取事项，changeStage 记事项时间线；关卡经 createAsk 等待接收人决定。
+  // 需求、技能以及研究/设计/编码 runner 是可选输入，不进入必需边。
+  requires: ["items", "asks"],
+}];
