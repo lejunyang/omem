@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, localStamp } from "../../core/util.ts";
-import { addRunEvent, cancelRun, getRun, setRunOutput, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
+import { addRunEvent, cancelRun, getRun, runUser, setRunOutput, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
 import type { QuotaWait } from "./code-recovery.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { isTaskWork, renewBudget, workRootOf } from "./tasks/code-tasks.ts";
@@ -86,6 +86,7 @@ export function endQuotaWait(app: App, runId: string, execution?: Execution): bo
   const r = latestRound(app, runId);
   const waiting = r.output.quotaWait as QuotaWait | undefined;
   if (r.status !== "queued" || !waiting) return false;
+  if (r.id !== runId && runUser(app, r.id) !== runUser(app, runId)) throw new HttpError(403, "只能恢复同一用户的额度等待");
   // Already on its way (the time came, or an earlier word of the owner's ended the wait).
   if (!execution && Date.parse(waiting.until) <= Date.now()) return true;
   const at = now();

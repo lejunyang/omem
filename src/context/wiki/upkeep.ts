@@ -12,6 +12,8 @@
  * every few hours and a batch is capped. What to do about a page is the role's judgment.
  */
 import type { App } from "../../core/app.ts";
+import { can } from "../../kernel/identity/permissions.ts";
+import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { all, one, run } from "../../core/db.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
 import { json } from "../../core/util.ts";
@@ -88,6 +90,8 @@ export function runWikiUpkeep(app: App, at = Date.now()) {
       continue;
     }
     if (space.kind === "worktree") continue;
+    const userId = spaceJobUser(app, spaceId);
+    if (!userId || !can(app, userId, "wiki.write", spaceId)) continue;
     // 1. Pages whose originals changed.
     if (space.settings.autoLint !== false && !busy(app, "wiki-lint", spaceId)) {
       const last = lastRun(app, "wiki-lint", spaceId);
@@ -103,7 +107,7 @@ export function runWikiUpkeep(app: App, at = Date.now()) {
             else pages.push(slug);
           }
           writeChecked(app, spaceId, checked, new Set(listPages(app, spaceId).map((p) => p.slug)));
-          const r = createRun(app, { kind: "wiki-lint", spaceId, title: `检查受影响页面（${batch.length} 页）`, input: { pages, recheck, auto: true } });
+          const r = createRun(app, { kind: "wiki-lint", spaceId, userId, title: `检查受影响页面（${batch.length} 页）`, input: { pages, recheck, auto: true } });
           made.push({ kind: "wiki-lint", spaceId, runId: r.id, pages: batch.length });
         }
       }
@@ -115,7 +119,7 @@ export function runWikiUpkeep(app: App, at = Date.now()) {
         const last = lastRun(app, "wiki-organize", spaceId);
         const idle = last?.status === "done" && (json<{ moved?: number }>(last.output, {}).moved ?? 1) === 0;
         if (!last || at - Date.parse(last.at) >= (idle ? ORGANIZE_IDLE_GAP_MS : ORGANIZE_GAP_MS)) {
-          const r = createRun(app, { kind: "wiki-organize", spaceId, title: needs.crowded.length ? `整理 Wiki 目录（${needs.crowded[0].folder}/ 太挤）` : `整理 Wiki 目录（${needs.loose.length} 页在顶层）`, input: { auto: true } });
+          const r = createRun(app, { kind: "wiki-organize", spaceId, userId, title: needs.crowded.length ? `整理 Wiki 目录（${needs.crowded[0].folder}/ 太挤）` : `整理 Wiki 目录（${needs.loose.length} 页在顶层）`, input: { auto: true } });
           made.push({ kind: "wiki-organize", spaceId, runId: r.id });
         }
       }

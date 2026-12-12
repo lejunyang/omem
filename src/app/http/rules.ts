@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
-import { can } from "../../kernel/identity/permissions.ts";
+import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { registerLarkWatchRoutes, registerRuleOptionsRoutes } from "./lark.ts";
 import { q, who } from "../../kernel/http/request.ts";
@@ -55,10 +55,10 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     return { ended: (await import("../../loops/mentions/reply-ladder.ts")).endReplyRest(app, "lark", kind) };
   });
   // Wake-ups agents set for themselves: timed (queued runs) and on a message (temporary rules).
-  server.get("/api/wakes", async () => (await import("../../loops/supervise/wakes.ts")).pendingWakes(app));
+  server.get("/api/wakes", async req => (await import("../../loops/supervise/wakes.ts")).pendingWakes(app, isOwner(app, who(req)) ? {} : { userId: who(req) }));
   registerLarkWatchRoutes(server, app);
   server.delete("/api/wakes/:id", async (req) => {
-    (await import("../../loops/supervise/wakes.ts")).cancelWake(app, (req.params as { id: string }).id);
+    await (await import("../../loops/supervise/wakes.ts")).cancelWake(app, (req.params as { id: string }).id, who(req));
     return { ok: true };
   });
   server.get("/api/rules/:id", async (req) => {

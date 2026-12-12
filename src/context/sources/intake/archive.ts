@@ -8,6 +8,9 @@ import { roleTools } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { toolAllowed } from "../../../kernel/identity/tools.ts";
 import { HttpError, json, newId, now, sha256 } from "../../../core/util.ts";
 import { createRun, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
+import { runUser } from "../../../kernel/identity/run-subjects.ts";
+import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { leafMatches } from "../../../loops/rules/conditions.ts";
 import { OPS } from "../../../loops/rules/types.ts";
 import { getSource, purgeSource, sourceText, type UpsertInput } from "../store.ts";
@@ -123,6 +126,11 @@ export const PRIVATE_CHAT_REASON = "私聊留在原处，只由本人手动归�
 
 export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInput; mode: Route["mode"]; reason: string; ruleId?: string; origin: string; sourceId?: string; decided?: boolean } | null {
   if (!input.archive || ["code", "conversation", "activity", "work"].includes(input.kind)) return null;
+  // A member's chat and its saved attachments have passed captureSpace. Re-applying
+  // the installation's chat binding or a previous move could select a different copy.
+  if (input.captureUserId && input.captureUserId !== OWNER) {
+    return { input, mode: "binding", reason: "按采集账号确定的空间", origin: input.spaceId };
+  }
   const found = routedSource(app, input.spaceId, input.uri) ?? one<{ id: string; space_id: string }>(app.db, "select id,space_id from sources where space_id=? and uri=?", input.spaceId, input.uri);
   const prev = found ? sourceRoute(app, found.id) : undefined;
   const origin = prev?.origin_space ?? input.spaceId;
@@ -241,10 +249,11 @@ export function adoptPending(app: App, olderThanMs = PENDING_GRACE_MS) {
   if (!canFile(app)) return 0;
   const before = new Date(Date.now() - olderThanMs).toISOString();
   const ids = all<{ id: string }>(app.db,
-    `select r.source_id id from source_routes r join sources s on s.id = r.source_id
+    `select r.source_id id from source_routes r join sources s on s.id = r.source_id join spaces p on p.id=s.space_id
       where r.pending = 1 and s.deleted_at is null and s.updated_at <= ?
         and not exists (select 1 from runs x, json_each(x.input, '$.sourceIds') j
-          where x.kind in ('ingest', 'archive') and x.status in ('queued', 'running') and j.value = r.source_id)
+          where x.kind in ('ingest', 'archive') and x.status in ('queued', 'running') and j.value = r.source_id
+            and (x.kind='ingest' or (x.space_id=s.space_id and x.user_id=p.owner_id)))
       order by s.updated_at limit 500`, before).map((r) => r.id);
   // Already a batch, and overdue: it does not wait for more.
   for (const id of ids) queueArchive(app, id, { soon: true });
@@ -254,8 +263,13 @@ export function adoptPending(app: App, olderThanMs = PENDING_GRACE_MS) {
 const ARCHIVE_BATCH = 40;
 type ArchiveInput = { sourceIds: string[]; starts?: Record<string, number> };
 /** Waiting archive runs of a space, oldest first. Running inputs are immutable. */
-function queuedArchives(app: App, spaceId: string) {
-  return all<{ id: string; input: string }>(app.db, "select id,input from runs where kind='archive' and status='queued' and space_id=? order by created_at,rowid", spaceId)
+function queuedArchives(app: App, spaceId: string, userId = spaceJobUser(app, spaceId)) {
+  return all<{ id: string; input: string; user_id: string | null; scope: string | null }>(app.db,
+    "select id,input,user_id,scope from runs where kind='archive' and status='queued' and space_id=? order by created_at,rowid", spaceId)
+    .filter(r => {
+      const scope = r.scope === null ? null : json<unknown>(r.scope, []);
+      return (r.user_id ?? runUser(app, r.id)) === userId && (!scope || (Array.isArray(scope) && scope.includes(spaceId)));
+    })
     .map(r => {
       const input = json<ArchiveInput>(r.input, { sourceIds: [] });
       return { id: r.id, ids: input.sourceIds, starts: input.starts ?? {} };
@@ -276,7 +290,9 @@ export const ARCHIVE_WAIT_MS = 10 * 60_000;
  */
 export function queueArchive(app: App, id: string, opts: { start?: number; soon?: boolean } = {}) {
   const s = getSource(app, id);
-  const queued = queuedArchives(app, s.spaceId);
+  const userId = spaceJobUser(app, s.spaceId);
+  if (!userId || !can(app, userId, "source.write", s.spaceId)) return;
+  const queued = queuedArchives(app, s.spaceId, userId);
   const withStart = (input: { ids: string[]; starts: Record<string, number> }): ArchiveInput => {
     const starts = opts.start === undefined ? input.starts : { ...input.starts, [id]: Math.min(input.starts[id] ?? opts.start, opts.start) };
     return { sourceIds: input.ids.includes(id) ? input.ids : [...input.ids, id], ...(Object.keys(starts).length ? { starts } : {}) };
@@ -293,7 +309,7 @@ export function queueArchive(app: App, id: string, opts: { start?: number; soon?
     const input = withStart(open);
     updateQueuedRun(app, open.id, { input: input as unknown as Record<string, unknown>, ...(urgent || input.sourceIds.length >= ARCHIVE_BATCH ? { notBefore: now() } : {}) });
   } else createRun(app, {
-    kind: "archive", spaceId: s.spaceId, title: "判断材料归属", input: withStart({ ids: [], starts: {} }), lane: `archive:${s.spaceId}`, userId: "owner",
+    kind: "archive", spaceId: s.spaceId, title: "判断材料归属", input: withStart({ ids: [], starts: {} }), lane: `archive:${s.spaceId}`, userId,
     ...(urgent ? {} : { notBefore: new Date(Date.now() + ARCHIVE_WAIT_MS).toISOString() }),
   });
 }

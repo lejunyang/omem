@@ -6,6 +6,7 @@
     "archive_evidence",
     "archive_recheck",
     "archive_rules",
+    "ask_other_recipients",
     "ask_vectors",
     "asks",
     "attention_rules",

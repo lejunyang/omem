@@ -3,7 +3,7 @@ import type { App } from "../../../core/app.ts";
 import { captureSpace } from "../../../kernel/identity/capture-space.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { notify, releaseLater } from "../../../kernel/asks/notify.ts";
-import { OWNER } from "../../../core/users.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { json, now, truncate } from "../../../core/util.ts";
 import { createRun } from "../../../kernel/agent/run/runs.ts";
 import { assistantScope } from "../../../loops/rules/actions.ts";
@@ -471,6 +471,7 @@ function startAgent(app: App, row: Row, plan: MeetingPlan, opts: { final?: boole
   const looks = prevSession ? (one<{ n: number }>(app.db, "select count(*) n from runs where lane = ? and status = 'done' and json_extract(output, '$.sessionId') = ?", lane, prevSession)?.n ?? 0) : 0;
   const resume = prevSession && looks < (plan.listenRollover ?? 8) ? prevSession : undefined;
   const earlier = !opts.final && prevSession && !resume ? heldNotes(app, lane) : "";
+  const { userId } = hostAccount(app);
   const people = peopleOf(row);
   // A group's meeting the owner is not in: the agent hears it for them.
   const away = row.owner_in === 0;
@@ -490,7 +491,7 @@ function startAgent(app: App, row: Row, plan: MeetingPlan, opts: { final?: boole
     // What the owner has been working on these weeks: which of the meeting's points land on one of those lines.
     const state = ownerContextText(app, { state: true, hints: { 本人近况: "判断会上哪些事和本人手上的事有关时参照" } });
     const answered = answersText(row);
-    const outcomes = outcomesTask(app, row.meeting_id, OWNER);
+    const outcomes = outcomesTask(app, row.meeting_id, userId);
     task = [
       `# 会议结束（你替本人旁听的）`,
       ...head,
@@ -537,7 +538,7 @@ function startAgent(app: App, row: Row, plan: MeetingPlan, opts: { final?: boole
   const space = row.space_id ?? captureSpace(app);
   const lark = { chats: [] as string[], draft: false };
   // Looking things up for the meeting needs the owner's whole reach (code, other spaces), not the rule's one space.
-  const scope = plan.proactive && !opts.final ? meetingScope(assistantScope(plan.spec, space, lark)) : assistantScope(plan.spec, space, lark);
+  const scope = plan.proactive && !opts.final ? meetingScope(assistantScope(plan.spec, space, lark, userId)) : assistantScope(plan.spec, space, lark, userId);
   const r = createRun(app, {
     kind: "agent",
     spaceId: space,
@@ -558,7 +559,7 @@ function startAgent(app: App, row: Row, plan: MeetingPlan, opts: { final?: boole
       ...(plan.contextId ? { listenMeeting: { contextId: plan.contextId, meetingId: row.meeting_id, topic: row.topic, ...(opts.final ? { final: true } : {}) } satisfies ListenMeetingRun } : {}),
     },
     lane,
-    userId: OWNER,
+    userId,
   });
   update(app, row.meeting_id, { agent_seq: fresh.at(-1)?.seq ?? row.agent_seq, agent_at: now() });
   return r.id;
@@ -653,10 +654,11 @@ async function mergeMinutes(app: App, row: Row) {
     const plan = json<MeetingPlan | null>(fresh.plan, null);
     if (src?.substantial && plan?.spec) {
       const lark = { chats: [], draft: false };
-      createRun(app, { kind: "agent", userId: OWNER, lane: `meeting:${row.meeting_id}`, spaceId: space,
+      const { userId } = hostAccount(app);
+      createRun(app, { kind: "agent", userId, lane: `meeting:${row.meeting_id}`, spaceId: space,
         title: `补充会议「${row.topic || "无标题"}」的结果`,
-        input: { spec: plan.spec, ...assistantScope(plan.spec, space, lark), lark, meetingId: row.meeting_id, silent: true,
-          task: `会后补到了妙记。读材料 ${src.id} 的“妙记”一节，结合会中记录，只整理补到的决定、待办和待定问题。\n\n${outcomesTask(app, row.meeting_id, OWNER)}` },
+        input: { spec: plan.spec, ...assistantScope(plan.spec, space, lark, userId), lark, meetingId: row.meeting_id, silent: true,
+          task: `会后补到了妙记。读材料 ${src.id} 的“妙记”一节，结合会中记录，只整理补到的决定、待办和待定问题。\n\n${outcomesTask(app, row.meeting_id, userId)}` },
       });
     }
     update(app, row.meeting_id, { minutes_token: token });

@@ -1,16 +1,16 @@
+import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { requireItem } from "../access.ts";
-import { OWNER } from "../../../core/users.ts";
 import { inScope, space, canRead, writeSpace } from "../../../kernel/tools/scope.ts";
 import { HttpError, localStamp } from "../../../core/util.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 
-/** An item the caller owns and may see, for linking a delegation or review to it. */
 export function itemFor(ctx: ToolContext, id: string) {
-  const item = requireItem(ctx.app, id, ctx.userId ?? OWNER, "write");
+  const userId = beneficiaryFor(ctx);
+  const item = requireItem(ctx.app, id, userId, "write");
   inScope(ctx, item.spaceId, "事项", "items.edit");
-  if (item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能使用他人的事项");
+  if (item.userId !== userId) throw new HttpError(403, "不能使用他人的事项");
   return item.id;
 }
 

@@ -1,11 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { git, gitAsync, repoRefsAsync, resolveRefAsync } from "../../../core/git.ts";
 import { remoteKey, remoteKeys } from "../../../kernel/base/repositories.ts";
 import { findSpace, listSpaces, spaceFamily, type Space } from "../../../core/spaces.ts";
+import { OWNER } from "../../../core/users.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { parserList } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { baselineParserKey, baselineRef, baselineRefAsync, codeIndexConfig, codeIndexState, hasOrigin, hasOriginAsync, patchState, usesBaseline, usesBaselineAsync, workKeyOf } from "./code-baseline.ts";
@@ -15,8 +17,7 @@ import { baselineParserKey, baselineRef, baselineRefAsync, codeIndexConfig, code
  * once (several spaces may be folders of one repository), sync a space only when its baseline moved
  * (or, for a space still read from its directory, when HEAD or the working tree changed), refresh
  * the work branches it follows, and let temporary overlays (branch and delegation indexes) expire.
- * Driven by the hourly `repo-sync` schedule, the change-notification endpoint and the owner's
- * “立即同步”.
+ * Driven by the hourly `repo-sync` schedule, the change-notification endpoint and manual refreshes.
  */
 
 /** Unused branch indexes go after this many days: a commit-sha one (made to review one commit) sooner. */
@@ -48,13 +49,15 @@ export type RefreshReport = { spaces: { id: string; fetched?: boolean; synced: b
 
 /**
  * Bring repository spaces up to date: fetch, then sync those whose index is behind. `force` syncs
- * even when nothing seems to have changed (the owner's “立即同步”). Returns what it did per space.
+ * even when nothing seems to have changed (“立即同步”). Returns what it did per space.
  */
-export async function refreshRepoSpaces(app: App, opts: { spaces?: string[]; force?: boolean; branch?: string } = {}): Promise<RefreshReport> {
+export async function refreshRepoSpaces(app: App, opts: { userId: string; spaces?: string[]; force?: boolean; branch?: string }): Promise<RefreshReport> {
   const wanted = opts.spaces ? new Set(opts.spaces) : null;
+  const access = capabilityAccess(app, opts.userId);
   const repos: Repo[] = [];
   for (const s of listSpaces(app)) {
-    if ((!wanted || wanted.has(s.id)) && s.rootPath && s.kind !== "worktree" && existsSync(s.rootPath) && (await gitAsync(s.rootPath, ["rev-parse", "--git-dir"])).ok) repos.push(s as Repo);
+    if ((wanted && !wanted.has(s.id)) || !s.rootPath || s.kind === "worktree" || !access.source("sources.edit", s.id)) continue;
+    if (existsSync(s.rootPath) && (await gitAsync(s.rootPath, ["rev-parse", "--git-dir"])).ok) repos.push(s as Repo);
   }
   const groups = new Map<string, Repo[]>();
   for (const s of repos) {
@@ -122,7 +125,7 @@ export async function refreshRepoSpaces(app: App, opts: { spaces?: string[]; for
       if (fetched !== undefined) patchState(app, s.id, fetched ? { fetchedAt: at, error: null, errorAt: null } : { error: fetchError, errorAt: at }, {}, mode);
       const need = await needsSync(app, s, opts.force, refs, origin);
       const pending = syncPending(app, s.id);
-      if (need && !pending) scheduleSpaceSync(app, s.id);
+      if (need && !pending) scheduleSpaceSync(app, s.id, opts.userId);
       report.spaces.push({ id: s.id, fetched, synced: need && !pending, reason: pending ? "已有同步在排队" : need ? "索引落后" : "没有变化", ...(fetchError ? { error: fetchError } : {}) });
     }
     // Followed work branches: their overlays move with them.
@@ -229,7 +232,7 @@ function delegationOver(app: App, runId: string, at: number) {
 
 /** The hourly `repo-sync`: fetch and sync what is behind, refresh followed branches, expire overlays. */
 export async function repoSyncTick(app: App) {
-  const r = await refreshRepoSpaces(app);
+  const r = await refreshRepoSpaces(app, { userId: OWNER });
   await (await import("../../../loops/flows/signals.ts")).checkGitSignals(app);
   const x = await expireOverlays(app);
   // Branch indexes asked for lately (not followed) follow their local ref too.
@@ -342,7 +345,7 @@ export function notifyCodeChange(app: App, input: { space?: string; repo?: strin
   const spaces = spacesForNotice(app, input);
   const branch = input.branch?.replace(/^refs\/heads\//, "");
   if (spaces.length)
-    void refreshRepoSpaces(app, { spaces, branch }).catch((e) => console.warn(`[omem] 处理代码变更通知失败：${(e as Error).message}`));
+    void refreshRepoSpaces(app, { userId: OWNER, spaces, branch }).catch((e) => console.warn(`[omem] 处理代码变更通知失败：${(e as Error).message}`));
   return { spaces, queued: spaces.length > 0 };
 }
 

@@ -3,7 +3,8 @@ import type { Execution } from "../../../kernel/agent/execution.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx, tx } from "../../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
-import { getThread } from "../../../kernel/agent/session/threads.ts";
+import { createThread, getThread } from "../../../kernel/agent/session/threads.ts";
+import { turnSpaceFor } from "../../../core/users.ts";
 import type { Run } from "../../../kernel/agent/run/runs.ts";
 import { createRun, getRun, runUser, setRunOutput, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
 import { refreshWork, workForChild } from "../../../context/work/agent-work.ts";
@@ -24,6 +25,8 @@ import { anchorAnswer } from "../../../context/sources/links/cite-anchors.ts";
 export type CodeChain = {
   /** Ask run that started the delegation; rounds of one request share it. */
   askRunId: string;
+  /** The coordinating run belongs to another user. This work reports in its own private thread. */
+  separate?: boolean;
   /** Conversation the original request came from (the assistant reports here). */
   conversationId: string;
   /** Feishu thread key (chatId or chatId#topic) the progress message belongs to. */
@@ -42,16 +45,42 @@ export type CodeChain = {
   maxRounds?: number;
 };
 
+/** Keep the work and its checkout, without sending a member's result back into another user's thread. */
+function separateChain(app: App, r: Run, existing?: CodeChain) {
+  if (r.kind !== "code") return null;
+  return withinTx(app.db, () => {
+    const rootId = existing?.rounds[0] ?? r.id;
+    const root = getRun(app, rootId);
+    const previous = (root.output.codeChain as CodeChain | undefined) ?? existing;
+    const userId = runUser(app, r.id);
+    const rounds = previous?.rounds ?? [root.id];
+    if (rounds.some(id => runUser(app, id) !== userId)) return null;
+    if (previous?.separate) return previous;
+    const thread = createThread(app, { spaceId: turnSpaceFor(app, userId, root.spaceId!), userId, channel: "web", title: root.title });
+    const chain: CodeChain = {
+      round: 1, rounds, lastCodeRunId: root.id, awaitingUser: false, ...previous,
+      separate: true, askRunId: root.id, conversationId: thread.id, larkKey: null, larkMessageId: null,
+    };
+    saveCodeChain(app, chain, ...rounds);
+    return chain;
+  });
+}
+
 /** Load the chain a coding run belongs to, building the first round from its parent ask. */
 export function codeChainFor(app: App, run: Run): CodeChain | null {
   const existing = (run.output as { codeChain?: CodeChain } | null)?.codeChain;
-  if (existing) return existing;
+  if (existing) {
+    const user = runUser(app, run.id);
+    if (runUser(app, existing.rounds[0]) !== user) return null;
+    return runUser(app, existing.askRunId) === user ? existing : separateChain(app, run, existing);
+  }
   if (!run.parentId) return null;
   const parent = one<{ input: string; output: string | null }>(app.db, "select input, output from runs where id = ?", run.parentId);
   if (!parent) return null;
   const conversationId = (JSON.parse(parent.input) as { conversationId?: string }).conversationId ?? (run.input.longTaskId ? longTaskForRun(app, run.id)?.threadId : undefined);
   const prev = parent.output ? (JSON.parse(parent.output) as { codeChain?: CodeChain }).codeChain : undefined;
   if (!conversationId && !prev) return null;
+  if (runUser(app, run.id) !== runUser(app, run.parentId)) return separateChain(app, run);
   const larkKey = prev?.larkKey ?? (() => {
     const t = getThread(app, conversationId ?? "");
     return t?.channel === "lark" || t?.channel.startsWith("lark:") ? (t.settings.lastTopicId && t.key ? `${t.key.split("#")[0]}#${t.settings.lastTopicId}` : t.key ?? null) : null;
@@ -185,14 +214,16 @@ export function setChainAwaitingUser(app: App, chain: CodeChain, waiting: boolea
 /** Coding runs of one chain in order. */
 export function codeChainRounds(app: App, askRunId: string): Run[] {
   const bound = one<{ rounds: string | null }>(app.db, `select json_extract(output,'$.codeChain.rounds') rounds
-    from runs where id=? and kind='code' and json_extract(input,'$.longTaskId') is not null`, askRunId);
+    from runs where id=? and kind='code' and json_extract(output,'$.codeChain.askRunId')=id`, askRunId);
   if (bound?.rounds) return (JSON.parse(bound.rounds) as string[]).map(id => getRun(app, id));
   const out: Run[] = [];
+  const userId = runUser(app, askRunId);
   const walk = (id: string, seen: Set<string>) => {
     if (seen.has(id)) return;
     seen.add(id);
     for (const c of all<{ id: string }>(app.db, "select id from runs where parent_id = ? order by created_at", id)) {
       const r = getRun(app, c.id);
+      if (r.kind === "code" && runUser(app, r.id) !== userId) continue;
       if (r.kind === "code") out.push(r);
       walk(c.id, seen);
     }
@@ -207,7 +238,7 @@ export function settleCodeChain(app: App, runId: string) {
   if (!before.output.codeChain || !["done", "failed", "cancelled"].includes(before.status)) return;
   tx(app.db, () => {
     const r = getRun(app, runId);
-    const chain = (r.output.codeChain as CodeChain | undefined);
+    const chain = codeChainFor(app, r);
     if (!chain || chain.lastCodeRunId !== r.id || !["done", "failed", "cancelled"].includes(r.status)) return;
     // The design waits to be confirmed (designs/work.ts): the confirmation is the next step, asked already; nothing to hand off.
     if (r.status === "done" && r.output.verdict === "awaiting-design") return;
@@ -298,7 +329,10 @@ function stopText(app: App, rootId: string, r: Run): string {
 
 /** The ask run that already takes the assistant's turn for this work (queued or running), if any. */
 function assistantTurnFor(app: App, rootId: string) {
-  return one<{ id: string; status: string }>(app.db, "select id, status from runs where kind = 'ask' and status in ('queued', 'running') and json_extract(input, '$.handoff.workId') = ? order by created_at desc limit 1", rootId);
+  const waiting = all<{ id: string; status: string }>(app.db, "select id, status from runs where kind = 'ask' and status in ('queued', 'running') and json_extract(input, '$.handoff.workId') = ? order by created_at desc", rootId);
+  if (!waiting.length) return;
+  const userId = runUser(app, rootId);
+  return waiting.find(turn => runUser(app, turn.id) === userId);
 }
 
 /**
@@ -307,6 +341,7 @@ function assistantTurnFor(app: App, rootId: string) {
  * and cards all go there; the Feishu progress card stays where it was posted.
  */
 export function reportConversation(app: App, chain: CodeChain, r?: Run) {
+  if (chain.separate) return chain.conversationId;
   // The owner carried the work on elsewhere (agents/home.ts; older chains kept it as codeReportTo).
   const home = chain.askRunId ? homeOf(app, chain.askRunId) : null;
   if (home && home.movedAt !== undefined) return home.conversationId;
@@ -443,7 +478,7 @@ export function wakeAssistantForTasks(app: App, rootId: string): string | null {
     const last = one<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc limit 1", rootId, rootId);
     if (!last) return null;
     const r = getRun(app, last.id);
-    const chain = r.output.codeChain as CodeChain | undefined;
+    const chain = r.output.codeChain ? codeChainFor(app, r) : null;
     if (!chain || !listTasks(app, rootId).some(t => t.state === "assistant")) return null;
     // Each transition to "assistant" has already notified the supervisor, including the question id.
     if (longTaskForRun(app, rootId) || assistantTurnFor(app, rootId)) return null;
@@ -458,7 +493,7 @@ export function wakeAssistantForTasks(app: App, rootId: string): string | null {
       title: "编码交办：修改项等助手处理",
       input: { conversationId, messageIds: [messageId], handoff: { kind: "code-tasks", runId: r.id, workId: rootId }, denyTools: CODE_HANDOFF_DENY },
       lane: conversationId,
-      parentId: chain.askRunId,
+      parentId: chain.askRunId, userId: runUser(app, r.id),
     }).id;
   });
 }
@@ -471,7 +506,7 @@ export function wakeAssistantForTasks(app: App, rootId: string): string | null {
  */
 function wakeAssistantForCodeResult(app: App, runId: string) {
   const r = getRun(app, runId);
-  const chain = r.output.codeChain as CodeChain | undefined;
+  const chain = r.output.codeChain ? codeChainFor(app, r) : null;
   const messageId = r.output.codeResultMessageId as string | undefined;
   if (!chain && !r.output.codeResultHandedOff && ["done", "failed", "cancelled"].includes(r.status)) {
     if (signalCodeWork(app, runId, `编码轮结束：${r.status}，${r.output.verdict ?? r.error ?? ""}`))
@@ -505,7 +540,7 @@ function wakeAssistantForCodeResult(app: App, runId: string) {
   }
   const handoff = { kind: "code", runId, workId: rootId };
   // An unstarted turn takes the result too: one turn, which now also reports.
-  if (waiting?.status === "queued") {
+  if (waiting?.status === "queued" && getRun(app, waiting.id).lane === conversationId) {
     const q = getRun(app, waiting.id);
     const ids = ((q.input.messageIds as string[] | undefined) ?? []).filter(id =>
       !one(app.db, "select 1 from messages where id=? and json_extract(meta,'$.codeQuestionWake') is not null", id));
@@ -517,7 +552,7 @@ function wakeAssistantForCodeResult(app: App, runId: string) {
     title: `编码交办第 ${chain.round} 轮结束：${r.status}${r.output.verdict ? `（${r.output.verdict}）` : ""}`,
     input: { conversationId, messageIds: [movedMessageId], handoff, denyTools: CODE_HANDOFF_DENY },
     lane: conversationId,
-    parentId: chain.askRunId,
+    parentId: chain.askRunId, userId: runUser(app, r.id),
   });
 }
 

@@ -1,10 +1,13 @@
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
-import { HttpError, newId, now, truncate } from "../../core/util.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
+import { HttpError, newId, now, stableJson, truncate } from "../../core/util.ts";
 import { customizeRole, isBuiltinRole, saveRoleOverride, updateRoleMeta } from "../agent/prompt/builtin-roles.ts";
 import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill, listSkills, saveAgentSpec, saveSkill, setSkillStatus, skillEditedByOwner, skillHeld, skillWriter, spaceSkillNames } from "../agent/prompt/specs.ts";
-import { deletePersonalSkill, findPersonalSkill } from "../../context/skills/personal-skills.ts";
+import { deletePersonalSkill, findPersonalSkill, mayOwnSkills, personalSkillVersion, teamHasName } from "../../context/skills/personal-skills.ts";
+import { registerAskAction } from "../asks/handlers.ts";
+import { decisionMakers } from "../identity/decisions.ts";
+import { authorizeShare, checkShare, closeShareReview, remindShareReview, SHARE_ALL, shareDecision, shareWhere } from "./share-review.ts";
 import { findSpace, updateSpace } from "../../core/spaces.ts";
 import { fileHistory } from "../../core/git.ts";
 import { notify } from "../asks/notify.ts";
@@ -40,13 +43,14 @@ export const proposalContent = {
     from: z.string().min(1), source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
     description: z.string().trim().min(1), body: z.string().trim().min(1), references: z.record(z.string().regex(/^references\/.+\.md$/), z.string()).default({}),
     to: z.string().min(1), note: z.string().trim().max(500).default(""),
+    sourceVersion: z.string().optional(),
   }),
 };
 export type ProposalKind = keyof typeof proposalContent;
 export type SkillShare = z.infer<typeof proposalContent.share>;
-export const SHARE_ALL = "*";
-/** Where a shared skill goes, in words. */
-export const shareWhere = (app: App, to: string) => (to === SHARE_ALL ? "全库" : `空间「${findSpace(app, to)?.name ?? to}」`);
+// JSONB can reorder the fields. A private edit alone doesn't change the team's decision.
+const offeredVersion = ({ sourceVersion: _, ...offer }: SkillShare) => contentVersion(stableJson(offer));
+export { SHARE_ALL, shareWhere };
 /** What whoever adopts a shared skill may change first: its name, its text, where it goes. */
 export const shareChange = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/), description: z.string().trim().min(1), body: z.string().trim().min(1), to: z.string().min(1) }).partial();
 
@@ -58,10 +62,18 @@ export function createProposal(app: App, input: { target: string; kind: Proposal
   if (!profileExists(app, input.target)) throw new HttpError(404, `没有 Agent 档案或内置角色 ${input.target}`);
   const content = proposalContent[input.kind].parse(input.content);
   // Said 不要 to this change of this profile before, and it reads the same (items/choices.ts): not proposed again.
-  const said = mayPropose(app, OWNER, "profile", proposalTarget(input), contentVersion(JSON.stringify(content)));
-  if (!said.ok) throw new HttpError(409, `${said.why}：同样的改动不再提，内容变了才可以再提`);
-  // One pending proposal per target and title: a later review refines it instead of piling up.
-  const same = one<{ id: string }>(app.db, "select id from profile_proposals where target = ? and kind = ? and title = ? and status = 'pending'", input.target, input.kind, input.title);
+  const share = input.kind === "share" ? proposalContent.share.parse(content) : null;
+  const reviewers = share ? decisionMakers(app, shareDecision(share.to)) : [OWNER];
+  for (const userId of reviewers) {
+    const said = mayPropose(app, userId, "profile", proposalTarget(input), share ? offeredVersion(share) : contentVersion(JSON.stringify(content)));
+    if (!said.ok) throw new HttpError(409, `${said.why}：同样的改动不再提，内容变了才可以再提`);
+  }
+  // Names and titles need not be unique. A new offer only replaces the same person's earlier version.
+  const pending = all<{ id: string; body: string }>(app.db, "select id,body from profile_proposals where target=? and kind=? and title=? and status='pending'", input.target, input.kind, input.title);
+  const same = share ? pending.find(p => {
+    const prior = proposalContent.share.safeParse(JSON.parse(p.body));
+    return prior.success && prior.data.from === share.from && prior.data.source === share.source && prior.data.to === share.to && prior.data.name === share.name;
+  }) : pending[0];
   const id = same?.id ?? newId("pp");
   run(
     app.db,
@@ -81,23 +93,33 @@ export function createProposal(app: App, input: { target: string; kind: Proposal
 
 type Row = { id: string; target: string; kind: ProposalKind; body: string; status: string };
 
-export function applyProposal(app: App, id: string, by = "owner", change?: z.infer<typeof shareChange>) {
+registerAskAction("skill-share", (app, ask, ctx) => {
+  if (!ask.answeredBy || typeof ctx.shareProposal !== "string" || (ask.choice !== 0 && ask.choice !== 1))
+    throw new HttpError(400, "请选择采纳或不采纳");
+  if (ask.choice === 0) applyProposal(app, ctx.shareProposal, ask.answeredBy, undefined, ask.id);
+  else rejectProposal(app, ctx.shareProposal, ask.answeredBy, undefined, ask.id);
+  return ask.choice === 0 ? "已采纳，已通知提议人" : "未采纳，个人技能保持原样";
+});
+
+export function applyProposal(app: App, id: string, by = "owner", change?: z.infer<typeof shareChange>, askId?: string) {
   const p = one<Row>(app.db, "select id, target, kind, body, status from profile_proposals where id = ?", id);
   if (!p) throw new HttpError(404, "建议不存在");
   if (p.status !== "pending") throw new HttpError(409, "这条建议已经处理过");
   let content = JSON.parse(p.body);
-  if (p.kind === "share" && change && Object.values(change).some((v) => v !== undefined)) {
-    // Adopted with a change of name, text or place: what was adopted is what the proposal keeps.
-    content = proposalContent.share.parse({ ...content, ...Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined)) });
-    run(app.db, "update profile_proposals set body = ? where id = ?", JSON.stringify(content), id);
+  if (askId && p.kind !== "share") throw new HttpError(409, "技能提议不匹配");
+  if (p.kind === "share") {
+    authorizeShare(app, id, proposalContent.share.parse(content), by, askId);
+    const edits = shareChange.parse(change ?? {});
+    content = proposalContent.share.parse({ ...content, ...Object.fromEntries(Object.entries(edits).filter(([, v]) => v !== undefined)) });
   }
-  applyProposalContent(app, p.target, p.kind, content, p.id);
-  run(app.db, "update profile_proposals set status = 'applied', resolved_at = ?, resolved_by = ? where id = ?", now(), by, id);
+  applyProposalContent(app, p.target, p.kind, content, p.id, by);
+  run(app.db, "update profile_proposals set body=?, status='applied', resolved_at=?, resolved_by=? where id=?", JSON.stringify(content), now(), by, id);
+  if (p.kind === "share" && !askId) closeShareReview(app, id, "技能已采纳");
   return { ok: true };
 }
 
 /** Put a proposal's content into use on its profile: as it was proposed, or the version of it the owner asked for (evolution.ts reviseProposal). */
-export function applyProposalContent(app: App, target: string, kind: ProposalKind, content: unknown, adopted?: string) {
+export function applyProposalContent(app: App, target: string, kind: ProposalKind, content: unknown, adopted?: string, by?: string) {
   const role = isBuiltinRole(target);
   if (kind === "prompt") {
     const { prompt } = proposalContent.prompt.parse(content);
@@ -114,13 +136,18 @@ export function applyProposalContent(app: App, target: string, kind: ProposalKin
     if (s.from && adopted) notify(app, { userId: s.from, title: `你对团队技能「${s.name}」提的改动被采纳了`, body: "新的做法已经生效。", urgency: "later" });
   } else if (kind === "share") {
     const s = proposalContent.share.parse(content);
+    if (!by || !decisionMakers(app, shareDecision(s.to)).includes(by)) throw new HttpError(403, "你不能决定这个目标的团队技能");
+    checkShare(app, s);
+    if (!mayOwnSkills(app, s.from)) throw new HttpError(403, "提议人已经不能使用个人技能");
+    const original = findPersonalSkill(app, s.from, s.source);
+    if (!original || personalSkillVersion(app, original) !== s.sourceVersion)
+      throw new HttpError(409, "个人技能已更改或无法确认原版本，请提议人重新提交");
+    if (teamHasName(app, s.name)) throw new HttpError(409, `团队里已经有名为 ${s.name} 的技能或分组，请换个名字`);
     const space = s.to === SHARE_ALL ? null : findSpace(app, s.to);
-    if (s.to !== SHARE_ALL && (!space || space.kind === "personal")) throw new HttpError(400, `没有可以放的空间 ${s.to}：换成一个团队空间，或 ${SHARE_ALL}（全库）`);
-    if (findSkill(app, s.name)) throw new HttpError(409, `团队里已经有名为 ${s.name} 的技能：换一个名字再采纳`);
     saveSkill(app, { name: s.name, description: s.description, body: s.body, files: s.references, status: "active", ...(adopted ? { adopted } : {}) }, "user");
     if (space && !spaceSkillNames(space.settings).includes(s.name)) updateSpace(app, space.id, { settings: { ...space.settings, skills: [...spaceSkillNames(space.settings), s.name] } });
     // One copy: the person's own goes once the team has it.
-    if (findPersonalSkill(app, s.from, s.source)) deletePersonalSkill(app, s.from, s.source, "user");
+    deletePersonalSkill(app, s.from, s.source, "user");
     if (adopted) notify(app, { userId: s.from, title: `你提给团队的技能「${s.name}」被采纳了`, body: `现在是${shareWhere(app, s.to)}的技能，你自己那份已经收掉；以后想改它的做法，照常和助手说。`, urgency: "later" });
   } else {
     const s = proposalContent.settings.parse(content);
@@ -143,19 +170,23 @@ export function applyProposalContent(app: App, target: string, kind: ProposalKin
   }
 }
 
-export function rejectProposal(app: App, id: string, by = "owner", reason?: string) {
+export function rejectProposal(app: App, id: string, by = "owner", reason?: string, askId?: string) {
+  const p = one<{ target: string; kind: string; title: string; body: string }>(app.db, "select target, kind, title, body from profile_proposals where id = ?", id);
+  if (!p || (askId && p.kind !== "share")) throw new HttpError(404, "没有这条建议");
+  if (p.kind === "share") authorizeShare(app, id, proposalContent.share.parse(JSON.parse(p.body)), by, askId);
   const r = run(app.db, "update profile_proposals set status = 'rejected', resolved_at = ?, resolved_by = ? where id = ? and status = 'pending'", now(), by, id);
   if (!r.changes) throw new HttpError(404, "没有待处理的这条建议");
-  const p = one<{ target: string; kind: string; title: string; body: string }>(app.db, "select target, kind, title, body from profile_proposals where id = ?", id)!;
-  recordChoice(app, { userId: OWNER, kind: "profile", target: proposalTarget(p), version: contentVersion(p.body), choice: "drop", via: by === "owner" ? "web" : by });
+  const version = p.kind === "share" ? offeredVersion(proposalContent.share.parse(JSON.parse(p.body))) : contentVersion(p.body);
+  recordChoice(app, { userId: p.kind === "share" ? by : OWNER, kind: "profile", target: proposalTarget(p), version, choice: "drop", via: askId ? "ask" : by === "owner" || p.kind === "share" ? "web" : by });
   if (p.kind === "skill") {
     const s = proposalContent.skill.safeParse(JSON.parse(p.body));
     if (s.success && s.data.from) notify(app, { userId: s.data.from, title: `你对团队技能「${s.data.name}」提的改动没有被采纳`, body: reason?.trim() ? `${userName(app, OWNER)}说：${reason.trim()}` : "技能保持原样。", urgency: "later" });
   }
   if (p.kind === "share") {
+    if (!askId) closeShareReview(app, id, "提议未采纳");
     // The person who offered it hears what became of it; their own skill stays theirs.
     const s = proposalContent.share.safeParse(JSON.parse(p.body));
-    if (s.success) notify(app, { userId: s.data.from, title: `你提给团队的技能「${s.data.name}」没有被采纳`, body: [reason?.trim() && `${userName(app, OWNER)}说：${reason.trim()}`, "它还是你自己的技能，照常能用；内容改过之后可以再提。"].filter(Boolean).join("\n"), urgency: "later" });
+    if (s.success) notify(app, { userId: s.data.from, title: `你提给团队的技能「${s.data.name}」没有被采纳`, body: [reason?.trim() && `${userName(app, by)}说：${reason.trim()}`, "它还是你自己的技能，照常能用；内容改过之后可以再提。"].filter(Boolean).join("\n"), urgency: "later" });
   }
   return { ok: true };
 }
@@ -381,20 +412,25 @@ export async function expireProposals(app: App, at = Date.now()) {
   const keepSkill = `and not (kind = 'skill' and
     (select count(*) from replay_effects e where e.target_kind = 'skill' and e.target_id = 'proposal:' || profile_proposals.id and e.effect = 'helped' and e.status = 'applied') between 1 and ?)`;
   const keepBelow = app.config.replay.skills.adoptAfter === 0 ? 2147483647 : app.config.replay.skills.adoptAfter - 1;
-  const expired = run(app.db, `update profile_proposals set status = 'expired', resolved_at = ?, resolved_by = 'system' where status = 'pending' and created_at < ? and expiry_notice_at <= ? ${keepSkill}`, new Date(at).toISOString(), cutoff, told, keepBelow).changes;
+  const stamp = new Date(at).toISOString();
+  const expired = withinTx(app.db, () => {
+    const count = run(app.db, `update profile_proposals set status = 'expired', resolved_at = ?, resolved_by = 'system' where status = 'pending' and created_at < ? and expiry_notice_at <= ? ${keepSkill}`, stamp, cutoff, told, keepBelow).changes;
+    if (count) for (const p of all<{ id: string }>(app.db, "select id from profile_proposals where kind='share' and status='expired' and resolved_at=?", stamp))
+      closeShareReview(app, p.id, "提议已到期");
+    return count;
+  });
   // Announced now: two days from now at the earliest.
   const expiresOn = (created: string) => new Date(Math.max(Date.parse(proposalExpiresAt(created)), at + PROPOSAL_NOTICE_DAYS * 86400_000)).toISOString().slice(0, 10);
-  const due = all<{ id: string; target: string; kind: string; title: string; created_at: string }>(
+  const upcoming = all<{ id: string; target: string; kind: string; title: string; created_at: string }>(
     app.db,
     `select id, target, kind, title, created_at from profile_proposals where status = 'pending' and created_at < ? and expiry_notice_at is null ${keepSkill} order by target, created_at`,
     soon, keepBelow,
   );
-  // With 今天 on, the morning card lists them with the day each expires (items/today.ts profilePart).
+  const due = upcoming.filter(p => p.kind !== "share");
+  // A team's decisions never go in the instance owner's morning card.
+  for (const d of upcoming) if (d.kind === "share") remindShareReview(app, d.id, d.title, expiresOn(d.created_at));
   const { todayOn } = await import("../../context/items/today-time.ts");
-  if (due.length && todayOn(app)) {
-    const stamp = new Date(at).toISOString();
-    for (const d of due) run(app.db, "update profile_proposals set expiry_notice_at = ? where id = ?", stamp, d.id);
-  } else if (due.length) {
+  if (due.length && !todayOn(app)) {
     const { notify } = await import("../asks/notify.ts");
     const label: Record<string, string> = { prompt: "提示词", skill: "技能", settings: "设置" };
     const targets = [...new Set(due.map((d) => d.target))];
@@ -409,8 +445,7 @@ export async function expireProposals(app: App, at = Date.now()) {
       link: `#/agents?tab=agents&${targets.length === 1 ? `${isBuiltinRole(targets[0]) ? "role" : "name"}=${encodeURIComponent(targets[0])}` : ""}`,
       urgency: "later",
     });
-    const stamp = new Date(at).toISOString();
-    for (const d of due) run(app.db, "update profile_proposals set expiry_notice_at = ? where id = ?", stamp, d.id);
   }
-  return { expired, noticed: due.length };
+  for (const d of upcoming) run(app.db, "update profile_proposals set expiry_notice_at = ? where id = ? and status = 'pending'", stamp, d.id);
+  return { expired, noticed: upcoming.length };
 }

@@ -1,0 +1,100 @@
+import { createAsk, lapseAsk } from "../asks/asks.ts";
+import type { SkillShare } from "./proposals.ts";
+import type { App } from "../../core/app.ts";
+import { one } from "../../core/db.ts";
+import { notify } from "../asks/notify.ts";
+import { findSpace } from "../../core/spaces.ts";
+import { accessibleSpaces, activeUser, findUser, userName } from "../../core/users.ts";
+import { HttpError, sha256, stableJson } from "../../core/util.ts";
+import { addressedTo, requireAnswerer, type AnswerPolicy } from "../asks/recipients.ts";
+import { decisionMakers, type Decision } from "../identity/decisions.ts";
+
+export const SHARE_ALL = "*";
+export const shareWhere = (app: App, to: string) => to === SHARE_ALL ? "全库" : `空间「${findSpace(app, to)?.name ?? to}」`;
+export const shareDecision = (to: string): Decision => to === SHARE_ALL ? { action: "agents.manage" } : { action: "space.manage", spaceId: to };
+
+export function checkShareTarget(app: App, userId: string, to: string) {
+  if (!activeUser(findUser(app, userId))) throw new HttpError(403, "提议人已停用");
+  if (to === SHARE_ALL) return;
+  const space = findSpace(app, to);
+  const readable = accessibleSpaces(app, userId);
+  if (!space || space.kind === "personal" || space.kind === "worktree" || (readable && !readable.includes(to)))
+    throw new HttpError(400, `没有可以提过去的空间 ${to}。填你能读的团队空间的 id，或 all（全库）`);
+}
+
+export function shareRefsOutside(app: App, text: string, to: string): string[] {
+  const bad: string[] = [];
+  for (const ref of new Set(text.match(/\b(?:src|mem):[A-Za-z0-9_-]+/g))) {
+    const [kind, id] = ref.split(":");
+    const idOfSpace = one<{ space_id: string }>(app.db, kind === "src" ? "select space_id from sources where id = ?" : "select space_id from memories where id = ?", id)?.space_id;
+    const space = idOfSpace && findSpace(app, idOfSpace);
+    if (!space || space.kind === "personal" || space.kind === "worktree" || (to !== SHARE_ALL && space.id !== to)) bad.push(ref);
+  }
+  return bad;
+}
+
+/** Recheck the final text, including changes made in the adoption dialog. */
+export function checkShare(app: App, s: SkillShare) {
+  checkShareTarget(app, s.from, s.to);
+  const outside = shareRefsOutside(app, [s.description, s.body, ...Object.values(s.references), s.note].join("\n"), s.to);
+  if (outside.length) throw new HttpError(400, `技能引用了${shareWhere(app, s.to)}读不到的材料或记忆：${outside.slice(0, 8).join("、")}。去掉这些引用，或换成那里读得到的`);
+}
+
+// The card must show the literal version offered, including Markdown files, without rendering links or images.
+function literal(text: string) {
+  const width = (text.match(/~+/g) ?? []).reduce((n, s) => Math.max(n, s.length + 1), 3);
+  const fence = "~".repeat(width);
+  return [fence, text, fence].join("\n");
+}
+
+type Review = { id: string; context: string; user_id: string };
+function pendingReview(app: App, proposal: string) {
+  return one<Review>(app.db, "select id,context,user_id from asks where status='pending' and json_extract(context,'$.shareProposal')=?", proposal);
+}
+
+export function canReviewShare(app: App, proposal: string, to: string, userId: string) {
+  const review = pendingReview(app, proposal);
+  return review ? addressedTo(app, review, userId) : decisionMakers(app, shareDecision(to)).includes(userId);
+}
+
+export function closeShareReview(app: App, proposal: string, reason: string) {
+  const previous = pendingReview(app, proposal);
+  if (previous) lapseAsk(app, previous.id, reason);
+}
+
+export function remindShareReview(app: App, proposal: string, title: string, expires: string) {
+  const review = pendingReview(app, proposal);
+  if (!review) return;
+  const { decision, users } = JSON.parse(review.context).answerPolicy as AnswerPolicy;
+  for (const userId of decisionMakers(app, decision)) {
+    if (users.includes(userId)) notify(app, { userId, askId: review.id, title: "技能提议即将到期",
+      body: `${title}。请在 ${expires} 前决定是否采纳。`, link: `#/ui/${review.id}`, urgency: "later" });
+  }
+}
+
+export function requestShareReview(app: App, proposal: string, s: SkillShare) {
+  closeShareReview(app, proposal, "提议人重新提交了技能");
+  const title = `${userName(app, s.from)} 想把自己的技能「${s.name}」提给${shareWhere(app, s.to)}`;
+  const question = [title, literal([s.description, s.note].filter(Boolean).join("\n")), "技能正文", literal(s.body),
+    ...Object.entries(s.references).map(([path, text]) => literal(path + "\n\n" + text)),
+    "采纳后，这个版本会成为团队技能，提议人原来的个人副本会收掉。"].join("\n\n");
+  const ask = createAsk(app, {
+    runId: null, conversationId: null, decision: shareDecision(s.to), question,
+    options: [{ label: "采纳" }, { label: "不采纳" }], allowText: false,
+    context: { handler: "skill-share", shareProposal: proposal, shareVersion: sha256(stableJson(s)), noCard: true },
+  });
+  for (const userId of ask.answerers!) notify(app, { userId, askId: ask.id, title, link: `#/ui/${ask.id}`,
+    body: "打开提议查看团队版全文和附带的说明，再决定是否采纳。", urgency: "later" });
+}
+
+/** The evolution page and a saved card must agree on both the recipient and the version. */
+export function authorizeShare(app: App, proposal: string, s: SkillShare, by: string, askId?: string) {
+  const review = pendingReview(app, proposal);
+  if ((s.sourceVersion && !review) || (askId && review?.id !== askId)) throw new HttpError(409, "技能提议已更新，请打开新提议");
+  if (review) {
+    const context = JSON.parse(review.context);
+    requireAnswerer(app, context, by);
+    if (context.shareVersion !== sha256(stableJson(s))) throw new HttpError(409, "技能提议内容已变，请重新提交");
+  }
+  if (!decisionMakers(app, shareDecision(s.to)).includes(by)) throw new HttpError(403, "你不能决定这份技能提议");
+}

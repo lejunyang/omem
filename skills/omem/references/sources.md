@@ -42,7 +42,9 @@
 
 ### 复核标注（仅 note-reviewer）
 
-`review_notes(verdicts: [{ note_id, verdict, reason, note? }])` 一次提交逐条结论：`keep` 保留为 reviewed，给了 `note` 就替换标注文字；`reject` 撤回；`unsure` 保持 pending，写清拿不准的原因，交给本人，不再自动排这条。三者都记录复核时间、后端与模型、理由。只处理本次可写空间里 Agent 写的 pending 标注，本人标的和非 pending 的跳过；未提交结论的仍会再排。这个工具只给 note-reviewer，不随 curate 分组授权。
+`review_notes(verdicts: [{ note_id, verdict, reason, note? }])` 一次提交逐条结论。`keep` 保留为 reviewed，给了 `note` 就替换标注文字。`reject` 撤回。`unsure` 保持 pending，写清拿不准的原因，交给本人，不再自动排这条。三者都记录复核时间、后端与模型、理由。
+
+只处理本次可写空间里的待复核标注。提交时逐条检查材料权限。已删除或无权读取的材料、本人标的和非 pending 的标注都会跳过。没有提交结论的仍会再排。这个工具只给 note-reviewer，不随 curate 分组授权。
 
 ## 保存与整理材料
 
@@ -51,7 +53,9 @@
 - 本人对话在工作线下新建工作文件时，省略 `item` 也会在线的时间线留下文件引用。
 - `write_file(path, content, mode?, expires?, process?, item?, rule?)`：写工作文件（材料 `work/<path>`）——长任务的当前成果、定时任务逐天累积的周报素材。`mode: "append"` 追加；`expires` 设过期（`30d`、日期，`never` 永久）；`process` 说它是成果（`false`，照常进检索）还是过程记录（`true`：一次查数的明细、扫过的清单、导出、逐日采集；能按 id 和路径打开、能被引用，不进普通检索，默认最后一次写入 30 天后过期，被页面、记忆、口径条目或开着的事项引用的不过期），不传时 `数据/查数/`、`数据/采集/` 和按日期命名的大文件（5 万字以上）算过程记录；口径条目 `数据/口径/<系统>/<对象>.md` 和 `数据/数据源目录.md` 只能整份替换，同一个对象（不分大小写、库名前缀、别名）只能有一份，写法见技能 data-sources；`item` / `rule` 挂到事项或规则上。放在哪个空间：给了 `space` 放那里；挂事项时放事项所在空间；在本人个人空间里为某个业务空间的事项、会话、绑定的群或规则工作时，自动放进那个业务空间（结果里会说明）；要留在个人空间就明确写 `space`。解决过的问题写成案例页：`write_page(kind: "case", page: "cases/<主题>")`。
 - `move_file(source, path?, space?, why)`：把工作文件挪到别的路径或空间（整理散落的文件时用，数据相关的放法见技能 data-sources）；id 不变，`src:` 引用照样能打开。要有原来和目标空间的编辑权。
-- `digest_sources` 整理存量材料：`parallel`（同时几批）、`batch`（每批几份）、`chars`（精读每批附多少字正文）；`after`（等另一个整理任务做完再开始，如先分级再精读）；`action: "pace"` 调整已有任务。
+- **`digest_sources`** 一次整理一个空间的存量材料。整理整个项目只填 `space` 限定范围。用户明确要求筛选材料标题时才填 `title_contains`。
+  - **任务归属** 只能查看和控制自己发起的任务。`after` 也只能填自己的任务号，例如等分级完成再精读。每批只读当前仍可见的材料。
+  - **速度** 用 `parallel` 控制同时运行的批数，`batch` 控制每批份数，`chars` 控制每批精读正文的字数。用 `action: "pace"` 调整已有任务。
 
 ## 整理结果与画像
 

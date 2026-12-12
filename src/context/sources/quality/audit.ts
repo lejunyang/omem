@@ -2,7 +2,9 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../../core/spaces.ts";
-import { OWNER, scopeFor } from "../../../core/users.ts";
+import { accessibleSpaces } from "../../../core/users.ts";
+import { hostAccount, requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
+import { runReadScope, runSpaceLimit, runUser } from "../../../kernel/identity/run-subjects.ts";
 import { json, newId, now, truncate } from "../../../core/util.ts";
 import { createRun, registerHandler, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../../loops/coding/tasks/stage-results.ts";
@@ -64,7 +66,7 @@ export type Candidate = {
 const daysAgo = (at: number, days: number) => new Date(at - days * 86400_000).toISOString();
 
 /** Pages an agent wrote lately on its own that no audit has looked at in this version (one the checker did not finish gets a second try, not a third). */
-export function auditCandidates(app: App, at = Date.now()): Candidate[] {
+export function auditCandidates(app: App, at = Date.now(), spaces: string[] | null = null): Candidate[] {
   const cfg = app.config.quality.audit;
   const rows = all<{ space_id: string; slug: string; at: string; run_id: string | null; kind: string | null; ai: string | null }>(
     app.db,
@@ -75,7 +77,7 @@ export function auditCandidates(app: App, at = Date.now()): Candidate[] {
        and (select count(*) from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict = 'unchecked') < 2`,
     daysAgo(at, cfg.lookbackDays),
   ).flatMap((r) => {
-    if (r.kind === "quality-audit") return [];
+    if (r.kind === "quality-audit" || (spaces && !spaces.includes(r.space_id))) return [];
     if (r.kind !== "wiki-write") return [{ ...r, unchecked: false }];
     // A writing run checks its page before saving; only a page whose check did not finish still needs a look.
     return r.run_id && pageChecks(app, r.space_id, r.slug).find((c) => c.runId === r.run_id)?.status === "unchecked" ? [{ ...r, unchecked: true }] : [];
@@ -236,28 +238,48 @@ export function recentAudits(app: App, limit = 60): AuditRow[] {
 
 /** What the quality page shows. */
 export function qualityOverview(app: App) {
-  return { settings: app.config.quality.audit, pipelines: pipelineStats(app), flagged: flaggedPipelines(app), recent: recentAudits(app), waiting: auditCandidates(app).length };
+  const spaces = accessibleSpaces(app, hostAccount(app).userId);
+  return { settings: app.config.quality.audit, pipelines: pipelineStats(app), flagged: flaggedPipelines(app), recent: recentAudits(app), waiting: auditCandidates(app, Date.now(), spaces).length };
 }
 
+export function auditUnderway(app: App) {
+  const { userId } = hostAccount(app);
+  return !!one(app.db, "select 1 from runs where kind='quality-audit' and status in ('queued','running') and coalesce(user_id,?)=? limit 1", userId, userId);
+}
 
-/** Queue tonight's audit when there is something to look at and none is under way. */
-export function scheduleAudit(app: App) {
+/** The installation authorizes the audit. A sampled writer is provenance, never the auditor. */
+export function scheduleAudit(app: App, caller?: string) {
   if (!app.config.quality.audit.enabled) return null;
-  if (one(app.db, "select 1 from runs where kind = 'quality-audit' and status in ('queued', 'running') limit 1")) return null;
-  if (!auditCandidates(app).length && !levelCandidates(app, Math.min(1, app.config.quality.audit.levels)).length) return null;
-  return createRun(app, { kind: "quality-audit", spaceId: "personal", title: "抽检页面与定级" });
+  const { userId, spaceId } = caller === undefined ? hostAccount(app) : requireHostAccount(app, caller);
+  if (auditUnderway(app)) return null;
+  const spaces = accessibleSpaces(app, userId);
+  if (!auditCandidates(app, Date.now(), spaces).length && !levelCandidates(app, Math.min(1, app.config.quality.audit.levels), spaces).length) return null;
+  return createRun(app, { kind: "quality-audit", userId, spaceId, title: "抽检页面与定级" });
+}
+
+// A queued or resumed check must not publish findings or queue a rewrite against a replacement page.
+function currentPage(app: App, spaceId: string, slug: string, at: string, writer: string | null) {
+  const row = one<{ at: string; actor: string; run_id: string | null }>(app.db,
+    "select at, actor, run_id from page_writes where space_id=? and slug=? order by id desc limit 1", spaceId, slug);
+  return row?.actor === "agent" && row.at === at && row.run_id === writer;
 }
 
 registerHandler("quality-audit", async (ctx: RunContext) => {
   const app = ctx.app;
+  const { userId } = requireHostAccount(app, runUser(app, ctx.run.id));
+  const spaces = runSpaceLimit(app, ctx.run.id);
   const cfg = app.config.quality.audit;
   const { picks, levels } = await stageResult(ctx, "audit/samples", "抽检样本", async () => ({
-    picks: pickSamples(auditCandidates(app), { max: cfg.max, perPipeline: cfg.perPipeline, strictMax: cfg.strictMax, flagged: new Set(flaggedPipelines(app)) }), levels: levelCandidates(app),
+    picks: pickSamples(auditCandidates(app, Date.now(), spaces), { max: cfg.max, perPipeline: cfg.perPipeline, strictMax: cfg.strictMax, flagged: new Set(flaggedPipelines(app)) }),
+    levels: levelCandidates(app, cfg.levels, spaces),
   }));
   if (!picks.length && !levels.length) return { quiet: true, summary: "没有要抽检的页面或定级" };
   const done: AuditRow[] = [];
   for (const c of picks) {
     ctx.signal.throwIfAborted();
+    requireHostAccount(app, runUser(app, ctx.run.id));
+    const scope = runReadScope(app, ctx.run.id, [c.spaceId, ...relatedIds(app, c.spaceId)]);
+    if (!scope.includes(c.spaceId) || !currentPage(app, c.spaceId, c.slug, c.writtenAt, c.runId)) continue;
     const row = await stageResult(ctx, `audit/page/${c.spaceId}/${c.slug}`, `《${c.slug}》抽检`, async () => {
       let page;
       try {
@@ -266,14 +288,16 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
         return null;
       }
       ctx.event("status", { text: `抽检 ${c.spaceId}/${c.slug}（${c.pipeline} 写的；${c.why}）` });
-      const scope = [...new Set([c.spaceId, ...relatedIds(app, c.spaceId)])];
       let got: Awaited<ReturnType<typeof checkPublished>> = null;
       try {
-        got = await checkPublished(ctx, c.spaceId, { slug: page.slug, title: page.meta.title, summary: page.meta.summary ?? "", kind: page.meta.kind ?? "page", body: page.body }, scopeFor(app, OWNER, scope) ?? scope);
+        got = await checkPublished(ctx, c.spaceId, { slug: page.slug, title: page.meta.title, summary: page.meta.summary ?? "", kind: page.meta.kind ?? "page", body: page.body }, scope);
       } catch (e) {
         if (ctx.signal.aborted) throw e;
         ctx.event("status", { text: `这一页没核完：${truncate((e as Error).message, 160)}` });
       }
+      ctx.signal.throwIfAborted();
+      requireHostAccount(app, runUser(app, ctx.run.id));
+      if (!runReadScope(app, ctx.run.id, [c.spaceId]).length || !currentPage(app, c.spaceId, c.slug, c.writtenAt, c.runId)) return null;
       const v = verdictOf(got?.findings ?? null);
       const row: AuditRow = {
         id: newId("qa"), at: now(), pipeline: c.pipeline, spaceId: c.spaceId, target: page.slug, writtenAt: c.writtenAt, writerRun: c.runId, writerAi: c.ai, checkerAi: got?.ai ?? "",
@@ -292,17 +316,20 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
   const levelDone = [];
   for (const c of levels) {
     ctx.signal.throwIfAborted();
+    if (!runReadScope(app, ctx.run.id, [c.spaceId]).length) continue;
     ctx.event("status", { text: `抽检定级 ${c.spaceId}/${c.key}` });
     const checked = await stageResult(ctx, `audit/level/${c.spaceId}/${c.key}`, `《${c.key}》定级抽检`, () => auditLevel(ctx, c));
     if (checked) levelDone.push(checked);
   }
   const levelResult = { audited: levelDone.length, wrong: levelDone.filter((r) => r.verdict === "wrong").length, unchecked: levelDone.filter((r) => r.verdict === "unchecked").length };
   const fixing = cfg.fix === "off" ? [] : await stageResult(ctx, "audit/fixes", "抽检修改批次", () => sendBack(ctx, done.filter((r) => r.verdict === "wrong" || (cfg.fix === "all" && r.verdict === "style"))));
+  requireHostAccount(app, runUser(app, ctx.run.id));
   const flags = updateFlags(app);
   const text = reportText(app, done, fixing.length, flags, levelResult);
   const count = (v: Verdict) => done.filter((r) => r.verdict === v).length;
   try {
     notify(app, {
+      userId,
       title: levelResult.audited ? `抽检 ${done.length} 页、${levelResult.audited} 条定级，${count("wrong")} 页有事实问题、${levelResult.wrong} 条定级不对` : count("wrong") ? `抽检 ${done.length} 页，${count("wrong")} 页有事实问题` : `抽检 ${done.length} 页，没有事实问题`,
       body: text,
       link: "#/quality",
@@ -322,10 +349,14 @@ async function sendBack(ctx: RunContext, rows: AuditRow[]): Promise<AuditRow[]> 
   const { sendPagesBack } = await import("../../wiki/generate.ts");
   const sent: AuditRow[] = [];
   for (const spaceId of new Set(rows.map((r) => r.spaceId))) {
-    const here = rows.filter((r) => r.spaceId === spaceId);
+    const { userId } = requireHostAccount(app, runUser(app, ctx.run.id));
+    const readable = runReadScope(app, ctx.run.id, [spaceId, ...relatedIds(app, spaceId)]);
+    if (!readable.includes(spaceId)) continue;
+    const here = rows.filter(r => r.spaceId === spaceId && currentPage(app, spaceId, r.target, r.writtenAt, r.writerRun));
+    if (!here.length) continue;
     const focus = "夜间抽检在下面几页里发现了问题。你负责的是任务开头写的那一页：只改它名下列出的这些，事实以材料和代码为准，其余内容原样保留；别的页不用管。";
     try {
-      const g = sendPagesBack(app, { spaceId, pages: here.map((r) => ({ slug: r.target, findings: r.findings })), focus, parentId: ctx.run.id });
+      const g = sendPagesBack(app, { spaceId, userId, readable, pages: here.map((r) => ({ slug: r.target, findings: r.findings })), focus, parentId: ctx.run.id });
       here.forEach((r, i) => {
         r.fixRun = g.writeRuns?.[i] ?? null;
         run(app.db, "update quality_audits set fix_run = ? where id = ?", r.fixRun, r.id);

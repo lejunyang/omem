@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { all, run } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { sendItemDigests, sweepItems } from "../../../src/kernel/agent/jobs.ts";
 import { createRun, getRun, listRuns, runUser } from "../../../src/kernel/agent/run/runs.ts";
@@ -101,6 +101,7 @@ describe("items close themselves", () => {
     const r = await sweepItems(app);
     expect(r.settle).toBeTruthy();
     const settle = listRuns(app, { kind: "item-settle" })[0];
+    expect(one(app.db, "select user_id from runs where id=?", settle.id)).toEqual({ user_id: "owner" });
     expect(settle.input.task).toMatch(/回归也过了.*src:/s);
 
     // A DONE reaction closes another item without a model.
@@ -149,6 +150,7 @@ describe("items close themselves", () => {
     // The sweep hands them to the item-keeper in one run; nothing is sent to the owner.
     const r = await sweepItems(app);
     const settle = listRuns(app, { kind: "item-settle" }).find((x) => x.id === r.settle)!;
+    expect(one(app.db, "select user_id from runs where id=?", settle.id)).toEqual({ user_id: "owner" });
     expect(settle.input.expiring).toEqual(expect.arrayContaining([drop.id, later.id, alive.id]));
     expect(all(app.db, "select 1 from notifications")).toHaveLength(0);
     expect(all(app.db, "select 1 from asks")).toHaveLength(0);

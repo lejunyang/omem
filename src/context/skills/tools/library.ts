@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { OWNER, scopeFor, userName, nameForOthers } from "../../../core/users.ts";
+import { OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { mayOwnSkills, listPersonalSkills, findPersonalSkill, readPersonalSkillFile } from "../personal-skills.ts";
 import { skillsOutsideScope, findAgentSpec, listSkills, skillUsable, findSkill, readSkill, readSkillFile } from "../../../kernel/agent/prompt/specs.ts";
 import { def } from "../../../kernel/tools/registry.ts";
@@ -93,7 +93,7 @@ export function registerShareSkillTool() {
   def({
     name: "share_skill",
     description:
-      "把这次对话的人自己的一个技能提给团队：留成一条提议，本人或管理员采纳后变成团队技能（只在某个空间里用，或全库都用），他自己那份随之收掉。调用前先把正文改成团队能直接照做的版本：只和他有关的偏好、称呼和例子拿掉（偏好另用 remember 留给他），引用换成落点读得到的材料；改好的全文给他看过、他同意了再提。",
+      "把这次对话的人自己的一个技能提给团队：留成一条提议，提给空间的由空间管理者采纳，提给全库的由有 Agent 管理权的人采纳。采纳后变成团队技能，他自己那份随之收掉。调用前先把正文改成团队能直接照做的版本：只和他有关的偏好、称呼和例子拿掉（偏好另用 remember 留给他），引用换成落点读得到的材料；改好的全文给他看过、他同意了再提。",
     schema: z.object({
       name: z.string().describe("他自己的技能名"),
       to: z.string().describe("落点：一个团队空间的 id（只有这个空间里的运行会用到），或 all（全库）"),
@@ -110,7 +110,7 @@ export function registerShareSkillTool() {
       const { proposeShare } = await import("../skill-share.ts");
       const r = proposeShare(ctx.app, me, { source: a.name, to: a.to, name: a.new_name, description: a.description, body: a.body, note: a.note }, ctx.runId ?? null);
       return r.applied ? `技能 ${r.name} 已经是${r.where}的团队技能，${whose}自己那份收掉了。`
-        : `已把技能 ${r.name} 提给${r.where}（提议 ${r.id}）：等${nameForOthers(ctx.app, OWNER)}或管理员采纳，采不采纳都会通知${whose}；采纳前它还是${whose}自己的技能，照常能用。`;
+        : `已把技能 ${r.name} 提给${r.where}（提议 ${r.id}）。管理者决定后会通知${whose}。采纳前个人技能照常能用，改过后请重新提交。`;
     },
   });
 }

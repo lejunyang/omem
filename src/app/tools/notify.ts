@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
 import { refs } from "../../kernel/tools/refs.ts";
-import { actingFor } from "../../loops/rules/acting.ts";
+import { beneficiaryFor } from "../../kernel/identity/run-subjects.ts";
 import { OWNER } from "../../core/users.ts";
 import { requireItem } from "../../context/items/access.ts";
 import { inScope } from "../../kernel/tools/scope.ts";
@@ -45,7 +45,7 @@ export function registerNotifyTool() {
       const handedIn = (await import("../../loops/mentions/mentions.ts")).notifyAsResult(ctx.app, ctx.runId, { title: a.title, body: a.body, later: a.urgency === "later" });
       if (handedIn) return handedIn;
       // In a rule working for the member it switched to (runAsFor member), that member gets it (their private chat).
-      const to = actingFor(ctx) ?? ctx.userId ?? OWNER;
+      const to = beneficiaryFor(ctx);
       if (a.entity_id) {
         const item = requireItem(ctx.app, a.entity_id, to, "write");
         inScope(ctx, item.spaceId, "事项通知");

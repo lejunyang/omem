@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
-import { createRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { configPath } from "../../core/config.ts";
 import type { CliRuntime } from "./runtime.ts";
@@ -38,10 +37,10 @@ export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
     .description("把源码的更新合并进自定义版本；有冲突时交给模型合并（后台运行）")
     .action(async (name: string) => {
       const { mergeRole } = await import("../../kernel/agent/prompt/builtin-roles.ts");
-      const app = open();
-      const r = mergeRole(app, name);
+      const { scheduleRoleMerge } = await import("../../context/profiles/profile-jobs.ts");
+      const r = mergeRole(open(), name);
       if (!r.conflicts) return void console.log(`${name} 已合并，没有冲突`);
-      const run = await runJob((a) => createRun(a, { kind: "role-merge", spaceId: "personal", title: `合并内置角色 ${name} 的源码更新`, lane: `role-merge:${name}`, input: { role: name } }), { stream: false });
+      const run = await runJob((app) => scheduleRoleMerge(app, name), { stream: false });
       console.log(`${r.conflicts} 处冲突，模型合并：${run.status}${run.error ? `（${run.error}）` : ""}`);
     });
 }

@@ -139,7 +139,7 @@ describe("a repository indexed from its baseline", () => {
     sh(other, "commit", "-qm", "drop readme");
     sh(other, "push", "-q", "origin", "HEAD:main");
 
-    const r = await refreshRepoSpaces(app, { spaces: ["shop"] });
+    const r = await refreshRepoSpaces(app, { userId: "owner", spaces: ["shop"] });
     expect(r.fetches).toBe(1);
     expect(r.spaces[0]).toMatchObject({ id: "shop", fetched: true, synced: true });
     expect(one(app.db, "select 1 from runs where kind = 'sync' and space_id = 'shop' and status = 'queued'")).toBeTruthy();
@@ -155,7 +155,7 @@ describe("a repository indexed from its baseline", () => {
     expect(one<{ updated_at: string }>(app.db, "select updated_at from sources where space_id = 'shop' and uri = 'src/order.ts'")!.updated_at).toBe(order.updated_at);
 
     // Nothing new: no sync is queued, the fetch is all it costs.
-    const quiet = await refreshRepoSpaces(app, { spaces: ["shop"] });
+    const quiet = await refreshRepoSpaces(app, { userId: "owner", spaces: ["shop"] });
     expect(quiet.spaces[0]).toMatchObject({ synced: false, reason: "没有变化" });
     expect(one(app.db, "select 1 from runs where kind = 'sync' and space_id = 'shop' and status = 'queued'")).toBeUndefined();
     expect(codeVersion(app, "shop")).toMatch(/^基线 origin\/main 的提交 [0-9a-f]{8}/);
@@ -165,7 +165,7 @@ describe("a repository indexed from its baseline", () => {
     const before = sh(local, "remote", "get-url", "origin").trim();
     sh(local, "remote", "set-url", "origin", join(tmpdir(), "omem-ci-missing", "nothing.git"));
     try {
-      const r = await refreshRepoSpaces(app, { spaces: ["shop"] });
+      const r = await refreshRepoSpaces(app, { userId: "owner", spaces: ["shop"] });
       expect(r.spaces[0].fetched).toBe(false);
       const st = getSpace(app, "shop").settings.codeIndexState as { error?: string; errorAt?: string };
       expect(st.error).toMatch(/拉取失败/);
@@ -173,7 +173,7 @@ describe("a repository indexed from its baseline", () => {
     } finally {
       sh(local, "remote", "set-url", "origin", before);
     }
-    await refreshRepoSpaces(app, { spaces: ["shop"] });
+    await refreshRepoSpaces(app, { userId: "owner", spaces: ["shop"] });
     expect((getSpace(app, "shop").settings.codeIndexState as { error?: string | null }).error).toBeNull();
     sql(app.db, "update runs set status = 'done' where kind = 'sync' and space_id = 'shop'");
   });
@@ -244,7 +244,7 @@ describe("folders of one repository and the directory mode", () => {
     expect(all<{ uri: string }>(app.db, "select uri from sources where space_id = 'mono-web'").map((r) => r.uri)).toEqual(["app.ts"]);
     expect(all<{ uri: string }>(app.db, "select uri from sources where space_id = 'mono-api'").map((r) => r.uri)).toEqual(["server.ts"]);
     push(other, { "web/app.ts": "export const webApp = 2;\n" });
-    const r = await refreshRepoSpaces(app, { spaces: ["mono-web", "mono-api"] });
+    const r = await refreshRepoSpaces(app, { userId: "owner", spaces: ["mono-web", "mono-api"] });
     expect(r.fetches).toBe(1);
     sql(app.db, "update runs set status = 'done' where kind = 'sync'");
     expect(await syncBaselineLocally(app, "mono-web")).toMatchObject({ updated: 1, unchanged: 0 });
@@ -252,9 +252,9 @@ describe("folders of one repository and the directory mode", () => {
     // A followed branch that exists only here does not fail the fetch; nothing moved means no fetch at all.
     sh(local, "branch", "only-here", "origin/main");
     updateSpace(app, "mono-web", { settings: { ...getSpace(app, "mono-web").settings, codeIndex: { mode: "baseline", branches: ["only-here"] } } });
-    expect(await refreshRepoSpaces(app, { spaces: ["mono-web", "mono-api"] })).toMatchObject({ fetches: 0 });
+    expect(await refreshRepoSpaces(app, { userId: "owner", spaces: ["mono-web", "mono-api"] })).toMatchObject({ fetches: 0 });
     push(other, { "web/app.ts": "export const webApp = 3;\n" });
-    const again = await refreshRepoSpaces(app, { spaces: ["mono-web", "mono-api"] });
+    const again = await refreshRepoSpaces(app, { userId: "owner", spaces: ["mono-web", "mono-api"] });
     expect(again.fetches).toBe(1);
     expect(again.spaces.every((s) => s.fetched && !s.error)).toBe(true);
     expect((getSpace(app, "mono-web").settings.codeIndexState as { branchErrors?: unknown }).branchErrors).toBeUndefined();

@@ -5,6 +5,8 @@ import type { App } from "../../../../core/app.ts";
 import { all, one, run, tx } from "../../../../core/db.ts";
 import { json } from "../../../../core/util.ts";
 import { hasStoredFile } from "../../../../kernel/db/stored-files.ts";
+import { existingChatSpace } from "../../../../kernel/identity/capture-space.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { importFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { queueResourceParsing } from "../docs/lark-resource-parse.ts";
@@ -381,7 +383,27 @@ export type ChatMessageView = {
   mentions: { name: string; email: string | null }[];
 };
 
-const toView = (r: Row): ChatMessageView => ({
+// The message and original file are shared. The parsed source, task and its
+// diagnostics belong to the space that requested conversion.
+function localResources(app: App, spaceId: string) {
+  const visible = new Map<string, boolean>();
+  return (refs: Record<string, ResourceRef>) => {
+    const result: Record<string, ResourceRef> = {};
+    for (const [key, ref] of Object.entries(refs)) {
+      const id = ref.sourceId ?? ref.parse?.runId;
+      if (id && !visible.has(id)) visible.set(id, !!(ref.sourceId
+        ? one(app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", id, spaceId)
+        : one(app.db, "select 1 from runs where id=? and space_id=?", id, spaceId)));
+      if (id && !visible.get(id)) {
+        const { sourceId, parse, ...original } = ref;
+        result[key] = original;
+      } else result[key] = ref;
+    }
+    return result;
+  };
+}
+
+const toView = (r: Row, local: ReturnType<typeof localResources>): ChatMessageView => ({
   id: r.message_id,
   line: r.line,
   time: new Date(r.create_ms).toISOString(),
@@ -391,7 +413,7 @@ const toView = (r: Row): ChatMessageView => ({
   senderKind: r.sender_kind,
   msgType: r.msg_type,
   content: r.content,
-  resources: Object.fromEntries(Object.entries(json<Record<string, ResourceRef>>(r.resources, {})).map(([k, v]) => [k, { ...v, url: v.file ? `/api/files/${v.file}` : undefined }])),
+  resources: Object.fromEntries(Object.entries(local(json(r.resources, {}))).map(([k, v]) => [k, { ...v, url: v.file ? `/api/files/${v.file}` : undefined }])),
   reactions: json(r.reactions, []),
   mentions: [],
 });
@@ -399,6 +421,8 @@ const toView = (r: Row): ChatMessageView => ({
 /** Structured messages of a chat source (empty for sources captured before rows were kept) and the messages they quote. */
 /** The messages kept for a chat source; `from` / `to` limit them to the lines on screen. */
 export function sourceMessages(app: App, sourceId: string, from = 1, to = Number.MAX_SAFE_INTEGER) {
+  const space = one<{ space_id: string }>(app.db, "select space_id from sources where id=?", sourceId)?.space_id;
+  const local = localResources(app, space ?? "");
   const rows = all<Row>(
     app.db,
     `select m.*, coalesce(l.line, case when m.source_id = ? then m.line end) line from lark_messages m left join lark_message_lines l on l.message_id = m.message_id and l.source_id = ?
@@ -412,9 +436,9 @@ export function sourceMessages(app: App, sourceId: string, from = 1, to = Number
   for (const p of parents) {
     if (have.has(p)) continue;
     const r = one<Row>(app.db, "select * from lark_messages where message_id = ?", p);
-    if (r) quoted[p] = { ...toView(r), sourceId: r.source_id };
+    if (r) quoted[p] = { ...toView(r, local), sourceId: r.source_id };
   }
-  const views = rows.map(toView);
+  const views = rows.map(r => toView(r, local));
   // Mentions: the stored list (text messages) and `@名字(ou_…)` inside cards, resolved to name + email.
   const idsOf = (r: Row) => cliIdsIn(r.content, json<{ id: string }[]>(r.mentions, []).map((x) => x.id));
   const people = peopleByCliIds(app, [...new Set(rows.flatMap(idsOf))]);
@@ -633,18 +657,20 @@ export function persistChatMessages(app: App, input: PersistInput) {
     status: first?.status === "created" || last.status === "created" ? "created" as const : first?.status === "updated" || last.status === "updated" ? "updated" as const : "unchanged" as const };
 }
 
-/** The chat's live source this capture writes to: the owner's goes on in the chat's existing copy wherever it is. */
+/** A member writes only in their selected space. The installation may follow a
+ * previous move, but never use another account's personal copy as its own. */
 function liveChatSource(app: App, input: Pick<PersistInput, "chatId" | "spaceId" | "userId">) {
-  // Someone else's capture only in its own space (docs/v2/kernel/multi-user.md): another space may hold another
-  // person's copy, neither read nor written here.
-  const mine = !input.userId || input.userId === "owner";
-  return one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where uri=? and space_id=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`, input.spaceId) ??
-    (mine ? one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where uri=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`) : undefined);
+  const find = (space: string) => one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where uri=? and space_id=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`, space);
+  const local = find(input.spaceId);
+  if (local || input.userId) return local;
+  const other = existingChatSpace(app, input.chatId, hostAccount(app).userId);
+  return other ? find(other) : undefined;
 }
 
 function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMessage>) {
   const existing = liveChatSource(app, input);
   const spaceId = existing?.space_id ?? input.spaceId;
+  const local = localResources(app, spaceId);
   type Target = {
     source?: ChatSourceRow;
     /** The stored text, read once when the first message is placed in this source, and where its lines start. */
@@ -700,7 +726,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     const parent = parentOf(m);
     const batchParent = inBatch.get(parent);
     const quote = batchParent ? { sender_name: batchParent.sender?.name ?? "?", content: messageText(batchParent) } : parent ? one<{ sender_name: string; content: string }>(app.db, "select sender_name,content from lark_messages where message_id=? and chat_id=?", parent, input.chatId) : undefined;
-    const line = formatLine(m, { owner: input.owner, resources, quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
+    const line = formatLine(m, { owner: input.owner, resources: local(resources), quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
     if (index >= target.had) target.appended[index - target.had] = line;
     else {
       target.lines ??= target.text.split("\n");
@@ -726,7 +752,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     }
     const head = target.changed ? target.lines!.join("\n") : target.text;
     const text = !target.appended.length ? head : head ? `${head}\n${target.appended.join("\n")}` : target.appended.join("\n");
-    const r = upsertSource(app, { archive: true, spaceId: source?.space_id ?? spaceId, uri, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text, previousText: source ? target.text : undefined, meta });
+    const r = upsertSource(app, { archive: true, captureUserId: input.userId, spaceId: source?.space_id ?? spaceId, uri, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text, previousText: source ? target.text : undefined, meta });
     sourceId = r.id;
     if (r.status !== "unchanged") status = status === "created" ? status : r.status;
     if (added.length && r.status !== "unchanged" && !written.includes(r.id)) written.push(r.id);
@@ -734,7 +760,8 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     for (const w of target.writes) {
       // `archive` marks what a history backfill fetched; a live source put aside (`meta.rolledAt`) was captured live.
       storeMessages(app, input.chatId, [w.message], { owner: input.owner, sourceId, firstLine: w.line, archive: source?.uri.includes("@") ? (meta.rolledAt ? undefined : source.uri.split("@").pop()) : source ? undefined : input.archive, resources: new Map([[w.message.message_id, w.resources]]) });
-      queueResourceParsing(app, source?.space_id ?? spaceId, w.message.message_id);
+      if (Object.values(w.resources).some(r => r.file && r.parse?.status === "pending" && !r.parse.runId))
+        queueResourceParsing(app, sourceId, w.message.message_id, input.userId);
     }
   }
   return { id: sourceId, spaceId, status, written };

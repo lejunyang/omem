@@ -2,8 +2,8 @@ import type { App } from "../../../../core/app.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
 import { one, run } from "../../../../core/db.ts";
 import { notify } from "../../../../kernel/asks/notify.ts";
-import { OWNER } from "../../../../core/users.ts";
-import { truncate } from "../../../../core/util.ts";
+import { hostAccount, requireHostRun } from "../../../../kernel/identity/space-jobs.ts";
+import { HttpError, truncate } from "../../../../core/util.ts";
 import { runRole } from "../../../../kernel/agent/run/runner.ts";
 import { createRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { replyOf } from "../../../../kernel/agent/types.ts";
@@ -23,7 +23,18 @@ import { chatSpace, fetchMessages, messageText, ownBotChat, ownerOpenId, timeMs 
  *   where the bot picks the matter up from the private chat and answers itself.
  */
 
-type Command = { kind: "ai" | "group"; chatId: string; chatName: string; messageId: string; text: string; at: number };
+type Command = { ownerOpenId?: string; kind: "ai" | "group"; chatId: string; chatName: string; messageId: string; text: string; at: number };
+
+/** New commands pin both the omem account and the login that wrote the message.
+ * Old queued commands predate the login field. Never attribute them to a member. */
+async function commandAccount(ctx: RunContext, command: Command) {
+  const account = requireHostRun(ctx.app, ctx.run.id);
+  const owner = await ownerOpenId();
+  if (!owner) throw new Error("读不到本人的飞书身份（lark-cli 未登录）");
+  if (command.ownerOpenId && command.ownerOpenId !== owner)
+    throw new HttpError(403, "飞书登录已变化，原私聊指令不再执行");
+  return { ...account, owner };
+}
 
 const kvGet = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value;
 const kvSet = (app: App, key: string, value: string) => run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, value);
@@ -49,6 +60,7 @@ export async function pollOwnerCommands(app: App) {
   if (!app.config.lark.commands.enabled || polling) return 0;
   polling = true;
   try {
+    const { userId } = hostAccount(app);
     const owner = await ownerOpenId();
     if (!owner) return 0;
     const end = Date.now();
@@ -62,9 +74,10 @@ export async function pollOwnerCommands(app: App) {
       if (!m.chat_id || m.chat_id === own || m.sender?.id !== owner) continue;
       const cmd = parseCommand(app, messageText(m));
       if (!cmd || !claim(app, m.message_id)) continue;
-      const input: Command = { kind: cmd.kind, chatId: m.chat_id, chatName: m.chat_name ?? m.chat_id, messageId: m.message_id, text: cmd.rest, at: timeMs(m.create_time) };
+      const input: Command = { ownerOpenId: owner, kind: cmd.kind, chatId: m.chat_id, chatName: m.chat_name ?? m.chat_id, messageId: m.message_id, text: cmd.rest, at: timeMs(m.create_time) };
       createRun(app, {
         kind: "lark-command",
+        userId,
         spaceId: chatSpace(app, m.chat_id),
         title: truncate(`${cmd.kind === "ai" ? "私聊代回" : "私聊拉群"}（${input.chatName}）：${cmd.rest || "按最近的聊天处理"}`, 80),
         input,
@@ -95,13 +108,12 @@ async function recentChat(app: App, c: Command, owner: string) {
 export async function commandRun(ctx: RunContext) {
   const c = ctx.run.input as Command;
   const app = ctx.app;
-  const owner = await ownerOpenId();
-  if (!owner) throw new Error("读不到本人的飞书身份（lark-cli 未登录）");
+  const { owner, userId } = await commandAccount(ctx, c);
   try {
     const { transcript, other } = await recentChat(app, c, owner);
     return c.kind === "ai" ? await aiReply(ctx, c, transcript, other) : await groupUp(ctx, c, transcript, other);
   } catch (e) {
-    notify(app, { title: `私聊指令没有完成（${c.chatName}）`, body: (e as Error).message, link: `#/runs/${ctx.run.id}` });
+    notify(app, { userId, title: `私聊指令没有完成（${c.chatName}）`, body: (e as Error).message, link: `#/runs/${ctx.run.id}` });
     throw e;
   }
 }
@@ -109,9 +121,10 @@ export async function commandRun(ctx: RunContext) {
 /** `/ai`: the assistant answers in the private chat, as the owner, signed. */
 async function aiReply(ctx: RunContext, c: Command, transcript: string, other: { id: string; name: string } | null) {
   const app = ctx.app;
+  const { userId, runSpace } = requireHostRun(app, ctx.run.id);
   const name = other?.name ?? c.chatName;
   const cfg = app.config.lark.commands;
-  const sessionKey = `lark_cmd_session:${c.chatId}`;
+  const sessionKey = `lark_cmd_session:${c.ownerOpenId ?? userId}:${runSpace ?? app.config.lark.defaultSpace}:${c.chatId}`;
   const task = [
     `# 本人在和 ${name} 的私聊里召唤你（${cfg.ai}）`,
     "",
@@ -129,7 +142,8 @@ async function aiReply(ctx: RunContext, c: Command, transcript: string, other: {
   ].join("\n");
   const r = await runRole(app, {
     role: "assistant",
-    spaceId: app.config.lark.defaultSpace,
+    userId,
+    spaceId: runSpace ?? app.config.lark.defaultSpace,
     task,
     runId: ctx.run.id,
     signal: ctx.signal,
@@ -146,6 +160,7 @@ async function aiReply(ctx: RunContext, c: Command, transcript: string, other: {
   const resolved = await resolveCitations(app, answer, { runId: ctx.run.id, chatId: c.chatId });
   if (cfg.signedVia === "doubao") return doubaoAnswer(ctx, c, `${resolved}\n\n${cfg.signature}`.trim(), other, name, answer);
   const body = larkMarkdown(`${resolved}\n\n${cfg.signature}`.trim());
+  await commandAccount(ctx, c);
   await larkCli(["im", "+messages-send", "--as", "user", "--chat-id", c.chatId, "--markdown", body, "--idempotency-key", `omem-${c.messageId}`.slice(0, 50), "--format", "json"], 60_000);
   return { answer, sent: true };
 }
@@ -158,11 +173,12 @@ async function aiReply(ctx: RunContext, c: Command, transcript: string, other: {
 async function doubaoAnswer(ctx: RunContext, c: Command, body: string, other: { id: string; name: string } | null, name: string, answer: string) {
   const app = ctx.app;
   const { sendViaDoubao, recipientOf, doubaoOutcomeLine } = await import("../../../backends/doubao/doubao-send.ts");
+  const { userId } = await commandAccount(ctx, c);
   const d = await sendViaDoubao(app, { body, to: recipientOf(app, other?.id ?? null, name, c.chatId), runId: ctx.run.id, signal: ctx.signal });
   const line = doubaoOutcomeLine(d);
-  audit(app, OWNER, "lark.command-reply", c.chatId, { runId: ctx.run.id, command: c.messageId, via: "doubao", ok: d.ok, outcome: d.outcome, report: d.report, problem: d.problem, raw: d.raw, doubaoSession: d.sessionId, doubaoApp: d.appId, messageId: d.messageId, text: truncate(body, 1000) });
+  audit(app, userId, "lark.command-reply", c.chatId, { runId: ctx.run.id, command: c.messageId, via: "doubao", ok: d.ok, outcome: d.outcome, report: d.report, problem: d.problem, raw: d.raw, doubaoSession: d.sessionId, doubaoApp: d.appId, messageId: d.messageId, text: truncate(body, 1000) });
   ctx.event("status", { text: line });
-  if (d.outcome !== "verified") notify(app, { title: d.ok ? `已代回 ${name}（未核对）` : `代回 ${name} 没有成功`, body: `${line}\n\n${d.ok ? "发出的内容" : "要发的内容"}：\n${truncate(body, 1500)}`, link: `#/runs/${ctx.run.id}` });
+  if (d.outcome !== "verified") notify(app, { userId, title: d.ok ? `已代回 ${name}（未核对）` : `代回 ${name} 没有成功`, body: `${line}\n\n${d.ok ? "发出的内容" : "要发的内容"}：\n${truncate(body, 1500)}`, link: `#/runs/${ctx.run.id}` });
   return { answer, sent: d.ok, via: "doubao", outcome: d.outcome, ...(d.problem ? { problem: d.problem } : {}) };
 }
 
@@ -173,6 +189,7 @@ async function groupUp(ctx: RunContext, c: Command, transcript: string, other: {
   if (!appId || !app.config.lark.enabled) throw new Error("没有配置飞书机器人（lark.appId），没法拉它进群");
   if (!other) throw new Error("最近的私聊里找不到对方（对方还没说过话），没法拉群");
   const name = truncate(c.text || `和${other.name}：${transcript.split("\n").at(-1)?.replace(/^\[[^\]]*\]\s*[^：]*：/, "") ?? "私聊转群"}`, 60);
+  const { userId, runSpace } = await commandAccount(ctx, c);
   const created = await larkCli(["im", "+chat-create", "--as", "user", "--name", name, "--users", other.id, "--bots", appId, "--format", "json"], 60_000);
   const chatId = String(created?.data?.chat_id ?? created?.chat_id ?? "");
   if (!chatId) throw new Error("建群没有返回群 id");
@@ -188,8 +205,8 @@ async function groupUp(ctx: RunContext, c: Command, transcript: string, other: {
     text: c.text || `这是本人和 ${other.name} 私聊里的事，转到了这个群。读一下私聊，接着处理：需要回答的回答，缺信息的问清楚。`,
     context: transcript,
     contextLabel: "之前的私聊里",
-    spaceId: chatSpace(app, c.chatId),
-    userId: OWNER,
+    spaceId: runSpace ?? chatSpace(app, c.chatId),
+    userId,
   });
   if (answer) await sendLark({ chatId }, { markdown: answer });
   return { chatId, name, answer };

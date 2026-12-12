@@ -97,7 +97,7 @@ describe("digesting stored material in batches", () => {
 
   it("works through the matching sources one batch at a time, focus first, skipping reference and ignore", async () => {
     for (let i = 0; i < 5; i++) doc(`lark:chat-${i}`, `值班群 ${i}`, `值班记录 ${i}\n`.repeat(40));
-    const job = createDigestJob(app, { mode: "digest", space: "proj", filter: {}, goal: "整理成值班手册", batch: 1 });
+    const job = createDigestJob(app, "owner", { mode: "digest", space: "proj", filter: {}, goal: "整理成值班手册", batch: 1 });
     // focus (v2) + normal ones; v1, v0 (reference) and the template (ignore) are skipped.
     expect(countDigest(app, job)).toEqual({ total: 6, left: 6 });
     const first = getRun(app, getDigestJob(app, job.id).runId!);
@@ -105,28 +105,28 @@ describe("digesting stored material in batches", () => {
     expect(first.input.sourceIds).toEqual([current]);
     // Nothing new is queued while a batch waits.
     expect(queueNextBatch(app, job.id)).toEqual([]);
-    setDigestStatus(app, job.id, "stopped");
+    setDigestStatus(app, "owner", job.id, "stopped");
     expect(listDigestJobs(app).map((j) => j.id)).not.toContain(job.id);
   });
 
   it("keeps `parallel` batches in flight, each with its own sources", () => {
-    const job = createDigestJob(app, { mode: "triage", space: "proj", filter: { title_contains: "值班群" }, batch: 1, parallel: 3 });
+    const job = createDigestJob(app, "owner", { mode: "triage", space: "proj", filter: { title_contains: "值班群" }, batch: 1, parallel: 3 });
     const batches = () => all<{ input: string }>(app.db, "select input from runs where kind = 'triage' and status = 'queued' and json_extract(input, '$.jobId') = ?", job.id).map((r) => JSON.parse(r.input).sourceIds[0]);
     expect(batches()).toHaveLength(3);
     expect(new Set(batches()).size).toBe(3);
-    updateDigestJob(app, job.id, { parallel: 4 });
+    updateDigestJob(app, "owner", job.id, { parallel: 4 });
     expect(new Set(batches()).size).toBe(4);
     expect(getDigestJob(app, job.id).body.batch).toBe(1);
-    setDigestStatus(app, job.id, "stopped");
+    setDigestStatus(app, "owner", job.id, "stopped");
   });
 
   it("waits for the job it comes after", () => {
-    const first = createDigestJob(app, { mode: "triage", space: "proj", filter: { title_contains: "值班群" }, batch: 1 });
-    const then = createDigestJob(app, { mode: "digest", space: "proj", filter: { title_contains: "值班群" }, after: first.id });
+    const first = createDigestJob(app, "owner", { mode: "triage", space: "proj", filter: { title_contains: "值班群" }, batch: 1 });
+    const then = createDigestJob(app, "owner", { mode: "digest", space: "proj", filter: { title_contains: "值班群" }, after: first.id });
     expect(getDigestJob(app, then.id).runId).toBeNull();
-    setDigestStatus(app, first.id, "stopped");
+    setDigestStatus(app, "owner", first.id, "stopped");
     expect(queueNextBatch(app, then.id)).toHaveLength(1);
-    setDigestStatus(app, then.id, "stopped");
+    setDigestStatus(app, "owner", then.id, "stopped");
   });
 
   it("runs a triage batch with an Agent, records what was done and queues the next", async () => {
@@ -134,7 +134,7 @@ describe("digesting stored material in batches", () => {
     app.config.agents.default = "fake";
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const job = createDigestJob(app, { mode: "triage", space: "proj", filter: { title_contains: "值班群" }, batch: 3 });
+      const job = createDigestJob(app, "owner", { mode: "triage", space: "proj", filter: { title_contains: "值班群" }, batch: 3 });
       expect(job.total).toBe(5);
       const r = getRun(app, job.runId!);
       run(app.db, "update runs set status = 'running' where id = ?", r.id);

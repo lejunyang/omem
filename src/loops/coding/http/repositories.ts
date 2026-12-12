@@ -10,6 +10,7 @@ import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
+import { requirePerm } from "../../../kernel/identity/permissions.ts";
 import { scopeFor } from "../../../core/users.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { q, who } from "../../../kernel/http/request.ts";
@@ -43,9 +44,9 @@ export function registerWorkspaceRoutes(server: FastifyInstance, app: App) {
   server.post("/api/spaces/:id/relink", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ path: z.string().trim().min(1), discard: z.boolean().optional() }), req.body);
-    const { relinkRepoSpace } = await import("../branch/repo-relink.ts");
-    const r = await relinkRepoSpace(app, id, b.path, { discard: b.discard });
-    if (r.done) scheduleSpaceSync(app, id);
+    requirePerm(app, who(req), "sources.edit", id);
+    const r = await (await import("../branch/repo-relink.ts")).relinkRepoSpace(app, id, b.path, { discard: b.discard });
+    if (r.done) scheduleSpaceSync(app, id, who(req));
     return r;
   });
 }
@@ -62,8 +63,9 @@ export function registerBranchRoutes(server: FastifyInstance, app: App) {
   server.put("/api/spaces/:id/branches", async (req) => {
     const s = repoFor(req, who(req));
     const b = q(z.object({ current: z.string().trim().min(1).max(200) }), req.body);
+    requirePerm(app, who(req), "sources.edit", s.id);
     const r = checkoutBranch(s.rootPath, b.current);
-    if (r.previous !== r.current) scheduleSpaceSync(app, s.id);
+    if (r.previous !== r.current) scheduleSpaceSync(app, s.id, who(req));
     return r;
   });
   server.get("/api/spaces/:id/branches", async (req) => {

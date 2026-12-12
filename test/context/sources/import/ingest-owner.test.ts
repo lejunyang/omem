@@ -56,7 +56,7 @@ describe("整理 of a member's personal space is that member's", () => {
     const owners = scheduleIngest(app, "personal", [note(app, "personal", "note:owner", "项目 A 周会改到周三")], "飞书新消息")!;
     expect(mine.id).not.toBe(owners.id);
     expect(userOf(app, mine.id)).toBe("ann");
-    expect(userOf(app, owners.id)).toBeNull();
+    expect(userOf(app, owners.id)).toBe("owner");
     // Each space keeps its own waiting run.
     expect(scheduleIngest(app, "personal-ann", [note(app, "personal-ann", "note:ann2")])!.id).toBe(mine.id);
     expect(scheduleIngest(app, "personal", [note(app, "personal", "note:owner2")])!.id).toBe(owners.id);
@@ -76,7 +76,7 @@ describe("整理 of a member's personal space is that member's", () => {
     createSpace(app, { id: "team-a", name: "项目 A", kind: "project" });
     addMember(app, "team-a", "ann", "editor");
     const r = scheduleIngest(app, "team-a", [note(app, "team-a", "note:team")], "小安的飞书新消息")!;
-    expect(userOf(app, r.id)).toBeNull();
+    expect(userOf(app, r.id)).toBe("owner");
     const { tasks, users } = await ingestWithAgent(app, r.id);
     expect(users).toEqual(["owner"]);
     expect(tasks[0]).not.toContain("替 小安");

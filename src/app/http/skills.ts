@@ -1,12 +1,13 @@
 import { skillDisplayTally } from "../../loops/improve/replay-skills.ts";
 import { deleteSkillFile, listSkillFiles, readSkillFile, saveSkillFile, deleteSkill, listSkills, readSkill, setSkillStatus, saveSkill } from "../../kernel/agent/prompt/specs.ts";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { configSchema, saveConfig } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
 import { can } from "../../kernel/identity/permissions.ts";
-import { accessibleSpaces, OWNER } from "../../core/users.ts";
+import { accessibleSpaces } from "../../core/users.ts";
+import { hostAccount, requireHostAccount } from "../../kernel/identity/space-jobs.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerSkillRoutes(server: FastifyInstance, app: App) {
@@ -27,7 +28,7 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
     const groups = loadSkillGroups(app);
     const manage = can(app, who(req), "agents.manage");
     // `mark`: the assistant made or changed it and its text is still that (agents/behavior-changes.ts skillMarks). The owner's to see, as 进化 is.
-    const marks = who(req) === OWNER ? (await import("../../loops/improve/behavior-changes.ts")).skillMarks(app) : null;
+    const marks = who(req) === hostAccount(app).userId ? (await import("../../loops/improve/behavior-changes.ts")).skillMarks(app) : null;
     // `builtin`: a skill omem ships; `files` are the ones that differ from this omem's version and stay as they are.
     const { builtinSkillState, skillsOutsideScope } = await import("../../kernel/agent/prompt/specs.ts"), root = (await import("../../setup.ts")).packageRoot();
     // A skill mounted on spaces is listed for those who read one of them (and for whoever manages skills).
@@ -45,9 +46,7 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
     return s;
   });
   // The agents' own skill folders and the groups (agents/agent-skills.ts, docs/v2/context/agent-skills.md).
-  const ownerSkills = (req: { headers: Record<string, unknown> }) => {
-    if (who(req as never) !== OWNER) throw new HttpError(403, "只有本人能管理 Agent 自带的技能");
-  };
+  const ownerSkills = (req: FastifyRequest) => requireHostAccount(app, who(req));
   server.get("/api/skill-groups", async () => {
     const m = await import("../../context/skills/agent-skills.ts");
     return { groups: m.listSkillGroups(app), takeOver: m.takeOverStatus(app) };
@@ -81,9 +80,9 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
   });
   // The skill organizer (src/context/skills/roles/skill-organizer.md) now: the skills waiting for it, or one whole group again.
   server.post("/api/agent-skills/organize", async (req) => {
-    ownerSkills(req);
+    const { userId } = ownerSkills(req);
     const b = q(z.object({ group: z.string().optional() }), req.body ?? {});
-    const r = await (await import("../../context/skills/agent-skills.ts")).queueSkillOrganize(app, b);
+    const r = await (await import("../../context/skills/agent-skills.ts")).queueSkillOrganize(app, userId, b);
     return { runId: r.id };
   });
   server.post("/api/agent-skills/restore", async (req) => {

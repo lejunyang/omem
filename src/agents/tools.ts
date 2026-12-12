@@ -1,3 +1,4 @@
+import { activeAssignment } from "../kernel/identity/run-subjects.ts";
 import "../kernel/modules/host.ts";
 import { z } from "zod";
 import type { ToolContext } from "../kernel/tools/context.ts";
@@ -20,7 +21,7 @@ import { tools, type Tool } from "../kernel/tools/registry.ts";
 import { issuesText, meant, checkArgNames, argNamesText } from "../kernel/tools/tool-args.ts";
 import { plainAgentMarkupDeep } from "../kernel/base/agent-markup.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
-import { memberToolAccess } from "../kernel/identity/tools.ts";
+import { memberToolAccess, toolCapability } from "../kernel/identity/tools.ts";
 import { mark } from "../kernel/base/diagnostics/loop-monitor.ts";
 import { actingFor } from "../loops/rules/acting.ts";
 import { recordShadow } from "../context/memory/tools/validation.ts";
@@ -219,7 +220,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     return { text: "访客运行没有外部搜索工具。", isError: true };
   // A member's own 关注 at work keeps two of the owner's tools, each held to that 关注 by its handler
   // (channels/listen-member.ts OWN_WATCH_TOOLS); its reads stay within his spaces.
-  const caller = ctx.userId ?? OWNER;
+  const caller = ctx.userId ?? runUser(ctx.app, ctx.runId);
   const listen = caller !== OWNER ? await import("../loops/intake/listen-member.ts") : null;
   const ownWatch = !!listen && listen.OWN_WATCH_TOOLS.includes(name) && listen.ownWatchRun(ctx.app, caller, ctx.runId);
   // A module may grant this run a tool within the caller's readable spaces.
@@ -230,13 +231,12 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     deniedCapability: scope.deniedCapability, isError: true,
   };
   if ((ctx.tools && (!ctx.tools.has(name) || (name !== "work_status" && WORK_BOARD_TOOLS.includes(name) && !ctx.tools.has("run_agent"))))
-      || (tool.available && !tool.available(ctx.app, ctx.userId ?? OWNER))) {
+      || (tool.available && !tool.available(ctx.app, caller))) {
     return { text: `工具 ${name} 不可用：本次运行未开放，请勿重试。`, isError: true };
   }
   mark(`tool ${name}`);
-  ctx = { ...ctx, ...scope };
-  // A rule's run working for the member it switched to (act_as, runAsFor member): what the call reads and
-  // writes is bounded by their spaces and permissions too. The run's own mechanics (act_as, notify, posting with the bot) stay.
+  ctx = { ...ctx, ...scope, userId: caller };
+  // Intersect the rule's and beneficiary's permissions. A new assignment also uses the beneficiary's account.
   const member = actingFor(ctx);
   if (member) {
     const as = memberToolAccess(ctx.app, member, ctx)(name);
@@ -249,7 +249,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     const writable = "deniedCapability" in as || !as.writable
       ? (ctx.writable ?? spaces ?? undefined)?.filter((id) => within(id) && canWrite(ctx.app, member, id))
       : as.writable;
-    ctx = { ...ctx, spaces, writable, ...(ctx.sourceSpaces && { sourceSpaces: ctx.sourceSpaces.filter(within) }) };
+    const handoff = name === "run_agent" || name === "ask_agent" || WORK_BOARD_TOOLS.includes(name) || toolCapability(name) === "code.delegate";
+    ctx = { ...ctx, spaces, writable, userId: handoff ? member : caller, ...(ctx.sourceSpaces && { sourceSpaces: ctx.sourceSpaces.filter(within) }) };
   }
   // A name the tool does not know: refused when it is plainly a misspelling of one it has (the call would
   // otherwise run without it, e.g. read a whole file for from_line); otherwise said after the result.
@@ -399,7 +400,8 @@ setApprovalExecutor(async (app, ask, snapshot) => {
   const member = s.userId ?? OWNER;
   const approver = operationApproval ? s.operationGrant?.approver : larkApprover ?? member;
   if (!ask.tool || !approver || ask.userId !== approver || ask.answeredBy !== approver ||
-      !activeUser(findUser(app, approver)) || !activeUser(findUser(app, member)) || ask.runId !== s.runId || (ask.runId && runUser(app, ask.runId) !== member))
+      !activeUser(findUser(app, approver)) || !activeUser(findUser(app, member)) || ask.runId !== s.runId ||
+      (ask.runId && runUser(app, ask.runId) !== member && activeAssignment(ask.runId)?.beneficiaryId !== member))
     return { text: "审批人或运行成员已变化，工具审批已失效。", isError: true };
   const ctx: ToolContext = { ...s, app, spaces: scopeFor(app, member, s.spaces), tools: s.tools ? new Set(s.tools) : null,
     approved: !operationApproval || s.approved, approvedBy: approver, larkApproved: s.larkApproved || (!!larkApprover && larkApprover === s.larkUserId) };

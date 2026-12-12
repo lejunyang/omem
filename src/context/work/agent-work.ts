@@ -54,7 +54,7 @@ export function workForChild(app: App, run: Run): AgentWork | null {
     seen.add(id);
     const r = one<{ output: string | null; parent_id: string | null }>(app.db, "select output, parent_id from runs where id = ?", id);
     const w = r?.output ? (JSON.parse(r.output) as { agentWork?: AgentWork }).agentWork : undefined;
-    if (w) return w;
+    if (w) return runUser(app, w.askRunId) === runUser(app, run.id) ? w : null;
     id = r?.parent_id ?? null;
   }
   return null;

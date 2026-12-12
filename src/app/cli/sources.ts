@@ -153,7 +153,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
     .option("-s, --space <id>", "空间", "personal")
     .option("-c, --conversation <id>", "延续对话")
     .action(async (question: string[], o) => {
-      await runJob((app) => ask(app, { text: question.join(" "), spaceId: o.space, conversationId: o.conversation, channel: "cli" }), { answer: true });
+      await runJob((app, userId) => ask(app, { userId, text: question.join(" "), spaceId: o.space, conversationId: o.conversation, channel: "cli" }), { answer: true });
     });
   return space;
 }
