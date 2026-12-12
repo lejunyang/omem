@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import "../src/agents/jobs.ts";
 import { __testHandlers, createRun, listRuns } from "../src/agents/runs.ts";
 import * as runner from "../src/agents/runner.ts";
-import { nightlyProfileReviews, reviewTask } from "../src/agents/profile-jobs.ts";
+import { nightlyProfileReviews, reviewTask } from "../src/context/profiles/profile-jobs.ts";
 import { ownerEdits, previousReport, scheduleWeeklyReport, weekLabel, weeklyPath } from "../src/agents/weekly-report.ts";
 import { DEFAULT_CONTEXT_ID, defaultContext, saveContext } from "../src/channels/listen.ts";
 import type { App } from "../src/core/app.ts";
