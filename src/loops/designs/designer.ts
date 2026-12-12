@@ -1,5 +1,5 @@
-import type { App } from "../core/app.ts";
-import type { Run } from "../agents/runs.ts";
+import type { App } from "../../core/app.ts";
+import type { Run } from "../../agents/runs.ts";
 import { designMarkdown } from "./render.ts";
 import { getDesign, type Design } from "./store.ts";
 
@@ -16,7 +16,7 @@ export async function runDesigner(app: App, o: {
   /** The session that wrote the last version (a comment is worked in where it was written); none: a new one. */
   resumeSessionId?: string;
 }): Promise<{ design: Design | null; text: string; ai: { profile: string; model?: string; effort?: string }; sessionId?: string }> {
-  const { runRole } = await import("../agents/runner.ts");
+  const { runRole } = await import("../../agents/runner.ts");
   // Bound by the run's input (an assessment), or as the design of the delegation the run is a round of.
   const root = String((o.run.input as { continueFrom?: string }).continueFrom ?? o.run.id);
   if ((o.run.input as { designId?: string }).designId !== o.design.id && o.design.workId !== root) throw new Error(`运行 ${o.run.id} 没有绑定方案 ${o.design.id}`);

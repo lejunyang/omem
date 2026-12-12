@@ -25,7 +25,7 @@ import { findAgentSpec, readSkill, skillUsable } from "../agents/specs.ts";
 import { getItem, type Item } from "../items/store.ts";
 import { addLocalMaterials, materialsBrief } from "../items/materials.ts";
 import { itemPlaces } from "../items/places.ts";
-import { createDesign } from "../designs/store.ts";
+import { createDesign } from "../loops/designs/store.ts";
 import { hasRunner, runnerApproved, retainItemRunnerGrant, flowAppliesTo, flowsFor, parseFlow, parseFlowForSave, runnerIdentity, readFlow, saveFlow, type FlowStage, describeStage, describeFlow, budgetSchema, ordinaryOwnerTurn } from "./definitions.ts";
 import { stageTiming, nextRoundAt, roundDayMatches, timeLabel } from "./timing.ts";
 import { codeWorkSettledAt, codeWorkSince, findObject, latestCodeWork, objectKind } from "./objects.ts";
@@ -1922,8 +1922,8 @@ async function prepareStage(ctx: Parameters<Parameters<typeof registerHandler>[1
 async function runStageAgent(ctx: Parameters<Parameters<typeof registerHandler>[1]>[0], input: Record<string, unknown>, itemId: string, stageId: string, stageSpaces: string[]) {
   const item = getItem(ctx.app, itemId);
   if (typeof input.designId === "string") {
-    const { getDesign } = await import("../designs/store.ts");
-    const { runDesigner } = await import("../designs/designer.ts");
+    const { getDesign } = await import("../loops/designs/store.ts");
+    const { runDesigner } = await import("../loops/designs/designer.ts");
     const result = await runDesigner(ctx.app, { design: getDesign(ctx.app, input.designId), run: ctx.run, task: String(input.task), spaces: stageSpaces, signal: ctx.signal, event: ctx.event });
     await reportStage(ctx.app, itemId, stageId, result.design
       ? { state: "done", note: "方案已交，等本人确认", evidence: [`design:${result.design.id}`] }

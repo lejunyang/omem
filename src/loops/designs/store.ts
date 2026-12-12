@@ -1,7 +1,7 @@
-import type { App } from "../core/app.ts";
-import { all, one, run, tx, inTx } from "../core/db.ts";
-import { HttpError, json, newId, now } from "../core/util.ts";
-import { anchorHolder } from "../sources/cite-anchors.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run, tx, inTx } from "../../core/db.ts";
+import { HttpError, json, newId, now } from "../../core/util.ts";
+import { anchorHolder } from "../../sources/cite-anchors.ts";
 import {
   CODE_LINES_MAX, CONCERN_LEVELS, DECISION_FIELDS, DERIVED_FIELD, designBodySchema, EXPANDED_FIELDS, KIND_LABELS, emptyBody,
   type Concern, type ConcernLevel, type ConcernState, type Decision, type DesignBody, type DesignOrigin, type DesignStatus,

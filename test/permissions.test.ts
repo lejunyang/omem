@@ -130,7 +130,7 @@ describe("roles and permissions", async () => {
   });
 
   it("withholds design changes and patches when a later contributing round is hidden", async () => {
-    const {createDesign} = await import("../src/designs/store.ts");
+    const {createDesign} = await import("../src/loops/designs/store.ts");
     const user="design-observer";
     createUser(app,{id:user,name:"方案用户",role:"observer"});
     addMember(app,"team",user,"reader");

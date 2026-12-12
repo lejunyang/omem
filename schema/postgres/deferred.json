@@ -1046,17 +1046,17 @@
       "column": "rowid",
       "references": [
         {
-          "file": "src/designs/store.ts",
+          "file": "src/loops/designs/store.ts",
           "line": 110,
           "static": false
         },
         {
-          "file": "src/designs/store.ts",
+          "file": "src/loops/designs/store.ts",
           "line": 116,
           "static": true
         },
         {
-          "file": "src/designs/store.ts",
+          "file": "src/loops/designs/store.ts",
           "line": 134,
           "static": true
         }

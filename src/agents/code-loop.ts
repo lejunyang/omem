@@ -28,7 +28,7 @@ import { checkLabel, matchesReview, namedReviewAI, planReview, reviewChecks, rou
 import { runRole } from "./runner.ts";
 import { addRunEvent, getRun, runUser, setRunOutput, type Run } from "./runs.ts";
 import { reviewWorkspace, workDirOf } from "./workspaces.ts";
-import { designDigest } from "../designs/work.ts";
+import { designDigest } from "../loops/designs/work.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
 
 /**
