@@ -13,7 +13,7 @@ import { callTool } from "../../../src/agents/tools.ts";
 import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { notify } from "../../../src/kernel/asks/notify.ts";
-import { quietHandledNotification } from "../../../src/channels/notify-gate.ts";
+import { quietHandledNotification } from "../../../src/kernel/asks/notify-gate.ts";
 
 describe("what the owner is doing right now", () => {
   const app = openHome(mkdtempSync(join(tmpdir(), "omem-owner-now-")));

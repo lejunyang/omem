@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { addNotificationSink } from "../../../kernel/asks/notify.ts";
-import { answerFromChannel, chunkMessage } from "../../../channels/common.ts";
+import { answerFromChannel, chunkMessage } from "../../../kernel/channels/common.ts";
 import { registerThreadSender } from "../../../kernel/agent/session/inbox.ts";
 import { identitiesOf, resolveIdentity } from "../../../core/users.ts";
 

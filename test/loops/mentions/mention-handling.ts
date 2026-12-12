@@ -7,16 +7,16 @@ import { OWNER } from "../../../src/core/users.ts";
 import { queueMention } from "../../../src/adapters/channels/lark/messages/lark-mentions.ts";
 import { type MentionInfo } from "../../../src/loops/mentions/mentions.ts";
 import { type LarkMessage } from "../../../src/adapters/channels/lark/messages/lark-messages.ts";
-import { draftMentionReply } from "../../../src/channels/mention-reply.ts";
-import { mentionLinks } from "../../../src/channels/mention-card.ts";
+import { draftMentionReply } from "../../../src/loops/mentions/mention-reply.ts";
+import { mentionLinks } from "../../../src/loops/mentions/mention-card.ts";
 import { attachRuleReturns, returnFromRule } from "../../../src/loops/mentions/rule-return.ts";
-import { notificationCard } from "../../../src/channels/item-notification.ts";
+import { notificationCard } from "../../../src/context/items/item-notification.ts";
 import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { dispatchRuleEvent, forgetChatBots } from "../../../src/loops/rules/engine.ts";
 import { deleteRule, endJudging, recordFiring, ruleClaim, saveRule, startJudging } from "../../../src/loops/rules/store.ts";
 import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { trackProblem } from "../../../src/channels/listen-problems.ts";
+import { trackProblem } from "../../../src/loops/intake/listen-problems.ts";
 import type { MentionFixture } from "./mention-fixture.ts";
 
 export function registerHandlingCases(fixture: MentionFixture) {

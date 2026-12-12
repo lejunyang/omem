@@ -10,7 +10,7 @@ import { feedbackStats, markLarkSent, onLarkReaction, polarityOf, reactionEvents
 import { checkLarkApp, eventKeys, LARK_BOT_ADDONS } from "../../../../../src/adapters/channels/lark/lark-setup.ts";
 import { FEATURES } from "../../../../../src/kernel/identity/features.ts";
 import { onLarkSent, sendLark, setLarkBotClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { ownerReactions, reactionsBy } from "../../../../../src/channels/notify-gate.ts";
+import { ownerReactions, reactionsBy } from "../../../../../src/kernel/asks/notify-gate.ts";
 import { shortcomings, shortcomingsText } from "../../../../../src/context/memory/gaps.ts";
 import { testApp } from "../../../../helpers.ts";
 

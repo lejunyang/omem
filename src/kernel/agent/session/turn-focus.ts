@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
 import { localStamp, sha256, truncate } from "../../../core/util.ts";
-import { playbookPath } from "../../../channels/listen-cases.ts";
+import { playbookPath } from "../../../loops/intake/listen-cases.ts";
 import { changeOf, describeChange, listMetrics } from "../../../context/metrics/metrics.ts";
 import { descendantIds } from "../../../context/items/tree.ts";
 import type { itemFocus } from "./turn-context.ts";

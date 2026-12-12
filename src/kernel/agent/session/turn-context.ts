@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import type { RunContext } from "../run/runs.ts";
-import { contextOfConversation, itemContext } from "../../../channels/listen.ts";
+import { contextOfConversation, itemContext } from "../../../loops/intake/listen.ts";
 import { itemFlow, itemStages } from "../../../loops/flows/store.ts";
 import { candidatesAt, itemsAt, placesOfRun } from "../../../context/items/members/places.ts";
 import { canReadItem, findItem, getItem, isClosed, type Item } from "../../../context/items/store.ts";

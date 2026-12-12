@@ -7,7 +7,7 @@ import { one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
 import { describe } from "./conditions.ts";
 import { pluginObjectKinds } from "../../kernel/modules/plugins/catalog/objects.ts";
-import { listContexts } from "../../channels/listen.ts";
+import { listContexts } from "../intake/listen.ts";
 import { FIELDS, OMEM_TYPE_LABEL, OMEM_TYPES, OPS, ruleInputSchema, type Rule, type RuleEvent, type RuleInput } from "./types.ts";
 
 /**

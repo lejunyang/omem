@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { currentBot } from "../../../../core/bot-context.ts";
+import { currentBot } from "../bot-context.ts";
 import { one, run } from "../../../../core/db.ts";
 import { OWNER, resolveIdentity, userName } from "../../../../core/users.ts";
 import { findAgentSpec } from "../../../../kernel/agent/prompt/specs.ts";

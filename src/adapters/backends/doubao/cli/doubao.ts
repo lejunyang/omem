@@ -42,7 +42,7 @@ export function doubaoCommands(program: Command, open: () => App) {
     .description("经豆包以本人身份给自己发一条测试私聊，再读私聊核对（只给自己发；“有人找你”和 /ai 选“经豆包发送”前先试）")
     .action(async () => {
       const app = open();
-      const { doubaoSelfTest } = await import("../../../../channels/doubao-send.ts");
+      const { doubaoSelfTest } = await import("../doubao-send.ts");
       const r = await doubaoSelfTest(app);
       console.log(`${r.ok ? "✓" : "✗"} ${r.line}`);
       if (r.raw) console.log(`豆包的回答：${r.raw}`);

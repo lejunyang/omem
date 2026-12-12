@@ -14,8 +14,8 @@ import { rulesNaming } from "../rules/store.ts";
 import { peopleChatsContext } from "../../context/sources/run-context.ts";
 import type { MentionChannel, MentionMessage } from "./channel.ts";
 import { habitLine } from "./reply-learn.ts";
-import { casesText, nearCases, playbookOf } from "../../channels/listen-cases.ts";
-import { defaultContext } from "../../channels/listen.ts";
+import { casesText, nearCases, playbookOf } from "../intake/listen-cases.ts";
+import { defaultContext } from "../intake/listen.ts";
 
 /**
  * The triage of a message looking for the owner (docs/v2/loops/mentions.md): one small judgement — ignore,

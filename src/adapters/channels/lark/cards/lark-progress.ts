@@ -1,4 +1,4 @@
-import { currentBot, withBot } from "../../../../core/bot-context.ts";
+import { currentBot, withBot } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { buildCard, reactLark, sendLark, unreactLark, updateLarkCard } from "../messages/lark-send.ts";

@@ -14,7 +14,7 @@ describe("notify ignore rules", () => {
   });
 });
 
-import { ownerAlreadyHandled } from "../../../../src/channels/notify-gate.ts";
+import { ownerAlreadyHandled } from "../../../../src/kernel/asks/notify-gate.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 

@@ -5,7 +5,7 @@ import { findThread } from "../../kernel/agent/session/threads.ts";
 import { all, one, withinTx } from "../../core/db.ts";
 import { activeUser, findUser, listUsers, OWNER, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { listContexts } from "../../channels/listen.ts";
+import { listContexts } from "../intake/listen.ts";
 import { requireSituation, saveSituation, situationMember } from "./settings.ts";
 import { requireInstance, startSituation, updateSituation } from "./instances.ts";
 import { attachSituationChat, bindSituationChat, contextForBinding, situationOfRun } from "./chat.ts";

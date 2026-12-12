@@ -105,7 +105,7 @@ registerHandler("ask", async ctx => {
   const [chatId, topic] = (thread.key ?? "").split("#");
   if (!chatId || !topic || !thread.settings.lastMessageId) return runAsk(ctx);
   const { startReplyProgress } = await import("../../adapters/channels/lark/cards/lark-progress.ts");
-  const { botOfChannel, withBot } = await import("../../core/bot-context.ts");
+  const { botOfChannel, withBot } = await import("../../adapters/channels/lark/bot-context.ts");
   const { finishCot } = await import("../../adapters/channels/lark/cards/lark-cot.ts");
   const { showThinking } = await import("../../adapters/channels/lark/cards/lark-agent-cot.ts");
   const { messagesById } = await import("../../loops/chat/live-progress.ts");
@@ -238,7 +238,7 @@ async function answerTurn(ctx: RunContext) {
   }
   // A first look's card said it was still looking (or the owner asked it to): the card hears how it ended.
   if (msgs.some((message) => message.meta.firstLookRequested || message.meta.firstLook)) {
-    await (await import("../../channels/listen-first-look.ts")).deliverRequestedLooks(ctx.app, ctx.run, msgs, quiet ? null : answer);
+    await (await import("../../loops/intake/listen-first-look.ts")).deliverRequestedLooks(ctx.app, ctx.run, msgs, quiet ? null : answer);
   }
   // A watched group's batch with nothing to do: kept in the conversation, out of the run list.
   if (msgs.every((m) => typeof m.meta.speaker === "string") && quiet) {
@@ -471,8 +471,8 @@ async function runAgentTask(ctx: RunContext) {
   const lineNext = (ctx.run.input as { lineNext?: string }).lineNext;
   if (lineNext) await (await import("../../context/items/work/lines.ts")).nextRunDone(ctx.app, lineNext, ctx.run.id, answer).catch((e: Error) => console.warn(`[omem] 下一步的结果没有记好：${e.message}`));
   // A meeting listened to for a 「关注」: what it noted, and the summary, go into that 关注's conversation too.
-  const listenMeeting = (ctx.run.input as { listenMeeting?: import("../../channels/listen-meetings.ts").ListenMeetingRun }).listenMeeting;
-  if (listenMeeting && !quietReason(ctx.app, ctx.run.id)) (await import("../../channels/listen-meetings.ts")).noteMeetingRun(ctx.app, listenMeeting, ctx.run.id, answer);
+  const listenMeeting = (ctx.run.input as { listenMeeting?: import("../../loops/intake/listen-meetings.ts").ListenMeetingRun }).listenMeeting;
+  if (listenMeeting && !quietReason(ctx.app, ctx.run.id)) (await import("../../loops/intake/listen-meetings.ts")).noteMeetingRun(ctx.app, listenMeeting, ctx.run.id, answer);
   // News of its own (a meeting's conclusion, which also carries the rule that brought the bot in):
   // posted in the chat itself, not in the topic the conversation last replied in (lark-bot.ts).
   const topLevel = (ctx.run.input as { topLevel?: boolean }).topLevel ? { topLevel: true } : {};
@@ -498,7 +498,7 @@ async function runAgentTask(ctx: RunContext) {
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt) {
       const { sendLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
-      const { resolveCitations } = await import("../../channels/common.ts");
+      const { resolveCitations } = await import("../channels/common.ts");
       await sendLark({ replyTo: replyAt.messageId, inThread: replyAt.inThread !== false, bot: lark?.bot, runId: ctx.run.id }, { markdown: await resolveCitations(ctx.app, answer, { runId: ctx.run.id, chatId: replyAt.chatId }) });
     }
     else notify(ctx.app, { title: `${name}（规则「${rule.name}」）`, body: truncate(answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true });

@@ -1,4 +1,4 @@
-import { currentBot } from "../../../../core/bot-context.ts";
+import { currentBot } from "../bot-context.ts";
 import { larkClientFor } from "../messages/lark-send.ts";
 import type { App } from "../../../../core/app.ts";
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";

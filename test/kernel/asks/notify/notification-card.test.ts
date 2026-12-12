@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { notificationCard } from "../../../../src/channels/item-notification.ts";
+import { notificationCard } from "../../../../src/context/items/item-notification.ts";
 import { larkNotificationOutlet } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { sendLark, setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { notify } from "../../../../src/kernel/asks/notify.ts";

@@ -9,13 +9,13 @@ import { queueMentions } from "../../../../loops/mentions/mentions.ts";
 import { LIMITS, localTime } from "../../../../loops/mentions/triage.ts";
 import { flattenReplies, isApp, mentionIds, messageText, timeMs, type LarkMessage } from "./lark-messages.ts";
 import { larkCli } from "../lark-cli.ts";
-import { ownerAlreadyHandled } from "../../../../channels/notify-gate.ts";
-import { contextsOfChat } from "../../../../channels/listen.ts";
+import { ownerAlreadyHandled } from "../../../../kernel/asks/notify-gate.ts";
+import { contextsOfChat } from "../../../../loops/intake/listen.ts";
 import { OWNER } from "../../../../core/users.ts";
 
 /** A 关注 that may reply reads this group: it handles the messages for the owner there (one that only reads leaves them to this path). */
 const repliedByContext = (app: App, chatId: string) => contextsOfChat(app, chatId, OWNER).some((c) => c.knobs.reply !== "none");
-import { draftMentionReply, replyHow, sendMentionReply, settleAnsweredDrafts } from "../../../../channels/mention-reply.ts";
+import { draftMentionReply, replyHow, sendMentionReply, settleAnsweredDrafts } from "../../../../loops/mentions/mention-reply.ts";
 
 /**
  * 有人找你 on Feishu (docs/v2/loops/mentions.md; the flow is src/mentions/mentions.ts): which captured

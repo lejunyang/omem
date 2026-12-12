@@ -17,7 +17,7 @@ import { mkdirSync as mkdirS, writeFileSync as writeF } from "node:fs";
 import { run as runSql } from "../../../../src/core/db.ts";
 import { buildCard, recordInteraction, setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { listWatches, routeWatchedMessages, watchChat } from "../../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { expireContexts } from "../../../../src/channels/listen.ts";
+import { expireContexts } from "../../../../src/loops/intake/listen.ts";
 import { recordCodeActivity } from "../../../../src/context/sources/activity.ts";
 import { appendToSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp } from "../../../helpers.ts";

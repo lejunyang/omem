@@ -6,7 +6,7 @@ import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { flushRecoveredReplies } from "../../../../src/kernel/agent/session/inbox.ts";
 import { setCotSdk } from "../../../../src/adapters/channels/lark/cards/lark-cot.ts";
-import { withBot } from "../../../../src/core/bot-context.ts";
+import { withBot } from "../../../../src/adapters/channels/lark/bot-context.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { OWNER } from "../../../../src/core/users.ts";
 import { setupLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";

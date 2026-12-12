@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { prefilterBatch } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

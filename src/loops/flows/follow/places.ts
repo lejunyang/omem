@@ -8,7 +8,7 @@ import { addChange } from "../../../context/items/changes/changes.ts";
 import { prepareMaterials } from "../../../context/items/work/materials.ts";
 import { addItemEvent, findItem, isClosed, type Item } from "../../../context/items/store.ts";
 import { descendantIds } from "../../../context/items/tree.ts";
-import { syncFollowGroups } from "../../../channels/listen-items.ts";
+import { syncFollowGroups } from "../../intake/listen-items.ts";
 import { initFollow } from "./index.ts";
 
 /**

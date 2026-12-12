@@ -1,14 +1,14 @@
-import { chatOfConversation, scopeOf } from "../kernel/agent/run/run-scope.ts";
-import type { App } from "../core/app.ts";
-import { all, one } from "../core/db.ts";
-import { decisionReady } from "../kernel/asks/decision.ts";
-import { decideScene } from "../kernel/asks/decision-log.ts";
-import { chatMessagesOf, type Notification } from "../kernel/asks/notify.ts";
-import { OWNER } from "../core/users.ts";
-import { truncate } from "../core/util.ts";
-import { refExcerpt } from "../context/items/work/evidence.ts";
-import { OWNER_WORDS } from "../loops/situations/awareness.ts";
-import { chatOfUri } from "./chat-uri.ts";
+import { chatOfConversation, scopeOf } from "../agent/run/run-scope.ts";
+import type { App } from "../../core/app.ts";
+import { all, one } from "../../core/db.ts";
+import { decisionReady } from "./decision.ts";
+import { decideScene } from "./decision-log.ts";
+import { chatMessagesOf, type Notification } from "./notify.ts";
+import { OWNER } from "../../core/users.ts";
+import { truncate } from "../../core/util.ts";
+import { refExcerpt } from "../../context/items/work/evidence.ts";
+import { OWNER_WORDS } from "../../loops/situations/awareness.ts";
+import { chatOfUri } from "../channels/chat-uri.ts";
 
 const RECENT_MS = 4 * 3600_000;
 const REFS = /(?:src:[\w-]+(?:#L\d+(?:-L?\d+)?)?|msg:[\w-]+)/g;

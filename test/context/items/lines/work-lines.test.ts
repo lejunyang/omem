@@ -8,10 +8,10 @@ import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts
 import { createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { CODE_STARTERS } from "../../../../src/agents/tool-help.ts";
-import { getContext, itemContext, saveContext } from "../../../../src/channels/listen.ts";
-import { foldChildContexts, itemChats } from "../../../../src/channels/listen-items.ts";
-import { assistDue, refreshLine } from "../../../../src/channels/listen-assist.ts";
-import { trackProblem } from "../../../../src/channels/listen-problems.ts";
+import { getContext, itemContext, saveContext } from "../../../../src/loops/intake/listen.ts";
+import { foldChildContexts, itemChats } from "../../../../src/loops/intake/listen-items.ts";
+import { assistDue, refreshLine } from "../../../../src/loops/intake/listen-assist.ts";
+import { trackProblem } from "../../../../src/loops/intake/listen-problems.ts";
 import { defineMetric, recordPoints } from "../../../../src/context/metrics/metrics.ts";
 import { saveFlow } from "../../../../src/loops/flows/definitions.ts";
 import { ownerAction, reportStage, startFlow } from "../../../../src/loops/flows/engine.ts";

@@ -4,7 +4,7 @@ import { json, truncate } from "../../core/util.ts";
 import { accessibleSpaces, identitiesOf, OWNER } from "../../core/users.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { deliveryCodeRounds } from "./delivery.ts";
-import { itemChats } from "../../channels/listen-items.ts";
+import { itemChats } from "../intake/listen-items.ts";
 import type { Item } from "../../context/items/store.ts";
 
 export type ItemFact = { at: string; summary: string; refs: string[]; owner?: boolean; chatKey?: string; unlinked?: boolean; space?: string };

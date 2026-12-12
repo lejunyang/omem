@@ -8,7 +8,7 @@ import { run } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
-import { getContext } from "../../../src/channels/listen.ts";
+import { getContext } from "../../../src/loops/intake/listen.ts";
 import { findRule, saveRule } from "../../../src/loops/rules/store.ts";
 import { SITUATION_RULE_NAME_MIGRATION } from "../../../src/loops/situations/schema.ts";
 import { requireSituation, saveSituation, situationRuleId } from "../../../src/loops/situations/settings.ts";

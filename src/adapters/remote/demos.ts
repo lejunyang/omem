@@ -1,7 +1,7 @@
 import { ask } from "../../kernel/agent/jobs.ts";
 import { addMessage, createThread, findThread, getThread, updateThread, type Thread, type ThreadSettings } from "../../kernel/agent/session/threads.ts";
-import { demoLessonsDir } from "../../channels/listen-cases.ts";
-import { getContext, requireContext } from "../../channels/listen.ts";
+import { demoLessonsDir } from "../../loops/intake/listen-cases.ts";
+import { getContext, requireContext } from "../../loops/intake/listen.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
@@ -226,7 +226,7 @@ async function demoChats(app: App, s: DemoSettings): Promise<string[] | null> {
   const c = s.contextId ? getContext(app, s.contextId) : null;
   if (c?.chats.length) return c.chats;
   if (s.itemId) {
-    const { itemContext } = await import("../../channels/listen.ts");
+    const { itemContext } = await import("../../loops/intake/listen.ts");
     const ic = itemContext(app, s.itemId);
     if (ic?.chats.length) return ic.chats;
   }

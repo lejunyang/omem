@@ -6,7 +6,7 @@ import { createRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { threadMessages } from "../../../src/kernel/agent/session/threads.ts";
-import { saveContext } from "../../../src/channels/listen.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
 

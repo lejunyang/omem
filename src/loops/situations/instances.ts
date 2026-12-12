@@ -4,7 +4,7 @@ import { all, one, run, withinTx } from "../../core/db.ts";
 import { decide } from "../../kernel/asks/decision.ts";
 import { OWNER, accessibleSpaces, canWrite } from "../../core/users.ts";
 import { HttpError, newId, now, truncate, zonedParts } from "../../core/util.ts";
-import { getContext, LISTEN_CHANNEL, larkScopeOf, type ListenContext } from "../../channels/listen.ts";
+import { getContext, LISTEN_CHANNEL, larkScopeOf, type ListenContext } from "../intake/listen.ts";
 import { createThread, findThread, updateThread } from "../../kernel/agent/session/threads.ts";
 import { cancelRun } from "../../kernel/agent/run/runs.ts";
 import { findItem, isClosed, upsertItem } from "../../context/items/store.ts";

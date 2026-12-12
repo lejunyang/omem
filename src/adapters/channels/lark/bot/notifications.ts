@@ -1,15 +1,15 @@
 import { replyAnchor } from "../../../../kernel/agent/host/home.ts";
 import { isMentionRun, mentionOf } from "../../../../loops/mentions/mentions.ts";
-import { cardImages, notificationCard } from "../../../../channels/item-notification.ts";
+import { cardImages, notificationCard } from "../../../../context/items/item-notification.ts";
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../../../../kernel/asks/notify.ts";
 import { larkOpenIdOf, OWNER } from "../../../../core/users.ts";
 import { webLink } from "../../../../core/util.ts";
-import { botOfChannel, withBot } from "../../../../core/bot-context.ts";
+import { botOfChannel, withBot } from "../bot-context.ts";
 import { bundledNotifications, deliveryPlan, inQuietHours, laterSummary, summaryLine, QUIET_HANDLED } from "../../../../kernel/asks/notify.ts";
-import { quietHandledNotification } from "../../../../channels/notify-gate.ts";
+import { quietHandledNotification } from "../../../../kernel/asks/notify-gate.ts";
 import { postNotificationAsk } from "../cards/lark-asks.ts";
 import { buildCard, sendLark, type Target } from "../messages/lark-send.ts";
 import { kv } from "./messages.ts";
@@ -116,13 +116,13 @@ export function larkNotificationOutlet(app: App) {
       }
     }
     // 有人找你: its card opens the message itself; where that message sits in its chat is read now if it was not kept.
-    if (n.runId && !n.entityId && !n.digest) await (await import("../../../../channels/mention-card.ts")).prepareMentionOrigin(app, n.runId);
+    if (n.runId && !n.entityId && !n.digest) await (await import("../../../../loops/mentions/mention-card.ts")).prepareMentionOrigin(app, n.runId);
     // A handling's reminder with the reply it drafted: one card, the reminder on top and the draft to send under it.
     if (n.replyDraft && n.runId) {
       const m = mentionOf(app, n.runId);
       if (m) {
-        const { draftMentionReply } = await import("../../../../channels/mention-reply.ts");
-        const { resolveCitationsSync } = await import("../../../../channels/common.ts");
+        const { draftMentionReply } = await import("../../../../loops/mentions/mention-reply.ts");
+        const { resolveCitationsSync } = await import("../../../../kernel/channels/common.ts");
         const r = await draftMentionReply(app, n.runId, m, n.replyDraft, { title: n.title, markdown: resolveCitationsSync(app, n.body) }, target);
         setRunOutput(app, n.runId, { mentionReply: { draft: r.id } });
         setNotificationCard(app, n.id, r.messageId, notifyConversation(n)?.bot);

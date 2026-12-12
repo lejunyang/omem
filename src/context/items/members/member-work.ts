@@ -4,7 +4,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError, zonedParts, zoneMidnight } from "../../../core/util.ts";
-import { itemContext } from "../../../channels/listen.ts";
+import { itemContext } from "../../../loops/intake/listen.ts";
 import { itemAccess } from "../access.ts";
 import { CHANGE_COLS, changeLite, refTargets, textTargets, type ChangeLite, type RefTarget } from "../changes/changes.ts";
 import { endedLines, endReason, guardsOf, type EndedLine } from "../changes/lifecycle.ts";

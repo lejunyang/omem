@@ -20,8 +20,8 @@ import { listSituations } from "../../../src/loops/situations/instances.ts";
 import { saveSituation, situationRuleId } from "../../../src/loops/situations/settings.ts";
 import { testApp } from "../../helpers.ts";
 
-vi.mock("../../../src/channels/common.ts", async importOriginal => ({
-  ...await importOriginal<typeof import("../../../src/channels/common.ts")>(),
+vi.mock("../../../src/kernel/channels/common.ts", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../src/kernel/channels/common.ts")>(),
   answerFromChannel: async (...args: Parameters<typeof receive>) => {
     await receive(args[0], args[1]);
     return null;

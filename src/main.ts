@@ -77,7 +77,7 @@ registerScheduleKind("brief", (app) => createRun(app, { kind: "brief", spaceId: 
 registerScheduleKind("weekly-report", (app) => void import("./loops/supervise/weekly-report.ts").then((m) => m.scheduleWeeklyReport(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 周报排队失败：${(e as Error).message}`); }));
 registerScheduleKind("lark-curate", (app, s) => createRun(app, { kind: "curate", spaceId: "personal", title: "筛选值得关注的飞书群", input: { direction: (s.config as { direction?: string }).direction } }));
 // Who can see what in Feishu, so members read their chats and documents filed elsewhere (auth/lark-readers-sync.ts).
-registerScheduleKind("lark-readers", (app) => void import("./auth/lark-readers-sync.ts").then((m) => m.syncLarkReaders(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 同步飞书的阅读范围失败：", (e as Error).message); }));
+registerScheduleKind("lark-readers", (app) => void import("./adapters/channels/lark/auth/lark-readers-sync.ts").then((m) => m.syncLarkReaders(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 同步飞书的阅读范围失败：", (e as Error).message); }));
 registerScheduleKind("lark-poll", (app) => {
   import("./adapters/channels/lark/lark-personal.ts").then((m) => m.pollLark(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 飞书消息采集失败：", e.message); });
   // Then the people who connected their own Feishu (src/auth/connections.ts), and connections nobody used lately kept alive.
@@ -169,10 +169,10 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   const { attachFlows } = await import("./loops/flows/engine.ts");
   attachFlows(app);
   // Groups watched the old way become 「关注」(channels/listen.ts).
-  const moved = (await import("./channels/listen.ts")).migrateWatches(app);
+  const moved = (await import("./loops/intake/listen.ts")).migrateWatches(app);
   if (moved) console.log(`[omem] 把 ${moved} 个盯群换成了关注`);
   // Items whose flow runs get their matter's 关注 (channels/listen-items.ts).
-  const listenItems = await import("./channels/listen-items.ts");
+  const listenItems = await import("./loops/intake/listen-items.ts");
   const made = listenItems.migrateItemContexts(app);
   if (made) console.log(`[omem] 给 ${made} 件在走流程的事项建了关注`);
   // A work item's own 关注 from before it hung under a line goes into the line's (idempotent).
@@ -239,12 +239,12 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       const drafts = (await import("./kernel/proposals/proposals.ts")).adoptDraftSkills(app);
       if (drafts && drafts.applied + drafts.left) console.log(`[omem] 存量的技能草稿：${drafts.applied} 个启用，${drafts.left} 个没有动`);
     } catch (e) { console.warn(`[omem] 启用存量的技能草稿失败：${(e as Error).message}`); }
-    const { backfillPushed } = await import("./channels/notify-read.ts");
+    const { backfillPushed } = await import("./kernel/asks/notify-read.ts");
     const n = backfillPushed(app);
     if (n) console.log(`[omem] ${n} 条以前推到飞书的通知记为已推送，网页不再算未读`);
     // Once: cases whose “查了什么” held whole commands are worked out again, short (channels/watch-trial.ts).
     try {
-      const shortened = (await import("./channels/watch-trial.ts")).shortenCheckedOnce(app);
+      const shortened = (await import("./loops/intake/watch-trial.ts")).shortenCheckedOnce(app);
       if (shortened) console.log(`[omem] ${shortened} 个关注案例的“查了什么”改成了简短摘要`);
     } catch (e) { console.warn(`[omem] 缩短关注案例的“查了什么”失败：${(e as Error).message}`); }
   }

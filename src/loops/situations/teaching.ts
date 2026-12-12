@@ -6,7 +6,7 @@ import { HttpError, truncate } from "../../core/util.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
 import { answerAsk, createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import type { UiField } from "../../kernel/asks/ui-blocks.ts";
-import { listContexts } from "../../channels/listen.ts";
+import { listContexts } from "../intake/listen.ts";
 import { findItem, type Item } from "../../context/items/store.ts";
 import { fingerprint, mayPropose, recentChoices, registerChoiceReader } from "../../context/items/choices.ts";
 import { OWNER_WORDS } from "./awareness.ts";

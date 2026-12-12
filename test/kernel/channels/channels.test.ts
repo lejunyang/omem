@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
-import { chunkMessage, plainCitations } from "../../../src/channels/common.ts";
+import { chunkMessage, plainCitations } from "../../../src/kernel/channels/common.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
 import { listSources } from "../../../src/context/sources/store.ts";

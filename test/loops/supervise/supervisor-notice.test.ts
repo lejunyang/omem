@@ -6,8 +6,8 @@ import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/r
 import { checkSupervisorTimer, patchSupervisorState, runSupervisor, supervisorState, wakeSupervisor } from "../../../src/loops/supervise/supervisor.ts";
 import { flushSupervisorPush, submitSupervisorReport, sweepRepeatedQuestions, tellOwner } from "../../../src/loops/supervise/supervisor-report.ts";
 import { reportSchema } from "../../../src/loops/supervise/supervisor-schema.ts";
-import { resolveCitationsSync } from "../../../src/channels/citations.ts";
-import { notificationCard } from "../../../src/channels/item-notification.ts";
+import { resolveCitationsSync } from "../../../src/kernel/channels/citations.ts";
+import { notificationCard } from "../../../src/context/items/item-notification.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { larkNotificationOutlet } from "../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";

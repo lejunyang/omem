@@ -11,9 +11,9 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../src/agen
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { saveContext, type ListenContext } from "../../../src/channels/listen.ts";
-import { lastSkip, memberRunBlock, setBotInChatForTests } from "../../../src/channels/listen-member.ts";
-import { runListenTriage, setListenTriageForTests, TRIAGE_KIND } from "../../../src/channels/listen-triage.ts";
+import { saveContext, type ListenContext } from "../../../src/loops/intake/listen.ts";
+import { lastSkip, memberRunBlock, setBotInChatForTests } from "../../../src/loops/intake/listen-member.ts";
+import { runListenTriage, setListenTriageForTests, TRIAGE_KIND } from "../../../src/loops/intake/listen-triage.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
 import { createApiToken, createUser, linkIdentity, OWNER, personalSpaceId } from "../../../src/core/users.ts";

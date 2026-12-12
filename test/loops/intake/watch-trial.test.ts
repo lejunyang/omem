@@ -7,8 +7,8 @@ import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-a
 import { onLarkReaction } from "../../../src/adapters/channels/lark/cards/lark-feedback.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { contextsOfChat, getContext } from "../../../src/channels/listen.ts";
-import { CHECKED_MAX, checkedLine, checkedNames, checkedOf, correctionsSinceBrief, lessonsText, noteQuiet, shortenCheckedOnce } from "../../../src/channels/watch-trial.ts";
+import { contextsOfChat, getContext } from "../../../src/loops/intake/listen.ts";
+import { CHECKED_MAX, checkedLine, checkedNames, checkedOf, correctionsSinceBrief, lessonsText, noteQuiet, shortenCheckedOnce } from "../../../src/loops/intake/watch-trial.ts";
 import { addRunEvent } from "../../../src/kernel/agent/run/runs.ts";
 import { run } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";

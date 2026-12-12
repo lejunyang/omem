@@ -7,9 +7,9 @@ import { findThread, threadMessages } from "../../../src/kernel/agent/session/th
 import { watchedNote } from "../../../src/kernel/agent/session/sessions.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { chatListened, getContext, releaseAdopted, saveContext } from "../../../src/channels/listen.ts";
-import { followProblemMessages, problemsDue, problemsOf, problemsText, trackProblem } from "../../../src/channels/listen-problems.ts";
-import { coachTask } from "../../../src/channels/listen-coach.ts";
+import { chatListened, getContext, releaseAdopted, saveContext } from "../../../src/loops/intake/listen.ts";
+import { followProblemMessages, problemsDue, problemsOf, problemsText, trackProblem } from "../../../src/loops/intake/listen-problems.ts";
+import { coachTask } from "../../../src/loops/intake/listen-coach.ts";
 import { runActions } from "../../../src/loops/rules/actions.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";

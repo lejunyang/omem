@@ -266,7 +266,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // Work lines (items/work-http.ts): the work page, a line's page, parents, next steps, refresh.
   (await import("../../context/items/work/work-http.ts")).registerWorkRoutes(server, app, who);
   // 「关注」(channels/listen-http.ts): 连接 → 飞书会话.
-  (await import("../../channels/listen-http.ts")).registerListenRoutes(server, app, who);
+  (await import("../../loops/intake/listen-http.ts")).registerListenRoutes(server, app, who);
   // 预查库 and 快速通道 (rules/probes-http.ts, docs/v2/loops/first-look.md).
   (await import("../../loops/rules/probes/probes-http.ts")).registerProbeRoutes(server, app, who);
   // Metrics (src/data/): an item's numbers, omem's own use.

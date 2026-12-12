@@ -1,9 +1,9 @@
-import type { App } from "../core/app.ts";
-import type { AgentProfile } from "../core/config.ts";
-import { one } from "../core/db.ts";
-import { HttpError, truncate } from "../core/util.ts";
-import { checkDoubaoApp, doubaoAccessToken, doubaoAppFor, doubaoApps, readDoubaoTokens, type DoubaoApp } from "../adapters/backends/doubao/doubao.ts";
-import { isApp, type LarkMessage } from "../adapters/channels/lark/messages/lark-messages.ts";
+import type { App } from "../../../core/app.ts";
+import type { AgentProfile } from "../../../core/config.ts";
+import { one } from "../../../core/db.ts";
+import { HttpError, truncate } from "../../../core/util.ts";
+import { checkDoubaoApp, doubaoAccessToken, doubaoAppFor, doubaoApps, readDoubaoTokens, type DoubaoApp } from "./doubao.ts";
+import { isApp, type LarkMessage } from "../../channels/lark/messages/lark-messages.ts";
 
 /**
  * A one-to-one Feishu message as the owner, sent by Doubao (docs/v2/loops/mentions.md “经豆包发送”).
@@ -144,7 +144,7 @@ type Look = { state: "match"; messageId: string } | { state: "differs"; messageI
 
 /** Read the private chat (or the owner's sent one-to-one messages) since the send began. Read-only. */
 async function lookForIt(chatId: string | null, owner: string | undefined, body: string, since: number): Promise<Look> {
-  const { fetchMessages, messageText, timeMs } = await import("../adapters/channels/lark/lark-personal.ts");
+  const { fetchMessages, messageText, timeMs } = await import("../../channels/lark/lark-personal.ts");
   let found: LarkMessage[];
   try {
     if (chatId) found = await fetchMessages(["+chat-messages-list", "--chat-id", chatId, "--order", "desc"], since, Date.now() + 60_000, { pages: 1 });
@@ -172,14 +172,14 @@ export async function sendViaDoubao(app: App, input: { body: string; to: DoubaoR
   const body = input.body.trim();
   if (!body) throw new HttpError(400, "没有要发的内容");
   if (body.includes(BEGIN) || body.includes(END)) throw new HttpError(400, "正文里有分隔标记，不经豆包发送");
-  const { ownerOpenId } = await import("../adapters/channels/lark/lark-personal.ts");
+  const { ownerOpenId } = await import("../../channels/lark/lark-personal.ts");
   const owner = await ownerOpenId();
   const profile: AgentProfile = { id: "doubao-send", name: "豆包（代发私聊）", transport: "doubao", command: "doubao-openapi", args: [], env: { DOUBAO_APP_ID: ready.app.appId }, idleTimeoutMs: 120_000 };
   const since = Date.now() - 5_000;
   let sessionId: string | null = null;
   let text = "";
   let error: string | undefined;
-  const { runBackend } = await import("../kernel/agent/run/dispatch.ts");
+  const { runBackend } = await import("../../../kernel/agent/run/dispatch.ts");
   try {
     const signal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(300_000)]) : AbortSignal.timeout(300_000);
     const r = await runBackend(app, profile, { cwd: app.home, runId: input.runId ?? null, prompt: doubaoSendPrompt(input.to, body), signal }, (e) => {
@@ -219,15 +219,15 @@ export function doubaoOutcomeLine(d: DoubaoSent) {
 
 /** The owner's own check after deploying: a short message to themselves (manual only). */
 export async function doubaoSelfTest(app: App) {
-  const { cliUser } = await import("../adapters/channels/lark/identity/lark-auth.ts");
+  const { cliUser } = await import("../../channels/lark/identity/lark-auth.ts");
   const me = await cliUser();
   if (!me?.openId) throw new HttpError(400, "读不到本人的飞书身份（lark-cli 未登录），没法给自己发");
   const to = recipientOf(app, me.openId, me.name ?? "我自己", null);
   const at = new Date().toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false });
   const body = `omem 测试：经豆包以你的身份发私聊（${at}）\n\n${app.config.lark.commands.signature}`.trim();
   const d = await sendViaDoubao(app, { body, to });
-  const { audit } = await import("../kernel/identity/permissions.ts");
-  const { OWNER } = await import("../core/users.ts");
+  const { audit } = await import("../../../kernel/identity/permissions.ts");
+  const { OWNER } = await import("../../../core/users.ts");
   audit(app, OWNER, "lark.doubao-send.test", me.openId, { outcome: d.outcome, report: d.report, sessionId: d.sessionId, appId: d.appId, problem: d.problem, raw: d.raw });
   return { ...d, line: doubaoOutcomeLine(d) };
 }

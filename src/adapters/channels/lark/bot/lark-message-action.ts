@@ -298,7 +298,7 @@ async function mayInvite(app: App, userId: string) {
  */
 async function personView(app: App, userId: string, chatId: string): Promise<{ kind: ChatSource["kind"]; name: string | null; in: boolean | null; problem?: string }> {
   const { larkCli } = await import("../lark-cli.ts");
-  const { asLarkUser } = await import("../../../../auth/lark-user.ts");
+  const { asLarkUser } = await import("../auth/lark-user.ts");
   return asLarkUser(app, userId, async () => {
     let kind: ChatSource["kind"] = null;
     let name: string | null = null;
@@ -419,7 +419,7 @@ async function answerInPlace(app: App, userId: string, h: { instruction: string;
   if (!src.botIn) {
     const { inviteOwnBot } = await import("../identity/lark-invite.ts");
     const { audit } = await import("../../../../kernel/identity/permissions.ts");
-    const { asLarkUser } = await import("../../../../auth/lark-user.ts");
+    const { asLarkUser } = await import("../auth/lark-user.ts");
     try {
       await asLarkUser(app, userId, () => inviteOwnBot(app, chatId));
       audit(app, userId, "lark.invite-own-bot", chatId, { via: "message-action", name: src.name });
@@ -517,7 +517,7 @@ async function showProgress(app: App, chatId: string, messageId: string, runId: 
     const { startReplyProgress } = await import("../cards/lark-progress.ts");
     const { showThinking } = await import("../cards/lark-agent-cot.ts");
     const { waitForAnswerRun } = await import("../../../../kernel/agent/run/runs.ts");
-    const { withBot } = await import("../../../../core/bot-context.ts");
+    const { withBot } = await import("../bot-context.ts");
     await withBot("main", async () => {
       const progress = startReplyProgress(app, { chatId, messageId, inThread: false }, runId, { bubble: showThinking(app, userId === OWNER), fallbackCard: false });
       try {

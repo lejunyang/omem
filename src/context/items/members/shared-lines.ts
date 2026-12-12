@@ -241,8 +241,8 @@ async function lineKeys(app: App, line: Item): Promise<Key[]> {
   }
   // The groups its 关注 reads.
   try {
-    const { itemContext } = await import("../../../channels/listen.ts");
-    const { contextChats } = await import("../../../channels/listen-items.ts");
+    const { itemContext } = await import("../../../loops/intake/listen.ts");
+    const { contextChats } = await import("../../../loops/intake/listen-items.ts");
     for (const chat of contextChats(app, line.id, itemContext(app, line.id))) {
       const k = `lark:chat:${chat}`;
       if (!keys.has(k)) keys.set(k, { kind: "chat", key: k, label: one<{ title: string }>(app.db, "select title from sources where origin_key = ? and deleted_at is null limit 1", k)?.title ?? chat });

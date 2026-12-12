@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { marked } from "marked";
 import { larkCardMarkdown, larkMarkdown } from "../../../../../src/adapters/channels/lark/cards/lark-markdown.ts";
 import { buildCard, decidedBlocks, resultSummary, sendLark, setLarkClient, shortTime } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { resolveCitationsNow } from "../../../../../src/channels/citations.ts";
+import { resolveCitationsNow } from "../../../../../src/kernel/channels/citations.ts";
 import { upsertSource } from "../../../../../src/context/sources/store.ts";
 import { testApp } from "../../../../helpers.ts";
 

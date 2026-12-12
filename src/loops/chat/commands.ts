@@ -297,7 +297,7 @@ const commands: Record<string, Command> = {
       const chatId = parts[0]?.startsWith("oc_") ? parts.shift()! : thread.channel === "lark" ? chatKey(thread) : "";
       if (!chatId) return "在飞书群里发这个命令，或写上群 id：/watch oc_xxx 档案名 …";
       const { watchChat, unwatchChat } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
-      const { contextsOfChat } = await import("../../channels/listen.ts");
+      const { contextsOfChat } = await import("../intake/listen.ts");
       const spec = parts[0];
       if (!spec) {
         const rs = contextsOfChat(app, chatId, OWNER);
@@ -405,7 +405,7 @@ const commands: Record<string, Command> = {
         const d = demos.currentDemo(app);
         return d ? `正在演示「${d.goal}」（${d.id}${d.context ? `，关注「${d.context.name}」` : ""}），${demoCounts(d)}。做完发 /演示结束。` : "现在没有在演示。用法：/演示 要教什么（例如 /演示 值班群里有人报退款失败时怎么查）";
       }
-      const L = await import("../../channels/listen.ts");
+      const L = await import("../intake/listen.ts");
       // Sent in a 关注's handling conversation or in one of its groups: the demonstration is about it.
       const context = L.contextOfConversation(app, thread.id) ?? (thread.key ? L.contextsOfChat(app, chatKey(thread), OWNER)[0] ?? null : null);
       const d = demos.startDemo(app, OWNER, { goal, contextId: context?.id ?? null });

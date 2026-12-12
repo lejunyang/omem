@@ -236,7 +236,7 @@ async function tellRound(app: App, b: UiBrief, text: string, title: string) {
   const { instanceOfThread, deliverSituation } = await import("../situations/instances.ts");
   const i = instanceOfThread(app, b.conversationId);
   if (i && i.status === "active") {
-    const { getContext } = await import("../../channels/listen.ts");
+    const { getContext } = await import("../intake/listen.ts");
     const c = getContext(app, i.contextId);
     if (c && await deliverSituation(app, i, c, text, { attended: true, ...(i.chatId ? { chatId: i.chatId } : {}) })) return;
   }

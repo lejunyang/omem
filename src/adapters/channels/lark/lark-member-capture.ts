@@ -1,6 +1,6 @@
 import { scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import { usableFeatures } from "../../../kernel/identity/connections/connections.ts";
-import { asLarkUser } from "../../../auth/lark-user.ts";
+import { asLarkUser } from "./auth/lark-user.ts";
 import { findUser, larkOpenIdOf, personalSpaceId, userName } from "../../../core/users.ts";
 import { findConnection, listConnections } from "../../../kernel/identity/vault.ts";
 import type { App } from "../../../core/app.ts";
@@ -10,7 +10,7 @@ import { json } from "../../../core/util.ts";
 import { larkCli } from "./lark-cli.ts";
 import { mentionIds, messageText, persistChatMessages, timeMs, type LarkMessage } from "./messages/lark-messages.ts";
 import { routeWatchedMessages } from "./messages/lark-watch.ts";
-import { chatListened } from "../../../channels/listen.ts";
+import { chatListened } from "../../../loops/intake/listen.ts";
 import { docCaptureOf } from "./docs/lark-doc-filter.ts";
 import { captureCalendar, captureMinutes, captureRecentDocs, fetchMessages } from "./lark-personal.ts";
 

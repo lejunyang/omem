@@ -175,7 +175,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
 
   it("a message @-ing the bot in a watched chat is answered once, by the conversation it was asked in", async () => {
     const { unwatchChat, watchChat, watchPurpose } = await import("../../../../src/adapters/channels/lark/messages/lark-watch.ts");
-    const { saveContext } = await import("../../../../src/channels/listen.ts");
+    const { saveContext } = await import("../../../../src/loops/intake/listen.ts");
     const watched = await watchChat(app, "oc_watched", { spec: "assistant", on: "all", reply: "auto" });
     saveContext(app, { id: watched.id, kind: "place", note: "有人要查审核单号就帮着查" });
     await send(event({ id: "om_watched_at", chat: "oc_watched", text: "查一下这个账号", sender: "ou_owner" }));

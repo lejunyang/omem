@@ -5,11 +5,11 @@ import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-a
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
 import { groupMeetingStarted, meetingEnded, ownerJoinedMeeting, resetMeetingsForTests, setMeetingConsumerForTests, tickMeetings } from "../../../src/adapters/channels/lark/lark-meetings.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { casesText, nearCases, playbookPath } from "../../../src/channels/listen-cases.ts";
-import { ownerMeetingsWanted } from "../../../src/channels/listen-meetings.ts";
-import { DEFAULT_CONTEXT_ID, getContext, saveContext } from "../../../src/channels/listen.ts";
-import { correctionsSinceBrief } from "../../../src/channels/watch-trial.ts";
-import { resetMeetingAnswersForTests } from "../../../src/channels/meeting-answers.ts";
+import { casesText, nearCases, playbookPath } from "../../../src/loops/intake/listen-cases.ts";
+import { ownerMeetingsWanted } from "../../../src/loops/intake/listen-meetings.ts";
+import { DEFAULT_CONTEXT_ID, getContext, saveContext } from "../../../src/loops/intake/listen.ts";
+import { correctionsSinceBrief } from "../../../src/loops/intake/watch-trial.ts";
+import { resetMeetingAnswersForTests } from "../../../src/loops/intake/meeting-answers.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import { testApp } from "../../helpers.ts";

@@ -3,8 +3,8 @@ import { homeOf, noteAnchor, replyAnchor } from "../../../../kernel/agent/host/h
 import { registerThreadSender } from "../../../../kernel/agent/session/inbox.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
-import { withBot } from "../../../../core/bot-context.ts";
-import { resolveCitations } from "../../../../channels/common.ts";
+import { withBot } from "../bot-context.ts";
+import { resolveCitations } from "../../../../kernel/channels/common.ts";
 import { showSuggestions } from "../../../../kernel/asks/asks.ts";
 import { answerOnCard, sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
 import { buildCard, sendLark, updateLarkCard } from "../messages/lark-send.ts";

@@ -8,7 +8,7 @@ import { catalog } from "../../../../src/context/sources/catalog.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { OWNER } from "../../../../src/core/users.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
-import { ownerAlreadyHandled, ownerFollowUp } from "../../../../src/channels/notify-gate.ts";
+import { ownerAlreadyHandled, ownerFollowUp } from "../../../../src/kernel/asks/notify-gate.ts";
 import { readChatHistory } from "../../../../src/adapters/channels/lark/bot/lark-bot-history.ts";
 
 const NOV = Date.UTC(2026, 10, 10, 2);

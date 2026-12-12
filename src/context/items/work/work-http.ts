@@ -16,7 +16,7 @@ import { buildToday, todayText } from "../today.ts";
 import "../members/member-progress.ts";
 import { pendingActions, pendingView } from "../pending.ts";
 import { chatName } from "../../../loops/chat/owner-now.ts";
-import { itemContext, listContexts } from "../../../channels/listen.ts";
+import { itemContext, listContexts } from "../../../loops/intake/listen.ts";
 import { CHANGE_COLS, CHANGE_TYPES, changeLite, lineTimeline, refTargets, textTargets, type ChangeLite } from "../changes/changes.ts";
 import { yieldsOf } from "../../../kernel/runs/handling.ts";
 import { endedLines, endReason, guardsOf, setLinePhase } from "../changes/lifecycle.ts";
@@ -213,7 +213,7 @@ export async function workDetail(app: App, id: string, userId: string, checked =
   if (allowed && !allowed.includes(item.spaceId)) throw new HttpError(403, `不能访问空间 ${item.spaceId}`);
   const ancestors = ancestorIds(app, id).reverse().map((a) => ({ id: a, title: one<{ title: string }>(app.db, "select title from items where id = ?", a)?.title ?? a }));
   const root = rootOf(app, id);
-  const { contextChats } = await import("../../../channels/listen-items.ts");
+  const { contextChats } = await import("../../../loops/intake/listen-items.ts");
   const c = itemContext(app, root);
   // The groups its 关注 reads (the items' chats, with the owner's additions and removals on the line page).
   let chats: string[] = [];
@@ -368,7 +368,7 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
     const flows = all<{ id: string }>(app.db, `select i.id from items i join item_flows f on f.item_id=i.id
       where (i.id=? or i.parent_id=?) and f.ended_at is null and i.status not in ('done','cancelled','expired')`, id, id);
     for (const flow of flows) await advanceFlowNow(app, flow.id).catch(e => console.warn(`[omem] 更新时重查流程失败 ${flow.id}`, e));
-    const { refreshLine } = await import("../../../channels/listen-assist.ts");
+    const { refreshLine } = await import("../../../loops/intake/listen-assist.ts");
     const r = await refreshLine(app, id, who(req));
     return { runId: r.id, status: r.status };
   });

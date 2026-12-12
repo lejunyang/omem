@@ -1,18 +1,18 @@
-import type { App } from "../core/app.ts";
-import { one } from "../core/db.ts";
-import type { Notification, NotifyNeed } from "../kernel/asks/notify.ts";
-import { resolveCitationsSync } from "./common.ts";
-import { citationUrl } from "./citations.ts";
-import { buildCard, cardText, uploadLark, type CardBlock, type CardButton } from "../adapters/channels/lark/messages/lark-send.ts";
-import { refName } from "../context/items/work/evidence.ts";
-import { FEEDBACK } from "../context/items/notice.ts";
-import { truncate } from "../core/util.ts";
-import { mentionNotificationCard } from "./mention-card.ts";
-import { artifactPath, artifactsByIds } from "../kernel/agent/run/artifacts.ts";
-import { currentBot } from "../core/bot-context.ts";
-import { webLink } from "../core/util.ts";
-import { PROGRESS_TAIL } from "../loops/flows/store.ts";
-import { longTaskCard } from "./long-task-card.ts";
+import type { App } from "../../core/app.ts";
+import { one } from "../../core/db.ts";
+import type { Notification, NotifyNeed } from "../../kernel/asks/notify.ts";
+import { resolveCitationsSync } from "../../kernel/channels/common.ts";
+import { citationUrl } from "../../kernel/channels/citations.ts";
+import { buildCard, cardText, uploadLark, type CardBlock, type CardButton } from "../../adapters/channels/lark/messages/lark-send.ts";
+import { refName } from "./work/evidence.ts";
+import { FEEDBACK } from "./notice.ts";
+import { truncate } from "../../core/util.ts";
+import { mentionNotificationCard } from "../../loops/mentions/mention-card.ts";
+import { artifactPath, artifactsByIds } from "../../kernel/agent/run/artifacts.ts";
+import { currentBot } from "../../adapters/channels/lark/bot-context.ts";
+import { webLink } from "../../core/util.ts";
+import { PROGRESS_TAIL } from "../../loops/flows/store.ts";
+import { longTaskCard } from "../../loops/supervise/long-task-card.ts";
 
 /** What a page link's button says: where it goes, in the owner's words. */
 const linkLabel = (link: string) => /^#\/items\/[^/?]+\/flow\b/.test(link) ? "打开流程页" : /^#\/(?:items|work)\//.test(link) ? "打开事项" : /^#\/runs\//.test(link) ? "看运行记录" : "打开链接";
@@ -160,7 +160,7 @@ export function flowProgressCard(app: App, n: Notification, images: CardImage[] 
   });
 }
 
-export { refName } from "../context/items/work/evidence.ts";
+export { refName } from "./work/evidence.ts";
 
 const CITED = /\[([^\]\n]*)\]\(((?:src|mem|msg):[^)\s]+)\)|(?<![\w/:.#(\[-])((?:src|mem|msg):[A-Za-z0-9_-]{6,}(?:#L\d+(?:-L?\d+)?)?)/g;
 /** A label that says nothing about what is cited: empty, a number, a footnote mark. */
