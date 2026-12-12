@@ -504,9 +504,11 @@ channels 只供安装向导按第 5 期渠道清单解释需求、提示缺少�
 
 X0 先把跨环节返回值、认领与阶段操作变成现有 ExtensionPoints 的通用登记点，类型在调用路径旁用 declare module 扩展。studies/designs 的具体逻辑仍由它们实现；流程或编码核心只遍历登记处理者，不认识专项名。通知用 app.events，只有要返回值或认领的才加扩展点。需要直接调用另一模块的 API 时必须等它有清单，在 requires 登记；不能为赶首批把跨环节 import 隐藏进新文件。
 
+X0 使用实际存在的 `loops/flows/definitions.ts`、`objects.ts`、`plugins/` 和 `loops/coding/extension-points.ts`。本交办不新建 flows/api.ts 或 coding/api.ts。扩展点 key 统一扩展 `kernel/modules/extension-points.ts` 的 ExtensionPoints，处理者沿用 manifest.extends 或 extend，调用者沿用 extensions；不另建 handler 注册表。以后为 requires 新增 api.ts 时要明确标“新”，它只转发现有扩展点。依据：`src/kernel/modules/extension-points.ts:1–43`、`src/loops/coding/extension-points.ts:8–40`、`src/loops/flows/objects.ts` 的 flowObjects/objectKind（约 103–124）。
+
 | 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
 | --- | --- | --- | --- |
-| X0 / 450–800 | 清理研究/方案的阶段和编码返回值接缝；`loops/flows/{api,definitions,objects}.ts` 的对应登记边界、`loops/coding/api.ts` 与原交接处、新边界测试 | 不做模块开关、不改 study/design 业务、共享登记、主体/渠道 | 原 studies、design-work、flows/flow-objects-and-tools、编码任务测试不改就过；空处理者/单处理者行为同旧实现；依赖第一波 |
+| X0 / 450–800 | 清理研究/方案的阶段和编码返回值接缝；只动现有 `loops/flows/{definitions,objects}.ts`、`flows/plugins/` 对应边界、`loops/coding/extension-points.ts` 与原交接处 `coding/code.ts:294`、`tasks/code-works.ts:8–9`、`loop/advance.ts:26`、`review/context.ts:25,180`；新边界测试 | 不新建 flows/api.ts/coding/api.ts，不建第二套注册表；不做模块开关、不改 study/design 业务、共享登记、主体/渠道 | 原 studies/design-work/flows/flow-objects-and-tools/编码任务测试不改就过；空/单处理者同旧实现；新测试验证 extensions 的 key 类型仍来自 kernel/modules/extension-points.ts，manifest.extends/extend 走同一注册表、关闭后不执行；依赖第一波 |
 | N1 learn / 350–650 | tutor/learn-feed、目标/卡/进度、工具/路由/任务登记 | 不改调度内核、全局角色表与 main；不修改学习算法 | `test/loops/learn/learn.test.ts` 原样通过；新 module-learn-off 验证旧 tutor 名、无目标卡/提醒、再开；依赖 E0，2a 可先做 |
 | N2 insights / 300–650 | 洞察接口、学习摘要、各来源统计贡献 | 不把统计 SQL 搬进内核；不改回复/记忆/事项记录 | 原 `test/loops/insights/{insights,insights-breakdown,learning-digest}.test.ts`；新 module-insights-off，来源关闭不会发摘要；依赖第一波，2a 可先做 |
 | N3 studies / 450–800 | 方向/试验/发现、台账、工作区、askHandlers/runInputKeys 与流程扩展登记 | 不改 flows/coding 文件、实际试验/修复算法和任务身份 | 原 studies/study-trials/study-fix/study-scope；新 module-studies-off 覆盖排队、旧 study-plan 卡、无 handler 时停阶段；依赖 X0/E0 |
