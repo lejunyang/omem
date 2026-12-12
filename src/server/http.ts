@@ -1972,12 +1972,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
       req.body,
     );
     const brief: PageBrief = { slug: b.slug, title: b.title, kind: b.kind, question: b.question, outline: b.outline, entry_points: b.entry_points };
-    return createRun(app, { kind: "wiki-write", spaceId: space, title: `写作：${b.title}`, input: { brief, instructions: b.instructions } });
+    return createRun(app, { kind: "wiki-write", spaceId: space, userId: who(req), title: `写作：${b.title}`, input: { brief, instructions: b.instructions } });
   });
   server.post("/api/wiki/:space/lint", async (req) => {
     const space = (req.params as { space: string }).space;
     const b = q(z.object({ pages: z.array(z.string()).optional() }), req.body ?? {});
-    return createRun(app, { kind: "wiki-lint", spaceId: space, title: b.pages?.length ? `检查 ${b.pages.length} 页` : "检查受影响页面", input: b.pages?.length ? { pages: b.pages } : {} });
+    return createRun(app, { kind: "wiki-lint", spaceId: space, userId: who(req), title: b.pages?.length ? `检查 ${b.pages.length} 页` : "检查受影响页面", input: b.pages?.length ? { pages: b.pages } : {} });
   });
   // Move or rename pages / folders (a folder: from and to end in "/"); old paths keep opening the page.
   server.post("/api/wiki/:space/move", async (req) => {
@@ -2056,7 +2056,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/memory-folders/organize", async (req) => {
     const b = q(z.object({ space: z.string() }), req.body);
     if (listRuns(app, { kind: "memory-organize", status: "queued" }).length || listRuns(app, { kind: "memory-organize", status: "running" }).length) throw new HttpError(409, "已有整理目录的运行在进行");
-    return createRun(app, { kind: "memory-organize", spaceId: b.space, title: "整理记忆目录" });
+    return createRun(app, { kind: "memory-organize", spaceId: b.space, userId: who(req), title: "整理记忆目录" });
   });
   server.get("/api/memory-tags", async (req) => {
     const space = (req.query as { space?: string }).space;
