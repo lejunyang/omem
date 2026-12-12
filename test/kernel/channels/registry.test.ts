@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser, identitiesOf, linkIdentity, resolveIdentity } from "../../../src/core/users.ts";
@@ -13,7 +13,10 @@ import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { cancelAsk, createAsk, showSuggestions, type Ask, type ShownView } from "../../../src/kernel/asks/asks.ts";
 import { notify, type Notification } from "../../../src/kernel/asks/notify.ts";
 import type { ChannelInstance, ChatAddress } from "../../../src/kernel/channels/contract.ts";
+import * as common from "../../../src/kernel/channels/common.ts";
 import { channelList, channelOf, clearChannels, reach, receiveMessage, registerChannel, sendTo } from "../../../src/kernel/channels/registry.ts";
+import { registerPluginChannel } from "../../../src/kernel/modules/plugins/catalog/channels.ts";
+import type { LoadedPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
 import { readyHome, testApp } from "../../helpers.ts";
 
 type App = ReturnType<typeof testApp>;
@@ -38,6 +41,7 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
 const undos: (() => void)[] = [];
 const register = (app: App, inst: ChannelInstance) => { const u = registerChannel(app, inst); undos.push(u); return u; };
 afterEach(() => { for (const u of undos.splice(0)) u(); });
+afterEach(() => vi.restoreAllMocks());
 
 describe("渠道注册表", () => {
   const app = testApp();
@@ -185,6 +189,75 @@ describe("渠道注册表", () => {
     undo();
     expect(channelOf(app, "fake-reset")).toBeNull();
   });
+
+  it("声明 onSendError 时中途失败停止分段，默认异常仍抛出且 null 引用仍继续发送", async () => {
+    for (const stop of [false, true]) {
+      const { inst } = textChannel(app, `fake-failure-${stop}`, { maxLength: 4 });
+      const parts: string[] = [];
+      const error = new Error("示例发送失败");
+      inst.send = async (_to, text) => { parts.push(text); if (parts.length === 2) throw error; return null; };
+      if (stop) inst.onSendError = vi.fn();
+      register(app, inst);
+      const to: ChatAddress = { channel: inst.id, chatId: "room", kind: "p2p" };
+      const sending = sendTo(app, to, "aaaabbbbcccc");
+      if (stop) {
+        await expect(sending).resolves.toBeNull();
+        expect(inst.onSendError).toHaveBeenCalledWith(error);
+      } else await expect(sending).rejects.toBe(error);
+      expect(parts).toEqual(["aaaa", "bbbb"]);
+      parts.length = 0;
+      inst.send = async (_to, text) => { parts.push(text); return null; };
+      expect(await sendTo(app, to, "aaaabbbbcccc")).toBeNull();
+      expect(parts).toEqual(["aaaa", "bbbb", "cccc"]);
+    }
+  });
+
+  it("插件实例的分段失败只记状态，会话补发仍返回成功，通知同样停止余下分段；下一次成功清除错误", async () => {
+    const p = { manifest: { id: "fake-plugin", name: "示例插件" }, channels: [], env: { settings: () => ({}) } } as unknown as LoadedPlugin;
+    const parts: string[] = [];
+    const close = vi.fn();
+    const channel = registerPluginChannel(app, p, {
+      id: "chat", label: "示例渠道", maxLength: 4, owner: () => "owner-ext", close,
+      send: async (_to, text) => { parts.push(text); if (parts.length === 2) throw new Error("示例发送失败"); },
+    });
+    undos.push(() => channel.stop());
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const to: ChatAddress = { channel: channel.state.id, chatId: "room", kind: "p2p" };
+    await sendTo(app, to, "aaaabbbbcccc");
+    expect(parts).toEqual(["aaaa", "bbbb"]);
+    expect(channel.state.lastError).toBe("示例发送失败");
+    parts.length = 0;
+    const thread = createThread(app, { spaceId: "personal", channel: to.channel, key: to.chatId, userId: "owner" });
+    expect(await deliverToThread(app, thread.id, "aaaabbbbcccc")).toBe(true);
+    expect(parts).toEqual(["aaaa", "bbbb"]);
+    parts.length = 0;
+    notify(app, { title: "aaaa", body: "bbbbcccc", urgency: "urgent" });
+    await settle();
+    expect(parts).toEqual(["aaaa", "bbbb"]);
+    parts.length = 0;
+    await sendTo(app, to, "恢复");
+    expect(parts).toEqual(["恢复"]);
+    expect(channel.state.lastError).toBeNull();
+    channel.stop(); channel.stop();
+    await settle();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(channelOf(app, to.channel)).toBeNull();
+  });
+
+  it("插件并发发送时，一条成功消息不会让另一条失败消息继续分段", async () => {
+    const p = { manifest: { id: "fake-concurrent", name: "示例插件" }, channels: [], env: { settings: () => ({}) } } as unknown as LoadedPlugin;
+    const parts: string[] = [];
+    const channel = registerPluginChannel(app, p, {
+      id: "chat", label: "示例渠道", maxLength: 4,
+      send: async (_to, text) => { parts.push(text); if (text === "aaaa") throw new Error("示例发送失败"); },
+    });
+    undos.push(() => channel.stop());
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const to: ChatAddress = { channel: channel.state.id, chatId: "room", kind: "p2p" };
+    await Promise.all([sendTo(app, to, "aaaabbbb"), sendTo(app, to, "恢复")]);
+    expect(parts).toEqual(["aaaa", "恢复"]);
+    expect(channel.state.lastError).toBeNull();
+  });
 });
 
 describe("receiveMessage", async () => {
@@ -194,6 +267,47 @@ describe("receiveMessage", async () => {
   afterAll(async () => { releaseAll(); await server.close(); });
   const msg = (senderId: string, extra: Partial<Parameters<typeof receiveMessage>[2]> = {}) =>
     ({ address: { channel: "fake-in", chatId: senderId, kind: "p2p" as const }, senderId, text: "项目 A 进展", messageId: `m-${Math.random()}`, addressed: true, ...extra });
+
+  it("空文本默认过滤，allowEmptyText 允许进入会话但仍检查点名、身份和实例存活", async () => {
+    const answer = vi.spyOn(common, "answerFromChannel").mockResolvedValue(null);
+    const { inst, sent } = textChannel(app, "fake-in", { owner: "owner-in" });
+    const undo = register(app, inst);
+    const empty = msg("owner-in", { text: "", address: { channel: inst.id, chatId: "room", kind: "group" } });
+    await receiveMessage(app, inst, empty);
+    expect(answer).not.toHaveBeenCalled();
+    await receiveMessage(app, inst, { ...empty, allowEmptyText: true });
+    expect(answer).toHaveBeenCalledExactlyOnceWith(app, expect.objectContaining({ text: "", isGroup: true, userId: "owner" }));
+    await receiveMessage(app, inst, { ...empty, allowEmptyText: true, addressed: false });
+    await receiveMessage(app, inst, { ...empty, allowEmptyText: true, senderId: "unknown" });
+    undo();
+    await receiveMessage(app, inst, { ...empty, allowEmptyText: true });
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
+
+  it("空回答默认发占位文字，emptyAnswer 为 null 时不发", async () => {
+    vi.spyOn(common, "answerFromChannel").mockResolvedValue("");
+    const { inst, sent } = textChannel(app, "fake-in", { owner: "owner-in" });
+    register(app, inst);
+    await receiveMessage(app, inst, msg("owner-in"));
+    expect(sent.map((s) => s.text)).toEqual(["（没有回答）"]);
+    inst.emptyAnswer = null;
+    await receiveMessage(app, inst, msg("owner-in"));
+    expect(sent).toHaveLength(1);
+  });
+
+  it("异常默认回聊天，onTurnError 可以接住异常并决定不发", async () => {
+    const error = new Error("示例处理失败");
+    vi.spyOn(common, "answerFromChannel").mockRejectedValue(error);
+    const { inst, sent } = textChannel(app, "fake-in", { owner: "owner-in" });
+    register(app, inst);
+    await receiveMessage(app, inst, msg("owner-in"));
+    expect(sent.map((s) => s.text)).toEqual(["处理失败：示例处理失败"]);
+    inst.onTurnError = vi.fn(() => null);
+    await receiveMessage(app, inst, msg("owner-in"));
+    expect(inst.onTurnError).toHaveBeenCalledWith(error);
+    expect(sent).toHaveLength(1);
+  });
 
   it("没绑主人时陌生人的私聊回提示，群里不回，不开运行", async () => {
     const { inst, sent } = textChannel(app, "fake-in");

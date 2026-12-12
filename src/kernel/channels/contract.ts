@@ -51,6 +51,10 @@ export type ChannelInstance = {
   owner?(): string | undefined;
   /** The reply to a private message from someone it does not know while no owner is bound (receiveMessage); a generic line when left out. */
   unboundHint?(senderId: string): string;
+  /** Empty turn reply; null posts nothing. Left out: “（没有回答）”. */
+  emptyAnswer?: string | null;
+  /** A failed turn's reply; null posts nothing. Left out: “处理失败：…” in the chat. */
+  onTurnError?(error: unknown): string | null;
 
   // ---- required
   /**
@@ -59,6 +63,8 @@ export type ChannelInstance = {
    * fallback pass the text as is, like the text channels do today.
    */
   send(to: ChatAddress, markdown: string, meta: SendMeta): Promise<SentRef | null>;
+  /** Handle a send exception and stop remaining parts. Left out: the exception propagates to the caller. */
+  onSendError?(error: unknown): void;
   /** A user's private chat on this instance, or null when it does not know them. */
   direct(userId: string): ChatAddress | null;
 
@@ -92,6 +98,8 @@ export type InboundMessage = {
   senderId: string;
   senderName?: string;
   text: string;
+  /** Accept empty text after the adapter's filtering (for example a mention with no other text). Default: ignore it. */
+  allowEmptyText?: boolean;
   /** A private message, or one in a group that mentions or replies to the bot. */
   addressed: boolean;
   /** The message this one replies to; a module may claim replies under its own messages (replyClaims). */
