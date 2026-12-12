@@ -7,7 +7,7 @@ import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
 import { findAgentSpec, findSkill, saveAgentSpec, saveSkill, saveSkillFile, skillsOutsideScope, spaceSkillNames, skillIndex } from "../../../src/kernel/agent/prompt/specs.ts";
 import { applyProposal, rejectProposal, expireProposals } from "../../../src/kernel/proposals/proposals.ts";
 import { findProposalKind, registerProposalKind } from "../../../src/kernel/proposals/registry.ts";
-import { decodeProposalCursor } from "../../../src/kernel/proposals/repository.ts";
+import { decodeProposalCursor, listMergedProposals } from "../../../src/kernel/proposals/repository.ts";
 import { skillShareProposalKind as sharing } from "../../../src/context/skills/proposals/provider.ts";
 import { skillPublishProposalKind as publishing } from "../../../src/context/skills/proposals/promotion.ts";
 import { offeredVersion, shareSchema } from "../../../src/context/skills/share/schema.ts";
@@ -66,6 +66,7 @@ it("空间发布确认前范围不变，有 agents.manage 的人确认后所有�
   const review = await publishing.read(app, proposal.ref.id, caller("admin"));
   expect(review.actions).toEqual(["adopt", "reject"]);
   expect(review.proposal.decision).toEqual({ action: "agents.manage" });
+  expect(publishing.summary(proposal).link).toBe("#/agents?tab=skills&name=weekly");
   expect(review.diff[0]).toMatchObject({ label: "技能使用范围", before: "project-a、project-b" });
   await publishing.validate(app, proposal, caller("admin"));
   const adopted = await publishing.adopt!(app, proposal, caller("admin"));
@@ -225,7 +226,7 @@ it("分页先过滤可见性，跨批次和同时间游标不丢条目，状态�
   for (let i = 0; i < 205; i++) run(app.db,
     "insert into profile_proposals(id,target,kind,title,body,reason,status,created_at) values(?,'assistant','share',?,?,?,'pending',?)",
     `hidden-${i}`, "别的空间", JSON.stringify({ ...body, from: "other", to: "elsewhere" }), "", "2026-12-02T00:00:00.000Z");
-  run(app.db, "insert into profile_proposals(id,target,kind,title,body,reason,status,created_at) values(?,'assistant','share',?,?,?,'rejected',?)",
+  run(app.db, "insert into profile_proposals(id,target,kind,title,body,reason,status,created_at) values(?,'helper','share',?,?,?,'rejected',?)",
     "z-visible", "已处理", JSON.stringify(body), "", "2026-12-01T00:00:00.000Z");
   const first = await sharing.list(app, { limit: 1 }, caller("lead"));
   expect(first.entries.map(p => p.ref.id)).toEqual([visible]);
@@ -238,4 +239,7 @@ it("分页先过滤可见性，跨批次和同时间游标不丢条目，状态�
   expect((await sharing.list(app, { limit: 10, kind: "skill.publish" }, caller("lead"))).entries).toEqual([]);
   await expect(sharing.list(app, { limit: 0 }, caller("lead"))).rejects.toMatchObject({ status: 400 });
   expect(sharing.summary(first.entries[0]).link).toBe(`#/evolution?entry=${encodeURIComponent(`proposal:${visible}`)}`);
+  expect((await listMergedProposals(app, [sharing], { limit: 200 }, caller("lead"))).entries.map(p => p.ref.id)).toEqual([visible, "z-visible"]);
+  const listed = (await sharing.list(app, { limit: 10 }, caller("lead"))).entries;
+  expect(JSON.stringify(listed)).not.toContain(privateSkill.body);
 });
