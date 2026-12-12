@@ -2570,7 +2570,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     ide.get("/api/peers/:id/api/ide/open", relay);
   });
   attachIdeUpgrade(app, server.server);
-  // Remote operation (docs/v2/remote.md): a browser page or the desktop of this machine through aad.
+  // Remote operation (docs/v2/remote.md): browsers, desktops and Android devices.
   await registerRemoteRoutes(server, app, who);
   attachRemoteUpgrade(app, server.server);
   server.addHook("onClose", async () => closeRemote(app));
@@ -4117,16 +4117,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.get("/api/health", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能看服务状态");
     return (await import("../core/health.ts")).healthReport(app);
-  });
-  // Desktop and browser control (ai-auto-desktop's `aad`): is it installed, which version; install or update it through osdk.
-  server.get("/api/desktop", async () => {
-    const { desktopControl } = await import("../core/tools.ts");
-    return { ...desktopControl.status(), spec: desktopControl.spec() };
-  });
-  server.post("/api/desktop/install", async () => {
-    const { desktopControl, installTool } = await import("../core/tools.ts");
-    if (!installTool("aad")) throw new HttpError(500, `安装失败：在终端运行 omem setup desktop 看详细输出（或 osdk install ${desktopControl.spec()}）`);
-    return { ...desktopControl.status(), spec: desktopControl.spec() };
   });
   // Disk usage of the data directory (settings → 占用); the scan runs in a child process.
   const storageView = async (req: FastifyRequest, scan = false) => {

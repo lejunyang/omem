@@ -4,17 +4,19 @@ import { can } from "../auth/permissions.ts";
 import { changeGrant, grantCandidates } from "./grants.ts";
 import { ask } from "../agents/jobs.ts";
 import type { App } from "../core/app.ts";
-import { desktopControl } from "../core/tools.ts";
+import { desktopControl, deviceControl, installArgs, installTool, installUnavailable } from "../core/tools.ts";
 import { OWNER } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
 import { attachRecording, getDemo, listDemos, requireDemo, startDemo, stopDemo } from "./demos.ts";
 import { importRecording, importSchema } from "./import.ts";
 import { fromExtension, getRecording, listRecordings, markInterrupted, readRecording, updateRecording, type Recording } from "./recordings.ts";
 import { revokeLend, voidLendsAfterRestart } from "./lending.ts";
-import { browserProfiles, browserWindowAvailable, closeAll, closeSession, getSession, listSessions, mayBrowse, navigate, openBrowser, openDesktop, openProfiles, ownsAgentBrowser, restartViewer, screens, sessionView, startRecording, stopRecording, viewerAccess, viewerPath } from "./sessions.ts";
+import { browserProfiles, browserWindowAvailable, closeAll, closeSession, getSession, listDevices, listSessions, mayBrowse, navigate, openBrowser, openDesktop, openDevice, openProfiles, openProviderDevice, ownsAgentBrowser, restartViewer, screens, sessionView, startRecording, stopRecording, viewerAccess, viewerPath } from "./sessions.ts";
 import { deleteProfile, listProfiles, profilesRoot, renameProfile, setExpiry, sweepExpired } from "./profiles.ts";
 import { existsSync, readdirSync } from "node:fs";
-import { cachedProbe, probeRunning, probeVideo, readSettings, remoteSettingsSchema, saveSettings, viewerArgs } from "./settings.ts";
+import { cachedProbe, deviceViewerArgs, probeRunning, probeVideo, readSettings, remoteSettingsSchema, saveSettings, viewerArgs } from "./settings.ts";
+import { connectDevice, deviceSerial } from "./devices/aactl.ts";
+import { listDeviceProviders } from "./devices/leases.ts";
 
 import { REMOTE_BASE, proxyHttp, viewerCookie } from "./proxy.ts";
 export { REMOTE_BASE, attachRemoteUpgrade } from "./proxy.ts";
@@ -26,7 +28,7 @@ const profiles = (app: App, userId: string) => {
 };
 /** This machine's own browsers carry the owner's logins: only the owner starts from a copy of them. */
 const ownerOnly = (userId: string) => {
-  if (userId !== OWNER) throw new HttpError(403, "只有本人能用这台机器的屏幕和本机浏览器的登录");
+  if (userId !== OWNER) throw new HttpError(403, "只有本人能打开这台机器的桌面和设备，或使用本机浏览器的登录");
 };
 /** Is allowed to open browser sessions of their own (sessions.ts mayBrowse). */
 const browsesFor = (app: App) => (userId: string) => {
@@ -77,10 +79,40 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     return { ...sessionView(s), src: access.grantId ? `/remote/${s.id}/?token=viewer&lang=zh` : viewerPath(s) };
   };
 
-  // Whether the page is offered at all: aad installed on this machine.
+  // Desktop and Android control in Settings → Devices.
+  for (const { component, tool, control } of [
+    { component: "desktop", tool: "aad", control: desktopControl },
+    { component: "device", tool: "aactl", control: deviceControl },
+  ]) {
+    const status = () => ({ ...control.status(), spec: control.spec() });
+    server.get(`/api/${component}`, async () => status());
+    server.post(`/api/${component}/install`, async () => {
+      const unavailable = installUnavailable(tool);
+      if (unavailable) throw new HttpError(409, unavailable);
+      if (installTool(tool)) {
+        const installed = status();
+        if (installed.installed) return installed;
+      }
+      const args = installArgs(tool).map(a => a.includes("{") ? `"${a}"` : a).join(" ");
+      throw new HttpError(500, `安装失败：在终端运行 omem setup ${component} 看详细输出（或 osdk ${args}）`);
+    });
+  }
+
   server.get("/api/remote", async (req) => {
     const status = desktopControl.status();
-    return { available: status.installed, version: status.version, sessions: listSessions(app, who(req)), profiles: mayBrowse(app, who(req)) ? profiles(app, who(req)) : [], mayBrowse: mayBrowse(app, who(req)), desktop: who(req) === OWNER, windowAvailable: browserWindowAvailable() };
+    const device = deviceControl.status();
+    return { available: status.installed, version: status.version, device: { available: device.installed, version: device.version }, sessions: listSessions(app, who(req)), profiles: mayBrowse(app, who(req)) ? profiles(app, who(req)) : [], mayBrowse: mayBrowse(app, who(req)), desktop: who(req) === OWNER, windowAvailable: browserWindowAvailable() };
+  });
+  server.get("/api/remote/devices", async req => {
+    const userId = who(req);
+    ownerOnly(userId);
+    const devices = await listDevices(userId);
+    return { devices, providers: await listDeviceProviders(app, userId) };
+  });
+  server.post("/api/remote/devices/connect", async req => {
+    ownerOnly(who(req));
+    const { address } = q(z.object({ address: z.string().trim().max(512) }), req.body);
+    return { serial: await connectDevice(address) };
   });
   const grantFields = z.object({ mode: z.enum(["view", "operate"]), hours: z.number().positive().optional() });
   server.get("/api/remote/grant-candidates", async req => {
@@ -129,6 +161,19 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
   server.put("/api/remote/settings", async (req) => (browses(who(req)), saveSettings(app, who(req), q(remoteSettingsSchema.partial(), req.body))));
   server.post("/api/remote/settings/probe", async (req) => (browses(who(req)), probeVideo(app)));
   server.post("/api/remote/sessions", async (req, reply) => {
+    if ((req.body as { kind?: unknown } | null)?.kind === "device") {
+      const userId = who(req);
+      ownerOnly(userId);
+      const b = q(z.object({
+        serial: deviceSerial.optional(), provider: z.string().min(1).max(128).optional(), key: z.string().min(1).optional(),
+        minutes: z.number().int().positive().optional(), title: z.string().max(200).optional(),
+      }).refine(b => b.provider ? !b.serial : !!b.serial && b.key === undefined && b.minutes === undefined,
+        "请选择已连接的设备或一个设备来源"), req.body);
+      const title = b.title?.slice(0, 60);
+      const s = b.provider ? await openProviderDevice(app, { ...b, provider: b.provider, userId, title })
+        : await openDevice(app, { serial: b.serial!, userId, title });
+      return view(s, reply, userId);
+    }
     const b = q(z.object({
       kind: z.enum(["browser", "desktop"]),
       url: z.string().max(2048).optional(),
@@ -159,7 +204,9 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
   server.post("/api/remote/sessions/:id/viewer", async (req, reply) => {
     const userId = who(req);
     const s = getSession((req.params as { id: string }).id, userId);
-    return view(await restartViewer(app, s.id, userId, viewerArgs(readSettings(app, userId), s.kind, cachedProbe(app))), reply, userId);
+    const settings = readSettings(app, userId);
+    const args = s.kind === "device" ? deviceViewerArgs(settings) : viewerArgs(settings, s.kind, cachedProbe(app));
+    return view(await restartViewer(app, s.id, userId, args), reply, userId);
   });
   server.post("/api/remote/sessions/:id/navigate", async (req) => navigate(app, (req.params as { id: string }).id, q(z.object({ url: z.string().min(1).max(2048) }), req.body).url, who(req)));
   server.delete("/api/remote/sessions/:id", async (req) => {

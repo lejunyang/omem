@@ -77,6 +77,24 @@ export type CiProvider = {
   match(remoteUrl: string): string | null | Promise<string | null>;
   status(ctx: CallContext, req: { repo: string; sha: string; branch?: string }): Promise<CiStatus>;
 };
+export type DeviceOffer = { key: string; label: string; detail?: string; held?: boolean; expiresAt?: string };
+export type DeviceLease = {
+  key: string; label: string;
+  /** `host:port` for `adb connect`, or the serial of a device already attached to this machine. */
+  adb: string;
+  expiresAt?: string;
+  /** The person held this device before this call: omem leaves it held when the session closes. */
+  held?: boolean;
+};
+export type DeviceProvider = {
+  id: string; label: string;
+  /** Devices this person holds (`held`) or may take now. */
+  list(ctx: CallContext): Promise<DeviceOffer[]>;
+  /** Take one (the named one, or any when no key) for about `minutes`. */
+  acquire(ctx: WriteContext, req: { key?: string; minutes?: number }): Promise<DeviceLease>;
+  release(ctx: WriteContext, req: { key: string }): Promise<void>;
+  renew?(ctx: WriteContext, req: { key: string; minutes: number }): Promise<{ expiresAt?: string }>;
+};
 export type RetrievalKind ="chunk" | "page" | "memory";
 export type RetrievalRef = { type: RetrievalKind | "source"; id: string; score?: number };
 export type Retriever = {
@@ -173,4 +191,5 @@ export type ProcessApi = {
   itemProvider(def: ItemProvider): void;
   metricProvider(def: MetricProvider): void;
   ciProvider(def: CiProvider): void;
+  deviceProvider(def: DeviceProvider): void;
 };

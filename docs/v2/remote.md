@@ -2,11 +2,14 @@
 
 本人在网页上打开 omem 所在机器的一个浏览器页面或整个桌面，远程用键鼠操作；需要把一件事教给助手时，先用一句话说要做什么，开始录制，自己做一遍，停下后助手把录到的步骤、页面变化和网络请求整理成技能，在同一页上和本人对话改到满意再保存。看、操作、录制都由 ai-auto-desktop（`aad`）完成，omem 只负责起停进程、转发画面、保存录制和对话。页面只在这台机器装了 `aad` 时出现。
 
+第三种会话是设备：一台经 ADB 连在这台机器上的 Android 手机，画面和人工操作由 ai-auto-android（`aactl`）提供，omem 同样只起停进程、转发画面和管授权；设备会话不录制。装了 `aactl` 而没装 `aad` 时，本人也能进这一页，只能开设备会话。
+
 ## 用法
 
-1. 导航“远程”。选“浏览器”或“桌面”，打开：
+1. 在“远程”页新建会话，选择“浏览器”“桌面”或“设备”。
    - 浏览器：填网址，选资料。临时资料关掉就清空；长期资料是数据目录里的一个目录，保留登录，每人一份（本人的在 `remote/profiles/<名>`，别人的在 `remote/profiles/@<用户>/<名>`，看不到也打不开别人的）；本人还可以复制这台机器上 Chrome、Edge、Brave 某份资料的登录（复制到一份临时资料里，平时用的资料不动；资料被占用时可勾选“先关闭占用这份资料的浏览器”：长期资料先结束同一人的旧远程会话，aad 核对占用进程的资料目录、身份与启动时间后关闭进程；本机残留锁先检查主机和 PID，PID 已退出才清理，仍在运行却不属于这份资料的 PID 不会被误杀）。这台机器的浏览器是本人的登录，所以列出和复制本机资料只有本人能用，其他有“操作桌面”权限的人被拒（403）。默认只在远程画面里看和操作；勾选“在运行 omem 的电脑桌面上也显示浏览器窗口”后，那台电脑前的人也能直接操作这个窗口。Linux 后台服务需要连接到 X11 桌面；没有 `DISPLAY` 时网页禁用显示窗口，浏览器仍可无窗口使用。从桌面终端重启服务后会保留该桌面的显示与认证环境。
    - 桌面：整个桌面、某块显示器或某个窗口。
+   - 设备：本人选择一台已连接的 Android 设备，也可以用 `host:port` 连接无线调试端点。设备池由插件接入，选中设备池后可以指定一台或请来源分配。
 2. 每个会话一个标签页（标签上的 × 或鼠标中键关闭）。画面在左侧，直接点击、右键、打字、拖拽、滚动；输入法组好的字才发出去，组合键（Ctrl+A、Ctrl+C……）原样送过去，Ctrl+V 粘贴的是这边的剪贴板，各种格式和文件原样到远程，远程复制的带回这边（aad 0.0.9 起；做法和浏览器的限制在 aad 仓库的 `docs/plan/clipboard-transfer.md`，旧版只带文字）。上传走查看页的 WebSocket，带回的图片和文件是 `GET /remote/<id>/clipboard/<id>?token=…`，omem 的转发原样转 `Content-Disposition`，不用另开接口。Mac 上 ⌘ 当 Ctrl 用（远程不是 Mac 时）。浏览器会话上方有地址栏（旁边是“刷新画面”），页面按查看页的大小排版。查看页的连接断开时（aad 的查看页显示“已断开”，自己不重连），远程页按 1、2、4…秒（最长 30 秒，最多 8 次）重新加载查看页，画面上方显示“正在重新连接”；会话已经结束就从标签里去掉。地址栏换页先按 aad 的 `control_act navigate`，aad 的页面快照被截断（真实页面一般都是）时它拒绝动作，这时改用浏览器自己的调试端口 `Page.navigate`。右侧是和助手的对话。地址栏右边的“单独打开”在新标签页打开 `#/remote/<会话>`：`App.vue` 对这个路径不画侧栏，`Remote.vue` 只留地址栏和画面（没有标签、设置、录制和助手；正在录制时地址栏显示“录制中”），会话已经结束时说明并给回远程页的链接。“全屏操作”对地址栏和画面这一块调 `requestFullscreen`，再试 `navigator.keyboard.lock()`（只有 Chromium 在安全上下文里有），锁住后 Esc 等系统键也转给远程、按住 Esc 才退出；全屏时同样不显示录制栏。
 3. 录制技能：在对话里说要教什么（“在后台给某个商户开通退款权限”），点“开始录制”。共享一个窗口时录这个窗口；共享整个桌面或一块显示器时，开始前选录哪个程序（录制按程序窗口记元素，不按坐标，一次一个程序）。做完点“停止”。
 4. 停止后页面把这次录制交给助手：录制编号、做了几步、记下多少请求。助手用 `read_recording` 看步骤、截图和关键请求，在对话里说它理解的流程和要本人确认的地方（哪些值每次不同、成功的标志是什么），本人回答后它用 `save_skill`（`from_recording`）保存技能，录到的可回放步骤和请求摘要随技能保存。
@@ -14,7 +17,7 @@
 
 ## 把会话交给成员
 
-会话主人或本人可以把本机浏览器的当前页面交给已登录的成员。授权不会开放整台桌面、长期资料、录制、画面设置或关闭会话的入口。接手的成员需要对应的全局能力和这一个会话的有效授权。`view` 对应 `remote.view`，`operate` 对应 `remote.operate`。普通预设都不包含这两项。
+会话主人或本人可以把本机浏览器的当前页面交给已登录的成员，本人也可以把自己打开的 Android 设备会话交给成员。授权不会开放整台桌面、长期资料、录制、画面设置或关闭会话的入口。接手的成员需要对应的全局能力和这一个会话的有效授权。`view` 对应 `remote.view`，`operate` 对应 `remote.operate`。普通预设都不包含这两项。
 
 | 请求（相对于 `/api/remote/sessions/:id`） | 参数与结果 |
 | --- | --- |
@@ -34,7 +37,7 @@
 
 主人另见 `grants[]` 的 `connected`，以及 `connections[]` 中每条查看连接的 `userId、mode`。网页可按 `mine` 和本人身份显示授权管理，按 `grant.mode` 显示操作入口。`remoteGrants.defaultHours` 默认 2 小时，`remoteGrants.maxHours` 默认 24 小时。授权记录仅存本机；授权、修改及撤销在审计里分别记作 `remote.grant`、`remote.grant`、`remote.revoke`。
 
-只看连接可协商自己的画面编码（`hello`）和请求关键帧（`keyframe`）。代理丢弃其它客户端消息，包括接管、改变视口、键鼠、粘贴、文件块和未知消息。主人和获得操作授权的成员可以同时打开同一页并交替输入。每份操作授权使用独立的 aad 画面进程连接同一标签页，沿用会话的画面设置，最后一条操作连接断开时释放进程。每次转发都重查授权，空闲连接也会在到期、撤销、成员停用或页面结束时断开。
+只看连接可协商自己的画面编码（`hello`）和请求关键帧（`keyframe`）。代理丢弃其它客户端消息，包括接管、改变视口、键鼠、粘贴、文件块和未知消息。主人和获得操作授权的成员可以同时打开同一页并交替输入。每份操作授权使用独立的画面进程（浏览器是 `aad assist`，设备是 `aactl assist`）连接同一标签页或同一台设备，沿用会话的画面设置，最后一条操作连接断开时释放进程。每次转发都重查授权，空闲连接也会在到期、撤销、成员停用或会话结束时断开。
 
 本机运行用 `desktop-control/scripts/browser.mjs open` 打开的页面自动登记。宿主依据运行令牌取成员、空间和资料目录，从 Chrome 的 `DevToolsActivePort` 读取端口，并核对目标页面所在浏览器的启动参数。运行事件带 `sessionId` 和 `link`（`#/remote/<会话>`）。页面关闭即结束授权。运行令牌撤销（`onToolTokenRevoked`）时——单次运行是运行结束，对话是它的 Agent 会话收起（`sessions.liveMinutes`，默认最后一次回复后 20 分钟，之前接着问还用同一个浏览器），后台角色是会话池里那个会话收起（`sessions.background.liveMinutes`）——宿主经调试端口 `Browser.close` 关掉这一轮登记的浏览器，Chromium 自己删锁、写完 cookie（`releaseAgentBrowser`）；那时有人正在看这个页面就先留着，标 `origin.ended`，最后一个查看连接断开 5 分钟后关；同一个浏览器还有别的没结束的会话（另一轮复用了它）时不关。沙箱里的运行由桌面执行器在结束沙箱前让执行器里的 worker 逐个 `Browser.close`（`/close-browsers`，最多 8 秒），沙箱结束后再清一遍残留锁。使用独立 aad MCP 的流程按技能中的 `register` 步骤登记；录制仍由启动浏览器的一方管理。
 
@@ -90,7 +93,16 @@
 | 新开浏览器用 | 自动（Chrome、Edge、Brave 里第一个有的）/ 指定一个 | `browser_open` 的 `browser` |
 
 - 哪些视频编码能用：第一次打开设置时跑一次 `aad assist --probe-video`（每个编码器试编几帧；这台 Windows 上一个硬件编码器卡住，约 20 秒），结果存在 kv `remote_video_probe`，aad 版本变了才重测，设置里可以“重新检测”。有结果后格式列表只让选能用的视频编码，打开会话时给每个编码带上 `--encoder <检测到的编码器>`：`--codecs auto` 每次启动都会把所有编码器再试一遍（这台机器上每次多十几秒），指定编码器后只试那一个。保存的视频编码在这台机器上不能用时按“自动”开。
-- `POST /api/remote/sessions/:id/viewer`：用现在的设置给会话另起一个 `aad assist`（同一个浏览器页面或同一块屏幕），起来后关掉旧的，返回新的查看地址；旧进程退出不结束会话（只有当前的查看进程退出才算画面没了）。浏览器、`aad mcp` 和进行中的录制都不动。
+- `POST /api/remote/sessions/:id/viewer`：用现在的设置给会话另起一个查看进程（会话原来的程序：同一个浏览器页面、同一块屏幕或同一台设备），起来后关掉旧的，返回新的查看地址；旧进程退出不结束会话（只有当前的查看进程退出才算画面没了）。浏览器、`aad mcp`、进行中的录制和设备的占用都不动。
+
+设备的设置换算如下。鼠标指针和剪贴板设置只用于浏览器、桌面。
+
+| 设置 | `aactl assist` |
+| --- | --- |
+| 最大宽度 | `--max-size`，限制画面长边。0 表示不限制，传入大于实际设备尺寸的值。1 按 aactl 的最小值 2 处理。 |
+| 画质 | `--quality` |
+| 帧率 | 大于 0 时传 `--fps`，否则用 aactl 默认帧率。 |
+| 格式 | JPEG 传 `--codecs jpeg`，其余选项传 `--codecs h264,jpeg`。 |
 
 ## 进程与转发
 
@@ -98,13 +110,33 @@
 | --- | --- | --- |
 | 浏览器 | `aad mcp --allow-input`（每个会话一个，stdio JSON-RPC；复制本机资料时加 `--allow-profile-copy`）+ `aad assist --browser-port <port> --page <id>`（再加画面设置的参数，下同） | `browser_open` 起浏览器（临时资料，数据目录 `remote/profiles/<名>`，或 `copy_profile` 复制本机某份资料、`close_running` 先关掉用这份资料的浏览器（长期资料也传入）），返回调试端口和页面；`assist` 用同一个端口出画面、收键鼠。本机有哪些资料：`GET /api/remote/browser-profiles`（`browser_profiles`）。录制用同一个 MCP 进程的 `browser_record_start/stop`。 |
 | 桌面 | `aad assist --desktop [--monitor N \| --window W]` | 录制时另起 `aad record <窗口> --until-stdin-closes`，停止时关它的标准输入。共享一个窗口时，录制对象按窗口句柄（不行就按进程和标题）在 `aad apps` 里找到这个窗口；共享整个屏幕时由本人在 `aad apps` 列出的程序里选。 |
+| 设备 | `aactl assist --device SERIAL --until-stdin-closes` | 本人打开。同一序列号已有本人的会话时复用。设备掉线时 assist 退出，omem 结束会话。录制和网址导航返回 400。 |
 
 - `assist` 只监听本机回环地址，带一次性 token。omem 在 `/remote/<会话>/` 下转发它的查看页（HTTP）和 `/remote/<会话>/ws`（WebSocket）。查看页按自己的地址连 WebSocket（ai-auto-desktop#12 之后的版本），经 https 和路径前缀都能用。开发时 Vite 也代理 `/remote`。
 - `POST /api/remote/sessions/:id/view` 给有权查看的人签发仅用于 `/remote/<会话>` 的 Cookie，升级请求检查 Origin；带本人令牌的转发（`omem peer open <设备>`）也放行。`/remote` 加进 `tunneled`，所以经别的设备转发打开时画面也能过去。
 - 会话不入库，进程随 omem 退出、本人关闭或 30 分钟没人看（没有查看连接）结束；关闭时先等待 `browser_close` 返回，让 aad 关闭浏览器并释放资料，再结束 `aad mcp`；不会在浏览器清理过程中按旧的 3 秒超时强制结束。录制入库；omem 启动时把还标着录制中的改成中断（会话已经随进程没了）。
 - 开发 aad 时可以用 `OMEM_TOOL_AAD=<本地构建的 aad>` 指定程序（一般形式 `OMEM_TOOL_<名>`），omem 和它启动的 Agent 都用这个；后台服务启动 / 重启也显式传入 `OMEM_TOOL_*`，避免被早已启动的 PM2 丢掉。
+- Android 设备用 `omem setup device` 或设置页经 osdk 安装完整的 ai-auto-android 发布包。自定义安装可用 `OMEM_TOOL_AACTL` 指定程序，保持程序、`platform-tools` 和 APK 同目录。设备会话只供人工操作。
 
 浏览器启动错误：只在找不到可执行程序时尝试下一个浏览器；已找到的浏览器提前退出，保留它的 stderr，不再统一归咎于资料占用。无桌面环境的窗口启动在创建资料、关闭占用进程前拒绝；本次启动失败后的锁按本次子进程的 PID 核对并释放。残留锁恢复依赖包含此修复的 aad。
+
+### 设备接口与设备来源
+
+会话的 `device` 字段是 `{ serial, model, provider, expiresAt }`。直接连接的设备没有来源或租约到期时间，相应字段为 `null`。来源字段使用 `插件 id:来源 id`，型号来自 aactl 的启动公告。浏览器和桌面会话的 `device` 为 `null`。
+
+| 接口 | 参数与结果 |
+| --- | --- |
+| `GET /api/remote` | 包含 `device: { available, version }`，对应 aactl。原有顶层的 `available`、`version` 仍对应 aad。 |
+| `GET /api/remote/devices` | 仅本人。返回 `{ devices, providers }`。ADB 列表每项有 `serial, model, state, session`。型号未知或没有会话时相应字段为 `null`。来源每项有 `id, label, offers`，单个来源失败时该项带 `error`，其余照常返回。 |
+| `POST /api/remote/devices/connect` | 仅本人。提交 `{ address }`，格式为 `host:port`。连接后返回 `{ serial }`。 |
+| `POST /api/remote/sessions` | 本人可提交 `{ kind: "device", serial }`，或 `{ kind: "device", provider, key?, minutes? }`。 |
+| `GET /api/device`、`POST /api/device/install` | 设置页用的状态和安装、更新接口。返回 `installed, version, via, spec, installable, reason`。安装由本人发起，系统没有对应发布包时返回 409。 |
+
+设备来源由插件用 `api.deviceProvider` 注册。宿主以开会话的人调用插件，默认占用 15 分钟，每次调用最多等待 30 秒。来源返回网络端点就连接 ADB，返回已连设备的序列号就直接打开。有人在看时，在到期前 1 分钟尝试续 15 分钟，失败后最多每 10 秒再试一次，直到到期。无人观看期间不续期，租约到期会关会话。
+
+来源在 `acquire` 的结果里带 `held: true` 表示这台设备在这次调用前就由这个人占着（比如他在别处占用后来这里看画面）：这种设备不记占用审计，关会话时不归还。ADB 端点在打开前已经连着的，关会话时也不断开，只断开这次会话自己连上的。
+
+会话关闭时，omem 关掉 assist 的标准输入，等待进程退出，再断开为该租约连接的 ADB 端点并归还设备。占用成功后遇到连接或启动失败，也执行同样的清理。断开或归还失败会记日志，归还结果和占用都记在 `audit_events`。aactl 0.0.1 缺少 `devices disconnect`，宿主用 `aactl doctor --json` 找到它实际使用的 adb，再执行 `adb disconnect`。
 
 ## 录制
 

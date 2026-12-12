@@ -21,6 +21,7 @@ export const OSDK_TOOLS: Record<string, string[]> = {
   uvx: ["conda:uv", "pypi:uv"],
   "llama-server": ["conda:llama.cpp"],
   aad: ["github:lejunyang/ai-auto-desktop"],
+  aactl: ["github:lejunyang/ai-auto-android"],
   ffmpeg: ["conda:ffmpeg"],
   ffprobe: ["conda:ffmpeg"],
 };
@@ -29,18 +30,28 @@ export const installSpec = (name: string) => OSDK_TOOLS[name]?.[0];
 
 /**
  * Tools that osdk installs as a plain directory of programs (a GitHub release archive): found by
- * looking in the install directory, not through `osdk exec`. The release ships `aad` next to its
- * helpers (`aad-browser`, the platform helpers), which must stay together, so the directory is what
- * agents get on PATH.
+ * looking in the install directory, not through `osdk exec`. Their bundled helpers must stay
+ * alongside the executable (aad's platform helpers and aactl's ADB and APK).
  */
-const DIR_TOOLS = new Set(["aad"]);
+const DIR_TOOLS = new Set(["aad", "aactl"]);
 
 /** `-o` options for `osdk install` of a tool on this machine. */
 export function installOptions(name: string, platform: string = process.platform, arch: string = process.arch): string[] {
   // osdk cannot choose between the GNU and the musl Linux archives of one release; the static musl one runs on any distribution.
   if (name === "aad" && platform === "linux") return ["-o", `asset-template=aad-{version}-${arch === "arm64" ? "aarch64" : "x86_64"}-unknown-linux-musl.tar.gz`];
+  if (name === "aactl") {
+    const asset = platform === "darwin" && arch === "arm64" ? "darwin_arm64.tar.gz"
+      : arch === "x64" && platform === "darwin" ? "darwin_amd64.tar.gz"
+      : arch === "x64" && platform === "linux" ? "linux_amd64.tar.gz"
+      : arch === "x64" && platform === "win32" ? "windows_amd64.zip"
+      : null;
+    if (asset) return ["-o", `asset-template=aactl_{version}_${asset}`];
+  }
   return [];
 }
+
+export const installUnavailable = (name: string) => name === "aactl" && !installOptions(name).length
+  ? "ai-auto-android 没有为这台机器的系统和架构发布安装包" : null;
 
 /**
  * `osdk use -g` for ffmpeg: it also selects the package, so the `ffmpeg` / `ffprobe` shims on PATH
@@ -70,8 +81,8 @@ function latestRelease(spec: string): string | null {
   });
   return versions.at(-1)?.replace(/^v/, "") ?? null;
 }
-/** ffmpeg only knows `-version` (`--version` exits with an error). */
-const versionFlag = (name: string) => (name === "ffmpeg" || name === "ffprobe" ? "-version" : "--version");
+const versionArgs = (name: string) => name === "aactl" ? ["version", "--json"]
+  : [name === "ffmpeg" || name === "ffprobe" ? "-version" : "--version"];
 
 let override: ((name: string) => string[] | null) | null = null;
 /** Tests: decide how a tool is invoked. */
@@ -153,7 +164,7 @@ const works = new Map<string, { at: number; ok: boolean }>();
 function pathWorks(name: string) {
   const hit = works.get(name);
   if (hit && Date.now() - hit.at < DIR_TTL_MS) return hit.ok;
-  const ok = commandExists(name) && spawnSync(name, [versionFlag(name)], { windowsHide: true, timeout: 15_000, shell: process.platform === "win32", stdio: "ignore" }).status === 0;
+  const ok = commandExists(name) && spawnSync(name, versionArgs(name), { windowsHide: true, timeout: 15_000, shell: process.platform === "win32", stdio: "ignore" }).status === 0;
   works.set(name, { at: Date.now(), ok });
   return ok;
 }
@@ -165,7 +176,7 @@ function osdkHas(spec: string) {
     const opts = { encoding: "utf8" as const, windowsHide: true, shell: process.platform === "win32", timeout: 30_000 };
     const where = spawnSync("osdk", ["where", spec], opts);
     const bin = spec === "conda:llama.cpp" ? "llama-server" : spec.split(":")[1];
-    known.set(spec, where.status === 0 && spawnSync("osdk", ["exec", "--no-deps", "-t", spec, "--", bin, versionFlag(bin)], opts).status === 0);
+    known.set(spec, where.status === 0 && spawnSync("osdk", ["exec", "--no-deps", "-t", spec, "--", bin, ...versionArgs(bin)], opts).status === 0);
   }
   return known.get(spec)!;
 }
@@ -205,6 +216,7 @@ function osdkToolDir(name: string): string | null {
 
 /** Install a tool through osdk (no-op when it is already there). Returns whether it is usable afterwards. */
 export function installTool(name: string, opts: { inherit?: boolean } = {}) {
+  if (installUnavailable(name)) return false;
   const spec = installSpec(name);
   if (!spec || !commandExists("osdk")) return !!toolCommand(name);
   const r = spawnSync("osdk", installArgs(name, latestRelease(spec)), { stdio: opts.inherit ? "inherit" : "pipe", windowsHide: true, shell: process.platform === "win32" });
@@ -219,12 +231,18 @@ export function forgetTool(name: string) {
   works.delete(name);
 }
 
-/** What `name --version` prints (the first version-looking token), or null when it cannot run. */
+/** The reported version, or null when the command cannot return one. */
 export function toolVersion(name: string): string | null {
   const cmd = toolCommand(name);
   if (!cmd) return null;
-  const r = spawnSync(cmd[0], [...cmd.slice(1), versionFlag(name)], { encoding: "utf8", windowsHide: true, timeout: 15_000, shell: false });
+  const r = spawnSync(cmd[0], [...cmd.slice(1), ...versionArgs(name)], { encoding: "utf8", windowsHide: true, timeout: 15_000, shell: false });
   if (r.status !== 0) return null;
+  if (name === "aactl") {
+    try {
+      const result = JSON.parse(r.stdout);
+      return result?.ok === true && typeof result.data?.version === "string" ? result.data.version : null;
+    } catch { return null; }
+  }
   return /\d+\.\d+\.\d+[\w.+-]*/.exec(`${r.stdout ?? ""}`)?.[0] ?? null;
 }
 
@@ -241,6 +259,15 @@ export const desktopControl = {
   status: () => toolStatus("aad"),
 };
 
+export const deviceControl = {
+  spec: () => installSpec("aactl")!,
+  status: () => {
+    const status = toolStatus("aactl");
+    const reason = installUnavailable("aactl");
+    return { ...status, installed: status.version !== null, installable: !reason, reason };
+  },
+};
+
 /**
  * Directories put at the front of PATH for agent processes, so an installed tool that is not on the
  * owner's PATH (aad, found through osdk) still works by name from an agent's shell.
@@ -248,7 +275,8 @@ export const desktopControl = {
 export function agentPathDirs(): string[] {
   if (override) return [];
   const out: string[] = [];
-  for (const name of DIR_TOOLS) {
+  // aactl is for human remote sessions. Agents do not have a device operation contract yet.
+  for (const name of ["aad"]) {
     const own = pinned(name);
     if (own) {
       out.push(dirname(own));

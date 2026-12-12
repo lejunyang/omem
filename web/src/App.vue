@@ -86,8 +86,9 @@ async function addPluginPages() {
 async function addRemotePage() {
   const handed = hasCap("remote.browser") ? "remote.browser" : hasCap("remote.view") ? "remote.view" : hasCap("remote.operate") ? "remote.operate" : undefined;
   if (!hasPerm("desktop.control") && !handed) return;
-  const r = await get<{ available: boolean }>("/api/remote").catch(() => ({ available: false }));
-  if (r.available && !nav.value.some((n) => n.to === "/remote")) {
+  const r = await get<{ available: boolean; desktop?: boolean; device?: { available: boolean } }>("/api/remote").catch(() => ({ available: false, desktop: false, device: undefined }));
+  // aad for browsers and the desktop, or only aactl (a phone on this machine's adb, the owner's alone).
+  if ((r.available || (r.desktop && r.device?.available)) && !nav.value.some((n) => n.to === "/remote")) {
     const list = [...nav.value];
     const at = list.findIndex((n) => n.to === "/runs");
     list.splice(at < 0 ? list.length : at, 0, { to: "/remote", label: "远程", icon: "monitor", perm: "desktop.control", ...(handed ? { cap: handed } : {}) });
