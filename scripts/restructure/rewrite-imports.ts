@@ -34,12 +34,13 @@ export function rewriteImports(file: string, source: string, moved: ReadonlyMap<
   if (before === after && !source.includes("import.meta")) {
     let candidate = false;
     for (const match of source.matchAll(/["'`](\.\.?\/[^"'`?#\r\n]+)/g)) {
-      if (destination(posix.join(before, match[1]), moved)) { candidate = true; break; }
+      // A directory literal may be the first half of a split import.
+      if (match[1].endsWith("/") || destination(posix.join(before, match[1]), moved)) { candidate = true; break; }
     }
     if (!candidate) return source;
   }
 
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const sf = ts.createSourceFile(file.endsWith(".vue") ? file + ".ts" : file, source, ts.ScriptTarget.Latest);
   const edits: { start: number; end: number; path: string }[] = [];
   const pathHelpers = new Set<string>();
   if (before !== after && source.includes("import.meta.dirname")) {
@@ -53,11 +54,38 @@ export function rewriteImports(file: string, source: string, moved: ReadonlyMap<
       }
     }
   }
+  function rebase(text: string, url = false) {
+    const path = text.split(/[?#]/, 1)[0];
+    if (!path || (url ? /^(?:\/|[a-z][\w+.-]*:)/i.test(path) : !/^\.\.?\//.test(path))) return;
+    const oldTarget = posix.join(before, path);
+    const target = path.endsWith("/") ? oldTarget : destination(oldTarget, moved) ?? oldTarget;
+    if (posix.relative(before, oldTarget) === posix.relative(after, target)) return;
+    let next = posix.relative(after, target) || ".";
+    if (!/^\.\.?(?:\/|$)/.test(next)) next = "./" + next;
+    if (path.endsWith("/")) next += "/";
+    return next + text.slice(path.length);
+  }
+  for (const ref of sf.referencedFiles) {
+    const path = rebase(ref.fileName);
+    if (path) edits.push({ start: ref.pos, end: ref.end, path });
+  }
   function rewrite(node: ts.Node | undefined, url = false) {
     if (!node) return;
     if (ts.isConditionalExpression(node)) {
       rewrite(node.whenTrue, url);
       rewrite(node.whenFalse, url);
+      return;
+    }
+    // Web tests keep the web client out of the root NodeNext project with import("dir/" + "file.ts").
+    // Keep two literals and their intervening comments, even when both files move.
+    if (!url && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+        ts.isStringLiteralLike(node.left) && ts.isStringLiteralLike(node.right) &&
+        node.left.text.endsWith("/") && node.right.text && !node.right.text.includes("/")) {
+      const next = rebase(node.left.text + node.right.text);
+      if (!next) return;
+      const split = next.lastIndexOf("/") + 1;
+      edits.push({ start: node.left.getStart(sf) + 1, end: node.left.end - 1, path: next.slice(0, split) });
+      edits.push({ start: node.right.getStart(sf) + 1, end: node.right.end - 1, path: next.slice(split) });
       return;
     }
     // A template URL may point into a shared resource directory. Only rebase a complete
@@ -66,15 +94,8 @@ export function rewriteImports(file: string, source: string, moved: ReadonlyMap<
     if (head && (!head.text.endsWith("/") || /[?#]/.test(head.text) || head.rawText !== head.text)) return;
     const literal = head ?? (ts.isStringLiteralLike(node) ? node : undefined);
     if (!literal) return;
-    const path = literal.text.split(/[?#]/, 1)[0];
-    if (!path || (url ? /^(?:\/|[a-z][\w+.-]*:)/i.test(path) : !/^\.\.?\//.test(path))) return;
-    const oldTarget = posix.join(before, path);
-    const target = path.endsWith("/") ? oldTarget : destination(oldTarget, moved) ?? oldTarget;
-    if (posix.relative(before, oldTarget) === posix.relative(after, target)) return;
-    let next = posix.relative(after, target) || ".";
-    if (!/^\.\.?(?:\/|$)/.test(next)) next = "./" + next;
-    if (path.endsWith("/")) next += "/";
-    edits.push({ start: literal.getStart(sf) + 1, end: literal.end - (head ? 2 : 1), path: next + literal.text.slice(path.length) });
+    const path = rebase(literal.text, url);
+    if (path) edits.push({ start: literal.getStart(sf) + 1, end: literal.end - (head ? 2 : 1), path });
   }
 
   function visit(node: ts.Node) {
