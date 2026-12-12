@@ -268,6 +268,23 @@ describe("receiveMessage", async () => {
   const msg = (senderId: string, extra: Partial<Parameters<typeof receiveMessage>[2]> = {}) =>
     ({ address: { channel: "fake-in", chatId: senderId, kind: "p2p" as const }, senderId, text: "项目 A 进展", messageId: `m-${Math.random()}`, addressed: true, ...extra });
 
+  it("空文本默认过滤，allowEmptyText 允许进入会话但仍检查点名、身份和实例存活", async () => {
+    const answer = vi.spyOn(common, "answerFromChannel").mockResolvedValue(null);
+    const { inst, sent } = textChannel(app, "fake-in", { owner: "owner-in" });
+    const undo = register(app, inst);
+    const empty = msg("owner-in", { text: "", address: { channel: inst.id, chatId: "room", kind: "group" } });
+    await receiveMessage(app, inst, empty);
+    expect(answer).not.toHaveBeenCalled();
+    await receiveMessage(app, inst, { ...empty, allowEmptyText: true });
+    expect(answer).toHaveBeenCalledExactlyOnceWith(app, expect.objectContaining({ text: "", isGroup: true, userId: "owner" }));
+    await receiveMessage(app, inst, { ...empty, allowEmptyText: true, addressed: false });
+    await receiveMessage(app, inst, { ...empty, allowEmptyText: true, senderId: "unknown" });
+    undo();
+    await receiveMessage(app, inst, { ...empty, allowEmptyText: true });
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
+
   it("空回答默认发占位文字，emptyAnswer 为 null 时不发", async () => {
     vi.spyOn(common, "answerFromChannel").mockResolvedValue("");
     const { inst, sent } = textChannel(app, "fake-in", { owner: "owner-in" });

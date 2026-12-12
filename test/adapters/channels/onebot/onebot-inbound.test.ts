@@ -6,7 +6,10 @@ import { createSpace } from "../../../../src/core/spaces.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
-import { channelOf } from "../../../../src/kernel/channels/registry.ts";
+import { deliverToThread } from "../../../../src/kernel/agent/session/inbox.ts";
+import { notify } from "../../../../src/kernel/asks/notify.ts";
+import { channelOf, reach } from "../../../../src/kernel/channels/registry.ts";
+import { sourceText } from "../../../../src/context/sources/store.ts";
 import * as common from "../../../../src/kernel/channels/common.ts";
 import { startOneBot } from "../../../../src/adapters/channels/onebot/onebot.ts";
 import { testHome } from "../../../helpers.ts";
@@ -37,7 +40,7 @@ describe("OneBot 入站空间和群前文", () => {
     }, "omem-onebot-inbound-"), { port: 0, quiet: true, background: false });
     groupSpace = createSpace(runtime.app, { name: "项目 A 群聊" }).id;
     privateSpace = createSpace(runtime.app, { name: "项目 A 私聊" }).id;
-    runtime.app.config.onebot.groupSpaces = { "7": groupSpace };
+    runtime.app.config.onebot.groupSpaces = { "7": groupSpace, "8": groupSpace };
     runtime.app.config.onebot.defaultSpace = privateSpace;
     await startOneBot(runtime.app);
     socket = await connected;
@@ -79,6 +82,38 @@ describe("OneBot 入站空间和群前文", () => {
     expect(JSON.parse(reply.params.message).msgs).toEqual(["项目 A 私聊进展"]);
   }, 40000);
 
+  it("主人通过 identities 登记的另一个私聊身份仍使用 defaultSpace", async () => {
+    linkIdentity(runtime.app, "owner", "onebot", "12");
+    const before = sent.length;
+    socket.send(JSON.stringify({ post_type: "message", message_type: "private", user_id: 12, message: "项目 A 的另一个私聊身份" }));
+    await expect.poll(() => sent.length, { timeout: 30000 }).toBe(before + 1);
+    expect(one(runtime.app.db, "select space_id,user_id from conversations where channel=? and external_id=? limit 1", "onebot", "private:12")).toEqual({ space_id: privateSpace, user_id: "owner" });
+    expect(sent.at(-1)).toMatchObject({ action: "send_private_msg", params: { user_id: 12 } });
+  }, 40000);
+
+  it("纯 @ 群消息保留空文本、群空间和去掉当条的前 15 行，进入真实会话入口", async () => {
+    const answer = vi.spyOn(common, "answerFromChannel");
+    const before = sent.length;
+    for (let i = 1; i <= 17; i++) {
+      socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 8, user_id: 99, self_id: 1, sender: { nickname: "小王" }, message: `群前文 ${i}` }));
+    }
+    socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 8, user_id: 42, self_id: 1, message: [{ type: "at", data: { qq: "1" } }] }));
+    await expect.poll(() => answer.mock.calls.length, { timeout: 30000 }).toBe(1);
+    const input = answer.mock.calls[0][1];
+    expect(input).toMatchObject({ channel: "onebot", chatId: "group:8", isGroup: true, text: "", spaceId: groupSpace, userId: "owner" });
+    expect(input.context?.split("\n").map((line) => line.split(": ")[1])).toEqual(Array.from({ length: 15 }, (_, i) => `群前文 ${i + 3}`));
+    const result = await answer.mock.results[0].value;
+    // The fake ACP answers even an empty message; keep the real entry point's result.
+    expect(JSON.parse(result).msgs).toEqual([""]);
+    await expect.poll(() => sent.length, { timeout: 30000 }).toBe(before + 1);
+    expect(sent.at(-1)).toMatchObject({ action: "send_group_msg", params: { group_id: 8, message: result } });
+    const thread = one<{ id: string; space_id: string }>(runtime.app.db, "select id,space_id from conversations where channel=? and external_id=? limit 1", "onebot", "group:8")!;
+    expect(thread.space_id).toBe(groupSpace);
+    const message = one<{ text: string; meta: string }>(runtime.app.db, "select text,meta from messages where conversation_id=? and role='user' order by created_at desc limit 1", thread.id)!;
+    expect(message.text).toBe("");
+    expect(JSON.parse(message.meta).context).toBe(input.context);
+  }, 40000);
+
   it("空回答保持不发消息", async () => {
     const answer = vi.spyOn(common, "answerFromChannel").mockResolvedValue("");
     const before = sent.length;
@@ -96,6 +131,43 @@ describe("OneBot 入站空间和群前文", () => {
     expect(sent).toHaveLength(before);
   });
 
+  it("未点名的群消息和陌生人的 @ 都只记群材料，空私聊和陌生私聊不进入会话", async () => {
+    const answer = vi.spyOn(common, "answerFromChannel");
+    const before = sent.length;
+    socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 7, user_id: 42, self_id: 1, message: "没有点名" }));
+    socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 7, user_id: 99, self_id: 1, message: [{ type: "at", data: { qq: "1" } }] }));
+    socket.send(JSON.stringify({ post_type: "message", message_type: "private", user_id: 42, message: "" }));
+    socket.send(JSON.stringify({ post_type: "message", message_type: "private", user_id: 99, message: "陌生私聊" }));
+    // A known private message after them marks that all prior WebSocket events were handled.
+    answer.mockResolvedValue(null);
+    socket.send(JSON.stringify({ post_type: "message", message_type: "private", user_id: 42, message: "接收回执" }));
+    await expect.poll(() => answer.mock.calls.length).toBe(1);
+    expect(answer.mock.calls[0][1].text).toBe("接收回执");
+    const source = one<{ id: string }>(runtime.app.db, "select id from sources where uri=? and space_id=? limit 1", "onebot:group:7", groupSpace)!;
+    const text = sourceText(runtime.app, source.id);
+    expect(text).toContain("没有点名");
+    expect(text).toContain("99: @1");
+    expect(sent).toHaveLength(before);
+  });
+
+  it("通知按主人和成员身份发到各自私聊，会话补发按原群地址分段", async () => {
+    const member = createUser(runtime.app, { name: "小王" });
+    linkIdentity(runtime.app, member.id, "onebot", "14");
+    expect(reach(runtime.app, member.id, "onebot")).toEqual({ channel: "onebot", chatId: "private:14", kind: "p2p" });
+    const before = sent.length;
+    notify(runtime.app, { title: "主人提醒", body: "项目 A", urgency: "urgent" });
+    notify(runtime.app, { title: "成员提醒", body: "项目 A", userId: member.id, urgency: "urgent" });
+    await expect.poll(() => sent.length).toBe(before + 2);
+    expect(sent.slice(before)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "send_private_msg", params: { user_id: 42, message: "主人提醒\n项目 A" } }),
+      expect.objectContaining({ action: "send_private_msg", params: { user_id: 14, message: "成员提醒\n项目 A" } }),
+    ]));
+    const thread = one<{ id: string }>(runtime.app.db, "select id from conversations where channel=? and external_id=? limit 1", "onebot", "group:7")!;
+    expect(await deliverToThread(runtime.app, thread.id, "a".repeat(3000) + "后续进展")).toBe(true);
+    await expect.poll(() => sent.length).toBe(before + 4);
+    expect(sent.slice(-2).map((s) => s.params)).toEqual([{ group_id: 7, message: "a".repeat(3000) }, { group_id: 7, message: "后续进展" }]);
+  });
+
   it("未绑主人时，已登记成员的私聊同样提示绑定", async () => {
     const member = createUser(runtime.app, { name: "小林" });
     linkIdentity(runtime.app, member.id, "onebot", "13");
@@ -108,5 +180,21 @@ describe("OneBot 入站空间和群前文", () => {
       expect(sent.at(-1)).toEqual({ action: "send_private_msg", params: { user_id: 13, message: "这个机器人还没有绑定主人。请在 omem 配置中设置 onebot.ownerUserId 为 13，然后重启服务。" }, echo: expect.any(String) });
       expect(answer).not.toHaveBeenCalled();
     } finally { runtime.app.config.onebot.ownerUserId = "42"; }
+  });
+
+  it("关闭实例撤销收发和通知登记，并关闭 WebSocket", async () => {
+    const inst = channelOf(runtime.app, "onebot")!;
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    inst.stop!(); inst.stop!();
+    await closed;
+    expect(channelOf(runtime.app, "onebot")).toBeNull();
+    expect(reach(runtime.app, "owner", "onebot")).toBeNull();
+    const thread = one<{ id: string }>(runtime.app.db, "select id from conversations where channel=? and external_id=? limit 1", "onebot", "group:7")!;
+    expect(await deliverToThread(runtime.app, thread.id, "关闭后补发")).toBe(false);
+    const before = sent.length;
+    notify(runtime.app, { title: "关闭后提醒", urgency: "urgent" });
+    // notify delivery is asynchronous; this waits for the same event loop as the sink dispatch.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(sent).toHaveLength(before);
   });
 });
