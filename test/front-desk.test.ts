@@ -517,6 +517,7 @@ describe("front desk during a live ask", async () => {
     startedByOther(first.runId!);
     const before = [] as string[];
     const movedKey = `${key}-other`;
+    let movedRunId: string | undefined;
     try {
       const answer = answerFromChannel(app, { ...address, externalMessageId: `om_new_${key}`, larkSenderId: "ou_owner", text: `另一件事原话 @front-split @hold ${movedKey}` }, { onStart: id => { before.push(id); } });
       // Original channel waiter returns without waiting for the new work (below it's still held).
@@ -524,6 +525,7 @@ describe("front desk during a live ask", async () => {
       expect(before).toHaveLength(1);
       const front = getRun(app, before[0]);
       const moved = front.output.movedTo as { conversationId: string; runId: string };
+      movedRunId = moved.runId;
       expect(front.output.handedTo).toBe(moved.runId);
       const next = getThread(app, moved.conversationId);
       expect(next).toMatchObject({ key: `${address.chatId}#omt_split`, title: "核对账单", settings: { links: [first.thread.id] } });
@@ -536,10 +538,12 @@ describe("front desk during a live ask", async () => {
       if (nested) expect(roots[0]).toMatchObject({ chat: address.chatId, content: expect.stringMatching(/ou_owner.*核对账单.*另一件事原话/) });
       expect(replies[1]).toMatchObject({ to: `om_new_${key}`, inThread: nested, content: expect.stringContaining("openThreadId=omt_split") });
       expect(conversationMessages(app, first.thread.id)).toContainEqual(expect.objectContaining({ role: "user", meta: expect.objectContaining({ movedTo: moved }) }));
+      // 假 Agent 可能先到达等待点，飞书气泡由另一条定时器发出。
+      await vi.waitFor(() => expect(bubbles).toEqual([expect.objectContaining({ origin_message_id: "om_split_1" })]));
       expect(reactions).toContainEqual({ to: "om_split_1", type: "OnIt" });
-      expect(bubbles).toEqual([expect.objectContaining({ origin_message_id: "om_split_1" })]);
       release(movedKey);
       expect((await waitForRun(app, moved.runId)).output.channelDelivered).toBe(true);
+      expect(bubbles).toHaveLength(1);
       expect(replies).toHaveLength(3);
       expect(replies[2]).toMatchObject({ to: "om_split_1", inThread: true, content: expect.stringContaining("另一件事原话") });
       release(key);
@@ -548,7 +552,12 @@ describe("front desk during a live ask", async () => {
       const follow = await receive(app, { ...address, topicId: "omt_split", externalMessageId: `om_continue_${key}`, text: "接着核对" });
       expect(follow.thread.id).toBe(next.id);
       await waitForRun(app, follow.runId!);
-    } finally { release(key); release(movedKey); await waitForRun(app, first.runId!); setCotSdk(null); setLarkBotClient("main", null); }
+    } finally {
+      release(key); release(movedKey);
+      await waitForRun(app, first.runId!);
+      if (movedRunId) await waitForRun(app, movedRunId);
+      setCotSdk(null); setLarkBotClient("main", null);
+    }
   }, 20_000);
 
   it("records a web or CLI move and its own answer in the new conversation", async () => {
