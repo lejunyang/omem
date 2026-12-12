@@ -16,7 +16,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     writes: [],
   },
-  // handling.ts / mentionTools：按实际助手工具调查，宿主保存回复样本和待决。
+  // handling.ts / mentionTools：按实际助手工具调查，宿主保存回复样本和待决；mention-reply.ts 记录发出的回复。
   {
     id: "mentions.handling",
     roles: [],
@@ -34,7 +34,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "memory", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "asks", required: false }, { kind: "flows", required: false }, { kind: "requirements", required: false },
       { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "cases", required: false },
-      { kind: "repo-lessons", required: false }, { kind: "metrics", required: false },
+      { kind: "repo-lessons", required: false }, { kind: "metrics", required: false }, { kind: "chats", required: false },
     ],
   },
 ];

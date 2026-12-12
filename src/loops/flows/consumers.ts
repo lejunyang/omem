@@ -70,7 +70,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     writes: [{ kind: "flows", required: false }, { kind: "items", required: false }],
   },
-  // takeover.ts：只读调查后宿主应用承接结果。
+  // takeover.ts：只读调查后宿主应用承接结果，确认的步骤经 addMessage 写入执行会话。
   {
     id: "item-takeover",
     roles: [],
@@ -82,7 +82,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "items", required: true }, { kind: "lines", required: false },
       { kind: "flows", required: false }, { kind: "skills", required: false },
     ],
-    writes: [{ kind: "items", required: false }, { kind: "flows", required: false }, { kind: "asks", required: false }],
+    writes: [{ kind: "items", required: false }, { kind: "flows", required: false }, { kind: "asks", required: false }, { kind: "chats", required: false }],
   },
   // engine.ts：动态角色/档案的额外读写仍由对应消费者声明，stage_report 为阶段交结果。
   {

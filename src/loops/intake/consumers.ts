@@ -30,7 +30,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     writes: [{ kind: "sources", required: false }, { kind: "cases", required: true }],
   },
-  // listen-triage.ts：批量消息作输入，listen_triage 交分诊到运行。
+  // listen-triage.ts：批量消息作输入，listen_triage 交分诊到运行；宿主把跳过结果写回会话。
   {
     id: "listen-triage",
     roles: ["listen-triage"],
@@ -39,7 +39,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "chats", required: true }, { kind: "people", required: false }, { kind: "cases", required: false },
       { kind: "skills", required: false },
     ],
-    writes: [],
+    writes: [{ kind: "chats", required: false }],
   },
   // 渠道 kb-scout.md：目录输入、recall 和归属提议；平台提议存运行，不把它当材料正文。
   {
@@ -99,5 +99,21 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "metrics", required: true }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "chats", required: false },
     ],
+  },
+  // watch-trial.ts：关注说明和草稿决定写回会话，回复样本记录发送结果。
+  {
+    id: "intake.watch-trial",
+    roles: [],
+    runs: [],
+    reads: [{ kind: "chats", required: false }, { kind: "sources", required: false }, { kind: "cases", required: false }],
+    writes: [{ kind: "chats", required: false }, { kind: "cases", required: false }],
+  },
+  // listen-meetings.ts / listen.ts noteInContext：入会决定和旁听结果写回关注会话，同时记录案例。
+  {
+    id: "intake.meetings",
+    roles: [],
+    runs: ["agent"],
+    reads: [{ kind: "chats", required: false }, { kind: "cases", required: false }],
+    writes: [{ kind: "chats", required: false }, { kind: "cases", required: false }],
   },
 ];

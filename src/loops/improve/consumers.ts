@@ -128,4 +128,18 @@ export const consumers: readonly ConsumerDeclaration[] = [
     reads: [{ kind: "agents", required: false }, { kind: "skills", required: false }],
     writes: [{ kind: "asks", required: true }],
   },
+  // behavior-changes.ts：撤回技能、档案或经验改动，更新待决并把恢复结果记回原运行的会话。
+  {
+    id: "improve.behavior-changes",
+    roles: [],
+    runs: [],
+    reads: [
+      { kind: "chats", required: false }, { kind: "asks", required: false }, { kind: "sources", required: false },
+      { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "cases", required: false },
+    ],
+    writes: [
+      { kind: "chats", required: false }, { kind: "asks", required: false }, { kind: "sources", required: false },
+      { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "cases", required: false },
+    ],
+  },
 ];

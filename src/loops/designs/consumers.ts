@@ -15,7 +15,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "skills", required: false }, { kind: "agents", required: false },
     ],
-    writes: [{ kind: "asks", required: false }, { kind: "flows", required: false }],
+    writes: [{ kind: "asks", required: false }, { kind: "flows", required: false }, { kind: "chats", required: false }],
   },
   // store.ts / tools/objects.ts：方案出处和工作/事项关联，不把方案版本当页面。
   {
