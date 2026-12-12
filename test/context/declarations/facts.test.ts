@@ -17,6 +17,36 @@ import { contextDeclarations as pages } from "../../../src/context/wiki/context.
 import { contextDeclarations as memory } from "../../../src/context/memory/context.ts";
 import { contextDeclarations as metrics } from "../../../src/context/metrics/context.ts";
 import { contextDeclarations as search } from "../../../src/context/search/context.ts";
+import { contextDeclarations as items } from "../../../src/context/items/context.ts";
+import { contextDeclarations as work } from "../../../src/context/work/context.ts";
+import { contextDeclarations as skills } from "../../../src/context/skills/context.ts";
+import { contextDeclarations as profiles } from "../../../src/context/profiles/context.ts";
+import { contextDeclarations as agents } from "../../../src/kernel/agent/prompt/context.ts";
+import { contextDeclarations as asks } from "../../../src/kernel/asks/context.ts";
+import { contextDeclarations as flows } from "../../../src/loops/flows/context/declarations.ts";
+import { contextDeclarations as cases } from "../../../src/loops/intake/context.ts";
+import { contextDeclarations as repoLessons } from "../../../src/loops/coding/context.ts";
+
+// §2.2 首批完整集合；与提供方声明独立维护，连同逐槽 input 名一起核对。
+const firstBatch = [
+  ["memory.lessons", "environment", "LessonsInput"],
+  ["memory.passive", "task", "PassiveTaskInput"],
+  ["memory.passive", "turn", "PassiveTurnInput"],
+  ["people.context", "task", "PeopleContextTaskInput"],
+  ["people.context", "cold", "PeopleContextColdInput"],
+  ["metrics.focus", "turn", "MetricsFocusTurnInput"],
+  ["work.summary", "cold", "WorkSummaryColdInput"],
+  ["work.summary", "turn", "WorkSummaryTurnInput"],
+  ["items.focus", "turn", "ItemsFocusTurnInput"],
+  ["skills.mounted", "environment", "SkillsMountedEnvironmentInput"],
+  ["skills.index", "environment", "SkillsIndexEnvironmentInput"],
+  ["skills.personal", "environment", "SkillsPersonalEnvironmentInput"],
+  ["skills.suggest", "task", "SkillsSuggestTaskInput"],
+  ["skills.suggest", "turn", "SkillsSuggestTurnInput"],
+  ["agents.index", "environment", "AgentsIndexEnvironmentInput"],
+  ["cases.focus", "turn", "CasesFocusTurnInput"],
+] as const;
+
 
 const providers = [
   { owner: "sources", declarations: sources }, { owner: "wiki", declarations: pages },
@@ -92,30 +122,44 @@ describe("事实种类声明", () => {
       for (const consumer of fact.maintenance) expect(known.has(consumer), `${fact.id}: ${consumer}`).toBe(true);
   });
 
-  it("注入 ID 归属单一种类，同一段可在不同槽共用绑定", () => {
-    const owners = new Map<string, Set<string>>();
-    const slots = new Map<string, string[]>();
-    for (const fact of facts) {
-      const seen = new Set<string>();
-      for (const injection of fact.read.injections) {
-        const key = `${injection.id}:${injection.slot}`;
-        expect(seen.has(key), key).toBe(false);
-        seen.add(key);
-        const set = owners.get(injection.id) ?? new Set<string>();
-        set.add(fact.id);
-        owners.set(injection.id, set);
-        slots.set(injection.id, [...slots.get(injection.id) ?? [], injection.slot]);
-        expect(injection.condition?.predicate).toMatch(new RegExp(`^${fact.id}\\.`));
-      }
+  it("事实注入按逻辑 ID 唯一声明，slots 和 inputs 保留每个槽", () => {
+    const injections = facts.flatMap(fact => fact.read.injections.map(injection => ({ kind: fact.id, injection })));
+    expect(injections.map(({ kind, injection }) => [kind, injection.id, injection.slots, injection.inputs])).toEqual([
+      ["people", "people.context", ["task", "cold"], { task: "PeopleContextTaskInput", cold: "PeopleContextColdInput" }],
+      ["memory", "memory.lessons", ["environment"], { environment: "LessonsInput" }],
+      ["memory", "memory.passive", ["task", "turn"], { task: "PassiveTaskInput", turn: "PassiveTurnInput" }],
+      ["metrics", "metrics.focus", ["turn"], { turn: "MetricsFocusTurnInput" }],
+    ]);
+    for (const { kind, injection } of injections) expect(injection.condition?.predicate).toMatch(new RegExp(`^${kind}\\.`));
+    expect(new Set(injections.map(({ injection }) => injection.id)).size).toBe(injections.length);
+    expect(sources.find(fact => fact.id === "sources")!.read.injections).toEqual([]);
+    expect(metrics.find(fact => fact.id === "metrics")!.read.injections[0]).toMatchObject({
+      order: 10, condition: { when: [["chat"]], predicate: "metrics.focus" },
+      group: "focus", budgets: [{ unit: "chars", max: 235 }],
+    });
+  });
+
+  it("全部声明登记后的 ID/槽集合恰好等于首批表，inputs 精确覆盖且逻辑 ID 不重复", () => {
+    const allProviders = [...providers,
+      { owner: "items", declarations: items }, { owner: "work", declarations: work },
+      { owner: "skills", declarations: skills }, { owner: "profiles", declarations: profiles },
+      { owner: "agents", declarations: agents }, { owner: "asks", declarations: asks },
+      { owner: "flows", declarations: flows }, { owner: "intake", declarations: cases },
+      { owner: "coding", declarations: repoLessons },
+    ];
+    expect(contextDeclarations()).toEqual([]);
+    for (const { owner, declarations } of allProviders) registerContext(owner, declarations);
+    expect(validateContextRegistry).not.toThrow();
+    const injections = contextDeclarations().flatMap(({ declaration }) => declaration.read.injections);
+    expect(new Set(injections.map(injection => injection.id)).size).toBe(injections.length);
+    for (const injection of injections) {
+      expect(injection.slots.length, injection.id).toBeGreaterThan(0);
+      expect(new Set(injection.slots).size, injection.id).toBe(injection.slots.length);
+      expect(Object.keys(injection.inputs).sort(), injection.id).toEqual([...injection.slots].sort());
     }
-    expect(Object.fromEntries([...owners].map(([id, set]) => [id, [...set]]))).toEqual({
-      "sources.task": ["sources"], "people.context": ["people"],
-      "memory.lessons": ["memory"], "memory.passive": ["memory"],
-    });
-    expect(Object.fromEntries(slots)).toEqual({
-      "sources.task": ["task"], "people.context": ["task", "cold"],
-      "memory.lessons": ["environment"], "memory.passive": ["task", "turn"],
-    });
+    const actual = injections.flatMap(injection => injection.slots.map(slot =>
+      [injection.id, slot, injection.inputs[slot]].join(":")));
+    expect(actual.sort()).toEqual(firstBatch.map(row => row.join(":")).sort());
   });
 
   it("注入预算与现有常量和设置默认值一致", () => {
@@ -130,7 +174,7 @@ describe("事实种类声明", () => {
     const caps = ["chars", "chats", "people", "lines"].map(name => Number(new RegExp(`\\b${name}: (\\d+)`).exec(defaults)![1]));
     for (const injection of sources.find(fact => fact.id === "people")!.read.injections)
       expect(injection.budgets?.map(budget => budget.max)).toEqual(caps);
-    expect(sources.find(fact => fact.id === "sources")!.read.injections[0].budgets).toBeUndefined();
+    expect(sources.find(fact => fact.id === "sources")!.read.injections).toEqual([]);
   });
 
   it.each(providers)("$owner 声明只导入类型，能作为原生入口加载且不自动登记", ({ owner }) => {
