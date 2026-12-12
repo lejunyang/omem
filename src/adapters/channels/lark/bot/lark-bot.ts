@@ -538,7 +538,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
             if (sent) {
               let conversationId: string | null = null;
               try {
-                conversationId = resolveThread(app, { channel, chatId: m.chatId, topicId: m.topicId }).thread.id;
+                conversationId = resolveThread(app, { channel, chatId: m.chatId, topicId: m.topicId, isGroup: m.chatType === "group", spaceId, userId }).thread.id;
               } catch { conversationId = null; }
               run(app.db, "insert into card_interactions(id,message_id,chat_id,conversation_id,run_id,purpose,allowed,payload,created_at,bot) values(?,?,?,?,?,?,?,?,?,?)",
                 newId("ci"), sent.messageId, m.chatId, conversationId, null, "model", "[]", "{}", new Date().toISOString(), ref);

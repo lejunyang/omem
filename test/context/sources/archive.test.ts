@@ -111,7 +111,7 @@ describe("source archiving", () => {
     expect(getSource(app, upsertSource(app, { ...material, uri: "manual", archive: false }).id).spaceId).toBe("personal");
     expect(getSource(app, upsertSource(app, { ...material, uri: "bound", spaceId: "project-b" }).id).spaceId).toBe("project-b");
     setChatSettings(app, "lark-watch", "oc_example", { spaceId: "project-b" });
-    expect(captureSpace(app, "oc_example")).toBe("project-b");
+    expect(captureSpace(app, "oc_example", "owner")).toBe("project-b");
     setChatSettings(app, "lark", "oc_example", { spaceId: "personal" });
     expect(getSource(app, upsertSource(app, { ...material, uri: "lark:oc_example", kind: "chat", meta: { chatId: "oc_example" } }).id).spaceId).toBe("personal");
   });
@@ -219,7 +219,7 @@ describe("source archiving", () => {
     expect(getSource(app, before.source_id).spaceId).toBe("project-b");
     expect(one(app.db, "select source_id,line from lark_messages where message_id=?", message.message_id)).toEqual(before);
     expect(all(app.db, "select id from sources where uri='lark:oc_example'")).toHaveLength(1);
-    expect(captureSpace(app, "oc_example")).toBe("project-b");
+    expect(captureSpace(app, "oc_example", "owner")).toBe("project-b");
     expect(resolveThread(app, { channel: "lark", chatId: "oc_example", userId: "owner" }).thread.spaceId).toBe("project-b");
   });
 

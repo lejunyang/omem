@@ -33,7 +33,7 @@ afterAll(async () => { await server.close(); setLarkClient(null); setLarkCliForT
 
 function start(source: string, group: boolean) {
   const chatId = "oc_trigger";
-  const thread = createThread(app, { title: source, key: chatId + "#topic", channel: source === "网页" ? "web" : "lark",
+  const thread = createThread(app, { userId: "owner", title: source, key: chatId + "#topic", channel: source === "网页" ? "web" : "lark",
     spaceId: "personal", settings: { group } });
   const run = createRun(app, { userId: "owner", kind: "ask", title: "核对项目", input: { conversationId: thread.id } });
   const controller = new AbortController();

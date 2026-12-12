@@ -15,7 +15,7 @@ import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 
 function entries() {
   const app = testApp();
-  const thread = createThread(app, { channel: "web", spaceId: "personal" });
+  const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
   const ctx: ToolContext = { app, actor: "agent", spaceId: "personal", userId: "owner", spaces: ["personal"], runId: null, tools: null };
   const created = () => getLongTask(app, one<{ id: string }>(app.db, "select id from long_tasks")!.id);
   return { app, thread, ctx, created };

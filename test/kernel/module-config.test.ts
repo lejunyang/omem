@@ -223,7 +223,7 @@ it("关闭设计模块时假 ACP Agent 经 finish_task 仍能交付一项到 don
   createSpace(app, { id: "sample-web", name: "示例前端", kind: "repo", rootPath: repo });
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    const thread = createThread(app, { channel: "web", spaceId: "sample-web" });
+    const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "sample-web" });
     const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "sample-web", title: "交办", input: { conversationId: thread.id } });
     const root = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "sample-web", title: "示例退款", parentId: ask.id,
       input: { task: "退款只按未发货的行计算", repos: ["sample-web"], taskMode: true } });

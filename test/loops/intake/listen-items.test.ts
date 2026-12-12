@@ -165,10 +165,10 @@ describe("事情型关注", () => {
     const { app, item, src } = await setup();
     const c = setItemListening(app, item.id, true)!;
     const other = appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_dev", title: "开发群", lines: ["x"], meta: { chatId: "oc_dev" } });
-    const conv = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_test#omt_1" });
+    const conv = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_test#omt_1" });
     // A private chat is no group of the matter.
     run(app.db, "insert into lark_cursors(chat_id,name,kind) values('oc_p2p','小王','p2p')");
-    const p2p = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_p2p" });
+    const p2p = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_p2p" });
     await addMaterials(app, item.id, [{ kind: "source", ref: other.id }, { kind: "conversation", ref: conv.id }, { kind: "conversation", ref: p2p.id }], "owner");
     await followContexts(app);
     expect(getContext(app, c.id)!.chats.sort()).toEqual(["oc_dev", "oc_shop", "oc_test"]);
@@ -322,7 +322,7 @@ describe("规则交给关注", () => {
     expect(() => saveRule(app, { name: "文档", description: "文档改了交给值班关注", judge: "code", conditions: null, trigger: { event: "doc", once: "event", docs: ["https://tenant.larkoffice.com/docx/abc"] }, actions: [{ type: "context", context: c.id }] })).not.toThrow();
 
     const off = saveRule(app, { ...base, enabled: false, actions: [{ type: "context", context: c.id }] });
-    const t = createThread(app, { spaceId: "personal", channel: "web" });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
     const runRow = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "x", input: {} });
     expect(confirmRule(app, off, runRow.id, t.id)!.question).toContain("交给关注「值班群」");
   });

@@ -21,7 +21,7 @@ function setup() {
   opened.push(app);
   app.config.agents.profiles.push({ id: "demo", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
   app.config.longTasks.supervisor = { profile: "demo" };
-  const thread = createThread(app, { spaceId: "personal", channel: "web" });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const source = { kind: "code" as const, sourceId: "work", userId: "owner", spaceId: "personal", threadId: thread.id, goal: "  检查入口\n保留目标原话。 " };
   return { app, thread, source };
 }
@@ -96,7 +96,7 @@ it("飞书原群的退出按钮核对发起人，也接受本人不带 @ 的明�
   const { app, source } = setup();
   app.config.lark.ownerOpenId = "ou_owner";
   const chatId = "oc_project";
-  const thread = createThread(app, { spaceId: source.spaceId, channel: "lark", key: chatId });
+  const thread = createThread(app, { userId: "owner", spaceId: source.spaceId, channel: "lark", key: chatId });
   setChatSettings(app, "lark", chatId, { mode: "chat", spaceId: source.spaceId });
   const post = vi.fn(async () => ({ code: 0, data: { message_id: "om_notice" } }));
   const reply = vi.fn(async () => ({ code: 0, data: { message_id: "om_reply" } }));

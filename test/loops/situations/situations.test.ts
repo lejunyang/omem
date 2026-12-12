@@ -59,7 +59,7 @@ function toolContext(runId: string) {
   return { app, userId: "owner", actor: "agent" as const, role: "assistant" as const, runId, spaceId: "personal", spaces: null, tools: null };
 }
 const asOwner = async () => {
-  const t = createThread(app, { spaceId: "personal", channel: "web" });
+  const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const messageId = addMessage(app, t.id, "user", "请保存这条持续跟进的规则");
   const r = createRun(app, { userId: "owner", kind: "ask", lane: t.id, spaceId: "personal", input: { conversationId: t.id, messageIds: [messageId] }, title: "本人测试", notBefore: new Date(Date.now() + 600_000).toISOString() });
   return toolContext(r.id);
@@ -197,7 +197,7 @@ describe("持续跟进的规则", () => {
     addItemEvent(app, i.itemId, "note", "看完自己的记录", "agent", [], runId!);
     addItemEvent(app, i.itemId, "note", "发现入口出错", "agent", [], other.runId!);
     addChange(app, { itemId: i.itemId, type: "info", summary: "核对了入口变化", origin: "owner", runId: other.runId! });
-    const t = createThread(app, { spaceId: "personal", channel: "web", title: "另一个会话" });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", title: "另一个会话" });
     addMessage(app, t.id, "user", "项目 A 改回旧版本");
     addMessage(app, t.id, "user", "中午吃什么");
     fakeDecision(b => ({ type: "predicate", probability: JSON.stringify(b.input).includes("项目 A 改回旧版本") ? 0.95 : 0.05 }));
@@ -245,7 +245,7 @@ describe("持续跟进的规则", () => {
 
   it("三轮才可提议，在待处理和今天可答，不用后不再提同类", async () => {
     const i = upsertItem(app, undefined, { title: "与项目 A 一起演练" }, "user");
-    const t = createThread(app, { spaceId: "personal", channel: "web", settings: { itemId: i.id } });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", settings: { itemId: i.id } });
     addLocalMaterials(app, i.id, [{ kind: "conversation", ref: t.id }], "owner");
     for (const text of ["先核对范围", "再查测试记录", "最后收集结论"]) {
       const r = await receive(app, { conversationId: t.id, text });

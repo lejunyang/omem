@@ -162,7 +162,7 @@ describe("feishu bot messaging", () => {
     const app = testApp();
     const client = fakeClient();
     setLarkClient(client);
-    const t = createThread(app, { spaceId: "personal", channel: "lark-watch", key: "oc_g" });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
     const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
 
@@ -215,7 +215,7 @@ describe("feishu bot messaging", () => {
     setLarkClient(client);
     const { rememberPerson } = await import("../../../../src/adapters/channels/lark/identity/lark-people.ts");
     rememberPerson(app, { name: "小王", cliOpenId: "ou_cli_wang", botOpenId: "ou_bot_wang", userId: "u_wang" });
-    const t = createThread(app, { spaceId: "personal", channel: "lark-watch", key: "oc_g" });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
     const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
     const sent = await callTool(ctx, "lark_card", { chat_id: "oc_g", title: "审批", blocks: [{ buttons: [{ text: "批准", value: "approve" }] }], allowed: ["ou_cli_wang"] });
@@ -233,7 +233,7 @@ describe("feishu bot messaging", () => {
     const app = testApp();
     const client = fakeClient();
     setLarkClient(client);
-    const t = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_p2p" });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_p2p" });
     const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!;
     expect((await callTool(ctx, "lark_card", { title: "飞书授权", blocks: [{ markdown: "请打开链接完成授权" }] })).isError).toBe(false);
@@ -246,7 +246,7 @@ describe("feishu bot messaging", () => {
     // The bot may not read messages: only what omem recorded tells where the card is.
     client.im.message.get = async () => ({ code: 230027, msg: "Lack of necessary permissions" }) as any;
     setLarkClient(client);
-    const t = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_p2p" });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_p2p" });
     const run = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ runId: run.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!;
     const sent = await callTool(ctx, "lark_card", { title: "测试", blocks: [{ buttons: [{ text: "选项一", value: "test_option_1" }] }] });

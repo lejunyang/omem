@@ -188,7 +188,7 @@ it.each(["个人材料", "项目材料", "混合更新", "旧问题", "未知消
   if (mode === "混合更新" || mode === "旧问题") {
     if (mode === "旧问题") app.db.prepare("update listen_problems set source_spaces=null where context_id=?").run(watch.id);
     // Same problem, clean conversation: the latest run alone only accounts for the owner's update.
-    conversationId = createThread(app, { channel: "web", spaceId: "personal" }).id;
+    conversationId = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" }).id;
     saveContext(app, { kind: watch.kind, id: watch.id, conversationId });
     const update = await message("继续查", personal);
     await trackProblem(app, update.runId!, { title, state: "open", recheck_after: "10m" });
@@ -263,7 +263,7 @@ it("新会话带入旧问题正文后，主动搜索沿用问题来源", async (
   const { app, watch, embed, query, search, conversationId } = watchSearchFixture();
   const first = await receive(app, { channel: "listen", conversationId, text: query, speaker: "成员", meta: { sourceSpaces: ["allowed"] } });
   await trackProblem(app, first.runId!, { title: "核对时限", state: "open", known: query, done_when: "核对完成" });
-  const fresh = createThread(app, { channel: "web", spaceId: "personal" });
+  const fresh = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
   saveContext(app, { kind: watch.kind, id: watch.id, conversationId: fresh.id });
   const next = await receive(app, { channel: "listen", conversationId: fresh.id, text: "看看进展", speaker: "成员", meta: { sourceSpaces: ["personal"] } });
   expect(await watchedNote(app, next.thread, threadMessages(app, fresh.id))).toContain("已查清：" + query);

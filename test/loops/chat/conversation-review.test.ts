@@ -48,7 +48,7 @@ describe("owner's conversation review", async () => {
   }
 
   it("opens only for the owner, freezes the segment's IDs, and validates explicit bounds", async () => {
-    const t = createThread(app, { channel: "web", spaceId: "personal", title: "退款排查" });
+    const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", title: "退款排查" });
     const a = past(t, "第一问", "第一答", 0, { finishMinute: 30 });
     const wake = past(t, "宿主轮", "宿主答", 1, { host: true });
     const b = past(t, "第二问", "第二答", 6, { minute: 30 }); // exactly six hours after the previous answer
@@ -73,7 +73,7 @@ describe("owner's conversation review", async () => {
   });
 
   it("opens a private web link for the Feishu reply anchor without queuing a model run", async () => {
-    const old = createThread(app, { channel: "lark", key: "oc_demo#omt_old", spaceId: "personal", title: "原话题" });
+    const old = createThread(app, { userId: "owner", channel: "lark", key: "oc_demo#omt_old", spaceId: "personal", title: "原话题" });
     const anchor = past(old, "原问题", "原回答", 1);
     run(app.db, "insert into lark_sent(message_id,chat_id,run_id,conversation_id,at) values(?,?,?,?,?)", "om_demo", "oc_demo", anchor, old.id, at(1, 1));
     const before = listRuns(app).length;
@@ -88,7 +88,7 @@ describe("owner's conversation review", async () => {
   });
 
   it("gives every new turn the historic evidence and filters old knowledge by time and use", async () => {
-    const t = createThread(app, { channel: "web", title: "退款原因", spaceId: "personal" });
+    const t = createThread(app, { userId: "owner", channel: "web", title: "退款原因", spaceId: "personal" });
     const a = past(t, "退款为什么一直等待？", "没查到，需要补时间。", 1, { asker: "小王" });
     const b = past(t, "再查一下支付事件", "支付事件的签名状态表明退款单被拒绝。", 2);
     const extra = addMessage(app, t.id, "user", "运行期间补充的区域", a, { asker: "小王" });
@@ -137,7 +137,7 @@ describe("owner's conversation review", async () => {
   }, 60_000);
 
   it("limits large transcripts to a directory and rejects non-owner evaluation writes", async () => {
-    const t = createThread(app, { channel: "web", spaceId: "personal", title: "订单" });
+    const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", title: "订单" });
     const a = past(t, "订单为什么失败？", "甲".repeat(26_000), 1);
     const review = startConversationReview(app, "owner", t.id);
     const settings = review.settings.conversationReview!;

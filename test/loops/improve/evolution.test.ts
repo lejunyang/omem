@@ -85,7 +85,7 @@ describe("进化: one list of what changed how the assistant works", () => {
 
   /** A conversation the owner opened from one entry (POST /api/ask `evolution`), and a run of it. */
   const followUp = (entry: string) => {
-    const thread = createThread(app, { spaceId: "personal", channel: "web" });
+    const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
     addMessage(app, thread.id, "user", "把第二步改掉", null, { evolution: { id: entry, ...reviseTopic(app, entry) } });
     return { thread, ctx: () => ctxFor("ask", { conversationId: thread.id }) };
   };

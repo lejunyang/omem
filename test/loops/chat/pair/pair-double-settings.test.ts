@@ -20,7 +20,7 @@ it("defaults double off, bounds timeouts and excludes double from fixed presets"
   expect(configSchema.parse(settingsPatch(config, { pairing: { double: { timeoutSeconds: 60 } } })).pairing.double.ai).toEqual({ profile: "other", model: "claude-opus" });
 });
 it("direct questions and one-shot commands require the global switch; pending is consumed once", async () => {
-  const app = fixture(), thread = createThread(app, { channel: "web", spaceId: "personal" });
+  const app = fixture(), thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
   const command = (text: string) => runCommand(app, getThread(app, thread.id), text, { text, channel: "web", userId: "owner" });
   expect(await command("/pair 双答 项目 A 怎么退款？")).toContain("pairing.double.enabled");
   expect(getThread(app, thread.id).settings.pairing).toBeUndefined();
@@ -34,7 +34,7 @@ it("direct questions and one-shot commands require the global switch; pending is
   await command("/pair 双答"); await command("/pair 双答 关"); expect(await command("/pair")).toContain("没有待用的一次");
 });
 it("disabled and unarmed paths allocate no timer or database query; channel/member gates are separate", () => {
-  const app = fixture(), thread = createThread(app, { channel: "web", spaceId: "personal" });
+  const app = fixture(), thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
   const prepare = vi.spyOn(app.db, "prepare"); vi.useFakeTimers(); const timers = vi.getTimerCount();
   for (let n = 0; n < 100; n++) expect(consumeDoubleRequest(app, thread, "项目 A", "owner")).toBe(false);
   app.config.pairing.double.enabled = true;

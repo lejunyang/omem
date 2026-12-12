@@ -47,7 +47,7 @@ describe("background Feishu notifications about what the owner already knows", (
       run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,sender_kind,content,create_ms) values(?, 'oc_other', ?, 'owner',?,?)",
         "om_owner_" + text.length, topic, text, at);
     } else {
-      const t = createThread(app, { channel: "web", spaceId: "personal" });
+      const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
       addMessage(app, t.id, "user", text, null, {});
     }
   }
@@ -134,7 +134,7 @@ describe("background Feishu notifications about what the owner already knows", (
   });
 
   it("marks tool notifications from a patrol as background and preserves direct replies", async () => {
-    const t = createThread(app, { channel: "web", spaceId: "personal" });
+    const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
     const m = addMessage(app, t.id, "user", "请把 APP-12345 的结论发给我。", null, {});
     const inputs = [
       createRun(app, { userId: "owner", kind: "heartbeat", title: "巡检" }),

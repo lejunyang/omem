@@ -34,7 +34,7 @@ function setup() {
   apps.push(app);
   app.config.agents.profiles.push({ id: "demo", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
   app.config.longTasks.supervisor = { profile: "demo" };
-  const thread = createThread(app, { spaceId: "personal", channel: "web" });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const ask = createRun(app, { userId: "owner", spaceId: "personal", kind: "ask", title: "核对", input: { conversationId: thread.id } });
   const ctx: ToolContext = { app, userId: "owner", spaceId: "personal", spaces: ["personal"], actor: "agent", runId: ask.id, tools: null };
   const delegate = (maxRounds?: number) => queueCodeWork(app, { userId: "owner", spaceId: "personal", parentId: ask.id,

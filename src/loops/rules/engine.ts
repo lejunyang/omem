@@ -1,4 +1,4 @@
-import { captureSpace, messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
+import { captureSpace, hostCaptureSpace, messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
@@ -61,7 +61,7 @@ export function meetingFromOk(r: Pick<Rule, "trigger">, e: RuleEvent) {
  * rule with links, only those documents; an object rule, the kind and new states it names.
  */
 function inScope(app: App, r: Rule, e: RuleEvent) {
-  if (r.spaceId && e.chat && r.spaceId !== captureSpace(app, e.chat.id)) return false;
+  if (r.spaceId && e.chat && r.spaceId !== hostCaptureSpace(app, e.chat.id)) return false;
   if (r.spaceId && e.doc && e.doc.space && r.spaceId !== e.doc.space) return false;
   if (e.object) {
     // Which changes: the status (the default, and what rules before “有更新” meant), a new revision, or both.
@@ -156,7 +156,7 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
     createRun(app, {
       kind: "rule-fire",
       userId,
-      spaceId: rule.spaceId ?? (e.chat ? captureSpace(app, e.chat.id) : spaceId),
+      spaceId: rule.spaceId ?? (e.chat ? captureSpace(app, e.chat.id, userId) : spaceId),
       title: `规则「${rule.name}」：${rule.trigger.waitMinutes} 分钟后看有没有人回应`,
       input: { ruleId: rule.id, ruleSpaceId: rule.spaceId ?? null, key, event: e },
       notBefore: new Date(Date.now() + rule.trigger.waitMinutes * 60_000).toISOString(),

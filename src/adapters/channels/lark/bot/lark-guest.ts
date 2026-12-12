@@ -130,7 +130,7 @@ export function askAsGuest(app: App, q: GuestAsk) {
   // The bot runs the turn under the installation account. The external sender gets only guest grants.
   const { userId } = hostAccount(app);
   const spaces = guestSpaces(app, q.groupSpace);
-  const binding = q.groupSpace && q.chatType === "group" ? captureSpace(app, q.chatId) : undefined;
+  const binding = q.groupSpace && q.chatType === "group" ? captureSpace(app, q.chatId, userId) : undefined;
   return createRun(app, {
     kind: "guest",
     userId,
@@ -156,7 +156,7 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   // is lost, discard any answer already based on that material.
   const valid = () => {
     requireHostAccount(app, runUser(app, run.id));
-    if (q.binding && q.binding !== captureSpace(app, q.chatId)) return false;
+    if (q.binding && q.binding !== captureSpace(app, q.chatId, userId)) return false;
     if (!q.spaces.length) return spaceId === "guest";
     const allowed = guestSpaces(app, q.groupSpace);
     return q.spaces.includes(spaceId) && q.spaces.every(id => allowed.includes(id))

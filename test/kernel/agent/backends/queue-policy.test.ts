@@ -266,7 +266,7 @@ describe("provider queue policy", () => {
       app.config.agents.default = "queued";
       app.config.agents.fallback = [{ profile: "spare" }];
       app.config.agents.queue = [{ profile: "queued", maxPosition: 2, dailyAfter: 1 }];
-      const thread = createThread(app, { channel: "web", spaceId: "personal" });
+      const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
       addMessage(app, thread.id, "user", "总结");
       const turn = () => {
         if (path === "background") return runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结" });
@@ -478,7 +478,7 @@ describe("provider queue policy", () => {
     app.config.agents.queue = [{ profile: profile.id, model: "m1", maxPosition: 2, dailyAfter: 3 }];
     const server = await startServer(app, { port: 0, quiet: true });
     const turn = (model?: string) => {
-      const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id, model } });
+      const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: profile.id, model } });
       addMessage(app, thread.id, "user", "总结");
       const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
       return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id), "owner");
@@ -522,7 +522,7 @@ describe("provider queue policy", () => {
     saveProbe(app, profile.id, { at: new Date().toISOString(), agent: "fake", models: ["m1", "m2", "m3"], efforts: [] });
     const turn = () => {
       if (scene === "role") return runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结" });
-      const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id } });
+      const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: profile.id } });
       addMessage(app, thread.id, "user", "总结");
       const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
       return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id), "owner");
@@ -596,7 +596,7 @@ describe("provider queue policy", () => {
     ] } }));
     if (oldProbe) saveProbe(app, profile.id, { at: new Date().toISOString(), agent: "fake", models: [preview.model], efforts: [] });
     const turn = () => {
-      const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: profile.id } });
+      const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: profile.id } });
       addMessage(app, thread.id, "user", "总结");
       const task = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
       return threadTurn({ app, run: task, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id), "owner");
@@ -690,7 +690,7 @@ describe("provider queue policy", () => {
     app.config.agents.default = "queued";
     app.config.agents.fallback = [{ profile: "spare" }];
     app.config.agents.queue = [{ profile: "queued", maxPosition: 2 }];
-    const thread = createThread(app, { channel: "web", spaceId: "personal", settings: { profile: "queued", model: "m1" } });
+    const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: "queued", model: "m1" } });
     addMessage(app, thread.id, "user", "总结");
     const run = createRun(app, { userId: "owner", kind: "ask", title: "总结", input: { conversationId: thread.id } });
     try {

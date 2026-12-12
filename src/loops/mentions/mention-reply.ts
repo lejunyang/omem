@@ -384,8 +384,8 @@ function follow(app: App, runId: string, chatId: string, topicId: string | null,
   void (async () => {
     const { resolveThread, addMessage } = await import("../../kernel/agent/session/threads.ts");
     const { moveHome } = await import("../../kernel/agent/host/home.ts");
-    const { captureSpace } = await import("../../kernel/identity/capture-space.ts");
-    const t = resolveThread(app, { channel: "lark", chatId, topicId: topicId ?? undefined, isGroup: true, title, spaceId: captureSpace(app, chatId), userId: OWNER }).thread;
+    const { hostCaptureSpace } = await import("../../kernel/identity/capture-space.ts");
+    const t = resolveThread(app, { channel: "lark", chatId, topicId: topicId ?? undefined, isGroup: true, title, spaceId: hostCaptureSpace(app, chatId), userId: OWNER }).thread;
     // No run on the message: the reply's outcome is followed in the chat (lark_sent), not counted again here.
     addMessage(app, t.id, "assistant", text, null, { mentionReply: runId, larkMessageId: messageId });
     moveHome(app, runId, t.id, messageId);

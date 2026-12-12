@@ -213,7 +213,7 @@ describe("design tools", () => {
   });
 
   it("settle_design relays the owner's words; the assistant confirms alone only when settings allow and nothing waits on the owner", async () => {
-    const t = createThread(app, { spaceId: "shop", channel: "web" });
+    const t = createThread(app, { userId: "owner", spaceId: "shop", channel: "web" });
     run(app.db, "insert into messages(id, conversation_id, role, text, created_at) values(?,?,?,?,?)", "msg_design_ok", t.id, "user", "方案可以，运费按金额比例", new Date().toISOString());
     const ownerTurn = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "回答", input: { conversationId: t.id, messageIds: ["msg_design_ok"] } });
     const quietTurn = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "唤醒", input: { conversationId: t.id, messageIds: [] } });

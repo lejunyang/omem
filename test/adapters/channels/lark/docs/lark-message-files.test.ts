@@ -126,6 +126,37 @@ it("an image known only by its key becomes an image source, copied where the run
   }
 });
 
+it("saves an unarchived file fetched with a member's login in their own collection", async () => {
+  const { app } = setup();
+  try {
+    const { createUser, personalSpaceId } = await import("../../../../../src/core/users.ts");
+    const { asLarkUser } = await import("../../../../../src/adapters/channels/lark/auth/lark-user.ts");
+    const { messageFile } = await import("../../../../../src/adapters/channels/lark/messages/lark-message-files.ts");
+    const { storeConnection } = await import("../../../../../src/kernel/identity/vault.ts");
+    const { scopesFor } = await import("../../../../../src/kernel/identity/features.ts");
+    const user = createUser(app, { id: "member", name: "项目成员" }).id;
+    app.config.lark.appId = "cli_example";
+    storeConnection(app, { userId: user, provider: "lark", accountId: "fixture", accountName: "项目成员",
+      scopes: scopesFor("lark", ["messages"]), accessToken: "sample-token", expiresIn: 7200 });
+    const own = personalSpaceId(user);
+    const logins: (string | undefined)[] = [];
+    setLarkCliForTests(async (args, cwd, login) => {
+      logins.push(login);
+      const msg = { ...fileMsg("om_private", "file_txt", "明细.txt"), chat_id: "oc_unbound" };
+      if (!args.includes("--download-resources")) return { ok: true, data: { messages: [msg] } };
+      writeFileSync(join(cwd!, "details.txt"), "成员上传的明细");
+      return { ok: true, data: { messages: [{ ...msg, resources: [{ key: "file_txt", local_path: "details.txt" }] }] } };
+    });
+    const file = await asLarkUser(app, user, () => messageFile(app, "om_private", "file_txt", {
+      user, space: id => id === own, chat: () => false, writable: [own],
+    }));
+    expect(logins).toEqual([user, user]);
+    expect(one(app.db, "select space_id from sources where id=?", file.sourceId!)).toEqual({ space_id: own });
+  } finally {
+    app.db.close();
+  }
+});
+
 it("a member's turn saves a chat's attachment where the chat is filed, and those in the chat read it there", async () => {
   const { app, ctx } = setup();
   try {

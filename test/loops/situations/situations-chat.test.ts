@@ -142,7 +142,7 @@ describe("持续跟进这一次的群", () => {
   it("本人明确要求才直接改回复档，否则只在卡片批准后改；关闭马上拦本轮", async () => {
     const { app, ctx, context, bind, post, send } = await setup("draft");
     expect(await bind(FIRST)).toMatchObject({ isError: false });
-    const thread = createThread(app, { spaceId: "personal", channel: "web" });
+    const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
     const messageId = addMessage(app, thread.id, "user", "请改这条持续跟进的回复档");
     const ownerRun = createRun(app, { userId: "owner", kind: "ask", title: "设置持续跟进", lane: thread.id, input: { conversationId: thread.id, messageIds: [messageId] } });
     const owner = { ...ctx, runId: ownerRun.id };
@@ -164,7 +164,7 @@ describe("持续跟进这一次的群", () => {
   it("本人用 save_situation 的 space 把持续跟进的规则放进业务空间，写不了的空间被拒", async () => {
     const { app, ctx, context } = await setup();
     createSpace(app, { id: "project-a", name: "退款改造" });
-    const thread = createThread(app, { spaceId: "personal", channel: "web" });
+    const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
     const messageId = addMessage(app, thread.id, "user", "把这条持续跟进放到退款改造空间");
     const ownerRun = createRun(app, { userId: "owner", kind: "ask", title: "设置持续跟进", lane: thread.id, input: { conversationId: thread.id, messageIds: [messageId] } });
     const owner = { ...ctx, runId: ownerRun.id };

@@ -113,7 +113,7 @@ describe("「关注」", () => {
 
   it("moves an old watch, its conversation and its decisions into a place 关注", () => {
     const app = testApp();
-    const t = createThread(app, { spaceId: "personal", channel: "lark-watch", key: "oc_old", title: "老值班群" });
+    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_old", title: "老值班群" });
     addMessage(app, t.id, "user", "之前的消息", null, { speaker: "小王" });
     setChatSettings(app, "lark-watch", "oc_old", {
       watch: { spec: "assistant", on: "mention", reply: "draft", note: "帮我看着", batchMinutes: 5, brief: { handle: ["报错"], skip: [], valid: "有依据", at: "2026-11-19T00:00:00.000Z" }, log: [{ at: "2026-11-19T01:00:00.000Z", decision: "dropped", reason: "owner-decides", ask: "小李：要不要提级", draft: "先不提" }] } as never,

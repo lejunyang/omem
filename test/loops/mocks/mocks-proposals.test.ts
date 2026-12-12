@@ -98,9 +98,9 @@ describe("Mock 提议", () => {
     expect(getMockSet(app, p.setId).revision).toBe(1);
   });
   it("不同运行和后续轮的提议以原 Mock 对话关联，列表、预览、处理结果和事件一致", async () => {
-    const original = createThread(app, { spaceId: "personal", channel: "mock-assist" });
-    const work = createThread(app, { spaceId: "demo", channel: "web", parentId: original.id });
-    const child = createThread(app, { spaceId: "demo", channel: "web", parentId: work.id });
+    const original = createThread(app, { userId: "owner", spaceId: "personal", channel: "mock-assist" });
+    const work = createThread(app, { userId: "owner", spaceId: "demo", channel: "web", parentId: original.id });
+    const child = createThread(app, { userId: "owner", spaceId: "demo", channel: "web", parentId: work.id });
     const assistRun = createRun(app, { userId: "owner", kind: "ask", title: "Mock 提问", input: { conversationId: original.id } });
     const delegated = createRun(app, { userId: runUser(app, assistRun.id), kind: "agent", title: "Mock 草拟", parentId: assistRun.id, input: { threadId: child.id } });
     const proposed = await callTool({ ...ctx, runId: delegated.id }, "propose_mock_change", {

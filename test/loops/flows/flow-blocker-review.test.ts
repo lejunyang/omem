@@ -97,7 +97,7 @@ it("本人在未挂接会话里说明已复测：先过决策门槛，重读原�
   const { app, item } = await setup({ ownerStage: {}, shared: true });
   const fetch = fakeDecision(0.95);
   moveTo(1);
-  const thread = createThread(app, { channel: "web", spaceId: "personal", title: "项目 A" });
+  const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", title: "项目 A" });
   const message = addMessage(app, thread.id, "user", "项目 A 的复测在 01:01 做完了，全部通过。");
   const ref = `msg:${message}`;
   const check = await review(app, 4);
@@ -125,7 +125,7 @@ it("普通本人阶段只按定向复核中的本人原话补记跳过", async (
   const { app, item } = await setup({ ownerStage: {} });
   fakeDecision(0.95);
   moveTo(1);
-  const thread = createThread(app, { channel: "web", spaceId: "personal", title: "项目 A" });
+  const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", title: "项目 A" });
   const ref = `msg:${addMessage(app, thread.id, "user", "项目 A 这一轮的复测不用做，跳过吧。")}`;
   const other = `msg:${addMessage(app, thread.id, "assistant", "可以不用复测。")}`;
   await review(app, 4);
@@ -142,7 +142,7 @@ it("普通本人阶段只按定向复核中的本人原话补记跳过", async (
 it("只有其他会话的新消息时，沿用复核间隔合批，即使上一批没有安排对账", async () => {
   const { app } = await setup({ ownerStage: {} });
   const fetch = fakeDecision(0.05);
-  const thread = createThread(app, { channel: "web", spaceId: "personal", title: "另一件事" });
+  const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", title: "另一件事" });
   moveTo(1);
   addMessage(app, thread.id, "user", "我已看过另一份说明。");
   await review(app, 4);
@@ -351,7 +351,7 @@ it("决策出错仍按旧的交付条件排对账", async () => {
 it("复用材料、对象、交办、推送和会话的已有事实", async () => {
   const { app, item } = await setup({ judge: false });
   moveTo(1);
-  const thread = createThread(app, { spaceId: "personal", channel: "web", title: "关联会话" });
+  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", title: "关联会话" });
   addLocalMaterials(app, item.id, [{ kind: "conversation", ref: thread.id }], "owner");
   const work = createRun(app, { kind: "code", title: "交办修复", input: { itemId: item.id }, userId: "owner" });
   addLocalMaterials(app, item.id, [{ kind: "run", ref: work.id }], "owner");

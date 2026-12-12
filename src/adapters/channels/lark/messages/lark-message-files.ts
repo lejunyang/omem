@@ -2,7 +2,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import type { App } from "../../../../core/app.ts";
-import { captureSpace } from "../../../../kernel/identity/capture-space.ts";
+import { captureSpace, hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { one, run } from "../../../../core/db.ts";
 import { storedPath } from "../../../../kernel/db/stored-files.ts";
 import { HttpError, json } from "../../../../core/util.ts";
@@ -51,7 +51,11 @@ export async function messageFile(app: App, messageId: string, key: string | und
     type = m.msg_type ?? m.message_type ?? "";
     createMs = Number(m.create_time) || null;
   }
-  const spaceId = may.archivedSpace ?? (row?.source_id ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", row.source_id)?.space_id : undefined) ?? captureSpace(app, chatId!);
+  // Only a fresh read with a member's own login belongs in their collection.
+  // A saved message still belongs to the chat's archive, even when a member asks for it.
+  const login = !row && larkActing()?.userId;
+  const spaceId = may.archivedSpace ?? (row?.source_id ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", row.source_id)?.space_id : undefined)
+    ?? (login && login === may.user ? captureSpace(app, chatId!, login) : hostCaptureSpace(app, chatId!));
   if (!may.space(spaceId) && !may.chat(chatId!) && !may.reader?.(chatId!, createMs)) throw new HttpError(403, "这条消息所在的群不在本次任务能读的范围内");
 
   const refs = json<Record<string, ResourceRef>>(row?.resources, {});

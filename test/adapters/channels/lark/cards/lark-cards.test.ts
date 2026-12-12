@@ -125,7 +125,7 @@ it("@s the person who has to answer an ask card in a group, not in a private cha
 it("lark_card @s the people who may act on it in a group, only with ids this bot knows", async () => {
   const app = fresh();
   const posted = poster();
-  const t = createThread(app, { spaceId: "personal", channel: "lark-watch", key: "oc_g" });
+  const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
   const r = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] } });
   const ctx = toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g", "oc_dm"] }))!;
   rememberPerson(app, { botOpenId: "ou_wang", name: "小王" });
