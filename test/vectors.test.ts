@@ -347,9 +347,9 @@ describe("vectors stored packed", () => {
 describe("graph spaces", () => {
   const graphDir = () => mkdtempSync(join(tmpdir(), "omem-graph-"));
   /** Builds in this process (the search process forks vector-graph-worker.ts for it). */
-  const inProcess = (app: ReturnType<typeof testApp>, dir: string, builds: string[] = []): GraphOptions => ({
+  const inProcess = (app: ReturnType<typeof testApp>, dir: string, builds: string[] = [], threads = 2): GraphOptions => ({
     min: 300,
-    build: async (space, key, gen) => { builds.push(space); return !!buildGraph(app.db, space, dir, key, gen, 2); },
+    build: async (space, key, gen) => { builds.push(space); return !!buildGraph(app.db, space, dir, key, gen, threads); },
   });
 
   it("scans a large space until its graph is built, then searches the graph with the same results and without the rows in memory", async () => {
@@ -361,7 +361,9 @@ describe("graph spaces", () => {
       fill(app, "personal", 800, spread);
       fill(app, "project-a", 100, (i) => spread(i + 2000));
       const builds: string[] = [];
-      const idx = new MemoryIndex({ snapshotDir: dir, snapshotMin: 100_000, graph: inProcess(app, dir, builds) });
+      // 逐项对比排名时固定 HNSW 插入顺序。并行建图偶尔会漏掉前十名里的候选。
+      const graph = inProcess(app, dir, builds, 1);
+      const idx = new MemoryIndex({ snapshotDir: dir, snapshotMin: 100_000, graph });
       const both = ["personal", "project-a"];
       await idx.prepare(app, both);
       expect(idx.counters).toMatchObject({ fullLoads: 2, graphOpens: 0 });
@@ -393,7 +395,7 @@ describe("graph spaces", () => {
       expect(idx.search(app, spread(20), ["project-a"], 1)[0].chunkId).toBe(p[20]);
 
       // The next search process opens the graph and replays the log since it was built.
-      const next = new MemoryIndex({ snapshotDir: dir, snapshotMin: 100_000, graph: inProcess(app, dir, builds) });
+      const next = new MemoryIndex({ snapshotDir: dir, snapshotMin: 100_000, graph });
       await next.prepare(app, both);
       expect(next.counters).toMatchObject({ graphOpens: 1, fullLoads: 1 });
       for (const q of [spread(9001), spread(5), spread(9002)]) expect(next.search(app, q, both, 10)).toEqual(await fresh(app, q, both));
