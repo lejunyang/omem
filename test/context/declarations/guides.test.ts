@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CORE_TOOLS, TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { configSchema } from "../../../src/core/config.ts";
-import { all, openDb } from "../../../src/core/db.ts";
+import { all, one, openDb, run } from "../../../src/core/db.ts";
+import * as dbEntry from "../../../src/core/db.ts";
 import { contextDeclarations as skills } from "../../../src/context/skills/context.ts";
 import { contextDeclarations as profiles } from "../../../src/context/profiles/context.ts";
 import { skillBlock } from "../../../src/context/skills/skill-suggest.ts";
@@ -13,6 +14,8 @@ import { contextDeclarations as agents } from "../../../src/kernel/agent/prompt/
 import { roleOverlay } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { findSkill, readAgentSpec, saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { runKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import {
   clearContextRegistryForTests, contextDeclarations, contextKindsForTool, registerContext, validateContextRegistry,
 } from "../../../src/kernel/modules/context-registry.ts";
@@ -106,6 +109,44 @@ describe("H0 指南声明", () => {
       const tables = new Set(all<{ name: string }>(db, "select name from sqlite_master where type = 'table'").map(r => r.name));
       for (const d of guides) for (const table of d.storage.tables ?? []) expect(tables.has(table), `${d.id}: ${table}`).toBe(true);
     } finally { db.close(); }
+  });
+
+  it("通用回复改判和 outcome-review 的真实写表不归 cases", async () => {
+    const app = testApp();
+    const writes = vi.spyOn(dbEntry, "run");
+    const writtenTables = () => [...new Set(writes.mock.calls.flatMap(([, sql]) =>
+      [...sql.matchAll(/\b(?:update|insert into)\s+(reply_\w+)/gi)].map(m => m[1])))].sort();
+    try {
+      const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
+      addMessage(app, thread.id, "user", "项目 A 的排期在哪？");
+      const answer = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查排期", input: { conversationId: thread.id } });
+      addMessage(app, thread.id, "assistant", "排期在项目 A 的文档里。", answer.id);
+      run(app.db, 'update reply_outcomes set label = ?, "by" = ?, confidence = ? where run_id = ?', "unrelated", "示例判官", 0.9, answer.id);
+      writes.mockClear();
+      const ctx = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" } as const;
+      const revised = await callTool(ctx, "revise_reply_outcome", { run_id: answer.id, label: "resolved", why: "提问的人确认找到了排期。" });
+      expect(revised.isError, revised.text).toBe(false);
+      expect(writtenTables()).toEqual(["reply_outcomes"]);
+      expect(one<{ revised_label: string }>(app.db, "select revised_label from reply_outcomes where run_id = ?", answer.id)?.revised_label).toBe("resolved");
+      expect(contextKindsForTool("revise_reply_outcome", "write")).not.toContain("cases");
+
+      const sweep = createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫排期答复", input: { picks: [{ runId: answer.id }] } });
+      writes.mockClear();
+      const reviewed = await callTool({ ...ctx, runId: sweep.id, role: "outcome-reviewer" }, "review_reply_outcomes", { tasks: [{
+        title: "查项目 A 排期", type: "排期查询", new_type: { description: "查项目排期的文档位置" }, outcome: "done",
+        answers: [{ run_id: answer.id, label: "resolved", why: "提问的人确认找到了排期。" }],
+      }] });
+      expect(reviewed.isError, reviewed.text).toBe(false);
+      expect(writtenTables()).toEqual(["reply_outcomes", "reply_tasks"]);
+      const task = one<{ title: string }>(app.db, "select title from reply_tasks where run_id = ?", sweep.id);
+      expect(task?.title).toBe("查项目 A 排期");
+      expect(contextKindsForTool("review_reply_outcomes", "write")).not.toContain("cases");
+      expect(cases[0].maintenance).not.toContain(sweep.kind);
+      for (const table of writtenTables()) {
+        const owners = contextDeclarations().filter(r => r.declaration.storage.tables?.includes(table)).map(r => r.declaration.id);
+        expect(owners, table).not.toContain("cases");
+      }
+    } finally { writes.mockRestore(); app.db.close(); }
   });
 
   it("技能支持三层，个人技能可提给空间或全库，其他种类没有晋升通路", () => {

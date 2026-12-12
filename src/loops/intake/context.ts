@@ -23,11 +23,12 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
       },
     ],
   },
-  write: { tools: ["write_page", "write_file", "submit_playbook", "revise_reply_outcome"], check: "submitPlaybook" },
+  // 通用回复改判和回扫写 reply_outcomes / reply_tasks，不属于排查与回复案例。
+  write: { tools: ["write_page", "write_file", "submit_playbook"], check: "submitPlaybook" },
   origin: { refs: ["src:<id>#L起-L止", "[[slug]]", "reply_samples"], reader: "readSource / readPage / nearCases" },
   // 案例页有 Git 版本，工作文件覆盖正文，回复样本追加后仍会更新决定和结果。
   version: ["git", "latest", "append"],
-  maintenance: ["listen-coach", "outcome-review", "wiki-write"],
+  maintenance: ["listen-coach", "wiki-write"],
   promotion: [],
   requires: ["sources"],
 }];
