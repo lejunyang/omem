@@ -14,7 +14,7 @@ import { createHookToken, refreshRepoSpaces, repoSyncTick } from "../../src/sour
 import * as importer from "../../src/sources/import.ts";
 import { findSourceByUri } from "../../src/sources/store.ts";
 import { writePage } from "../../src/wiki/store.ts";
-import { testApp } from "../helpers.ts";
+import { pgMode, testApp } from "../helpers.ts";
 
 afterEach(() => { vi.restoreAllMocks(); });
 type Fixture = ReturnType<typeof testApp>;
@@ -178,4 +178,4 @@ it("同步用成员的解析权限，只有能写 Wiki 的成员才接着巡检"
     addMember(app, "project", "editor", "contributor");
     await expect(execute(app, lint[0])).rejects.toMatchObject({ status: 403 });
   } finally { await server.close(); app.db.close(); }
-});
+}, pgMode ? 60_000 : undefined); // Three repository syncs and a revoked lint in a real PostgreSQL database.
