@@ -102,3 +102,14 @@ it("只替换数据目录和其中的路径分隔符，保留正文反斜杠与�
   expect(portableText("目录 /demo/data/project-a\n正文 \\n  保留", "/demo/data"))
     .toBe("目录 <DATA_DIR>/project-a\n正文 \\n  保留");
 });
+
+it("假 ACP 经正式会话与 MCP 链收到的文本和生成函数一致", async () => {
+  const generated = await generatePrompt("session-first");
+  const actual = await generatePrompt("session-first", true);
+  assertBytes("ACP 的 system / message", receiptBytes(actual.receipts), receiptBytes(generated.receipts));
+  expect(actual.received).toHaveLength(1);
+  const receipt = generated.receipts[0];
+  assertBytes("ACP 实际收到的文本", Buffer.from(actual.received[0], "utf8"),
+    Buffer.from(`${receipt.system}\n\n---\n\n${receipt.message}`, "utf8"));
+  expect(actual.writes.map(w => w.name)).toContain("say");
+}, 60_000);
