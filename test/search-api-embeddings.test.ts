@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
-import { setKey } from "../src/core/ai-keys.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { configPath, configSchema, saveConfig } from "../src/core/config.ts";
 import { embedPending, embedQuery, embeddingHealth, resumeEmbedding, testEmbedding } from "../src/context/search/vectors/embeddings.ts";

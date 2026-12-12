@@ -30,7 +30,7 @@ export function toolCommands(program: Command, open: () => App) {
    */
   async function peerToolBackend(o: PeerToolOptions, defaultSession: string) {
     const app = open();
-    const { nodeId, peerJson, findPeer } = await import("../../core/peers.ts");
+    const { nodeId, peerJson, findPeer } = await import("../../kernel/peers/peers.ts");
     if (!findPeer(app, o.peer)) throw new Error(`没有名为 ${o.peer} 的设备（omem peer list 查看）`);
     const scope = {
       caller: nodeId(app),
@@ -78,7 +78,7 @@ export function toolCommands(program: Command, open: () => App) {
         return;
       }
       if (o.peer) {
-        const { nodeId } = await import("../../core/peers.ts");
+        const { nodeId } = await import("../../kernel/peers/peers.ts");
         const backend = await peerToolBackend(o, `mcp-${nodeId(open())}-${Date.now().toString(36)}`);
         await createMcpServer(backend).connect(new StdioServerTransport());
         return;
@@ -111,7 +111,7 @@ export function toolCommands(program: Command, open: () => App) {
       const remote = o.peer ? null : resolveRemote(o);
       let r: { text: string; isError: boolean };
       if (o.peer) {
-        const { nodeId } = await import("../../core/peers.ts");
+        const { nodeId } = await import("../../kernel/peers/peers.ts");
         r = await (await peerToolBackend({ ...o, peer: o.peer }, `cli-${nodeId(open())}-${today()}`)).call(call.tool, call.args);
       } else if (remote) r = await remoteToolBackend(remote, clientInfo(o, `cli-${clientName()}-${today()}`)).call(call.tool, call.args);
       else r = await callTool(externalToolContext(o), call.tool, call.args);

@@ -1,8 +1,8 @@
 import { consented, runAsOf } from "./run-as.ts";
 import type { App } from "../../core/app.ts";
 import { CODE_STARTERS } from "../../agents/tool-help.ts";
-import { notify } from "../../core/notify.ts";
-import { captureSpace as chatSpace, archivedMessageSpaces } from "../../core/capture-space.ts";
+import { notify } from "../../kernel/asks/notify.ts";
+import { captureSpace as chatSpace, archivedMessageSpaces } from "../../kernel/identity/capture-space.ts";
 import { OWNER } from "../../core/users.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
@@ -193,7 +193,7 @@ async function checkStep(app: App, rule: Rule, question: string, e: RuleEvent, r
     const v = jsonIn<{ yes?: boolean; reason?: string }>(await askModel(app, prompt, { timeoutMs: 60_000 }));
     return v && typeof v.yes === "boolean" ? { yes: v.yes, reason: String(v.reason ?? "") } : null;
   };
-  const { judgeYesNo } = await import("../../core/decision.ts");
+  const { judgeYesNo } = await import("../../kernel/asks/decision.ts");
   return judgeYesNo(app, {
     preferDecision: rule.judgeWith !== "general",
     instructions: question,

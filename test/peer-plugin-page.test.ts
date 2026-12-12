@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
-import { addPeer, invite, openPeerUi, pluginPageFile } from "../src/core/peers.ts";
-import { PLUGIN_STREAM, tunneled } from "../src/core/peer-tunnel.ts";
+import { addPeer, invite, openPeerUi, pluginPageFile } from "../src/kernel/peers/peers.ts";
+import { PLUGIN_STREAM, tunneled } from "../src/kernel/peers/peer-tunnel.ts";
 
 /**
  * `omem peer open` of a device reached through a middle one, showing a plugin page: the page runs

@@ -1,4 +1,4 @@
-import { runPredicate, type RunAudience } from "../../auth/run-scope.ts";
+import { runPredicate, type RunAudience } from "../../kernel/identity/run-scope.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { git } from "../../core/git.ts";

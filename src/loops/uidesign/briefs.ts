@@ -229,7 +229,7 @@ export function waitingOptions(app: App, id: string): string[] | null {
 /** Into the conversation the brief came from: a 持续跟进's round (not screened out), else that conversation, else a notice. */
 async function tellRound(app: App, b: UiBrief, text: string, title: string) {
   if (!b.conversationId) {
-    const { notify } = await import("../../core/notify.ts");
+    const { notify } = await import("../../kernel/asks/notify.ts");
     notify(app, { userId: b.requester, title, body: text, link: b.runId ? `#/runs/${b.runId}` : null });
     return;
   }

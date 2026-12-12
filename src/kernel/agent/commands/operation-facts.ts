@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CommandJudgeCall } from "../../../../packages/plugin-sdk/credential.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";

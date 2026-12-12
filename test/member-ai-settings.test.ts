@@ -8,8 +8,8 @@ import { createApiToken, createUser } from "../src/core/users.ts";
 import { accountEntry, ensureAccountHome } from "../src/kernel/agent/accounts/accounts.ts";
 import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
 import { callTool } from "../src/agents/tools.ts";
-import { closeVault } from "../src/auth/vault.ts";
-import { ROUTE_RULES } from "../src/auth/routes.ts";
+import { closeVault } from "../src/kernel/identity/vault.ts";
+import { ROUTE_RULES } from "../src/kernel/identity/routes.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

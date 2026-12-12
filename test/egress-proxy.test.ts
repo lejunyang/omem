@@ -15,7 +15,7 @@ import { inspection } from "../src/kernel/agent/egress/egress-ca.ts";
 import { browserRefusalText, egressPolicy, egressVerdict, PRIVATE_RULE, refusedBrowserUrl } from "../src/kernel/agent/egress/egress-policy.ts";
 import { privateAddress, startProxy, type HostUsage, type Refusal } from "../src/kernel/agent/egress/egress-proxy.ts";
 import { navigationUrl } from "../src/kernel/agent/commands/desktop-executor.ts";
-import { auditLog } from "../src/auth/permissions.ts";
+import { auditLog } from "../src/kernel/identity/permissions.ts";
 import { createUser, updateUser } from "../src/core/users.ts";
 import { testApp } from "./helpers.ts";
 

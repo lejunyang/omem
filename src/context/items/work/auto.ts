@@ -1,6 +1,6 @@
 import { itemScope, requireItem } from "../access.ts";
 import type { App } from "../../../core/app.ts";
-import { decideScene, describeScene } from "../../../core/decision-log.ts";
+import { decideScene, describeScene } from "../../../kernel/asks/decision-log.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError, localStamp, newId, truncate } from "../../../core/util.ts";
 import { AUTO_EVENT, CASE_REASONS, creatorLabel, FOLLOW_PREFIX, ITEM_OF, itemCases, WHY_PREFIX, type ItemCase } from "./auto-cases.ts";
@@ -93,7 +93,7 @@ export type GateInput = { kind: ItemKind; title: string; detail?: string; dueAt?
 /** What the decision model reads. */
 export async function gateMaterial(app: App, p: GateInput): Promise<Record<string, string>> {
   const { workStateBrief } = await import("../../work/work-state.ts");
-  const { listIgnoreRules } = await import("../../../core/notify-lessons.ts");
+  const { listIgnoreRules } = await import("../../../kernel/asks/notify-lessons.ts");
   // The work state, 关注, earlier choices and ignore rules are the owner's: a member's item is judged on itself.
   const owner = (p.userId ?? "owner") === "owner";
   const listens = owner ? await activeListens(app) : [];

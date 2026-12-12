@@ -1,8 +1,8 @@
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
-import { capabilityAccess, LISTEN_OWN } from "../auth/capabilities.ts";
-import { openIdsOf, readerChats } from "../auth/chat-readers.ts";
-import { ownerAssist } from "../core/member-assist.ts";
+import { capabilityAccess, LISTEN_OWN } from "../kernel/identity/capabilities.ts";
+import { openIdsOf, readerChats } from "../kernel/identity/chat-readers.ts";
+import { ownerAssist } from "../kernel/identity/member-assist.ts";
 import { findUser, OWNER, userName } from "../core/users.ts";
 import { HttpError, now } from "../core/util.ts";
 import { knownGroup } from "../context/sources/intake/chat-copies.ts";

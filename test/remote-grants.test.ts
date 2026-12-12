@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { createSession } from "../src/auth/sessions.ts";
+import { createSession } from "../src/kernel/identity/login/sessions.ts";
 import { all, run } from "../src/core/db.ts";
 import { createApiToken, createUser, personalSpaceId, updateUser } from "../src/core/users.ts";
 import { setToolResolverForTests } from "../src/core/tools.ts";

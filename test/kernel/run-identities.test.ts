@@ -8,7 +8,7 @@ import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
 import { createThread } from "../../src/kernel/agent/session/threads.ts";
 import { revokeToolToken, toolContextForToken } from "../../src/agents/tools.ts";
 import { fireWake } from "../../src/loops/supervise/wakes.ts";
-import { canReadRun } from "../../src/auth/permissions.ts";
+import { canReadRun } from "../../src/kernel/identity/permissions.ts";
 import { agentProfileSchema } from "../../src/core/config.ts";
 import { one, run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";

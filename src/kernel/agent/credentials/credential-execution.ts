@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { COMMAND_TIMEOUT_SEC } from "../../../core/util.ts";

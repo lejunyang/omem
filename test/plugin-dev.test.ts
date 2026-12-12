@@ -6,12 +6,12 @@ import { pipeline } from "node:stream/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { App } from "../src/core/app.ts";
-import { overwriteLocal, snapshotStream } from "../src/core/pull.ts";
+import { overwriteLocal, snapshotStream } from "../src/kernel/peers/pull.ts";
 import { callTool, toolList } from "../src/agents/tools.ts";
-import { BuildNeeded, buildPlan, installPlugin } from "../src/plugins/install.ts";
-import { linkPlugin, readLinks, unlinkPlugin, watchLinkedPlugins, watchTree } from "../src/plugins/links.ts";
-import { describePlugin, findPlugin, forgetPlugin, getPlugin, loadPlugins, manifestSchema, reloadLinked, trustPlugin } from "../src/plugins/registry.ts";
-import { trustState } from "../src/plugins/trust.ts";
+import { BuildNeeded, buildPlan, installPlugin } from "../src/kernel/modules/plugins/install.ts";
+import { linkPlugin, readLinks, unlinkPlugin, watchLinkedPlugins, watchTree } from "../src/kernel/modules/plugins/catalog/links.ts";
+import { describePlugin, findPlugin, forgetPlugin, getPlugin, loadPlugins, manifestSchema, reloadLinked, trustPlugin } from "../src/kernel/modules/plugins/registry.ts";
+import { trustState } from "../src/kernel/modules/plugins/trust.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { sqliteOnly, testApp } from "./helpers.ts";
 

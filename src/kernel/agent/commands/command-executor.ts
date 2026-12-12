@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative } from "node:path";
 import { runDesktop } from "./desktop-executor.ts";
 import { isOsdkShim, toolFile } from "../../../core/tools.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { COMMAND_TIMEOUT_SEC, HttpError } from "../../../core/util.ts";
 import type { App } from "../../../core/app.ts";

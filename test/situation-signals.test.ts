@@ -9,7 +9,7 @@ import { setOwnerInChatForTests } from "../src/channels/lark-guest.ts";
 import { captureChatNow } from "../src/channels/lark-personal.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { handlingOf } from "../src/core/handling.ts";
+import { handlingOf } from "../src/kernel/runs/handling.ts";
 import { createUser, linkIdentity } from "../src/core/users.ts";
 import { dispatchRuleEvent } from "../src/loops/rules/engine.ts";
 import { saveProbe } from "../src/loops/rules/probes/probes.ts";

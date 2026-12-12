@@ -432,7 +432,7 @@ export async function attachPath(app: App, runId: string, path: string, roots: s
  * the kept file becomes the smaller copy, the original goes. Pages and other kinds stay as they are.
  */
 async function shrinkImages(app: App, r: { made: Artifact[]; skipped: string[] }) {
-  const { compressImageFile } = await import("../../../core/media.ts");
+  const { compressImageFile } = await import("../../base/media/media.ts");
   const made: Artifact[] = [];
   for (const a of r.made) {
     if (a.kind !== "image") {

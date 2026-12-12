@@ -6,7 +6,7 @@ import { HttpError, truncate, now, localStamp } from "../../core/util.ts";
 import { OWNER } from "../../core/users.ts";
 import { one } from "../../core/db.ts";
 import { def } from "../../kernel/tools/registry.ts";
-import { canReadRun } from "../../auth/permissions.ts";
+import { canReadRun } from "../../kernel/identity/permissions.ts";
 import { inScope } from "../../kernel/tools/scope.ts";
 
 /** Where a wake-up set from this run goes back to, and who set it. */

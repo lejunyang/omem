@@ -220,7 +220,7 @@ if (process.argv.includes("--runs")) {
   const { App } = await import("../src/core/app.ts");
   const { ensurePersonalSpace } = await import("../src/core/spaces.ts");
   const { listRuns, countRuns } = await import("../src/kernel/agent/run/runs.ts");
-  const { lookupId } = await import("../src/core/lookup.ts");
+  const { lookupId } = await import("../src/kernel/base/lookup.ts");
   const at = process.argv.indexOf("--count");
   const count = at < 0 ? 20000 : Number(process.argv[at + 1]);
   if (!Number.isSafeInteger(count) || count < 1) throw new Error("--count 要是正整数");

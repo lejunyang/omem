@@ -1,9 +1,9 @@
 import { chatOfConversation, scopeOf } from "../kernel/agent/run/run-scope.ts";
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
-import { decisionReady } from "../core/decision.ts";
-import { decideScene } from "../core/decision-log.ts";
-import { chatMessagesOf, type Notification } from "../core/notify.ts";
+import { decisionReady } from "../kernel/asks/decision.ts";
+import { decideScene } from "../kernel/asks/decision-log.ts";
+import { chatMessagesOf, type Notification } from "../kernel/asks/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
 import { refExcerpt } from "../context/items/work/evidence.ts";

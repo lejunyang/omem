@@ -22,13 +22,13 @@ import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { getThread } from "../src/kernel/agent/session/threads.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { sendLark, setLarkClient } from "../src/channels/lark-send.ts";
-import { closeVault } from "../src/auth/vault.ts";
-import { setKey } from "../src/core/ai-keys.ts";
+import { closeVault } from "../src/kernel/identity/vault.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { allProfiles, configSchema } from "../src/core/config.ts";
-import { setDecisionFetchForTests } from "../src/core/decision.ts";
+import { setDecisionFetchForTests } from "../src/kernel/asks/decision.ts";
 import { all, run } from "../src/core/db.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../src/core/users.ts";
-import { registerAgentAccountRoutes } from "../src/server/agent-accounts-http.ts";
+import { registerAgentAccountRoutes } from "../src/kernel/agent/agent-accounts-http.ts";
 import "../src/kernel/agent/jobs.ts";
 import { testApp } from "./helpers.ts";
 

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { repositoryUrl } from "../src/core/repositories.ts";
+import { repositoryUrl } from "../src/kernel/base/repositories.ts";
 import { getSpace, listSpaces } from "../src/core/spaces.ts";
 import { listSources } from "../src/context/sources/store.ts";
 import { importText, syncDirectorySpace } from "../src/context/sources/import.ts";
@@ -241,7 +241,7 @@ it("deletes an empty space only, and says what is in the way otherwise", async (
 });
 
 it("switches the branch a repository's own directory has checked out, never over uncommitted changes", async () => {
-  const { checkoutBranch } = await import("../src/core/repositories.ts");
+  const { checkoutBranch } = await import("../src/kernel/base/repositories.ts");
   const r = join(root, "switch");
   mkdirSync(r);
   execFileSync("git", ["init", "-q", "-b", "main", r]);

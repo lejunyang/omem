@@ -25,7 +25,7 @@ import { closeDirection, confirmDirection, direction, directions, findings, idle
 import { coverage, capabilitiesPath, planningMaterials } from "../../../src/loops/studies/materials.ts";
 import { proposeDirections, readLedger, reportTrial, studyView } from "../../../src/loops/studies/service.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/core/pull.ts";
+import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { appendToSource } from "../../../src/context/sources/store.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { putScope, scopeView } from "../../../src/loops/studies/scope.ts";

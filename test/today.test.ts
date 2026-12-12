@@ -7,7 +7,7 @@ import { itemDigestDue } from "../src/kernel/agent/jobs.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { askCard, registerLarkAsks, releaseDeferredAsks } from "../src/channels/lark-asks.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
-import { notify } from "../src/core/notify.ts";
+import { notify } from "../src/kernel/asks/notify.ts";
 import { offerStep } from "../src/context/items/work/auto.ts";
 import { askLineEnd } from "../src/context/items/changes/lifecycle.ts";
 import { decideNext, nextOf, submitLineState } from "../src/context/items/work/lines.ts";

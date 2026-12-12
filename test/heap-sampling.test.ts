@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { heapSamplingTick, resetHeapSamplingForTests } from "../src/core/heap-sampling.ts";
+import { heapSamplingTick, resetHeapSamplingForTests } from "../src/kernel/base/diagnostics/heap-sampling.ts";
 import { testApp } from "./helpers.ts";
 
 const app = testApp();

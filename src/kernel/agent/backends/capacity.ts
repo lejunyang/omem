@@ -1,4 +1,4 @@
-import { recordIncident } from "../../../core/incidents.ts";
+import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import type { App } from "../../../core/app.ts";
 import { Cron } from "croner";
 import { all, one, run } from "../../../core/db.ts";

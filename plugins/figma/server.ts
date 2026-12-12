@@ -1,4 +1,4 @@
-import type { PluginApi, PluginConnection } from "../../src/plugins/types.ts";
+import type { PluginApi, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 import { fileChanges, readFile, readPage } from "./pages.ts";
 import { registerReadTools } from "./read-tools.ts";
 import { registerWriteTools, WRITE_FEATURES } from "./write-tools.ts";

@@ -5,7 +5,7 @@ import { setLarkCliForTests } from "../../../../src/channels/lark-cli.ts";
 import { botInvitedToMeeting, groupMeetingStarted, meetingEnded, ownerJoinedMeeting, resetMeetingsForTests, setMeetingConsumerForTests, tickMeetings } from "../../../../src/channels/lark-meetings.ts";
 import { setLarkClient } from "../../../../src/channels/lark-send.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
-import { addNotificationSink, listNotifications, notify, releaseLater } from "../../../../src/core/notify.ts";
+import { addNotificationSink, listNotifications, notify, releaseLater } from "../../../../src/kernel/asks/notify.ts";
 import { evaluate, eventReader } from "../../../../src/loops/rules/conditions.ts";
 import { listFirings, saveRule, getRule } from "../../../../src/loops/rules/store.ts";
 import { testRule } from "../../../../src/loops/rules/engine.ts";

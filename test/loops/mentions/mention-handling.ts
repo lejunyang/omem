@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { cancelRun, createRun, getRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { setDecisionFetchForTests } from "../../../src/core/decision.ts";
-import { notify } from "../../../src/core/notify.ts";
+import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
+import { notify } from "../../../src/kernel/asks/notify.ts";
 import { OWNER } from "../../../src/core/users.ts";
 import { queueMention } from "../../../src/channels/lark-mentions.ts";
 import { type MentionInfo } from "../../../src/loops/mentions/mentions.ts";

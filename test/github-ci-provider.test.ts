@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { checkRunState, dropRunnerNoise, githubCi, githubRemote, logExcerpt, overall, SUMMARY_LIMIT } from "../plugins/github/ci.ts";
 import { cutLog } from "../plugins/github/actions.ts";
-import type { CallContext, PluginConnection } from "../src/plugins/types.ts";
+import type { CallContext, PluginConnection } from "../src/kernel/modules/plugins/types.ts";
 
 const sha = "c".repeat(40);
 function ctx(fetch: PluginConnection["fetch"] | null): CallContext {

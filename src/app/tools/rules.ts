@@ -2,7 +2,7 @@ import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
 import { changeWords, beforeBehavior, noteBehavior } from "../../loops/improve/behavior-changes.ts";
 import { HttpError } from "../../core/util.ts";
-import { requirePerm } from "../../auth/permissions.ts";
+import { requirePerm } from "../../kernel/identity/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";

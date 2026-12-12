@@ -1,4 +1,4 @@
-import { firedBySchedule } from "../../../core/run-trigger.ts";
+import { firedBySchedule } from "../../../kernel/runs/run-trigger.ts";
 import { noteReviewCandidates, NOTE_LABELS } from "../../sources/intake/attention.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";

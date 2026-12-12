@@ -3,7 +3,7 @@ import { answerAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
-import { toolAllowed } from "../src/auth/tools.ts";
+import { toolAllowed } from "../src/kernel/identity/tools.ts";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";

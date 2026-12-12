@@ -11,8 +11,8 @@ import {
 import { getCrawl, listCrawls } from "../src/channels/lark-wiki.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { configSchema } from "../src/core/config.ts";
-import { listNotifications } from "../src/core/notify.ts";
-import { runPeerCommand } from "../src/core/peer-exec.ts";
+import { listNotifications } from "../src/kernel/asks/notify.ts";
+import { runPeerCommand } from "../src/kernel/peers/peer-exec.ts";
 import { createSpace, findSpace } from "../src/core/spaces.ts";
 import { testApp } from "./helpers.ts";
 

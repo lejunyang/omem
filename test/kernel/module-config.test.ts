@@ -10,7 +10,7 @@ import { listTasks } from "../../src/loops/coding/tasks/code-tasks.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../src/kernel/agent/session/sessions.ts";
 import { createThread } from "../../src/kernel/agent/session/threads.ts";
-import { changedSettings, sectionByPath, settingsPatch, settingsView } from "../../src/auth/settings-sections.ts";
+import { changedSettings, sectionByPath, settingsPatch, settingsView } from "../../src/kernel/identity/settings-sections.ts";
 import { agentProfileSchema, configSchema, loadConfig, saveConfig } from "../../src/core/config.ts";
 import { run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";

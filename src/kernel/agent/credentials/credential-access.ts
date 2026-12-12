@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import { OWNER, userName } from "../../../core/users.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { credentialMethods, type CredentialMethod } from "./credential-registry.ts";
 import { availableLogin, precheckCredential, usableCredential } from "./credentials.ts";

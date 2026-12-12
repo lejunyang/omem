@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { plainAgentMarkup, plainAgentMarkupDeep } from "../src/core/agent-markup.ts";
+import { plainAgentMarkup, plainAgentMarkupDeep } from "../src/kernel/base/agent-markup.ts";
 
 it("reads a backend's citation markup as plain links", () => {
   const text = '故障仍在。<RichMediaReference>["https://example.com/a?x=1&y=2","https://example.com/b"]</RichMediaReference>\n下一段';

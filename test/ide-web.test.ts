@@ -11,9 +11,9 @@ import { startServer } from "../src/app/http/server.ts";
 import { decryptVsda, detachIdeWeb, ideFolder, stopIdeWeb, updateIdeServer, withPlainContext } from "../src/server/ide-web.ts";
 import { ideProcessFile, readIdeProcess, stopIdeProcess, writeIdeProcess } from "../src/server/ide-process.ts";
 import { serverFiles, serverPlatform } from "../src/server/ide-download.ts";
-import { addPeer, openPeerUi } from "../src/core/peers.ts";
+import { addPeer, openPeerUi } from "../src/kernel/peers/peers.ts";
 import { createUser, OWNER } from "../src/core/users.ts";
-import { createSession } from "../src/auth/sessions.ts";
+import { createSession } from "../src/kernel/identity/login/sessions.ts";
 import { testApp } from "./helpers.ts";
 
 /**

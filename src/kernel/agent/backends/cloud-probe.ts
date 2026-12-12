@@ -9,10 +9,10 @@ import { backendCapabilities, registerCloudCapability } from "./capabilities.ts"
 import { publicName } from "../egress/network-diagnostics.ts";
 import { OWNER, activeUser, findUser } from "../../../core/users.ts";
 import { cloudCliCommand, packageVersion } from "../../../core/version.ts";
-import { notify } from "../../../core/notify.ts";
-import { listPlugins } from "../../../plugins/registry.ts";
-import { authenticators, type BearerIdentity } from "../../../auth/authenticators.ts";
-import { cloudIdentityChallenge } from "../../../auth/cloud-identity.ts";
+import { notify } from "../../asks/notify.ts";
+import { listPlugins } from "../../modules/plugins/registry.ts";
+import { authenticators, type BearerIdentity } from "../../identity/login/authenticators.ts";
+import { cloudIdentityChallenge } from "../../identity/login/cloud-identity.ts";
 import { doubaoRunCredential, doubaoTokenSource } from "../../../agents/doubao-auth.ts";
 import { doubaoCredentialOwner } from "../../../agents/doubao.ts";
 import { createRun } from "../run/runs.ts";

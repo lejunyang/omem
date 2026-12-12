@@ -4,11 +4,11 @@ import { expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { answerAsk } from "../../../src/kernel/asks/asks.ts";
 import { startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
-import { auditLog } from "../../../src/auth/permissions.ts";
+import { auditLog } from "../../../src/kernel/identity/permissions.ts";
 import { flowView, proposeFlow, startFlow } from "../../../src/loops/flows/engine.ts";
 import { saveGateChecks } from "../../../src/loops/flows/plugins/gates.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
-import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/plugins/registry.ts";
+import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
 
 it("文件示例按 README 到达越过卡，默认结果直接通过", async () => {
   const app = testApp(), root = join(app.home,"plugins"), dir = join(root,"stagekit");

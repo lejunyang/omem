@@ -1,4 +1,4 @@
-import { modelDisplayName } from "../../../core/ai-keys.ts";
+import { modelDisplayName } from "../ai/ai-keys.ts";
 import { keyedModelEnv } from "../../../core/config.ts";
 import { packageVersion } from "../../../core/version.ts";
 import { ClientSideConnection, ndJsonStream, type RequestPermissionRequest, type SessionConfigOption } from "@agentclientprotocol/sdk";
@@ -15,8 +15,8 @@ import { accountOf, privateTmpAlias } from "../sandbox/sandbox.ts";
 import { queueUnavailableReason } from "../backends/capacity.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
 import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
-import { keyEnv } from "../../../core/ai-keys.ts";
-import { registerRelayClient } from "../../../core/ai-relay-addr.ts";
+import { keyEnv } from "../ai/ai-keys.ts";
+import { registerRelayClient } from "../ai/ai-relay-addr.ts";
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
 import { QUEUE_TEXT, QUEUE_END_TEXT, splitNotices, codexErrorReply, safeguardRefusal, STREAM_QUOTA_NOTICE, keptInput, toolOutput, watchQueueLines, rememberCallShape } from "./updates.ts";
 import { type PromptQueue, watchPrompt } from "./watch.ts";

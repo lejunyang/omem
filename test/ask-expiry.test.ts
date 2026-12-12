@@ -8,7 +8,7 @@ import { setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { askCard } from "../src/channels/lark-asks.ts";
 import { run } from "../src/core/db.ts";
 import { upsertItem } from "../src/context/items/store.ts";
-import { notify } from "../src/core/notify.ts";
+import { notify } from "../src/kernel/asks/notify.ts";
 import { testApp } from "./helpers.ts";
 
 type App = ReturnType<typeof testApp>;

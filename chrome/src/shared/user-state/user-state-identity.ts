@@ -1,4 +1,4 @@
-import { field, jsonPathParts } from "../../../../src/core/json-path.ts";
+import { field, jsonPathParts } from "../../../../src/kernel/base/json-path.ts";
 import { redactPageText } from "../recording/page-redaction.ts";
 import { sensitiveKey, REDACTED } from "../recording/recording.ts";
 import type { LoginIdentity } from "./user-state-settings.ts";

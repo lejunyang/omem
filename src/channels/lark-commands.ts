@@ -1,7 +1,7 @@
 import type { App } from "../core/app.ts";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 import { one, run } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
+import { notify } from "../kernel/asks/notify.ts";
 import { OWNER } from "../core/users.ts";
 import { truncate } from "../core/util.ts";
 import { runRole } from "../kernel/agent/run/runner.ts";

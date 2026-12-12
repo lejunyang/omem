@@ -11,7 +11,7 @@ import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { isBackgroundNotification } from "../../loops/chat/awareness.ts";
 import { stageNotice, withoutBareIds, keepFlowCard } from "../../loops/flows/stages/notice.ts";
-import { nameIds, notify } from "../../core/notify.ts";
+import { nameIds, notify } from "../../kernel/asks/notify.ts";
 import { one } from "../../core/db.ts";
 import { notOwnersBusiness } from "./lark.ts";
 

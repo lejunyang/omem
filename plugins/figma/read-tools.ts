@@ -1,4 +1,4 @@
-import type { PluginApi, PluginConnection, PluginContext } from "../../src/plugins/types.ts";
+import type { PluginApi, PluginConnection, PluginContext } from "../../src/kernel/modules/plugins/types.ts";
 import type { Probe } from "../../packages/plugin-sdk/probe.ts";
 import { figma, figmaJson, fileKey, nodeIds, nodeLink, refused } from "./api.ts";
 import { componentCatalog, type FigmaComponentMeta, type FigmaComponentSetMeta } from "./components.ts";

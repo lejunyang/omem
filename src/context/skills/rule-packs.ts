@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { operationRuleSchema, operationRulesSchema, type OperationRule } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
-import { listPlugins } from "../../plugins/registry.ts";
+import { listPlugins } from "../../kernel/modules/plugins/registry.ts";
 import { commandGateDir } from "../../kernel/agent/commands/command-gate.ts";
 import { currentRules, digest, saveOperationRules } from "../../kernel/agent/commands/operation-policy.ts";
 import { listSkills } from "../../kernel/agent/prompt/specs.ts";

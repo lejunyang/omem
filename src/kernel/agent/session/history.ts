@@ -1,4 +1,4 @@
-import { recordWatchMaterial, summaryOrigins } from "../../../core/message-origins.ts";
+import { recordWatchMaterial, summaryOrigins } from "../../base/message-origins.ts";
 import { all, one } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { truncate } from "../../../core/util.ts";

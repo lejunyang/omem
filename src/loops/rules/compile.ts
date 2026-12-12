@@ -6,7 +6,7 @@ import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import { one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
 import { describe } from "./conditions.ts";
-import { pluginObjectKinds } from "../../plugins/objects.ts";
+import { pluginObjectKinds } from "../../kernel/modules/plugins/catalog/objects.ts";
 import { listContexts } from "../../channels/listen.ts";
 import { FIELDS, OMEM_TYPE_LABEL, OMEM_TYPES, OPS, ruleInputSchema, type Rule, type RuleEvent, type RuleInput } from "./types.ts";
 
@@ -152,7 +152,7 @@ export async function aiJudge(app: App, rule: Rule, e: RuleEvent, discussion = "
     const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { timeoutMs: 60_000 }));
     return v && typeof v.match === "boolean" ? { yes: v.match, reason: String(v.reason ?? "") } : null;
   };
-  const { judgeYesNo } = await import("../../core/decision.ts");
+  const { judgeYesNo } = await import("../../kernel/asks/decision.ts");
   const v = await judgeYesNo(app, {
     preferDecision: rule.judgeWith !== "general",
     instructions: `这件事是否满足本人的这条规则：${rule.description}。本人已经在讨论里、对方只是在讨论里 @ 本人时算不满足。`,

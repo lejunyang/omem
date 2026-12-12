@@ -2,7 +2,7 @@ import type { SupervisorReport as Report } from "./supervisor-schema.ts";
 import { returnChildReport } from "./wakes.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
-import { deliveryPlan, notify, type NotifyTone } from "../../core/notify.ts";
+import { deliveryPlan, notify, type NotifyTone } from "../../kernel/asks/notify.ts";
 import { HttpError, now, webLink, sameJson } from "../../core/util.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
 import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, longTaskName, saveLongTaskReport, type LongTask } from "./long-tasks.ts";

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { git } from "../../core/git.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { canWrite, OWNER, scopeFor } from "../../core/users.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
 import { codeChainFor, codeChainRounds } from "../coding/tasks/code-chain.ts";

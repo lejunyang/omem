@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../identity/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { findRule } from "../../../loops/rules/store.ts";
 import { ruleSummary, ruleVisible } from "../../../loops/rules/visibility.ts";

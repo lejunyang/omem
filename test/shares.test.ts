@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { listShares, readShare, revokeShare } from "../src/core/shares.ts";
+import { listShares, readShare, revokeShare } from "../src/kernel/identity/shares.ts";
 import { resolveCardCitations, resolveCitations, resolveCitationsNow } from "../src/channels/citations.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { remember } from "../src/context/memory/store.ts";
@@ -198,7 +198,7 @@ describe("sharing a review's conclusion", () => {
   it("copies the verdict, the standing findings and the owner's decisions, and nothing of the run", async () => {
     const { app, mem } = fixture();
     const { recordReview } = await import("../src/loops/coding/review/review.ts");
-    const { shareReview } = await import("../src/core/shares.ts");
+    const { shareReview } = await import("../src/kernel/identity/shares.ts");
     run(app.db, "insert into runs(id, kind, space_id, status, title, input, output, created_at, user_id) values('r_rev', 'code', 'personal', 'done', '评审退款分支', ?, ?, '2026-10-29T10:00:00Z', 'owner')",
       JSON.stringify({ branches: { shop: { branch: "origin/feat/refund", base: "origin/main" } }, readSpaces: ["personal"] }), JSON.stringify({ verdict: "awaiting-owner", reviewLead: { summary: "两处要改，见 [原话](src:abc123def#L1)" } }));
     recordReview(app, { codeRunId: "r_rev", round: 1, check: "correctness", verdict: "changes_requested", summary: "过程里的长篇推理", findings: [

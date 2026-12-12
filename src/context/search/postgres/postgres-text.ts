@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { postgresTextCapabilities, resolvePostgresTextRanking } from "./postgres-text-ranking.ts";
 import { PostgresTextSwitch, postgresTextSwitch } from "./postgres-text-switch.ts";
 import { recordPostgresTextStatus } from "./postgres-text-status.ts";
-import { recordIncident } from "../../../core/incidents.ts";
+import { recordIncident } from "../../../kernel/base/diagnostics/incidents.ts";
 import type { Db } from "../../../core/db.ts";
 /** App.open calls this once on PostgreSQL: select the ranking, then rebuild in the background if it changed. */
 export async function preparePostgresTextIndex(app: App, db: Db = app.db) {

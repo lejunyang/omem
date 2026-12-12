@@ -342,7 +342,7 @@ export async function nextRunDone(app: App, nextId: string, runId: string, answe
   }
   const input = getRun(app, runId).input as { lineNextAuto?: boolean; fromNotice?: NoticeStep };
   if (input.lineNextAuto) return;
-  const { notify } = await import("../../../core/notify.ts");
+  const { notify } = await import("../../../kernel/asks/notify.ts");
   // Pressed on a notice card (items/notice-actions.ts): the owner is waiting for it, so it is told now, as the result of that card.
   if (input.fromNotice) {
     notify(app, { userId: line.userId, title: `「${truncate(line.title, 30)}」：${truncate(input.fromNotice.label || n.text, 30)}，做完了`, body: truncate(answer, 1500), urgency: "normal", need: "result", entity: "item", entityId: line.id, sourceRefs: [], graceDone: true, link: `#/runs/${runId}`, runId });

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { larkAppLink, uiLink } from "../src/kernel/asks/asks.ts";
-import { setAuthFetchForTests } from "../src/auth/providers.ts";
+import { setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
 import { boot } from "../src/main.ts";
 import { readyHome } from "./helpers.ts";
 

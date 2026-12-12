@@ -22,7 +22,7 @@
       ],
       "evidence": [
         "schema/postgres/deferred.json",
-        "src/core/pull-data.ts"
+        "src/kernel/peers/pull-data.ts"
       ],
       "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
       "excludedTables": []
@@ -35,7 +35,7 @@
       ],
       "evidence": [
         "schema/postgres/deferred.json",
-        "src/core/pull-data.ts"
+        "src/kernel/peers/pull-data.ts"
       ],
       "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
       "excludedTables": []
@@ -48,7 +48,7 @@
       ],
       "evidence": [
         "schema/postgres/deferred.json",
-        "src/core/pull-data.ts"
+        "src/kernel/peers/pull-data.ts"
       ],
       "why": "隐含行号没有排序/翻页消费；主表用自然键定位，普通列继续比较",
       "excludedTables": []
@@ -120,7 +120,7 @@
       "excludedTables": [],
       "evidence": [
         "src/context/sources/intake/archive.ts:109",
-        "src/core/pull-data.ts:77"
+        "src/kernel/peers/pull-data.ts:77"
       ],
       "why": "按origin_space/uri与source_id定位，同步用自然键，不消费自身rowid"
     },
@@ -133,7 +133,7 @@
       "excludedTables": [],
       "evidence": [
         "src/context/sources/intake/archive.ts:107",
-        "src/core/pull-data.ts:76"
+        "src/kernel/peers/pull-data.ts:76"
       ],
       "why": "按source_id定位路由，同步用自然键，不消费自身rowid"
     },

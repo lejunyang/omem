@@ -4,8 +4,8 @@ import { join } from "node:path";
 import type { AgentProfile } from "../core/config.ts";
 import { all, one, run } from "../core/db.ts";
 import type { App } from "../core/app.ts";
-import { audit } from "../auth/permissions.ts";
-import { modelDisplayName } from "../core/ai-keys.ts";
+import { audit } from "../kernel/identity/permissions.ts";
+import { modelDisplayName } from "../kernel/agent/ai/ai-keys.ts";
 import { isAgentRunError } from "../kernel/agent/types.ts";
 import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "../kernel/agent/types.ts";
 

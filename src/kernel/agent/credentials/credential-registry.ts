@@ -8,7 +8,7 @@ import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { canonical, normalizeSandbox, under } from "../sandbox/own-sandbox.ts";
 import { setBackendStateCheck } from "../sandbox/sandbox.ts";
-import { commandNameSchema, configuredCommandsForHome, loginEnvSchema } from "../../../core/protected-commands.ts";
+import { commandNameSchema, configuredCommandsForHome, loginEnvSchema } from "../../base/protected-commands.ts";
 
 export type { CredentialDef, CredentialContext, CredentialCommand, CredentialOutcome };
 const ID = /^[a-z][a-z0-9-]{0,31}$/;

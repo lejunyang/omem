@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
-import { runAudience, canReadRun, canAccessRun } from "../../auth/permissions.ts";
+import { runAudience, canReadRun, canAccessRun } from "../../kernel/identity/permissions.ts";
 import { def } from "../../kernel/tools/registry.ts";
 import { listRuns, runUser, getRun, runEvents } from "../../kernel/agent/run/runs.ts";
 import { localStamp, truncate, HttpError } from "../../core/util.ts";

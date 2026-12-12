@@ -4,14 +4,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { staleDays, sweepStaleAsks } from "../src/kernel/asks/ask-expiry.ts";
 import { cancelAsk, createAsk, getAsk, waitForAnswer } from "../src/kernel/asks/asks.ts";
 import { one, run } from "../src/core/db.ts";
-import { notifiers } from "../src/plugins/process-hooks.ts";
+import { notifiers } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { larkNotificationOutlet } from "../src/channels/lark-bot.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
-import { addNotificationSink, listNotifications, notify, releaseLater } from "../src/core/notify.ts";
+import { addNotificationSink, listNotifications, notify, releaseLater } from "../src/kernel/asks/notify.ts";
 import { upsertItem } from "../src/context/items/store.ts";
 import { createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
-import { answerFromOutlet, drainOutlets, startNotifierOutlets } from "../src/plugins/notifier.ts";
-import { forgetPlugin, loadPlugins, setPluginEnabled, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
+import { answerFromOutlet, drainOutlets, startNotifierOutlets } from "../src/kernel/modules/plugins/services/notifier.ts";
+import { forgetPlugin, loadPlugins, setPluginEnabled, trustPlugin, untrustPlugin } from "../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

@@ -1,4 +1,4 @@
-import { decideScene, describeScene, recordDecisionSweep } from "../../core/decision-log.ts";
+import { decideScene, describeScene, recordDecisionSweep } from "../../kernel/asks/decision-log.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
@@ -68,7 +68,7 @@ export type Gate = { look: boolean; why: string };
 export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal?: AbortSignal, extra: Record<string, string> = {}, ref?: string): Promise<Gate> {
   if (app.config.heartbeat.gate === "off") return { look: true, why: "" };
   if (fresh.length > MAX_FRESH) return { look: true, why: `新材料 ${fresh.length} 份，超过预筛能看的 ${MAX_FRESH} 份，直接交给助手` };
-  const { decisionReady } = await import("../../core/decision.ts");
+  const { decisionReady } = await import("../../kernel/asks/decision.ts");
   if (!decisionReady(app)) return { look: true, why: "" };
   try {
     const r = await decideScene(app, "heartbeat", gateMaterial(app, watching, fresh, sent, extra), { type: "yesno", instructions: INSTRUCTIONS, yes: "要看", no: "不用看" }, { signal, ref, sources: fresh.map((s) => s.id) });

@@ -6,12 +6,12 @@ import { connect, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import type { App } from "../core/app.ts";
 import { resolveCommand } from "../kernel/agent/host/spawn.ts";
-import { findProcesses, freePort, killPid, reachable } from "../core/procs.ts";
+import { findProcesses, freePort, killPid, reachable } from "../kernel/base/procs.ts";
 import { alive, clearIdeProcess, isRecordedServeWeb, launchDetached, readIdeProcess, writeIdeProcess, type IdeProcess } from "./ide-process.ts";
 import { nameForOthers, OWNER, userForToken } from "../core/users.ts";
-import { cookies, SESSION_COOKIE, sessionFor } from "../auth/sessions.ts";
+import { cookies, SESSION_COOKIE, sessionFor } from "../kernel/identity/login/sessions.ts";
 import { truncate } from "../core/util.ts";
-import { sameOrigin, trustedLocal } from "./origin.ts";
+import { sameOrigin, trustedLocal } from "../kernel/http/origin.ts";
 import { NLS_ROUTE, packFor, rewriteWorkbench, translateMessages } from "./ide-locale.ts";
 import { completeServer, DEFAULT_UPDATE_URL, downloadServer, latestServer, pruneServers, type ServerDownload } from "./ide-download.ts";
 import {

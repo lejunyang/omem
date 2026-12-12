@@ -1,11 +1,11 @@
-import { spacesWithCapability } from "../../../../auth/capabilities.ts";
+import { spacesWithCapability } from "../../../../kernel/identity/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
 import { all } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError } from "../../../../core/util.ts";
-import { restrictedSourceFilter } from "../../../../auth/visibility.ts";
+import { restrictedSourceFilter } from "../../../../kernel/identity/visibility.ts";
 import { OWNER } from "../../../../core/users.ts";
 import { q, who } from "../../../../kernel/http/request.ts";
 

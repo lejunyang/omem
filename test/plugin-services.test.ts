@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { findAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken, toolList } from "../src/agents/tools.ts";
-import { describePlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
-import { serviceStatus, stopPluginServices } from "../src/plugins/services.ts";
-import { trustState } from "../src/plugins/trust.ts";
+import { describePlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../src/kernel/modules/plugins/registry.ts";
+import { serviceStatus, stopPluginServices } from "../src/kernel/modules/plugins/services/services.ts";
+import { trustState } from "../src/kernel/modules/plugins/trust.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

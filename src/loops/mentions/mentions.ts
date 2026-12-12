@@ -1,12 +1,12 @@
 import type { App, AppEvent } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { chatMessagesOf, notify } from "../../core/notify.ts";
+import { chatMessagesOf, notify } from "../../kernel/asks/notify.ts";
 import { now, truncate } from "../../core/util.ts";
 import { createRun, getRun, queuedInLane, registerHandler, registerRequeueHook, ResumeRunAt, setRunOutput, updateQueuedRun, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { quietReason } from "../chat/quiet.ts";
-import { larkBy } from "../../core/run-trigger.ts";
+import { larkBy } from "../../kernel/runs/run-trigger.ts";
 import { ruleClaim, rulesJudging } from "../rules/store.ts";
-import { handlingOf, noteYield, yieldTo } from "../../core/handling.ts";
+import { handlingOf, noteYield, yieldTo } from "../../kernel/runs/handling.ts";
 import { handledKey, mentionChannel, mentionChannels, type MentionChannel, type MentionChat, type MentionInfo, type MentionMessage, type Replied } from "./channel.ts";
 import { triage, triageMaterial, triageSummary, triageText, type TriageInput, reminderPoint } from "./triage.ts";
 import { noteAsk, noteOwnerAnswered, ownerAnswered, settleSamples } from "./reply-learn.ts";

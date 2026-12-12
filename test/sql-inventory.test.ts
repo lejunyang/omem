@@ -70,13 +70,13 @@ export const early = [
 const db = new DatabaseSync(":memory:");
 db.prepare("select 1"); db.exec("begin");
 if (db.isTransaction) db.function("value", v => v);`,
-      "src/core/storage-scan.ts": `import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync(":memory:"); db.prepare("select 1");`,
+      "src/kernel/db/storage-scan.ts": `import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync(":memory:"); db.prepare("select 1");`,
     });
     const comparison = compareBaseline(inventory, createBaseline(inventory));
     expect(inventory.direct.filter(e => e.scope === "other").map(e => e.kind)).toEqual(["connection", "prepare", "exec", "isTransaction", "driver"]);
     expect(comparison.errors.join("\n")).toContain("src/query.ts:3 直接 prepare：改用 one / all / run / iterate；循环复用用 stmt");
     expect(comparison.errors.join("\n")).toContain("src/query.ts:4 直接 isTransaction：改用 inTx / withinTx");
-    expect(comparison.errors.join("\n")).toContain("src/core/storage-scan.ts:1 直接 connection：改用 openSqliteFile");
+    expect(comparison.errors.join("\n")).toContain("src/kernel/db/storage-scan.ts:1 直接 connection：改用 openSqliteFile");
   });
   it("括号调用和借出驱动方法同样算绕过入口", () => {
     const inventory = fixture({ "src/core/db.ts": database,
@@ -169,14 +169,14 @@ const { isTransaction: otherState, location: otherLocation, function: otherFunct
     expect(SQLITE_FILE_MODULES.every(e => e.reason.trim())).toBe(true);
     expect(DIRECT_SQL_EXCEPTIONS.every(e => e.reason.trim() && !!e.function !== !!e.marker)).toBe(true);
     const inventory = fixture({ "src/core/db.ts": database,
-      "src/core/storage-scan.ts": `import type { Db } from "./db.ts"; declare const db: Db; db.prepare("select 1");`,
+      "src/kernel/db/storage-scan.ts": `import type { Db } from "../../core/db.ts"; declare const db: Db; db.prepare("select 1");`,
     });
     const baseline = createBaseline(inventory);
-    delete baseline.metrics["sqlite-file-modules"].files["src/core/storage-scan.ts"];
-    expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("sqlite-file-modules: src/core/storage-scan.ts 从 0 到 1");
+    delete baseline.metrics["sqlite-file-modules"].files["src/kernel/db/storage-scan.ts"];
+    expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("sqlite-file-modules: src/kernel/db/storage-scan.ts 从 0 到 1");
     baseline.metrics["sqlite-file-modules"] = createBaseline(inventory).metrics["sqlite-file-modules"];
-    baseline.metrics["sqlite-file-prepare"].files = { "src/core/pull.ts": 1 };
-    expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("sqlite-file-prepare: src/core/storage-scan.ts 从 0 到 1");
+    baseline.metrics["sqlite-file-prepare"].files = { "src/kernel/peers/pull.ts": 1 };
+    expect(compareBaseline(inventory, baseline).errors.join("\n")).toContain("sqlite-file-prepare: src/kernel/db/storage-scan.ts 从 0 到 1");
   });
   it("显式例外按函数匹配，条数进基线且只减不增", () => {
     const baseline = createBaseline(fixture({ "src/core/db.ts": database }));
@@ -201,7 +201,7 @@ export async function preserve(db: Db) { db.exec("begin"); await Promise.resolve
     const inventory = fixture({ "src/core/db.ts": database + `
 export function stmt(db: Db, sql: string) { return db.prepare(sql); }
 export function sqliteExec(db: Db, sql: string) { db.exec(sql); }`,
-      "src/core/pull-snapshot.ts": `export const script = String.raw\`
+      "src/kernel/peers/pull-snapshot.ts": `export const script = String.raw\`
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 const db = new DatabaseSync('snapshot.db');
 db.exec('vacuum');
@@ -209,7 +209,7 @@ db.exec('vacuum');
       "src/read.ts": `import { stmt, sqliteExec, type Db } from "./core/db.ts"; declare const db: Db;
 stmt(db, "select 1").get(); sqliteExec(db, "pragma query_only=on");`,
     });
-    expect(inventory.direct.filter(e => e.file === "src/core/pull-snapshot.ts")).toMatchObject([{ kind: "connection", scope: "sqlite-file", embedded: true }, { kind: "exec", scope: "sqlite-file", embedded: true }]);
+    expect(inventory.direct.filter(e => e.file === "src/kernel/peers/pull-snapshot.ts")).toMatchObject([{ kind: "connection", scope: "sqlite-file", embedded: true }, { kind: "exec", scope: "sqlite-file", embedded: true }]);
     expect(inventory.statements.filter(e => e.file === "src/read.ts").map(e => e.origin)).toEqual(["helper", "helper"]);
     expect(compareBaseline(inventory, createBaseline(inventory)).errors).toEqual([]);
   });

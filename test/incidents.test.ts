@@ -3,8 +3,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "./helpers.ts";
 import { all, one, run, tx } from "../src/core/db.ts";
-import { cleanupIncidents, INCIDENT_LIMIT, incidentQuery, installIncidentHandlers, listIncidents, recordIncident } from "../src/core/incidents.ts";
-import { troubleSignature } from "../src/core/incident-text.ts";
+import { cleanupIncidents, INCIDENT_LIMIT, incidentQuery, installIncidentHandlers, listIncidents, recordIncident } from "../src/kernel/base/diagnostics/incidents.ts";
+import { troubleSignature } from "../src/kernel/base/diagnostics/incident-text.ts";
 let app: ReturnType<typeof testApp>;
 beforeEach(() => { app = testApp(); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); app.db.close(); });
@@ -52,7 +52,7 @@ it.each(["setImmediate(() => { throw new Error('fixture uncaught'); })", "Promis
   const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production" }; delete env.VITEST;
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
     import { App } from './src/core/app.ts';
-    import { installIncidentHandlers } from './src/core/incidents.ts';
+    import { installIncidentHandlers } from './src/kernel/base/diagnostics/incidents.ts';
     const app = App.open(process.env.INCIDENT_TEST_HOME);
     installIncidentHandlers(app);
     ${failure};

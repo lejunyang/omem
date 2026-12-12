@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { outputValue, reorderParameters, safeInteger } from "../src/core/sql-driver/values.ts";
 import { driverError, SqlDriverError } from "../src/core/sql-driver/errors.ts";
 import { sqliteErrorKind } from "../src/core/sql-record.ts";
-import { isHostBug } from "../src/core/tool-bugs.ts";
+import { isHostBug } from "../src/kernel/base/diagnostics/tool-bugs.ts";
 import { translate } from "../src/core/sql-dialect/index.ts";
 import { PostgresDriver, type SyncBridge } from "../src/core/sql-driver/index.ts";
 import { appendRowid, defaultMetadata, scalarProjections, eachProjections, scriptWithHistory } from "../src/core/sql-driver/metadata.ts";

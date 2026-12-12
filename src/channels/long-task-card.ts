@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { one } from "../core/db.ts";
-import type { Notification } from "../core/notify.ts";
+import type { Notification } from "../kernel/asks/notify.ts";
 import { canWrite } from "../core/users.ts";
 import { getLongTask } from "../loops/supervise/long-tasks.ts";
 import { wakesToday } from "../loops/supervise/supervisor.ts";

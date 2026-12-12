@@ -1,5 +1,5 @@
 import { upsertSource } from "../src/context/sources/store.ts";
-import { setVisibility } from "../src/auth/visibility.ts";
+import { setVisibility } from "../src/kernel/identity/visibility.ts";
 import { run } from "../src/core/db.ts";
 import { expect, it } from "vitest";
 import { createSpace } from "../src/core/spaces.ts";

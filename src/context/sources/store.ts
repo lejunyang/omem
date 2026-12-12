@@ -1,4 +1,4 @@
-import { restrictedSourceFilter } from "../../auth/visibility.ts";
+import { restrictedSourceFilter } from "../../kernel/identity/visibility.ts";
 import { prepareArchive, finishArchive, moveSource } from "./intake/archive.ts";
 import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./intake/attention.ts";
 import { goneAnchors, relocateAnchors } from "./links/cite-anchors.ts";
@@ -11,7 +11,7 @@ import { terms } from "../search/tokenize.ts";
 import { textIndex, type TextRecord } from "../search/text-index.ts";
 import { readProcess } from "../search/read-process.ts";
 import { vectorIndex } from "../search/vectors/vectors.ts";
-import { sourceDisplaySchema } from "../../plugins/formats.ts";
+import { sourceDisplaySchema } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { chatWindows, chunkSource } from "./chunk.ts";
 
 export type SourceKind = "doc" | "code" | "chat" | "note" | "web" | "image" | "conversation" | "event" | "meeting" | "activity" | "work";

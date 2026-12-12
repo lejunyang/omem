@@ -2,7 +2,7 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { promisify } from "node:util";
 import type { App } from "../../../core/app.ts";
-import { adapterPackage, adapterPrefix, installedAdapter } from "../../../core/peer-inspect.ts";
+import { adapterPackage, adapterPrefix, installedAdapter } from "../../peers/peer-inspect.ts";
 import { HttpError } from "../../../core/util.ts";
 import { forgetAvailability } from "./availability.ts";
 import { catalogEntry } from "./catalog.ts";
@@ -33,7 +33,7 @@ const npmView = (args: string[], cwd: string, timeout: number) =>
   run("npm", args, { cwd, timeout, maxBuffer: 20_000_000, shell: isWin });
 
 const registry = async () => {
-  const { publicNpmRegistry } = await import("../../../core/peer-exec.ts");
+  const { publicNpmRegistry } = await import("../../peers/peer-exec.ts");
   return publicNpmRegistry((await import("../../../setup.ts")).packageRoot());
 };
 

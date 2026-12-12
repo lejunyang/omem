@@ -9,7 +9,7 @@ import { routeWatchedMessages } from "../src/channels/lark-watch.ts";
 import { deliverRequestedLooks, escalate, settle } from "../src/channels/listen-first-look.ts";
 import { saveContext } from "../src/channels/listen.ts";
 import { run } from "../src/core/db.ts";
-import { handlingOf } from "../src/core/handling.ts";
+import { handlingOf } from "../src/kernel/runs/handling.ts";
 import { OWNER } from "../src/core/users.ts";
 import { now } from "../src/core/util.ts";
 import { runActions } from "../src/loops/rules/actions.ts";

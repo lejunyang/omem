@@ -1,6 +1,6 @@
-import { canAccessRun, runAudience } from "../../../auth/permissions.ts";
-import { runPredicate } from "../../../auth/run-scope.ts";
-import { restrictedSourceFilter } from "../../../auth/visibility.ts";
+import { canAccessRun, runAudience } from "../../../kernel/identity/permissions.ts";
+import { runPredicate } from "../../../kernel/identity/run-scope.ts";
+import { restrictedSourceFilter } from "../../../kernel/identity/visibility.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, withinTx } from "../../../core/db.ts";
 import { json, truncate } from "../../../core/util.ts";

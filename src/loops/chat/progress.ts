@@ -1,8 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
-import { runPredicate } from "../../auth/run-scope.ts";
-import { can, canReadRun, runAudience } from "../../auth/permissions.ts";
+import { runPredicate } from "../../kernel/identity/run-scope.ts";
+import { can, canReadRun, runAudience } from "../../kernel/identity/permissions.ts";
 import { stageEvidence, type EvidenceTarget } from "./progress-evidence.ts";
 import type { Item } from "../../context/items/store.ts";
 import { requireItem } from "../../context/items/access.ts";

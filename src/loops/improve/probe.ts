@@ -8,7 +8,7 @@ import { probeDoubaoCli } from "../../agents/doubao-cli.ts";
 import { all, one, run, tx, type Db } from "../../core/db.ts";
 import type { App } from "../../core/app.ts";
 import { allProfiles, listedModelsOf } from "../../core/config.ts";
-import { rememberModelNames } from "../../core/ai-keys.ts";
+import { rememberModelNames } from "../../kernel/agent/ai/ai-keys.ts";
 import { OWNER } from "../../core/users.ts";
 import { sessionCleanup } from "../../kernel/agent/session/session-cleanup.ts";
 import { accountFor } from "../../kernel/agent/accounts/accounts.ts";

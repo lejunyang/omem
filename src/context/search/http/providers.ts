@@ -1,5 +1,5 @@
 import { testEmbedding } from "../vectors/embeddings.ts";
-import { settingsPatch } from "../../../auth/settings-sections.ts";
+import { settingsPatch } from "../../../kernel/identity/settings-sections.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";

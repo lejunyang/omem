@@ -2,7 +2,7 @@ import type { AgentProfile } from "../../../core/config.ts";
 import { requirePluginBackend } from "../backends/catalog.ts";
 import { launch, stop } from "../host/spawn.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
-import { keyEnv } from "../../../core/ai-keys.ts";
+import { keyEnv } from "../ai/ai-keys.ts";
 
 /**
  * What an archive command says when the session has nothing left to archive: already archived (a retry

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PluginContext, PluginStore } from "../../src/plugins/types.ts";
+import type { PluginContext, PluginStore } from "../../src/kernel/modules/plugins/types.ts";
 
 export const material = z.object({
   ref: z.string().max(200).describe("read_source 给出的 src:<材料id>#L起-L止"),

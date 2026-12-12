@@ -1,11 +1,11 @@
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../../core/db.ts";
-import { notify, notifyRecurring, recurringOf } from "../../../../core/notify.ts";
+import { notify, notifyRecurring, recurringOf } from "../../../../kernel/asks/notify.ts";
 import { json, now, truncate } from "../../../../core/util.ts";
 import { accessibleSpaces, activeUser, findUser, OWNER } from "../../../../core/users.ts";
-import { usableFeatures } from "../../../../auth/connections.ts";
+import { usableFeatures } from "../../../../kernel/identity/connections/connections.ts";
 import { asLarkUser } from "../../../../auth/lark-user.ts";
-import { findConnection } from "../../../../auth/vault.ts";
+import { findConnection } from "../../../../kernel/identity/vault.ts";
 import { sourceText, upsertSource, type UpsertResult } from "../../../../context/sources/store.ts";
 import { catalogSourceChanged } from "../../../../context/sources/catalog.ts";
 import { moveSource, sourceRoute } from "../../../../context/sources/intake/archive.ts";

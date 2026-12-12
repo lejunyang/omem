@@ -1,7 +1,7 @@
-import { emitTelemetry } from "../../../plugins/telemetry.ts";
-import { telemetryMessageScope } from "../../../plugins/telemetry-context.ts";
-import { captureSpace } from "../../../core/capture-space.ts";
-import { plainAgentMarkup } from "../../../core/agent-markup.ts";
+import { emitTelemetry } from "../../modules/plugins/telemetry/telemetry.ts";
+import { telemetryMessageScope } from "../../modules/plugins/telemetry/telemetry-context.ts";
+import { captureSpace } from "../../identity/capture-space.ts";
+import { plainAgentMarkup } from "../../base/agent-markup.ts";
 import { noteReply } from "../../../loops/chat/reply-outcomes.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";

@@ -1,5 +1,5 @@
 import { enabledModules } from "../../kernel/modules/host.ts";
-import { modulePublicRoutes, routeKey } from "../../auth/routes.ts";
+import { modulePublicRoutes, routeKey } from "../../kernel/identity/routes.ts";
 import { stopNetworkPolicies } from "../../kernel/agent/egress/network-policy.ts";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -9,39 +9,39 @@ import fastifyStatic from "@fastify/static";
 import fastifyCompress from "@fastify/compress";
 import Fastify, { type FastifyRequest } from "fastify";
 import { z } from "zod";
-import { attachPluginStreams, registerHookRoutes, registerPluginRoutes } from "../../plugins/http.ts";
+import { attachPluginStreams, registerHookRoutes, registerPluginRoutes } from "../../kernel/modules/plugins/http.ts";
 import { detachIdeWeb } from "../../server/ide-web.ts";
 import { attachRemoteUpgrade, closeRemote, registerRemoteRoutes } from "../../remote/http.ts";
-import { attachPreviewUpgrade, registerPreviewRoutes } from "../../server/preview-http.ts";
-import { startPreviewPort, stopPreviewPort } from "../../server/preview-open.ts";
-import { registerArtifactRoutes } from "../../server/artifact-http.ts";
+import { attachPreviewUpgrade, registerPreviewRoutes } from "../../kernel/preview/preview-http.ts";
+import { startPreviewPort, stopPreviewPort } from "../../kernel/preview/preview-open.ts";
+import { registerArtifactRoutes } from "../../kernel/http/artifact-http.ts";
 import { registerBrowserBridge } from "../../remote/browser-bridge-http.ts";
 import { registerTabPlanRoutes } from "../../remote/browser-tabs-plan.ts";
 import { registerBrowserWatchRoutes } from "../../browser/http.ts";
 import { registerDesignRoutes } from "../../loops/designs/http.ts";
-import { registerAgentAccountRoutes } from "../../server/agent-accounts-http.ts";
+import { registerAgentAccountRoutes } from "../../kernel/agent/agent-accounts-http.ts";
 import { registerFlowRoutes } from "../../loops/flows/http.ts";
-import { registerLongTaskRoutes } from "../../server/long-tasks-http.ts";
+import { registerLongTaskRoutes } from "../../loops/supervise/long-tasks-http.ts";
 import { registerStudyRoutes } from "../../loops/studies/http.ts";
 import type { App } from "../../core/app.ts";
-import { useRelayBase } from "../../core/ai-relay-addr.ts";
+import { useRelayBase } from "../../kernel/agent/ai/ai-relay-addr.ts";
 import { HttpError } from "../../core/util.ts";
-import { listenSecure, type SecureListener } from "../../server/secure.ts";
-import { AUTH_LIMITED, AUTH_PUBLIC, bearerToken, registerAuthRoutes, resolveAuth, type RequestAuth } from "../../auth/http.ts";
+import { listenSecure, type SecureListener } from "../../kernel/http/secure.ts";
+import { AUTH_LIMITED, AUTH_PUBLIC, bearerToken, registerAuthRoutes, resolveAuth, type RequestAuth } from "../../kernel/identity/http.ts";
 import { holdCloudGrants, registerCloudLifecycle } from "../../kernel/agent/backends/cloud-tools.ts";
 import { registerRunGitRoutes, RUN_GIT_ROUTE } from "../../kernel/agent/git/run-git-http.ts";
 import { cleanStaleRunGit, closeAllRunGit } from "../../kernel/agent/git/run-git.ts";
-import { checkBearer } from "../../auth/authenticators.ts";
-import { checkRoute } from "../../auth/routes.ts";
-import { registerFederationRoutes } from "../../core/federation-http.ts";
-import { registerWorkHoursRoutes } from "../../core/work-hours-http.ts";
+import { checkBearer } from "../../kernel/identity/login/authenticators.ts";
+import { checkRoute } from "../../kernel/identity/routes.ts";
+import { registerFederationRoutes } from "../../kernel/peers/federation-http.ts";
+import { registerWorkHoursRoutes } from "../../kernel/runs/work-hours-http.ts";
 import { registerCodeIndexRoutes } from "../../context/sources/code/code-index-http.ts";
-import { closeAcpServing } from "../../core/peer-acp.ts";
+import { closeAcpServing } from "../../kernel/peers/peer-acp.ts";
 import { findUser, OWNER, wordingForOthers } from "../../core/users.ts";
 import { closeReadProcess } from "../../context/search/read-process.ts";
-import { stopSpawner } from "../../core/spawner.ts";
-import { MAX_INPUT } from "../../plugins/formats.ts";
-import { mark } from "../../core/loop-monitor.ts";
+import { stopSpawner } from "../../kernel/runs/spawner.ts";
+import { MAX_INPUT } from "../../kernel/modules/plugins/catalog/formats.ts";
+import { mark } from "../../kernel/base/diagnostics/loop-monitor.ts";
 import { registerAccountRoutes } from "../../kernel/identity/http/account.ts";
 import { registerToolRoutes } from "./tools.ts";
 import { registerRulePackRoutes } from "../../context/skills/http/rule-packs.ts";
@@ -124,7 +124,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // The preview port (server/preview-open.ts): previews opened by path, beside omem's own port.
   let previewPort: import("node:http").Server | null = null;
   // Each preview's own port (server/preview-direct.ts, `preview.ports`).
-  let directPorts: import("../../server/preview-direct.ts").DirectPorts | null = null;
+  let directPorts: import("../../kernel/preview/preview-direct.ts").DirectPorts | null = null;
   server.addHook("onClose", async () => {
     holdCloudGrants(app);
     await closeAllRunGit(app, true);
@@ -211,7 +211,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.post("/api/auth/whoami", async (req, reply) => {
     reply.header("cache-control", "no-store");
     const body = z.object({ probe: z.string().uuid().optional() }).parse(req.body ?? {});
-    return (await import("../../auth/cloud-identity.ts")).cloudWhoami(app, bearerToken(req), body.probe);
+    return (await import("../../kernel/identity/login/cloud-identity.ts")).cloudWhoami(app, bearerToken(req), body.probe);
   });
   registerFederationRoutes(server, app, who);
   registerCodeIndexRoutes(server, app, who);
@@ -333,7 +333,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   else if (app.config.preview?.port) previewPort = await startPreviewPort(app, host, opts.quiet);
   if (app.config.preview?.ports) {
     const own = [Number(url.port), app.config.preview.port].filter((p): p is number => !!p);
-    directPorts = await (await import("../../server/preview-direct.ts")).startPreviewDirect(app, host, own, opts.quiet);
+    directPorts = await (await import("../../kernel/preview/preview-direct.ts")).startPreviewDirect(app, host, own, opts.quiet);
   }
   // HTTPS (HTTP/2) for browsers beside the plain port (src/server/secure.ts). Not starting it does
   // not stop omem: the plain port is still there.

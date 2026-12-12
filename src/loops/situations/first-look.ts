@@ -3,7 +3,7 @@ import { one } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
 import { chatAnsweredSince, looksToday } from "../../channels/listen-first-look.ts";
-import { noteYield } from "../../core/handling.ts";
+import { noteYield } from "../../kernel/runs/handling.ts";
 import type { ListenContext } from "../../channels/listen.ts";
 import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
 import { PROBE_NO_MATCH, probesText, runProbes, type ProbeResult } from "../rules/probes/probes.ts";

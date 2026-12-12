@@ -1,7 +1,7 @@
 import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import YAML from "yaml";
-import { capabilityAccess, SKILLS_OWN } from "../../auth/capabilities.ts";
+import { capabilityAccess, SKILLS_OWN } from "../../kernel/identity/capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { commitLibrary, fileHistory } from "../../core/git.ts";

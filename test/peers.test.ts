@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { boot } from "../src/main.ts";
 import { readyHome, sqliteOnly } from "./helpers.ts";
-import { addPeer, decodeInvite, findPeer, invite, localUrls, openPeerUi, peerJson, setPeerUrl } from "../src/core/peers.ts";
-import { cleanupFetched, fetchPeer, mergeLibrary } from "../src/core/pull.ts";
+import { addPeer, decodeInvite, findPeer, invite, localUrls, openPeerUi, peerJson, setPeerUrl } from "../src/kernel/peers/peers.ts";
+import { cleanupFetched, fetchPeer, mergeLibrary } from "../src/kernel/peers/pull.ts";
 import { remember, listMemories } from "../src/context/memory/store.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { all, openDb } from "../src/core/db.ts";
@@ -60,7 +60,7 @@ describe("peers", () => {
     // devices as it is: the response compression took it for compressed already and sent it on under a
     // header that said gzip, which nothing could read.
     writeFileSync(join(server.filesDir, "80a1b2c3d4e5f607.webp"), "RIFF".repeat(600));
-    const { peerFetch } = await import("../src/core/peers.ts");
+    const { peerFetch } = await import("../src/kernel/peers/peers.ts");
     const archive = await peerFetch(laptop, "server", "/api/peer/files", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ names: ["80a1b2c3d4e5f607.webp"] }) });
     expect(archive.status).toBe(200);
     expect(Buffer.from(await archive.arrayBuffer()).subarray(0, 21).toString()).toBe("80a1b2c3d4e5f607.webp");
@@ -127,7 +127,7 @@ describe("uploads through a middle node", () => {
     await addPeer(relay, invite(server, { url: server.baseUrl! }).code);
     await addPeer(laptop, invite(relay, { url: relay.baseUrl! }).code);
     await addPeer(laptop, invite(server, { url: "http://unreachable.invalid" }).code, { via: "uprelay" });
-    const { peerFetch } = await import("../src/core/peers.ts");
+    const { peerFetch } = await import("../src/kernel/peers/peers.ts");
 
     // Every byte value, and a file name that is not ASCII: the middle node sent "{}" as JSON instead
     // ("the request is not multipart").

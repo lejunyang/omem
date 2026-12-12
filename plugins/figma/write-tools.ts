@@ -1,5 +1,5 @@
-import { grantedFeatures } from "../../src/auth/features.ts";
-import type { PluginApi, PluginConnection, PluginContext } from "../../src/plugins/types.ts";
+import { grantedFeatures } from "../../src/kernel/identity/features.ts";
+import type { PluginApi, PluginConnection, PluginContext } from "../../src/kernel/modules/plugins/types.ts";
 import { figma, figmaJson, fileKey, nodeId, nodeLink, PROVIDER } from "./api.ts";
 
 /**

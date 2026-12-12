@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Cron } from "croner";
 import { one, run } from "../src/core/db.ts";
-import { ensureDefaultSchedules, listSchedules } from "../src/core/scheduler.ts";
+import { ensureDefaultSchedules, listSchedules } from "../src/kernel/runs/scheduler.ts";
 import { cronText } from "../web/src/modules/runs/lib/cron-text.ts";
 import { testApp } from "./helpers.ts";
 

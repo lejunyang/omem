@@ -24,12 +24,12 @@ import { agentProfileSchema } from "../../../src/core/config.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { setLarkClient } from "../../../src/channels/lark-send.ts";
 import { notificationCard } from "../../../src/channels/item-notification.ts";
-import { listNotifications } from "../../../src/core/notify.ts";
+import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { askCard, handleAskAction } from "../../../src/channels/lark-asks.ts";
 import { setItemListening } from "../../../src/channels/listen-items.ts";
 import { attachObject } from "../../../src/loops/flows/plugins/objects.ts";
-import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/plugins/registry.ts";
-import { pluginStore } from "../../../src/plugins/store.ts";
+import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
+import { pluginStore } from "../../../src/kernel/modules/plugins/store.ts";
 import { testApp } from "../../helpers.ts";
 import type { InlineStart } from "../../../src/loops/flows/inline.ts";
 

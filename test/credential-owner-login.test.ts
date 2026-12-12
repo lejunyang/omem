@@ -6,7 +6,7 @@ import { alreadyResumed, cancelCredentialWaits, credentialReady, credentialWaits
 import { checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../src/kernel/agent/credentials/credentials.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread } from "../src/kernel/agent/session/threads.ts";
-import { closeVault } from "../src/auth/vault.ts";
+import { closeVault } from "../src/kernel/identity/vault.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { testApp } from "./helpers.ts";

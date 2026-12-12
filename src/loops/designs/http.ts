@@ -1,5 +1,5 @@
-import { canAccessRun, runAudience } from "../../auth/permissions.ts";
-import { spacesWithCapability } from "../../auth/capabilities.ts";
+import { canAccessRun, runAudience } from "../../kernel/identity/permissions.ts";
+import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";

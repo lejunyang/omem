@@ -19,18 +19,18 @@ import { createAsk } from "../src/kernel/asks/asks.ts";
 import { savePage } from "../src/kernel/asks/ui-pages.ts";
 import { findAgentSpec, saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { createSession, pluginContext } from "../src/plugins/blocks.ts";
-import { forgetPlugin, getPlugin, loadPlugins, trustPlugin } from "../src/plugins/registry.ts";
-import { embedders, itemProviders, notifiers, rerankers, retrievers } from "../src/plugins/process-hooks.ts";
-import { linkPlugin } from "../src/plugins/links.ts";
-import { checkHookSecret, createHookSecret } from "../src/plugins/hooks.ts";
+import { createSession, pluginContext } from "../src/kernel/modules/plugins/catalog/blocks.ts";
+import { forgetPlugin, getPlugin, loadPlugins, trustPlugin } from "../src/kernel/modules/plugins/registry.ts";
+import { embedders, itemProviders, notifiers, rerankers, retrievers } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { linkPlugin } from "../src/kernel/modules/plugins/catalog/links.ts";
+import { checkHookSecret, createHookSecret } from "../src/kernel/modules/plugins/hooks/hooks.ts";
 import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { invite, savePeers } from "../src/core/peers.ts";
-import { setKey } from "../src/core/ai-keys.ts";
-import { pluginStore, readSettingsRecord, writeSettingsRecord } from "../src/plugins/store.ts";
-import { registerFormats } from "../src/plugins/formats.ts";
-import type { PluginManifest } from "../src/plugins/registry.ts";
+import { invite, savePeers } from "../src/kernel/peers/peers.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
+import { pluginStore, readSettingsRecord, writeSettingsRecord } from "../src/kernel/modules/plugins/store.ts";
+import { registerFormats } from "../src/kernel/modules/plugins/catalog/formats.ts";
+import type { PluginManifest } from "../src/kernel/modules/plugins/registry.ts";
 import { applyAttempt, type Attempt } from "../plugins/english/learner.ts";
 import { recordReview } from "../src/loops/coding/review/review.ts";
 import { addRunEvent, createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
@@ -39,9 +39,9 @@ import { App } from "../src/core/app.ts";
 import { memberAssistValues, networkPolicySchema } from "../src/core/config.ts";
 import { registerCredential, setCredentialSharing, startCredentialLogin } from "../src/kernel/agent/credentials/credentials.ts";
 import { setSandboxSupportForTests } from "../src/kernel/agent/sandbox/sandbox.ts";
-import { closeVault } from "../src/auth/vault.ts";
+import { closeVault } from "../src/kernel/identity/vault.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { audit } from "../src/auth/permissions.ts";
+import { audit } from "../src/kernel/identity/permissions.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace, ensurePersonalSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
@@ -677,8 +677,8 @@ await trustPlugin(app, "opsmeter", "inprocess");
 {
   // The owner allowed the overview level for service events and two spaces, members included; a few
   // batches went out and one was refused (so the card shows failed and dropped counts).
-  const { telemetryGrant } = await import("../src/plugins/telemetry-schema.ts");
-  const { emitTelemetry, flushTelemetry } = await import("../src/plugins/telemetry.ts");
+  const { telemetryGrant } = await import("../src/kernel/modules/plugins/telemetry/telemetry-schema.ts");
+  const { emitTelemetry, flushTelemetry } = await import("../src/kernel/modules/plugins/telemetry/telemetry.ts");
   app.config.plugins.telemetry.opsmeter = telemetryGrant.parse({ enabled: true, service: true, spaces: ["shop", "refund"], level: "meta", members: true });
   const call = (name: string) => emitTelemetry(app, "tool.called", { spaceId: "shop", fields: { metrics: { name, kind: name, status: "completed", ms: 120, success: true } } });
   for (let n = 0; n < 46; n++) call(["read", "search", "edit"][n % 3]);
@@ -688,8 +688,8 @@ await trustPlugin(app, "opsmeter", "inprocess");
 }
 // 最近的错误 (src/core/incidents.ts, 数据页 → 服务状态): fictional records of the last two days, newest first.
 {
-  const { recordIncident } = await import("../src/core/incidents.ts");
-  const seeds: [import("../src/core/incidents.ts").IncidentInput, number, number][] = [
+  const { recordIncident } = await import("../src/kernel/base/diagnostics/incidents.ts");
+  const seeds: [import("../src/kernel/base/diagnostics/incidents.ts").IncidentInput, number, number][] = [
     [{ area: "backend", code: "quota-exhausted", severity: "warn", message: "示例 AI 后端额度用完，12 月 8 日恢复；排队的运行换到了别的后端" }, 3, 25],
     [{ area: "run", code: "failed", severity: "error", message: "运行失败：测试没有通过（refund.test.js 第 3 条断言）", runId: r.id, spaceId: "shop" }, 1, 70],
     [{ area: "channel", code: "ws-disconnected", severity: "warn", message: "示例聊天渠道的长连接断开，30 秒后重连成功" }, 6, 190],
@@ -1910,7 +1910,7 @@ run(app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,compon
   defineMetric(app, { name: "转人工的工单数", unit: "单", source: "工单系统", query: "工单系统：当天从自动分类转人工处理的工单数", itemId: ticketLine.id, spaceId: "shop", schedule: "daily", direction: "down-good", why: "分不清的工单有多少还要人来分" }, proposed);
   snapshotOmemUsage(app, { maxDays: 30 });
   // 服务状态 (core/health.ts): two weeks of hours, a quiet service with a busier stretch in the afternoons.
-  const { addPoints, ensureHealthMetrics } = await import("../src/core/health.ts");
+  const { addPoints, ensureHealthMetrics } = await import("../src/kernel/base/diagnostics/health.ts");
   ensureHealthMetrics(app);
   const hourNow = Math.floor(Date.now() / 3600_000) * 3600_000;
   for (let i = 14 * 24; i >= 1; i--) {
@@ -2326,7 +2326,7 @@ let evolutionCompare = "";
   const { beforeBehavior, noteBehavior } = await import("../src/loops/improve/behavior-changes.ts");
   const { actOnEvolution } = await import("../src/loops/improve/evolution.ts");
   const { saveSkill } = await import("../src/kernel/agent/prompt/specs.ts");
-  const { addIgnoreRule } = await import("../src/core/notify-lessons.ts");
+  const { addIgnoreRule } = await import("../src/kernel/asks/notify-lessons.ts");
   const actor = (kind: "profile-review" | "ask", title: string, input: Record<string, unknown> = {}) => ({ app, runId: createRun(app, { kind, spaceId: "personal", title, input }).id, actor: "agent" as const });
   const ago = (id: string | null | undefined, days: number, table = "asks") => { if (id) run(app.db, `update ${table} set created_at = ? where id = ?`, new Date(Date.now() - days * 86400_000).toISOString(), id); };
   const review = actor("profile-review", "复盘 reviewer", { target: "reviewer" });

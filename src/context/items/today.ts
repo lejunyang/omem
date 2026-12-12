@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, truncate, webLink, zonedParts } from "../../core/util.ts";
 import { larkOpenIdOf, listUsers, OWNER } from "../../core/users.ts";
-import { assistOn, todayAtFor } from "../../core/member-assist.ts";
+import { assistOn, todayAtFor } from "../../kernel/identity/member-assist.ts";
 import { answerAsk, cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk, type Ask } from "../../kernel/asks/asks.ts";
 import { applyProposal, rejectProposal } from "../../kernel/proposals/proposals.ts";
 import { defineMetric, getMetric } from "../metrics/metrics.ts";

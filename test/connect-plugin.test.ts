@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { callTool, dropUnavailable, issueToolToken, toolContextForToken, toolList } from "../src/agents/tools.ts";
-import { appConfig, setAppConfig } from "../src/auth/apps.ts";
-import { connectWithCredentials } from "../src/auth/connections.ts";
-import { beginLogin, completeLogin } from "../src/auth/login.ts";
-import { canLogIn, loginProvider, loginProviders, setAuthFetchForTests } from "../src/auth/providers.ts";
-import { findConnection, storeConnection } from "../src/auth/vault.ts";
+import { appConfig, setAppConfig } from "../src/kernel/identity/login/apps.ts";
+import { connectWithCredentials } from "../src/kernel/identity/connections/connections.ts";
+import { beginLogin, completeLogin } from "../src/kernel/identity/login/login.ts";
+import { canLogIn, loginProvider, loginProviders, setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
+import { findConnection, storeConnection } from "../src/kernel/identity/vault.ts";
 import { one } from "../src/core/db.ts";
 import { createUser, identitiesOf } from "../src/core/users.ts";
-import { loadPlugins } from "../src/plugins/registry.ts";
+import { loadPlugins } from "../src/kernel/modules/plugins/registry.ts";
 import { testApp } from "./helpers.ts";
 
 /**

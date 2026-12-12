@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { markSecretsChanged } from "../core/secret-revision.ts";
+import { markSecretsChanged } from "../kernel/base/secret-revision.ts";
 
 export function readWebKeys(home: string): Record<string, string> {
   try { return JSON.parse(readFileSync(join(home, "secrets", "web-keys.json"), "utf8")); }

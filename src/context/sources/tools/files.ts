@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { requireReadable } from "../../../auth/visibility.ts";
+import { requireReadable } from "../../../kernel/identity/visibility.ts";
 import { OWNER } from "../../../core/users.ts";
 import { getSource, sourceText, upsertSource } from "../store.ts";
 import { inScope, writeSpace } from "../../../kernel/tools/scope.ts";

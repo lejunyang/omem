@@ -6,11 +6,11 @@ import type { Command } from "commander";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
 import type { RunHandler } from "../agent/run/runs.ts";
-import type { RouteRule } from "../../auth/routes.ts";
-import type { Section } from "../../auth/settings-sections.ts";
+import type { RouteRule } from "../identity/routes.ts";
+import type { Section } from "../identity/settings-sections.ts";
 import type { App } from "../../core/app.ts";
-import type { Table } from "../../core/pull-data.ts";
-import type { Schedule } from "../../core/scheduler.ts";
+import type { Table } from "../peers/pull-data.ts";
+import type { Schedule } from "../runs/scheduler.ts";
 import type { ExtensionPoints } from "./extension-points.ts";
 
 export type ModuleManifest = {

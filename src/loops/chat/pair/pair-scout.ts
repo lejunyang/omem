@@ -8,7 +8,7 @@ import type { App, AppEvent } from "../../../core/app.ts";
 import type { PairScoutSettings, PairCheckSettings, PairWatchSettings } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
 import { now, truncate } from "../../../core/util.ts";
-import { recordIncident } from "../../../core/incidents.ts";
+import { recordIncident } from "../../../kernel/base/diagnostics/incidents.ts";
 import { isSearchAnswer, recordSearchCites } from "../../../context/search/search-log.ts";
 import { searchRun } from "../../../context/search/trace.ts";
 import { addRunEvent, createRun, getRun, registerHandler, setRunOutput, trackAbort, waitForRun, type RunContext } from "../../../kernel/agent/run/runs.ts";

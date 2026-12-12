@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authFetch, setAuthFetchForTests } from "../src/auth/providers.ts";
+import { authFetch, setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
 
 const failure = (code: string, message = "") => Object.assign(new TypeError("fetch failed"), { cause: { code, message } });
 const tlsReset = () => failure("ECONNRESET", "Client network socket disconnected before secure TLS connection was established");

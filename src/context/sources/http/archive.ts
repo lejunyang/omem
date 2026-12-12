@@ -5,7 +5,7 @@ import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
-import { requirePerm } from "../../../auth/permissions.ts";
+import { requirePerm } from "../../../kernel/identity/permissions.ts";
 import { getSource } from "../store.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 

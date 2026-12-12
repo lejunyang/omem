@@ -3,12 +3,12 @@ import { afterAll, describe, expect, it } from "vitest";
 import { listArtifacts } from "../src/kernel/agent/run/artifacts.ts";
 import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { setFeatureOff } from "../src/auth/connections.ts";
-import { setAuthFetchForTests } from "../src/auth/providers.ts";
-import { storeConnection } from "../src/auth/vault.ts";
+import { setFeatureOff } from "../src/kernel/identity/connections/connections.ts";
+import { setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
+import { storeConnection } from "../src/kernel/identity/vault.ts";
 import { all, one } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { loadPlugins } from "../src/plugins/registry.ts";
+import { loadPlugins } from "../src/kernel/modules/plugins/registry.ts";
 import { componentCatalog } from "../plugins/figma/components.ts";
 import { fileKey, nodeId } from "../plugins/figma/api.ts";
 import { figmaColor, figmaToProbe, fitProbes, type FigmaNode } from "../plugins/figma/probe.ts";
@@ -416,7 +416,7 @@ describe("figma connections shared with members", async () => {
   createUser(app, { name: "小王", id: "wang" });
   storeConnection(app, { userId: "owner", provider: "connect-figma", accountId: "o", accountName: "设计负责人", scopes: ["file_comments:write"], accessToken: "tok-owner", expiresIn: 3600 });
   const as = (userId: string) => toolContextForToken(app, issueToolToken({ runId: null, spaceId: `personal-${userId}`, spaces: null, tools: null, actor: "agent", userId }))!;
-  const { setConnectionSharing, connectionSharing, sharedWithMe } = await import("../src/auth/connection-sharing.ts");
+  const { setConnectionSharing, connectionSharing, sharedWithMe } = await import("../src/kernel/identity/connections/connection-sharing.ts");
   const { toolList } = await import("../src/agents/tools.ts");
   const available = (userId: string) => toolList().find((x) => x.name === "figma_comment")!.available!(app, userId);
 

@@ -1,9 +1,9 @@
 import type { AgentProfile } from "../../../core/config.ts";
 import { doubaoTokenExists } from "../../../agents/doubao.ts";
 import { commandExists } from "../host/spawn.ts";
-import { backOnly, pairedIn } from "../../../core/peers.ts";
-import { backOnline } from "../../../core/peer-back.ts";
-import { keyOf } from "../../../core/ai-keys.ts";
+import { backOnly, pairedIn } from "../../peers/peers.ts";
+import { backOnline } from "../../peers/peer-back.ts";
+import { keyOf } from "../ai/ai-keys.ts";
 import { pluginBackendStatus } from "./catalog.ts";
 import type { App } from "../../../core/app.ts";
 import { OWNER } from "../../../core/users.ts";

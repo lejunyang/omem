@@ -22,7 +22,7 @@ import { defaultBaseRef, resolveRef } from "../../../core/git.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, canWrite, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import type { AppEvent } from "../../../core/app.ts";
 import { deliveryPackage, getProto, protoVersions, say, type ProtoPromote, type ProtoStage, type ProtoStageRecord, type ProtoVersion, type UiProto } from "./index.ts";
 import { repoProtoOf } from "./repo-proto.ts";

@@ -13,7 +13,7 @@ import { createRun, getRun, listRuns, __testHandlers } from "../src/kernel/agent
 import { scheduleIngest } from "../src/kernel/agent/jobs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createThread, resolveThread, setChatSettings } from "../src/kernel/agent/session/threads.ts";
-import { captureSpace } from "../src/core/capture-space.ts";
+import { captureSpace } from "../src/kernel/identity/capture-space.ts";
 import { runActions } from "../src/loops/rules/actions.ts";
 import { getRule, saveRule } from "../src/loops/rules/store.ts";
 import { persistChatMessages } from "../src/channels/lark-messages.ts";

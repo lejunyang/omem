@@ -17,7 +17,7 @@ export function userCommands(program: Command, open: () => App, space: Command) 
     .command("approve <userId>")
     .description("批准用登录建好、正在等待的账号")
     .action(async (userId: string) => {
-      const { approveUser } = await import("../../../auth/login.ts");
+      const { approveUser } = await import("../login/login.ts");
       const u = approveUser(open(), userId);
       console.log(`已批准 ${u.id}（${u.name}）`);
     });
@@ -30,7 +30,7 @@ export function userCommands(program: Command, open: () => App, space: Command) 
     .option("--note <text>", "备注，对方登录时能看到")
     .option("--days <n>", "有效天数", "7")
     .action(async (o) => {
-      const { createInvite } = await import("../../../auth/login.ts");
+      const { createInvite } = await import("../login/login.ts");
       const app = open();
       const base = app.config.webUrl?.trim().replace(/\/+$/, "");
       if (!base) throw new Error("先填网页地址：omem setup 或 设置 → 设备 → 网页地址");

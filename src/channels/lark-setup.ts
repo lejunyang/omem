@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import * as lark from "@larksuiteoapi/node-sdk";
 import { larkCli } from "./lark-cli.ts";
-import { FEATURES } from "../auth/features.ts";
+import { FEATURES } from "../kernel/identity/features.ts";
 
 /**
  * Connecting the Feishu bot. The bot is a self-built app with bot capability,

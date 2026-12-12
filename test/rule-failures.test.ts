@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import "../src/kernel/agent/jobs.ts";
 import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
-import { listNotifications, notificationHistory } from "../src/core/notify.ts";
+import { listNotifications, notificationHistory } from "../src/kernel/asks/notify.ts";
 import { testApp } from "./helpers.ts";
 
 it("reports setup failures using the saved rule destination and falls back to the owner when chat delivery fails", async () => {

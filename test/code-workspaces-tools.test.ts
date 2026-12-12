@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
-import { remoteKey } from "../src/core/repositories.ts";
+import { remoteKey } from "../src/kernel/base/repositories.ts";
 import { relinkRepoSpace } from "../src/loops/coding/branch/repo-relink.ts";
 import { run as sql } from "../src/core/db.ts";
 import { getSpace, listSpaces } from "../src/core/spaces.ts";

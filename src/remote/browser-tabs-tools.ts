@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ToolContext } from "../kernel/tools/context.ts";
 import { getRun, setRunOutput } from "../kernel/agent/run/runs.ts";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 import { OWNER } from "../core/users.ts";
 import { browserBridge, browserId, offlineMessage } from "./browser-bridge.ts";
 import { tabApplyResultSchema, tabPlanProblems, tabPlanSchema, tabSnapshotSchema, TABS_CAPABILITY, type TabSnapshot } from "./browser-tabs-contract.ts";

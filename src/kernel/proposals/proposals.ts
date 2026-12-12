@@ -7,7 +7,7 @@ import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill, listSkills, saveAgentSpec
 import { deletePersonalSkill, findPersonalSkill } from "../../context/skills/personal-skills.ts";
 import { findSpace, updateSpace } from "../../core/spaces.ts";
 import { fileHistory } from "../../core/git.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../asks/notify.ts";
 import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "../../loops/improve/behavior-changes.ts";
 import type { ToolContext } from "../tools/context.ts";
 import { expandTools } from "../../agents/tool-help.ts";
@@ -395,7 +395,7 @@ export async function expireProposals(app: App, at = Date.now()) {
     const stamp = new Date(at).toISOString();
     for (const d of due) run(app.db, "update profile_proposals set expiry_notice_at = ? where id = ?", stamp, d.id);
   } else if (due.length) {
-    const { notify } = await import("../../core/notify.ts");
+    const { notify } = await import("../asks/notify.ts");
     const label: Record<string, string> = { prompt: "提示词", skill: "技能", settings: "设置" };
     const targets = [...new Set(due.map((d) => d.target))];
     notify(app, {

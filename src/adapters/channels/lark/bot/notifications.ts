@@ -4,11 +4,11 @@ import { cardImages, notificationCard } from "../../../../channels/item-notifica
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
-import { deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../../../../core/notify.ts";
+import { deferNotification, markPushed, markQuiet, markReadIds, notificationCardOf, setNotificationCard, takeDeferred, withDeferredPush, type Notification } from "../../../../kernel/asks/notify.ts";
 import { larkOpenIdOf, OWNER } from "../../../../core/users.ts";
 import { webLink } from "../../../../core/util.ts";
 import { botOfChannel, withBot } from "../../../../core/bot-context.ts";
-import { bundledNotifications, deliveryPlan, inQuietHours, laterSummary, summaryLine, QUIET_HANDLED } from "../../../../core/notify.ts";
+import { bundledNotifications, deliveryPlan, inQuietHours, laterSummary, summaryLine, QUIET_HANDLED } from "../../../../kernel/asks/notify.ts";
 import { quietHandledNotification } from "../../../../channels/notify-gate.ts";
 import { postNotificationAsk } from "../../../../channels/lark-asks.ts";
 import { buildCard, sendLark, type Target } from "../../../../channels/lark-send.ts";
@@ -98,7 +98,7 @@ export function larkNotificationOutlet(app: App) {
     }
     // Lessons from "忽略": a class of nudges the owner dismissed stays in-app.
     {
-      const { aiIgnoreMatch } = await import("../../../../core/notify-ai-gate.ts");
+      const { aiIgnoreMatch } = await import("../../../../kernel/asks/notify-ai-gate.ts");
       const hit = await aiIgnoreMatch(app, n).catch(() => null);
       if (hit) { console.info(`[omem] 通知按忽略规则静默：${hit.rule.id}（${hit.reason}）`); markQuiet(app, n.id, "按你的免提醒规则没有推到飞书"); return; }
     }

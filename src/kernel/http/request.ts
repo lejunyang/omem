@@ -1,10 +1,10 @@
-import { spacesWithCapability } from "../../auth/capabilities.ts";
+import { spacesWithCapability } from "../identity/capabilities.ts";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
-import type { RequestAuth } from "../../auth/http.ts";
-import { requirePerm } from "../../auth/permissions.ts";
+import type { RequestAuth } from "../identity/http.ts";
+import { requirePerm } from "../identity/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 
 export const q = <T extends z.ZodTypeAny>(schema: T, value: unknown): z.infer<T> => {

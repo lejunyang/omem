@@ -1,13 +1,13 @@
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import * as vault from "../src/auth/vault.ts";
+import * as vault from "../src/kernel/identity/vault.ts";
 import { prepareConfigSave, saveConfig } from "../src/core/config.ts";
-import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
-import { manifestSchema } from "../src/plugins/registry.ts";
-import { emitTelemetry, flushTelemetry } from "../src/plugins/telemetry.ts";
-import { telemetryRedactor } from "../src/plugins/telemetry-redact.ts";
-import { telemetryGrant } from "../src/plugins/telemetry-schema.ts";
+import { registerProcessHooks } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { manifestSchema } from "../src/kernel/modules/plugins/registry.ts";
+import { emitTelemetry, flushTelemetry } from "../src/kernel/modules/plugins/telemetry/telemetry.ts";
+import { telemetryRedactor } from "../src/kernel/modules/plugins/telemetry/telemetry-redact.ts";
+import { telemetryGrant } from "../src/kernel/modules/plugins/telemetry/telemetry-schema.ts";
 import type { TelemetryEventV1 } from "../packages/plugin-sdk/server.ts";
 import { testApp } from "./helpers.ts";
 

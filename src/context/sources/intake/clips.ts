@@ -6,7 +6,7 @@ import { z } from "zod";
 import { ask, scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { getSpace } from "../../../core/spaces.ts";
-import { hasStoredFile, markStoredFileAdded } from "../../../core/stored-files.ts";
+import { hasStoredFile, markStoredFileAdded } from "../../../kernel/db/stored-files.ts";
 import { HttpError, newId, sha256 } from "../../../core/util.ts";
 import { diagnosticMarkdown, diagnosticSchema, diagnosticText, diagnosticUrl } from "./clip-diagnostic.ts";
 import { upsertSource } from "../store.ts";

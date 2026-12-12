@@ -6,7 +6,7 @@ import { OWNER, personalSpaceId, findUser } from "../../core/users.ts";
 import { writeSpace, space, runThread } from "./scope.ts";
 import { relatedIds, findSpace, spaceFamily } from "../../core/spaces.ts";
 import { one } from "../../core/db.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../identity/permissions.ts";
 
 /**
  * The profile a run learns as: its agent spec, or its built-in role (the reviewer, the coder…).

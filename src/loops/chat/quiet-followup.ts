@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { now, sha256, truncate } from "../../core/util.ts";
 import { externalUrl } from "../../channels/citations.ts";

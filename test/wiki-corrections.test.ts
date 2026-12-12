@@ -11,7 +11,7 @@ import { agentProfileSchema, configSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
-import { pullTables } from "../src/core/pull-data.ts";
+import { pullTables } from "../src/kernel/peers/pull-data.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { correctionCandidates, correctionLessons, createCorrection, listCorrections, type Correction } from "../src/context/wiki/corrections.ts";
 import { readPage, writePage } from "../src/context/wiki/store.ts";

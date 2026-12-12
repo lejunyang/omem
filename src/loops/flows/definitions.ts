@@ -12,11 +12,11 @@ import { HttpError, stableJson } from "../../core/util.ts";
 import type { Item } from "../../context/items/store.ts";
 import { TOOL_GROUPS } from "../../agents/tool-help.ts";
 import { pruneGateGrants } from "./gates.ts";
-import { pluginObjectKind } from "../../plugins/objects.ts";
+import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
 
 import { createHash } from "node:crypto";
 import { one, run } from "../../core/db.ts";
-import { flowSignals, stageRunners } from "../../plugins/process-hooks.ts";
+import { flowSignals, stageRunners } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { byPerson, checkFlowPeople, gatePerson, ITEM_OWNER } from "./people.ts";
 

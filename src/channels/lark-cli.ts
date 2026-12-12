@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
 import { larkCliInstallation } from "./lark-cli-path.ts";
-import { execFileAsync } from "../core/spawner.ts";
+import { execFileAsync } from "../kernel/runs/spawner.ts";
 import { Client, Domain, LoggerLevel } from "@larksuiteoapi/node-sdk";
 
 // Started by the spawner helper: a Feishu crawl runs hundreds a minute, too many to fork from the service.

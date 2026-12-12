@@ -1,13 +1,13 @@
-import { can } from "../../../auth/permissions.ts";
-import { canReadRun } from "../../../auth/permissions.ts";
-import { sourceReadable, sourceVisible } from "../../../auth/visibility.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { canReadRun } from "../../../kernel/identity/permissions.ts";
+import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { requireItem } from "../access.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
-import { readerConversation } from "../../../auth/chat-readers.ts";
+import { readerConversation } from "../../../kernel/identity/chat-readers.ts";
 import { inAnsweredChat, runConversation } from "./evidence.ts";
 import { reqBrief, findReq, pathText, reqPath } from "./requirements.ts";
 import { addItemEvent, getItem } from "../store.ts";

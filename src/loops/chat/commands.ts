@@ -1,6 +1,6 @@
 import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "./pair/pair-labels.ts";
 import { doubleRequestAllowed } from "./pair/pair-double-request.ts";
-import { modelDisplayName } from "../../core/ai-keys.ts";
+import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import { aiCommand, applyAiSpec, checkCommandPick, parseAiCommand, type CommandTask } from "../../kernel/agent/backends/ai-command.ts";
 import type { AiSpec } from "../../kernel/agent/prompt/ai-spec.ts";
 import { effortsFor, userProbe, type ProbeInfo } from "../improve/probe.ts";
@@ -383,7 +383,7 @@ const commands: Record<string, Command> = {
       if (inb.isGroup || !/^(lark|telegram|onebot)(:|$)/.test(thread.channel)) return "登录链接只在和机器人的私聊里发。";
       const base = app.config.webUrl?.trim().replace(/\/+$/, "");
       if (!app.config.auth.enabled || !base) return "omem 还没有打开多人登录，或没有填网页地址（设置 → 成员 / 渠道）。";
-      const { createLoginLink } = await import("../../auth/login.ts");
+      const { createLoginLink } = await import("../../kernel/identity/login/login.ts");
       const code = createLoginLink(app, inb.userId ?? OWNER, thread.channel);
       return `在浏览器里打开，点“登录”：${base}/api/auth/link/${code}\n\n5 分钟内有效，只能用一次，不要转发给别人。`;
     },

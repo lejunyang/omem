@@ -17,7 +17,7 @@ import { registerLarkAsks } from "../../../src/channels/lark-asks.ts";
 import { handleCardAction } from "../../../src/channels/lark-actions.ts";
 import { setLarkCliForTests } from "../../../src/channels/lark-cli.ts";
 import { setLarkClient } from "../../../src/channels/lark-send.ts";
-import { loadPlugins } from "../../../src/plugins/registry.ts";
+import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { endActing, setActing } from "../../../src/loops/rules/acting.ts";
 import { consented } from "../../../src/loops/rules/run-as.ts";
 import { requireInstance, startSituation } from "../../../src/loops/situations/instances.ts";

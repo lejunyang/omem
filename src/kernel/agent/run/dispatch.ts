@@ -20,7 +20,7 @@ import { afterTurn, quotaEvents } from "../accounts/quota.ts";
 import { sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
 import { networkEnvironment, withNetworkPolicy } from "../egress/network-policy.ts";
 import { cloudTurn } from "../backends/cloud-tools.ts";
-import { relayFailure } from "../../../core/ai-relay.ts";
+import { relayFailure } from "../ai/ai-relay.ts";
 import { contextToolNames, mcpTools, toolContextForToken, revokeToolToken } from "../../../agents/tools.ts";
 import { getRun, setRunOutput } from "./runs.ts";
 

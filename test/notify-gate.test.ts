@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addIgnoreRule, listIgnoreRules, recordIgnoreHit } from "../src/core/notify-lessons.ts";
+import { addIgnoreRule, listIgnoreRules, recordIgnoreHit } from "../src/kernel/asks/notify-lessons.ts";
 import { testApp } from "./helpers.ts";
 
 describe("notify ignore rules", () => {

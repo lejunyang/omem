@@ -2,7 +2,7 @@ import type { App, AppEvent } from "../../../core/app.ts";
 import type { PairWatchSettings } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { createAsk, cancelAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { addRunEvent, cancelRun, createRun, getRun, setRunOutput, stopRequested, trackAbort } from "../../../kernel/agent/run/runs.ts";
 import { releaseRun } from "../../../kernel/agent/backends/capacity.ts";

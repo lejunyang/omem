@@ -1,7 +1,7 @@
-import { keyOf } from "../../core/ai-keys.ts";
+import { keyOf } from "../../kernel/agent/ai/ai-keys.ts";
 import type { App } from "../../core/app.ts";
 import type { Config } from "../../core/config.ts";
-import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../../core/ai-request.ts";
+import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../../kernel/agent/ai/ai-request.ts";
 
 type Connection = { url?: string; keyRef?: string; apiKeyEnv: string };
 export function searchBase(config: Config, cfg: Connection) {

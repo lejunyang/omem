@@ -7,7 +7,7 @@ import { mayRunRoutine } from "../../../context/items/members/member-routine.ts"
 import { getItem, isClosed, type Item } from "../../../context/items/store.ts";
 import { itemContext } from "../../../channels/listen.ts";
 import { itemFlow, itemStages, type ItemFlow } from "../store.ts";
-import { sourceReadable, sourceVisible } from "../../../auth/visibility.ts";
+import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { chatFollowChoices, chatFollowStates, larkChatOfUri, mainMaterialCopy } from "../../../context/items/work/chat-follow-state.ts";
 import { commitFindings, FINDINGS_CURSOR, ingestPending, ingestRead, ingestWaitMs, initFindingsCursor, readCovers, type FindingsMark } from "./findings.ts";
 import { validateItemRefs } from "../../../context/items/work/evidence.ts";

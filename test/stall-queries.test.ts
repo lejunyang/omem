@@ -9,8 +9,8 @@ import { remember } from "../src/context/memory/store.ts";
 import { closeReadProcess, readProcess, SearchTimeout } from "../src/context/search/read-process.ts";
 import { resolveDesignSources } from "../src/loops/designs/assess.ts";
 import { setDocPublicityForTests, syncDocPublic, syncMemberDocAccess } from "../src/auth/lark-readers-sync.ts";
-import { storeConnection } from "../src/auth/vault.ts";
-import { setAuthFetchForTests } from "../src/auth/providers.ts";
+import { storeConnection } from "../src/kernel/identity/vault.ts";
+import { setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "./db-backends.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];

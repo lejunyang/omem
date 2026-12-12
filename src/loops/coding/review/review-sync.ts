@@ -2,13 +2,13 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx, stmt } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError, now, sha256, sameJson } from "../../../core/util.ts";
-import { audit } from "../../../auth/permissions.ts";
-import { reviewProviders } from "../../../plugins/process-hooks.ts";
-import { pluginObjectKind } from "../../../plugins/objects.ts";
-import type { DiffAnchor, ThreadState } from "../../../plugins/types.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
+import { reviewProviders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
+import { pluginObjectKind } from "../../../kernel/modules/plugins/catalog/objects.ts";
+import type { DiffAnchor, ThreadState } from "../../../kernel/modules/plugins/types.ts";
 import { itemAccess } from "../../../context/items/access.ts";
 import { createAsk, cancelAsk, cancelHostAsks, registerAskHandler } from "../../../kernel/asks/asks.ts";
-import { enqueuePluginEvent } from "../../../plugins/event-store.ts";
+import { enqueuePluginEvent } from "../../../kernel/modules/plugins/hooks/event-store.ts";
 import { addRunEvent, getRun } from "../../../kernel/agent/run/runs.ts";
 import type { FindingRow } from "./review.ts";
 

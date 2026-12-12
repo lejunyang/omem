@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, run } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
 import { canWrite } from "../../core/users.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { getItem } from "../../context/items/store.ts";
 import { codeWork } from "../coding/tasks/code-works.ts";
 import { queueCodeWork } from "../coding/code-delegate.ts";

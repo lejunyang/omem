@@ -213,12 +213,12 @@ const aadBrowser: ProbeBrowser = async ({ url, viewport, expression, signal }) =
 // ---- the owner hears once that there is no snapshot -------------------------------------------------
 
 async function sayNoProbe(app: App) {
-  const { applyVerdicts } = await import("../../../core/health.ts");
+  const { applyVerdicts } = await import("../../../kernel/base/diagnostics/health.ts");
   // Opened once; it stays until a snapshot works again, without repeating.
   applyVerdicts(app, [{ kind: "page-probe", bad: true, title: ALERT_TITLE, body: `${NO_PROBE}。原型出版本时没有截图和页面检查，uidesign_probe 的 via=server 也用不了。` }], 1, { update: false });
 }
 async function sayProbeWorks(app: App) {
-  const { applyVerdicts, openAlerts } = await import("../../../core/health.ts");
+  const { applyVerdicts, openAlerts } = await import("../../../kernel/base/diagnostics/health.ts");
   if (openAlerts(app)["page-probe"]) applyVerdicts(app, [{ kind: "page-probe", bad: false, title: ALERT_TITLE, body: "" }], 1);
 }
 

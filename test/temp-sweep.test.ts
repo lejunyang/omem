@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { sweepTemp, TEMP_STALE_MS } from "../src/core/temp-sweep.ts";
+import { sweepTemp, TEMP_STALE_MS } from "../src/kernel/base/diagnostics/temp-sweep.ts";
 
 it("removes our own temporary directories a day after anyone touched them, and nothing else", async () => {
   const base = mkdtempSync(join(tmpdir(), "omem-sweep-test-"));

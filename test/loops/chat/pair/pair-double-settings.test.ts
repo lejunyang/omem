@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { agentProfileSchema, configSchema, pairDoubleSchema } from "../../../../src/core/config.ts";
-import { settingsPatch } from "../../../../src/auth/settings-sections.ts";
+import { settingsPatch } from "../../../../src/kernel/identity/settings-sections.ts";
 import { runCommand } from "../../../../src/loops/chat/commands.ts";
 import { consumeDoubleRequest, doubleRequestAllowed } from "../../../../src/loops/chat/pair/pair-double-request.ts";
 import { createThread, getThread } from "../../../../src/kernel/agent/session/threads.ts";

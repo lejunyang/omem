@@ -1,4 +1,4 @@
-import { modelDisplayName } from "../../../core/ai-keys.ts";
+import { modelDisplayName } from "../ai/ai-keys.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { idleWatchdog } from "../host/spawn.ts";
 import { commandProgressed, probeCommand, type CommandActivity } from "../commands/command-activity.ts";

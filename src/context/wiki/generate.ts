@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { all } from "../../core/db.ts";

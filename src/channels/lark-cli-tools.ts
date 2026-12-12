@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LARK_COMMENT_READ_SCOPES, larkDomainFeature } from "../auth/features.ts";
+import { LARK_COMMENT_READ_SCOPES, larkDomainFeature } from "../kernel/identity/features.ts";
 import type { App } from "../core/app.ts";
 import { HttpError, truncate } from "../core/util.ts";
 import { actingOpenId, asOwner } from "./lark-auth.ts";

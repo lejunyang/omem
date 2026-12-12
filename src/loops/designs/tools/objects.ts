@@ -4,7 +4,7 @@ import { one } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { validateItemRefs } from "../../../context/items/work/evidence.ts";
 import { runThread } from "../../../kernel/tools/scope.ts";
-import { requireReadable } from "../../../auth/visibility.ts";
+import { requireReadable } from "../../../kernel/identity/visibility.ts";
 import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
 import { resolveSource, studyIdLabel } from "../../../context/sources/tools/resolve.ts";
 

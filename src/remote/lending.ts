@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../core/users.ts";
@@ -335,7 +335,7 @@ export async function endLend(app: App, lend: Lend, why: string) {
   patchAskContext(app, lend.askId, { endedAt: now(), endedWhy: why });
   audit(app, lend.lender, "browser.lend.end", lend.profile, { lendId: lend.id, runId: lend.runId, borrower: lend.borrower, mode: lend.mode, why, minutes, allowed: lend.allowed, denied: lend.denied });
   addRunEvent(app, lend.runId, "status", { text: `借用的浏览器资料「${lend.profile}」已收回（${why}）`, lendId: lend.id });
-  const { notify } = await import("../core/notify.ts");
+  const { notify } = await import("../kernel/asks/notify.ts");
   try {
     notify(app, { userId: lend.lender, title: `借出结束：${borrower}借的浏览器资料「${lend.profile}」已收回`,
       body: `${borrower}的一次运行借了约 ${minutes} 分钟（${MODE_LABEL[lend.mode]}），${counts}。${why}。`, link: `#/runs/${lend.runId}`, urgency: "silent" });
@@ -365,7 +365,7 @@ export function voidLendsAfterRestart(app: App) {
     if (r.lendId && lends.has(r.lendId)) continue;
     patchAskContext(app, r.id, { endedAt: now(), endedWhy: "服务重启" });
     audit(app, r.user_id, "browser.lend.end", r.profile, { askId: r.id, runId: r.run_id, borrower: r.borrower, why: "服务重启" });
-    void import("../core/notify.ts").then(({ notify }) => notify(app, { userId: r.user_id, urgency: "silent",
+    void import("../kernel/asks/notify.ts").then(({ notify }) => notify(app, { userId: r.user_id, urgency: "silent",
       title: `借出结束：浏览器资料「${r.profile}」已收回`, body: `omem 重启了，借给${nameForOthers(app, r.borrower)}那次运行的借用已作废。` })).catch(() => {});
   }
 }

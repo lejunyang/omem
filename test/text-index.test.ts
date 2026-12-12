@@ -5,7 +5,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { sqliteTestApp } from "./helpers.ts";
 import { all, exec, run, tx } from "../src/core/db.ts";
 import { createSpace, spaceDir } from "../src/core/spaces.ts";
-import { mergeLibrary } from "../src/core/pull.ts";
+import { mergeLibrary } from "../src/kernel/peers/pull.ts";
 import { upsertSource, deleteSource, purgeSource, purgeSources, reindexSource } from "../src/context/sources/store.ts";
 import { mergeSources } from "../src/context/sources/links/duplicates.ts";
 import { writePage, replacePageAsks, deletePage, movePages, syncWiki } from "../src/context/wiki/store.ts";

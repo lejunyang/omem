@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { allProfiles } from "../../core/config.ts";
-import { findPeer, listPeers, peerFetch } from "../../core/peers.ts";
+import { findPeer, listPeers, peerFetch } from "../../kernel/peers/peers.ts";
 import { HttpError } from "../../core/util.ts";
 import type { WorkInventory } from "./peer-work.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";

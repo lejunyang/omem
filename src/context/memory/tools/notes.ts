@@ -5,7 +5,7 @@ import { writeSpace, canRead, inScope, space } from "../../../kernel/tools/scope
 import { logRejection, formatProblems, similarMemories, checkMemory, markReviewed } from "../quality.ts";
 import { HttpError, truncate, now } from "../../../core/util.ts";
 import { normalizeFolder, folderProblems, ensureFolder, moveMemories, folderTreeText, relocateFolder, removeFolder } from "../folders.ts";
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
 import { remember, getMemory, supersede, retract } from "../store.ts";
 import { relatedIds } from "../../../core/spaces.ts";

@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { configSchema } from "../src/core/config.ts";
-import { inQuietHours, laterSlot } from "../src/core/notify.ts";
+import { inQuietHours, laterSlot } from "../src/kernel/asks/notify.ts";
 import { systemZone, validZone, zoneMidnight, zonedParts } from "../src/core/util.ts";
 import { dayKey, fromWallDate, setTimeZone, toWallDate } from "../web/src/lib/time.ts";
 import { testApp } from "./helpers.ts";

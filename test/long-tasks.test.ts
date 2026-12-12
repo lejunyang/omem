@@ -6,7 +6,7 @@ import { reportSchema } from "../src/loops/supervise/supervisor-schema.ts";
 import { createThread, getThread, resolveThread, setChatSettings, updateThread } from "../src/kernel/agent/session/threads.ts";
 import type { App } from "../src/core/app.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { mergeLibrary } from "../src/core/pull.ts";
+import { mergeLibrary } from "../src/kernel/peers/pull.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { dueItems, itemExpiry } from "../src/context/items/changes/expiry.ts";

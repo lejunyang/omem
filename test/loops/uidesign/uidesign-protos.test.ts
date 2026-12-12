@@ -18,7 +18,7 @@ import { run } from "../../../src/core/db.ts";
 import { createSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
-import { loadPlugins } from "../../../src/plugins/registry.ts";
+import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { setLintSpecForTests } from "../../../src/loops/uidesign/lint.ts";
 import { briefArgs, getBrief, listBriefs, submitBrief } from "../../../src/loops/uidesign/briefs.ts";

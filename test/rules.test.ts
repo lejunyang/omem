@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { saveAgentSpec } from "../src/kernel/agent/prompt/specs.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { listNotifications } from "../src/core/notify.ts";
+import { listNotifications } from "../src/kernel/asks/notify.ts";
 import { describe as describeCond, evaluate, eventReader } from "../src/loops/rules/conditions.ts";
 import { setLarkClient } from "../src/channels/lark-send.ts";
 import { issueToolToken, toolContextForToken } from "../src/agents/tools.ts";

@@ -5,7 +5,7 @@ import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
 import { hashOf, passageOf, quoteOf, locate } from "../links/anchor.ts";
 import { catalog, catalogSourceChanged, nodePath, ROW_SQL, sourcesUnder, type Catalog, type CatalogRow } from "../catalog.ts";
-import { timed } from "../../../core/loop-monitor.ts";
+import { timed } from "../../../kernel/base/diagnostics/loop-monitor.ts";
 import type { UpsertInput } from "../store.ts";
 
 /**

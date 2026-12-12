@@ -1,7 +1,7 @@
 import { createWorkerAsk } from "../../supervise/supervisor-code.ts";
 import type { ViewComponent } from "../../../kernel/asks/ui-blocks.ts";
 import type { App } from "../../../core/app.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { one } from "../../../core/db.ts";
 import { truncate } from "../../../core/util.ts";
 import { createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";

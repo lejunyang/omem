@@ -74,7 +74,7 @@ export function registerAccessTools() {
       const by = ctx.actor === "user" ? "owner" : "agent";
       if (a.decline) {
         if (!a.note?.trim()) throw new HttpError(400, "写一句 note 说明为什么无关");
-        const { declineRelation } = await import("../../core/space-candidates.ts");
+        const { declineRelation } = await import("../identity/space-candidates.ts");
         const kinds = declineRelation(ctx.app, a.a, a.b, a.note.trim());
         return `已记下 ${a.a} 与 ${a.b} 无关（${kinds.length ? `依据 ${kinds.length} 类` : "没有候选依据"}）；只有出现新的一类依据才会再列为候选。`;
       }

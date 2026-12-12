@@ -4,8 +4,8 @@ import { createRun } from "../src/kernel/agent/run/runs.ts";
 import { runRole } from "../src/kernel/agent/run/runner.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, run } from "../src/core/db.ts";
-import { applyVerdicts, healthReport, judgeRunSetup } from "../src/core/health.ts";
-import { NO_BACKEND_BAD, recentSetupFaults, RunSetupError, runSetupFault } from "../src/core/run-setup.ts";
+import { applyVerdicts, healthReport, judgeRunSetup } from "../src/kernel/base/diagnostics/health.ts";
+import { NO_BACKEND_BAD, recentSetupFaults, RunSetupError, runSetupFault } from "../src/kernel/runs/run-setup.ts";
 
 let app: ReturnType<typeof testApp>;
 beforeEach(() => { app = testApp(); });

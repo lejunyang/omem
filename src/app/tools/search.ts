@@ -5,7 +5,7 @@ import { codeVersions, codeVersion } from "../../context/sources/code/code-index
 import { type HitType, type SearchOptions, search } from "../../context/search/search.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
-import { hitFilter, visibleHits, requireReadable, readableSourceIds, hiddenSourceIds } from "../../auth/visibility.ts";
+import { hitFilter, visibleHits, requireReadable, readableSourceIds, hiddenSourceIds } from "../../kernel/identity/visibility.ts";
 import { OWNER } from "../../core/users.ts";
 import {
   cached, filterHits, visibleMemories, sourceRows, sourceHidden, TIME_CUT_KINDS, visibleLines, memoryWhere,
@@ -13,7 +13,7 @@ import {
 } from "../../loops/improve/replay-view.ts";
 import { def } from "../../kernel/tools/registry.ts";
 import { space, canRead } from "../../kernel/tools/scope.ts";
-import { readerSources, readerAccess, readerAccessNow } from "../../auth/chat-readers.ts";
+import { readerSources, readerAccess, readerAccessNow } from "../../kernel/identity/chat-readers.ts";
 import { sourceText, getSource, readSource, listSources } from "../../context/sources/store.ts";
 import { terms } from "../../context/search/tokenize.ts";
 import { recordSearch, recordSearchOpen } from "../../context/search/search-log.ts";
@@ -23,13 +23,13 @@ import { truncate, HttpError, localStamp } from "../../core/util.ts";
 import { branchSpaces, runOverlays } from "../../loops/coding/tools/search.ts";
 import { spacesFor, readerOf, ownProfile } from "../../kernel/tools/turn.ts";
 import { one, all } from "../../core/db.ts";
-import { storedPath } from "../../core/stored-files.ts";
+import { storedPath } from "../../kernel/db/stored-files.ts";
 import {
   asCitedText, studyIdLabel, larkMessageSource, resolveSource, evidencePath, renderMessageSource,
   renderMemorySource, noteRead, fmtLines,
 } from "../../context/sources/tools/resolve.ts";
 import { runVisibleFile } from "../../kernel/tools/files.ts";
-import { type Capability, spacesWithCapability } from "../../auth/capabilities.ts";
+import { type Capability, spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import { catalogListing } from "../../context/sources/tools/catalog.ts";
 import { normalizeFolder } from "../../context/memory/folders.ts";
 import { getMemory, listMemories, memoryHistory } from "../../context/memory/store.ts";
@@ -258,7 +258,7 @@ export function registerSourceSearchTools() {
       const noteText_ = notes.length ? `\n标注（以标注为准，不要引用已过时、有误或不检索的段落作为现状）：\n${notes.map((n) => `- #${n.id} ${noteText(n)}${n.by === "owner" ? "（本人）" : n.status === "confirmed" ? "（本人确认）" : ""}`).join("\n")}` : "";
       const version = s.kind === "code" || s.kind === "doc" ? codeVersion(ctx.app, s.spaceId) : null;
       // A chat: which of these messages some path already handled, and what each became (core/handling.ts). Not for a guest.
-      const handled = s.kind === "chat" && ctx.role !== "guest" && !view ? (await import("../../core/handling.ts")).handlingOfLines(ctx.app, s.id, r.lineStart, r.lineEnd) : "";
+      const handled = s.kind === "chat" && ctx.role !== "guest" && !view ? (await import("../../kernel/runs/handling.ts")).handlingOfLines(ctx.app, s.id, r.lineStart, r.lineEnd) : "";
       const handledText = handled ? `\n已经有人处理过的消息（谁接手了、记成了什么、谁让开了；回复的只有一个）：\n${handled}` : "";
       return `材料 ${s.id} · ${s.spaceId}:${s.uri} · ${s.kind} · 共 ${s.lines} 行 · 更新于 ${s.updatedAt.slice(0, 10)}${level}${version ? `\n代码来自：${version}` : ""}${file}${warn}${replayNote}${noteText_}${handledText}\n引用格式：[${s.uri}:${r.lineStart}-${r.lineEnd}](src:${s.id}#L${r.lineStart}-L${r.lineEnd})\n\n${fmtLines(r.text, r.lineStart)}${more}`;
     },

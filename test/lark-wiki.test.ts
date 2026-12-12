@@ -352,7 +352,7 @@ describe("feishu docs written as the owner", () => {
 
   it("for a colleague's doc, sends them a link once and then adds the bot as an editor with their grant", async () => {
     await import("../src/auth/lark-user.ts");
-    const { storeConnection } = await import("../src/auth/vault.ts");
+    const { storeConnection } = await import("../src/kernel/identity/vault.ts");
     const { addMessage } = await import("../src/kernel/agent/session/threads.ts");
     const app = testApp();
     app.config.approvals.waitSeconds = 0;

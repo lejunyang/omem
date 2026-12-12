@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, expect, it, vi } from "vitest";
 import { pgMode, testApp } from "./helpers.ts";
 import { postgresPlan } from "./db-backends.ts";
-import { setKey } from "../src/core/ai-keys.ts";
+import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
@@ -14,8 +14,8 @@ import { remember } from "../src/context/memory/store.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { all, run } from "../src/core/db.ts";
 
-import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
-import { manifestSchema } from "../src/plugins/registry.ts";
+import { registerProcessHooks } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { manifestSchema } from "../src/kernel/modules/plugins/registry.ts";
 
 const close: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn(); resetEmbedder(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });

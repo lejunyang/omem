@@ -1,14 +1,14 @@
-import { outcomeBreakdown } from "../../core/notify-outcome.ts";
+import { outcomeBreakdown } from "../../kernel/asks/notify-outcome.ts";
 import { approvalStreak, rungOf } from "../../kernel/asks/approval-ladder.ts";
 import { toolAlwaysApproves } from "../../agents/tools.ts";
-import { addIgnoreRule } from "../../core/notify-lessons.ts";
+import { addIgnoreRule } from "../../kernel/asks/notify-lessons.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { outletSettings } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
-import { canReadRun } from "../../auth/permissions.ts";
+import { canReadRun } from "../../kernel/identity/permissions.ts";
 import { OWNER, userName } from "../../core/users.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -109,17 +109,17 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
 
   server.get("/api/approvals/ladder", async () => [...new Set([...app.config.approvals.tools, ...(app.config.approvals.report ?? [])])].map((tool) => ({ tool, rung: toolAlwaysApproves(tool) ? "ask" : rungOf(app, tool), streak: approvalStreak(app, tool) })));
   server.get("/api/notify/outlets", async req => {
-    const { listOutlets } = await import("../../plugins/notifier.ts");
+    const { listOutlets } = await import("../../kernel/modules/plugins/services/notifier.ts");
     const { user } = q(z.object({ user: z.string().min(1).optional() }), req.query);
     return { outlets: await listOutlets(app, who(req), user) };
   });
   server.put("/api/notify/outlets", async req => {
     const b = q(z.object({ userId: z.string().optional(), outlets: outletSettings }).strict(), req.body);
-    const { setOutlets } = await import("../../plugins/notifier.ts");
+    const { setOutlets } = await import("../../kernel/modules/plugins/services/notifier.ts");
     return setOutlets(app, who(req), b);
   });
   server.post("/api/notify/outlets/:id/test", async req => {
-    const { testOutlet } = await import("../../plugins/notifier.ts");
+    const { testOutlet } = await import("../../kernel/modules/plugins/services/notifier.ts");
     return testOutlet(app, (req.params as {id:string}).id, who(req));
   });
   server.get("/api/notifications/outcomes", async (req) => {

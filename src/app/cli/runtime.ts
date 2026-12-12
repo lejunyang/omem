@@ -24,7 +24,7 @@ export function cliRuntime(program: Command) {
   let closeImportFormats: (() => void) | undefined;
   program.hook("postAction", () => closeImportFormats?.());
   async function loadImportFormats(app: App) {
-    const { loadPlugins, forgetPlugin } = await import("../../plugins/registry.ts");
+    const { loadPlugins, forgetPlugin } = await import("../../kernel/modules/plugins/registry.ts");
     const plugins = await loadPlugins(app, undefined, manifest => manifest.permissions.sourceParser);
     closeImportFormats = () => {
       for (const plugin of plugins) if (plugin.source === "data") forgetPlugin(plugin.manifest.id);

@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { run } from "../../core/db.ts";
-import { inQuietHours } from "../../core/notify.ts";
+import { inQuietHours } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { zonedParts } from "../../core/util.ts";
 

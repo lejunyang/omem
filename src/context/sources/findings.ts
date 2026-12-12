@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
-import { requireReadable, sourceVisible } from "../../auth/visibility.ts";
+import { requireReadable, sourceVisible } from "../../kernel/identity/visibility.ts";
 import { itemAccess } from "../items/access.ts";
 import { validateItemRefs } from "../items/work/evidence.ts";
 import { findItem } from "../items/store.ts";

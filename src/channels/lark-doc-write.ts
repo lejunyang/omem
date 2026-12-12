@@ -2,9 +2,9 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { App } from "../core/app.ts";
-import { LARK_DOC_READ_SCOPE, LARK_LEGACY_DOC_SCOPE, LARK_LEGACY_WIKI_SCOPE, LARK_WIKI_COPY_SCOPE, LARK_WIKI_NODE_READ, LARK_WIKI_SPACE_READ } from "../auth/features.ts";
-import { needConnection } from "../auth/connect-wait.ts";
-import { findConnection } from "../auth/vault.ts";
+import { LARK_DOC_READ_SCOPE, LARK_LEGACY_DOC_SCOPE, LARK_LEGACY_WIKI_SCOPE, LARK_WIKI_COPY_SCOPE, LARK_WIKI_NODE_READ, LARK_WIKI_SPACE_READ } from "../kernel/identity/features.ts";
+import { needConnection } from "../kernel/identity/connections/connect-wait.ts";
+import { findConnection } from "../kernel/identity/vault.ts";
 import { one } from "../core/db.ts";
 import { HttpError } from "../core/util.ts";
 import { actingOpenId, asOwner } from "./lark-auth.ts";

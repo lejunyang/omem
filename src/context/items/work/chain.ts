@@ -1,4 +1,4 @@
-import { can, runAudience } from "../../../auth/permissions.ts";
+import { can, runAudience } from "../../../kernel/identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";

@@ -1,17 +1,17 @@
-import { spacesWithCapability } from "../../../auth/capabilities.ts";
+import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { LEVELS, setNodeLevel, sourceNotes } from "../intake/attention.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
-import { hiddenSourceIds, sourceReadable } from "../../../auth/visibility.ts";
-import { can } from "../../../auth/permissions.ts";
-import { readerAccessNow } from "../../../auth/chat-readers.ts";
+import { hiddenSourceIds, sourceReadable } from "../../../kernel/identity/visibility.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { readerAccessNow } from "../../../kernel/identity/chat-readers.ts";
 import { canWrite, OWNER, scopeFor } from "../../../core/users.ts";
 import { getSource, listSourcePaths, readSource, resolveSourceUris, sourceOutline } from "../store.ts";
 import { anchorsOf, anchorSummary, citeView, holderCiteList } from "../links/cite-anchors.ts";
-import { parserList } from "../../../plugins/formats.ts";
+import { parserList } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { q, who, ownerOnly, formatScope } from "../../../kernel/http/request.ts";
 
 export function registerSourceReadRoutes(server: FastifyInstance, app: App) {

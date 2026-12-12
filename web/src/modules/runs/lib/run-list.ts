@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { idQuery } from "../../../../../src/core/id-query";
+import { idQuery } from "../../../../../src/kernel/base/id-query";
 import { useRoute, useRouter } from "vue-router";
 import { get, onServerEvent, onServerResync, post, type Run, type RunEvent } from "../../../api";
 import { pageParam } from "../../../lib/route";

@@ -6,14 +6,14 @@ import { testApp } from "./helpers.ts";
 import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { now } from "../src/core/util.ts";
-import { addPeer, invite } from "../src/core/peers.ts";
+import { addPeer, invite } from "../src/kernel/peers/peers.ts";
 import { saveConfig } from "../src/core/config.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { createRun, setRunOutput, addRunEvent } from "../src/kernel/agent/run/runs.ts";
 import { readBoard, pollBoardPeers } from "../src/context/work/work-board.ts";
-import { closeAcpServing } from "../src/core/peer-acp.ts";
+import { closeAcpServing } from "../src/kernel/peers/peer-acp.ts";
 import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 
 const apps: App[] = [], servers: FastifyInstance[] = [];

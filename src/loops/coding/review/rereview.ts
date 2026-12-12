@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { citeFinding } from "../../../context/sources/links/cite-anchors.ts";
 import { offerReviewResolve, reviewResolutionChanged } from "./review-sync.ts";
-import { findingEvent } from "../../../plugins/event-store.ts";
+import { findingEvent } from "../../../kernel/modules/plugins/hooks/event-store.ts";
 import { all, one, run as exec, withinTx } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";

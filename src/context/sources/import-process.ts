@@ -3,8 +3,8 @@ import { fileURLToPath } from "node:url";
 import { setImmediate } from "node:timers/promises";
 import type { App, AppEvent } from "../../core/app.ts";
 import { vectorIndex } from "../search/vectors/vectors.ts";
-import { fileParsers } from "../../plugins/formats.ts";
-import type { ParserInput } from "../../plugins/types.ts";
+import { fileParsers } from "../../kernel/modules/plugins/catalog/formats.ts";
+import type { ParserInput } from "../../kernel/modules/plugins/types.ts";
 import type { ImportReport } from "./import.ts";
 
 export type ImportJob = { user?: string } & ({ kind: "sync"; spaceId: string } | { kind: "directory"; spaceId: string; dir: string });

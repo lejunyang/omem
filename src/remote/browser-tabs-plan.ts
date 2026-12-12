@@ -4,7 +4,7 @@ import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
 import { OWNER, personalSpaceId } from "../core/users.ts";
 import { HttpError } from "../core/util.ts";
-import { audit } from "../auth/permissions.ts";
+import { audit } from "../kernel/identity/permissions.ts";
 import { createRun, getRun, runsInLane, setRunOutput, stopRequested, stopRun, type RunContext } from "../kernel/agent/run/runs.ts";
 import { quickRoleAI } from "../kernel/agent/backends/quick-role-ai.ts";
 import type { ToolContext } from "../kernel/tools/context.ts";

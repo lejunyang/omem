@@ -4,11 +4,11 @@ import { upsertItem } from "../src/context/items/store.ts";
 import { createRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { recordPrior, settleRereview } from "../src/loops/coding/review/rereview.ts";
 import { setFindingDecision } from "../src/loops/coding/review/review-fix.ts";
-import { deliverPluginEvents } from "../src/plugins/event-delivery.ts";
-import { replayPluginEvent, replaceSubscriptions } from "../src/plugins/event-store.ts";
-import { manifestSchema } from "../src/plugins/registry.ts";
-import { registerProcessHooks } from "../src/plugins/process-hooks.ts";
-import type { PluginEventV1, Subscription } from "../src/plugins/types.ts";
+import { deliverPluginEvents } from "../src/kernel/modules/plugins/hooks/event-delivery.ts";
+import { replayPluginEvent, replaceSubscriptions } from "../src/kernel/modules/plugins/hooks/event-store.ts";
+import { manifestSchema } from "../src/kernel/modules/plugins/registry.ts";
+import { registerProcessHooks } from "../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import type { PluginEventV1, Subscription } from "../src/kernel/modules/plugins/types.ts";
 import { testApp } from "./helpers.ts";
 
 function setup(events: Subscription["events"], handle: Subscription["handle"]) {

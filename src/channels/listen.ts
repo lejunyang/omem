@@ -5,7 +5,7 @@ import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, H
 import type { App } from "../core/app.ts";
 import { all, one, run, withinTx } from "../core/db.ts";
 import { HttpError, json, newId, now } from "../core/util.ts";
-import { captureSpace } from "../core/capture-space.ts";
+import { captureSpace } from "../kernel/identity/capture-space.ts";
 import { findUser, OWNER, personalSpaceId } from "../core/users.ts";
 import { addMessage, chatSettings, createThread, findThread, setChatSettings, updateThread, type WatchBrief, type WatchRule } from "../kernel/agent/session/threads.ts";
 import { findAgentSpec } from "../kernel/agent/prompt/specs.ts";
@@ -485,7 +485,7 @@ export function releaseAdopted(app: App, at = Date.now()) {
 export async function expireContexts(app: App, at = now()) {
   const due = listContexts(app).filter((c) => c.status === "active" && c.expiresAt && c.expiresAt <= at);
   if (!due.length) return 0;
-  const { notify } = await import("../core/notify.ts");
+  const { notify } = await import("../kernel/asks/notify.ts");
   const { localStamp } = await import("../core/util.ts");
   for (const c of due) {
     if (c.kind === "situation") await (await import("../loops/situations/settings.ts")).saveSituation(app, c.userId, { id: c.id, status: "paused" });

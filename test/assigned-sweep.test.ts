@@ -7,8 +7,8 @@ import { readSkill, seedBuiltinSkills } from "../src/kernel/agent/prompt/specs.t
 import { ASSIGNED_SWEEP_RULE, assignedInput, notifyAssignedSweep, syncAssigned } from "../src/context/items/members/assigned-sweep.ts";
 import { buildToday } from "../src/context/items/today.ts";
 import { getItem, itemEvents, listItems } from "../src/context/items/store.ts";
-import { listNotifications } from "../src/core/notify.ts";
-import { nextRuns } from "../src/core/scheduler.ts";
+import { listNotifications } from "../src/kernel/asks/notify.ts";
+import { nextRuns } from "../src/kernel/runs/scheduler.ts";
 import { deleteRule, getRule, saveRule } from "../src/loops/rules/store.ts";
 import { testApp } from "./helpers.ts";
 

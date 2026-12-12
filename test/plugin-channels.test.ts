@@ -7,10 +7,10 @@ import { readyHome } from "./helpers.ts";
 import { releaseAll } from "../src/kernel/agent/session/sessions.ts";
 import { deliverToThread } from "../src/kernel/agent/session/inbox.ts";
 import { one } from "../src/core/db.ts";
-import { notify } from "../src/core/notify.ts";
+import { notify } from "../src/kernel/asks/notify.ts";
 import { createUser, linkIdentity, resolveIdentity } from "../src/core/users.ts";
-import { describePlugin, forgetPlugin, getPlugin, reloadPlugin, setPluginEnabled, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
-import { savePluginSettings } from "../src/plugins/settings.ts";
+import { describePlugin, forgetPlugin, getPlugin, reloadPlugin, setPluginEnabled, trustPlugin, untrustPlugin } from "../src/kernel/modules/plugins/registry.ts";
+import { savePluginSettings } from "../src/kernel/modules/plugins/settings.ts";
 import { getRun } from "../src/kernel/agent/run/runs.ts";
 
 type Fixture = { receive: (m: Record<string, unknown>) => Promise<void>; sent: { to: { chatId: string; topicId?: string }; text: string }[]; fail: boolean; closed?: number };

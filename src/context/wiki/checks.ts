@@ -8,7 +8,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { headCommit } from "../../core/git.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
-import { can } from "../../auth/permissions.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
 import { extractCites, extractLinks, folderOf, listPages, resolveSlug, resolveSourceRef } from "./store.ts";
 

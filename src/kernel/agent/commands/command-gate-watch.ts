@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { promisify } from "node:util";
 import type { App, AppEvent } from "../../../core/app.ts";
 import { withAgentPath } from "../../../core/tools.ts";
-import { applyVerdicts } from "../../../core/health.ts";
+import { applyVerdicts } from "../../base/diagnostics/health.ts";
 import { one } from "../../../core/db.ts";
 import { allProfiles } from "../../../core/config.ts";
 import { addRunEvent } from "../run/runs.ts";

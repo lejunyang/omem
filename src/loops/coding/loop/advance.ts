@@ -3,7 +3,7 @@ import { workBudgetStop, longTaskForRun, signalCodeWork } from "../../supervise/
 import type { App } from "../../../core/app.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
 import { all, one, run } from "../../../core/db.ts";
-import { notify } from "../../../core/notify.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { cancelAsk, createAsk, registerAskHandler, releaseAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";

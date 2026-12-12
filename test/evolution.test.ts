@@ -8,7 +8,7 @@ import { renderMessages } from "../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { run } from "../src/core/db.ts";
-import { addIgnoreRule, listIgnoreRules } from "../src/core/notify-lessons.ts";
+import { addIgnoreRule, listIgnoreRules } from "../src/kernel/asks/notify-lessons.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { newId, now } from "../src/core/util.ts";
 import { startServer } from "../src/app/http/server.ts";

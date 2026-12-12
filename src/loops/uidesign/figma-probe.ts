@@ -32,7 +32,7 @@ export function parseFigmaRef(ref: string): { file: string; node: string } | nul
 
 /** Read one node as a probe (source `figma`), as `userId` with their Figma connection. */
 export async function readFigmaProbe(app: App, userId: string, file: string, node: string, depth = DEPTH): Promise<Probe> {
-  const { pluginConnectionFor } = await import("../../auth/connection-sharing.ts");
+  const { pluginConnectionFor } = await import("../../kernel/identity/connections/connection-sharing.ts");
   const c = await pluginConnectionFor(app, userId, PROVIDER);
   if (!c) throw new HttpError(400, "还没有连接 Figma（也没有人把连接共享给你）：在账号页连接 Figma 后再用 Figma 节点作基准");
   if (c.features && !c.features.includes("design")) throw new HttpError(403, "Figma 的连接没有打开“读设计稿”：在账号页给 Figma 打开它，再用 Figma 节点作基准");

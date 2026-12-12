@@ -4,7 +4,7 @@ import { basename, extname, join } from "node:path";
 import type { App } from "../core/app.ts";
 import { all, one, run, tx } from "../core/db.ts";
 import { json } from "../core/util.ts";
-import { hasStoredFile } from "../core/stored-files.ts";
+import { hasStoredFile } from "../kernel/db/stored-files.ts";
 import { importFile, keepOriginal, needsDocumentConversion } from "../context/sources/import.ts";
 import { resourceKeys } from "./lark-resource-keys.ts";
 import { queueResourceParsing } from "./lark-resource-parse.ts";
@@ -572,7 +572,7 @@ export function fillResourcesInBackground(app: App, chatIds?: string[], notifyCo
   if (!total) return { started: false, reason: "没有缺图片或附件的消息" };
   void fillResources(app, chatIds)
     .then(async (p) => {
-      const { notify } = await import("../core/notify.ts");
+      const { notify } = await import("../kernel/asks/notify.ts");
       notify(app, { title: `飞书图片和附件补拉完成：${p.fetched}/${p.total}`, body: p.failed ? `${p.failed} 个读不到（多半是已过期、被撤回或没有权限）。` : "全部补齐。", ...(notifyConversationId ? { larkConversationId: notifyConversationId } : { urgency: "later" as const }) });
     })
     .catch((e) => console.warn("[omem] 补拉飞书图片和附件失败：", (e as Error).message));

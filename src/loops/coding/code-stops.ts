@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { one, run as exec } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { createAsk, registerAskHandler, setAskResult } from "../../kernel/asks/asks.ts";
 import { HttpError, json, localStamp, truncate, webLink } from "../../core/util.ts";

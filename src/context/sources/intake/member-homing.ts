@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { can } from "../../../auth/permissions.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { OWNER, findUser } from "../../../core/users.ts";
 import { json, now } from "../../../core/util.ts";

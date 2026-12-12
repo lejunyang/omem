@@ -139,8 +139,8 @@ type Hit = { id: string; chat: string; sender: string; kind: string; content: st
  */
 async function visibleCopies(app: App, userId: string, messageId: string) {
   const { accessibleSpaces } = await import("../../core/users.ts");
-  const { othersPersonal } = await import("../../auth/permissions.ts");
-  const { sourceVisible } = await import("../../auth/visibility.ts");
+  const { othersPersonal } = await import("../../kernel/identity/permissions.ts");
+  const { sourceVisible } = await import("../../kernel/identity/visibility.ts");
   const allowed = accessibleSpaces(app, userId);
   const copies = all<{ id: string; space_id: string; uri: string }>(app.db, `select s.id,s.space_id,s.uri from sources s
     where s.deleted_at is null and s.kind='chat' and (s.id in (select source_id from lark_message_lines where message_id=?)

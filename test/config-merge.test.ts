@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { configSchema, loadConfig, mergeConfig, saveConfig } from "../src/core/config.ts";
 import { groupItems } from "../src/kernel/agent/prompt/ai-policy.ts";
-import { settingsPatch } from "../src/auth/settings-sections.ts";
+import { settingsPatch } from "../src/kernel/identity/settings-sections.ts";
 
 it("merges only what changed since loading", () => {
   const base = { a: 1, b: { c: 2, d: [1] }, e: { f: 1 } };

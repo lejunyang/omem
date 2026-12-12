@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir, networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { ensureSelfSigned } from "../src/server/secure.ts";
+import { ensureSelfSigned } from "../src/kernel/http/secure.ts";
 import { networkRequest } from "../src/kernel/agent/egress/network-request.ts";
 
 const cleanups: (() => void | Promise<unknown>)[] = [];

@@ -1,19 +1,19 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { forgetPlugin, loadPlugins } from "../src/plugins/registry.ts";
+import { forgetPlugin, loadPlugins } from "../src/kernel/modules/plugins/registry.ts";
 import { expect, it } from "vitest";
 import { testApp } from "./helpers.ts";
 import { upsertSource } from "../src/context/sources/store.ts";
 import { addMember, createApiToken, createUser } from "../src/core/users.ts";
 import { createSpace } from "../src/core/spaces.ts";
-import { savePeers } from "../src/core/peers.ts";
+import { savePeers } from "../src/kernel/peers/peers.ts";
 import { remember } from "../src/context/memory/store.ts";
 import { roleSourceText, saveRoleOverride } from "../src/kernel/agent/prompt/builtin-roles.ts";
 import { createProposal } from "../src/kernel/proposals/proposals.ts";
-import { saveRole } from "../src/auth/permissions.ts";
+import { saveRole } from "../src/kernel/identity/permissions.ts";
 import { configSchema } from "../src/core/config.ts";
-import { ROUTE_RULES } from "../src/auth/routes.ts";
-import { ownerControls, ownerSettings, settingSections } from "../src/auth/settings-sections.ts";
+import { ROUTE_RULES } from "../src/kernel/identity/routes.ts";
+import { ownerControls, ownerSettings, settingSections } from "../src/kernel/identity/settings-sections.ts";
 import { startServer } from "../src/app/http/server.ts";
 
 it("maps every schema key including optional settings, and reserves identity and host controls", () => {

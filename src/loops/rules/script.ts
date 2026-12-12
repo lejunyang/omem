@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
-import { notify, notifyRecurring } from "../../core/notify.ts";
+import { notify, notifyRecurring } from "../../kernel/asks/notify.ts";
 import { ruleFailureCause } from "./failure.ts";
 import { OWNER } from "../../core/users.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError, truncate } from "../../core/util.ts";

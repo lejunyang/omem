@@ -1,9 +1,9 @@
-import { decideScene, decideSceneMany, type SceneResult } from "../../core/decision-log.ts";
-import { outcomeLine, outcomeStats } from "../../core/notify-outcome.ts";
+import { decideScene, decideSceneMany, type SceneResult } from "../../kernel/asks/decision-log.ts";
+import { outcomeLine, outcomeStats } from "../../kernel/asks/notify-outcome.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { decide, decisionReady, type DecisionResult } from "../../core/decision.ts";
-import { listIgnoreRules } from "../../core/notify-lessons.ts";
+import { decide, decisionReady, type DecisionResult } from "../../kernel/asks/decision.ts";
+import { listIgnoreRules } from "../../kernel/asks/notify-lessons.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { truncate } from "../../core/util.ts";

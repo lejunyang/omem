@@ -1,11 +1,11 @@
 import type { App } from "../core/app.ts";
 import { allProfiles } from "../core/config.ts";
 import { one, run } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
+import { notify } from "../kernel/asks/notify.ts";
 import { activeUser, listUsers, OWNER } from "../core/users.ts";
-import { connectLink } from "../auth/connect-wait.ts";
-import { audit } from "../auth/permissions.ts";
-import { findConnection } from "../auth/vault.ts";
+import { connectLink } from "../kernel/identity/connections/connect-wait.ts";
+import { audit } from "../kernel/identity/permissions.ts";
+import { findConnection } from "../kernel/identity/vault.ts";
 import { doubaoTokenSource } from "./doubao-auth.ts";
 
 /** One reminder per person per week at most, however often the owner presses the button. */

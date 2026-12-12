@@ -16,11 +16,11 @@
  */
 import { cleanAsks } from "../search/asks.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
-import { kindBrief } from "../../plugins/formats.ts";
-import { modelDisplayName } from "../../core/ai-keys.ts";
+import { kindBrief } from "../../kernel/modules/plugins/catalog/formats.ts";
+import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../../core/notify.ts";
+import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { json, newId, now, truncate } from "../../core/util.ts";

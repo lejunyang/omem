@@ -1,6 +1,6 @@
 import { redactUrl } from "./redact.ts";
 import { z } from "zod";
-import { jsonPathPattern } from "../core/json-path.ts";
+import { jsonPathPattern } from "../kernel/base/json-path.ts";
 
 export const LOGIN_STATE_CAPABILITY = "bridge-v1:login-state";
 const key = z.string().min(1).max(256);

@@ -9,8 +9,8 @@ import { closeDueSituations, endSituationSignal, finishSituation, listSituations
 import type { RuleEvent } from "../src/loops/rules/types.ts";
 
 vi.mock("../src/kernel/agent/session/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
-vi.mock("../src/core/decision.ts", () => ({ decide: vi.fn() }));
-import { decide } from "../src/core/decision.ts";
+vi.mock("../src/kernel/asks/decision.ts", () => ({ decide: vi.fn() }));
+import { decide } from "../src/kernel/asks/decision.ts";
 
 afterEach(() => vi.clearAllMocks());
 const event = (id: string, chat = "oc_demo"): RuleEvent => ({ key: id, kind: "message", at: new Date().toISOString(), via: "test", chat: { id: chat, name: "项目 A", kind: "group" }, sender: { id: "ou_demo", kind: "user", name: "小王" }, message: { id, text: "新问题", type: "text", mentionsOwner: false, mentionsBot: false } });

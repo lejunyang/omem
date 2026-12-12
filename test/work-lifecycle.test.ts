@@ -21,7 +21,7 @@ import { nextOf, submitLineState } from "../src/context/items/work/lines.ts";
 import { setParent } from "../src/context/items/parent.ts";
 import { getItem, upsertItem } from "../src/context/items/store.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
-import type { Notification } from "../src/core/notify.ts";
+import type { Notification } from "../src/kernel/asks/notify.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
 

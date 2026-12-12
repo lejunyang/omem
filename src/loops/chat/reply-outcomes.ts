@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
-import { modelDisplayName } from "../../core/ai-keys.ts";
+import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import { all, one, run } from "../../core/db.ts";
-import { decide, decisionReady, type DecisionQuestion } from "../../core/decision.ts";
+import { decide, decisionReady, type DecisionQuestion } from "../../kernel/asks/decision.ts";
 import { OWNER, userName } from "../../core/users.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 

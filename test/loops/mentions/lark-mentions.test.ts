@@ -4,7 +4,7 @@ import { cancelRun, createRun, getRun, stopRun, waitForRun } from "../../../src/
 import type { AppEvent } from "../../../src/core/app.ts";
 import { toolContextForToken } from "../../../src/agents/tools.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { noteHandling as noteHandled } from "../../../src/core/handling.ts";
+import { noteHandling as noteHandled } from "../../../src/kernel/runs/handling.ts";
 import { OWNER } from "../../../src/core/users.ts";
 import { queueMention } from "../../../src/channels/lark-mentions.ts";
 import { handedToMentions, mentionDeniedTools, mentionTools, mentionUsage, type MentionInfo } from "../../../src/loops/mentions/mentions.ts";

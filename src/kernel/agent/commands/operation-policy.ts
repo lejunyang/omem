@@ -1,5 +1,5 @@
-import { field, jsonPathParts } from "../../../core/json-path.ts";
-export { field } from "../../../core/json-path.ts";
+import { field, jsonPathParts } from "../../base/json-path.ts";
+export { field } from "../../base/json-path.ts";
 import { createHash } from "node:crypto";
 import { Script, createContext } from "node:vm";
 import { isDeepStrictEqual } from "node:util";
@@ -9,7 +9,7 @@ import { OWNER } from "../../../core/users.ts";
 import { actingFor } from "../../../loops/rules/acting.ts";
 import { toolCommand } from "../../../core/tools.ts";
 import { egressSupport } from "../sandbox/sandbox.ts";
-import { audit } from "../../../auth/permissions.ts";
+import { audit } from "../../identity/permissions.ts";
 import type { ToolContext } from "../../tools/context.ts";
 
 export type HttpSource = NonNullable<Extract<OperationRule["match"], { kind: "http" }>["source"]>;

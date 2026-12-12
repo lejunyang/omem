@@ -1,4 +1,4 @@
-import { modelDisplayName } from "../../core/ai-keys.ts";
+import { modelDisplayName } from "./ai/ai-keys.ts";
 import type { AgentProfile } from "../../core/config.ts";
 import type { Execution } from "./execution.ts";
 import type { BackendCapabilities } from "./backends/capabilities.ts";
@@ -109,7 +109,7 @@ export type AgentRequest = {
   /** Provider queue budget (ms); 0/undefined = unlimited while queued. */
   queueTimeoutMs?: number;
   /** How the agent's requests wait in an API key's minute queue in omem's relay (an answer goes first and waits briefly); unset: background work. */
-  relay?: import("../../core/ai-relay-addr.ts").RelayOptions;
+  relay?: import("./ai/ai-relay-addr.ts").RelayOptions;
   /**
    * Which of the run's roles or checks this turn is, so an ACP turn may live on through a restart of
    * omem under an agent host and be taken back by the re-run (agents/hosted.ts). Set by the runner.

@@ -15,13 +15,13 @@ import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
 import { startServer } from "../src/app/http/server.ts";
 import { testApp } from "./helpers.ts";
-import { policySchema } from "../src/core/ai-policy-schema.ts";
+import { policySchema } from "../src/kernel/agent/ai/ai-policy-schema.ts";
 import { markOutOfQuota } from "../src/kernel/agent/backends/capacity.ts";
 import { createThread, addMessage, threadMessages } from "../src/kernel/agent/session/threads.ts";
 import { threadTurn, releaseAll } from "../src/kernel/agent/session/sessions.ts";
-import { forgetRelayClientsForTests } from "../src/core/ai-relay-addr.ts";
-import { setKey, useKeyHome } from "../src/core/ai-keys.ts";
-import { setRelayFetchForTests } from "../src/core/ai-relay.ts";
+import { forgetRelayClientsForTests } from "../src/kernel/agent/ai/ai-relay-addr.ts";
+import { setKey, useKeyHome } from "../src/kernel/agent/ai/ai-keys.ts";
+import { setRelayFetchForTests } from "../src/kernel/agent/ai/ai-relay.ts";
 
 it("takes back the original AI even after routing and quota changed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "omem-held-ai-"));

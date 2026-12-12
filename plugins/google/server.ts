@@ -1,4 +1,4 @@
-import type { PlatformDoc, PluginApi, PluginConnection } from "../../src/plugins/types.ts";
+import type { PlatformDoc, PluginApi, PluginConnection } from "../../src/kernel/modules/plugins/types.ts";
 
 /**
  * Google (docs/v2/connectors.md): Drive documents exported as text (Docs as Markdown, Sheets as CSV,

@@ -12,7 +12,7 @@ import { writeSpace, space, inScope } from "../../kernel/tools/scope.ts";
 import { type AgentWork, openWorkTopic, refreshWork, workInConversation, createAgentWork } from "../../context/work/agent-work.ts";
 import { replyAnchor } from "../../kernel/agent/host/home.ts";
 import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
-import { canReadRun, canAccessRun } from "../../auth/permissions.ts";
+import { canReadRun, canAccessRun } from "../../kernel/identity/permissions.ts";
 import { longTaskForRun } from "../../loops/supervise/supervisor-code.ts";
 import { def } from "../../kernel/tools/registry.ts";
 import { readAgentSpec, findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
@@ -373,7 +373,7 @@ export function registerDelegationTools() {
       if (at > 0) {
         if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的运行能请教别的 omem 的 Agent");
         const [agent, peer] = [a.name.slice(0, at), a.name.slice(at + 1)];
-        const { askPeerAgent } = await import("../../core/mesh.ts");
+        const { askPeerAgent } = await import("../../kernel/peers/mesh.ts");
         const r = await askPeerAgent(ctx.app, peer, agent, a.question, { runId: ctx.runId, asker: ctx.spec ?? "主助手" });
         return `${agent}@${peer} 的回答（对方的运行 ${r.remoteRun}）：
 

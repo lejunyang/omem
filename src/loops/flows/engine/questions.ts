@@ -2,7 +2,7 @@ import type { LongTask } from "../../supervise/long-tasks.ts";
 import { studyGate, isTrials, isFixes } from "./studies.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { decide, decisionReady } from "../../../core/decision.ts";
+import { decide, decisionReady } from "../../../kernel/asks/decision.ts";
 import { truncate, webLink } from "../../../core/util.ts";
 import { createAsk, getAsk, reviseAsk } from "../../../kernel/asks/asks.ts";
 import { getItem, type Item } from "../../../context/items/store.ts";

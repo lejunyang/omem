@@ -2,12 +2,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { callTool, issueToolToken, toolContextForToken, toolList } from "../src/agents/tools.ts";
-import { setAuthFetchForTests } from "../src/auth/providers.ts";
-import { storeConnection } from "../src/auth/vault.ts";
+import { setAuthFetchForTests } from "../src/kernel/identity/connections/providers.ts";
+import { storeConnection } from "../src/kernel/identity/vault.ts";
 import { one } from "../src/core/db.ts";
 import { createUser } from "../src/core/users.ts";
-import { syncWatches } from "../src/plugins/platforms.ts";
-import { describePlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../src/plugins/registry.ts";
+import { syncWatches } from "../src/kernel/modules/plugins/catalog/platforms.ts";
+import { describePlugin, getPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../src/kernel/modules/plugins/registry.ts";
 import { testApp } from "./helpers.ts";
 
 /**
@@ -94,7 +94,7 @@ export default function register(api) {
   });
 
   it("delivers facts to an isolated subscription with a narrow context", async () => {
-    const { subscriptions } = await import("../src/plugins/process-hooks.ts");
+    const { subscriptions } = await import("../src/kernel/modules/plugins/hooks/process-hooks.ts");
     const entry = subscriptions.get("probe2:updates")!;
     storeConnection(app, { userId: "owner", provider: "connect-github", accountId: "sample", accountName: "示例", scopes: [], accessToken: "sample-owner", expiresIn: 3600 });
     const ctx = entry.context(app, "owner", "example", AbortSignal.timeout(15000));
@@ -104,7 +104,7 @@ export default function register(api) {
   });
 
   it("隔离进程代理召回与重排", async () => {
-    const { retrievers, rerankers } = await import("../src/plugins/process-hooks.ts");
+    const { retrievers, rerankers } = await import("../src/kernel/modules/plugins/hooks/process-hooks.ts");
     const lookup = retrievers.get("probe2:lookup")!;
     const ctx = lookup.context(app, "ann", "example", AbortSignal.timeout(500));
     expect(await lookup.def.search(ctx, { query: "Q", spaces: ["example"], kinds: ["memory"], limit: 1 })).toEqual([{ type: "memory", id: "annQ" }]);
@@ -112,7 +112,7 @@ export default function register(api) {
   });
 
   it("代理评审的读写上下文、平台引用和锚点错误", async () => {
-    const { reviewProviders } = await import("../src/plugins/process-hooks.ts");
+    const { reviewProviders } = await import("../src/kernel/modules/plugins/hooks/process-hooks.ts");
     const entry = reviewProviders.get("probe2:reviews")!;
     storeConnection(app, { userId: "owner", provider: "connect-github", accountId: "sample", accountName: "示例", scopes: [], accessToken: "test-owner", expiresIn: 3600 });
     const ctx = entry.context(app,"owner","example",AbortSignal.timeout(15000));
@@ -156,9 +156,9 @@ export default function register(api) {
   it("serves its platform readers to watches", async () => {
     storeConnection(app, { userId: "ann", provider: "connect-probe", accountId: "a", accountName: "小安", scopes: [], accessToken: "tok-probe", expiresIn: 3600 });
     // connect-probe is not a real connector: register the provider the reader builds on.
-    const { registerLoginProvider } = await import("../src/auth/providers.ts");
+    const { registerLoginProvider } = await import("../src/kernel/identity/connections/providers.ts");
     const undo = registerLoginProvider({ id: "connect-probe", label: "探针平台", channel: "probe", identity: false, unavailable: () => null, apiBase: "https://api.probe.test" });
-    const { addWatch } = await import("../src/plugins/platforms.ts");
+    const { addWatch } = await import("../src/kernel/modules/plugins/catalog/platforms.ts");
     addWatch(app, "ann", { provider: "connect-probe", kind: "file", target: "K9", spaceId: "personal-ann" });
     const r = await syncWatches(app, { force: true });
     expect(r.failed).toBe(0);

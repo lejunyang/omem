@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
-import { decisionOrder, type DecisionQuestion, type DecisionResult } from "../../core/decision.ts";
-import { decideScene, sceneThreshold } from "../../core/decision-log.ts";
+import { decisionOrder, type DecisionQuestion, type DecisionResult } from "../asks/decision.ts";
+import { decideScene, sceneThreshold } from "../asks/decision-log.ts";
 import { runClasses, type RunClass } from "./run/run-classes.ts";
 
 type Group = { id: string; name: string; items: { note?: string; status?: string }[] };

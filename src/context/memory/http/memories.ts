@@ -1,13 +1,13 @@
-import { spacesWithCapability } from "../../../auth/capabilities.ts";
+import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { createRun, listRuns } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { listSchedules, nextRuns } from "../../../core/scheduler.ts";
+import { listSchedules, nextRuns } from "../../../kernel/runs/scheduler.ts";
 import { listSpaces } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
-import { audit, requirePerm } from "../../../auth/permissions.ts";
+import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { getMemory, listMemories, memoryHistory, memoryTags, remember, retract, supersede, updateMemoryText } from "../store.ts";
 import { memoryQualityStats, recentRejections } from "../quality.ts";
 import { ensureFolder, listFolders, moveMemories, normalizeFolder, relocateFolder, removeFolder, unfiledCount } from "../folders.ts";

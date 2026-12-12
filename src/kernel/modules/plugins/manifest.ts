@@ -1,15 +1,15 @@
-import { telemetryDeclaration } from "../../../plugins/telemetry-schema.ts";
-import { pluginBackendSchema } from "../../../plugins/backends.ts";
+import { telemetryDeclaration } from "./telemetry/telemetry-schema.ts";
+import { pluginBackendSchema } from "./catalog/backends.ts";
 import { z } from "zod";
 import type { AgentSpec } from "../../agent/prompt/specs.ts";
-import type { PluginEnv } from "../../../plugins/blocks.ts";
-import { serviceSchema, streamSchema } from "../../../plugins/services.ts";
-import { settingFieldSchema } from "../../../plugins/settings.ts";
-import { pluginMcpSchema } from "../../../plugins/contributions.ts";
-import { pluginSpaceSchema, pluginSpaces } from "../../../plugins/spaces.ts";
-import type { ChannelState } from "../../../plugins/channels.ts";
-import type { SlotEntry } from "../../../plugins/slots.ts";
-import type { PluginBlock } from "../../../plugins/types.ts";
+import type { PluginEnv } from "./catalog/blocks.ts";
+import { serviceSchema, streamSchema } from "./services/services.ts";
+import { settingFieldSchema } from "./settings.ts";
+import { pluginMcpSchema } from "./catalog/contributions.ts";
+import { pluginSpaceSchema, pluginSpaces } from "./catalog/spaces.ts";
+import type { ChannelState } from "./catalog/channels.ts";
+import type { SlotEntry } from "./catalog/slots.ts";
+import type { PluginBlock } from "./types.ts";
 
 /**
  * Plugins (docs/v2/plugins.md): a directory with plugin.yaml, agent specs, skills, an optional

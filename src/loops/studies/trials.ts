@@ -6,7 +6,7 @@ import { finishStage } from "../flows/plugins/gates.ts";
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { userBy } from "../../core/run-trigger.ts";
+import { userBy } from "../../kernel/runs/run-trigger.ts";
 import { cancelRun, createRun, getRun } from "../../kernel/agent/run/runs.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import type { Item } from "../../context/items/store.ts";

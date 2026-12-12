@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { runPeerCommand, sh } from "../src/core/peer-exec.ts";
+import { runPeerCommand, sh } from "../src/kernel/peers/peer-exec.ts";
 import { testApp } from "./helpers.ts";
 
 const control = vi.hoisted(() => ({ updateCode: 0 }));

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
-import { EVENT_BUFFER_BYTES, EVENT_DRAIN_MS, eventStreamWriter } from "../src/server/event-stream.ts";
+import { EVENT_BUFFER_BYTES, EVENT_DRAIN_MS, eventStreamWriter } from "../src/kernel/http/event-stream.ts";
 
 // Exercise the sender's backpressure contract without filling a real socket or waiting on TCP.
 function stream(blocked = false) {

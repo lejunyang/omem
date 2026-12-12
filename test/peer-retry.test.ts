@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { peerFetch } from "../src/core/peers.ts";
+import { peerFetch } from "../src/kernel/peers/peers.ts";
 import { testApp } from "./helpers.ts";
 
 /**

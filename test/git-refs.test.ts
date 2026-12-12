@@ -10,7 +10,7 @@ import { dropWorktreeSpace, indexBranch, refreshBranchIndexes, sweepWorktreeSpac
 import { cleanItems } from "../src/loops/coding/code-cleanup.ts";
 import { createRun, getRun, setRunOutput } from "../src/kernel/agent/run/runs.ts";
 import { testApp } from "./helpers.ts";
-import { setSpawnerDirectForTests } from "../src/core/spawner.ts";
+import { setSpawnerDirectForTests } from "../src/kernel/runs/spawner.ts";
 // The execFile mock below lives in this process; git commands must start here, not in the spawner helper.
 setSpawnerDirectForTests(true);
 
