@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 280,
+  "sqliteVersion": 281,
   "objects": [
     {
       "name": "chunks_fts",
@@ -795,6 +795,11 @@
           "static": true
         }
       ]
+    },
+    {
+      "table": "ask_other_recipients",
+      "column": "rowid",
+      "references": []
     },
     {
       "table": "ask_vectors",

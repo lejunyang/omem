@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { answerAsk, getAsk, listAsks } from "../../src/agents/asks.ts";
 import { __testHandlers, createRun, getRun, runUser } from "../../src/agents/runs.ts";
 import { saveAgentSpec } from "../../src/agents/specs.ts";
 import { callTool, type ToolContext } from "../../src/agents/tools.ts";
@@ -104,5 +105,47 @@ it.each([true, false])("编码交办和分支评审用同一个受益人，替�
     const userId = forMember ? "dev" : "owner";
     expect(children().map(r => runUser(app, r.id))).toEqual([userId, userId]);
     expect(ctx.userId).toBe("owner");
+  } finally { close(); }
+});
+
+it("交办要先批准时只有受益人能答，执行时继续按同一成员校验", async () => {
+  const { app, ctx, children, close } = fixture();
+  try {
+    app.config.approvals.tools = ["delegate_code"];
+    app.config.approvals.waitSeconds = 0;
+    const submit = () => callTool(ctx, "delegate_code", { repo_spaces: ["shop"], task: "查退款" });
+    expect((await submit()).isError).toBe(false);
+    const [card] = listAsks(app, { userId: "dev", status: "pending" });
+    expect(card).toMatchObject({ userId: "dev", answerers: ["dev"], conversationId: null });
+    expect(children()).toHaveLength(0);
+    await expect(answerAsk(app, card.id, { by: "owner", approved: true })).rejects.toMatchObject({ status: 403 });
+    expect(getAsk(app, card.id).status).toBe("pending");
+    const result = await answerAsk(app, card.id, { by: "dev", approved: true });
+    expect(result.result).toContain("运行");
+    expect(children().map(c => runUser(app, c.id))).toEqual(["dev"]);
+
+    expect((await submit()).isError).toBe(false);
+    const [stale] = listAsks(app, { userId: "dev", status: "pending" });
+    endActing(ctx.runId!);
+    await expect(answerAsk(app, stale.id, { by: "dev", approved: true })).rejects.toMatchObject({ status: 403 });
+    setActing(app, ctx.runId!, "dev", true);
+    await expect(answerAsk(app, stale.id, { by: "dev", approved: true })).rejects.toMatchObject({ status: 403 });
+    expect(getAsk(app, stale.id).status).toBe("pending");
+    expect(children()).toHaveLength(1);
+  } finally { close(); }
+});
+
+it("卡片已收下回答、尚未执行时切回本人，不执行失效的交办", async () => {
+  const { app, ctx, children, close } = fixture();
+  try {
+    app.config.approvals.tools = ["delegate_code"];
+    app.config.approvals.waitSeconds = 0;
+    await callTool(ctx, "delegate_code", { repo_spaces: ["shop"], task: "查退款" });
+    const [card] = listAsks(app, { userId: "dev", status: "pending" });
+    await answerAsk(app, card.id, { by: "dev", approved: true, deferEffects: true });
+    endActing(ctx.runId!);
+    setActing(app, ctx.runId!, "dev", true);
+    await vi.waitFor(() => expect(getAsk(app, card.id).result).toMatch(/失败.*失效/));
+    expect(children()).toHaveLength(0);
   } finally { close(); }
 });

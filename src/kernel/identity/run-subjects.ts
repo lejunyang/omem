@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
-import { HttpError } from "../../core/util.ts";
+import { HttpError, newId } from "../../core/util.ts";
 
 /** The original user controls access to the run, even while a rule is using someone else's login. */
 export function runUser(app: Pick<App, "db">, id: string | null) {
@@ -28,8 +28,9 @@ export function runSubjects(app: Pick<App, "db">, runId: string): RunSubjects {
 }
 
 // Only a live, consented switch may affect a call. Never restore this map from a historical row.
-const delegated = new Map<string, Assignment>();
-export const activeAssignment = (id: string | null | undefined): Readonly<Assignment> | undefined => id ? delegated.get(id) : undefined;
+type LiveAssignment = Readonly<Assignment & { grantId: string }>;
+const delegated = new Map<string, LiveAssignment>();
+export const activeAssignment = (id: string | null | undefined) => id ? delegated.get(id) : undefined;
 export const releaseAssignment = (id: string) => delegated.delete(id);
 
 /** The recipient at delivery time, including a live rule switch made during this turn. */
@@ -45,6 +46,6 @@ export function assignRun(app: App, runId: string, identity: string | null, forM
   const beneficiaryId = forMember ? identityId : userId;
   const changed = run(app.db, "update runs set beneficiary_id=?,identity_id=? where id=?", beneficiaryId, identityId, runId);
   if (!changed.changes) throw new HttpError(404, "找不到这次运行");
-  if (identity && identity !== userId) delegated.set(runId, { beneficiaryId, identityId });
+  if (identity && identity !== userId) delegated.set(runId, { beneficiaryId, identityId, grantId: newId("grant") });
   else releaseAssignment(runId);
 }

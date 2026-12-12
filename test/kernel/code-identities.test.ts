@@ -41,6 +41,7 @@ it("评审计划、修改意见和应用卡都问发起交办的成员，其他�
   const confirm = askConfirm(app, code, chain, "完成", "已核对");
   for (const ask of [card, done, confirm]) {
     expect(ask.userId).toBe("dev");
+    expect(ask.answerers).toEqual(["dev"]);
     await expect(answerAsk(app, ask.id, { by: "owner", choice: 0 })).rejects.toMatchObject({ status: 403 });
     expect(getAsk(app, ask.id).status).toBe("pending");
   }

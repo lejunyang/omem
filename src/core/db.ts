@@ -3558,16 +3558,16 @@ export const migrations: readonly string[] = [
    create unique index uidesign_figma_plugins_token on uidesign_figma_plugins(token_hash);
    create unique index uidesign_figma_plugins_code on uidesign_figma_plugins(code_hash);
    create index uidesign_figma_plugins_user on uidesign_figma_plugins(user_id, created_at);`,
-  // A preview's own port when it opens from `/` (`preview.ports`, server/preview-direct.ts): kept with the
-  // record so a restart under the same id keeps its address; the port is free again when the record goes.
+  // A preview's own port (preview.ports) survives restarts under the same record id.
   `alter table preview_records add column direct_port integer;
    create index preview_records_direct on preview_records(direct_port);`,
-  // SQLite keeps JSON as text. The version exists for PostgreSQL, where the JSON columns become jsonb
-  // (schema/postgres/migrations/0279.sql); scripts/sql-pg-schema.ts lists which columns those are.
-  `-- PostgreSQL 的 JSON 列改 jsonb；SQLite 不变`,
+  `-- PostgreSQL 的 JSON 列改 jsonb；SQLite 不变`, // See schema/postgres/migrations/0279.sql and scripts/sql-pg-schema.ts.
   `alter table runs add column beneficiary_id text;
    alter table runs add column identity_id text;
    alter table runs add column payer_id text;`,
+  `create table ask_other_recipients (user_id text not null, ask_id text not null references asks(id) on delete cascade,
+    primary key(user_id,ask_id));
+   create index ask_other_by_ask on ask_other_recipients(ask_id);`,
 ];
 
 /** SQLite or a compatible external adapter. Modules use the SQL entry functions below. */

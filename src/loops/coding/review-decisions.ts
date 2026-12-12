@@ -4,13 +4,18 @@ import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { decisionMakers } from "../../kernel/identity/decisions.ts";
 
-/** Check the original assignment and the current grants, including every repository in a joint review. */
-export function requireCodeUser(app: App, code: Run, participant?: string) {
+/** The same person and repositories must be eligible both at delivery and when the user answers. */
+export function reviewAddress(app: App, code: Run) {
   const ownerId = runUser(app, code.id);
   const spaces = [code.spaceId, ...[code.input.repos, code.input.readSpaces].flatMap(ids => Array.isArray(ids) ? ids : [])]
     .filter((s): s is string => typeof s === "string");
-  if (code.kind !== "code" || (participant !== undefined && participant !== ownerId) ||
-    !decisionMakers(app, { action: "code.delegate", ownerId, spaces: [...new Set(spaces)] }).includes(ownerId))
+  return { runId: code.id, decision: { action: "code.delegate" as const, ownerId, spaces: [...new Set(spaces)] } };
+}
+
+export function requireCodeUser(app: App, code: Run, participant?: string) {
+  const { decision } = reviewAddress(app, code);
+  const { ownerId } = decision;
+  if (code.kind !== "code" || (participant !== undefined && participant !== ownerId) || !decisionMakers(app, decision).includes(ownerId))
     throw new HttpError(403, "只有仍能访问交办范围、拥有编码权限的发起人可以决定");
   return ownerId;
 }

@@ -103,6 +103,7 @@ import { listNotifications, markRead, notificationHistory } from "../core/notify
 import { deleteIgnoreRule, listIgnoreRules } from "../core/notify-lessons.ts";
 import { defaultSchedule, listSchedules, nextRuns, rezoneScheduler, scheduleLabels, triggerSchedule, upsertSchedule } from "../core/scheduler.ts";
 import { asksBackfillConfig, pendingAsks } from "../search/asks-backfill.ts";
+import { askEventFor } from "../kernel/asks/recipients.ts";
 import { businessOf, createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, spaceFamily, unrelateSpaces, updateSpace } from "../core/spaces.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError, slugify, useProcessZone, validZone } from "../core/util.ts";
 import { loopbackIp, trustedLocal, viaProxy } from "./origin.ts";
@@ -829,11 +830,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return (e: AppEvent) => {
       if (e.type === "remote-grant-ended") return e.userId === userId;
       if (e.type === "changed" && e.entity === "browser-watch") return userId === OWNER;
+      if (e.type === "ask") return askEventFor(app, e.id, userId);
       if (userId === OWNER) return true;
       if (e.type === "work") return readable(e.workId);
       if (e.type === "run" || e.type === "run-event") return readable(e.runId);
       if (e.type === "notification") return can(app, userId, "notifications.view") && one<{ user_id: string }>(app.db, "select user_id from notifications where id = ?", e.id)?.user_id === userId;
-      if (e.type === "ask") return one<{ user_id: string }>(app.db, "select user_id from asks where id = ?", e.id)?.user_id === userId;
       if (e.type === "plugin" || e.type === "conversation") return one<{ user_id: string }>(app.db, "select user_id from conversations where id = ?", e.conversationId)?.user_id === userId;
       if (e.type === "changed") {
         const space = e.spaceId ?? (e.entity === "space" ? e.id : null);
@@ -3229,15 +3230,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     return listAsks(app, { conversationId: qs.conversation, status: qs.status, userId: who(req), limit: 100 }).map((a) => (a.askedBy ? { ...a, askedByName: userName(app, a.askedBy) } : a));
   });
   server.get("/api/asks/:id", async (req) => {
-    const { getAsk } = await import("../agents/asks.ts");
-    const a = getAsk(app, (req.params as { id: string }).id);
-    if (a.userId !== who(req)) throw new HttpError(404, "没有这个提问");
-    return a;
+    const { addressedAsk } = await import("../agents/asks.ts");
+    return addressedAsk(app, (req.params as { id: string }).id, who(req));
   });
   server.post("/api/asks/:id/answer", async (req) => {
-    const { answerAsk, getAsk } = await import("../agents/asks.ts");
+    const { answerAsk, addressedAsk } = await import("../agents/asks.ts");
     const id = (req.params as { id: string }).id;
-    if (getAsk(app, id).userId !== who(req)) throw new HttpError(404, "没有这个提问");
+    addressedAsk(app, id, who(req));
     const b = q(z.object({ choice: z.number().int().min(0).nullable().optional(), text: z.string().optional(), value: z.record(z.string(), z.unknown()).optional(), approved: z.boolean().optional() }), req.body);
     return answerAsk(app, id, { ...b, by: who(req) });
   });
