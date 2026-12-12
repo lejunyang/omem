@@ -1,0 +1,75 @@
+import type { ConsumerDeclaration } from "../../kernel/modules/context-types.ts";
+
+// required 表示缺少此种类就失去本消费者的职责；工具可用不表示每轮都会使用。
+// 共享 search/read_source/read_page 的子类按能力展开，种类开关与空间权限另行判定。
+export const consumers: readonly ConsumerDeclaration[] = [
+  // itemRoleTools + periodic.ts：禁 note_item_change/req_read，settle_items；checks 分支补 nominate_distill。
+  {
+    id: "item-settle",
+    roles: ["item-follow"],
+    runs: ["item-settle"],
+    reads: [
+      { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
+      { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
+      { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
+      { kind: "cases", required: false }, { kind: "items", required: true }, { kind: "lines", required: false },
+      { kind: "skills", required: false },
+    ],
+    writes: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "sources", required: false }],
+  },
+  // changes/deadline-check.ts：assistant 的 investigationTools 白名单只读；宿主提供到期卡。
+  {
+    id: "item-deadline-check",
+    roles: [],
+    runs: ["item-deadline-check"],
+    reads: [
+      { kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "pages", required: false },
+      { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
+      { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
+      { kind: "cases", required: false }, { kind: "items", required: true }, { kind: "lines", required: false },
+      { kind: "skills", required: false },
+    ],
+    writes: [{ kind: "asks", required: false }],
+  },
+  // changes/expiry.ts / periodic.ts sweepItems：事项到期与推断收尾。
+  {
+    id: "items.sweep",
+    roles: [],
+    runs: [],
+    reads: [
+      { kind: "items", required: true }, { kind: "lines", required: false }, { kind: "sources", required: false },
+      { kind: "chats", required: false },
+    ],
+    writes: [{ kind: "items", required: true }, { kind: "lines", required: false }],
+  },
+  // periodic.ts sendItemDigests：事项摘要通知及发送状态。
+  {
+    id: "items.digest",
+    roles: [],
+    runs: [],
+    reads: [
+      { kind: "items", required: true }, { kind: "lines", required: false }, { kind: "flows", required: false },
+      { kind: "asks", required: false },
+    ],
+    writes: [{ kind: "items", required: false }],
+  },
+  // providers.ts syncItemProviders：同步外部事项状态。
+  {
+    id: "items.provider-sync",
+    roles: [],
+    runs: [],
+    reads: [{ kind: "items", required: true }, { kind: "sources", required: false }],
+    writes: [{ kind: "items", required: true }],
+  },
+  // work/lines.ts / members/shared-lines.ts / changes/lifecycle.ts：现状、下一步与观察期维护。
+  {
+    id: "items.lines",
+    roles: [],
+    runs: [],
+    reads: [
+      { kind: "items", required: false }, { kind: "lines", required: true }, { kind: "sources", required: false },
+      { kind: "chats", required: false }, { kind: "metrics", required: false }, { kind: "asks", required: false },
+    ],
+    writes: [{ kind: "items", required: false }, { kind: "lines", required: true }, { kind: "asks", required: false }],
+  },
+];
