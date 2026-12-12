@@ -156,7 +156,7 @@
 | `propose_lines` | lines（线名、why/goal、事项/群/文档） | 工作线交结果并直接归并；只准 work-state、固定用户、有 run | `src/context/items/tools/lines.ts` · 定义 · 70–76；`src/context/items/work/line-schemas.ts` · `proposeSchema` · 50–60 |
 | `uidesign_spec_propose` | space?/spec?、change(kind、reason、evidence?、path/value 等) | 规范提议；uidesign 组，主助手可授予 | `src/loops/uidesign/tools/spec.ts` · 定义 · 49–55；`spec-proposals.ts` · `specProposalInput` · 28–53 |
 | `share_skill` | name、to、new_name?/description?/body?、note | 技能 share；skills 组；自己的对话，能力与个人范围再查 | `src/context/skills/tools/library.ts` · `registerShareSkillTool` · 92–119 |
-| `nominate_distill` | kind/conclusion、detail、why?/space?/refs?/target?/object?/leads?/task?/item? | 沉淀提名；outcome-reviewer、各 scout 和日常 distill 组运行 | `src/loops/rules/tools/wiki.ts` · `registerNominateDistillTool` · 12–56 |
+| `nominate_distill` | kind/conclusion、detail、why?/space?/refs?/target?/object?/leads?/task?/item? | 沉淀提名；整理（ingest）、outcome-reviewer、各 scout 和日常 distill 组运行 | `src/loops/rules/tools/wiki.ts` · `registerNominateDistillTool` · 12–56；`src/context/sources/roles/ingest.md` · tools · 3 |
 
 角色与分组依据：`src/agents/tool-help.ts` · `ROLE_TOOLS/TOOL_GROUPS` · 36、64–95；`src/loops/chat/roles/assistant.md` · tools · 4；各角色文件的 tools 行。`propose_directions/propose_lines` 按实际职责留在交结果通路；其他归档/操作规则等候选也不是本文七类存储，后续可加适配，不因名字一并迁移。
 
