@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ANNOTATION_MARK, DRAFT_PAGE, LABEL_GROUP, clearMarks, describeChange, hexColor, instanceProps, runTask } from "../packages/figma-plugin/src/executor.ts";
 import type { PluginAPI } from "../packages/figma-plugin/src/figma-api.d.ts";
 import type { Task } from "../packages/figma-plugin/src/protocol.ts";
-import * as host from "../src/uidesign/canvas-layers.ts";
+import * as host from "../src/loops/uidesign/canvas-layers.ts";
 
 /** A fake of the part of Figma's API the executor uses: nodes are plain objects that remember what was set. */
 type FakeNode = Record<string, any> & { id: string; type: string; name: string; children: FakeNode[]; parent: FakeNode | null };

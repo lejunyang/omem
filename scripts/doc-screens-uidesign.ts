@@ -16,12 +16,12 @@ import type { App } from "../src/core/app.ts";
 import { all, run } from "../src/core/db.ts";
 import { getSpace, updateSpace } from "../src/core/spaces.ts";
 import { createRun, setRunOutput } from "../src/agents/runs.ts";
-import { recordCheck } from "../src/uidesign/checks.ts";
-import { pageKey, savePairs } from "../src/uidesign/compare-check.ts";
-import { saveProbe } from "../src/uidesign/probe-store.ts";
-import { createPairingCode, notePairingSeen, redeemPairingCode } from "../src/uidesign/figma-plugin/pairing.ts";
-import { proposeSpecChange } from "../src/uidesign/spec-proposals.ts";
-import type { Finding, Probe, ProbeNode } from "../src/uidesign/types.ts";
+import { recordCheck } from "../src/loops/uidesign/checks.ts";
+import { pageKey, savePairs } from "../src/loops/uidesign/compare-check.ts";
+import { saveProbe } from "../src/loops/uidesign/probe/store.ts";
+import { createPairingCode, notePairingSeen, redeemPairingCode } from "../src/loops/uidesign/figma-plugin/pairing.ts";
+import { proposeSpecChange } from "../src/loops/uidesign/spec-proposals.ts";
+import type { Finding, Probe, ProbeNode } from "../src/loops/uidesign/types.ts";
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
