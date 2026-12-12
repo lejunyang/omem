@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 687,
+      "count": 689,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -263,6 +263,7 @@
         "src/kernel/peers/pull-snapshot.ts": 8,
         "src/kernel/peers/pull.ts": 23,
         "src/kernel/proposals/proposals.ts": 2,
+        "src/kernel/proposals/repository.ts": 2,
         "src/kernel/proposals/share-review.ts": 1,
         "src/kernel/runs/handling.ts": 3,
         "src/kernel/runs/holidays.ts": 2,
@@ -389,7 +390,7 @@
       }
     },
     "json_extract": {
-      "count": 701,
+      "count": 702,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -458,8 +459,8 @@
         "src/context/memory/digest.ts": 1,
         "src/context/memory/gaps.ts": 2,
         "src/context/memory/quality.ts": 1,
+        "src/context/metrics/agent-collection.ts": 1,
         "src/context/metrics/http.ts": 1,
-        "src/context/metrics/metrics.ts": 1,
         "src/context/metrics/omem-usage.ts": 2,
         "src/context/profiles/profile-jobs.ts": 3,
         "src/context/profiles/profiles.ts": 2,
@@ -564,6 +565,7 @@
         "src/kernel/peers/mesh.ts": 1,
         "src/kernel/peers/tool-latency.ts": 1,
         "src/kernel/proposals/proposals.ts": 2,
+        "src/kernel/proposals/repository.ts": 1,
         "src/kernel/proposals/share-review.ts": 1,
         "src/kernel/runs/run-trigger.ts": 2,
         "src/kernel/tools/display.ts": 1,
@@ -949,7 +951,8 @@
       "count": 9,
       "files": {
         "src/adapters/channels/lark/messages/lark-messages.ts": 1,
-        "src/context/metrics/metrics.ts": 2,
+        "src/context/metrics/agent-collection.ts": 1,
+        "src/context/metrics/metrics.ts": 1,
         "src/kernel/agent/session/inbox.ts": 1,
         "src/kernel/asks/asks.ts": 1,
         "src/loops/flows/reconcile.ts": 1,
