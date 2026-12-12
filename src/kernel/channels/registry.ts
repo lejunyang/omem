@@ -37,6 +37,7 @@ async function post(app: App, inst: ChannelInstance, to: ChatAddress, text: stri
   for (const part of chunkMessage(text, inst.maxLength)) {
     if (!live(app, inst)) return null;
     ref = await inst.send(to, part, meta);
+    if (inst.sendFailed?.()) return null;
   }
   return ref;
 }
@@ -164,6 +165,12 @@ export async function receiveMessage(app: App, inst: ChannelInstance, m: Inbound
       channel: inst.id, chatId: to.chatId, topicId: to.topicId, isGroup: group, text: m.text, externalMessageId: m.messageId, userId,
       ...(m.quote ? { quote: m.quote } : {}), ...(m.spaceId ? { spaceId: m.spaceId } : {}), ...(m.context ? { context: m.context } : {}),
     });
-    if (answer !== null) await post(app, inst, to, answer || "（没有回答）", {});
-  } catch (e) { await post(app, inst, to, `处理失败：${(e as Error).message}`, {}); }
+    if (answer !== null) {
+      const text = answer || (inst.emptyAnswer === undefined ? "（没有回答）" : inst.emptyAnswer);
+      if (text !== null) await post(app, inst, to, text, {});
+    }
+  } catch (e) {
+    const text = inst.onTurnError ? inst.onTurnError(e) : `处理失败：${(e as Error).message}`;
+    if (text !== null) await post(app, inst, to, text, {});
+  }
 }

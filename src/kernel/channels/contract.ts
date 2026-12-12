@@ -51,6 +51,10 @@ export type ChannelInstance = {
   owner?(): string | undefined;
   /** The reply to a private message from someone it does not know while no owner is bound (receiveMessage); a generic line when left out. */
   unboundHint?(senderId: string): string;
+  /** Empty turn reply; null posts nothing. Left out: “（没有回答）”. */
+  emptyAnswer?: string | null;
+  /** A failed turn's reply; null posts nothing. Left out: “处理失败：…” in the chat. */
+  onTurnError?(error: unknown): string | null;
 
   // ---- required
   /**
@@ -59,6 +63,8 @@ export type ChannelInstance = {
    * fallback pass the text as is, like the text channels do today.
    */
   send(to: ChatAddress, markdown: string, meta: SendMeta): Promise<SentRef | null>;
+  /** The last send failed and remaining parts should stop. Left out: send every part, even after a null ref. */
+  sendFailed?(): boolean;
   /** A user's private chat on this instance, or null when it does not know them. */
   direct(userId: string): ChatAddress | null;
 
