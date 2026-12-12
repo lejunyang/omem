@@ -6,7 +6,7 @@ import { TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import { all } from "../../../src/core/db.ts";
 import { contextDeclarations as items } from "../../../src/context/items/context.ts";
 import { contextDeclarations as work } from "../../../src/context/work/context.ts";
-import { contextDeclarations as flows } from "../../../src/loops/flows/context.ts";
+import { contextDeclarations as flows } from "../../../src/loops/flows/context/declarations.ts";
 import { contextDeclarations as asks } from "../../../src/kernel/asks/context.ts";
 import { runKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
 import type { ContextDeclaration } from "../../../src/kernel/modules/context-types.ts";
@@ -19,7 +19,7 @@ import { sqliteTestApp } from "../../helpers.ts";
 const providers = [
   { owner: "items", path: "src/context/items/context.ts", declarations: items },
   { owner: "work", path: "src/context/work/context.ts", declarations: work },
-  { owner: "flows", path: "src/loops/flows/context.ts", declarations: flows },
+  { owner: "flows", path: "src/loops/flows/context/declarations.ts", declarations: flows },
   { owner: "asks", path: "src/kernel/asks/context.ts", declarations: asks },
 ];
 const declarations = providers.flatMap(p => p.declarations);
