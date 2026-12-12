@@ -42,7 +42,9 @@
 
 ### 复核标注（仅 note-reviewer）
 
-`review_notes(verdicts: [{ note_id, verdict, reason, note? }])` 一次提交逐条结论：`keep` 保留为 reviewed，给了 `note` 就替换标注文字；`reject` 撤回；`unsure` 保持 pending，写清拿不准的原因，交给本人，不再自动排这条。三者都记录复核时间、后端与模型、理由。只处理本次可写空间里 Agent 写的 pending 标注，本人标的和非 pending 的跳过；未提交结论的仍会再排。这个工具只给 note-reviewer，不随 curate 分组授权。
+`review_notes(verdicts: [{ note_id, verdict, reason, note? }])` 一次提交逐条结论。`keep` 保留为 reviewed，给了 `note` 就替换标注文字。`reject` 撤回。`unsure` 保持 pending，写清拿不准的原因，交给本人，不再自动排这条。三者都记录复核时间、后端与模型、理由。
+
+只处理本次可写空间里的待复核标注。提交时逐条检查材料权限。已删除或无权读取的材料、本人标的和非 pending 的标注都会跳过。没有提交结论的仍会再排。这个工具只给 note-reviewer，不随 curate 分组授权。
 
 ## 保存与整理材料
 
