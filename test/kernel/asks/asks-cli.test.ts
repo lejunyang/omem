@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { Command } from "commander";
 import { expect, it, vi } from "vitest";
-import { asksBackfillCommand } from "../../../src/cli-asks.ts";
+import { asksBackfillCommand } from "../../../src/app/cli/asks.ts";
 import { all } from "../../../src/core/db.ts";
 import { ensureDefaultSchedules } from "../../../src/kernel/runs/scheduler.ts";
 import { createSpace } from "../../../src/core/spaces.ts";

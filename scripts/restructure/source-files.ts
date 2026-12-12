@@ -3,6 +3,16 @@ function group(from: string, to: string, ...files: string[]): [string, string][]
 }
 
 export const sourceFiles: Record<string, [string, string][]> = {
+  "cli-support": [
+    ["src/cli-asks.ts", "src/app/cli/asks.ts"],
+    ["src/cli-decision.ts", "src/app/cli/decision.ts"],
+    ["src/cli-memories.ts", "src/app/cli/memories.ts"],
+    ["src/cli-miss-scout.ts", "src/app/cli/miss-scout.ts"],
+    ["src/remote-client.ts", "src/app/cli/remote-client.ts"],
+    ["src/remote-commands.ts", "src/app/cli/remote-commands.ts"],
+    ["src/migrate-v1.ts", "src/app/migrate-v1.ts"],
+    ["src/hooks.ts", "src/app/hooks.ts"],
+  ],
   "knowledge": [
     ...group("agents", "context/work",
       "agent-work.ts", "peer-work.ts", "work-board.ts", "work-device.ts", "work-state-job.ts", "work-state.ts"),

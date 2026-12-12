@@ -1,12 +1,12 @@
-import { localStamp } from "./core/util.ts";
+import { localStamp } from "../../core/util.ts";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Command } from "commander";
-import { App } from "./core/app.ts";
-import { ensurePersonalSpace } from "./core/spaces.ts";
-import { listMemories, retract } from "./context/memory/store.ts";
-import { checkMemory, memoryQualityStats, recentRejections } from "./context/memory/quality.ts";
-import { omemHome } from "./core/config.ts";
+import { App } from "../../core/app.ts";
+import { ensurePersonalSpace } from "../../core/spaces.ts";
+import { listMemories, retract } from "../../context/memory/store.ts";
+import { checkMemory, memoryQualityStats, recentRejections } from "../../context/memory/quality.ts";
+import { omemHome } from "../../core/config.ts";
 
 /**
  * Memory maintenance. The same write-time checks the tools apply (src/context/memory/quality.ts)

@@ -6,8 +6,8 @@ import { ROLE_TOOLS } from "../../agents/tool-help.ts";
 import { READ_ONLY_TOOLS } from "../../kernel/agent/host/peer-agent.ts";
 import type { App } from "../../core/app.ts";
 import { getSpace, spaceForDir } from "../../core/spaces.ts";
-import { clientName, remoteToolBackend, resolveRemote } from "../../remote-client.ts";
-import { addRemoteCommands, clientInfo, today } from "../../remote-commands.ts";
+import { clientName, remoteToolBackend, resolveRemote } from "./remote-client.ts";
+import { addRemoteCommands, clientInfo, today } from "./remote-commands.ts";
 
 export function toolCommands(program: Command, open: () => App) {
   /** What an outside agent (omem mcp, or omem tool without a run token) may use: everything but delegating code. */

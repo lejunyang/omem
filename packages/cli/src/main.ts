@@ -9,8 +9,8 @@
 import { Command } from "commander";
 import { createMcpServer } from "../../../src/kernel/tools/mcp-server.ts";
 import { toolArgs } from "../../../src/agents/tool-cli.ts";
-import { clientName, remoteToolBackend, resolveRemote, type RemoteTarget } from "../../../src/remote-client.ts";
-import { addRemoteCommands, clientInfo, today } from "../../../src/remote-commands.ts";
+import { clientName, remoteToolBackend, resolveRemote, type RemoteTarget } from "../../../src/app/cli/remote-client.ts";
+import { addRemoteCommands, clientInfo, today } from "../../../src/app/cli/remote-commands.ts";
 
 declare const __OMEM_CLI_VERSION__: string | undefined;
 const version = typeof __OMEM_CLI_VERSION__ === "string" ? __OMEM_CLI_VERSION__ : "dev";
