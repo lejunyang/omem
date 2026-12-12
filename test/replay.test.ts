@@ -108,7 +108,7 @@ describe("K1 candidates, rotation and expiry", () => {
       const id = createProposal(app, { target: "assistant", kind: "skill", title: "核对", reason: "反复使用", content: { name: "audit", description: "退款核对", body: "先查材料" }, runId: null });
       const ignored = createProposal(app, { target: "assistant", kind: "skill", title: "其他", reason: "建议", content: { name: "other", description: "其他", body: "做法" }, runId: null });
       run(app.db, "update profile_proposals set created_at = ?, expiry_notice_at = ?", at(-30 * 1440), at(-5 * 1440));
-      run(app.db, "insert into replays(id, axis, signal, variant, base_run_id, as_of, status, verdict, at) values('rp-expiry', 'K1', 'normal', ?, 'r0', ?, 'done', 'win', ?)", JSON.stringify({ candidateId: `proposal:${id}` }), at(-60), at(-1));
+      run(app.db, "insert into replays(id, axis, signal, variant, base_run_id, as_of, status, verdict, at) values('rp-expiry', 'K1', 'normal', ?, ?, ?, 'done', 'win', ?)", JSON.stringify({ candidateId: `proposal:${id}` }), pastAsk(app, "如何核对退款", "对照记录。").runId, at(-60), at(-1));
       applyEffects(app, "rp-expiry");
       expect((await expireProposals(app)).expired).toBe(1);
       expect(one<any>(app.db, "select status from profile_proposals where id = ?", id).status).toBe("pending");
@@ -264,9 +264,15 @@ describe("replay: checks, judge, effects", () => {
     const [effect] = applyEffects(app, s1);
     expect(one<{ status: string }>(app.db, "select status from replay_effects where id = ?", effect)!.status).toBe("pending");
     expect(one<{ attention: string | null }>(app.db, "select attention from sources where id = ?", src.id)!.attention).toBeNull();
-    expect(resolveEffect(app, effect, "adopt").status).toBe("adopted");
+    expect(() => resolveEffect(app, effect, "adopt", "editor")).toThrow(/本人/);
+    run(app.db, "update runs set beneficiary_id=? where id=?", "editor", base);
+    expect(() => applyEffects(app, s1)).toThrow(/没有这次运行/);
+    expect(() => resolveEffect(app, effect, "adopt", "owner")).toThrow(/没有这次运行/);
+    expect(one(app.db, "select attention from sources where id=?", src.id)).toEqual({ attention: null });
+    run(app.db, "update runs set beneficiary_id=? where id=?", "owner", base);
+    expect(resolveEffect(app, effect, "adopt", "owner").status).toBe("adopted");
     expect(one<{ attention: string | null }>(app.db, "select attention from sources where id = ?", src.id)!.attention).toBe("reference");
-    expect(resolveEffect(app, effect, "ignore").message).toBe("已经处理过了");
+    expect(resolveEffect(app, effect, "ignore", "owner").message).toBe("已经处理过了");
     // The morning card section lists them; nothing ran → no section.
     const d = replayDigest(app, at(-30));
     expect(d?.text).toMatch(/昨晚复盘（3 题）/);
@@ -412,6 +418,10 @@ describe("replay end to end over ACP: both arms read only, the judge in both ord
     const children = listRuns(app, { parentId: done.id });
     expect(children.filter((c) => c.kind === "replay-arm")).toHaveLength(2);
     expect(children.filter((c) => c.kind === "replay-judge")).toHaveLength(2);
+    for (const child of children) {
+      expect(one(app.db, "select user_id,beneficiary_id,identity_id,payer_id from runs where id=?", child.id))
+        .toEqual({ user_id: "owner", beneficiary_id: "owner", identity_id: "owner", payer_id: "owner" });
+    }
     // Each arm only had the read tools (the fake agent reports how many it saw) and wrote nothing.
     const arm = getRun(app, rp.arm_run_id);
     expect(String(arm.output.answer)).toMatch(/^tools=\d+; search=/);

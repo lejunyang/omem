@@ -12,7 +12,9 @@ import { allProfiles, DEFAULT_REPLAY_PLAN, REPLAY_AXES, type AgentProfile, type 
 import { modelFamily } from "./families.ts";
 import { all, one, run } from "../core/db.ts";
 import { relatedIds } from "../core/spaces.ts";
-import { OWNER, scopeFor, userName } from "../core/users.ts";
+import { personalSpaceId, scopeFor, userName } from "../core/users.ts";
+import { recordRunAI } from "./run-account.ts";
+import { exampleRun, replayEvidence, ownsExample, precedingMessages, privateStudyUser, studyRunUser, type HistoryMessage as Message, type HistoryRow } from "../loops/improve/study-user.ts";
 import { HttpError, json, newId, now, truncate, localStamp } from "../core/util.ts";
 import { CORRECTION, NOT_FOUND } from "../context/memory/gaps.ts";
 import { passiveBlock, passiveRecall } from "../context/memory/passive.ts";
@@ -141,7 +143,7 @@ export type Question = {
 };
 
 /** A past run as a question to replay; null when it is not one (a wake-up, a coordination turn, a group batch…). */
-export function questionOf(app: App, r: RunRow): Question | null {
+export function questionOf(app: App, r: RunRow, userId?: string): Question | null {
   const input = json<Record<string, any>>(r.input, {});
   const output = json<Record<string, any>>(r.output, {});
   if (input.coordinate || input.wake || input.handoff || input.consultOf !== undefined || input.silent || input.meeting) return null;
@@ -149,9 +151,9 @@ export function questionOf(app: App, r: RunRow): Question | null {
   if (r.kind === "ask") {
     const ids: string[] = input.messageIds ?? (input.messageId ? [input.messageId] : []);
     if (!ids.length || !input.conversationId) return null;
-    type Message = { role: string; text: string; meta: string; created_at: string };
     const userMessage = (m: Message) => {
       const meta = json<Record<string, unknown>>(m.meta, {});
+      if (userId && typeof meta.userId === "string" && userId !== meta.userId) return false;
       return m.role === "user" && !meta.wake && !meta.command && !meta.itemStepApproval && typeof meta.speaker !== "string";
     };
     const speaker = (m: Message) => {
@@ -166,20 +168,7 @@ export function questionOf(app: App, r: RunRow): Question | null {
     const steered = Array.isArray(output.steered) ? output.steered : [];
     const msgs = steered.length ? all<Message>(app.db, "select role, text, meta, created_at from messages where conversation_id = ? and id in (select value from json_each(?)) order by created_at, rowid", input.conversationId, JSON.stringify([...ids, ...steered])).filter(userMessage) : initial;
     const asOf = msgs[0].created_at;
-    const before = all<Message>(
-      app.db,
-      "select role, text, meta, created_at from messages where conversation_id = ? and created_at < ? and json_extract(meta, '$.command') is null order by created_at desc, rowid desc limit ?",
-      input.conversationId, asOf, CONTEXT_TURNS * 2,
-    );
-    const context: string[] = [];
-    let left = 32_000;
-    for (const m of before) {
-      const label = `${speaker(m)}（${localStamp(m.created_at, app.config.timezone)}）：`;
-      const text = textOf(m);
-      if (left <= label.length + 1) break;
-      context.unshift(label + truncate(text, left - label.length - 1));
-      left -= context[0].length + 1;
-    }
+    const context = precedingMessages(app, input.conversationId, asOf, CONTEXT_TURNS, userId, speaker, textOf);
     const reply = one<{ text: string; created_at: string }>(app.db, "select text, created_at from messages where run_id = ? and conversation_id = ? and role = 'assistant' and coalesce(json_extract(meta, '$.interim'), 0) = 0 order by created_at desc, rowid desc limit 1", r.id, input.conversationId);
     const answer = String(output.answer ?? reply?.text ?? "");
     const answerAt = reply?.created_at ?? r.finished_at ?? undefined;
@@ -193,7 +182,7 @@ export function questionOf(app: App, r: RunRow): Question | null {
     return {
       run: r, kind: "ask", spec: null, spaceId: r.space_id ?? "personal", asOf, asker,
       question: msgs.map((m) => mixed ? `${speaker(m)}：${textOf(m)}` : textOf(m)).join("\n"), answer, answerAt, conversationId: input.conversationId,
-      context: context.join("\n"), reaction: { said: after?.role === "user" ? after.text : undefined, emoji },
+      context, reaction: { said: after?.role === "user" ? after.text : undefined, emoji },
     };
   }
   if (r.kind === "agent") {
@@ -265,7 +254,7 @@ export type Precheck = { own: number; ignored: number; other: number; pages: num
 export async function precheck(app: App, q: Question, candidates?: SkillCandidate[]): Promise<Precheck> {
   const base = new Set([q.spaceId, ...relatedIds(app, q.spaceId)]);
   const view: RunView = { asOf: q.asOf, sourceLevels: [...LEVELS] };
-  const hits = filterHits(app, view, await search(app, q.question.slice(0, 500), { spaces: scopeFor(app, OWNER, null) ?? undefined, includeIgnored: true, limit: 30 }).catch(() => []));
+  const hits = filterHits(app, view, await search(app, q.question.slice(0, 500), { spaces: scopeFor(app, privateStudyUser(), null) ?? undefined, includeIgnored: true, limit: 30 }).catch(() => []));
   const skill = (await fittingSkills(app, q, candidates))[0];
   const out: Precheck = { own: 0, ignored: 0, other: 0, pages: 0, ...(skill ? { skill } : {}) };
   for (const h of hits) {
@@ -367,9 +356,10 @@ export type Pick = { runId: string; signal: ReplaySignal; axis: ReplayAxis; ques
 export async function selectQuestions(app: App, opts: { max?: number; now?: Date; skillTurn?: boolean } = {}): Promise<Pick[]> {
   const max = opts.max ?? app.config.replay.max;
   const since = new Date((opts.now ?? new Date()).getTime() - app.config.replay.days * 86400_000).toISOString();
-  const rows = all<RunRow>(
+  const userId = privateStudyUser();
+  const rows = all<HistoryRow>(
     app.db,
-    `select id, kind, space_id, status, input, output, ai, error, created_at, started_at, finished_at from runs
+    `select id, kind, user_id, beneficiary_id, space_id, status, input, output, ai, error, created_at, started_at, finished_at from runs
       where kind in ('ask', 'agent') and status in ('done', 'failed') and quiet = 0 and created_at > ? and coalesce(user_id, 'owner') = 'owner'
       order by created_at desc limit 300`,
     since,
@@ -378,7 +368,8 @@ export async function selectQuestions(app: App, opts: { max?: number; now?: Date
   const slow = new Map<string, number | null>();
   const ranked: (AxisContext & { rank: number })[] = [];
   for (const r of rows) {
-    const q = questionOf(app, r);
+    if (!ownsExample(app, r, userId)) continue;
+    const q = questionOf(app, r, userId);
     if (!q || (q.spec && !findAgentSpec(app, q.spec))) continue;
     if (!slow.has(r.kind)) slow.set(r.kind, p75(app, r.kind));
     const signal = signalOf(app, q, slow.get(r.kind) ?? null);
@@ -524,8 +515,10 @@ export function crossCheck(a: ArmCheck, b: ArmCheck) {
 // ------------------------------------------------------------------ arms
 
 /** A child run of the replay, run right here (not through the queue, which the replay itself holds a slot of). */
-export function childRun(app: App, parentId: string | undefined, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge" | "pair-scout", title: string, spaceId: string, input: Record<string, unknown>) {
-  const r = createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId });
+export function childRun(app: App, parent: string | { userId: string }, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge" | "pair-scout", title: string, spaceId: string, input: Record<string, unknown>) {
+  const parentId = typeof parent === "string" ? parent : undefined;
+  const userId = typeof parent === "string" ? studyRunUser(app, parent) : privateStudyUser(parent.userId);
+  const r = createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId, userId });
   run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
   app.emit({ type: "run", runId: r.id, status: "running" });
   return r.id;
@@ -562,15 +555,15 @@ const VARIANT_NOTE: Partial<Record<ReplayAxis, string>> = {
 
 /** The task an arm gets: the question as it was asked, with the conversation before it. `extra`: what an evaluation's configuration adds (skills given with the task, a note). */
 export async function armTask(app: App, q: Question, view: RunView, axis: ReplayAxis | null, spec: AgentSpec | null, skill?: SkillCandidate, extra?: string) {
-  const when = localTime(app, q.asOf);
+  const userId = privateStudyUser(), when = localTime(app, q.asOf);
   const note = extra ?? (axis === "K1" && skill ? `这次多给你一份做法（候选技能「${skill.name}」）。适用就照着做，不适用就忽略：\n\n${skill.text.slice(0, 6000)}` : axis ? VARIANT_NOTE[axis] : undefined);
   const head = `这是一次重答：下面的问题是在 ${when} 提的，把现在当作那个时间照常回答。这次只能读：写入、发消息、交办都用不了，也不需要；直接回答问题，引用照常写 src:/mem:。`;
   // What the original run was given unasked: memories close to the question (memory/passive.ts), as
   // they stood then, without the ones the arm's own instructions will carry.
   let passive = "";
   try {
-    const told = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId: OWNER, task: q.question, replay: { view, tools: REPLAY_TOOLS } });
-    const hits = await passiveRecall(app, { text: q.question, sourceSpaces: [q.spaceId], spaces: null, userId: OWNER, spec: spec?.name ?? "assistant", exclude: new Set(told) });
+    const told = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId, task: q.question, replay: { view, tools: REPLAY_TOOLS } });
+    const hits = await passiveRecall(app, { text: q.question, sourceSpaces: [q.spaceId], spaces: null, userId, spec: spec?.name ?? "assistant", exclude: new Set(told) });
     const ok = visibleMemories(app, view, hits.map((h) => h.memory.id));
     passive = passiveBlock(hits.filter((h) => ok.has(h.memory.id)), q.kind === "agent" ? "这次任务" : "这条消息");
   } catch {}
@@ -611,7 +604,7 @@ async function runArm(app: App, parent: RunContext, q: Question, label: string, 
       profileId: opts.ai.profile,
       model: opts.ai.model,
       effort: opts.ai.effort,
-      userId: OWNER,
+      userId: studyRunUser(app, id),
       lark: { chats: [] },
       shadow: { parentRunId: id },
       replay: { view: opts.view, tools },
@@ -622,7 +615,6 @@ async function runArm(app: App, parent: RunContext, q: Question, label: string, 
     });
     const answer = replyOf(res).trim();
     if (res.contextUsage) peak = Math.max(peak, res.contextUsage.used);
-    run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify(res.ai), res.profileId, id);
     finishChild(app, id, null, { answer, ai: res.ai });
     return { runId: id, answer, error: null, ms: Date.now() - started, peak, ai: res.ai };
   } catch (e) {
@@ -659,10 +651,10 @@ function judgePrompt(app: App, q: Question, first: { answer: string; check: ArmC
  * One call of a judging role (replay-judge, eval-judge): no tools, read-only, in a directory of its
  * own, as a child run when a parent is provided. Returns what it said.
  */
-export async function judgeCall(app: App, parent: { run?: { id: string }; signal: AbortSignal }, o: { kind: "replay-judge" | "eval-judge"; role: "replay-judge" | "eval-judge"; title: string; spaceId: string; input: Record<string, unknown>; profile: AgentProfile; prompt: string; output?: (text: string) => Record<string, unknown> }): Promise<{ text: string | null; runId: string; ms: number }> {
-  const id = childRun(app, parent.run?.id, o.kind, o.title, o.spaceId, o.input);
+export async function judgeCall(app: App, parent: ({ run: { id: string } } | { userId: string }) & { signal: AbortSignal }, o: { kind: "replay-judge" | "eval-judge"; role: "replay-judge" | "eval-judge"; title: string; spaceId: string; input: Record<string, unknown>; profile: AgentProfile; prompt: string; output?: (text: string) => Record<string, unknown> }): Promise<{ text: string | null; runId: string; ms: number }> {
+  const id = childRun(app, "run" in parent ? parent.run.id : parent, o.kind, o.title, o.spaceId, o.input);
   const profile = o.profile;
-  run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify({ profile: profile.id, model: profile.model, effort: profile.effort }), profile.id, id);
+  recordRunAI(app, id, profile, true);
   const cwd = mkdtempSync(join(tmpdir(), "omem-judge-"));
   const started = Date.now();
   try {
@@ -721,6 +713,7 @@ function addEffect(app: App, replayId: string, e: { targetKind: string; targetId
 export function applyEffects(app: App, replayId: string) {
   const r = one<ReplayRow>(app.db, "select * from replays where id = ?", replayId);
   if (!r || !["win", "loss"].includes(r.verdict ?? "")) return [];
+  const userId = privateStudyUser(), { base: original } = replayEvidence(app, r, userId);
   const variant = json<{ exclude?: string[]; spec?: string; question?: string; candidateId?: string }>(r.variant, {});
   const checks = json<{ baseline?: ArmCheck; variant?: ArmCheck }>(r.checks, {});
   const touched = json<Touched>(r.touched, { memories: [], sources: [], pages: [] });
@@ -753,7 +746,7 @@ export function applyEffects(app: App, replayId: string) {
       out.push(addEffect(app, r.id, { targetKind: "source", targetId: id, effect: "rule", note: `答案在被忽略的材料里${by === "rule" ? "（是整理规则定的级，建议同时改那条规则）" : ""}：建议改回“一般关注”`, status: "pending" }));
     }
   } else if (r.axis === "R2" && win) {
-    const base = one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", r.base_run_id)?.space_id ?? "personal";
+    const base = original.space_id ?? personalSpaceId(userId);
     const home = new Set([base, ...relatedIds(app, base)]);
     const others = new Set(cited(checks.variant).map((s) => one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", s)?.space_id).filter((s): s is string => !!s && !home.has(s)));
     for (const s of others) out.push(addEffect(app, r.id, { targetKind: "space", targetId: [base, s].sort().join("|"), effect: "relate", note: `加上空间 ${s} 后答得更好：列为关联候选，交给做梦`, status: "applied" }));
@@ -763,12 +756,12 @@ export function applyEffects(app: App, replayId: string) {
     const bySpace = new Map<string, string[]>();
     for (const p of touched.pages) {
       const [sp, ...rest] = p.includes("/") ? p.split("/") : ["", p];
-      const space = sp && one(app.db, "select 1 from spaces where id = ?", sp) ? sp : (one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", r.base_run_id)?.space_id ?? "personal");
+      const space = sp && one(app.db, "select 1 from spaces where id = ?", sp) ? sp : original.space_id ?? personalSpaceId(userId);
       const slug = sp && space === sp ? rest.join("/") : p;
       bySpace.set(space, [...(bySpace.get(space) ?? []), slug]);
     }
     for (const [space, pages] of bySpace) {
-      const lint = createRun(app, { kind: "wiki-lint", spaceId: space, title: `检查页面（复盘发现可能过时）`, input: { recheck: pages.map((page) => ({ page, note: `夜间复盘 ${r.id}：不看这页时答得更好，内容可能过时` })) } });
+      const lint = createRun(app, { kind: "wiki-lint", spaceId: space, userId, title: `检查页面（复盘发现可能过时）`, input: { recheck: pages.map((page) => ({ page, note: `夜间复盘 ${r.id}：不看这页时答得更好，内容可能过时` })) } });
       for (const p of pages) out.push(addEffect(app, r.id, { targetKind: "page", targetId: `${space}/${p}`, effect: "lint", note: `不看这页时答得更好：已排一次页面检查（${lint.id}）`, status: "applied" }));
     }
   }
@@ -776,12 +769,16 @@ export function applyEffects(app: App, replayId: string) {
 }
 
 /** The owner adopts or ignores a suggestion (card button or the Agent page). */
-export function resolveEffect(app: App, id: string, action: "adopt" | "ignore") {
+export function resolveEffect(app: App, id: string, action: "adopt" | "ignore", actor: string) {
+  const userId = privateStudyUser(actor);
   const e = one<{ id: string; replay_id: string; target_kind: string; target_id: string | null; effect: string; note: string; status: string }>(app.db, "select * from replay_effects where id = ?", id);
   if (!e) throw new HttpError(404, `没有这条复盘建议：${id}`);
   if (e.status !== "pending") return { status: e.status, message: "已经处理过了" };
   let message = "已忽略";
   if (action === "adopt") {
+    const r = one<ReplayRow>(app.db, "select * from replays where id = ?", e.replay_id);
+    if (!r) throw new HttpError(404, "原复盘记录已不存在");
+    const { arm } = replayEvidence(app, r, userId);
     if (e.effect === "level" && e.target_id) {
       setAttention(app, [e.target_id], "reference" as Level, "owner");
       message = `已把 ${e.target_id} 设为“仅检索”`;
@@ -789,10 +786,9 @@ export function resolveEffect(app: App, id: string, action: "adopt" | "ignore") 
       setAttention(app, [e.target_id], "normal" as Level, "owner");
       message = `已把 ${e.target_id} 改回“一般关注”`;
     } else if (e.effect === "import") {
-      const r = one<{ variant: string; arm_run_id: string | null }>(app.db, "select variant, arm_run_id from replays where id = ?", e.replay_id);
-      const v = json<{ question?: string }>(r?.variant, {});
-      const answer = r?.arm_run_id ? String(json<{ answer?: string }>(one<{ output: string }>(app.db, "select output from runs where id = ?", r.arm_run_id)?.output, {}).answer ?? "") : "";
-      const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: truncate(`导入材料：${v.question ?? "复盘发现的缺口"}`, 80), detail: `夜间复盘 ${e.replay_id}：本库没有回答这个问题需要的材料，研究档案在外面查到了。\n\n${truncate(answer, 1500)}`, userId: OWNER }, "user");
+      const v = json<{ question?: string }>(r.variant, {});
+      const answer = String(json<{ answer?: string }>(arm?.output, {}).answer ?? "");
+      const item = upsertItem(app, undefined, { spaceId: personalSpaceId(userId), kind: "todo", title: truncate(`导入材料：${v.question ?? "复盘发现的缺口"}`, 80), detail: `夜间复盘 ${e.replay_id}：本库没有回答这个问题需要的材料，研究档案在外面查到了。\n\n${truncate(answer, 1500)}`, userId }, "user");
       run(app.db, "update replay_effects set target_id = ? where id = ?", item.id, id);
       message = `已建事项 ${item.id}：导入这份材料`;
     } else message = "已采纳";
@@ -809,10 +805,11 @@ const digestBusy = (app: App) => !!one(app.db, "select 1 from runs where kind in
 registerHandler("replay", async (ctx) => {
   const app = ctx.app;
   const input = ctx.run.input as { baseRunId: string; signal: ReplaySignal | "manual"; axis?: ReplayAxis; candidateId?: string; tries?: number };
+  const userId = studyRunUser(app, ctx.run.id), base = exampleRun(app, input.baseRunId, userId);
   if (digestBusy(app)) {
     const tries = (input.tries ?? 0) + 1;
     if (tries > DEFER_TRIES) throw new Error(`存量整理一直在跑，等了 ${DEFER_TRIES} 次（每次 ${DEFER_MINUTES} 分钟）后放弃，今晚不复盘`);
-    createRun(app, { kind: "replay", spaceId: ctx.run.spaceId, title: ctx.run.title, input: { ...input, tries }, lane: "replay", notBefore: new Date(Date.now() + DEFER_MINUTES * 60_000).toISOString() });
+    createRun(app, { kind: "replay", userId, spaceId: ctx.run.spaceId, title: ctx.run.title, input: { ...input, tries }, lane: "replay", notBefore: new Date(Date.now() + DEFER_MINUTES * 60_000).toISOString() });
     return { quiet: true, deferred: true, summary: `存量整理在跑，${DEFER_MINUTES} 分钟后再试` };
   }
   const judge = judgeChoice(app);
@@ -822,8 +819,7 @@ registerHandler("replay", async (ctx) => {
   }
   // A replay cut off by a restart left its row behind.
   run(app.db, "update replays set status = 'failed', verdict = coalesce(verdict, 'failed'), finished_at = ? where task_run_id = ? and status = 'running'", now(), ctx.run.id);
-  const base = one<RunRow>(app.db, "select id, kind, space_id, status, input, output, ai, error, created_at, started_at, finished_at from runs where id = ?", input.baseRunId);
-  const q = base ? questionOf(app, base) : null;
+  const q = questionOf(app, base, userId);
   if (!q) throw new Error(`运行 ${input.baseRunId} 不是可以复盘的问答或档案运行`);
   const spec = q.spec ? findAgentSpec(app, q.spec) : null;
   if (q.spec && !spec) throw new Error(`档案 ${q.spec} 已不存在`);
@@ -839,7 +835,7 @@ registerHandler("replay", async (ctx) => {
   const cache = new Map<string, unknown>();
   const baseView: RunView = { asOf: q.asOf, cache };
   // The lessons the baseline gets count as touched: they are how memories reach most answers.
-  const lessons = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId: OWNER, task: q.question, replay: { view: baseView, tools: REPLAY_TOOLS } }).catch(() => [] as string[]);
+  const lessons = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId, task: q.question, replay: { view: baseView, tools: REPLAY_TOOLS } }).catch(() => [] as string[]);
   const excluded = [...new Set([...touched.memories, ...lessons])];
   const research = axis === "R3" ? researchProfiles(app)[0] : null;
   const variantAI = axis === "A1" ? modelStep(app, ai, -1) : axis === "A2" ? modelStep(app, ai, 1) : research ? (() => { const p = resolveRunProfile(app, { actor: { spec: research } }); return { profile: p.id, model: p.model, effort: p.effort }; })() : ai;
@@ -913,12 +909,9 @@ function noteLast(app: App, value: Record<string, unknown>) {
 
 // ------------------------------------------------------------------ scheduling
 
-/**
- * The nightly job (and `omem replay run`, the API, the peer command `replay-run`): without a judge
- * chosen nothing runs and the reason is kept; otherwise one replay run per question, one at a time.
- * `runId` replays that run (on `axis`, or the plan's choice).
- */
-export async function scheduleReplays(app: App, opts: { runId?: string; axis?: ReplayAxis } = {}) {
+/** Managers can start the regular batch. Only the owner can select a specific private example. */
+export async function scheduleReplays(app: App, opts: { runId?: string; axis?: ReplayAxis } = {}, requester?: string) {
+  const userId = privateStudyUser(opts.runId ? requester : undefined);
   const judge = judgeChoice(app);
   if (!judge.chosen || judge.error) {
     const reason = judge.error ?? JUDGE_NOT_CHOSEN;
@@ -927,14 +920,14 @@ export async function scheduleReplays(app: App, opts: { runId?: string; axis?: R
   }
   if (opts.axis && !(REPLAY_AXES as readonly string[]).includes(opts.axis)) throw new HttpError(400, `没有这个轴：${opts.axis}`);
   if (opts.runId) {
-    const r = one<RunRow>(app.db, "select id, kind, space_id, status, input, output, ai, error, created_at, started_at, finished_at from runs where id = ?", opts.runId);
-    if (!r || !questionOf(app, r)) throw new HttpError(400, `运行 ${opts.runId} 不是可以复盘的问答或档案运行`);
-    const created = createRun(app, { kind: "replay", spaceId: r.space_id ?? "personal", title: truncate(`夜间复盘（手动）：${questionOf(app, r)!.question.replace(/\s+/g, " ")}`, 80), input: { baseRunId: r.id, signal: "manual", axis: opts.axis }, lane: "replay" });
+    const r = exampleRun(app, opts.runId, userId), q = questionOf(app, r, userId);
+    if (!q) throw new HttpError(400, `运行 ${opts.runId} 不是可以复盘的问答或档案运行`);
+    const created = createRun(app, { kind: "replay", userId, spaceId: r.space_id ?? personalSpaceId(userId), title: truncate(`夜间复盘（手动）：${q.question.replace(/\s+/g, " ")}`, 80), input: { baseRunId: r.id, signal: "manual", axis: opts.axis }, lane: "replay" });
     noteLast(app, { scheduled: 1, manual: true });
     return { skipped: null, runs: [created.id] };
   }
   const picks = await selectQuestions(app, { skillTurn: true });
-  const runs = picks.map((p) => createRun(app, { kind: "replay", spaceId: one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", p.runId)?.space_id ?? "personal", title: truncate(`夜间复盘：${p.question}`, 80), input: { baseRunId: p.runId, signal: p.signal, axis: p.axis, candidateId: p.candidateId }, lane: "replay" }).id);
+  const runs = picks.map((p) => createRun(app, { kind: "replay", userId, spaceId: exampleRun(app, p.runId, userId).space_id ?? personalSpaceId(userId), title: truncate(`夜间复盘：${p.question}`, 80), input: { baseRunId: p.runId, signal: p.signal, axis: p.axis, candidateId: p.candidateId }, lane: "replay" }).id);
   noteLast(app, { scheduled: runs.length, ...(runs.length ? {} : { note: "最近没有可以复盘的问题" }) });
   return { skipped: null, runs };
 }

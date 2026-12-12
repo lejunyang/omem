@@ -1564,8 +1564,8 @@ async function runRoleOnce(app: App, input: RoleRunInput & { spec?: AgentSpec; u
         say(protectedCommandsMissing(profile, !steerCommands));
       }
       const prep = i === 0 && !retry ? base : prepare(profile);
-      // A check may fall back inside the code run: its AI belongs on the review, not over the coder's.
-      if (i > 0 && !input.shadow) recordRunAI(app, input.runId, prep.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
+      const replayChild = input.replay && (runKind === "eval-arm" || runKind === "replay-arm" || runKind === "pair-scout");
+      if (input.shadow ? replayChild : i > 0) recordRunAI(app, input.runId, prep.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
       acted = false;
       writesBefore = writes();
       let attemptSession: string | undefined;
