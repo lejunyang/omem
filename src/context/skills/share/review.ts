@@ -1,13 +1,13 @@
-import { createAsk, lapseAsk } from "../asks/asks.ts";
-import type { SkillShare } from "./proposals.ts";
-import type { App } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
-import { notify } from "../asks/notify.ts";
-import { findSpace } from "../../core/spaces.ts";
-import { accessibleSpaces, activeUser, findUser, userName } from "../../core/users.ts";
-import { HttpError, sha256, stableJson } from "../../core/util.ts";
-import { addressedTo, requireAnswerer, type AnswerPolicy } from "../asks/recipients.ts";
-import { decisionMakers, type Decision } from "../identity/decisions.ts";
+import { createAsk, lapseAsk } from "../../../kernel/asks/asks.ts";
+import type { SkillShare } from "./schema.ts";
+import type { App } from "../../../core/app.ts";
+import { one } from "../../../core/db.ts";
+import { notify } from "../../../kernel/asks/notify.ts";
+import { findSpace } from "../../../core/spaces.ts";
+import { accessibleSpaces, activeUser, findUser, userName } from "../../../core/users.ts";
+import { HttpError, sha256, stableJson } from "../../../core/util.ts";
+import { addressedTo, requireAnswerer, type AnswerPolicy } from "../../../kernel/asks/recipients.ts";
+import { decisionMakers, type Decision } from "../../../kernel/identity/decisions.ts";
 
 export const SHARE_ALL = "*";
 export const shareWhere = (app: App, to: string) => to === SHARE_ALL ? "全库" : `空间「${findSpace(app, to)?.name ?? to}」`;
