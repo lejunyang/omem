@@ -280,13 +280,16 @@ type InjectionInput = {
   task?: string;
 };
 type InjectionPort = {
-  matches?(input: InjectionInput): boolean;
   render(input: InjectionInput): string | Promise<string>;
 };
+type InjectionPredicate = (input: InjectionInput) => boolean;
 // 同步槽只能绑定同步实现；不能把 prepareRun 改为异步来省这一条约束。
 // 实际定义将 environment/cold 的同步端口与 task/turn 异步端口分开。
 // registerContextInjection(owner, id, port) 的 owner 是提供方 ID。
+// registerContextPredicate(owner, id, predicate) 绑定 Condition.predicate 引用的 ID。
 ```
+
+只保留 Condition.predicate 这一条自定义判定通路，InjectionPort 只负责 render。提供方加载时按 ID 注册 predicate；先检查 when/tools/needs，再调用声明引用的 predicate，任一不满足都不取数、不调用 renderer。没有 predicate 就只判声明条件；有 ID 却未绑定在加载校验时失败，不退成默认 true。D0 增加无 predicate、已绑定 true/false、静态条件 false 时不调用 predicate/renderer、未绑定 ID 拒绝的用例。
 
 input 第一版只保留 beneficiary（运行归属）和旧 renderer 实际需要的输入，不加任何缺省“主人”。identity/payer 等第 3 期定稿且有 renderer 使用时再加；writable 只供 prepare 的 trimTools 裁剪工具，留在 prepare 自己的参数中，不进入注入端口。依据：`src/kernel/agent/run/prepare.ts` 的 `prepareRun`（约 275–306）。
 
@@ -467,7 +470,7 @@ settings 不是允许任意配置写入的工具参数。应用先按原设置�
 | L0 / 400–750 | 16 个 loops 及后台角色消费者矩阵，按目录新 `consumers.ts`；context 的后台维护者也在各目录 consumers.ts | 不写 kinds 声明、不改角色工具、不改 jobs、role-catalog、main；不编辑 F0/S0/H0 文件 | `test/structure/context-consumers.test.ts` 覆盖 roleGroups 的每个角色、核心无工具角色和共享工具的实际额外能力；原 role-groups、tool-help 通过；依赖 C0 |
 | J0 / 300–550 | 静态组装声明与 renderer 绑定入口；新 `app/context-list.ts`、`app/context-code.ts`，`app/module-code.ts` 引入后者，后者先引入 context-list 并经 C0 API 登记，再加载绑定 | 不改 registry、host/sync、prepare/session、模块开关、业务取数；不让清单加载实现，不新增 kernel→app 引入 | `test/kernel/context-loading.test.ts` 原生分别加载 registry/app/module-list/module-code；从 App.open 和工具正式入口加载后 registry 有核心声明，不能直接 import context-list 代替；layers 验证 kernel→app 边不新增；`test/esm.test.ts`、module-code-boundaries 通过；依赖 C0/F0/S0/H0/L0 |
 | V0 / 450–800 | 静态读写扫描与守卫；按 read.tools/write.tools 聚合映射检查消费者覆盖；新 `scripts/restructure/context-contracts.ts`、`test/structure/context-contracts.test.ts` 和 fixtures | 不改生产实现/声明以压低报错，不把所有种类写进每个角色 | 显式读/写、共享读工具缺一个种类声明、动态 import、别名、同表子类、无工具角色、未知调用的反例；原 structure 测试通过；依赖完整声明 |
-| D0 / 300–550 | 旧工具/场景注释转 Condition；`kernel/agent/prompt/instruction-sections.ts`、新 `kernel/modules/context-conditions.ts`、新 `test/kernel/agent/context-conditions.test.ts` | 不改角色正文、sceneWords 输出、trim/LF 行为，不改注入 renderer 和 G0 基准 | 旧 when/tools/needs 原测试通过；未知种类、关闭者仍可解析、!、多行条件、HTTP unavailable 反例；G0 字节一致；依赖 C0/F0/S0/H0 |
+| D0 / 300–550 | 旧工具/场景注释转 Condition，只按 predicate ID 使用绑定判定；`kernel/agent/prompt/instruction-sections.ts`、新 `kernel/modules/context-conditions.ts`、新 `test/kernel/agent/context-conditions.test.ts` | 不改角色正文、sceneWords 输出、trim/LF 行为，不改注入 renderer 和 G0 基准，不另加 matches 通路 | 旧 when/tools/needs 原测试通过；未知种类、关闭者仍可解析、!、多行条件、HTTP unavailable；无 predicate、绑定 true/false、静态条件 false 不调用 predicate/renderer、未绑定 ID 拒绝；G0 字节一致；依赖 C0/F0/S0/H0 |
 | M0 / 350–700 | 按旧函数提记忆注入；`context/memory/injection.ts`、`kernel/agent/run/lessons.ts` 变重导出适配，相关绑定测试 | 不改 prepare/runner/sessions、memory SQL/quality/review，不换排序阈值 | G0 的记忆基准、原 passive-recall、prompt-budget 通过；依赖 C0/F0/G0；不与主体期修改 lessons 的同批合并 |
 | K0 / 300–650 | 提技能目录和建议注入；`context/skills/injection.ts` 及绑定测试，必要的 `specs.ts` 纯技能格式函数由此项独占 | 不改档案加载、个人技能归属、晋升和角色管理；不改 prepare/sessions | 目录完整/压缩、缺向量、个人/挂载技能、回放隐藏；原 skill-suggest、personal-skills、prompt-budget 通过；依赖 C0/H0/G0，specs 热点等主体期 |
 | W0 / 350–750 | 工作/人物/焦点的组合 renderer；新 `context/work/injection.ts`、`context/sources/injection.ts`，`session/turn-focus.ts` 提取为重导出适配和对应测试 | 不改 sessions、work-state 存储、人物权限、阶段算法；不把 focus 预算平摊 | 原 work-state、`test/threads.test.ts`，G0 的 cold/focus/stamp/成员分支字节不变；依赖 C0/S0/F0/G0；人物与近况主体改动稳定后切入口 |
