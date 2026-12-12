@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import type { App } from "../../../src/core/app.ts";
@@ -59,7 +60,11 @@ afterEach(async () => {
   setLarkClient(null);
   vi.restoreAllMocks();
   await new Promise(setImmediate); await new Promise(setImmediate);
-  for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  for (const app of apps.splice(0)) {
+    app.db.close();
+    // Windows 上 taskkill 异步结束 ACP 子进程，退出前它仍可能占着工作目录。
+    await rm(app.home, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
 });
 
 it("安静的不排，材料变化和关联群新消息会排，同事项每六小时最多一次", async () => {
