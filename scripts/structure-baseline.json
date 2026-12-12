@@ -51,7 +51,6 @@
     "src/core/peer-exec.ts": 896,
     "src/core/sql-dialect/index.ts": 1026,
     "src/evals/run.ts": 811,
-    "src/mentions/mentions.ts": 916,
     "src/plugins/registry.ts": 993,
     "src/server/ide-web.ts": 857,
     "src/setup.ts": 1043,
