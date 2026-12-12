@@ -69,7 +69,7 @@
 
 ## 能看到的知识库（kb-scout）
 
-omem 每周列出本人能看到的全部飞书知识库，交给 kb-scout 角色提归属建议；只有它能用 `propose_knowledge_mapping`，kb 填任务里列出的 id：
+omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属建议。只有本人账号下能查看全部空间的 `kb-scout` 任务可用 `propose_knowledge_mapping`。`kb` 填本次任务列出的 id。
 
 - `map` + `space`：归入已有空间（不能是代码仓库空间）。
 - `create` + `new_space`（id 用小写字母、数字和连字符，name，kind 为 project / topic / learning，description 一句话）：新建空间。同一领域的几个知识库用同一个新空间（同 id、同名称）；id 被别的空间占了会被拒绝。

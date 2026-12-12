@@ -225,7 +225,7 @@ export function prepareRun(
    * was given — no skills (they may describe internal systems), no related spaces, none of the
    * owner's preferences or experience.
    */
-  const guest = !spec && roleName === "guest";
+  const guest = !spec && GUEST_ROLES.includes(roleName);
   // Skills are offered to everyone who can read them.
   if (!guest) {
     tools.add("list_skills");
