@@ -47,7 +47,7 @@ describe("question vectors", () => {
     expect((await nearMemories(app, input)).map(h => [h.memory.id, h.score, h.matchedAsk])).toEqual([[m.id, 1, ask]]);
     await embedPendingMemories(app);
     expect((await nearMemories(app, input)).map(h => h.memory.id)).toEqual([m.id]);
-    expect(await lessonIdsForTask(app, { role: "assistant", spaceId: "personal", task: "点击没动静" })).toContain(m.id);
+    expect(await lessonIdsForTask(app, { userId: "owner", role: "assistant", spaceId: "personal", task: "点击没动静" })).toContain(m.id);
     const ownWins = await nearMemories(app, { ...input, text: "协议版本校验" });
     expect(ownWins[0].score).toBe(1);
     expect(ownWins[0].matchedAsk).toBeUndefined();

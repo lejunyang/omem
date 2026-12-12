@@ -5,7 +5,6 @@ import { hostAccount } from "../identity/space-jobs.ts";
 import type { AgentProfile } from "../../core/config.ts";
 import type { RoleName } from "../../core/config.ts";
 import { findSpace } from "../../core/spaces.ts";
-import { OWNER } from "../../core/users.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 import { catalogEntry } from "../agent/backends/catalog.ts";
 import { cachedProbe } from "../../loops/improve/probe.ts";
@@ -128,8 +127,9 @@ export async function promptPreview(app: App, a: { role?: RoleName; agent?: stri
   if (a.agent && !spec) throw new HttpError(404, `没有名为 ${a.agent} 的 Agent 档案`);
   const role = a.role ?? "assistant";
   const actor: Actor = spec ? { spec } : { role };
-  const lessons = a.task ? await lessonsForTask(app, { role, spec: spec ?? undefined, spaceId: a.space, task: a.task }) : undefined;
-  const prepared = prepareRun(app, { actor, spaceId: a.space, runId: null, userId: OWNER, lessons });
+  const { userId } = hostAccount(app);
+  const lessons = a.task ? await lessonsForTask(app, { userId, role, spec: spec ?? undefined, spaceId: a.space, task: a.task }) : undefined;
+  const prepared = prepareRun(app, { actor, spaceId: a.space, runId: null, userId, lessons });
   revokeToolToken(prepared.token);
   return {
     actor: spec ? { agent: spec.name } : { role },
