@@ -13,7 +13,7 @@ import { beginSearchLog, finishSearchLog, isSearchAnswer, pruneSearchLog, record
 import { searchRun } from "../src/search/trace.ts";
 import { callTool } from "../src/agents/tools.ts";
 import { addMessage, resolveThread } from "../src/agents/threads.ts";
-import { createRun, waitForRun } from "../src/agents/runs.ts";
+import { createRun, stopWorker, waitForRun } from "../src/agents/runs.ts";
 import { receive } from "../src/agents/inbox.ts";
 import { releaseAll } from "../src/agents/sessions.ts";
 import { boot } from "../src/main.ts";
@@ -142,6 +142,6 @@ describe("search log", () => {
       await vi.waitFor(() => expect(JSON.parse(log(app).cited)).toEqual(["page:personal/guide"]));
       expect(JSON.parse(log(app).opened)).toEqual(["page:personal/guide"]);
       expect(all(app.db, "select * from search_log")).toHaveLength(1);
-    } finally { releaseAll(); await server.close(); app.db.close(); }
+    } finally { stopWorker(); releaseAll(); await server.close(); app.db.close(); }
   }, 60000);
 });

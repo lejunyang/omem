@@ -7,7 +7,7 @@ import { testApp, readyHome, writeHomeConfig } from "./helpers.ts";
 import type { App } from "../src/core/app.ts";
 import { agentProfileSchema } from "../src/core/config.ts";
 import { all, one, run } from "../src/core/db.ts";
-import { __testHandlers as handlers, createRun, getRun, waitForRun } from "../src/agents/runs.ts";
+import { __testHandlers as handlers, createRun, getRun, stopWorker, waitForRun } from "../src/agents/runs.ts";
 import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from "../src/agents/tools.ts";
 import { createUser, addMember } from "../src/core/users.ts";
 import { createSpace, relateSpaces } from "../src/core/spaces.ts";
@@ -305,6 +305,6 @@ describe("miss-scout runtime", () => {
       expect(readFileSync(promptLog, "utf8")).toContain("对应的事「服务续期回扫」：unfinished，更正 1，补充 0");
       expect(one(app.db, "select asks from memories where id=?", mem.id)).toEqual({ asks: '["合同怎么续期"]' });
       expect(one(app.db, "select origin,detail from distill_nominations where run_id=?", job.id)).toMatchObject({ origin: "scout", detail: expect.stringContaining("问法") });
-    } finally { releaseAll(); await server.close(); app.db.close(); }
+    } finally { stopWorker(); releaseAll(); await server.close(); app.db.close(); }
   }, 60000);
 });
