@@ -9,6 +9,12 @@ export function spaceJobUser(app: App, spaceId: string) {
   return one<{ owner_id: string }>(app.db, "select owner_id from spaces where id=?", spaceId)?.owner_id ?? null;
 }
 
+/** Legacy captures without an account can still be assigned to the holder of a personal space. */
+export function personalSpaceOwner(app: App, spaceId: string) {
+  const row = one<{ kind: string; owner_id: string | null }>(app.db, "select kind, owner_id from spaces where id=?", spaceId);
+  return row?.kind === "personal" ? row.owner_id : null;
+}
+
 /** Local folders and the instance's personal schedules belong to the account that installed omem.
  * Use only for those resources. An ordinary space or member job supplies its own user. */
 export function hostAccount(app: App) {

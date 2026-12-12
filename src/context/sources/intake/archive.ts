@@ -123,6 +123,11 @@ export const PRIVATE_CHAT_REASON = "私聊留在原处，只由本人手动归�
 
 export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInput; mode: Route["mode"]; reason: string; ruleId?: string; origin: string; sourceId?: string; decided?: boolean } | null {
   if (!input.archive || ["code", "conversation", "activity", "work"].includes(input.kind)) return null;
+  // A member's chat and its saved attachments have passed captureSpace. Re-applying
+  // the installation's chat binding or a previous move could select a different copy.
+  if (input.captureUserId && input.captureUserId !== OWNER) {
+    return { input, mode: "binding", reason: "按采集账号确定的空间", origin: input.spaceId };
+  }
   const found = routedSource(app, input.spaceId, input.uri) ?? one<{ id: string; space_id: string }>(app.db, "select id,space_id from sources where space_id=? and uri=?", input.spaceId, input.uri);
   const prev = found ? sourceRoute(app, found.id) : undefined;
   const origin = prev?.origin_space ?? input.spaceId;

@@ -1,6 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { personalSpaceOwner } from "../../../kernel/identity/space-jobs.ts";
+import { all, run } from "../../../core/db.ts";
 import { OWNER, findUser } from "../../../core/users.ts";
 import { json, now } from "../../../core/util.ts";
 
@@ -27,8 +28,8 @@ import { json, now } from "../../../core/util.ts";
 
 /** The member whose personal space this is; null for the owner's, or for a space that is not personal. */
 export function memberOfSpace(app: App, spaceId: string): string | null {
-  const s = one<{ kind: string; owner_id: string | null }>(app.db, "select kind, owner_id from spaces where id = ?", spaceId);
-  return s?.kind === "personal" && s.owner_id && s.owner_id !== OWNER ? s.owner_id : null;
+  const owner = personalSpaceOwner(app, spaceId);
+  return owner === OWNER ? null : owner;
 }
 
 /** Team spaces this member may capture into: where their documents may be filed. */

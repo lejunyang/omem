@@ -28,14 +28,15 @@ export function ownerCaptureSpaces(app: App, chatIds: string[]): Map<string, str
   const watched = settingsOf("lark-watch");
   const subs = new Map(subscriptionsOf(app).map((s) => [s.chatId, s.spaceId]));
   const mapped = mappedGroups(app);
-  const spaces = new Set(all<{ id: string }>(app.db, "select id from spaces").map((s) => s.id));
+  const spaces = new Map(all<{ id: string; kind: string }>(app.db, "select id,kind from spaces").map((s) => [s.id, s.kind]));
   // One indexed lookup per unbound chat (sources_uri); a `like` over sources would scan the whole table.
   const existing = stmt(app.db, "select space_id from sources where uri = ? and deleted_at is null order by captured_at");
   const def = spaces.has(app.config.lark.capture.space) ? app.config.lark.capture.space : "personal";
   return new Map(
     chatIds.map((id) => {
       const binding = bindingChain(bound.get(id) ?? {}, watched.get(id) ?? {}, subs.get(id), mapped[id]).find((s) => s && spaces.has(s));
-      const copy = binding ? undefined : (existing.all(`lark:${id}`) as { space_id: string }[]).find((r) => spaces.has(r.space_id))?.space_id;
+      const copy = binding ? undefined : (existing.all(`lark:${id}`) as { space_id: string }[])
+        .find((r) => spaces.has(r.space_id) && (spaces.get(r.space_id) !== "personal" || r.space_id === personalSpaceId(OWNER)))?.space_id;
       return [id, binding ?? copy ?? def];
     }),
   );
@@ -47,17 +48,24 @@ export function ownerCaptureSpaces(app: App, chatIds: string[]): Map<string, str
  * chat never lands in the owner's personal space.
  */
 export function captureSpace(app: App, chatId?: string, userId: string = OWNER): string {
-  const mayRoute = (space: string) => userId === OWNER || can(app, userId, "capture.route", space);
   if (chatId) {
     const bound = chatBinding(app, chatId);
-    if (bound && mayRoute(bound)) return bound;
-    const existing = all<{ space_id: string }>(app.db, "select space_id from sources where uri=? and deleted_at is null order by captured_at", `lark:${chatId}`);
-    const usable = existing.find((r) => findSpace(app, r.space_id) && mayRoute(r.space_id));
-    if (usable) return usable.space_id;
+    if (bound && can(app, userId, "capture.route", bound)) return bound;
+    const existing = existingChatSpace(app, chatId, userId);
+    if (existing) return existing;
   }
   if (userId !== OWNER) return personalSpaceId(userId);
   const def = app.config.lark.capture.space;
   return findSpace(app, def) ? def : "personal";
+}
+
+/** Being able to administer someone else's personal space does not make it a
+ * destination for this account's messages, even for a shared chat. */
+export function existingChatSpace(app: App, chatId: string, userId: string) {
+  const copies = all<{ space_id: string; kind: string }>(app.db,
+    "select s.space_id,p.kind from sources s join spaces p on p.id=s.space_id where s.uri=? and s.deleted_at is null order by s.captured_at", `lark:${chatId}`);
+  return copies.find(r => (r.kind !== "personal" || r.space_id === personalSpaceId(userId)) &&
+    can(app, userId, "capture.route", r.space_id))?.space_id;
 }
 
 /** Snapshot incoming messages together, before rules or watches wait to handle them. */
