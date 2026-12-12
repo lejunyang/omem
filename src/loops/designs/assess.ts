@@ -1,16 +1,16 @@
-import type { App } from "../core/app.ts";
-import { all, one, run } from "../core/db.ts";
-import { notify } from "../core/notify.ts";
-import { findSpace, getSpace } from "../core/spaces.ts";
-import { scopeFor } from "../core/users.ts";
-import { HttpError, truncate } from "../core/util.ts";
-import { requireReadable } from "../auth/visibility.ts";
-import { canonicalSourceId } from "../sources/duplicates.ts";
-import { readProcess } from "../search/read-process.ts";
-import { materialSpaces, materialsBrief } from "../items/materials.ts";
-import type { Execution } from "../agents/execution.ts";
-import { homeOf } from "../agents/home.ts";
-import { createRun, registerHandler, runUser, type Run } from "../agents/runs.ts";
+import type { App } from "../../core/app.ts";
+import { all, one, run } from "../../core/db.ts";
+import { notify } from "../../core/notify.ts";
+import { findSpace, getSpace } from "../../core/spaces.ts";
+import { scopeFor } from "../../core/users.ts";
+import { HttpError, truncate } from "../../core/util.ts";
+import { requireReadable } from "../../auth/visibility.ts";
+import { canonicalSourceId } from "../../sources/duplicates.ts";
+import { readProcess } from "../../search/read-process.ts";
+import { materialSpaces, materialsBrief } from "../../items/materials.ts";
+import type { Execution } from "../../agents/execution.ts";
+import { homeOf } from "../../agents/home.ts";
+import { createRun, registerHandler, runUser, type Run } from "../../agents/runs.ts";
 import { designLine, designMarkdown } from "./render.ts";
 import { createDesign, getDesign, setDesignStatus, updateDesign, type Design } from "./store.ts";
 
@@ -121,7 +121,7 @@ registerHandler("design", async (ctx) => {
   const before = getDesign(ctx.app, designId);
   // Back to where it was if this attempt hands nothing in (a first one stays drafting).
   const restore = () => { if (before.revision > 0 && getDesign(ctx.app, designId).runId !== ctx.run.id) setDesignStatus(ctx.app, designId, "assessed"); };
-  const { runRole } = await import("../agents/runner.ts");
+  const { runRole } = await import("../../agents/runner.ts");
   let r;
   try {
     r = await runRole(ctx.app, {
@@ -153,7 +153,7 @@ registerHandler("design", async (ctx) => {
     try { notify(ctx.app, { title, body: line, link: `#/design/${after.id}`, runId: ctx.run.id, userId: user }); }
     catch (e) { ctx.event("status", { text: `通知没有发出：${(e as Error).message}` }); }
   } else {
-    const { deliverToThread } = await import("../agents/inbox.ts");
+    const { deliverToThread } = await import("../../agents/inbox.ts");
     await deliverToThread(ctx.app, home.conversationId, `${title}（方案 ${after.id}，第 ${after.revision} 版）\n\n${line}\n\n全文用 read_design 看；要问作者的和问题可以整理给本人，发不发由本人决定。`, { runId: ctx.run.id, design: after.id });
   }
   return { summary: r.text.trim(), designId: after.id, revision: after.revision, line };

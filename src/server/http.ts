@@ -62,7 +62,7 @@ import { registerArtifactRoutes } from "./artifact-http.ts";
 import { registerBrowserBridge } from "../remote/browser-bridge-http.ts";
 import { registerTabPlanRoutes } from "../remote/browser-tabs-plan.ts";
 import { registerBrowserWatchRoutes } from "../browser/http.ts";
-import { registerDesignRoutes } from "./design-http.ts";
+import { registerDesignRoutes } from "../loops/designs/http.ts";
 import { registerAgentAccountRoutes } from "./agent-accounts-http.ts";
 import { registerFlowRoutes, itemFlowSummaries } from "../flows/http.ts";
 import { registerLongTaskRoutes } from "./long-tasks-http.ts";

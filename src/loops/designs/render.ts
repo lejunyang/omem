@@ -1,5 +1,5 @@
-import { localStamp } from "../core/util.ts";
-import type { App } from "../core/app.ts";
+import { localStamp } from "../../core/util.ts";
+import type { App } from "../../core/app.ts";
 import { designBodyAt, designCounts, designFeedback, designRevisions, type Design } from "./store.ts";
 import { CONCERN_LEVELS, DECISION_FIELDS, KIND_LABELS, LEVEL_LABELS, ORIGIN_LABELS, STATE_LABELS, STATUS_LABELS, type Concern, type Decision, type DesignBody, type Table } from "./types.ts";
 

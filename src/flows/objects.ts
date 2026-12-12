@@ -2,7 +2,7 @@ import type { App } from "../core/app.ts";
 import { all, one, run } from "../core/db.ts";
 import { now } from "../core/util.ts";
 import { codeWork, type CodeWorkDetail } from "../agents/code-works.ts";
-import { designFeedback, designForWork, designsOfItem } from "../designs/store.ts";
+import { designFeedback, designForWork, designsOfItem } from "../loops/designs/store.ts";
 import { addItemEvent, type Item } from "../items/store.ts";
 import { continuing } from "../studies/store.ts";
 import { pluginObjectKind } from "../plugins/objects.ts";
