@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import type { AsyncInjectionPort, ConsumerDeclaration, ContextContribution, ContextDeclaration, SyncInjectionPort } from "../../../src/kernel/modules/context-types.ts";
+import type { ConsumerDeclaration, ContextContribution, ContextDeclaration, Injection, InjectionInput, InjectionPort, InjectionPredicate, LegacyInjection } from "../../../src/kernel/modules/context-types.ts";
 import type { ModuleManifest } from "../../../src/kernel/modules/manifest.ts";
 import {
   clearContextRegistryForTests, contextConsumer, contextConsumers, contextDeclaration, contextDeclarations,
@@ -30,6 +30,23 @@ beforeEach(() => { restore = clearContextRegistryForTests(); });
 afterEach(() => { restore(); });
 
 describe("context 登记与查询", () => {
+  it("新声明显式使用多槽类型，旧声明默认单槽类型且依赖校验行为不变", () => {
+    expectTypeOf<ContextDeclaration["read"]["injections"][number]>().toEqualTypeOf<LegacyInjection>();
+    const injection: Injection = {
+      id: "sample.block", slots: ["task", "turn"],
+      inputs: { task: "SampleTaskInput", turn: "SampleTurnInput" }, order: 10,
+    };
+    const declaration: ContextDeclaration<Injection> = {
+      ...kind("sample.new"), read: { search: false, injections: [injection] },
+    };
+    registerContext("sample-core", [declaration, kind("sample.old", {
+      read: { search: false, injections: [{ id: "sample.legacy", slot: "cold", order: 20 }] },
+    })]);
+    expect(contextDeclaration("sample.new")?.declaration.read.injections).toEqual([injection]);
+    expect(contextDeclaration("sample.old")?.declaration.read.injections).toEqual([{ id: "sample.legacy", slot: "cold", order: 20 }]);
+    expect(validateContextRegistry).not.toThrow();
+  });
+
   it("登记开放种类和消费者，查询保留提供方与读写关系", () => {
     const declaration = kind("custom:entry/v1");
     const reader = consumer("sample-reader");
@@ -149,10 +166,17 @@ describe("context 依赖校验", () => {
 
 describe("context 绑定与测试隔离", () => {
   it("同步和异步端口分别声明，只登记不调用端口或 predicate", () => {
-    expectTypeOf<SyncInjectionPort>().toMatchTypeOf<AsyncInjectionPort>();
-    expectTypeOf<AsyncInjectionPort>().not.toMatchTypeOf<SyncInjectionPort>();
-    const sync: SyncInjectionPort = { render: vi.fn(() => "示例同步内容") };
-    const async: AsyncInjectionPort = { render: vi.fn(async () => "示例异步内容") };
+    expectTypeOf<InjectionPort<InjectionInput<"environment">>["mode"]>().toEqualTypeOf<"sync">();
+    expectTypeOf<InjectionPort<InjectionInput<"cold">>["render"]>().returns.toEqualTypeOf<string>();
+    expectTypeOf<InjectionPort<InjectionInput<"task">>["mode"]>().toEqualTypeOf<"sync" | "async">();
+    expectTypeOf<InjectionPort<InjectionInput<"turn">>["render"]>().returns.toEqualTypeOf<string | Promise<string>>();
+    expectTypeOf<() => Promise<string>>().not.toMatchTypeOf<InjectionPort<InjectionInput<"environment">>["render"]>();
+    expectTypeOf<() => Promise<string>>().not.toMatchTypeOf<InjectionPort<InjectionInput<"cold">>["render"]>();
+    type SampleInput = InjectionInput<"task"> & { title: string };
+    expectTypeOf<InjectionPort<SampleInput>["render"]>().parameter(0).toEqualTypeOf<SampleInput>();
+    expectTypeOf<InjectionPredicate<SampleInput>>().parameter(0).toEqualTypeOf<SampleInput>();
+    const sync: InjectionPort = { mode: "sync", render: vi.fn(() => "示例同步内容") };
+    const async: InjectionPort = { mode: "async", render: vi.fn(async () => "示例异步内容") };
     const predicate = vi.fn(() => false);
     registerContextInjection("sample-core", "sample.sync", sync);
     registerContextInjection("sample-core", "sample.async", async);
@@ -169,18 +193,18 @@ describe("context 绑定与测试隔离", () => {
   });
 
   it.each(["sample-core", "sample-other"])("重复端口和 predicate 绑定被拒（提供方 %s）", owner => {
-    const port = { render: () => "示例内容" };
+    const port = { mode: "sync" as const, render: () => "示例内容" };
     const predicate = () => true;
     registerContextInjection("sample-core", "sample.shared", port);
     registerContextPredicate("sample-core", "sample.shared", predicate);
-    expect(() => registerContextInjection(owner, "sample.shared", { render: async () => "其他内容" })).toThrow(/sample.shared.*两次/);
+    expect(() => registerContextInjection(owner, "sample.shared", { mode: "async", render: async () => "其他内容" })).toThrow(/sample.shared.*两次/);
     expect(() => registerContextPredicate(owner, "sample.shared", () => false)).toThrow(/sample.shared.*两次/);
     expect(contextInjection("sample.shared")).toEqual({ owner: "sample-core", value: port });
     expect(contextPredicate("sample.shared")).toEqual({ owner: "sample-core", value: predicate });
   });
 
   it("清空全部登记后重登结果一致，恢复口找回原表", () => {
-    const port = { render: vi.fn(() => "示例内容") };
+    const port = { mode: "sync" as const, render: vi.fn(() => "示例内容") };
     const predicate = vi.fn(() => true);
     const register = () => {
       registerContext("sample-core", [kind("sample.shared")]);
