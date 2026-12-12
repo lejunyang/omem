@@ -10,8 +10,8 @@ export type DriverManifest = { id: string; manifest: string; lock: string };
 let manifestFiles: { manifest: string; lock: string } | undefined;
 function readManifest() {
   if (manifestFiles) return manifestFiles;
-  const here = dirname(fileURLToPath(import.meta.url));
-  const root = [resolve(here, "../../.."), resolve(here, "../../../..")].find(dir => existsSync(join(dir, "drivers/postgres/package.json")));
+  const root = [new URL("../../..", import.meta.url), new URL("../../../..", import.meta.url)]
+    .map(url => fileURLToPath(url)).find(dir => existsSync(join(dir, "drivers/postgres/package.json")));
   if (!root) throw new Error("这份 omem 里没有 PostgreSQL 驱动清单（drivers/postgres/package.json）");
   return manifestFiles = { manifest: readFileSync(join(root, "drivers/postgres/package.json"), "utf8"), lock: readFileSync(join(root, "drivers/postgres/package-lock.json"), "utf8") };
 }

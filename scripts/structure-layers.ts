@@ -39,7 +39,7 @@ const RULES: [Layer, string, string][] = [
   ["context", "items", "core/item-push.ts"],
   ["adapters", "channels/lark", "core/bot-context.ts"],
   ["kernel", "preview", "core/preview-forward.ts"],
-  ["kernel", "db", "core/db.ts core/database.ts core/sql-* core/sql-dialect/ core/sql-driver/ core/sqlite-file.ts core/storage.ts core/storage-scan.ts core/stored-files.ts core/wal-*"],
+  ["kernel", "db", "core/db.ts core/database.ts core/file-refs*.ts core/sql-* core/sql-dialect/ core/sql-driver/ core/sqlite-file.ts core/storage.ts core/storage-scan.ts core/stored-files.ts core/wal-*"],
   ["kernel", "identity", "core/users.ts core/spaces.ts core/space-* core/member-assist.ts core/shares.ts core/capture-space.ts"],
   ["kernel", "peers", "core/peers.ts core/peer-* core/pull.ts core/pull-* core/mesh.ts core/mesh-* core/federation.ts core/federation-*"],
   ["kernel", "runs", "core/scheduler.ts core/spawner.ts core/spawner-* core/run-* core/work-hours.ts core/work-hours-* core/holidays.ts core/handling.ts"],

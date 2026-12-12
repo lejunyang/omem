@@ -30,8 +30,8 @@ export const IMPORT_COMMAND = "omem setup database --import-sqlite";
 
 /** Source checkout: <root>/schema/postgres; built package: dist/src/core/sql-driver → <root>/schema/postgres. */
 export function schemaDir(): string {
-  for (const up of ["../../../schema/postgres/", "../../../../schema/postgres/"]) {
-    const dir = fileURLToPath(new URL(up, import.meta.url));
+  for (const url of [new URL("../../../schema/postgres/", import.meta.url), new URL("../../../../schema/postgres/", import.meta.url)]) {
+    const dir = fileURLToPath(url);
     if (existsSync(join(dir, "baseline.sql"))) return dir;
   }
   throw new Error("这份 omem 里没有 PostgreSQL 基线脚本（schema/postgres/baseline.sql）");
