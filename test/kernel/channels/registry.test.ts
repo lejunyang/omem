@@ -136,6 +136,9 @@ describe("渠道注册表", () => {
     const asked: string[] = [];
     mine.inst.asks = { show: async (a) => (asked.push(`mine:${a.id}`), true) };
     theirs.inst.asks = { show: async (a) => (asked.push(`theirs:${a.id}`), true) };
+    const viewed: string[] = [];
+    mine.inst.view = async (v) => (viewed.push(`mine:${v.id}`), true);
+    theirs.inst.view = async (v) => (viewed.push(`theirs:${v.id}`), true);
     register(app, mine.inst);
     register(other, theirs.inst);
     expect(channelList(app)).toEqual([mine.inst]);
@@ -144,6 +147,10 @@ describe("渠道注册表", () => {
     const a = createAsk(other, { runId: null, userId: "owner", question: "另一个 App 的提问？", options: [{ label: "好" }] });
     await settle();
     expect(asked).toEqual([`theirs:${a.id}`]);
+    const thread = createThread(other, { spaceId: "personal", channel: "fake-theirs", key: "room-b", userId: "owner", settings: {} });
+    run(other.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,components,created_at) values(?,?,?,?,?,?,?)", "view-b", "run-view-b", thread.id, "owner", "进度", "[]", now());
+    await showSuggestions(other, "run-view-b");
+    expect(viewed).toEqual(["theirs:view-b"]);
     expect(resolveIdentity(app, "fake-theirs", "owner-b")).toBeNull();
     expect(resolveIdentity(other, "fake-theirs", "owner-b")).toBe("owner");
     expect(await sendTo(app, { channel: "fake-theirs", chatId: "x", kind: "p2p" }, "不该发出")).toBeNull();
