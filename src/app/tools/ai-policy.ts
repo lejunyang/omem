@@ -7,16 +7,16 @@ import { HttpError } from "../../core/util.ts";
 export function registerAiPolicyTools() {
   def({
     name: "propose_ai_policy",
-    description: "本人要为某类任务设置长期 AI 规则时，传 text 原话交给强组起草。宿主向本人展示影响，确认后保存。规则起草角色用 draft 提交结构化改动。",
+    description: "有权编辑 AI 设置的人要改长期规则时，传 text 原话交给强组起草。宿主向发起人展示影响，确认后保存。规则起草角色用 draft 提交结构化改动。",
     write: true,
     schema: proposalArgs,
     handler: (ctx, a) => {
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人可以提出 AI 规则");
+      if (!ctx.userId) throw new HttpError(403, "起草 AI 规则需要发起人");
       if (ctx.role === "ai-policy-writer" && ctx.runId && a.draft && !a.text)
-        return "已生成确认卡：" + submitPolicyDraft(ctx.app, ctx.runId, a.draft);
+        return "已生成确认卡：" + submitPolicyDraft(ctx.app, ctx.runId, ctx.userId, a.draft);
       if (ctx.role === "ai-policy-writer" || !a.text || a.draft) throw new HttpError(400, "主助手传 text，强组起草角色传 draft");
-      const r = startPolicyDraft(ctx.app, a.text, ctx.runId);
-      return `已交给强组起草（运行 ${r.id}），生成预览后由本人确认。`;
+      const r = startPolicyDraft(ctx.app, a.text, ctx.userId, ctx.runId);
+      return `已交给强组起草（运行 ${r.id}），生成预览后由发起人确认。`;
     },
   });
 

@@ -4,7 +4,7 @@
 
 设置客户端读取 `GET /api/ai/policy` 的 `classes`、`groups`、`policy`、`usage` 和 `backends`（每个后端的程序、key、已知模型和自动命令词，用来把规则写法说成人话、给排除和别名提供候选），按类别显示运行类型、角色、规则来源与近七天各 AI 的次数。类别规则和组分别通过 `PUT /api/ai/policy`（规则对象）和 `PUT /api/ai/groups`（组数组）保存。档案编辑器使用档案的 `class`、`ai.use`、`ai.deny` 和 `ai.strict`，按同一规则提示角色默认值冲突。
 
-一句话提案提交至 `POST /api/ai/policy/propose`，传 `{text}` 后用返回的 `runId` 查看运行；`output.askId` 指向本人确认卡。保存总体偏好仍走 `PUT /api/settings`，响应中的 `guidanceWarning` 可配合提案入口显示。决策报告 `GET /api/ai/decision/report` 的 `routes` 按类别提供模型排序和默认先后的完成数、已知结果数和待定数。
+一句话提案提交至 `POST /api/ai/policy/propose`，传 `{text}` 后用返回的 `runId` 查看运行；`output.askId` 指向发起人的确认卡。保存总体偏好仍走 `PUT /api/settings`，响应中的 `guidanceWarning` 可配合提案入口显示。决策报告 `GET /api/ai/decision/report` 的 `routes` 按类别提供模型排序和默认先后的完成数、已知结果数和待定数。
 
 ## 1. 现在的问题
 
@@ -131,11 +131,13 @@ policy:
 - 设置 → 后端与模型 → 规则：每个类别一行，点选组和要排除的后端、模型族。
 - 用一句话：设置页的“用一句话改”，或在对话里对助手说（“日常整理别用 gemini 和 Claude Code”“写文档优先 gemini 的 neon”）。
 
-一句话的处理：
+### 用一句话改规则
+
+发起人须同时有 `settings.ai.view` 和 `settings.ai.edit`。宿主用他的账号和个人空间起草，提交预览、改稿和确认时都再查权限。
 
 1. 交给通用模型（`strong` 组，不是决策模型）：附上全部类别（含说明和包括的运行类型）、全部组、现在能用的后端和模型、现有规则，让它输出对规则的改动（新工具 `propose_ai_policy` 的结构化参数：改哪个类别、加减哪些 `use` / `deny`、`order`、`strict`）。
 2. 宿主校验：类别、组、后端、模型族都存在；把每条 `deny` 展开成它实际排除的 AI（`model:claude` 也会排除别的后端上的 claude 模型，这时要列出来）；按近 7 天的运行算出影响。
-3. 发一张卡给本人：
+3. 宿主把确认卡发给发起人。只有他能回答。
 
    > 日常整理：不再用 gemini（antigravity · gemini-4-hydrogen、gemini-4-neon）和 Claude Code（claude · 全部模型）。近 7 天有 26 次会换到别的 AI。
    > [确认] [改一下] [不改]

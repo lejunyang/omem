@@ -6,6 +6,7 @@ import { can, spacesWith, type GlobalPerm, type SpacePerm } from "./permissions.
 
 /** Exceptions to the capability declared on each tool group. */
 const toolCapabilities: Record<string, ToolCapability> = {
+  propose_ai_policy: "settings.ai.edit",
   // Asking a member for the owner (items/member-progress.ts): only the owner's runs, the handler checks again.
   ask_member_progress: "owner",
   web_research: "sources.edit",
