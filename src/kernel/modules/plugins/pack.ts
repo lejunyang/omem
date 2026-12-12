@@ -14,7 +14,7 @@ import { listMcpServers } from "../../agent/mcp-servers.ts";
 import { getRule, listRules } from "../../../loops/rules/store.ts";
 import { ruleInputSchema } from "../../../loops/rules/types.ts";
 import { listFlows, readFlow } from "../../../loops/flows/definitions.ts";
-import { builtinPluginsDir, dataPluginsDir, manifestSchema } from "./registry.ts";
+import { builtinPluginsDir, dataPluginsDir, manifestSchema, modulePluginDirs } from "./registry.ts";
 import { portableRule } from "./catalog/contributions.ts";
 
 export const packSchema = z.object({
@@ -77,7 +77,7 @@ export function packPlugin(app: App, input: PackInput) {
   manifestSchema.parse({ id: o.id, name: o.name });
   const dir = resolve(o.out ?? join(app.home, "plugins-out", o.id));
   const target = canonical(dir);
-  for (const live of [builtinPluginsDir(), resolve("plugins"), dataPluginsDir(app)]) {
+  for (const live of [builtinPluginsDir(), ...modulePluginDirs().values(), resolve("plugins"), dataPluginsDir(app)]) {
     const root = canonical(resolve(live));
     if (within(root, target) || within(target, root)) throw new HttpError(400, "输出目录不能是仓库或正在使用的 plugins/，也不能包含它");
   }

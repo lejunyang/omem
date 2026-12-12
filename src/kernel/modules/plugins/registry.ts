@@ -1,5 +1,5 @@
 import { disabledPluginModule, pluginSpecSource } from "../../agent/plugin-specs.ts";
-import { onModuleSync } from "../sync.ts";
+import { modules, onModuleSync } from "../sync.ts";
 import { describeTelemetry, telemetrySubscriptions } from "./telemetry/telemetry.ts";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { authFetch, loginProvider, registerLoginProvider } from "../../identity/connections/providers.ts";
@@ -57,7 +57,7 @@ export { manifestSchema, type PluginManifest, type LoadedPlugin, PLUGIN_TOOLS } 
 const plugins = new Map<string, LoadedPlugin>();
 
 const here = dirname(fileURLToPath(import.meta.url));
-/** The package holds builtin manifests in plugins/ for both source and compiled runs. */
+/** Standalone builtins live in the package’s plugins/ for both source and compiled runs. */
 function packageRoot() {
   for (const c of [resolve(here, "../../../.."), resolve(here, "../../../../..")]) if (existsSync(join(c, "plugins")) && existsSync(join(c, "package.json"))) return c;
   return resolve(here, "../../../..");
@@ -582,16 +582,30 @@ export function setPluginIcon(app: App, id: string, icon: string) {
   return describePlugin(p);
 }
 
+/** The id stays reserved when its module is disabled. Re-read the list after a module sync. */
+export function modulePluginDirs() {
+  const dirs = new Map<string, string>();
+  for (const m of modules()) if (m.plugin && m.pluginDir) dirs.set(m.plugin, resolve(fileURLToPath(m.pluginDir)));
+  return dirs;
+}
+
+export const isBuiltinPlugin = (id: string) => modulePluginDirs().has(id) || existsSync(join(builtinPluginsDir(), id));
+
 function* pluginDirectories(app: App, roots?: { dir: string; source: LoadedPlugin["source"] }[]) {
+  const bundled = roots ? new Map<string, string>() : modulePluginDirs();
   for (const root of roots ?? [{ dir: builtinPluginsDir(), source: "builtin" }, { dir: dataPluginsDir(app), source: "data" }]) {
-    if (!existsSync(root.dir)) continue;
-    for (const entry of readdirSync(root.dir, { withFileTypes: true })) {
+    if (existsSync(root.dir)) for (const entry of readdirSync(root.dir, { withFileTypes: true })) {
+      if (bundled.has(entry.name)) continue;
       const dir = join(root.dir, entry.name);
       if (!entry.isDirectory() || !existsSync(join(dir, "plugin.yaml"))) continue;
       yield { dir, source: root.source, name: entry.name, linked: false };
     }
+    if (root.source === "builtin") for (const [name, dir] of bundled) {
+      yield { dir, source: root.source, name, linked: false };
+    }
   }
   if (!roots) for (const [id, link] of Object.entries(readLinks(app))) {
+    if (bundled.has(id)) continue;
     yield { dir: link.dir, source: "data" as const, name: id, linked: true };
   }
 }
@@ -631,7 +645,7 @@ export async function loadPlugins(app: App, roots?: { dir: string; source: Loade
 /** One plugin directory: `name` is the id it must have (its directory's name, or what it was linked as). Its code runs; what it brings is seedLoaded's. */
 async function loadDir(app: App, dir: string, source: LoadedPlugin["source"], name: string, linked = false, include?: (m: PluginManifest) => boolean): Promise<LoadedPlugin | null> {
   try {
-    if (disabledPluginModule(name)) return null;
+    if (disabledPluginModule(name) || (source === "data" && modulePluginDirs().has(name))) return null;
     if (linked && !existsSync(join(dir, "plugin.yaml"))) throw new Error(`链接的目录 ${dir} 不在了或没有 plugin.yaml`);
     const manifest = readPluginManifest(dir, name, linked);
     if (include && !include(manifest)) return null;

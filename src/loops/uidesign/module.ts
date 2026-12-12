@@ -15,5 +15,6 @@ export const uidesignModule: ModuleManifest = {
   label: "界面设计",
   description: "设计规范、简报、原型、走查和 Figma 画布",
   plugin: "uidesign",
+  pluginDir: new URL("./plugin/", import.meta.url),
   ...tools, ...http, ...access, ...data, ...hooks, ...start, ...owned,
 };

@@ -22,6 +22,8 @@ export type ModuleManifest = {
   requires?: string[];
   /** The bundled plugin whose profiles and skills come with this module. */
   plugin?: string;
+  /** Profiles and skills colocated with the module, resolved beside its manifest in src or dist. */
+  pluginDir?: URL;
   /** Pending cards and runs still belong to their module even after a restart with it disabled. */
   askHandlers?: string[];
   runInputKeys?: string[];
