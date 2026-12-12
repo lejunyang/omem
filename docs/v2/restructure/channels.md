@@ -76,7 +76,7 @@
 | 48 | `kernel/asks/notify-gate.ts` | `lark-read.ts`：readMessageIds；`lark-cli.ts`：larkCli；`cards/lark-feedback.ts`：ownerReactionsSeen；`lark-personal.ts`（动态）：ownerOpenId | 表情、认人、历史 | B13 |
 | 49 | `kernel/asks/notify-read.ts` | `lark-read.ts`：readMessageIds；`cards/lark-feedback.ts`：ownerReactionsSeen | 表情、历史 | B13 |
 | 50 | `kernel/channels/citations.ts` | `lark-cli.ts`（含动态）：larkActing、larkCli；`messages/lark-messages.ts`（动态）：positionOf | 历史、身份 | B13 |
-| 51 | `kernel/identity/http.ts` | `docs/lark-doc-filter.ts`：docCaptureOf、setDocCapture | 平台 | B13 |
+| 51 | `kernel/identity/http.ts` | `docs/lark-doc-filter.ts`：docCaptureOf、setDocCapture | 平台 | B15 |
 | 52 | `kernel/identity/login/login.ts` | `auth/lark.ts`：副作用引入 | 身份 | M3 |
 | 53 | `kernel/identity/visibility.ts` | `lark-setup.ts`：readLarkSecrets | 配置 | B13 |
 | 54 | `kernel/modules/plugins/services/notifier.ts` | `messages/lark-send.ts`：larkBotInfo | 机器人 | B13 |
@@ -583,7 +583,8 @@ Telegram 和其他渠道拿到的是同一个 `Ask`，用通用画法：标题 +
   | `src/agents/tools.ts` 约 404–422 行 `setApprovalExecutor` | 读 | 以 `larkApprover` 为审批人复核；它等于 `ctx.larkUserId` 时置 `larkApproved`；有它时不提议“以后不用批” | L2：改读 `identityOwner` |
 
   顺序是先让三个长任务提问有 `answerPolicy`（B11），再删守卫（L2）。中间各期守卫一直在，全开时行为不变。L2 合进时还开着的旧提问只有 `larkApprover`：`recipients.ts` 加一个 `identityOwnerOf(context)`（`context.identityOwner ?? context.larkApprover`），没有 `answerPolicy` 而有身份主人的，`requireAnswerer` 按 `identity.use` 补算名单，执行器也经它取审批人。旧键名只留在这一个函数里。`ToolContext` 的 `larkUserId`、`larkApproved` 是另一件事（4.1 节“内核和数据里的飞书字段名”），L2 不改。
-- **`grants.ts` 搬走**：`guestUserId = lark:<open_id>`、`ADD_MEMBER` 权限都是飞书的，整份搬进飞书模块的 `identity/`。内核的连接表照旧存，`provider` 是 `lark`。
+- **`grants.ts` 搬走，内核留通用的“外部持有人”**：`grants.ts` 的票据（`kv` 里的 `lark_grant:*`）、`grantLink`、`hasGrant`、`ADD_MEMBER` 权限都是飞书的，搬进飞书模块的 `identity/grants.ts`。但内核有两处要判断“这条连接的主人不是 omem 用户”：`connections.ts` 约 141 行（失效时不给他发通知）、`connection-sharing.ts` 约 31、56、65 行（不能共享、不进成员列表）。直接改引入路径就成了内核引入飞书。所以内核新建 `connections/holders.ts`，只放三个和平台无关的函数：`externalHolderId(provider, externalId)` 得到 `<provider>:<外部 id>`，`isExternalHolder(userId)` 看 id 里有没有冒号，`externalIdOf(holder, provider)` 取回外部 id。omem 的用户 id 只有小写字母、数字和连字符（`core/users.ts` 的 `createUser` 约 110 行），不会和它撞。飞书的 `guestUserId(openId)` 就是 `externalHolderId("lark", openId)`，存的值和今天一样是 `lark:<open_id>`。
+- **飞书网页应用登录和同事授权的入口改成通用的**：`login.ts` 的 `larkAppLogin`（约 135–148 行，读 `app.config.lark.webApp`）和 `kernel/identity/http.ts` 的 `POST /api/auth/lark/app`、`GET /api/auth/lark/grant/:ticket`（约 245–251、280–288 行）、`/api/auth/session` 返回的 `larkApp`（约 196 行）都写死了飞书。`LoginProvider`（`connections/providers.ts` 约 46 行）加两个可选项：`appLogin?(app): string | null`（平台客户端里免授权页登录用的应用 id，没打开就是 null），`grant?: { read(app, ticket): { externalId: string } | null; scopes(): string[] }`（非用户为自己的一次请求授权）。内核的路由改成 `POST /api/auth/:provider/app`、`GET /api/auth/:provider/grant/:ticket`，旧地址正好落在新路由上；会话接口返回 `appLogin: { <provider>: <应用 id> }`。`completeLogin` 里 `grant` 的 `replace(/^lark:/, "")` 换成 `externalIdOf`。飞书的这两项由 `auth/lark.ts` 提供。
 - **例外清单留在飞书模块**：第一部分第 5 节表里的每一条，搬完以后都在 `src/adapters/channels/lark/` 下，措辞从“本人”改成“连接的主人”。环节里只剩“请渠道做某事”的调用（比如 `MentionChannel.reply.send`），怎么以谁的身份做由飞书决定。
 - **守卫**：加一条结构测试，`--as user`、`+chat-create`、`+messages-send` 这类 lark-cli 写命令只能出现在 `src/adapters/channels/lark/` 下。今天 `loops/rules/forward.ts` 和 `loops/mentions/mention-reply.ts` 各一处，搬走后清零。
 
@@ -626,7 +627,7 @@ src/adapters/channels/lark/
 | 拉取 | `kernel/peers/pull.ts:115` 的设备表里有 `lark_cursors`、`lark_meetings`、`lark_meeting_lines`、`lark_doc_subscriptions` | 清单 `pull.device` |
 | 迁移 | 全部 `lark_*` 表在核心迁移链 | 不动（第 12 节第 9 条）；新表走模块自己的链 |
 | 多设备命令 | `kernel/peers/peer-exec.ts` 的 `lark-*` 固定命令 | 新扩展点 `peerCommands`（仍是固定清单加参数校验，只是由模块声明） |
-| 登录方式 | `login.ts:12` 副作用引入 | `start()` 里 `registerLoginProvider`；`providers.ts` 的 `connectable` 不再写死 `"lark"` |
+| 登录方式 | `login.ts:12` 副作用引入；网页应用登录 `larkAppLogin`、同事授权 `grants.ts` 在内核 | `start()` 里 `registerLoginProvider`；`providers.ts` 的 `connectable` 不再写死 `"lark"`；网页应用登录和同事授权经 `LoginProvider` 的 `appLogin`、`grant` 由飞书提供（2.6 节） |
 | 飞书的功能和权限名 | `kernel/identity/features.ts` 的 `LARK_*` | 用已有的 `overrideFeatures("lark", …)`（`features.ts:103`）由模块登记；能不能覆盖全部用法没确认（第四部分） |
 | 有人找你的飞书渠道 | `jobs.ts:58` 副作用引入 | `start()` 里 `registerMentionChannel` |
 
@@ -742,7 +743,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | --- | --- | --- | --- |
 | **第一波** | C1 契约和注册表、D1 结构守卫、C2 插件渠道和 OneBot 并进契约、C3 Telegram | 不改 | **C1、D1 现在就能开工，互不依赖**；C2、C3 在 C1 合进后并行 |
 | 第二波 | M1 飞书模块清单和工具、M2 运行种类定时启动、M3 接口命令行登录、K1 提问的投递和渲染表、K2 卡片回调拆文件、X1 / X2 扩展点、E1 渠道事件、F1 飞书实例；N1 旧名称归属；后段 M2、F2 | 不改逻辑，只搬登记和加接口 | M1、K2、E1、F1、N1 第一波之后；M3、X1、X2 等 M1；K1 等 M1、F1；碰第 3 期文件的（M2、M3、K1、K2）等第 3 期收尾；后段的 M2 等 M1、N1，F2 等 F1、K1 |
-| 第三波 | B1–B14，按引入方模块分批 | 改，每批只碰自己的文件 | 第二波合完 |
+| 第三波 | B1–B15，按引入方模块分批 | 改，每批只碰自己的文件 | 第二波合完 |
 | 第四波 | L1 配置段移出核心、L2 删掉 `larkApprover`、Z1 场景 A 端到端 | 收尾 | 第三波合完；L1、L2 不碰同一个文件，可以并行 |
 
 **每批的共同规矩**
@@ -883,8 +884,13 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | **B10 有人找你**（约 600） | `loops/mentions/mention-reply.ts`、`mention-card.ts` | 回复的实现（三人群、带署名、经豆包、草稿卡）搬进飞书 `messages/mention-reply.ts`，作为 `MentionChannel.reply` 的实现；环节只留和渠道无关的部分；草稿卡改成提问 + 渲染器。飞书侧还改 `messages/lark-mentions.ts`（归本批） | 2 | `lark-mentions`、`mention-at`、`mention-triage-many`、`mention-wording`、`reply-ladder`、`reply-learn`、`test/kernel/identity/mention-jobs.test.ts` | K1、K2、F2 | — |
 | **B11 长任务、编码、流程**（约 500） | `loops/supervise/long-task-card.ts`、`supervisor-report.ts`、`loops/coding/code.ts`、`loops/flows/reconcile.ts` | 长任务卡改成提问 + 渲染器（暂停等走 `ui.actions`）；编码进度改成发 `app.events` 事件，飞书 `registerCodeProgress` 订阅；对账的“发草稿到群”走 `sendTo`，“机器人在不在群”走 `inst.chat`；`supervisor-questions`、`supervisor-brief`、`supervisor-ai` 三个提问改传 `decision: { action: "identity.use", ownerId: task.userId }`，不再写 `larkApprover`（2.6 节）。新测试：成员名下长任务的这三个提问，本人或管理员来答被拒（403），成员停用后也答不了，成员自己答照常处理 | 4 | `long-tasks`、`supervisor`、`supervisor-notice`、`cards/lark-code-progress`、`code-chain`、`test/loops/flows/flow-reconcile.test.ts` | K1、K2、F1、F2 | — |
 | **B12 context**（约 600） | `context/items/item-notification.ts`（搬走）、`context/memory/gaps.ts`、`context/profiles/profiles.ts`、`profile-jobs.ts`、`context/sources/import.ts`、`context/work/work-state-job.ts` | 通知卡四个函数搬进飞书 `cards/notification-cards.ts`，飞书侧改 `bot/notifications.ts`（归本批）；运行反馈走 `runFeedback`；导入走 `sourceImporters`；`messageText` 换成读材料行 | 6 | `item-notice`、`item-push`、`test/kernel/asks/notify/notification-card.test.ts`、`test/context/profiles/private-jobs.test.ts`、`cards/lark-feedback`、`test/context/sources/import/import-process.test.ts` | X1、K2、F2 | — |
-| **B13 内核其它**（约 500） | `kernel/asks/notify-gate.ts`、`notify-read.ts`、`kernel/channels/citations.ts`、`kernel/identity/http.ts`、`kernel/identity/visibility.ts`、`kernel/modules/plugins/services/notifier.ts` | 已读和表情走 `readState` / `reactionsBy`；消息位置走 `citationPositions`；`docCaptureOf` 的接口搬进飞书模块路由；`feishuBase` 和文档权限判断搬进飞书 `platform/`；`larkReachable` 换成 `reach` | 6 | `notify-gate`、`notify-read`、`notify-reactions`、`test/context/sources/citations/cite-answers.test.ts`、`visibility`、`test/kernel/modules/plugin-services.test.ts` | X1、F1、M3 | — |
+| **B13 内核其它**（约 450） | `kernel/asks/notify-gate.ts`、`notify-read.ts`、`kernel/channels/citations.ts`、`kernel/identity/visibility.ts`、`kernel/modules/plugins/services/notifier.ts` | 已读和表情走 `readState` / `reactionsBy`；消息位置走 `citationPositions`；`feishuBase` 和文档权限判断搬进飞书 `platform/`；`larkReachable` 换成 `reach` | 5 | `notify-gate`、`notify-read`、`notify-reactions`、`test/context/sources/citations/cite-answers.test.ts`、`visibility`、`test/kernel/modules/plugin-services.test.ts` | X1、F1、M3 | — |
 | **B14 豆包和远程**（约 300） | `adapters/backends/doubao/doubao-send.ts`、`doubao.ts`、`adapters/remote/demos.ts` | 经豆包发飞书私聊搬进飞书模块，豆包能力经豆包模块的 `api.ts`（第四部分要定）；`doubao.ts` 查 lark-cli 权限的诊断搬进飞书；`demos.ts` 的群名走 `inst.chat` | 3 | `test/adapters/backends/doubao/*`、`test/loops/intake/demos.test.ts`、`test/loops/mentions/lark-mentions.test.ts` | F1、B10（三人群和带署名回复已在飞书） | — |
+| **B15 身份·网页应用登录和同事授权**（约 600） | `kernel/identity/http.ts`、`kernel/identity/login/login.ts`、`kernel/identity/routes.ts`（只换两条规则）、`kernel/identity/connections/providers.ts`（只加两个可选项）、`connections/connections.ts`、`connections/connection-sharing.ts`（只换引入）、`connections/grants.ts`（搬走）、新建 `connections/holders.ts`、`web/src/lark/LarkApp.vue`（只改读会话的一个字段） | 2.6 节后两条：`holders.ts` 给内核判断外部持有人；`grants.ts` 搬进飞书 `identity/grants.ts`；`larkAppLogin` 改成通用的 `appLogin(app, provider, code)`；两条路由改成带 `:provider`；会话接口的 `larkApp` 换成 `appLogin`；`docCaptureOf`、`setDocCapture` 的两个接口搬进飞书模块路由（原在 B13）。飞书侧改 `auth/lark.ts`（提供 `appLogin`、`grant`）、新建 `identity/grants.ts`、`tools/documents.ts`（只改 `grants` 的引入路径）、`module/http.ts`（加文档采集设置的路由） | 1（`kernel/identity/http.ts`） | `test/adapters/channels/lark/lark-webapp.test.ts`、`lark.test.ts`、`test/kernel/identity/connections/connections.test.ts`、`login-resume.test.ts`、`test/kernel/identity/permissions.test.ts`、`test/adapters/channels/lark/docs/lark-doc-filter.test.ts`、`lark-wiki.test.ts`；新测试见下 | M3 | `login.ts`、`providers.ts`、`kernel/identity/http.ts` 可能和第 3 期的设置层级、登录入口改动相邻，第三波本来就在第 3 期收尾之后 |
+
+**B15 的兼容和验收**
+- **旧地址和旧会话**：`POST /api/auth/lark/app`、`GET /api/auth/lark/grant/<票据>` 落在新的带参数路由上，路径不变；已经发出去、半小时内有效的授权链接照常能用（票据仍在 `kv` 的 `lark_grant:*`）；网页应用登录的会话 `via` 仍是 `lark-app`（`${provider}-app`）；连接表里 `lark:<open_id>` 的持有人不改。
+- **新测试**（`test/kernel/identity/connections/holders.test.ts`、`test/adapters/channels/lark/lark-grant.test.ts`）：外部持有人的连接失效时不发通知、不能共享、不在成员列表里；用旧地址打开授权链接、完成授权后连接存在 `lark:<open_id>` 下，别人拿这个链接完成会被拒；网页应用登录走旧地址仍能建会话；飞书模块关着（登录方式没登记）时，两条旧地址返回“没有这个登录方式”，会话接口的 `appLogin` 里没有 `lark`；`src/kernel/` 下不再引入飞书的 `grants.ts`。
 
 #### 第四波
 
@@ -892,7 +898,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 - **目标**：2.8 节第二步。`lark` schema 从 `kernel/config/channels.ts` 移到飞书模块的 `config`；设置分区和 `settings-sections.ts` 的飞书项随清单；`core/users.ts` 的 `configuredOwner` 只看登记的 `owner()`；`capture-space.ts` 的 `lark.capture.space` 经扩展点由飞书给缺省；`app/http/settings.ts` 的私聊指令开关移进飞书模块的设置接口；`app/setup/channels.ts` 的飞书部分按 `moduleEnabled("lark")` 显示；Telegram、OneBot 的配置段同样移进各自清单。
 - **只动**：`src/kernel/config/channels.ts`、`src/kernel/identity/settings-sections.ts`、`src/core/users.ts`、`src/kernel/identity/capture-space.ts`、`src/app/http/settings.ts`、`src/app/setup/channels.ts`、三个渠道模块的清单。
 - **验收**：D1 的“读 `config.lark` 的文件”清单为 0；`test/kernel/module-config.test.ts`、`test/kernel/identity/users.test.ts`、`test/kernel/config/*` 不改就过；新测试：`config.json` 里有 `lark` 键时关着模块保存别的设置不丢。清单减少 `src/app/setup/channels.ts`。
-- **依赖**：第三波全部。**和第 3 期重叠**：`users.ts`、`capture-space.ts`、`app/http/settings.ts`。
+- **依赖**：第三波全部，其中 B15 清掉内核身份里读 `lark.webApp` 的两处（`larkAppLogin`、会话接口的 `larkApp`），不然删掉 `Config.lark` 后类型检查不过。**和第 3 期重叠**：`users.ts`、`capture-space.ts`、`app/http/settings.ts`。
 
 **L2 删掉 `larkApprover`**（约 300 行）
 - **目标**：2.6 节表里 L2 的四处：`answerAsk` 约 511 行的守卫删掉；`held` 的参数和 context 键改成 `identityOwner`，飞书的 `tools/documents.ts`、`tools/invites.ts` 跟着改参数名；`setApprovalExecutor` 改经 `identityOwnerOf` 取审批人；`recipients.ts` 加 `identityOwnerOf`，没有 `answerPolicy` 的旧提问按身份主人补算名单。
@@ -926,9 +932,12 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | `src/kernel/agent/jobs.ts` | — | 后段 M2 | B5 | — |
 | `src/kernel/asks/asks.ts` | C1（只改 `addAskSink`、`addViewSink`） | K1 | — | L2（只删 `larkApprover` 守卫） |
 | `src/kernel/asks/recipients.ts`、`src/kernel/tools/approval.ts`、`src/agents/tools.ts` | — | — | — | L2 |
-| `adapters/channels/lark/tools/documents.ts`、`tools/invites.ts` | — | M1（`def` → `moduleDef`） | — | L2（只改 `held` 的调用） |
+| `adapters/channels/lark/tools/documents.ts` | — | M1（`def` → `moduleDef`） | B15（只改 `grants` 的引入路径） | L2（只改 `held` 的调用） |
+| `adapters/channels/lark/tools/invites.ts` | — | M1（`def` → `moduleDef`） | — | L2（只改 `held` 的调用） |
+| `src/kernel/identity/http.ts`、`connections/connections.ts`、`connections/connection-sharing.ts`、`connections/grants.ts` | — | — | B15 | — |
+| `src/kernel/identity/login/login.ts`、`connections/providers.ts`、`adapters/channels/lark/auth/lark.ts` | — | M3 | B15 | — |
 | `loops/supervise/supervisor-report.ts` | — | — | B11 | — |
-| `src/kernel/identity/routes.ts` | — | M3 | — | — |
+| `src/kernel/identity/routes.ts` | — | M3 | B15（只换两条 `/api/auth/lark/*` 规则） | — |
 | `src/app/agent-tools.ts`、`src/agents/tool-help.ts` | — | M1 | — | — |
 | `src/core/app.ts` | — | E1 | — | — |
 | `src/core/users.ts` | — | — | — | L1 |
@@ -940,7 +949,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | `src/kernel/modules/manifest.ts`、`src/kernel/runs/handlers.ts` | — | N1 | — | — |
 | `src/kernel/agent/role-catalog.ts` | — | N1；后段 M2 | — | — |
 | `src/kernel/agent/run/run-kinds.ts`、`src/kernel/runs/scheduler.ts` | — | 后段 M2 | — | — |
-| `module/http.ts`、`module/cli.ts` | — | M3 | B13（加 `docCapture` 路由） | — |
+| `module/http.ts`、`module/cli.ts` | — | M3 | B15（加文档采集设置的路由） | — |
 | `bot/lark-actions.ts` | — | K2 | — | — |
 | `bot/lark-bot.ts` | — | F1；后段 F2 | — | — |
 | `bot/lark-bots.ts` | — | F1 | — | — |
@@ -988,6 +997,7 @@ Telegram 和 OneBot 各做一个模块（`telegram`、`onebot`），清单里只
 | 升级时还开着的业务卡 | — | 启动时按 purpose 换绑成提问，同一条飞书消息、同样的卡面；换绑不了的转成“已失效”记录 | 同上，每批各做自己的 purpose |
 | `larkApprover` | `answerAsk` 里单独判断 | 由 `answerPolicy` 判断，结果相同；提问多存一份回答名单；旧提问经 `identityOwnerOf` 补算 | B11（长任务三个提问）、L2（删守卫、改执行器） |
 | Agent 页“采集与归档”组里 `kb-scout` 的位置 | 第 6 个 | 模块角色追加在组末，排到最后 | M2 |
+| `/api/auth/session` 返回的飞书网页应用 id | `larkApp: <应用 id> \| null` | `appLogin: { lark: <应用 id> }`，网页的 `web/src/lark/LarkApp.vue` 同一个交办里改读它；仓库里没有别的读这个字段的地方 | B15 |
 | 关掉飞书模块 | 不能关 | 工具、路由、定时、角色、登录方式、命令行都没有；表和 `config.json` 里的值留着 | M1–M3、L1 |
 | 插件渠道、OneBot | — | 不变 | C2 |
 
