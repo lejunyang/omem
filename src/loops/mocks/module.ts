@@ -1,8 +1,8 @@
 // The mock module: mock sets for the browser extension and which site belongs to which space.
-import type { ModuleManifest } from "../kernel/modules/manifest.ts";
+import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 
-import type { RouteRule } from "../auth/routes.ts";
-import type { Capability } from "../auth/capabilities.ts";
+import type { RouteRule } from "../../auth/routes.ts";
+import type { Capability } from "../../auth/capabilities.ts";
 
 const s = (perm: "space.read", at: string): RouteRule => ({ s: perm, at });
 const cap = (cap: Capability, at: string): RouteRule => ({ cap, at });
@@ -42,7 +42,7 @@ export const mocksModule: ModuleManifest = {
       "POST /api/mocks/:id/proposals/:pid/reject": cap("sources.edit", "mockDraft:p.id"),
     },
     async spaceOf(app, through, value) {
-      const { one } = await import("../core/db.ts");
+      const { one } = await import("../../core/db.ts");
       if (through === "mockDraft") return one<{ space_id: string }>(app.db,
         "select space_id from mock_proposals where set_id=? limit 1", value)?.space_id
         ?? one<{ space_id: string }>(app.db, "select space_id from mock_sets where id=? and status='active'", value)?.space_id ?? null;

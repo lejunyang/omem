@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { expect, it } from "vitest";
-import { mockContentSchema, type MockContent } from "../src/mocks/schema.ts";
+import { mockContentSchema, type MockContent } from "../../../src/loops/mocks/schema.ts";
 
 function example(): MockContent {
   return {
@@ -50,7 +50,7 @@ it("完整内容可往返，空集也可保存", () => {
 });
 
 it("共享文件与宿主使用的 Zod 模型同步", () => {
-  const file = new URL("../skills/omem/references/mock-content.schema.json", import.meta.url);
+  const file = new URL("../../../skills/omem/references/mock-content.schema.json", import.meta.url);
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(z.toJSONSchema(mockContentSchema, { reused: "ref" }));
 });
 

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { browserSitesSchema } from "../mocks/site-settings.ts";
+import { browserSitesSchema } from "../loops/mocks/site-settings.ts";
 import { modules } from "../kernel/modules/sync.ts";
 import { moduleEnabled } from "../kernel/modules/switch.ts";
 import type { App } from "./app.ts";

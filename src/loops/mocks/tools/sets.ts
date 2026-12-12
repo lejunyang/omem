@@ -1,9 +1,9 @@
-import { moduleDef } from "../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { siteQuerySchema } from "../hosts.ts";
 import { z } from "zod";
 import { listMockSets, getMockSpace, getMockSet } from "../store.ts";
-import { space, writeSpace, runThread } from "../../kernel/tools/scope.ts";
-import { HttpError } from "../../core/util.ts";
+import { space, writeSpace, runThread } from "../../../kernel/tools/scope.ts";
+import { HttpError } from "../../../core/util.ts";
 import { proposalInput, proposeMockChange } from "../proposals.ts";
 
 const def = moduleDef("mocks");
