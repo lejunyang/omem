@@ -848,8 +848,8 @@ new AgentSideConnection(
             const made = await call("plan_tasks", { tasks: [{ title: "退款只算未发货的行", done_when: "已发货的行不计入退款", ...(byDesign ? { decision: "D1" } : {}) }, { title: "补退款测试", done_when: "有覆盖已发货行的测试" }], rounds: 6 });
             seqs = [...String((made.content as { text: string }[])[0].text).matchAll(/T(\d+) /g)].map((m) => Number(m[1]));
           } else if (prompt.includes("还没做完（没有 finish_task）")) {
-            // A helper told to go on after it stopped with its items open.
-            seqs = [...(prompt.split("还没做完")[0].matchAll(/T(\d+)/g))].map((m) => Number(m[1]));
+            // Resume unfinished tasks. Ignore the hour (e.g. T03) in the prompt's ISO timestamp.
+            seqs = [...prompt.split("还没做完")[0].matchAll(/\bT(\d+)\b/g)].map((m) => Number(m[1]));
           } else if (process.env.FAKE_HELPER_ASKS && prompt.includes("# 你是编码助手")) {
             // FAKE_HELPER_ASKS: a helper that plans and asks whether to go ahead, then ends its turn.
             await say("规划已完成：先改运费，再补说明。是否按这个规划执行？");
