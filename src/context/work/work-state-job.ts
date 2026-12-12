@@ -1,7 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
-import { OWNER } from "../../core/users.ts";
+import { hostAccount, requireHostJob } from "../../kernel/identity/space-jobs.ts";
+import { personalContextSpaces } from "../../kernel/identity/personal-context.ts";
 import { listItems } from "../items/store.ts";
 import { messageText } from "../../adapters/channels/lark/messages/lark-messages.ts";
 import { pageExists, readPage } from "../wiki/store.ts";
@@ -21,7 +22,7 @@ const factLine = (f: ProfileFact) => `  - ${f.id} [${f.aspect}${f.topic ? `：${
  * card: the card cites them by id and adds what only the owner should see. At most `limit`.
  */
 export function sharedFactLines(app: App, openId: string, limit = 8): string[] {
-  return profileFacts(app, OWNER, `person:${personKey(app, openId)}`).slice(0, limit).map(factLine);
+  return profileFacts(app, hostAccount(app).userId, `person:${personKey(app, openId)}`).slice(0, limit).map(factLine);
 }
 
 /**
@@ -51,7 +52,12 @@ function ownerSenderId(app: App): string | null {
 }
 
 const chatKind = (app: App, chatId: string) => one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", chatId)?.kind || "";
-const chatSource = (app: App, chatId: string) => one<{ id: string }>(app.db, "select id from sources where uri = ? and deleted_at is null limit 1", `lark:${chatId}`)?.id ?? null;
+function personalSource(app: App, userId: string, uri: string) {
+  return one<{ id: string; title: string; space_id: string }>(app.db,
+    `select id, title, space_id from sources where uri = ? and deleted_at is null
+       and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) limit 1`, uri, userId);
+}
+const chatSource = (app: App, chatId: string) => personalSource(app, hostAccount(app).userId, `lark:${chatId}`)?.id ?? null;
 const ref = (r: { source_id: string | null; line: number | null }) => (r.source_id && r.line ? `src:${r.source_id}#L${r.line}` : "");
 
 export type WorkFacts = {
@@ -66,6 +72,7 @@ export type WorkFacts = {
 
 /** What the owner did in the window, facts only (no judging what matters: the role does that). */
 export function workFacts(app: App, opts: { since: string }): WorkFacts {
+  const { userId } = hostAccount(app);
   const since = opts.since;
   const sinceMs = Date.parse(since);
   const chats = all<{ chat_id: string; n: number; last: number }>(
@@ -79,23 +86,23 @@ export function workFacts(app: App, opts: { since: string }): WorkFacts {
   const opened = all<{ key: string; value: string }>(app.db, "select key, value from kv where (key like 'lark_doc_opened:%' or key like 'lark_recent_doc:%') and value > ? order by value desc limit 60", since);
   for (const o of opened) {
     const url = o.key.slice(o.key.indexOf(":") + 1);
-    const s = one<{ id: string; title: string; space_id: string }>(app.db, "select id, title, space_id from sources where uri = ? and deleted_at is null limit 1", url);
+    const s = personalSource(app, userId, url);
     if (s && !docs.has(s.id)) docs.set(s.id, { id: s.id, title: s.title, space: s.space_id, how: "打开过", at: o.value });
   }
   const written = all<{ content: string; msg_type: string; create_ms: number }>(app.db, "select content, msg_type, create_ms from lark_messages where sender_kind = 'owner' and create_ms > ? and content like '%http%' order by create_ms desc limit 300", sinceMs);
   for (const m of written)
     for (const u of messageText({ content: m.content, msg_type: m.msg_type }).match(/https?:\/\/[^\s)"'<>）]+/g) ?? []) {
-      const s = one<{ id: string; title: string; space_id: string }>(app.db, "select id, title, space_id from sources where uri = ? and deleted_at is null limit 1", u.replace(/[，。,.;；]+$/, ""));
+      const s = personalSource(app, userId, u.replace(/[，。,.;；]+$/, ""));
       if (s && !docs.has(s.id)) docs.set(s.id, { id: s.id, title: s.title, space: s.space_id, how: "发过链接", at: new Date(m.create_ms).toISOString() });
     }
 
-  const code = listCodeWorks(app, { ended: true, limit: 60 })
+  const code = listCodeWorks(app, { forUserId: userId, ended: true, limit: 60 })
     .filter((w) => w.updatedAt > since)
     .slice(0, 10)
     .map((w) => ({ id: w.rootId, title: w.title, stage: w.stage.text, now: w.now, repos: w.repos.map((r) => `${r.space}${r.branch ? `@${r.branch}` : ""}`).join("、"), updatedAt: w.updatedAt }));
-  const items = listItems(app, { status: "active", userId: OWNER, limit: 30 }).map((i) => ({ id: i.id, kind: i.kind, status: i.status, title: i.title, due: i.dueAt ?? null, waitingOn: i.waitingOn ?? null, updatedAt: i.updatedAt }));
+  const items = listItems(app, { status: "active", userId, limit: 30 }).map((i) => ({ id: i.id, kind: i.kind, status: i.status, title: i.title, due: i.dueAt ?? null, waitingOn: i.waitingOn ?? null, updatedAt: i.updatedAt }));
   const meetings = all<{ topic: string; started_at: string; source_id: string | null }>(app.db, "select topic, started_at, source_id from lark_meetings where started_at > ? order by started_at desc limit 15", since).map((m) => ({ topic: m.topic, startedAt: m.started_at, source: m.source_id }));
-  const asks = all<{ id: string; title: string; created_at: string }>(app.db, "select id, title, created_at from runs where kind = 'ask' and coalesce(user_id, 'owner') = 'owner' and created_at > ? order by created_at desc limit 25", since).map((r) => ({ id: r.id, title: r.title, at: r.created_at }));
+  const asks = all<{ id: string; title: string; created_at: string }>(app.db, "select id, title, created_at from runs where kind = 'ask' and coalesce(beneficiary_id,user_id,?) = ? and created_at > ? order by created_at desc limit 25", userId, userId, since).map((r) => ({ id: r.id, title: r.title, at: r.created_at }));
   return { since, chats, docs: [...docs.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 15), code, items, meetings, asks };
 }
 
@@ -113,11 +120,12 @@ export function workFactsText(app: App, f: WorkFacts): string {
 
 /** Anything new since the last write-up: otherwise the night's run is skipped. */
 export function workFactsChanged(app: App, last: string): boolean {
+  const { userId } = hostAccount(app);
   const lastMs = Date.parse(last);
   return !!(
     one(app.db, "select 1 from lark_messages where sender_kind = 'owner' and create_ms > ? limit 1", lastMs) ||
-    one(app.db, "select 1 from runs where kind in ('ask','code') and created_at > ? limit 1", last) ||
-    one(app.db, "select 1 from items where updated_at > ? limit 1", last) ||
+    one(app.db, "select 1 from runs where kind in ('ask','code') and created_at > ? and coalesce(beneficiary_id,user_id,?)=? limit 1", last, userId, userId) ||
+    one(app.db, "select 1 from items where updated_at > ? and user_id=? limit 1", last, userId) ||
     one(app.db, "select 1 from lark_meetings where started_at > ? limit 1", last) ||
     one(app.db, "select 1 from kv where key like 'lark_doc_opened:%' and value > ? limit 1", last)
   );
@@ -222,10 +230,11 @@ const lastKey = "work_state_at";
 
 /** The owner's open work lines and what hangs under them, so propose_lines can say which one a line already is. */
 export function linesText(app: App): string {
-  const lines = all<{ id: string; title: string; detail: string }>(app.db, "select id, title, detail from items where kind = 'line' and coalesce(user_id,'owner') = 'owner' and status not in ('done','cancelled','expired','candidate') order by created_at limit 20");
+  const { userId } = hostAccount(app);
+  const lines = all<{ id: string; title: string; detail: string }>(app.db, "select id, title, detail from items where kind = 'line' and user_id = ? and status not in ('done','cancelled','expired','candidate') order by created_at limit 20", userId);
   if (!lines.length) return "## 已有的工作线\n（还没有）";
   return `## 已有的工作线（${lines.length}）\n${lines.map((l) => {
-    const kids = all<{ id: string; title: string }>(app.db, "select id, title from items where parent_id = ? and status not in ('done','cancelled','expired') order by created_at limit 12", l.id);
+    const kids = all<{ id: string; title: string }>(app.db, "select id, title from items where parent_id = ? and user_id = ? and status not in ('done','cancelled','expired') order by created_at limit 12", l.id, userId);
     return `- ${l.id}「${truncate(l.title, 50)}」${l.detail ? `：${truncate(l.detail.replace(/\s+/g, " "), 80)}` : ""}${kids.length ? `\n  下面：${kids.map((k) => `${k.id}「${truncate(k.title, 30)}」`).join("、")}` : ""}`;
   }).join("\n")}`;
 }
@@ -260,10 +269,11 @@ export function chatsToProfile(app: App, facts: WorkFacts, limit = CHATS_TO_PROF
 const MISSING_WORDS: Record<string, string> = { purpose: "用途", kind: "类型" };
 
 export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[], owner: { id: string | null } = { id: null }): string {
+  const { userId } = hostAccount(app);
   const page = pageOrNull(app, WORK_STATE_PAGE);
   const mine = page ? sectionOf(page.body, OWNER_SECTION) : null;
   const ownerSubject = owner.id ? `person:${personKey(app, owner.id)}` : null;
-  const ownerFacts = ownerSubject ? profileFacts(app, OWNER, ownerSubject).map(factLine) : [];
+  const ownerFacts = ownerSubject ? profileFacts(app, userId, ownerSubject).map(factLine) : [];
   const chats = chatsToProfile(app, facts);
   return [
     `# 整理本人的工作近况（${localDay(app, Date.now())}）`,
@@ -288,7 +298,7 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[],
           .map((p) => {
             const subject = `person:${personKey(app, p.id)}`;
             const shared = sharedFactLines(app, p.id);
-            const wrong = profileMistakes(app, [subject], OWNER, null, 2).map((m) => `  - ${mistakeLine(m)}`);
+            const wrong = profileMistakes(app, [subject], userId, null, 2).map((m) => `  - ${mistakeLine(m)}`);
             return `## ${p.name}${p.email ? `（${p.email}）` : ""} → ${p.slug}${p.hasCard ? "（已有，先 read_page 再改）" : "（新建）"}（subject ${subject}）\n私聊 ${p.p2p} 条，@本人 ${p.mentions} 次，在本人说话的群里前后 ${p.near} 条\n${p.lines.join("\n")}\n共享画像：${shared.length ? `\n${shared.join("\n")}` : "还没有"}${wrong.length ? `\n以前记错过的（别再这样记）：\n${wrong.join("\n")}` : ""}`;
           })
           .join("\n\n")}`
@@ -298,6 +308,8 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[],
 
 registerHandler("work-state", async (ctx) => {
   const app = ctx.app;
+  const { userId, spaceId } = requireHostJob(app, ctx.run);
+  const spaces = personalContextSpaces(app, userId);
   // One card per person: cards written under an older path rule go to the email-based path first.
   try {
     const merged = mergePersonCards(app);
@@ -315,7 +327,7 @@ registerHandler("work-state", async (ctx) => {
   if (!fresh && !people.length) return { quiet: true, summary: "上次整理以来没有新的工作材料" };
   // The owner is a person too: their shared profile is written here, and readers find them by this id (people-work.ts ownerSubject).
   if (ownerId) noteOwnerId(app, ownerId);
-  const r = await runRole(app, { role: "work-state", stageKey: "work-state/write", spaceId: WORK_STATE_SPACE, spaces: null, task: workStateTask(app, facts, people, { id: ownerId }), runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), userId: OWNER });
+  const r = await runRole(app, { role: "work-state", stageKey: "work-state/write", spaceId, spaces, readScope: spaces, task: workStateTask(app, facts, people, { id: ownerId }), runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), userId });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", lastKey, at);
   markPeopleSeen(app, people);

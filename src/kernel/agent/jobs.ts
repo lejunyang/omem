@@ -1,4 +1,6 @@
 import { runBeneficiary } from "../identity/run-subjects.ts";
+import { requireHostJob } from "../identity/space-jobs.ts";
+import { personalContextSpaces } from "../identity/personal-context.ts";
 import { can } from "../identity/permissions.ts";
 // Side-effect imports and the registrations below keep their startup order.
 import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../../loops/chat/pair/pair-scout.ts";
@@ -570,6 +572,7 @@ registerHandler("brief", ctx => brief(ctx, readsSince));
 // ------------------------------------------------------------------ curate
 
 registerHandler("curate", async (ctx) => {
+  const { userId, spaceId } = requireHostJob(ctx.app, ctx.run);
   const { direction } = ctx.run.input as { direction?: string };
   if (!direction?.trim()) return { quiet: true, summary: "还没有设置筛选方向" };
   const { previewUnsubscribed } = await import("../../adapters/channels/lark/lark-personal.ts");
@@ -579,7 +582,8 @@ registerHandler("curate", async (ctx) => {
     `筛选方向：${direction}`,
     `还没订阅的群（最近三天的消息预览）：\n${chats.map((c) => `### ${c.name}（${c.chatId}）\n${c.preview.map((p) => `- ${p}`).join("\n") || "（最近没有消息）"}`).join("\n\n")}`,
   ].join("\n\n");
-  const r = await agent(ctx, "curator", ctx.run.spaceId ?? "personal", task, null);
+  const spaces = personalContextSpaces(ctx.app, userId);
+  const r = await agent(ctx, "curator", spaceId, task, spaces, spaces);
   return quietOf(ctx, r.text);
 });
 
