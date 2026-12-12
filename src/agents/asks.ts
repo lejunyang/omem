@@ -126,7 +126,7 @@ export function toAsk(r: Row, requester?: string): Ask {
     answeredAt: r.answered_at,
     answeredBy: r.answered_by,
     handler: context.handler ?? null,
-    // A flow stage's card is laid out from its stored sections (src/flows/stage-card.ts).
+    // A flow stage's card is laid out from its stored sections (src/loops/flows/stages/card.ts).
     ui: context.stageCard ? { ...stageCardUi(context.stageCard), ...(r.ui ? (JSON.parse(r.ui) as AskUi) : {}) } : r.ui ? (JSON.parse(r.ui) as AskUi) : null,
     value: r.value ? (JSON.parse(r.value) as Record<string, unknown>) : null,
     askedBy: context.askedBy ?? null,
@@ -210,7 +210,7 @@ export function createAsk(
   nudgePlugin(app, ask.conversationId);
   // Suggestions belong under the reply: shown once the run has delivered it (settleAsks / showSuggestions).
   // `held`: something else may settle it within moments (releaseAsk shows it if not); the web lists it meanwhile.
-  // `noCard`: never a card of its own; the web lists it and a digest names it (flows/takeover.ts ownerStep).
+  // `noCard`: never a card of its own; the web lists it and a digest names it (loops/flows/takeover.ts ownerStep).
   if (kind !== "suggestion" && !input.context?.afterReply && !input.context?.held && !input.context?.noCard) void show(app, ask);
   return ask;
 }

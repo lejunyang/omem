@@ -6,7 +6,7 @@ import { fmtTime, toast } from "../store";
 import MonoLine from "./MonoLine.vue";
 
 /**
- * 账号页 → Figma 插件 (src/uidesign/figma-plugin/): make a pairing code to paste into omem's Figma
+ * 账号页 → Figma 插件 (src/loops/uidesign/figma-plugin/): make a pairing code to paste into omem's Figma
  * plugin, see the plugins paired to me (last seen, the file they had open, open now or not), revoke one.
  * Every person pairs their own; nothing here is shared.
  */

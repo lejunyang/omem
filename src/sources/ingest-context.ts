@@ -11,7 +11,7 @@ import { itemsFollowing } from "../loops/flows/follow/index.ts";
  * them under (those with no profile yet too), what was once written wrong about the chat or them, the
  * open items the chat is tied to and the last findings of the chat, each as the run's person may see
  * them in the run's spaces; for a document or a
- * meeting record, the items whose follow-up reads it (flows/follow.ts itemsFollowing: the follow-up
+ * meeting record, the items whose follow-up reads it (loops/flows/follow/index.ts itemsFollowing: the follow-up
  * takes 整理's findings for what 整理 read, so it must know the item to name it). Each part is capped
  * and left out when empty; the whole is capped too, so a busy space does not crowd out the task.
  */

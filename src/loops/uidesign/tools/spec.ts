@@ -9,7 +9,7 @@ import { OWNER } from "../../../core/users.ts";
 
 const def = moduleDef("uidesign");
 
-// Design specs (docs/v2/ui-design.md §4, uidesign/spec.ts): read the space's spec, propose a change to it.
+// Design specs (docs/v2/ui-design.md §4, loops/uidesign/spec.ts): read the space's spec, propose a change to it.
 def({
   name: "uidesign_spec",
   description: "读这个空间的界面设计规范（已合并继承）。part：summary（默认：token 档位、组件和自有块的名字、页面模式和它们的状态、开着的规则）、tokens、components（name 按名字筛）、pattern:<id>、rules（规则、例外、容差）、readme（范围、主题、软规则）。仓库空间没设时用所属业务空间的规范。空间按目录或页面用几份规范（比如 PC 端和移动端各一份）时，summary 先列出这几份和各自管的范围，再给默认那份；用 spec（规范名）或 for（一个文件路径或页面地址）读其中一份。",

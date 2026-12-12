@@ -12,7 +12,7 @@ import { itemContext, listContexts, saveContext, type ContextInput, type ListenC
 /**
  * A matter's 「关注」 (kind `item`, channels/listen.ts): the item and the groups it goes on in. Its groups
  * are the item's linked chats (items/places.ts: a captured chat or a Feishu conversation as a material),
- * kept in step on each pass of flows/follow.ts, which also pauses it once the item is closed. While it is
+ * kept in step on each pass of loops/flows/follow/index.ts, which also pauses it once the item is closed. While it is
  * on, follow.ts notes what changes in those places (role item-follow) even with no flow; with replies on,
  * its handler also answers about the matter in its groups. A flow starting on an item makes one
  * (`byFlow`), which ends with the flow until the owner takes it on (setItemListening, set_chat_watch with `item`).

@@ -8,7 +8,7 @@ import { pairDisplay, secondsText, type PairLook } from "../lib/pairing";
  * One look of 盯着 (kind `pair-watch`): when it looked and how far the turn had got (`input.lookNo /
  * elapsedMs / toolCalls / signals`), what it concluded, what it suggested and on what grounds, whether
  * the suggestion reached the working turn and what the owner chose. From `output.pairing.look` and
- * `watchElapsedMs` (src/agents/pair-watch.ts).
+ * `watchElapsedMs` (src/loops/chat/pair/pair-watch.ts).
  */
 const props = defineProps<{ input: { lookNo?: number; elapsedMs?: number; toolCalls?: number; signals?: string[] }; pairing: { look?: PairLook; watchElapsedMs?: number } | undefined; space?: string }>();
 const look = computed(() => props.pairing?.look);

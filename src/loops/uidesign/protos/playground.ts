@@ -3,7 +3,7 @@
  * `protos/<prototype id>/` in the team's prototype workspace, a repository space named by the space
  * setting `uidesign.playground`. Data and state changes are written into the page (no mocks); each
  * state opens by an address parameter (`state` unless the setting names another). Everything else —
- * versions, checks, confirming — is the repository prototype's code (uidesign/protos.ts), with the
+ * versions, checks, confirming — is the repository prototype's code (loops/uidesign/protos/index.ts), with the
  * conventions made here instead of read from `uidesign.repoProto`.
  */
 import type { App } from "../../../core/app.ts";

@@ -45,7 +45,7 @@ function prefix(text: string, limit: number) {
   return buf.toString("utf8", 0, end);
 }
 
-/** A page snapshot's JSON (uidesign/probe-browser.ts), at most: 5000 nodes take about 2 MB. */
+/** A page snapshot's JSON (loops/uidesign/probe/browser.ts), at most: 5000 nodes take about 2 MB. */
 const PROBE_CHARS = 3 * 1024 * 1024;
 
 // Text and structured fields have separate budgets. A partial encoded image is unusable.

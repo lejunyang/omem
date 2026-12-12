@@ -35,7 +35,7 @@ import { isTentative } from "./tentative.ts";
  * (auth/routes.ts); everything is the caller's own items in the spaces they may read.
  */
 export type ItemLite = { id: string; title: string; kind: string; status: string; dueAt: string | null; remindAt: string | null; waitingOn: string | null; spaceId: string; updatedAt: string };
-/** `assignee`: who holds the stage now (flows/people.ts); a person other than the owner when `waitingOn` is their name. */
+/** `assignee`: who holds the stage now (loops/flows/people.ts); a person other than the owner when `waitingOn` is their name. */
 export type StageLite = { id: string; name: string; state: string; enteredAt: string | null; doneAt: string | null; waitingOn: string | null; assignee?: string | null };
 export type FlowLite = { name: string; stages: StageLite[]; current: { id: string; name: string; state: string } | null };
 /** `userId`: whose it is (on a shared line, items/people.ts, the items under it are several people's). */

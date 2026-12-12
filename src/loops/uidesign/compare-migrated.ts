@@ -1,5 +1,5 @@
 /**
- * After a confirmed prototype became production code (`migrated`, uidesign/promote.ts), the host
+ * After a confirmed prototype became production code (`migrated`, loops/uidesign/protos/promote.ts), the host
  * compares the production pages with the confirmed version once (docs/v2/ui-design.md §6.5, §8.4):
  * it starts the promotion delegation's workspace on the repository's prototype preview command, opens
  * each scene of the confirmed version there (the same scene addresses), reads it with the scene capture

@@ -230,7 +230,7 @@ function leadSentence(note: string) {
 const askNote = (note: string, max = Infinity) => truncate(note.replace(/\s*[（(]?`?\b(?:ask|r|n|i)0m[0-9a-z]{10,}\b`?[）)]?/g, "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim(), max);
 
 /**
- * `to`: the named person the stage is handed to (flows/people.ts). The card goes to them, through their
+ * `to`: the named person the stage is handed to (loops/flows/people.ts). The card goes to them, through their
  * own channels; the context says so, which is what lets them, and not only the item's owner, answer it.
  */
 function question(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: NonNullable<StageRow["control"]["question"]>, parts: AskParts, labels: string[], follow: LongTask | null = null, to?: string) {

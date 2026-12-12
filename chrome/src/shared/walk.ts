@@ -5,7 +5,7 @@ import type { ProtoCommentDraft } from "./pick-proto";
 // POST /api/uidesign/walk 按空间的设计规范检查，显示问题清单，点一条在页面上框出那个元素。
 // 这里是纯函数：omem 回答的形状、问题分组和排序、摘要、元素怎么称呼、页面变了没有、复制和提给原型的文字。
 // 不碰 DOM 和 chrome API（那些在 sidepanel/use-walk.ts 和 inject/walk-marks.ts）。
-// omem 回答的类型照仓库 src/uidesign/walk.ts 抄一份（不直接 import：那个模块连着宿主的数据库代码，扩展的类型检查不该带上）。
+// omem 回答的类型照仓库 src/loops/uidesign/walk.ts 抄一份（不直接 import：那个模块连着宿主的数据库代码，扩展的类型检查不该带上）。
 
 export interface WalkSpace {
   id: string;

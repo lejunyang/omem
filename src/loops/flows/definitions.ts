@@ -30,7 +30,7 @@ export const budgetSchema = z.object({ minutes: z.number().positive("分钟预�
 const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "时刻必须写成 HH:mm（00:00–23:59）");
 const weekdays = z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
 const objectName = z.union([z.enum(["code-work", "design"]), z.templateLiteral([z.string(), ":", z.string()], { error: "这种内置对象在后续阶段实现" })]);
-/** A person a stage names (flows/people.ts): omem user id, name, `owner`, or `item-owner`. */
+/** A person a stage names (loops/flows/people.ts): omem user id, name, `owner`, or `item-owner`. */
 const personRef = z.object({ person: z.string({ error: "person 写 omem 用户的 id、名字、owner 或 item-owner" }).trim().min(1, "person 不能为空").max(100, "person 最长 100 字符") }).strict();
 const carrier = z.union([
   z.object({ runner: providerId, with: providerParams }).strict(),
@@ -103,7 +103,7 @@ export function describeFlow(f: FlowDefinition) {
 const plainPerson = (ref: string) => ref === ITEM_OWNER ? "事项主人" : ref === "owner" ? "你" : ref;
 /**
  * A stage in the owner's words: who does it, how it starts, what ends it and when it is needed. The definitions page and the confirm card say the same thing.
- * `person`: how a named person reads (flows/people.ts personLabel turns ids into names).
+ * `person`: how a named person reads (loops/flows/people.ts personLabel turns ids into names).
  */
 export function describeStage(s: FlowStage, person: (ref: string) => string = plainPerson) {
   const fixes = typeof s.by === "object" && "object" in s.by && s.by.object === "fixes";

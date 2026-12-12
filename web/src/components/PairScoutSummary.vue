@@ -4,7 +4,7 @@ import { DELIVER_LABEL, PAIR_STATES, secondsText, type PairSummary } from "../li
 
 /**
  * The 帮查 partner's own run (kind `pair-scout`): how its notes ended, by state, from the run's
- * `output.pairing` (src/agents/pair-scout.ts). Which note was which is not given to the page yet; the
+ * `output.pairing` (src/loops/chat/pair/pair-scout.ts). Which note was which is not given to the page yet; the
  * notes it handed in are among the tool calls below.
  */
 const props = defineProps<{ pairing: PairSummary }>();

@@ -2,7 +2,7 @@
  * Reading a page as a tree with its computed styles (docs/v2/ui-design.md §8.3): the in-page side of a
  * page probe, one piece of code for both sources. The browser extension bundles it into an injected
  * script (chrome/src/inject/ui-probe.ts); the host's headless browser runs it as an expression
- * (`probeExpression`, uidesign/probe-server.ts).
+ * (`probeExpression`, loops/uidesign/probe/server.ts).
  *
  * Because the host sends it as source text, `collectProbe` and each of the `PROBE_PARTS` are
  * self-contained: they use nothing of this module but their own parameters and the page's globals

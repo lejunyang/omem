@@ -360,7 +360,7 @@ it.each(["文字", "接着做", "在原阶段卡接着做"])("对账仅在需要
   const lark = JSON.stringify(askCard(app, ask));
   for (const section of web.sections) expect(lark).toContain(section.label);
   for (const option of web.options) expect(lark).toContain(option.label);
-  // The stage is the title, its state a tag beside it (src/flows/stage-card.ts stageCardUi).
+  // The stage is the title, its state a tag beside it (src/loops/flows/stages/card.ts stageCardUi).
   for (const value of ["「verify」", "\"text_tag_list\"", "卡住了", web.itemTitle, web.textAction!, "在对话里讨论", "\"name\":\"text\"", decision]) expect(lark).toContain(value);
   const withMoreEvidence = { ...ask.stageCard!, sections: web.sections.map(section => section.label === "依据" ? { ...section, text: `${section.text}\n${"已核对记录。".repeat(250)}` } : section) };
   const folded = JSON.stringify(askCard(app, { ...ask, stageCard: withMoreEvidence, ui: stageCardUi(withMoreEvidence) }));
