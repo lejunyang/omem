@@ -60,7 +60,7 @@ import { changeStage } from "../src/flows/store.ts";
 import { createDesign, getDesign, setConcernState, submitRevision } from "../src/designs/store.ts";
 import { recordReqStatus, saveReqs } from "../src/items/requirements.ts";
 import { recordTests } from "../src/items/req-tests.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { setLarkCliForTests } from "../src/channels/lark-cli.ts";
 import { resolveCitationsNow } from "../src/channels/citations.ts";
 import { recordFiring, saveRule } from "../src/rules/store.ts";

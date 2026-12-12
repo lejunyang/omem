@@ -1,8 +1,8 @@
-import type { App } from "../core/app.ts";
-import { roleNames } from "../core/config.ts";
-import { all, one, run, tx } from "../core/db.ts";
-import { json, now } from "../core/util.ts";
-import { findSkill, listAgentSpecs } from "./specs.ts";
+import type { App } from "../../core/app.ts";
+import { roleNames } from "../../core/config.ts";
+import { all, one, run, tx } from "../../core/db.ts";
+import { json, now } from "../../core/util.ts";
+import { findSkill, listAgentSpecs } from "../../agents/specs.ts";
 
 export type DreamFolder = { profile: string; folder: string; count: number; subjects: string[] };
 type Mark = { count: number; date: string; skills: string[] };

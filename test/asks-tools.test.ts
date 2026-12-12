@@ -7,7 +7,7 @@ import { createSpace } from "../src/core/spaces.ts";
 import { addMember, createUser } from "../src/core/users.ts";
 import { saveRole } from "../src/auth/permissions.ts";
 import { trimTools } from "../src/auth/tools.ts";
-import { getMemory, remember } from "../src/memory/store.ts";
+import { getMemory, remember } from "../src/context/memory/store.ts";
 import { readPage, writePage } from "../src/wiki/store.ts";
 import { draftOf, saveDraft } from "../src/wiki/verify.ts";
 

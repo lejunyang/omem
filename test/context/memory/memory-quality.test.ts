@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { all, one, run } from "../src/core/db.ts";
-import { callTool, issueToolToken, toolContextForToken } from "../src/agents/tools.ts";
-import { checkMemory, memoryQualityStats, unreviewedMemories } from "../src/memory/quality.ts";
-import { getMemory, listMemories, remember } from "../src/memory/store.ts";
-import { upsertSource } from "../src/sources/store.ts";
-import { createRun } from "../src/agents/runs.ts";
-import { readAgentSpec, saveAgentSpec } from "../src/agents/specs.ts";
-import { testApp } from "./helpers.ts";
+import { all, one, run } from "../../../src/core/db.ts";
+import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
+import { checkMemory, memoryQualityStats, unreviewedMemories } from "../../../src/context/memory/quality.ts";
+import { getMemory, listMemories, remember } from "../../../src/context/memory/store.ts";
+import { upsertSource } from "../../../src/sources/store.ts";
+import { createRun } from "../../../src/agents/runs.ts";
+import { readAgentSpec, saveAgentSpec } from "../../../src/agents/specs.ts";
+import { testApp } from "../../helpers.ts";
 
 const ctxFor = (app: ReturnType<typeof testApp>, extra: Record<string, unknown> = {}) =>
   toolContextForToken(app, issueToolToken({ runId: "r_test", spaceId: "personal", spaces: null, tools: null, actor: "agent", agentProfile: "codex", model: "gpt-x", effort: "low", role: "ingest", ...extra }))!;
@@ -160,7 +160,7 @@ describe("shadow runs and review", () => {
   });
 });
 
-import { recordRecalls, recallStats, memoriesWithRecall, usedMemoryIds, markUsed } from "../src/memory/recall-stats.ts";
+import { recordRecalls, recallStats, memoriesWithRecall, usedMemoryIds, markUsed } from "../../../src/context/memory/recall-stats.ts";
 
 describe("recall accounting", () => {
   it("counts recalls and whether a run used the memory", async () => {

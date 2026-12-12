@@ -7,7 +7,7 @@ import { one, run } from "../src/core/db.ts";
 import { acquire } from "../src/agents/capacity.ts";
 import * as runner from "../src/agents/runner.ts";
 import { cancelRun, isStopping, ResumeRunAt, stopWorker, type RunContext } from "../src/agents/runs.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { writePage } from "../src/wiki/store.ts";
 import { backfillAsks, planAsksBackfill, scheduleAsksBackfill } from "../src/search/asks-backfill.ts";
 

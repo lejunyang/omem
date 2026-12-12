@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { countDigest, createDigestJob, getDigestJob, setDigestStatus } from "../src/agents/digest.ts";
+import { countDigest, createDigestJob, getDigestJob, setDigestStatus } from "../src/context/memory/digest.ts";
 import { loadRole } from "../src/agents/runner.ts";
 import { createRun, getRun, waitForRun } from "../src/agents/runs.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";

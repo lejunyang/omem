@@ -1,10 +1,10 @@
-import type { App } from "../core/app.ts";
-import { readProcess } from "../search/read-process.ts";
-import type { MemoryVectorHit } from "../search/ask-vectors.ts";
-import { all, one } from "../core/db.ts";
-import { embedQuery, embeddingSpaces } from "../search/embeddings.ts";
-import { rerankScores } from "../search/rerank.ts";
-import { citeText } from "../sources/cite-anchors.ts";
+import type { App } from "../../core/app.ts";
+import { readProcess } from "../../search/read-process.ts";
+import type { MemoryVectorHit } from "../../search/ask-vectors.ts";
+import { all, one } from "../../core/db.ts";
+import { embedQuery, embeddingSpaces } from "../../search/embeddings.ts";
+import { rerankScores } from "../../search/rerank.ts";
+import { citeText } from "../../sources/cite-anchors.ts";
 import { similarity } from "./quality.ts";
 import { getMemory, type Memory } from "./store.ts";
 

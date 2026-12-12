@@ -5,7 +5,7 @@ import { refExcerpt } from "../src/items/evidence.ts";
 import { upsertSource } from "../src/sources/store.ts";
 import { callTool, type ToolContext } from "../src/agents/tools.ts";
 import { addMessage, createThread } from "../src/agents/threads.ts";
-import { remember } from "../src/memory/store.ts";
+import { remember } from "../src/context/memory/store.ts";
 import { run } from "../src/core/db.ts";
 import { createSpace } from "../src/core/spaces.ts";
 import { testApp } from "./helpers.ts";

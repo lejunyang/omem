@@ -39,7 +39,7 @@ registerScheduleKind("repo-sync", (app) => void import("./sources/code-index.ts"
 registerScheduleKind("memory-review", (app) => scheduleMemoryReview(app));
 registerScheduleKind("note-review", (app) => scheduleNoteReview(app));
 registerScheduleKind("wiki-resolve", (app) => void import("./wiki/verify.ts").then((m) => m.resolveNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间处理 Wiki 未决问题失败：${(e as Error).message}`); }));
-registerScheduleKind("digest", (app) => import("./agents/digest.ts").then((m) => m.tickDigestJobs(app)));
+registerScheduleKind("digest", (app) => import("./context/memory/digest.ts").then((m) => m.tickDigestJobs(app)));
 registerScheduleKind("memory-organize", (app) => scheduleMemoryOrganize(app));
 registerScheduleKind("item-sweep", (app) => {
   void sweepItems(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); });

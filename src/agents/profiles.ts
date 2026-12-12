@@ -1,6 +1,6 @@
 import type { App } from "../core/app.ts";
 import { all, one } from "../core/db.ts";
-import { listMemories } from "../memory/store.ts";
+import { listMemories } from "../context/memory/store.ts";
 import { isBuiltinRole, roleHistory, roleOverrideText, roleSourceText, roleState } from "./builtin-roles.ts";
 import { skillTally, skillDisplayTally } from "./replay-skills.ts";
 import { loadRole } from "./runner.ts";

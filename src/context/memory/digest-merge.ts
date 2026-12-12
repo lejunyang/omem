@@ -1,6 +1,6 @@
-import type { App } from "../core/app.ts";
-import { all, one } from "../core/db.ts";
-import { json, truncate } from "../core/util.ts";
+import type { App } from "../../core/app.ts";
+import { all, one } from "../../core/db.ts";
+import { json, truncate } from "../../core/util.ts";
 import { SAME_TOPIC } from "./passive.ts";
 
 /**
