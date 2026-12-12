@@ -1,0 +1,99 @@
+// What a chat channel gives the host (docs/v2/restructure/channels.md §2.2). Types only: an instance is
+// one bot or one account (a provider's main bot, one of its extra bots, a plugin's channel), registered
+// with registry.ts, which wires it into the host's thread delivery, notifications, asks, views and
+// identities. Business code holds an address and user ids, never a provider's own ids or card formats.
+import type { Ask, ShownView } from "../asks/asks.ts";
+import type { Notification, NotifyUrgency } from "../asks/notify.ts";
+import type { Thread } from "../agent/session/threads.ts";
+
+/** A group, private chat or topic inside an instance. `channel` is the instance id, the same value as conversations.channel. */
+export type ChatAddress = {
+  channel: string;
+  chatId: string;
+  kind: "p2p" | "group";
+  topicId?: string;
+  /** Answer under this message (a quoted reply). */
+  replyTo?: string;
+};
+
+/** A message the channel sent: what later edits, or a topic opened under it, point at. */
+export type SentRef = { channel: string; chatId: string; messageId: string; topicId?: string };
+
+/** `purpose` is the channel's own bookkeeping; the host does not read it. */
+export type SendMeta = { runId?: string | null; conversationId?: string | null; purpose?: string };
+
+export type ChannelCaps = {
+  /** Asks drawn with buttons. forms: a form on the card; edit: the card changes once answered or closed. */
+  asks?: { forms: boolean; edit: boolean };
+  /** Edits its own messages: progress messages, a notification's `replaces`. */
+  edit?: boolean;
+  topics?: boolean;
+  files?: { image: boolean; file: boolean };
+  /** send: puts a reaction on a message; read: reads someone's reactions on one. */
+  reactions?: { send: boolean; read: boolean };
+  /** Tells whether someone has read a message. */
+  readState?: boolean;
+  /** Lists a chat's members. */
+  members?: boolean;
+};
+
+export type ChatMember = { userId: string | null; externalId: string; name: string; bot: boolean };
+
+export type ChannelInstance = {
+  id: string;
+  /** Which kind of channel (a provider or a plugin id). identities.channel stays keyed by `id`. */
+  provider: string;
+  label: string;
+  /** Longest single text message; the host splits longer ones. */
+  maxLength: number;
+  caps: ChannelCaps;
+  /** The configured owner's external id on this channel (resolveIdentity counts it as the owner). Empty or missing: none bound. */
+  owner?(): string | undefined;
+  /** The reply to a private message from someone it does not know while no owner is bound (receiveMessage); a generic line when left out. */
+  unboundHint?(senderId: string): string;
+
+  // ---- required
+  /** Post Markdown whose citations the host has already made usable outside omem. `@name` becomes a real mention on the channel's side. */
+  send(to: ChatAddress, markdown: string, meta: SendMeta): Promise<SentRef | null>;
+  /** A user's private chat on this instance, or null when it does not know them. */
+  direct(userId: string): ChatAddress | null;
+
+  // ---- by caps
+  edit?(ref: SentRef, markdown: string): Promise<void>;
+  /** Draw an ask, wherever the instance decides it goes. False: not this one; the host tries the next instance, then text or a notification. */
+  asks?: { show(ask: Ask): Promise<boolean>; revised?(ask: Ask): Promise<void>; closed?(ask: Ask): Promise<void> };
+  /**
+   * Push a notification; one with `replaces` edits the earlier message when the instance can.
+   * Left out: the registry posts "title\nbody" to `direct(n.userId)`. false: this instance takes no notifications.
+   */
+  notice?: false | ((n: Notification, originalUrgency: NotifyUrgency) => Promise<void>);
+  /** Draw a view (`show`); false falls back to its text. */
+  view?(view: ShownView): Promise<boolean>;
+  /** One message updated while a run goes on; without it only the start and the result are posted. */
+  progress?(to: ChatAddress, runId: string): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> };
+  openTopic?(at: SentRef, title: string): Promise<ChatAddress>;
+  upload?(to: ChatAddress, file: { path: string; kind: "image" | "file" }, meta: SendMeta): Promise<SentRef | null>;
+  readState?(refs: SentRef[], userId: string): Promise<Record<string, boolean | null>>;
+  reactionsBy?(ref: SentRef, userId: string): Promise<string[] | null>;
+  chat?(chatId: string): Promise<{ name: string; kind: "p2p" | "group"; members?: ChatMember[] } | null>;
+  /** Where a turn in this thread may post, and the note a group turn carries. Left out: only back into the thread, no note. */
+  thread?: { scope(t: Thread, userId: string): { chats: string[] | null; draft?: boolean }; notes?(t: Thread, group: boolean): string };
+  stop?(): void | Promise<void>;
+};
+
+/** A message a simple channel received (the host's receiving path, registry.ts receiveMessage). */
+export type InboundMessage = {
+  address: ChatAddress;
+  messageId?: string;
+  senderId: string;
+  senderName?: string;
+  text: string;
+  /** A private message, or one in a group that mentions or replies to the bot. */
+  addressed: boolean;
+  /** The message this one replies to; a module may claim replies under its own messages (replyClaims). */
+  quote?: { messageId?: string; sender?: string; text?: string };
+  /** The space a conversation it starts goes into, picked by the adapter from its own settings; the host's default when left out. */
+  spaceId?: string;
+  /** What was being said before the bot was addressed, kept as the turn's context. */
+  context?: string;
+};
