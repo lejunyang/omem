@@ -16,7 +16,7 @@ import { sameOrigin, trustedLocal } from "../../http/origin.ts";
 import { cookies, SESSION_COOKIE, sessionFor } from "../../identity/login/sessions.ts";
 import { callTool } from "../../../agents/tools.ts";
 import { createSession, listSessions, sendMessage, sessionView, submitBlock } from "./catalog/blocks.ts";
-import { codeRuns, describePlugin, findPlugin, forgetPlugin, getPlugin, listPlugins, pluginWebDir, reloadPlugin, setPluginEnabled, setPluginIcon, trustPlugin, untrustPlugin } from "./registry.ts";
+import { codeRuns, describePlugin, findPlugin, getPlugin, listPlugins, pluginWebDir, reloadPlugin, retirePlugin, setPluginEnabled, setPluginIcon, trustPlugin, untrustPlugin } from "./registry.ts";
 import { BuildNeeded, installInfo, installPlugin, removeInstalled } from "./install.ts";
 import { unlinkPlugin } from "./catalog/links.ts";
 import { loadSlot, slotsAt } from "./catalog/slots.ts";
@@ -241,11 +241,11 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     const p = plugin(req), id = p.manifest.id;
     // A linked one: only the link goes (its directory is the developer's own).
     if (p.linked) {
-      forgetPlugin(id);
+      await retirePlugin(app, id);
       unlinkPlugin(app, id);
       return { ok: true, unlinked: true };
     }
-    forgetPlugin(id);
+    await retirePlugin(app, id);
     removeInstalled(app, id);
     setTrust(app, id, null);
     return { ok: true };

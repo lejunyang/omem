@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-12
 ---
 
+## 2026-12-12：远程页可以打开 Android 设备
+
+**怎么用**？本人在远程页新建会话时多一种“设备”：列出连在 omem 所在机器 adb 上的手机，或按 `host:port` 连一台开了无线调试的，打开后看实时画面、点按、滑动、按导航键、输入文字。画面和操作由 ai-auto-android 的 `aactl assist` 提供（启动约定和 `aad assist` 相同，宿主照旧转发到 `/remote/<id>/`），程序在 设置 → 设备 → Android 设备 或 `omem setup device` 经 osdk 安装，安装包自带 adb。设备会话只有本人能开，可以像浏览器会话一样交给成员只看或操作，没有录制、网址导航和剪贴板同步。机器只装了 `aactl` 时，页面跳过浏览器资料和桌面编码检测。本人能打开手机、调画质，获授权的成员只看到交给自己的设备会话。
+
+**设备池怎么接**？插件声明 `permissions.deviceProvider` 并用 `api.deviceProvider` 注册 `list` / `acquire` / `release` / 可选的 `renew`（`packages/plugin-sdk/server.ts`，进程内和隔离运行都支持）。打开时宿主以开会话的人占用一台（默认 15 分钟）、连上 ADB 再起画面；有人看时提前续期。到期还没续上就断开画面。关会话、设备掉线、占用后启动失败或正常停用插件时，归还本次占用的设备。占用和归还记 `audit_events`。来源说这台设备本来就由这个人占着（`held`）时，关会话不归还；打开前已经连着的 ADB 端点关会话时不断开。
+
+**代码在哪**？`src/adapters/remote/devices/`（`aactl.ts` 调命令，`leases.ts` 管占用）、`src/adapters/remote/sessions.ts` 的 `openDevice` / `openProviderDevice`、`src/core/tools.ts` 的 `deviceControl`；前端 `web/src/modules/remote/components/RemoteDevices.vue`（设备选择）、`RemoteViewerSettings.vue`（画面设置，从 `web/src/modules/remote/views/Remote.vue` 拆出）、`web/src/modules/remote/lib/devices.ts`。接口和清理规则见 `docs/v2/adapters/remote.md` 的“设备接口与设备来源”，回归在 `test/adapters/remote/devices/remote-device.test.ts`、`test/adapters/remote/devices/web-remote-devices.test.ts`。Agent 现在没有操作设备的工具。
+
 ## 2026-12-12：Windows 上成员的 API key 后端配置存在哪里？
 
 Codex 和 Claude Code 按成员写到 `agents/keyed-users/<成员>/`。`keyedHome` 现在按系统路径分隔符识别这个目录，避免在 Windows 上误用本人的 `agents/keyed/`。

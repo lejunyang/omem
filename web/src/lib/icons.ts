@@ -59,6 +59,7 @@ export const ICONS: Record<string, string> = {
   notebook: "M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6zM6 3v18M3.5 7.5h3M3.5 12h3M3.5 16.5h3M10 8h5",
   gauge: "M3.5 17a9 9 0 1 1 17 0M12 14l4-5",
   monitor: "M3 4h18v12H3zM8 20h8M12 16v4",
+  phone: "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18.5h2",
   maximize: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   minimize: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
   terminal: "M4 4h16v16H4zM8 9l3 3-3 3M13 15h3",

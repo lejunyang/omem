@@ -138,7 +138,7 @@ const modeOptions = (g: RemoteGrant) => modesFor(capsOf.value[g.userId] ?? (g.mo
         <div class="field"><span>能做什么</span>
           <UiSegmented v-model="draft.mode" size="sm" aria-label="能做什么" :options="draftModes" />
           <span v-if="picked && !picked.operate" class="hint">{{ picked.name }}没有“操作授权给他的远程会话”能力，只能给只看。</span>
-          <span v-else class="hint">{{ draft.mode === "view" ? "只能看画面，不能点和输入" : "和你一样能点、能输入、能换网址" }}</span>
+          <span v-else class="hint">{{ draft.mode === "view" ? "只能看画面，不能点和输入" : "和你一样能点、能输入" }}</span>
         </div>
         <div class="field"><span>多久</span>
           <UiSegmented v-model="draft.hours" size="sm" aria-label="多久" :options="DURATIONS.map((h) => ({ value: h, label: durationLabel(h) }))" />

@@ -83,7 +83,7 @@ export function endSessionGrants(app: App, sessionId: string) {
 
 /** The two global remote capabilities have no member preset. Use their indexed override on the frame path. */
 export function effectiveGrant(app: App, session: Session, user: string) {
-  if (session.kind !== "browser") return null;
+  if (!canShare(session)) return null;
   return one<Grant>(app.db, `select ${columns} ${joined}
     left join member_capability_overrides c on c.user_id=u.id and c.scope_kind='global' and c.scope_id=''
       and c.capability='remote.'||g.mode and c.revoked=0
@@ -92,11 +92,13 @@ export function effectiveGrant(app: App, session: Session, user: string) {
 }
 
 type Edit = { userId?: string; mode?: Mode; hours?: number };
+const canShare = (session: Session) => session.kind === "browser" || session.kind === "device";
+
 export function changeGrant(app: App, s: Session, actor: string, edit: Edit | null, id?: string) {
   if (actor !== OWNER && actor !== s.userId) throw new HttpError(403, "只有会话主人能管理授权");
-  if (s.kind !== "browser") throw new HttpError(400, "只能授权浏览器会话");
+  if (!canShare(s)) throw new HttpError(400, "只能授权浏览器和设备会话");
   // Operating a browser that can reach this machine would hand over the owner's local access (browser-guard.ts).
-  if (edit?.mode === "operate" && !s.guarded) throw new HttpError(400, "这个浏览器能访问本机地址，只能给成员看；要让成员操作，新开一个“给成员用”的浏览器");
+  if (s.kind === "browser" && edit?.mode === "operate" && !s.guarded) throw new HttpError(400, "这个浏览器能访问本机地址，只能给成员看；要让成员操作，新开一个“给成员用”的浏览器");
   let expired: Grant | undefined;
   const result = withinTx(app.db, () => {
     const previous = id ? one<Grant>(app.db, `select ${columns} ${joined} where g.session_id=? and g.id=? and g.revoked_at is null`, s.id, id) : null;

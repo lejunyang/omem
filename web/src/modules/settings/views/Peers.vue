@@ -30,17 +30,23 @@ async function savePreview(field: "port" | "ports" | "host", raw: string) {
 // Desktop and browser control (ai-auto-desktop's aad): optional, installed through osdk.
 type Desktop = { installed: boolean; version: string | null; via: "path" | "osdk" | null; spec: string };
 const desktop = ref<Desktop | null>(null);
-const desktopBusy = ref(false);
-onMounted(() => void get<Desktop>("/api/desktop").then((d) => (desktop.value = d)).catch(() => {}));
-async function installDesktop() {
-  desktopBusy.value = true;
+// Android devices in 远程 (ai-auto-android's aactl): same shape, its own endpoints.
+const device = ref<Desktop | null>(null);
+const installing = ref<"desktop" | "device" | null>(null);
+onMounted(() => {
+  void get<Desktop>("/api/desktop").then((d) => (desktop.value = d)).catch(() => {});
+  void get<Desktop>("/api/device").then((d) => (device.value = d)).catch(() => {});
+});
+async function install(what: "desktop" | "device") {
+  installing.value = what;
   try {
-    desktop.value = await post<Desktop>("/api/desktop/install", {});
-    toast(`已安装 aad ${desktop.value.version ?? ""}`);
+    const r = await post<Desktop>(`/api/${what}/install`, {});
+    (what === "desktop" ? desktop : device).value = r;
+    toast(`已安装 ${what === "desktop" ? "aad" : "aactl"} ${r.version ?? ""}`);
   } catch (e) {
     toast((e as Error).message, "error");
   } finally {
-    desktopBusy.value = false;
+    installing.value = null;
   }
 }
 </script>
@@ -80,7 +86,20 @@ async function installDesktop() {
       </template>
       <SetRow label="经 osdk 安装" hint="终端里 omem setup desktop 同样可用，并带环境检查">
         <MonoLine class="spec" :text="desktop.spec" />
-        <button class="btn ghost sm" :disabled="desktopBusy" @click="installDesktop">{{ desktopBusy ? "安装中…" : desktop.installed ? "更新到最新" : "安装" }}</button>
+        <button class="btn ghost sm" :disabled="!!installing" @click="install('desktop')">{{ installing === "desktop" ? "安装中…" : desktop.installed ? "更新到最新" : "安装" }}</button>
+      </SetRow>
+    </SetCard>
+    <SetCard v-if="device" id="set-device" title="Android 设备">
+      <template #aside>
+        <span v-if="device.installed" class="badge ok">已安装{{ device.version ? ` ${device.version}` : "" }}</span>
+        <span v-else class="badge">未安装</span>
+      </template>
+      <template #help>
+        ai-auto-android（<span class="mono">aactl</span>）把连在这台机器上的 Android 手机的画面接进“远程”：新建会话时选“设备”，在网页上看和操作它。安装包自带 adb。现在只有你自己在远程页里用，Agent 还不会用它操作手机。
+      </template>
+      <SetRow label="经 osdk 安装" hint="终端里 omem setup device 同样可用">
+        <MonoLine class="spec" :text="device.spec" />
+        <button class="btn ghost sm" :disabled="!!installing" @click="install('device')">{{ installing === "device" ? "安装中…" : device.installed ? "更新到最新" : "安装" }}</button>
       </SetRow>
     </SetCard>
   </div>

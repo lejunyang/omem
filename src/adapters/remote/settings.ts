@@ -112,6 +112,14 @@ export function viewerArgs(s: RemoteSettings, kind: "browser" | "desktop", probe
   return args;
 }
 
+export function deviceViewerArgs(s: RemoteSettings): string[] {
+  // aactl requires a maximum of at least 2 pixels. With no cap, use a value above any device size.
+  const maxSize = s.maxWidth ? Math.max(2, s.maxWidth) : 2_147_483_647;
+  const args = ["--codecs", s.format === "jpeg" ? "jpeg" : "h264,jpeg", "--quality", String(s.quality), "--max-size", String(maxSize)];
+  if (s.fps) args.push("--fps", String(s.fps));
+  return args;
+}
+
 /** aad 0.0.9 brought rich text, pictures and files through the clipboard both ways. */
 export function clipboardFiles(version: string | null): boolean {
   const v = /(\d+)\.(\d+)\.(\d+)/.exec(version ?? "");

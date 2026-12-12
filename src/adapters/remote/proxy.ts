@@ -7,7 +7,7 @@ import { cookies, SESSION_COOKIE } from "../../kernel/identity/login/sessions.ts
 import type { App } from "../../core/app.ts";
 import { OWNER, userForToken } from "../../core/users.ts";
 import { sameOrigin, trustedLocal } from "../../kernel/http/origin.ts";
-import { getSession, startAssist, viewerAccess } from "./sessions.ts";
+import { getSession, startAssist, stopAssist, viewerAccess } from "./sessions.ts";
 import { grantEndReason } from "./grants.ts";
 
 export const REMOTE_BASE = "/remote";
@@ -35,7 +35,7 @@ export function viewerCookie(app: App, id: string, userId: string, access: Acces
 }
 
 // Control and clipboard file IDs are local to an assist process. Each operating
-// member connects to the same browser target with a separate controller.
+// member connects to the same browser or device with a separate controller.
 type Assist = Awaited<ReturnType<typeof startAssist>>;
 type Operator = { ready: Promise<Assist>; assist?: Assist; sockets: number };
 const operators = new WeakMap<Assist, Map<string, Operator>>();
@@ -48,13 +48,13 @@ function operatingViewer(primary: Assist, grant: string) {
   }
   let entry = group.get(grant);
   if (!entry) {
-    const ready = startAssist(primary.args, primary.viewer);
+    const ready = startAssist(primary.args, primary.viewer, primary.program);
     const created: Operator = { ready, sockets: 0 };
     group.set(grant, created);
     entry = created;
     void ready.then(assist => {
       created.assist = assist;
-      if (!created.sockets) assist.proc.kill();
+      if (!created.sockets) void stopAssist(assist);
     }, () => {});
   }
   const operator = entry;
@@ -62,7 +62,7 @@ function operatingViewer(primary: Assist, grant: string) {
   return { ready: operator.ready, release() {
     if (--operator.sockets === 0) {
       group.delete(grant);
-      operator.assist?.proc.kill();
+      if (operator.assist) void stopAssist(operator.assist);
     }
   } };
 }
@@ -212,8 +212,10 @@ export function attachRemoteUpgrade(app: App, server: Server) {
       upstream.on("error", close).once("close", close);
       upstream.once("open", () => {
         if (!r.current()) return close();
-        if (r.session.kind === "browser" && connection.mode === "operate") upstream.send('{"type":"take"}');
+        // A read-only viewer may have connected to the primary process first.
+        if (r.session.kind !== "desktop" && connection.mode === "operate") upstream.send('{"type":"take"}');
         r.session.connections.add(connection);
+        r.session.device?.refreshLease?.();
         client.resume();
       });
       client.on("message", (data, binary) => {
