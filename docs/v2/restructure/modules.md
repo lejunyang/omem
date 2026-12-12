@@ -16,7 +16,7 @@
 | `src/module-list.ts` | `src/app/module-list.ts`（组装层；内核只有 `host.ts` 引入它） |
 | `src/core/extension-points.ts` 集中写全部登记点 | `src/kernel/modules/extension-points.ts` 只有空的 `ExtensionPoints` 接口；每个登记点在走它的核心路径旁边用 `declare module` 给接口加成员，几件并行的活不改同一个文件 |
 | `src/agents/tool-context.ts` | `src/kernel/tools/` 下的 `registry.ts` 管工具登记，`scope.ts` 管空间范围，`context.ts` 声明 `ToolContext`。浏览器和回放分别补充 `browser` 和 `view` 两个可选字段。 |
-| 工具写进清单的 `tools`，宿主 `registerTool` | 工具文件自己用 `moduleDef("<模块>")` 登记，`src/agents/tools.ts` 引入模块的 `tools/index.ts`；清单里只有分组（`toolGroups`，带工具名）和标记（`toolMarks`） |
+| 工具写进清单的 `tools`，宿主 `registerTool` | 工具文件自己用 `moduleDef("<模块>")` 登记，`src/app/module-code.ts` 引入模块的 `tools/index.ts`，常驻工具在 `src/app/agent-tools.ts` 组装；清单里只有分组（`toolGroups`，带工具名）和标记（`toolMarks`） |
 | 宿主直接改各张表 | 内核不引入内核之外的表：`tool-help.ts` 这类文件用 `onModuleSync` 登记“按启用集合重算自己”；`syncModules` 在构造 `App` 时调（正文 3.1 的做法） |
 | 扩展点的处理者都写在清单的 `extends` 里 | 清单的 `extends` 只放调用时才加载实现的处理者；要同步回答的由实现文件自己 `extend(模块, 登记点, 处理者)`（`src/kernel/modules/extension-points.ts`），和工具一样随模块的 `tools/index.ts` 加载 |
 | 各张表从宿主引入登记函数和模块表 | 各张表和核心路径不引入宿主，只引入 `src/kernel/modules/sync.ts`（模块表、`onModuleSync`）和 `extension-points.ts`（`extensions`、`extend`）；宿主只由组装处加载，模块表加载完后通知宿主（`announceModules`） |
