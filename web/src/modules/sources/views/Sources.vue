@@ -221,7 +221,7 @@ onMounted(() => {
 watch(kind, load);
 watch(level, load);
 /** After a level or a note changed: the detail, the counts and the list's badges. */
-// Who may see a source beyond its space (src/auth/visibility.ts): the owner and the space's managers decide.
+// Who may see a source beyond its space (src/kernel/identity/visibility.ts): the owner and the space's managers decide.
 const managesSpace = (space: string) => !state.me || state.me.role === "owner" || !!state.me.manages?.includes(space);
 /** “按飞书权限” is a Feishu document's own property (apart from its space's setting): offered for those only. */
 const visibilityOptions = (s: Source) => [

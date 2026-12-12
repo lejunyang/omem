@@ -114,7 +114,7 @@ export function useItemBoard() {
     if (detail.value) void loadDetail();
   });
 
-  // ---- candidates: items the assistant made on its own, kept or not (src/items/auto.ts) ----
+  // ---- candidates: items the assistant made on its own, kept or not (src/context/items/work/auto.ts) ----
   const candidates = ref<Item[]>([]);
   const deciding = ref<string | null>(null);
   let candidateSeq = 0;

@@ -18,7 +18,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
 /**
- * request_command_approval (src/agents/command-gate.ts): one host-made card in the business chat, approved by
+ * request_command_approval (src/kernel/agent/commands/command-gate.ts): one host-made card in the business chat, approved by
  * the people named on it; the gate then lets exactly that call through, on whose login the approver decides.
  */
 const name = "sample-save", kind = "fixture:account", args = ["save", "--id", "42"];

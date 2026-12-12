@@ -5,7 +5,7 @@ import EvalCollectDialog from "./EvalCollectDialog.vue";
 import Icon from "../../../ui/Icon.vue";
 
 /**
- * 收进评测集 on a finished question-answering run (src/evals/cases.ts). The dialog lists the rounds of
+ * 收进评测集 on a finished question-answering run (src/loops/improve/evals/cases.ts). The dialog lists the rounds of
  * the conversation segment around the run (the whole segment by default, or one round, or a start and
  * an end) and freezes the evidence the answers cited and what their outside lookups returned. A run
  * already in a case says so; the dialog links to that case and can still collect another range.

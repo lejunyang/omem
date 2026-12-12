@@ -8,7 +8,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
- * 设置 → 安全 → 记录 (src/auth/audit-view.ts): what the operation rules stopped, asked about or let
+ * 设置 → 安全 → 记录 (src/kernel/identity/audit-view.ts): what the operation rules stopped, asked about or let
  * through and who approved; what went out in the owner's name; changes to people and logins. The
  * server words each row; a row opens to what was recorded as is (the owner only).
  */

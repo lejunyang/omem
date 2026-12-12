@@ -98,7 +98,7 @@ const bySeverity = <T extends { severity: string; id: number }>(list: T[]) => [.
 
 /**
  * review-lead's conclusion as a card shows it: its first sentence, then at most four points of a
- * line each. The role writes it that way (roles/review-lead.md); here it is only laid out, and cut
+ * line each. The role writes it that way (src/loops/coding/roles/review-lead.md); here it is only laid out, and cut
  * when it comes longer — an older or customized role's single paragraph is cut as it is.
  */
 export function conclusionText(summary: string): string {

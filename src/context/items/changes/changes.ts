@@ -103,7 +103,7 @@ export function refTargets(app: App, refs: string[], userId: string): Record<str
 const TEXT_ID = /(?<![0-9A-Za-z_])[ir]0m[0-9a-z]{12,}(?![0-9A-Za-z_])/g;
 /**
  * The items and runs named by a bare id inside text an agent wrote (a goal, a line's state, a reason):
- * the page shows the title and a link instead of the id (web/src/lib/work.ts readableIds).
+ * the page shows the title and a link instead of the id (web/src/modules/work/lib/work.ts readableIds).
  */
 export function textTargets(app: App, texts: (string | null | undefined)[], userId: string) {
   const ids = new Set<string>();

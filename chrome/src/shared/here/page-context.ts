@@ -4,7 +4,7 @@ import { normalizeWatchLocator, type WatchLocator } from "../watch/watch-task.ts
 import { matchesAnyHost } from "../host-patterns";
 
 // 侧边栏顶部的「这一页」：当前标签页的地址在 omem 里有什么（材料、Wiki、技能、相近的页面和记忆）。
-// 接口是 omem 的 POST /api/browser/context（仓库 src/search/browser-context.ts，返回形状见
+// 接口是 omem 的 POST /api/browser/context（仓库 src/context/search/browser/browser-context.ts，返回形状见
 // docs/v2/adapters/browser-extension.md 第六节）。查询由后台的 background/context-service.ts 做；
 // 这里只放消息、storage 键和纯函数（地址规范化、该不该查、缓存、计数、链到 omem 网页的地址），单元测试在 page-context.test.ts。
 
@@ -22,7 +22,7 @@ export const PAGE_CONTEXT_DWELL_MS = 3000;
 export const PAGE_CONTEXT_URL_MAX = 2000;
 export const PAGE_CONTEXT_TEXT_MAX = 300;
 
-/** 和 omem 的 BROWSER_TRACKING_PARAMS（src/search/browser-url.ts）一致：广告和分享带的参数，不影响是不是“同一页”。 */
+/** 和 omem 的 BROWSER_TRACKING_PARAMS（src/context/search/browser/browser-url.ts）一致：广告和分享带的参数，不影响是不是“同一页”。 */
 const TRACKING_PARAMS = new Set(["spm", "from", "share_token", "fbclid", "gclid", "msclkid"]);
 
 /**

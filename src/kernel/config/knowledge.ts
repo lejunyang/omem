@@ -68,7 +68,7 @@ export const knowledgeFields = {
     chatWaitMinutes: z.number().int().min(1).max(240).default(15),
   }).default(() => ({ chatLines: 15, chatChars: 500, chatWaitMinutes: 15 })),
   /**
-   * Material leaving the owner's personal space (src/sources/homing.ts): `autoMove` lets the archivist
+   * Material leaving the owner's personal space (src/context/sources/intake/homing.ts): `autoMove` lets the archivist
    * move what it judged to belong to a business space (off: its judgement waits for the owner);
    * `nightly` caps how many sources the nightly check hands it again.
    */

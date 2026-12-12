@@ -69,7 +69,7 @@ export function secondsText(ms: number) {
 }
 
 // ---- 交卷检查 -----------------------------------------------------------------------------------------
-/** The five fixed items of roles/pair-checker.md, in order (`item` 1–5). */
+/** The five fixed items of src/loops/chat/roles/pair-checker.md, in order (`item` 1–5). */
 export const CHECK_ITEMS = ["问的每一点都答到了", "关键结论有出处、原文支持", "数字、时间、范围的口径对得上", "提问要求的形式和限制照做了", "明显该查的方向查到了"];
 export const CHECK_RESULT: Record<CheckItem["result"], string> = { yes: "是", no: "否", na: "不适用" };
 
@@ -165,7 +165,7 @@ export type PairPreset = "off" | "frugal" | "steady" | "custom";
 export type PairingSettings = { preset: PairPreset } & Record<PairKind, { enabled: boolean } & Record<string, unknown>>;
 /**
  * What `PUT /api/settings` gets for one change: always the whole `pairing` with that change applied and
- * the preset said outright (src/auth/settings-sections.ts merges part by part, and drops a preset that
+ * the preset said outright (src/kernel/identity/settings-sections.ts merges part by part, and drops a preset that
  * is only echoed while switches change). A new preset goes with the switches as they act now; a switch
  * is only changed under `custom`; a field keeps the preset and the switches as they are.
  */

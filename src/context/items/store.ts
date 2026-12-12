@@ -20,8 +20,8 @@ export type LineNow = {
 /** Where a line is in its life (items/lifecycle.ts): null 进行中, `watching` 观察中 until `watchUntil`; 已结束 is a closed status. */
 export type LinePhase = "watching";
 /**
- * expired: closed by itself after its period passed with no progress (src/items/expiry.ts), not done.
- * candidate: made by the assistant on its own and not yet wanted (src/items/auto.ts): out of the lists,
+ * expired: closed by itself after its period passed with no progress (src/context/items/changes/expiry.ts), not done.
+ * candidate: made by the assistant on its own and not yet wanted (src/context/items/work/auto.ts): out of the lists,
  * no reminders, until the owner keeps it (open) or not (cancelled).
  */
 export type ItemStatus = "open" | "waiting" | "snoozed" | "done" | "cancelled" | "expired" | "candidate";

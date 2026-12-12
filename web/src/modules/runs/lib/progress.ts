@@ -1,13 +1,13 @@
 /**
  * How a piece of work split across agents is going (`GET /api/runs/:id/progress`, `GET /api/items/:id/progress`,
- * src/agents/progress.ts): the same shape for a work board, a coding delegation, a review, a flow and a study.
+ * src/loops/chat/progress.ts): the same shape for a work board, a coding delegation, a review, a flow and a study.
  * The helpers here turn one block into its summary line and its tasks into compact rows; no DOM.
  */
 import { plainLine } from "../../../lib/plain.js";
 
 export type ProgressUsage = { input: number; output: number; cached?: number; runs: number; missing: number };
 /**
- * Where an attempt ran (src/agents/work-board.ts): `mode` only when a board task was sent to another device —
+ * Where an attempt ran (src/context/work/work-board.ts): `mode` only when a board task was sent to another device —
  * `borrow` used that device's backend here, `remote` ran there (its run page at `remoteUrl` when reachable);
  * `lateAt`: its result came back after the deadline and was not used.
  */
@@ -39,7 +39,7 @@ export type ProgressView = {
 
 /**
  * One page of blocks (`?summary=true`): the blocks and their total, each run counted once across them
- * (src/agents/progress.ts `allocate`). An older server answers with the blocks alone: no total then.
+ * (src/loops/chat/progress.ts `allocate`). An older server answers with the blocks alone: no total then.
  */
 export function readProgress(data: unknown): { views: ProgressView[]; total: ProgressUsage | null } {
   if (Array.isArray(data)) return { views: data as ProgressView[], total: null };

@@ -143,7 +143,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // The API-key relay: a backend's own token in the handler (core/ai-relay.ts).
   "GET /api/ai/relay/:provider/:backend/:format/*": "public",
   "POST /api/ai/relay/:provider/:backend/:format/*": "public",
-  // Plugin callbacks authenticate with their own secret (src/plugins/hook-http.ts).
+  // Plugin callbacks authenticate with their own secret (src/kernel/modules/plugins/hooks/hook-http.ts).
   "POST /api/hooks/:plugin/:name": "public",
   "POST /api/hooks/:plugin/:name/:secret": "public",
   "GET /api/plugins/:id/hooks/:name/deliveries": "owner",
@@ -540,7 +540,7 @@ export const routeKey = (req: FastifyRequest) => `${req.method} ${req.routeOptio
 
 /**
  * Throws when this user may not use this route. The owner may use every one. A source a route names
- * must also be one this person may read (restricted ones, Feishu access: src/auth/visibility.ts).
+ * must also be one this person may read (restricted ones, Feishu access: src/kernel/identity/visibility.ts).
  */
 export function requireAskAccess(app: App, userId: string, id: string) {
   if (one<{role:string}>(app.db, "select role from users where id=?", userId)?.role !== "observer") return;

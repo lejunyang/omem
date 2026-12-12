@@ -1,7 +1,7 @@
 import type { ActuatorStep, BrowserTask } from "../../shared/bridge/bridge-protocol.ts";
 import type { BridgeConfig } from "../bridge/bridge-client.ts";
 
-// 上传步骤的文件从哪来：omem 在派任务时把 files 换成一次性下载地址（仓库 src/remote/browser-files.ts），
+// 上传步骤的文件从哪来：omem 在派任务时把 files 换成一次性下载地址（仓库 src/adapters/remote/bridge/browser-files.ts），
 // 这里带浏览器通道的令牌去取。边界：
 // - 只取 /api/browser/bridge/files/ 下的地址，拼在当前连接的地址上；任务参数里别的地址一律不认，免得借上传去取任意网址。
 // - 单个和一次合计都最多 20 MB，和 omem 那边、执行器交进页面的上限一致；实际长度和登记的大小对不上就不交给页面。

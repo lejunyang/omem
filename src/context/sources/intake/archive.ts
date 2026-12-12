@@ -100,7 +100,7 @@ export function matchesArchive(c: ArchiveCondition | null, input: UpsertInput): 
 }
 /** Route reason when the owner asks for material to be judged again (the archivist decides, not a sibling). */
 export const RECHECK = "本人请求重新判断";
-/** Route reason prefix when new evidence sent a source back to the archivist (src/sources/homing.ts). */
+/** Route reason prefix when new evidence sent a source back to the archivist (src/context/sources/intake/homing.ts). */
 export const REJUDGE = "有新旁证，重新判断";
 const askedAgain = (reason: string) => reason === RECHECK || reason.startsWith(REJUDGE);
 export type Route = { source_id: string; origin_space: string; mode: "manual" | "binding" | "rule" | "ai" | "fallback"; reason: string; rule_id: string | null; decision_hash: string | null; pending: number; ingest: number; verdict?: string | null; suggested?: string | null };

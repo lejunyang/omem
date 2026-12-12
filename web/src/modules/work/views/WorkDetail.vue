@@ -46,18 +46,18 @@ import { itemKindLabel, relTime, state, toast } from "../../../store";
 type WItem = Item & { parentId: string | null; now: LineNow | null };
 type Detail = {
   item: WItem; /** The platform entry it was brought in from (lib/item-sync.ts). */ external?: External | null;
-  /** Items and runs named by id in the page's text, with their titles (src/items/changes.ts textTargets). */
+  /** Items and runs named by id in the page's text, with their titles (src/context/items/changes/changes.ts textTargets). */
   refTargets?: Record<string, RefTarget>; ancestors: { id: string; title: string }[]; now: LineNow | null; next: NextLite[]; children: Child[]; timeline: ChangeLite[];
   chats: ChatActivity[]; materials: Material[]; listen: { id: string; status: "active" | "paused" } | null; flow: (FlowLite & { waitingOn: string | null }) | null;
-  /** Its life (src/items/lifecycle.ts). */
+  /** Its life (src/context/items/changes/lifecycle.ts). */
   phase: "watching" | null; phaseSince: string | null; watchUntil: string | null; summary: string | null;
   ended: { at: string | null; status: string; reason: string | null } | null; openUnder: number;
   /**
-   * Whose it is and what the reader may do (src/items/member-work.ts): someone other than the owner gets
+   * Whose it is and what the reader may do (src/context/items/members/member-work.ts): someone other than the owner gets
    * only what they may read, and no state of a line with some of it hidden (`partial`).
    */
   can?: { edit: boolean; operate: boolean }; mine?: boolean; partial?: boolean; person?: { id: string; name: string };
-  /** A top-level line in a shared space: who follows it and the items put on it (src/items/people.ts, shared-lines.ts). */
+  /** A top-level line in a shared space: who follows it and the items put on it (src/context/items/members/people.ts, shared-lines.ts). */
   people?: People;
 };
 type Tab = "timeline" | "findings" | "items" | "flow" | "people" | "listen" | "data";
@@ -71,7 +71,7 @@ const hasFindings = ref(false);
 const expanded = ref(false);
 /**
  * Someone reading a line or item that is not theirs (the owner's, for an observer or a member): the server
- * sends what they may read (src/items/member-work.ts), and the page leaves out what is not theirs to do or
+ * sends what they may read (src/context/items/members/member-work.ts), and the page leaves out what is not theirs to do or
  * see: the actions, the people and groups, asking about it; a turn in its flow reads “等 <whose>”.
  */
 const shared = computed(() => d.value?.mine === false);
@@ -123,7 +123,7 @@ const stateWord = computed(() => {
   return itemStatusLabel[item.value.status] ?? item.value.status;
 });
 
-// ---- 观察中 / 已结束 (src/items/lifecycle.ts) ----------------------------------------------------------
+// ---- 观察中 / 已结束 (src/context/items/changes/lifecycle.ts) ----------------------------------------------------------
 const phasing = ref(false), busyPhase = ref(false);
 async function setPhase(phase: "active" | "watching" | "done" | "cancelled", days?: number) {
   const x = d.value;
@@ -275,8 +275,8 @@ async function newChild() {
     toast((e as Error).message, "error");
   }
 }
-// On a shared line (src/items/people.ts) the items under it are several people's: whose each is, and
-// 不是同一件事 on the ones the host or a 整理 put there, for their person (src/items/shared-lines.ts).
+// On a shared line (src/context/items/members/people.ts) the items under it are several people's: whose each is, and
+// 不是同一件事 on the ones the host or a 整理 put there, for their person (src/context/items/members/shared-lines.ts).
 const names = computed(() => new Map((d.value?.people?.list ?? []).map((p) => [p.userId, p.name])));
 const joinOf = computed(() => new Map((d.value?.people?.joins ?? []).filter((j) => j.itemId && j.mode !== "linked").map((j) => [j.itemId!, j])));
 const whoseKid = (c: Child) => (d.value?.people && c.userId && c.userId !== item.value?.userId ? names.value.get(c.userId) ?? "别人" : "");
@@ -307,7 +307,7 @@ const people = computed(() => d.value?.now?.people ?? []);
 const hue = (name: string) => `var(--chart-${([...name].reduce((h, ch) => h + ch.charCodeAt(0), 0) % 8) + 1})`;
 
 // The groups the line's 关注 reads: added or let go here (PUT /api/listen/:id; the server keeps the choice
-// apart from the groups its items link, src/channels/listen-items.ts), from the groups capture knows.
+// apart from the groups its items link, src/loops/intake/listen-items.ts), from the groups capture knows.
 const captured = ref<{ chatId: string; name: string; kind: string }[]>([]);
 const addChat = ref<string | null>(null);
 const groupBusy = ref(false);
@@ -446,7 +446,7 @@ const editing = ref(false);
               <p v-if="d.partial" class="part">这条线有一部分你看不到，这里只列你能看的事项和变化。</p>
               <RichText v-else-if="headline" tag="p" class="headline" :text="readableIds(headline, targets)" :space="item.spaceId" />
               <p v-else class="headline muted">{{ top && !shared ? "还没整理过现状。" : "还没有记下的变化。" }}<button v-if="top && operable" type="button" class="lnk" @click="refresh">现在整理</button></p>
-              <!-- A shared line's word on what is the reader's (src/items/people.ts part): their role and focus, from what they may see. -->
+              <!-- A shared line's word on what is the reader's (src/context/items/members/people.ts part): their role and focus, from what they may see. -->
               <p v-if="mePart?.part && !mePart.owner" class="yours"><span class="yl">和你有关的</span>{{ mePart.part }}</p>
               <ol class="weeks">
                 <li v-for="w in columns" :key="w.label" :class="{ quiet: !w.text }">

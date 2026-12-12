@@ -109,7 +109,7 @@ const corePullTables: Table[] = [
   { name: "situation_instances", key: ["id"], newer: "coalesce(ended_at, started_at)", local: ["closing_run", "closing_deadline"] },
   // The problems each 关注 follows (channels/listen-problems.ts): where each stands, its last update wins.
   { name: "listen_problems", key: ["id"], newer: "updated_at" },
-  // Metrics (src/data/metrics.ts): definitions by their last change, points as recorded.
+  // Metrics (src/context/metrics/metrics.ts): definitions by their last change, points as recorded.
   { name: "metrics", key: ["id"], newer: "updated_at" },
   { name: "metric_points", key: ["metric_id", "at", "dims"], newer: "created_at" },
   { name: "source_node_levels", key: ["space_id", "node_key"], newer: "updated_at" },

@@ -14,7 +14,7 @@
  *                                 a failure here, e.g. no permission, is reported and skipped)
  * 5. omem service restart        (only with --restart; --home picks the data directory)
  *
- * The remote `update` command (src/core/peer-exec.ts) runs this with --no-global and
+ * The remote `update` command (src/kernel/peers/peer-exec.ts) runs this with --no-global and
  * restarts the service itself.
  */
 import { spawnSync } from "node:child_process";

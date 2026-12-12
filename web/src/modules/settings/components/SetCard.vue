@@ -9,7 +9,7 @@ import { settingsContext } from "../lib/ctx";
  * slot, a HelpText: the rest behind its ⓘ), then SetRow rows. `aside`: a badge or a button beside
  * the title. The page's contents column lists cards by their `.set-title`.
  *
- * `keys`: the configuration keys the card reads and writes (src/auth/settings-sections.ts). Someone who
+ * `keys`: the configuration keys the card reads and writes (src/kernel/identity/settings-sections.ts). Someone who
  * may see none of them gets no card; someone who may only read gets the same card with its controls
  * out of reach and a small “只读” beside the title. No keys: shown and changeable as before.
  */

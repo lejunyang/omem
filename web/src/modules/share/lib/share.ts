@@ -2,7 +2,7 @@ import { fmt } from "../../../lib/time";
 import { escapeHtml, highlight, languageOf, renderMarkdown } from "../../../lib/markdown";
 
 /**
- * What a read-only share holds (src/core/shares.ts) and how its parts are drawn: opened by anyone
+ * What a read-only share holds (src/kernel/identity/shares.ts) and how its parts are drawn: opened by anyone
  * with the link, without a token, so nothing in it may lead back into omem except the share's own
  * copied items (`#ev-<n>` in a shared review).
  */

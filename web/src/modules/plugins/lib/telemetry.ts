@@ -40,7 +40,7 @@ export function declaredLine(d: TelemetryDeclared) {
   ].filter(Boolean).join("；") + "。你单独打开后才发。";
 }
 
-/** Error records (`GET /api/incidents`, src/core/incidents.ts). */
+/** Error records (`GET /api/incidents`, src/kernel/base/diagnostics/incidents.ts). */
 export type Incident = {
   id: string; area: string; code: string; severity: "info" | "warn" | "error" | "fatal"; message: string;
   count: number; firstAt: string; lastAt: string; runId: string | null; spaceId: string | null;

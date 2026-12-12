@@ -31,7 +31,7 @@ const NAV: { label: string; tabs: [Tab, string][] }[] = [
   { label: "系统", tabs: [["security", "安全"], ["plugins", "插件"], ["commands", "命令"], ["about", "外观与说明"]] },
 ];
 /**
- * The configuration keys each tab's cards read and write (src/auth/settings-sections.ts says which area
+ * The configuration keys each tab's cards read and write (src/kernel/identity/settings-sections.ts says which area
  * each is in). The owner has every tab. Someone else gets a tab when they may see any of its keys
  * (lib/caps.ts `settingsKey`); `legacy`: the tab's contents come from interfaces that still answer only
  * the owner or the old `settings.manage`, so it also needs that. 外观与说明 is everyone's own; 安全 also

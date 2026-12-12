@@ -14,7 +14,7 @@ import HelpText from "../../../../ui/HelpText.vue";
 import UiSegmented from "../../../../ui/UiSegmented.vue";
 
 /**
- * 账号 → 凭据 (src/agents/credentials.ts, docs/v2/kernel/credentials.md): the kinds plugins registered, one row
+ * 账号 → 凭据 (src/kernel/agent/credentials/credentials.ts, docs/v2/kernel/credentials.md): the kinds plugins registered, one row
  * each — whether this person is logged in and until when, what it supplies, logging in or out, and who
  * may borrow it. The owner's are the logins already on this machine: logged in here only when the plugin
  * offers the tool's own login for it. `?login=<kind>` (a reminder's link) starts that login as the page opens.

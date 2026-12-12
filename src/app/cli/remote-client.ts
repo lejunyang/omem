@@ -112,7 +112,7 @@ export function runAuthCommand(command: string): Promise<string> {
   });
 }
 
-/** What the client tells the server about itself (src/auth/external-tools.ts CLIENT_HEADERS). */
+/** What the client tells the server about itself (src/kernel/identity/external-tools.ts CLIENT_HEADERS). */
 export type ClientInfo = { session: string; client?: string; agent?: string; model?: string; effort?: string; space?: string; spaces?: string; readOnly?: boolean };
 
 export function clientHeaders(info: ClientInfo): Record<string, string> {

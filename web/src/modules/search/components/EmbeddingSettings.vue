@@ -16,7 +16,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 设置 → 检索与记忆 → 向量检索 (src/search/embeddings.ts): where the vectors come from — off, the local model,
+ * 设置 → 检索与记忆 → 向量检索 (src/context/search/vectors/embeddings.ts): where the vectors come from — off, the local model,
  * an OpenAI-shaped API, or a plugin's provider — tried before saving (`POST /api/search/embeddings/test`), and
  * saved as one change: a different model answers 409 with how many vectors go and how many are recomputed,
  * which the owner confirms (`?confirmEmbedding=<token>`) or the draft goes back.

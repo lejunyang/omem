@@ -1,5 +1,5 @@
 /**
- * How the capabilities (src/auth/capabilities.ts) are grouped wherever they are picked: a member's
+ * How the capabilities (src/kernel/identity/capabilities.ts) are grouped wherever they are picked: a member's
  * 能做什么 sheet (components/MemberCaps.vue) and the role editor (components/MembersSettings.vue).
  */
 export const CAPABILITY_AREAS: { label: string; areas: string[] }[] = [

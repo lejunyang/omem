@@ -9,10 +9,10 @@ import { focusText, focusTypeLabel, type Focus, type LineJoin, type LinePeople, 
 import { relTime, state, toast } from "../../../store";
 
 /**
- * The people on a shared line (src/items/people.ts), in 人和群 on its page: who follows it, their role and
+ * The people on a shared line (src/context/items/members/people.ts), in 人和群 on its page: who follows it, their role and
  * what changes they care about; 加人 for its 主人 and the owner; each person edits their own, mutes it or
  * leaves; the owner hands the line to someone else. Below them, what was put on the line by the host or a
- * 整理 (src/items/shared-lines.ts): an item only noted as someone's too, and 不是同一件事 for their person.
+ * 整理 (src/context/items/members/shared-lines.ts): an item only noted as someone's too, and 不是同一件事 for their person.
  */
 const props = defineProps<{ lineId: string; people: LinePeople }>();
 const emit = defineEmits<{ changed: [] }>();

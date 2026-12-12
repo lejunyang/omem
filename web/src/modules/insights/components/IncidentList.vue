@@ -7,7 +7,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * 最近的错误 (GET /api/incidents, src/core/incidents.ts): one record per problem, repeats folded into a count
+ * 最近的错误 (GET /api/incidents, src/kernel/base/diagnostics/incidents.ts): one record per problem, repeats folded into a count
  * within ten minutes, kept 30 days. Newest first; filter by area. Hidden for whoever may not read them.
  */
 const emit = defineEmits<{ hidden: [] }>();

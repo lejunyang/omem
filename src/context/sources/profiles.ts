@@ -262,7 +262,7 @@ function refShowsPerson(app: App, r: LineRef, key: string, names: string[], same
 }
 
 /**
- * The host's check of what a fact cites (roles/ingest.md 第 4 步): some cited line must be the chat's,
+ * The host's check of what a fact cites (src/context/sources/roles/ingest.md 第 4 步): some cited line must be the chat's,
  * or show the person. What the fact says is the agent's call; only a citation of the wrong place is refused.
  */
 function checkRefsShowSubject(app: App, subject: string, refs: LineRef[]) {

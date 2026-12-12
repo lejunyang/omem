@@ -41,7 +41,7 @@ export type Rule = {
   conditionText?: string;
   createdBy?: string;
   /**
-   * Brought by a plugin, or a 持续跟进 rule (src/situations/settings.ts: its follow-up's settings are a 关注
+   * Brought by a plugin, or a 持续跟进 rule (src/loops/situations/settings.ts: its follow-up's settings are a 关注
    * row; `manual` — the owner set its conditions by hand, a new sentence leaves them alone).
    */
   origin?: { plugin: string; name: string; file: string } | { kind: "situation"; contextId: string; name: string; manual?: boolean } | null;

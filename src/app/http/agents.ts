@@ -201,7 +201,7 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
     return probe;
   });
 
-  // The npm adapter behind an ACP backend (src/agents/adapter.ts), or the version a backend added from the
+  // The npm adapter behind an ACP backend (src/kernel/agent/backends/adapter.ts), or the version a backend added from the
   // ACP registry was added at (agents/registry-update.ts): installed and newest version, and the install or
   // upgrade job running in the background (`?quick=1` skips asking for the newest version).
   server.get("/api/agents/:id/adapter", async (req) => {

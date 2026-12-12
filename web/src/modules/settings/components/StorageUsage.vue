@@ -8,7 +8,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import { fmtTime, toast } from "../../../store";
 
 /**
- * Where the data directory's disk space goes (src/core/storage-scan.ts): top-level entries, the
+ * Where the data directory's disk space goes (src/kernel/db/storage-scan.ts): top-level entries, the
  * files/ store by origin and media type, and the database by module, table and source category.
  * The scan reads every page of the database, so it runs on request in the background.
  */

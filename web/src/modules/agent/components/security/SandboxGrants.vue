@@ -11,7 +11,7 @@ import RichText from "../../../../ui/RichText.vue";
 import Skeleton from "../../../../ui/Skeleton.vue";
 
 /**
- * 设置 → 安全 → 运行的沙箱 → 挂载授权 (`GET /api/security/sandbox/grants`, `DELETE …/:id`, src/agents/sandbox-grants.ts):
+ * 设置 → 安全 → 运行的沙箱 → 挂载授权 (`GET /api/security/sandbox/grants`, `DELETE …/:id`, src/kernel/agent/sandbox/sandbox-grants.ts):
  * the folders the owner agreed to open on a "blocked path" card. One line each: the path, read-only or
  * read-write, whose runs; under it when and from which run, why the agent asked, how often it was mounted.
  * Revoking asks first. Revoked ones fold away below. `users` and `spaces` name the ids (the id stands in).

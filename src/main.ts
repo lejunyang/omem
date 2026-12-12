@@ -80,7 +80,7 @@ registerScheduleKind("lark-curate", (app, s) => createRun(app, { kind: "curate",
 registerScheduleKind("lark-readers", (app) => void import("./adapters/channels/lark/auth/lark-readers-sync.ts").then((m) => m.syncLarkReaders(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 同步飞书的阅读范围失败：", (e as Error).message); }));
 registerScheduleKind("lark-poll", (app) => {
   import("./adapters/channels/lark/lark-personal.ts").then((m) => m.pollLark(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 飞书消息采集失败：", e.message); });
-  // Then the people who connected their own Feishu (src/auth/connections.ts), and connections nobody used lately kept alive.
+  // Then the people who connected their own Feishu (src/kernel/identity/connections/connections.ts), and connections nobody used lately kept alive.
   import("./adapters/channels/lark/lark-member-capture.ts").then((m) => m.pollMembers(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 成员的飞书采集失败：", e.message); });
   import("./kernel/identity/connections/connections.ts").then((m) => m.renewConnections(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 续期飞书连接失败：", e.message); });
 });
@@ -312,7 +312,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     }
     // CI of pushed work branches (agents/code-ci.ts): watches left from before a restart carry on.
     void import("./loops/coding/checks/code-ci.ts").then((m) => m.startCiWatch(app)).catch((e) => console.warn("[omem] 启动盯 CI 失败：", (e as Error).message));
-    // Wiki pages whose originals changed are checked, and loose pages sorted into folders (src/wiki/upkeep.ts).
+    // Wiki pages whose originals changed are checked, and loose pages sorted into folders (src/context/wiki/upkeep.ts).
     void import("./context/wiki/upkeep.ts").then((m) => m.startWikiUpkeep(app));
     // The agents' own skill folders (agents/agent-skills.ts): nothing while the takeover is off.
     {

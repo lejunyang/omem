@@ -1,20 +1,20 @@
 /**
- * The work page and a line's page as the web shows them (src/items/work-http.ts, src/items/lines.ts,
- * src/items/changes.ts). The web cannot import src/: the shapes here follow those files.
+ * The work page and a line's page as the web shows them (src/context/items/work/work-http.ts, src/context/items/work/lines.ts,
+ * src/context/items/changes/changes.ts). The web cannot import src/: the shapes here follow those files.
  */
 import { toWallDate } from "../../../lib/time.js";
 
-/** What a reference that is no citation names (src/items/changes.ts refTargets): an item or a run of the same person. */
+/** What a reference that is no citation names (src/context/items/changes/changes.ts refTargets): an item or a run of the same person. */
 export type RefTarget = { kind: "item" | "run"; id: string; title: string };
 export type ChangeLite = {
   id: string; at: string; type: string; summary: string; detail: string | null; risk: string | null; next: string | null;
   refs: string[]; status: string; origin: string; noise: boolean; itemId: string; itemTitle: string; lineId: string; lineTitle: string;
   refTargets?: Record<string, RefTarget>;
-  /** The change ledger (src/items/changes.ts): the run that first noted it, its source key, who added to it later. */
+  /** The change ledger (src/context/items/changes/changes.ts): the run that first noted it, its source key, who added to it later. */
   runId?: string;
   sourceKey?: string;
   added?: { origin: string; runId: string | null; at: string; fields: string[] }[];
-  /** Paths that stepped aside on the message behind it, and why (src/core/handling.ts; the line page only). */
+  /** Paths that stepped aside on the message behind it, and why (src/kernel/runs/handling.ts; the line page only). */
   yields?: { label: string; to: string; reason: string; at: string }[];
 };
 export type NextKind = "read" | "test" | "code" | "ask" | "data";
@@ -33,17 +33,17 @@ export type Line = {
   id: string; title: string; kind: string; status: string; dueAt: string | null; spaceId: string; now: LineNow | null;
   counts: { changes: number; today: number; lastAt: string | null }; timeline: ChangeLite[]; next: NextLite[]; children: Child[];
   listen: { id: string; assist: string } | null;
-  /** src/items/lifecycle.ts: null 进行中, `watching` 观察中 until `watchUntil`. */
+  /** src/context/items/changes/lifecycle.ts: null 进行中, `watching` 观察中 until `watchUntil`. */
   phase: "watching" | null; phaseSince: string | null; watchUntil: string | null;
   watch?: { flaggedMetrics: number; openProblems: number; openItems: number };
   /**
-   * For someone other than the owner (src/items/member-work.ts): whether some of what is under it is not theirs to see
+   * For someone other than the owner (src/context/items/members/member-work.ts): whether some of what is under it is not theirs to see
    * (then no state, people or next steps of the line come), whether it is their own line, and whose it is.
    */
-  /** 助手自己归的、本人还没留下的线（src/items/tentative.ts）。 */
+  /** 助手自己归的、本人还没留下的线（src/context/items/tentative.ts）。 */
   tentative?: boolean;
   partial?: boolean; mine?: boolean; person?: { id: string; name: string }; can?: { edit: boolean; operate: boolean };
-  /** A shared line (src/items/people.ts): several people follow it; `people` how many, `you` the reader's place on it. */
+  /** A shared line (src/context/items/members/people.ts): several people follow it; `people` how many, `you` the reader's place on it. */
   shared?: boolean; people?: number; you?: LineYou;
 };
 /** What a change on a shared line must be to reach someone: its types or a word in it; nothing set, every change. */
@@ -51,7 +51,7 @@ export type Focus = { types: string[]; words: string[]; note: string };
 /** The reader's place on a shared line: their role, what they care about, and the line's word on what is theirs. */
 export type LineYou = { role: string; part: string | null; partAt: string | null; focus: Focus; owner: boolean; muted: boolean };
 export type LinePerson = { userId: string; name: string; role: string; focus: Focus; addedBy: string; addedAt: string; muted: boolean; part: string | null; partAt: string | null; owner: boolean };
-/** An item put on a shared line (src/items/shared-lines.ts): hung under it, moved into its space, or only noted (linked) as theirs too. */
+/** An item put on a shared line (src/context/items/members/shared-lines.ts): hung under it, moved into its space, or only noted (linked) as theirs too. */
 export type LineJoin = { id: string; itemId: string | null; userId: string; name: string; mode: "hung" | "moved" | "linked"; basis: string; auto: boolean; at: string; title: string | null; mine: boolean };
 /** A line's people on its page (GET /api/work/:id `people`). */
 export type LinePeople = {
@@ -91,7 +91,7 @@ export function originText(origin: string, by?: string) {
   if (origin === "owner" && by) return by + "定的";
   return originLabel[origin] ?? origin;
 }
-/** What a change's source key names, in a few words (src/items/changes.ts sourceKeys). */
+/** What a change's source key names, in a few words (src/context/items/changes/changes.ts sourceKeys). */
 export function sourceLabel(key: string | undefined) {
   if (!key) return "";
   const k = key.replace(/~\d+$/, "");

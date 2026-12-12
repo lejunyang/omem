@@ -1,5 +1,5 @@
 /**
- * Commands the owner registers himself (`GET` / `PUT /api/security/protected-commands`, src/core/protected-commands.ts,
+ * Commands the owner registers himself (`GET` / `PUT /api/security/protected-commands`, src/kernel/base/protected-commands.ts,
  * docs/v2/kernel/command-gate.md): inside the sandbox their login directories are hidden, and a call runs in the executor
  * with this identity's own login. Pure: the form's text in, the list the server takes out; the server checks the rest.
  */

@@ -18,7 +18,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
  * and only open under 自定义. Each kind is one row with its switch, its own fields folded under it.
  * Which AI the first three use is their role on the Agent page; 双答 picks its second AI here.
  *
- * Saving: `PUT /api/settings` merges `pairing` part by part (src/auth/settings-sections.ts), but the whole
+ * Saving: `PUT /api/settings` merges `pairing` part by part (src/kernel/identity/settings-sections.ts), but the whole
  * object goes back every time with the one change applied. The preset is always sent: a fixed preset with
  * unchanged switches stays that preset; switching a kind is only offered under 自定义, sent as `custom`.
  */

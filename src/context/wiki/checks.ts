@@ -2,7 +2,7 @@
  * Checks the host makes on a Wiki page an agent writes (write_page), before it is saved. Only what can
  * be decided from data the host has: links, citations, who may read what, the code index, length.
  * Whether a claim matches what it cites, whether a "not found" is true, whether another space already
- * covers the topic — that is the wiki-checker role's judgment (src/wiki/verify.ts). docs/v2/context/wiki-verify.md.
+ * covers the topic — that is the wiki-checker role's judgment (src/context/wiki/verify.ts). docs/v2/context/wiki-verify.md.
  */
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";

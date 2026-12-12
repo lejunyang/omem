@@ -5,10 +5,10 @@ import type { PluginArtifact, PluginArtifactInput } from "./types.ts";
 /**
  * A plugin tool keeping an image or other bytes (PluginContext.saveArtifact, docs/v2/plugins.md):
  *
- * - in a run: one of the run's artifacts (src/agents/artifacts.ts), shown on the run page, with a
+ * - in a run: one of the run's artifacts (src/kernel/agent/run/artifacts.ts), shown on the run page, with a
  *   key-carrying address that opens without logging in, like a screenshot a coding run hands in;
  * - with no run (the owner calling it from a plugin page, an outside agent through `omem tool`): a
- *   stored file of the caller (src/agents/attachments.ts), served at /api/files/<name> to them and
+ *   stored file of the caller (src/kernel/agent/run/attachments.ts), served at /api/files/<name> to them and
  *   to whoever may read what refers to it later. The same bytes keep the same name.
  */
 export const MAX_PLUGIN_ARTIFACT = 20 * 1024 * 1024;

@@ -1,5 +1,5 @@
 /**
- * Where a metric came from and whether the owner wants it (src/data/metrics.ts): what question it
+ * Where a metric came from and whether the owner wants it (src/context/metrics/metrics.ts): what question it
  * answers (`why`), the observation-plan section it came from (`plan_ref`, a src: ref), who defined it
  * (owner / agent / omem, and the run), when the owner kept it (`confirmed_at`) or dropped it
  * (`dropped_at`, status `dropped`, with the owner's word in `owner_note`), and how it is drawn (`view`,
@@ -275,7 +275,7 @@ export const v111To147: readonly string[] = [
    create index reply_samples_context on reply_samples(context_id, created_at);`,
   // The 「关注」 that asked about a meeting or went into it (channels/listen-meetings.ts): one per meeting.
   `alter table lark_meetings add column context_id text;`,
-  // Metrics of the owner's work and of omem itself (src/data/metrics.ts): definitions and points. One point
+  // Metrics of the owner's work and of omem itself (src/context/metrics/metrics.ts): definitions and points. One point
   // per metric, time and dimensions; the same again replaces it.
   `create table metrics (
      id text primary key,

@@ -32,7 +32,7 @@ export function readerOf(ctx: ToolContext) {
   return !ctx.spaces || ctx.spaces.includes(personalSpaceId(user)) ? user : null;
 }
 
-/** A space to write Wiki pages in: writable, and its person may write the Wiki there (src/auth/permissions.ts wiki.write). */
+/** A space to write Wiki pages in: writable, and its person may write the Wiki there (src/kernel/identity/permissions.ts wiki.write). */
 export function wikiSpace(ctx: ToolContext, requested?: string | null) {
   return writeSpace(ctx, requested, "wiki.write");
 }

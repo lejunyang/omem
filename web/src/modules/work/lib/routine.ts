@@ -1,5 +1,5 @@
 /**
- * The routine work on a member's own lines (`GET /api/work/routine`, src/items/member-routine.ts): off
+ * The routine work on a member's own lines (`GET /api/work/routine`, src/context/items/members/member-routine.ts): off
  * until the owner turns it on for them (设置 → 成员 → 成员的助手); when on it runs on the account sources
  * the owner allows, in order, under a daily cap. Pure: the sentence beside it.
  */

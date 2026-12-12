@@ -667,14 +667,14 @@ export function setUd(cur: UdSettings | undefined, path: string[], value: unknow
 /** A list of globs as lines to edit, and back. */
 export const globLines = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join("\n") : v ?? "");
 export const linesGlob = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
-/** The preview commands' names, read as the server reads them (src/agents/previews.ts `previewCommands`). */
+/** The preview commands' names, read as the server reads them (src/kernel/preview/previews.ts `previewCommands`). */
 export function previewNames(text: string | undefined): string[] {
   const out: string[] = [];
   for (const raw of (text ?? "").split("\n")) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     const m = /^([^:：=/$'"`\s][^:：=/$'"`]*?)\s*[:：]\s*(\S.*)$/.exec(line);
-    // `名字@5555` names the command's main port (src/agents/previews.ts previewCommands): not part of its name.
+    // `名字@5555` names the command's main port (src/kernel/preview/previews.ts previewCommands): not part of its name.
     out.push(m ? m[1].trim().replace(/\s*@\s*\d{2,5}$/, "") || m[1].trim() : out.length ? `命令 ${out.length + 1}` : "预览");
   }
   return out;

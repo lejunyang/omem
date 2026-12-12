@@ -72,7 +72,7 @@ export const roleNames: RoleName[] = [...coreNames];
 
 /**
  * The built-in roles by what they are for, in the order the Agent page lists them. Every role is in
- * exactly one group (test/role-groups.test.ts); a new role goes into the group of its use.
+ * exactly one group (test/kernel/agent/role-groups.test.ts); a new role goes into the group of its use.
  */
 const coreGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
   { id: "research", title: "调研", roles: ["researcher"] },

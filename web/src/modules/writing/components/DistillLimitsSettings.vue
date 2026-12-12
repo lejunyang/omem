@@ -6,7 +6,7 @@ import SetRow from "../../settings/components/SetRow.vue";
 
 /**
  * 设置 → 检索与记忆 → 提名、核查与写作的批次: the daily and per-run limits of the learning pipeline
- * (`wiki.distill`, src/wiki/distill.ts). Every batch is one run of the role that does it, so these numbers
+ * (`wiki.distill`, src/context/wiki/distill.ts). Every batch is one run of the role that does it, so these numbers
  * are what decides how much of that role's AI quota a day may take.
  */
 type ScoutLimits = { batch: number; perDay: number; parallel: number };

@@ -14,7 +14,7 @@ function editTime(index: number, event: Event) {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(el.value)) { el.value = props.config.notify.laterTimes[index]; toast("时间请写成 HH:mm", "error"); return; }
   void times(props.config.notify.laterTimes.map((t: string, i: number) => i === index ? el.value : t));
 }
-/** notify.today: the morning card (src/items/today.ts). */
+/** notify.today: the morning card (src/context/items/today.ts). */
 const today = () => props.config.notify.today ?? { enabled: true, at: "09:30" };
 function saveToday(change: { enabled?: boolean; at?: string }) { return saveNotify({ today: { ...today(), ...change } }); }
 function editTodayTime(event: Event) {

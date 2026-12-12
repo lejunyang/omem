@@ -10,7 +10,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 
 /**
- * The catalog of a space (src/sources/catalog.ts), one level at a time: knowledge bases and their
+ * The catalog of a space (src/context/sources/catalog.ts), one level at a time: knowledge bases and their
  * nodes, Feishu docs by the doc that linked them, chats by type and month, sites, meetings by month.
  * Counts and level dots follow the filters. A level set on a folder holds for everything below it,
  * including what arrives later. Knowledge-base nodes nobody captured are greyed out; capture on click.

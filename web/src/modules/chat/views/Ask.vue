@@ -18,7 +18,7 @@ import { currentSpace, relTime, state, toast } from "../../../store";
 import { type Attachment, useMessageAttachments } from "../lib/message-attachments";
 
 type Conversation = { user_id: string; id: string; space_id: string; channel: string; title: string; updated_at: string; status?: string; external_id?: string | null; summary?: string; settings?: string | null };
-/** 复盘这段对话 (src/agents/conversation-review.ts): the conversation this one looks back on, from its settings (a JSON string). */
+/** 复盘这段对话 (src/loops/chat/conversation-review.ts): the conversation this one looks back on, from its settings (a JSON string). */
 function reviewOf(c: Pick<Conversation, "settings"> | null | undefined): { conversationId: string; runIds: string[] } | null {
   if (!c?.settings) return null;
   try {
@@ -34,17 +34,17 @@ type Message = {
     autoFollowId?: string; attachments?: Attachment[]; runId?: unknown;
     /** Said mid-turn (the `say` tool): the turn it belongs to is still running, or ended with its own answer below. */
     interim?: boolean;
-    /** A short reply from the front desk while a long turn of this conversation goes on (src/agents/front-desk.ts). */
+    /** A short reply from the front desk while a long turn of this conversation goes on (src/loops/chat/front-desk.ts). */
     front?: boolean;
     /** Pair beside the turn (src/loops/chat/pair/pair-scout.ts `pairMeta`, all four kinds): the line under the answer. */
     pairing?: unknown;
     /** The supplement the partner's late notes led to (先发后补): a second message, marked 补充. */
     pairFollowup?: boolean;
-    /** 接着改: the entry of 进化 this conversation was opened from (src/agents/evolution-follow.ts). */
+    /** 接着改: the entry of 进化 this conversation was opened from (src/loops/improve/evolution-follow.ts). */
     evolution?: { id: string; label?: string };
-    /** Host notes for the assistant: a wake-up it set, or a run_agent report handed back (src/agents/wakes.ts). */
+    /** Host notes for the assistant: a wake-up it set, or a run_agent report handed back (src/loops/supervise/wakes.ts). */
     wake?: { note?: string; report?: { agent?: string; runId?: string } };
-    /** A specialist round's report in a multi-Agent work conversation (src/agents/agent-work.ts). */
+    /** A specialist round's report in a multi-Agent work conversation (src/context/work/agent-work.ts). */
     agentReport?: { agent: string; status: string; round: number };
   };
 };

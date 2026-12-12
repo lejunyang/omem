@@ -7,7 +7,7 @@ import { OWNER } from "../../core/users.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export async function registerIdeRoutes(server: FastifyInstance, app: App) {
-  // Web VS Code (src/server/ide-web.ts): an ordinary link (the token as a query, like downloads)
+  // Web VS Code (src/adapters/remote/ide/ide-web.ts): an ordinary link (the token as a query, like downloads)
   // starts serve-web, gives the owner's browser the session cookie that opens /ide and redirects
   // there; /ide itself is proxied raw, body unread.
   // Which VS Code CLI web VS Code would run here (the gear menu shows it next to the command field).

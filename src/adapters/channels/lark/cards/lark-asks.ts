@@ -72,7 +72,7 @@ const manyPoints = (question: string) => (question.match(/^\s*(?:\d+\s*[.、．)
 const OPEN = 1200;
 
 /**
- * A question in sections (src/agents/brief.ts): what is asked first, in bold, then the sections that
+ * A question in sections (src/loops/supervise/brief.ts): what is asked first, in bold, then the sections that
  * fit on a phone screen; the rest is folded, never cut.
  */
 function briefBlocks(app: App, text: string, head = "", rest?: { title: string; markdown: string }): CardBlock[] {

@@ -50,7 +50,7 @@ export type CodeInput = {
   branchNames?: Record<string, string>;
   /** More spaces the coder and reviewers may read: requirement docs, the source of a migration, past cases. */
   readSpaces?: string[];
-  /** The item this work is for: the coder and reviewers read its materials (src/items/materials.ts). */
+  /** The item this work is for: the coder and reviewers read its materials (src/context/items/work/materials.ts). */
   itemId?: string;
   /** The item this work was done while working on, in another repository: background only (materials.ts workItem). */
   contextItemId?: string;

@@ -60,7 +60,7 @@ export function missCandidates(app: App, opts: { at?: string; limit?: number; sp
   const used = one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind='miss' and created_at>=?", missDayStart(app, at))!.n;
   const limit = Math.max(0, Math.min(opts.limit ?? 60, 60 - used));
   if (!limit) return [];
-  // PostgreSQL has the same test as omem_compat.miss_knowledge_query (compat.sql; test/sql-pg-check.test.ts
+  // PostgreSQL has the same test as omem_compat.miss_knowledge_query (compat.sql; test/kernel/db/postgres/sql-pg-check.test.ts
   // compares the two), which the translation layer calls instead.
   if (dbBackend(app.db) === "sqlite") sqliteFunction(app.db, "miss_knowledge_query", { deterministic: true }, value => knowledgeQuery(String(value)) ? 1 : 0);
   const rows = stmt(app.db, `with

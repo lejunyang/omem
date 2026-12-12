@@ -11,7 +11,7 @@ import { HttpError, json, now, slugify, sameJson } from "./util.ts";
 
 /**
  * `worktree` spaces are temporary: the files a delegated coding run changed, indexed while its
- * worktree exists (src/agents/worktree-index.ts). They are left out of listings, jobs and sync.
+ * worktree exists (src/loops/coding/branch/worktree-index.ts). They are left out of listings, jobs and sync.
  */
 export type SpaceKind = "personal" | "project" | "repo" | "learning" | "topic" | "worktree";
 /** How kinds read to people and agents. `topic` is the general-purpose kind. */

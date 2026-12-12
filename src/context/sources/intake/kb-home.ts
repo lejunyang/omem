@@ -18,7 +18,7 @@ import { mergeSources } from "../links/duplicates.ts";
  * the reader can read both), it is not copied there.
  *
  * Knowledge bases filed under a personal space have no such home: what sits in the owner's own
- * library is distributed by content (the archivist, src/sources/homing.ts), not pulled back.
+ * library is distributed by content (the archivist, src/context/sources/intake/homing.ts), not pulled back.
  */
 
 /** The route reason upsertSource records for a source stored without automatic routing. */

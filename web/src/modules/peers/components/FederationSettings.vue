@@ -9,14 +9,14 @@ import { fmtTime, state, toast } from "../../../store";
 import { confirmDialog } from "../../../lib/dialog";
 
 /**
- * Settings → 设备, sharing with other people's omem servers (src/core/federation.ts): what this one
+ * Settings → 设备, sharing with other people's omem servers (src/kernel/peers/federation.ts): what this one
  * shares (a service account per server, its spaces and what of them), and the other servers' spaces
  * this one follows — searched live, or mirrored here read-only on a schedule.
  */
 type Share = { space: string; name: string; mode: "query" | "sync"; kinds: string[] };
 type Grant = { kind: "agent" | "ai" | "card"; name: string; daily: number | null };
 type Account = { id: string; name: string; createdAt: string; disabled: boolean; lastUsedAt: string | null; shares: Share[]; grants?: Grant[] };
-/** What a paired node says about itself (src/core/mesh.ts): its assistants, the Agents it lets this one ask, the spaces it shares. */
+/** What a paired node says about itself (src/kernel/peers/mesh.ts): its assistants, the Agents it lets this one ask, the spaces it shares. */
 type Card = { peer: string; at: string; error?: string; card: { assistants?: { name: string; owner: string; description: string }[]; agents?: { name: string; description: string; daily: number | null }[]; spaces?: { id: string; name: string; description: string; mode: string }[]; ai?: { id: string }[] } | null };
 type Sub = { id: string; peer: string; remoteSpace: string; remoteName: string; localSpace: string; mode: "query" | "sync"; lastSeq: number; syncedAt: string | null; error: string | null };
 
@@ -42,7 +42,7 @@ const subForm = ref({ peer: "", space: "", sync: false });
 const offers = ref<Share[] | null>(null);
 const spaceOptions = computed(() => state.spaces.filter((s) => s.kind !== "personal" && !(s.settings as { mirror?: unknown })?.mirror).map((s) => ({ value: s.id, label: s.name })));
 const fail = (e: unknown) => toast((e as Error).message, "error");
-// Writes into mirror spaces waiting for their home (src/core/mesh-write.ts).
+// Writes into mirror spaces waiting for their home (src/kernel/peers/mesh-write.ts).
 type Outgoing = { id: string; peer: string; space: string; tool: string; summary: string; createdAt: string; tries: number; status: "waiting" | "rejected"; error: string | null };
 const outbox = ref<Outgoing[]>([]);
 const loadOutbox = () => get<{ entries: Outgoing[] }>("/api/peer/outbox").then((r) => (outbox.value = r.entries)).catch(() => {});

@@ -51,7 +51,7 @@ export function personSlug(app: App, p: { id?: string | null; name: string; emai
   return checkSlug(`${PEOPLE_DIR}/${nameSlug(p.name)}${tag ? `-${tag}` : ""}`);
 }
 
-/** The heading the cards folded into one go under, for work-state to fold in (roles/work-state.md). */
+/** The heading the cards folded into one go under, for work-state to fold in (src/context/work/roles/work-state.md). */
 export const MERGED_SECTION = "合并进来的旧卡";
 
 /**

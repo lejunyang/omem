@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Metrics on the data page and on an item (src/data/metrics.ts, GET /api/metrics). `work`: the numbers
+ * Metrics on the data page and on an item (src/context/metrics/metrics.ts, GET /api/metrics). `work`: the numbers
  * the owner's work is watched by; `omem`: omem's own daily usage (source `omem`); with `item`: that
  * item's metrics and those under it, and the files behind them (components/MetricFiles).
  *
@@ -57,7 +57,7 @@ async function load() {
     // omem.health.* are drawn by the 服务状态 section (components/ServiceHealth), hourly, not as tiles here.
     const mine = all.filter((m) => (props.scope === "omem") === (m.source === "omem") && !m.id.startsWith("omem.health."));
     metrics.value = mine.filter((m) => m.status !== "dropped");
-    // Proposals the assistant cleared by itself (src/data/metrics.ts sweepMetricProposals): listed so they can be taken back.
+    // Proposals the assistant cleared by itself (src/context/metrics/metrics.ts sweepMetricProposals): listed so they can be taken back.
     cleared.value = mine.filter((m) => m.status === "dropped" && m.ownerNote?.startsWith(HOST_DROPPED)).slice(0, 50);
   } catch (e) {
     if (n === seq) loadError.value = (e as Error).message;

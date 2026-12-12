@@ -6,7 +6,7 @@ import MonoLine from "../../../ui/MonoLine.vue";
 
 /**
  * 设置 → 采集 → 其他平台 → 能读的格式（插件）: the source parsers plugins registered
- * (`GET /api/sources/parsers`, src/plugins/formats.ts), one line each. None: the card is not there.
+ * (`GET /api/sources/parsers`, src/kernel/modules/plugins/catalog/formats.ts), one line each. None: the card is not there.
  */
 type Parser = { id: string; label: string; plugin: string; version: string | null; match: { extensions?: string[]; mimeTypes?: string[]; urlPatterns?: string[] }; lastError: string | null };
 const list = ref<Parser[] | null>(null);

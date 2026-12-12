@@ -10,7 +10,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * Compressing stored media with ffmpeg (src/core/media.ts): install and detect ffmpeg, choose what
+ * Compressing stored media with ffmpeg (src/kernel/base/media/media.ts): install and detect ffmpeg, choose what
  * and how, follow the job. References keep the original name; the server opens the compressed copy.
  */
 type Kind = "image" | "video" | "audio";

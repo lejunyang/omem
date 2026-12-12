@@ -445,7 +445,7 @@ new AgentSideConnection(
         await say(process.env.FAKE_SEARCH_ANSWER ?? "查好了。");
         return { stopReason: "end_turn" };
       }
-      // FAKE_MODE=gap: a turn that spans a restart of omem (test/agent-host.test.ts). It says a first part,
+      // FAKE_MODE=gap: a turn that spans a restart of omem (test/kernel/agent/agent-host.test.ts). It says a first part,
       // waits for FAKE_GAP_FILE, then (FAKE_GAP_ASK) asks a permission and calls omem's search, and
       // answers with what it got and which process it is.
       if (process.env.FAKE_MODE === "host-network") {

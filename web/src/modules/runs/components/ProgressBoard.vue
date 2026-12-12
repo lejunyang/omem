@@ -12,7 +12,7 @@ import Icon from "../../../ui/Icon.vue";
 import TaskBoard from "./TaskBoard.vue";
 
 /**
- * Where a piece of work split across agents stands (src/agents/progress.ts): one summary line a block — a
+ * Where a piece of work split across agents stands (src/loops/chat/progress.ts): one summary line a block — a
  * work board, a coding delegation, a review, a flow, a study — and, opened, one compact row a task: who
  * does it, how long, what came back, whether it was accepted. Read only: every row goes to its own page,
  * where its actions are. Not shown at all when there is nothing (or an older server has no such view).

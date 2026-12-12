@@ -284,7 +284,7 @@ export function storeMessages(
         positionOf(m),
       ),
     );
-    // Which documents each message links (src/sources/doc-links.ts).
+    // Which documents each message links (src/context/sources/links/doc-links.ts).
     for (const m of messages) noteDocLinks(app, m.message_id, m.chat_id ?? chatId, messageText(m));
     // Its line in this chat source; the same message can be a line of several (each person's copy of a shared chat).
     if (opts.sourceId)

@@ -140,7 +140,7 @@ const RUN_PROFILE = "coalesce(json_extract(ai, '$.profile'), profile_id)";
  * task. `by`: the person behind it (a trigger key, `user:<id>` / `lark:<open_id>` …; `name:<name>` is that person by name,
  * whichever app's id came with each run). `via`: how it came about (chat, mention, guest, rule…). `ai` / `model`:
  * the backend (AI profile) and model it ran on. `visibleTo`: someone other than the owner sees their own runs, and those whose every
- * readable space is in `spaces` (src/auth/permissions.ts canReadRun).
+ * readable space is in `spaces` (src/kernel/identity/permissions.ts canReadRun).
  */
 function runWhere(opts: RunFilter) {
   const where: string[] = [];

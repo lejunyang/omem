@@ -19,7 +19,7 @@ import UiSegmented from "../../../../ui/UiSegmented.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
 
 /**
- * 设置 → 安全 → 运行的沙箱 and 完全访问 (src/agents/own-run.ts `sandboxStatus`, own-sandbox.ts `runAccess`,
+ * 设置 → 安全 → 运行的沙箱 and 完全访问 (src/kernel/agent/run/own-run.ts `sandboxStatus`, own-sandbox.ts `runAccess`,
  * docs/v2/kernel/agent-accounts.md “本人的运行进沙箱”): whether the owner's runs on this machine go into a
  * sandbox (the home directory copy-on-write per identity, or read-only where this machine cannot, login files
  * hidden, other writes only to the listed places, commands

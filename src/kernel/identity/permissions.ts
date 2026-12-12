@@ -130,7 +130,7 @@ export const othersPersonal = (app: App, spaceId: string, userId: string) => {
 export const isOwner = (app: App, userId: string) => who(app, userId)?.role === "owner";
 
 /** Whether the user may do this; space permissions need the space. */
-/** Space permissions that change its content: none in another server's mirror (src/core/federation.ts), whoever asks. */
+/** Space permissions that change its content: none in another server's mirror (src/kernel/peers/federation.ts), whoever asks. */
 const WRITES = new Set<Perm>(["source.write", "memory.write", "wiki.write", "capture.route"]);
 const mirrored = (app: App, spaceId: string) => !!one<{ m: string | null }>(app.db, "select json_extract(settings, '$.mirror') m from spaces where id = ?", spaceId)?.m;
 

@@ -9,9 +9,9 @@ import { fedAnswer, fedAsk, grantsFor, knownCards, nodeCard, refreshCards, setGr
 import { fedChanges, fedSearch, fedSource, listShareAccounts, listSubscriptions, revokeShareAccount, setShares, shareInvite, sharesFor, subscribe, syncSubscription, unsubscribe } from "./federation.ts";
 
 /**
- * Routes for sharing between servers (src/core/federation.ts). /api/fed/* is what another server calls
+ * Routes for sharing between servers (src/kernel/peers/federation.ts). /api/fed/* is what another server calls
  * with its service account's token (only what its grants allow); /api/peer/shares and
- * /api/peer/subscriptions are the owner's (peers.manage, src/auth/routes.ts).
+ * /api/peer/subscriptions are the owner's (peers.manage, src/kernel/identity/routes.ts).
  */
 export function registerFederationRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   const parse = <T extends z.ZodTypeAny>(schema: T, value: unknown): z.infer<T> => {

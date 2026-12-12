@@ -1,5 +1,5 @@
 /**
- * How well chats and people are profiled (src/sources/profile-coverage.ts), from a database opened
+ * How well chats and people are profiled (src/context/sources/profile-coverage.ts), from a database opened
  * read-only, so it may be pointed at a live one. Prints counts only, never a name.
  *
  *   node scripts/profile-coverage.ts [path/to/omem.db] [--days 14] [--unconfirmed 30] [--json]

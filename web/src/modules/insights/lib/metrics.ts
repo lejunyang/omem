@@ -1,5 +1,5 @@
 /**
- * Metrics on the page (GET /api/metrics, src/data/http.ts): the shapes the board and a metric's details
+ * Metrics on the page (GET /api/metrics, src/context/metrics/http.ts): the shapes the board and a metric's details
  * share, and how their words read — the schedule, a metric with no numbers yet, the dimensions omem's
  * own daily numbers are split by.
  */
@@ -15,7 +15,7 @@ export type Metric = {
   latest: { label: string; values: { name: string; value: number }[] } | null; points: number; view: MetricView | null;
   planRef: string | null; plan: { id: string; title: string } | null; definedBy: "owner" | "agent" | "omem"; definedRun: string | null; confirmedAt: string | null; createdAt: string;
   itemId: string | null; itemTitle: string | null; lineId: string | null; lineTitle: string | null; spaceId: string;
-  /** 不要时留的一句话；助手自己按门槛收掉的以 HOST_DROPPED 开头（src/data/metrics.ts）。 */
+  /** 不要时留的一句话；助手自己按门槛收掉的以 HOST_DROPPED 开头（src/context/metrics/metrics.ts）。 */
   ownerNote?: string | null; droppedAt?: string | null;
 };
 export const HOST_DROPPED = "助手自己收掉的：";
@@ -36,7 +36,7 @@ export const when = (iso: string) => fmt(iso, { month: "numeric", day: "numeric"
 export const shortDay = (iso: string) => fmt(iso, { month: "numeric", day: "numeric" });
 const clock = (iso: string) => fmt(iso, { hour: "2-digit", minute: "2-digit", hour12: false });
 
-/** Units whose values average rather than add up (src/data/metrics.ts AVERAGED). */
+/** Units whose values average rather than add up (src/context/metrics/metrics.ts AVERAGED). */
 const AVERAGED = /^(%|‰|ms|毫秒|秒|分钟|小时|天|倍|分)$/;
 /** Whether a metric's groups add up to a whole: counts do; omem's own daily numbers are counts and totals. */
 export const additive = (m: Pick<Metric, "unit" | "source">) => m.source === "omem" || !AVERAGED.test(m.unit.trim());
@@ -71,7 +71,7 @@ export function origin(m: Metric) {
   return m.status === "proposed" ? `AI 提议 · ${shortDay(m.createdAt)}` : m.confirmedAt ? `AI 提议 · ${shortDay(m.createdAt)}，你 ${shortDay(m.confirmedAt)} 留下` : `AI 提议 · ${shortDay(m.createdAt)}`;
 }
 
-/** omem's own daily numbers are split by these (src/data/omem-usage.ts); a work metric's dimensions are named by whoever defined them. */
+/** omem's own daily numbers are split by these (src/context/metrics/omem-usage.ts); a work metric's dimensions are named by whoever defined them. */
 const DIM_NAMES: Record<string, string> = {
   kind: "类型", status: "结果", trigger: "经由", profile: "后端", model: "模型", label: "判成", judge: "谁判的", revised: "改判", review: "复查", source: "来源", decision: "决定", channel: "渠道",
 };

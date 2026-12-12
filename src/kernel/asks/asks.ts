@@ -27,7 +27,7 @@ export const forOwner = (text: string) => text.split("\n").filter((l) => !l.star
  * - approval: a tool call held for the owner's OK (`approvals.tools`, empty by default). Approved
  *   calls run with the context they were made in; a refusal's reason goes back to the agent.
  *
- * A question may carry component blocks (`ui`, src/agents/ui-blocks.ts): fields that make it a form,
+ * A question may carry component blocks (`ui`, src/kernel/asks/ui-blocks.ts): fields that make it a form,
  * whose checked answers are kept as `value`, and display components to look at while answering.
  */
 export type AskKind = "question" | "suggestion" | "approval";

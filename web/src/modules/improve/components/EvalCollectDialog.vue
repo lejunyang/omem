@@ -10,7 +10,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * Which rounds go into the case (GET /api/evals/cases/preview, src/evals/turns.ts): the whole segment of
+ * Which rounds go into the case (GET /api/evals/cases/preview, src/loops/improve/evals/turns.ts): the whole segment of
  * the conversation around this run by default, only this round, or a start and an end inside it. A
  * segment that overlaps a case already collected comes back 409 with that case, linked here.
  */

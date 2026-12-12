@@ -1,5 +1,5 @@
 /**
- * Cloud backends calling a few read-only tools over HTTP (`GET /api/cloud-tools`, src/agents/cloud-tools.ts,
+ * Cloud backends calling a few read-only tools over HTTP (`GET /api/cloud-tools`, src/kernel/agent/backends/cloud-tools.ts,
  * cloud-probe.ts; the setting is `agents.cloudTools`). Off by default; a backend is used only when it is
  * named, its probe at the current address succeeded and the owner confirmed it. Pure.
  */
@@ -9,7 +9,7 @@ export type CloudLevel = 0 | 1 | 2 | 3;
 /** Who the sandbox said it was (`omem whoami --probe`), checked against the Doubao token's owner. */
 export type CloudIdentity = { source: string; authenticator: string; userId: string; expiresAt: string | null; reason: string | null };
 /**
- * One probe (src/agents/cloud-probe.ts `Probe`, docs/v2/kernel/external-access.md “豆包按人探测和运行票”). The
+ * One probe (src/kernel/agent/backends/cloud-probe.ts `Probe`, docs/v2/kernel/external-access.md “豆包按人探测和运行票”). The
  * level fields are absent from an older server: then only `mode` says anything.
  */
 export type CloudProbe = {

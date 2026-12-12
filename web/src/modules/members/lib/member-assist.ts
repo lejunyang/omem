@@ -1,7 +1,7 @@
 import type { Routine } from "../../work/lib/routine.js";
 
 /**
- * 成员的助手 (`members.assist`, src/core/member-assist.ts): what the owner turns on for the members —
+ * 成员的助手 (`members.assist`, src/kernel/identity/member-assist.ts): what the owner turns on for the members —
  * defaults for all of them and, per member, what is set apart. Pure: the labels and sentences the
  * settings card, a member's row under 设置 → 成员 and the account page share.
  */

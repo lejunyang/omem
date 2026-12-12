@@ -8,9 +8,9 @@ import { fmtTime, toast } from "../../../store";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 
 /**
- * Settings → 设备 (src/core/peers.ts): other machines running omem. Pairing both ways, which
+ * Settings → 设备 (src/kernel/peers/peers.ts): other machines running omem. Pairing both ways, which
  * devices hold a token of this one, and which of a device's ACP agents to use here
- * (src/core/peer-acp.ts: the agent runs there, its tools stay here).
+ * (src/kernel/peers/peer-acp.ts: the agent runs there, its tools stay here).
  */
 type Peer = {
   id: string;
@@ -19,7 +19,7 @@ type Peer = {
   via: string | null;
   addedAt: string;
   name: string | null;
-  /** This machine keeps a connection open to it so it can call this one (src/core/peer-back.ts). */
+  /** This machine keeps a connection open to it so it can call this one (src/kernel/peers/peer-back.ts). */
   serving: { state: "connected" | "connecting" | "waiting" | "off"; since: string | null; error: string | null } | null;
   /** It keeps a connection open to this machine. */
   incoming: { online: boolean; since: string } | null;
@@ -41,7 +41,7 @@ const adding = ref(false);
 const viaOptions = computed(() => [{ value: "", label: "直接连接" }, ...(view.value?.peers ?? []).filter((p) => !p.via).map((p) => ({ value: p.id, label: `经 ${p.id} 转发` }))]);
 
 const fail = (e: unknown) => toast((e as Error).message, "error");
-// Copies of other devices' data kept here by themselves (src/core/peer-backup.ts).
+// Copies of other devices' data kept here by themselves (src/kernel/peers/peer-backup.ts).
 type Backup = { peer: string; to: string; everyHours: number; at?: string; parts: string[]; okAt?: string; summary?: string; triedAt?: string; problem?: string; away?: boolean; running: boolean; paired: boolean };
 const backups = ref<Backup[]>([]);
 const backupForm = reactive({ peer: "", to: "", everyHours: 12, at: "" });

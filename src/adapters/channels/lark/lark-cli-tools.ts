@@ -10,7 +10,7 @@ import { personalLibrary, wikiNode } from "./docs/lark-wiki.ts";
 
 /**
  * lark_read / lark_write: lark-cli commands run as the owner (or as whoever the run works for, with their
- * own connection: src/auth/lark-user.ts), so an agent can follow lark-cli's own
+ * own connection: src/adapters/channels/lark/auth/lark-user.ts), so an agent can follow lark-cli's own
  * skills (`lark-cli skills read lark-sheets`…) for spreadsheets, Base, tasks, Drive, mail, meetings.
  * lark-cli labels every command read | write | high-risk-write in its --help; that label decides:
  * reads run in the domains below, writes only in the few where the owner allowed them (and with the

@@ -1,7 +1,7 @@
 /**
  * The plugin page's side of the bridge (docs/v2/plugins.md). The page runs in a sandboxed
  * iframe without omem's origin: it cannot read the owner's token or call /api itself. It asks
- * the shell (web/src/views/Plugin.vue) by postMessage, and the shell forwards only paths under
+ * the shell (web/src/modules/plugins/views/Plugin.vue) by postMessage, and the shell forwards only paths under
  * /api/plugins/<this plugin>/. The shell also sends the theme and the server events of this plugin.
  */
 export { toOtlp, OTLP_ATTRIBUTES } from "./otlp.ts";

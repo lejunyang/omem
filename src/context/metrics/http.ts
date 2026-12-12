@@ -19,7 +19,7 @@ import { changeOf, defineMetric, latestOf, listMetrics, metricPoints, metricTabl
  * Metrics on the web: the list (an item's and those under it, a 关注's, or all one may read), one metric
  * with its points and the charts its view draws, the work files behind them (catalog, observation plans,
  * collection notes, reports), and a person keeping, changing or dropping a metric. Background collection is in
- * src/data/metrics.ts.
+ * src/context/metrics/metrics.ts.
  */
 export function registerMetricRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   const readable = (req: FastifyRequest) => spacesWithCapability(app, who(req), "metrics.view");

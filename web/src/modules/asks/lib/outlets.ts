@@ -1,6 +1,6 @@
 /**
  * Where notifications and questions go besides the page itself (`GET /api/notify/outlets`,
- * src/plugins/notifier.ts): the built-in web and Feishu, and the outlets plugins register. Each person
+ * src/kernel/modules/plugins/services/notifier.ts): the built-in web and Feishu, and the outlets plugins register. Each person
  * sets their own: on or off (a plugin outlet with no setting is off), the least urgency it gets, and which
  * kinds of question it may carry. Ordinary questions and suggestions may go anywhere; approvals only
  * through an outlet the owner opened them for (the owner's own: always). Pure.

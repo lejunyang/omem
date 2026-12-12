@@ -198,7 +198,7 @@ type SubRow = { id: string; peer: string; remote_space: string; remote_name: str
 const toSub = (r: SubRow): Subscription => ({ id: r.id, peer: r.peer, remoteSpace: r.remote_space, remoteName: r.remote_name, localSpace: r.local_space, mode: r.mode === "sync" ? "sync" : "query", lastSeq: r.last_seq, syncedAt: r.synced_at, error: r.error });
 export const listSubscriptions = (app: App) => all<SubRow>(app.db, "select * from peer_subscriptions order by created_at").map(toSub);
 
-/** Whether a space mirrors another server's: read-only here (src/auth/permissions.ts). */
+/** Whether a space mirrors another server's: read-only here (src/kernel/identity/permissions.ts). */
 export const mirrorOf = (app: App, spaceId: string) => (findSpace(app, spaceId)?.settings.mirror as { peer: string; remoteSpace: string } | undefined) ?? null;
 
 /** Follow a space another server shares with this one; `sync` copies it into a local mirror space. */

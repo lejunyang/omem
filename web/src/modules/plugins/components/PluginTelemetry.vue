@@ -19,7 +19,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 const props = defineProps<{ plugin: { id: string; name: string }; telemetry: PluginTelemetry; readonly?: boolean }>();
 const emit = defineEmits<{ changed: [telemetry: PluginTelemetry] }>();
 
-/** src/plugins/telemetry-destinations.ts UNSET_DESTINATION. */
+/** src/kernel/modules/plugins/telemetry/telemetry-destinations.ts UNSET_DESTINATION. */
 const UNSET_DESTINATION = "还没填地址";
 const open = ref(false);
 const busy = ref(false);

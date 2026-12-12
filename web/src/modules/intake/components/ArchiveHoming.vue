@@ -9,7 +9,7 @@ import { confirmDialog } from "../../../lib/dialog";
 import { fmtTime, state, toast } from "../../../store";
 
 /**
- * “从个人空间归位” on the archive rules page (src/sources/homing.ts, docs/v2/loops/archive-routing.md):
+ * “从个人空间归位” on the archive rules page (src/context/sources/intake/homing.ts, docs/v2/loops/archive-routing.md):
  * what was moved out of the owner's personal space automatically and on what grounds (each can be
  * moved back and then stays), what the archivist could not decide (filed here in batches), and which
  * citations of a space's pages its readers cannot open.

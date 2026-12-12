@@ -16,7 +16,7 @@ import { changeTone, changeTypeLabel, type ChangeLite, type GateLite, type ItemL
  * a question opens beside the page to be answered, so thirty of them do not make thirty forms.
  */
 export type Waiting = { total: number; asks: Ask[]; gates: GateLite[]; candidates: ItemLite[]; changes: ChangeLite[]; drafts: number };
-/** One thing waiting for the owner, whatever kind it is (src/items/pending.ts). */
+/** One thing waiting for the owner, whatever kind it is (src/context/items/pending.ts). */
 export type PendingAction = { id: string; via: string; group: string; label: string; title: string; href: string; count?: number; createdAt: string; lineTitle?: string; askId?: string };
 const props = defineProps<{ waiting: Waiting; pending?: PendingAction[] }>();
 /** What waits on another page (metrics to confirm, proposed changes to a profile, skill drafts): a line each, leading there. */
@@ -36,7 +36,7 @@ const HANDLERS: Record<string, { label: string; group: Group }> = {
   "flow-reconcile-step": { label: "流程", group: "work" },
   // A change's next step taken over: a choice for the owner, or 执行 / 不执行 one write (src/loops/flows/takeover.ts).
   "item-step": { label: "下一步", group: "work" },
-  // What a read-only look before a deadline found, to start from (src/items/deadline-check.ts).
+  // What a read-only look before a deadline found, to start from (src/context/items/changes/deadline-check.ts).
   "item-deadline-check": { label: "临期预查", group: "work" },
   "item-follow": { label: "变化", group: "work" },
   "study-plan": { label: "研究", group: "work" },
@@ -64,7 +64,7 @@ const HANDLERS: Record<string, { label: string; group: Group }> = {
   "situation-teach": { label: "持续跟进", group: "propose" },
   "situation-teach-edit": { label: "持续跟进", group: "propose" },
   "command-gate": { label: "命令", group: "approve" },
-  // The owner's assistant asking a member how one of the owner's lines is going (src/items/member-progress.ts).
+  // The owner's assistant asking a member how one of the owner's lines is going (src/context/items/members/member-progress.ts).
   "member-progress": { label: "问进展", group: "ask" },
 };
 function kindOf(a: Ask): { label: string; group: Group } {

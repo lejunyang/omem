@@ -6,7 +6,7 @@ import { fmt } from "../../../../lib/time";
 import Icon from "../../../../ui/Icon.vue";
 
 /**
- * 设置 → 安全 → 运行的沙箱 → 兼容矩阵 (src/agents/sandbox-conformance.ts): the last time omem ran its fixed
+ * 设置 → 安全 → 运行的沙箱 → 兼容矩阵 (src/kernel/agent/sandbox/sandbox-conformance.ts): the last time omem ran its fixed
  * checks inside the real mount plans, the counts, and per plan its checks (failures first; plans with one
  * open). 重新检查 posts `POST /api/security/sandbox/conformance`, which can take up to two minutes; the button
  * says how long it has been waiting. The new report is handed up (`update`).

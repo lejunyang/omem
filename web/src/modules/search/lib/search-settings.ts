@@ -48,7 +48,7 @@ export function embeddingDraft(c: EmbeddingConfig, embedders: EmbedderInfo[] = [
 
 /**
  * What `PUT /api/settings` gets under `embeddings` (and the test endpoint as is). Cleared optional fields are
- * sent as null: the server drops them (src/auth/settings-sections.ts) instead of keeping the old value.
+ * sent as null: the server drops them (src/kernel/identity/settings-sections.ts) instead of keeping the old value.
  */
 export function embeddingPatch(d: EmbeddingDraft): Record<string, unknown> {
   if (d.source === "none") return { provider: "none" };
@@ -75,7 +75,7 @@ export function embeddingProblem(d: EmbeddingDraft): string {
 
 export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The 409 of `PUT /api/settings` when the vector model would change (src/search/embedding-index.ts `modelChange`). */
+/** The 409 of `PUT /api/settings` when the vector model would change (src/context/search/vectors/embedding-index.ts `modelChange`). */
 export type ModelChange = { confirmation: "embedding-model"; pending: number; clear: number; rebuild: number; token: string; to?: string };
 export function isModelChange(v: unknown): v is ModelChange {
   const x = v as Partial<ModelChange> | null;
@@ -88,7 +88,7 @@ export function modelChangeMessage(c: Pick<ModelChange, "clear" | "rebuild">, sc
   return `${clear}${rebuild}。重算完之前向量检索用不了，全文检索照常。`;
 }
 
-/** `GET /api/search/providers` → `embeddings` (src/search/embeddings.ts `embeddingStatus`). */
+/** `GET /api/search/providers` → `embeddings` (src/context/search/vectors/embeddings.ts `embeddingStatus`). */
 export type EmbeddingStatus = {
   provider: string; kind: string; model: string | null; dimensions: number | null; plugin: string | null; name: string | null;
   lastMs: number; lastError: string | null; writeError?: string; pausedUntil?: number;

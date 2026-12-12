@@ -4,7 +4,7 @@ import { openImages } from "../../../lib/image-preview";
 import { toast } from "../../../store";
 import type { Ref } from "vue";
 
-/** A file pasted, dropped or picked into the box (src/agents/attachments.ts); the text refers to it as [label]. */
+/** A file pasted, dropped or picked into the box (src/kernel/agent/run/attachments.ts); the text refers to it as [label]. */
 export type Attachment = { name: string; filename: string; kind: "image" | "file"; label: string; size: number };
 
 export function useMessageAttachments(input: Ref<HTMLTextAreaElement | undefined>, text: Ref<string>) {

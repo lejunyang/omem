@@ -10,7 +10,7 @@ import { findConnection } from "../vault.ts";
  * Feishu doc of theirs. Rather than asking them to give the owner edit access, or to add the bot as a
  * collaborator by hand, they get a link: Feishu's own authorization page for omem's app, which only
  * they can complete, asking for one thing, adding collaborators. Their token is kept like a member's
- * connection (src/auth/connections.ts: the refresh token renewed in the background) under
+ * connection (src/kernel/identity/connections/connections.ts: the refresh token renewed in the background) under
  * `lark:<open_id>`; when the bot cannot open a doc they asked about, it adds omem's bot as an editor
  * of that doc (`drive +member-add --member-type appid`), and the bot does the edit.
  */

@@ -35,7 +35,7 @@ async function noise() {
 const where = computed(() => [props.line ? c.value.lineTitle : "", c.value.itemId !== (props.lineId ?? c.value.lineId) ? c.value.itemTitle : ""].filter(Boolean).join(" · "));
 
 /**
- * Who noted it (src/items/changes.ts): a quiet mark after the origin when someone added to it later or
+ * Who noted it (src/context/items/changes/changes.ts): a quiet mark after the origin when someone added to it later or
  * other paths stepped aside on its message; the details (who first, who added what, the source, who
  * stepped aside and why) in a small layer on hover, focus or click. Esc closes it and keeps the focus.
  */

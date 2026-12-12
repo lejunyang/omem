@@ -53,7 +53,7 @@ const progressState = ref<"ready" | "empty" | "error" | null>(null);
 watch(id, () => (progressState.value = null));
 const finalText = computed(() => out.value.answer ?? out.value.summary ?? "");
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
-/** 复盘这段对话 (src/agents/conversation-review.ts): a new personal conversation about the segment this round is in. */
+/** 复盘这段对话 (src/loops/chat/conversation-review.ts): a new personal conversation about the segment this round is in. */
 const reviewable = computed(() => {
   const r = detail.value?.run;
   return !!r && isOwner.value && r.kind === "ask" && ["done", "failed"].includes(r.status) && typeof r.input?.conversationId === "string";

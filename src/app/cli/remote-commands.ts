@@ -7,7 +7,7 @@ import { cliLogin, gitCredential, normalizeUrl, openBrowser, readClient, remoteA
  * client bundles this file and must not pull in the server.
  */
 
-/** What `omem tool` / `omem mcp` tell a remote omem about this client (src/remote-client.ts). */
+/** What `omem tool` / `omem mcp` tell a remote omem about this client (src/app/cli/remote-client.ts). */
 export function clientInfo(o: { space?: string; spaces?: string; readOnly?: boolean; session?: string; agent?: string; model?: string; effort?: string }, defaultSession: string): ClientInfo {
   return {
     session: o.session || process.env.OMEM_SESSION || process.env.OMEM_PEER_SESSION || defaultSession,

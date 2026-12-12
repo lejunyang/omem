@@ -316,7 +316,7 @@ describe("connections", async () => {
       expect(limitedDirectory.has(name)).toBe(false);
       expect(await callTool(limited, name, {})).toMatchObject({ deniedCapability: "connector.use" });
     }
-    // A member may ask for people to be added (the owner approves on a card): test/lark-invite.test.ts.
+    // A member may ask for people to be added (the owner approves on a card): test/adapters/channels/lark/lark-invite.test.ts.
     expect(directory.has("lark_invite")).toBe(true);
     for (const name of ["lark_doc_authorize"]) {
       expect(directory.has(name)).toBe(false);

@@ -10,7 +10,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 import VirtualList from "../../../ui/VirtualList.vue";
 
 export type Policy = "ingest" | "involved" | "store" | "skip";
-/** One chat from `GET /api/lark/captured` (src/channels/lark-personal.ts `capturedChats`). */
+/** One chat from `GET /api/lark/captured` (src/adapters/channels/lark/lark-personal.ts `capturedChats`). */
 export type CapturedChat = {
   chatId: string;
   name: string;

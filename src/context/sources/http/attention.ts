@@ -14,7 +14,7 @@ export function registerSourceAttentionRoutes(server: FastifyInstance, app: App)
   server.get("/api/sources", async (req) => {
     const o = q(z.object({ space: z.string().optional(), kind: z.string().optional(), q: z.string().optional(), limit: z.coerce.number().optional(), offset: z.coerce.number().optional(), level: z.enum(LEVELS).optional() }), req.query);
     const rows = listSources(app, { userId: who(req), spaceId: o.space, kind: o.kind, q: o.q, limit: o.limit, offset: o.offset, level: o.level });
-    // Restricted ones only for those who may see them (src/auth/visibility.ts); Feishu-checked ones stay listed by title.
+    // Restricted ones only for those who may see them (src/kernel/identity/visibility.ts); Feishu-checked ones stay listed by title.
     if (who(req) === OWNER) return rows;
     const shown = rows.sources.filter((r) => sourceVisible(app, who(req), r.id) !== false);
     return { ...rows, sources: shown, total: rows.total - (rows.sources.length - shown.length) };

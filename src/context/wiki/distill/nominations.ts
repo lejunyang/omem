@@ -243,7 +243,7 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
     const had = findDefinition(app, [space], object);
     if (had) throw new HttpError(409, `「${object}」已有口径条目 src:${had.id}（${had.path}）：读出来对照，target 填 src:${had.id}，detail 写要改哪里、改成什么`);
   }
-  // A method goes into a skill as entry points and signals, never the material itself (roles/wiki-writer.md
+  // A method goes into a skill as entry points and signals, never the material itself (src/context/wiki/roles/wiki-writer.md
   // 查法写进技能), so where the conversation happened does not hold it back for the owner.
   const owner = input.kind !== "method" && (widens(app, origin, space, task?.chat_id ?? null)
     || [...locations.values()].some((r) => r.space_id && widens(app, r.space_id, space, r.chat_id)));

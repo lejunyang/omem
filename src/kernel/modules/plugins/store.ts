@@ -75,7 +75,7 @@ export function pluginStore(app: App, plugin: string, userId: string, spaceId: s
   };
 }
 
-/** The owner's settings for a plugin (src/plugins/settings.ts): a reserved collection plugin code and agents cannot name. */
+/** The owner's settings for a plugin (src/kernel/modules/plugins/settings.ts): a reserved collection plugin code and agents cannot name. */
 const SETTINGS = "_settings";
 export function readSettingsRecord(app: Pick<App, "db">, plugin: string, userId: string): Record<string, unknown> {
   const r = one<{ data: string }>(app.db, "select data from plugin_records where id = ?", recordId(plugin, userId, SETTINGS, "values"));

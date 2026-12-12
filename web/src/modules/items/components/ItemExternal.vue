@@ -5,7 +5,7 @@ import { relTime } from "../../../store";
 import { keyLabel, type ItemExternal } from "../lib/item-sync";
 
 /**
- * The platform entry an item was brought in from (an issue, a requirement on a tracker; src/items/providers.ts):
+ * The platform entry an item was brought in from (an issue, a requirement on a tracker; src/context/items/providers.ts):
  * what it is called there, its state there and when it was last read. A status changed here that has
  * not reached the platform yet is answered in place: send it, or keep the change on this side only.
  */

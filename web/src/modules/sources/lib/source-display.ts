@@ -1,5 +1,5 @@
 /**
- * How a plugin's parser asked a source to be shown (src/plugins/formats.ts `display`, kept in
+ * How a plugin's parser asked a source to be shown (src/kernel/modules/plugins/catalog/formats.ts `display`, kept in
  * `source.meta.display`): a table whose rows are line ranges of the text, or records with a title
  * and a line range each. The text stays the one thing cited: every row keeps its lines.
  */

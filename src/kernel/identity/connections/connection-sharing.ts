@@ -17,7 +17,7 @@ import { isShareable } from "./shareable-providers.ts";
  *
  * A member who has not connected the platform gets a shared one through the plugin's
  * `ctx.connection()`, marked `shared` (whose it is, who uses it): what a tool writes with it says who
- * asked for it, and the host's audit row of a write names both (src/plugins/objects.ts).
+ * asked for it, and the host's audit row of a write names both (src/kernel/modules/plugins/catalog/objects.ts).
  */
 export type ConnectionSharing = { scope: "self" | "members" | "all"; members: string[] };
 
@@ -86,7 +86,7 @@ export function sharedWithMe(app: App, userId: string): { provider: string; owne
 
 /**
  * Who used which shared connection during a tool call (keyed by the call's context object): read by
- * the audit of a plugin's write (src/plugins/objects.ts).
+ * the audit of a plugin's write (src/kernel/modules/plugins/catalog/objects.ts).
  */
 const uses = new WeakMap<object, { provider: string; owner: string }[]>();
 export function noteSharedUse(call: object, use: { provider: string; owner: string }) {

@@ -44,7 +44,7 @@ export function useMemoryReports(tab: Ref<"list" | "quality" | "recall" | "gaps"
     gaps.value = await get<Gaps>(`/api/shortcomings?days=${gapDays.value}`);
     dream.value = await get<Dream>("/api/dream/status").catch(() => null);
   }
-  // The nightly dream that works through these signals (src/agents/jobs.ts "dream").
+  // The nightly dream that works through these signals (src/kernel/agent/jobs.ts "dream").
   type Dream = { enabled: boolean; cron: string | null; next: string | null; lastDreamAt: string | null; lastRun: { id: string; status: string; at: string } | null; digestExperiences: number };
   const dream = ref<Dream | null>(null);
   const DREAM_HINT = "omem.memory.dreamHintSeen";

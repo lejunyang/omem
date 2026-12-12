@@ -54,7 +54,7 @@ export function registerArchiveTools() {
       if (p && p.mode !== "fallback") throw new HttpError(409, "已有设置或规则确定归属，不能覆盖");
       const kept = target === s.spaceId || findSpace(ctx.app, target)?.kind === "personal";
       const candidates = (a.candidates ?? []).filter((id) => findSpace(ctx.app, id) && id !== s.spaceId);
-      // With automatic moves off, a judgement for a business space waits for the owner (src/sources/homing.ts).
+      // With automatic moves off, a judgement for a business space waits for the owner (src/context/sources/intake/homing.ts).
       if (!kept && !ctx.app.config.archive.autoMove) {
         run(ctx.app.db, "update source_routes set pending=0, decision_hash=?, mode='fallback', reason=?, verdict='proposed', suggested=? where source_id=?", a.hash, a.reason, JSON.stringify([target]), s.id);
         return `已记下建议归到 ${target}；自动移动已关闭，等本人在归档规则页“从个人空间归位”里确认。${reading ? "在那之前它留在这里，照常整理。" : ""}`;

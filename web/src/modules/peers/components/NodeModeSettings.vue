@@ -6,7 +6,7 @@ import SetRow from "../../settings/components/SetRow.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
- * 设置 → 设备 → 这台的用途 (src/core/node-mode.ts): a full omem, or one kept only to back up other devices and
+ * 设置 → 设备 → 这台的用途 (src/kernel/base/node-mode.ts): a full omem, or one kept only to back up other devices and
  * lend them its agents (`node.mode: "backup"`). Only `node` is sent; the server merges it with the rest of `node`.
  */
 type Mode = "full" | "backup";

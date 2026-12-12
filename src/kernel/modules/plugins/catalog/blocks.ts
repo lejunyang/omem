@@ -20,7 +20,7 @@ import type { BlockStatus, PluginBlock, PluginBlockState, PluginContext, PluginS
  */
 type Row = { id: string; plugin: string; kind: string; conversation_id: string; run_id: string | null; user_id: string; data: string; status: BlockStatus; answers: string | null; result: string | null; created_at: string; submitted_at: string | null };
 
-/** What the host knows about one plugin that block handling needs (src/plugins/registry.ts). */
+/** What the host knows about one plugin that block handling needs (src/kernel/modules/plugins/registry.ts). */
 export type PluginEnv = {
   id: string;
   /** The plugin's own block of this kind. */

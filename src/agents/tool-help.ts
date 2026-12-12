@@ -54,7 +54,7 @@ export const DIRECT_ALL = 30;
 /**
  * The tool set by what a run uses it for, small enough that a profile takes only the purposes it
  * needs (`group:read` without `group:curate`). Every tool is in exactly one group
- * (test/tool-help.test.ts); a new tool goes into the group of its purpose, or a new group when none
+ * (test/kernel/tools/tool-help.test.ts); a new tool goes into the group of its purpose, or a new group when none
  * fits, never a catch-all. `doc` is the reference page at skills/omem/references/<doc>.md (several
  * groups share one; plugin groups have none), what omem_help(<group>) returns.
  */

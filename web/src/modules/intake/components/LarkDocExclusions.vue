@@ -5,7 +5,7 @@ import { toast } from "../../../store";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 
 /**
- * Which Feishu documents omem leaves out when it keeps them on its own (src/channels/lark-doc-filter.ts):
+ * Which Feishu documents omem leaves out when it keeps them on its own (src/adapters/channels/lark/docs/lark-doc-filter.ts):
  * one's personal document library as a switch, and single documents, knowledge-base pages (with what is
  * under them), whole knowledge bases or cloud-space folders by link. Everyone edits their own list:
  * members on the account page, the owner in 设置 → 采集 → 飞书文档.

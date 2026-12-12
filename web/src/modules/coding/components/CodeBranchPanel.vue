@@ -7,7 +7,7 @@ import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 
-// A delegation's work branches (src/agents/code-branch.ts): the commits each round made, where the
+// A delegation's work branches (src/loops/coding/branch/code-branch.ts): the commits each round made, where the
 // branch is checked out, and the one decision left to the owner: confirm, which pushes.
 const props = defineProps<{ runId: string; title: string; busy: boolean; confirmedAt?: string | null; spaceName: (id: string) => string }>();
 const emit = defineEmits<{ changed: []; synced: [id: string] }>();

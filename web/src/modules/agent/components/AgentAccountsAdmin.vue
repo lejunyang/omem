@@ -16,7 +16,7 @@ import UiSegmented from "../../../ui/UiSegmented.vue";
 type Policy = "owner" | "own" | "own-or-other";
 type State = "none" | "logged-in" | "expired" | "logging-in";
 type Mode = "prefer" | "require";
-/** Where a backend runs and whether a member's run on it can be kept apart (src/agents/accounts.ts isolationStatus). */
+/** Where a backend runs and whether a member's run on it can be kept apart (src/kernel/agent/accounts/accounts.ts isolationStatus). */
 type Isolation = { ok: boolean; reason?: string; mode: Mode; profiles: { id: string; execution: "local" | "cloud" | "peer"; supported: boolean; reason?: string }[] };
 type Overview = {
   isolation?: Isolation;

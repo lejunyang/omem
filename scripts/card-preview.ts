@@ -3,7 +3,7 @@
  *   node scripts/card-preview.ts [outDir] [--only=name,name] [--json=card.json ...]
  *   node scripts/card-preview.ts --site [--only=name]   (redraws site/public/screens/lark-card-*.png)
  *
- * Builds sample cards with the real card code (src/channels/lark-asks.ts, the flow stage and design
+ * Builds sample cards with the real card code (src/adapters/channels/lark/cards/lark-asks.ts, the flow stage and design
  * layouts) in a throwaway data directory, draws each with open-feishu-card (a dev dependency: a copy of
  * Feishu's web card renderer) at the widths of a PC chat and a phone, and screenshots them into outDir
  * (default `card-preview`): `<name>-pc.png`, `<name>-mobile.png`, the card JSON, and `index.html` with all
@@ -227,7 +227,7 @@ async function samples(): Promise<Record<string, Card>> {
       cards["item-legacy"] = item0({ title: "「退款改造」截止时间变了", body: `小王说改到周五\n截止时间：2026-12-03 → 2026-12-05\n原话：[1](${ref("om_demo2")}) 「修复周一上线了，两端都复测过，辛苦把这批账号加回白名单」`, plain: true, runId: undefined, link: `#/items/${item.id}` });
     }
 
-    // 帮你回复 (src/rules/first-look.ts): still looking, with the box to say which way; and answered.
+    // 帮你回复 (src/loops/rules/listen/first-look.ts): still looking, with the box to say which way; and answered.
     {
       const { firstLookCardSpec } = await import("../src/loops/rules/listen/first-look.ts");
       const { buildCard } = await import("../src/adapters/channels/lark/messages/lark-send.ts");
@@ -242,7 +242,7 @@ async function samples(): Promise<Record<string, Card>> {
       { id: "notify", type: "toggle", label: "要不要提前通知客服", required: false },
     ] } }));
 
-    // 今天 (src/items/today.ts): the morning card as the real code puts it together from a few lines and items.
+    // 今天 (src/context/items/today.ts): the morning card as the real code puts it together from a few lines and items.
     {
       const { upsertItem } = await import("../src/context/items/store.ts");
       const { createRun } = await import("../src/kernel/agent/run/runs.ts");

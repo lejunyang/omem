@@ -284,7 +284,7 @@ export function evidenceLink(ref: string) {
   if (item) return `#/work/${encodeURIComponent(item[1] ?? item[2])}`;
   return null;
 }
-/** A run: named with its prefix (any id), or a bare run id; an item likewise (src/items/changes.ts reads them the same way). */
+/** A run: named with its prefix (any id), or a bare run id; an item likewise (src/context/items/changes/changes.ts reads them the same way). */
 const RUN_REF = /^(?:(?:run|code-work):([\w-]+)|(r[0-9a-z]{15,30}))$/;
 const ITEM_REF = /^(?:item:([\w-]+)|(i[0-9a-z]{15,30}))$/;
 /** What such a link is, in a word (“方案 / 运行 / 事项”). */

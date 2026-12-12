@@ -5,7 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import type { PromptResponse } from "@agentclientprotocol/sdk";
 import type { Scenario } from "./scenario.ts";
 
-// FAKE_MODE=first-look (test/first-look.test.ts): the fast first look hands in what the message asks
+// FAKE_MODE=first-look (test/loops/rules/first-look.test.ts): the fast first look hands in what the message asks
 // for — “[answered]”, “[owner]”, else escalate; “[slow]” never answers (the budget runs out), “[none]”
 // ends without a hand-in, “[fail]” fails the turn. Any other task (a deep run, a 关注's batch) answers
 // with what of the first look's work reached it. FAKE_MODE=mention answers 有人找你's fast look the same way.
@@ -109,7 +109,7 @@ export async function handleMention({ p, prompt, say, sessions }: Scenario): Pro
   return { stopReason: "end_turn" as const };
 }
 
-// FAKE_MODE=aware (test/awareness.test.ts): the task is a script. `@wait <file>` writes <file>.ready and
+// FAKE_MODE=aware (test/loops/chat/awareness.test.ts): the task is a script. `@wait <file>` writes <file>.ready and
 // waits for <file> (the test speaks as the owner meanwhile); `@call <tool> <json>` calls an omem tool and
 // logs its result to FAKE_TOOL_LOG. Then it answers FAKE_ANSWER. The check before posting (“# 发出前复核”)
 // is answered with a rewritten conclusion, or with stay_quiet when FAKE_AWARE_QUIET is set.
