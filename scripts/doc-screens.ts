@@ -537,6 +537,7 @@ const decide = createThread(app, { channel: "web", spaceId: "shop", title: "退�
 addMessage(app, decide.id, "user", "退款改造周四上线，上线前帮我把上月的部分发货退款回放一遍。");
 addMessage(app, decide.id, "assistant", "上月部分发货的退款一共 2 134 笔，其中 37 笔用了满减券，按新的分摊方式有 3 笔会出现 0.01 元的尾差。全量回放大约要 40 分钟。");
 createAsk(app, {
+  userId: "owner",
   runId: null, conversationId: decide.id, kind: "question",
   question: "满减券那 37 笔的分摊口径小李还没确认，回放要先用哪种口径？",
   options: [{ label: "按实付比例分摊（需求里的写法）" }, { label: "先跳过这 37 笔，等小李确认" }, { label: "两种都回放，结果对比给我" }],
@@ -881,6 +882,7 @@ run(app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,compon
   { type: "table", title: "两种方式", columns: ["方式", "影响订单", "回滚用时（分钟）", "要客服配合"], rows: [["灰度 10%", 48, 5, "否"], ["一次上线", 482, 30, "是"]] },
 ]), new Date().toISOString());
 createAsk(app, {
+  userId: "owner",
   runId: "r_rollout_demo", conversationId: rollout.id, kind: "question", question: "上线方式和退款规则请确认一下：",
   ui: { fields: [
     { id: "plan", label: "选哪种上线方式", type: "pick", required: true, items: [{ id: "gray", title: "先灰度 10%", summary: "按用户尾号放量，观察两天再全量", pros: ["出问题只影响少量订单", "回滚 5 分钟"], cons: ["全量要晚两天"] }, { id: "all", title: "一次上线", summary: "周一早上全量切换", pros: ["一次到位"], cons: ["回滚要 30 分钟", "要客服提前准备话术"] }] },
@@ -907,7 +909,7 @@ h3{margin:0 0 6px;font:600 15px/1.4 var(--serif)} p{color:var(--muted);margin:0 
  <div class="opt"><h3>方案 B：时间线</h3><p>每一步的时间都列出来</p><ol class="tl"><li class="on">11-08 10:02 申请退款</li><li class="on">11-08 10:15 商家同意</li><li>原路退回中</li><li>到账</li></ol><button>选 B</button></div>
 </div>
 <p style="margin-top:10px">状态：<button>申请中</button> <button class="primary">已同意</button> <button>已到账</button></p>` });
-createAsk(app, { runId: "r_proto_demo", conversationId: proto.id, kind: "question", question: "试一下两个版本，选一个：", ui: { view: [{ type: "page", id: page.id, title: "退款进度的两种展示" }] } });
+createAsk(app, { userId: "owner", runId: "r_proto_demo", conversationId: proto.id, kind: "question", question: "试一下两个版本，选一个：", ui: { view: [{ type: "page", id: page.id, title: "退款进度的两种展示" }] } });
 
 // ---- designs: an own one waiting for the owner, someone else's assessed and checked against the branch
 const ownDesign = createDesign(app, { spaceId: "shop", itemId: item.id, title: "退款金额改到订单行上算", origin: "own", sources: [`src:${prd}`], repos: ["shop"], userId: "owner" });
@@ -2565,13 +2567,13 @@ if (serveOnly) {
   const citeThread = seedCiteAnswers();
   // Two cards for the web's 需要你处理: a command approval with its own ways to approve (agents/command-gate.ts,
   // the operation not yet decided) and a "blocked path" card (agents/sandbox-grants.ts). For looking only.
-  const gateAsk = createAsk(app, { runId: r.id, conversationId: null, kind: "approval", allowText: true, tool: "command",
+  const gateAsk = createAsk(app, { userId: "owner", runId: r.id, conversationId: null, kind: "approval", allowText: true, tool: "command",
     question: ["Agent 要执行受保护的命令：\n\n```\nacme-demo report export --month 2026-11 --space refund-demo\n```", "目录：~/shop", "操作：导出退款报表",
       "插件判定：导出会在服务端生成一个文件，说不准算不算写", "原因（Agent 填写）：核对 11 月部分发货的退款金额", "审批人：本人（规则要求）"].join("\n\n"),
     options: [{ label: "只这一次" }, { label: "只读，以后这类不用问" }, { label: "是写操作" }],
     args: { command: "acme-demo", args: ["report", "export", "--month", "2026-11", "--space", "refund-demo"], cwd: "~/shop" },
     context: { handler: "command-gate", expiresAt: new Date(Date.now() + 86_400_000).toISOString() } });
-  const grantAsk = createAsk(app, { runId: r.id, conversationId: null, kind: "question", allowText: false,
+  const grantAsk = createAsk(app, { userId: "owner", runId: r.id, conversationId: null, kind: "question", allowText: false,
     question: "成员的运行里的 node 要读 ~/datasets/coupon-rules（/home/demo/datasets/coupon-rules）。要把这个目录开放给沙箱吗？同意后从下一轮运行起生效，在 设置 → 安全 里可以撤销。\nAgent 给出的原因：核对满减券分摊要读规则表",
     options: [{ label: "让他的运行可以读" }, { label: "这个空间的运行都可以读" }, { label: "不行", style: "default" }],
     context: { handler: "sandbox-grant", key: "grant:xiaolin:/home/demo/datasets/coupon-rules" } });

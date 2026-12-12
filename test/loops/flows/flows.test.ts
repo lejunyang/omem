@@ -268,7 +268,7 @@ describe("只有本人能定的事", () => {
   });
   it("以前发出的本人阶段“开始吗”卡片被收回，直接轮到本人", async () => {
     const { app, item, s } = await setup([stage("prep", { by: "wait" }), stage("owner", { by: "owner" })]);
-    const ask = createAsk(app, { runId: null, question: "轮到这一段了，开始吗？", options: [{ label: "开始" }], context: { handler: "flow-stage", itemId: item.id, stageId: "owner", startedAt: itemFlow(app, item.id)!.startedAt, kind: "gate" } });
+    const ask = createAsk(app, { userId: "owner", runId: null, question: "轮到这一段了，开始吗？", options: [{ label: "开始" }], context: { handler: "flow-stage", itemId: item.id, stageId: "owner", startedAt: itemFlow(app, item.id)!.startedAt, kind: "gate" } });
     run(app.db, "update item_stages set state='gated', ask_id=?, waiting_on='owner', control=? where item_id=? and stage_id='owner'", ask.id, JSON.stringify({ question: "gate", gateLimit: true }), item.id);
     await done(app, item.id, "prep");
     expect(getAsk(app, ask.id).status).toBe("cancelled");
@@ -292,7 +292,7 @@ describe("只有本人能定的事", () => {
     await reopenStage(app, item.id, "coding", "按新稿改", [], owner);
     expect(s("verify")).toMatchObject({ state: "pending", askId: null, note: "上游「编码」重开，收回了开始确认" });
     expect(getAsk(app, before).status).not.toBe("pending");
-    const old = createAsk(app, { runId: null, question: "旧的开始确认", options: [{ label: "开始" }] });
+    const old = createAsk(app, { userId: "owner", runId: null, question: "旧的开始确认", options: [{ label: "开始" }] });
     run(app.db, "update item_stages set state='gated',ask_id=?,control=json_set(control,'$.question','gate') where item_id=? and stage_id='verify'", old.id, item.id);
     await advance(app, item.id);
     expect(getAsk(app, old.id).status).not.toBe("pending");

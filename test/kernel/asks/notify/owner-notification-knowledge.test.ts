@@ -125,7 +125,7 @@ describe("background Feishu notifications about what the owner already knows", (
 
   it("keeps asks, urgent notifications and explicit rule notifications out of the decision", async () => {
     ownerSaid("我已经办完 APP-12345。");
-    const ask = createAsk(app, { runId: null, kind: "approval", question: "是否关闭 APP-12345？", context: { afterReply: true } });
+    const ask = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "是否关闭 APP-12345？", context: { afterReply: true } });
     await outlet.push(draft({ askId: ask.id }));
     await outlet.push(draft({ urgency: "urgent" }));
     await outlet.push(draft({ agentInitiated: false, title: "规则「项目 A」" }));

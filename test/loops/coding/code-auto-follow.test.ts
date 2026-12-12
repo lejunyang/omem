@@ -62,7 +62,7 @@ it("编码按累计拆分项数或明确的轮数接管，保留同一会话里�
   expect(longTaskForRun(app, small.id)).toBeNull();
   const helper = createRun(app, { userId: runUser(app, split.id), kind: "agent", title: "校对助手", parentId: split.id });
   expect(longTaskForRun(app, helper.id)?.id).toBe(task.id);
-  expect(createWorkerAsk(app, { runId: helper.id, question: "保留旧说明吗？" }).toName).toBe("助手");
+  expect(createWorkerAsk(app, { userId: "owner", runId: helper.id, question: "保留旧说明吗？" }).toName).toBe("助手");
   for (const worker of [small, split, helper]) addRunEvent(app, worker.id, "usage", { input: 80, output: 20 });
   expect(supervisorUsage(app, task)).toEqual([{ kind: "干活的", tokens: 200 }]);
   expect(supervisorFacts(app, task)).toMatchObject({ rounds: 1, active: 2, total: 6, pendingQuestions: 1 });

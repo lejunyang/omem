@@ -99,7 +99,7 @@ describe("今天：拼卡", () => {
     expect(t.fields.every((f) => f.type === "choice" && !f.group && !("help" in f && f.help))).toBe(true);
     expect(t.context).toMatchObject({ handler: "today", next: expect.any(Array), digest: true });
     // A question somebody else's work asked and a held notification change nothing on it.
-    createAsk(app, { runId: null, question: "评审会定在周几？" });
+    createAsk(app, { userId: "owner", runId: null, question: "评审会定在周几？" });
     notify(app, { title: "后台查询完成", urgency: "later" });
     expect((await buildToday(app))!.question).toBe(t.question);
   });
@@ -151,7 +151,7 @@ describe("今天：拼卡", () => {
     const app = fresh();
     const q = teachQuestion("对账差异排查", { note: "对账有差异时先查清再找本人", recognize: "财务说对账对不上", steps: ["导出两边的流水 src:s_a#L1", "按订单号对齐", "列出只在一边的"], until: "列出差异清单", gist: "把两边流水对齐找出差异" });
     expect(q.split("\n\n")[0]).toBe("上次「对账差异排查」里你带着我做了：把两边流水对齐找出差异。以后再有这类事（财务说对账对不上），我先照做到「列出差异清单」再找你，行吗？");
-    const teach = createAsk(app, { runId: null, question: q, options: [{ label: "可以" }, { label: "改一下" }, { label: "不用" }], context: { handler: "situation-teach" } });
+    const teach = createAsk(app, { userId: "owner", runId: null, question: q, options: [{ label: "可以" }, { label: "改一下" }, { label: "不用" }], context: { handler: "situation-teach" } });
     const t = (await buildToday(app))!;
     expect(t.fields).toHaveLength(1);
     expect(t.fields[0]).toMatchObject({ id: `sit_${teach.id}`, label: q.split("\n\n")[0] });
@@ -189,7 +189,7 @@ describe("今天：提交", () => {
     upsertItem(app, gone.id, { status: "expired", note: "自动过期：14 天没有新进展。" }, "agent");
     const take = proposal(app, "加上全文检索");
     const m = proposedMetric(app, "退款失败数");
-    const old = createAsk(app, { runId: null, question: "**今天**", allowText: false, ui: { submitLabel: "提交选了的", fields: [
+    const old = createAsk(app, { userId: "owner", runId: null, question: "**今天**", allowText: false, ui: { submitLabel: "提交选了的", fields: [
       { id: `c_${c.id}`, type: "choice", label: "候选", required: false, options: ["留下", "不要"] }, { id: `r_${gone.id}`, type: "choice", label: "过期的", required: false, options: ["恢复", "就这样"] },
       { id: `a_${take}`, type: "choice", label: "改动", required: false, options: ["采纳", "不要"] }, { id: `m_${m.id}`, type: "choice", label: "指标", required: false, options: ["留下", "不要"] },
     ] }, context: { handler: "today", day: "2026-11-19", candidates: [c.id], reopen: [gone.id], profiles: [take], metrics: [m.id] } });

@@ -3,6 +3,7 @@ import { git } from "../../core/git.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 import { createAsk, getAsk, type Ask } from "../../kernel/asks/asks.ts";
+import { reviewAddress } from "./review-decisions.ts";
 import { codeChainFor, reportConversation } from "./tasks/code-chain.ts";
 import { assertBranchSyncIdle } from "./branch/code-round-sync.ts";
 import { commitsByTask, getTask, listCheckpoints, listTasks, recordCheckpoint, taskLabel, updateTask, type CodeTask } from "./tasks/code-tasks.ts";
@@ -72,7 +73,7 @@ export function offerCheckpoint(app: App, runId: string, rootId: string, proofs:
   const checkpoint = recordCheckpoint(app, rootId, trees, runId, tasks, label, heads)!;
   const chain = codeChainFor(app, round);
   const ask = createAsk(app, {
-    runId,
+    ...reviewAddress(app, round),
     ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
     question: [
       `**${getRun(app, rootId).title} · 检查点 ${checkpoint.seq}**`,

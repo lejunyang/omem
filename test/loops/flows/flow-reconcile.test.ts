@@ -441,7 +441,7 @@ it("阶段自行安排的外部等待最多重试三次，依次退避，到上�
 it("已经发出的旧对账卡仍用原选项处理", async () => {
   const { app, item, s } = await setup();
   await reportStage(app, item.id, "verify", { state: "blocked", note: "缺少记录", waitingOn: "外部结果" }, owner);
-  const ask = createAsk(app, { runId: null, question: "需要你补一条记录", allowText: false,
+  const ask = createAsk(app, { userId: "owner", runId: null, question: "需要你补一条记录", allowText: false,
     options: [{ label: "我已处理" }, { label: "先不处理" }], context: { handler: "flow-reconcile-step", itemId: item.id, stageId: "verify", startedAt: itemFlow(app, item.id)!.startedAt, key: `${s().round}:${s().attempt}:${s().state}:${s().since}` } });
   expect((await answerAsk(app, ask.id, { choice: 0, by: "owner" })).status).toBe("answered");
   expect(s().state).toBe("blocked");

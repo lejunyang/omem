@@ -104,7 +104,7 @@ it("@s the person who has to answer an ask card in a group, not in a private cha
     const t = createThread(app, { channel: "lark", key, spaceId: "personal", userId: "owner" });
     const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问", input: { conversationId: t.id } });
     const before = posted.length;
-    createAsk(app, { runId: r.id, conversationId: t.id, kind, question: kind === "approval" ? "要删掉旧事项" : "发布改到周四还是周五？", options: kind === "approval" ? [] : [{ label: "周四" }, { label: "周五" }], tool: kind === "approval" ? "forget" : undefined, args: kind === "approval" ? {} : undefined });
+    createAsk(app, { userId: "owner", runId: r.id, conversationId: t.id, kind, question: kind === "approval" ? "要删掉旧事项" : "发布改到周四还是周五？", options: kind === "approval" ? [] : [{ label: "周四" }, { label: "周五" }], tool: kind === "approval" ? "forget" : undefined, args: kind === "approval" ? {} : undefined });
     await expect.poll(() => posted.length).toBe(before + 1);
     return { thread: t, card: posted.at(-1)!.card };
   };

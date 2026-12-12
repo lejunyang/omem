@@ -53,7 +53,7 @@ it("review-fix 新轮次写入后交付备注失败回滚，关闭旧询问失�
   expect(getRun(app, code.id).output).toEqual(before);
   expect(inTx(app.db)).toBe(false);
   dropFailure(app.db, "runs", note);
-  const ask = createAsk(app, { runId: code.id, question: "继续吗", context: { handler: "review-done", held: true } });
+  const ask = createAsk(app, { userId: "owner", runId: code.id, question: "继续吗", context: { handler: "review-done", held: true } });
   const askFailure = failWrites(app.db, "asks", "update", "ask failure");
   expect(() => queueStandaloneFix(app, code.id, code.id, "继续", "owner")).toThrow(askFailure.error);
   expect(workRuns(app, code.id)).toHaveLength(2);

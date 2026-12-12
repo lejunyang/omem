@@ -62,7 +62,7 @@ describe("asking the owner", () => {
     expect(turns(app, thread.id)).toHaveLength(0);
     expect((await callTool(ctx, "wait_answer", { ask_id: ask.id, wait_seconds: 1 })).text).toContain("B");
     // Not consumed this time: settled when the run ends, it comes to the conversation.
-    const again = createAsk(app, { runId, question: "要通知发布群吗？", options: [{ label: "要" }, { label: "不要" }] });
+    const again = createAsk(app, { userId: "owner", runId, question: "要通知发布群吗？", options: [{ label: "要" }, { label: "不要" }] });
     run(app.db, "update runs set status = 'done' where id = ?", runId);
     expect((await receive(app, { userId: "owner", conversationId: thread.id, text: "2" })).runId).toBeNull();
     expect(getAsk(app, again.id)).toMatchObject({ status: "answered", answer: "不要" });
@@ -76,7 +76,7 @@ describe("asking the owner", () => {
     const { registerAskHandler } = await import("../../../src/kernel/asks/asks.ts");
     const handled: string[] = [];
     registerAskHandler("test-hosted", async (_app, a) => void handled.push(a.answer ?? ""));
-    const ask = createAsk(app, { runId, conversationId: thread.id, question: "评审结束，怎么办？", options: [{ label: "按评审修改" }, { label: "先不改" }], context: { handler: "test-hosted" } });
+    const ask = createAsk(app, { userId: "owner", runId, conversationId: thread.id, question: "评审结束，怎么办？", options: [{ label: "按评审修改" }, { label: "先不改" }], context: { handler: "test-hosted" } });
     // Meant for the assistant: a turn of its own, the card stays open.
     expect((await receive(app, { userId: "owner", conversationId: thread.id, text: "现在有权限了吗，刚刚绑定了机器人" })).runId).toBeTruthy();
     expect(getAsk(app, ask.id).status).toBe("pending");
@@ -100,7 +100,7 @@ describe("asking the owner", () => {
     expect(threadMessages(app, thread.id).at(-1)).toMatchObject({ role: "user", text: "按方案 A 改，改完跑测试" });
     expect(turns(app, thread.id)).toHaveLength(1);
     // Newer suggestions replace older ones; typing something else lets them lapse.
-    const next = createAsk(app, { runId, kind: "suggestion", question: "", options: [{ label: "继续" }] });
+    const next = createAsk(app, { userId: "owner", runId, kind: "suggestion", question: "", options: [{ label: "继续" }] });
     await showSuggestions(app, runId);
     await receive(app, { userId: "owner", conversationId: thread.id, text: "换个话题：周报写了吗" });
     expect(getAsk(app, next.id).status).toBe("cancelled");
@@ -108,13 +108,13 @@ describe("asking the owner", () => {
 
   it("a suggestion card takes the owner's own words: alone, or after a picked step", async () => {
     const { app, thread, runId } = working("done");
-    const a = createAsk(app, { runId, conversationId: thread.id, kind: "suggestion", question: "", options: [{ label: "核对上线准备", message: "帮我核对上线准备" }] });
+    const a = createAsk(app, { userId: "owner", runId, conversationId: thread.id, kind: "suggestion", question: "", options: [{ label: "核对上线准备", message: "帮我核对上线准备" }] });
     const card = JSON.stringify(askCard(app, a));
     expect(card).toContain("按我写的做");
     expect(card).toContain("\"tag\":\"input\"");
     await handleAskAction(app, "ci", a.id, { name: "opt_0", formValue: { text: "重点看 M2 合并" } }, "owner");
     expect(threadMessages(app, thread.id).at(-1)).toMatchObject({ role: "user", text: "帮我核对上线准备\n重点看 M2 合并" });
-    const b = createAsk(app, { runId, conversationId: thread.id, kind: "suggestion", question: "", options: [{ label: "核对上线准备" }] });
+    const b = createAsk(app, { userId: "owner", runId, conversationId: thread.id, kind: "suggestion", question: "", options: [{ label: "核对上线准备" }] });
     expect((await handleAskAction(app, "ci", b.id, { name: "answer", formValue: { text: "先把会议纪要发到项目群" } }, "owner")).toast).toBe("收到，接着做");
     expect(threadMessages(app, thread.id).at(-1)).toMatchObject({ role: "user", text: "先把会议纪要发到项目群" });
   });
@@ -216,14 +216,14 @@ describe("asking the owner", () => {
 
   it("answers from a Feishu card: option buttons, a typed answer, approve or refuse with a reason", async () => {
     const { app, runId } = working();
-    const q = createAsk(app, { runId, question: "哪天发布？", options: [{ label: "周四" }, { label: "周五" }] });
+    const q = createAsk(app, { userId: "owner", runId, question: "哪天发布？", options: [{ label: "周四" }, { label: "周五" }] });
     const card = JSON.stringify(askCard(app, q));
     expect(card).toContain("opt_0");
     expect(card).toContain("用文字回答");
     expect((await handleAskAction(app, "ci", q.id, { name: "opt_1", formValue: { text: "下午" } }, "owner")).toast).toBe("已回答");
     expect(getAsk(app, q.id).answer).toBe("周五：下午");
     expect((await handleAskAction(app, "ci", q.id, { name: "opt_0" }, "owner")).toast).toBe("已经处理过了");
-    const a = createAsk(app, { runId, kind: "approval", question: "要执行 forget", tool: "forget", args: {} });
+    const a = createAsk(app, { userId: "owner", runId, kind: "approval", question: "要执行 forget", tool: "forget", args: {} });
     expect((await handleAskAction(app, "ci", a.id, { name: "submit" }, "owner")).toast).toBe("请点批准或拒绝");
     await handleAskAction(app, "ci", a.id, { name: "reject", formValue: { text: "这条还有用" } }, "owner");
     expect(getAsk(app, a.id)).toMatchObject({ approved: false, answer: "这条还有用" });
@@ -234,7 +234,7 @@ describe("asking the owner", () => {
     const { app, runId } = working("done");
     try {
       app.config.timezone = "Asia/Shanghai";
-      const a = createAsk(app, { runId, kind: "approval", question: "以你的身份修改：\n- 别人的表格《项目 A 排期》", tool: "lark_write", args: {} });
+      const a = createAsk(app, { userId: "owner", runId, kind: "approval", question: "以你的身份修改：\n- 别人的表格《项目 A 排期》", tool: "lark_write", args: {} });
       const output = `已执行（sheets +cells-set，别人的表格《项目 A 排期》）：\n${JSON.stringify({ revision: 14, updated_cells_count: 500 }, null, 2)}\n写后用 lark_read 读一次核对。`;
       run(app.db, "update asks set status = 'answered', approved = 1, answered_by = 'owner', answered_at = '2026-11-10T02:49:46.768Z', result = ? where id = ?", output, a.id);
       const card = askCard(app, getAsk(app, a.id)) as any;
@@ -249,13 +249,13 @@ describe("asking the owner", () => {
       expect(JSON.stringify(card)).not.toContain("\"button\"");
       expect(els.slice(0, 3).map((e: any) => e.content).join("\n")).not.toContain("revision");
 
-      const failed = createAsk(app, { runId, kind: "approval", question: "改文档", tool: "lark_doc_update", args: {} });
+      const failed = createAsk(app, { userId: "owner", runId, kind: "approval", question: "改文档", tool: "lark_doc_update", args: {} });
       run(app.db, "update asks set status = 'answered', approved = 1, answered_by = 'owner', answered_at = '2026-11-10T02:49:46.768Z', result = '失败：飞书 CLI 调用失败，请检查登录和网络' where id = ?", failed.id);
       const f = askCard(app, getAsk(app, failed.id)) as any;
       expect(f.header).toMatchObject({ title: { content: "已批准，执行失败" }, template: "red" });
       expect(f.body.elements.at(-1).content).toBe("<font color='red'>失败</font>　飞书 CLI 调用失败，请检查登录和网络");
 
-      const refused = createAsk(app, { runId, kind: "approval", question: "删掉旧事项", tool: "forget", args: {} });
+      const refused = createAsk(app, { userId: "owner", runId, kind: "approval", question: "删掉旧事项", tool: "forget", args: {} });
       run(app.db, "update asks set status = 'answered', approved = 0, answer = '先别动', answered_by = 'owner', answered_at = '2026-11-10T02:49:46.768Z' where id = ?", refused.id);
       const r = askCard(app, getAsk(app, refused.id)) as any;
       expect(r.header).toMatchObject({ title: { content: "已拒绝" }, template: "grey" });
@@ -268,7 +268,7 @@ describe("asking the owner", () => {
     const options = Array.from({ length: 6 }, (_, i) => ({ label: `方案${i + 1}：先核对旧订单退款口径，再分批处理历史数据并补充验收记录` }));
     try {
       for (const allowText of [true, false]) {
-        const ask = createAsk(app, { runId, question: "这次按哪个方案处理？", options, allowText });
+        const ask = createAsk(app, { userId: "owner", runId, question: "这次按哪个方案处理？", options, allowText });
         const elements = (askCard(app, ask).body as { elements: any[] }).elements;
         const body = allowText ? elements.find((e) => e.tag === "form").elements : elements;
         const rows = body.filter((e: any) => e.tag === "column_set" && e.columns[0].width === "weighted");
@@ -287,7 +287,7 @@ describe("asking the owner", () => {
         await handleAskAction(app, "ci", ask.id, action, "owner");
         expect(getAsk(app, ask.id)).toMatchObject({ choice: 5, answer: options[5].label + (allowText ? "：先试一小批" : "") });
       }
-      const typed = createAsk(app, { runId, question: "还有其他方案吗？" });
+      const typed = createAsk(app, { userId: "owner", runId, question: "还有其他方案吗？" });
       const form = (askCard(app, typed).body as { elements: any[] }).elements.find((e) => e.tag === "form");
       expect(form.elements[0]).toMatchObject({ tag: "input" });
       expect(form.elements[1].columns[0].elements[0]).toMatchObject({ name: "answer", text: { content: "回答" } });
@@ -299,7 +299,7 @@ describe("asking the owner", () => {
   it("lays a card's options out one way: short ones as even rows of buttons, all numbered lines once one is long", () => {
     const { app, runId } = working();
     const layout = (labels: string[]) => {
-      const ask = createAsk(app, { runId, question: "选哪个？", options: labels.map((label) => ({ label })) });
+      const ask = createAsk(app, { userId: "owner", runId, question: "选哪个？", options: labels.map((label) => ({ label })) });
       return (askCard(app, ask).body as { elements: any[] }).elements.find((e) => e.tag === "form").elements.filter((e: any) => e.tag === "column_set" && !e.columns.some((c: any) => c.elements[0].name === "answer"));
     };
     const labels = (rows: any[]) => rows.map((r: any) => r.columns.map((c: any) => c.elements[0].text.content));
@@ -326,21 +326,21 @@ describe("asking the owner", () => {
   it("gives a question listing several points a box for several lines, and @s whoever has to answer", () => {
     const { app, runId } = working();
     try {
-      const many = createAsk(app, { runId, question: "缺口是否按建议处理？\n\n1. 补提交成功的模式字段\n2. 补挂载成功的来源字段\n3. 补五处曝光\n\n可以整体确认，也可以按编号指出不同意见。", options: [{ label: "按建议补齐" }, { label: "先保留缺口" }] });
+      const many = createAsk(app, { userId: "owner", runId, question: "缺口是否按建议处理？\n\n1. 补提交成功的模式字段\n2. 补挂载成功的来源字段\n3. 补五处曝光\n\n可以整体确认，也可以按编号指出不同意见。", options: [{ label: "按建议补齐" }, { label: "先保留缺口" }] });
       const card = askCard(app, many, { mention: "ou_owner" });
       const elements = (card.body as { elements: any[] }).elements;
       expect(elements[0].content.startsWith("<at id=ou_owner></at> **缺口是否按建议处理？**")).toBe(true);
       const input = elements.find((e) => e.tag === "form").elements.find((e: any) => e.tag === "input");
       expect(input).toMatchObject({ name: "text", input_type: "multiline_text", rows: 3, width: "fill", placeholder: { content: "可以整体回答，也可以按编号逐条写" } });
       // One question: one line, and no @ unless asked (a private chat, or a suggestion).
-      const one = createAsk(app, { runId, question: "哪天发布？", options: [{ label: "周四" }] });
+      const one = createAsk(app, { userId: "owner", runId, question: "哪天发布？", options: [{ label: "周四" }] });
       const plain = (askCard(app, one).body as { elements: any[] }).elements;
       expect(plain.find((e) => e.tag === "form").elements.find((e: any) => e.tag === "input").input_type).toBeUndefined();
       expect(JSON.stringify(plain)).not.toContain("<at");
-      const next = createAsk(app, { runId, kind: "suggestion", question: "", options: [{ label: "继续" }] });
+      const next = createAsk(app, { userId: "owner", runId, kind: "suggestion", question: "", options: [{ label: "继续" }] });
       expect(JSON.stringify(askCard(app, next, { mention: "ou_owner" }))).not.toContain("<at");
       // A card with no question text still names its person.
-      const bare = createAsk(app, { runId, kind: "approval", question: "", tool: "forget", args: {} });
+      const bare = createAsk(app, { userId: "owner", runId, kind: "approval", question: "", tool: "forget", args: {} });
       expect((askCard(app, bare, { mention: "ou_owner" }).body as { elements: any[] }).elements[0]).toEqual({ tag: "markdown", content: "<at id=ou_owner></at>" });
     } finally { app.db.close(); }
   });
@@ -352,7 +352,7 @@ describe("asking the owner", () => {
       started = true;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
     });
-    const q = createAsk(app, { runId, question: "执行？", options: [{ label: "执行" }], context: { handler: "blocking-test" } });
+    const q = createAsk(app, { userId: "owner", runId, question: "执行？", options: [{ label: "执行" }], context: { handler: "blocking-test" } });
     await handleAskAction(app, "ci", q.id, { name: "opt_0" }, "owner");
     expect(started).toBe(false);
     expect(getAsk(app, q.id).status).toBe("answered");
@@ -366,7 +366,7 @@ describe("asking the owner", () => {
       await new Promise((ok) => setTimeout(ok, ANSWER_WAIT_MS + 800));
       finished = true;
     });
-    const q = createAsk(app, { runId, question: "确认并推送？", options: [{ label: "确认并推送" }], context: { handler: "slow-test" } });
+    const q = createAsk(app, { userId: "owner", runId, question: "确认并推送？", options: [{ label: "确认并推送" }], context: { handler: "slow-test" } });
     const started = Date.now();
     const r = await handleAskAction(app, "ci", q.id, { name: "opt_0" }, "owner");
     expect(Date.now() - started).toBeLessThan(ANSWER_WAIT_MS + 500);
@@ -382,7 +382,7 @@ describe("an answer to a background run that already ended", () => {
     const app = testApp();
     const runId = "r_bg_asker";
     run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "agent", "personal", "done", "推进", JSON.stringify({ spec: "assistant", task: "推进这件事", listenAssist: "ctx_x" }), new Date().toISOString());
-    const ask = createAsk(app, { runId, question: "前端的 5 条先交给 AI 改吗？", options: [{ label: "改" }, { label: "先不" }] });
+    const ask = createAsk(app, { userId: "owner", runId, question: "前端的 5 条先交给 AI 改吗？", options: [{ label: "改" }, { label: "先不" }] });
     await answerAsk(app, ask.id, { choice: 0, by: "owner" });
     await settleAsks(app, runId);
     const next = all<{ input: string }>(app.db, "select input from runs where kind = 'agent' and id != ?", runId).map((r) => JSON.parse(r.input));
@@ -397,7 +397,7 @@ describe("an answer to a background run that already ended", () => {
     const runId = "r_bg_ended";
     // Not an agent that can be started again (no profile to run as).
     run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "digest", "personal", "done", "整理", "{}", new Date().toISOString());
-    const ask = createAsk(app, { runId, question: "这批周报要不要并成一页？", options: [{ label: "并" }, { label: "不并" }] });
+    const ask = createAsk(app, { userId: "owner", runId, question: "这批周报要不要并成一页？", options: [{ label: "并" }, { label: "不并" }] });
     const done = await answerAsk(app, ask.id, { choice: 1, by: "owner" });
     expect(done.result).toContain("提问的任务已经结束");
     // The answered card carries it under the choice.

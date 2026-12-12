@@ -164,7 +164,7 @@ describe("助手的编码交办", () => {
     const { app, lead, task } = await setup(rounds);
     const scope = { spaces: ["personal"], denyTools: [], userId: "owner", lark: { chats: [] } };
     const id = queueSupervisedAgent(app, lead.id, { agent: "assistant", task: "核对说明", assistantScope: scope });
-    const ask = createWorkerAsk(app, { runId: id, question: "保留示例？" });
+    const ask = createWorkerAsk(app, { userId: "owner", runId: id, question: "保留示例？" });
     run(app.db, "update runs set status='done' where id=?", id);
     await answerWorkerQuestion(app, task.id, ask.id, "保留");
     const next = all<{ id: string }>(app.db, "select id from runs where kind='agent' and id!=?", id);
@@ -188,7 +188,7 @@ describe("助手的编码交办", () => {
     run(app.db, "update runs set status='done' where lane=?", lane);
     run(app.db, "update runs set status='running' where id=?", worker);
     await changeLongTask(app, task.id, { action: "pause" });
-    const ask = createWorkerAsk(app, { runId: worker, question: "是否保留原示例？" });
+    const ask = createWorkerAsk(app, { userId: "owner", runId: worker, question: "是否保留原示例？" });
     run(app.db, "update runs set status='done' where id=?", worker);
     onWorkRunSettled(app, getRun(app, worker));
     expect(queuedInLane(app, lane, "supervise")).toBeNull();
@@ -254,11 +254,11 @@ describe("助手的编码交办", () => {
   it("只处理本长任务的普通问题，助手答复返回工作者", async () => {
     const { app, task, delegate } = await setup();
     const worker = delegate();
-    const ask = createWorkerAsk(app, { runId: worker.id, question: "是否保留原示例？" });
+    const ask = createWorkerAsk(app, { userId: "owner", runId: worker.id, question: "是否保留原示例？" });
     expect(listAsks(app, { runId: worker.id })).toEqual([]);
     expect(getAsk(app, ask.id).shownAt).toBeNull();
     await expect(answerWorkerQuestion(app, "other", ask.id, "保留")).rejects.toThrow();
-    const approval = createAsk(app, { runId: worker.id, kind: "approval", question: "批准推送？" });
+    const approval = createAsk(app, { userId: "owner", runId: worker.id, kind: "approval", question: "批准推送？" });
     await expect(answerWorkerQuestion(app, task.id, approval.id, "批准")).rejects.toThrow();
     const waiting = waitForAnswer(app, ask.id, 2000);
     await answerWorkerQuestion(app, task.id, ask.id, "保留");

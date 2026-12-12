@@ -48,7 +48,7 @@ describe("ordering, editable tables", () => {
   it("a form too much for a card is only a link when there is a web address", () => {
     const app = testApp();
     app.config.webUrl = "https://omem.example.test";
-    const ask = createAsk(app, { runId: null, conversationId: null, question: "排个序", ui: { fields } });
+    const ask = createAsk(app, { userId: "owner", runId: null, conversationId: null, question: "排个序", ui: { fields } });
     const card = JSON.stringify(askCard(app, ask));
     expect(card).toContain("打开填写");
     expect(card).not.toContain("要填的");

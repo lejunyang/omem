@@ -187,7 +187,7 @@ describe("delegated coding chains", () => {
     const other = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
     const unrelated = createThread(app, { spaceId: "personal", channel: "cli", userId: "owner" });
     const caller = (conversationId: string) => ({ userId: "owner", app, runId: createRun(app, { userId: "owner", kind: "ask", title: "问答", input: { conversationId } }).id, role: "assistant", spaceId: "personal", spaces: null, tools: null, actor: "agent" as const });
-    const legacy = createAsk(app, { runId: code.id, question: "旧提问", context: { afterReply: true } });
+    const legacy = createAsk(app, { userId: "owner", runId: code.id, question: "旧提问", context: { afterReply: true } });
     expect((await callTool(caller(unrelated.id), "withdraw_ask", { ask_id: legacy.id })).isError).toBe(true);
     expect(followOwner(app, code.id, other.id, "owner")).toBe(true);
     const assistant = caller(other.id);

@@ -102,7 +102,7 @@ describe("coding seen from the requirement tree", () => {
     const [fa] = roundFindings(app, a.id, 1);
     const [fb, fb2] = roundFindings(app, b.id, 1);
     // Both reviews wait for the owner on the home page.
-    const card = (runId: string, handler: string) => createAsk(app, { runId, conversationId: null, question: "怎么继续？", options: [{ label: "按评审修改" }], context: { handler, codeRunId: runId } });
+    const card = (runId: string, handler: string) => createAsk(app, { userId: "owner", runId, conversationId: null, question: "怎么继续？", options: [{ label: "按评审修改" }], context: { handler, codeRunId: runId } });
     const cardA = card(a.id, "review-done"), cardB = card(b.id, "review-done"), retryB = card(b.id, "review-retry");
     // Without saying so, another review's finding is not this one's.
     await expect(startFix(app, a.id, { findingIds: [fa.id, fb.id] }, OWNER)).rejects.toThrow(/同一分支/);
@@ -138,9 +138,9 @@ describe("coding seen from the requirement tree", () => {
     const first = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "交办", input: { task: "x", repos: ["shop-api"] } });
     run(app.db, "update runs set status = 'done' where id = ?", first.id);
     const second = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "交办第 2 轮", input: { task: "y", repos: ["shop-api"], continueFrom: first.id, round: 2 } });
-    const old = createAsk(app, { runId: first.id, conversationId: null, question: "停下来了", context: { handler: "review-escalation", codeRunId: first.id } });
-    const current = createAsk(app, { runId: second.id, conversationId: null, question: "评审计划", context: { handler: "review-plan", codeRunId: second.id } });
-    const agentQuestion = createAsk(app, { runId: first.id, conversationId: null, question: "要改哪个文件？" });
+    const old = createAsk(app, { userId: "owner", runId: first.id, conversationId: null, question: "停下来了", context: { handler: "review-escalation", codeRunId: first.id } });
+    const current = createAsk(app, { userId: "owner", runId: second.id, conversationId: null, question: "评审计划", context: { handler: "review-plan", codeRunId: second.id } });
+    const agentQuestion = createAsk(app, { userId: "owner", runId: first.id, conversationId: null, question: "要改哪个文件？" });
     expect(sweepRoundAsks(app)).toBe(1);
     expect([old, current, agentQuestion].map((c) => getAsk(app, c.id).status)).toEqual(["cancelled", "pending", "pending"]);
     // Discarded: the latest round's card goes too.

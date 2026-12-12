@@ -31,9 +31,9 @@ describe("open asks lapse when nobody waits for them any more", () => {
       const t = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
       const ended = newRun(app, "done", { conversationId: t.id });
       const working = newRun(app, "running", { conversationId: t.id });
-      const old = createAsk(app, { runId: ended, question: "旧问题：周报发群里还是私聊？", options: [{ label: "群里" }, { label: "私聊" }] });
-      const host = createAsk(app, { runId: ended, question: "评审计划要确认吗？", options: [{ label: "确认" }], context: { handler: "review-plan" } });
-      const held = createAsk(app, { runId: working, question: "还在做的那一轮问的", options: [{ label: "好" }] });
+      const old = createAsk(app, { userId: "owner", runId: ended, question: "旧问题：周报发群里还是私聊？", options: [{ label: "群里" }, { label: "私聊" }] });
+      const host = createAsk(app, { userId: "owner", runId: ended, question: "评审计划要确认吗？", options: [{ label: "确认" }], context: { handler: "review-plan" } });
+      const held = createAsk(app, { userId: "owner", runId: working, question: "还在做的那一轮问的", options: [{ label: "好" }] });
       // The newest question takes the message as its answer; the older one of an ended run lapses.
       await receive(app, { userId: "owner", conversationId: t.id, text: "先不管周报了，帮我查一下退款单 A-1 的状态" });
       expect(getAsk(app, held.id).status).toBe("answered");
@@ -64,10 +64,10 @@ describe("open asks lapse when nobody waits for them any more", () => {
       expect(getAsk(app, id)).toMatchObject({ status: "cancelled", lapsed: "本人改成先查退款单" });
       expect((await callTool(ctx, "wait_answer", { ask_id: id, wait_seconds: 1 })).text).toContain("已失效：本人改成先查退款单");
       // Host decision cards cannot be withdrawn; nor can someone else's conversation's questions.
-      const host = createAsk(app, { runId, question: "确认计划？", options: [{ label: "确认" }], context: { handler: "review-plan" } });
+      const host = createAsk(app, { userId: "owner", runId, question: "确认计划？", options: [{ label: "确认" }], context: { handler: "review-plan" } });
       expect((await callTool(ctx, "withdraw_ask", { ask_id: host.id })).isError).toBe(true);
       const other = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-      const foreign = createAsk(app, { runId: newRun(app, "done", { conversationId: other.id }), question: "别处的问题" });
+      const foreign = createAsk(app, { userId: "owner", runId: newRun(app, "done", { conversationId: other.id }), question: "别处的问题" });
       expect((await callTool(ctx, "withdraw_ask", { ask_id: foreign.id })).isError).toBe(true);
     } finally { await close(app); }
   });
@@ -77,9 +77,9 @@ describe("open asks lapse when nobody waits for them any more", () => {
     try {
       const root = newRun(app, "done", { task: "改退款" }, "code");
       const round = newRun(app, "done", { task: "改退款", continueFrom: root }, "code");
-      const q = createAsk(app, { runId: round, conversationId: null, question: "旧订单按哪个口径？", options: [{ label: "旧" }] });
-      const deliver = createAsk(app, { runId: round, conversationId: null, question: "先推上去试？", options: [{ label: "推" }], context: { handler: "work-deliver", rootId: root } });
-      const task = createAsk(app, { runId: round, conversationId: null, question: "T1 怎么定？", options: [{ label: "做" }], context: { handler: "code-task", workId: root, seq: 1 } });
+      const q = createAsk(app, { userId: "owner", runId: round, conversationId: null, question: "旧订单按哪个口径？", options: [{ label: "旧" }] });
+      const deliver = createAsk(app, { userId: "owner", runId: round, conversationId: null, question: "先推上去试？", options: [{ label: "推" }], context: { handler: "work-deliver", rootId: root } });
+      const task = createAsk(app, { userId: "owner", runId: round, conversationId: null, question: "T1 怎么定？", options: [{ label: "做" }], context: { handler: "code-task", workId: root, seq: 1 } });
       // Still going on: nothing lapses, even the host's cards.
       expect(sweepStaleAsks(app).work).toBe(0);
       setRunOutput(app, root, { discardedAt: new Date().toISOString() });
@@ -96,7 +96,7 @@ describe("open asks lapse when nobody waits for them any more", () => {
     try {
       const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款单 A-1 跟进", kind: "todo" }, "user");
       const runId = newRun(app, "done", { itemId: item.id });
-      const q = createAsk(app, { runId, conversationId: null, question: "要不要通知客服？", options: [{ label: "要" }] });
+      const q = createAsk(app, { userId: "owner", runId, conversationId: null, question: "要不要通知客服？", options: [{ label: "要" }] });
       const n = notify(app, { title: "退款单 A-1 有新进展", entityId: item.id, sourceRefs: [] });
       upsertItem(app, item.id, { status: "done" }, "user");
       expect(getAsk(app, q.id)).toMatchObject({ status: "cancelled", lapsed: "它所属的事项已经关闭" });
@@ -109,8 +109,8 @@ describe("open asks lapse when nobody waits for them any more", () => {
     try {
       const t = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
       const ended = newRun(app, "done", { conversationId: t.id });
-      const passed = createAsk(app, { runId: ended, question: "发群里吗？", options: [{ label: "发" }] });
-      const relayed = createAsk(app, { runId: ended, question: "另一个问题", options: [{ label: "好" }] });
+      const passed = createAsk(app, { userId: "owner", runId: ended, question: "发群里吗？", options: [{ label: "发" }] });
+      const relayed = createAsk(app, { userId: "owner", runId: ended, question: "另一个问题", options: [{ label: "好" }] });
       // Only the owner's own later words count: an answer relayed as a message does not.
       const later = new Date(Date.now() + 1000).toISOString();
       addMessage(app, t.id, "user", "[回答] 本人回答了别的", null, { fromAsk: true });
@@ -123,10 +123,10 @@ describe("open asks lapse when nobody waits for them any more", () => {
       expect(getAsk(app, passed.id).status).toBe("cancelled");
       expect(getAsk(app, relayed.id).status).toBe("cancelled");
 
-      const quiet = createAsk(app, { runId: null, conversationId: null, question: "很久以前的批准", kind: "approval", tool: "lark_doc_update", args: {} });
-      const host = createAsk(app, { runId: null, conversationId: null, question: "规则要启用吗？", options: [{ label: "启用" }], context: { handler: "rule-enable" } });
+      const quiet = createAsk(app, { userId: "owner", runId: null, conversationId: null, question: "很久以前的批准", kind: "approval", tool: "lark_doc_update", args: {} });
+      const host = createAsk(app, { userId: "owner", runId: null, conversationId: null, question: "规则要启用吗？", options: [{ label: "启用" }], context: { handler: "rule-enable" } });
       // The host's own proposals nothing waits on (a 持续跟进 learned from one item, a card of steps) age out like a question.
-      const teach = createAsk(app, { runId: null, conversationId: null, question: "以后这类事我先照做到这一步，行吗？", options: [{ label: "可以" }], context: { handler: "situation-teach" } });
+      const teach = createAsk(app, { userId: "owner", runId: null, conversationId: null, question: "以后这类事我先照做到这一步，行吗？", options: [{ label: "可以" }], context: { handler: "situation-teach" } });
       const old = new Date(Date.now() - 8 * 86400_000).toISOString();
       run(app.db, "update asks set created_at = ? where id in (?, ?, ?)", old, quiet.id, host.id, teach.id);
       app.config.asks.staleDays = 0;
