@@ -4,6 +4,10 @@ function tests(module: string, ...names: string[]): [string, string][] {
   return names.map(name => [`test/${name}.test.ts`, `test/${module}/${name}.test.ts`]);
 }
 
+function sources(from: string, to: string, ...names: string[]): [string, string][] {
+  return names.map(name => [`src/${from}/${name}.ts`, `src/${to}/${name}.ts`]);
+}
+
 export const batches: Record<string, [string, string][]> = {
   memory: [
     ["src/memory/", "src/context/memory/"],
@@ -52,5 +56,19 @@ export const batches: Record<string, [string, string][]> = {
     ["src/agents/profile-jobs.ts", "src/context/profiles/profile-jobs.ts"],
     ["src/agents/profiles.ts", "src/context/profiles/profiles.ts"],
     ...tests("context/profiles", "profiles"),
+  ],
+  uidesign: [
+    ["src/uidesign/", "src/loops/uidesign/"],
+    ["src/uidesign/http.ts", "src/loops/uidesign/http/spec.ts"],
+    ...["briefs", "checks", "comments", "compare", "fix", "protos", "stats", "walk"].map(
+      (name): [string, string] => [`src/uidesign/${name}-http.ts`, `src/loops/uidesign/http/${name}.ts`]),
+    ...["browser", "server", "store", "to-layers"].map(
+      (name): [string, string] => [`src/uidesign/probe-${name}.ts`, `src/loops/uidesign/probe/${name}.ts`]),
+    ["src/uidesign/protos.ts", "src/loops/uidesign/protos/index.ts"],
+    ...sources("uidesign", "loops/uidesign/protos", "proto-args", "repo-proto", "playground", "promote"),
+    ...tests("loops/uidesign", "uidesign-briefs", "uidesign-checks", "uidesign-comments", "uidesign-compare-wire",
+      "uidesign-compare", "uidesign-fix", "uidesign-lint-cli", "uidesign-lint", "uidesign-page-rules",
+      "uidesign-playground", "uidesign-preview-mock", "uidesign-probe", "uidesign-promote", "uidesign-protos",
+      "uidesign-spec-scopes", "uidesign-spec", "uidesign-stats", "uidesign-tweak", "uidesign-walk"),
   ],
 };

@@ -1,4 +1,4 @@
-import { collectProbe, type CollectOptions, type CollectResult } from "../../../src/uidesign/probe/collect.ts";
+import { collectProbe, type CollectOptions, type CollectResult } from "../../../src/loops/uidesign/probe/collect.ts";
 
 /**
  * 页面快照（omem 的界面设计检查，仓库 docs/v2/ui-design.md §8.3）：把页面读成带计算样式的节点树。

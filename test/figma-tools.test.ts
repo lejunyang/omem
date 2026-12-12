@@ -13,7 +13,7 @@ import { componentCatalog } from "../plugins/figma/components.ts";
 import { fileKey, nodeId } from "../plugins/figma/api.ts";
 import { figmaColor, figmaToProbe, fitProbes, type FigmaNode } from "../plugins/figma/probe.ts";
 import { numberKind, variablesToTokens } from "../plugins/figma/tokens.ts";
-import type { Probe, ProbeNode } from "../src/uidesign/types.ts";
+import type { Probe, ProbeNode } from "../src/loops/uidesign/types.ts";
 import { testApp } from "./helpers.ts";
 
 /**

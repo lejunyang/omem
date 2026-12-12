@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { all, run } from "../src/core/db.ts";
 import { createApiToken, createUser } from "../src/core/users.ts";
 import { startServer } from "../src/server/http.ts";
-import { figmaPluginChannel } from "../src/uidesign/figma-plugin/channel.ts";
-import { PAIR_MISSES_PER_MINUTE } from "../src/uidesign/figma-plugin/http.ts";
-import { createPairingCode, listPairings, pairingForToken, redeemPairingCode, revokePairing } from "../src/uidesign/figma-plugin/pairing.ts";
+import { figmaPluginChannel } from "../src/loops/uidesign/figma-plugin/channel.ts";
+import { PAIR_MISSES_PER_MINUTE } from "../src/loops/uidesign/figma-plugin/http.ts";
+import { createPairingCode, listPairings, pairingForToken, redeemPairingCode, revokePairing } from "../src/loops/uidesign/figma-plugin/pairing.ts";
 import { testApp } from "./helpers.ts";
 
 afterEach(() => vi.useRealTimers());

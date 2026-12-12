@@ -83,7 +83,6 @@ const RULES: [Layer, string, string][] = [
   ["loops", "rules", "rules/"],
   ["loops", "situations", "situations/"],
   ["loops", "mentions", "mentions/"],
-  ["loops", "uidesign", "uidesign/"],
   ["loops", "improve", "evals/"],
   ["adapters", "web-search", "web/"],
   ["adapters", "remote", "remote/ browser/"],

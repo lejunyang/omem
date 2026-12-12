@@ -4,7 +4,7 @@
  * from, what a proposal would change, findings grouped by rule, who may press which button, preview
  * links for a scene. Nothing here talks to the server.
  */
-import type { ComponentEntry, Finding, Pattern, RuleException, RuleSetting, Spec, Tokens } from "../../../src/uidesign/types";
+import type { ComponentEntry, Finding, Pattern, RuleException, RuleSetting, Spec, Tokens } from "../../../src/loops/uidesign/types";
 import type { ChangeBlock, ChangeFile } from "../components/ChangeBlocks.vue";
 
 export type { ComponentEntry, Pattern, RuleException, RuleSetting, Spec, Tokens };
