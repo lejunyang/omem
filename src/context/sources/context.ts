@@ -12,7 +12,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       injections: [{ id: "sources.task", slot: "task", order: 0, condition: { predicate: "sources.taskProvided" } }],
     },
     write: {
-      tools: ["import_url", "save_note", "write_file", "move_file", "describe_source", "classify_source", "set_source_attention", "annotate_source", "review_notes", "record_findings", "revise_source_finding"],
+      tools: ["import_url", "save_note", "write_file", "move_file", "describe_source", "classify_source", "set_source_attention", "annotate_source", "review_notes", "record_findings", "revise_source_finding", "lark_wiki_crawl", "peer_read"],
     },
     origin: { refs: ["src:<id>#Lx-Ly"], reader: "readSource" },
     version: ["latest", "append"],
