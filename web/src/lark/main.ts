@@ -12,7 +12,7 @@ import LarkApp from "./LarkApp.vue";
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: "/ui/:id", component: () => import("../views/UiItem.vue") },
+    { path: "/ui/:id", component: () => import("../modules/asks/views/UiItem.vue") },
     { path: "/:rest(.*)*", component: () => import("./LarkHome.vue") },
   ],
 });

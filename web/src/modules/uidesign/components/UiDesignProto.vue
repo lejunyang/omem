@@ -9,13 +9,13 @@ import {
   type ProtoDetail, type ProtoScene, type ProtoVersion, type UiCheck,
 } from "../lib/uidesign";
 import { relTime, state, toast } from "../../../store";
-import Icon from "../../../components/Icon.vue";
-import Markdown from "../../../components/Markdown.vue";
-import MonoLine from "../../../components/MonoLine.vue";
-import RichText from "../../../components/RichText.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Markdown from "../../../ui/Markdown.vue";
+import MonoLine from "../../../ui/MonoLine.vue";
+import RichText from "../../../ui/RichText.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import UiDesignComments from "./UiDesignComments.vue";
-import UiSegmented from "../../../components/UiSegmented.vue";
+import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
  * One prototype (docs/v2/ui-design.md §6, §7): where it stands and its four completion stages, the

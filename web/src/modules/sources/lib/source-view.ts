@@ -1,11 +1,11 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { get, post, type Source } from "../../../api";
-import { readsAsDocument } from "../../../lib/sources";
+import { readsAsDocument } from "./sources";
 import { citedDocumentParts } from "../../../lib/cited-document";
 import { promptDialog } from "../../../lib/dialog";
-import type { SourceNote } from "../../../components/SourceAttention.vue";
-import { chatIdOf } from "../../../lib/findings";
-import { sourceDisplay, type Lines } from "../../../lib/source-display";
+import type { SourceNote } from "../components/SourceAttention.vue";
+import { chatIdOf } from "../../profiles/lib/findings";
+import { sourceDisplay, type Lines } from "./source-display";
 import { fmtTime, toast } from "../../../store";
 import type { Ref, ComputedRef } from "vue";
 import type { Router, RouteLocationNormalizedLoaded } from "vue-router";

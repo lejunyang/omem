@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Marked } from "marked";
-import { findingMarkdown } from "../web/src/lib/findingText.ts";
+import { findingMarkdown } from "../web/src/modules/profiles/lib/findingText.ts";
 
 const detail = [
   "**现在的实现**",

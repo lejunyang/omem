@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import CaptureDialog from "./components/CaptureDialog.vue";
-import CitationDrawer from "./components/CitationDrawer.vue";
-import CommandPalette from "./components/CommandPalette.vue";
-import DialogHost from "./components/DialogHost.vue";
-import ImagePreview from "./components/ImagePreview.vue";
-import Skeleton from "./components/Skeleton.vue";
-import UiSelect from "./components/UiSelect.vue";
-import Icon from "./components/Icon.vue";
+import CaptureDialog from "./modules/intake/components/CaptureDialog.vue";
+import CitationDrawer from "./ui/citations/CitationDrawer.vue";
+import CommandPalette from "./ui/CommandPalette.vue";
+import DialogHost from "./ui/DialogHost.vue";
+import ImagePreview from "./ui/ImagePreview.vue";
+import Skeleton from "./ui/Skeleton.vue";
+import UiSelect from "./ui/UiSelect.vue";
+import Icon from "./ui/Icon.vue";
 import { get, setLiveEvents } from "./api";
 import { loadSpaces, refreshUnread, state } from "./store";
-import { spaceOptions } from "./lib/spaces";
+import { spaceOptions } from "./modules/spaces/lib/spaces";
 import { capAnywhere, hasCap, hasPerm, moduleOn, settingsAnywhere, settingsArea } from "./lib/caps";
 import { preloadRoute, preloadWhenIdle } from "./preload";
 import { activeModules, withModuleNav } from "./modules";

@@ -3,7 +3,7 @@ import { onMounted, ref } from "vue";
 import { del, get, post } from "../../../api";
 import { confirmDialog } from "../../../lib/dialog";
 import { fmtTime, toast } from "../../../store";
-import MonoLine from "../../../components/MonoLine.vue";
+import MonoLine from "../../../ui/MonoLine.vue";
 
 /**
  * 账号页 → Figma 插件 (src/loops/uidesign/figma-plugin/): make a pairing code to paste into omem's Figma

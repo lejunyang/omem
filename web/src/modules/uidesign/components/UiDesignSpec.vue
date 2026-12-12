@@ -8,13 +8,13 @@ import {
   type ComponentEntry, type Pattern, type RawSpec, type SpecDetail, type SpecProposal, type SpecUse, type UdSettings,
 } from "../lib/uidesign";
 import { state } from "../../../store";
-import Icon from "../../../components/Icon.vue";
-import Markdown from "../../../components/Markdown.vue";
-import SideSheet from "../../../components/SideSheet.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Markdown from "../../../ui/Markdown.vue";
+import SideSheet from "../../../ui/SideSheet.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import UiDesignProposals from "./UiDesignProposals.vue";
 import UiDesignSpecFiles from "./UiDesignSpecFiles.vue";
-import UiSegmented from "../../../components/UiSegmented.vue";
+import UiSegmented from "../../../ui/UiSegmented.vue";
 
 /**
  * One design spec (docs/v2/ui-design.md §4) as merged with what it extends: its tokens, components and

@@ -2,19 +2,19 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get, onServerEvent, onServerResync, post } from "../../../api";
-import Icon from "../../../components/Icon.vue";
-import Markdown from "../../../components/Markdown.vue";
-import ItemStudy from "../../../components/ItemStudy.vue";
-import RunArtifacts from "../../../components/RunArtifacts.vue";
-import ShotGrid from "../../../components/ShotGrid.vue";
-import Skeleton from "../../../components/Skeleton.vue";
+import Icon from "../../../ui/Icon.vue";
+import Markdown from "../../../ui/Markdown.vue";
+import ItemStudy from "../../studies/components/ItemStudy.vue";
+import RunArtifacts from "../../runs/components/RunArtifacts.vue";
+import ShotGrid from "../../../ui/ShotGrid.vue";
+import Skeleton from "../../../ui/Skeleton.vue";
 import FlowWaiting from "../components/FlowWaiting.vue";
 import FlowStagePlugin from "../components/FlowStagePlugin.vue";
-import type { Material } from "../../../components/ItemMaterials.vue";
+import type { Material } from "../../items/components/ItemMaterials.vue";
 import { evidenceLink, evidenceWord, heldBy, ownerTurn, stageColour, stageWords, stateWord, testWords, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
 import { refAction } from "../../../lib/refs";
 import { landing } from "../lib/flow-hooks";
-import { landOn } from "../../../lib/landing";
+import { landOn } from "../../coding/lib/landing";
 import { fmtTime, openCitation, relTime, state } from "../../../store";
 
 /**

@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { branchWorktree, settleRound } from "../src/agents/code-branch.ts";
 import { codeFolders, codeRunsAt, discardCodeRun, runCodeTask, worktreesOf } from "../src/agents/code.ts";
 import { queueStandaloneFix } from "../src/agents/review-fix.ts";
-import { ideUrl } from "../web/src/lib/ide.ts";
+import { ideUrl } from "../web/src/modules/coding/lib/ide.ts";
 import { createRun, getRun, setRunOutput } from "../src/agents/runs.ts";
 import { leaseWorkspace, listWorkspaces, managedSlot, MAX_POOL, releaseWorkspace, setupCommandFor, setupDone, setupKey, workDirOf } from "../src/agents/workspaces.ts";
 import { run as sql } from "../src/core/db.ts";

@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import type { Space } from "../../../api";
 import { state } from "../../../store";
-import { nestedSpaces } from "../../../lib/spaces";
+import { nestedSpaces } from "./spaces";
 
 export function useSpaceList() {
   // ---- the list ----

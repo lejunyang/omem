@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ownerCalled, ownerWord } from "../web/src/lib/owner-name.ts";
-import { kindAllowed, type Outlet } from "../web/src/lib/outlets.ts";
-import { toolOptions } from "../web/src/lib/cloud-tools.ts";
-import { runName } from "../web/src/lib/run-titles.ts";
-import { httpPlaces } from "../web/src/lib/rule-places.ts";
-import { originText } from "../web/src/lib/work.ts";
+import { kindAllowed, type Outlet } from "../web/src/modules/asks/lib/outlets.ts";
+import { toolOptions } from "../web/src/modules/agent/lib/security/cloud-tools.ts";
+import { runName } from "../web/src/modules/runs/lib/run-titles.ts";
+import { httpPlaces } from "../web/src/modules/settings/lib/rule-places.ts";
+import { originText } from "../web/src/modules/work/lib/work.ts";
 
 describe("the fields the server now sends", () => {
   it("names the owner from /api/me, “主人” without it, and “你” to the owner", () => {

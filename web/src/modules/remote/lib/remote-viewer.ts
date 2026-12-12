@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { post } from "../../../api";
 import { toast } from "../../../store";
-import type { RemoteGrant } from "../../../lib/remote-grants";
+import type { RemoteGrant } from "./remote-grants";
 import type { Ref } from "vue";
 
 /**

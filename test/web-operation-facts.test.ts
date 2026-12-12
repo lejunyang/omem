@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countFacts, decidedText, factActions, filterFacts, pluginLabel, readWarning, sortFacts, usageText, writeVerb, type OperationFact } from "../web/src/lib/operation-facts.ts";
+import { countFacts, decidedText, factActions, filterFacts, pluginLabel, readWarning, sortFacts, usageText, writeVerb, type OperationFact } from "../web/src/modules/settings/lib/operation-facts.ts";
 
 const fact = (op: string, effect: OperationFact["effect"], extra: Partial<OperationFact> = {}): OperationFact => ({
   plugin: "acmeauth:demo", op, effect, label: null, why: null, source: effect ? "card" : null, seen: 1, last_seen_at: null, hits: 0, last_hit_at: null,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from "vue";
-import Icon from "../../../components/Icon.vue";
+import Icon from "../../../ui/Icon.vue";
 import { loadPairDisplay, pairDisplay, pairIcon, pairLine, pairLineShown, pairLink, pairParts, type PairMetaAll } from "../lib/pairing";
 
 /**

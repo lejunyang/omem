@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   blockTone, compact, decisionText, doneCount, missingText, readProgress, orderTasks, outputHref, outputLabel, runIdsOf, taskHref,
   taskTone, usageText, waitLabel, whoLabel, type ProgressTask, type ProgressView,
-} from "../web/src/lib/progress.ts";
+} from "../web/src/modules/runs/lib/progress.ts";
 
 const usage = (input = 0, output = 0, runs = 1, missing = 0) => ({ input, output, runs, missing });
 const task = (id: string, state: ProgressTask["state"], extra: Partial<ProgressTask> = {}): ProgressTask =>

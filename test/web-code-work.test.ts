@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { artifactClass, classCounts, splitArtifacts } from "../web/src/lib/artifacts.ts";
-import { fileGroups, reqPoints } from "../web/src/lib/designs.ts";
-import { roundSegments, spanText, taskList } from "../web/src/lib/round-phases.ts";
+import { artifactClass, classCounts, splitArtifacts } from "../web/src/modules/runs/lib/artifacts.ts";
+import { fileGroups, reqPoints } from "../web/src/modules/designs/lib/designs.ts";
+import { roundSegments, spanText, taskList } from "../web/src/modules/coding/lib/round-phases.ts";
 
 describe("the coding work page (web/src/lib)", () => {
   it("tells artifacts worth opening from logs, scripts and data by kind and extension", () => {
@@ -79,7 +79,7 @@ describe("the coding work page (web/src/lib)", () => {
 });
 
 describe("a stage review's checks (web/src/lib/reviews.ts)", async () => {
-  const { checkRows } = await import("../web/src/lib/review-checks.ts");
+  const { checkRows } = await import("../web/src/modules/coding/lib/review-checks.ts");
   it("shows each planned check as queued, running or its result", () => {
     const review = (check_name: string, verdict: "approved" | "changes_requested", n: number) => ({ id: check_name, round: 9, check_name, verdict, summary: "", profile_id: "codex", model: "gpt-6.2-sol", effort: null, created_at: "", findings: Array.from({ length: n }, (_, i) => ({ id: i, severity: "minor", state: "open" })), change_points: [] }) as never;
     const plan = { tier: "ai", tierName: "按改动定", checks: ["review-simplify", "review-business", "reviewer"], reasons: [] };

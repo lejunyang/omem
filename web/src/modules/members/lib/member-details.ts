@@ -1,9 +1,9 @@
 import { computed, nextTick, ref, watch } from "vue";
-import type { Routine } from "../../../lib/routine";
+import type { Routine } from "../../work/lib/routine";
 import { get } from "../../../api";
 import { fmtTime, state } from "../../../store";
 import { hasCap } from "../../../lib/caps";
-import type { Capability, MemberCapsData } from "../../../components/MemberCaps.vue";
+import type { Capability, MemberCapsData } from "../components/MemberCaps.vue";
 import type { Ref, ComputedRef } from "vue";
 
 type Identity = { channel: string; externalId: string; kind: "login" | "alias"; display: string; provider: string };

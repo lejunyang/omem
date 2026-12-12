@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { post } from "../api";
-import Skeleton from "../components/Skeleton.vue";
-import UiCheckbox from "../components/UiCheckbox.vue";
-import UiSegmented from "../components/UiSegmented.vue";
+import Skeleton from "../ui/Skeleton.vue";
+import UiCheckbox from "../ui/UiCheckbox.vue";
+import UiSegmented from "../ui/UiSegmented.vue";
 
 /**
  * Feishu's message action (docs/v2/lark-message-action.md): opened from “更多 → omem” on picked

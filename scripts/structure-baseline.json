@@ -13,10 +13,7 @@
     "src/rules": 27,
     "src/search": 43,
     "src/sources": 42,
-    "test": 720,
-    "web/src/components": 238,
-    "web/src/lib": 81,
-    "web/src/views": 33
+    "test": 720
   },
   "files": {},
   "owner": {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shouldLoadMore } from "../web/src/lib/sources.ts";
+import { shouldLoadMore } from "../web/src/modules/sources/lib/sources.ts";
 
 describe("web/src/lib/sources shouldLoadMore", () => {
   const base = { paged: true, loading: false, loaded: 200, total: 1000, distance: 100 };
