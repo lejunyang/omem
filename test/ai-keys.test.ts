@@ -133,9 +133,15 @@ describe("API-key providers", () => {
     expect(keyedHome(withKeyedUser(ep, "u/1", "owner"))!.dir).toBe(memberEnv.CODEX_HOME);
     expect(keyEnv(withKeyedUser(ep, "owner", "owner")).CODEX_HOME).toBe(env.CODEX_HOME);
     // A CODEX_HOME of the profile's own elsewhere is not taken over (omem would write its config.toml there).
-    expect(keyedHome({ ...ep, env: { ...ep.env, CODEX_HOME: join(home, "mine") } })!.dir).toBe(env.CODEX_HOME);
+    const root = join(home, "agents", "keyed-users");
+    for (const CODEX_HOME of [join(home, "mine"), root, join(root + "-backup", "u_1", "codex@ark"), root + "/../mine"]) {
+      expect(keyedHome({ ...ep, env: { ...ep.env, CODEX_HOME } })!.dir).toBe(env.CODEX_HOME);
+    }
     // Claude Code likewise: its own config directory, WebFetch without the domain check on api.anthropic.com.
-    const claudeEnv = keyEnv(keyedProfiles(withProviders([{ ...pr, models: ["ep-9"] }])).find((p) => p.id === "claude@ark")!);
+    const claude = keyedProfiles(withProviders([{ ...pr, models: ["ep-9"] }])).find((p) => p.id === "claude@ark")!;
+    const claudeEnv = keyEnv(claude);
+    expect(keyEnv(withKeyedUser(claude, "u/1", "owner")).CLAUDE_CONFIG_DIR).toBe(join(root, "u_1", "claude@ark"));
+    expect(claudeEnv.CLAUDE_CONFIG_DIR).toBe(join(home, "agents", "keyed", "claude@ark"));
     expect(JSON.parse(readFileSync(join(claudeEnv.CLAUDE_CONFIG_DIR, "settings.json"), "utf8"))).toEqual({ skipWebFetchPreflight: true });
   });
 

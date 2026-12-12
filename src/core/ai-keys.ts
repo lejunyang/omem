@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { AgentProfile, Config } from "./config.ts";
 import { keyedModelEnv, omemHome, useListedModels } from "./config.ts";
 import { relayToken } from "./ai-relay-addr.ts";
@@ -104,8 +104,9 @@ export function keyedHome(profile: Pick<AgentProfile, "id"> & Partial<Pick<Agent
   if (!profile.keyModels || !profile.keyVars?.length || !(codex || /^claude/.test(profile.id))) return null;
   const name = codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
   const set = profile.env?.[name];
-  const member = set && resolve(set).startsWith(membersRoot() + "/") ? resolve(set) : undefined;
-  return { name, dir: member ?? join(keyHome ?? omemHome(), "agents", "keyed", safeName(profile.id)) };
+  const dir = set && resolve(set);
+  if (dir && dir.startsWith(membersRoot() + sep)) return { name, dir };
+  return { name, dir: join(keyHome ?? omemHome(), "agents", "keyed", safeName(profile.id)) };
 }
 
 /** The profile as a member's run launches it: a keyed Codex / Claude Code with their own config directory. */

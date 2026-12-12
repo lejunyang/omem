@@ -3515,6 +3515,7 @@ TraeX 与其他 ACP 的清理补验：
 | API key 页添加“火山方舟”的 key（地址留空或填 `…/api/v3`），勾 Codex 和 Claude Code，填接入点 ID，点“检查” | Claude Code 后端直接出现（Anthropic 格式地址按 `…/api/compatible`），检查写“模型 … 可以调用”；以前按 OpenAI 兼容添加的方舟 key 那一行有“改成火山方舟” | 测试覆盖，真机待验 |
 | 方舟 key 填两个接入点 ID 点“检查”，再到通用页看 `codex@<编号>` 的模型下拉，让它跑一次后看运行记录 | API key 页每个接入点显示背后的模型名（接入点 ID 小字跟在后面）并标“能看图片、视频”；下拉和运行记录显示模型名，不显示 `ep-…` |
 | 用代理记录 `codex@<编号>` 在只读 / 可写 / 完全访问下各跑一次的出网连接 | 只有 omem 转发地址；没有 github.com、chatgpt.com；数据目录有 `agents/keyed/codex@<编号>/config.toml` |
+| 在 Windows 和 Linux 上运行 `test/ai-keys.test.ts`，检查本人和成员的 API key 后端目录 | 本人用 `agents/keyed/`，成员用 `agents/keyed-users/<成员>/`。成员根目录、同名前缀的相邻目录和经 `..` 离开的路径都不算成员目录。 |
 | 进 omem 沙箱的一轮（本人的对话、成员的对话）用 `codex@<编号>` 问一句 | 能正常回答，不报 `CODEX_HOME … does not exist` 或 `Missing environment variable: OMEM_AI_KEY`；本人的运行用 `agents/keyed/codex@<编号>`，成员的运行用 `agents/keyed-users/<成员>/codex@<编号>`，成员那一轮的沙箱里看不到本人那份目录 | 测试 |
 | 让 `claude@<编号>`（方舟）用 WebSearch 搜一个问题、用 WebFetch 读一个网页，同时用代理记录出网连接 | 两个工具都返回结果；连接只有转发地址和目标网页，没有 api.anthropic.com；不出现“Classifier unavailable” |
 | 后端模型的列表写着只读文字时给它发一张图片 | Agent 直接说这个模型看不了图，不调用图片工具 |
