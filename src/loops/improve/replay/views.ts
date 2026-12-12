@@ -143,6 +143,13 @@ export function replayDreamText(app: App, memoryIds: string[]) {
   return parts.join("\n\n");
 }
 
+/** A comparison can quote any of the original, baseline or trial answers. */
+export function canReadReplay(app: App, viewer: RunAudience | undefined,
+  r: Pick<ReplayRow, "task_run_id" | "base_run_id" | "baseline_run_id" | "arm_run_id">) {
+  return !viewer || [r.base_run_id, r.task_run_id, r.baseline_run_id, r.arm_run_id]
+    .every(id => !id || canAccessRun(app, viewer.userId, id, "runs.view", viewer));
+}
+
 /** What the coach is told about a profile's replays (its runs that were replayed, the last 28 days). */
 export function replayCoachText(app: App, profile: string, viewer?: RunAudience) {
   const since = new Date(Date.now() - 28 * 86400_000).toISOString();
@@ -151,8 +158,7 @@ export function replayCoachText(app: App, profile: string, viewer?: RunAudience)
     `select r.* from replays r join runs b on b.id = r.base_run_id where r.at > ? and r.verdict in ('win', 'loss', 'tie') and (${profile === "assistant" ? "b.kind = 'ask'" : "b.kind = 'agent' and json_extract(b.input, '$.spec') = ?"}) order by r.at desc limit 20`,
     since,
     ...(profile === "assistant" ? [] : [profile]),
-  ).filter(r => !viewer || [r.base_run_id, r.task_run_id, r.baseline_run_id, r.arm_run_id]
-    .every(id => !id || canAccessRun(app, viewer.userId, id, "runs.view", viewer)));
+  ).filter(r => canReadReplay(app, viewer, r));
   if (!rows.length) return "";
   return rows.map((r) => {
     const v = toView(app, r);

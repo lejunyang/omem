@@ -36,6 +36,34 @@ function setup() {
   return { app, offer, card, state };
 }
 
+it("进化操作也核对提议的原名单和当前权限，管理者拿不到主人的历史", async () => {
+  const { app, offer, card, state } = setup();
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    const id = offer();
+    const ask = card();
+    const auth = (user: string) => ({ authorization: "Bearer " + createApiToken(app, user) });
+    const url = "/api/evolution/proposal:" + id;
+    const post = (user: string, action = "adopt") => server.inject({
+      method: "POST", url: url + "/" + action, headers: auth(user), payload: { by: "lead", userId: "owner", to: "*" },
+    });
+    expect((await server.inject({ url, headers: auth("lead") })).statusCode).toBe(403);
+    expect((await post("editor")).statusCode).toBe(403);
+    expect((await post("owner")).statusCode).toBe(403);
+    expect((await post("lead", "undo")).statusCode).toBe(403);
+    removeMember(app, "shop", "lead");
+    expect((await post("lead")).statusCode).toBe(403);
+    addMember(app, "shop", "editor", "manager");
+    expect((await post("editor")).statusCode).toBe(403);
+    expect(state(id)).toMatchObject({ status: "pending" });
+    addMember(app, "shop", "lead", "manager");
+    expect((await post("lead")).statusCode).toBe(200);
+    expect(state(id)).toEqual({ status: "applied", resolved_by: "lead" });
+    expect(getAsk(app, ask.id).status).not.toBe("pending");
+    expect(spaceSkillNames(getSpace(app, "shop").settings)).toContain(skill.name);
+  } finally { await server.close(); }
+});
+
 it("三人团队只靠空间管理者采纳，提议只带确认过的版本，提议人单独收到结果", async () => {
   const { app, card, state } = setup();
   const server = await startServer(app, { port: 0, quiet: true });

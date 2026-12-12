@@ -70,6 +70,18 @@ export const OWNER_WORDS = `m.role='user' and coalesce(json_extract(m.meta,'$.us
   and json_extract(m.meta,'$.command') is null and json_extract(m.meta,'$.agentReport') is null and json_extract(m.meta,'$.codeResult') is null and json_extract(m.meta,'$.itemStepApproval') is null
   and json_extract(m.meta,'$.fromAsk') is null and json_extract(m.meta,'$.submission') is null`;
 
+/** Only the speaker's own words may authorize an edit or count as their correction. */
+export function conversationUserMessages(app: App, userId: string, conversationId: string,
+  pick: { id: string } | { since: string; before: string; limit: number },
+) {
+  const at = "id" in pick ? "m.id=?" : "m.created_at>=? and m.created_at<?";
+  const args = "id" in pick ? [pick.id, 1] : [pick.since, pick.before, pick.limit];
+  return all<{ id: string; text: string; created_at: string }>(app.db,
+    `select m.id, m.text, m.created_at from messages m join conversations c on c.id=m.conversation_id
+      where c.user_id=? and m.conversation_id=? and ${at} and ${OWNER_WORDS} order by m.created_at limit ?`,
+    userId, conversationId, ...args);
+}
+
 export function recentUserMessages(app: App, userId: string, since: string, limit: number) {
   return all<{ id: string; conversation_id: string; text: string; created_at: string }>(
     app.db,

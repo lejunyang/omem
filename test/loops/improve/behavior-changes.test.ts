@@ -17,11 +17,11 @@ import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-a
 import { registerLarkAsks } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { findRule, saveRule } from "../../../src/loops/rules/store.ts";
-import { behaviorChangeView, recentChanges, settleOldChanges, skillMarks } from "../../../src/loops/improve/behavior-changes.ts";
+import { behaviorChangeView, ownerPresent, ownerSaid, recentChanges, settleOldChanges, skillMarks } from "../../../src/loops/improve/behavior-changes.ts";
 import { adoptDraftSkills, adoptPendingReviewSkills, applyProposal, createProposal } from "../../../src/kernel/proposals/proposals.ts";
 import { pendingActions, pendingProfileProposals } from "../../../src/context/items/pending.ts";
 import { all, run } from "../../../src/core/db.ts";
-import { createApiToken, createUser } from "../../../src/core/users.ts";
+import { createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -39,6 +39,38 @@ describe("Agent behavior changes", () => {
     expect(result.isError, result.text).toBe(false);
     return result.text;
   };
+
+  it("核对原发起人、受益人、会话和发言人，代办不能冒用本人的原话", () => {
+    const member = createUser(app, { id: "member", name: "成员" }).id;
+    const chat = (userId: string) => createThread(app, { userId, channel: "web", spaceId: personalSpaceId(userId) });
+    const own = chat("owner"), theirs = chat(member);
+    const text = "把技能 project-a 改成先核对再写结论";
+    const turn = (thread = own, meta: Record<string, unknown> = {}) => ctxFor({
+      conversationId: thread.id, messageIds: [addMessage(app, thread.id, "user", text, null, meta)],
+    }).runId!;
+    const match = (id: string, expected = false) => {
+      expect(ownerPresent(app, id)).toBe(expected);
+      expect(ownerSaid(app, id, text)).toBe(expected);
+    };
+    match(turn(), true);
+    match(turn(theirs));
+    match(turn(own, { userId: member }));
+    match(turn(own, { agentReport: true }));
+    match(turn(own, { command: true }));
+    const delegated = turn();
+    run(app.db, "update runs set beneficiary_id=? where id=?", member, delegated);
+    match(delegated);
+    const child = turn();
+    const parent = createRun(app, { userId: member, kind: "ask", title: "成员的会话" });
+    run(app.db, "update runs set user_id=null, beneficiary_id=null, parent_id=? where id=?", parent.id, child);
+    match(child);
+    const triggered = turn();
+    run(app.db, "update runs set trigger=? where id=?", JSON.stringify({ via: "chat", by: { key: "user:member" } }), triggered);
+    match(triggered);
+    const wake = turn();
+    run(app.db, "update runs set trigger=? where id=?", JSON.stringify({ via: "chat", followUp: "wake" }), wake);
+    match(wake);
+  });
 
   it("folds a second write into the same notice: what differs first, why, one link, and 撤回 restores the earliest bytes", async () => {
     saveSkill(app, { name: "project-a", description: "做法", body: "保持不变\n\n起初写法", files: { "references/a.md": "旧附件" } }, "user");

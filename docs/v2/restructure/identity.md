@@ -353,7 +353,7 @@
 
 | 位置 | 建议复核方向 |
 | --- | --- |
-| `behavior-changes.ts` 的 `ownerTurn` | 先定维护线索归个人还是全库。SQL、输入用户和触发人三处一起查 |
+| `behavior-changes.ts` 的 `ownerTurn` | 已确认它在核对修改全库设置的原话。按本机账号核对运行发起人、受益人、触发人、会话和实际消息。代办、唤醒、命令、自动回报都不能当作本人授权 |
 | `code.ts` 的 `runCoder` | 看实际执行者是否需要成员沙箱，保留模块守卫的约束 |
 | `runner.ts` 的 `prepareRun`、`tools.ts` 的 `contextToolNames` 和 `callToolNow` | 同一模块授权在准备、列出、调用三处保持一致。成员不能沿用其他人的授权 |
 
@@ -403,6 +403,16 @@
 | 排查案例、仓库经验 | 案例按个人或空间，仓库经验按空间 | 看案例的材料范围和约定所属的仓库 |
 
 `test/kernel/identity/context-ownership.test.ts` 覆盖非标准个人空间名、主人停用、档案和规则的归属，以及共享技能的引用范围。声明归属本身不授予读写权限。
+
+### 进化页和技能收回
+
+进化页的列表、详情和接着改的会话归实例主人，隐藏空间里的运行也不能从这里打开。处理提议时看具体对象。
+
+- **共享技能** 只有提议的原收件人还能管理目标时才可采纳或拒绝。空间管理者可以决定这一份提议，不能读取整份进化历史。
+- **设置改动、仓库约定和通知规则** 仍限本人。核对原话时只认本轮直接发言，保留和撤回都记在维护这份设置的账号上。
+- **技能收回** 会连附件和脚本一起搬。要同时能管理团队技能和写入本人的私有目录。任何空间还挂载时都拒绝收回。不可见空间的名字和编号不出现在提示里。
+
+对应测试在 `test/loops/improve/behavior-changes.test.ts`、`test/loops/improve/evolution.test.ts`、`test/kernel/skill-share-review.test.ts` 和 `test/context/skills/personal-skills.test.ts`。
 
 ## 8. 后续验收
 

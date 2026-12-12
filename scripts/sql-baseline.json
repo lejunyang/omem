@@ -171,7 +171,7 @@
         "src/context/metrics/http.ts": 3,
         "src/context/metrics/metrics.ts": 4,
         "src/context/metrics/omem-usage.ts": 1,
-        "src/context/profiles/profile-jobs.ts": 2,
+        "src/context/profiles/profile-jobs.ts": 1,
         "src/context/profiles/profiles.ts": 3,
         "src/context/search/asks/ask-vectors.ts": 2,
         "src/context/search/asks/asks-backfill.ts": 2,
@@ -250,7 +250,7 @@
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/audit-view.ts": 1,
         "src/kernel/identity/capabilities.ts": 1,
-        "src/kernel/identity/context-ownership.ts": 1,
+        "src/kernel/identity/context-ownership.ts": 2,
         "src/kernel/identity/permissions.ts": 1,
         "src/kernel/identity/shares.ts": 1,
         "src/kernel/identity/space-candidates.ts": 1,
@@ -391,7 +391,7 @@
       }
     },
     "json_extract": {
-      "count": 700,
+      "count": 699,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -639,7 +639,7 @@
         "src/loops/flows/stages/notice.ts": 2,
         "src/loops/flows/store.ts": 1,
         "src/loops/flows/takeover.ts": 2,
-        "src/loops/improve/behavior-changes.ts": 15,
+        "src/loops/improve/behavior-changes.ts": 14,
         "src/loops/improve/command-learning.ts": 1,
         "src/loops/improve/drift.ts": 1,
         "src/loops/improve/evals/cases.ts": 3,
@@ -1171,7 +1171,7 @@
       "files": {}
     },
     "instr": {
-      "count": 46,
+      "count": 45,
       "files": {
         "src/adapters/channels/lark/bot/lark-host.ts": 1,
         "src/adapters/channels/lark/docs/lark-wiki.ts": 1,
@@ -1204,7 +1204,6 @@
         "src/kernel/peers/tool-latency.ts": 1,
         "src/kernel/proposals/proposals.ts": 1,
         "src/loops/flows/follow/evidence.ts": 1,
-        "src/loops/improve/behavior-changes.ts": 1,
         "src/loops/intake/listen-coach.ts": 2,
         "src/loops/mentions/rule-return.ts": 1,
         "src/loops/mocks/sites.ts": 1,

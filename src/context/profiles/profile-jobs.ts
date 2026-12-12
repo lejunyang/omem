@@ -5,7 +5,7 @@ import { notify } from "../../kernel/asks/notify.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { canAccessRun, canReadRun } from "../../kernel/identity/permissions.ts";
-import { OWNER_WORDS } from "../../kernel/identity/context-ownership.ts";
+import { conversationUserMessages } from "../../kernel/identity/context-ownership.ts";
 import { visibleRuns } from "../../kernel/identity/run-scope.ts";
 import { HttpError, json, now, truncate, localStamp } from "../../core/util.ts";
 import { isBuiltinRole, listRoleStates, mergeRole, resolveRoleMerge, roleOverrideText, roleSourceText } from "../../kernel/agent/prompt/builtin-roles.ts";
@@ -145,12 +145,7 @@ function ownerAfter(app: App, r: EvidenceRun, reader: ProfileReader) {
   const until = new Date(Date.parse(r.finished_at) + 6 * 3600_000).toISOString();
   // A correction made in the same millisecond the run was marked done still counts (timestamps are
   // millisecond ISO strings; under load they can be equal even though the message came after).
-  return all<{ id: string; text: string; created_at: string }>(
-    app.db,
-    `select m.id, m.text, m.created_at from messages m join conversations c on c.id=m.conversation_id
-      where m.conversation_id=? and m.created_at>=? and m.created_at<? and ${OWNER_WORDS} order by m.created_at limit 4`,
-    conv, r.finished_at, until,
-  );
+  return conversationUserMessages(app, reader.userId, conv, { since: r.finished_at, before: until, limit: 4 });
 }
 
 /** A split's nodes as the owner left them: what was corrected or deleted, how many confirmed as written. */
