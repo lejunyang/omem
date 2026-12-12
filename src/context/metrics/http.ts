@@ -129,13 +129,8 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
   server.post("/api/distill/nominations/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = z.object({ status: z.enum(["pending", "rejected"]), space: z.string().min(1).optional(), note: z.string().trim().max(300).optional() }).parse(req.body ?? {});
-    const n = one<{ status: string; space_id: string }>(app.db, "select status, space_id from distill_nominations where id = ?", id);
-    if (!n) throw new HttpError(404, "没有这条提名");
-    if (n.status !== "owner" && n.status !== "pending") throw new HttpError(409, "这条提名已经有结论了");
-    if (b.space && !one(app.db, "select 1 from spaces where id = ?", b.space)) throw new HttpError(404, `没有空间 ${b.space}`);
-    tx(app.db, () => all(app.db, "update distill_nominations set status = ?, space_id = ?, note = ?, batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ? returning id",
-      b.status, b.space ?? n.space_id, b.note ?? (b.status === "pending" ? "本人让写" : "本人否了"), new Date().toISOString(), id));
-    return one(app.db, "select * from distill_nominations where id = ?", id);
+    const { decideNomination } = await import("../wiki/distill/nominations.ts");
+    return decideNomination(app, id, b);
   });
 
   server.get("/api/metrics/:id", async (req) => {
