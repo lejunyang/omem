@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { loadConfig, saveConfig } from "../../../src/core/config.ts";
 import { declaredRole, roleFile, roleGroupOf, roleGroups, upkeepRoles } from "../../../src/kernel/agent/role-catalog.ts";
 import { setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
@@ -17,6 +17,103 @@ const roleModule = (): ModuleManifest => ({ id: "sample", label: "校对", adopt
 afterEach(() => {
   setModulesForTests();
   syncModules({});
+});
+
+const kind = "old-check";
+const runModule = (handler = vi.fn(async () => ({ checked: true }))): ModuleManifest => ({
+  id: "sample", label: "校对", adopts: { runKinds: [kind] }, runKinds: { [kind]: handler },
+});
+// worker 只启动一次、停止后不重置；每个运行验收在独立进程走真实队列。
+function nativeWorker(body: string) {
+  const url = (file: string) => JSON.stringify(pathToFileURL(resolve(file)).href);
+  nativeScript(`
+    import assert from "node:assert/strict";
+    const { testApp, openHome, writeHomeConfig } = await import(${url("test/helpers.ts")});
+    const { run } = await import(${url("src/core/db.ts")});
+    const { now } = await import(${url("src/core/util.ts")});
+    const { getRun, startWorker, stopWorker, waitForRun, createRun } = await import(${url("src/kernel/agent/run/runs.ts")});
+    const { runKinds } = await import(${url("src/kernel/agent/run/run-kinds.ts")});
+    const { handlers } = await import(${url("src/kernel/runs/handlers.ts")});
+    const { setModulesForTests, syncModules } = await import(${url("src/kernel/modules/host.ts")});
+    const kind = "old-check";
+    const insertOldRun = (app, id, notBefore = null) => run(app.db,
+      "insert into runs(id,kind,status,title,input,created_at,user_id,beneficiary_id,identity_id,not_before) values(?,?,?,?,?,?,?,?,?,?)",
+      id, kind, "queued", "旧校对任务", "{}", now(), "owner", "owner", "owner", notBefore);
+    let calls = 0;
+    const handler = async () => { calls++; return { checked: true }; };
+    const m = { id: "sample", label: "校对", adopts: { runKinds: [kind] }, runKinds: { [kind]: handler } };
+    ${body}
+  `);
+}
+
+it("先存入 runs 的旧名运行在接管后由模块处理，开关开恢复同一处理者", () => {
+  nativeWorker(`
+    const app = testApp();
+    insertOldRun(app, "old-queued");
+    setModulesForTests([m]);
+    runKinds.push(kind);
+    assert.throws(() => syncModules({}), /sample.*old-check/);
+    runKinds.pop();
+    syncModules({});
+    assert.equal(handlers.get(kind), handler);
+    try {
+      startWorker(app);
+      const first = await waitForRun(app, "old-queued");
+      assert.equal(first.status, "done");
+      assert.deepEqual(first.output, { checked: true });
+      syncModules({ modules: { disabled: [m.id] } });
+      assert.equal(handlers.has(kind), false);
+      syncModules({});
+      syncModules({});
+      assert.equal(handlers.get(kind), handler);
+      const next = createRun(app, { kind, title: "再次校对", userId: "owner" });
+      assert.equal((await waitForRun(app, next.id)).status, "done");
+      assert.equal(calls, 2);
+    } finally { stopWorker(); app.db.close(); }
+  `);
+});
+
+it("模块关闭后重开同一数据目录，原排队和延期运行取消且不回落核心处理者", () => {
+  nativeWorker(`
+    let app = testApp();
+    const home = app.home;
+    setModulesForTests([m]);
+    syncModules({});
+    insertOldRun(app, "restart-queued");
+    insertOldRun(app, "restart-deferred", new Date(Date.now() + 3600000).toISOString());
+    app.db.close();
+    writeHomeConfig(home, { modules: { disabled: [m.id] } });
+    app = openHome(home);
+    let coreCalls = 0;
+    handlers.set(kind, async () => { coreCalls++; return { core: true }; });
+    try {
+      startWorker(app);
+      for (const id of ["restart-queued", "restart-deferred"]) {
+        const row = await waitForRun(app, id);
+        assert.equal(row.status, "cancelled");
+        assert.equal(row.error, "模块 sample 已关闭");
+      }
+      assert.equal(calls, 0);
+      assert.equal(coreCalls, 0);
+      syncModules({});
+      assert.equal(handlers.get(kind), handler);
+      assert.equal(getRun(app, "restart-queued").status, "cancelled");
+      assert.equal(getRun(app, "restart-deferred").status, "cancelled");
+    } finally { stopWorker(); app.db.close(); }
+  `);
+});
+
+it.each([false, true])("运行接管在模块关闭 %s 时也校验核心冲突、重复归属和缺少声明", disabled => {
+  const config = disabled ? { modules: { disabled: ["sample", "second"] } } : {};
+  setModulesForTests([{ ...runModule(), adopts: { runKinds: ["tutor"] }, runKinds: { tutor: vi.fn() } }]);
+  expect(() => syncModules(config)).toThrow(/sample.*tutor/);
+  const m = runModule();
+  setModulesForTests([m, { ...m, id: "second" }]);
+  expect(() => syncModules(config)).toThrow(/second.*sample.*old-check/);
+  setModulesForTests([{ ...m, runKinds: {} }]);
+  expect(() => syncModules(config)).toThrow(/sample.*old-check/);
+  setModulesForTests([{ ...m, adopts: undefined }]);
+  expect(() => syncModules(config)).toThrow(/sample.*old-check/);
 });
 
 it("接管的角色沿用原名、组末位置和 upkeep，关闭仍能保存设置，再开恢复", () => {
@@ -77,7 +174,11 @@ function nativeCatalog(file: string, exports: string, body: string) {
     const { setModulesForTests, syncModules } = await import(${JSON.stringify(pathToFileURL(resolve("src/kernel/modules/host.ts")).href)});
     ${body}
   `;
-  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", windowsHide: true, timeout: 30000 });
+  nativeScript(script);
+}
+
+function nativeScript(script: string) {
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", windowsHide: true, timeout: 15000 });
   expect(result.status, result.error?.message ?? result.stderr + result.stdout).toBe(0);
 }
 
