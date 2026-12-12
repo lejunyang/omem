@@ -89,7 +89,8 @@ const REVIEWED: readonly { file: string; category: Category; gateKind?: GateKind
   { file: "src/agents/inbox.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[116, 57], [316, 108], [341, 73]] },
   { file: "src/agents/inbox.ts", category: "owner-of", reason: "个人连接、探测缓存、演示或对话的归属", positions: [[250, 42]] },
   { file: "src/agents/inbox.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[210, 42], [222, 134]] },
-  { file: "src/agents/jobs.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[1021, 27], [1432, 19], [1432, 67], [1436, 30], [1455, 16], [1504, 57], [1520, 138], [1524, 33]] },
+  { file: "src/context/sources/jobs/ingest.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[428, 27]] },
+  { file: "src/kernel/agent/jobs/periodic.ts", category: "recipient", reason: "运行受益人、通知收件人或给收件人的处理策略", positions: [[64, 19], [64, 67], [68, 30], [87, 16], [136, 57], [152, 138], [156, 33]] },
   { file: "src/agents/live-progress.ts", category: "gate", gateKind: "admin", reason: "后台工具标题含执行细节，按实例管理查看权限隔离", positions: [[40, 38]] },
   { file: "src/agents/operation-facts.ts", category: "gate", gateKind: "decision", reason: "确认、采纳、续轮或执行授权的决定权", positions: [[73, 14], [82, 14]] },
   { file: "src/agents/own-run.ts", category: "owner-of", reason: "个人会话、空间、附件、工具身份或连接的归属和使用范围", positions: [[131, 77]] },
@@ -361,7 +362,8 @@ export function classifySource(code: string, file = "src/example.ts", overrides:
     if (ts.isIdentifier(node) && node.text === "OWNER") {
       const parents = ancestors(node), value = expressionOf(node), p = value.parent;
       const pos = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-      const entry: Entry = { file, line: pos.line + 1, column: pos.character + 1, function: functionName(node), category: "pending", reason: "语法线索不足，待读上下文", syntax: node.parent.getText(sf).replace(/\s+/g, " "), background: /(?:^|\/)(?:jobs|scheduler|schedules|cron|[^/]+-jobs?|[^/]+-schedule)\.ts$/.test(file) };
+      const background = file.includes("/jobs/") || /(?:^|\/)(?:jobs|scheduler|schedules|cron|[^/]+-jobs?|[^/]+-schedule)\.ts$/.test(file);
+      const entry: Entry = { file, line: pos.line + 1, column: pos.character + 1, function: functionName(node), category: "pending", reason: "语法线索不足，待读上下文", syntax: node.parent.getText(sf).replace(/\s+/g, " "), background };
       const set = (category: Category, reason: string, gateKind?: GateKind) => Object.assign(entry, { category, reason, ...(gateKind ? { gateKind } : {}) });
       if (parents.some(n => ts.isImportDeclaration(n) || ts.isExportDeclaration(n))) set("other", "导入或导出符号");
       else if (parents.some(n => ts.isTypeNode(n))) set("other", "类型中的符号");

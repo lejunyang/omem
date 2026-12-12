@@ -5,6 +5,14 @@ import { classifySource, collectInventory, estimateDefaultCalls, renderMarkdown,
 
 const entries = (code: string) => classifySource(code, "src/example.ts", []);
 describe("OWNER 盘点", () => {
+  it("模块下的 jobs 目录沿用原来 jobs.ts 的后台任务标记", () => {
+    const background = (file: string) => classifySource("read(OWNER);", file, [])[0].background;
+    expect(background("src/agents/jobs.ts")).toBe(true);
+    expect(background("src/context/sources/jobs/ingest.ts")).toBe(true);
+    expect(background("src/kernel/agent/jobs/periodic.ts")).toBe(true);
+    expect(background("src/kernel/agent/http/jobs-list.ts")).toBe(false);
+  });
+
   it.each([
     ["default", "function read(user = OWNER) {}"],
     ["default", "const user = input ?? OWNER;"],

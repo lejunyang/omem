@@ -37,7 +37,6 @@
     "src/agents/command-gate.ts": 1723,
     "src/agents/commands.ts": 983,
     "src/agents/credential-execution.ts": 884,
-    "src/agents/jobs.ts": 2184,
     "src/agents/replay.ts": 1088,
     "src/agents/review-chain.ts": 1099,
     "src/agents/runner.ts": 1761,
@@ -93,7 +92,7 @@
   },
   "owner": {
     "total": 1872,
-    "files": 285
+    "files": 287
   },
   "channelImports": [
     "src/agents/assistants.ts",
