@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { collectIdentities, markdown } from "../../scripts/restructure/identity-inventory.ts";
 import { applyReviews, ownerSites } from "../../scripts/restructure/identity-reviews.ts";
 import { scanImplicit, sqlFindings } from "../../scripts/restructure/implicit-identity.ts";
+import { checkRunIdentities, runGuard } from "../../scripts/restructure/run-identity-guard.ts";
 
 const file = "src/sample.ts";
 const parse = (code: string) => ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
@@ -106,6 +107,34 @@ describe("创建运行时的调用者", () => {
   });
 });
 
+describe("运行归属只减不增", () => {
+  it("移动和改引入仍可认出原调用，另一个函数不能占用已修复的名额", () => {
+    const original = scan('function enqueue(){createRun(app,{kind:"ask"})}').runs;
+    const baseline = runGuard(original, {}).counts;
+    const moved = scanImplicit(parse('import * as jobs from "./runs.ts";\nfunction enqueue() { jobs.createRun(app, { kind: "ask" }); }'), "src/kernel/agent/queue.ts").runs;
+    expect(moved[0]?.caller).toBe("enqueue");
+    expect(runGuard(moved, baseline).errors).toEqual([]);
+    const changed = scan('function enqueue(){createRun(app,{kind:"ask",userId})} function resume(){createRun(app,{kind:"ask"})}').runs;
+    expect(runGuard(changed, baseline).errors).toEqual([expect.stringContaining("resume")]);
+    expect(runGuard([...original, ...original], baseline).errors).toHaveLength(1);
+    expect(runGuard([{ ...original[0], kind: "wake" }], baseline).errors).toHaveLength(1);
+  });
+
+  it("只给父运行、没有用户和参数不明分别检查，处理器换了也要复核", () => {
+    const handler = (kind: string, params: string) => scan(`registerHandler("${kind}", async ctx => createRun(ctx.app, {kind: "ask", ${params}}))`).runs;
+    const old = handler("wake", "parentId: ctx.run.id");
+    const baseline = runGuard(old, {}).counts;
+    expect(runGuard(handler("wake", "userId: null"), baseline).errors).toHaveLength(1);
+    expect(runGuard(handler("wake", "...payload"), baseline).errors).toHaveLength(1);
+    expect(runGuard(handler("other", "parentId: ctx.run.id"), baseline).errors).toHaveLength(1);
+    expect(runGuard(handler("wake", "...payload, userId"), baseline)).toEqual({ counts: {}, errors: [] });
+  });
+
+  it("src 下不新增缺少明确用户的 createRun 调用", () => {
+    expect(checkRunIdentities(process.cwd()).errors).toEqual([]);
+  }, 60_000);
+});
+
 describe("隐式身份线索", () => {
   it("SQL 中区分值和注释、转义引号及列名，保留模板后的条件", () => {
     const sql = "select \"owner\", 'role ''owner''', 'owner' from t /*'personal'*/ where role='owner' -- 'owner'";
@@ -141,12 +170,13 @@ describe("隐式身份线索", () => {
         'import {isOwner as check, createRun as enqueue} from "./a.ts";',
         "check(); function local(check) { check(); }",
         "const ownerOnly = () => true; ownerOnly(); register(x,ownerOnly);",
-        "provider.isOwner?.(); enqueue(app, {kind:'ask', userId: member});",
+        "provider.isOwner?.(); function schedule() { enqueue(app, {kind:'ask', userId: member}); }",
         "// ownerOnly(); const name = 'personal';",
       ].join("\n"));
       const r = collectIdentities(root, true);
       expect(r.files).toBe(2);
       expect(r.runs).toHaveLength(1);
+      expect(r.runs[0]).toMatchObject({ caller: "schedule", kind: "ask", source: "user" });
       expect(r.findings.map(f => f.type)).toEqual(["isOwner", "ownerOnly", "callback", "isOwner"]);
       expect(r.findings[0].definition?.file).toBe("src/a.ts");
       expect(r.findings[1].definition?.file).toBe("src/b.ts");

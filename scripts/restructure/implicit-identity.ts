@@ -2,6 +2,7 @@ import ts from "typescript";
 
 export type Location = { file: string; line: number; column: number };
 export type RunSite = Location & {
+  caller?: string;
   kind: string;
   source: "missing" | "parent" | "user" | "dynamic";
   userId?: string;
@@ -128,6 +129,20 @@ function target(expression: ts.Expression, names: Set<string>, checker?: ts.Type
   return { name: imported ?? name.text, definition: ts.getNameOfDeclaration(declarationNode) ?? declarationNode };
 }
 
+/** Stable across moves and formatting. Keep named callbacks distinct from the handler that registered them. */
+function runCaller(node: ts.CallExpression) {
+  for (let parent: ts.Node | undefined = node.parent; parent; parent = parent.parent) {
+    if (!ts.isFunctionLike(parent)) continue;
+    if (parent.name) return show(parent.name);
+    const outer = parent.parent;
+    if (ts.isVariableDeclaration(outer) || ts.isPropertyAssignment(outer)) return show(outer.name);
+    if (ts.isCallExpression(outer)) {
+      const key = outer.arguments[0];
+      if (key && ts.isStringLiteralLike(key)) return `${show(outer.expression)}(${key.text})`;
+    }
+  }
+}
+
 export function scanImplicit(source: ts.SourceFile, file: string, checker?: ts.TypeChecker) {
   const findings: Finding[] = [], runs: RunSite[] = [];
   const names = new Set(["isOwner", "ownerOnly", "createRun"]);
@@ -144,7 +159,7 @@ export function scanImplicit(source: ts.SourceFile, file: string, checker?: ts.T
   }
   function scanCall(node: ts.CallExpression) {
     const call = target(node.expression, names, checker);
-    if (call?.name === "createRun") runs.push({ ...location(node), ...runFields(node.arguments[1]) });
+    if (call?.name === "createRun") runs.push({ ...location(node), caller: runCaller(node), ...runFields(node.arguments[1]) });
     if (call?.name === "isOwner" || call?.name === "ownerOnly") {
       findings.push({ ...location(node), type: call.name, evidence: show(node), definition: call.definition && location(call.definition) });
     }
