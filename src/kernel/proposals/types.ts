@@ -1,0 +1,60 @@
+import type { ZodType } from "zod";
+import type { App } from "../../core/app.ts";
+import type { Decision } from "../identity/decisions.ts";
+
+export type Level =
+  | { level: "personal"; userId: string; spaceId: string }
+  | { level: "space"; spaceId: string }
+  | { level: "library" };
+
+export type ProposalRef = { kind: string; id: string };
+export type ProposalState = "draft" | "pending" | "processing" | "applied" | "rejected" | "expired" | "withdrawn";
+
+export type Proposal = {
+  ref: ProposalRef;
+  from: Level;
+  to: Level | null;
+  title: string;
+  change: unknown;
+  origin: { type: "human" | "agent" | "host"; userId: string | null; runId: string | null };
+  evidence: { refs: string[]; usage?: { runs: number; days: number };
+    published?: { ref: string; version: string; text: string }[] };
+  state: ProposalState;
+  nativeState: string;
+  version: string;
+  decision: Decision | null;
+  decided: { by: string; at: string } | null;
+  expiresAt: string | null;
+  undoUntil: string | null;
+  resultRefs: string[];
+  createdAt: string;
+};
+
+export type ProposalCaller = { userId: string; runId: string | null };
+export type ProposalQuery = { state?: ProposalState; space?: string; kind?: string; cursor?: string; limit: number };
+export type ProposalPage = { entries: Proposal[]; next: string | null };
+export type ProposalDiff = { label: string; before: string | null; after: string | null }[];
+export type ProposalDetail = {
+  proposal: Proposal;
+  diff: ProposalDiff;
+  actions: ("adopt" | "reject" | "withdraw" | "undo")[];
+  originView: unknown;
+};
+
+export type ProposalKind = {
+  id: string;
+  label: string;
+  schema?: ZodType;
+  promotions?: readonly { from: Level["level"]; to: Level["level"] }[];
+  create?(app: App, input: unknown, caller: ProposalCaller): Promise<Proposal>;
+  list(app: App, query: ProposalQuery, caller: ProposalCaller): Promise<ProposalPage>;
+  read(app: App, id: string, caller: ProposalCaller): Promise<ProposalDetail>;
+  decision(app: App, proposal: Proposal): Decision | null;
+  validate(app: App, proposal: Proposal, caller: ProposalCaller): Promise<void>;
+  preview(app: App, proposal: Proposal): Promise<ProposalDiff>;
+  adopt?(app: App, proposal: Proposal, caller: ProposalCaller): Promise<Proposal>;
+  reject?(app: App, proposal: Proposal, caller: ProposalCaller, note: string): Promise<Proposal>;
+  withdraw?(app: App, proposal: Proposal, caller: ProposalCaller): Promise<Proposal>;
+  undo?(app: App, proposal: Proposal, caller: ProposalCaller): Promise<Proposal>;
+  summary(proposal: Proposal): { text: string; link: string | null };
+};
