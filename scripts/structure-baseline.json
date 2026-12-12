@@ -19,7 +19,6 @@
     "web/src/views": 33
   },
   "files": {
-    "packages/plugin-sdk/charts.ts": 1189,
     "test/code-loop.test.ts": 1486,
     "test/credential-execution.test.ts": 1331,
     "test/credentials.test.ts": 1000,
