@@ -8,7 +8,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     // read.search 表示事实是否参加统一检索；检索服务自身没有可命中的事实正文。
     read: { tools: ["search", "scan", "find_symbol", "recall"], search: false, injections: [] },
     write: { tools: ["add_asks"], check: "cleanAsks" },
-    origin: { refs: ["src:<id>#Lx-Ly", "[[slug]]", "mem:<id>"], reader: "search" },
+    origin: { refs: ["src:<id>#Lx-Ly", "[[slug]]", "mem:<id>", "req:<id>"], reader: "search" },
     version: ["latest", "append"], maintenance: ["wiki-write", "memory-review", "asks-backfill"], promotion: [],
   },
 ];
