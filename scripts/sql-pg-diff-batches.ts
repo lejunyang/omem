@@ -12,7 +12,7 @@ export const DIFF_BATCHES = [
   ["test/miss-scout.test.ts","test/pending.test.ts","test/rules.test.ts","test/sql-pg-diff-cases.test.ts","test/sql-pg-semantic-cases.test.ts"],
   ["test/sql-dynamic-read-gaps.test.ts","test/sql-dynamic-read-lists.test.ts","test/sql-dynamic-navigation.test.ts"],
   ["test/long-tasks.test.ts","test/reply-outcomes.test.ts","test/loops/flows/flow-signals.test.ts","test/loops/insights/learning-digest.test.ts"],
-  ["test/loops/mocks/mocks-store.test.ts","test/credentials.test.ts"],
+  ["test/loops/mocks/mocks-store.test.ts","test/kernel/agent/credentials/credentials.test.ts","test/kernel/agent/credentials/credential-sharing.test.ts"],
   ["test/context/profiles/profiles.test.ts","test/spaces.test.ts","test/users.test.ts"],
   ["test/source-duplicates.test.ts","test/progress.test.ts","test/supervisor.test.ts"],
 ];
