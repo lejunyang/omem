@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -104,8 +104,8 @@ afterEach(async () => {
   setLarkClient(null);
   vi.unstubAllEnvs();
   resetLarkAuthForTests();
+  // global-setup removes the test root after the PostgreSQL driver has released its files.
   app.db.close();
-  rmSync(app.home, { recursive: true, force: true });
 });
 
 const actAs = async (user: string | null) => expect((await callTool(ctx, "act_as", { user })).isError).toBe(false);
