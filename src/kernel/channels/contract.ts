@@ -84,7 +84,7 @@ export type ChannelInstance = {
   /** Draw a view (`show`); false falls back to its text. */
   view?(view: ShownView): Promise<boolean>;
   /** One message updated while a run goes on; without it only the start and the result are posted. */
-  progress?(to: ChatAddress, runId: string): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> };
+  progress?(to: ChatAddress, runId: string, options?: { reply?: { answersOwner: boolean } }): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> };
   openTopic?(at: SentRef, title: string): Promise<ChatAddress>;
   upload?(to: ChatAddress, file: { path: string; kind: "image" | "file" }, meta: SendMeta): Promise<SentRef | null>;
   readState?(refs: SentRef[], userId: string): Promise<Record<string, boolean | null>>;

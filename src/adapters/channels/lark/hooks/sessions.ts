@@ -1,10 +1,17 @@
+import type { ChatAddress } from "../../../../kernel/channels/contract.ts";
 import { threadMessages } from "../../../../kernel/agent/session/threads.ts";
+import { withBot } from "../bot-context.ts";
+import type { BotRef } from "../bot/lark-bots.ts";
+import { startReplyProgress } from "../cards/lark-progress.ts";
+import { showThinking } from "../cards/lark-agent-cot.ts";
+import { finishCot } from "../cards/lark-cot.ts";
 import { all } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import type { Actor } from "../../../../kernel/agent/run/runner.ts";
 import type { Thread, ThreadMessage } from "../../../../kernel/agent/session/threads.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
 import type {} from "../../../../kernel/channels/points.ts";
+import { readsSince } from "../docs/lark-knowledge.ts";
 import { answersHumanGroupAsk, emptyGuestSpace, guestSpaces, takeSituationGuestAsk } from "../bot/lark-guest.ts";
 /** Where this thread's agent may post through the Feishu bot. */
 export function larkScope(t: Thread, userId: string): { chats: string[] | null; draft?: boolean; bot?: string } {
@@ -46,6 +53,8 @@ extend("lark", "guestPolicy", {
   answersGroupAsk: (app, userId) => answersHumanGroupAsk(app, userId),
 });
 
+extend("lark", "knowledgeReads", { channel: "lark", readsSince });
+
 export function larkThread(app: App) {
   return {
     scope: larkScope,
@@ -55,6 +64,13 @@ export function larkThread(app: App) {
     lookedAbout: (chatId: string, messages: { meta: Record<string, unknown> }[]) => lookedAbout(app, chatId, messages),
     watch: loadLarkWatch,
   };
+}
+
+export function replyProgress(app: App, bot: BotRef, to: ChatAddress, runId: string, answersOwner: boolean) {
+  return withBot(bot, () => {
+    const progress = startReplyProgress(app, { chatId: to.chatId, messageId: to.replyTo!, inThread: !!to.topicId }, runId, { bubble: showThinking(app, answersOwner), fallbackCard: false });
+    return { update: async () => {}, close: async (ok: boolean) => { finishCot(app, runId, ok); await progress.close(); } };
+  });
 }
 
 extend("lark", "threadContext", { channel: "lark", thread: larkThread });

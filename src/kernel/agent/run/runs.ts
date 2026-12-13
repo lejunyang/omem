@@ -1,7 +1,6 @@
 import { cancelBrowserRun } from "../../../adapters/remote/bridge/browser-bridge.ts";
 import { cancelBoard, maintainBoards, settleBoardRun } from "../../../context/work/work-board.ts";
 import { releaseRun } from "../backends/capacity.ts";
-import { withBot } from "../../../adapters/channels/lark/bot-context.ts";
 import { finishCodeAssistantTurn, trySettleCodeChain } from "../../../loops/coding/tasks/code-chain.ts";
 import { timed } from "../../base/diagnostics/loop-monitor.ts";
 import { backupOnly } from "../../base/node-mode.ts";
@@ -491,7 +490,7 @@ function kick(app: App) {
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
     beginSearchLog(app, { ...r, userId: person });
-    withBot("main", () => searchRun.run(r.id, async () => handler(ctx)))
+    searchRun.run(r.id, async () => handler(ctx))
       .finally(() => releaseAssignment(r.id))
       .then((out) => {
         flushRunText(app, r.id);
