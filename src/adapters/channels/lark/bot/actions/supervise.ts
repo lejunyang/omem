@@ -6,6 +6,5 @@ export const actionHandlers = { supervisor: handleSupervisor } satisfies CardAct
 
 async function handleSupervisor({ app, inter, operatorUser, value }: CardActionContext) {
   const op = supervisorOperations[String(value?.action ?? "") as keyof typeof supervisorOperations];
-  if (!op) return { toast: { type: "error", content: "未知的长任务操作" } };
   return supervisorCardAction(app, String(inter.payload.longTaskId), op, operatorUser());
 }

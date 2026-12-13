@@ -46,9 +46,10 @@ declare module "../../kernel/modules/extension-points.ts" {
 }
 
 /** The old supervisor callback and a rebound card use the same operation, permission and reply. */
-export async function supervisorCardAction(app: App, taskId: string, op: LongTaskCardOp, userId: string | null) {
+export async function supervisorCardAction(app: App, taskId: string, op: LongTaskCardOp | undefined, userId: string | null) {
   const task = getLongTask(app, taskId);
   if (task.userId !== userId || !canWrite(app, task.userId, task.spaceId)) return { toast: { type: "error", content: "只有任务发起人可以操作" } };
+  if (!op) return { toast: { type: "error", content: "未知的长任务操作" } };
   if (op === "detach") {
     await changeLongTask(app, task.id, { action: "detach" });
     return { toast: { type: "success", content: "已退出自动跟进" } };
