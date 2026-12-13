@@ -1,7 +1,7 @@
 {
   "pairs": {
     "adapters:backends/doubao>adapters:channels/lark": 5,
-    "adapters:channels/lark>adapters:backends/doubao": 4,
+    "adapters:channels/lark>adapters:backends/doubao": 5,
     "adapters:channels/lark>app:app": 1,
     "adapters:channels/lark>context:items": 11,
     "adapters:channels/lark>context:memory": 1,
@@ -192,12 +192,10 @@
     "loops:intake>loops:mentions": 1,
     "loops:intake>loops:rules": 7,
     "loops:intake>loops:situations": 9,
-    "loops:mentions>adapters:backends/doubao": 1,
-    "loops:mentions>adapters:channels/lark": 4,
     "loops:mentions>loops:chat": 2,
     "loops:mentions>loops:flows": 3,
     "loops:mentions>loops:intake": 9,
-    "loops:mentions>loops:rules": 5,
+    "loops:mentions>loops:rules": 4,
     "loops:mocks>adapters:remote": 2,
     "loops:rules>adapters:channels/lark": 7,
     "loops:rules>adapters:remote": 2,

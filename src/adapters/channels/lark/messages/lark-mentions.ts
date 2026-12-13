@@ -1,5 +1,4 @@
 import type { App } from "../../../../core/app.ts";
-import { saveConfig } from "../../../../core/config.ts";
 import { all, one } from "../../../../core/db.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { truncate } from "../../../../core/util.ts";
@@ -15,13 +14,15 @@ import { OWNER } from "../../../../core/users.ts";
 
 /** A 关注 that may reply reads this group: it handles the messages for the owner there (one that only reads leaves them to this path). */
 const repliedByContext = (app: App, chatId: string) => contextsOfChat(app, chatId, OWNER).some((c) => c.knobs.reply !== "none");
-import { draftMentionReply, replyHow, sendMentionReply, settleAnsweredDrafts } from "../../../../loops/mentions/mention-reply.ts";
+import { resolveCitationsSync } from "../../../../kernel/channels/citations.ts";
+import { larkReply, settleAnsweredDrafts } from "./mention-reply.ts";
+import { buildCard, type CardBlock, type CardButton } from "./lark-send.ts";
 
 /**
  * 有人找你 on Feishu (docs/v2/loops/mentions.md; the flow is src/loops/mentions/mentions.ts): which captured
  * messages look for the owner, what the flow reads about them (stored messages and their chat lines,
  * read state, the talk around them, the sender), what else takes them here (a watched chat, the bot
- * answering an @ of itself), and how an answer to the asker goes out (mention-reply.ts).
+ * answering an @ of itself), the reminder's card, and how an answer to the asker goes out (mention-reply.ts).
  */
 export type { MentionChat } from "../../../../loops/mentions/channel.ts";
 
@@ -167,15 +168,23 @@ const lark: MentionChannel = {
       .map((r) => ({ text: r.content, atMs: r.create_ms }));
   },
   readHint: "消息里的文档已收进来的用 search / read_source 读，没收进来的飞书文档用 lark_doc_fetch（只读）。",
-  reply: {
-    mode: (app, kind) => app.config.mentions.reply.lark[kind],
-    setMode: (app, kind, mode) => {
-      app.config.mentions.reply.lark[kind] = mode;
-      saveConfig(app.config, app.home);
-    },
-    how: replyHow,
-    send: (app, runId, text, by) => sendMentionReply(app, runId, text, by),
-    draft: async (app, runId, m, text) => (await draftMentionReply(app, runId, m, text)).id,
+  // The reminder, then a button that opens the message itself in Feishu (the chat at that message) and — when the assistant looked into it — one for what it found.
+  reminderCard: (app, n, links, images) => {
+    // The message itself is the highlighted button.
+    const buttons: CardButton[] = links.map((l) => (l.origin ? { text: l.text, url: l.url, style: "primary" as const } : { text: l.text, url: l.url }));
+    return buildCard({
+      title: n.title,
+      ...(n.tone ? { color: n.tone === "warning" ? "orange" as const : "green" as const } : {}),
+      blocks: [
+        { markdown: resolveCitationsSync(app, n.body, n.runId ? { runId: n.runId } : {}) || " " },
+        ...(images as CardBlock[]),
+        ...(buttons.length ? [{ buttons }] : []),
+      ],
+    });
+  },
+  // Read when a reply is wanted, not here: loading mention-reply.ts first comes back to this file through the tool registry.
+  get reply() {
+    return larkReply;
   },
 };
 registerMentionChannel(lark);
