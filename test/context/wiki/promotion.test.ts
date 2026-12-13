@@ -8,18 +8,17 @@ import { getAsk } from "../../../src/kernel/asks/asks.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
 import { readProposal } from "../../../src/kernel/proposals/repository.ts";
-import { registerProposalKind } from "../../../src/kernel/proposals/registry.ts";
+import { findProposalKind } from "../../../src/kernel/proposals/registry.ts";
 import { decideProposal, listVisibleProposals, readProposalDetail, recordDiscovery, submitDraft, submitProposal } from "../../../src/kernel/proposals/service.ts";
 import type { Proposal } from "../../../src/kernel/proposals/types.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { wikiPromotionProposalKind as kind } from "../../../src/context/wiki/proposals/provider.ts";
 import { writePage, readPage, resolveSlug, deletePage, pageContext, replacePageAsks, movePages, confirmPage } from "../../../src/context/wiki/store.ts";
 import { addQuestions, listQuestions } from "../../../src/context/wiki/questions.ts";
-import { pageChecks } from "../../../src/context/wiki/verify.ts";
+import { pageChecks, recordCheck } from "../../../src/context/wiki/verify.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 
-registerProposalKind(null, kind);
 const apps: ReturnType<typeof testApp>[] = [];
 beforeEach(async () => { await setImmediate(); });
 afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db.close(); });
@@ -61,6 +60,7 @@ it("只声明个人到空间，目标空间管理者决定，提出者无需目�
   const { app, offer } = setup(), p = await offer();
   expect(kind.promotions).toEqual([{ from: "personal", to: "space" }]);
   expect(kind.store).toBe("proposals");
+  expect(findProposalKind(kind.id)).toBe(kind);
   expect(p.decision).toEqual({ action: "space.manage", spaceId: targetSpace });
   await expect(adopt(app, p, "writer")).rejects.toMatchObject({ status: 403 });
   await expect(adopt(app, p, "other")).rejects.toMatchObject({ status: 404 });
@@ -70,6 +70,9 @@ it("只声明个人到空间，目标空间管理者决定，提出者无需目�
 
 it("采纳新页保留源正文和 aliases，不复制私有运行、未决问题和复核状态", async () => {
   const { app, source, personal, offer } = setup();
+  recordCheck(app, personal, source.slug, { runId: "private-run", at: "2026-12-13T00:00:00.000Z", status: "passed",
+    rounds: 1, fixed: 0, rejected: 0, restored: 0, open: [], notes: ["私人复核记录"], history: [] });
+  const sourceChecks = pageChecks(app, personal, source.slug);
   const questions = listQuestions(app, { spaceId: personal, page: source.slug });
   const p = await offer();
   expect(resolveSlug(app, targetSpace, source.slug)).toBeNull();
@@ -84,6 +87,7 @@ it("采纳新页保留源正文和 aliases，不复制私有运行、未决问�
   expect(listQuestions(app, { spaceId: personal, page: source.slug })).toEqual(questions);
   expect(listQuestions(app, { spaceId: targetSpace, page: source.slug })).toEqual([]);
   expect(pageChecks(app, targetSpace, source.slug)).toEqual([]);
+  expect(pageChecks(app, personal, source.slug)).toEqual(sourceChecks);
   expect(one(app.db, "select actor,run_id from page_writes where space_id=? and slug=?", targetSpace, source.slug)).toEqual({ actor: "user", run_id: null });
 });
 
@@ -246,7 +250,7 @@ it.each(["restricted", "lark-access", "space-filter"])("按记忆晋升的权限
 it("私人附件和相对 URI 拒绝，目标公开材料拥有的附件可以保留", async () => {
   const { app, personal, input, offer } = setup();
   upsertSource(app, { spaceId: personal, kind: "image", uri: "image:private", title: "私人截图", text: "![图](omem-file:private.png)", meta: { original: "private.png" } });
-  for (const uri of ["omem-file:private.png", "/api/files/private.png", "./private.png", "file:private.png"])
+  for (const uri of ["omem-file:private.png", "/api/files/private.png", "./private.png", "private.png", "file:private.png"])
     await expect(offer({ ...input.content, body: `![图](${uri})` })).rejects.toMatchObject({ status: 422, message: expect.stringContaining(uri) });
   upsertSource(app, { spaceId: targetSpace, kind: "image", uri: "image:team", title: "团队截图", text: "![图](omem-file:team.png)", meta: { original: "team.png" } });
   const result = await adopt(app, await offer({ ...input.content, body: "![图](omem-file:team.png)" }));
@@ -285,4 +289,39 @@ it("存储摘录被篡改时拒绝采纳，源在采纳后修改仍可撤销这�
   const revised = put(app, personal, source.slug, "个人新版本正文。");
   await undo(app, result);
   expect(readPage(app, personal, source.slug)).toEqual(revised);
+});
+
+it("成员端到端：个人页工具提议、管理者统一列表采纳、成员检索打开目标页且源仍隔离", async () => {
+  const { app, source, input } = setup();
+  const writer = context(app, "writer"), lead = context(app, "lead"), reader = context(app, "reader");
+  writer.spaceId = source.spaceId;
+  const before = await callTool(writer, "search", { query: "评审答复", space: targetSpace });
+  expect(before.isError).toBe(false);
+  expect(before.text).not.toContain(`${targetSpace}/guide/reply`);
+  const offered = await callTool(writer, "propose_promotion", { kind: kind.id, ...input });
+  expect(offered.isError).toBe(false);
+  const p = JSON.parse(offered.text) as Proposal;
+  const listed = await callTool(lead, "list_proposals", { kind: kind.id, state: "pending", space: targetSpace });
+  expect(listed.isError).toBe(false);
+  expect(JSON.parse(listed.text).entries.map((p: Proposal) => p.ref.id)).toEqual([p.ref.id]);
+  const detail = await callTool(lead, "read_proposal", p.ref);
+  expect(detail.isError).toBe(false);
+  expect(detail.text).not.toMatch(/私稿|私人行程|private-run/);
+  const review = JSON.parse(detail.text).review;
+  const result = await decideProposal(app, caller("lead"), p.ref, { action: "adopt", version: p.version, askId: review.askId });
+  for (const user of [writer, reader]) {
+    const found = await callTool(user, "search", { query: "评审答复", space: targetSpace });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain(result.resultRefs[0].slice(5));
+    const opened = await callTool(user, "read_page", { page: "guide/reply", space: targetSpace });
+    expect(opened.isError).toBe(false);
+    expect(opened.text).toContain(teamBody.trim());
+    expect(opened.text).not.toMatch(/私稿|私人行程|private-run/);
+  }
+  const denied = await callTool(reader, "read_page", { page: source.slug, space: source.spaceId });
+  expect(denied.isError).toBe(true);
+  expect(denied.text).not.toContain("私人行程");
+  const publicDetail = await callTool(reader, "read_proposal", p.ref);
+  expect(publicDetail.isError).toBe(false);
+  expect(JSON.parse(publicDetail.text).proposal.resultRefs).toEqual(result.resultRefs);
 });
