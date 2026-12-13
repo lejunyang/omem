@@ -16,7 +16,9 @@ import {
   registerContext, registerContextInjection, registerContextPredicate,
 } from "../../../src/kernel/modules/context-registry.ts";
 import type { InjectionInput, Slot } from "../../../src/kernel/modules/context-types.ts";
-import type { LessonsInput } from "../../../src/context/memory/injection.ts";
+import type { LessonsEntryInput } from "../../../src/kernel/agent/run/context-inputs.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { assignRun } from "../../../src/kernel/identity/run-subjects.ts";
 import type { MetricsFocusTurnInput } from "../../../src/context/metrics/focus-injection.ts";
 import { generatePrompt } from "./context-prompt-helpers.ts";
 
@@ -87,7 +89,7 @@ describe("运行入口经登记表取 environment 段", () => {
     const app = setup();
     const before = prepare(app, { userId: "owner" }).system;
     expect(before).toContain("本人：验收结果按项写。");
-    const seen = swap<LessonsInput>("memory.lessons", "environment", () => "## 桩：偏好\n\n记忆桩");
+    const seen = swap<LessonsEntryInput>("memory.lessons", "environment", () => "## 桩：偏好\n\n记忆桩");
     const after = prepare(app, { userId: "owner" }).system;
     expect(seen).toHaveLength(1);
     expect(after).not.toContain("本人：验收结果按项写。");
@@ -97,14 +99,14 @@ describe("运行入口经登记表取 environment 段", () => {
 
   it("专有输入：userId、own、canRecall 取自入口的真实值，成员的运行拿到成员", () => {
     const app = setup();
-    const seen = swap<LessonsInput>("memory.lessons", "environment", () => "");
+    const seen = swap<LessonsEntryInput>("memory.lessons", "environment", () => "");
     const owner = prepare(app, { userId: "owner" });
     const member = prepare(app, { userId: "xiaowang" });
     const [ownerInput, memberInput] = seen;
-    expect(ownerInput).toMatchObject({ slot: "environment", beneficiary: "owner", spaceId: "project-a", canRecall: true });
+    expect(ownerInput).toMatchObject({ slot: "environment", userId: "owner", own: "assistant", beneficiary: "owner", spaceId: "project-a", canRecall: true });
     expect(ownerInput.tools).toBe(owner.tools);
     expect(ownerInput.told).toEqual(standingLessons(app, "project-a", "owner", "assistant", true));
-    expect(memberInput.beneficiary).toBe("xiaowang");
+    expect(memberInput).toMatchObject({ userId: "xiaowang", own: "assistant", beneficiary: "xiaowang", canRecall: member.tools.has("recall") });
     expect(memberInput.readable).toEqual(member.contextBase.readable);
     expect(memberInput.told).toEqual(standingLessons(app, "project-a", "xiaowang", "assistant", member.tools.has("recall")));
     expect(memberInput.told.text).toContain("小王：验收结果先写结论。");
@@ -114,13 +116,30 @@ describe("运行入口经登记表取 environment 段", () => {
     remember(app, { spaceId: "project-a", kind: "experience", content: "核对员：先对生效日期。", agent: "demo-checker", userId: "owner", createdBy: "user" });
     const spec = { ...agentSpecSchema.parse({ name: "demo-checker", description: "核对项目 A", tools: ["recall"] }), prompt: "核对验收规则。" };
     prepare(app, { actor: { spec }, userId: "owner" });
+    expect(seen[2]).toMatchObject({ userId: "owner", own: "demo-checker" });
     expect(seen[2].told.text).toContain("核对员：先对生效日期。");
     expect(ownerInput.told.text).not.toContain("核对员");
 
     // canRecall is the trimmed tool set's recall.
     const denied = prepare(app, { userId: "owner", denyTools: ["recall"] });
     expect(denied.tools.has("recall")).toBe(false);
-    expect(seen[3].canRecall).toBe(false);
+    expect(seen[3]).toMatchObject({ userId: "owner", own: "assistant", canRecall: false });
+  });
+
+  it("受益人和取数用户不同时，userId 是入口的取数用户，beneficiary 仍是交付归属", () => {
+    const app = setup();
+    const seen = swap<LessonsEntryInput>("memory.lessons", "environment", () => "");
+    // A rule borrowing the member's identity only: delivered to the owner, fetched as the member.
+    const r = createRun(app, { kind: "agent", title: "核对项目 A", spaceId: "project-a", userId: "owner" });
+    assignRun(app, r.id, "xiaowang");
+    try {
+      const prep = prepare(app, { runId: r.id, userId: "xiaowang" });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({ runId: r.id, beneficiary: "owner", userId: "xiaowang", own: "assistant", canRecall: prep.tools.has("recall") });
+      expect(seen[0].told).toEqual(standingLessons(app, "project-a", "xiaowang", "assistant", prep.tools.has("recall")));
+    } finally {
+      assignRun(app, r.id, null);
+    }
   });
 
   it("声明了的槽没有登记实现时报清楚的错", () => {
