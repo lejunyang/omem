@@ -88,3 +88,185 @@ it("关闭后重新打开数据目录，工具定义、分组和已保存的档�
     for (const name of sharedTools) expect(toolList().filter(t => t.name === name)).toHaveLength(1);
   } finally { opened.db.close(); }
 });
+
+const peerNames = [
+  "lark-auth", "lark-chats", "lark-captured", "lark-recent-docs", "lark-raw", "lark-wiki-node", "lark-doc-raw", "lark-whois",
+  "lark-bot-permissions", "lark-doc-subscribe", "lark-docs-refresh", "lark-kb-home", "lark-kb-list", "lark-kb-discover",
+  "lark-kb-read", "lark-kb-digest", "lark-kb-failures", "lark-kb-map", "lark-doc-import", "lark-docs-status",
+  "lark-docs-missing", "lark-docs-check", "lark-poll", "backfill", "backfill-status", "lark-fill-files",
+];
+
+it("关闭时飞书和旧地址返回 404，开启和重开后路由与规则恢复", async () => {
+  const { startServer, registeredRoutes } = await import("../../../../src/app/http/server.ts");
+  const { ROUTE_RULES } = await import("../../../../src/kernel/identity/routes.ts");
+  const { http } = await import("../../../../src/adapters/channels/lark/module/http.ts");
+  const migrated = Object.keys(http.routes.rules);
+  expect(migrated).toHaveLength(39);
+  expect(http.routes.legacy).toHaveLength(7);
+  for (const disabled of [[], ["lark"], []]) {
+    const app = testApp(testHome({ modules: { disabled } }));
+    registeredRoutes.clear();
+    const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+    try {
+      for (const key of migrated) {
+        expect(ROUTE_RULES[key], key).toEqual(disabled.length ? undefined : http.routes.rules[key as keyof typeof http.routes.rules]);
+        expect(registeredRoutes.has(key), key).toBe(!disabled.length);
+      }
+      for (const url of ["/api/lark/captured", "/api/lark/wiki-crawls", "/api/watches", "/api/archive/folders"]) {
+        expect((await server.inject(url)).statusCode, url).toBe(disabled.length ? 404 : 200);
+      }
+      if (disabled.length) {
+        for (const key of migrated) {
+          const [method, path] = key.split(" ");
+          const url = path.replace(/:[^/]+/g, "fixture");
+          expect((await server.inject({ method: method as "GET" | "POST" | "PUT" | "DELETE", url })).statusCode, key).toBe(404);
+        }
+        // These kernel handlers stay in place until B15; the module prefix is closed as well.
+        for (const url of ["/api/lark/doc-capture", "/api/lark/chats/fixture/detail", "/api/lark/unknown"]) {
+          expect((await server.inject(url)).statusCode, url).toBe(404);
+        }
+      }
+    } finally { await server.close(); app.db.close(); }
+  }
+});
+
+it("真实命令行保留子命令和参数，关闭时拒绝裸命令及子命令", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const home = testHome({ modules: { disabled: ["lark"] } });
+  const call = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", "--home", home, "lark", ...args], {
+    encoding: "utf8", timeout: 60_000, windowsHide: true,
+  });
+  const help = call("backfill", "--help");
+  expect(help.status).toBe(0);
+  expect(help.stdout).toContain("[chatIds...]");
+  for (const option of ["--name", "--kind", "--all", "--days", "--ingest"]) expect(help.stdout).toContain(option);
+  for (const args of [[], ["docs-missing"], ["kb", "list"]]) {
+    const result = call(...args);
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("模块 lark 已关闭");
+  }
+  writeHomeConfig(home, { modules: { disabled: [] } });
+  const result = call("kb", "list");
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain("还没有发现过知识库：运行 omem lark kb discover");
+}, 60_000);
+
+it("多设备固定命令关闭时消失，重开后恢复并仍校验参数", async () => {
+  const { peerCommands, runPeerCommand } = await import("../../../../src/kernel/peers/peer-exec.ts");
+  const { setLarkCliForTests } = await import("../../../../src/adapters/channels/lark/lark-cli.ts");
+  const calls: string[][] = [];
+  setLarkCliForTests(async args => { calls.push(args); return { ok: true }; });
+  const app = testApp();
+  try {
+    const before = Object.keys(peerCommands);
+    for (const disabled of [[], ["lark"], []]) {
+      syncModules({ modules: { disabled } });
+      if (disabled.length) {
+        for (const name of peerNames) {
+          expect(peerCommands[name], name).toBeUndefined();
+          await expect(runPeerCommand(app, name, {})).rejects.toThrow(`没有命令 ${name}`);
+        }
+        expect(peerCommands.diag).toBeDefined();
+        expect(peerCommands.search).toBeDefined();
+        continue;
+      }
+      expect(Object.keys(peerCommands).sort()).toEqual([...before].sort());
+      expect(Object.keys(peerCommands).filter(n => n.startsWith("lark-")).sort()).toEqual(peerNames.filter(n => n.startsWith("lark-")).sort());
+      await expect(runPeerCommand(app, "lark-raw", { command: "+messages-send" })).rejects.toThrow("command");
+      await expect(runPeerCommand(app, "lark-chats", { pages: 11 })).rejects.toThrow("pages");
+      await expect(runPeerCommand(app, "backfill", { chat_id: "../chat", days: 1 })).rejects.toThrow("chat_id");
+      await expect(runPeerCommand(app, "lark-doc-raw", { token: "../file", action: "media" })).rejects.toThrow("token");
+      expect(await runPeerCommand(app, "lark-auth", {})).toEqual({ ok: true });
+      expect(calls.at(-1)).toEqual(["auth", "status", "--json", "--verify"]);
+    }
+    expect(calls).toHaveLength(2);
+  } finally { setLarkCliForTests(null); app.db.close(); }
+});
+
+it("登录方式和首个可连接平台随模块关闭和重开同步，其他平台保留", async () => {
+  const { startServer } = await import("../../../../src/app/http/server.ts");
+  const { loginProvider, loginProviders, offeredConnectors, registerLoginProvider } = await import("../../../../src/kernel/identity/connections/providers.ts");
+  const remove = registerLoginProvider({ id: "sample", label: "示例平台", channel: "sample", unavailable: () => null });
+  const app = testApp(testHome({ auth: { enabled: true, providers: ["lark"], connectors: ["sample"] } }));
+  let server: Awaited<ReturnType<typeof startServer>> | undefined;
+  try {
+    server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+    await server.close(); server = undefined;
+    for (const disabled of [[], ["lark"], []]) {
+      syncModules({ modules: { disabled } });
+      server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+      expect(loginProvider("sample")).toBeDefined();
+      expect(offeredConnectors(app)).toContain("sample");
+      const session = (await server.inject({ url: "/api/auth/session", headers: { "x-forwarded-for": "203.0.113.9" } })).json();
+      if (disabled.length) {
+        expect(loginProvider("lark")).toBeNull();
+        expect(offeredConnectors(app)).not.toContain("lark");
+        expect(session.login.providers.some((p: { id: string }) => p.id === "lark")).toBe(false);
+        const refused = await server.inject("/api/auth/lark/start");
+        expect(refused.statusCode).toBe(302);
+        expect(decodeURIComponent(refused.headers.location!)).toContain("没有这个登录方式：lark");
+      } else {
+        expect(loginProviders()[0].id).toBe("lark");
+        expect(loginProviders().filter(p => p.id === "lark")).toHaveLength(1);
+        expect(offeredConnectors(app)).toEqual(["lark", "sample"]);
+        expect(session.login.providers.some((p: { id: string }) => p.id === "lark")).toBe(true);
+      }
+      await server.close(); server = undefined;
+    }
+  } finally { await server?.close(); remove(); app.db.close(); }
+});
+
+it("多设备 HTTP 入口随模块关闭和重开，七种消息查询保持只读", async () => {
+  const { startServer } = await import("../../../../src/app/http/server.ts");
+  const { setLarkCliForTests } = await import("../../../../src/adapters/channels/lark/lark-cli.ts");
+  const calls: string[][] = [];
+  setLarkCliForTests(async args => { calls.push(args); return { ok: true }; });
+  try {
+    for (const disabled of [[], ["lark"], []]) {
+      const app = testApp(testHome({ modules: { disabled } }));
+      const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+      try {
+        const commands = (await server.inject("/api/peer/commands")).json();
+        expect(commands.diag).toBeDefined();
+        for (const name of peerNames) expect(!!commands[name], name).toBe(!disabled.length);
+        const call = (command: string, args = {}) => server.inject({ method: "POST", url: "/api/peer/exec", payload: { command, args } });
+        if (disabled.length) {
+          const count = calls.length;
+          for (const name of peerNames) {
+            const result = await call(name);
+            expect(result.statusCode, name).toBe(400);
+            expect(result.json().error, name).toContain(`没有命令 ${name}`);
+          }
+          expect(calls).toHaveLength(count);
+          continue;
+        }
+        for (const command of ["+chat-list", "+chat-messages-list", "+threads-messages-list", "+messages-mget", "+messages-search", "+chat-search", "+messages-read-status"]) {
+          const result = await call("lark-raw", { command });
+          expect(result.statusCode, command).toBe(200);
+          expect(result.json().result).toEqual({ ok: true });
+          const args = ["im", command];
+          if (command !== "+messages-mget" && command !== "+messages-read-status") args.push("--page-size", "10");
+          if (!["+chat-list", "+chat-search", "+messages-read-status"].includes(command)) args.push("--no-reactions");
+          expect(calls.at(-1), command).toEqual([...args, "--as", "user", "--format", "json"]);
+        }
+        const count = calls.length;
+        for (const [command, args, field] of [
+          ["lark-raw", { command: "+messages-send" }, "command"],
+          ["lark-raw", { command: "+chat-list", page_size: 51 }, "page_size"],
+          ["lark-chats", { pages: 11 }, "pages"],
+          ["backfill", { chat_id: "../chat", days: 1 }, "chat_id"],
+          ["lark-doc-raw", { action: "delete", token: "file" }, "action"],
+          ["lark-doc-raw", { action: "media", token: "../file" }, "token"],
+        ] as const) {
+          const result = await call(command, args);
+          expect(result.statusCode, command).toBe(400);
+          expect(result.json().error, command).toContain(field);
+        }
+        expect(calls).toHaveLength(count);
+      } finally { await server.close(); app.db.close(); }
+    }
+    expect(calls).toHaveLength(14);
+  } finally { setLarkCliForTests(null); }
+});
