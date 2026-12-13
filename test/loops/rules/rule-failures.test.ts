@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
 import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { listNotifications, notificationHistory } from "../../../src/kernel/asks/notify.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -13,6 +15,7 @@ it("reports setup failures using the saved rule destination and falls back to th
     if (data.receive_id === "oc_unavailable") throw new Error("群消息投递失败");
     return { code: 0, data: { message_id: "om_failure" } };
   } } } });
+  const unregister = registerChannel(app, larkChannelInstance(app, "main"));
   try {
     const inputs = [
       { name: "通知本人", failureTo: "owner", failureChatId: "oc_reports" },
@@ -39,5 +42,5 @@ it("reports setup failures using the saved rule destination and falls back to th
     expect(earlier).toHaveLength(1);
     expect(latest).toMatchObject({ title: "规则「通知本人」执行失败（第 2 次）", link: `#/runs/${again.id}`, replaces: earlier[0].id });
     expect(app.db.prepare("select read_at from notifications where id = ?").get(earlier[0].id)).toMatchObject({ read_at: expect.any(String) });
-  } finally { stopWorker(); await new Promise(resolve => setImmediate(resolve)); setLarkClient(null); app.db.close(); }
+  } finally { stopWorker(); await new Promise(resolve => setImmediate(resolve)); unregister(); setLarkClient(null); app.db.close(); }
 });

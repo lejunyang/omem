@@ -200,7 +200,7 @@
     "loops:mentions>loops:intake": 9,
     "loops:mentions>loops:rules": 5,
     "loops:mocks>adapters:remote": 2,
-    "loops:rules>adapters:channels/lark": 17,
+    "loops:rules>adapters:channels/lark": 10,
     "loops:rules>adapters:remote": 2,
     "loops:rules>loops:chat": 1,
     "loops:rules>loops:improve": 1,
