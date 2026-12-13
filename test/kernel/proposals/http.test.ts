@@ -17,7 +17,7 @@ const tokens = Object.fromEntries(["author", "manager", "reader", "stranger"].ma
 let server: FastifyInstance;
 beforeAll(async () => { server = await startServer(app, { port: 0, quiet: true }); });
 afterAll(async () => { await server?.close(); app.db.close(); });
-const request = (user: string, url: string, payload?: unknown) => server.inject({ method: payload === undefined ? "GET" : "POST",
+const request = (user: string, url: string, payload?: Record<string, unknown>) => server.inject({ method: payload === undefined ? "GET" : "POST",
   url, headers: { authorization: `Bearer ${tokens[user]}` }, ...(payload === undefined ? {} : { payload }) });
 const url = (p: Proposal) => `/api/proposals/${p.ref.kind}/${p.ref.id}`;
 async function propose(text = "笔记") {
