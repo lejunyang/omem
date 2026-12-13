@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-13
 ---
 
+## 2026-12-13　命令缺的是另一种登录，为什么提示成“没有权限”？
+
+研发平台命令行的部分功能（网页终端等）除了平台登录，还要一个单独的 SSO 浏览器会话。成员缺这个会话时，插件只能在“没登录”和“没权限”里选：报没登录会让宿主把仍然有效的平台登录标成过期、发一个解决不了问题的登录链接；所以插件报了没权限，成员和本人看到的是“没有这个资源的权限”，接着弹借号卡片。
+
+- **规则可以指向另一个凭据**：`outcomes` 里 `unauthenticated` / `expired` 下的规则、`outcome` 的返回值可带 `credential`（同一插件另一个凭据的 id）。宿主把那个凭据标成过期、替这个人发起它的登录，飞书私聊收到的是它的授权链接，授权完对话接着做；提供命令的凭据不动（`credential-outcome.ts` 的 `troubleLogin`）。
+- **成员兜底**：成员自己的登录报缺另一种登录时，提醒和说明写那个凭据（“没登录 SSO 会话，已提醒他授权”），本人的登录照常兜底这条只读命令。
+- **兼容**：插件 API 带 `supportsOutcomeCredential`，老宿主拒绝这个字段，插件看标记再写。
+
 ## 2026-12-13　Windows 上 Codex 为什么一启动就退出？
 
 `vendor/codex-prefetch.cjs` 用 `process.execve` 换成真正的 Codex 进程。Windows 的 Node 也有这个函数，但调用就抛 `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`，于是 Windows 上每次用 Codex 的运行都在启动时失败。现在 Windows 上直接走子进程那条路，退出码照传（`test/kernel/agent/acp/cli-args.test.ts`）。
