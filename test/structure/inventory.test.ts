@@ -279,7 +279,15 @@ describe("结构清单", () => {
     const table = design.slice(design.indexOf("#### 1.1"), design.indexOf("#### 1.2"));
     const files = [...table.matchAll(/^\| \d+ \| `([^`]+)`/gm)].map(match => `src/${match[1]}`).sort();
     expect(files).toHaveLength(64);
-    expect(repository.channelImports.filter(file => !files.includes(file))).toEqual([]);
+    // M1 moved src/app/tools/lark.ts (in the table) into the Feishu adapter. What used to reach Feishu through that
+    // one file now shows up itself: the two assembly lists that load the module, the re-export of the tool identity
+    // helpers, and three tool files that use its helpers. Nothing else may join; the third wave removes the last four.
+    const afterLarkModule = [
+      "src/app/module-list.ts", "src/app/module-code.ts", "src/app/agent-tools.ts",
+      "src/app/tools/flows.ts", "src/app/tools/items.ts", "src/app/tools/notify.ts",
+    ];
+    expect(repository.channelImports).not.toContain("src/app/tools/lark.ts");
+    expect(repository.channelImports.filter(file => !files.includes(file) && !afterLarkModule.includes(file))).toEqual([]);
     expect(Object.keys(repository.channelSymbols).sort()).toEqual(repository.channelImports);
     // These imports are fixtures: later batches may remove them from the real source tree.
     const inventory = fixture({

@@ -8,7 +8,9 @@ import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { asLarkUser, canActOnLark } from "../auth/lark-user.ts";
 import { held } from "../../../../kernel/tools/approval.ts";
-import { def } from "../../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../../kernel/tools/registry.ts";
+
+const def = moduleDef("lark");
 
 /** One `lark_invite` call: at most this many groups and members in all, so the approval card shows every one. */
 export const INVITE_MAX_CHATS = 20;

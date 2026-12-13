@@ -1,0 +1,235 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { testApp } from "../../../helpers.ts";
+import { one, run } from "../../../../src/core/db.ts";
+import { createUser, linkIdentity } from "../../../../src/core/users.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createThread, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { deliverToThread } from "../../../../src/kernel/agent/session/inbox.ts";
+import { notify } from "../../../../src/kernel/asks/notify.ts";
+import { channelOf, clearChannels, reach, sendTo } from "../../../../src/kernel/channels/registry.ts";
+import type { ChatAddress } from "../../../../src/kernel/channels/contract.ts";
+import { setupLarkBot, startLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
+import { startLarkBots } from "../../../../src/adapters/channels/lark/bot/lark-bots.ts";
+import type { LarkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
+import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
+import { onLarkSent, sendLark, setLarkBotClient, setMentionResolver, setReplyFallback } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+
+const sdk = vi.hoisted(() => ({ clients: new Map<string, unknown>(), sockets: [] as { close: ReturnType<typeof vi.fn> }[], notices: [] as (() => void)[], fail: false }));
+vi.mock("../../../../src/kernel/asks/notify.ts", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/kernel/asks/notify.ts")>();
+  return { ...actual, addNotificationSink: (sink: Parameters<typeof actual.addNotificationSink>[0]) => {
+    const undo = actual.addNotificationSink(sink); sdk.notices.push(undo); return undo;
+  } };
+});
+vi.mock("@larksuiteoapi/node-sdk", async importOriginal => ({
+  ...await importOriginal<typeof import("@larksuiteoapi/node-sdk")>(),
+  Client: class { constructor(opts: { appId: string }) { return sdk.clients.get(opts.appId) as never; } },
+  WSClient: class {
+    close = vi.fn();
+    constructor() { sdk.sockets.push(this); }
+    async start() { if (sdk.fail) throw new Error("test connection failed"); }
+  },
+}));
+
+type Request = { method: string; args: any };
+/** Record application-identity calls; unsupported endpoints are empty successes. */
+function fakeClient(bot: string, requests: Request[]) {
+  const post = (method: string, args: any) => {
+    requests.push({ method, args });
+    return { code: 0, data: { message_id: `om_${bot}_${requests.length}`, chat_id: args.data?.receive_id?.startsWith("ou_") ? `oc_${args.data.receive_id}` : "oc_demo",
+      ...(args.data?.reply_in_thread ? { thread_id: "omt_demo" } : {}) } };
+  };
+  const overrides: Record<string, (...args: any[]) => Promise<unknown>> = {
+    request: async () => ({ bot: { open_id: `ou_${bot}`, app_name: `演示${bot}` } }),
+    "im.message.create": async args => post("create", args),
+    "im.message.reply": async args => post("reply", args),
+    "im.message.patch": async args => { requests.push({ method: "patch", args }); return { code: 0 }; },
+    "im.messageReaction.create": async args => { requests.push({ method: "react", args }); return { code: 0, data: { reaction_id: "reaction_demo" } }; },
+    "im.image.create": async () => ({ code: 0, data: { image_key: "image_demo" } }),
+    "im.file.create": async () => ({ code: 0, data: { file_key: "file_demo" } }),
+    "im.chat.get": async () => ({ code: 0, data: { name: "项目 A", chat_mode: "group" } }),
+    "im.chatMembers.get": async () => ({ code: 0, data: { has_more: false, items: [{ member_id: "ou_member", name: "小林" }] } }),
+  };
+  const make = (path: string): any => new Proxy(function () {}, {
+    get: (_t, key) => typeof key !== "string" || key === "then" ? undefined : make(path ? `${path}.${key}` : key),
+    apply: (_t, _this, args) => (overrides[path] ?? (async () => ({ code: 0, data: {} })))(...args),
+  });
+  return make("");
+}
+
+let app: ReturnType<typeof testApp>;
+let mainRequests: Request[];
+let extraRequests: Request[];
+let stops: (() => void)[];
+let restoreChannels: () => void;
+const to: ChatAddress = { channel: "lark", chatId: "oc_demo", kind: "group" };
+const instance = () => channelOf(app, "lark") as LarkChannelInstance;
+async function start(bot: string = "main") { const started = await startLarkBot(app, bot); stops.push(started.stop); return started; }
+
+beforeEach(() => {
+  restoreChannels = clearChannels();
+  app = testApp(); mainRequests = []; extraRequests = []; stops = [];
+  app.config.lark.appId = "cli_demo";
+  app.config.lark.ownerOpenId = "ou_owner";
+  app.config.lark.bots = [{ id: "review-bot", appId: "cli_review", agent: "assistant", enabled: true, ownerOpenId: "ou_owner_review" }];
+  sdk.clients.set("cli_demo", fakeClient("main", mainRequests));
+  sdk.clients.set("cli_review", fakeClient("review", extraRequests));
+  sdk.sockets.length = 0; sdk.fail = false;
+  vi.stubEnv(app.config.lark.appSecretEnv, "demo-secret");
+  vi.stubEnv("OMEM_LARK_APP_SECRET_REVIEW_BOT", "demo-secret");
+  setLarkCliForTests(async () => ({ data: {} }));
+});
+afterEach(() => {
+  for (const stop of stops) stop();
+  clearChannels(); restoreChannels();
+  for (const undo of sdk.notices.splice(0)) undo();
+  setLarkBotClient("main", null); setLarkBotClient("review-bot", null);
+  onLarkSent(null); setMentionResolver(null); setReplyFallback(null); setLarkCliForTests(null);
+  vi.unstubAllEnvs(); sdk.clients.clear(); app.db.close();
+});
+
+it("同一 App 重复设置主机器人不登记实例，正式启动后登记并在停止时撤销", async () => {
+  const client = sdk.clients.get("cli_demo");
+  const first = await setupLarkBot(app, "main", client);
+  expect(channelOf(app, "lark")).toBeNull();
+  const second = await setupLarkBot(app, "main", client);
+  expect(channelOf(app, "lark")).toBeNull();
+  first.stop(); second.stop();
+  const main = await start();
+  expect(channelOf(app, "lark")).not.toBeNull();
+  main.stop();
+  expect(channelOf(app, "lark")).toBeNull();
+});
+
+it("登记实例后，会话的后续结果仍由机器人原来的发送函数发出", async () => {
+  // The bot's own sender (bot/replies.ts) records what the result became in Feishu; the registry's generic one does not.
+  const t = createThread(app, { channel: "lark", key: "oc_demo", spaceId: "personal", userId: "owner" });
+  await start();
+  await deliverToThread(app, t.id, "交办做完了：项目 A");
+  expect(mainRequests.filter(r => r.method === "create" || r.method === "reply")).toHaveLength(1);
+  const meta = JSON.parse(one<{ meta: string }>(app.db, "select meta from messages where conversation_id=? order by rowid desc limit 1", t.id)!.meta);
+  expect(meta.larkMessageId).toMatch(/^om_main_/);
+});
+
+it("sendTo 的请求与 sendLark 相同，并保留发送记录", async () => {
+  await start();
+  const markdown = "项目 A 的**检查结果**";
+  await sendLark({ chatId: to.chatId }, { markdown });
+  const ref = await sendTo(app, to, markdown);
+  expect(mainRequests[1]).toEqual(mainRequests[0]);
+  expect(ref).toMatchObject({ channel: "lark", chatId: "oc_demo", messageId: "om_main_2" });
+  expect(one(app.db, "select bot,purpose from lark_sent where message_id=?", ref!.messageId)).toEqual({ bot: "main", purpose: "answer" });
+});
+
+it("reach 按指定用户和机器人找私聊，不把未知用户发给安装者", async () => {
+  await start(); await start("review-bot");
+  const member = createUser(app, { name: "小林", id: "member" });
+  linkIdentity(app, member.id, "lark", "ou_member", { appId: "cli_demo" });
+  linkIdentity(app, member.id, "lark:review-bot", "ou_member_review", { appId: "cli_review" });
+  expect(reach(app, "owner")).toEqual({ channel: "lark", chatId: "ou_owner", kind: "p2p" });
+  expect(reach(app, member.id)).toEqual({ channel: "lark", chatId: "ou_member", kind: "p2p" });
+  const direct = reach(app, member.id, "lark:review-bot")!;
+  expect(direct).toEqual({ channel: "lark:review-bot", chatId: "ou_member_review", kind: "p2p" });
+  await sendTo(app, direct, "检查结果");
+  expect(extraRequests[0].args).toMatchObject({ params: { receive_id_type: "open_id" }, data: { receive_id: "ou_member_review" } });
+  expect(mainRequests).toHaveLength(0);
+  expect(reach(app, "unknown-user")).toBeNull();
+  run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner')");
+  expect(reach(app, "owner")?.chatId).toBe("oc_owner");
+});
+
+it("主机器人与额外机器人都配置本人时，urgent 通知只经旧出口发一张卡", async () => {
+  await start();
+  await startLarkBots(app);
+  const extra = channelOf(app, "lark:review-bot")!;
+  expect([instance().notice, extra.notice]).toEqual([false, false]);
+  expect([instance().asks, instance().view, extra.asks, extra.view]).toEqual([undefined, undefined, undefined, undefined]);
+  notify(app, { userId: "owner", title: "需要检查", body: "请确认项目 A 的结果", urgency: "urgent", plain: true });
+  await expect.poll(() => mainRequests.length).toBe(1);
+  expect(mainRequests[0]).toMatchObject({ method: "create", args: { data: { receive_id: "ou_owner", msg_type: "interactive" } } });
+  expect(mainRequests[0].args.data.content).toContain("请确认项目 A 的结果");
+  expect(extraRequests).toHaveLength(0);
+});
+
+it("停止时关闭连接并撤销主机器人和额外机器人实例，重复停止无副作用", async () => {
+  const main = await start(); const extra = await start("review-bot");
+  main.stop(); main.stop(); extra.stop();
+  expect(sdk.sockets[0].close).toHaveBeenCalledWith({ force: true });
+  expect(channelOf(app, "lark")).toBeNull();
+  expect(channelOf(app, "lark:review-bot")).toBeNull();
+  expect(await sendTo(app, to, "停止后的消息")).toBeNull();
+  expect(mainRequests).toHaveLength(0);
+});
+
+it("连接启动失败时撤销已经登记的实例", async () => {
+  sdk.fail = true;
+  await expect(start()).rejects.toThrow("test connection failed");
+  expect(channelOf(app, "lark")).toBeNull();
+});
+
+it("话题、编辑、表情和文件继续用对应机器人的应用身份", async () => {
+  await start("review-bot");
+  const extra = channelOf(app, "lark:review-bot") as LarkChannelInstance;
+  const ref = { channel: extra.id, chatId: "oc_demo", messageId: "om_root" };
+  const topic = await extra.openTopic!(ref, "项目 A 检查");
+  expect(topic).toMatchObject({ channel: extra.id, topicId: "omt_demo", replyTo: "om_review_1" });
+  await sendTo(app, topic, "话题里的结果");
+  expect(extraRequests[1]).toMatchObject({ method: "reply", args: { path: { message_id: topic.replyTo }, data: { reply_in_thread: true } } });
+  await extra.edit!(ref, "修改后的结果"); await extra.react(ref, "DONE");
+  const file = join(app.home, "demo.txt"); writeFileSync(file, "演示文件");
+  await extra.upload!({ ...to, channel: extra.id }, { path: file, kind: "file" }, {});
+  expect(extraRequests.slice(2).map(r => r.method)).toEqual(["patch", "react", "create"]);
+  expect(extraRequests[4].args.data).toMatchObject({ msg_type: "file", content: JSON.stringify({ file_key: "file_demo" }) });
+  expect(mainRequests).toHaveLength(0);
+});
+
+it("成员自己的机器人按配置找该成员，私聊话题保持私聊类型", async () => {
+  const member = createUser(app, { name: "小林", id: "member" });
+  app.config.lark.bots[0].userId = member.id;
+  app.config.lark.bots[0].ownerOpenId = "ou_member_review";
+  await start("review-bot");
+  const extra = channelOf(app, "lark:review-bot")!;
+  expect(extra.owner!()).toBeUndefined();
+  expect(extra.direct("owner")).toBeNull();
+  expect(extra.direct(member.id)).toEqual({ channel: extra.id, chatId: "ou_member_review", kind: "p2p" });
+  run(app.db, "insert into kv(key,value) values('lark_owner_chat:review-bot','oc_member')");
+  const topic = await extra.openTopic!({ channel: extra.id, chatId: "oc_member", messageId: "om_private" }, "检查结果");
+  expect(topic.kind).toBe("p2p");
+  expect(mainRequests).toHaveLength(0);
+});
+
+it("已读和反馈按已知状态返回，群成员映射到指定用户", async () => {
+  await start();
+  const member = createUser(app, { name: "小林", id: "member" }); linkIdentity(app, member.id, "lark", "ou_member");
+  setLarkCliForTests(async () => ({ data: { items: [{ message_id: "om_instance_read", is_read: true }] } }));
+  const ref = { channel: "lark", chatId: "oc_demo", messageId: "om_instance_read" };
+  expect(await instance().readState!([ref], "owner")).toEqual({ om_instance_read: true });
+  expect(await instance().readState!([ref], member.id)).toEqual({ om_instance_read: null });
+  run(app.db, `insert into feedback(id,channel,message_id,bot,on_bot,actor_id,actor_kind,emoji,polarity,at)
+    values('fb_instance','lark',?,'main',1,'ou_member','member','DONE','positive',?)`, ref.messageId, new Date().toISOString());
+  expect(await instance().reactionsBy!(ref, member.id)).toEqual(["DONE"]);
+  expect(await instance().reactionsBy!(ref, "owner")).toBeNull();
+  expect(await instance().chat!("oc_demo")).toEqual({ name: "项目 A", kind: "group", members: [{ userId: member.id, externalId: "ou_member", name: "小林", bot: false }] });
+});
+
+it("进度更新同一张卡，结束后清除运行进度并记录最终回答", async () => {
+  await start();
+  const task = createRun(app, { userId: "owner", kind: "ask", title: "检查" });
+  const progress = instance().progress!({ ...to, replyTo: "om_question" }, task.id);
+  await progress.update("检查结果"); await progress.close(true);
+  expect(mainRequests.filter(r => r.method === "reply")).toHaveLength(1);
+  expect(mainRequests.filter(r => r.method === "patch").map(r => r.args.path.message_id)).toEqual(["om_main_2", "om_main_2"]);
+  expect(one(app.db, "select json_extract(output,'$.larkTurnCard') card from runs where id=?", task.id)).toEqual({ card: null });
+  expect(one(app.db, "select purpose from lark_sent where message_id='om_main_2'")).toEqual({ purpose: "answer" });
+});
+
+it("线程范围沿用 session.ts 的成员约束和群聊提示", async () => {
+  await start();
+  const member = createUser(app, { name: "小林", id: "member" });
+  const t = createThread(app, { channel: "lark", key: "oc_demo", spaceId: "personal", userId: "owner" });
+  const group = updateThread(app, t.id, { settings: { group: true } });
+  expect(instance().thread!.scope(group, member.id)).toEqual({ chats: ["oc_demo"] });
+  expect(instance().thread!.notes!(group, true)).toContain("在群或话题里回答时");
+});
