@@ -105,8 +105,8 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       if (box.homeStore && !plan.ro.includes(box.home)) {
         try {
           if (box.isolatedNetwork) homeView = openDataView({ data: box.home, socketsHidden: true }, [], undefined, resources && join(resources.dir, "home-view"));
-          layer = openHomeLayer(box.homeStore, [...plan.hide, ...(box.masked ?? [])], [...plan.ro, ...plan.rw], resources?.dir);
-          if (homeView) layer.overlay.sources[0] = homeView.dir;
+          // The desktop's private files too: a split layer copies HOME's small files, never these.
+          layer = openHomeLayer(box.homeStore, [...plan.hide, ...(box.masked ?? []), ...desktopPrivate.filter(existsSync)], [...plan.ro, ...plan.rw], resources?.dir, homeView?.dir);
         } catch (error) { box.onSandboxStatus?.("本轮 HOME 回退到只读挂载：" + (error as Error).message); }
       }
       const commands = commandMounts(runEnv?.OMEM_COMMAND_GATE, env.PATH);

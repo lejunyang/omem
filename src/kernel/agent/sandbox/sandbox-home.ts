@@ -5,7 +5,13 @@ import { dirname, join, relative } from "node:path";
 import { omemInstallDir, sandboxSupport } from "./sandbox.ts";
 
 export type HomeStore = { root: string; identity: string; home: string };
-export type HomeOverlay = { home: string; sources: string[]; upper: string; work: string };
+/**
+ * HOME's layer. With a mount point below HOME, `sources` starts with a stub of HOME's entries instead of
+ * HOME, and `parts` layers or binds each entry on top (openHomeLayer).
+ */
+export type HomeOverlay = { home: string; sources: string[]; upper: string; work: string; parts?: HomePart[] };
+/** A layer of its own on one entry below HOME, or a read-only bind of the real entry (a mount point, a big file). */
+export type HomePart = { path: string; sources: string[]; upper: string; work: string } | { path: string; bind: string };
 
 export function homeStore(data: string, home: string, identity: string): HomeStore {
   // The upper and work directories must be outside the lower (also when data lives in HOME).
@@ -24,9 +30,9 @@ function call<T>(root: string, action: string, input: object = {}): T {
 
 /**
  * Mount points below HOME (a remote desktop's drive folder, a FUSE mount). Inside the sandbox's user
- * namespace they are locked, and the kernel refuses an overlay whose lower layer has one (EINVAL),
- * so HOME is mounted read-only while one is there. They come and go: checked on every run. Paths are
- * relative to HOME.
+ * namespace they are locked, and the kernel refuses an overlay whose lower layer has one (EINVAL), so
+ * HOME's layer is then split around them (openHomeLayer). They come and go: checked on every run. Paths
+ * are relative to HOME.
  */
 export function homeSubmounts(home: string, mountinfo = "/proc/self/mountinfo"): string[] {
   let text: string;
@@ -41,38 +47,29 @@ export function homeSubmounts(home: string, mountinfo = "/proc/self/mountinfo"):
   return [...below];
 }
 
-function submountReason(home: string) {
-  const mounts = homeSubmounts(home);
-  if (!mounts.length) return null;
-  return `HOME 下有别的挂载点（${mounts.slice(0, 3).map(p => "~/" + p).join("、")}${mounts.length > 3 ? " 等" : ""}），内核不允许拿它做身份层的底层`;
+/**
+ * What a run's HOME looks like with mount points below it, for its opening note: the mount points stay
+ * read-only, and the directories holding them (HOME itself among them) are layered entry by entry.
+ */
+export function splitHomeNote(home: string, hidden: string[] = []) {
+  const all = homeSubmounts(home);
+  if (!all.length) return null;
+  const below = hidden.filter(h => h.startsWith(home + "/"));
+  const shown = (rel: string) => !below.some(h => join(home, rel) === h || join(home, rel).startsWith(h + "/"));
+  // One inside another is bound with it.
+  const mounts = all.filter(m => shown(m) && !all.some(o => m.startsWith(o + "/"))).sort();
+  const list = (paths: string[]) => paths.slice(0, 3).join("、") + (paths.length > 3 ? ` 等 ${paths.length} 处` : "");
+  const dirs = [...new Set(["", ...mounts.flatMap(m => m.split("/").map((_, i, segs) => segs.slice(0, i).join("/")))])]
+    .filter(rel => !rel || shown(rel)).map(rel => rel ? "~/" + rel : "~");
+  return (mounts.length ? `HOME 下有挂载点（${list(mounts.map(p => "~/" + p))}），挂载点保持只读；` : "HOME 下的隐藏目录里有挂载点；")
+    + `所在目录（${list(dirs)}）逐项分层：其中已有的子目录不能删除或改名，超过 1 MiB 的已有文件只读。`;
 }
 
 const support = new Map<string, { ok: boolean; reason?: string }>();
+/** Whether a layer can be mounted on this machine at all (probed once per store); mount points below HOME split it instead. */
 export function overlaySupport(store: HomeStore) {
   const box = sandboxSupport();
   if (!box.ok || !box.bwrap) return { ok: false, reason: box.reason ?? "缺少 bubblewrap" };
-  const key = box.bwrap + ":" + store.root;
-  const known = support.get(key);
-  const mounted = known?.ok === false ? null : submountReason(store.home);
-  if (mounted) return { ok: false, reason: mounted };
-  if (known) return known;
-  let result;
-  try {
-    if (store.root.startsWith(store.home + "/")) throw new Error("身份层目录位于 HOME 内");
-    call(store.root, "probe", { bwrap: box.bwrap });
-    result = { ok: true };
-  } catch (error) { result = { ok: false, reason: (error as Error).message }; }
-  support.set(key, result);
-  return result;
-}
-
-/**
- * Whether a layer can be mounted on this machine at all (the same probe, kept), whatever sits below HOME:
- * a read-only workspace still gets a throwaway one when HOME itself cannot be layered (own-run.ts).
- */
-export function layersWork(store: HomeStore) {
-  const box = sandboxSupport();
-  if (!box.ok || !box.bwrap) return false;
   const key = box.bwrap + ":" + store.root;
   let known = support.get(key);
   if (!known) {
@@ -83,8 +80,11 @@ export function layersWork(store: HomeStore) {
     } catch (error) { known = { ok: false, reason: (error as Error).message }; }
     support.set(key, known);
   }
-  return known.ok;
+  return known;
 }
+
+/** The same probe: a read-only workspace gets a throwaway layer whenever layers work, with or without HOME's (own-run.ts). */
+export const layersWork = (store: HomeStore) => overlaySupport(store).ok;
 
 export function homeLayers(store: HomeStore) {
   return existsSync(store.root) ? call<{ identity: string; bytes: number }[]>(store.root, "list") : [];
@@ -93,16 +93,26 @@ export function clearHomeLayer(store: HomeStore) {
   if (existsSync(store.root)) call(store.root, "clear", { identity: store.identity });
 }
 
-export function openHomeLayer(store: HomeStore, hidden: string[], mounts: string[], ownerDir?: string) {
-  const mounted = submountReason(store.home);
-  if (mounted) throw new Error(mounted);
+/**
+ * Opens one run's layer over HOME. `view` replaces the real HOME as the lowest layer (a view without sockets).
+ * With mount points below HOME the layer is split (scripts/sandbox-home.py split_home): everything hidden
+ * or mounted by the plan is left to the plan, the rest of HOME is writable into the same identity layer.
+ */
+export function openHomeLayer(store: HomeStore, hidden: string[], mounts: string[], ownerDir?: string, view?: string) {
   const inside = (p: string) => p.startsWith(store.home + "/");
   const roots = [...new Set(hidden.filter(inside))].sort((a, b) => a.length - b.length);
   const masks = roots.filter(p => !roots.some(q => p.startsWith(q + "/"))).map(p =>
     [relative(store.home, p), !!statSync(p, { throwIfNoEntry: false })?.isDirectory() || mounts.some(q => q.startsWith(p + "/"))]);
   // Real directories in this highest lower layer prevent an old symlink from redirecting a grant.
   const parents = [...new Set(mounts.filter(inside).map(p => relative(store.home, dirname(p))).filter(Boolean))];
-  const { run, base } = call<{ run: string; base?: string }>(store.root, "begin", { identity: store.identity, masks, parents, ownerDir });
-  return { overlay: { home: store.home, sources: [realpathSync(store.home), ...(base ? [base] : []), join(run, "mask")],
-    upper: join(run, "upper"), work: join(run, "work") }, close: () => call<boolean>(store.root, "finish", { identity: store.identity, run }) };
+  const real = realpathSync(store.home), lower = view ?? real;
+  const covered = [...masks.map(([rel]) => rel as string), ...mounts.filter(inside).map(p => relative(store.home, p))];
+  type Part = { path: string; bind?: true; real?: boolean; sources?: string[]; upper?: string; work?: string };
+  const { run, base, split, parts } = call<{ run: string; base?: string; split: boolean; parts: Part[] }>(store.root, "begin",
+    { identity: store.identity, masks, parents, ownerDir, home: real, submounts: homeSubmounts(store.home), covered, socketsHidden: !!view });
+  const at = (rel: string) => join(store.home, rel);
+  return { overlay: { home: store.home, sources: [split ? join(run, "skel") : lower, ...(base ? [base] : []), join(run, "mask")],
+    upper: join(run, "upper"), work: join(run, "work"), parts: parts.map((p): HomePart => p.bind ? { path: at(p.path), bind: join(lower, p.path) }
+      : { path: at(p.path), sources: [...(p.real ? [join(lower, p.path)] : []), ...p.sources!], upper: p.upper!, work: p.work! }) },
+  close: () => call<boolean>(store.root, "finish", { identity: store.identity, run }) };
 }

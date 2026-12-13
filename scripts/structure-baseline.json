@@ -35,18 +35,13 @@
     "src/kernel/identity/http.ts",
     "src/kernel/identity/visibility.ts",
     "src/kernel/modules/plugins/services/notifier.ts",
-    "src/loops/chat/assistants.ts",
-    "src/loops/chat/commands.ts",
-    "src/loops/chat/front-desk.ts",
     "src/loops/chat/front-separate.ts",
-    "src/loops/flows/reconcile.ts",
     "src/loops/intake/listen-first-look.ts",
     "src/loops/intake/listen-triage.ts",
     "src/loops/rules/engine.ts",
     "src/loops/rules/forward.ts",
     "src/loops/rules/listen/first-look.ts",
-    "src/loops/situations/escalations.ts",
-    "src/loops/situations/tools.ts"
+    "src/loops/situations/escalations.ts"
   ],
   "channelSql": [
     "src/adapters/backends/doubao/doubao-send.ts",

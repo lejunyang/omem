@@ -12,8 +12,11 @@ import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark
 import { rememberPerson } from "../../../src/adapters/channels/lark/identity/lark-people.ts";
 import type { Escalation } from "../../../src/loops/situations/escalation-schema.ts";
 import { testApp, testHome } from "../../helpers.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 
 let app: App;
+let stopLark: (() => void) | undefined;
 type EscalationStep = Escalation["steps"][number];
 const send = vi.fn(async () => ({ code: 0, data: { message_id: "om_sent" } }));
 const invite = vi.fn(async () => ({ code: 0, data: {} }));
@@ -26,6 +29,8 @@ beforeEach(() => {
   setLarkClient({ im: { message: { create: send }, chatMembers: { create: invite } } } as never);
 });
 afterEach(() => {
+  stopLark?.();
+  stopLark = undefined;
   vi.restoreAllMocks();
   send.mockClear();
   invite.mockClear();
@@ -36,6 +41,8 @@ afterEach(() => {
 
 async function setup(step: EscalationStep, disabled = false) {
   app = disabled ? testApp(testHome({ modules: { disabled: ["lark"] } })) : testApp();
+  // The main bot's channel instance, as the service registers it when the bot starts (not with the module off).
+  if (!disabled) stopLark = registerChannel(app, larkChannelInstance(app, "main"));
   const context = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题",
     knobs: { instanceKey: "chat", batchMinutes: 0, escalations: [{ id: "manual", scene: "要判断", reason: "manual",
       role: "产品", waitMinutes: 2, steps: [step] }] } });

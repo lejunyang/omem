@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { classifySource, collectInventory, estimateDefaultCalls, renderMarkdown, summarize } from "../../scripts/owner-inventory.ts";
 
 const entries = (code: string) => classifySource(code, "src/example.ts", []);
@@ -81,7 +82,7 @@ describe("OWNER 盘点", () => {
     expect(classifySource("run(OWNER)", "src/agents/job-options.ts")[0].background).toBe(false);
   });
   it("递归扫描 src 下的 TypeScript，其他目录和字符串不混入", () => {
-    const root = mkdtempSync(join(process.cwd(), ".owner-inventory-"));
+    const root = mkdtempSync(join(tmpdir(), "omem-owner-inventory-"));
     try {
       mkdirSync(join(root, "src", "core", "nested"), { recursive: true });
       mkdirSync(join(root, "test"));
