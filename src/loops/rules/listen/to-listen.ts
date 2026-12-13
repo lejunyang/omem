@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { HttpError } from "../../../core/util.ts";
 import type { ListenContext, ListenKnobs } from "../../intake/listen.ts";
-import { watchChannel } from "../../intake/channel-points.ts";
+import { extensions } from "../../../kernel/modules/extension-points.ts";
 import { getRule, saveRule } from "../store.ts";
 import type { Condition, Rule, RuleAction } from "../types.ts";
 
@@ -69,7 +69,7 @@ export async function ruleToContext(app: App, ruleId: string): Promise<RuleToCon
     backlog: "off",
   };
   const L = await import("../../intake/listen.ts");
-  const channel = watchChannel("lark");
+  const channel = extensions("watchChannels").find(channel => channel.id === "lark");
   const { userId } = hostAccount(app);
   const existing = L.listContexts(app, { kind: "place", userId }).find((c) => c.spec === spec && c.chats.length === chats.length && chats.every((x) => c.chats.includes(x)));
   const task = action.type === "agent" && action.task.trim() ? `\n要做的：${action.task.trim()}` : "";
