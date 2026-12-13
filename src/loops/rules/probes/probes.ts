@@ -8,10 +8,7 @@ import { HttpError, now, truncate } from "../../../core/util.ts";
 import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type Run } from "../../../kernel/agent/run/runs.ts";
 import { execScript, runtimeCommand } from "../script.ts";
 import { PROBE_KEY } from "./probe-key.ts";
-import { createAsk, type Ask } from "../../../kernel/asks/asks.ts";
-import { registerAskHandler, registerAskAction } from "../../../kernel/asks/handlers.ts";
 import { extend, extensions } from "../../../kernel/modules/extension-points.ts";
-import type { ChatAddress } from "../../../kernel/channels/contract.ts";
 import { recordChoice, fingerprint } from "../../../context/items/choices.ts";
 
 /**
@@ -246,10 +243,7 @@ export type Proposal = z.infer<typeof proposalSchema>;
 
 export type ProposalDecision = { saved: boolean; by: string; at: string; note: string };
 export type ProbeProposalChannel = {
-  target(app: App): { userId?: string; deliverTo: ChatAddress };
-  send(app: App, from: { runId: string | null; conversationId?: string | null }, proposal: Proposal, ask: Ask | null): Promise<{ inGroup: boolean }>;
-  decided(app: App, ask: Ask, decision: ProposalDecision): void;
-  closed(app: App, ask: Ask): Promise<void>;
+  send(app: App, from: { runId: string | null; conversationId?: string | null }, proposal: Proposal): Promise<{ inGroup: boolean }>;
 };
 declare module "../../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints { probeProposalCards: ProbeProposalChannel }
@@ -257,13 +251,6 @@ declare module "../../../kernel/modules/extension-points.ts" {
 export const probeProposalChannel = () => extensions("probeProposalCards")[0];
 export function registerProbeProposalChannel(module: string, channel: ProbeProposalChannel) {
   extend(module, "probeProposalCards", channel);
-}
-
-export function proposalAskInput(proposal: Proposal, from: { runId: string | null; conversationId?: string | null }, userId: string, deliverTo?: ChatAddress) {
-  return { userId, runId: from.runId, conversationId: from.conversationId ?? null,
-    question: `要保存预查「${proposal.name}」吗？`, options: [{ label: "保存" }, { label: "不要", style: "default" as const }], allowText: false,
-    ui: { head: { title: `要保存预查「${proposal.name}」吗？` }, body: `${proposal.description}\n\n${proposal.why}\n\n${proposal.runtime} · 最长 ${proposal.timeout_sec ?? 20} 秒\n\n\`\`\`${proposal.runtime === "node" ? "js" : proposal.runtime}\n${proposal.code.replace(/```/g, "ʼʼʼ")}\n\`\`\`` },
-    context: { handler: "probe-proposal", notificationOnly: true, proposal, ...(deliverTo ? { deliverTo } : {}) } };
 }
 
 /** `propose_probe`: the assistant suggests a probe; the owner gets a card with all its code. */
@@ -278,9 +265,7 @@ export async function proposeProbe(app: App, from: { runId: string | null; conve
   runtimeCommand(p.runtime);
   const channel = probeProposalChannel();
   if (!channel) throw new HttpError(400, "主机器人还不知道你是谁，没法发只给你看的卡片");
-  const target = channel.target(app);
-  const ask = target.userId ? createAsk(app, proposalAskInput(p, from, target.userId, target.deliverTo)) : null;
-  const sent = await channel.send(app, from, p, ask);
+  const sent = await channel.send(app, from, p);
   if (from.runId) addRunEvent(app, from.runId, "status", { text: `提议了预查「${p.name}」，等本人在卡片上决定` });
   return `已把预查「${p.name}」连同完整代码发给本人（${sent.inGroup ? "群里只有本人看得到的卡片" : "私聊卡片"}）。本人点“保存”后它才进预查库；点“不要”以后不再提同名的。`;
 }
@@ -296,21 +281,6 @@ export function decideProposal(app: App, payload: { proposal: Proposal }, act: s
   recordChoice(app, { userId: OWNER, kind: "probe", target: fingerprint(p.name), choice: "drop", via: "lark-card", reason: truncate(p.description, 200) });
   return { saved: false, by, at, note: "以后不再提同名的预查" };
 }
-
-function commitProposalAnswer(app: App, ask: Ask, context: Record<string, unknown>) {
-  const decision = decideProposal(app, { proposal: context.proposal as Proposal }, ask.choice === 0 ? "save" : "drop", "本人");
-  probeProposalChannel()?.decided(app, ask, decision);
-  return decision.saved ? "已保存" : "不要了";
-}
-registerAskHandler("probe-proposal", async () => {}, (_app, ask, _context, by, answer) => {
-  if (by !== ask.userId) throw new HttpError(403, "你不在这次提问的名单里");
-  if (answer.choice !== 0 && answer.choice !== 1) throw new HttpError(400, "请点保存或不要");
-}, async (app, _context, answer) => {
-  const ask = await answer();
-  await probeProposalChannel()?.closed(app, ask);
-  return ask;
-}, commitProposalAnswer);
-registerAskAction("probe-proposal", commitProposalAnswer);
 
 // ------------------------------------------------------------------ a rule's step outputs
 

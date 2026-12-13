@@ -1,9 +1,6 @@
-import type { App } from "../../../../../core/app.ts";
-import { one } from "../../../../../core/db.ts";
 import { truncate } from "../../../../../core/util.ts";
-import type { Ask } from "../../../../../kernel/asks/asks.ts";
-import type { Proposal, ProposalDecision, ScriptInput, ScriptDecision } from "../../hooks/rules-cards.ts";
-import { buildCard, decidedBlocks } from "../../messages/lark-send.ts";
+import type { Proposal, ScriptInput, ScriptDecision } from "../../hooks/rules-cards.ts";
+import { decidedBlocks } from "../../messages/lark-send.ts";
 import type { AskRenderer } from "./index.ts";
 
 export function scriptCard(input: ScriptInput, trigger: string, state?: "approved" | "declined" | "expired", note?: string, timeZone?: string) {
@@ -30,13 +27,6 @@ export function scriptDecisionCard(decision: ScriptDecision) {
   return scriptCard(decision.input, decision.trigger, decision.state, decision.note, decision.timeZone);
 }
 
-export function scriptAskCard(app: App, ask: Ask) {
-  const context = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context);
-  const decision = context.scriptDecision as ScriptDecision | undefined;
-  const input = context.scriptInput as ScriptInput;
-  return buildCard((decision ? scriptDecisionCard(decision) : scriptCard(input, context.scriptTrigger, ask.status === "pending" ? undefined : "expired")) as never);
-}
-
 const lang = (r: string) => (r === "node" ? "js" : r === "python" ? "python" : "bash");
 
 export function proposalCard(p: Proposal, state?: { saved: boolean; by: string; at: string; note?: string }, timeZone?: string) {
@@ -55,9 +45,4 @@ export function proposalCard(p: Proposal, state?: { saved: boolean; by: string; 
   return { title: state ? `预查「${p.name}」${state.saved ? "已保存" : "没有保存"}` : `要保存预查「${p.name}」吗？`, color: state ? (state.saved ? "green" : "grey") : "blue", blocks };
 }
 
-export function proposalAskCard(app: App, ask: Ask) {
-  const context = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context);
-  return buildCard(proposalCard(context.proposal as Proposal, context.proposalDecision as ProposalDecision | undefined, app.config.timezone) as never);
-}
-
-export const renderers = new Map<string, AskRenderer>([["rule-script", scriptAskCard], ["probe-proposal", proposalAskCard]]);
+export const renderers = new Map<string, AskRenderer>();

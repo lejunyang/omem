@@ -1,21 +1,21 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../../helpers.ts";
-import { all, run } from "../../../../../src/core/db.ts";
+import { all, one, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
-import { createAsk, answerAsk, getAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
+import { listAsks } from "../../../../../src/kernel/asks/asks.ts";
 import { getRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { scriptAction, scriptTrigger, type ScriptInput, type ScriptDecision } from "../../../../../src/loops/rules/script.ts";
 import { saveRule } from "../../../../../src/loops/rules/store.ts";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
-import { getInteraction, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { scriptAskCard } from "../../../../../src/adapters/channels/lark/cards/renderers/rules-cards.ts";
+import { buildCard, getInteraction, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { scriptCard } from "../../../../../src/adapters/channels/lark/cards/renderers/rules-cards.ts";
 import * as people from "../../../../../src/adapters/channels/lark/identity/lark-people.ts";
 import { registerChannel } from "../../../../../src/kernel/channels/registry.ts";
 import { larkChannelInstance } from "../../../../../src/adapters/channels/lark/channel/instance.ts";
-import { proposalAskCard } from "../../../../../src/adapters/channels/lark/cards/renderers/rules-cards.ts";
-import { proposalAskInput, proposeProbe, getProbe, type Proposal, type ProposalDecision } from "../../../../../src/loops/rules/probes/probes.ts";
+import { proposalCard } from "../../../../../src/adapters/channels/lark/cards/renderers/rules-cards.ts";
+import { proposeProbe, getProbe, type Proposal, type ProposalDecision } from "../../../../../src/loops/rules/probes/probes.ts";
 import * as db from "../../../../../src/core/db.ts";
 import "../../../../../src/adapters/channels/lark/hooks/rules-cards.ts";
 
@@ -34,13 +34,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); setLarkClient(null);
 
 const fixtures = JSON.parse(readFileSync(new URL("./rules-card-fixtures/script.json", import.meta.url), "utf8")) as { input: ScriptInput; state?: ScriptDecision["state"]; expected: unknown }[];
 it("脚本卡和处理后的卡逐字段等于迁移前的 JSON", () => {
-  for (const { input, state, expected } of fixtures) {
-    const ask = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "要执行这段脚本吗？", context: {
-      handler: "rule-script", notificationOnly: true, scriptInput: input, scriptTrigger: scriptTrigger(input),
-      ...(state ? { scriptDecision: { input, trigger: scriptTrigger(input), state, timeZone: "Asia/Shanghai" } } : {}),
-    } });
-    expect(scriptAskCard(app, ask)).toEqual(expected);
-  }
+  for (const { input, state, expected } of fixtures) expect(buildCard(scriptCard(input, scriptTrigger(input), state, undefined, "Asia/Shanghai") as never)).toEqual(expected);
 });
 
 const event = fixtures[0].input.event;
@@ -49,20 +43,20 @@ function rule(a = action) {
   return saveRule(app, { name: "项目 A", description: "核对导出", enabled: true, trigger: { event: "message" }, conditions: { field: "message.text", op: "contains", value: "导出" }, judge: "code", actions: [a] }, "user", "owner");
 }
 const click = (messageId: string, act: string, who = "ou_owner") => handleCardAction(app, { operator: { open_id: who }, context: { open_message_id: messageId }, action: { value: { action: act } } });
-it.each([true, false])("脚本批准权限不变，卡片和网页并发只处理一次：%s", async approve => {
+it.each([true, false])("脚本保留原批准权限和提醒，并发点击只处理一次：%s", async approve => {
   const r = await scriptAction(app, rule(), action, event, "");
   const [row] = all<{ id: string; payload: string; allowed: string; message_id: string; purpose: string }>(app.db, "select id,payload,allowed,message_id,purpose from card_interactions");
-  expect(row.purpose).toBe("ask"); expect(JSON.parse(row.allowed)).toEqual(["ou_owner"]);
-  const askId = JSON.parse(row.payload).askId;
+  expect(row.purpose).toBe("rule-script"); expect(JSON.parse(row.allowed)).toEqual(["ou_owner"]);
   createUser(app, { id: "reader", name: "小林" }); linkIdentity(app, "reader", "lark", "ou_reader", { kind: "alias" });
-  await expect(answerAsk(app, askId, { approved: approve, by: "reader" })).rejects.toMatchObject({ status: 403 });
-  expect((await click(row.message_id, "approve", "ou_reader")).toast.type).toBe("error");
-  const replies = await Promise.allSettled([answerAsk(app, askId, { approved: approve, by: "owner" }), click(row.message_id, approve ? "approve" : "decline")]);
-  expect(replies.some(r => r.status === "fulfilled")).toBe(true);
-  expect(getAsk(app, askId)).toMatchObject({ status: "answered", approved: approve, result: approve ? "已批准，开始执行" : "不执行" });
+  const denied = await handleCardAction(app, { operator: { open_id: "ou_reader" }, context: { open_message_id: row.message_id }, action: { value: { action: "approve" } } }, async id => id === "ou_owner" ? "本人" : "小林");
+  expect(denied.toast).toEqual({ type: "error", content: "只有 本人 可以处理，已提醒" });
+  expect(all<{ body: string }>(app.db, "select body from notifications").map(n => n.body)).toContain("小林点了卡片上的按钮，这张卡片只有你能点，没有执行。要照做就去卡片上点，不做也可以在会话里回他。");
+  const replies = await Promise.all([click(row.message_id, approve ? "approve" : "decline"), click(row.message_id, approve ? "approve" : "decline")]);
+  expect(replies.filter(r => r.toast.content === (approve ? "已批准，开始执行" : "不执行"))).toHaveLength(1);
   expect(getRun(app, r.runId!).input.approval).toMatchObject({ status: approve ? "approved" : "declined", decidedBy: "本人" });
   expect(getInteraction(app, row.id)?.status).toBe("done");
-  expect((await click(row.message_id, "approve")).toast.content).toBe("已经处理过了");
+  expect(all(app.db, "select id from asks")).toEqual([]);
+  expect(listAsks(app, { userId: "owner" })).toEqual([]);
 });
 it("脚本过期后点击仍取消运行并画原来的过期卡", async () => {
   const r = await scriptAction(app, rule(), action, event, "");
@@ -88,44 +82,40 @@ it("飞书关闭时没有审批处理者，沿用没有机器人身份时的错�
 
 const proposalFixtures = JSON.parse(readFileSync(new URL("./rules-card-fixtures/probes.json", import.meta.url), "utf8")) as { proposal: Proposal; state?: ProposalDecision; expected: unknown }[];
 it("探针待保存、已保存和不要的卡逐字段等于迁移前 JSON", () => {
-  for (const { proposal, state, expected } of proposalFixtures) {
-    const input = proposalAskInput(proposal, { runId: null }, "owner");
-    const ask = createAsk(app, { ...input, context: { ...input.context, ...(state ? { proposalDecision: state } : {}) } });
-    expect(proposalAskCard(app, ask)).toEqual(expected);
-  }
+  for (const { proposal, state, expected } of proposalFixtures) expect(buildCard(proposalCard(proposal, state, "Asia/Shanghai") as never)).toEqual(expected);
 });
-it.each(["save", "drop"])("探针提问经真实飞书实例投递，%s 只生效一次", async act => {
+it.each(["save", "drop"])("飞书实例已登记时探针仍发原卡，%s 只生效一次", async act => {
   const stop = registerChannel(app, larkChannelInstance(app, "main"));
   try {
     const proposal = proposalFixtures[0].proposal;
     await proposeProbe(app, { runId: null }, proposal);
     const [inter] = all<{ id: string; purpose: string; payload: string; allowed: string; message_id: string }>(app.db, "select id,purpose,payload,allowed,message_id from card_interactions");
-    expect(inter.purpose).toBe("ask"); expect(JSON.parse(inter.allowed)).toEqual(["ou_owner"]);
+    expect(inter.purpose).toBe("probe-proposal"); expect(JSON.parse(inter.allowed)).toEqual(["ou_owner"]);
     expect(sent[0].data.receive_id).toBe("ou_owner");
-    const id = JSON.parse(inter.payload).askId;
-    createUser(app, { id: "reader", name: "小王" });
-    await expect(answerAsk(app, id, { choice: 0, by: "reader" })).rejects.toMatchObject({ status: 403 });
+    createUser(app, { id: "reader", name: "小王" }); linkIdentity(app, "reader", "lark", "ou_reader", { kind: "alias" });
+    const denied = await handleCardAction(app, { operator: { open_id: "ou_reader" }, context: { open_message_id: inter.message_id }, action: { value: { action: act } } }, async id => id === "ou_owner" ? "本人" : "小王");
+    expect(denied.toast).toEqual({ type: "error", content: "只有 本人 可以处理，已提醒" });
+    expect(all<{ body: string }>(app.db, "select body from notifications").map(n => n.body)).toContain("小王点了卡片上的按钮，这张卡片只有你能点，没有执行。要照做就去卡片上点，不做也可以在会话里回他。");
     const replies = await Promise.all([click(inter.message_id, act), click(inter.message_id, act)]);
     expect(replies.filter(r => r.toast.content === (act === "save" ? "已保存" : "不要了"))).toHaveLength(1);
-    expect(getAsk(app, id)).toMatchObject({ status: "answered", choice: act === "save" ? 0 : 1, answeredBy: "owner" });
+    expect(all(app.db, "select id from asks")).toEqual([]);
     expect(getProbe(app, proposal.name)?.via ?? null).toBe(act === "save" ? "proposal" : null);
     expect(all(app.db, "select target from owner_choices where kind = 'probe'")).toHaveLength(act === "save" ? 0 : 1);
     expect((await click(inter.message_id, act)).toast.content).toBe("已经处理过了");
     expect(listAsks(app, { userId: "owner" })).toHaveLength(0);
   } finally { stop(); }
 });
-it("探针保存失败保留待答提问，恢复后可再点保存", async () => {
+it("探针保存失败保留可点击卡片，恢复后可再点保存", async () => {
   const proposal = proposalFixtures[0].proposal;
   await proposeProbe(app, { runId: null }, proposal);
-  const [inter] = all<{ message_id: string; payload: string }>(app.db, "select message_id,payload from card_interactions");
-  const id = JSON.parse(inter.payload).askId;
+  const [inter] = all<{ id: string; message_id: string }>(app.db, "select id,message_id from card_interactions");
   const originalRun = db.run;
   const spy = vi.spyOn(db, "run").mockImplementation((database, sql, ...params) => {
     if (sql.startsWith("insert into kv")) throw new Error("暂时不可用");
     return Reflect.apply(originalRun, undefined, [database, sql, ...params]);
   });
   expect((await click(inter.message_id, "save")).toast.type).toBe("error");
-  expect(getAsk(app, id).status).toBe("pending");
+  expect(one(app.db, "select status,handled_at,handled_by from card_interactions where id = ?", inter.id)).toEqual({ status: "open", handled_at: null, handled_by: null });
   spy.mockRestore();
   expect((await click(inter.message_id, "save")).toast.content).toBe("已保存");
 });
@@ -141,7 +131,7 @@ it("指定用户审批的卡保留点击当时的署名和原答题人", async (
   const r = await scriptAction(app, rule(a), a, event, "");
   const [row] = all<{ message_id: string; allowed: string; payload: string }>(app.db, "select message_id,allowed,payload from card_interactions");
   expect(JSON.parse(row.allowed)).toEqual(["ou_approver"]);
-  expect(getAsk(app, JSON.parse(row.payload).askId).userId).toBe("approver");
+  expect(all(app.db, "select id from asks")).toEqual([]);
   expect((await click(row.message_id, "approve")).toast.type).toBe("error");
   const result = await handleCardAction(app, { operator: { open_id: "ou_approver" }, context: { open_message_id: row.message_id }, action: { value: { action: "approve" } } }, async () => "小林（审批人）");
   expect(result.toast.content).toBe("已批准，开始执行");

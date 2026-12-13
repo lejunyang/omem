@@ -1,18 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../../helpers.ts";
-import { all, one, run } from "../../../../../src/core/db.ts";
+import { all, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { createRun, getRun } from "../../../../../src/kernel/agent/run/runs.ts";
-import { answerAsk, createAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { getInteraction, recordInteraction, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { legacyCardFor } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import { start as larkStart } from "../../../../../src/adapters/channels/lark/module/start.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
-import { probeLegacyCard, scriptLegacyCard } from "../../../../../src/adapters/channels/lark/hooks/rules-cards.ts";
-import { getProbe, proposalAskInput } from "../../../../../src/loops/rules/probes/probes.ts";
-import { scriptAskInput, type ScriptInput } from "../../../../../src/loops/rules/script.ts";
+import { getProbe } from "../../../../../src/loops/rules/probes/probes.ts";
+import type { ScriptInput } from "../../../../../src/loops/rules/script.ts";
 import * as bot from "../../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import * as messages from "../../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import * as docs from "../../../../../src/adapters/channels/lark/docs/lark-docs.ts";
@@ -20,7 +18,6 @@ import * as roll from "../../../../../src/adapters/channels/lark/messages/lark-c
 import * as wiki from "../../../../../src/adapters/channels/lark/docs/lark-wiki.ts";
 import * as knowledge from "../../../../../src/adapters/channels/lark/docs/lark-knowledge.ts";
 import * as auth from "../../../../../src/adapters/channels/lark/identity/lark-auth.ts";
-import * as db from "../../../../../src/core/db.ts";
 
 let app: ReturnType<typeof testApp>;
 const requests: string[] = [];
@@ -59,85 +56,40 @@ function oldCard(kind: Kind, allowed = ["ou_owner"], payload?: Record<string, un
 }
 const click = (card: { messageId: string }, act: string, who = "ou_owner") => handleCardAction(app, { operator: { open_id: who }, context: { open_message_id: card.messageId }, action: { value: { action: act } } });
 const askIds = (card: string) => all<{ id: string }>(app.db, "select id from asks where json_extract(context, '$.legacyCard') = ? order by created_at,id", card).map(a => a.id);
-function remoteAsk(kind: Kind, card: ReturnType<typeof oldCard>, userId = "owner") {
-  const input = kind === "rule-script" ? scriptAskInput(app, card.job!.id, userId) : proposalAskInput(proposal, { runId: null }, userId);
-  return createAsk(app, { ...input, context: { ...input.context, legacyCard: card.id } });
-}
-it.each<Kind>(["rule-script", "probe-proposal"])("%s 两次真实模块启动只换绑一次，原消息不发不改", async kind => {
+it.each<Kind>(["rule-script", "probe-proposal"])("%s 完整材料仍留旧路，两次真实模块启动不重发、不改卡", async kind => {
   const card = oldCard(kind); const before = getInteraction(app, card.id)!;
   await start(); await start();
-  expect(askIds(card.id)).toHaveLength(1);
-  expect(getInteraction(app, card.id)).toMatchObject({ id: before.id, messageId: before.messageId, purpose: "ask", allowed: before.allowed, status: "open", payload: { ...before.payload, askId: askIds(card.id)[0], legacyPurpose: kind } });
-  if (kind === "probe-proposal") expect(JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", askIds(card.id)[0])!.context).deliverTo).toEqual({ channel: "lark", chatId: "ou_owner", kind: "p2p" });
+  expect(getInteraction(app, card.id)).toEqual(before); expect(askIds(card.id)).toEqual([]);
+  expect(legacyCardFor(kind)?.convert(app, { ...before, allowedUsers: ["owner"] })).toBeNull();
   expect(requests).toEqual([]);
 });
-it.each([ ["rule-script", "approve"], ["rule-script", "decline"], ["probe-proposal", "save"], ["probe-proposal", "drop"] ] as const)("%s 的旧按钮 %s 同样生效，权限和结果不变", async (kind, act) => {
+it.each<Kind>(["rule-script", "probe-proposal"])("%s 缺少 payload 或外部审批人仍保留原卡", async kind => {
+  const missing = oldCard(kind, ["ou_owner"], {});
+  const external = oldCard(kind, ["ou_external"]);
+  const before = [getInteraction(app, missing.id), getInteraction(app, external.id)];
+  await start(); await start();
+  expect([getInteraction(app, missing.id), getInteraction(app, external.id)]).toEqual(before);
+  expect(askIds(missing.id)).toEqual([]); expect(askIds(external.id)).toEqual([]);
+});
+it.each([ ["rule-script", "approve"], ["rule-script", "decline"], ["probe-proposal", "save"], ["probe-proposal", "drop"] ] as const)("%s 升级后旧按钮 %s 的权限、提醒和效果仍相同", async (kind, act) => {
   const card = oldCard(kind); await start();
-  const id = askIds(card.id)[0];
-  expect((await click(card, act, "ou_reader")).toast.content).toMatch(/^只有 .+ 可以处理/);
-  await expect(answerAsk(app, id, kind === "rule-script" ? { approved: true, by: "reader" } : { choice: 0, by: "reader" })).rejects.toMatchObject({ status: 403 });
+  const denied = await handleCardAction(app, { operator: { open_id: "ou_reader" }, context: { open_message_id: card.messageId }, action: { value: { action: act } } }, async id => id === "ou_owner" ? "本人" : "小王");
+  expect(denied.toast).toEqual({ type: "error", content: "只有 本人 可以处理，已提醒" });
+  expect(all<{ body: string }>(app.db, "select body from notifications").map(n => n.body)).toContain("小王点了卡片上的按钮，这张卡片只有你能点，没有执行。要照做就去卡片上点，不做也可以在会话里回他。");
   const replies = await Promise.all([click(card, act), click(card, act)]);
   const toast = act === "approve" ? "已批准，开始执行" : act === "decline" ? "不执行" : act === "save" ? "已保存" : "不要了";
   expect(replies.filter(r => r.toast.content === toast)).toHaveLength(1);
-  expect(getAsk(app, id)).toMatchObject({ status: "answered", answeredBy: "owner" });
-  expect((await click(card, act)).toast.content).toBe("已经处理过了");
+  expect(getInteraction(app, card.id)?.status).toBe("done");
   if (kind === "rule-script") expect(getRun(app, card.job!.id).input.approval).toMatchObject({ status: act === "approve" ? "approved" : "declined", decidedBy: "本人" });
   else expect(getProbe(app, proposal.name)?.via ?? null).toBe(act === "save" ? "proposal" : null);
+  expect(askIds(card.id)).toEqual([]);
 });
-it.each<Kind>(["rule-script", "probe-proposal"])("%s 网页先答再点旧卡只处理一次", async kind => {
-  const card = oldCard(kind); await start(); const id = askIds(card.id)[0];
-  await answerAsk(app, id, kind === "rule-script" ? { approved: true, by: "owner" } : { choice: 0, by: "owner" });
-  expect((await click(card, kind === "rule-script" ? "approve" : "save")).toast.content).toBe("已经处理过了");
-});
-it.each<Kind>(["rule-script", "probe-proposal"])("%s 缺少 payload 不换绑，保留原记录", async kind => {
-  const card = oldCard(kind, ["ou_owner"], {}); const before = getInteraction(app, card.id);
-  await start(); await start(); expect(getInteraction(app, card.id)).toEqual(before); expect(askIds(card.id)).toEqual([]);
-});
-it.each<Kind>(["rule-script", "probe-proposal"])("%s 外部审批人不换绑，旧分支效果只做一次", async kind => {
-  const card = oldCard(kind, ["ou_external"]); const before = getInteraction(app, card.id);
-  await start(); await start(); expect(getInteraction(app, card.id)).toEqual(before); expect(askIds(card.id)).toEqual([]);
+it.each<Kind>(["rule-script", "probe-proposal"])("%s 外部审批人只让原来的人答，效果只做一次", async kind => {
+  const card = oldCard(kind, ["ou_external"]); await start();
   const act = kind === "rule-script" ? "approve" : "save";
-  expect((await click(card, act, "ou_owner")).toast.type).toBe("error");
+  expect((await click(card, act)).toast.type).toBe("error");
   expect((await click(card, act, "ou_external")).toast.type).toBe("success");
   expect((await click(card, act, "ou_external")).toast.content).toBe("已经处理过了");
-});
-it.each<Kind>(["rule-script", "probe-proposal"])("%s 转换失败不影响另一行，下次启动再试", async kind => {
-  const bad = oldCard(kind); const good = oldCard(kind);
-  const converter = kind === "rule-script" ? scriptLegacyCard : probeLegacyCard;
-  const original = converter.convert;
-  let fail = true;
-  vi.spyOn(converter, "convert").mockImplementation((app, row) => {
-    if (row.id === bad.id && fail) { fail = false; throw new Error("暂时读不到"); }
-    return original(app, row);
-  });
-  await start(); expect(getInteraction(app, bad.id)?.purpose).toBe(kind); expect(getInteraction(app, good.id)?.purpose).toBe("ask");
-  await start(); expect(getInteraction(app, bad.id)?.purpose).toBe("ask"); expect(askIds(bad.id)).toHaveLength(1);
-});
-it.each<Kind>(["rule-script", "probe-proposal"])("%s 复用别的设备已有提问；权限不符的留旧路", async kind => {
-  const good = oldCard(kind); const kept = oldCard(kind);
-  const shared = remoteAsk(kind, good); remoteAsk(kind, kept, "reader");
-  await start(); await start();
-  expect(getInteraction(app, good.id)?.payload.askId).toBe(shared.id); expect(askIds(good.id)).toEqual([shared.id]);
-  expect(getInteraction(app, kept.id)?.purpose).toBe(kind);
-  expect((await click(good, kind === "rule-script" ? "approve" : "save")).toast.type).toBe("success");
-  expect((await click(kept, kind === "rule-script" ? "approve" : "save")).toast.type).toBe("success");
-});
-it.each<Kind>(["rule-script", "probe-proposal"])("%s 两台都换绑后保留较早提问，并发仍只处理一次", async kind => {
-  const card = oldCard(kind); await start(); const original = askIds(card.id)[0];
-  const early = remoteAsk(kind, card); run(app.db, "update asks set created_at = ? where id = ?", "2026-12-12T11:00:00Z", early.id);
-  await start(); expect(getAsk(app, original).status).toBe("cancelled"); expect(getInteraction(app, card.id)?.payload.askId).toBe(early.id);
-  const act = kind === "rule-script" ? "approve" : "save"; const replies = await Promise.all([click(card, act), click(card, act)]);
-  expect(replies.filter(r => r.toast.content === (kind === "rule-script" ? "已批准，开始执行" : "已保存"))).toHaveLength(1);
-});
-it("换绑后的探针保存失败能再试，效果和提问一起落库", async () => {
-  const card = oldCard("probe-proposal"); await start(); const id = askIds(card.id)[0];
-  const original = db.run;
-  const spy = vi.spyOn(db, "run").mockImplementation((database, sql, ...params) => { if (sql.startsWith("insert into kv")) throw new Error("暂时不可用"); return Reflect.apply(original, undefined, [database, sql, ...params]); });
-  const failed = await click(card, "save");
-  expect(failed.toast).toEqual({ type: "error", content: "没有办成：暂时不可用" });
-  expect(getAsk(app, id).status).toBe("pending");
-  expect(one(app.db, "select status,handled_at,handled_by from card_interactions where id = ?", card.id)).toEqual({ status: "open", handled_at: null, handled_by: null });
-  spy.mockRestore(); expect((await click(card, "save")).toast.content).toBe("已保存");
 });
 
 function oldFirstLook(allowed = ["ou_owner"]) {

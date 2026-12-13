@@ -11,9 +11,6 @@ import { addRunEvent, createRun, getRun, setRunOutput, updateQueuedRun, cancelRu
 import { run as sql } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 import { eventSummary } from "./compile.ts";
-import { createAsk, type Ask } from "../../kernel/asks/asks.ts";
-import { registerAskHandler, registerAskAction } from "../../kernel/asks/handlers.ts";
-import type { ChatAddress } from "../../kernel/channels/contract.ts";
 import { extend, extensions } from "../../kernel/modules/extension-points.ts";
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";
 
@@ -26,7 +23,7 @@ import type { Rule, RuleAction, RuleEvent } from "./types.ts";
  */
 
 type ScriptAction = Extract<RuleAction, { type: "script" }>;
-export type Approver = { id: string; idType: "open_id" | "user_id"; name: string; why: string; userId?: string; deliverTo?: ChatAddress };
+export type Approver = { id: string; idType: "open_id" | "user_id"; name: string; why: string };
 export type ScriptInput = {
   ruleId: string;
   ruleName: string;
@@ -37,13 +34,11 @@ export type ScriptInput = {
   approval: { by: ScriptAction["approval"]["by"]; status: "none" | "waiting" | "approved" | "declined"; approver?: Approver; decidedBy?: string; decidedAt?: string };
 };
 
-/** Identity and legacy delivery belong to the channel; the rule owns the question and decision. */
+/** Identity, card presentation and delivery belong to the channel; the rule owns the decision. */
 export type RuleScriptChannel = {
   owner(app: App, why: string): Approver;
   person(app: App, who: string, why: string): Promise<Approver | null>;
-  send(app: App, runId: string, input: ScriptInput, approver: Approver, ask: Ask | null): Promise<void>;
-  decided(app: App, ask: Ask, decision: ScriptDecision): void;
-  closed(app: App, ask: Ask): Promise<void>;
+  send(app: App, runId: string, input: ScriptInput, approver: Approver): Promise<void>;
 };
 declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints { ruleScriptCards: RuleScriptChannel }
@@ -67,7 +62,7 @@ export async function scriptAction(app: App, rule: Rule, a: ScriptAction, e: Rul
     return { action: "script", ok: true, detail: "开始执行脚本", runId: r.id };
   }
   const approver = await approverFor(app, a, e, reason);
-  input.approval.approver = { id: approver.id, idType: approver.idType, name: approver.name, why: approver.why };
+  input.approval.approver = approver;
   // Waits for the card: far in the future until someone approves, and refused to start without it.
   ruleAccount(app, rule);
   const r = createRun(app, { kind: "rule-script", spaceId: rule.spaceId ?? e.doc?.space ?? spaceId, title, input, notBefore: new Date(Date.now() + APPROVAL_DAYS * 86400_000).toISOString(), userId });
@@ -144,23 +139,13 @@ export type ScriptDecision = { input: ScriptInput; trigger: string; state: "appr
 
 export const scriptTrigger = (input: ScriptInput) => eventSummary(input.event);
 
-export function scriptAskInput(app: App, runId: string, userId: string, deliverTo?: ChatAddress) {
-  const r = getRun(app, runId);
-  const input = r.input as unknown as ScriptInput;
-  return { userId, runId, conversationId: null, kind: "approval" as const, question: "要执行这段脚本吗？", allowText: false,
-    ui: { head: { title: `规则「${input.ruleName}」的脚本` }, body: `${scriptTrigger(input)}\n\n${input.runtime} · 最长 ${input.timeoutSec} 秒\n\n\`\`\`${input.runtime === "node" ? "js" : input.runtime}\n${input.code.replace(/```/g, "ʼʼʼ")}\n\`\`\`` },
-    context: { handler: "rule-script", notificationOnly: true, scriptRunId: runId, scriptInput: input, scriptTrigger: scriptTrigger(input), ...(deliverTo ? { deliverTo } : {}) } };
-}
-
 async function sendApprovalCard(app: App, rule: Rule, runId: string, input: ScriptInput, approver: Approver) {
   const channel = ruleScriptChannel()!;
-  // A channel-only person must keep the old card: a question cannot express their permission.
-  const ask = approver.userId ? createAsk(app, scriptAskInput(app, runId, approver.userId, approver.deliverTo)) : null;
-  await channel.send(app, runId, input, approver, ask);
+  await channel.send(app, runId, input, approver);
   if (approver.name !== "本人") notify(app, { userId: requireHostRun(app, runId).userId, title: `规则「${rule.name}」的脚本等 ${approver.name} 批准`, body: approver.why, link: `#/runs/${runId}`, urgency: "silent" });
 }
 
-/** The approver's decision, shared by questions and old cards. The channel renders the receipt. */
+/** The approver's decision. The channel renders the receipt. */
 export function decideScript(app: App, payload: { runId: string }, approve: boolean, by: string): ScriptDecision {
   const r = getRun(app, payload.runId);
   if (r.kind !== "rule-script") throw new HttpError(403, "这次运行不接受脚本审批");
@@ -180,23 +165,6 @@ export function decideScript(app: App, payload: { runId: string }, approve: bool
   updateQueuedRun(app, r.id, { input: { ...r.input, approval }, notBefore: new Date().toISOString() });
   return { input: { ...input, approval }, trigger: scriptTrigger(input), state: "approved", timeZone: app.config.timezone };
 }
-
-function commitScriptAnswer(app: App, ask: Ask, context: Record<string, unknown>) {
-  const input = context.scriptInput as ScriptInput;
-  const by = String(context.answerName ?? input.approval.approver?.name ?? ask.answeredBy!);
-  const decision = decideScript(app, { runId: String(context.scriptRunId) }, !!ask.approved, by);
-  ruleScriptChannel()?.decided(app, ask, decision);
-  return ask.approved ? "已批准，开始执行" : "不执行";
-}
-// These small decisions finish before the click is acknowledged, including their original toast.
-registerAskHandler("rule-script", async () => {}, (_app, ask, _context, by) => {
-  if (by !== ask.userId) throw new HttpError(403, "你不在这次提问的名单里");
-}, async (app, _context, answer) => {
-  const ask = await answer();
-  await ruleScriptChannel()?.closed(app, ask);
-  return ask;
-}, commitScriptAnswer);
-registerAskAction("rule-script", commitScriptAnswer);
 
 /** The program for a runtime, or why this machine cannot run it. */
 export function runtimeCommand(runtime: ScriptAction["runtime"]): { cmd: string; ext: string } {
