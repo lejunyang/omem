@@ -1,4 +1,6 @@
 import type { App } from "../../core/app.ts";
+import type { Notification } from "../../kernel/asks/notify.ts";
+import type { Decided, DraftPayload, DropEffect, OpenDraft } from "./mention-reply.ts";
 
 /** Same person and topic can continue a handling for this long after it was queued. */
 export const MENTION_FOLLOW_MS = 30 * 60_000;
@@ -98,6 +100,8 @@ export type MentionChannel = {
   ownerSaid?(app: App, at: { chatId: string; chatKind: "p2p" | "group"; topicId: string | null; messageIds: string[] }, afterMs: number, beforeMs: number): { text: string; atMs: number }[];
   /** How to read more, for the handler's task (documents the messages link to, say). */
   readHint: string;
+  /** A reminder's card with the message itself and what was found as buttons, in this order (mention-card.ts mentionNotificationCard); `images`: the channel's own blocks. */
+  reminderCard?(app: App, n: Notification, links: { text: string; url: string; origin: boolean }[], images: unknown[]): Record<string, unknown>;
   /** Answering the asker. A channel without it: the reply is only ever suggested in the reminder. */
   reply?: {
     /** The owner's setting for this kind of chat. */
@@ -113,6 +117,26 @@ export type MentionChannel = {
     send(app: App, runId: string, text: string, by: "auto" | "owner"): Promise<Replied & { note: string }>;
     /** Put it before the owner to send (or not); returns the draft's id. */
     draft(app: App, runId: string, m: MentionInfo, text: string): Promise<string>;
+    /**
+     * The channel's draft cards (mention-reply.ts decides; these show it). What sends here is reached
+     * only through this registered channel: `sent` is the owner's own send from the card.
+     */
+    drafts?: {
+      /** Show the draft to the owner (`to`: the channel's own address for the reminder it rides on); the card's id and message id. */
+      present(app: App, m: MentionInfo, draft: DraftPayload, to?: Record<string, unknown>): Promise<{ id: string; messageId: string }>;
+      /** The owner sent it: it goes out now; the card to show. */
+      sent(app: App, draft: DraftPayload, m: MentionInfo, text: string, decided: Decided, shown?: { messageId: string; bot?: string | null }): Promise<Record<string, unknown>>;
+      /** The owner turned it down: the card to show. */
+      dropped(app: App, draft: DraftPayload, m: MentionInfo, decided: Decided & { verdict: string; words: string | null }, effect: DropEffect, shown?: { messageId: string; bot?: string | null }): Promise<Record<string, unknown>>;
+      /** 还是继续拟 done: the card to show. */
+      restEnded(app: App, payload: { kind: "p2p" | "group"; card?: unknown }, ended: boolean): Record<string, unknown>;
+      /** Draft cards still waiting, opened after `since`, oldest first. */
+      waiting(app: App, since: string): OpenDraft[];
+      /** Close one before anyone clicks it; false when a click closed it first. */
+      close(app: App, draft: OpenDraft): boolean;
+      /** The owner answered there themselves: the card says so. */
+      answered(app: App, draft: OpenDraft, m: MentionInfo, said: { text: string }, effect: DropEffect): Promise<void>;
+    };
   };
 };
 
