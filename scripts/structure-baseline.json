@@ -2,9 +2,7 @@
   "dirLimit": 25,
   "fileLimit": 800,
   "dirs": {},
-  "files": {
-    "src/kernel/asks/asks.ts": 801
-  },
+  "files": {},
   "owner": {
     "total": 1194,
     "outsideIdentity": 1143,
@@ -58,7 +56,6 @@
     "src/loops/intake/watch-trial.ts",
     "src/loops/mentions/mention-card.ts",
     "src/loops/mentions/mention-reply.ts",
-    "src/loops/rules/actions.ts",
     "src/loops/rules/context.ts",
     "src/loops/rules/engine.ts",
     "src/loops/rules/failure.ts",
@@ -66,7 +63,6 @@
     "src/loops/rules/forward.ts",
     "src/loops/rules/listen/first-look.ts",
     "src/loops/rules/listen/to-listen.ts",
-    "src/loops/rules/permissions.ts",
     "src/loops/rules/probes/probes.ts",
     "src/loops/rules/script.ts",
     "src/loops/situations/chat.ts",
@@ -149,7 +145,6 @@
     "src/loops/rules/destinations.ts",
     "src/loops/rules/engine.ts",
     "src/loops/rules/fast.ts",
-    "src/loops/rules/forward.ts",
     "src/loops/rules/quiet-stats.ts",
     "src/loops/situations/awareness.ts",
     "src/loops/situations/chat.ts",
@@ -194,15 +189,12 @@
     "src/loops/mentions/mention-reply.ts",
     "src/loops/rules/context.ts",
     "src/loops/rules/engine.ts",
-    "src/loops/rules/forward.ts",
-    "src/loops/rules/permissions.ts",
     "src/loops/rules/store.ts",
     "src/loops/situations/chat.ts",
     "src/loops/situations/instances.ts",
     "src/main.ts"
   ],
   "channelUserWrites": {
-    "src/loops/mentions/mention-reply.ts：+messages-send": 1,
-    "src/loops/rules/forward.ts：+chat-create": 1
+    "src/loops/mentions/mention-reply.ts：+messages-send": 1
   }
 }

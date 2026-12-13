@@ -403,7 +403,7 @@
       }
     },
     "json_extract": {
-      "count": 709,
+      "count": 710,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -413,7 +413,7 @@
         "src/adapters/channels/lark/bot/messages.ts": 2,
         "src/adapters/channels/lark/bot/notifications.ts": 3,
         "src/adapters/channels/lark/bot/replies.ts": 1,
-        "src/adapters/channels/lark/cards/lark-asks.ts": 10,
+        "src/adapters/channels/lark/cards/lark-asks.ts": 11,
         "src/adapters/channels/lark/cards/lark-code-progress.ts": 7,
         "src/adapters/channels/lark/cards/lark-feedback.ts": 2,
         "src/adapters/channels/lark/cards/lark-progress.ts": 1,
@@ -1340,6 +1340,7 @@
         "src/adapters/channels/lark/docs/lark-docs.ts": 1,
         "src/adapters/channels/lark/docs/lark-knowledge.ts": 2,
         "src/adapters/channels/lark/docs/lark-wiki.ts": 5,
+        "src/adapters/channels/lark/identity/forward-group.ts": 1,
         "src/adapters/channels/lark/identity/lark-auth.ts": 1,
         "src/adapters/channels/lark/identity/lark-identity.ts": 1,
         "src/adapters/channels/lark/identity/lark-invite.ts": 1,
@@ -1484,7 +1485,6 @@
         "src/loops/mentions/reply-learn.ts": 1,
         "src/loops/rules/context.ts": 1,
         "src/loops/rules/fast.ts": 1,
-        "src/loops/rules/forward.ts": 1,
         "src/loops/rules/own-writes.ts": 1,
         "src/loops/rules/probes/probes.ts": 1,
         "src/loops/rules/run-as.ts": 1,
