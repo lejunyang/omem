@@ -120,7 +120,7 @@ it("关掉查看成员个人空间后，档案提议按原运行的全部范围�
   expect((await profileProposalKind.read(app, hidden, me)).proposal.ref.id).toBe(hidden);
 });
 
-it("provider 只导出、未自登记；成员仅看自己提的团队技能改动", async () => {
+it("provider 只导出，登记由组装负责；成员仅看自己提的团队技能改动", async () => {
   const app = setup();
   createUser(app, { id: "editor", name: "小王", role: "member" });
   createUser(app, { id: "other", name: "小林", role: "member" });
@@ -129,7 +129,7 @@ it("provider 只导出、未自登记；成员仅看自己提的团队技能改�
   const own = make("editor"), other = make("other");
   const privateId = createProposal(app, { target: "assistant", kind: "prompt", title: "私有档案提议", reason: "私有复盘", content: { prompt: "私有正文" }, runId: null });
   run(app.db, "insert into profile_proposals(id,target,kind,title,body,reason,status,created_at) values(?,'assistant','share',?,?,'','pending',?)", "share-a", "另一种提供方的技能分享", JSON.stringify({ from: "editor" }), new Date().toISOString());
-  expect(findProposalKind("profile.change")).toBeUndefined();
+  expect(findProposalKind("profile.change")).toBe(profileProposalKind);
   const page = await profileProposalKind.list(app, { limit: 20 }, caller("editor"));
   expect(page.entries.map(entry => entry.ref.id)).toEqual([own]);
   expect(page.entries[0]).toMatchObject({ ref: { kind: "profile.change", id: own }, origin: { userId: "editor", type: "human", runId: null } });
