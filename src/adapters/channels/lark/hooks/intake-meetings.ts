@@ -126,7 +126,7 @@ for (const purpose of ["listen-meeting", "meeting-answer", "watch-brief", "watch
       }
       if (!["caseId", "chatId", "draft"].every(key => typeof p[key] === "string") || !p.target || !p.content || typeof p.target !== "object" || typeof p.content !== "object") return null;
       const name = one<{ title: string }>(app.db, "select title from sources where uri=? and deleted_at is null limit 1", `lark:${p.chatId}`)?.title
-        ?? one<{ name: string }>(app.db, "select name from lark_cursors where chat_id=?", p.chatId)?.name ?? String(p.chatId);
+        ?? one<{ name: string }>(app.db, "select name from lark_cursors where chat_id=?", String(p.chatId))?.name ?? String(p.chatId);
       return { create: watchDraftQuestion(c, p as WatchDraft, name, 0) };
     }
     if (typeof p.meetingId !== "string") return null;
