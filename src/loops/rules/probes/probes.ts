@@ -8,6 +8,8 @@ import { HttpError, now, truncate } from "../../../core/util.ts";
 import { addRunEvent, createRun, getRun, setRunOutput, trackAbort, type Run } from "../../../kernel/agent/run/runs.ts";
 import { execScript, runtimeCommand } from "../script.ts";
 import { PROBE_KEY } from "./probe-key.ts";
+import { extend, extensions } from "../../../kernel/modules/extension-points.ts";
+import { recordChoice, fingerprint } from "../../../context/items/choices.ts";
 
 /**
  * 预查库 (docs/v2/loops/first-look.md): short read-only scripts the owner keeps by name — “查这个 UID 的账号状态”,
@@ -239,22 +241,16 @@ export const proposalSchema = z.object({
 });
 export type Proposal = z.infer<typeof proposalSchema>;
 
-const lang = (r: string) => (r === "node" ? "js" : r === "python" ? "python" : "bash");
-
-export function proposalCard(p: Proposal, state?: { saved: boolean; by: string; at: string; note?: string }, timeZone?: string) {
-  const blocks: Record<string, unknown>[] = [
-    { fields: [{ label: "名字", value: p.name }, { label: "运行", value: `${p.runtime} · 最长 ${p.timeout_sec ?? 20} 秒${p.direct ? " · 结果可直接发" : ""}` }] },
-    { markdown: `**查什么**：${p.description}\n\n**为什么提**：${p.why}${p.match ? `\n\n**匹配**：\`${p.match.replace(/`/g, "ʼ")}\`（消息不匹配就跳过）` : "\n\n**匹配**：每条都跑"}` },
-    { markdown: "```" + lang(p.runtime) + "\n" + p.code.replace(/```/g, "ʼʼʼ") + "\n```" },
-  ];
-  if (!state) {
-    blocks.push({ note: "保存后以你的名义放进预查库，规则和关注才能用它；代码在这台机器上执行，读到的事件是 JSON（标准输入和 OMEM_EVENT）。" });
-    blocks.push({ buttons: [{ text: "保存", value: "save", style: "primary" }, { text: "不要", value: "drop" }] });
-  } else {
-    const time = new Date(state.at).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", ...(timeZone ? { timeZone } : {}) });
-    blocks.push({ note: `${state.by} ${time} ${state.saved ? "保存了" : "不要"}${state.note ? `：${state.note}` : ""}` });
-  }
-  return { title: state ? `预查「${p.name}」${state.saved ? "已保存" : "没有保存"}` : `要保存预查「${p.name}」吗？`, color: state ? (state.saved ? "green" : "grey") : "blue", blocks };
+export type ProposalDecision = { saved: boolean; by: string; at: string; note: string };
+export type ProbeProposalChannel = {
+  send(app: App, from: { runId: string | null; conversationId?: string | null }, proposal: Proposal): Promise<{ inGroup: boolean }>;
+};
+declare module "../../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints { probeProposalCards: ProbeProposalChannel }
+}
+export const probeProposalChannel = () => extensions("probeProposalCards")[0];
+export function registerProbeProposalChannel(module: string, channel: ProbeProposalChannel) {
+  extend(module, "probeProposalCards", channel);
 }
 
 /** `propose_probe`: the assistant suggests a probe; the owner gets a card with all its code. */
@@ -267,24 +263,23 @@ export async function proposeProbe(app: App, from: { runId: string | null; conve
   // Checked before it reaches the owner: a proposal that cannot be saved is no proposal.
   probeInputSchema.parse({ ...p, timeoutSec: p.timeout_sec });
   runtimeCommand(p.runtime);
-  const { buildCard } = await import("../../../adapters/channels/lark/messages/lark-send.ts");
-  const { ownerCard } = await import("../../intake/watch-trial.ts");
-  const sent = await ownerCard(app, null, buildCard(proposalCard(p) as never), "probe-proposal", { proposal: p, at: now() }, from.conversationId ?? null, from.runId);
+  const channel = probeProposalChannel();
+  if (!channel) throw new HttpError(400, "主机器人还不知道你是谁，没法发只给你看的卡片");
+  const sent = await channel.send(app, from, p);
   if (from.runId) addRunEvent(app, from.runId, "status", { text: `提议了预查「${p.name}」，等本人在卡片上决定` });
   return `已把预查「${p.name}」连同完整代码发给本人（${sent.inGroup ? "群里只有本人看得到的卡片" : "私聊卡片"}）。本人点“保存”后它才进预查库；点“不要”以后不再提同名的。`;
 }
 
 /** The owner pressed 保存 or 不要 on a proposal card (lark-actions.ts). Returns the card to show instead. */
-export async function decideProposal(app: App, payload: { proposal: Proposal }, act: string, by: string) {
+export function decideProposal(app: App, payload: { proposal: Proposal }, act: string, by: string): ProposalDecision {
   const p = proposalSchema.parse(payload.proposal);
   const at = now();
   if (act === "save") {
     saveProbe(app, { name: p.name, description: p.description, match: p.match, runtime: p.runtime, code: p.code, timeoutSec: p.timeout_sec, direct: p.direct }, OWNER, "proposal");
-    return proposalCard(p, { saved: true, by, at, note: "已进预查库" }, app.config.timezone);
+    return { saved: true, by, at, note: "已进预查库" };
   }
-  const { recordChoice, fingerprint } = await import("../../../context/items/choices.ts");
   recordChoice(app, { userId: OWNER, kind: "probe", target: fingerprint(p.name), choice: "drop", via: "lark-card", reason: truncate(p.description, 200) });
-  return proposalCard(p, { saved: false, by, at, note: "以后不再提同名的预查" }, app.config.timezone);
+  return { saved: false, by, at, note: "以后不再提同名的预查" };
 }
 
 // ------------------------------------------------------------------ a rule's step outputs
