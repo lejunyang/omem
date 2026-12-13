@@ -23,16 +23,13 @@ export function getEntry(app: App, id: string): SourceEntry | null {
   return r ? toEntry(r) : null;
 }
 
-/** The live entry of an original in a space, if any (insertEntry keeps it to one). */
+/** The live entry of an original in a space, if any (the partial unique index keeps it to one). */
 export function liveEntry(app: App, sourceId: string, spaceId: string): SourceEntry | null {
   const r = one<Row>(app.db, "select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries where source_id=? and space_id=? and revoked_at is null limit 1", sourceId, spaceId);
   return r ? toEntry(r) : null;
 }
 
-/**
- * Add an entry; an original already shared to that space keeps its live entry, which is returned.
- * The check and the insert run without yielding, so two adoptions cannot both add one.
- */
+/** Add an entry; an original already shared to that space keeps its live entry, which is returned. */
 export function insertEntry(app: App, input: { spaceId: string; sourceId: string; proposalId: string | null; createdBy: string }): SourceEntry {
   const existing = liveEntry(app, input.sourceId, input.spaceId);
   if (existing) return existing;
@@ -46,6 +43,36 @@ export function insertEntry(app: App, input: { spaceId: string; sourceId: string
 export function markRevoked(app: App, id: string, by: string, reason: string): boolean {
   return run(app.db, "update source_entries set revoked_at=?, revoked_by=?, revoke_reason=? where id=? and revoked_at is null",
     now(), by, reason, id).changes > 0;
+}
+
+/**
+ * Close every live entry of an original in a space (taking a share back closes the pair, however many
+ * rows some path left); `sourceId` and `canonicalId` are the entry's stored id and where it resolves
+ * now. Other spaces' entries are untouched; the count closed.
+ */
+export function revokeLive(app: App, sourceId: string, canonicalId: string, spaceId: string, by: string, reason: string): number {
+  return Number(run(app.db, "update source_entries set revoked_at=?, revoked_by=?, revoke_reason=? where source_id in (?,?) and space_id=? and revoked_at is null",
+    now(), by, reason, sourceId, canonicalId, spaceId).changes);
+}
+
+/**
+ * Before one copy of a document is merged into another (sources/links/duplicates.ts): where both are
+ * shared to the same space, the earlier entry stays and the other is closed with a reason naming the
+ * one it went into, so the move to the kept copy leaves one live entry per space. Rows are not deleted.
+ */
+export function convergeEntriesOnMerge(app: App, dropId: string, keepId: string): { revoked: string; into: string }[] {
+  const live = all<{ id: string; space_id: string }>(app.db,
+    "select id,space_id from source_entries where source_id in (?,?) and revoked_at is null order by created_at, id", dropId, keepId);
+  const kept = new Map<string, string>();
+  const out: { revoked: string; into: string }[] = [];
+  for (const e of live) {
+    const into = kept.get(e.space_id);
+    if (!into) { kept.set(e.space_id, e.id); continue; }
+    run(app.db, "update source_entries set revoked_at=?, revoked_by=null, revoke_reason=? where id=?",
+      now(), `因材料合并撤销：同一份原件在这个空间已有条目 ${into}，授权并到那一条`, e.id);
+    out.push({ revoked: e.id, into });
+  }
+  return out;
 }
 
 /** Live entries of a space, newest first, bounded. */
