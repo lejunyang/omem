@@ -17,7 +17,7 @@ import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { persistChatMessages, isApp, keepResources, learnPeople, mentionIds, messageText, quotedMessages, timeMs, type LarkMessage, type ResourceRef } from "./messages/lark-messages.ts";
 import { routeWatchedMessages, type ChatMessage } from "./messages/lark-watch.ts";
 import { queueMention } from "./messages/lark-mentions.ts";
-import type { RuleEvent } from "../../../loops/rules/types.ts";
+import { emitChannelEvents, type ChannelEvent } from "../../../kernel/channels/events.ts";
 import { getSubscriptions, type ChatKind, type LarkChat, ownBotChat, listLarkChats, capturePolicyFor, setCapturePolicy, planBackfill, startBackfill, ownerOpenId } from "./personal/chats.ts";
 import { fetchMessages, cursor, saveCursor, newer, DOC_LINK } from "./personal/messages.ts";
 
@@ -80,7 +80,7 @@ type CaptureCtx = { endMs: number; touched: Map<string, Set<string>>; owner?: st
 /** Whether the ingest role should see this batch, given the chat's policy and whether the owner is in it. */
 const wantsIngest = (policy: CapturePolicy, involved: boolean) => policy === "ingest" || (policy === "involved" && involved);
 
-export async function capturedRuleMessage(app: App, chat: NonNullable<RuleEvent["chat"]>, m: LarkMessage, owner?: string): Promise<RuleEvent> {
+export async function capturedRuleMessage(app: App, chat: NonNullable<ChannelEvent["chat"]>, m: LarkMessage, owner?: string): Promise<ChannelEvent> {
   const senderId = m.sender?.id;
   const byOwner = !!owner && senderId === owner;
   const email = senderId ? one<{ email: string | null }>(app.db, "select email from lark_people where cli_open_id = ?", senderId)?.email ?? null : null;
@@ -101,7 +101,7 @@ export async function capturedRuleMessage(app: App, chat: NonNullable<RuleEvent[
 /** Rule events for a captured batch: the chat when it is read for the first time, then each message. */
 async function ruleEvents(app: App, chat: LarkChat, messages: LarkMessage[], owner: string | undefined, first: boolean) {
   const where = { id: chat.chatId, name: chat.name, kind: chat.mode === "p2p" ? ("p2p" as const) : ("group" as const) };
-  const out: RuleEvent[] = first ? [{ key: `chat-new:${chat.chatId}`, kind: "chat-new", at: new Date().toISOString(), chat: where, via: "capture" }] : [];
+  const out: ChannelEvent[] = first ? [{ key: `chat-new:${chat.chatId}`, kind: "chat-new", at: new Date().toISOString(), chat: where, via: "capture" }] : [];
   for (const m of messages) if (m.msg_type !== "system") out.push(await capturedRuleMessage(app, where, m, owner));
   return out;
 }
@@ -212,9 +212,7 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     // Mark the batch as judging before waking a mention found by search; do not wait for the rules.
     // Building the events may read a message through the bot (an @ of it), so they are ready first.
     const events = await ruleEvents(app, chat, messages, owner, !prev).catch(() => null);
-    if (events) await import("../../../loops/rules/engine.ts").then(({ dispatchRuleEvents }) => {
-      void dispatchRuleEvents(app, events).catch(() => {});
-    }).catch(() => {});
+    if (events) void emitChannelEvents(app, events).catch(() => {});
     if (kind === "p2p" || kind === "group" || kind === "topic") queueMention(app, { id: chat.chatId, name: chat.name, kind: kind === "p2p" ? "p2p" : "group" }, messages, owner);
     return messages.length;
   } finally {
