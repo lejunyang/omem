@@ -13,6 +13,7 @@ import { decisionMakers } from "../../../../../src/kernel/identity/decisions.ts"
 import { intakeCards } from "../../../../../src/loops/intake/listen-meetings.ts";
 import { askCard, larkAskParts } from "../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { getInteraction } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import * as guest from "../../../../../src/adapters/channels/lark/bot/lark-guest.ts";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { legacyCardFor, migrateLegacyCards, legacyRow } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts";
@@ -107,6 +108,7 @@ describe("试运行提问", () => {
   });
   it("同一张编辑草稿失败后卡面保持打开，再点成功只发一次且计数清零", async () => {
     const t = setup();
+    vi.spyOn(guest, "ownerInChat").mockResolvedValue(false);
     const delivery = larkAskParts(t.app, () => "ou_owner");
     deliveries.push(addAskSink(delivery.asks), delivery.unregister);
     await draftWatchReply(t.app, input(t.c.id));
