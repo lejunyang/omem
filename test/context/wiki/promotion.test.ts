@@ -293,13 +293,31 @@ it("私人附件和相对 URI 拒绝，目标公开材料拥有的附件可以�
 const attachmentBodies = [
   '<img src="omem-file:private.png">',
   '<img src="/api/files/private.png">',
+  "<img src='omem-file:private.png'>",
+  '<img src=omem-file:private.png>',
+  "<a href='/api/files/private.png'>附件</a>",
+  '<a href=/api/files/private.png>附件</a>',
+  '<IMG SRC = omem-file:private.png>',
+  '<img srcset="omem-file:private.png 1x, /api/files/private.png 2x">',
+  "<img srcset='omem-file:private.png 640w, /api/files/private.png 1280w'>",
+  '<img srcset=omem-file:private.png>',
+  '<img srcset="https://example.org/public.png 1x, omem-file:private.png 2x">',
+  '<img srcset="omem-file:private.png, https://example.org/public.png 2x">',
+  '<img srcset="data:image/png;base64,aGVsbG8= 1x, omem-file:private.png 2x">',
   '<video src="omem-file:private.png"></video>',
   '<a href="/api/files/private.png">附件</a>',
+  '![图](omem-file:private.png "标题")',
+  "![图](omem-file:private.png '标题')",
+  '![图](omem-file:private.png (标题))',
+  '![图](omem-file:private.png \t)',
+  '![图](<omem-file:private.png> "标题")',
+  '[附件](/api/files/private.png\n)',
   '![图][x]\n[x]: omem-file:private.png',
   '[附件][x]\n[x]: /api/files/private.png',
+  "![图][x]\n[x]: <omem-file:private.png> '标题'",
 ];
 
-it.each(attachmentBodies)("HTML 或参考式私人附件提交返回 422：%s", async body => {
+it.each(attachmentBodies)("各种附件写法的私人归属提交返回 422：%s", async body => {
   const { app, personal, input } = setup();
   upsertSource(app, { spaceId: personal, kind: "image", uri: "image:private", title: "私人截图",
     text: "![图](omem-file:private.png)", meta: { original: "private.png" } });
@@ -314,7 +332,7 @@ it.each(attachmentBodies)("HTML 或参考式私人附件提交返回 422：%s", 
   expect(resolveSlug(app, targetSpace, input.content.slug)).toBeNull();
 });
 
-it.each(attachmentBodies)("HTML 或参考式附件有目标公开同名归属时可提交采纳：%s", async body => {
+it.each(attachmentBodies)("各种附件写法有目标公开同名归属时可提交采纳：%s", async body => {
   const { app, personal, input } = setup();
   for (const spaceId of [personal, targetSpace]) upsertSource(app, { spaceId, kind: "image",
     uri: "image:attachment", title: "截图", text: "![图](omem-file:private.png)", meta: { original: "private.png" } });
@@ -327,6 +345,41 @@ it.each(attachmentBodies)("HTML 或参考式附件有目标公开同名归属时
   const opened = await callTool(context(app, "reader"), "read_page", { page: input.content.slug, space: targetSpace });
   expect(opened.isError).toBe(false);
   expect(opened.text).toContain(body);
+});
+
+it.each([
+  '<img src="./private.png">',
+  "<img src='./private.png'>",
+  '<img src=./private.png>',
+  '<a href="./private.png">附件</a>',
+  '<img srcset="https://example.org/public.png 1x, ./private.png 2x">',
+  "<img srcset='./private.png 1x, https://example.org/public.png 2x'>",
+  '<img srcset=./private.png>',
+  '![图](./private.png "标题")',
+  "![图](./private.png '标题')",
+  '![图](./private.png (标题))',
+  '![图](./private.png \t)',
+  '![图](<./private.png>)',
+])("各种附件写法的相对 URI 在工具入口拒绝：%s", async body => {
+  const { app, input } = setup();
+  const offered = await callTool(context(app, "writer"), "propose_promotion", {
+    kind: kind.id, ...input, content: { ...input.content, body },
+  });
+  expect(offered.isError).toBe(true);
+  expect(offered.text).toContain("./private.png");
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, body } } })).rejects.toMatchObject({ status: 422 });
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+});
+
+it("公开外链、srcset 的 data URI 及无关 HTML 属性可采纳", async () => {
+  const { app, input, offer } = setup();
+  const body = `<img alt="src='omem-file:private.png' >" data-src="./private.png"
+    srcset="data:image/png;base64,aGVsbG8= 1x, https://example.org/public.png 2x">
+    [外链](https://example.org/ '标题')`;
+  const result = await adopt(app, await offer({ ...input.content, body }));
+  expect(result.state).toBe("applied");
+  expect(readPage(app, targetSpace, input.content.slug).body).toContain(body);
 });
 
 it("采纳在异步校验后再次检查版本，两个管理者并发只写一页", async () => {
