@@ -433,7 +433,7 @@ export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined
   });
   addAskSink({
     // Extra bots may register later; resolve the conversation's channel when its run settles.
-    suggestionFallbackMs: (a, channel) => a === app && (channel === "lark" || channel.startsWith("lark:")) ? LARK_SUGGESTION_FALLBACK_MS : undefined,
+    suggestionFallbackMs: (_a, channel) => channel === "lark" || channel.startsWith("lark:") ? LARK_SUGGESTION_FALLBACK_MS : undefined,
     async show(app, ask) {
       // A held command sends its own approval card to an approver with a Feishu id (agents/command-gate.ts):
       // shown already, so no notification card says the same again.
