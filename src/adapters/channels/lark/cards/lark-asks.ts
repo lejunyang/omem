@@ -9,6 +9,8 @@ import { deliveryPlan, inQuietHours } from "../../../../kernel/asks/notify.ts";
 import { HttpError, truncate } from "../../../../core/util.ts";
 import { larkOpenIdOf, nameForOthers, OWNER, userName } from "../../../../core/users.ts";
 import { resolveCitationsSync } from "../../../../kernel/channels/common.ts";
+import { channelOf } from "../../../../kernel/channels/registry.ts";
+import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { bindInteraction, buildCard, buttonRows, cardMentions, cardText, closeInteraction, decidedBlocks, decidedColor, getInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, resultSummary, sendEphemeral, sendLark, textWidth, updateLarkCard, type CardBlock, type CardButton, type CardField, type CardSpec, type Target } from "../messages/lark-send.ts";
 import { botOfChannel } from "../bot-context.ts";
 import { getTask } from "../../../../loops/coding/tasks/code-tasks.ts";
@@ -401,20 +403,21 @@ async function postAsk(app: App, ask: Ask, to: NonNullable<ReturnType<typeof tar
   }
 }
 
-const registered = new WeakMap<App, () => string | undefined>();
+const registered = new WeakMap<App, { ownerOpenId: () => string | undefined; available: () => boolean }>();
 const sending = new Set<string>();
 
 export async function releaseDeferredAsks(app: App, at = new Date()) {
-  const owner = registered.get(app);
-  if (!owner || inQuietHours(app, at)) return;
+  const registration = registered.get(app);
+  if (!registration || !registration.available() || inQuietHours(app, at)) return;
   const rows = all<{ id: string }>(app.db, `select id from asks where status='pending'
     and json_extract(context,'$.deferredUntil') <= ? order by json_extract(context,'$.deferredUntil') limit 100`, at.toISOString());
   for (const { id } of rows) {
+    if (registered.get(app) !== registration || !registration.available()) return;
     if (sending.has(id)) continue;
     // Recheck after awaiting the previous card; another heartbeat or an answer can settle it.
     if (!one(app.db, "select 1 from asks where id=? and status='pending' and json_extract(context,'$.deferredUntil') is not null", id)) continue;
     const ask = getAsk(app, id);
-    const to = targetFor(app, ask, owner());
+    const to = targetFor(app, ask, registration.ownerOpenId());
     if (!to) continue;
     sending.add(id);
     try { await postAsk(app, ask, to); }
@@ -423,17 +426,16 @@ export async function releaseDeferredAsks(app: App, at = new Date()) {
   }
 }
 
-export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined) {
-  registered.set(app, ownerOpenId);
-  addViewSink(async (app, view) => {
+export function larkAskParts(app: App, ownerOpenId: () => string | undefined) {
+  const registration = { ownerOpenId, available: () => moduleEnabled("lark") && !!channelOf(app, "lark") };
+  registered.set(app, registration);
+  const view: Parameters<typeof addViewSink>[0] = async (app, view) => {
     const to = viewTarget(app, view.conversationId);
     if (!to) return false;
     await sendLark(to, { card: viewCard(app, view, await cardImages(view.components, to.bot, app)) });
     return true;
-  });
-  addAskSink({
-    // Extra bots may register later; resolve the conversation's channel when its run settles.
-    suggestionFallbackMs: (_a, channel) => channel === "lark" || channel.startsWith("lark:") ? LARK_SUGGESTION_FALLBACK_MS : undefined,
+  };
+  const asks = {
     async show(app, ask) {
       // A held command sends its own approval card to an approver with a Feishu id (agents/command-gate.ts):
       // shown already, so no notification card says the same again.
@@ -464,7 +466,20 @@ export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined
       closeInteraction(app, row.id, ask.answeredBy ?? "");
       await updateLarkCard(row.message_id, askCard(app, ask), getInteraction(app, row.id)?.bot).catch(() => {});
     },
+  } satisfies Parameters<typeof addAskSink>[0];
+  return { asks, view, unregister: () => { if (registered.get(app) === registration) registered.delete(app); } };
+}
+
+/** Compatibility registration for callers that do not start a channel instance. */
+export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined) {
+  const { asks, view } = larkAskParts(app, ownerOpenId);
+  // Standalone callers keep the legacy heartbeat registration without a channel instance.
+  registered.set(app, { ownerOpenId, available: () => moduleEnabled("lark") });
+  addAskSink({ ...asks,
+    // Compatibility callers have no instance to declare the reply's fallback delay.
+    suggestionFallbackMs: (_a, channel) => channel === "lark" || channel.startsWith("lark:") ? LARK_SUGGESTION_FALLBACK_MS : undefined,
   });
+  addViewSink(view);
 }
 
 /** A card form much bigger than this goes to the web page instead (Feishu caps a card at about 30 KB). */

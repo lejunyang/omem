@@ -2,10 +2,12 @@ import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { identitiesOf } from "../../../../core/users.ts";
 import { threadMessages } from "../../../../kernel/agent/session/threads.ts";
+import { LARK_SUGGESTION_FALLBACK_MS } from "../../../../kernel/asks/asks.ts";
 import type { ChannelInstance, ChatAddress, SendMeta, SentRef } from "../../../../kernel/channels/contract.ts";
 import { withBot } from "../bot-context.ts";
 import type { BotRef } from "../bot/lark-bots.ts";
 import { markLarkSent, ownerReactionsSeen, type SentPurpose } from "../cards/lark-feedback.ts";
+import type { larkAskParts } from "../cards/lark-asks.ts";
 import { answerOnCard, setTurnCard, startProgress, turnCard } from "../cards/lark-progress.ts";
 import { larkActor } from "../lark-cli.ts";
 import { readMessageIds } from "../lark-read.ts";
@@ -15,8 +17,8 @@ import { groupReplyNote, larkScope } from "../session.ts";
 /** The contract has reaction caps; its callable react entry is still missing. */
 export type LarkChannelInstance = ChannelInstance & { react(ref: SentRef, emoji: string): Promise<void> };
 
-/** One application's bot identity. Asks, views and notices stay with the old outlets until F2. */
-export function larkChannelInstance(app: App, bot: BotRef): LarkChannelInstance {
+/** One application's bot identity, with the main bot's existing card outlets when it starts. */
+export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<typeof larkAskParts> & { notice: ChannelInstance["notice"] }): LarkChannelInstance {
   const id = bot === "main" ? "lark" : `lark:${bot}`;
   const extra = app.config.lark.bots.find(b => b.id === bot);
   const ownerUserId = extra?.userId ?? "owner";
@@ -39,6 +41,16 @@ export function larkChannelInstance(app: App, bot: BotRef): LarkChannelInstance 
     caps: { edit: true, topics: true, files: { image: true, file: true }, reactions: { send: true, read: true }, readState: true, members: true },
     owner: () => ownerUserId === "owner" ? larkOwnerOpenId(app, bot) : undefined,
     notice: false,
+    suggestionFallbackMs: LARK_SUGGESTION_FALLBACK_MS,
+    ...(parts ? {
+      asks: {
+        show: (ask) => parts.asks.show(app, ask),
+        revised: (ask) => parts.asks.revised(app, ask),
+        closed: (ask) => parts.asks.closed(app, ask),
+      },
+      view: (view) => parts.view(app, view),
+      notice: parts.notice,
+    } satisfies Pick<ChannelInstance, "asks" | "view" | "notice"> : {}),
     send: (to, markdown, meta) => withBot(bot, async () => refOf(to, await sendLark(target(to, meta), { markdown }))),
     direct: (userId) => {
       const person = externalId(userId);
