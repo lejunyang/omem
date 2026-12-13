@@ -4,16 +4,26 @@ import { setup } from "./intake-meetings-fixture.ts";
 import { renderIntakeCard } from "../../../../../src/adapters/channels/lark/cards/renderers/intake-meetings.ts";
 import { askBrief, draftWatchReply, maybeAskPromotion, watchPromotionQuestion } from "../../../../../src/loops/intake/watch-trial.ts";
 import { getContext, saveContext } from "../../../../../src/loops/intake/listen.ts";
-import { answerAsk, getAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
+import { addAskSink, answerAsk, getAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
 import { postIntakeQuestion } from "../../../../../src/loops/intake/listen-meetings.ts";
 import { pendingView } from "../../../../../src/context/items/pending.ts";
 import { answeredMeanwhile } from "../../../../../src/loops/intake/listen-first-look.ts";
-import { all, one } from "../../../../../src/core/db.ts";
+import { all, one, run } from "../../../../../src/core/db.ts";
+import { decisionMakers } from "../../../../../src/kernel/identity/decisions.ts";
+import { intakeCards } from "../../../../../src/loops/intake/listen-meetings.ts";
+import { askCard, larkAskParts } from "../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { getInteraction } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import { legacyCardFor, migrateLegacyCards, legacyRow } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts";
 import type { FirstLookInput } from "../../../../../src/loops/rules/listen/first-look.ts";
 
 const fixtures = JSON.parse(readFileSync(new URL("./intake-meetings-fixtures.json", import.meta.url), "utf8")) as { purpose: string; data: Record<string, unknown>; expected: Record<string, unknown> }[];
-afterEach(() => vi.restoreAllMocks());
+const deliveries: (() => void)[] = [];
+afterEach(() => {
+  for (const stop of deliveries.splice(0)) stop();
+  vi.restoreAllMocks();
+});
 const input = (contextId: string) => ({ contextId, chatId: "oc_a", runId: null, target: { chatId: "oc_a", replyTo: "question", inThread: true }, content: { text: "定在周一。" } });
 
 describe("试运行提问", () => {
@@ -94,6 +104,67 @@ describe("试运行提问", () => {
     await postIntakeQuestion(t.app, watchPromotionQuestion(getContext(t.app, t.c.id)!), "oc_a");
     await t.click("watch-promote", "draft");
     expect(getContext(t.app, t.c.id)!.knobs.reply).toBe("draft");
+  });
+  it("同一张编辑草稿失败后卡面保持打开，再点成功只发一次且计数清零", async () => {
+    const t = setup();
+    const delivery = larkAskParts(t.app, () => "ou_owner");
+    deliveries.push(addAskSink(delivery.asks), delivery.unregister);
+    await draftWatchReply(t.app, input(t.c.id));
+    const inter = t.inter("watch-draft");
+    const id = JSON.parse(inter.payload).askId;
+    const face = askCard(t.app, getAsk(t.app, id));
+    const closed = vi.fn();
+    t.app.events.on("outlet-close", closed);
+    const send = vi.spyOn(intakeCards()!, "deliver").mockRejectedValueOnce(new Error("发送失败"));
+    const form = { reply: "改到周二。" };
+    expect((await t.click("watch-draft", "send", "ou_owner", form)).toast.type).toBe("error");
+    expect(getInteraction(t.app, inter.id)).toMatchObject({ id: inter.id, messageId: inter.message_id, status: "open" });
+    expect(getAsk(t.app, id)).toMatchObject({ status: "pending", answer: null, choice: null, value: null, result: null, answeredAt: null, consumed: false });
+    expect(askCard(t.app, getAsk(t.app, id))).toEqual(face);
+    expect(closed).not.toHaveBeenCalled();
+    expect(t.requests.filter(r => r.op === "patch")).toHaveLength(0);
+    expect((await pendingView(t.app, "owner")).drafts).toBe(1);
+    expect(one(t.app.db, "select decision,reply_id from reply_samples where context_id=?", t.c.id)).toEqual({ decision: null, reply_id: null });
+    const success = await t.click("watch-draft", "send", "ou_owner", form);
+    expect(success.toast.type).toBe("success");
+    expect(JSON.stringify(success.card)).toContain("已发送");
+    expect(getInteraction(t.app, inter.id)).toMatchObject({ id: inter.id, messageId: inter.message_id, status: "done" });
+    expect(getAsk(t.app, id)).toMatchObject({ status: "answered", value: form, consumed: true });
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect((await pendingView(t.app, "owner")).drafts).toBe(0);
+    expect((await t.click("watch-draft", "send", "ou_owner", form)).toast.content).toBe("已经处理过了");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(t.requests.filter(r => r.op === "reply")).toHaveLength(1);
+    expect(one(t.app.db, "select decision,final from reply_samples where context_id=?", t.c.id)).toEqual({ decision: "edited", final: "改到周二。" });
+  });
+  it.each(["watch-brief", "watch-draft"] as const)("observer 收到自己的 %s 旧卡，原 allowed 不变且重启不换绑", async purpose => {
+    const t = setup();
+    run(t.app.db, "update users set role='observer' where id='member'");
+    const c = saveContext(t.app, { userId: "member", kind: "place", name: "成员关注", chats: ["oc_a"], brief: t.c.brief });
+    expect(decisionMakers(t.app, { action: "resource.decide", ownerId: "member" })).toEqual([]);
+    if (purpose === "watch-brief") await askBrief(t.app, c.id, true);
+    else await draftWatchReply(t.app, input(c.id));
+    const row = one<{ id: string }>(t.app.db, "select id from card_interactions where purpose=? order by rowid desc limit 1", purpose)!;
+    const inter = getInteraction(t.app, row.id)!;
+    expect(inter).toMatchObject({ purpose, allowed: ["ou_member"], chatId: null, status: "open" });
+    expect(inter.payload.askId).toBeUndefined();
+    expect(t.requests.find(r => r.op === "create").data.receive_id).toBe("ou_member");
+    expect(t.requests.some(r => r.url === "/open-apis/ephemeral/v1/send")).toBe(false);
+    expect(all(t.app.db, "select id from asks")).toHaveLength(0);
+    expect(legacyCardFor(purpose)!.convert(t.app, legacyRow(t.app, inter))).toBeNull();
+    migrateLegacyCards(t.app); migrateLegacyCards(t.app);
+    expect(getInteraction(t.app, row.id)).toEqual(inter);
+    expect(all(t.app.db, "select id from asks")).toHaveLength(0);
+    const click = (operator: string) => handleCardAction(t.app, { operator: { open_id: operator }, context: { open_message_id: inter.messageId }, action: purpose === "watch-brief"
+      ? { name: "submit", form_value: { handle: "问题排查", skip: "", valid: "有依据" }, value: { action: "confirm" } }
+      : { value: { action: "send" } } });
+    expect((await click("ou_owner")).toast.type).toBe("error");
+    expect(getInteraction(t.app, row.id)!.status).toBe("open");
+    expect((await click("ou_member")).toast.type).toBe("success");
+    expect((await click("ou_member")).toast.content).toBe("已经处理过了");
+    if (purpose === "watch-brief") expect(getContext(t.app, c.id)!.brief).toMatchObject({ handle: ["问题排查"], skip: [], valid: "有依据" });
+    else expect(t.requests.filter(r => r.op === "reply")).toHaveLength(1);
+    expect(decisionMakers(t.app, { action: "resource.decide", ownerId: "member" })).toEqual([]);
   });
   it("飞书关掉时说明、草稿和升档都不发，不留下待答草稿", async () => {
     const t = setup();

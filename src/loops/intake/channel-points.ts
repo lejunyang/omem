@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { extensions, extend } from "../../kernel/modules/extension-points.ts";
-import type { Ask } from "../../kernel/asks/asks.ts";
+import type { IntakeQuestion } from "./listen-meetings.ts";
 import type { ListenContext } from "./listen.ts";
 
 export type WatchOptions = { spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: "none" | "draft" | "auto"; note?: string };
@@ -59,7 +59,7 @@ export type IntakeTarget = { chatId?: string; userId?: string; userIdType?: "ope
 export type IntakeDelivery = { onlyTo?: { name: string; id: string }[]; urgent?: { name: string; id: string }[] };
 export type IntakeCards = {
   render(purpose: string, data: Record<string, unknown>): Record<string, unknown>;
-  send(app: App, ask: Ask, chatId: string | null): Promise<{ messageId: string; inGroup: boolean }>;
+  send(app: App, input: IntakeQuestion, chatId: string | null): Promise<{ messageId: string; inGroup: boolean }>;
   ownerCard(app: App, userId: string, chatId: string | null, card: Record<string, unknown>, purpose: string, payload: Record<string, unknown>, conversationId: string | null, runId: string | null): Promise<{ messageId: string; inGroup: boolean }>;
   deliver(target: IntakeTarget, content: IntakeContent, delivery?: IntakeDelivery): Promise<{ messageId: string }>;
 };

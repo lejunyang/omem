@@ -2,15 +2,21 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { setup } from "./intake-meetings-fixture.ts";
 import { renderIntakeCard } from "../../../../../src/adapters/channels/lark/cards/renderers/intake-meetings.ts";
-import { answerAsk, getAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
+import { addAskSink, answerAsk, getAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
 import { listenMeetingQuestion, postIntakeQuestion, ownerMeetingsWanted, considerMeeting } from "../../../../../src/loops/intake/listen-meetings.ts";
 import { meetingAnswerQuestion, considerLines } from "../../../../../src/loops/intake/meeting-answers.ts";
 import * as meetings from "../../../../../src/adapters/channels/lark/lark-meetings.ts";
 import { all, run } from "../../../../../src/core/db.ts";
+import { askCard, larkAskParts } from "../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { getInteraction } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts";
 
 const fixtures = JSON.parse(readFileSync(new URL("./intake-meetings-fixtures.json", import.meta.url), "utf8")) as { purpose: string; data: Record<string, unknown>; expected: Record<string, unknown> }[];
-afterEach(() => vi.restoreAllMocks());
+const deliveries: (() => void)[] = [];
+afterEach(() => {
+  for (const stop of deliveries.splice(0)) stop();
+  vi.restoreAllMocks();
+});
 describe("会议提问", () => {
   fixtures.filter(f => !f.purpose.startsWith("watch-")).forEach((f, i) => it(`旧卡 JSON 对照 ${i + 1}：${f.purpose}`, () => {
     expect(renderIntakeCard(f.purpose, f.data)).toEqual(f.expected);
@@ -44,6 +50,38 @@ describe("会议提问", () => {
     run(t.app.db, "update lark_meetings set status='ended',ended_at=? where meeting_id='m_a'", new Date().toISOString());
     expect(JSON.stringify(await t.click("listen-meeting", "join"))).toContain("会议已经结束");
     expect(join).toHaveBeenCalledTimes(2);
+  });
+  it("同一张入会卡失败不落回答、不闭卡，再点成功后只记录一次", async () => {
+    const t = setup();
+    const delivery = larkAskParts(t.app, () => "ou_owner");
+    deliveries.push(addAskSink(delivery.asks), delivery.unregister);
+    await postIntakeQuestion(t.app, listenMeetingQuestion("owner", t.c, t.row), null);
+    const inter = t.inter("listen-meeting");
+    const id = JSON.parse(inter.payload).askId;
+    const face = askCard(t.app, getAsk(t.app, id));
+    const closed = vi.fn();
+    t.app.events.on("outlet-close", closed);
+    const join = vi.spyOn(meetings, "startListenPlan").mockImplementationOnce(async () => {
+      expect(getAsk(t.app, id)).toMatchObject({ status: "pending", answer: null, answeredAt: null, consumed: false });
+      throw new Error("入会失败");
+    }).mockResolvedValue("已把 小助理 拉进会议");
+    expect((await t.click("listen-meeting", "join")).toast.type).toBe("error");
+    expect(getInteraction(t.app, inter.id)).toMatchObject({ id: inter.id, messageId: inter.message_id, status: "open" });
+    expect(getAsk(t.app, id)).toMatchObject({ status: "pending", answer: null, choice: null, result: null, answeredAt: null, consumed: false });
+    expect(askCard(t.app, getAsk(t.app, id))).toEqual(face);
+    expect(closed).not.toHaveBeenCalled();
+    expect(t.requests.filter(r => r.op === "patch")).toHaveLength(0);
+    expect(all(t.app.db, "select id from reply_samples where context_id=?", t.c.id)).toHaveLength(0);
+    const success = await t.click("listen-meeting", "join");
+    expect(success.toast.type).toBe("success");
+    expect(JSON.stringify(success.card)).toContain("已把 小助理 拉进会议");
+    expect(getInteraction(t.app, inter.id)).toMatchObject({ id: inter.id, messageId: inter.message_id, status: "done" });
+    expect(getAsk(t.app, id)).toMatchObject({ status: "answered", choice: 0, consumed: true });
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(all(t.app.db, "select id from reply_samples where context_id=?", t.c.id)).toHaveLength(1);
+    expect((await t.click("listen-meeting", "join")).toast.content).toBe("已经处理过了");
+    expect(join).toHaveBeenCalledTimes(2);
+    expect(all(t.app.db, "select id from reply_samples where context_id=?", t.c.id)).toHaveLength(1);
   });
   it("会中草稿在本人私聊，回答后只发一次，保留机器人身份", async () => {
     const t = setup();

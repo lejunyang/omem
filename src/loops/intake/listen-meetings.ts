@@ -3,7 +3,8 @@ import { run } from "../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
 import type { RuleAction } from "../rules/types.ts";
-import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
+import { registerAskHandler, type createAsk, type Ask } from "../../kernel/asks/asks.ts";
+import { requireAnswerer } from "../../kernel/asks/recipients.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { userName } from "../../core/users.ts";
 import { watchChannels, type MeetingRow } from "./channel-points.ts";
@@ -203,26 +204,25 @@ export function listenMeetingQuestion(userId: string, c: ListenContext, row: Mee
 export async function postIntakeQuestion(app: App, input: IntakeQuestion, chatId: string | null) {
   const cards = intakeCards();
   if (!cards) return null;
-  const ask = createAsk(app, input);
-  try { return await cards.send(app, ask, chatId); }
-  catch (e) {
-    run(app.db, "delete from asks where id=? and status='pending'", ask.id);
-    throw e;
-  }
+  return cards.send(app, input, chatId);
 }
 
 /** Keep retryable domain effects and the recorded answer under the same per-question lock. */
 const answering = new WeakMap<App, Map<string, Promise<unknown>>>();
 export function registerIntakeHandler(name: string, decide: (app: App, payload: Record<string, unknown>, action: string, form: Record<string, unknown> | null, by: string) => Promise<Record<string, unknown>>) {
-  registerAskHandler(name, async (app, ask, context) => {
+  const settle = async (app: App, ask: Ask, context: Record<string, unknown>) => {
+    if (!intakeCards()) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
     const actions = context.actions as string[];
-    const form = ask.value;
     const action = ask.choice === null ? actions[0] : actions[ask.choice];
-    try {
-      if (!intakeCards()) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
-      const card = await decide(app, context.payload as Record<string, unknown>, action, form, ask.answeredBy === hostAccount(app).userId ? "本人" : ask.answeredBy ? userName(app, ask.answeredBy) : "");
-      run(app.db, "update asks set result=? where id=?", JSON.stringify(card), ask.id);
-    } catch (e) {
+    const card = await decide(app, context.payload as Record<string, unknown>, action, ask.value, ask.answeredBy === hostAccount(app).userId ? "本人" : ask.answeredBy ? userName(app, ask.answeredBy) : "");
+    run(app.db, "update asks set result=? where id=?", JSON.stringify(card), ask.id);
+  };
+  registerAskHandler(name, async (app, ask, context) => {
+    // prepare receives the chosen option, but not the submitted form value. Forms run here;
+    // notificationOnly closes their card only after this handler succeeds.
+    if (!ask.ui?.fields?.length) return;
+    try { await settle(app, ask, context); }
+    catch (e) {
       run(app.db, "update asks set status='pending', answer=null, choice=null, value=null, approved=null, answered_at=null, answered_by=null, consumed=0 where id=?", ask.id);
       throw e;
     }
@@ -235,6 +235,9 @@ export function registerIntakeHandler(name: string, decide: (app: App, payload: 
     locks.set(key, work);
     try { return await work; }
     finally { if (locks.get(key) === work) locks.delete(key); }
+  }, undefined, async (app, _ask, context, by, answer) => {
+    requireAnswerer(app, context, by);
+    if (!answer.ui?.fields?.length) await settle(app, answer, context);
   });
 }
 registerIntakeHandler("listen-meeting", (app, p, action, _form, by) => decideListenMeeting(app, p as ListenMeetingCard, action, by));
