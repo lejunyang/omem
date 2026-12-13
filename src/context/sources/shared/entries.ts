@@ -15,22 +15,24 @@ export type SourceEntry = {
 
 type Row = { id: string; space_id: string; source_id: string; proposal_id: string | null; created_by: string; created_at: string;
   revoked_at: string | null; revoked_by: string | null; revoke_reason: string | null };
-const COLS = "id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason";
 const toEntry = (r: Row): SourceEntry => ({ id: r.id, spaceId: r.space_id, sourceId: r.source_id, proposalId: r.proposal_id,
   createdBy: r.created_by, createdAt: r.created_at, revokedAt: r.revoked_at, revokedBy: r.revoked_by, revokeReason: r.revoke_reason });
 
 export function getEntry(app: App, id: string): SourceEntry | null {
-  const r = one<Row>(app.db, `select ${COLS} from source_entries where id=?`, id);
+  const r = one<Row>(app.db, "select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries where id=?", id);
   return r ? toEntry(r) : null;
 }
 
-/** The live entry of an original in a space, if any (the partial unique index allows one). */
+/** The live entry of an original in a space, if any (insertEntry keeps it to one). */
 export function liveEntry(app: App, sourceId: string, spaceId: string): SourceEntry | null {
-  const r = one<Row>(app.db, `select ${COLS} from source_entries where source_id=? and space_id=? and revoked_at is null`, sourceId, spaceId);
+  const r = one<Row>(app.db, "select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries where source_id=? and space_id=? and revoked_at is null limit 1", sourceId, spaceId);
   return r ? toEntry(r) : null;
 }
 
-/** Add an entry; an original already shared to that space keeps its live entry, which is returned. */
+/**
+ * Add an entry; an original already shared to that space keeps its live entry, which is returned.
+ * The check and the insert run without yielding, so two adoptions cannot both add one.
+ */
 export function insertEntry(app: App, input: { spaceId: string; sourceId: string; proposalId: string | null; createdBy: string }): SourceEntry {
   const existing = liveEntry(app, input.sourceId, input.spaceId);
   if (existing) return existing;
@@ -48,6 +50,6 @@ export function markRevoked(app: App, id: string, by: string, reason: string): b
 
 /** Live entries of a space, newest first, bounded. */
 export function liveEntriesIn(app: App, spaceId: string, limit: number): SourceEntry[] {
-  return all<Row>(app.db, `select ${COLS} from source_entries where space_id=? and revoked_at is null
-    order by created_at desc, id desc limit ?`, spaceId, limit).map(toEntry);
+  return all<Row>(app.db, `select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries
+    where space_id=? and revoked_at is null order by created_at desc, id desc limit ?`, spaceId, limit).map(toEntry);
 }
