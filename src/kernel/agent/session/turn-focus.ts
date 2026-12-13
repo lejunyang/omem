@@ -1,10 +1,11 @@
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
-import { localStamp, truncate } from "../../../core/util.ts";
-import { playbookPath, renderCasesFocus } from "../../../loops/intake/listen-cases.ts";
-import { changeOf, describeChange, listMetrics, METRICS_FOCUS_BUDGET, renderMetricsFocus } from "../../../context/metrics/metrics.ts";
-import { composeFocus, descendantIds, type FocusSection } from "../../../context/items/tree.ts";
+import { localStamp, sha256, truncate } from "../../../core/util.ts";
+import { playbookPath } from "../../../loops/intake/listen-cases.ts";
+import { changeOf, describeChange, listMetrics } from "../../../context/metrics/metrics.ts";
+import { descendantIds } from "../../../context/items/tree.ts";
+import { casesFocusText, declaredBudget, itemsFocusText, metricsFocusText, type InjectionBase } from "../run/context-inputs.ts";
 import type { itemFocus } from "./turn-context.ts";
 
 type Focus = ReturnType<typeof itemFocus>;
@@ -42,11 +43,13 @@ export function focusBlock(app: App, focus: Focus, userId: string) {
   const date = (at: string) => localStamp(at, app.config.timezone).slice(0, 10);
   const head = "# 这一轮在说的事";
   const tail = `要更多就 read_item(${item.id})。${line ? "这一轮新建的相关事项、变化默认挂在这条线下。" : ""}`;
-  const sections: FocusSection[] = [];
+  const sections: { name: string; text: string; budget: number }[] = [];
   const block = (name: string, lines: string[], budget: number) => {
     if (lines.length) sections.push({ name, text: lines.join("\n"), budget });
   };
   const spaces = accessibleSpaces(app, userId);
+  // The focus goes only into a person's own chat turn (sessions.ts personalTurn); its parts look at no tools.
+  const base: InjectionBase = { app, runId: null, beneficiary: userId, spaceId: item.spaceId, readable: spaces, tools: new Set(), scene: ["chat"], localTools: false };
   if (line) {
     const phase = context.line?.phase;
     block("工作线", [`工作线《${compact(line.title, 70)}》 · ${phase === "ended" ? "已结束" : phase === "watching" ? "观察中" : "进行中"}`, ...(line.now ? [`现状（${date(line.now.at)}） ${compact(line.now.text, 180)}`] : [])], 300);
@@ -73,15 +76,28 @@ export function focusBlock(app: App, focus: Focus, userId: string) {
       return `${asked ? label : `${label}（${state}）`} · ${date(c.at)} [${kinds[c.type] ?? c.type}] ${compact(c.summary, 65)}`;
     }), asked ? 260 : 400);
   }
-  sections.push({ name: "指标", text: renderMetricsFocus({ flagged: flaggedOnLine(app, ids, spaces) }), budget: METRICS_FOCUS_BUDGET });
+  const metrics = metricsFocusText(base, flaggedOnLine(app, ids, spaces));
+  if (metrics) sections.push({ name: "指标", text: metrics, budget: declaredBudget("metrics.focus") });
   // What the person already said yes or no to on this line (items/choices.ts): not proposed again.
   block("取舍", (context.choices ?? []).map(c => `本人取舍 · ${compact(c, 80)}`), 260);
   if (listen && (!spaces || (spaces.includes(listen.spaceId ?? item.spaceId)))) {
     const path = playbookPath(listen);
     const file = one<{ id: string }>(app.db, "select id from sources where uri=? and space_id=? and deleted_at is null limit 1", `work/${path}`, listen.spaceId ?? item.spaceId);
-    block("关注", [renderCasesFocus({ context: {
+    block("关注", [casesFocusText(base, {
       name: listen.name, note: listen.note ?? "", valid: listen.brief?.valid ?? "", path, sourceId: file?.id ?? null,
-    } })], 200);
+    })], 200);
   }
-  return composeFocus({ title: head, detail: tail, sections }, app.config.sessions.turnContextChars);
+  const compose = (n: number) => itemsFocusText(base, { title: head, detail: tail, sections: sections.slice(0, n) });
+  const text = compose(sections.length);
+  // The run page lists what each part kept. The composition cuts each part to what is left after the earlier
+  // ones, so adding one part at a time, the growth of the text is that part's share (nothing when it was left out).
+  const blocks = [{ name: "标题", chars: head.length }];
+  let before = compose(0).length;
+  sections.forEach((section, i) => {
+    const after = i + 1 === sections.length ? text.length : compose(i + 1).length;
+    if (after > before) blocks.push({ name: section.name, chars: after - before - 1 });
+    before = after;
+  });
+  blocks.push({ name: "详情", chars: tail.length });
+  return { text, hash: sha256(text), blocks };
 }

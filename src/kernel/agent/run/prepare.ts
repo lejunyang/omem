@@ -32,8 +32,7 @@ import { aiUsageText, type AgentEvent, type AgentRequest, type InstructionParts,
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { pluginSourceSpaces } from "../../modules/plugins/registry.ts";
 import { trimTools } from "../../identity/tools.ts";
-import { personalSkillLines } from "../../../context/skills/personal-skills.ts";
-import { agentIndex, listAgentSpecs, DEFAULT_SPEC_TOOLS, skillIndex, skillsOutsideScope, spaceSkillsText, type AgentSpec, type McpServerSpec } from "../prompt/specs.ts";
+import { listAgentSpecs, DEFAULT_SPEC_TOOLS, skillsOutsideScope, type AgentSpec, type McpServerSpec } from "../prompt/specs.ts";
 import { skillBlock, skillSuggestReady, suggestSkills } from "../../../context/skills/skill-suggest.ts";
 import { expandTools, WEB_TOOL_NAMES } from "../../../agents/tool-help.ts";
 import { GUEST_ROLES, roleOverlay, rolesDir } from "../prompt/builtin-roles.ts";
@@ -44,6 +43,7 @@ import { watchCommandGate } from "../commands/command-gate-watch.ts";
 import { categoryStatus, withKeyedUser } from "../ai/ai-keys.ts";
 import { runBrowserProfilesRoot } from "../accounts/accounts.ts";
 import { addRunEvent, runUser } from "./runs.ts";
+import { environmentBlocks, injectionBase, runContextBase, type ContextBase } from "./context-inputs.ts";
 import { canonical, runAccess, under } from "../sandbox/own-sandbox.ts";
 import { ownCommandWorkspace, ownRun } from "./own-run.ts";
 import { applyGrants } from "../sandbox/sandbox-grants.ts";
@@ -52,7 +52,7 @@ import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from 
 import { currentRules } from "../commands/operation-policy.ts";
 import { extensions } from "../../modules/extension-points.ts";
 import type { RoleRunInput } from "./runner.ts";
-import { type LessonSet, ABOUT_CHARS, standingLessons, type ReplayArm } from "./lessons.ts";
+import { type LessonSet, ABOUT_CHARS, formatLessons, standingLessons, type ReplayArm } from "./lessons.ts";
 import { type Actor, recordRunAI, accountProfile } from "./profiles.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -160,6 +160,7 @@ export type PreparedRun = {
    * descriptions of the skills close to it (skill-suggest.ts). `told`: the ones already described.
    */
   skillSuggest: { sourceSpace: string; told: string[]; outside?: ReadonlySet<string> } | null;
+  /** What every context injection of this run is given besides its slot (context-inputs.ts). */ contextBase: ContextBase;
 };
 
 /** Sent with every task, including a resumed session that already has its role instructions. */
@@ -386,11 +387,9 @@ export function prepareRun(
   // Skills mounted on the space, the business it belongs to and the repositories it works in.
   const parent = space.parentId && (!allowed || allowed.includes(space.parentId)) ? findSpace(app, space.parentId) : null;
   const skillSpaces = [space, ...(parent ? [parent] : []), ...repos].filter(s => (!input.boardAccess && userId === OWNER) || !readable || readable.includes(s.id));
-  const mounted = !tools.has("read_skill") ? { text: "", names: [] as string[] } : spaceSkillsText(app, skillSpaces);
   // A built-in role learns like a spec: its own experience and preferences, its regular skills first.
   // The main assistant's own are the ones taught to `assistant` (a nightly review writes them there).
   const told: LessonSet = guest ? { text: "", ids: [] } : input.lessons !== undefined ? { text: input.lessons, recallNote: input.recallNote, ids: input.lessonIds ?? [] } : standingLessons(app, space.id, userId, spec?.name ?? roleName, tools.has("recall"));
-  const lessons = [told.text, tools.has("recall") && told.recallNote].filter(Boolean).join("\n\n");
   const profileSkills = input.boardAccess ? spec?.skills ?? role!.skills : undefined;
   // With vectors for every skill, the directory is names only and each message or task brings the
   // descriptions of the skills close to it; a replay arm keeps the directory it is compared on.
@@ -401,18 +400,19 @@ export function prepareRun(
   const skillsOutside = hideSkills?.length
     ? new Set([...(profileSkills ? skillsOutsideScope(app, profileSkills, readable) : skillsOutsideScope(app, namedSkills, [])), ...hideSkills])
     : profileSkills && skillsOutsideScope(app, profileSkills, readable);
-  const skills = !tools.has("read_skill") ? "" : skillIndex(app, namedSkills, mounted.names, skillsOutside, suggest);
-  // The person's own skills (personal-skills.ts), in runs for them only: not a guest's turn, a borrowed device, a shadow run or a replay arm.
-  const ownSkills = !tools.has("read_skill") || guest || input.boardAccess || input.shadow || input.replay ? "" : personalSkillLines(app, userId);
   // Only what this run can do with them: an assistant run by a rule may consult but not hand work over.
   const agentUse = tools.has("run_agent") ? "可用 run_agent 交给它们" : tools.has("ask_agent") ? "这次运行不能交办，需要它们的专长时用 ask_agent 请教" : "";
-  const agents = roleName === "assistant" && !spec && agentUse ? agentIndex(app) : "";
+  const contextBase = runContextBase(app, input.runId, userId, space.id, readable);
   const routing = !guest && DELEGATING.some((t) => tools.has(t)) ? routingGuide(app, profile, userId) : "";
   // HTTP sessions have no MCP help or shell bridge to discover replacements for tools mentioned in mixed sections.
   const unavailable = access?.mode ? new Set([...toolList().map(t => t.name), "omem_call", "omem_help"].filter(name => !tools.has(name))) : undefined;
   const searchTools = ["search", "scan", "find_symbol"].filter(t => tools.has(t)).join("、");
   const awareness = input.awarenessNote?.(tools.size > 0) ?? "";
   const scene = sceneWords({ chat: false, ...input.scene, awareness: !!(input.scene?.awareness || awareness), situation: input.scene?.situation || awareness.includes("# 正在进行的跟进\n") }, tools);
+  // The sections from the registered context injections, each at its old place in the environment (context-inputs.ts).
+  const { lessons: lessonsBlock, mounted, mountedNames, skills, ownSkills, agents } = environmentBlocks(injectionBase(app, { contextBase, tools, scene, capabilities }), { told, canRecall: tools.has("recall"),
+    skillSpaces, namedSkills, skillsOutside, compact: suggest, userId, guest, boardAccess: !!input.boardAccess, shadow: !!input.shadow, replay: !!input.replay, roleName, spec: spec ?? undefined, agentUse });
+  const lessons = formatLessons(told, tools.has("recall"));
   const matched: string[] = [];
   const render = (text: string) => toolSections(text, tools, capabilities.localTools, scene, matched, unavailable);
   const instructions = spec?.instructions && render(spec.instructions);
@@ -437,7 +437,7 @@ export function prepareRun(
     : unrunnable.length ? protectedCommandsNote(unrunnable, tools) : commandLoginNote(app, userId)) + browserNote;
   // Role texts call the owner "本人"; other people reading an answer do not know who that is.
   const outward = userId === OWNER && (scene.includes("chat") || scene.includes("front") || ["lark_send", "reply_to_asker"].some(t => tools.has(t))) ? nameForOthers(app, OWNER) : "";
-  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}；omem 的主人是 ${nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessons ? `\n\n## 本人的偏好与以往经验（记忆中保存，按需遵循；与本次要求冲突时以本次为准）\n\n${lessons}` : ""}${mounted.text ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted.text}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${ownSkills ? `\n\n## ${userId === OWNER ? "本人" : userName(app, userId)}自己的技能（只在为他跑的运行里有；做对应的事之前先用 read_skill 读全文并照做）\n\n${ownSkills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;
+  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}；omem 的主人是 ${nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessonsBlock ? `\n\n${lessonsBlock}` : ""}${mounted ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${ownSkills ? `\n\n## ${userId === OWNER ? "本人" : userName(app, userId)}自己的技能（只在为他跑的运行里有；做对应的事之前先用 read_skill 读全文并照做）\n\n${ownSkills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;
   const system = [common, body, environment].join("\n\n---\n\n");
   const commandWork = (): WorkspaceMounts => {
     // The executor shares the run's final mounts: card-approved folders go with it too. A run on a
@@ -494,7 +494,7 @@ export function prepareRun(
     system, scene, awareness, sceneGuide: matched.join("\n\n"),
     // A replay arm answers as of the question's time.
     now: `现在：${localTime(app, input.replay?.view.asOf)}`,
-    parts: { common: common.length, role: body.length, environment: environment.length - lessons.length - skills.length - mounted.text.length - ownSkills.length, lessons: lessons.length, lessonCount: lessons ? lessons.split("\n").filter((l) => l.startsWith("- 偏好") || l.startsWith("- 经验")).length : 0, skills: skills.length + mounted.text.length + ownSkills.length },
+    parts: { common: common.length, role: body.length, environment: environment.length - lessons.length - skills.length - mounted.length - ownSkills.length, lessons: lessons.length, lessonCount: lessons ? lessons.split("\n").filter((l) => l.startsWith("- 偏好") || l.startsWith("- 经验")).length : 0, skills: skills.length + mounted.length + ownSkills.length },
     token,
     mcp: { url: `${toolBase}/mcp`, baseUrl: toolBase, token, stdio: mcpBridge(), env: {
       ...agentToolEnv(app.home, toolBase, token, gateDir),
@@ -517,7 +517,7 @@ export function prepareRun(
     // Guests never see the owner's memories unasked. `agent` names the run in the recall accounting
     // (none for the main assistant); `own` is whose memories it sees besides the shared ones.
     recall: guest ? null : { sourceSpace: input.spaceId, spaces: memorySpaces?.filter(id => !readable || readable.includes(id)) ?? readable, agent: spec?.name ?? (roleName === "assistant" ? null : roleName), own: spec?.name ?? roleName, userId },
-    skillSuggest: suggest ? { sourceSpace: input.spaceId, told: [...(namedSkills ?? []), ...mounted.names], outside: skillsOutside } : null,
+    skillSuggest: suggest ? { sourceSpace: input.spaceId, told: [...(namedSkills ?? []), ...mountedNames], outside: skillsOutside } : null, contextBase,
   };
 }
 
