@@ -2447,32 +2447,32 @@
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 225,
+      "line": 227,
       "sql": "select rowid as _rowid, ${…} from ${…} where rowid > ? order by rowid limit ${…}"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 309,
+      "line": 311,
       "sql": "select rowid as _rowid, * from ${…} where source_id is not null"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 313,
+      "line": 315,
       "sql": "update ${…} set line = ?, sync_updated_at = sync_updated_at where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 316,
+      "line": 318,
       "sql": "update ${…} set line_start = ?, line_end = ? where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 341,
+      "line": 343,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
       "file": "src/kernel/peers/pull-data.ts",
-      "line": 411,
+      "line": 413,
       "sql": "update ${…} set ${…} = ? where rowid = ?"
     },
     {
