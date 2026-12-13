@@ -9,7 +9,7 @@ import { deletePersonalSkill, findPersonalSkill, mayOwnSkills, personalSkillVers
 import { shareSchema } from "./schema.ts";
 import { checkShare, SHARE_ALL, shareDecision, shareWhere } from "./review.ts";
 
-export function applyShare(app: App, content: unknown, adopted?: string, by?: string) {
+export function applyShare(app: App, content: unknown, adopted?: string, by?: string, notifyAdoption = true) {
   const s = shareSchema.parse(content);
   if (!by || !decisionMakers(app, shareDecision(s.to)).includes(by)) throw new HttpError(403, "你不能决定这个目标的团队技能");
   checkShare(app, s);
@@ -23,7 +23,7 @@ export function applyShare(app: App, content: unknown, adopted?: string, by?: st
   if (space && !spaceSkillNames(space.settings).includes(s.name)) updateSpace(app, space.id, { settings: { ...space.settings, skills: [...spaceSkillNames(space.settings), s.name] } });
   // One copy: the person's own goes once the team has it.
   deletePersonalSkill(app, s.from, s.source, "user");
-  if (adopted) notify(app, { userId: s.from, title: `你提给团队的技能「${s.name}」被采纳了`, body: `现在是${shareWhere(app, s.to)}的技能，你自己那份已经收掉；以后想改它的做法，照常和助手说。`, urgency: "later" });
+  if (adopted && notifyAdoption) notify(app, { userId: s.from, title: `你提给团队的技能「${s.name}」被采纳了`, body: `现在是${shareWhere(app, s.to)}的技能，你自己那份已经收掉；以后想改它的做法，照常和助手说。`, urgency: "later" });
 }
 
 /** The person who offered it hears what became of it; their own skill stays theirs. */
