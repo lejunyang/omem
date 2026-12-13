@@ -12,7 +12,7 @@ import { answerOnCard, setTurnCard, startProgress, turnCard } from "../cards/lar
 import { larkActor } from "../lark-cli.ts";
 import { readMessageIds } from "../lark-read.ts";
 import { buildCard, larkClientFor, larkOwnerOpenId, larkPrivateChat, openLarkTopic, reactLark, sendLark, updateLarkCard, uploadLark, type Target } from "../messages/lark-send.ts";
-import { larkThread, replyProgress } from "../hooks/sessions.ts";
+import { larkThread, replyProgress } from "./thread.ts";
 
 /** The contract has reaction caps; its callable react entry is still missing. */
 export type LarkChannelInstance = ChannelInstance & { react(ref: SentRef, emoji: string): Promise<void> };
