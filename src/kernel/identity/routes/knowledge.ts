@@ -4,6 +4,11 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   // sources
   "GET /api/sources": cap("sources.view", "q.space"),
   "GET /api/sources/parsers": cap("sources.view", "list"),
+  // Share entries: the target space is checked on the query; one entry is judged per caller (sources/shared/access.ts).
+  "GET /api/source-entries": cap("sources.view", "q.space"),
+  "GET /api/source-entries/:id": "self",
+  "GET /api/source-entries/:id/text": "self",
+  "POST /api/source-entries/:id/revoke": "self",
   "GET /api/sources/levels": cap("sources.view", "list"),
   "GET /api/cite-anchors/summary": cap("sources.view", "list"),
   "GET /api/cite-anchors": cap("sources.view", "list"),
