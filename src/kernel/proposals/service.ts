@@ -1,0 +1,383 @@
+import { randomUUID } from "node:crypto";
+import type { App } from "../../core/app.ts";
+import { all, one, run, tx, type SqlParams } from "../../core/db.ts";
+import { accessibleSpaces, activeUser, findUser } from "../../core/users.ts";
+import { HttpError } from "../../core/util.ts";
+import { answerAsk, lapseAsk, setAskResult, type Ask } from "../asks/asks.ts";
+import { notify } from "../asks/notify.ts";
+import { decisionMakers } from "../identity/decisions.ts";
+import { findProposalKind, listProposalKinds } from "./registry.ts";
+import { compareProposals, decodeProposalCursor, encodeProposalCursor, insertProposal, listProposals,
+  ProposalConflictError, readProposal, updateProposalState } from "./repository.ts";
+import { answerAction, answerChoice, askDeciders, canDecide, decidableRefs, eligibleDeciders, HANDLED,
+  notifyDeciders, openProposalAsk, type ProposalAsk } from "./asks.ts";
+import type { Level, Proposal, ProposalCaller, ProposalDetail, ProposalKind, ProposalPage, ProposalQuery, ProposalRef } from "./types.ts";
+
+export type ProposalAction = ProposalDetail["actions"][number];
+export type DecideInput = { action: ProposalAction; version: string; askId?: string; note?: string };
+
+const DAY = 86400_000;
+export const PENDING_DAYS = 14;
+export const REMIND_DAYS = 2;
+
+const native = (kind: ProposalKind) => kind.store === "proposals";
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function enabledKind(id: string): ProposalKind {
+  const kind = findProposalKind(id);
+  if (!kind) throw new HttpError(409, `提议种类「${id}」已停用或不存在`);
+  return kind;
+}
+
+function targetReadable(app: App, userId: string, to: Level | null): boolean {
+  if (!to) return false;
+  if (to.level === "library") return activeUser(findUser(app, userId));
+  const spaces = accessibleSpaces(app, userId);
+  return spaces === null || spaces.includes(to.spaceId);
+}
+
+/** Drafts are the resource owner's; pending ones the proposer's and current deciders'; results follow the target's readers. */
+function visible(app: App, userId: string, p: Proposal): boolean {
+  if (p.origin.userId === userId) return true;
+  if (p.state === "draft") return false;
+  if (p.decided?.by === userId) return true;
+  if (p.state === "pending" || p.state === "processing") {
+    const ask = openProposalAsk(app, p.ref);
+    return !!ask && canDecide(app, ask, userId);
+  }
+  return p.state === "applied" && targetReadable(app, userId, p.to);
+}
+
+async function load(app: App, kind: ProposalKind, ref: ProposalRef, caller: ProposalCaller): Promise<Proposal> {
+  if (!native(kind)) return (await kind.read(app, ref.id, caller)).proposal;
+  const p = readProposal(app.db, ref);
+  if (!p || !visible(app, caller.userId, p)) throw new HttpError(404, "提议不存在");
+  return p;
+}
+
+// ---- Read ------------------------------------------------------------------------------------
+
+function pageLimit(limit: number): number {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new HttpError(400, "提议每页条数须为 1–200");
+  return limit;
+}
+
+/** Kernel-table records the caller may see, filtered in SQL before the LIMIT so hidden rows cost nothing and leak no count. */
+function visibleRows(app: App, kinds: string[], query: ProposalQuery, caller: ProposalCaller, limit: number): Proposal[] {
+  if (!kinds.length) return [];
+  const where = [`kind in (${kinds.map(() => "?").join(",")})`], params: SqlParams = [...kinds];
+  if (query.state !== undefined) { where.push("state=?"); params.push(query.state); }
+  if (query.space !== undefined) {
+    where.push("(json_extract(from_scope,'$.spaceId')=? or json_extract(to_scope,'$.spaceId')=?)");
+    params.push(query.space, query.space);
+  }
+  if (query.cursor !== undefined) {
+    const cursor = decodeProposalCursor(query.cursor);
+    where.push("(created_at < ? or (created_at = ? and (kind > ? or (kind = ? and id > ?))))");
+    params.push(cursor.createdAt, cursor.createdAt, cursor.kind, cursor.kind, cursor.id);
+  }
+  const who = ["json_extract(origin,'$.userId')=?", "(state<>'draft' and decided_by=?)"];
+  params.push(caller.userId, caller.userId);
+  const deciding = decidableRefs(app, caller.userId);
+  if (deciding.length) {
+    who.push(`(state in ('pending','processing') and (${deciding.map(() => "(kind=? and id=?)").join(" or ")}))`);
+    for (const ref of deciding) params.push(ref.kind, ref.id);
+  }
+  if (activeUser(findUser(app, caller.userId))) {
+    const spaces = accessibleSpaces(app, caller.userId);
+    const readable = spaces === null ? "to_scope is not null"
+      : `(json_extract(to_scope,'$.level')='library'${spaces.length ? ` or json_extract(to_scope,'$.spaceId') in (${spaces.map(() => "?").join(",")})` : ""})`;
+    who.push(`(state='applied' and ${readable})`);
+    if (spaces) params.push(...spaces);
+  }
+  where.push(`(${who.join(" or ")})`);
+  const ids = all<{ kind: string; id: string }>(app.db, `select kind,id from proposals where ${where.join(" and ")}
+    order by created_at desc,kind,id limit ?`, ...params, limit);
+  return ids.map(ref => readProposal(app.db, ref)!);
+}
+
+/**
+ * One list over every enabled kind. Original-table providers authorize inside their own list; the kernel
+ * table is filtered here. Order and cursor are the repository's (time desc, kind, id), as in listMergedProposals.
+ */
+export async function listVisibleProposals(app: App, caller: ProposalCaller, query: ProposalQuery): Promise<ProposalPage> {
+  const limit = pageLimit(query.limit);
+  const kinds = listProposalKinds().filter(kind => query.kind === undefined || kind.id === query.kind);
+  const lists = await Promise.all(kinds.filter(kind => !native(kind)).map(kind => kind.list(app, { ...query, limit: limit + 1 }, caller)));
+  const entries = [...visibleRows(app, kinds.filter(native).map(kind => kind.id), query, caller, limit + 1),
+    ...lists.flatMap(list => list.entries)].sort(compareProposals);
+  return { entries: entries.slice(0, limit), next: entries.length > limit ? encodeProposalCursor(entries[limit - 1]) : null };
+}
+
+function decider(app: App, kind: ProposalKind, p: Proposal, userId: string, ask: ProposalAsk | undefined): boolean {
+  if (ask) return canDecide(app, ask, userId);
+  // A kernel-table record without an open question is waiting to be routed again.
+  return !native(kind) && !!p.decision && decisionMakers(app, p.decision).includes(userId);
+}
+
+function actionsFor(app: App, kind: ProposalKind, p: Proposal, userId: string, ask: ProposalAsk | undefined): ProposalAction[] {
+  const actions: ProposalAction[] = [];
+  if (p.state === "pending" && decider(app, kind, p, userId, ask)) {
+    if (native(kind) ? kind.commit || kind.adopt : kind.adopt) actions.push("adopt");
+    if (native(kind) || kind.reject) actions.push("reject");
+  }
+  if ((p.state === "pending" || p.state === "draft") && p.origin.userId === userId && (native(kind) || kind.withdraw)) actions.push("withdraw");
+  if (p.state === "applied" && kind.undo && p.undoUntil && Date.parse(p.undoUntil) > Date.now()
+    && (!p.decision || decisionMakers(app, p.decision).includes(userId))) actions.push("undo");
+  return actions;
+}
+
+export async function readProposalDetail(app: App, caller: ProposalCaller, ref: ProposalRef): Promise<ProposalDetail> {
+  const kind = enabledKind(ref.kind);
+  const ask = openProposalAsk(app, ref);
+  const review = ask && { review: { askId: ask.id, version: ask.version } };
+  if (!native(kind)) {
+    const detail = await kind.read(app, ref.id, caller);
+    // An original record with neither a decision nor a question is still authorized by its provider.
+    if (!ask && !detail.proposal.decision) return detail;
+    return { ...detail, actions: actionsFor(app, kind, detail.proposal, caller.userId, ask), ...review };
+  }
+  const p = await load(app, kind, ref, caller);
+  return { proposal: p, diff: await kind.preview(app, p), actions: actionsFor(app, kind, p, caller.userId, ask),
+    originView: { type: p.origin.type, userId: p.origin.userId }, ...review };
+}
+
+// ---- Write -----------------------------------------------------------------------------------
+
+function tellProposer(app: App, p: Proposal, title: string, body?: string) {
+  if (p.origin.userId && activeUser(findUser(app, p.origin.userId))) notify(app, { userId: p.origin.userId, title, body, urgency: "later" });
+}
+
+const reminderKey = (ref: ProposalRef) => `proposals.reminded:${ref.kind}/${ref.id}`;
+const forgetReminder = (app: App, ref: ProposalRef) => run(app.db, "delete from kv where key=?", reminderKey(ref));
+
+/** Persist the pending state and its question together; the deciders are told after the commit. */
+function route(app: App, kind: ProposalKind, p: Proposal, write: (decision: NonNullable<Proposal["decision"]>) => string): Proposal | null {
+  const decision = kind.decision(app, p);
+  if (!decision) throw new HttpError(400, `「${kind.label}」没有给出决定权，不能交人决定`);
+  if (!decisionMakers(app, decision).length) return null;
+  const { routed, ask } = tx(app.db, () => {
+    const routed = { ...p, state: "pending" as const, nativeState: "pending", decision, version: write(decision) };
+    return { routed, ask: askDeciders(app, kind, routed, decision) };
+  });
+  forgetReminder(app, p.ref);
+  notifyDeciders(app, kind, routed, ask);
+  return routed;
+}
+
+const NO_MANAGER = "目标暂时没有管理者，提议先留在草稿里";
+
+async function persist(app: App, kind: ProposalKind, created: Proposal, caller: ProposalCaller, origin: Proposal["origin"], draft: boolean): Promise<Proposal> {
+  if (!native(kind)) throw new HttpError(400, `「${kind.label}」的提议由它自己的入口保存`);
+  const at = Date.now();
+  const p: Proposal = { ...created, ref: { kind: kind.id, id: created.ref.id || randomUUID() }, origin,
+    state: "draft", nativeState: "draft", version: randomUUID(), decision: null, decided: null,
+    expiresAt: iso(at + PENDING_DAYS * DAY), undoUntil: null, resultRefs: [], createdAt: iso(at) };
+  if (p.from.level === "personal" && p.from.userId !== origin.userId) throw new HttpError(403, "只能提议自己的个人内容");
+  await kind.validate(app, p, caller);
+  if (!draft && p.to) {
+    const routed = route(app, kind, p, decision => {
+      insertProposal(app.db, { ...p, state: "pending", nativeState: "pending", decision, origin: { ...origin, userId: origin.userId! } });
+      return p.version;
+    });
+    if (routed) return routed;
+  }
+  insertProposal(app.db, { ...p, origin: { ...origin, userId: origin.userId! } });
+  if (!draft) tellProposer(app, p, NO_MANAGER, p.title);
+  return p;
+}
+
+/**
+ * A person or an agent proposes. Who proposed comes only from the caller (login or tool context):
+ * the kind's schema parses the input, and the record's origin is overwritten.
+ */
+export async function submitProposal(app: App, caller: ProposalCaller, request: { kind: string; input: unknown }): Promise<Proposal> {
+  const kind = enabledKind(request.kind);
+  if (!kind.create) throw new HttpError(400, `「${kind.label}」不能经通用入口提出`);
+  const input = kind.schema ? kind.schema.parse(request.input) : request.input;
+  const created = await kind.create(app, input, caller);
+  const origin = { type: caller.runId ? "agent" as const : "human" as const, userId: caller.userId, runId: caller.runId };
+  return persist(app, kind, created, caller, origin, created.state === "draft");
+}
+
+/** The host found a candidate: a draft only its resource owner sees until they submit it. */
+export async function recordDiscovery(app: App, request: { kind: string; input: unknown; ownerId: string }): Promise<Proposal> {
+  const kind = enabledKind(request.kind);
+  if (!kind.create) throw new HttpError(400, `「${kind.label}」不能由宿主发现`);
+  const caller = { userId: request.ownerId, runId: null };
+  const created = await kind.create(app, kind.schema ? kind.schema.parse(request.input) : request.input, caller);
+  return persist(app, kind, created, caller, { type: "host", userId: request.ownerId, runId: null }, true);
+}
+
+/** The owner confirms a draft (optionally choosing its target): the same record turns pending and goes to the target's deciders. */
+export async function submitDraft(app: App, caller: ProposalCaller, ref: ProposalRef, input: { version: string; to?: Level }): Promise<Proposal> {
+  const kind = enabledKind(ref.kind);
+  if (!native(kind)) throw new HttpError(400, `「${kind.label}」没有草稿`);
+  const p = await load(app, kind, ref, caller);
+  if (p.version !== input.version) throw new ProposalConflictError(ref);
+  if (p.state !== "draft" || p.origin.userId !== caller.userId) throw new HttpError(409, "只有资源主人能提交自己的草稿");
+  const next = { ...p, to: input.to ?? p.to };
+  if (!next.to) throw new HttpError(400, "先选好提议的目标");
+  await kind.validate(app, next, caller);
+  const routed = route(app, kind, next, decision => updateProposalState(app.db, ref, p.version,
+    { state: "pending", to: next.to, decision, expiresAt: iso(Date.now() + PENDING_DAYS * DAY) }));
+  if (routed) return readProposal(app.db, ref)!;
+  tellProposer(app, p, NO_MANAGER, p.title);
+  return p;
+}
+
+// ---- Decide ----------------------------------------------------------------------------------
+
+const OUTCOME: Record<ProposalAction, string> = { adopt: "已采纳", reject: "没有采纳", withdraw: "已撤回", undo: "已撤销" };
+
+/** The domain write and the state change. Callers have already checked version, state and authority. */
+async function execute(app: App, kind: ProposalKind, p: Proposal, caller: ProposalCaller, action: ProposalAction, note: string): Promise<Proposal> {
+  const own = action === "reject" ? kind.reject : kind[action];
+  // Kernel-table records can be rejected and withdrawn without a domain step; adopting and undoing always need one.
+  if (!own && (!native(kind) || action === "undo" || (action === "adopt" && !kind.commit)))
+    throw new HttpError(409, `「${kind.label}」不支持这个动作`);
+  if (action === "adopt") await kind.validate(app, p, caller);
+  let result: Proposal;
+  if (!native(kind)) {
+    if (action === "reject") result = await kind.reject!(app, p, caller, note);
+    else result = await kind[action]!(app, p, caller);
+  } else {
+    const decided = { by: caller.userId, at: new Date().toISOString() };
+    const settle = (update: Parameters<typeof updateProposalState>[3]) =>
+      ({ ...p, ...update, nativeState: update.state, version: updateProposalState(app.db, p.ref, p.version, update) });
+    if (action === "adopt" && kind.commit) {
+      result = tx(app.db, () => settle({ state: "applied", decided, expiresAt: null, ...kind.commit!(app, p, caller) }));
+    } else {
+      const done = action === "reject" ? await kind.reject?.(app, p, caller, note) : await kind[action]?.(app, p, caller);
+      const update = action === "adopt" ? { state: "applied" as const, decided, expiresAt: null, resultRefs: done!.resultRefs, undoUntil: done!.undoUntil }
+        : action === "undo" ? { state: done!.state, decided, resultRefs: done!.resultRefs, undoUntil: null }
+        : { state: action === "reject" ? "rejected" as const : "withdrawn" as const, expiresAt: null, ...(action === "reject" && { decided }) };
+      try { result = settle(update); } catch (error) {
+        // A file-backed result is not atomic with the record: say what was written so it can be reconciled by hand.
+        if (error instanceof ProposalConflictError && done) throw new HttpError(409, `改动已写入（${done.resultRefs.join("、") || "无成果引用"}），但提议在这期间变了，状态没有更新：请核对成果后再处理`);
+        throw error;
+      }
+    }
+  }
+  forgetReminder(app, p.ref);
+  if (p.origin.userId !== caller.userId) tellProposer(app, p, `你的提议${OUTCOME[action]}：${p.title}`, action === "reject" ? note || undefined : undefined);
+  return result;
+}
+
+async function current(app: App, kind: ProposalKind, ref: ProposalRef, caller: ProposalCaller) {
+  return native(kind) ? readProposal(app.db, ref)! : (await kind.read(app, ref.id, caller)).proposal;
+}
+
+/**
+ * The single decision entry for HTTP, tools and cards. Checks the record's version, the caller against
+ * the saved recipients still holding the decision, and the provider's validation; when a question is
+ * open the decision is recorded as its answer, so of two concurrent deciders only one wins.
+ */
+export async function decideProposal(app: App, caller: ProposalCaller, ref: ProposalRef, input: DecideInput): Promise<Proposal> {
+  const kind = enabledKind(ref.kind);
+  const p = await load(app, kind, ref, caller);
+  if (p.version !== input.version) throw new ProposalConflictError(ref);
+  const ask = openProposalAsk(app, ref);
+  if (input.action === "adopt" || input.action === "reject") {
+    if (p.state !== "pending") throw new HttpError(409, HANDLED);
+    if (input.askId !== undefined && ask?.id !== input.askId) throw new HttpError(409, "这张提问已经失效，请打开最新的提议");
+    if (!actionsFor(app, kind, p, caller.userId, ask).includes(input.action)) {
+      if (!ask && !p.decision && !native(kind)) return execute(app, kind, p, caller, input.action, input.note ?? "");
+      throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
+    }
+    if (!ask) return execute(app, kind, p, caller, input.action, input.note ?? "");
+    if (input.action === "adopt") await kind.validate(app, p, caller);
+    try {
+      await answerAsk(app, ask.id, { choice: answerChoice(input.action), text: input.note, by: caller.userId });
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 409 && /已经(处理|回答)过|已经失效/.test(error.message)) throw new HttpError(409, HANDLED);
+      throw error;
+    }
+    return current(app, kind, ref, caller);
+  }
+  const allowed = actionsFor(app, kind, p, caller.userId, ask).includes(input.action);
+  if (!allowed && (native(kind) || p.decision || ask)) throw new HttpError(input.action === "undo" && p.state === "applied" ? 409 : 403,
+    input.action === "undo" ? "这条提议不能撤销，或已过撤销期限" : "只有提议人能撤回待决定的提议");
+  const result = await execute(app, kind, p, caller, input.action, input.note ?? "");
+  if (ask) lapseAsk(app, ask.id, input.action === "withdraw" ? "提议人撤回了提议" : "提议已撤销");
+  return result;
+}
+
+/** The card path (asks.ts): the answer is recorded, now perform it. A failure leaves the record pending and routes it again. */
+export async function decideFromAsk(app: App, ask: Ask, context: Record<string, unknown>) {
+  const ref = { kind: String(context.proposalKind), id: String(context.proposalId) };
+  const kind = enabledKind(ref.kind);
+  const caller = { userId: ask.answeredBy!, runId: null };
+  const action = answerAction(ask);
+  const note = ask.answer?.split("：").slice(1).join("：") ?? "";
+  try {
+    const p = native(kind) ? readProposal(app.db, ref) : (await kind.read(app, ref.id, caller)).proposal;
+    if (!p || p.version !== context.proposalVersion) throw new ProposalConflictError(ref);
+    await execute(app, kind, p, caller, action, note);
+    setAskResult(app, ask.id, action === "adopt" ? "已采纳，已通知提议人" : "未采纳，已通知提议人");
+  } catch (error) {
+    setAskResult(app, ask.id, `失败：${(error as Error).message}`);
+    // Only an orphaned record is routed again; a newer question (someone else rerouted it) stays as it is.
+    const p = native(kind) ? readProposal(app.db, ref) : undefined;
+    if (p?.state === "pending" && !openProposalAsk(app, ref)) reroute(app, kind, p, "上次决定没有完成");
+    throw error;
+  }
+}
+
+// ---- Routing changes and expiry --------------------------------------------------------------
+
+/** Every original decider lost the right (or the question is gone): the same record is routed again with a new version. */
+function reroute(app: App, kind: ProposalKind, p: Proposal, reason: string): Proposal {
+  const ask = openProposalAsk(app, p.ref);
+  if (ask) lapseAsk(app, ask.id, reason);
+  const routed = route(app, kind, p, decision => updateProposalState(app.db, p.ref, p.version, { state: "pending", decision }));
+  if (routed) return routed;
+  updateProposalState(app.db, p.ref, p.version, { state: "draft", decision: null });
+  forgetReminder(app, p.ref);
+  tellProposer(app, p, NO_MANAGER, p.title);
+  return readProposal(app.db, p.ref)!;
+}
+
+function pendingOf(app: App, kind: string, state: "pending" | "draft"): Proposal[] {
+  return listProposals(app.db, { kind, state, limit: 200 }).entries;
+}
+
+/**
+ * Periodic upkeep of kernel-table records of enabled kinds: route again when the deciders are gone,
+ * remind two days before a pending one expires, expire it no sooner than two days after the reminder
+ * (so a host that was off still gives that window), and fold away expired drafts without publishing them.
+ */
+export function sweepProposals(app: App, at = Date.now()) {
+  const counts = { rerouted: 0, reminded: 0, expired: 0, folded: 0 };
+  for (const kind of listProposalKinds().filter(native)) {
+    for (const p of pendingOf(app, kind.id, "pending")) {
+      const ask = openProposalAsk(app, p.ref);
+      if (!ask || ask.version !== p.version || !eligibleDeciders(app, ask).length) {
+        reroute(app, kind, p, "原来的决定人已经没有权限，提议已重新路由");
+        counts.rerouted++;
+        continue;
+      }
+      const expires = Date.parse(p.expiresAt ?? iso(at + PENDING_DAYS * DAY));
+      const reminded = one<{ value: string }>(app.db, "select value from kv where key=?", reminderKey(p.ref))?.value;
+      if (!reminded) {
+        if (expires - at > REMIND_DAYS * DAY) continue;
+        for (const userId of eligibleDeciders(app, ask)) notify(app, { userId, askId: ask.id, title: `${kind.label}提议两天内过期`,
+          body: p.title, link: `#/ui/${ask.id}`, urgency: "later" });
+        run(app.db, "insert into kv(key,value) values(?,?)", reminderKey(p.ref), iso(at));
+        counts.reminded++;
+      } else if (at >= Math.max(expires, Date.parse(reminded) + REMIND_DAYS * DAY)) {
+        lapseAsk(app, ask.id, "提议已过期");
+        updateProposalState(app.db, p.ref, p.version, { state: "expired" });
+        forgetReminder(app, p.ref);
+        tellProposer(app, p, `你的提议已过期：${p.title}`, "没有人在期限内决定，可以重新提出。");
+        counts.expired++;
+      }
+    }
+    for (const p of pendingOf(app, kind.id, "draft")) {
+      if (!p.expiresAt || Date.parse(p.expiresAt) > at) continue;
+      updateProposalState(app.db, p.ref, p.version, { state: "expired" });
+      counts.folded++;
+    }
+  }
+  return counts;
+}

@@ -45,6 +45,16 @@ export type ProposalDetail = {
 export type ProposalKind = {
   id: string;
   label: string;
+  /**
+   * "proposals": records live in the kernel table; the service lists, reads and settles them, and the
+   * provider only supplies the domain parts. Absent: an original-table adapter that owns its records.
+   */
+  store?: "proposals";
+  /**
+   * A kernel-table kind whose result is a database write: run synchronously inside the same transaction
+   * as the state update. Kinds writing files use `adopt` instead and the state follows the write.
+   */
+  commit?(app: App, proposal: Proposal, caller: ProposalCaller): { resultRefs: string[]; undoUntil: string | null };
   schema?: ZodType;
   promotions?: readonly { from: Level["level"]; to: Level["level"] }[];
   create?(app: App, input: unknown, caller: ProposalCaller): Promise<Proposal>;
