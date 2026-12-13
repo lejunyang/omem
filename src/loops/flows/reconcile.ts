@@ -4,6 +4,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { HttpError, json, now, truncate, webLink } from "../../core/util.ts";
 import { notify } from "../../kernel/asks/notify.ts";
+import { channelOf, deliverTo } from "../../kernel/channels/registry.ts";
 import { canWrite, OWNER, personalSpaceId } from "../../core/users.ts";
 import { toolAllowed } from "../../kernel/identity/tools.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
@@ -164,13 +165,8 @@ function autoReply(app: App, item: Item, chat: string) {
   const watch = itemContext(app, rootOf(app, item.id));
   return watch?.knobs.reply === "auto" && watch.status === "active" && (!watch.expiresAt || watch.expiresAt > now()) && watch.chats.includes(chat);
 }
-async function botInGroup(chat: string): Promise<boolean | null> {
-  try {
-    const { larkClientFor } = await import("../../adapters/channels/lark/messages/lark-send.ts");
-    const response = await larkClientFor("main").im.chatMembers.isInChat({ path: { chat_id: chat } });
-    return response?.code === 0 && typeof response.data?.is_in_chat === "boolean" ? response.data.is_in_chat : null;
-  } catch { return null; }
-}
+/** The main bot in the chat: true, false, or null when Feishu could not tell or the bot has no instance. */
+const botInGroup = async (app: App, chat: string): Promise<boolean | null> => (await channelOf(app, "lark")?.inChat?.(chat)) ?? null;
 const forStage = "json_extract(context,'$.handler')=? and json_extract(context,'$.itemId')=? and json_extract(context,'$.stageId')=?";
 export function pendingReconcileAsk(app: App, f: ItemFlow, s: StageRow) {
   if (s.state !== "blocked" && s.state !== "doing") return;
@@ -283,7 +279,7 @@ export async function submitReconcile(app: App, r: Run, args: z.infer<typeof rec
           next.push({ ...outcome, delivery: "已由机器人发到关联群" }); continue;
         } catch { unavailable = "自动发送失败，草稿未确认发出。"; }
       }
-      const member = target ? await botInGroup(target) : null;
+      const member = target ? await botInGroup(app, target) : null;
       if (target && member !== true) unavailable = member === false ? "机器人不在这个群，发不了。" : "未能确认机器人在群里，不能从卡片发送。";
       const maySend = member === true;
       const card = blockerCard(app, item, definition, stage, { action: s.action, why: s.why_owner, evidence: s.evidence,
@@ -322,8 +318,7 @@ registerAskHandler(HANDLER, async (app, ask, ctx) => {
   }
   if (choice !== "把草稿发到群里" && choice !== "我已处理") return;
   if (choice === "把草稿发到群里" && typeof ctx.chat === "string" && typeof ctx.draft === "string") {
-    const { deliverLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
-    await deliverLark({ chatId: ctx.chat, runId: ask.runId, bot: "main" }, { text: ctx.draft });
+    await deliverTo(app, { channel: "lark", chatId: ctx.chat, kind: "group" }, ctx.draft, { runId: ask.runId, plain: true });
   }
   addChange(app, { itemId: id, type: "info", origin: "flow", summary: choice === "把草稿发到群里" ? "本人已发送解除阻塞的草稿" : "本人说已处理对账提出的这一步，等下次核对", stages: [String(ctx.stageId)] });
 }, (app, ask, ctx, by, answer) => {

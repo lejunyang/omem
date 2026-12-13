@@ -5,7 +5,7 @@ import { findThread } from "../../kernel/agent/session/threads.ts";
 import { all, one, withinTx } from "../../core/db.ts";
 import { activeUser, findUser, listUsers, OWNER, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { situationChats } from "./channel-points.ts";
 import { listContexts } from "../intake/listen.ts";
 import { requireSituation, saveSituation, situationMember } from "./settings.ts";
 import { requireInstance, startSituation, updateSituation } from "./instances.ts";
@@ -91,9 +91,9 @@ export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateS
   if (a.chat) {
     const chat = a.chat;
     contextForBinding(ctx.app, i);
-    if (!moduleEnabled("lark")) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
-    const { readChat } = await import("../../adapters/channels/lark/identity/lark-invite.ts");
-    const name = await readChat(chat, true);
+    const reader = situationChats("lark");
+    if (!reader) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
+    const name = await reader.readChat(ctx.app, ctx.userId, chat);
     next = withinTx(ctx.app.db, () => {
       bindSituationChat(ctx.app, i, chat, name, runId);
       const fresh = requireInstance(ctx.app, i.userId, i.id);

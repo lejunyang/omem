@@ -10,12 +10,18 @@ import { escalateSituation, tickEscalations, noteEscalationPresence, inviteEscal
 import { allowSituationInvite } from "../../../src/loops/situations/chat.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import type { Escalation } from "../../../src/loops/situations/escalation-schema.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 
-vi.mock("../../../src/kernel/agent/session/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "处理", lane: input.conversationId, userId: input.userId, input: { conversationId: input.conversationId } }).id })) }));
-afterEach(() => setLarkClient(null));
+// registerThreadSender: registering the channel instance below hooks thread delivery; nothing here posts to a thread.
+vi.mock("../../../src/kernel/agent/session/inbox.ts", () => ({ registerThreadSender: vi.fn(() => () => {}), receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "处理", lane: input.conversationId, userId: input.userId, input: { conversationId: input.conversationId } }).id })) }));
+// The main bot's channel instance, as the service registers it when the bot starts.
+const channels: (() => void)[] = [];
+const withLark = (app: App) => { channels.push(registerChannel(app, larkChannelInstance(app, "main"))); return app; };
+afterEach(() => { for (const stop of channels.splice(0)) stop(); setLarkClient(null); });
 const scene: Escalation = { id: "manual", scene: "要产品判断", reason: "manual", role: "产品", steps: [{ kind: "command", text: "/demo-product" }, { kind: "invite", people: ["小林"] }, { kind: "mention", people: ["小王"] }], waitMinutes: 2 };
 async function setup() {
-  const app = testApp();
+  const app = withLark(testApp());
   const c = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题", knobs: { instanceKey: "chat", escalations: [scene], batchMinutes: 0 } });
   await routeSituation(app, c, { kind: "message", key: "start", at: new Date().toISOString(), via: "test", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, message: { id: "start", text: "问题", type: "text", mentionsBot: false, mentionsOwner: false } }, "rule");
   const i = listSituations(app, "owner", { contextId: c.id })[0];
@@ -38,7 +44,7 @@ describe("升级步骤的持久等待", () => {
     expect(sent.map(x => x.kind)).toEqual(["message", "invite", "message"]);
     const home = app.home;
     app.db.close();
-    const restarted = App.open(home);
+    const restarted = withLark(App.open(home));
     await tickEscalations(restarted, at + 240_000);
     expect(sent.at(-1)?.text).toContain("<at id=ou_wang>");
     await tickEscalations(restarted, at + 360_000);
@@ -89,7 +95,7 @@ describe("升级步骤的持久等待", () => {
     run(app.db, "insert into lark_messages(message_id,chat_id,sender_id,sender_name,sender_kind,content,create_ms) values('respond','oc_demo','ou_lin','小林','user','我来查',?)", at + 130_000);
     const home = app.home;
     app.db.close();
-    const restarted = App.open(home);
+    const restarted = withLark(App.open(home));
     await tickEscalations(restarted, at + 240_000);
     expect(requireInstance(restarted, "owner", i.id).mode).toBe("assist");
     expect(sent).toHaveLength(3);
