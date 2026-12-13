@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../../helpers.ts";
 import { all, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
-import { createAsk, answerAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
+import { createAsk, answerAsk, getAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
 import { getRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { scriptAction, type ScriptInput, type ScriptDecision } from "../../../../../src/loops/rules/script.ts";
@@ -12,11 +12,17 @@ import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/
 import { getInteraction, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { scriptAskCard } from "../../../../../src/adapters/channels/lark/cards/renderers/rules-cards.ts";
 import * as people from "../../../../../src/adapters/channels/lark/identity/lark-people.ts";
+import { registerChannel } from "../../../../../src/kernel/channels/registry.ts";
+import { larkChannelInstance } from "../../../../../src/adapters/channels/lark/channel/instance.ts";
+import { proposalAskCard } from "../../../../../src/adapters/channels/lark/cards/renderers/rules-cards.ts";
+import { proposalAskInput, proposeProbe, getProbe, type Proposal, type ProposalDecision } from "../../../../../src/loops/rules/probes/probes.ts";
+import * as db from "../../../../../src/core/db.ts";
 import "../../../../../src/adapters/channels/lark/hooks/rules-cards.ts";
 
 let app: ReturnType<typeof testApp>;
 const sent: any[] = [];
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-13T11:00:00Z"));
   app = testApp();
   app.config.timezone = "Asia/Shanghai";
   app.config.lark.ownerOpenId = "ou_owner";
@@ -77,5 +83,54 @@ it("没有 omem 用户的审批人继续收到原权限的旧卡", async () => {
 it("飞书关闭时没有审批处理者，沿用没有机器人身份时的错误", async () => {
   app.config.modules.disabled = ["lark"]; syncModules(app.config);
   await expect(scriptAction(app, rule(), action, event, "")).rejects.toThrow("主机器人还不知道你是谁，没法发审批卡片");
+  expect(all(app.db, "select id from asks")).toHaveLength(0); expect(sent).toHaveLength(0);
+});
+
+const proposalFixtures = JSON.parse(readFileSync(new URL("./rules-card-fixtures/probes.json", import.meta.url), "utf8")) as { proposal: Proposal; state?: ProposalDecision; expected: unknown }[];
+it("探针待保存、已保存和不要的卡逐字段等于迁移前 JSON", () => {
+  for (const { proposal, state, expected } of proposalFixtures) {
+    const input = proposalAskInput(proposal, { runId: null }, "owner");
+    const ask = createAsk(app, { ...input, context: { ...input.context, ...(state ? { proposalDecision: state } : {}) } });
+    expect(proposalAskCard(app, ask)).toEqual(expected);
+  }
+});
+it.each(["save", "drop"])("探针提问经真实飞书实例投递，%s 只生效一次", async act => {
+  const stop = registerChannel(app, larkChannelInstance(app, "main"));
+  try {
+    const proposal = proposalFixtures[0].proposal;
+    await proposeProbe(app, { runId: null }, proposal);
+    const [inter] = all<{ id: string; purpose: string; payload: string; allowed: string; message_id: string }>(app.db, "select id,purpose,payload,allowed,message_id from card_interactions");
+    expect(inter.purpose).toBe("ask"); expect(JSON.parse(inter.allowed)).toEqual(["ou_owner"]);
+    expect(sent[0].data.receive_id).toBe("ou_owner");
+    const id = JSON.parse(inter.payload).askId;
+    createUser(app, { id: "reader", name: "小王" });
+    await expect(answerAsk(app, id, { choice: 0, by: "reader" })).rejects.toMatchObject({ status: 403 });
+    const replies = await Promise.all([click(inter.message_id, act), click(inter.message_id, act)]);
+    expect(replies.filter(r => r.toast.content === (act === "save" ? "已保存" : "不要了"))).toHaveLength(1);
+    expect(getAsk(app, id)).toMatchObject({ status: "answered", choice: act === "save" ? 0 : 1, answeredBy: "owner" });
+    expect(getProbe(app, proposal.name)?.via ?? null).toBe(act === "save" ? "proposal" : null);
+    expect(all(app.db, "select target from owner_choices where kind = 'probe'")).toHaveLength(act === "save" ? 0 : 1);
+    expect((await click(inter.message_id, act)).toast.content).toBe("已经处理过了");
+    expect(listAsks(app, { userId: "owner" })).toHaveLength(0);
+  } finally { stop(); }
+});
+it("探针保存失败保留待答提问，恢复后可再点保存", async () => {
+  const proposal = proposalFixtures[0].proposal;
+  await proposeProbe(app, { runId: null }, proposal);
+  const [inter] = all<{ message_id: string; payload: string }>(app.db, "select message_id,payload from card_interactions");
+  const id = JSON.parse(inter.payload).askId;
+  const originalRun = db.run;
+  const spy = vi.spyOn(db, "run").mockImplementation((...args) => {
+    if (args[1].startsWith("insert into kv")) throw new Error("暂时不可用");
+    return originalRun(args[0], args[1], ...args.slice(2));
+  });
+  expect((await click(inter.message_id, "save")).toast.type).toBe("error");
+  expect(getAsk(app, id).status).toBe("pending");
+  spy.mockRestore();
+  expect((await click(inter.message_id, "save")).toast.content).toBe("已保存");
+});
+it("飞书关闭时探针提议沿用未知机器人身份的错误，不建提问", async () => {
+  app.config.modules.disabled = ["lark"]; syncModules(app.config);
+  await expect(proposeProbe(app, { runId: null }, proposalFixtures[0].proposal)).rejects.toThrow("主机器人还不知道你是谁，没法发只给你看的卡片");
   expect(all(app.db, "select id from asks")).toHaveLength(0); expect(sent).toHaveLength(0);
 });

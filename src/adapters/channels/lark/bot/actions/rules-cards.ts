@@ -1,6 +1,7 @@
 import { run } from "../../../../../core/db.ts";
 import { rawCard, safeJson, type CardActionContext, type CardActionHandlers } from "./shared.ts";
-import { scriptDecisionCard } from "../../cards/renderers/rules-cards.ts";
+import { getAsk, answerAsk } from "../../../../../kernel/asks/asks.ts";
+import { proposalAskCard, proposalCard, scriptDecisionCard } from "../../cards/renderers/rules-cards.ts";
 import { buildCard, closeInteraction, getInteraction } from "../../messages/lark-send.ts";
 
 export const actionHandlers = {
@@ -25,6 +26,16 @@ async function handleRuleScript(context: CardActionContext) {
 
 async function handleFirstLook(context: CardActionContext) {
   let { app, inter, operator, action, value, opName } = context;
+  if (inter.purpose === "probe-proposal" && typeof inter.payload.askId === "string") {
+    const id = inter.payload.askId;
+    const ask = getAsk(app, id);
+    if (ask.status !== "pending") return { toast: { type: "info", content: "已经处理过了" } };
+    try {
+      const save = String((value as { action?: string } | undefined)?.action) === "save";
+      const done = await answerAsk(app, id, { choice: save ? 0 : 1, by: context.operatorUser() ?? operator });
+      return { toast: { type: "success", content: done.result! }, card: rawCard(proposalAskCard(app, done)) };
+    } catch (e) { return { toast: { type: "error", content: `没有办成：${(e as Error).message}`.slice(0, 80) } }; }
+  }
   // 快速通道 (docs/v2/loops/first-look.md): a proposed probe (保存 / 不要), or a first look's card (发给大家 / 不用查了 / 不用了,
   // and its box: which way to look, submitted with 接着查).
   const form = action.form_value ? (typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value) as Record<string, unknown> | null : null;
@@ -37,7 +48,8 @@ async function handleFirstLook(context: CardActionContext) {
   } else closeInteraction(app, inter.id, operator);
   try {
     if (inter.purpose === "probe-proposal") {
-      const card = await (await import("../../../../../loops/rules/probes/probes.ts")).decideProposal(app, inter.payload as never, act, opName);
+      const decision = (await import("../../../../../loops/rules/probes/probes.ts")).decideProposal(app, inter.payload as never, act, opName);
+      const card = proposalCard(inter.payload.proposal as never, decision, app.config.timezone);
       return { toast: { type: "success", content: act === "save" ? "已保存" : "不要了" }, card: rawCard(buildCard(card as never)) };
     }
     const r = await (await import("../../../../../loops/rules/listen/first-look.ts")).decideCard(app, inter.id, inter.payload as never, act, opName, direction);

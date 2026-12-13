@@ -1,13 +1,16 @@
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { channelOf } from "../../../../kernel/channels/registry.ts";
+import { registerProbeProposalChannel, proposalAskInput, proposalSchema } from "../../../../loops/rules/probes/probes.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { markAskSent, type Ask } from "../../../../kernel/asks/asks.ts";
 import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import { registerRuleScriptChannel, scriptAskInput, type ScriptInput } from "../../../../loops/rules/script.ts";
 import { larkUser } from "../bot/lark-bots.ts";
 import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
-import { scriptAskCard, scriptCard } from "../cards/renderers/rules-cards.ts";
+import { scriptAskCard, scriptCard, proposalAskCard, proposalCard } from "../cards/renderers/rules-cards.ts";
 import { resolveMention } from "../identity/lark-people.ts";
 import { buildCard, closeInteraction, larkOwnerOpenId, recordInteraction, sendLark, updateLarkCard } from "../messages/lark-send.ts";
 
@@ -37,11 +40,52 @@ registerRuleScriptChannel("lark", {
 
 export async function closeRulesAsk(app: App, ask: Ask) {
   const row = one<{ id: string; message_id: string; bot: string }>(app.db,
-    "select id,message_id,bot from card_interactions where purpose = 'ask' and json_extract(payload, '$.askId') = ? and message_id is not null order by created_at desc limit 1", ask.id);
+    "select id,message_id,bot from card_interactions where purpose in ('ask','probe-proposal') and json_extract(payload, '$.askId') = ? and message_id is not null order by created_at desc limit 1", ask.id);
   if (!row) return;
   closeInteraction(app, row.id, ask.answeredBy!);
-  await updateLarkCard(row.message_id, scriptAskCard(app, ask), row.bot).catch(() => {});
+  await updateLarkCard(row.message_id, ask.handler === "rule-script" ? scriptAskCard(app, ask) : proposalAskCard(app, ask), row.bot).catch(() => {});
 }
+
+function probeTarget(app: App) {
+  const owner = larkOwnerOpenId(app, "main");
+  const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
+  if (!dm && !owner) throw new HttpError(400, "主机器人还不知道你是谁，没法发只给你看的卡片");
+  return { owner, dm };
+}
+registerProbeProposalChannel("lark", {
+  target(app) {
+    const { owner, dm } = probeTarget(app);
+    return { userId: owner ? larkUser(app, { open_id: owner }, "main") ?? undefined : undefined,
+      deliverTo: { channel: "lark", chatId: dm ?? owner!, kind: "p2p" } };
+  },
+  async send(app, from, proposal, ask) {
+    const { owner, dm } = probeTarget(app);
+    const card = ask ? proposalAskCard(app, ask) : buildCard(proposalCard(proposal) as never);
+    const sent = await sendLark(dm ? { chatId: dm, bot: "main", runId: from.runId, purpose: "card" } : { userId: owner!, bot: "main", runId: from.runId, purpose: "card" }, { card });
+    // Standalone callers of registerLarkAsks keep their old purpose lookup; the callback still answers the question.
+    const purpose = ask && channelOf(app, "lark") ? "ask" : "probe-proposal";
+    recordInteraction(app, { messageId: sent.messageId, chatId: null, conversationId: from.conversationId ?? null, runId: from.runId,
+      purpose, allowed: owner ? [owner] : [], payload: { proposal, at: new Date().toISOString(), ...(ask ? { askId: ask.id, legacyPurpose: "probe-proposal" } : {}) }, bot: "main" });
+    if (ask) markAskSent(app, ask.id);
+    return { inGroup: false };
+  },
+  closed: closeRulesAsk,
+});
+
+export const probeLegacyCard: LegacyCard = {
+  purpose: "probe-proposal",
+  convert(app, row) {
+    if (row.allowedUsers?.length !== 1 || row.allowedUsers[0] !== hostAccount(app).userId) return null;
+    if (typeof row.payload.askId === "string") return { existing: row.payload.askId };
+    const parsed = proposalSchema.safeParse(row.payload.proposal);
+    if (!parsed.success) return null;
+    return { create: proposalAskInput(parsed.data, { runId: row.runId, conversationId: row.conversationId }, row.allowedUsers[0],
+      { channel: row.bot && row.bot !== "main" ? `lark:${row.bot}` : "lark", chatId: row.chatId ?? row.allowedUsers[0], kind: row.chatId ? "group" : "p2p" }) };
+  },
+  click(_row, action) {
+    return { name: (action.value as { action?: string } | undefined)?.action === "save" ? "opt_0" : "opt_1" };
+  },
+};
 
 export const scriptLegacyCard: LegacyCard = {
   purpose: "rule-script",
@@ -58,8 +102,8 @@ export const scriptLegacyCard: LegacyCard = {
   },
 };
 
-let undo: (() => void) | undefined;
+const undo: (() => void)[] = [];
 onModuleSync(enabled => {
-  undo?.(); undo = undefined;
-  if (enabled.some(m => m.id === "lark")) undo = registerLegacyCard(scriptLegacyCard);
+  for (const remove of undo.splice(0)) remove();
+  if (enabled.some(m => m.id === "lark")) undo.push(registerLegacyCard(scriptLegacyCard), registerLegacyCard(probeLegacyCard));
 });
