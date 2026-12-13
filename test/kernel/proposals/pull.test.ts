@@ -8,12 +8,13 @@ import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { cleanupFetched, mergeLibrary, overwriteLocal, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
 import { openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
-import { readProposal, updateProposalState } from "../../../src/kernel/proposals/repository.ts";
+import { insertProposal, readProposal, updateProposalState } from "../../../src/kernel/proposals/repository.ts";
 import { decideProposal, readProposalDetail, submitProposal, sweepProposals } from "../../../src/kernel/proposals/service.ts";
 import { openHome, sqliteOnly, testApp } from "../../helpers.ts";
 import { fixtureKind, promotionInput, proposalUsers } from "./fixtures.ts";
 
 const kind = fixtureKind("pull.note");
+const kindA = fixtureKind("kind.a");
 function snapshot(app: ReturnType<typeof testApp>): Fetched {
   const dir = mkdtempSync(join(tmpdir(), "omem-proposal-pull-"));
   run(app.db, "vacuum into ?", join(dir, "omem.db"));
@@ -23,13 +24,13 @@ function snapshot(app: ReturnType<typeof testApp>): Fetched {
 }
 
 describe.skipIf(sqliteOnly("设备间拉取按 SQLite 快照合并"))("提议拉取", () => {
-  it("表按id与updated_at拉取，来源引用和公开证据映射到本机原件与行号", async () => {
+  it("表按kind、id与updated_at拉取，来源引用和公开证据映射到本机原件与行号", async () => {
     const remote = testApp(), local = testApp();
     proposalUsers(remote);
     proposalUsers(local);
     let fetched: Fetched | undefined;
     try {
-      expect(pullTables.find(table => table.name === "proposals")).toEqual({ name: "proposals", key: ["id"], newer: "updated_at" });
+      expect(pullTables.find(table => table.name === "proposals")).toEqual({ name: "proposals", key: ["kind", "id"], newer: "updated_at" });
       const mine = upsertSource(local, { spaceId: "team-a", uri: "note.md", kind: "note", title: "笔记", text: "本机正文" });
       const theirs = upsertSource(remote, { spaceId: "team-a", uri: "note.md", kind: "note", title: "笔记", text: "来源正文" });
       const p = await submitProposal(remote, { userId: "author", runId: null }, { kind: kind.id, input: promotionInput() });
@@ -52,6 +53,62 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 快照合并"))("提议拉
       fetched = snapshot(remote);
       expect(mergeLibrary(local, fetched).proposals.updated).toBe(1);
       expect(readProposal(local.db, p.ref)!.state).toBe("rejected");
+    } finally { if (fetched) cleanupFetched(fetched.dbDir); remote.db.close(); local.db.close(); }
+  });
+
+  it("不同种类复用同一id时新增远端提议，保留较新的本机提议", async () => {
+    const remote = testApp(), local = testApp();
+    proposalUsers(remote);
+    proposalUsers(local);
+    let fetched: Fetched | undefined;
+    try {
+      const a = await submitProposal(local, { userId: "author", runId: null }, { kind: kindA.id, input: promotionInput("本机 A") });
+      const b = insertProposal(remote.db, { ...a, ref: { kind: "kind.b", id: a.ref.id },
+        title: "远端 B", change: { text: "远端 B" }, version: "b-v1", createdAt: "2020-01-01T00:00:00.000Z",
+        origin: { type: "human", userId: "author", runId: null } });
+      const before = readProposal(local.db, a.ref)!;
+      fetched = snapshot(remote);
+      expect(mergeLibrary(local, fetched).proposals).toEqual({ added: 1, updated: 0, kept: 0 });
+      expect(readProposal(local.db, a.ref)).toEqual(before);
+      expect(readProposal(local.db, b.ref)).toEqual(b);
+      expect(all(local.db, "select kind,id from proposals where id=? order by kind", a.ref.id))
+        .toEqual([a.ref, b.ref]);
+      cleanupFetched(fetched.dbDir);
+      fetched = snapshot(remote);
+      expect(mergeLibrary(local, fetched).proposals).toEqual({ added: 0, updated: 0, kept: 1 });
+      expect(readProposal(local.db, a.ref)).toEqual(before);
+      expect(readProposal(local.db, b.ref)).toEqual(b);
+    } finally { if (fetched) cleanupFetched(fetched.dbDir); remote.db.close(); local.db.close(); }
+  });
+
+  it("远端同kind、id提议较新时只更新该种类，重复或较旧拉取保留本机记录", async () => {
+    const remote = testApp(), local = testApp();
+    proposalUsers(remote);
+    proposalUsers(local);
+    let fetched: Fetched | undefined;
+    try {
+      const a = await submitProposal(local, { userId: "author", runId: null }, { kind: kindA.id, input: promotionInput("本机 A") });
+      const b = insertProposal(local.db, { ...a, ref: { kind: "kind.b", id: a.ref.id },
+        title: "本机 B", change: { text: "本机 B" }, version: "b-v1", createdAt: "2090-01-01T00:00:00.000Z",
+        origin: { type: "human", userId: "author", runId: null } });
+      const incoming = insertProposal(remote.db, { ...b, title: "远端 B", change: { text: "远端 B" }, version: "b-v2",
+        origin: { type: "human", userId: "author", runId: null } });
+      run(remote.db, "update proposals set updated_at=? where kind=? and id=?", "2091-01-01T00:00:00.000Z", b.ref.kind, b.ref.id);
+      const before = readProposal(local.db, a.ref)!;
+      fetched = snapshot(remote);
+      expect(mergeLibrary(local, fetched).proposals).toEqual({ added: 0, updated: 1, kept: 0 });
+      expect(readProposal(local.db, a.ref)).toEqual(before);
+      expect(readProposal(local.db, b.ref)).toEqual(incoming);
+      expect(all(local.db, "select kind,id from proposals where id=? order by kind", a.ref.id))
+        .toEqual([a.ref, b.ref]);
+      for (const at of ["2091-01-01T00:00:00.000Z", "2090-01-01T00:00:00.000Z"]) {
+        run(remote.db, "update proposals set updated_at=? where kind=? and id=?", at, b.ref.kind, b.ref.id);
+        cleanupFetched(fetched.dbDir);
+        fetched = snapshot(remote);
+        expect(mergeLibrary(local, fetched).proposals).toEqual({ added: 0, updated: 0, kept: 1 });
+        expect(readProposal(local.db, a.ref)).toEqual(before);
+        expect(readProposal(local.db, b.ref)).toEqual(incoming);
+      }
     } finally { if (fetched) cleanupFetched(fetched.dbDir); remote.db.close(); local.db.close(); }
   });
 
