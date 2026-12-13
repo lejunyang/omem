@@ -12,7 +12,6 @@ import { availableLogin, canStartLogin, startCredentialLogin } from "./credentia
 import { waitUntilCredentialReady } from "./credential-wait.ts";
 import { answerOperationFact, operationFactText, type DescribedOperation } from "../commands/operation-facts.ts";
 import type { CredentialMethod } from "./credential-registry.ts";
-import { credentialConfirmChannel } from "./channel-points.ts";
 
 const handler = "credential-confirm";
 /** The escaping card text had, kept for the question the web and the cards show. */
@@ -122,7 +121,8 @@ export async function confirmCredential(app: App, runId: string, requester: stri
     const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
     const thread = conversation ? findThread(app, conversation) : null;
     const authorizationNote = authorization?.url ? `\n还需要登录${login!.name}${authorization.code ? `（验证码 ${authorization.code}）` : ""}。登录和同意都完成后才会执行。` : "";
-    const channel = credentialConfirmChannel();
+    // Loaded here as the channel's file was before: the question is still created after this await, as it always was.
+    const channel = (await import("./channel-points.ts")).credentialConfirmChannel();
     // The source group is offered, never forced: the holder presses 进入群聊 to be added (the channel's card action).
     const chat = !!channel?.offersChat(thread);
     const ui = { ...(authorization?.url ? { links: [{ text: "登录授权", url: authorization.url }] } : {}),

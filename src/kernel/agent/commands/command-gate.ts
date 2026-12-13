@@ -533,7 +533,7 @@ async function openAsk(
   ].filter(Boolean).join("\n\n");
   // The web shows it to the approver (the owner for someone without an omem account); Feishu gets the card below.
   const ask = createAsk(app, { runId: c.runId, conversationId: null, userId: c.approver.userId, kind: "approval", question, options: commandChoices(context).map(({ label }) => ({ label })), tool: c.grant.kind, args: { command: c.command, args: c.grant.shown ?? c.args, cwd: c.cwd }, context, allowText: true });
-  const sending = (async () => { await commandApprovals()?.send(app, ask.id, context, c.runId); })().catch(async (e: Error) => {
+  const sending = (commandApprovals()?.send(app, ask.id, context, c.runId) ?? Promise.resolve()).catch(async (e: Error) => {
     console.warn(`[omem] 命令审批卡片没发出去：${e.message}`);
     // Without its card the approver would not hear of it: a notification leading to the web instead.
     const { notify } = await import("../../asks/notify.ts");
