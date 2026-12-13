@@ -56,9 +56,9 @@ export function parseDefinition(path: string, text: string): DefinitionHead {
 type EntryRow = { id: string; space_id: string; uri: string; title: string; text: string; updated_at: string };
 export type Definition = DefinitionHead & { id: string; spaceId: string; path: string; updatedAt: string; keys: string[] };
 
-const entries = (app: App, spaces: string[] | null) =>
+const entries = (app: App, spaces: string[] | null, limit?: number) =>
   all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at from sources where kind = 'work' and deleted_at is null and uri like 'work/${DEF_DIR}/%'
-    ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by uri`, ...(spaces ? [JSON.stringify(spaces)] : []))
+    ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by uri${limit ? " limit ?" : ""}`, ...(spaces ? [JSON.stringify(spaces)] : []), ...(limit ? [limit] : []))
     .map((r): Definition => {
       const path = r.uri.slice(5);
       const head = parseDefinition(path, r.text);
@@ -78,6 +78,14 @@ export function findDefinition(app: App, spaces: string[] | null, name: string):
   const key = definitionKey(name);
   if (!key) return null;
   return entries(app, spaces).find((d) => d.keys.includes(key)) ?? null;
+}
+
+/** Match all names in one bounded read of the target's definitions, without citation-count queries. */
+export function matchingDefinitions(app: App, spaceId: string, names: string[]): Definition[] {
+  const keys = new Set(names.map(definitionKey).filter(Boolean));
+  const list = entries(app, [spaceId], 1001);
+  if (list.length > 1000) throw new HttpError(409, "目标空间口径超过 1000 份，请先整理口径后再晋升");
+  return list.filter(d => d.keys.some(key => keys.has(key)));
 }
 
 /**

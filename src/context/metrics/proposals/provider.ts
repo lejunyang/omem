@@ -1,0 +1,54 @@
+import { HttpError, newId, now, sha256 } from "../../../core/util.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
+import type { ProposalKind } from "../../../kernel/proposals/types.ts";
+import { getSource, sourceText } from "../../sources/store.ts";
+import { replaceWorkFile, undoWorkFile, workGuard, workUri } from "../../sources/work.ts";
+import { parseDefinition } from "../definitions.ts";
+import { checkedPromotion, metricPromotionChange, metricPromotionSchema, metricVersion,
+  promotionSource, promotionTarget, publishedExcerpt } from "./promotion.ts";
+
+/** The service owns records and decisions; work writes finish before its asynchronous settlement. */
+export const metricPromotionProposalKind: ProposalKind = {
+  id: "metric.promote", label: "口径晋升", store: "proposals", schema: metricPromotionSchema,
+  promotions: [{ from: "personal", to: "space" }],
+  async create(app, input, caller) {
+    const { source: ref, to, content } = metricPromotionSchema.parse(input);
+    const source = promotionSource(app, ref.slice(4), caller.userId);
+    if (!can(app, caller.userId, "sources.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+    const { excerpt, draft, ...submitted } = content;
+    const body = { ...submitted, path: workUri(submitted.path).slice(5) };
+    const target = promotionTarget(app, to.spaceId, source, body);
+    const old = target ? getSource(app, target.id) : null;
+    const published = publishedExcerpt(app, source, excerpt);
+    return { ref: { kind: this.id, id: newId("p") }, from: { level: "personal", userId: caller.userId, spaceId: source.spaceId }, to,
+      title: `将「${parseDefinition(body.path, body.text).object}」${target ? "合入" : "晋升到"}团队空间`,
+      change: { body, sourceId: source.id, sourceVersion: metricVersion(source), targetSpaceId: to.spaceId, excerpt,
+        target: old ? { ...workGuard(app, old.id), path: old.uri.slice(5), title: old.title, text: sourceText(app, old.id) } : null },
+      origin: { type: caller.runId ? "agent" : "human", userId: caller.userId, runId: caller.runId },
+      evidence: { refs: body.sourceRefs, published: [published] }, state: draft ? "draft" : "pending", nativeState: draft ? "draft" : "pending",
+      version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now() };
+  },
+  list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: "metric.promote" }),
+  read: (app, id, caller) => readProposalDetail(app, caller, { kind: "metric.promote", id }),
+  decision: (_app, p) => p.to?.level === "space" ? { action: "space.manage", spaceId: p.to.spaceId } : null,
+  async validate(app, p) { checkedPromotion(app, p); },
+  async preview(_app, p) {
+    const change = metricPromotionChange.parse(p.change);
+    return [{ label: "团队口径", before: change.target?.text ?? null, after: change.body.text }];
+  },
+  async adopt(app, p) {
+    const { change } = checkedPromotion(app, p);
+    const result = replaceWorkFile(app, { spaceId: change.targetSpaceId, path: change.body.path,
+      title: parseDefinition(change.body.path, change.body.text).object, text: change.body.text, expected: change.target });
+    return { ...p, resultRefs: [`src:${result.id}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
+  },
+  async undo(app, p) {
+    const { body, target, targetSpaceId } = metricPromotionChange.parse(p.change);
+    const hash = sha256(body.text);
+    undoWorkFile(app, { spaceId: targetSpaceId, path: body.path, expected: { id: p.resultRefs[0].slice(4),
+      hash, writes: target?.hash === hash ? target.writes : (target?.writes ?? 0) + 1 }, before: target });
+    return { ...p, state: "withdrawn", undoUntil: null };
+  },
+  summary: p => ({ text: p.title, link: "#/evolution" }),
+};
