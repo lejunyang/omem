@@ -1,5 +1,6 @@
 import { rawCard, type CardActionContext, type CardActionHandlers } from "./shared.ts";
 import { buildCard, closeInteraction } from "../../messages/lark-send.ts";
+import { commandDecisionCard } from "../../cards/renderers/command-cards.ts";
 
 export const actionHandlers = {
   "command-gate": handleCommandGate,
@@ -12,7 +13,7 @@ async function handleCommandGate(context: CardActionContext) {
   const act = String(value?.action ?? "");
   const approve = ["approve", "run", "always", "effect-read", "effect-write"].includes(act);
   try {
-    const card = await decideCommandCard(app, inter.payload as { askId?: string }, approve, operatorUser() ?? `lark:${operator}`, approve ? act : undefined);
+    const card = commandDecisionCard(app, await decideCommandCard(app, inter.payload as { askId?: string }, approve, operatorUser() ?? `lark:${operator}`, approve ? act : undefined));
     closeInteraction(app, inter.id, operator);
     return { toast: { type: "success", content: approve ? "已批准" : "已拒绝" }, card: rawCard(buildCard(card as never)) };
   } catch (e) {
