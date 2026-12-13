@@ -55,7 +55,7 @@ it.each([
   ["command", { kind: "command", text: "/demo-product [单](src:s_demo#L3-L3)" }],
   ["invite", { kind: "invite", people: ["小王"] }],
   ["mention", { kind: "mention", people: ["小王"] }],
-] as const)("%s 这一步经实例发出的飞书请求和原来的 sendLark 相同", async (_name, step) => {
+] satisfies [string, Escalation["steps"][number]][])("%s 这一步经实例发出的飞书请求和原来的 sendLark 相同", async (_name, step) => {
   const { i, runId } = await setup(step);
   await escalateSituation(app, i, "manual", note, runId);
   const now = { requests: create.mock.calls.map(c => c[0]), receipts: receipts.splice(0) };
