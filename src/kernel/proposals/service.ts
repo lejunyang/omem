@@ -61,8 +61,8 @@ function visible(app: App, userId: string, p: Proposal): boolean {
   return p.state === "applied" && targetReadable(app, userId, p.to);
 }
 
-async function load(app: App, kind: ProposalKind, ref: ProposalRef, caller: ProposalCaller): Promise<Proposal> {
-  if (!native(kind)) return (await kind.read(app, ref.id, caller)).proposal;
+/** A kernel-table record the caller may see; hidden ones are "not found". */
+function load(app: App, ref: ProposalRef, caller: ProposalCaller): Proposal {
   const p = readProposal(app.db, ref);
   if (!p || !visible(app, caller.userId, p)) throw new HttpError(404, "提议不存在");
   return p;
@@ -156,46 +156,46 @@ export async function listVisibleProposals(app: App, caller: ProposalCaller, que
   return { entries: entries.slice(0, limit), next: entries.length > limit ? encodeProposalCursor(entries[limit - 1]) : null };
 }
 
-function decider(app: App, kind: ProposalKind, p: Proposal, userId: string, ask: ProposalAsk | undefined): boolean {
-  if (ask) return canDecide(app, ask, userId);
-  // A kernel-table record without an open question is waiting to be routed again.
-  return !native(kind) && !!p.decision && decisionMakers(app, p.decision).includes(userId);
-}
-
+/** A kernel-table record's actions. Without an open question it is waiting to be routed again, so nobody decides it meanwhile. */
 function actionsFor(app: App, kind: ProposalKind, p: Proposal, userId: string, ask: ProposalAsk | undefined): ProposalAction[] {
   const actions: ProposalAction[] = [];
-  if (p.state === "pending" && decider(app, kind, p, userId, ask)) {
+  if (p.state === "pending" && ask && canDecide(app, ask, userId)) {
     if (provides(kind, "adopt")) actions.push("adopt");
     if (provides(kind, "reject")) actions.push("reject");
   }
   if ((p.state === "pending" || p.state === "draft") && p.origin.userId === userId && provides(kind, "withdraw")) actions.push("withdraw");
-  if (undoable(kind, p) && undoer(app, kind, p, userId)) actions.push("undo");
+  if (undoable(kind, p) && undoer(app, p, userId)) actions.push("undo");
   return actions;
 }
 
 const undoable = (kind: ProposalKind, p: Proposal) =>
   p.state === "applied" && provides(kind, "undo") && !!p.undoUntil && Date.parse(p.undoUntil) > Date.now();
 
-/** Undoing is a decision too: on kernel-table records only the recipients of the answered question who still hold the decision. */
-function undoer(app: App, kind: ProposalKind, p: Proposal, userId: string): boolean {
-  if (!native(kind)) return !p.decision || decisionMakers(app, p.decision).includes(userId);
+/** Undoing is a decision too: only the recipients of the answered question who still hold the decision. */
+function undoer(app: App, p: Proposal, userId: string): boolean {
   const asked = decidedProposalAsk(app, p);
   return !!asked && canDecide(app, asked, userId);
 }
 
+/**
+ * Original-table kinds keep their own questions: the provider's detail carries the trusted review and
+ * its own authorization (the question's recipients and version). The kernel narrows its actions to what
+ * the kind can do and, when it names a decision, to the people who hold it now.
+ */
+async function originalDetail(app: App, kind: ProposalKind, ref: ProposalRef, caller: ProposalCaller): Promise<ProposalDetail> {
+  const detail = await kind.read(app, ref.id, caller);
+  const { decision } = detail.proposal;
+  const holds = !decision || decisionMakers(app, decision).includes(caller.userId);
+  return { ...detail, actions: detail.actions.filter(action => provides(kind, action) && (action === "withdraw" || holds)) };
+}
+
 export async function readProposalDetail(app: App, caller: ProposalCaller, ref: ProposalRef): Promise<ProposalDetail> {
   const kind = enabledKind(ref.kind);
+  if (!native(kind)) return originalDetail(app, kind, ref, caller);
+  const p = load(app, ref, caller);
   const ask = openProposalAsk(app, ref);
-  const review = ask && { review: { askId: ask.id, version: ask.version } };
-  if (!native(kind)) {
-    const detail = await kind.read(app, ref.id, caller);
-    // An original record with neither a decision nor a question is still authorized by its provider.
-    if (!ask && !detail.proposal.decision) return detail;
-    return { ...detail, actions: actionsFor(app, kind, detail.proposal, caller.userId, ask), ...review };
-  }
-  const p = await load(app, kind, ref, caller);
   return { proposal: p, diff: await kind.preview(app, p), actions: actionsFor(app, kind, p, caller.userId, ask),
-    originView: { type: p.origin.type, userId: p.origin.userId }, ...review };
+    originView: { type: p.origin.type, userId: p.origin.userId }, ...(ask && { review: { askId: ask.id, version: ask.version } }) };
 }
 
 // ---- Write -----------------------------------------------------------------------------------
@@ -269,7 +269,7 @@ export async function recordDiscovery(app: App, request: { kind: string; input: 
 export async function submitDraft(app: App, caller: ProposalCaller, ref: ProposalRef, input: { version: string; to?: Level }): Promise<Proposal> {
   const kind = enabledKind(ref.kind);
   if (!native(kind)) throw new HttpError(400, `「${kind.label}」没有草稿`);
-  const p = await load(app, kind, ref, caller);
+  const p = load(app, ref, caller);
   if (p.version !== input.version) throw new ProposalConflictError(ref);
   if (p.state !== "draft" || p.origin.userId !== caller.userId) throw new HttpError(409, "只有资源主人能提交自己的草稿");
   const next = { ...p, to: input.to ?? p.to };
@@ -296,17 +296,18 @@ function settledState(action: ProposalAction, caller: ProposalCaller, done: (Pro
   return { state: action === "reject" ? "rejected" : "withdrawn", expiresAt: null, ...(action === "reject" && { decided }) };
 }
 
-/** The domain write and the state change. Callers have already checked version, state and authority. */
+/**
+ * The domain write and the state change. Callers have already checked version, state and authority.
+ * An original-table provider's executor does both, with its own question, events and notices.
+ */
 async function execute(app: App, kind: ProposalKind, p: Proposal, caller: ProposalCaller, action: ProposalAction, note: string): Promise<Proposal> {
   if (!provides(kind, action)) throw new HttpError(409, `「${kind.label}」不支持这个动作`);
   if (action === "adopt") await kind.validate(app, p, caller);
+  if (!native(kind)) return action === "reject" ? kind.reject!(app, p, caller, note) : kind[action]!(app, p, caller);
   let result: Proposal;
   const settle = (update: StateUpdate) =>
     ({ ...p, ...update, nativeState: update.state, version: updateProposalState(app.db, p.ref, p.version, update) });
-  if (!native(kind)) {
-    if (action === "reject") result = await kind.reject!(app, p, caller, note);
-    else result = await kind[action]!(app, p, caller);
-  } else if (kind.commit) {
+  if (kind.commit) {
     // Database results: the domain write and the compare-and-swap commit or roll back together.
     result = tx(app.db, () => settle(settledState(action, caller, kind.commit!(app, p, caller, action, note))));
   } else {
@@ -322,8 +323,25 @@ async function execute(app: App, kind: ProposalKind, p: Proposal, caller: Propos
   return result;
 }
 
-async function current(app: App, kind: ProposalKind, ref: ProposalRef, caller: ProposalCaller) {
-  return native(kind) ? readProposal(app.db, ref)! : (await kind.read(app, ref.id, caller)).proposal;
+const STALE_ASK = "这张提问已经失效，请打开最新的提议";
+const deciding = (action: ProposalAction): action is "adopt" | "reject" => action === "adopt" || action === "reject";
+
+/**
+ * Original-table kinds: the caller's question must be the one the provider's detail names (its trusted
+ * review), and whoever the kind's decision names now; the provider's executor then checks that question's
+ * recipients and version and keeps its own events and notices.
+ */
+async function decideOriginal(app: App, kind: ProposalKind, ref: ProposalRef, caller: ProposalCaller, input: DecideInput): Promise<Proposal> {
+  const { proposal: p, review } = await kind.read(app, ref.id, caller);
+  if (p.version !== input.version) throw new ProposalConflictError(ref);
+  if (deciding(input.action)) {
+    if (p.state !== "pending") throw new HttpError(409, HANDLED);
+    if (input.askId !== undefined && review?.askId !== input.askId) throw new HttpError(409, STALE_ASK);
+  }
+  if (input.action === "undo" && !undoable(kind, p)) throw new HttpError(409, "这条提议不能撤销，或已过撤销期限");
+  if (input.action !== "withdraw" && p.decision && !decisionMakers(app, p.decision).includes(caller.userId))
+    throw new HttpError(403, "你不能决定这条提议");
+  return execute(app, kind, p, caller, input.action, input.note ?? "");
 }
 
 /**
@@ -333,17 +351,15 @@ async function current(app: App, kind: ProposalKind, ref: ProposalRef, caller: P
  */
 export async function decideProposal(app: App, caller: ProposalCaller, ref: ProposalRef, input: DecideInput): Promise<Proposal> {
   const kind = enabledKind(ref.kind);
-  const p = await load(app, kind, ref, caller);
+  if (!native(kind)) return decideOriginal(app, kind, ref, caller, input);
+  const p = load(app, ref, caller);
   if (p.version !== input.version) throw new ProposalConflictError(ref);
   const ask = openProposalAsk(app, ref);
-  if (input.action === "adopt" || input.action === "reject") {
+  const allowed = actionsFor(app, kind, p, caller.userId, ask).includes(input.action);
+  if (deciding(input.action)) {
     if (p.state !== "pending") throw new HttpError(409, HANDLED);
-    if (input.askId !== undefined && ask?.id !== input.askId) throw new HttpError(409, "这张提问已经失效，请打开最新的提议");
-    if (!actionsFor(app, kind, p, caller.userId, ask).includes(input.action)) {
-      if (!ask && !p.decision && !native(kind)) return execute(app, kind, p, caller, input.action, input.note ?? "");
-      throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
-    }
-    if (!ask) return execute(app, kind, p, caller, input.action, input.note ?? "");
+    if (input.askId !== undefined && ask?.id !== input.askId) throw new HttpError(409, STALE_ASK);
+    if (!ask || !allowed) throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
     if (input.action === "adopt") await kind.validate(app, p, caller);
     try {
       await answerAsk(app, ask.id, { choice: answerChoice(input.action), text: input.note, by: caller.userId });
@@ -351,10 +367,9 @@ export async function decideProposal(app: App, caller: ProposalCaller, ref: Prop
       if (error instanceof HttpError && error.status === 409 && /已经(处理|回答)过|已经失效/.test(error.message)) throw new HttpError(409, HANDLED);
       throw error;
     }
-    return current(app, kind, ref, caller);
+    return readProposal(app.db, ref)!;
   }
-  const allowed = actionsFor(app, kind, p, caller.userId, ask).includes(input.action);
-  if (!allowed && (native(kind) || p.decision || ask)) {
+  if (!allowed) {
     if (input.action === "withdraw") throw new HttpError(403, "只有提议人能撤回待决定的提议");
     throw undoable(kind, p) ? new HttpError(403, "你不在决定这条提议的名单里，或已经没有权限，不能撤销")
       : new HttpError(409, "这条提议不能撤销，或已过撤销期限");
