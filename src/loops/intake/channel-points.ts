@@ -12,6 +12,10 @@ export type WatchChannel = {
   groupName(app: App, chatId: string): string;
   seedContext(app: App, context: ListenContext): Promise<number>;
   captureNow(app: App, userId: string, chatId: string, name: string): Promise<number>;
+  /** Captured groups offered on the watch page, in the adapter's existing order and limit. */
+  capturedGroups?(app: App): { id: string; name: string }[];
+  /** Whether the main bot is in the group; independent of the person's read access. */
+  botInGroup?(app: App, chatId: string): Promise<boolean>;
 };
 
 declare module "../../kernel/modules/extension-points.ts" {
