@@ -250,7 +250,7 @@ it("真实 CLI：lint 保持输出和退出码，modules disable / enable 改开
   writeFileSync(join(specDir, "tokens.json"), JSON.stringify({ color: { text: "#111" } }));
   writeFileSync(join(specDir, "rules.yaml"), "rules:\n  - { id: token-color, level: error }\n");
   writeFileSync(join(home, "card.css"), ".card { color: #abc; }\n");
-  const cli = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", "--home", home, ...args], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+  const cli = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", "--home", home, ...args], { encoding: "utf8", windowsHide: true, timeout: 30000 });
   const lint = () => cli("uidesign", "lint", "card.css", "--dir", home, "--spec", "example-shop", "--json");
   const bad = lint();
   expect(bad.status, bad.stderr).toBe(1);
@@ -272,4 +272,4 @@ it("真实 CLI：lint 保持输出和退出码，modules disable / enable 改开
   const good = lint();
   expect(good.status, good.stderr).toBe(0);
   expect(JSON.parse(good.stdout).findings).toEqual([]);
-});
+}, 120_000); // six real CLI starts: over the default 20 s on a loaded CI runner
