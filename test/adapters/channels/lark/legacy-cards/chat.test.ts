@@ -22,7 +22,7 @@ let app: ReturnType<typeof testApp>;
 const requests: string[] = [];
 beforeEach(() => {
   app = testApp(); app.config.lark.enabled = true; app.config.lark.ownerOpenId = "ou_owner";
-  app.config.agents.profiles = [{ id: "sample", transport: "acp", command: "sample", model: "model-a" }];
+  app.config.agents.profiles = [{ id: "sample", transport: "acp", command: "sample", args: [], env: {}, idleTimeoutMs: 60000, model: "model-a" }];
   app.config.agents.default = "sample"; syncModules({}); requests.length = 0;
   setLarkClient({ im: { message: { create: async () => { requests.push("create"); return { code: 0 }; }, patch: async () => { requests.push("patch"); return { code: 0 }; } } } });
   setLarkCliForTests(async () => ({ code: 0, data: {} }));
