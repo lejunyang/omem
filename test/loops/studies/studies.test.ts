@@ -82,6 +82,20 @@ it("方向、预算内升档和本轮小结先交给同一个跟进，研究本�
   expect(autoFollowFor(app, "study", item.id)?.id).toBe(task.id);
 });
 
+it.each(["full", "label", "label-with-space"])("方向的目标比卡片选项长、截断处正好是空格时，跟进写回 %s 仍然选得上", async how => {
+  const f = await setup({}, "manual", true);
+  const { app, item, s } = f, task = autoFollowFor(app, "study", item.id)!;
+  // The 40th character is a space, so the option kept for the card would end in one.
+  const head = "核".repeat(39), goals = [`${head} 第一个方向的后半句`, `另${head.slice(1)} 第二个方向的后半句`];
+  await proposeDirections(app, { item: item.id, directions: goals.map(goal => ({ ...planned(1), goal })) }, f.by());
+  const ask = getAsk(app, s("plan").askId!);
+  expect(ask.options.map(o => o.label)).toEqual([head, `另${head.slice(1)}`, "这一轮不跑"]);
+  await expect(answerWorkerQuestion(app, task.id, ask.id, "核")).rejects.toThrow("请按研究关卡的原选项回答");
+  await answerWorkerQuestion(app, task.id, ask.id, how === "full" ? goals[1] : how === "label" ? ask.options[1].label : ask.options[1].label + " ");
+  expect(s("plan").note).toContain(`跟进助手确认方向：${goals[1]}`);
+  expect(directions(app, item.id).map(d => d.state)).toEqual(["dropped", "active"]);
+});
+
 it("研究正常完成后本人再来一轮，按新目标和预算把方向交给新的跟进", async () => {
   const f = await setup({}, "manual", true), { app, item, s } = f;
   const first = autoFollowFor(app, "study", item.id)!;
