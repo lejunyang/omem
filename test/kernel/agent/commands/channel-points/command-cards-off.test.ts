@@ -58,3 +58,26 @@ it("飞书模块关着：过期和卡片上的决定不抛新的异常，只是�
   expect(getAsk(app, b.askId!).status).toBe("cancelled");
   expect(sent).toEqual([]);
 });
+
+it("飞书模块关着：凭据确认不给进入群聊、不发群里提醒，AI 登录没有去处，和没配飞书时一样", async () => {
+  const { credentialConfirmChannel } = await import("../../../../../src/kernel/agent/credentials/channel-points.ts");
+  const { aiLoginChannel } = await import("../../../../../src/kernel/agent/accounts/channel-points.ts");
+  expect(credentialConfirmChannel()).toBeUndefined();
+  expect(aiLoginChannel()).toBeUndefined();
+  const { createUser, linkIdentity } = await import("../../../../../src/core/users.ts");
+  const { createThread } = await import("../../../../../src/kernel/agent/session/threads.ts");
+  const { confirmCredential } = await import("../../../../../src/kernel/agent/credentials/credential-confirm.ts");
+  const { listAsks } = await import("../../../../../src/kernel/asks/asks.ts");
+  createUser(app, { id: "holder", name: "持有人甲" });
+  linkIdentity(app, "holder", "lark", "ou_holder");
+  const thread = createThread(app, { userId: "owner", title: "核对项目 A", key: "oc_trigger#topic", channel: "lark", spaceId: "personal", settings: { group: true } });
+  const r = createRun(app, { userId: "owner", kind: "ask", title: "核对项目", input: { conversationId: thread.id } });
+  const controller = new AbortController();
+  const waiting = confirmCredential(app, r.id, "owner", "holder", "sample:key", "project:A", "sample show 'project A'", controller.signal);
+  await vi.waitFor(() => expect(listAsks(app, { userId: "holder", status: "pending" })).toHaveLength(1));
+  const ask = listAsks(app, { userId: "holder", status: "pending" })[0];
+  expect(ask.ui?.actions ?? []).toEqual([]);
+  await answerAsk(app, ask.id, { by: "holder", approved: true, choice: 0 });
+  await expect(waiting).resolves.toBe(true);
+  expect(sent).toEqual([]);
+});
