@@ -2,7 +2,11 @@ import { readdirSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { purposeHandlers } from "../../../../src/adapters/channels/lark/bot/actions/index.ts";
+import { actionHandlers as chat } from "../../../../src/adapters/channels/lark/bot/actions/chat.ts";
+import { actionHandlers as context } from "../../../../src/adapters/channels/lark/bot/actions/context.ts";
 import type { CardActionHandlers } from "../../../../src/adapters/channels/lark/bot/actions/shared.ts";
+import { createThread, findThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { linkIdentity } from "../../../../src/core/users.ts";
 import { getInteraction, recordInteraction, type Interaction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -26,6 +30,11 @@ it("registers the complete set of existing purposes", () => {
   expect([...purposeHandlers.keys()].sort()).toEqual([...purposes].sort());
 });
 
+it("keeps model cards in chat and agent cards in context", () => {
+  expect(purposeHandlers.get("model")).toBe(chat.model);
+  expect(Object.keys(context)).toEqual(["agent"]);
+});
+
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => {
   for (const app of apps.splice(0)) app.db.close();
@@ -45,4 +54,46 @@ it.each(["unknown-purpose", "constructor", "__proto__"])("unknown purpose %s use
   });
   expect(result).toEqual({ toast: { type: "warning", content: "找不到对应的会话" } });
   expect(getInteraction(app, id)?.status).toBe("open");
+});
+
+it.each([null, "missing-thread"])("model cards without a session (%s) use the callback fallback", async (conversationId) => {
+  const app = testApp();
+  apps.push(app);
+  linkIdentity(app, "owner", "lark", "ou_owner", { kind: "alias" });
+  const id = recordInteraction(app, {
+    messageId: "om_model_missing", chatId: null, conversationId, runId: null,
+    purpose: "model", allowed: [], payload: {},
+  });
+  const result = await handleCardAction(app, {
+    operator: { open_id: "ou_owner" }, context: { open_message_id: "om_model_missing" },
+    action: { tag: "button", value: { action: "model:off" } },
+  });
+  expect(result).toEqual({ toast: { type: "warning", content: "找不到对应的会话" } });
+  expect(getInteraction(app, id)?.status).toBe("open");
+});
+
+it.each([
+  ["agent", { tag: "button", value: { action: "model:off" } }],
+  ["unknown-purpose", { tag: "button", value: { action: "model:off" } }],
+  ["agent", { tag: "form", form_value: JSON.stringify({ modelText: "gpt-fast" }) }],
+  ["unknown-purpose", { tag: "form", form_value: JSON.stringify({ modelText: "gpt-fast" }) }],
+])("recognizes legacy model actions on %s cards", async (purpose, action) => {
+  const app = testApp();
+  apps.push(app);
+  linkIdentity(app, "owner", "lark", "ou_owner", { kind: "alias" });
+  const thread = createThread(app, {
+    userId: "owner", spaceId: "personal", channel: "lark", key: "oc_model",
+    settings: { model: "gpt-old" },
+  });
+  const id = recordInteraction(app, {
+    messageId: "om_model_legacy", chatId: "oc_model", conversationId: thread.id, runId: null,
+    purpose: purpose as Interaction["purpose"], allowed: [], payload: {},
+  });
+  const result = await handleCardAction(app, {
+    operator: { open_id: "ou_owner" }, context: { open_message_id: "om_model_legacy" }, action,
+  });
+  expect(result.toast.type).toBe("success");
+  expect(result.card).toBeDefined();
+  expect(findThread(app, thread.id)?.settings.model).toBe("form_value" in action ? "gpt-fast" : null);
+  expect(getInteraction(app, id)?.status).toBe("done");
 });
