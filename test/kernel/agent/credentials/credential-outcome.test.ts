@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { commandGateDir, gatePaths, withGatePath } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { credentialHold, inviteCredential, registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { requireCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
-import { classifyFailure, commandResource, commandWords } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
+import { classifyFailure, commandResource, commandWords, credentialOutcome, troubleLogin } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { whoCan } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -171,4 +171,28 @@ it("没权限的申请提醒：本人的登录已经查到时同一种凭据一�
       inviteCredential(app, "reader", method, "denied", { command: `${name} show ${svc}`, applyUrl: `https://apply.example.com/${svc}`, covered: false });
     expect(sent()).toHaveLength(3);
   } finally { drop(); app.db.close(); }
+});
+
+it("失败指向插件的另一个凭据时，过期和登录提醒落在那个凭据上，命令自己的登录不动", async () => {
+  const app = testApp();
+  const second = { name, outcomes: {
+    unauthenticated: [{ json: "$.code", equals: "LOGIN" }, { json: "$.code", equals: "SESSION", credential: "session" }],
+    expired: [{ json: "$.code", equals: "SESSION_OLD", credential: "session" }] } };
+  expect(classifyFailure(second, '{"code":"SESSION"}')).toEqual({ reason: "unauthenticated", applyUrl: null, credential: "session" });
+  expect(classifyFailure(second, '{"code":"LOGIN"}')).toEqual({ reason: "unauthenticated", applyUrl: null });
+  expect(() => registerCredential("fixture", { id: "bad", name: "示例", login: async () => ({ user: "x" }),
+    provides: { commands: [{ name, outcomes: { denied: [{ json: "$.code", equals: "X", credential: "session" }] } }] } })).toThrow();
+  const dropLogin = registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [second] }, async login() { return { user: "sample" }; } }, () => ({}), app);
+  const dropSession = registerCredential("fixture", { id: "session", name: "示例会话", provides: {}, async login() { return { user: "sample" }; } }, () => ({}), app);
+  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+  try {
+    const result = await credentialOutcome(app, "owner", runId, { command: name, args: ["show"], code: 4, output: '{"code":"SESSION"}' });
+    expect(result).toMatchObject({ reason: "unauthenticated", login: { kind: "fixture:session" } });
+    expect(result).not.toHaveProperty("credential");
+    expect(credentialHold(app, "owner", "fixture:session").state).toBe("expired");
+    expect(credentialHold(app, "owner", kind).state).not.toBe("expired");
+    // An id the plugin did not register: the command's own login, as before.
+    expect(troubleLogin(requireCredential(kind), { reason: "unauthenticated", credential: "other" }).kind).toBe(kind);
+    expect(troubleLogin(requireCredential(kind), { reason: "denied", credential: "session" }).kind).toBe(kind);
+  } finally { dropSession(); dropLogin(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
