@@ -19,7 +19,7 @@ async function handleMeetingJoin(context: CardActionContext) {
   closeInteraction(app, inter.id, operator);
   try {
     const card = await decideMeetingJoin(app, inter.payload as { meetingId: string }, approve);
-    return { toast: { type: "success", content: approve ? "已处理" : "这次不拉" }, card: rawCard(buildCard(card)) };
+    return { toast: { type: "success", content: approve ? "已处理" : "这次不拉" }, card: rawCard(buildCard(card as import("../../messages/lark-send.ts").CardSpec)) };
   } catch (e) {
     return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };
   }
@@ -49,7 +49,7 @@ async function handleMeetingAnswer(context: CardActionContext) {
   closeInteraction(app, inter.id, operator);
   try {
     const card = await decideMeetingAnswer(app, inter.payload as import("../../../../../loops/intake/meeting-answers.ts").DraftPayload, choice);
-    return { toast: { type: "success", content: choice === "send" ? "已发到会里" : choice === "pause" ? "这场会不再回答" : "不发" }, card: rawCard(buildCard(card)) };
+    return { toast: { type: "success", content: choice === "send" ? "已发到会里" : choice === "pause" ? "这场会不再回答" : "不发" }, card: rawCard(buildCard(card as import("../../messages/lark-send.ts").CardSpec)) };
   } catch (e) {
     return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };
   }

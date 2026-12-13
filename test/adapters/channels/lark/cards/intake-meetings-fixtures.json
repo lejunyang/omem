@@ -1,0 +1,2105 @@
+[
+  {
+    "purpose": "listen-meeting",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "row": {
+        "meeting_id": "m_a",
+        "meeting_no": "123456789",
+        "topic": "方案评审",
+        "owner_in": 0,
+        "chat_name": "项目 A 群",
+        "started_by": "小王",
+        "chat_id": "oc_a",
+        "status": "seen",
+        "plan": null,
+        "context_id": "ctx",
+        "ended_at": null
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "「项目 A 群」在开会，要我进去听吗？"
+        },
+        "template": "blue"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议号</font>\n**123456789**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>关注</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>发起</font>\n**小王在「项目 A 群」**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "你不在会上。我进去替你听，按这个关注的说明记下有关的事，会后把纪要发给你。"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "进会旁听"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "join"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "这次不用"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "skip"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_2",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "这个会以后不用问"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "never"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>只有你能看到这张卡片。机器人入会后所有参会人都能看到它；会议要打开「AI 纪要」并允许智能体加入。</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "listen-meeting",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "row": {
+        "meeting_id": "m_a",
+        "meeting_no": "123456789",
+        "topic": "方案评审",
+        "owner_in": 0,
+        "chat_name": null,
+        "started_by": "小王",
+        "chat_id": "oc_a",
+        "status": "seen",
+        "plan": null,
+        "context_id": "ctx",
+        "ended_at": null
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会议「方案评审」，要我进去旁听吗？"
+        },
+        "template": "blue"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议号</font>\n**123456789**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>关注</font>\n**项目 A**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "你不在会上。我进去替你听，按这个关注的说明记下有关的事，会后把纪要发给你。"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "进会旁听"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "join"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "这次不用"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "skip"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_2",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "这个会以后不用问"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "never"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>只有你能看到这张卡片。机器人入会后所有参会人都能看到它；会议要打开「AI 纪要」并允许智能体加入。</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "listen-meeting",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "row": {
+        "meeting_id": "m_a",
+        "meeting_no": "123456789",
+        "topic": "方案评审",
+        "owner_in": 1,
+        "chat_name": "项目 A 群",
+        "started_by": "小王",
+        "chat_id": "oc_a",
+        "status": "seen",
+        "plan": null,
+        "context_id": "ctx",
+        "ended_at": null
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "「项目 A 群」在开会，要我进去听吗？"
+        },
+        "template": "blue"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议号</font>\n**123456789**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>关注</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>发起</font>\n**小王在「项目 A 群」**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "我进去旁听，会上不打扰你，记下和你、和这个关注有关的事，会后把纪要发给你。"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "进会旁听"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "join"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "这次不用"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "skip"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_2",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "这个会以后不用问"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "never"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>只有你能看到这张卡片。机器人入会后所有参会人都能看到它；会议要打开「AI 纪要」并允许智能体加入。</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "listen-meeting",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "row": {
+        "meeting_id": "m_a",
+        "meeting_no": "123456789",
+        "topic": "方案评审",
+        "owner_in": 1,
+        "chat_name": null,
+        "started_by": "小王",
+        "chat_id": "oc_a",
+        "status": "seen",
+        "plan": null,
+        "context_id": "ctx",
+        "ended_at": null
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会议「方案评审」，要我进去旁听吗？"
+        },
+        "template": "blue"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议号</font>\n**123456789**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>关注</font>\n**项目 A**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "我进去旁听，会上不打扰你，记下和你、和这个关注有关的事，会后把纪要发给你。"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "进会旁听"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "join"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "这次不用"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "skip"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_2",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "这个会以后不用问"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "never"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>只有你能看到这张卡片。机器人入会后所有参会人都能看到它；会议要打开「AI 纪要」并允许智能体加入。</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "meeting-answer",
+    "data": {
+      "d": {
+        "kind": "question",
+        "meetingId": "m_a",
+        "topic": "方案评审",
+        "bot": "main",
+        "botName": "小助理",
+        "runId": "run_a",
+        "asker": "小王",
+        "question": "上线时间定了吗？",
+        "answer": "定在周一。",
+        "by": "assistant"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会里有人问机器人，要发这个回答吗？"
+        },
+        "template": "blue"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>谁问的</font>\n**小王**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**问题**\n上线时间定了吗？"
+          },
+          {
+            "tag": "markdown",
+            "content": "**拟回答**（以「小助理」发到会中聊天，所有参会人可见）\n定在周一。"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "发到会里"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "send"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不发"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "skip"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_2",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "这场会不再回答"
+                    },
+                    "type": "danger",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "pause"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>主助手按你的权限查的，发出前看一眼有没有不该在会上说的 · 运行 run_a</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "meeting-answer",
+    "data": {
+      "d": {
+        "kind": "question",
+        "meetingId": "m_a",
+        "topic": "方案评审",
+        "bot": null,
+        "botName": "小助理",
+        "runId": "run_a",
+        "asker": "小王",
+        "question": "上线时间定了吗？",
+        "answer": "定在周一。",
+        "by": "assistant"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会里有人问机器人，要发这个回答吗？"
+        },
+        "template": "blue"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>谁问的</font>\n**小王**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**问题**\n上线时间定了吗？"
+          },
+          {
+            "tag": "markdown",
+            "content": "**拟回答**（以「小助理」发到会中聊天，所有参会人可见）\n定在周一。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>主助手按你的权限查的，发出前看一眼有没有不该在会上说的 · 运行 run_a</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "meeting-answer",
+    "data": {
+      "d": {
+        "kind": "proactive",
+        "meetingId": "m_a",
+        "topic": "方案评审",
+        "bot": "main",
+        "botName": "小助理",
+        "runId": "run_a",
+        "asker": "小王",
+        "question": "上线时间定了吗？",
+        "answer": "定在周一。",
+        "by": "assistant",
+        "basis": "《上线安排》写明周一上线。"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会上提到的，我查了一下"
+        },
+        "template": "turquoise"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**会上提到**\n上线时间定了吗？"
+          },
+          {
+            "tag": "markdown",
+            "content": "**查到的**\n《上线安排》写明周一上线。"
+          },
+          {
+            "tag": "markdown",
+            "content": "**可以发到会里的**（以「小助理」发到会中聊天，所有参会人可见）\n定在周一。"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "发到会里"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "send"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不用"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "skip"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_2",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "这场会不再回答"
+                    },
+                    "type": "danger",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "pause"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>旁听时主动查的。运行 run_a</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "meeting-answer",
+    "data": {
+      "d": {
+        "kind": "proactive",
+        "meetingId": "m_a",
+        "topic": "方案评审",
+        "bot": null,
+        "botName": "小助理",
+        "runId": "run_a",
+        "asker": "小王",
+        "question": "上线时间定了吗？",
+        "answer": "定在周一。",
+        "by": "assistant",
+        "basis": "《上线安排》写明周一上线。"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会上提到的，我查了一下"
+        },
+        "template": "turquoise"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**会上提到**\n上线时间定了吗？"
+          },
+          {
+            "tag": "markdown",
+            "content": "**查到的**\n《上线安排》写明周一上线。"
+          },
+          {
+            "tag": "markdown",
+            "content": "**可以发到会里的**\n定在周一。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>旁听时主动查的；会里没有机器人，只给你看。运行 run_a</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "listen-meeting-result",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "row": {
+        "meeting_id": "m_a",
+        "meeting_no": "123456789",
+        "topic": "方案评审",
+        "owner_in": 0,
+        "chat_name": "项目 A 群",
+        "started_by": "小王",
+        "chat_id": "oc_a",
+        "status": "seen",
+        "plan": null,
+        "context_id": "ctx",
+        "ended_at": null
+      },
+      "color": "grey",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai",
+        "verdict": "这次不用"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会议「方案评审」"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议号</font>\n**123456789**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>关注</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>发起</font>\n**小王在「项目 A 群」**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　这次不用</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "listen-meeting-result",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "row": {
+        "meeting_id": "m_a",
+        "meeting_no": "123456789",
+        "topic": "方案评审",
+        "owner_in": 0,
+        "chat_name": "项目 A 群",
+        "started_by": "小王",
+        "chat_id": "oc_a",
+        "status": "seen",
+        "plan": null,
+        "context_id": "ctx",
+        "ended_at": null
+      },
+      "color": "grey",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai",
+        "verdict": "这个会以后不用问"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会议「方案评审」"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议号</font>\n**123456789**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>关注</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>发起</font>\n**小王在「项目 A 群」**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　这个会以后不用问</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "listen-meeting-result",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "row": {
+        "meeting_id": "m_a",
+        "meeting_no": "123456789",
+        "topic": "方案评审",
+        "owner_in": 0,
+        "chat_name": "项目 A 群",
+        "started_by": "小王",
+        "chat_id": "oc_a",
+        "status": "seen",
+        "plan": null,
+        "context_id": "ctx",
+        "ended_at": null
+      },
+      "color": "green",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai",
+        "verdict": "进会旁听"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会议「方案评审」"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议号</font>\n**123456789**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>关注</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>发起</font>\n**小王在「项目 A 群」**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　进会旁听</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "meeting-answer",
+    "data": {
+      "d": {
+        "kind": "question",
+        "meetingId": "m_a",
+        "topic": "方案评审",
+        "bot": "main",
+        "botName": "小助理",
+        "runId": "run_a",
+        "asker": "小王",
+        "question": "上线时间定了吗？",
+        "answer": "定在周一。",
+        "by": "assistant"
+      },
+      "state": "sent",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会议「方案评审」的回答"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>谁问的</font>\n**小王**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**问题**\n上线时间定了吗？"
+          },
+          {
+            "tag": "markdown",
+            "content": "**拟回答**（以「小助理」发到会中聊天，所有参会人可见）\n定在周一。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　已发到会里</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "meeting-answer",
+    "data": {
+      "d": {
+        "kind": "question",
+        "meetingId": "m_a",
+        "topic": "方案评审",
+        "bot": "main",
+        "botName": "小助理",
+        "runId": "run_a",
+        "asker": "小王",
+        "question": "上线时间定了吗？",
+        "answer": "定在周一。",
+        "by": "assistant"
+      },
+      "state": "skipped",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会议「方案评审」的回答"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>谁问的</font>\n**小王**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**问题**\n上线时间定了吗？"
+          },
+          {
+            "tag": "markdown",
+            "content": "**拟回答**（以「小助理」发到会中聊天，所有参会人可见）\n定在周一。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　没有发</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "meeting-answer",
+    "data": {
+      "d": {
+        "kind": "question",
+        "meetingId": "m_a",
+        "topic": "方案评审",
+        "bot": "main",
+        "botName": "小助理",
+        "runId": "run_a",
+        "asker": "小王",
+        "question": "上线时间定了吗？",
+        "answer": "定在周一。",
+        "by": "assistant"
+      },
+      "state": "paused",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会议「方案评审」的回答"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>谁问的</font>\n**小王**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**问题**\n上线时间定了吗？"
+          },
+          {
+            "tag": "markdown",
+            "content": "**拟回答**（以「小助理」发到会中聊天，所有参会人可见）\n定在周一。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　没有发，这场会不再回答</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "meeting-answer",
+    "data": {
+      "d": {
+        "kind": "question",
+        "meetingId": "m_a",
+        "topic": "方案评审",
+        "bot": "main",
+        "botName": "小助理",
+        "runId": "run_a",
+        "asker": "小王",
+        "question": "上线时间定了吗？",
+        "answer": "定在周一。",
+        "by": "assistant"
+      },
+      "state": "gone",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会议「方案评审」的回答"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>谁问的</font>\n**小王**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**问题**\n上线时间定了吗？"
+          },
+          {
+            "tag": "markdown",
+            "content": "**拟回答**（以「小助理」发到会中聊天，所有参会人可见）\n定在周一。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>会议已经结束，没有发</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "meeting-answer",
+    "data": {
+      "d": {
+        "kind": "question",
+        "meetingId": "m_a",
+        "topic": "方案评审",
+        "bot": "main",
+        "botName": "小助理",
+        "runId": "run_a",
+        "asker": "小王",
+        "question": "上线时间定了吗？",
+        "answer": "定在周一。",
+        "by": "assistant"
+      },
+      "state": "held",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "会议「方案评审」的回答"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>会议</font>\n**方案评审**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>谁问的</font>\n**小王**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**问题**\n上线时间定了吗？"
+          },
+          {
+            "tag": "markdown",
+            "content": "**拟回答**（以「小助理」发到会中聊天，所有参会人可见）\n定在周一。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　没有发</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  }
+]

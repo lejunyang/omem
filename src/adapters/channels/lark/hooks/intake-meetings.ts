@@ -1,1 +1,130 @@
-export {};
+import { getContext } from "../../../../loops/intake/listen.ts";
+import type { App } from "../../../../core/app.ts";
+import { one, run } from "../../../../core/db.ts";
+import { HttpError } from "../../../../core/util.ts";
+import { larkOpenIdOf, userName } from "../../../../core/users.ts";
+import { hostAccount, requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import type { MeetingChannel } from "../../../../loops/intake/channel-points.ts";
+import { listenMeetingQuestion } from "../../../../loops/intake/listen-meetings.ts";
+import { meetingAnswerQuestion, type DraftPayload } from "../../../../loops/intake/meeting-answers.ts";
+import { registerLegacyCard } from "../cards/legacy-cards.ts";
+import { renderIntakeCard } from "../cards/renderers/intake-meetings.ts";
+import * as meetings from "../lark-meetings.ts";
+import { askAsGuest, waitGuest } from "../bot/lark-guest.ts";
+import "./intake-chats.ts";
+import { registeredExtensions } from "../../../../kernel/modules/extension-points.ts";
+import { sendLark, recordInteraction, deliverLark, type Interaction } from "../messages/lark-send.ts";
+import type { Ask } from "../../../../kernel/asks/asks.ts";
+
+export async function ownerCard(app: App, userId: string, chatId: string | null, card: Record<string, unknown>, purpose: string, payload: Record<string, unknown>, conversationId: string | null, runId: string | null) {
+  const send = await import("../messages/lark-send.ts");
+  requireHostAccount(app, userId);
+  const owner = send.larkOwnerOpenId(app, "main");
+  let messageId: string | undefined;
+  const { ownerInChat } = await import("../bot/lark-guest.ts");
+  if (owner && chatId && (await ownerInChat(app, chatId).catch(() => false))) messageId = (await send.sendEphemeral(chatId, owner, card, null).catch(() => null))?.messageId;
+  const inGroup = !!messageId;
+  if (!messageId) {
+    const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
+    if (!dm && !owner) throw new HttpError(400, "主机器人还不知道你是谁，没法发只给你看的卡片");
+    messageId = (await send.sendLark(dm ? { chatId: dm, bot: "main", runId, purpose: "card" } : { userId: owner!, bot: "main", runId, purpose: "card" }, { card })).messageId;
+  }
+  send.recordInteraction(app, { messageId, chatId: inGroup ? chatId : null, conversationId, runId, purpose: purpose as Interaction["purpose"], allowed: owner ? [owner] : [], payload, bot: "main" });
+  return { messageId, inGroup };
+}
+
+/**
+ * The same card for the person whose 关注 it is: the owner as above; a member (listen-member.ts) in his
+ * private chat with omem's main bot, and only he can press it. Never anyone else's card, never as him.
+ */
+export async function personCard(app: App, userId: string, chatId: string | null, card: Record<string, unknown>, purpose: string, payload: Record<string, unknown>, conversationId: string | null, runId: string | null) {
+  if (userId === hostAccount(app).userId) return ownerCard(app, userId, chatId, card, purpose, payload, conversationId, runId);
+  const send = await import("../messages/lark-send.ts");
+  const openId = larkOpenIdOf(app, userId);
+  if (!openId) throw new HttpError(400, `主机器人还不知道${userName(app, userId)}是谁（他还没在飞书里和机器人说过话），没法发只给他看的卡片`);
+  const { messageId } = await send.sendLark({ userId: openId, bot: "main", runId, purpose: "card" }, { card });
+  send.recordInteraction(app, { messageId, chatId: null, conversationId, runId, purpose: purpose as Interaction["purpose"], allowed: [openId], payload, bot: "main" });
+  return { messageId, inGroup: false };
+}
+
+
+const meetingChannel: MeetingChannel = {
+  wanted(app) {
+    const l = app.config.lark;
+    return !!(l.enabled && l.appId && l.capture.mode !== "off" && app.config.mentions.enabled);
+  },
+  meetingRow: (app, id) => meetings.meetingRow(app, id),
+  findMeetingRow: (app, id) => meetings.findMeetingRow(app, id),
+  startListenPlan: (app, id, plan) => meetings.startListenPlan(app, id, plan),
+  setMeetingAnswers: (app, id, answers) => meetings.setMeetingAnswers(app, id, answers),
+  meetingLine: (app, id, key) => meetings.meetingLine(app, id, key),
+  meetingLinesText: (app, id, limit) => meetings.meetingLinesText(app, id, limit),
+  sendMeetingMessage: (app, id, bot, text) => meetings.sendMeetingMessage(app, id, bot, text),
+  sendMeetingReaction: (app, id, bot, reaction) => meetings.sendMeetingReaction(app, id, bot, reaction),
+  guest(app, input) {
+    const r = askAsGuest(app, input as Parameters<typeof askAsGuest>[1]);
+    if (!r) return { why: "这个人一小时内问得太多" };
+    return { runId: r.id, result: waitGuest(app, r.id).catch(() => null).then(v => v?.verdict === "answer" && v.answer
+      ? { answer: v.answer, why: "" }
+      : { why: v ? `门卫：${v.verdict === "refuse" ? "拒绝" : "不理"}${v.reason ? `（${v.reason}）` : ""}` : "没有查出答案" }) };
+  },
+};
+
+async function sendQuestion(app: App, ask: Ask, chatId: string | null) {
+  const context = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id=?", ask.id)!.context) as { handler: string; payload: Record<string, unknown>; face: Record<string, unknown> };
+  const card = renderIntakeCard(context.handler, context.face);
+  const owner = ask.userId === hostAccount(app).userId;
+  const send = await import("../messages/lark-send.ts");
+  const openId = owner ? send.larkOwnerOpenId(app, "main") : larkOpenIdOf(app, ask.userId);
+  const payload = { ...context.payload, askId: ask.id, legacyPurpose: context.handler };
+  if (context.handler !== "meeting-answer") {
+    const sent = await personCard(app, ask.userId, chatId, card, openId ? "ask" : context.handler, openId ? payload : context.payload, ask.conversationId, ask.runId);
+    if (sent.inGroup) run(app.db, "update card_interactions set payload=json_set(payload,'$.ephemeral',1) where message_id=?", sent.messageId);
+    if (!openId) run(app.db, "delete from asks where id=?", ask.id);
+    return sent;
+  }
+  const dm = one<{ value: string }>(app.db, "select value from kv where key='lark_owner_chat'")?.value;
+  if (!openId && !dm) throw new HttpError(400, "主机器人还不知道你是谁，没法发卡片");
+  const sent = await sendLark(dm ? { chatId: dm, bot: "main" } : { userId: openId!, bot: "main" }, { card });
+  const actionable = !!context.payload.bot;
+  if (actionable) recordInteraction(app, { messageId: sent.messageId, chatId: dm ?? null, conversationId: null, runId: ask.runId, purpose: openId ? "ask" : "meeting-answer", allowed: openId ? [openId] : [], payload: openId ? payload : context.payload, bot: "main" });
+  if (!actionable || !openId) run(app.db, "delete from asks where id=?", ask.id);
+  return { messageId: sent.messageId, inGroup: false };
+}
+
+// The group channel owns one registration; this hook supplies its optional meeting services.
+const channel = registeredExtensions("watchChannels").find(entry => entry.module === "lark" && entry.handler.id === "lark")!.handler;
+channel.meetings = meetingChannel;
+channel.intakeCards = { render: renderIntakeCard, send: sendQuestion, ownerCard, deliver: (target, content, delivery) => deliverLark(target, content, delivery) };
+
+const actions: Record<string, string[]> = {
+  "listen-meeting": ["join", "skip", "never"], "meeting-answer": ["send", "skip", "pause"],
+  "watch-brief": ["confirm", "stop"], "watch-draft": ["send", "drop:not-ours", "drop:owner-decides", "drop:wrong", "drop:useless", "drop:self"], "watch-promote": ["auto", "draft"],
+};
+function click(purpose: string, action: { name?: string; value?: unknown; formValue?: unknown }) {
+  const form = action.formValue as Record<string, unknown> | undefined;
+  const act = String((action.value as { action?: string } | undefined)?.action ?? "");
+  if (form && (action.name === "submit" || !act || act === "confirm" || act === "send") && (purpose === "watch-brief" || purpose === "watch-draft")) {
+    const value = Object.fromEntries(Object.entries(form).map(([key, value]) => [`f_${key}`, value]));
+    return { ...action, formValue: value };
+  }
+  return { ...action, name: `opt_${actions[purpose].indexOf(act)}` };
+}
+for (const purpose of ["listen-meeting", "meeting-answer"] as const) registerLegacyCard({
+  purpose,
+  convert(app, row) {
+    if (row.allowedUsers?.length !== 1) return null;
+    const p = row.payload;
+    if (typeof p.meetingId !== "string") return null;
+    if (purpose === "listen-meeting") {
+      if (typeof p.contextId !== "string") return null;
+      const m = meetings.findMeetingRow(app, p.meetingId);
+      const c = getContext(app, p.contextId);
+      if (!m || !c) return null;
+      return { create: listenMeetingQuestion(row.allowedUsers[0], c, m) };
+    }
+    if (!["topic", "botName", "runId", "asker", "question", "answer"].every(key => typeof p[key] === "string") || typeof p.bot !== "string") return null;
+    return { create: meetingAnswerQuestion(row.allowedUsers[0], p as DraftPayload) };
+  },
+  click: (_row, action) => click(purpose, action),
+});

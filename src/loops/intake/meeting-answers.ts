@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
-import { decidedBlocks, type CardBlock } from "../../adapters/channels/lark/messages/lark-send.ts";
+import { intakeCards, intakeQuestion, meetingChannel, postIntakeQuestion, registerIntakeHandler } from "./listen-meetings.ts";
 
 /**
  * The bot speaking in a meeting (a meeting rule, docs/v2/loops/rules.md “在会里回答和主动查”). Two ways in:
@@ -79,7 +79,9 @@ export function answerState(row: Pick<Meeting, "answers">): AnswerState {
 }
 
 async function meetings() {
-  return import("../../adapters/channels/lark/lark-meetings.ts");
+  const channel = meetingChannel();
+  if (!channel) throw new HttpError(400, "没有配置飞书会议");
+  return channel;
 }
 
 async function save(app: App, id: string, change: (s: AnswerState) => void) {
@@ -112,7 +114,7 @@ export function callNames(bots: Bot[], plan: AnswerPlan) {
  * `/ai 继续`, and questions calling the bot.
  */
 export async function considerLines(app: App, row: Meeting, plan: AnswerPlan, bots: Bot[], lines: AnswerLine[], added: Set<string>, owner: { ids: Set<string>; name: string | null }) {
-  if (!plan.answer && !plan.proactive) return;
+  if (!meetingChannel() || (!plan.answer && !plan.proactive)) return;
   const inMeeting = bots.filter((b) => b.ok && !b.left && b.name);
   if (!inMeeting.length) return;
   const botNames = inMeeting.map((b) => b.name!);
@@ -230,30 +232,15 @@ type Started = { runId: string; result: Promise<{ answer?: string; why: string }
 
 /** The guest role, in the guest's reach (lark-guest.ts): the gatekeeper there decides first. */
 async function startGuest(app: App, row: Meeting, l: AnswerLine, via: "chat" | "spoken", context: string): Promise<Started> {
-  {
-    const { askAsGuest, waitGuest } = await import("../../adapters/channels/lark/bot/lark-guest.ts");
-    const r = askAsGuest(app, {
-      chatId: `meeting:${row.meeting_id}`,
-      chatType: "group",
-      chatName: `会议「${row.topic || "无标题"}」`,
-      messageId: l.key,
-      senderId: l.speakerId ?? l.speaker,
-      senderName: l.speaker,
-      fromApp: false,
-      text: l.text,
-      context,
-      groupSpace: row.space_id ?? undefined,
+  return (await meetings()).guest(app, {
+      chatId: `meeting:${row.meeting_id}`, chatType: "group", chatName: `会议「${row.topic || "无标题"}」`,
+      messageId: l.key, senderId: l.speakerId ?? l.speaker, senderName: l.speaker, fromApp: false,
+      text: l.text, context, groupSpace: row.space_id ?? undefined,
       note: [
         `这是飞书视频会议里${via === "spoken" ? "有人口头" : "会中聊天里有人"}问机器人的问题${via === "spoken" ? "（语音转写，可能有错字；听不出在问什么就不回答）" : ""}。`,
         `你最后写的文字会显示在会中聊天里，所有参会人都看得到：只写答案本身，两三句、${ANSWER_MAX_CHARS} 字以内，说出依据的文档名；不贴链接、代码和长列表，要细看的说“会后看《文档名》”。查不到就直说查不到，不要猜。`,
       ].join("\n"),
     });
-    if (!r) return { why: "这个人一小时内问得太多" } as const;
-    return {
-      runId: r.id,
-      result: waitGuest(app, r.id).catch(() => null).then((v) => (v?.verdict === "answer" && v.answer ? { answer: v.answer, why: "" } : { why: v ? `门卫：${v.verdict === "refuse" ? "拒绝" : "不理"}${v.reason ? `（${v.reason}）` : ""}` : "没有查出答案" })),
-    };
-  }
 }
 
 /** The main assistant, with the owner's reach; it posts nothing itself (its last words are the answer). */
@@ -373,37 +360,15 @@ export type DraftPayload = { kind?: "question" | "proactive"; meetingId: string;
 type DraftState = "sent" | "skipped" | "paused" | "gone" | "held";
 
 export function draftAnswerCard(d: DraftPayload, state?: DraftState, decided?: { at?: string; timeZone?: string; result?: string }) {
-  const proactive = d.kind === "proactive";
-  const blocks: CardBlock[] = proactive
-    ? [
-        { fields: [{ label: "会议", value: d.topic || "无标题" }] },
-        { markdown: `**会上提到**\n${truncate(d.question, 600)}` },
-        ...(d.basis ? [{ markdown: `**查到的**\n${d.basis}` }] : []),
-        { markdown: `**可以发到会里的**${d.bot ? `（以「${d.botName}」发到会中聊天，所有参会人可见）` : ""}\n${d.answer}` },
-      ]
-    : [
-        { fields: [{ label: "会议", value: d.topic || "无标题" }, { label: "谁问的", value: d.asker }] },
-        { markdown: `**问题**\n${truncate(d.question, 600)}` },
-        { markdown: `**拟回答**（以「${d.botName}」发到会中聊天，所有参会人可见）\n${d.answer}` },
-      ];
-  if (!state) {
-    if (d.bot) blocks.push({ buttons: [{ text: "发到会里", value: "send", style: "primary" }, { text: proactive ? "不用" : "不发", value: "skip" }, { text: "这场会不再回答", value: "pause", style: "danger" }] });
-    const reach = d.by === "guest" ? "只读了会议所在的空间和你对访客开放的空间" : "主助手按你的权限查的，发出前看一眼有没有不该在会上说的";
-    blocks.push({ note: `${proactive ? (d.bot ? "旁听时主动查的。" : "旁听时主动查的；会里没有机器人，只给你看。") : ""}${proactive ? "" : `${reach} · `}运行 ${d.runId}` });
-    return { title: proactive ? "会上提到的，我查了一下" : "会里有人问机器人，要发这个回答吗？", color: proactive ? "turquoise" : "blue", blocks };
-  }
-  const verdict = { sent: "已发到会里", skipped: "没有发", paused: "没有发，这场会不再回答", gone: "会议已经结束，没有发", held: "没有发" }[state];
-  blocks.push(...decidedBlocks({ verdict, ...(state === "gone" ? {} : { by: "本人", at: decided?.at, timeZone: decided?.timeZone }), result: decided?.result, plain: true }));
-  return { title: proactive ? `会议「${d.topic || "无标题"}」上查到的` : `会议「${d.topic || "无标题"}」的回答`, color: state === "sent" ? "green" : "grey", blocks };
+  return intakeCards()?.render("meeting-answer-spec", { d, state, decided }) ?? {};
 }
-
+export function meetingAnswerQuestion(userId: string, d: DraftPayload) {
+  return intakeQuestion(userId, "meeting-answer", d, { d }, "会里有人问机器人，要发这个回答吗？", ["send", "skip", "pause"], ["发到会里", d.kind === "proactive" ? "不用" : "不发", "这场会不再回答"], null, d.runId || null);
+}
 async function draftCard(app: App, d: DraftPayload) {
-  const send = await import("../../adapters/channels/lark/messages/lark-send.ts");
-  const owner = send.larkOwnerOpenId(app, "main");
-  const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
-  if (!owner && !dm) throw new HttpError(400, "主机器人还不知道你是谁，没法发卡片");
-  const sent = await send.sendLark(dm ? { chatId: dm, bot: "main" } : { userId: owner!, bot: "main" }, { card: send.buildCard(draftAnswerCard(d)) });
-  if (d.bot) send.recordInteraction(app, { messageId: sent.messageId, chatId: dm ?? null, conversationId: null, runId: d.runId || null, purpose: "meeting-answer", allowed: owner ? [owner] : [], payload: d, bot: "main" });
+  if (!intakeCards()) throw new HttpError(400, "主机器人还不知道你是谁，没法发卡片");
+  const { userId } = hostAccount(app);
+  await postIntakeQuestion(app, meetingAnswerQuestion(userId, d), null);
 }
 
 /** The owner pressed a button on a card (lark-actions.ts). Returns the card to show instead. */
@@ -447,3 +412,8 @@ export function answersText(row: Pick<Meeting, "answers">) {
     s.paused ? `- 回答在 ${time(s.paused.at)} 被暂停（${s.paused.by}）` : "",
   ].filter(Boolean).join("\n");
 }
+
+registerIntakeHandler("meeting-answer", async (app, p, action) => {
+  const spec = await decideMeetingAnswer(app, p as DraftPayload, action);
+  return intakeCards()!.render("meeting-answer-build", { spec });
+});

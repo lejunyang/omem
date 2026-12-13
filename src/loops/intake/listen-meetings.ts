@@ -1,13 +1,15 @@
 import type { App } from "../../core/app.ts";
 import { run } from "../../core/db.ts";
-import { json, newId, now, truncate } from "../../core/util.ts";
+import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
 import type { RuleAction } from "../rules/types.ts";
-import type { MeetingPlan } from "../../adapters/channels/lark/lark-meetings.ts";
-import type { CardBlock, CardSpec } from "../../adapters/channels/lark/messages/lark-send.ts";
+import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { userName } from "../../core/users.ts";
+import { watchChannels, type MeetingPlan, type MeetingRow } from "./channel-points.ts";
 import { playbookOf } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, noteInContext, saveContext, type ListenContext } from "./listen.ts";
-import { briefText, ownerCard } from "./watch-trial.ts";
+import { briefText } from "./watch-trial.ts";
 
 /**
  * Meetings as part of 「关注」 (knob `meetings`). A place or item 关注 cares about meetings started in
@@ -20,20 +22,6 @@ import { briefText, ownerCard } from "./watch-trial.ts";
  * One 关注 per meeting (lark_meetings.context_id); a topic the owner said not to ask about is left alone.
  */
 
-/** The parts of a lark_meetings row read here. */
-type MeetingRow = {
-  meeting_id: string;
-  meeting_no: string | null;
-  topic: string;
-  status: string;
-  plan: string | null;
-  chat_id: string | null;
-  chat_name: string | null;
-  started_by: string | null;
-  owner_in: number;
-  ended_at: string | null;
-  context_id?: string | null;
-};
 export type ListenMeetingCard = { meetingId: string; contextId: string };
 /** On a listening run's input: the 关注 whose conversation gets what it noted (agents/jobs.ts). */
 export type ListenMeetingRun = { contextId: string; meetingId: string; topic: string; final?: boolean };
@@ -48,8 +36,7 @@ const KIND_LABEL: Record<ListenContext["kind"], string> = { place: "看着几个
  * runs while this holds, rules or not (lark-meetings.ts tickMeetings).
  */
 export function ownerMeetingsWanted(app: App) {
-  const l = app.config.lark;
-  if (!l.enabled || !l.appId || l.capture.mode === "off" || !app.config.mentions.enabled) return false;
+  if (!meetingChannel()?.wanted(app)) return false;
   const c = defaultContext(app);
   return c.status === "active" && c.knobs.meetings !== "off";
 }
@@ -71,7 +58,8 @@ function contextFor(app: App, row: MeetingRow): ListenContext | null {
  * never for one a rule took (it has a plan) or one that is over. Returns what happened, or null.
  */
 export async function considerMeeting(app: App, meetingId: string): Promise<string | null> {
-  const lm = await import("../../adapters/channels/lark/lark-meetings.ts");
+  const lm = meetingChannel();
+  if (!lm) return null;
   const row = lm.meetingRow(app, meetingId) as MeetingRow | undefined;
   if (!row || row.plan || row.context_id || row.ended_at || row.status !== "seen") return null;
   const c = contextFor(app, row);
@@ -92,9 +80,8 @@ export async function considerMeeting(app: App, meetingId: string): Promise<stri
     log(`关注「${c.name}」直接进会「${topic}」（${meetingId}）：${detail}`);
     return detail;
   }
-  const { buildCard } = await import("../../adapters/channels/lark/messages/lark-send.ts");
   try {
-    await ownerCard(app, row.chat_id, buildCard(cardSpec(c, row)), "listen-meeting", { meetingId, contextId: c.id } satisfies ListenMeetingCard, c.conversationId);
+    await postIntakeQuestion(app, listenMeetingQuestion(hostAccount(app).userId, c, row), row.chat_id);
   } catch (e) {
     run(app.db, "update lark_meetings set context_id = null where meeting_id = ? and context_id = ?", meetingId, c.id);
     throw e;
@@ -103,35 +90,13 @@ export async function considerMeeting(app: App, meetingId: string): Promise<stri
   return "已发卡片问本人";
 }
 
-/** The card asking the owner; once answered, the same facts with what was decided (`decided`). */
-function cardSpec(c: ListenContext, row: MeetingRow, decided?: { color: string; blocks: CardBlock[] }): CardSpec {
-  const topic = topicOf(row) || "无标题";
-  const away = row.owner_in === 0;
-  const blocks: CardBlock[] = [
-    {
-      fields: [
-        { label: "会议", value: topic },
-        { label: "会议号", value: row.meeting_no ?? "—" },
-        { label: "关注", value: c.name },
-        ...(row.chat_name ? [{ label: "发起", value: `${row.started_by || "有人"}在「${row.chat_name}」` }] : []),
-      ],
-    },
-  ];
-  if (decided) return { title: `会议「${topic}」`, color: decided.color, blocks: [...blocks, ...decided.blocks] };
-  blocks.push({ markdown: away ? "你不在会上。我进去替你听，按这个关注的说明记下有关的事，会后把纪要发给你。" : "我进去旁听，会上不打扰你，记下和你、和这个关注有关的事，会后把纪要发给你。" });
-  blocks.push({ buttons: [{ text: "进会旁听", value: "join", style: "primary" }, { text: "这次不用", value: "skip" }, { text: "这个会以后不用问", value: "never" }] });
-  blocks.push({ note: "只有你能看到这张卡片。机器人入会后所有参会人都能看到它；会议要打开「AI 纪要」并允许智能体加入。" });
-  return { title: row.chat_name ? `「${row.chat_name}」在开会，要我进去听吗？` : `会议「${topic}」，要我进去旁听吗？`, color: "blue", blocks };
-}
-
 /** The owner answered the card (lark-actions.ts). Returns the card to show instead. */
 export async function decideListenMeeting(app: App, p: ListenMeetingCard, act: string, by: string) {
-  const { buildCard, decidedBlocks } = await import("../../adapters/channels/lark/messages/lark-send.ts");
-  const lm = await import("../../adapters/channels/lark/lark-meetings.ts");
-  const row = lm.findMeetingRow(app, p.meetingId) as MeetingRow | undefined;
+  const lm = meetingChannel();
+  const row = lm?.findMeetingRow(app, p.meetingId) as MeetingRow | undefined;
   const c = getContext(app, p.contextId);
-  if (!row || !c) return buildCard({ title: "这张卡片过期了", color: "grey", blocks: decidedBlocks({ verdict: row ? "已经不关注了" : "没有这场会议的记录", by, at: now(), timeZone: app.config.timezone }) });
-  const shown = (verdict: string, color: string, result?: string) => buildCard(cardSpec(c, row, { color, blocks: decidedBlocks({ verdict, by, at: now(), timeZone: app.config.timezone, result, plain: true }) }));
+  if (!row || !c) return intakeCards()!.render("listen-meeting-result", { decided: { verdict: row ? "已经不关注了" : "没有这场会议的记录", by, at: now(), timeZone: app.config.timezone } });
+  const shown = (verdict: string, color: string, result?: string) => intakeCards()!.render("listen-meeting-result", { c, row, color, decided: { verdict, by, at: now(), timeZone: app.config.timezone, result } });
   const topic = topicOf(row);
   const name = topic || "无标题";
   if (act === "never") {
@@ -159,7 +124,8 @@ export async function decideListenMeeting(app: App, p: ListenMeetingCard, act: s
 /** Bring the main bot in and listen, the way a meeting rule's plan does, for this 关注. Null when something else took the meeting. */
 async function joinFor(app: App, c: ListenContext, row: MeetingRow): Promise<string | null> {
   const { actionSchema } = await import("../rules/types.ts");
-  const lm = await import("../../adapters/channels/lark/lark-meetings.ts");
+  const lm = meetingChannel();
+  if (!lm) return null;
   const base = actionSchema.parse({ type: "meeting-bot", bots: ["main"], confirm: false, record: true, spec: c.spec || "assistant" }) as Extract<RuleAction, { type: "meeting-bot" }>;
   const space = c.spaceId ?? (c.conversationId ? findThread(app, c.conversationId)?.spaceId : undefined);
   const plan: MeetingPlan = {
@@ -220,3 +186,54 @@ export function noteMeetingRun(app: App, x: ListenMeetingRun, runId: string, ans
   });
   return true;
 }
+
+/** Optional channel services disappear with the supplying module. */
+export const meetingChannel = () => watchChannels().find(channel => channel.meetings)?.meetings;
+export const intakeCards = () => watchChannels().find(channel => channel.intakeCards)?.intakeCards;
+export type IntakeQuestion = Parameters<typeof createAsk>[1];
+export function intakeQuestion(userId: string, handler: string, payload: Record<string, unknown>, face: Record<string, unknown>, question: string, actions: string[], labels: string[], conversationId: string | null, runId: string | null = null, ui?: Ask["ui"]): IntakeQuestion {
+  return { userId, decision: { action: "resource.decide", ownerId: userId }, runId, conversationId, question, allowText: false, options: labels.map(label => ({ label })), ui,
+    context: { handler, payload, face, actions, intakeKey: newId("intake"), notificationOnly: true } };
+}
+export function listenMeetingQuestion(userId: string, c: ListenContext, row: MeetingRow): IntakeQuestion {
+  return intakeQuestion(userId, "listen-meeting", { meetingId: row.meeting_id, contextId: c.id }, { c, row }, `会议「${row.topic.trim() || "无标题"}」，要我进去旁听吗？`,
+    ["join", "skip", "never"], ["进会旁听", "这次不用", "这个会以后不用问"], c.conversationId);
+}
+export async function postIntakeQuestion(app: App, input: IntakeQuestion, chatId: string | null) {
+  const cards = intakeCards();
+  if (!cards) return null;
+  const ask = createAsk(app, input);
+  try { return await cards.send(app, ask, chatId); }
+  catch (e) {
+    run(app.db, "delete from asks where id=? and status='pending'", ask.id);
+    throw e;
+  }
+}
+
+/** Keep retryable domain effects and the recorded answer under the same per-question lock. */
+const answering = new WeakMap<App, Map<string, Promise<unknown>>>();
+export function registerIntakeHandler(name: string, decide: (app: App, payload: Record<string, unknown>, action: string, form: Record<string, unknown> | null, by: string) => Promise<Record<string, unknown>>) {
+  registerAskHandler(name, async (app, ask, context) => {
+    const actions = context.actions as string[];
+    const form = ask.value;
+    const action = ask.choice === null ? actions[0] : actions[ask.choice];
+    try {
+      if (!intakeCards()) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
+      const card = await decide(app, context.payload as Record<string, unknown>, action, form, ask.answeredBy === hostAccount(app).userId ? "本人" : ask.answeredBy ? userName(app, ask.answeredBy) : "");
+      run(app.db, "update asks set result=? where id=?", JSON.stringify(card), ask.id);
+    } catch (e) {
+      run(app.db, "update asks set status='pending', answer=null, choice=null, value=null, approved=null, answered_at=null, answered_by=null, consumed=0 where id=?", ask.id);
+      throw e;
+    }
+  }, undefined, async (app, context, answer) => {
+    const key = String(context.legacyCard ?? context.intakeKey);
+    const locks = answering.get(app) ?? new Map<string, Promise<unknown>>();
+    answering.set(app, locks);
+    const before = locks.get(key) ?? Promise.resolve();
+    const work = before.catch(() => {}).then(answer);
+    locks.set(key, work);
+    try { return await work; }
+    finally { if (locks.get(key) === work) locks.delete(key); }
+  });
+}
+registerIntakeHandler("listen-meeting", (app, p, action, _form, by) => decideListenMeeting(app, p as ListenMeetingCard, action, by));
