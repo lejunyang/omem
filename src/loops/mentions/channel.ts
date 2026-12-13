@@ -122,6 +122,8 @@ export type MentionChannel = {
      * only through this registered channel: `sent` is the owner's own send from the card.
      */
     drafts?: {
+      /** Throws when the channel cannot take a decision on its cards now (its module is off); changes nothing. Asked before anything a decision changes. */
+      ready?(app: App): void;
       /** Show the draft's question `askId` to the owner (`to`: the channel's own address for the reminder it rides on); the card's id and message id. */
       present(app: App, askId: string, m: MentionInfo, draft: DraftPayload, to?: Record<string, unknown>): Promise<{ id: string; messageId: string }>;
       /** The question (a draft's, or 还是继续拟's) is being answered: its card stops taking clicks (throws when a click or the owner's own reply closed it first); where the card is. */
