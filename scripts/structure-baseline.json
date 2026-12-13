@@ -4,9 +4,9 @@
   "dirs": {},
   "files": {},
   "owner": {
-    "total": 1194,
-    "outsideIdentity": 1143,
-    "files": 298
+    "total": 1183,
+    "outsideIdentity": 1132,
+    "files": 296
   },
   "channelImports": [
     "src/adapters/backends/doubao/doubao-send.ts",
@@ -26,10 +26,7 @@
     "src/context/sources/import.ts",
     "src/context/work/work-state-job.ts",
     "src/kernel/agent/accounts/member-run-ai.ts",
-    "src/kernel/agent/commands/command-executor.ts",
     "src/kernel/agent/commands/command-gate.ts",
-    "src/kernel/agent/commands/command-mounts.ts",
-    "src/kernel/agent/commands/command-trouble.ts",
     "src/kernel/agent/credentials/credential-confirm.ts",
     "src/kernel/agent/jobs.ts",
     "src/kernel/asks/notify-gate.ts",
@@ -44,12 +41,7 @@
     "src/loops/chat/front-separate.ts",
     "src/loops/flows/reconcile.ts",
     "src/loops/intake/listen-first-look.ts",
-    "src/loops/intake/listen-meetings.ts",
     "src/loops/intake/listen-triage.ts",
-    "src/loops/intake/meeting-answers.ts",
-    "src/loops/intake/watch-trial.ts",
-    "src/loops/mentions/mention-card.ts",
-    "src/loops/mentions/mention-reply.ts",
     "src/loops/rules/engine.ts",
     "src/loops/rules/forward.ts",
     "src/loops/rules/listen/first-look.ts",
@@ -122,7 +114,6 @@
     "src/loops/intake/listen-problems.ts",
     "src/loops/intake/listen.ts",
     "src/loops/intake/watch-trial.ts",
-    "src/loops/mentions/mention-reply.ts",
     "src/loops/rules/context.ts",
     "src/loops/rules/destinations.ts",
     "src/loops/rules/engine.ts",
@@ -164,17 +155,13 @@
     "src/loops/chat/assistants.ts",
     "src/loops/chat/front-desk.ts",
     "src/loops/flows/blocker-facts.ts",
-    "src/loops/intake/listen-meetings.ts",
     "src/loops/intake/listen-problems.ts",
     "src/loops/intake/listen-triage.ts",
-    "src/loops/mentions/mention-reply.ts",
     "src/loops/rules/engine.ts",
     "src/loops/rules/store.ts",
     "src/loops/situations/chat.ts",
     "src/loops/situations/instances.ts",
     "src/main.ts"
   ],
-  "channelUserWrites": {
-    "src/loops/mentions/mention-reply.ts：+messages-send": 1
-  }
+  "channelUserWrites": {}
 }

@@ -3,7 +3,7 @@
 import { accessSync, closeSync, constants, openSync, readSync, existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { larkCliInstallation } from "../../../adapters/channels/lark/lark-cli-path.ts";
+import { commandMountHandlers } from "./channel-points.ts";
 
 function entryHeader(file: string) {
   const fd = openSync(file, "r");
@@ -43,7 +43,9 @@ export function commandMounts(guarded: string | undefined, path: string | undefi
   for (const name of readdirSync(guarded)) {
     const wrapper = join(guarded, name);
     if (name === "lark-cli") {
-      const { root, binary, script } = larkCliInstallation();
+      const handler = commandMountHandlers().find(entry => entry.command === name);
+      if (!handler) throw new Error("未安装 @larksuite/cli；请重新安装 omem 依赖");
+      const { root, binary, script } = handler.installation();
       packages.add(root);
       binds.set(binary, wrapper);
       binds.set(script, wrapper);

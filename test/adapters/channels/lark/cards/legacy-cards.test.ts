@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { purposeHandlers } from "../../../../../src/adapters/channels/lark/bot/actions/index.ts";
-import { migrateLegacyCards, registerLegacyCard, type LegacyCard, type LegacyRow } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
+import { legacyCardFor, migrateLegacyCards, registerLegacyCard, type LegacyCard, type LegacyRow } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import { getInteraction, recordInteraction, setLarkBotClient, type Interaction } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
@@ -344,12 +344,11 @@ describe("同一张旧卡的重复提问", () => {
 describe("按 purpose 查草稿的两处", () => {
   it("换绑过的 watch-draft 卡仍算等确认的草稿，计数和换绑前一样", async () => {
     const app = setup();
+    const handler = askHandlers.get("watch-draft");
     registerAskHandler("watch-draft", async () => {});
-    const off = registerLegacyCard({
-      purpose: "watch-draft",
-      convert: (_app, row) => ({ create: { userId: "owner", runId: null, question: "发这条草稿吗？", options: [{ label: "发送" }], context: { handler: "watch-draft" } } }),
-      click: (_row, action) => action,
-    });
+    const convert = vi.spyOn(legacyCardFor("watch-draft")!, "convert").mockImplementation((_app, row) => ({
+      create: { userId: "owner", runId: null, question: "发这条草稿吗？", options: [{ label: "发送" }], context: { handler: "watch-draft" } },
+    }));
     try {
       linkIdentity(app, "owner", "lark", "ou_owner", { kind: "alias" });
       const card = recordInteraction(app, { messageId: "om_watch", chatId: "oc_group", conversationId: "conv_watch", runId: null, purpose: "watch-draft", allowed: ["ou_owner"], payload: { chatId: "oc_group" } });
@@ -361,8 +360,9 @@ describe("按 purpose 查草稿的两处", () => {
       expect(getInteraction(app, card)?.purpose).toBe("ask");
       expect({ drafts: (await workOverview(app, "owner")).waiting.drafts, meanwhile: answeredMeanwhile(app, input, [], since) }).toEqual(before);
     } finally {
-      off();
-      askHandlers.delete("watch-draft");
+      convert.mockRestore();
+      if (handler) askHandlers.set("watch-draft", handler);
+      else askHandlers.delete("watch-draft");
     }
   });
 });
