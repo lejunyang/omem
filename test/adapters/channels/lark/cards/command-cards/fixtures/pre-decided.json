@@ -1,0 +1,171 @@
+{
+  "denied": {
+    "toast": {
+      "type": "error",
+      "content": "只有 小王、本人 可以处理，已提醒"
+    }
+  },
+  "approved": {
+    "toast": {
+      "type": "success",
+      "content": "已批准"
+    },
+    "card": {
+      "type": "raw",
+      "data": {
+        "schema": "2.0",
+        "config": {
+          "update_multi": true,
+          "width_mode": "default"
+        },
+        "header": {
+          "title": {
+            "tag": "plain_text",
+            "content": "示例商城发布"
+          },
+          "template": "green"
+        },
+        "body": {
+          "elements": [
+            {
+              "tag": "markdown",
+              "content": "发布退款改造的示例版本"
+            },
+            {
+              "tag": "markdown",
+              "content": "```\nacmectl deploy --env test\nacmectl restart\n```"
+            },
+            {
+              "tag": "column_set",
+              "flex_mode": "bisect",
+              "background_style": "grey-50",
+              "horizontal_spacing": "12px",
+              "columns": [
+                {
+                  "tag": "column",
+                  "width": "weighted",
+                  "weight": 1,
+                  "padding": "8px 12px 8px 12px",
+                  "elements": [
+                    {
+                      "tag": "markdown",
+                      "content": "<font color='grey'>目录</font>\n**/srv/project-a、不限**"
+                    }
+                  ]
+                },
+                {
+                  "tag": "column",
+                  "width": "weighted",
+                  "weight": 1,
+                  "padding": "8px 12px 8px 12px",
+                  "elements": [
+                    {
+                      "tag": "markdown",
+                      "content": "<font color='grey'>规则</font>\n**第 1 条（acmectl）**"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "tag": "markdown",
+              "content": "<font color='grey'>可以批准：小王、主人</font>",
+              "text_size": "notation"
+            },
+            {
+              "tag": "markdown",
+              "content": "<font color='grey'>小王 已批准</font>",
+              "text_size": "notation"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "patched": [
+    {
+      "message_id": "om_card1",
+      "content": {
+        "schema": "2.0",
+        "config": {
+          "update_multi": true,
+          "width_mode": "default"
+        },
+        "header": {
+          "title": {
+            "tag": "plain_text",
+            "content": "示例商城发布"
+          },
+          "template": "green"
+        },
+        "body": {
+          "elements": [
+            {
+              "tag": "markdown",
+              "content": "发布退款改造的示例版本"
+            },
+            {
+              "tag": "markdown",
+              "content": "```\nacmectl deploy --env test\nacmectl restart\n```"
+            },
+            {
+              "tag": "column_set",
+              "flex_mode": "bisect",
+              "background_style": "grey-50",
+              "horizontal_spacing": "12px",
+              "columns": [
+                {
+                  "tag": "column",
+                  "width": "weighted",
+                  "weight": 1,
+                  "padding": "8px 12px 8px 12px",
+                  "elements": [
+                    {
+                      "tag": "markdown",
+                      "content": "<font color='grey'>目录</font>\n**/srv/project-a、不限**"
+                    }
+                  ]
+                },
+                {
+                  "tag": "column",
+                  "width": "weighted",
+                  "weight": 1,
+                  "padding": "8px 12px 8px 12px",
+                  "elements": [
+                    {
+                      "tag": "markdown",
+                      "content": "<font color='grey'>规则</font>\n**第 1 条（acmectl）**"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "tag": "markdown",
+              "content": "<font color='grey'>可以批准：小王、主人</font>",
+              "text_size": "notation"
+            },
+            {
+              "tag": "markdown",
+              "content": "<font color='grey'>小王 已批准</font>",
+              "text_size": "notation"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "ask": {
+    "userId": "owner",
+    "kind": "approval",
+    "question": "示例商城发布\n\n发布退款改造的示例版本\n\n```\nacmectl deploy --env test\nacmectl restart\n```\n\n目录：/srv/project-a、不限\n\n可以批准：小王、主人（卡片发在群里，一次批准这 2 条命令，每条只放行一次）",
+    "options": [
+      {
+        "label": "批准"
+      }
+    ],
+    "status": "answered",
+    "approved": true,
+    "answeredBy": "xiaowang"
+  }
+}

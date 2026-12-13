@@ -1,0 +1,103 @@
+{
+  "patched": [
+    {
+      "message_id": "om_card1",
+      "content": {
+        "schema": "2.0",
+        "config": {
+          "update_multi": true,
+          "width_mode": "default"
+        },
+        "header": {
+          "title": {
+            "tag": "plain_text",
+            "content": "命令审批"
+          },
+          "template": "green"
+        },
+        "body": {
+          "elements": [
+            {
+              "tag": "markdown",
+              "content": "```\nacmectl deploy --env test\n```"
+            },
+            {
+              "tag": "column_set",
+              "flex_mode": "bisect",
+              "background_style": "grey-50",
+              "horizontal_spacing": "12px",
+              "columns": [
+                {
+                  "tag": "column",
+                  "width": "weighted",
+                  "weight": 1,
+                  "padding": "8px 12px 8px 12px",
+                  "elements": [
+                    {
+                      "tag": "markdown",
+                      "content": "<font color='grey'>目录</font>\n**/srv/project-a**"
+                    }
+                  ]
+                },
+                {
+                  "tag": "column",
+                  "width": "weighted",
+                  "weight": 1,
+                  "padding": "8px 12px 8px 12px",
+                  "elements": [
+                    {
+                      "tag": "markdown",
+                      "content": "<font color='grey'>规则</font>\n**第 1 条（acmectl）**"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "tag": "markdown",
+              "content": "**发起**：示例任务 · agent · 规则「值班规则」"
+            },
+            {
+              "tag": "markdown",
+              "content": "**原因（Agent 填写）**：上线示例改动"
+            },
+            {
+              "tag": "markdown",
+              "content": "**这条命令会改什么**：发布前要批准"
+            },
+            {
+              "tag": "markdown",
+              "content": "<font color='grey'>审批人：本人（规则指定的审批人）</font>",
+              "text_size": "notation"
+            },
+            {
+              "tag": "markdown",
+              "content": "<font color='grey'>主人 已批准：只这一次</font>",
+              "text_size": "notation"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "ask": {
+    "userId": "owner",
+    "kind": "approval",
+    "question": "Agent 要执行受保护的命令：\n\n```\nacmectl deploy --env test\n```\n\n目录：/srv/project-a\n\n原因（Agent 填写）：上线示例改动\n\n规则说明：发布前要批准\n\n审批人：本人（规则指定的审批人）",
+    "options": [
+      {
+        "label": "只这一次"
+      },
+      {
+        "label": "这次运行里的同类操作"
+      },
+      {
+        "label": "以后按这条规则放行"
+      }
+    ],
+    "status": "answered",
+    "approved": true,
+    "answeredBy": "owner"
+  },
+  "row": "done"
+}
