@@ -54,11 +54,11 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); setLarkClient(null); app.db.close(); });
 
-/** Ask ids, run ids and thread ids are random; the card's own message ids are counted. */
+/** Ask, run, thread and interaction ids are random; the card's own message ids are counted. */
 function stable(value: unknown, idsInOrder: string[]) {
   let text = JSON.stringify(value);
   idsInOrder.forEach((id, i) => { text = text.split(id).join(`<id${i + 1}>`); });
-  return JSON.parse(text);
+  return JSON.parse(text.replace(/ci0[0-9a-z]{15,}/g, "<interaction>"));
 }
 
 it.each([
