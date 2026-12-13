@@ -87,7 +87,8 @@ api.credential({
       resource: [{ match: { subcommand: ["db", "query"] }, key: "db:{option.instance}" }], // 这次调用碰的是哪个资源
       outcome?(call, ctx) { … },   // 可选，插件自己的代码判断这次执行为什么失败，见“命令结果识别”；和 outcomes 都有答案时以它为准
       outcomes: {                   // 可选，旧的快捷写法；按顺序匹配，都不中时：退出码非 0、报错 JSON 的错误说明（error / error.message、带失败标记的 message 等）写着 permission denied、access denied、forbidden、无权限之类的，宿主也认成 denied（不看命令输出的数据，401 / unauthorized 不算），其余由 Agent 读输出后报告（见“命令结果识别”）
-        unauthenticated: [{ json: "$.code", equals: "AUTH_REQUIRED" }],
+        unauthenticated: [{ json: "$.code", equals: "AUTH_REQUIRED" },
+          { json: "$.code", equals: "SESSION_REQUIRED", credential: "session" }],  // credential：缺的是本插件的另一个凭据（它的 id），见下文“缺的是另一种登录”
         expired: [{ json: "$.details.status", equals: "refresh_failed" }],
         denied: [{ json: "$.status_code", equals: 403 }, { json: "$.permission_url", present: true }],  // present：字段有非空值就算命中；{ json, contains: "…" }：字符串字段里含这段文字就算（报错文案带变化内容时用）
         applyUrl: "$.details.apply_urls[0]",   // 申请链接在哪个字段；不同报错放在不同字段时写成数组，取第一个有链接的（最多 8 个）
@@ -227,6 +228,7 @@ api.credential({
 
 - **插件自己的代码（`outcome`，2026-12-04）**：命令登记里可选的函数，和 `judge` / `readOnlyCall` 一样在 omem 进程里运行（3 秒，出错、超时或返回值无效都算“没意见”），上下文是跑这次命令的那份登录。每次执行结束都调用一次（`call` 带 `argv`、`cwd`、退出码、输出末尾、`holder`、`member`），返回 `{ reason: "denied" | "expired" | "unauthenticated" | "failed" | "ok", applyUrl?, resource?, why? }` 或 `null`。纯文字、跨行的 JSON、链接放在哪都由插件自己读。`ok` 表示成功（退出码非 0 也算），`failed` 表示别的失败。
 - **声明的 outcomes（旧的快捷写法）**：插件没有 `outcome` 或它没意见时才看。失败输出先按一个 JSON 对象读取，包含日志时逐行取最后一个能解析的对象；没有整行 JSON 时，再取最后一行里夹在文字中的对象（`错误: {…} (errno=401)`）。之后按声明顺序读取 JSON 字段，再看通用的拒绝说明。两样都有答案时以 `outcome` 为准。
+- **缺的是另一种登录（2026-12-13）**：有的工具部分功能要第二次登录（例如网页终端要单独的浏览器会话），这时命令报的“没登录”和提供这条命令的凭据无关。`unauthenticated` / `expired` 下的规则可写 `credential: "<本插件另一个凭据的 id>"`，`outcome` 的返回值同样可带 `credential`；宿主（带 `supportsOutcomeCredential` 标记的版本）就把那个凭据标成过期、替这个人发起它的登录、发链接、等授权完接着做，提供命令的凭据不动。成员兜底时提醒和说明里写的也是那个凭据。id 认不出时退回提供命令的凭据；`denied` 下不能写。
 - **Agent 的报告（通用路径）**：都没认出时，交回的输出末尾带一行 `[omem]`（每轮每个程序一次），说明输出若是没登录、过期、没权限、被沙箱挡住或找不到程序，可以调 `report_command_trouble`（`commands` 组，入口 `src/kernel/agent/commands/command-trouble.ts`）。凭据命令的报告先交给插件的 `outcome`（带 `reported: { kind, applyUrl?, resource?, why }`）：插件说 `failed` / `ok` 时宿主不按报告处理，把插件的说法告诉 Agent；插件给出没登录、过期、没权限时按插件的（可以改判、换链接或资源）；插件没意见时按 Agent 的。
 
 **认不出时只读命令怎么办**
