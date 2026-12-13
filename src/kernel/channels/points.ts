@@ -41,14 +41,21 @@ export type GuestPolicy = {
   answersGroupAsk(app: App, userId: string | null): boolean;
 };
 
+export type GuestIdentity = {
+  channel: string;
+  userOf(app: App, senderId: string | undefined, bot: string | undefined): string | null;
+};
+
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
     runFeedback: RunFeedback;
     citationPositions: CitationPositions;
     guestPolicy: GuestPolicy;
+    guestIdentity?: GuestIdentity;
   }
 }
 
 export const runFeedbackHandlers = (): RunFeedback[] => extensions("runFeedback");
 export const citationPositionHandlers = (): CitationPositions[] => extensions("citationPositions");
 export const guestPolicyHandlers = (): GuestPolicy[] => extensions("guestPolicy");
+export const guestIdentityOf = (channel: string) => extensions("guestIdentity").find(handler => handler?.channel === channel);
