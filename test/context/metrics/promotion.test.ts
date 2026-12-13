@@ -1,0 +1,331 @@
+import { setImmediate } from "node:timers/promises";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { testApp } from "../../helpers.ts";
+import Fastify from "fastify";
+import { all, run } from "../../../src/core/db.ts";
+import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { setVisibility, sourceVisible } from "../../../src/kernel/identity/visibility.ts";
+import { getAsk } from "../../../src/kernel/asks/asks.ts";
+import { openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
+import { readProposal } from "../../../src/kernel/proposals/repository.ts";
+import { findProposalKind } from "../../../src/kernel/proposals/registry.ts";
+import { decideProposal, readProposalDetail, submitDraft, submitProposal } from "../../../src/kernel/proposals/service.ts";
+import type { Proposal } from "../../../src/kernel/proposals/types.ts";
+import { metricPromotionProposalKind as kind } from "../../../src/context/metrics/proposals/provider.ts";
+import { registerMetricRoutes } from "../../../src/context/metrics/http.ts";
+import { remember } from "../../../src/context/memory/store.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
+import { listDefinitions, matchingDefinitions } from "../../../src/context/metrics/definitions.ts";
+import { deleteSource, getSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
+import { replaceWorkFile, undoWorkFile, workGuard, writeWorkFile } from "../../../src/context/sources/work.ts";
+
+const apps: ReturnType<typeof testApp>[] = [];
+beforeEach(async () => { await setImmediate(); });
+afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db.close(); });
+const path = "数据/口径/示例系统/订单.md";
+const body = "# 订单\n\n- 系统：示例系统\n- 种类：表\n- 别名：db.orders、下单\n- 最近确认：2026-12-13\n\n## 字段和取值\norder_id：订单号。\n\n## 怎么查\nis_test = 0。";
+function workSetup() {
+  const app = testApp(); apps.push(app);
+  createSpace(app, { id: "project-a", name: "项目 A" });
+  return app;
+}
+
+it("查重边界按对象和别名归一化，一次返回全部撞名目标", () => {
+  const app = workSetup();
+  const a = writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  const b = writeWorkFile(app, { spaceId: "project-a", path: "数据/口径/示例系统/客户.md", text: "# 客户\n- 别名：users" });
+  expect(matchingDefinitions(app, "project-a", ["ORDERS", "schema.users"]).map(d => d.id)).toEqual(expect.arrayContaining([a.id, b.id]));
+  expect(matchingDefinitions(app, "project-a", ["下单"])[0].id).toBe(a.id);
+});
+
+it("带守卫替换只写确认版本，目标改动或新占路径返回 409", () => {
+  const app = workSetup();
+  const result = replaceWorkFile(app, { spaceId: "project-a", path, text: body, expected: null });
+  const expected = workGuard(app, result.id);
+  expect(() => replaceWorkFile(app, { spaceId: "project-a", path, text: body, expected: null })).toThrow(/已变化/);
+  writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n新字段。` });
+  expect(() => replaceWorkFile(app, { spaceId: "project-a", path, text: body, expected })).toThrow(/正文已变化/);
+  expect(sourceText(app, result.id)).toContain("新字段");
+});
+
+it("受限撤销恢复合入前全文或删除新文件，重写回相同正文也拒绝撤销", () => {
+  const app = workSetup();
+  const result = writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  const before = { title: getSource(app, result.id).title, text: body };
+  replaceWorkFile(app, { spaceId: "project-a", path, text: `${body}\n新字段。`, expected: workGuard(app, result.id) });
+  undoWorkFile(app, { spaceId: "project-a", path, before, expected: workGuard(app, result.id) });
+  expect(sourceText(app, result.id)).toBe(body);
+  const expected = workGuard(app, result.id);
+  writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n别人改动。` });
+  writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  expect(() => undoWorkFile(app, { spaceId: "project-a", path, before: null, expected })).toThrow(/已被修改/);
+  undoWorkFile(app, { spaceId: "project-a", path, before: null, expected: workGuard(app, result.id) });
+  expect(getSource(app, result.id).deletedAt).not.toBeNull();
+});
+
+const caller = (userId: string) => ({ userId, runId: null });
+function setup() {
+  const app = workSetup();
+  for (const [id, name] of [["writer", "小王"], ["lead", "小林"], ["reader", "小陈"], ["other", "小周"]]) createUser(app, { id, name });
+  addMember(app, "project-a", "writer", "reader");
+  addMember(app, "project-a", "lead", "manager");
+  addMember(app, "project-a", "reader", "reader");
+  const source = writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${body}\n\n## 私人查询过程\n私稿：个人安排和私有事项。`,
+    expires: "30d", links: { item: "private-item", rule: "private-rule" }, runId: "private-run" });
+  const input = { source: `src:${source.id}`, to: { level: "space" as const, spaceId: "project-a" },
+    content: { path, text: body, sourceRefs: [] as string[], excerpt: { start: 0, end: body.length } } };
+  const offer = () => submitProposal(app, caller("writer"), { kind: kind.id, input });
+  return { app, source, input, offer };
+}
+const adopt = (app: ReturnType<typeof testApp>, p: Proposal, userId = "lead") =>
+  decideProposal(app, caller(userId), p.ref, { action: "adopt", version: p.version });
+const undo = (app: ReturnType<typeof testApp>, p: Proposal) =>
+  decideProposal(app, caller("lead"), p.ref, { action: "undo", version: p.version });
+function context(app: ReturnType<typeof testApp>, userId: string): ToolContext {
+  return { app, userId, runId: null, spaceId: "project-a", spaces: null, actor: "agent",
+    tools: new Set(["propose_promotion", "read_proposal", "read_source"]) };
+}
+const sources = (app: ReturnType<typeof testApp>) => all(app.db, "select * from sources order by id");
+
+it("成员从工具提出、管理者采纳、数据页列出新口径，源原样留存且团队读不到私人源", async () => {
+  const { app, source, input } = setup(), before = getSource(app, source.id), original = sourceText(app, source.id);
+  expect(findProposalKind(kind.id)).toBe(kind);
+  expect(kind.commit).toBeUndefined();
+  expect(kind.promotions).toEqual([{ from: "personal", to: "space" }]);
+  expect(listDefinitions(app, ["project-a"])).toEqual([]);
+  const offered = await callTool(context(app, "writer"), "propose_promotion", { kind: kind.id, ...input });
+  expect(offered.isError).toBe(false);
+  const p = JSON.parse(offered.text) as Proposal;
+  expect(p.decision).toEqual({ action: "space.manage", spaceId: "project-a" });
+  const detail = await callTool(context(app, "lead"), "read_proposal", p.ref);
+  expect(detail.isError).toBe(false);
+  expect(detail.text).not.toMatch(/私稿|私人查询过程|private-item|private-rule|private-run/);
+  const result = await adopt(app, p), id = result.resultRefs[0].slice(4);
+  expect(result.state).toBe("applied");
+  expect(id).not.toBe(source.id);
+  expect(listDefinitions(app, ["project-a"])).toEqual([expect.objectContaining({ id, object: "订单", system: "示例系统", lastConfirmed: "2026-12-13" })]);
+  const server = Fastify();
+  registerMetricRoutes(server, app, () => "reader");
+  try {
+    const response = await server.inject({ method: "GET", url: "/api/metrics/files" });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual([expect.objectContaining({ id, kind: "definition", spaceId: "project-a" })]);
+  } finally { await server.close(); }
+  expect(sourceText(app, id)).toBe(body);
+  expect(getSource(app, id).meta).toMatchObject({ expiresAt: null, links: {}, runId: null, process: false });
+  expect(getSource(app, source.id)).toEqual(before);
+  expect(sourceText(app, source.id)).toBe(original);
+  expect(sourceVisible(app, "reader", source.id)).toBe(false);
+  expect(sourceVisible(app, "reader", id)).toBe(true);
+  expect((await callTool(context(app, "reader"), "read_source", { source: `src:${source.id}` })).isError).toBe(true);
+  expect((await callTool(context(app, "reader"), "read_source", { source: `src:${id}` })).text).toContain("is_test = 0");
+  expect((await callTool(context(app, "writer"), "read_source", { source: `src:${source.id}` })).text).toContain("私稿");
+  expect(result.evidence.published).toEqual([{ ref: `src:${source.id}`, version: expect.any(String), text: body }]);
+});
+
+it.each(["对象", "别名", "文件名"])("目标按%s撞名时只合入现有一份，误提新路径被拒绝", async match => {
+  const { app, source, input } = setup();
+  const targetPath = match === "文件名" ? "数据/口径/示例系统/orders.md" : "数据/口径/示例系统/团队订单.md";
+  const oldText = match === "对象" ? "# 订单\n- 系统：示例系统\n旧字段。" : "# 团队订单\n- 别名：schema.ORDERS\n旧字段。";
+  const old = writeWorkFile(app, { spaceId: "project-a", path: targetPath, text: oldText });
+  const original = sourceText(app, source.id);
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id, input })).rejects.toMatchObject({ status: 409 });
+  const p = await submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: { ...input.content, path: targetPath } } });
+  expect((await kind.preview(app, p))[0].before).toBe(oldText);
+  const result = await adopt(app, p);
+  expect(result.resultRefs).toEqual([`src:${old.id}`]);
+  expect(listDefinitions(app, ["project-a"])).toHaveLength(1);
+  expect(sourceText(app, old.id)).toBe(body);
+  await undo(app, result);
+  expect(sourceText(app, old.id)).toBe(oldText);
+  expect(sourceText(app, source.id)).toBe(original);
+});
+
+it("多个对象别名撞上不同目标时要求先整理，不任选一份覆盖", async () => {
+  const { app, input } = setup();
+  writeWorkFile(app, { spaceId: "project-a", path: "数据/口径/示例系统/orders.md", text: "# 订单\n- 别名：orders" });
+  writeWorkFile(app, { spaceId: "project-a", path: "数据/口径/示例系统/customers.md", text: "# 客户\n- 别名：customers" });
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, text: body.replace("db.orders、下单", "db.orders、customers") } } })).rejects.toMatchObject({ status: 409 });
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+});
+
+it("目标已有相同正文仍可采纳和撤销，沿用工作文件不重复写入的行为", async () => {
+  const { app, offer } = setup();
+  const old = writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  const result = await adopt(app, await offer());
+  expect(result.resultRefs).toEqual([`src:${old.id}`]);
+  expect((await undo(app, result)).state).toBe("withdrawn");
+  expect(sourceText(app, old.id)).toBe(body);
+});
+
+it("受限的目标同对象口径不放进提议公开预览", async () => {
+  const { app, offer } = setup();
+  const old = writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  setVisibility(app, old.id, "restricted", ["lead"]);
+  await expect(offer()).rejects.toMatchObject({ status: 422 });
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+});
+
+it.each(["改正文", "删除"])("源%s后采纳返回 409，源目标提议与提问都不写", async action => {
+  const { app, source, offer } = setup(), p = await offer(), ask = openProposalAsk(app, p.ref)!;
+  if (action === "删除") deleteSource(app, source.id);
+  else writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${body}\n源新版本。` });
+  const before = sources(app), record = readProposal(app.db, p.ref);
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
+  expect(sources(app)).toEqual(before);
+  expect(readProposal(app.db, p.ref)).toEqual(record);
+  expect(getAsk(app, ask.id).status).toBe("pending");
+});
+
+it.each([false, true])("提出后修改源正文再恢复原文，采纳返回 409，目标和待决定记录不变（合入=%s）", async merge => {
+  const { app, source, offer } = setup(), original = sourceText(app, source.id), guard = workGuard(app, source.id);
+  if (merge) writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n旧字段。` });
+  const p = await offer(), ask = openProposalAsk(app, p.ref)!;
+  writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${original}\n源新版本。` });
+  writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: original });
+  expect(workGuard(app, source.id)).toEqual({ ...guard, writes: guard.writes + 2 });
+  const before = sources(app), record = readProposal(app.db, p.ref), pending = getAsk(app, ask.id);
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
+  expect(sources(app)).toEqual(before);
+  expect(readProposal(app.db, p.ref)).toEqual(record);
+  expect(getAsk(app, ask.id)).toEqual(pending);
+});
+
+it.each(["改正文", "改后恢复原文", "删除", "采纳前新建同对象"])("目标%s后采纳返回 409，目标和待决定记录保留", async action => {
+  const { app, offer } = setup();
+  const old = action === "采纳前新建同对象" ? null : writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  const p = await offer(), ask = openProposalAsk(app, p.ref)!;
+  if (action === "删除") deleteSource(app, old!.id);
+  else writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n目标新版本。` });
+  if (action === "改后恢复原文") writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  const before = sources(app), record = readProposal(app.db, p.ref);
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
+  expect(sources(app)).toEqual(before);
+  expect(readProposal(app.db, p.ref)).toEqual(record);
+  expect(getAsk(app, ask.id).status).toBe("pending");
+});
+
+it.each([false, true])("新建或合入后撤销只影响目标，采纳后被修改则拒绝（合入=%s）", async merge => {
+  const { app, source, offer } = setup(), original = sourceText(app, source.id);
+  if (merge) writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n旧字段。` });
+  const result = await adopt(app, await offer()), id = result.resultRefs[0].slice(4);
+  writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n后来新增字段。` });
+  const before = sources(app);
+  await expect(undo(app, result)).rejects.toMatchObject({ status: 409 });
+  expect(sources(app)).toEqual(before);
+  expect(sourceText(app, source.id)).toBe(original);
+  expect(readProposal(app.db, result.ref)?.state).toBe("applied");
+});
+
+it("撤销新建成果删除目标口径，源后续改动保留", async () => {
+  const { app, source, offer } = setup(), result = await adopt(app, await offer()), id = result.resultRefs[0].slice(4);
+  writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${body}\n新的私人内容。` });
+  const before = getSource(app, source.id), text = sourceText(app, source.id);
+  expect((await undo(app, result)).state).toBe("withdrawn");
+  expect(listDefinitions(app, ["project-a"])).toEqual([]);
+  expect(getSource(app, id).deletedAt).not.toBeNull();
+  expect(getSource(app, source.id)).toEqual(before);
+  expect(sourceText(app, source.id)).toBe(text);
+});
+
+it("公开摘录由提供方逐字抽取，拒绝越界和伪造；草稿先只给来源主人", async () => {
+  const { app, source, input } = setup();
+  for (const excerpt of [{ start: 0, end: 99999 }, { start: 5, end: 2 }, { start: 0, end: 5, text: "伪造" }])
+    await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: { ...input.content, excerpt } } })).rejects.toThrow();
+  for (const extra of [{ sourceVersion: "伪造" }, { published: [{ text: "伪造" }] }, { expires: "30d" }, { links: { item: "private-item" } }])
+    await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: { ...input.content, ...extra } } })).rejects.toThrow();
+  const draft = await submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: { ...input.content, draft: true } } });
+  expect((await kind.list(app, { limit: 10 }, caller("lead"))).entries).toEqual([]);
+  await expect(readProposalDetail(app, caller("lead"), draft.ref)).rejects.toMatchObject({ status: 404 });
+  expect(JSON.stringify(await readProposalDetail(app, caller("writer"), draft.ref))).not.toContain("私稿");
+  const p = await submitDraft(app, caller("writer"), draft.ref, { version: draft.version });
+  expect(p.evidence.published?.[0].text).toBe(sourceText(app, source.id).slice(0, body.length));
+  expect((await kind.read(app, p.ref.id, caller("lead"))).diff).toEqual([{ label: "团队口径", before: null, after: body }]);
+});
+
+it("公开摘录被篡改时采纳返回 409，目标保持空", async () => {
+  const { app, offer } = setup(), p = await offer();
+  run(app.db, "update proposals set evidence=? where id=?", JSON.stringify({ refs: [], published: [{ ref: "src:fake", version: "fake", text: "伪造" }] }), p.ref.id);
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
+  expect(listDefinitions(app, ["project-a"])).toEqual([]);
+});
+
+it("引用只放目标公开 src 和共享 mem，私人及受限依据和正文引用被拒绝", async () => {
+  const { app, input, source } = setup();
+  const publicSource = upsertSource(app, { spaceId: "project-a", kind: "note", uri: "note:public", title: "公开依据", text: "订单口径。" });
+  const publicMemory = remember(app, { spaceId: "project-a", kind: "agreement", subject: "订单口径", content: "团队订单排除测试账号。", createdBy: "user" });
+  const privateMemory = remember(app, { spaceId: "project-a", kind: "fact", subject: "私稿", content: "个人安排。", userId: "writer", createdBy: "user" });
+  const restricted = upsertSource(app, { spaceId: "project-a", kind: "note", uri: "note:restricted", title: "受限", text: "受限口径。" });
+  setVisibility(app, restricted.id, "restricted", ["writer"]);
+  for (const ref of [`src:${source.id}`, `src:${restricted.id}`, `mem:${privateMemory.id}`, "msg:private", "[[private:page]]"])
+    for (const inline of [false, true])
+      await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: {
+        ...input.content, text: inline ? `${body}\n依据：${ref}` : body, sourceRefs: inline ? [] : [ref] } } })).rejects.toMatchObject({ status: 422 });
+  const refs = [`src:${publicSource.id}#L1-L1`, `mem:${publicMemory.id}`];
+  const p = await submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: {
+    ...input.content, sourceRefs: refs, text: `${body}\n依据：${refs.join("、")}` } } });
+  expect((await adopt(app, p)).evidence.refs).toEqual(refs);
+});
+
+it("公开依据在待决定期间变为受限时再次校验并拒绝采纳", async () => {
+  const { app, input } = setup();
+  const evidence = upsertSource(app, { spaceId: "project-a", kind: "note", uri: "note:public", title: "口径依据", text: "公开口径。" });
+  const p = await submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: { ...input.content, sourceRefs: [`src:${evidence.id}`] } } });
+  setVisibility(app, evidence.id, "restricted", ["writer"]);
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 422 });
+  expect(listDefinitions(app, ["project-a"])).toEqual([]);
+});
+
+it.each(["lark-access", "按来源权限过滤"])("%s 依据即使提出者可读，也不扩大团队读取权", async access => {
+  const { app, input } = setup();
+  if (access === "按来源权限过滤") updateSpace(app, "project-a", { settings: { larkAccess: true } });
+  const evidence = upsertSource(app, { spaceId: "project-a", kind: "doc", uri: "https://tenant.larkoffice.com/docx/definition-evidence",
+    title: "口径依据", text: "订单口径。", meta: { documentId: "definition-evidence" } });
+  if (access === "lark-access") setVisibility(app, evidence.id, "lark-access");
+  run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,1,?)", evidence.id, "writer", new Date().toISOString());
+  expect(sourceVisible(app, "writer", evidence.id)).toBe(true);
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, sourceRefs: [`src:${evidence.id}`] } } })).rejects.toMatchObject({ status: 422 });
+});
+
+it("按来源权限过滤的空间仍可用本地导入的公开材料作为依据", async () => {
+  const { app, input } = setup();
+  updateSpace(app, "project-a", { settings: { larkAccess: true } });
+  const evidence = upsertSource(app, { spaceId: "project-a", kind: "doc", uri: "import:definition.pdf", title: "口径依据",
+    text: "订单口径。", meta: { original: "definition.pdf" } });
+  const p = await submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, sourceRefs: [`src:${evidence.id}`] } } });
+  expect((await adopt(app, p)).evidence.refs).toEqual([`src:${evidence.id}`]);
+});
+
+it("只有目标管理者能决定，拒绝和撤回不写源目标，失权后拒绝采纳和撤销", async () => {
+  const { app, offer } = setup(), p = await offer(), before = sources(app);
+  await expect(adopt(app, p, "writer")).rejects.toMatchObject({ status: 403 });
+  await expect(adopt(app, p, "reader")).rejects.toMatchObject({ status: 404 });
+  expect((await decideProposal(app, caller("lead"), p.ref, { action: "reject", version: p.version })).state).toBe("rejected");
+  const second = await offer();
+  expect((await decideProposal(app, caller("writer"), second.ref, { action: "withdraw", version: second.version })).state).toBe("withdrawn");
+  expect(sources(app)).toEqual(before);
+  const result = await adopt(app, await offer());
+  await expect(decideProposal(app, caller("writer"), result.ref, { action: "undo", version: result.version })).rejects.toMatchObject({ status: 403 });
+  removeMember(app, "project-a", "lead");
+  await expect(undo(app, result)).rejects.toMatchObject({ status: 403 });
+  const pending = await offer();
+  await expect(adopt(app, pending)).rejects.toMatchObject({ status: 404 });
+});
+
+it("只接受本人的个人口径到可读团队空间，不接受其他源或全库目标", async () => {
+  const { app, input, source } = setup();
+  await expect(submitProposal(app, caller("other"), { kind: kind.id, input })).rejects.toMatchObject({ status: 403 });
+  const team = writeWorkFile(app, { spaceId: "project-a", path, text: body });
+  const ordinary = writeWorkFile(app, { spaceId: personalSpaceId("writer"), path: "报告/订单.md", text: body });
+  for (const id of [team.id, ordinary.id]) await expect(submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, source: `src:${id}` } })).rejects.toThrow();
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, to: { level: "space", spaceId: getSource(app, source.id).spaceId } } })).rejects.toMatchObject({ status: 400 });
+  createSpace(app, { id: "project-b", name: "项目 B" });
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, to: { level: "space", spaceId: "project-b" } } })).rejects.toMatchObject({ status: 403 });
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, to: { level: "library" } } })).rejects.toThrow();
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+});
