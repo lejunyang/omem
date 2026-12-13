@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { all, migrations, one, openDb, run } from "../../../src/core/db.ts";
+import { v282 } from "../../../src/kernel/db/migrations/0282.ts";
 import { testApp, pgMode } from "../../helpers.ts";
 import { loadConfig } from "../../../src/core/config.ts";
 import { App } from "../../../src/core/app.ts";
@@ -156,20 +157,23 @@ it.each([1, 2, 3, 4, 7, 200])("两路原表加新表按时间、kind、id 稳定
   } finally { app.db.close(); }
 });
 
+// The version that added the proposals table; later core migrations are not part of this upgrade.
+const PROPOSALS = migrations.indexOf(v282[0]) + 1;
+
 it("SQLite 从上一版升级，只新增提议表和索引，旧表及数据原样保留", () => {
   const path = join(home(), "old.sqlite");
-  const old = openDb(path, { through: migrations.length - 1 });
+  const old = openDb(path, { through: PROPOSALS - 1 });
   run(old, "insert into kv(key,value) values('proposal-fixture','kept')");
   const before = all(old, "select type,name,tbl_name,sql from sqlite_schema order by type,name");
   old.close();
-  const upgraded = openDb(path);
+  const upgraded = openDb(path, { through: PROPOSALS });
   try {
     expect(all(upgraded, "select type,name,tbl_name,sql from sqlite_schema where tbl_name <> 'proposals' order by type,name")).toEqual(before);
     expect(one(upgraded, "select value from kv where key='proposal-fixture'")).toEqual({ value: "kept" });
     expect(all(upgraded, "select * from proposals")).toEqual([]);
-    expect(one(upgraded, "pragma user_version")).toEqual({ user_version: migrations.length });
+    expect(one(upgraded, "pragma user_version")).toEqual({ user_version: PROPOSALS });
   } finally { upgraded.close(); }
-  const reopened = openDb(path);
+  const reopened = openDb(path, { through: PROPOSALS });
   try { expect(all(reopened, "select * from proposals")).toEqual([]); } finally { reopened.close(); }
 });
 
@@ -184,13 +188,15 @@ describe.skipIf(!pgMode)("PostgreSQL 生成脚本", () => {
       and a.attnum > 0 and not a.attisdropped order by c.relname,a.attnum`;
     try {
       expect(initSchema(driver, "ts_rank")).toEqual({ version: migrations.length });
-      driver.nativeScript(`drop table proposals; update omem_schema_version set version=${migrations.length - 1};`);
+      driver.nativeScript(`drop table proposals; update omem_schema_version set version=${PROPOSALS - 1};`);
       driver.native("insert into kv(key,value) values('proposal-fixture','kept')");
       const before = driver.native(catalogue);
       expect(() => App.open(target)).toThrow(/结构版本/);
-      expect(migrateSchema(driver)).toEqual({ from: migrations.length - 1, to: migrations.length, applied: [migrations.length] });
+      expect(migrateSchema(driver, { required: PROPOSALS })).toEqual({ from: PROPOSALS - 1, to: PROPOSALS, applied: [PROPOSALS] });
       expect(driver.native(catalogue)).toEqual(before);
       expect(driver.native("select value from kv where key='proposal-fixture'")).toEqual([{ value: "kept" }]);
+      // Tables of later versions came with the baseline and were never dropped.
+      driver.nativeScript(`update omem_schema_version set version=${migrations.length};`);
       const app = App.open(target);
       try { expect(all(app.db, "select * from proposals")).toEqual([]); } finally { app.db.close(); }
       expect(migrateSchema(driver).applied).toEqual([]);

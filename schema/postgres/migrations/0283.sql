@@ -6,4 +6,4 @@ create table "source_entries" ("id" text,"space_id" text not null,"source_id" te
 
 -- 索引
 CREATE INDEX source_entries_space on source_entries(space_id,created_at);
-CREATE UNIQUE INDEX source_entries_live on source_entries(source_id,space_id) where revoked_at is null;
+CREATE INDEX source_entries_source on source_entries(source_id,space_id);
