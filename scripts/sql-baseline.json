@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 704,
+      "count": 705,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -126,6 +126,7 @@
         "src/adapters/channels/lark/meetings/join.ts": 1,
         "src/adapters/channels/lark/messages/lark-mentions.ts": 3,
         "src/adapters/channels/lark/messages/lark-messages.ts": 2,
+        "src/adapters/channels/lark/module/start.ts": 1,
         "src/adapters/channels/lark/tools/administration.ts": 1,
         "src/adapters/channels/lark/tools/documents.ts": 1,
         "src/adapters/channels/lark/tools/sending.ts": 2,
