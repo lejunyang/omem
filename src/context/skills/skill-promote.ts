@@ -4,7 +4,8 @@ import { one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { accessibleSpaces, activeUser, listUsers, nameForOthers, OWNER, personalSpaceId, userName } from "../../core/users.ts";
 import { json, zonedParts } from "../../core/util.ts";
-import { listPersonalSkills } from "./personal-skills.ts";
+import { listPersonalSkills, mayOwnSkills } from "./personal-skills.ts";
+import { recordDiscovery } from "../../kernel/proposals/service.ts";
 import { GROUP_ID, loadSkillGroups, skillEnabled } from "./skill-groups.ts";
 import { skillTextVectors } from "./skill-suggest.ts";
 import { listSkills, skillsOutsideScope } from "../../kernel/agent/prompt/specs.ts";
@@ -196,6 +197,10 @@ export async function promoteTick(app: App): Promise<PromoteHint[]> {
   for (const hint of hints) {
     const { key, ...notice } = noticeOf(app, hint);
     if (kv(app, key)) continue;
+    if (hint.kind === "used" && mayOwnSkills(app, hint.userId)) {
+      await recordDiscovery(app, { kind: "skill.hint", ownerId: hint.userId,
+        input: { name: hint.name, runs: hint.runs, days: app.config.agents.skillPromote.usedDays } });
+    }
     const n = notify(app, { ...notice, urgency: "later" });
     setKv(app, key, n.at);
     sent.push(hint);
