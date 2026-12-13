@@ -81,8 +81,10 @@ export function codeChainFor(app: App, run: Run): CodeChain | null {
   const prev = parent.output ? (JSON.parse(parent.output) as { codeChain?: CodeChain }).codeChain : undefined;
   if (!conversationId && !prev) return null;
   if (runUser(app, run.id) !== runUser(app, run.parentId)) return separateChain(app, run);
+  // The parent may carry no conversation of its own and only the chain (a delegation started after a push, on
+  // the delegation it follows): the chain's conversation is the one to look at then.
   const larkKey = prev?.larkKey ?? (() => {
-    const t = getThread(app, conversationId ?? "");
+    const t = getThread(app, conversationId ?? prev!.conversationId);
     return t?.channel === "lark" || t?.channel.startsWith("lark:") ? (t.settings.lastTopicId && t.key ? `${t.key.split("#")[0]}#${t.settings.lastTopicId}` : t.key ?? null) : null;
   })();
   const chain: CodeChain = {

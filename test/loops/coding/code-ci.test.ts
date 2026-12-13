@@ -10,6 +10,8 @@ import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { afterWorkCompleted, checkWatch, getWatch, tickCiWatches, watchPush, watchesOfRoot } from "../../../src/loops/coding/checks/code-ci.ts";
 import { actCodeGit, readCodeGit } from "../../../src/loops/coding/branch/code-git.ts";
 import { listTasks, setWorkState } from "../../../src/loops/coding/tasks/code-tasks.ts";
+import { codeChainFor } from "../../../src/loops/coding/tasks/code-chain.ts";
+import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { createRun, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { all, one, run } from "../../../src/core/db.ts";
@@ -167,6 +169,11 @@ describe("推送后盯 CI", () => {
     expect(follow[0].title).toBe("修 CI：退款金额");
     expect(follow[0].input).toMatchObject({ ciLineage: w.lineage, repos: ["shop"], fromBranches: { shop: "feat/x" }, reviewTier: "完整", checkCommand: "npm test" });
     expect(String(follow[0].input.task)).toContain("这是「退款金额」推送后的 CI 修复，接着那个分支做");
+    // The delegation it follows was handed over in a web conversation: its chain has a conversation and no Feishu key,
+    // and its own input has no conversation. The follow-on takes the chain's conversation instead of failing to start.
+    const thread = createThread(app, { channel: "web", spaceId: "shop", userId: OWNER });
+    setRunOutput(app, r.id, { ...getRun(app, r.id).output, codeChain: { askRunId: r.id, conversationId: thread.id, larkKey: null, larkMessageId: null, round: 1, rounds: [r.id], lastCodeRunId: r.id, awaitingUser: false } });
+    expect(codeChainFor(app, follow[0])).toMatchObject({ conversationId: thread.id, larkKey: null, rounds: [follow[0].id] });
     expect(runEvents(app, r.id).some((e) => JSON.stringify(e.data).includes(`修复交办 ${follow[0].id}`))).toBe(true);
 
     const [again] = await watchPush(app, { userId: OWNER, runId: follow[0].id, pushed: [{ space: "shop", branch: "feat/x", head: sha("b") }] });
