@@ -256,13 +256,15 @@ async function sent(app: App, payload: DraftPayload, m: MentionInfo, text: strin
  */
 function waiting(app: App, since: string): OpenDraft[] {
   type Row = { id: string; message_id: string | null; run_id: string; payload: string; ask_id: string | null; at: string };
-  // Waiting questions of the last days (asks_pending), the drafts among them by their handler.
-  const asked = all<{ id: string; created_at: string }>(app.db, "select id, created_at from asks where status = 'pending' and created_at > ? and context like ? order by created_at limit 50", since, `%"handler":"${DRAFT_HANDLER}"%`)
-    .flatMap((a) => {
-      const c = cardOf(app, a.id);
-      const row = c?.status === "open" ? one<Omit<Row, "ask_id" | "at">>(app.db, "select id, message_id, run_id, payload from card_interactions where id = ? and run_id is not null", c.id) : undefined;
-      return row ? [{ ...row, ask_id: a.id, at: a.created_at }] : [];
-    });
+  // Waiting questions of the last days (asks_pending), the drafts among them by their handler, each with
+  // its card still open: the one it was posted with, or the old card it was rebound to (as cardOf).
+  const asked = all<Row>(app.db, `with pending as (
+      select id, created_at, context from asks where status = 'pending' and created_at > ? and context like ? order by created_at limit 50
+    )
+    select c.id, c.message_id, c.run_id, c.payload, a.id ask_id, a.created_at at
+    from pending a join card_interactions c on c.id = coalesce(json_extract(a.context, '$.card'), json_extract(a.context, '$.legacyCard'))
+    where c.purpose = 'ask' and c.status = 'open' and c.message_id is not null and c.run_id is not null
+    order by a.created_at`, since, `%"handler":"${DRAFT_HANDLER}"%`);
   const old = all<Row>(app.db,
     "select id, message_id, run_id, payload, null ask_id, created_at at from card_interactions where purpose = 'mention-reply' and status = 'open' and created_at > ? and run_id is not null order by created_at limit 50", since);
   return [...asked, ...old].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).slice(0, 50)
