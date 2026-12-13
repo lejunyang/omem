@@ -16,6 +16,7 @@ import { reportStage, startFlow } from "../../../../src/loops/flows/engine.ts";
 import { queueReconcile } from "../../../../src/loops/flows/reconcile.ts";
 import { getStage } from "../../../../src/loops/flows/store.ts";
 import { onLarkSent, setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 
 const apps: App[] = [], undo: (() => void)[] = [];
@@ -76,7 +77,7 @@ async function reconcile(app: App, itemId: string) {
 it.each([true, false, null] as const)("对账保留成员查询三态，机器人在群=%s", async member => {
   const { app, item, membership } = await setup(false, member);
   const { inst, send, chat } = instance();
-  undo.push(registerChannel(app, inst));
+  undo.push(registerChannel(app, larkChannelInstance(app, "main")));
   const { card } = await reconcile(app, item.id);
   expect(membership).toHaveBeenCalledExactlyOnceWith({ path: { chat_id: chatId } });
   expect(chat).not.toHaveBeenCalled();
@@ -92,7 +93,7 @@ it("批准群草稿保留纯文本消息，绕过实例且只发送一次", asyn
   const delivered = vi.fn();
   onLarkSent(delivered);
   const { inst, send } = instance();
-  undo.push(registerChannel(app, inst));
+  undo.push(registerChannel(app, larkChannelInstance(app, "main")));
   const { queued, card } = await reconcile(app, item.id);
   const choice = card.options.findIndex(option => option.label === "把草稿发到群里");
   expect(choice).toBeGreaterThanOrEqual(0);
@@ -111,7 +112,7 @@ it("成员查询失败时保留草稿并提示无法确认", async () => {
   const { app, item, membership } = await setup();
   membership.mockRejectedValueOnce(new Error("查询失败"));
   const { inst, send } = instance();
-  undo.push(registerChannel(app, inst));
+  undo.push(registerChannel(app, larkChannelInstance(app, "main")));
   const { card } = await reconcile(app, item.id);
   expect(card.question).toContain("未能确认机器人在群里");
   expect(card.options.some(option => option.label === "把草稿发到群里")).toBe(false);
@@ -131,7 +132,7 @@ it("关闭飞书后对账继续，草稿留在原阶段卡片供本人处理", a
 it("批准前机器人已断开时报告发送失败，不记录草稿已发送", async () => {
   const { app, item, sent } = await setup();
   const { inst, send } = instance();
-  const stop = registerChannel(app, inst);
+  const stop = registerChannel(app, larkChannelInstance(app, "main"));
   undo.push(stop);
   const { card } = await reconcile(app, item.id);
   stop();

@@ -14,6 +14,7 @@ import type { Thread } from "../agent/session/threads.ts";
 import { addAskSink, addViewSink } from "../asks/asks.ts";
 import { addNotificationSink } from "../asks/notify.ts";
 import { extensions } from "../modules/extension-points.ts";
+import { unreachableChannel } from "./points.ts";
 import { resolveCitations } from "./citations.ts";
 import { answerFromChannel, chunkMessage } from "./common.ts";
 import type { ChannelInstance, ChatAddress, InboundMessage, SendMeta, SentRef } from "./contract.ts";
@@ -121,11 +122,18 @@ export function channelList(app: App): ChannelInstance[] {
   return [...(tables.get(app)?.values() ?? [])].map((e) => e.inst);
 }
 
-/** Post Markdown to an address: citations made usable outside omem, split to the instance's length. Null when the instance is not registered. */
+/** Post Markdown to an address: citations made usable outside omem (not for `plain`), split to the instance's length. Null when the instance is not registered. */
 export async function sendTo(app: App, to: ChatAddress, markdown: string, meta: SendMeta = {}): Promise<SentRef | null> {
   const inst = channelOf(app, to.channel);
   if (!inst) return null;
-  const text = await resolveCitations(app, markdown, { runId: meta.runId, chatId: to.chatId });
+  const text = meta.plain ? markdown : await resolveCitations(app, markdown, { runId: meta.runId, chatId: to.chatId });
+  return post(app, inst, to, text, meta);
+}
+
+/** A send that must arrive: the text goes as written (the caller resolves citations), split to the instance's length; throws the channel's own error when it is not registered. */
+export async function deliverTo(app: App, to: ChatAddress, text: string, meta: SendMeta = {}): Promise<SentRef | null> {
+  const inst = channelOf(app, to.channel);
+  if (!inst) throw unreachableChannel(to.channel);
   return post(app, inst, to, text, meta);
 }
 
