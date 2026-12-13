@@ -111,21 +111,43 @@ export function keptHere(app: App, sourceId: string) {
   return keptHereIds(app, [sourceId]).has(sourceId);
 }
 
+/**
+ * The original's own limits once the space is allowed: restricted (its viewers and its own space's
+ * managers) and the Feishu check (its space's setting or its own property). Always judged on the
+ * original's row and space, whichever space let the reader in.
+ */
+function originalLimits(app: App, userId: string, r: Row): boolean | "check" {
+  if (isOwner(app, userId)) return true;
+  if (r.visibility === "restricted" && !can(app, userId, "space.manage", r.space_id) && !one(app.db, "select 1 from source_viewers where source_id = ? and user_id = ?", r.id, userId)) return false;
+  if (feishuDecides(app, r)) {
+    // The whole company may read it by link (auth/lark-readers-sync.ts): anyone here with a Feishu identity.
+    if (one(app.db, "select 1 from lark_doc_public where token = ? and open = 1", docToken(r)) && hasFeishuIdentity(app, userId)) return true;
+    const c = one<{ allowed: number; checked_at: string }>(app.db, "select allowed, checked_at from source_access where source_id = ? and user_id = ?", r.id, userId);
+    if (c && Date.now() - Date.parse(c.checked_at) < DAY_MS) return !!c.allowed;
+    return "check";
+  }
+  return true;
+}
+
 /** What is known now: true / false, or "check" when Feishu has to be asked (sourceReadable does). */
 export function sourceVisible(app: App, userId: string, sourceId: string): boolean | "check" {
   if (hasAllSpaces(app, userId)) return true;
   const r = rowOf(app, sourceId);
   if (!r || !can(app, userId, "sources.view", r.space_id)) return false;
-  if (isOwner(app, userId)) return true;
-  if (r.visibility === "restricted" && !can(app, userId, "space.manage", r.space_id) && !one(app.db, "select 1 from source_viewers where source_id = ? and user_id = ?", sourceId, userId)) return false;
-  if (feishuDecides(app, r)) {
-    // The whole company may read it by link (auth/lark-readers-sync.ts): anyone here with a Feishu identity.
-    if (one(app.db, "select 1 from lark_doc_public where token = ? and open = 1", docToken(r)) && hasFeishuIdentity(app, userId)) return true;
-    const c = one<{ allowed: number; checked_at: string }>(app.db, "select allowed, checked_at from source_access where source_id = ? and user_id = ?", sourceId, userId);
-    if (c && Date.now() - Date.parse(c.checked_at) < DAY_MS) return !!c.allowed;
-    return "check";
-  }
-  return true;
+  return originalLimits(app, userId, r);
+}
+
+/**
+ * Read through a share entry (sources/shared/): `sources.view` is checked on the entry's target space,
+ * everything else on the original as for `sourceVisible`. Managing the target space does not make
+ * anyone a viewer of a restricted original. A copy read with one person's Feishu (`meta.perReader`)
+ * is never read through an entry. The caller has already checked that the entry is live.
+ */
+export function sourceVisibleViaEntry(app: App, userId: string, originalId: string, entrySpaceId: string): boolean | "check" {
+  if (hasAllSpaces(app, userId)) return true;
+  const r = rowOf(app, originalId);
+  if (!r || json<{ perReader?: unknown }>(r.meta, {}).perReader || !can(app, userId, "sources.view", entrySpaceId)) return false;
+  return originalLimits(app, userId, r);
 }
 
 /** When asking Feishu failed (not an answer: expired connection, missing scope, network), per person and source. */
@@ -165,9 +187,13 @@ export async function askFeishuAbout(app: App, userId: string, sourceId: string)
   return !!r && !!docToken(r) && askFeishu(app, userId, r);
 }
 
-/** Whether this person may read the source now, asking Feishu when that is what decides. */
-export async function sourceReadable(app: App, userId: string, sourceId: string): Promise<boolean> {
-  const v = sourceVisible(app, userId, sourceId);
+/**
+ * Whether this person may read the source now, asking Feishu when that is what decides. With
+ * `entrySpaceId` (a live share entry's target, given by sources/shared/access.ts only), the space
+ * checked is that one; Feishu is still asked about the original with the reader's own connection.
+ */
+export async function sourceReadable(app: App, userId: string, sourceId: string, entrySpaceId?: string): Promise<boolean> {
+  const v = entrySpaceId === undefined ? sourceVisible(app, userId, sourceId) : sourceVisibleViaEntry(app, userId, sourceId, entrySpaceId);
   if (v !== "check") return v;
   return askFeishu(app, userId, rowOf(app, sourceId)!);
 }
@@ -177,10 +203,22 @@ export async function requireReadable(app: App, userId: string, sourceId: string
 }
 
 /**
+ * For search over share entries: given a hit's source id, the live entry it stands for, from a trusted
+ * resolver (sources/shared/). Null for an ordinary original, which keeps the ordinary check.
+ */
+export type EntryOf = (sourceId: string) => { originalId: string; entrySpaceId: string } | null;
+
+/** One hit's source: through its entry when the resolver names one. */
+function hitVisible(app: App, userId: string, sourceId: string, entryOf?: EntryOf) {
+  const entry = entryOf?.(sourceId);
+  return entry ? { v: sourceVisibleViaEntry(app, userId, entry.originalId, entry.entrySpaceId), entry } : { v: sourceVisible(app, userId, sourceId), entry: null };
+}
+
+/**
  * Search hits as this person may see them: restricted ones they may not see dropped; Feishu documents
  * whose access is not known yet keep their title, without the text (and are checked in the background).
  */
-export function visibleHits<H extends { sourceId?: string; snippet: string; type?: string; spaceId?: string }>(app: App, userId: string, hits: H[]): H[] {
+export function visibleHits<H extends { sourceId?: string; snippet: string; type?: string; spaceId?: string }>(app: App, userId: string, hits: H[], entryOf?: EntryOf): H[] {
   if (hasAllSpaces(app, userId)) return hits;
   const access = capabilityAccess(app, userId);
   const types: Record<string, Capability> = { page: "wiki.view", memory: "memories.view", requirement: "requirements.view" };
@@ -191,20 +229,20 @@ export function visibleHits<H extends { sourceId?: string; snippet: string; type
       out.push(h);
       continue;
     }
-    const v = sourceVisible(app, userId, h.sourceId);
+    const { v, entry } = hitVisible(app, userId, h.sourceId, entryOf);
     if (v === true) out.push(h);
     else if (v === "check") {
       out.push({ ...h, snippet: "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）" });
-      void sourceReadable(app, userId, h.sourceId).catch(() => {});
+      void (entry ? sourceReadable(app, userId, entry.originalId, entry.entrySpaceId) : sourceReadable(app, userId, h.sourceId)).catch(() => {});
     }
   }
   return out;
 }
 
 /** For search (SearchOptions.visible): whether a source may be shown at all; one to check is shown by title. None for unrestricted access. */
-export function hitFilter(app: App, userId: string) {
+export function hitFilter(app: App, userId: string, entryOf?: EntryOf) {
   if (hasAllSpaces(app, userId)) return undefined;
-  return (sourceId: string) => sourceVisible(app, userId, sourceId) !== false;
+  return (sourceId: string) => hitVisible(app, userId, sourceId, entryOf).v !== false;
 }
 
 /** Restricted by hand (not the Feishu access check, which only decides who reads the text). */
