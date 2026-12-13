@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import type { ChannelInstance } from "./contract.ts";
 import type { RunAudience } from "../identity/run-scope.ts";
-import { extensions } from "../modules/extension-points.ts";
+import { extensions, registeredExtensions } from "../modules/extension-points.ts";
 
 export type FeedbackPolarity = "positive" | "negative" | "ack" | "neutral";
 export type FeedbackActorKind = "owner" | "member" | "guest" | "bot";
@@ -90,7 +90,8 @@ export const knowledgeReadHandlers = () => extensions("knowledgeReads");
 
 export const threadContextHandlers = () => extensions("threadContext");
 
-const scopeOf = (channel: string) => extensions("channelScope").find(h => h && (channel === h.channel || channel.startsWith(`${h.channel}:`)));
+const owns = (channel: string) => (h: ChannelScope | undefined): h is ChannelScope => !!h && (channel === h.channel || channel.startsWith(`${h.channel}:`));
+const scopeOf = (channel: string) => extensions("channelScope").find(owns(channel));
 
 /** Runs `fn` speaking as the identity this conversation channel belongs to. A channel without a scope: as is. */
 export function withinChannel<T>(channel: string, fn: () => T): T {
@@ -98,8 +99,12 @@ export function withinChannel<T>(channel: string, fn: () => T): T {
   return scope ? scope.within(channel, fn) : fn();
 }
 
-/** Why a conversation channel cannot be reached: the channel's own words, or a generic line. */
-export const unreachableChannel = (channel: string): Error => scopeOf(channel)?.unreachable?.(channel) ?? new Error(`渠道 ${channel} 未连接`);
+/**
+ * Why a conversation channel cannot be reached: the channel's own words, or a generic line. Asked of every
+ * registered scope, the modules that are off included: a channel switched off is the commonest reason.
+ */
+export const unreachableChannel = (channel: string): Error =>
+  registeredExtensions("channelScope").map(r => r.handler).find(owns(channel))?.unreachable?.(channel) ?? new Error(`渠道 ${channel} 未连接`);
 
 /** Runs `fn` as every channel's default identity, whatever the caller's async context was speaking as. */
 export function withDefaultChannels<T>(fn: () => T): T {
