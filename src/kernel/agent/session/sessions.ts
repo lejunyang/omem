@@ -47,7 +47,8 @@ import type { Execution } from "../execution.ts";
 import { type Live, live, liveFor, release, releaseAll, keepAlive, sessionForTurn, sessionKeys } from "./live.ts";
 import { skillsForTurn, passiveForTurn, turnHits } from "./recall.ts";
 import { coldBlocks, injectionBase, turnRecalled, workTurn } from "../run/context-inputs.ts";
-import { larkScope, lookedAbout, groupReplyNote, loadLarkWatch } from "../../../adapters/channels/lark/session.ts";
+import { threadContextHandlers } from "../../channels/points.ts";
+import { channelOf } from "../../channels/registry.ts";
 import { threadActor, renderMessages, coldContext, sinceLastTurn, NEW_TURN_NOTE, coordinationNote } from "./history.ts";
 import { type Handoff, waitingTasksNote, handoffNote } from "../../../loops/coding/run/handoff-note.ts";
 import { watchedMaterial, directWatchExperience } from "../../../loops/intake/session.ts";
@@ -86,7 +87,7 @@ export async function watchedNote(app: App, t: Thread, messages: ThreadMessage[]
   const { contextOfConversation } = await import("../../../loops/intake/listen.ts");
   const listening = contextOfConversation(app, t.id);
   const focus = explicitItemFocus(app, listening?.itemId, t.userId);
-  return (await watchedMaterial(app, messages, { listening, focus }, loadLarkWatch)).full;
+  return (await watchedMaterial(app, messages, { listening, focus }, (channelOf(app, "lark")?.thread ?? threadContextHandlers().find(h => h?.channel === "lark")?.thread(app))?.watch ?? (async () => ({ memoriesFor: async () => "" })))).full;
 }
 
 /** `refused`: a backend's safeguards declined this turn before another answered it (said under the answer, jobs.ts). */
@@ -115,7 +116,9 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const { actor, label } = approvedStep ? { actor: { role: "assistant" } as const, label: "assistant" } : threadActor(app, t);
   // A member's turn in his own 关注 (channels/listen-member.ts): his replies go as drafts to him (LarkAccess.ownWatch).
   const ownWatch = t.channel === "listen" && !situation && userId !== "owner" && contextOfConversation(app, t.id)?.userId === userId;
-  const lark = { ...larkScope(t, userId), ...(ownWatch ? { ownWatch: true, draft: true } : {}) };
+  const channelThread = (channelOf(app, t.channel) ?? channelOf(app, "lark"))?.thread ?? threadContextHandlers().find(h => h?.channel === "lark")?.thread(app);
+  const loadWatch = channelThread?.watch ?? (async () => ({ memoriesFor: async () => "" }));
+  const lark = { ...(channelThread?.scope(t, userId) ?? t.settings.lark ?? { chats: userId === "owner" ? null : [] }), ...(ownWatch ? { ownWatch: true, draft: true } : {}) };
   let prompted = false;
   const beginPrompt = () => {
     if (!approvedStep) return;
@@ -124,7 +127,6 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     prompted = true;
     ctx.output({ itemStepPromptedAt: now() });
   };
-  // Someone who cannot read the conversation's space still gets their turn, in a space of theirs.
   const space = turnSpaceFor(app, userId, t.spaceId);
   const denyTools = situationClosing ? [...new Set([...(ctx.run.input.denyTools as string[] ?? []), "wake", "run_agent", "ask_agent", "delegate_code", "upsert_item"])] : (ctx.run.input as { denyTools?: string[] }).denyTools;
   const situationReply = situation && getContext(app, situation.contextId)?.knobs.reply;
@@ -326,15 +328,12 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const seenKey = `${threadId}\n${person ?? ""}`;
   const hits = await passiveForTurn(app, ctx.run.id, seenKey, prep, said, continuing);
   const skillHits = await skillsForTurn(app, ctx.run.id, seenKey, prep, said, continuing);
-  // `promptOverride`: one more turn in the same run (the check before a background turn posts, awareness.ts).
-  const watchedText = watched && !promptOverride && !situation ? await watchedMaterial(app, messages, resolved, loadLarkWatch) : null;
+  const watchedText = watched && !promptOverride && !situation ? await watchedMaterial(app, messages, resolved, loadWatch) : null;
   const asked = !watched && !coordinate && !handoff && !woken && !promptOverride && chatId
     ? await directWatchExperience(ctx, chatId, messages, userId)
     : null;
-  // The bot @-ed about messages 帮你回复 already looked at (the topic's, the quoted one): what it and the
-  // deep run after it found, for this person's own turn only.
   const earlier = !watched && !coordinate && !handoff && !woken && !promptOverride && chatId && personalTurn && ctx.run.kind !== "guest"
-    ? (await import("../../../loops/rules/listen/first-look-material.ts")).earlierLooksContext(app, chatId, lookedAbout(app, chatId, messages), userId) : "";
+    ? (await import("../../../loops/rules/listen/first-look-material.ts")).earlierLooksContext(app, chatId, channelThread?.lookedAbout?.(chatId, messages) ?? [], userId) : "";
   if (earlier) ctx.event("status", { text: "带上帮你回复之前在这里查到的" });
   let sentFocus = false;
   const switched = ctx.run.input.ai as Execution | undefined;
@@ -349,7 +348,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     const base = injectionBase(app, selected);
     const recalled = turnRecalled(base, { hits: turnHits(app, hits), withTools, skillSuggest: !!prep.skillSuggest, replay: false, text: said, skillHits });
     const briefNew = workTurn(base, { ...work, brief, currentBrief, canResume, stamp: briefStamp, workStateSeen });
-    const groupReply = groupReplyNote(t, messages, actor, scene.chat);
+    const groupReply = channelThread?.notes?.(t, scene.chat, messages, actor) ?? "";
     const newPart = promptOverride ?? (!withTools && (coordinate || handoff || woken)
       ? renderMessages(messages, app)
       : coordinate

@@ -1,4 +1,5 @@
 import type { App } from "../../core/app.ts";
+import type { ChannelInstance } from "./contract.ts";
 import type { RunAudience } from "../identity/run-scope.ts";
 import { extensions } from "../modules/extension-points.ts";
 
@@ -41,6 +42,11 @@ export type GuestPolicy = {
   answersGroupAsk(app: App, userId: string | null): boolean;
 };
 
+export type ThreadContext = {
+  channel: string;
+  thread(app: App): NonNullable<ChannelInstance["thread"]>;
+};
+
 export type GuestIdentity = {
   channel: string;
   userOf(app: App, senderId: string | undefined, bot: string | undefined): string | null;
@@ -52,6 +58,7 @@ declare module "../modules/extension-points.ts" {
     citationPositions: CitationPositions;
     guestPolicy: GuestPolicy;
     guestIdentity?: GuestIdentity;
+    threadContext?: ThreadContext;
   }
 }
 
@@ -59,3 +66,5 @@ export const runFeedbackHandlers = (): RunFeedback[] => extensions("runFeedback"
 export const citationPositionHandlers = (): CitationPositions[] => extensions("citationPositions");
 export const guestPolicyHandlers = (): GuestPolicy[] => extensions("guestPolicy");
 export const guestIdentityOf = (channel: string) => extensions("guestIdentity").find(handler => handler?.channel === channel);
+
+export const threadContextHandlers = () => extensions("threadContext");
