@@ -24,5 +24,16 @@ export function registerProposalKind(moduleId: string | null, kind: ProposalKind
   rebuild();
 }
 
-export function findProposalKind(id: string): ProposalKind | undefined { return enabledKinds.get(id); }
-export function listProposalKinds(): ProposalKind[] { return [...enabledKinds.values()]; }
+const permanent: (() => ProposalKind[])[] = [];
+/**
+ * The kinds that are always there, named by the assembly (src/app/proposal-code.ts). They are read at the
+ * first lookup, not here: the assembly loads with the module code, and a provider's own imports can reach
+ * it while that provider is still loading.
+ */
+export function registerPermanentProposalKinds(load: () => ProposalKind[]): void { permanent.push(load); }
+function settle() {
+  while (permanent.length) for (const kind of permanent.shift()!()) registerProposalKind(null, kind);
+}
+
+export function findProposalKind(id: string): ProposalKind | undefined { settle(); return enabledKinds.get(id); }
+export function listProposalKinds(): ProposalKind[] { settle(); return [...enabledKinds.values()]; }
