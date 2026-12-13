@@ -15,6 +15,7 @@ export type WorkSummaryTurnInput = InjectionInput<"turn"> & {
   hasItem: boolean;
   inject: boolean;
   brief: string;
+  currentBrief: string;
   canResume: boolean;
   stamp: string | null;
   workStateSeen: string | null | undefined;
@@ -29,6 +30,6 @@ export function registerWorkSummaryInjections(): void {
   registerContextPredicate<"turn", WorkSummaryTurnInput>("work", "work.summary", "turn", "WorkSummaryTurnInput",
     input => input.ownerTurn && !input.hasItem && input.inject && !!input.brief && input.canResume && input.workStateSeen !== input.stamp);
   registerContextInjection<"turn", WorkSummaryTurnInput>("work", "work.summary", "turn", "WorkSummaryTurnInput", {
-    mode: "sync", render: input => `# 本人近况（会话开始后重新整理过）\n\n${input.brief}`,
+    mode: "sync", render: input => `# 本人近况（会话开始后重新整理过）\n\n${input.currentBrief}`,
   });
 }
