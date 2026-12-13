@@ -1,9 +1,7 @@
 {
   "dirLimit": 25,
   "fileLimit": 800,
-  "dirs": {
-    "test/adapters/channels/lark": 26
-  },
+  "dirs": {},
   "files": {},
   "owner": {
     "total": 1194,
