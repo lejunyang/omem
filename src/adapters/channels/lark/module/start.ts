@@ -409,4 +409,6 @@ const peers = {
 
 export const start = {
   extends: { peerCommands: [peers] },
+  // What src/main.ts used to start for Feishu: the bot, the polls and the jobs a restart cut short (module/bind.ts).
+  start: async (ctx) => (await import("./bind.ts")).startLark(ctx),
 } satisfies Partial<ModuleManifest>;
