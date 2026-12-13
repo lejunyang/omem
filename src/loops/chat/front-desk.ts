@@ -1,12 +1,12 @@
 import { PAIR_LABELS } from "./pair/pair-labels.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { relatedSpaces } from "../../core/spaces.ts";
+import { relatedSpaces, findSpace, spaceFamily, createSpace } from "../../core/spaces.ts";
 import { nameForOthers, OWNER, scopeFor, turnSpaceFor, userName } from "../../core/users.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import { HttpError, truncate } from "../../core/util.ts";
-import { guestSpaces, emptyGuestSpace } from "../../adapters/channels/lark/bot/lark-guest.ts";
+import { guestPolicyHandlers } from "../../kernel/channels/points.ts";
 import { queueRuleSupplement, type RuleTrigger } from "../rules/actions.ts";
 import { findRule } from "../rules/store.ts";
 import { workInConversation } from "../../context/work/agent-work.ts";
@@ -347,6 +347,29 @@ export async function runFrontDesk(ctx: RunContext) {
     return { answer, messageId, channelDelivered: true };
   }
   return { answer, messageId };
+}
+
+// With no channel handler, keep the unconfigured channel's business spaces and empty placeholder.
+function guestSpaces(app: App, groupSpace: string) {
+  const policy = guestPolicyHandlers().find(h => h.channel === "lark");
+  if (policy) return policy.spaces(app, groupSpace);
+  const out: string[] = [];
+  const group = findSpace(app, groupSpace);
+  const add = (id: string) => { for (const s of spaceFamily(app, id)) if (!out.includes(s)) out.push(s); };
+  if (group && group.kind !== "personal") add(group.id);
+  for (const id of app.config.lark.guests.spaces) if (findSpace(app, id)) add(id);
+  return out;
+}
+
+function emptyGuestSpace(app: App) {
+  const policy = guestPolicyHandlers().find(h => h.channel === "lark");
+  if (policy) return policy.emptySpace(app);
+  if (!findSpace(app, "guest")) {
+    try {
+      createSpace(app, { id: "guest", name: "访客（空）", kind: "topic", description: "未登记的人提问时，没有可读空间就用这个空的空间；不要往里放资料" });
+    } catch {}
+  }
+  return "guest";
 }
 
 export const FRONT_TOOLS = ["read_run", "work_status", "list_runs", "search", "read_source", "recall", "read_item", "list_items", "read_conversation", "pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login"] as const;
