@@ -1,5 +1,5 @@
 import { gh, refused, type Hub } from "./api.ts";
-import { dropRunnerNoise } from "./ci.ts";
+import { dropRunnerNoise, TEST_FAILURE } from "./ci.ts";
 
 /**
  * GitHub Actions: a run's jobs and steps, and the logs of what failed, cut to what helps (the lines
@@ -33,14 +33,16 @@ export function cleanLog(raw: string) {
 
 /**
  * A job's log cut to the part that helps: around each failed step (Actions marks steps with
- * `##[group]Run …`; the failed one's lines carry `##[error]`) and the last lines, at most `max`
- * characters. Without step markers, the end.
+ * `##[group]Run …`; the failed one's lines carry `##[error]`), each failed test the runner reported
+ * on its own line, and the last lines, at most `max` characters. Without any of these, the end.
  */
 export function cutLog(raw: string, max: number, tail = 60) {
   const lines = dropRunnerNoise(cleanLog(raw));
   const keep = new Set<number>();
   lines.forEach((l, i) => {
     if (/##\[error\]|::error|\bError:|FAILED|✗|Process completed with exit code [1-9]/.test(l)) for (let k = Math.max(0, i - 25); k <= Math.min(lines.length - 1, i + 5); k++) keep.add(k);
+    // A failed test's report follows its own line.
+    if (TEST_FAILURE.test(l)) for (let k = Math.max(0, i - 3); k <= Math.min(lines.length - 1, i + 25); k++) keep.add(k);
   });
   for (let k = Math.max(0, lines.length - tail); k < lines.length; k++) keep.add(k);
   const out: string[] = [];
