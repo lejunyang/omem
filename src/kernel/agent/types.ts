@@ -179,10 +179,15 @@ export const replyOf = (r: { text: string; reply?: string }) => (r.reply && r.re
 /**
  * Agents narrate between tool calls ("我先核对…", "已查到…") and then write the answer. The
  * narration has been shown as live progress; the reply is the text after the last tool call.
- * A very short closing line after a final tool call ("已记下") keeps the segment before it.
+ * A very short closing line after a final tool call ("已记下") keeps the segment before it, and text
+ * after attaching buttons to a written answer is left out (cutSegment).
  */
 export function replyFromSegments(segments: string[]): string | undefined {
-  const parts = segments.map((x) => x.trim()).filter(Boolean);
+  const sealed = (segments as Sealable)[AFTER_BUTTONS];
+  const kept = segments.map((x, i) => ({ text: x.trim(), afterButtons: sealed?.has(i) ?? false })).filter((x) => x.text);
+  // Text after attaching buttons to an answer already written is a closing remark about it: the answer ends before.
+  if (kept.length >= 2 && kept[kept.length - 1].afterButtons) return kept[kept.length - 2].text;
+  const parts = kept.map((x) => x.text);
   if (parts.length < 2) return undefined;
   const last = parts[parts.length - 1];
   return last.length < 80 ? `${parts[parts.length - 2]}\n\n${last}` : last;
@@ -193,10 +198,27 @@ export function replyFromSegments(segments: string[]): string | undefined {
  * `ToolSearch`). Text on both sides of them is one stretch of the answer.
  */
 export const KEEPS_REPLY_TOGETHER = /(?:^|[\s.:/_])suggest_next$|^ToolSearch$/;
-/** A tool call starts: a new text segment, unless the call is one of KEEPS_REPLY_TOGETHER. */
+const ATTACHES_BUTTONS = /(?:^|[\s.:/_])suggest_next$/;
+/**
+ * How much text before attaching buttons means the answer is already written. A lead-in before the call
+ * ("正在附上下一步按钮，然后给结论") runs to about 150 characters; an answer written first, 600 and up.
+ */
+export const ANSWER_BEFORE_BUTTONS = 300;
+const AFTER_BUTTONS = Symbol("afterButtons");
+type Sealable = string[] & { [AFTER_BUTTONS]?: Set<number> };
+/**
+ * A tool call starts: a new text segment, unless the call is one of KEEPS_REPLY_TOGETHER. Attaching buttons
+ * after the answer is written opens a segment of its own, left out of the reply: Claude still adds a line
+ * there ("The answer above is my full reply…") or repeats the whole answer, whatever the tool result says.
+ */
 export function cutSegment(segments: string[], title?: string | null) {
   const last = segments.length - 1;
   if (!segments[last].trim()) return;
+  if (title && ATTACHES_BUTTONS.test(title.trim()) && segments[last].trim().length >= ANSWER_BEFORE_BUTTONS && !(segments as Sealable)[AFTER_BUTTONS]?.has(last)) {
+    segments.push("");
+    ((segments as Sealable)[AFTER_BUTTONS] ??= new Set()).add(last + 1);
+    return;
+  }
   if (title && KEEPS_REPLY_TOGETHER.test(title.trim())) {
     if (!segments[last].endsWith("\n\n")) segments[last] += "\n\n";
     return;
