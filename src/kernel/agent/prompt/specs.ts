@@ -558,8 +558,8 @@ export function spaceSkillsText(app: App, spaces: { id: string; name: string; se
   return { text: mountedSkillsText(skills.map(s => ({ name: s.name, description: s.description, spaces: by.get(s.name)! }))), names: skills.map((s) => s.name) };
 }
 
-export function agentIndex(app: App) {
-  return listAgentSpecs(app)
+export function agentIndex(app: App, entries: readonly Pick<AgentSpec, "name" | "description">[] = listAgentSpecs(app)) {
+  return entries
     .map((a) => `- ${a.name}：${a.description}`)
     .join("\n");
 }
