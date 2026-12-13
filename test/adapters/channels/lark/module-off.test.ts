@@ -209,10 +209,64 @@ it("登录方式和首个可连接平台随模块关闭和重开同步，其他�
         expect(decodeURIComponent(refused.headers.location!)).toContain("没有这个登录方式：lark");
       } else {
         expect(loginProviders()[0].id).toBe("lark");
+        expect(loginProviders().filter(p => p.id === "lark")).toHaveLength(1);
         expect(offeredConnectors(app)).toEqual(["lark", "sample"]);
         expect(session.login.providers.some((p: { id: string }) => p.id === "lark")).toBe(true);
       }
       await server.close(); server = undefined;
     }
   } finally { await server?.close(); remove(); app.db.close(); }
+});
+
+it("多设备 HTTP 入口随模块关闭和重开，七种消息查询保持只读", async () => {
+  const { startServer } = await import("../../../../src/app/http/server.ts");
+  const { setLarkCliForTests } = await import("../../../../src/adapters/channels/lark/lark-cli.ts");
+  const calls: string[][] = [];
+  setLarkCliForTests(async args => { calls.push(args); return { ok: true }; });
+  try {
+    for (const disabled of [[], ["lark"], []]) {
+      const app = testApp(testHome({ modules: { disabled } }));
+      const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+      try {
+        const commands = (await server.inject("/api/peer/commands")).json();
+        expect(commands.diag).toBeDefined();
+        for (const name of peerNames) expect(!!commands[name], name).toBe(!disabled.length);
+        const call = (command: string, args = {}) => server.inject({ method: "POST", url: "/api/peer/exec", payload: { command, args } });
+        if (disabled.length) {
+          const count = calls.length;
+          for (const name of peerNames) {
+            const result = await call(name);
+            expect(result.statusCode, name).toBe(400);
+            expect(result.json().error, name).toContain(`没有命令 ${name}`);
+          }
+          expect(calls).toHaveLength(count);
+          continue;
+        }
+        for (const command of ["+chat-list", "+chat-messages-list", "+threads-messages-list", "+messages-mget", "+messages-search", "+chat-search", "+messages-read-status"]) {
+          const result = await call("lark-raw", { command });
+          expect(result.statusCode, command).toBe(200);
+          expect(result.json().result).toEqual({ ok: true });
+          const args = ["im", command];
+          if (command !== "+messages-mget" && command !== "+messages-read-status") args.push("--page-size", "10");
+          if (!["+chat-list", "+chat-search", "+messages-read-status"].includes(command)) args.push("--no-reactions");
+          expect(calls.at(-1), command).toEqual([...args, "--as", "user", "--format", "json"]);
+        }
+        const count = calls.length;
+        for (const [command, args, field] of [
+          ["lark-raw", { command: "+messages-send" }, "command"],
+          ["lark-raw", { command: "+chat-list", page_size: 51 }, "page_size"],
+          ["lark-chats", { pages: 11 }, "pages"],
+          ["backfill", { chat_id: "../chat", days: 1 }, "chat_id"],
+          ["lark-doc-raw", { action: "delete", token: "file" }, "action"],
+          ["lark-doc-raw", { action: "media", token: "../file" }, "token"],
+        ] as const) {
+          const result = await call(command, args);
+          expect(result.statusCode, command).toBe(400);
+          expect(result.json().error, command).toContain(field);
+        }
+        expect(calls).toHaveLength(count);
+      } finally { await server.close(); app.db.close(); }
+    }
+    expect(calls).toHaveLength(14);
+  } finally { setLarkCliForTests(null); }
 });
