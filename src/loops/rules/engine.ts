@@ -1,4 +1,3 @@
-import "./channel-events.ts";
 import { captureSpace, hostCaptureSpace, messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
