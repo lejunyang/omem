@@ -4,6 +4,8 @@ import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lar
 import { purposeHandlers } from "../../../../src/adapters/channels/lark/bot/actions/index.ts";
 import { actionHandlers as chat } from "../../../../src/adapters/channels/lark/bot/actions/chat.ts";
 import { actionHandlers as context } from "../../../../src/adapters/channels/lark/bot/actions/context.ts";
+import { actionHandlers as intakeChats } from "../../../../src/adapters/channels/lark/bot/actions/intake-chats.ts";
+import { actionHandlers as intakeMeetings } from "../../../../src/adapters/channels/lark/bot/actions/intake-meetings.ts";
 import type { CardActionHandlers } from "../../../../src/adapters/channels/lark/bot/actions/shared.ts";
 import { createThread, findThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { linkIdentity } from "../../../../src/core/users.ts";
@@ -33,6 +35,13 @@ it("registers the complete set of existing purposes", () => {
 it("keeps model cards in chat and agent cards in context", () => {
   expect(purposeHandlers.get("model")).toBe(chat.model);
   expect(Object.keys(context)).toEqual(["agent"]);
+});
+
+it("keeps all watch cards in intake-meetings and intake-chats empty", () => {
+  expect(Object.keys(intakeChats)).toEqual([]);
+  for (const purpose of ["watch-brief", "watch-draft", "watch-promote"] as const) {
+    expect(purposeHandlers.get(purpose)).toBe(intakeMeetings[purpose]);
+  }
 });
 
 const apps: ReturnType<typeof testApp>[] = [];
