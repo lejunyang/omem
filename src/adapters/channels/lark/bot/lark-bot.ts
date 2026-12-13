@@ -66,6 +66,7 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
     throw new Error(extra ? `没有 ${appId} 的 App Secret：运行 omem setup → 渠道 → 飞书 → 添加机器人` : "还没有绑定飞书机器人：运行 omem setup → 渠道 → 飞书机器人（扫码创建或授权已有应用）");
   const client = new lark.Client({ appId, appSecret, domain: lark.Domain.Feishu, logger: sdkLogger });
   const handlers = await setupLarkBot(app, ref, client);
+  const unregisterChannel = registerLarkChannel(app, ref);
   const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
     "im.chat.member.user.added_v1": (d: unknown) => handlers.memberAdded(d),
     "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),
@@ -92,9 +93,9 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
     onReconnected: () => { recordIncident(app, { area: "channel", code: "ws-reconnected", severity: "info", message: `${name}的长连接已重连`, fingerprint: ref, detail: { downtimeMs: droppedAt ? Date.now() - droppedAt : 0 } }); console.warn(`[omem] ${name}的长连接已重连${droppedAt ? `（断开 ${Math.round((Date.now() - droppedAt) / 1000)} 秒）` : ""}`); droppedAt = 0; },
     onError: (e: Error) => { recordIncident(app, { area: "channel", code: "ws-error", severity: "error", message: e.message, fingerprint: ref }); console.warn(`[omem] ${name}的长连接出错：${e.message}`); } });
   try { await ws.start({ eventDispatcher: dispatcher }); }
-  catch (e) { handlers.stop(); throw e; }
+  catch (e) { unregisterChannel(); handlers.stop(); throw e; }
   console.log(extra ? `[omem] 飞书机器人 ${ref}（${larkBotInfo(ref)?.name ?? appId}）已连接，回答者：${extra.agent}` : "[omem] 飞书机器人已连接");
-  return { stop: () => { ws.close({ force: true }); handlers.stop(); } };
+  return { stop: () => { ws.close({ force: true }); unregisterChannel(); handlers.stop(); } };
 }
 
 /** Everything a bot does with what it receives, given its client (tests pass a fake one). */
@@ -117,7 +118,6 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   }
   const botName = kv(app, key("lark_bot_name")) ?? ref;
   setLarkBotClient(ref, client, botOpenId, botName);
-  const unregisterChannel = registerLarkChannel(app, ref);
   // `@名字` in whatever the bots post into a chat (lark-send.ts): the chat's members.
   if (!extra)
     setMentionResolver((markdown, where) => {
@@ -751,7 +751,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     },
     /** The handling of the last message (tests wait for it). */
     settled: () => processing,
-    stop: () => { unregisterChannel(); setLarkBotClient(ref, null); },
+    stop: () => { setLarkBotClient(ref, null); },
   };
 }
 
