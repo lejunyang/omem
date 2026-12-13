@@ -34,10 +34,11 @@ export async function fromCli(app: App, chatId: string, topicId: string | null, 
 export async function search(app: App, queries: string[], start: number, end: number): Promise<ChannelEvent[]> {
   const owner = await ownerOpenId();
   if (!owner) return [];
+  const seen = new Set<string>();
   const events: ChannelEvent[] = [];
   const origins = new Map<string, string[] | undefined>();
   const collect = async (args: string[], kind: "group" | "p2p") => {
-    const candidate = (m: LarkMessage) => m.chat_id && m.msg_type !== "system" && m.sender?.id !== owner;
+    const candidate = (m: LarkMessage) => m.chat_id && !seen.has(m.message_id) && m.msg_type !== "system" && m.sender?.id !== owner;
     const addressed = (m: LarkMessage) => kind === "p2p" || mentionIds(m).includes(owner);
     const messages = await fetchMessages(args, start, end, { pages: 2, onPage(page) {
       const fresh = page.filter(m => candidate(m) && addressed(m) && !origins.has(m.message_id));
@@ -46,6 +47,7 @@ export async function search(app: App, queries: string[], start: number, end: nu
     } });
     for (const m of messages) {
       if (!candidate(m)) continue;
+      seen.add(m.message_id);
       // 未点名的群消息也占去重位置；规则环节按原先的顺序筛选。
       if (!addressed(m)) {
         events.push({ key: `lark:${m.message_id}`, kind: "message", at: new Date(timeMs(m.create_time)).toISOString(),
