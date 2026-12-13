@@ -62,6 +62,7 @@ export const http = {
       await registerLarkKnowledgeRoutes(server, app, OWNER);
       await registerLarkWatchRoutes(server, app, OWNER);
       await registerRuleOptionsRoutes(server, app, OWNER);
+      await (await import("./start.ts")).start.start();
     },
   },
 } satisfies Partial<ModuleManifest>;
