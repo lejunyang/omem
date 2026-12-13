@@ -1,7 +1,7 @@
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
-import type { ProposalKind } from "../../../kernel/proposals/types.ts";
-import { SHARE_KIND } from "./access.ts";
+import type { Proposal, ProposalKind } from "../../../kernel/proposals/types.ts";
+import { entriesShownTo, SHARE_KIND } from "./access.ts";
 import { getEntry, insertEntry, liveEntry, markRevoked } from "./entries.ts";
 import { checkedShare, shareSource, shareTarget, sourceShareChange, sourceShareSchema } from "./promotion.ts";
 
@@ -27,6 +27,16 @@ export const sourceShareProposalKind: ProposalKind = {
       origin: { type: caller.runId ? "agent" : "human", userId: caller.userId, runId: caller.runId },
       evidence: { refs: [] }, state: content.draft ? "draft" : "pending", nativeState: content.draft ? "draft" : "pending",
       version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now() };
+  },
+  /**
+   * Besides the proposer and the decider, only someone who may read the material through the entry now
+   * sees the record: its title and kind are the original's. Before adopting, after undo, once the entry
+   * is revoked or the original deleted, or while Feishu has not answered for them: hidden.
+   */
+  visibleTo(app, userId, proposals) {
+    const entryOf = (p: Proposal) => p.state === "applied" ? p.resultRefs[0]?.slice(4) : undefined;
+    const shown = entriesShownTo(app, userId, proposals.flatMap(p => entryOf(p) ?? []));
+    return proposals.map(p => shown.has(entryOf(p) ?? ""));
   },
   list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: SHARE_KIND }),
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: SHARE_KIND, id }),

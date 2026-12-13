@@ -1,12 +1,13 @@
 import type { App } from "../../../core/app.ts";
+import { all } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { sourceReadable, sourceVisibleViaEntry, type EntryOf } from "../../../kernel/identity/visibility.ts";
 import { readProposal } from "../../../kernel/proposals/repository.ts";
 import type { Level } from "../../../kernel/proposals/types.ts";
-import { canonicalSourceId } from "../links/duplicates.ts";
+import { aliasTargets, canonicalSourceId } from "../links/duplicates.ts";
 import { getSource, readSource, type Source } from "../store.ts";
-import { getEntry, liveEntriesIn, revokeLive, type SourceEntry } from "./entries.ts";
+import { entriesByIds, getEntry, liveEntriesIn, revokeLive, type SourceEntry } from "./entries.ts";
 
 /**
  * Reading through a share entry, always for a named caller. The entry only stands in for the
@@ -90,6 +91,22 @@ export function listEntries(app: App, userId: string, spaceId: string, limit: nu
     }
   }
   return out;
+}
+
+/**
+ * Of these entries, the ones this person may see in full now (the share proposal's `visibleTo`): live,
+ * the original not deleted, and the original's limits answering true through the entry. "check" (Feishu
+ * not asked yet) counts as not shown, and nothing asks Feishu here. Entries, merge targets and originals
+ * are each read once for the batch.
+ */
+export function entriesShownTo(app: App, userId: string, entryIds: string[]): Set<string> {
+  const entries = entriesByIds(app, entryIds).filter(e => !e.revokedAt);
+  const merged = aliasTargets(app, entries.map(e => e.sourceId));
+  const originalId = (e: SourceEntry) => merged.get(e.sourceId) ?? e.sourceId;
+  const ids = [...new Set(entries.map(originalId))];
+  const kept = new Set(ids.length ? all<{ id: string }>(app.db,
+    `select id from sources where id in (${ids.map(() => "?").join(",")}) and deleted_at is null`, ...ids).map(r => r.id) : []);
+  return new Set(entries.filter(e => kept.has(originalId(e)) && sourceVisibleViaEntry(app, userId, originalId(e), e.spaceId) === true).map(e => e.id));
 }
 
 /**
