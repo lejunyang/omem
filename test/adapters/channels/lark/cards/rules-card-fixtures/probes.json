@@ -1,0 +1,571 @@
+[
+  {
+    "proposal": {
+      "name": "导出状态",
+      "description": "核对导出状态",
+      "runtime": "node",
+      "code": "console.log(\"```示例\")",
+      "why": "先核对模板"
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "要保存预查「导出状态」吗？"
+        },
+        "template": "blue"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>名字</font>\n**导出状态**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**node · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**查什么**：核对导出状态\n\n**为什么提**：先核对模板\n\n**匹配**：每条都跑"
+          },
+          {
+            "tag": "markdown",
+            "content": "```js\nconsole.log(\"ʼʼʼ示例\")\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>保存后以你的名义放进预查库，规则和关注才能用它；代码在这台机器上执行，读到的事件是 JSON（标准输入和 OMEM_EVENT）。</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "保存"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "save"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不要"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "proposal": {
+      "name": "导出状态",
+      "description": "核对导出状态",
+      "runtime": "node",
+      "code": "console.log(\"```示例\")",
+      "why": "先核对模板"
+    },
+    "state": {
+      "saved": true,
+      "by": "小林",
+      "at": "2026-12-13T11:00:00Z",
+      "note": "已进预查库"
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "预查「导出状态」已保存"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>名字</font>\n**导出状态**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**node · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**查什么**：核对导出状态\n\n**为什么提**：先核对模板\n\n**匹配**：每条都跑"
+          },
+          {
+            "tag": "markdown",
+            "content": "```js\nconsole.log(\"ʼʼʼ示例\")\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 12/13 19:00 保存了：已进预查库</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "proposal": {
+      "name": "导出状态",
+      "description": "核对导出状态",
+      "runtime": "node",
+      "code": "console.log(\"```示例\")",
+      "why": "先核对模板"
+    },
+    "state": {
+      "saved": false,
+      "by": "小林",
+      "at": "2026-12-13T11:00:00Z",
+      "note": "以后不再提同名的预查"
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "预查「导出状态」没有保存"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>名字</font>\n**导出状态**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**node · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**查什么**：核对导出状态\n\n**为什么提**：先核对模板\n\n**匹配**：每条都跑"
+          },
+          {
+            "tag": "markdown",
+            "content": "```js\nconsole.log(\"ʼʼʼ示例\")\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 12/13 19:00 不要：以后不再提同名的预查</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "proposal": {
+      "name": "导出状态",
+      "description": "核对导出状态",
+      "runtime": "node",
+      "code": "console.log(\"```示例\")",
+      "why": "先核对模板",
+      "match": "导出\\s*(\\S+)",
+      "direct": true,
+      "timeout_sec": 30
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "要保存预查「导出状态」吗？"
+        },
+        "template": "blue"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>名字</font>\n**导出状态**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**node · 最长 30 秒 · 结果可直接发**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**查什么**：核对导出状态\n\n**为什么提**：先核对模板\n\n**匹配**：`导出\\s*(\\S+)`（消息不匹配就跳过）"
+          },
+          {
+            "tag": "markdown",
+            "content": "```js\nconsole.log(\"ʼʼʼ示例\")\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>保存后以你的名义放进预查库，规则和关注才能用它；代码在这台机器上执行，读到的事件是 JSON（标准输入和 OMEM_EVENT）。</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "保存"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "save"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不要"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "proposal": {
+      "name": "导出状态",
+      "description": "核对导出状态",
+      "runtime": "node",
+      "code": "console.log(\"```示例\")",
+      "why": "先核对模板",
+      "match": "导出\\s*(\\S+)",
+      "direct": true,
+      "timeout_sec": 30
+    },
+    "state": {
+      "saved": true,
+      "by": "小林",
+      "at": "2026-12-13T11:00:00Z",
+      "note": "已进预查库"
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "预查「导出状态」已保存"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>名字</font>\n**导出状态**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**node · 最长 30 秒 · 结果可直接发**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**查什么**：核对导出状态\n\n**为什么提**：先核对模板\n\n**匹配**：`导出\\s*(\\S+)`（消息不匹配就跳过）"
+          },
+          {
+            "tag": "markdown",
+            "content": "```js\nconsole.log(\"ʼʼʼ示例\")\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 12/13 19:00 保存了：已进预查库</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "proposal": {
+      "name": "导出状态",
+      "description": "核对导出状态",
+      "runtime": "node",
+      "code": "console.log(\"```示例\")",
+      "why": "先核对模板",
+      "match": "导出\\s*(\\S+)",
+      "direct": true,
+      "timeout_sec": 30
+    },
+    "state": {
+      "saved": false,
+      "by": "小林",
+      "at": "2026-12-13T11:00:00Z",
+      "note": "以后不再提同名的预查"
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "预查「导出状态」没有保存"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>名字</font>\n**导出状态**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**node · 最长 30 秒 · 结果可直接发**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**查什么**：核对导出状态\n\n**为什么提**：先核对模板\n\n**匹配**：`导出\\s*(\\S+)`（消息不匹配就跳过）"
+          },
+          {
+            "tag": "markdown",
+            "content": "```js\nconsole.log(\"ʼʼʼ示例\")\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 12/13 19:00 不要：以后不再提同名的预查</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  }
+]

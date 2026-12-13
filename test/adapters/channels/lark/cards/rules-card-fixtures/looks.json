@@ -1,0 +1,353 @@
+[
+  {
+    "body": {
+      "title": "帮你回复",
+      "subtitle": "群「项目 A」",
+      "color": "green",
+      "blocks": [
+        {
+          "markdown": "导出模板需要更新。"
+        }
+      ]
+    },
+    "buttons": {
+      "share": true,
+      "dismiss": true
+    },
+    "note": "小林 19:00 补充了方向",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "帮你回复"
+        },
+        "subtitle": {
+          "tag": "plain_text",
+          "content": "群「项目 A」"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "导出模板需要更新。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 19:00 补充了方向</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "发给大家"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "share"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不用了"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "dismiss"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "body": {
+      "title": "帮你回复",
+      "subtitle": "群「项目 A」",
+      "color": "green",
+      "blocks": [
+        {
+          "markdown": "导出模板需要更新。"
+        }
+      ]
+    },
+    "buttons": {
+      "stop": true,
+      "continueDeep": true
+    },
+    "note": "小林 19:00 补充了方向",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "帮你回复"
+        },
+        "subtitle": {
+          "tag": "plain_text",
+          "content": "群「项目 A」"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "导出模板需要更新。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 19:00 补充了方向</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不用查了"
+                    },
+                    "type": "danger",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "stop"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "form",
+            "name": "continue",
+            "vertical_spacing": "8px",
+            "elements": [
+              {
+                "tag": "input",
+                "name": "direction",
+                "placeholder": {
+                  "tag": "plain_text",
+                  "content": "正在接着查；要它换个方向或补查什么，写在这里"
+                },
+                "width": "fill",
+                "input_type": "multiline_text",
+                "rows": 3
+              },
+              {
+                "tag": "column_set",
+                "flex_mode": "flow",
+                "margin": "12px 0px 0px 0px",
+                "columns": [
+                  {
+                    "tag": "column",
+                    "width": "auto",
+                    "elements": [
+                      {
+                        "tag": "button",
+                        "name": "submit",
+                        "text": {
+                          "tag": "plain_text",
+                          "content": "补充给它"
+                        },
+                        "type": "primary",
+                        "form_action_type": "submit"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "body": {
+      "title": "帮你回复",
+      "subtitle": "群「项目 A」",
+      "color": "green",
+      "blocks": [
+        {
+          "markdown": "导出模板需要更新。"
+        }
+      ]
+    },
+    "buttons": {
+      "continueDeep": true
+    },
+    "note": "小林 19:00 补充了方向",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "帮你回复"
+        },
+        "subtitle": {
+          "tag": "plain_text",
+          "content": "群「项目 A」"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "导出模板需要更新。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 19:00 补充了方向</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "form",
+            "name": "continue",
+            "vertical_spacing": "8px",
+            "elements": [
+              {
+                "tag": "input",
+                "name": "direction",
+                "placeholder": {
+                  "tag": "plain_text",
+                  "content": "往哪个方向查、要查什么（可以不写）"
+                },
+                "width": "fill",
+                "input_type": "multiline_text",
+                "rows": 3
+              },
+              {
+                "tag": "column_set",
+                "flex_mode": "flow",
+                "margin": "12px 0px 0px 0px",
+                "columns": [
+                  {
+                    "tag": "column",
+                    "width": "auto",
+                    "elements": [
+                      {
+                        "tag": "button",
+                        "name": "submit",
+                        "text": {
+                          "tag": "plain_text",
+                          "content": "接着查"
+                        },
+                        "type": "primary",
+                        "form_action_type": "submit"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "body": {
+      "title": "帮你回复",
+      "subtitle": "群「项目 A」",
+      "color": "green",
+      "blocks": [
+        {
+          "markdown": "导出模板需要更新。"
+        }
+      ]
+    },
+    "buttons": {},
+    "note": "小林 19:00 补充了方向",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "帮你回复"
+        },
+        "subtitle": {
+          "tag": "plain_text",
+          "content": "群「项目 A」"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "导出模板需要更新。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 19:00 补充了方向</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  }
+]
