@@ -179,12 +179,27 @@ it.each(["改正文", "删除"])("源%s后采纳返回 409，源目标提议与�
   expect(getAsk(app, ask.id).status).toBe("pending");
 });
 
-it.each(["改正文", "删除", "采纳前新建同对象"])("目标%s后采纳返回 409，目标和待决定记录保留", async action => {
+it.each([false, true])("提出后修改源正文再恢复原文，采纳返回 409，目标和待决定记录不变（合入=%s）", async merge => {
+  const { app, source, offer } = setup(), original = sourceText(app, source.id), guard = workGuard(app, source.id);
+  if (merge) writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n旧字段。` });
+  const p = await offer(), ask = openProposalAsk(app, p.ref)!;
+  writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: `${original}\n源新版本。` });
+  writeWorkFile(app, { spaceId: personalSpaceId("writer"), path, text: original });
+  expect(workGuard(app, source.id)).toEqual({ ...guard, writes: guard.writes + 2 });
+  const before = sources(app), record = readProposal(app.db, p.ref), pending = getAsk(app, ask.id);
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
+  expect(sources(app)).toEqual(before);
+  expect(readProposal(app.db, p.ref)).toEqual(record);
+  expect(getAsk(app, ask.id)).toEqual(pending);
+});
+
+it.each(["改正文", "改后恢复原文", "删除", "采纳前新建同对象"])("目标%s后采纳返回 409，目标和待决定记录保留", async action => {
   const { app, offer } = setup();
   const old = action === "采纳前新建同对象" ? null : writeWorkFile(app, { spaceId: "project-a", path, text: body });
   const p = await offer(), ask = openProposalAsk(app, p.ref)!;
   if (action === "删除") deleteSource(app, old!.id);
   else writeWorkFile(app, { spaceId: "project-a", path, text: `${body}\n目标新版本。` });
+  if (action === "改后恢复原文") writeWorkFile(app, { spaceId: "project-a", path, text: body });
   const before = sources(app), record = readProposal(app.db, p.ref);
   await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
   expect(sources(app)).toEqual(before);

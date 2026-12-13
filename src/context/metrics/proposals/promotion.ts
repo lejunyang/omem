@@ -6,7 +6,7 @@ import { spaceHome } from "../../../kernel/identity/context-ownership.ts";
 import { keptHere, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import type { Proposal } from "../../../kernel/proposals/types.ts";
 import { getSource, sourceText, type Source } from "../../sources/store.ts";
-import { workGuard, workUri } from "../../sources/work.ts";
+import { workGuard, workUri, type WorkMeta } from "../../sources/work.ts";
 import { isDefinitionPath, matchingDefinitions, parseDefinition } from "../definitions.ts";
 
 const text = z.string().trim().min(1);
@@ -20,10 +20,10 @@ export const metricPromotionSchema = z.object({ source: z.string().regex(/^src:[
 export const metricPromotionChange = z.object({ body, sourceId: text, sourceVersion: text, targetSpaceId: text, excerpt: range,
   target: guard.extend({ path: text, title: z.string(), text: z.string() }).nullable() }).strict();
 
-/** The source stays private and in place; freeze its body and location, without publishing its metadata. */
+/** Freeze the source's body revision and location; its metadata stays private. */
 export function metricVersion(source: Source) {
   return sha256(stableJson({ id: source.id, spaceId: source.spaceId, uri: source.uri, kind: source.kind,
-    hash: source.hash, deletedAt: source.deletedAt }));
+    hash: source.hash, writes: (source.meta as WorkMeta).writes ?? 0, deletedAt: source.deletedAt }));
 }
 
 export function promotionSource(app: App, id: string, userId: string) {
