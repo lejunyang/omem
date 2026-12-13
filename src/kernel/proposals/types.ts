@@ -63,6 +63,14 @@ export type ProposalKind = {
    * out and use the async methods: the record follows the write and is reconciled by hand on conflict.
    */
   commit?(app: App, proposal: Proposal, caller: ProposalCaller, action: ProposalAction, note: string): ProposalEffect | void;
+  /**
+   * Kernel-table kinds whose records describe something with read limits of its own (a restricted
+   * material): whether each record may be shown to this person. Asked about everyone but the proposer
+   * and the record's deciders, once the generic rule lets them see it, for a batch of records at a time;
+   * false hides the record (left out of lists, "not found" in detail). Synchronous and local: no external
+   * requests. Absent: the generic rule alone.
+   */
+  visibleTo?(app: App, userId: string, proposals: Proposal[]): boolean[];
   schema?: ZodType;
   promotions?: readonly { from: Level["level"]; to: Level["level"] }[];
   create?(app: App, input: unknown, caller: ProposalCaller): Promise<Proposal>;

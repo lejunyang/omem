@@ -49,7 +49,26 @@ function targetReadable(app: App, userId: string, to: Level | null): boolean {
   return spaces === null || spaces.includes(to.spaceId);
 }
 
-/** Drafts are the resource owner's; pending ones the proposer's and current deciders'; results follow the target's readers. */
+/**
+ * Of records the generic rule lets this person see, the ones their kind's own `visibleTo` keeps. The
+ * proposer and the person who decided are never asked about; each kind is asked once for its batch.
+ */
+function keptFor(app: App, userId: string, records: Proposal[]): Proposal[] {
+  const asked = new Map<ProposalKind, Proposal[]>();
+  for (const p of records) {
+    if (p.origin.userId === userId || p.decided?.by === userId) continue;
+    const kind = findProposalKind(p.ref.kind);
+    if (kind?.visibleTo) asked.set(kind, [...asked.get(kind) ?? [], p]);
+  }
+  const hidden = new Set<Proposal>();
+  for (const [kind, batch] of asked) kind.visibleTo!(app, userId, batch).forEach((shown, i) => { if (!shown) hidden.add(batch[i]); });
+  return hidden.size ? records.filter(p => !hidden.has(p)) : records;
+}
+
+/**
+ * Drafts are the resource owner's; pending ones the proposer's and current deciders'; results follow the
+ * target's readers, narrowed by the kind's `visibleTo`.
+ */
 function visible(app: App, userId: string, p: Proposal): boolean {
   if (p.origin.userId === userId) return true;
   if (p.state === "draft") return false;
@@ -58,7 +77,7 @@ function visible(app: App, userId: string, p: Proposal): boolean {
     const ask = openProposalAsk(app, p.ref);
     return !!ask && canDecide(app, ask, userId);
   }
-  return p.state === "applied" && targetReadable(app, userId, p.to);
+  return p.state === "applied" && targetReadable(app, userId, p.to) && keptFor(app, userId, [p]).length === 1;
 }
 
 /** A kernel-table record the caller may see; hidden ones are "not found". */
@@ -94,21 +113,34 @@ function listFilters(kinds: string[], query: ProposalQuery, cursor: Cursor | und
   return { where, params };
 }
 
-/** Records the caller proposed or decided, and results their target lets them read: authorized in SQL before the LIMIT. */
-function ownRows(app: App, kinds: string[], query: ProposalQuery, caller: ProposalCaller, limit: number): Proposal[] {
-  const { where, params } = listFilters(kinds, query, query.cursor === undefined ? undefined : decodeProposalCursor(query.cursor));
+/**
+ * Records the caller proposed or decided, and results their target lets them read: authorized in SQL
+ * before the LIMIT, then narrowed by the kinds' `visibleTo`. A batch with some hidden continues from its
+ * last row until a page is filled or none are left.
+ */
+async function ownRows(app: App, kinds: string[], query: ProposalQuery, caller: ProposalCaller, limit: number): Promise<Proposal[]> {
   const who = ["json_extract(p.origin,'$.userId')=?", "(p.state<>'draft' and p.decided_by=?)"];
-  params.push(caller.userId, caller.userId);
+  const whoParams = [caller.userId, caller.userId];
   if (activeUser(findUser(app, caller.userId))) {
     const spaces = accessibleSpaces(app, caller.userId);
     const readable = spaces === null ? "p.to_scope is not null"
       : `(json_extract(p.to_scope,'$.level')='library'${spaces.length ? ` or json_extract(p.to_scope,'$.spaceId') in (${spaces.map(() => "?").join(",")})` : ""})`;
     who.push(`(p.state='applied' and ${readable})`);
-    if (spaces) params.push(...spaces);
+    if (spaces) whoParams.push(...spaces);
   }
-  where.push(`(${who.join(" or ")})`);
-  return all<ProposalRow>(app.db, `select p.* from proposals p where ${where.join(" and ")}
-    order by p.created_at desc,p.kind,p.id limit ?`, ...params, limit).map(proposalFromRow);
+  const found: Proposal[] = [];
+  let cursor = query.cursor === undefined ? undefined : decodeProposalCursor(query.cursor);
+  for (;;) {
+    const { where, params } = listFilters(kinds, query, cursor);
+    where.push(`(${who.join(" or ")})`);
+    const rows = all<ProposalRow>(app.db, `select p.* from proposals p where ${where.join(" and ")}
+      order by p.created_at desc,p.kind,p.id limit ?`, ...params, ...whoParams, limit);
+    found.push(...keptFor(app, caller.userId, rows.map(proposalFromRow)));
+    if (found.length >= limit || rows.length < limit) return found;
+    const last = rows[rows.length - 1];
+    cursor = { createdAt: last.created_at, kind: last.kind, id: last.id };
+    await setImmediate();
+  }
 }
 
 /**
@@ -150,7 +182,7 @@ export async function listVisibleProposals(app: App, caller: ProposalCaller, que
   const ids = kinds.filter(native).map(kind => kind.id);
   const [deciding, ...lists] = await Promise.all([ids.length ? decidingRows(app, ids, query, caller, limit + 1) : [],
     ...kinds.filter(kind => !native(kind)).map(kind => kind.list(app, { ...query, limit: limit + 1 }, caller).then(list => list.entries))]);
-  const own = ids.length ? ownRows(app, ids, query, caller, limit + 1) : [];
+  const own = ids.length ? await ownRows(app, ids, query, caller, limit + 1) : [];
   // Someone can both propose and decide a record: list it once.
   const entries = [...new Map([...own, ...deciding, ...lists.flat()].map(p => [`${p.ref.kind}\n${p.ref.id}`, p])).values()].sort(compareProposals);
   return { entries: entries.slice(0, limit), next: entries.length > limit ? encodeProposalCursor(entries[limit - 1]) : null };
