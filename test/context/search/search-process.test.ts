@@ -1,9 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
-import { testApp } from "../../helpers.ts";
+import { sqliteTestApp, testApp } from "../../helpers.ts";
 import { dbBackend } from "../../../src/core/db.ts";
 import { databaseTarget } from "../../../src/kernel/db/database.ts";
-import { ReadProcess, SearchTimeout, closeReadProcess, readProcess } from "../../../src/context/search/read-process.ts";
+import { ReadProcess, SearchTimeout, closeReadProcess, readProcess, readProcessPids } from "../../../src/context/search/read-process.ts";
 import { vectorIndex } from "../../../src/context/search/vectors/vectors.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -41,9 +41,43 @@ it("kills a synchronous read on its deadline, keeps HTTP responsive, and restart
   } finally { reader.stop(); await server.close(); app.db.close(); }
 });
 
+it("serves HTTP search on another SQL worker and reports both processes", async () => {
+  const app = sqliteTestApp();
+  const reader = readProcess(app);
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    const source = upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例退款", text: "退款申请经审核后提交" });
+    await reader.request({ op: "sql", sql: "select 1", params: [] });
+    const firstPid = readProcessPids(app)[0].pid;
+    const slow = reader.request({ op: "sql", sql: "with recursive x(n) as (values(0) union all select n+1 from x where n < 1000000000) select sum(n) from x", params: [] }, 15_000);
+    const stopped = expect(slow).rejects.toThrow("检索进程已停止");
+    try {
+      const result = await server.inject("/api/search?types=chunk&q=" + encodeURIComponent("退款申请"));
+      expect(result.statusCode).toBe(200);
+      expect(result.json().hits).toEqual([expect.objectContaining({ sourceId: source.id })]);
+      const pids = readProcessPids(app).filter(p => p.lane === "sql").map(p => p.pid);
+      expect(pids).toEqual([firstPid, expect.any(Number)]);
+      expect(new Set(pids).size).toBe(2);
+
+      const [diag, health] = await Promise.all([server.inject("/api/diag"), server.inject("/api/health")]);
+      expect(diag.statusCode).toBe(200);
+      const sql = diag.json().memory.searchProcess.sql;
+      expect(sql.pids).toEqual(pids);
+      if (process.platform === "linux") expect(sql.rssMb).toBeGreaterThan(0);
+      expect(health.statusCode).toBe(200);
+      const memory = health.json().memory;
+      expect(memory.lanes.filter((p: { lane: string }) => p.lane === "sql").map((p: { pid: number }) => p.pid)).toEqual(pids);
+      expect(memory.searchRssMb).toBe(memory.lanes.reduce((sum: number, p: { rssMb: number | null }) => sum + (p.rssMb ?? 0), 0));
+    } finally {
+      closeReadProcess(app);
+      await stopped;
+    }
+  } finally { await server.close(); app.db.close(); }
+});
+
 it("keeps the worker's vector cache in step with additions, deletion and empty spaces", async () => {
   const app = testApp();
-  const reader = readProcess(app);
+  const reader = readProcess(app, "vector");
   const q = new Float32Array([1, 0]);
   const job = { op: "vector" as const, query: "示例编号", spaces: ["personal"], limit: 5, config: { embeddings: app.config.embeddings }, vector: q };
   try {

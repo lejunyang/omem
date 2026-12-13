@@ -6,8 +6,9 @@ import { OWNER } from "../../core/users.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { deliverTo } from "../../kernel/channels/registry.ts";
 import { withBot } from "../../adapters/channels/lark/bot-context.ts";
-import { botAddFailure, larkClientFor, sendLark } from "../../adapters/channels/lark/messages/lark-send.ts";
+import { botAddFailure, larkClientFor } from "../../adapters/channels/lark/messages/lark-send.ts";
 import { resolveMention } from "../../adapters/channels/lark/identity/lark-people.ts";
 import { requireInstance, updateSituation, type SituationInstance } from "./instances.ts";
 import { requireSituation } from "./settings.ts";
@@ -76,11 +77,13 @@ async function executeStep(app: App, p: Pending, i: SituationInstance, at: numbe
   run(app.db, "update situation_escalations set step_at=?,due_at=?,targets=? where id=?", iso(at), iso(at + scene.waitMinutes * 60_000), JSON.stringify(targets), p.id);
   try {
     if (error) throw new Error(error);
-    if (step.kind === "command") await sendLark({ chatId: i.chatId!, runId: p.run_id, conversationId: i.conversationId, bot: "main" }, { text: step.text });
+    // The main bot's instance; written as is (no citation rewriting), and failing when the bot is not connected.
+    const to = { channel: "lark", chatId: i.chatId!, kind: "group" as const };
+    if (step.kind === "command") await deliverTo(app, to, step.text, { runId: p.run_id, conversationId: i.conversationId, plain: true });
     else if (step.kind === "invite") {
       await inviteTargets(app, i, targets, p.run_id);
-      await sendLark({ chatId: i.chatId!, runId: p.run_id, bot: "main" }, { markdown: p.note });
-    } else await sendLark({ chatId: i.chatId!, runId: p.run_id, bot: "main" }, { markdown: `${targets.map(t => `<at id=${t.id}></at>`).join(" ")} ${p.note}` });
+      await deliverTo(app, to, p.note, { runId: p.run_id });
+    } else await deliverTo(app, to, `${targets.map(t => `<at id=${t.id}></at>`).join(" ")} ${p.note}`, { runId: p.run_id });
   } catch (e) { error = (e as Error).message; }
   history.push({ step: p.step, kind: step.kind, at: iso(at), targets, ...(error ? { error } : {}) });
   recordSituationMark(app, i, "escalation", { escalationId: p.id, scene: scene.scene, reason: scene.reason, role: scene.role, step: p.step, kind: step.kind, targets, status: error ? "error" : "sent", ...(error ? { error } : {}) }, p.run_id, at);

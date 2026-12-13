@@ -39,7 +39,7 @@ it("scans committed source text in the read process and keeps line, context and 
   expect(result.text).toContain("L2: 开头 ⏎ Refund one ⏎ 补充");
   expect(result.text).toContain(memory.id);
   expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "scan-lines", stage: "scan", params: ["personal", "note", "2026-11-01", "2026-12-05", "refund", "退款"] }), 60_000);
-  expect(reader.pid).not.toBeNull();
+  expect(reader.pids).toHaveLength(1);
 });
 
 it("returns only matching lines and their context from the read process, not whole texts", async () => {

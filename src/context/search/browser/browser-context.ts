@@ -26,20 +26,22 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
     const readable = spacesWithCapability(app, userId, cap);
     return permitted === null ? readable : permitted.filter(id => readable === null || readable.includes(id));
   };
-  const originals = readProcess(app).request<BrowserContextResult>({ op: "browser-context", url: input.url,
+  // Reuse the worker warmed by the address lookup within the original budget for related results.
+  const relatedDeadline = performance.now() + BROWSER_SEARCH_TIMEOUT_MS;
+  const result = await readProcess(app).request<BrowserContextResult>({ op: "browser-context", url: input.url,
     scope: { sources: scope("sources.view"), pages: scope("wiki.view"), manages: spacesWith(app, userId, "space.manage"), userId },
     libraryDir: app.libraryDir, skills: !!can(app, userId, "agents.view"),
     outsideSkills: [...skillsOutsideScope(app, undefined, accessibleSpaces(app, userId))],
   });
   const query = browserContentQuery(input.title, input.heading);
+  const budget = relatedDeadline - performance.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const related = query ? Promise.race([
+  const hits = query && budget > 0 ? await Promise.race([
     search(app, query, { userId, spaces: permitted ?? undefined, types: ["page", "memory"], limit: 30,
       routes: { vector: false, symbol: false, plugins: false }, rerank: false, record: false,
     }).then(hits => presentHits(app, visibleHits(app, userId, hits), query)).catch(() => []),
-    new Promise<[]>(resolve => { timer = setTimeout(() => resolve([]), BROWSER_SEARCH_TIMEOUT_MS); }),
-  ]).finally(() => clearTimeout(timer)) : Promise.resolve([]);
-  const [result, hits] = await Promise.all([originals, related]);
+    new Promise<[]>(resolve => { timer = setTimeout(() => resolve([]), budget); }),
+  ]).finally(() => clearTimeout(timer)) : [];
   const cited = new Set(result.groups.flatMap(g => g.id === "wiki" ? g.items.map(p => p.id) : []));
   const items: BrowserRelated[] = hits.filter(h => !cited.has(h.id)).map(h => ({
     type: h.type as "page" | "memory", id: h.id, title: h.display.title, spaceId: h.spaceId, snippet: h.display.text,

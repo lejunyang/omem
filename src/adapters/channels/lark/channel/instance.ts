@@ -51,7 +51,7 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       view: (view) => parts.view(app, view),
       notice: parts.notice,
     } satisfies Pick<ChannelInstance, "asks" | "view" | "notice"> : {}),
-    send: (to, markdown, meta) => withBot(bot, async () => refOf(to, await sendLark(target(to, meta), { markdown }))),
+    send: (to, markdown, meta) => withBot(bot, async () => refOf(to, await sendLark(target(to, meta), meta.plain ? { text: markdown } : { markdown }))),
     direct: (userId) => {
       const person = externalId(userId);
       if (!person) return null;
@@ -97,6 +97,12 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       const owner = larkOwnerOpenId(app, bot);
       if (owner) users.set(owner, ownerUserId);
       return { ...basic, members: people.map(m => ({ externalId: m.member_id, name: m.name ?? "", userId: users.get(m.member_id) ?? null, bot: false })) };
+    },
+    inChat: async (chatId) => {
+      try {
+        const response = await larkClientFor(bot).im.chatMembers.isInChat({ path: { chat_id: chatId } });
+        return response?.code === 0 && typeof response.data?.is_in_chat === "boolean" ? response.data.is_in_chat : null;
+      } catch { return null; }
     },
     progress: (to, runId, options) => {
       if (options?.reply) return replyProgress(app, bot, to, runId, options.reply.answersOwner);

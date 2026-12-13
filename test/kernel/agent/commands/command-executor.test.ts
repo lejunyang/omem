@@ -52,6 +52,25 @@ it("识别 Git 远端操作及其全局选项", () => {
   expect(remoteGit(["status"])).toBe(false);
 });
 
+it("从本机路径或 file:// 取、推、克隆的不算远端；远端名、网络地址仍算", () => {
+  for (const args of [
+    ["fetch", "-q", "/tmp/x/library", "HEAD:refs/omem/pulled"],
+    ["fetch", "-q", "--update-head-ok", "/tmp/x/repo.bundle", "+refs/*:refs/*"],
+    ["clone", "-q", "-c", "core.autocrlf=false", "/tmp/x", "."],
+    ["clone", "--bare", "-q", "../example", "bare.git"],
+    ["-C", "work", "push", "file:///srv/repo.git", "main"],
+    ["ls-remote", "./other"],
+  ]) expect(remoteGit(args), args.join(" ")).toBe(false);
+  for (const args of [
+    ["fetch"], ["fetch", "origin"], ["push", "-qu", "origin", "main"], ["pull", "--rebase"],
+    ["clone", "https://git.example.test/a/b.git"], ["clone", "git@git.example.test:a/b.git", "b"],
+    ["clone", "--reference", "/tmp/cache", "https://git.example.test/a/b.git"],
+    ["fetch", "/tmp/x", "--upload-pack", "ssh://git.example.test/x"],
+    ["clone", "--config=remote.origin.url=https://git.example.test/a.git", "/tmp/x"],
+    ["fetch", "repo.bundle"],
+  ]) expect(remoteGit(args), args.join(" ")).toBe(true);
+});
+
 const support = sandboxSupport();
 for (const proxy of [false, true]) {
 const network = proxy ? egressSupport() : support;

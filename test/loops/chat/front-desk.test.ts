@@ -13,6 +13,8 @@ import { addMessage, conversationMessages, createThread, getThread, setChatSetti
 import { callTool } from "../../../src/agents/tools.ts";
 import { answerFromChannel } from "../../../src/kernel/channels/common.ts";
 import { setupLarkBot } from "../../../src/adapters/channels/lark/bot/lark-bot.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { setCotSdk } from "../../../src/adapters/channels/lark/cards/lark-cot.ts";
 import { setLarkBotClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { run } from "../../../src/core/db.ts";
@@ -544,6 +546,8 @@ describe("front desk during a live ask", async () => {
       replies.push({ to: req.path.message_id, inThread: req.data.reply_in_thread, content: req.data.content });
       return { code: 0, data: { message_id: `om_split_${replies.length}`, thread_id: req.data.msg_type === "text" ? "omt_split" : undefined } };
     };
+    // The main bot's channel instance, registered before the bot is set up as startLarkBot does.
+    const stopLark = registerChannel(app, larkChannelInstance(app, "main"));
     await setupLarkBot(app, "main", {
       request: async () => ({ bot: { open_id: "ou_bot", app_name: "助手" } }),
       im: { message: { reply, create: async (req: any) => {
@@ -600,6 +604,7 @@ describe("front desk during a live ask", async () => {
       release(key); release(movedKey);
       await waitForRun(app, first.runId!);
       if (movedRunId) await waitForRun(app, movedRunId);
+      stopLark();
       setCotSdk(null); setLarkBotClient("main", null);
     }
   }, 20_000);

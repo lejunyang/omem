@@ -23,6 +23,8 @@ import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { notificationCard } from "../../../src/context/items/item-notification.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { askCard, handleAskAction } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
@@ -56,7 +58,9 @@ async function execute(app: App, r: NonNullable<ReturnType<typeof queueReconcile
   run(app.db, "update runs set status='done' where id=?", r.id);
 }
 const call = (ctx: ToolContext, name: string, args: object) => callTool(ctx, name, args);
+const lark: (() => void)[] = [];
 afterEach(async () => {
+  for (const stop of lark.splice(0)) stop();
   setLarkClient(null);
   vi.restoreAllMocks();
   await new Promise(setImmediate); await new Promise(setImmediate);
@@ -313,6 +317,8 @@ it.each([[true, "none"], [false, "none"], [true, "auto"]] as const)("关联群�
   const sent = vi.fn(async (_request: { data: { receive_id: string; content: string } }) => ({ code: 0, data: { message_id: "om_example" } }));
   const membership = vi.fn(async () => ({ code: 0, data: { is_in_chat: member } }));
   setLarkClient({ im: { message: { create: sent }, chatMembers: { isInChat: membership } } });
+  // The main bot's channel instance, as the service registers it when the bot starts.
+  lark.push(registerChannel(app, larkChannelInstance(app, "main")));
   await reportStage(app, item.id, "verify", { state: "blocked", waitingOn: "小王", note: "没有复测结果" }, owner);
   const draft = "小王，能发一下复测记录吗？";
   await execute(app, queueReconcile(app, item.id, clock(8))!, async ctx => {

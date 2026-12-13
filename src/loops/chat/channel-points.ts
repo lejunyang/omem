@@ -12,6 +12,16 @@ export type AssistantRegistration = {
   onStatus?(status: string): void; signal?: AbortSignal;
 };
 
+export type ChatWatch = {
+  channel: string;
+  watch(app: App, chatId: string, options: { spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: "none" | "draft" | "auto" }): Promise<unknown>;
+  unwatch(app: App, chatId: string): Promise<number>;
+};
+export type ChatModelCard = {
+  channel: string;
+  modelCard(app: App, threadId: string): Record<string, unknown>;
+};
+
 /** 渠道能力；助手的归属、绑定权限和配置保存仍由对话环节决定。 */
 export type AssistantChannel = {
   id: string;
@@ -24,8 +34,17 @@ export type AssistantChannel = {
 };
 
 declare module "../../kernel/modules/extension-points.ts" {
-  interface ExtensionPoints { assistantChannels: AssistantChannel }
+  interface ExtensionPoints {
+    assistantChannels: AssistantChannel;
+    chatWatch?: ChatWatch;
+    chatModelCards?: ChatModelCard;
+  }
 }
+
+export const registerChatWatch = (module: string, handler: ChatWatch) => extend(module, "chatWatch", handler);
+export const chatWatch = (channel: string) => extensions("chatWatch").find(h => h?.channel === channel);
+export const registerChatModelCard = (module: string, handler: ChatModelCard) => extend(module, "chatModelCards", handler);
+export const chatModelCard = (channel: string) => extensions("chatModelCards").find(h => h?.channel === channel);
 
 export function registerAssistantChannel(module: string, channel: AssistantChannel) {
   extend(module, "assistantChannels", channel);
