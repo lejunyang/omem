@@ -50,8 +50,6 @@ import "../../context/sources/quality/audit.ts";
 import "../../context/wiki/corrections.ts";
 // Also registers the mention handler (someone looking for the owner: triage, then maybe a handling).
 import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../../loops/mentions/mentions.ts";
-// The Feishu channel of 有人找你 (runs queued before a restart find it registered).
-import "../../adapters/channels/lark/messages/lark-mentions.ts";
 // Review rounds after a confirmed plan, and the owner's answers to review asks.
 import "../../loops/coding/review/review-chain.ts";
 // Owner questions of task-driven delegations are answered through cards too.
