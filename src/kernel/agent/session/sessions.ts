@@ -41,11 +41,12 @@ import { SandboxStartError } from "../host/spawn.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { afterTurn, loadAvoid, noteRateLimit, quotaPressure, refreshLoads } from "../accounts/quota.ts";
 import { workStateBrief, workStateStamp } from "../../../context/work/work-state.ts";
-import { peopleChatsContext, speakersOfChat } from "../../../context/sources/run-context.ts";
+import { peopleChatsPayload, speakersOfChat } from "../../../context/sources/run-context.ts";
 import { awarenessNote } from "../../../loops/chat/awareness.ts";
 import type { Execution } from "../execution.ts";
 import { type Live, live, liveFor, release, releaseAll, keepAlive, sessionForTurn, sessionKeys } from "./live.ts";
-import { skillsForTurn, passiveForTurn, recalledForTurn } from "./recall.ts";
+import { skillsForTurn, passiveForTurn, turnHits } from "./recall.ts";
+import { coldBlocks, injectionBase, turnRecalled, workTurn } from "../run/context-inputs.ts";
 import { larkScope, lookedAbout, groupReplyNote, loadLarkWatch } from "../../../adapters/channels/lark/session.ts";
 import { threadActor, renderMessages, coldContext, sinceLastTurn, NEW_TURN_NOTE, coordinationNote } from "./history.ts";
 import { type Handoff, waitingTasksNote, handoffNote } from "../../../loops/coding/run/handoff-note.ts";
@@ -309,16 +310,16 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const focus = personalTurn && resolved.focus && !promptOverride ? focusBlock(app, resolved.focus, userId) : undefined;
   const brief = ownerTurn && !resolved.context.item && app.config.workState.inject ? workStateBrief(app) : "";
   const briefStamp = brief ? workStateStamp(app) : null;
-  const briefNew = !!brief && canResume && t.settings.workStateSeen !== briefStamp;
-  if (brief && t.settings.workStateSeen !== briefStamp) updateThread(app, threadId, { settings: { ...getThread(app, threadId).settings, workStateSeen: briefStamp } });
+  const workStateSeen = t.settings.workStateSeen;
+  if (brief && workStateSeen !== briefStamp) updateThread(app, threadId, { settings: { ...getThread(app, threadId).settings, workStateSeen: briefStamp } });
   const chatId = t.channel === "lark" && t.settings.group && t.key ? t.key.split("#")[0] : "";
   const reader = guestTurn || (personalTurn && userId !== "owner")
     ? { userId, guest: guestTurn, scope: toolContextForToken(app, prep.token)?.spaces ?? [space] } : null;
   // The group and the people who write there, as on record (sources/run-context.ts): with the owner's cards for the owner's own turns.
   const groupReader = ownerTurn ? { userId: "owner" } : reader;
-  const known = chatId && groupReader ? peopleChatsContext(app, { chats: [chatId], people: speakersOfChat(app, chatId, { limit: 5 }) }, groupReader,
-    { heading: ownerTurn ? "## 这个群和常和本人打交道的人" : "## 这个群和常发言的人（整理记下的画像）", lines: false, maxChars: 1800 }) : "";
-  const ownerCold = (brief: string) => [...(brief ? [`## 本人近况\n\n${brief}`] : []), ...(known ? [known] : [])];
+  const known = chatId && groupReader ? peopleChatsPayload(app, { chats: [chatId], people: speakersOfChat(app, chatId, { limit: 5 }) }, groupReader,
+    { heading: ownerTurn ? "## 这个群和常和本人打交道的人" : "## 这个群和常发言的人（整理记下的画像）", lines: false, maxChars: 1800 }) : null;
+  const work = { ownerTurn, hasItem: !!resolved.context.item, inject: app.config.workState.inject };
   const review = ownerTurn && t.settings.conversationReview && !promptOverride
     ? (await import("../../../loops/chat/conversation-review.ts")).conversationReviewContext(app, t.settings.conversationReview, userId, toolContextForToken(app, prep.token)?.spaces ?? null) : "";
   const continuing = canResume || !!liveFor(threadId, person);
@@ -344,7 +345,10 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     const seen = mine?.state.focusSeen;
     sentFocus = !!focus && (fresh || seen?.hash !== focus.hash || (mine?.turns ?? 0) + 1 - seen.turn >= 20);
     if (!promptOverride) ctx.event("focus", { ...resolved.context, blocks: sentFocus ? focus!.blocks : [], chars: sentFocus ? focus!.text.length : 0 });
-    const recalled = recalledForTurn(app, hits, skillHits, withTools, selected.tools);
+    // The registered context injections for this turn and a new session's background (context-inputs.ts).
+    const base = injectionBase(app, selected);
+    const recalled = turnRecalled(base, { hits: turnHits(app, hits), withTools, skillSuggest: !!prep.skillSuggest, replay: false, text: said, skillHits });
+    const briefNew = workTurn(base, { ...work, brief, currentBrief, canResume, stamp: briefStamp, workStateSeen });
     const groupReply = groupReplyNote(t, messages, actor, scene.chat);
     const newPart = promptOverride ?? (!withTools && (coordinate || handoff || woken)
       ? renderMessages(messages, app)
@@ -365,8 +369,8 @@ ${renderMessages(messages, app)}
 ${WAKE_NOTE}`
         : watched
         ? (withTools ? watchedText!.full : watchedText!.facts)
-        : `# ${userId === "owner" ? "本人新消息" : `${userName(app, userId)}的新消息`}\n\n${renderMessages(messages, app)}\n\n${withTools ? NEW_TURN_NOTE : "回答本人的新消息。"}${recalled ? `\n\n${recalled}` : ""}${briefNew ? `\n\n# 本人近况（会话开始后重新整理过）\n\n${currentBrief}` : ""}`) + (promptOverride ? "" : withTools ? awareness : awarenessNote(app, ctx.run.id, false, resolved, guestTurn)) + (sentFocus ? `\n\n${focus!.text}` : "") + (asked ? `\n\n${asked.text}` : "") + (earlier ? `\n\n${earlier}` : "");
-    const context = doubleHistory !== undefined ? `# 最近对话（材料）\n${doubleHistory}\n\n` : fresh ? `# 会话背景\n\n${coldContext(app, getThread(app, threadId), messages[0], ownerCold(currentBrief), withTools, guestTurn ? null : userId)}\n\n---\n\n` : "";
+        : `# ${userId === "owner" ? "本人新消息" : `${userName(app, userId)}的新消息`}\n\n${renderMessages(messages, app)}\n\n${withTools ? NEW_TURN_NOTE : "回答本人的新消息。"}${recalled ? `\n\n${recalled}` : ""}${briefNew ? `\n\n${briefNew}` : ""}`) + (promptOverride ? "" : withTools ? awareness : awarenessNote(app, ctx.run.id, false, resolved, guestTurn)) + (sentFocus ? `\n\n${focus!.text}` : "") + (asked ? `\n\n${asked.text}` : "") + (earlier ? `\n\n${earlier}` : "");
+    const context = doubleHistory !== undefined ? `# 最近对话（材料）\n${doubleHistory}\n\n` : fresh ? `# 会话背景\n\n${coldContext(app, getThread(app, threadId), messages[0], coldBlocks(base, { ...work, brief: currentBrief }, { chatId, hasReader: !!groupReader, context: known }), withTools, guestTurn ? null : userId)}\n\n---\n\n` : "";
     const reverts = promptOverride ? [] : all<{ text: string }>(app.db, `select text from messages where conversation_id = ? and json_extract(meta,'$.behaviorReverted') is not null
       and created_at >= coalesce((select max(started_at) from runs where id != ? and lane = ? and status = 'done'), '') order by created_at desc limit 6`, threadId, ctx.run.id, threadId);
     const reverted = reverts.length ? `\n\n# 本人撤回的设置改动\n\n${reverts.reverse().map((m) => m.text).join("\n")}` : "";
