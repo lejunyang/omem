@@ -5,6 +5,7 @@ import { HttpError, newId } from "../../core/util.ts";
 import { OWNER } from "../../core/users.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { withBot } from "../../adapters/channels/lark/bot-context.ts";
 import { botAddFailure, larkClientFor, sendLark } from "../../adapters/channels/lark/messages/lark-send.ts";
 import { resolveMention } from "../../adapters/channels/lark/identity/lark-people.ts";
@@ -16,6 +17,9 @@ type Pending = { id: string; instance_id: string; context_id: string; scene: str
 const iso = (ms: number) => new Date(ms).toISOString();
 
 type Target = { id: string; name: string; ids: string[] };
+function requireEscalationChannel() {
+  if (!moduleEnabled("lark")) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
+}
 async function escalationTargets(app: App, people: string[], chatId?: string) {
   return withBot("main", async () => Promise.all(people.map(async who => {
     const p = await resolveMention(app, who, chatId);
@@ -29,6 +33,7 @@ async function escalationTargets(app: App, people: string[], chatId?: string) {
 export async function inviteEscalationPeople(app: App, i: SituationInstance, people: string[], runId: string) {
   const allowed = requireSituation(app, OWNER, i.contextId).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
   if (!people.every(p => allowed.includes(p))) throw new HttpError(403, "只能用机器人邀请升级场景名单中的人");
+  requireEscalationChannel();
   const targets = await escalationTargets(app, people);
   await inviteTargets(app, i, targets, runId);
   return targets;
@@ -64,6 +69,7 @@ async function executeStep(app: App, p: Pending, i: SituationInstance, at: numbe
   let targets: Target[] = [];
   let error: string | undefined;
   try {
+    requireEscalationChannel();
     if (step.kind !== "command") targets = await escalationTargets(app, step.people, step.kind === "mention" ? i.chatId! : undefined);
   } catch (e) { error = (e as Error).message; }
   // Persist recipients and the wait before writing outward; live events can arrive during the request.
