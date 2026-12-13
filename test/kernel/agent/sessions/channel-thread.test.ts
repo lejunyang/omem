@@ -28,13 +28,13 @@ afterEach(async () => {
   vi.restoreAllMocks(); syncModules({ modules: { disabled: [] } });
   apps.splice(0).forEach(app => app.db.close());
 });
-function setup(disabled = false) {
+function setup(disabled = false, channel = "lark") {
   const app = testApp(testHome({ modules: { disabled: disabled ? ["lark"] : [] } })); apps.push(app);
   app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.default = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] })];
   app.config.agents.ownSandbox.mode = "off";
-  const t = createThread(app, { userId: "owner", channel: "lark", spaceId: "personal", key: "oc_demo", settings: { group: true } });
+  const t = createThread(app, { userId: "owner", channel, spaceId: "personal", key: "oc_demo", settings: { group: true } });
   const id = addMessage(app, t.id, "user", "核对项目 A", null, { userId: "owner", chatId: "oc_demo", externalId: "om_now", context: "本轮的前文" });
   const messages = threadMessages(app, t.id).filter(m => m.id === id);
   const job = createRun(app, { kind: "ask", userId: "owner", spaceId: "personal", title: "核对", lane: t.id, input: { conversationId: t.id, messageIds: [id] } });
@@ -76,13 +76,13 @@ it("飞书模块关闭后会话保持无群提示、无平台调查上下文的�
   await expect(turn()).resolves.toMatchObject({ text: "已核对项目 A" });
   expect(prompts[0]).not.toContain("你最后写的文字就是回复");
 });
-it.each([false, true])("转交访客消息经 guestPolicy 限定可见空间，模块关闭=%s", disabled => {
-  const { app, t, job } = setup(disabled);
+it.each(["lark", "listen", "web"].flatMap(channel => [false, true].map(disabled => ({ channel, disabled }))))("转交访客消息经 guestPolicy 限定可见空间，渠道=$channel，模块关闭=$disabled", ({ channel, disabled }) => {
+  const { app, t, job } = setup(disabled, channel);
   createSpace(app, { id: "project-a", name: "项目 A" });
   app.config.lark.guests.spaces = ["project-a"];
   const note = othersNote(app, job, "guest:demo", "material", { asker: "小王" });
   const hidden = note.split("对方看不到的空间：")[1];
   expect(hidden.includes("project-a")).toBe(disabled);
   expect(note).toContain("以上补充来自 小王");
-  expect(t.channel).toBe("lark");
+  expect(t.channel).toBe(channel);
 });

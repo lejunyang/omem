@@ -48,7 +48,7 @@ export function othersForTurn(app: App, work: Run) {
 /** A transferred message keeps its speaker and authority. The work run keeps its own permissions. */
 export function othersNote(app: App, work: Run, sender: string, mode: Exclude<SessionOthers, "separate">, meta: Record<string, unknown>) {
   const thread = work.kind === "ask" && work.lane ? findThread(app, work.lane) : undefined;
-  const speaking = sender.startsWith("guest:") ? (guestPolicyHandlers().find(h => h.channel === (thread?.channel.split(":")[0] ?? "lark"))?.spaces(app, thread?.spaceId ?? work.spaceId ?? undefined) ?? []) : accessibleSpaces(app, sender);
+  const speaking = sender.startsWith("guest:") ? (guestPolicyHandlers().find(h => h.channel === "lark")?.spaces(app, thread?.spaceId ?? work.spaceId ?? undefined) ?? []) : accessibleSpaces(app, sender);
   const scope = one<{ scope: string | null }>(app.db, "select scope from runs where id=?", work.id)?.scope;
   const relevant = scope ? JSON.parse(scope) as string[] : all<{ id: string }>(app.db, "select id from spaces order by id").map(s => s.id);
   const author = turnPerson(app, work);
