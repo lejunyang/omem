@@ -67,7 +67,7 @@
 | `source` | `page:<源空间>/<页面路径>`；源须在提议人的个人空间，画像卡不参与晋升 |
 | `to` | `{ "level": "space", "spaceId": "project-a" }`；只支持个人到团队空间，提议人须能读目标空间 |
 | `content.slug` | 目标页面路径；已有别名时解析到当前页，冻结它的原正文 |
-| `content.meta` | 确认公开的 `title`，可选 `summary`、`kind`、`order`、`tags`、`asks`；不传源 aliases、复核状态或运行信息 |
+| `content.meta` | 确认公开的 `title`，可选 `summary`、`kind`、`order`、`tags`、`asks`；合入时省略 `kind` 或 `summary` 沿用目标页原值，新页的 `kind` 默认 `page`；不传源 aliases、复核状态或运行信息 |
 | `content.body` | 确认公开的完整正文，走现有 Wiki 写页检查；合入时包含目标原有内容 |
 | `content.excerpt` | `{ "start": 0, "end": 12 }`；源正文的 UTF-16 字符范围，起点含、终点不含。提供方逐字截取，不接受调用方填写的摘录或版本 |
 | `content.draft` | 可选，默认 `false`；`true` 先留主人可见的草稿，确认后再提交 |

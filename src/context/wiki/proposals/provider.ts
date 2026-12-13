@@ -20,6 +20,8 @@ export const wikiPromotionProposalKind: ProposalKind = {
     const { excerpt, draft, ...inputBody } = content;
     const body = destinationBody(app, source.spaceId, to.spaceId, inputBody);
     const target = promotionTarget(app, to.spaceId, body.slug);
+    body.meta = { ...body.meta, kind: body.meta.kind ?? target?.meta.kind ?? "page",
+      summary: body.meta.summary ?? target?.meta.summary };
     return { ref: { kind: this.id, id: newId("p") }, from: { level: "personal", userId: caller.userId, spaceId }, to,
       title: `将「${body.meta.title}」${target ? "合入" : "晋升到"}团队空间`,
       change: { body, sourceSlug: source.slug, sourceVersion: wikiBodyVersion(source), targetSpaceId: to.spaceId, excerpt,
