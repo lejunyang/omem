@@ -1,16 +1,16 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
-import { purposeHandlers } from "../../../../src/adapters/channels/lark/bot/actions/index.ts";
-import { migrateLegacyCards, registerLegacyCard, type LegacyCard, type LegacyRow } from "../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
-import { getInteraction, recordInteraction, setLarkBotClient, type Interaction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { all, one, run } from "../../../../src/core/db.ts";
-import { createUser, linkIdentity } from "../../../../src/core/users.ts";
-import { answerAsk, getAsk } from "../../../../src/kernel/asks/asks.ts";
-import { askHandlers, registerAskHandler } from "../../../../src/kernel/asks/handlers.ts";
-import { answeredMeanwhile } from "../../../../src/loops/intake/listen-first-look.ts";
-import type { FirstLookInput } from "../../../../src/loops/rules/listen/first-look.ts";
-import { workOverview } from "../../../../src/context/items/work/work-http.ts";
-import { testApp } from "../../../helpers.ts";
+import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import { purposeHandlers } from "../../../../../src/adapters/channels/lark/bot/actions/index.ts";
+import { migrateLegacyCards, registerLegacyCard, type LegacyCard, type LegacyRow } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
+import { getInteraction, recordInteraction, setLarkBotClient, type Interaction } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { all, one, run } from "../../../../../src/core/db.ts";
+import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
+import { answerAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
+import { askHandlers, registerAskHandler } from "../../../../../src/kernel/asks/handlers.ts";
+import { answeredMeanwhile } from "../../../../../src/loops/intake/listen-first-look.ts";
+import type { FirstLookInput } from "../../../../../src/loops/rules/listen/first-look.ts";
+import { workOverview } from "../../../../../src/context/items/work/work-http.ts";
+import { testApp } from "../../../../helpers.ts";
 
 /** A purpose and a handler only this test knows: no business card is involved. */
 const PURPOSE = "test-legacy" as Interaction["purpose"];
