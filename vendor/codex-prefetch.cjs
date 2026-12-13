@@ -5,7 +5,8 @@ const { CODEX_OMEM_EXEC, CODEX_OMEM_ORIGINAL_PATH, CODEX_PATH, ...env } = proces
 const [file, ...prefix] = JSON.parse(CODEX_OMEM_EXEC);
 if (CODEX_OMEM_ORIGINAL_PATH) env.CODEX_PATH = CODEX_OMEM_ORIGINAL_PATH;
 const args = [...prefix, ...process.argv.slice(2)];
-if (process.execve) {
+// Node on Windows has process.execve too, but it throws there: replace this process only where that works.
+if (process.platform !== "win32" && process.execve) {
   process.execve(file, [file, ...args], env);
 } else {
   const child = spawn(file, args, { env, stdio: "inherit", windowsHide: true });

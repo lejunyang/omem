@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { codexArgs } from "../../../../src/kernel/agent/backends/cli.ts";
 import { codexAcpEnv } from "../../../../src/kernel/agent/backends/codex-launch.ts";
@@ -37,6 +39,15 @@ it("sets the Codex plugin discovery prefetch feature, and TraeX's own memory off
   expect(overrides(traex)).toEqual(["features.memories=false"]);
   // A top-level option: it goes before the subcommand.
   expect(traex.indexOf("features.memories=false")).toBeLessThan(traex.indexOf("exec"));
+});
+
+it("the prefetch shim starts the real Codex with its arguments and ends with its exit code", () => {
+  const shim = fileURLToPath(new URL("../../../../vendor/codex-prefetch.cjs", import.meta.url));
+  const env = { ...process.env, CODEX_OMEM_EXEC: JSON.stringify([process.execPath, "-e", "process.exit(Number(process.argv.at(-1)))"]) };
+  expect(spawnSync(process.execPath, [shim, "7"], { env }).status).toBe(7);
+  // Without process.execve (and on Windows, where it only throws) the shim runs Codex as a child.
+  const child = spawnSync(process.execPath, ["-e", `process.execve = undefined; process.argv.splice(1, 0, "shim"); require(${JSON.stringify(shim)})`, "--", "5"], { env });
+  expect(child.status).toBe(5);
 });
 
 it("passes the prefetch override to the adapter's bundled Codex or the explicitly selected executable", () => {

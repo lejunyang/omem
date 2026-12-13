@@ -5,6 +5,10 @@ kind: reference
 updated: 2026-12-13
 ---
 
+## 2026-12-13　Windows 上 Codex 为什么一启动就退出？
+
+`vendor/codex-prefetch.cjs` 用 `process.execve` 换成真正的 Codex 进程。Windows 的 Node 也有这个函数，但调用就抛 `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`，于是 Windows 上每次用 Codex 的运行都在启动时失败。现在 Windows 上直接走子进程那条路，退出码照传（`test/kernel/agent/acp/cli-args.test.ts`）。
+
 ## 2026-12-13　派到“仅备份”设备上的研究试验为什么一直排队？
 
 “仅备份”的设备只开对话类运行，后台类一律留在队列。别的设备派来的试验（`peer-trial`）属于后台类，所以把这样一台机器登记成研究的执行环境后，试验在本机显示进行中，在那台上永远不开始。
