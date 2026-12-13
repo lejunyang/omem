@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-14
 ---
 
+## 2026-12-14　HOME 下有挂载点时，沙箱里的 HOME 为什么整块只读？
+
+- **现象**：远程桌面的驱动器目录（`~/thinclient_drives`）一直挂着，前一天 209 轮运行的 HOME 都是只读：`osdk --yes trust` 写 `~/.config/osdk/trusted-configs.lock` 报 EROFS，npm 写缓存报 EROFS，写 `~/.cache`、`~/.config`、`~/.local` 的工具都失败。浏览器测试临时挂的文档门户（`…/doc`）也会这样。
+- **原因**：沙箱的用户命名空间里 HOME 下的挂载被锁定，内核不肯拿下面有锁定挂载的目录当 overlay 的下层（EINVAL），以前遇到就把 HOME 整块只读挂。
+- **改动**：身份层分开挂。HOME 和每个含挂载点的目录各挂一层，下层是本轮现做的桩（已有条目的名字和类型，1 MiB 以内的普通文件带内容）；其中没有挂载点的子目录各挂一层，下层是真实目录；挂载点本身、大文件和套接字只读绑定，出网隔离时不放套接字。隐藏的和计划自己挂的路径只留桩。各层的改动合回同一版身份层，格式不变，挂载点出现或消失时整块挂和分开挂可以交替。这些目录里已有的子目录不能删除或改名，超过 1 MiB 的已有文件只读，运行开头的说明写明。
+- **核对**：在真实 HOME 上起沙箱，写 `~/.config/osdk/`、`~/.cache/`、`~/.npm/`、`~/.local/` 和 HOME 根目录都成功，驱动器目录写报只读，真实 HOME 不变，同一身份下一轮读得回。
+- **位置**：`scripts/sandbox-home.py` 的 `split_home`、`merge_parts`，`src/kernel/agent/sandbox/sandbox-home.ts`，`src/kernel/agent/sandbox/mount-plan.ts` 的 `bwrapArgs`；测试 `test/kernel/agent/sandbox/sandbox-home.test.ts` 末尾两条。
 ## 2026-12-14　并发检索为什么总在排队、全文结果还常被丢掉？
 
 - **现象**：12-13 一天 3644 次检索，中位 3.4 秒、慢的一成超过 8.4 秒，Agent 等检索累计约 4.3 小时；全文阶段有 295 次在 5 秒预算内没完成（约一成检索丢了全文结果），重排超时 103 次。

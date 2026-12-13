@@ -20,7 +20,7 @@ import { accountOf, egressRequested, omemInstallDir, sandboxSupport, type Worksp
 import { resolveCommand } from "../host/spawn.ts";
 import { doubaoExecutable } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { sandboxData } from "../sandbox/sandbox-data.ts";
-import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport } from "../sandbox/sandbox-home.ts";
+import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport, splitHomeNote } from "../sandbox/sandbox-home.ts";
 import { addRunEvent, runUser } from "./runs.ts";
 import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, shortPath, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
 import { applyGrants, grantCount } from "../sandbox/sandbox-grants.ts";
@@ -101,7 +101,8 @@ export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: b
   const layered = box.plan.ro.some(covers) && !box.plan.rw.some(covers) && !box.plan.hide.includes(dir)
     && !!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && !homeSubmounts(dir).length && layersWork(store);
   if (layered) box.workLayer = dir;
-  return { box, note: (overlay.ok ? "HOME 的修改保存在本身份层。" : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
+  const split = overlay.ok && splitHomeNote(box.home, [...box.plan.hide, ...(box.masked ?? [])]);
+  return { box, note: (overlay.ok ? "HOME 的修改保存在本身份层。" + (split || "") : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
     + (layered ? "工作目录只读：本轮在里面写的东西不落盘、结束即丢。" : "")
     + (box.grantMissing?.length ? `本人授权但这台机器上不存在的目录本轮跳过：${box.grantMissing.map(p => shortPath(p, box.home)).join("、")}。` : "") };
 }
