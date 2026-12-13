@@ -124,12 +124,12 @@ export type MentionChannel = {
     drafts?: {
       /** Show the draft's question `askId` to the owner (`to`: the channel's own address for the reminder it rides on); the card's id and message id. */
       present(app: App, askId: string, m: MentionInfo, draft: DraftPayload, to?: Record<string, unknown>): Promise<{ id: string; messageId: string }>;
-      /** The question is being answered: its card stops taking clicks (throws when a click or the owner's own reply closed it first); where the card is, and whether the answer came from it. */
-      take(app: App, askId: string, by: string): { shown?: { messageId: string; bot?: string | null }; clicked: boolean };
+      /** The question is being answered: its card stops taking clicks (throws when a click or the owner's own reply closed it first); where the card is. */
+      take(app: App, askId: string, by: string): { shown?: { messageId: string; bot?: string | null } };
       /** Deciding failed: the card takes clicks again. */
       giveBack(app: App, askId: string): void;
-      /** Deciding is done: `card` is what the question's card shows from now on (put on it now unless the answer came from it). */
-      keep(app: App, askId: string, card: Record<string, unknown>, clicked: boolean): Promise<void>;
+      /** Deciding is done: `card` is what the question's card shows from now on, put on it now (a click's callback may have stopped waiting). */
+      keep(app: App, askId: string, card: Record<string, unknown>): Promise<void>;
       /** The owner sent it: it goes out now; the card to show. */
       sent(app: App, draft: DraftPayload, m: MentionInfo, text: string, decided: Decided, shown?: { messageId: string; bot?: string | null }): Promise<Record<string, unknown>>;
       /** The owner turned it down: the card to show. */

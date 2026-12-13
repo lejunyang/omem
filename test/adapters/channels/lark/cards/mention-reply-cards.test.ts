@@ -27,11 +27,14 @@ const face = (card: unknown) => JSON.parse(JSON.stringify(card).replace(/#\/runs
 /** What the bot sent: new messages, replies under a message, card patches. */
 const sent: { to: string; content: string }[] = [];
 let failReply = 0;
+/** A reply that takes this long (ms): longer than a card's callback waits for the answer. */
+let slowReply = 0;
 beforeAll(() => {
   setLarkClient({ im: { message: {
     create: async ({ data }: any) => { sent.push({ to: data.receive_id, content: data.content }); return { code: 0, data: { message_id: `om_bot${sent.length}`, chat_id: data.receive_id } }; },
     reply: async ({ path, data }: any) => {
       if (failReply > 0) { failReply--; throw new Error("网络断了"); }
+      if (slowReply) await new Promise((ok) => setTimeout(ok, slowReply));
       sent.push({ to: `reply:${path.message_id}`, content: data.content });
       return { code: 0, data: { message_id: `om_bot${sent.length}`, thread_id: "omt_new" } };
     },
@@ -49,6 +52,7 @@ const apps: ReturnType<typeof testApp>[] = [];
 beforeEach(() => {
   sent.length = 0;
   failReply = 0;
+  slowReply = 0;
   forgetChatBots("oc_team");
   vi.useFakeTimers({ now: new Date("2026-12-10T06:30:00Z"), toFake: ["Date"] });
 });
@@ -195,6 +199,26 @@ describe("有人找你的草稿：谁能发、发到哪、记不记审计", () =
     expect(ok.toast.content).toBe("已回复");
     expect(sent.filter((s) => s.to.startsWith("reply:"))).toHaveLength(1);
     expect(one(app.db, "select count(*) n from audit_events where action = 'lark.mention-reply'")).toEqual({ n: 1 });
+  });
+
+  it("发送比卡片回调等得久：先回“正在处理”，发完后卡片改成结果，没有表单，回复和审计各一次", async () => {
+    const app = setup({ group: "draft" });
+    const id = handling(app, group);
+    const r = await draftMentionReply(app, id, group, "周四可以上线。");
+    slowReply = 1200;
+    const quick = await click(app, r.messageId, "ou_owner", { tag: "button", name: "submit", form_value: { reply: "周四下午可以上线。", reason: "", why: "" } });
+    expect(quick.toast.content).toBe("收到，正在处理，完成后卡片会更新");
+    await vi.waitFor(() => expect(sent.some((s) => s.to === `patch:${r.messageId}`)).toBe(true), { timeout: 5000 });
+    const patches = sent.filter((s) => s.to === `patch:${r.messageId}`);
+    expect(patches).toHaveLength(1);
+    const card = patches[0].content;
+    expect(card).toContain("已回复");
+    expect(card).toContain("周四下午可以上线。");
+    expect(card).not.toContain('"tag":"form"');
+    expect(card).not.toContain("mention_reply");
+    expect(sent.filter((s) => s.to.startsWith("reply:"))).toHaveLength(1);
+    expect(one(app.db, "select count(*) n from audit_events where action = 'lark.mention-reply' and json_extract(detail, '$.runId') = ?", id)).toEqual({ n: 1 });
+    expect(getAsk(app, askOf(app, r.id))).toMatchObject({ status: "answered", result: "已回复" });
   });
 
   it("自动回复只在处理的 reply 是 auto（本人的持续授权且分诊放行）时发出", async () => {

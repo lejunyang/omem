@@ -159,7 +159,7 @@ async function answerDraft(app: App, ask: Ask, context: Record<string, unknown>,
     drafts.giveBack(app, ask.id);
     throw new HttpError(e instanceof HttpError ? e.status : 500, `没有发出去：${(e as Error).message}`);
   }
-  await drafts.keep(app, ask.id, card, taken.clicked);
+  await drafts.keep(app, ask.id, card);
 }
 // The work is done before the answer is kept (a failed send keeps the question open); the action only words the outcome.
 registerAskHandler(DRAFT_HANDLER, async () => {}, undefined, undefined, undefined, answerDraft);

@@ -146,18 +146,16 @@ function setContext(app: App, askId: string, more: Partial<DraftContext>) {
 function cardOf(app: App, askId: string) {
   const ctx = contextOf(app, askId);
   const id = ctx.card ?? ctx.legacyCard;
-  return id ? one<{ id: string; message_id: string; bot: string | null; status: string; handled_at: string | null }>(app.db,
-    "select id, message_id, bot, status, handled_at from card_interactions where id = ? and purpose = 'ask' and message_id is not null", id) : undefined;
+  return id ? one<{ id: string; message_id: string; bot: string | null }>(app.db,
+    "select id, message_id, bot from card_interactions where id = ? and purpose = 'ask' and message_id is not null", id) : undefined;
 }
 
 /** Answering the draft's question: its card stops taking clicks, as a click on the old card closed it first. */
 function take(app: App, askId: string, by: string) {
   const c = cardOf(app, askId);
-  if (!c) return { clicked: false };
-  // The click just recorded on it (lark-asks.ts handleAskAction), or the web.
-  const clicked = c.status === "open" && !!c.handled_at;
+  if (!c) return {};
   if (!run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = ? where id = ? and status = 'open'", now(), by, c.id).changes) throw new HttpError(409, "已经处理过了");
-  return { shown: { messageId: c.message_id, bot: c.bot }, clicked };
+  return { shown: { messageId: c.message_id, bot: c.bot } };
 }
 
 /** Not sent: the card stays usable for another try. */
@@ -169,10 +167,13 @@ function giveBack(app: App, askId: string) {
 /** Kept with the question for when its card is drawn again (draftAskCard). */
 const keepCard = (app: App, askId: string, card: Record<string, unknown>) => setContext(app, askId, { shown: card });
 
-/** What the decision left on the card; answered on the web, the card turns into it now. */
-async function keep(app: App, askId: string, card: Record<string, unknown>, clicked: boolean) {
+/**
+ * What the decision left on the card, put on it now however it was answered: on the web; or a click,
+ * whose callback stops waiting after a moment (lark-asks.ts handleAskAction) while a send may take longer.
+ */
+async function keep(app: App, askId: string, card: Record<string, unknown>) {
   keepCard(app, askId, card);
-  const c = clicked ? undefined : cardOf(app, askId);
+  const c = cardOf(app, askId);
   if (c) await updateLarkCard(c.message_id, card, c.bot).catch((e) => console.warn(`[omem] 回复草稿卡片没能改：${(e as Error).message}`));
 }
 

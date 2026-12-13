@@ -24,11 +24,14 @@ const face = (card: unknown) => JSON.parse(JSON.stringify(card).replace(/#\/runs
 
 const sent: { to: string; content: string }[] = [];
 let failReply = 0;
+/** A reply that takes this long (ms): longer than a card's callback waits for the answer. */
+let slowReply = 0;
 beforeAll(() => {
   setLarkClient({ im: { message: {
     create: async ({ data }: any) => { sent.push({ to: data.receive_id, content: data.content }); return { code: 0, data: { message_id: `om_bot${sent.length}`, chat_id: data.receive_id } }; },
     reply: async ({ path, data }: any) => {
       if (failReply > 0) { failReply--; throw new Error("网络断了"); }
+      if (slowReply) await new Promise((ok) => setTimeout(ok, slowReply));
       sent.push({ to: `reply:${path.message_id}`, content: data.content });
       return { code: 0, data: { message_id: `om_bot${sent.length}`, thread_id: "omt_new" } };
     },
@@ -44,6 +47,7 @@ const apps: ReturnType<typeof testApp>[] = [];
 beforeEach(() => {
   sent.length = 0;
   failReply = 0;
+  slowReply = 0;
   forgetChatBots("oc_team");
   vi.useFakeTimers({ now: new Date("2026-12-10T06:30:00Z"), toFake: ["Date"] });
 });
@@ -145,6 +149,24 @@ describe("有人找你的旧草稿卡换绑成提问", () => {
     expect(getInteraction(app, card.id)?.status).toBe("open");
     expect((await click(app, card.messageId, "ou_owner", send())).toast.content).toBe("已回复");
     expect(replies()).toHaveLength(1);
+  });
+
+  it("发送比卡片回调等得久：旧按钮先回“正在处理”，发完后卡片改成结果，没有表单，回复和审计各一次", async () => {
+    const app = setup();
+    const card = oldCard(app);
+    migrateLegacyCards(app);
+    slowReply = 1200;
+    const quick = await click(app, card.messageId, "ou_owner", send("周四下午可以上线。"));
+    expect(quick.toast.content).toBe("收到，正在处理，完成后卡片会更新");
+    await vi.waitFor(() => expect(sent.some((s) => s.to === `patch:${card.messageId}`)).toBe(true), { timeout: 5000 });
+    const patches = sent.filter((s) => s.to === `patch:${card.messageId}`);
+    expect(patches).toHaveLength(1);
+    expect(patches[0].content).toContain("已回复");
+    expect(patches[0].content).toContain("周四下午可以上线。");
+    expect(patches[0].content).not.toContain('"tag":"form"');
+    expect(replies()).toHaveLength(1);
+    expect(one(app.db, "select count(*) n from audit_events where action = 'lark.mention-reply'")).toEqual({ n: 1 });
+    expect(getAsk(app, legacyAsks(app, card.id)[0].id).status).toBe("answered");
   });
 
   it.each([
