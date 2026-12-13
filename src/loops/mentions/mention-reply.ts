@@ -192,6 +192,8 @@ export function restAsk(p: RestPayload, userId: string): Parameters<typeof creat
 async function answerRest(app: App, ask: Ask, context: Record<string, unknown>, by: string) {
   const payload = { channel: String(context.channel), kind: String(context.kind), card: context.ended };
   const drafts = draftsOf(payload);
+  // Before the card is taken and the rest ended: with the channel off, nothing changes and the question stays open.
+  drafts.ready?.(app);
   drafts.take(app, ask.id, by);
   let card: Record<string, unknown>;
   try {

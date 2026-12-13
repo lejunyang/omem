@@ -114,6 +114,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     roles: [],
     runs: ["agent"],
     reads: [{ kind: "chats", required: false }, { kind: "cases", required: false }],
-    writes: [{ kind: "chats", required: false }, { kind: "cases", required: false }],
+    writes: [{ kind: "chats", required: false }, { kind: "cases", required: false }, { kind: "asks", required: false }],
   },
 ];

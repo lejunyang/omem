@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { botOfChannel, withBot } from "../../adapters/channels/lark/bot-context.ts";
+import { withinChannel } from "../../kernel/channels/points.ts";
 import { run } from "../../core/db.ts";
 import { turnSpaceFor } from "../../core/users.ts";
 import { truncate, webLink } from "../../core/util.ts";
@@ -21,7 +21,7 @@ export async function startSeparate(app: App, front: Run, rawTitle: string) {
   if (lark && (!chatId || !address.larkReplyTo)) return "找不到飞书原消息，不能从这里开话题。";
   openingSeparate.add(front.id);
   try {
-    const opened = lark ? await withBot(botOfChannel(thread.channel), async () => {
+    const opened = lark ? await withinChannel(thread.channel, async () => {
       let anchor = address.larkReplyTo!;
       if (oldTopic || address.larkInThread) {
         const sender = messages[0].meta.larkSenderId;

@@ -914,7 +914,7 @@
       }
     },
     "json_set": {
-      "count": 90,
+      "count": 91,
       "files": {
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
         "src/adapters/channels/lark/bot/lark-bot.ts": 1,
@@ -923,6 +923,7 @@
         "src/adapters/channels/lark/cards/lark-code-progress.ts": 2,
         "src/adapters/channels/lark/cards/lark-work-progress.ts": 1,
         "src/adapters/channels/lark/cards/legacy-cards.ts": 2,
+        "src/adapters/channels/lark/hooks/intake-meetings.ts": 1,
         "src/adapters/channels/telegram/refs.ts": 2,
         "src/adapters/remote/watch/watch-results.ts": 1,
         "src/context/items/notice-actions.ts": 1,

@@ -115,6 +115,11 @@ export function draftCard(app: App, m: MentionInfo, draft: DraftPayload) {
     : buildCard({ title: `回复 ${m.senderName} 吗？`, color: "orange", blocks: [...draftBlocks(app, m, text, false), ...links] });
 }
 
+/** Off while the Feishu module is: the same answer as without a bot. */
+function ready() {
+  if (!moduleEnabled("lark")) throw new HttpError(400, "没有配置飞书机器人，没法回复");
+}
+
 /**
  * The card the owner sends the reply from. With `head` (the handling's reminder) it is one card: the
  * reminder on top, the draft under it — not a draft card and a reminder card about the same message.
@@ -122,7 +127,7 @@ export function draftCard(app: App, m: MentionInfo, draft: DraftPayload) {
  * Returns the interaction's id and the card's message id.
  */
 async function present(app: App, askId: string, m: MentionInfo, draft: DraftPayload, to?: Record<string, unknown>) {
-  if (!moduleEnabled("lark")) throw new HttpError(400, "没有配置飞书机器人，没法回复");
+  ready();
   const owner = larkOwnerOpenId(app, "main");
   const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
   if (!to && !owner && !dm) throw new HttpError(400, "主机器人还不知道你是谁，没法发草稿卡片");
@@ -512,5 +517,5 @@ export const larkReply: NonNullable<MentionChannel["reply"]> = {
   how: replyHow,
   send: (app, runId, text, by) => sendMentionReply(app, runId, text, by),
   draft: async (app, runId, m, text) => (await draftMentionReply(app, runId, m, text)).id,
-  drafts: { present, take, giveBack, keep, sent, dropped, restEnded, waiting, close, answered },
+  drafts: { ready, present, take, giveBack, keep, sent, dropped, restEnded, waiting, close, answered },
 };
