@@ -164,6 +164,42 @@ describe("memory injection bindings", () => {
     bytes(await contextInjection<"task", PassiveTaskInput>("memory.passive", "task")!.value.render({ ...task, hits }), passiveBlock(hits, "这次任务", withTools));
   });
 
+  it.each(["ordinary", "spec", "member", "guest", "replay"] as const)("passive slots retain old selection results: %s", async scenario => {
+    const app = setup();
+    app.config.embeddings.provider = "local";
+    setEmbedderForTests({ id: `local:${app.config.embeddings.model}`, embed: async texts => texts.map(() => new Float32Array([1, 0, 0, 0])) });
+    const userId = scenario === "member" ? "member-a" : "owner";
+    const spec = scenario === "spec" ? { ...agentSpecSchema.parse({ name: "demo-checker", description: "核对配送规则", tools: ["recall"] }), prompt: "核对验收规则。" } : undefined;
+    const shared = remember(app, { spaceId: "project-a", kind: "fact", content: "项目 A 的普通配送时限为七天。", userId });
+    const own = remember(app, { spaceId: "project-a", kind: "fact", content: "项目 A 配送验收按地区分组。", userId, agent: "demo-checker" });
+    const other = remember(app, { spaceId: "project-a", kind: "fact", content: "项目 A 配送详情仅供另一位成员查看。", userId: "other-member" });
+    await embedPendingMemories(app);
+    const replay: ReplayArm | undefined = scenario === "replay" ? { view: { asOf: "2026-12-02T00:00:00.000Z" }, tools: ["recall"] } : undefined;
+    const prep = prepareRun(app, { actor: spec ? { spec } : { role: scenario === "guest" ? "guest" : "assistant" }, userId,
+      spaceId: "project-a", runId: null, replay });
+    tokens.push(prep.token);
+    const text = "核对项目 A 的配送时限。";
+    // The task entrypoint suppresses passive selection for replay; turn selection keeps prep.recall.
+    const taskHits = prep.recall && !replay ? await passiveRecall(app, { text, sourceSpaces: [prep.recall.sourceSpace], spaces: prep.recall.spaces,
+      userId: prep.recall.userId, spec: prep.recall.own, exclude: new Set(prep.lessonIds) }) : [];
+    const turnHits = await passiveForTurn(app, "test-run", `selection-${scenario}`, prep, text, false);
+    for (const hits of [taskHits, turnHits]) {
+      expect(hits.map(h => h.memory.id)).not.toContain(other.id);
+      if (scenario === "spec") expect(hits.map(h => h.memory.id)).toContain(own.id);
+      else expect(hits.map(h => h.memory.id)).not.toContain(own.id);
+    }
+    if (scenario === "guest") expect(turnHits).toEqual([]);
+    else expect(turnHits.map(h => h.memory.id)).toContain(shared.id);
+    if (scenario === "guest" || scenario === "replay") expect(taskHits).toEqual([]);
+    else expect(taskHits.map(h => h.memory.id)).toContain(shared.id);
+    const task: PassiveTaskInput = { ...input(app, "task"), beneficiary: userId, hits: resolvedHits(app, taskHits), canRecall: prep.tools.has("recall") };
+    const turn: PassiveTurnInput = { ...input(app, "turn"), beneficiary: userId, hits: resolvedHits(app, turnHits), withTools: prep.tools.size > 0 };
+    bytes(await contextInjection<"task", PassiveTaskInput>("memory.passive", "task")!.value.render(task), passiveBlock(taskHits, "这次任务", task.canRecall, app));
+    bytes(await contextInjection<"turn", PassiveTurnInput>("memory.passive", "turn")!.value.render(turn), recalledForTurn(app, turnHits, [], turn.withTools, new Set()));
+    expect(contextPredicate<"task", PassiveTaskInput>("memory.passiveAvailable", "task")!.value(task)).toBe(taskHits.length > 0);
+    expect(contextPredicate<"turn", PassiveTurnInput>("memory.passiveAvailable", "turn")!.value(turn)).toBe(turnHits.length > 0);
+  });
+
   it("turn selection deduplicates across continuing turns and resets on a new agent session", async () => {
     const app = setup();
     app.config.embeddings.provider = "local";
