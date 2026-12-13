@@ -42,7 +42,6 @@
     "src/loops/chat/commands.ts",
     "src/loops/chat/front-desk.ts",
     "src/loops/chat/front-separate.ts",
-    "src/loops/coding/code.ts",
     "src/loops/flows/reconcile.ts",
     "src/loops/intake/listen-first-look.ts",
     "src/loops/intake/listen-meetings.ts",
@@ -55,9 +54,7 @@
     "src/loops/rules/forward.ts",
     "src/loops/rules/listen/first-look.ts",
     "src/loops/situations/escalations.ts",
-    "src/loops/situations/tools.ts",
-    "src/loops/supervise/long-task-card.ts",
-    "src/loops/supervise/supervisor-report.ts"
+    "src/loops/situations/tools.ts"
   ],
   "channelSql": [
     "src/adapters/backends/doubao/doubao-send.ts",
