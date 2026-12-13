@@ -3,7 +3,7 @@ import { all, one } from "../../../core/db.ts";
 import { activeUser, listUsers } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
-import { keptHere } from "../../../kernel/identity/visibility.ts";
+import { keptHere, keptHereIds } from "../../../kernel/identity/visibility.ts";
 import { resolveSlug } from "../pages/storage.ts";
 
 /** Resolve each link in the destination, keeping its anchor and display label. */
@@ -55,7 +55,8 @@ export function checkAttachments(app: App, spaceId: string, body: string) {
     if (file) {
       const sources = all<{ id: string }>(app.db, `select distinct s.id from stored_file_refs r join sources s on s.id=r.target
         where r.name=? and r.origin='sources' and s.space_id=? and s.deleted_at is null limit 100`, file, spaceId);
-      if (sources.some(s => !keptHere(app, s.id))) continue;
+      const kept = keptHereIds(app, sources.map(s => s.id));
+      if (sources.some(s => !kept.has(s.id))) continue;
       throw new HttpError(422, `附件 ${uri} 没有目标空间的公开材料归属，请改用目标空间公开附件`);
     }
     if (/^(?:file:|\/|\.\.?\/|[A-Za-z]:[\\/])/.test(uri) || !/^(?:[A-Za-z][A-Za-z0-9+.-]*:|#)/.test(uri))
