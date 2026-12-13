@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { toolList } from "../../../../src/agents/tools.ts";
 import { CORE_TOOLS, expandTools, TOOL_GROUPS } from "../../../../src/agents/tool-help.ts";
 import { tools } from "../../../../src/kernel/tools/registry.ts";
@@ -7,6 +7,43 @@ import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { parseRoleText, saveRoleOverride } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { readAgentSpec, saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { testApp, testHome, writeHomeConfig } from "../../../helpers.ts";
+import { all, run } from "../../../../src/core/db.ts";
+import { now } from "../../../../src/core/util.ts";
+import { createUser, linkIdentity } from "../../../../src/core/users.ts";
+import { boot } from "../../../../src/main.ts";
+import { larkModule } from "../../../../src/adapters/channels/lark/module.ts";
+import type { ModuleManifest } from "../../../../src/kernel/modules/manifest.ts";
+import { migrateLegacyCards, registerLegacyCard, type LegacyCard } from "../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
+import { getInteraction, recordInteraction, type Interaction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
+import { askHandlers, registerAskHandler } from "../../../../src/kernel/asks/handlers.ts";
+import { stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { loadRole } from "../../../../src/kernel/agent/load-role.ts";
+import { listRoleStates } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
+import { roleGroupOf, upkeepRoles } from "../../../../src/kernel/agent/role-catalog.ts";
+import { defaultSchedule, ensureDefaultSchedules, listSchedules, triggerSchedule } from "../../../../src/kernel/runs/scheduler.ts";
+
+/** The SDK's client and long connection, as the bot's start uses them; `order` records when the bot makes its client and starts the connection. */
+const sdk = vi.hoisted(() => ({ order: [] as string[], sockets: [] as { close: () => void; closed: boolean }[], atConnect: [] as (() => void)[] }));
+vi.mock("@larksuiteoapi/node-sdk", async importOriginal => ({
+  ...await importOriginal<typeof import("@larksuiteoapi/node-sdk")>(),
+  Client: class {
+    constructor() {
+      sdk.order.push("client");
+      const make = (path: string): any => new Proxy(function () {}, {
+        get: (_t, key) => typeof key !== "string" || key === "then" ? undefined : make(path ? `${path}.${key}` : key),
+        apply: async () => path === "request" ? { bot: { open_id: "ou_bot", app_name: "演示机器人" } } : { code: 0, data: {} },
+      });
+      return make("");
+    }
+  },
+  WSClient: class {
+    closed = false;
+    close() { this.closed = true; }
+    constructor() { sdk.sockets.push(this); }
+    async start() { for (const f of sdk.atConnect) f(); sdk.order.push("connect"); }
+  },
+}));
 
 // 搬迁前的工具、分组和能力，独立于新的模块清单。
 const expected: [string, string, string][] = [
@@ -270,3 +307,134 @@ it("多设备 HTTP 入口随模块关闭和重开，七种消息查询保持只�
     expect(calls).toHaveLength(14);
   } finally { setLarkCliForTests(null); }
 });
+
+// ---- 运行种类、角色、定时和启动（第 5 期 M2） -------------------------------------------------------
+
+const larkKinds = ["guest", "lark-command", "lark-resource-parse", "curate", "kb-scout"];
+const larkSchedules = ["lark-curate", "lark-docs-watch", "lark-readers", "lark-poll", "lark-kb-discover", "lark-kb-read"];
+/** A card kind and a handler only these tests know: no business card is involved. */
+const PURPOSE = "test-module-start" as Interaction["purpose"];
+const HANDLER = "test-module-start-send";
+
+/** A converter for PURPOSE that records when it runs; the card goes to 小王 (ou_wang). */
+function fakeConverter() {
+  registerAskHandler(HANDLER, async () => {});
+  const off = registerLegacyCard({
+    purpose: PURPOSE,
+    convert: (_app, row) => {
+      sdk.order.push("convert");
+      return { create: { userId: "wang", runId: row.runId, question: "要发这条草稿吗？", options: [{ label: "发送" }, { label: "不发" }], context: { handler: HANDLER } } };
+    },
+    click: (_row, action) => action,
+  } satisfies LegacyCard);
+  return () => { off(); askHandlers.delete(HANDLER); };
+}
+function oldCard(app: ReturnType<typeof testApp>) {
+  createUser(app, { id: "wang", name: "小王" });
+  linkIdentity(app, "wang", "lark", "ou_wang", { kind: "alias" });
+  return recordInteraction(app, { messageId: "om_old_card", chatId: "oc_group", conversationId: null, runId: null, purpose: PURPOSE, allowed: ["ou_wang"], payload: { text: "今天下午三点开会" } });
+}
+
+it("开着时经真实的模块 start 先换绑旧卡再建长连接，停止时清掉定时器并断开机器人", async () => {
+  const app = testApp();
+  const undo = fakeConverter();
+  setLarkCliForTests(async () => ({}));
+  vi.stubEnv(app.config.lark.appSecretEnv, "demo-secret");
+  Object.assign(app.config.lark, { enabled: true, appId: "cli_demo", ownerOpenId: "ou_owner", bots: [] });
+  sdk.order.length = sdk.sockets.length = sdk.atConnect.length = 0;
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  const cleared = vi.spyOn(globalThis, "clearInterval");
+  try {
+    const card = oldCard(app);
+    // The row as the bot finds it when the connection starts: rebinding has already returned.
+    let purpose: string | undefined;
+    sdk.atConnect.push(() => { purpose = getInteraction(app, card)!.purpose; });
+    app.events.once("lark-bot-settled", () => sdk.order.push("settled"));
+    const before = intervals.mock.results.length;
+    const stop = await larkModule.start!({ app, background: true });
+    await vi.waitFor(() => expect(sdk.order).toContain("settled"), { timeout: 15_000 });
+    expect(sdk.order).toEqual(["convert", "client", "connect", "settled"]);
+    expect(purpose).toBe("ask");
+    expect(migrateLegacyCards(app)).toEqual({ moved: 0, kept: 0, failed: 0 });
+    const mine = intervals.mock.results.slice(before, before + 4).map(r => r.value);
+    expect(intervals.mock.calls.slice(before, before + 4).map(c => c[1])).toEqual([60_000, 60_000, 15_000, 60_000]);
+    expect(typeof stop).toBe("function");
+    (stop as () => void)();
+    for (const t of mine) expect(cleared).toHaveBeenCalledWith(t);
+    expect(sdk.sockets).toHaveLength(1);
+    expect(sdk.sockets[0].closed).toBe(true);
+    // Work the start set off in the background settles before the database closes.
+    await new Promise(r => setTimeout(r, 300));
+  } finally {
+    intervals.mockRestore();
+    cleared.mockRestore();
+    vi.unstubAllEnvs();
+    setLarkCliForTests(null);
+    undo();
+    app.db.close();
+  }
+}, 30_000);
+
+it("关着重启：六种定时不列出、模块 start 不调、旧名的排队运行取消、改过的 kb-scout 报模块已关闭；重开后照常", async () => {
+  const home = testHome();
+  const prepared = testApp(home);
+  ensureDefaultSchedules(prepared);
+  expect(listSchedules(prepared).map(s => s.id)).toEqual(expect.arrayContaining(larkSchedules));
+  run(prepared.db, "update schedules set cron = '*/7 * * * *', enabled = 1 where id = 'lark-poll'");
+  saveRoleOverride(prepared, "kb-scout", "---\ndescription: 给飞书知识库提归属建议\ntools: [search]\n---\n只按本人写的方向提建议。\n");
+  const undo = fakeConverter();
+  const card = oldCard(prepared);
+  sdk.order.length = 0;
+  const insertOld = (app: ReturnType<typeof testApp>, kind: string, input: Record<string, unknown> = {}, spaceId: string | null = "personal") => {
+    const id = `old-${kind}-${Math.random().toString(36).slice(2, 8)}`;
+    run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at,user_id,beneficiary_id,identity_id) values(?,?,?,?,?,?,?,?,?,?)",
+      id, kind, spaceId, "queued", "升级前排队的任务", JSON.stringify(input), now(), "owner", "owner", "owner");
+    return id;
+  };
+  const queued = larkKinds.map(kind => insertOld(prepared, kind));
+  prepared.db.close();
+  writeHomeConfig(home, { modules: { disabled: ["lark"] } });
+  // `start` is optional on the manifest type; spy on it as required so the mock keeps its type.
+  const start = vi.spyOn(larkModule as Required<ModuleManifest>, "start");
+  setLarkCliForTests(async () => ({}));
+  const { app, server } = await boot(home, { port: 0, host: "127.0.0.1", quiet: true, background: false });
+  try {
+    expect(start).not.toHaveBeenCalled();
+    expect(sdk.order).toEqual([]);
+    expect(getInteraction(app, card)!.purpose).toBe(PURPOSE);
+    for (const id of queued) expect(await waitForRun(app, id)).toMatchObject({ status: "cancelled", error: "模块 lark 已关闭" });
+    const ids = () => listSchedules(app).map(s => s.id);
+    for (const id of larkSchedules) {
+      expect(ids()).not.toContain(id);
+      expect(defaultSchedule(id)).toBeUndefined();
+      expect(triggerSchedule(app, id)).toBe(false);
+    }
+    expect(() => loadRole("kb-scout", app)).toThrow(/模块 lark 已关闭/);
+    expect(roleGroupOf("kb-scout")).toBeUndefined();
+    expect(listRoleStates(app).some(r => r.name === "kb-scout")).toBe(false);
+
+    syncModules({});
+    ensureDefaultSchedules(app);
+    expect(ids()).toEqual(expect.arrayContaining(larkSchedules));
+    expect(listSchedules(app).find(s => s.id === "lark-poll")).toMatchObject({ cron: "*/7 * * * *", enabled: true });
+    expect(loadRole("kb-scout", app)).toMatchObject({ customized: true, body: expect.stringContaining("只按本人写的方向提建议") });
+    expect(roleGroupOf("kb-scout")).toMatchObject({ id: "intake", title: "采集与归档" });
+    expect(upkeepRoles.has("kb-scout")).toBe(true);
+    expect(listRoleStates(app).filter(r => r.name === "kb-scout")).toMatchObject([{ customized: true }]);
+    for (const id of queued) expect((await waitForRun(app, id)).status).toBe("cancelled");
+    // Queued again with the module on, each goes to its own handler.
+    expect(await waitForRun(app, insertOld(app, "kb-scout", { kbIds: [] }))).toMatchObject({ status: "done", output: { summary: "没有待判断的知识库" } });
+    expect(await waitForRun(app, insertOld(app, "curate"))).toMatchObject({ status: "done", output: { summary: "还没有设置筛选方向" } });
+    expect(await waitForRun(app, insertOld(app, "lark-resource-parse", {}, null))).toMatchObject({ status: "failed", error: expect.stringContaining("附件解析任务缺少有效空间") });
+    expect(await waitForRun(app, insertOld(app, "lark-command"))).toMatchObject({ status: "failed", error: expect.stringContaining("读不到本人的飞书身份") });
+    expect(await waitForRun(app, insertOld(app, "guest"))).toMatchObject({ status: "failed" });
+    expect(all(app.db, "select id from runs where error = '模块 lark 已关闭'")).toHaveLength(larkKinds.length);
+  } finally {
+    stopWorker();
+    start.mockRestore();
+    setLarkCliForTests(null);
+    undo();
+    await server.close();
+    app.db.close();
+  }
+}, 150_000);

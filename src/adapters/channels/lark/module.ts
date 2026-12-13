@@ -5,8 +5,22 @@ import { data } from "./module/data.ts";
 import { start } from "./module/start.ts";
 import { cli } from "./module/cli.ts";
 
+// Names that came from the core lists unchanged (queued runs, the owner's own kb-scout text and schedule rows keep them).
+declare module "../../../kernel/agent/role-catalog.ts" {
+  interface ModuleRoles { "kb-scout": true }
+}
+declare module "../../../kernel/agent/run/run-kinds.ts" {
+  interface ModuleRunKinds { guest: true; "lark-command": true; "lark-resource-parse": true; curate: true; "kb-scout": true }
+}
+
 export const larkModule: ModuleManifest = {
   id: "lark",
   label: "飞书",
+  adopts: {
+    roles: ["kb-scout"],
+    runKinds: ["guest", "lark-command", "lark-resource-parse", "curate", "kb-scout"],
+    schedules: ["lark-curate", "lark-docs-watch", "lark-readers", "lark-poll", "lark-kb-discover", "lark-kb-read"],
+  },
+  roles: [{ name: "kb-scout", file: new URL("./roles/kb-scout.md", import.meta.url), group: "intake", upkeep: true }],
   ...tools, ...http, ...data, ...start, ...cli,
 };
