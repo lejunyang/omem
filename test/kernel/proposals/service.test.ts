@@ -357,3 +357,26 @@ it("待决定很多时翻页不漏：超过一批的候选里夹着已失权的�
   expect(pages).toBe(6);
   expect((await listVisibleProposals(app, human("carol"), { limit: 200, space: "proj-c" })).entries).toHaveLength(167);
 });
+
+it("维护分批续扫：同一种类超过一批的待决定记录，连续几次维护后每一条都提醒到", async () => {
+  const app = setup();
+  const day = 86400_000, at = Date.now();
+  const ids: string[] = [];
+  for (let i = 0; i < 201; i++) {
+    const id = `s${String(i).padStart(4, "0")}`;
+    pendingNote(app, id, "proj-a", new Date(at - day - i * 1000).toISOString(), new Date(at + day).toISOString());
+    ids.push(id);
+  }
+  const reminded = () => all<{ key: string }>(app.db, "select key from kv where key like 'proposals.reminded:%'").length;
+  expect(sweepProposals(app, at)).toMatchObject({ reminded: 200 });
+  expect(one(app.db, "select 1 from kv where key=?", `proposals.reminded:${KIND}/${ids[200]}`)).toBeUndefined();
+  // 第二次接着上一批往后，最旧的一条也提醒到；一轮扫完从头开始。
+  expect(sweepProposals(app, at)).toMatchObject({ reminded: 1 });
+  expect(reminded()).toBe(201);
+  expect(one(app.db, "select 1 from kv where key like 'proposals.sweep:%'")).toBeUndefined();
+  expect(sweepProposals(app, at)).toMatchObject({ reminded: 0, expired: 0 });
+  // 两天后两次维护把它们全部收起。
+  const later = at + 2.1 * day;
+  expect(sweepProposals(app, later).expired + sweepProposals(app, later).expired).toBe(201);
+  expect(all(app.db, "select id from proposals where state='expired'")).toHaveLength(201);
+});

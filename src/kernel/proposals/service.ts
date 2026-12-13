@@ -399,19 +399,32 @@ function reroute(app: App, kind: ProposalKind, p: Proposal, reason: string): Pro
   return readProposal(app.db, p.ref)!;
 }
 
-function pendingOf(app: App, kind: string, state: "pending" | "draft"): Proposal[] {
-  return listProposals(app.db, { kind, state, limit: 200 }).entries;
+/** Records looked at per kind and state in one sweep. */
+const SWEEP_BATCH = 200;
+const sweepKey = (kind: string, state: string) => `proposals.sweep:${kind}/${state}`;
+
+/** The next batch of one kind's records in a state: each sweep continues after the last, and starts over from the newest once the oldest is done. */
+function nextBatch(app: App, kind: string, state: "pending" | "draft"): Proposal[] {
+  const key = sweepKey(kind, state);
+  const cursor = one<{ value: string }>(app.db, "select value from kv where key=?", key)?.value;
+  const page = listProposals(app.db, { kind, state, limit: SWEEP_BATCH, cursor });
+  tx(app.db, () => {
+    if (cursor) run(app.db, "delete from kv where key=?", key);
+    if (page.next) run(app.db, "insert into kv(key,value) values(?,?)", key, page.next);
+  });
+  return page.entries;
 }
 
 /**
  * Periodic upkeep of kernel-table records of enabled kinds: route again when the deciders are gone,
  * remind two days before a pending one expires, expire it no sooner than two days after the reminder
  * (so a host that was off still gives that window), and fold away expired drafts without publishing them.
+ * Each call looks at one bounded batch per kind and state; consecutive calls go round all of them.
  */
 export function sweepProposals(app: App, at = Date.now()) {
   const counts = { rerouted: 0, reminded: 0, expired: 0, folded: 0 };
   for (const kind of listProposalKinds().filter(native)) {
-    for (const p of pendingOf(app, kind.id, "pending")) {
+    for (const p of nextBatch(app, kind.id, "pending")) {
       const ask = openProposalAsk(app, p.ref);
       if (!ask || ask.version !== p.version || !eligibleDeciders(app, ask).length) {
         reroute(app, kind, p, "原来的决定人已经没有权限，提议已重新路由");
@@ -434,7 +447,7 @@ export function sweepProposals(app: App, at = Date.now()) {
         counts.expired++;
       }
     }
-    for (const p of pendingOf(app, kind.id, "draft")) {
+    for (const p of nextBatch(app, kind.id, "draft")) {
       if (!p.expiresAt || Date.parse(p.expiresAt) > at) continue;
       updateProposalState(app.db, p.ref, p.version, { state: "expired" });
       counts.folded++;
