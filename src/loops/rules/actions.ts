@@ -15,6 +15,7 @@ import { eventSummary } from "./compile.ts";
 import type { Followed } from "./context.ts";
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";
 import { runProbes, stepOutputsText, type StepOutput } from "./probes/probes.ts";
+import { ruleAction, type RuleActionKind, type RuleChannelIdentity } from "./channel-points.ts";
 
 export type ActionResult = { action: string; ok: boolean; detail: string; runId?: string };
 
@@ -216,6 +217,22 @@ async function checkStep(app: App, rule: Rule, question: string, e: RuleEvent, r
   });
 }
 
+/** Rules' chat and meeting events come from Feishu only, so their channel actions are the Feishu module's. */
+export const RULE_CHANNEL = "lark";
+
+/** The channel's handler for one action. With the Feishu module off there is none: the action fails, as with Feishu not set up. */
+export function channelAction<K extends RuleActionKind>(type: K) {
+  const handler = ruleAction(RULE_CHANNEL, type);
+  if (!handler) throw new HttpError(400, `没有启用飞书，规则动作「${type}」没法执行`);
+  return handler;
+}
+
+/** A rule's channel actions are done for, logged in as and decided by the rule's account (always this installation's, account.ts). */
+export function ruleIdentity(app: App, rule: Pick<Rule, "temporary" | "spaceId">): RuleChannelIdentity {
+  const { userId } = ruleAccount(app, rule);
+  return { userId, loginUserId: userId, decisionUserId: userId };
+}
+
 async function runAction(app: App, rule: Rule, a: RuleAction, e: RuleEvent, reason: string, extra: Extra): Promise<ActionResult> {
   const chatId = e.chat?.id;
   const needChat = () => {
@@ -231,7 +248,7 @@ async function runAction(app: App, rule: Rule, a: RuleAction, e: RuleEvent, reas
     case "invite-bot": {
       const id = needChat();
       // Done as the owner, because the owner configured this rule: omem's own bot only.
-      await (await import("../../adapters/channels/lark/messages/lark-watch.ts")).inviteOwnBot(app, id);
+      await channelAction("invite-bot").execute(app, ruleIdentity(app, rule), id);
       return { action: "invite-bot", ok: true, detail: `已把机器人加进 ${e.chat?.name ?? id}` };
     }
     case "forward":
@@ -244,15 +261,13 @@ async function runAction(app: App, rule: Rule, a: RuleAction, e: RuleEvent, reas
     }
     case "capture": {
       const id = needChat();
-      const { captureChatNow } = await import("../../adapters/channels/lark/lark-personal.ts");
-      const n = await captureChatNow(app, id, e.chat?.name ?? id);
+      const n = await channelAction("capture").execute(app, ruleIdentity(app, rule), id, e.chat?.name ?? id);
       return { action: "capture", ok: true, detail: `已设为与本人有关并采集（${n} 条新消息）` };
     }
     case "watch": {
       const id = needChat();
       readAgentSpec(app, a.spec);
-      const { watchChat } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
-      await watchChat(app, id, { spec: a.spec, on: a.on, pattern: a.pattern, reply: a.reply, note: `规则「${rule.name}」` });
+      await channelAction("watch").execute(app, ruleIdentity(app, rule), id, { spec: a.spec, on: a.on, pattern: a.pattern, reply: a.reply, note: `规则「${rule.name}」` });
       return { action: "watch", ok: true, detail: `之后的${a.on === "all" ? "消息" : a.on === "mention" ? " @ 消息" : "关键词消息"}交给 ${a.spec}（回复：${a.reply}）` };
     }
     case "context":
@@ -265,8 +280,7 @@ async function runAction(app: App, rule: Rule, a: RuleAction, e: RuleEvent, reas
       return { action: "wake", ok: !r.skipped, detail: r.skipped ?? `已唤醒 ${a.target.spec ?? "会话里的助理"}`, runId: r.runId };
     }
     case "meeting-bot": {
-      const { meetingAction } = await import("../../adapters/channels/lark/lark-meetings.ts");
-      const detail = await meetingAction(app, { ...a, ruleId: rule.id, ruleName: rule.name, ruleDescription: rule.description, ruleSpace: rule.spaceId }, e);
+      const detail = await channelAction("meeting-bot").execute(app, ruleIdentity(app, rule), { ...a, ruleId: rule.id, ruleName: rule.name, ruleDescription: rule.description, ruleSpace: rule.spaceId }, e);
       return { action: "meeting-bot", ok: true, detail };
     }
     case "agent": {
