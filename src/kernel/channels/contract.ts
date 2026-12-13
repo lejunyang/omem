@@ -21,8 +21,11 @@ export type ChatAddress = {
 /** A message the channel sent: what later edits, or a topic opened under it, point at. */
 export type SentRef = { channel: string; chatId: string; messageId: string; topicId?: string };
 
-/** `purpose` is the channel's own bookkeeping; the host does not read it. */
-export type SendMeta = { runId?: string | null; conversationId?: string | null; purpose?: string };
+/**
+ * `purpose` is the channel's own bookkeeping; the host does not read it. `plain`: post the text as it is as
+ * one ordinary text message: no card, citations left as written (text channels already post that way).
+ */
+export type SendMeta = { runId?: string | null; conversationId?: string | null; purpose?: string; plain?: boolean };
 
 export type ChannelCaps = {
   /** Asks drawn with buttons. forms: a form on the card; edit: the card changes once answered or closed. */
@@ -90,6 +93,8 @@ export type ChannelInstance = {
   readState?(refs: SentRef[], userId: string): Promise<Record<string, boolean | null>>;
   reactionsBy?(ref: SentRef, userId: string): Promise<string[] | null>;
   chat?(chatId: string): Promise<{ name: string; kind: "p2p" | "group"; members?: ChatMember[] } | null>;
+  /** Whether this instance's own bot is in the chat; null when the channel could not tell. */
+  inChat?(chatId: string): Promise<boolean | null>;
   /** Where a turn in this thread may post, and the note a group turn carries. Left out: only back into the thread, no note. */
   thread?: {
     scope(t: Thread, userId: string): { chats: string[] | null; draft?: boolean; bot?: string };
