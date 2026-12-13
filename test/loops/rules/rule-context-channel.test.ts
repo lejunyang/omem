@@ -6,6 +6,7 @@ import { createUser } from "../../../src/core/users.ts";
 import * as connections from "../../../src/kernel/identity/connections/connections.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { larkActor, setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
+import * as personal from "../../../src/adapters/channels/lark/lark-personal.ts";
 import { ruleContext, type RuleChannelIdentity } from "../../../src/loops/rules/channel-points.ts";
 import { discussion, engagement } from "../../../src/loops/rules/context.ts";
 import { pollFastRules } from "../../../src/loops/rules/fast.ts";
@@ -91,6 +92,43 @@ it("处理者使用指定人的登录，三种读取都保留该身份", async (
   await channel.waitMessages!(app, as, "oc_project", at, at + 1000);
   expect(seen.length).toBeGreaterThan(4);
   expect(new Set(seen)).toEqual(new Set([member.id]));
+});
+
+it.each(["group", "p2p"] as const)("搜索的 %s 消息跨词、跨页重复时只转换一次", async kind => {
+  const convert = vi.spyOn(personal, "capturedRuleMessage");
+  const searches: string[][] = [];
+  const m = { ...message("om_request", "请查看进度"), mentions: [{ id: "ou_owner" }] };
+  setLarkCliForTests(async args => {
+    if (args[0] === "auth") return { data: { identities: { user: { openId: "ou_owner" } } } };
+    searches.push(args);
+    if (!args.includes(kind)) return { data: { messages: [], has_more: false } };
+    return { data: { messages: [m, m], has_more: !args.includes("--page-token"), page_token: "next" } };
+  });
+  const got = await ruleContext("lark")!.search(app, identity, ["查看", "进度"], at - 60_000, at);
+  expect(searches.filter(args => args.includes(kind))).toHaveLength(4);
+  expect(convert).toHaveBeenCalledOnce();
+  expect(got).toHaveLength(1);
+  expect(got[0]).toMatchObject({ key: "lark:om_request", chat: { kind }, sourceSpaces: ["personal"],
+    message: { id: "om_request", text: "请查看进度", mentionsOwner: true } });
+});
+
+it("未点名的群消息先占去重位置，后续搜索不再转换或分派", async () => {
+  fastRule();
+  saveRule(app, { name: "项目 A 进度", description: "查看进度", enabled: true, trigger: { event: "message", fast: true },
+    conditions: { field: "message.text", op: "contains", value: "进度" }, actions: [{ type: "notify" }] } as never, "user", "owner");
+  const convert = vi.spyOn(personal, "capturedRuleMessage");
+  const dispatch = vi.spyOn(engine, "dispatchRuleEvent").mockResolvedValue(undefined);
+  setLarkCliForTests(async args => {
+    if (args[0] === "auth") return { data: { identities: { user: { openId: "ou_owner" } } } };
+    const m = message("om_unaddressed", "请查看进度", "ou_wang", Date.now());
+    return { data: { messages: [{ ...m, ...(args.includes("进度") ? { mentions: [{ id: "ou_owner" }] } : {}) }], has_more: false } };
+  });
+  const got = await ruleContext("lark")!.search(app, identity, ["查看", "进度"], at - 60_000, at);
+  expect(got).toHaveLength(1);
+  expect(got[0]).toMatchObject({ chat: { kind: "group" }, message: { id: "om_unaddressed", mentionsOwner: false } });
+  expect(await pollFastRules(app)).toBe(0);
+  expect(convert).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
 });
 
 function fastRule() {
