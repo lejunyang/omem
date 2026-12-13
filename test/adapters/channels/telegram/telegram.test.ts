@@ -126,20 +126,20 @@ describe("Telegram 渠道", async () => {
   }, 60_000);
 
   it("通知：发到本人私聊；replaces 改原消息不另发；静默的新通知不发", async () => {
-    const first = notify(app, { title: "等你决定", body: "项目 A 的方案", urgency: "urgent" });
+    const first = notify(app, { userId: "owner", title: "等你决定", body: "项目 A 的方案", urgency: "urgent" });
     await until(() => sent(1001).find((c) => c.body.text === "等你决定\n项目 A 的方案"));
     const kept = (id: string) => JSON.parse(one<{ context: string }>(app.db, "select context from notifications where id=?", id)!.context) as { telegramChat?: string; telegramMessage?: string };
     const messageId = await until(() => kept(first.id).telegramMessage);
     expect(kept(first.id).telegramChat).toBe("1001");
-    notify(app, { title: "已决定", body: "用方案 A", urgency: "silent", replaces: first.id });
+    notify(app, { userId: "owner", title: "已决定", body: "用方案 A", urgency: "silent", replaces: first.id });
     const edit = await until(() => calls.find((c) => c.method === "editMessageText"));
     expect(edit.body).toMatchObject({ chat_id: "1001", message_id: Number(messageId), text: "已决定\n用方案 A" });
-    const second = notify(app, { title: "又变了", body: "改用方案 B", urgency: "urgent", replaces: first.id });
+    const second = notify(app, { userId: "owner", title: "又变了", body: "改用方案 B", urgency: "urgent", replaces: first.id });
     await until(() => calls.filter((c) => c.method === "editMessageText").length === 2);
     expect(calls.filter((c) => c.method === "editMessageText")[1].body).toMatchObject({ message_id: Number(messageId), text: "又变了\n改用方案 B" });
     expect(sent(1001)).toHaveLength(1);
     expect(await until(() => kept(second.id).telegramMessage)).toBe(messageId);
-    notify(app, { title: "只在网页上", urgency: "silent" });
+    notify(app, { userId: "owner", title: "只在网页上", urgency: "silent" });
     await settle();
     expect(sent(1001)).toHaveLength(1);
   });
@@ -151,11 +151,11 @@ describe("Telegram 渠道", async () => {
     const method = (m: string) => calls.filter((c) => c.method === m);
 
     it("两条分片的旧通知换成一条：改第一条，删掉第二条，新通知只记一条", async () => {
-      const first = notify(app, { title: "长清单", body: long("旧"), urgency: "urgent" });
+      const first = notify(app, { userId: "owner", title: "长清单", body: long("旧"), urgency: "urgent" });
       const ids = (await until(() => kept(first.id)?.includes(",") && kept(first.id)))!.split(",");
       expect(ids).toHaveLength(2);
       expect(sent(1001)).toHaveLength(2);
-      const second = notify(app, { title: "清单已处理", body: "全部完成", urgency: "urgent", replaces: first.id });
+      const second = notify(app, { userId: "owner", title: "清单已处理", body: "全部完成", urgency: "urgent", replaces: first.id });
       await until(() => kept(second.id));
       expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单已处理\n全部完成"]]);
       expect(method("deleteMessage").map((c) => String(c.body.message_id))).toEqual([ids[1]]);
@@ -164,10 +164,10 @@ describe("Telegram 渠道", async () => {
     });
 
     it("一条的旧通知换成两条分片：改第一条，补发第二条，两条拼起来是完整的新正文", async () => {
-      const first = notify(app, { title: "短清单", body: "待处理", urgency: "urgent" });
+      const first = notify(app, { userId: "owner", title: "短清单", body: "待处理", urgency: "urgent" });
       const id = await until(() => kept(first.id));
       const body = long("新");
-      const second = notify(app, { title: "清单展开", body, urgency: "urgent", replaces: first.id });
+      const second = notify(app, { userId: "owner", title: "清单展开", body, urgency: "urgent", replaces: first.id });
       const ids = (await until(() => kept(second.id)?.includes(",") && kept(second.id)))!.split(",");
       expect(ids[0]).toBe(id);
       const [edit] = method("editMessageText");
@@ -182,9 +182,9 @@ describe("Telegram 渠道", async () => {
     it("多余的旧分片删不掉（太久了）时改成“已过时”", async () => {
       failDelete = true;
       try {
-        const first = notify(app, { title: "长清单二", body: long("旧"), urgency: "urgent" });
+        const first = notify(app, { userId: "owner", title: "长清单二", body: long("旧"), urgency: "urgent" });
         const ids = (await until(() => kept(first.id)?.includes(",") && kept(first.id)))!.split(",");
-        const second = notify(app, { title: "清单二已处理", body: "完成", urgency: "urgent", replaces: first.id });
+        const second = notify(app, { userId: "owner", title: "清单二已处理", body: "完成", urgency: "urgent", replaces: first.id });
         await until(() => kept(second.id));
         await until(() => method("editMessageText").length === 2);
         expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单二已处理\n完成"], [ids[1], STALE]]);
@@ -197,15 +197,15 @@ describe("Telegram 渠道", async () => {
       let ids: string[];
       let second: { id: string };
       try {
-        const first = notify(app, { title: "长清单三", body: long("旧"), urgency: "urgent" });
+        const first = notify(app, { userId: "owner", title: "长清单三", body: long("旧"), urgency: "urgent" });
         ids = (await until(() => kept(first.id)?.includes(",") && kept(first.id)))!.split(",");
-        second = notify(app, { title: "清单三已处理", body: "完成", urgency: "urgent", replaces: first.id });
+        second = notify(app, { userId: "owner", title: "清单三已处理", body: "完成", urgency: "urgent", replaces: first.id });
         await until(() => kept(second.id));
         expect(kept(second.id)).toBe(ids[0]);
         expect(context(second.id).telegramStale).toBe(ids[1]);
       } finally { failDelete = failMark = false; }
       calls.length = 0;
-      const third = notify(app, { title: "清单三已归档", body: "完成", urgency: "urgent", replaces: second.id });
+      const third = notify(app, { userId: "owner", title: "清单三已归档", body: "完成", urgency: "urgent", replaces: second.id });
       await until(() => kept(third.id));
       expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单三已归档\n完成"]]);
       expect(method("deleteMessage").map((c) => String(c.body.message_id))).toEqual([ids[1]]);

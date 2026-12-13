@@ -64,8 +64,8 @@ describe("指派清点", () => {
       expect(listNotifications(app, "owner")[0].title).toContain("新发现 2 件");
       expect(listNotifications(app, "owner")[0].body).not.toContain("工作 3");
       // The morning card names what is due within three days; the one further out is on the items page.
-      expect((await buildToday(app))?.question).toMatch(/\*\*快到期\*\*：.*项目 A 的工作 [12]/);
-      expect((await buildToday(app))?.question).not.toContain("项目 A 的工作 3");
+      expect((await buildToday(app, undefined, "owner"))?.question).toMatch(/\*\*快到期\*\*：.*项目 A 的工作 [12]/);
+      expect((await buildToday(app, undefined, "owner"))?.question).not.toContain("项目 A 的工作 3");
       const changed = item(1, 8);
       expect(commit(changed)).toMatchObject({ result: "updated", id });
       expect(getItem(app, id).dueAt).toBe(changed.due_at);

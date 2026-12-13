@@ -7,7 +7,7 @@ import { getContext } from "../intake/listen.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
 import { closeDueSituations, deliverSituation, listSituations, touchSituation, type SituationInstance } from "./instances.ts";
 
-import { OWNER_WORDS } from "../../kernel/identity/personal-context.ts";
+import { OWNER_WORDS } from "../../kernel/identity/context-ownership.ts";
 export { OWNER_WORDS };
 
 /** The heading other runs see the follow-ups going on under (runner.ts and sessions.ts look for it). */

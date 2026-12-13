@@ -21,7 +21,7 @@ describe("unresolved quiet runs", () => {
   const make = (messageId = "om_test", input = {}, parentId?: string) => createRun(app, { userId: parentId ? runUser(app, parentId) : "owner", kind: "agent", title: "复查项目 A", input: { rule: { name: "定时检查" }, triggers: [{ messageId, summary: "页面仍然打不开" }], ...input }, parentId }).id;
   const quiet = async (id: string, state?: "nothing-new" | "resolved" | "unresolved") => {
     run(app.db, "update runs set status='done' where id=?", id);
-    const result = await callTool({ app, runId: id, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "stay_quiet", { reason: "查过仍未恢复", ...(state ? { state } : {}) });
+    const result = await callTool({ userId: runUser(app, id), app, runId: id, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "stay_quiet", { reason: "查过仍未恢复", ...(state ? { state } : {}) });
     expect(result.isError, result.text).toBe(false);
   };
   it("keeps the old default and does not notify for resolved or nothing-new", async () => {
@@ -55,7 +55,7 @@ describe("unresolved quiet runs", () => {
     },
   );
   it("also notifies for a watched conversation without a rule", async () => {
-    const watch = saveContext(app, { kind: "place", chats: ["oc_watch"], name: "项目 A" });
+    const watch = saveContext(app, { userId: "owner", kind: "place", chats: ["oc_watch"], name: "项目 A" });
     const messageId = addMessage(app, watch.conversationId!, "user", "页面仍然打不开", null, { speaker: "小王", chatId: "oc_watch", externalId: "om_watch", larkPosition: 7 });
     const id = createRun(app, { userId: "owner", kind: "ask", title: "看这批消息", input: { conversationId: watch.conversationId, messageIds: [messageId] } }).id;
     await quiet(id, "unresolved");
@@ -63,8 +63,8 @@ describe("unresolved quiet runs", () => {
     expect(listNotifications(app, "owner")).toMatchObject([{ title: "关注「项目 A」：问题还在，这次没有告诉任何人", body: expect.stringContaining("&position=7") }]);
   });
   it.each([
-    ["notification", (id: string) => notify(app, { title: "已经告知本人", runId: id }, { push: false })],
-    ["pending ask", (id: string) => createAsk(app, { runId: id, question: "是否继续？", context: { notificationOnly: true } })],
+    ["notification", (id: string) => notify(app, { userId: "owner", title: "已经告知本人", runId: id }, { push: false })],
+    ["pending ask", (id: string) => createAsk(app, { userId: "owner", runId: id, question: "是否继续？", context: { notificationOnly: true } })],
     ["bot reply", (id: string) => recordLarkSent(app, { messageId: "om_sent", chatId: "oc_another", runId: id, purpose: "answer", bot: "main" })],
     ["private card", (id: string) => recordInteraction(app, { messageId: "om_card", runId: id, chatId: "oc_another", conversationId: null, purpose: "draft", allowed: [], payload: {} })],
     ["item change", (id: string) => addItemEvent(app, upsertItem(app, undefined, { title: "项目 A 的页面" }).id, "note", "已请小王复查", "agent", [], id)],
@@ -86,7 +86,7 @@ describe("unresolved quiet runs", () => {
     checkQuietFollowup(app, id);
     expect(listNotifications(app, "owner")).toHaveLength(0);
     await cancelWake(app, wake.id, "owner");
-    const watch = saveContext(app, { kind: "place", chats: ["oc_watch"], name: "项目 A" });
+    const watch = saveContext(app, { userId: "owner", kind: "place", chats: ["oc_watch"], name: "项目 A" });
     run(app.db, `insert into listen_problems(id,context_id,chat_id,topic_id,title,state,recheck_at,run_id,created_at,updated_at)
       values('lp_test',?,'oc_watch','','打不开','open',?,?,datetime('now'),datetime('now'))`, watch.id, new Date(Date.now() + 3600_000).toISOString(), id);
     checkQuietFollowup(app, id);

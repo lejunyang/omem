@@ -71,11 +71,11 @@ it("a sweep over a large library keeps every synchronous step short and finishes
   await new Promise((r) => setTimeout(r, 20));
   const evStart = performance.now();
   // One archive run: evidence for its batch of 40.
-  archiveEvidenceFor(app, Array.from({ length: 40 }, (_, i) => `p${i * 50}`));
+  archiveEvidenceFor(app, Array.from({ length: 40 }, (_, i) => `p${i * 50}`), { userId: "owner", scope: null });
   const evidenceMs = performance.now() - evStart;
   await new Promise((r) => setTimeout(r, 20));
   const reachStart = performance.now();
-  const reach = await citationReach(app, spaces[0]);
+  const reach = await citationReach(app, spaces[0], "owner");
   const reachMs = performance.now() - reachStart;
   const overviewStart = performance.now();
   homingOverview(app);

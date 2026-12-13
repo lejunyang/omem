@@ -11,7 +11,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { addMember, createUser, emailHolder, findUser, getUser, identitiesOf, listUsers, ownTokens, OWNER, removeMember, revokeOwnToken, setUserRole, unlinkIdentity, updateUser, userForToken } from "../../core/users.ts";
+import { accessibleSpaces, addMember, createUser, emailHolder, findUser, getUser, identitiesOf, listUsers, ownTokens, OWNER, removeMember, revokeOwnToken, setUserRole, unlinkIdentity, updateUser, userForToken } from "../../core/users.ts";
 import { AUDIT_GROUPS, auditRows } from "./audit-view.ts";
 import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, requirePerm, saveRole, SPACE_PERMS } from "./permissions.ts";
 import { connectionsOf, connectWithCredentials, disconnect, scopesToKeep, setChatCapture, setFeatureOff } from "./connections/connections.ts";
@@ -327,7 +327,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       sessions: listSessions(app, id, a?.sessionHash),
       // Binding is open for every provider that can log in.
       providers: enabledProviders(app).map((p) => ({ ...providerView(app, p)!, primary: p === primary })),
-      ownerSeesPersonal: id !== OWNER,
+      ownerSeesPersonal: id !== OWNER && app.config.members.ownerSeesPersonal,
     };
   });
   // Connected platforms (src/kernel/identity/connections/connections.ts): what is on, whether it works in the background; disconnecting.
@@ -483,7 +483,8 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
   const notOwner = (id: string) => {
     if (id === OWNER) throw new HttpError(400, "本人的账号不用这样设置");
   };
-  server.get("/api/users", async () => {
+  server.get("/api/users", async (req) => {
+    const visible = accessibleSpaces(app, who(req));
     const members = all<{ space_id: string; user_id: string; role: string }>(app.db, "select space_id, user_id, role from space_members");
     return listUsers(app)
       .filter((u) => u.kind === "person")
@@ -494,7 +495,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
         createdAt: u.createdAt,
         lastSeenAt: lastSeen(app, u.id),
         identities: identitiesOf(app, u.id).map(identityView),
-        spaces: members.filter((m) => m.user_id === u.id).map((m) => ({ space: m.space_id, name: findSpace(app, m.space_id)?.name ?? m.space_id, role: m.role })),
+        spaces: members.filter((m) => m.user_id === u.id && (!visible || visible.includes(m.space_id))).map((m) => ({ space: m.space_id, name: findSpace(app, m.space_id)?.name ?? m.space_id, role: m.role })),
       }))
       .sort((a, b) => Number(b.status === "pending") - Number(a.status === "pending"));
   });

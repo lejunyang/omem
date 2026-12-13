@@ -71,7 +71,7 @@ describe("工作线：进入观察，不问本人", () => {
     saveFlow(app, YAML.stringify({ id: "demo", name: "示例交付", stages: [{ id: "code", name: "编码", by: "wait" }] }), "owner");
     const item = upsertItem(app, undefined, { title: "项目 A 上线" }, "user");
     await startFlow(app, item.id, "demo", owner);
-    await ownerAction(app, item.id, "code", "done", "本人做完了");
+    await ownerAction(app, item.id, "code", "done", "本人做完了", "owner");
     const after = getItem(app, item.id);
     expect(after.phase).toBe("watching");
     expect(after.status).toBe("open");

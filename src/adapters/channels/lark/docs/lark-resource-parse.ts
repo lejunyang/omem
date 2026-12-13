@@ -83,7 +83,7 @@ export async function parseLarkResource(ctx: RunContext) {
   };
   if (!current()) return { skipped: "附件已变化", quiet: true };
   try {
-    const material = await prepareFileImport(app, spaceId, join(app.filesDir, file), `lark:${chatId}/${messageId}/${key}/${name ?? file}`, ctx.signal, true, { user: userId });
+    const material = await prepareFileImport(app, spaceId, join(app.filesDir, file), { uri: `lark:${chatId}/${messageId}/${key}/${name ?? file}`, signal: ctx.signal, archive: true, user: userId });
     if (!material) throw new Error("附件暂不支持内容解析，原文件已保存");
     const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
     ctx.signal.throwIfAborted();

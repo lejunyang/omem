@@ -1,4 +1,7 @@
 import type { App } from "../../../core/app.ts";
+import { runAudience } from "../../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
+import { visibleProposalSource } from "../../../context/profiles/proposals/list.ts";
 import { all, run, withinTx } from "../../../core/db.ts";
 import { isBuiltinRole } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { closeShareReview, remindShareReview } from "../../../context/skills/share/apply.ts";
@@ -32,20 +35,22 @@ export async function expireProposals(app: App, at = Date.now()) {
   });
   // Announced now: two days from now at the earliest.
   const expiresOn = (created: string) => new Date(Math.max(Date.parse(proposalExpiresAt(created)), at + PROPOSAL_NOTICE_DAYS * 86400_000)).toISOString().slice(0, 10);
+  const source = visibleProposalSource(runAudience(app, hostAccount(app).userId), "profile_proposals");
   const upcoming = all<{ id: string; target: string; kind: string; title: string; created_at: string }>(
     app.db,
-    `select id, target, kind, title, created_at from profile_proposals where status = 'pending' and created_at < ? and expiry_notice_at is null ${keepSkill} order by target, created_at`,
-    soon, keepBelow,
+    `select id, target, kind, title, created_at from profile_proposals where status = 'pending' and created_at < ? and expiry_notice_at is null ${keepSkill}
+      and (kind = 'share' or ${source.sql}) order by target, created_at`,
+    soon, keepBelow, ...source.params,
   );
   const due = upcoming.filter(p => p.kind !== "share");
   // A team's decisions never go in the instance owner's morning card.
   for (const d of upcoming) if (d.kind === "share") remindShareReview(app, d.id, d.title, expiresOn(d.created_at));
   const { todayOn } = await import("../../../context/items/today-time.ts");
   if (due.length && !todayOn(app)) {
-    const { notify } = await import("../../../kernel/asks/notify.ts");
+    const { notifyHost } = await import("../../../kernel/asks/notify.ts");
     const label: Record<string, string> = { prompt: "提示词", skill: "技能", settings: "设置" };
     const targets = [...new Set(due.map((d) => d.target))];
-    notify(app, {
+    notifyHost(app, {
       title: `${due.length} 条档案改进建议两天内过期`,
       body: [
         ...due.slice(0, 12).map((d) => `- ${d.target} · ${label[d.kind] ?? d.kind}：${d.title}（${expiresOn(d.created_at)} 过期）`),

@@ -1,6 +1,5 @@
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { OWNER } from "../../../core/users.ts";
 import { truncate } from "../../../core/util.ts";
 import { LEVEL_LABELS, type Level } from "./attention.ts";
 import { listFindings, parseLineRef, refsVisible, type Finding, type FindingKind } from "../findings.ts";
@@ -17,7 +16,7 @@ import { getSource, ingestReadRanges, sourceLineCount } from "../store.ts";
  * level) are named so the run knows to read the original there.
  */
 
-export type Reader = { userId?: string | null; scope: string[] | null };
+export type Reader = { userId: string; scope: string[] | null };
 
 /** What a Wiki page is made of: decisions, results, background, blockers, progress. Not the owner's to-dos (asks, the owner's replies, new dates). */
 export const KNOWLEDGE_KINDS: readonly FindingKind[] = ["decision", "result", "info", "blocker", "progress"];
@@ -52,7 +51,7 @@ function citedRange(findings: Finding[], sourceId: string): { from: number; to: 
  * One chat source: its profile (once per chat), the findings of the kinds asked for (newest first),
  * and the lines left to the original. Empty when the reader may not see the source.
  */
-function sourceBlock(app: App, id: string, reader: { userId: string; scope: string[] | null }, kinds: readonly FindingKind[] | null, profiled: Set<string>): string {
+function sourceBlock(app: App, id: string, reader: Reader, kinds: readonly FindingKind[] | null, profiled: Set<string>): string {
   let s;
   try { s = getSource(app, id); } catch { return ""; }
   if (s.deletedAt || !refsVisible(app, reader.userId, [`src:${s.id}`], reader.scope)) return "";
@@ -71,7 +70,7 @@ function sourceBlock(app: App, id: string, reader: { userId: string; scope: stri
   else if (all_.length) parts.push("整理结果都是事项往来（要本人做或答、本人的回复、改期），没有决定、结论或背景");
   // What 整理 actually read (finished runs), not the span its findings happen to cite: lines it read and
   // wrote nothing about held nothing to note; lines it never read are left to the original.
-  const read = ingestReadRanges(app, s.id).filter(([a]) => a <= lines);
+  const read = ingestReadRanges(app, s.id, reader.userId).filter(([a]) => a <= lines);
   const level = s.level?.level as Level | undefined;
   const span = (r: [number, number][]) => r.map(([a, b]) => (a === b ? `${a}` : `${a}–${Math.min(b, lines)}`)).join("、");
   if (read.length) {
@@ -96,7 +95,6 @@ function sourceBlock(app: App, id: string, reader: { userId: string; scope: stri
  * `sourceBlock` gives it, within a total size. "" when none of them is a chat the reader may see.
  */
 export function chatBrief(app: App, sourceIds: string[], reader: Reader, opts: { kinds?: readonly FindingKind[] | null; heading?: string } = {}): string {
-  const r = { userId: reader.userId ?? OWNER, scope: reader.scope };
   const profiled = new Set<string>();
   const blocks: string[] = [];
   let used = 0;
@@ -105,7 +103,7 @@ export function chatBrief(app: App, sourceIds: string[], reader: Reader, opts: {
     const s = one<{ kind: string }>(app.db, "select kind from sources where id = ?", id);
     if (s?.kind !== "chat") continue;
     if (used >= LIMITS.total) { left++; continue; }
-    const text = sourceBlock(app, id, r, opts.kinds === undefined ? KNOWLEDGE_KINDS : opts.kinds, profiled);
+    const text = sourceBlock(app, id, reader, opts.kinds === undefined ? KNOWLEDGE_KINDS : opts.kinds, profiled);
     if (!text) continue;
     used += text.length;
     blocks.push(text);
@@ -145,10 +143,10 @@ export function sourceIdsIn(...texts: (string | null | undefined)[]): string[] {
  * For grading or filing a chat source: the chat's purpose and kind (what 整理 wrote about it), and the
  * level 整理 gave this chat's sources after reading them, if it did. One line each; "" when nothing.
  */
-export function chatFacts(app: App, s: { id: string; kind: string; uri: string; meta?: Record<string, unknown> | null }, reader: Reader = { scope: null }) {
+export function chatFacts(app: App, s: { id: string; kind: string; uri: string; meta?: Record<string, unknown> | null }, reader: Reader) {
   const chat = chatIdOf(s);
   if (!chat) return { chat: null, facts: [] as ProfileFact[], ingestLevel: null as null | { level: Level; reason: string; sourceId: string } };
-  const facts = chatProfile(app, chat, reader.userId ?? OWNER, reader.scope).facts.filter((f) => f.aspect === "purpose" || f.aspect === "kind" || f.aspect === "topic").slice(0, 6);
+  const facts = chatProfile(app, chat, reader.userId, reader.scope).facts.filter((f) => f.aspect === "purpose" || f.aspect === "kind" || f.aspect === "topic").slice(0, 6);
   return { chat, facts, ingestLevel: ingestLevelOf(app, chat, s.id) };
 }
 

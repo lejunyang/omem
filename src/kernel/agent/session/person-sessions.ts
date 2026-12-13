@@ -26,6 +26,8 @@ export type PersonState = {
   focusSeen?: { hash: string; turn: number };
   /** The space the person's turns ran in: a session made in another space is not continued. */
   space?: string;
+  /** Prior and linked conversations readable when this session was built. */
+  historyScope?: string;
   /** The last message of the person's last turn: what others said after it is shown on resume. */
   lastMessageAt?: string;
 };

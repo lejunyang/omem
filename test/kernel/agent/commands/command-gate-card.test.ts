@@ -12,7 +12,7 @@ it("a held command's approval reaches Feishu once: its own card, no notification
   const sent: unknown[] = [];
   setLarkClient({ im: { message: { create: async (args: unknown) => { sent.push(args); return { code: 0, data: { message_id: "om_x" } }; } } } } as never);
   registerLarkAsks(app, () => "ou_owner");
-  const gate = (lark: object | null) => createAsk(app, { runId: null, conversationId: null, kind: "approval", question: "Agent 要执行受保护的命令",
+  const gate = (lark: object | null) => createAsk(app, { userId: "owner", runId: null, conversationId: null, kind: "approval", question: "Agent 要执行受保护的命令",
     options: [{ label: "只这一次" }], tool: "command", context: { handler: "command-gate", ...(lark ? { lark } : {}) } });
 
   gate({ id: "ou_owner", idType: "open_id" });

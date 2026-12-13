@@ -498,7 +498,7 @@ describe("长任务跟进", () => {
     const ctx = turn(app, task);
     const worker = createRun(app, { userId: runUser(app, ctx.run.id), kind: "code", title: "编码", parentId: ctx.run.id });
     const questions = ["是否扩大目录？", "是否改业务约束？"].map(question => {
-      const ask = createWorkerAsk(app, { runId: worker.id, question });
+      const ask = createWorkerAsk(app, { userId: "owner", runId: worker.id, question });
       return { questionId: ask.id, question, options: ["维持", "变更"], prefer: "维持", why: "沿用任务书" };
     });
     expect(listAsks(app, { status: "pending" })).toHaveLength(0);

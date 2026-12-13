@@ -299,7 +299,7 @@ function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: Trou
     return head + "这是本人在沙箱设置里隐藏的位置（设置 → 安全 → 沙箱），本人定的，不要绕开；需要的话告诉本人。";
   // The one setting that opens a place to a run: the owner's own sandbox lists extra writable folders.
   // This path stays for folders inside the owner's HOME; everywhere else asks for a scoped grant below.
-  if (view.kind === "own" && (ctx.userId ?? OWNER) === OWNER) {
+  if (view.kind === "own" && ctx.userId === OWNER) {
     const dir = directoryOf(canonical(expanded));
     let path: string | null = null;
     try { path = normalizeSandbox({ mode: "off", writable: [dir], hidden: [] }, canonical(homedir()), canonical(app.home)).writable[0] ?? null; } catch { /* not a folder that may be opened */ }
@@ -312,7 +312,7 @@ function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: Trou
   }
   // Every other grantable path (a member's account sandbox, or a HOME-outside path in the owner's):
   // ask the owner once and keep the answer as a scoped sandbox grant for the next run.
-  const subject = ctx.userId ?? OWNER;
+  const subject = ctx.userId;
   const offered = offerSandboxGrant(app, {
     runId, subject, spaceId: ctx.spaceId, path: expanded, need, program, why: a.why,
     home: view.home, masked: view.masked,

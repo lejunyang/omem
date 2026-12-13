@@ -89,7 +89,7 @@ describe("a piece of work is followed where it was last talked about", () => {
     const result = posts.at(-1)!.id;
     // The owner opens another topic of the chat and replies to that result there (quoting it).
     const second = createThread(app, { channel: "lark", key: "oc_team#omt_b", spaceId: "personal", userId: "owner" });
-    await receive(app, { conversationId: second.id, channel: "lark", text: "换个思路，接着做", externalMessageId: "om_owner_b", quote: { messageId: result } });
+    await receive(app, { userId: "owner", conversationId: second.id, channel: "lark", text: "换个思路，接着做", externalMessageId: "om_owner_b", quote: { messageId: result } });
     expect(homeOf(app, root)).toMatchObject({ conversationId: second.id, anchor: "om_owner_b" });
     // A wake-up set before the move fires where the work is now, and its answer is posted there.
     const woke = fireWake(app, wake(root, first.id, setAt));

@@ -5,7 +5,7 @@ import { HttpError } from "../../../core/util.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { runThread, space, inScope, writeSpace } from "../../../kernel/tools/scope.ts";
 import { getLongTask, longTaskInThread, startLongTaskSchema, startLongTask, changeLongTask } from "../long-tasks.ts";
-import { OWNER, canWrite } from "../../../core/users.ts";
+import { canWrite } from "../../../core/users.ts";
 import { itemAccess } from "../../../context/items/access.ts";
 import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { longTaskText } from "../supervisor-command.ts";
@@ -26,7 +26,7 @@ export function registerSuperviseReportTool() {
 function supervisorTask(ctx: ToolContext, id: string | undefined, write: boolean) {
   const thread = runThread(ctx);
   const task = id ? getLongTask(ctx.app, id) : thread ? longTaskInThread(ctx.app, thread) : null;
-  const user = ctx.userId ?? OWNER;
+  const user = ctx.userId;
   if (!task || !itemAccess(ctx.app, user, task, "read")) throw new HttpError(404, "找不到长任务；在其他会话请传 task_id");
   space(ctx, task.spaceId);
   if (write) {
@@ -47,7 +47,7 @@ export function registerLongTaskTools() {
       const spaceId = writeSpace(ctx, target, "items.edit");
       const thread = runThread(ctx);
       const parent = thread ? findThread(ctx.app, thread) : null;
-      const task = startLongTask(ctx.app, { ...options, userId: ctx.userId ?? OWNER, spaceId,
+      const task = startLongTask(ctx.app, { ...options, userId: ctx.userId, spaceId,
         threadId: parent?.spaceId === spaceId ? parent.id : undefined });
       return longTaskText(ctx.app, task);
     },

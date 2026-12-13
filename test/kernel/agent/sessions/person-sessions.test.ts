@@ -34,7 +34,7 @@ describe("per-person agent sessions in one conversation", async () => {
   const group = { channel: "lark", chatId: "oc_people", isGroup: true };
   let n = 0;
   const ask = async (userId: string | undefined, text: string) => {
-    const r = await receive(app, { ...group, ...(userId ? { userId } : {}), externalMessageId: `om_p${++n}`, text });
+    const r = await receive(app, { ...group, userId: userId ?? "owner", externalMessageId: `om_p${++n}`, text });
     const done = await waitForRun(app, r.runId!);
     expect(done.error).toBeNull();
     const echo = JSON.parse(String((getRun(app, r.runId!).output as { answer: string }).answer)) as Echo;
@@ -117,7 +117,7 @@ describe("per-person agent sessions in one conversation", async () => {
   }, 60000);
 
   it("a reset (/compact) clears every person's session, and the sweep deletes them on the backend", async () => {
-    const reply = await receive(app, { ...group, externalMessageId: `om_p${++n}`, text: "/compact" });
+    const reply = await receive(app, { userId: "owner", ...group, externalMessageId: `om_p${++n}`, text: "/compact" });
     expect(reply.reply).toMatch(/新的 Agent 会话/);
     expect(rows(threadId)).toEqual([]);
     expect(getThread(app, threadId)).toMatchObject({ agentSession: null, agentTurns: 0 });
@@ -129,13 +129,13 @@ describe("per-person agent sessions in one conversation", async () => {
   }, 90000);
 
   it("a conversation saved before per-person sessions keeps its one session for whoever its key names", async () => {
-    const first = await receive(app, { channel: "lark", chatId: "oc_legacy", text: "旧会话第一句" });
+    const first = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_legacy", text: "旧会话第一句" });
     await waitForRun(app, first.runId!);
     const before = JSON.parse(String((getRun(app, first.runId!).output as { answer: string }).answer)) as Echo;
     // As an older version left it: only the conversation's own columns.
     run(app.db, "delete from conversation_sessions where conversation_id = ?", first.thread.id);
     releaseThreadSession(first.thread.id);
-    const next = await receive(app, { channel: "lark", chatId: "oc_legacy", text: "旧会话第二句" });
+    const next = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_legacy", text: "旧会话第二句" });
     await waitForRun(app, next.runId!);
     const after = JSON.parse(String((getRun(app, next.runId!).output as { answer: string }).answer)) as Echo;
     expect(after).toMatchObject({ session: before.session, resumed: true });

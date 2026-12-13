@@ -96,8 +96,8 @@ describe("source findings and profiles", async () => {
     expect(m.text).toMatch(/作为提案 ip\w+ 等复核/);
     // The finding is kept with its link either way; and the owner's chat now lists the open item.
     expect(listFindings(app, "owner", { item: item.id }).map((f) => f.summary)).toContain("约好周五联调");
-    expect(chatOpenItems(app, "oc_refund").map((i) => i.id)).toContain(item.id);
-    expect(chatOpenItems(app, "oc_refund").map((i) => i.id)).not.toContain(done.id);
+    expect(chatOpenItems(app, "oc_refund", "owner").map((i) => i.id)).toContain(item.id);
+    expect(chatOpenItems(app, "oc_refund", "owner").map((i) => i.id)).not.toContain(done.id);
   });
 
   it("gives a member only the findings and facts whose cited sources they may all see", async () => {
@@ -130,7 +130,7 @@ describe("source findings and profiles", async () => {
     expect(r.text).toContain("person:wang@example.com");
     expect((await callTool(owner, "update_profile", { subject: "person:ou_wang", aspect: "style", text: "x", refs: [`src:${chat.id}#L1-L1`] })).isError).toBe(true);
     expect((await callTool(owner, "update_profile", { subject: "chat:oc_refund", aspect: "driver", text: "小王在推", refs: [`src:${chat.id}#L1-L1`] })).text).toMatch(/要写 topic/);
-    expect(speakerProfiles(app, ["ou_wang", "ou_lin"]).map((p) => p.subject)).toEqual(["person:wang@example.com"]);
+    expect(speakerProfiles(app, ["ou_wang", "ou_lin"], "owner").map((p) => p.subject)).toEqual(["person:wang@example.com"]);
     expect((await callTool(owner, "read_profile", { subject: "person:people/小王-wang" })).text).toContain("在做退款接口");
   });
 

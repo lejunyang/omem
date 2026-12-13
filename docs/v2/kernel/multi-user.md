@@ -130,9 +130,9 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 - 权限是一个动作，分两层：全局权限（和空间无关）和空间权限（对某个空间生效）。
 - 角色是一组权限，也分两层：全局角色（每个用户一个）和空间角色（每个空间成员一个）。
 - 某人在空间 S 上有权限 P，当且仅当他的全局角色带 `P@*`（所有空间），或者他在 S 的空间角色带 P。
-- 本人（owner）有全部权限，不能改角色、不能删、不能停用，系统里至少有一个 owner。
+- 本人（owner）有全部实例管理权限，不能改角色、不能删、不能停用，系统里至少有一个 owner。
 - 个人空间只属于空间主人。给其他人分配这个空间的角色会被拒绝，邀请也不能指定个人空间。要让成员共同读写，请把内容放在共享空间后授予用户、贡献者或编辑者角色。
-- `@*` 不包括别人的个人空间。只有 owner 能看所有人的个人空间（现在就是这样），这一点在每个人的“设置 → 账号”里写明。
+- `@*` 不包括别人的个人空间。实例主人默认能看成员的个人空间，可以在「设置 → 成员 → 个人空间」关掉。成员在「我的账号」能看到当前状态。
 - 只做授予，不做“禁止”型权限，判断规则保持简单。
 - Wiki 不做页级权限，要分开看的内容就分到不同空间。
 
@@ -221,6 +221,7 @@ omem 现在按对象 id 存：结构化消息 `lark_messages` 的主键是 `mess
 | GET agents/load | AI | agents.manage → view | 当前负载和近期统计，省略账号额度 |
 | GET plugins、plugins/:id；PUT plugins/:id/settings、plugins/:id/icon | AI | 读仍对登录用户开放，写由 settings.manage → edit | 列表、详情和改图标响应保留展示字段和权限摘要。服务清单和服务命令返回空数组，省略本机目录。插件偏好属于当前用户 |
 | GET lark/bot-check、desktop | 渠道 | settings.manage、desktop.control → view | 机器人的缺失权限及事件。桌面工具返回安装状态 |
+| POST lark/bot-check/:ref/scan | 渠道 | 当前助手的主人 | 成员在账号页更新自己的应用，无需取得渠道管理权。生成扫码链接和保存凭据时都检查归属 |
 | GET lark/captured、lark/wiki-crawls | 知识 | settings.manage → view | 采集会话只列有权查看材料的最近 500 条，返回 chatId、name、spaceId、kind、lastMessageAt。爬取省略入口、错误和队列细节 |
 | GET search/providers | 知识 | settings.manage → view | 提供者标识、名称、插件和延迟 |
 | GET storage、media；POST storage/scan | 知识 | 原路由 settings.manage，处理函数限本人 → view / edit | 扫描时间、数据库与文件分类统计。省略目录、文件明细、日志。媒体返回工具状态和配置 |
@@ -605,7 +606,7 @@ omem peer invite --for 小王的服务 --share project-a:query --share handbook:
 3. 空间里的飞书文档默认对空间成员可见；“按来源权限过滤”是空间的可选设置。
 4. AI 后端和额度暂时不限制；交办编码和操作桌面只给本人。成员用自己的 AI 账号见 [agent-accounts.md](agent-accounts.md)。
 5. 不部署 Nango（免费自托管只能用 Docker Compose，还要 Postgres、Redis 和五个服务），只留 broker 接口。
-6. 本人能看所有人的个人空间（保持现状），在成员的账号页写明。
+6. `members.ownerSeesPersonal` 默认开，只有本人能改。关闭时即使有 `runs.read.all`，也看不到涉及其他人个人空间的运行。见[个人空间的验收范围](../restructure/identity.md#6-谁能看成员的个人空间)。
 7. 不做账号合并。绑定时身份已属于另一个账号就拒绝，交给本人解绑。
 8. 本机访问不用登录、当作本人；`omem peer invite` 配对的本人设备当作本人。都保持现状，只加“经反向代理的请求不算本机”这一条。
 

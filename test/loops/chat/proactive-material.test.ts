@@ -40,8 +40,8 @@ describe("the nightly dream reads what the 关注, the assistant's items, the ru
   it("puts each 关注 with news, its corrections, keep/drop counts, rule firings and metrics past their threshold into the task", async () => {
     const app = testApp();
     run(app.db, "insert into kv(key,value) values('dream_at', ?)", ago(3600_000));
-    const ops = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "draft" } });
-    saveContext(app, { kind: "place", name: "安静的群", chats: ["oc_quiet"] });
+    const ops = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "draft" } });
+    saveContext(app, { userId: "owner", kind: "place", name: "安静的群", chats: ["oc_quiet"] });
     run(app.db, "update conversations set summary = ?, summary_at = ? where id = ?", "这周主要在排查支付回调超时，小王负责重试。", new Date().toISOString(), ops.conversationId);
     // Something new since the last dream: the material below is read with it, not on its own.
     run(app.db, "insert into messages(id,conversation_id,role,text,created_at) values(?,?,?,?,?)", "msg_said1", ops.conversationId, "user", "回调超时的事明天要给结论", new Date().toISOString());
@@ -107,7 +107,7 @@ describe("the coach reviews the assistant's handling of other people's messages"
   it("samples someone-looks-for-you and 关注 runs beside the owner's asks, with their cases and the 关注's lessons", () => {
     const app = testApp();
     const since = ago(86400_000);
-    const ops = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], brief: { handle: ["线上报错"], skip: ["闲聊"], valid: "有日志依据", at: new Date().toISOString() } });
+    const ops = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"], brief: { handle: ["线上报错"], skip: ["闲聊"], valid: "有日志依据", at: new Date().toISOString() } });
     writeWorkFile(app, { spaceId: "personal", path: "关注/值班群/经验.md", text: "## 报错\n先查日志再回，没有依据不下结论。" });
     // The owner's own ask.
     const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "帮我查下发布时间", input: { conversationId: "c_owner" }, lane: "c_owner" });
@@ -147,7 +147,7 @@ describe("the coach reviews the assistant's handling of other people's messages"
 
   it("the nightly pass reviews the assistant when only a case shows the owner correcting it", () => {
     const app = testApp();
-    const ops = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"] });
+    const ops = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"] });
     for (let i = 0; i < 3; i++) {
       const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: `值班群 ${i}`, input: { conversationId: ops.conversationId }, lane: ops.conversationId! });
       finish(app, r.id, { answer: `草稿 ${i}` });
@@ -184,7 +184,7 @@ describe("the weekly report", () => {
     // Last week's report: what the run wrote, then the owner's edits.
     writeWorkFile(app, { spaceId: "personal", path: weeklyPath(prevLabel), text: "# 周报\n\n## 本周进展\n- 助手查了支付超时\n- 消息中心上线" });
     run(app.db, "insert into kv(key,value) values(?, ?)", `weekly_report_written:${prevLabel}`, "# 周报\n\n## 本周进展\n- 助手查了支付超时\n- 消息中心上线\n- 杂项若干");
-    const ops = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"] });
+    const ops = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"] });
     run(app.db, "update conversations set summary = ?, summary_at = ? where id = ?", "本周处理了三次支付告警。", new Date().toISOString(), ops.conversationId);
     addCase(app, { id: "rs_w1", context: ops.id, ask: "告警谁看", decision: "sent" });
     const m = defineMetric(app, { name: "消息中心报错", unit: "次", query: "前端监控，按天", direction: "down-good" });

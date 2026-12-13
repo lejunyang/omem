@@ -5,6 +5,7 @@ import { toolArgs } from "../../agents/tool-cli.ts";
 import { ROLE_TOOLS } from "../../agents/tool-help.ts";
 import { READ_ONLY_TOOLS } from "../../kernel/agent/host/peer-agent.ts";
 import type { App } from "../../core/app.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { getSpace, spaceForDir } from "../../core/spaces.ts";
 import { clientName, remoteToolBackend, resolveRemote } from "./remote-client.ts";
 import { addRemoteCommands, clientInfo, today } from "./remote-commands.ts";
@@ -13,10 +14,11 @@ export function toolCommands(program: Command, open: () => App) {
   /** What an outside agent (omem mcp, or omem tool without a run token) may use: everything but delegating code. */
   function externalToolContext(o: { readOnly?: boolean; space?: string }) {
     const app = open();
+    const account = hostAccount(app);
     // An agent working inside a repository gets that repository's space (and its related ones) by default.
-    const spaceId = o.space ? getSpace(app, o.space).id : (spaceForDir(app, process.cwd()) ?? "personal");
+    const spaceId = o.space ? getSpace(app, o.space).id : (spaceForDir(app, process.cwd()) ?? account.spaceId);
     const tools = new Set(toolSchemas(o.readOnly ? READ_ONLY_TOOLS : null).map((t) => t.name).filter((n) => !ROLE_TOOLS.includes(n) && n !== "delegate_code" && n !== "review_branch"));
-    return { app, runId: null, spaceId, spaces: null, tools, actor: "agent" as const };
+    return { app, runId: null, userId: account.userId, spaceId, spaces: null, tools, actor: "agent" as const };
   }
 
 

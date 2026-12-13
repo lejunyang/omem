@@ -1,7 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { audit } from "../../../identity/permissions.ts";
 import { saveConfig } from "../../../../core/config.ts";
-import { notify } from "../../../asks/notify.ts";
+import { notifyHost } from "../../../asks/notify.ts";
 import { OWNER } from "../../../../core/users.ts";
 import type { PluginSettings } from "../types.ts";
 import type { TelemetryDeclaration } from "./telemetry-schema.ts";
@@ -21,7 +21,7 @@ export function changedTelemetryDestination(app: App, plugin: string, name: stri
   if (disabled) {
     grant.enabled = false;
     saveConfig(app.config, app.home);
-    notify(app, { title: `${name} 的上报授权已关闭`, body: "接收地址设置已改变。请查看新地址后重新打开内容上报授权。", link: "/settings/plugins" });
+    notifyHost(app, { title: `${name} 的上报授权已关闭`, body: "接收地址设置已改变。请查看新地址后重新打开内容上报授权。", link: "/settings/plugins" });
   }
   audit(app, userId, "plugins.telemetry.destination", plugin, { before: oldAddresses, after: newAddresses, disabled });
 }

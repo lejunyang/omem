@@ -1,7 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { findSpace, getSpace } from "../../../core/spaces.ts";
-import { OWNER } from "../../../core/users.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { homeSpaces, PRIORITY, queueRecheck, yielder } from "../intake/homing.ts";
@@ -36,7 +35,7 @@ export function spaceReaders(app: App, spaceId: string) {
 
 type Row = { id: string; space_id: string; title: string; kind: string; deleted_at: string | null; visibility: string };
 
-export async function citationReach(app: App, spaceId: string, viewer: string = OWNER) {
+export async function citationReach(app: App, spaceId: string, viewer: string) {
   getSpace(app, spaceId);
   const tick = yielder();
   const readers = spaceReaders(app, spaceId);
@@ -87,8 +86,8 @@ export async function citationReach(app: App, spaceId: string, viewer: string = 
 }
 
 /** Send the cited sources out of reach that sit in the owner's personal space to be judged again, first in line. */
-export async function queueUnreachable(app: App, spaceId: string) {
-  const ids = (await citationReach(app, spaceId)).entries.filter((e) => e.rejudgeable).map((e) => e.sourceId);
+export async function queueUnreachable(app: App, spaceId: string, viewer: string) {
+  const ids = (await citationReach(app, spaceId, viewer)).entries.filter((e) => e.rejudgeable).map((e) => e.sourceId);
   const tick = yielder();
   let queued = 0;
   for (let i = 0; i < ids.length; i += 200) {

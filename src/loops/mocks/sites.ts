@@ -93,7 +93,7 @@ export const linkSiteTool = {
   write: true,
   schema: proposalSchema,
   handler(ctx: ToolContext, proposal: z.output<typeof proposalSchema>) {
-    if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人的助理能提议绑定站点");
+    if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人的助理能提议绑定站点");
     const { space: id, evidence, ...binding } = proposal;
     if ((ctx.spaces && !ctx.spaces.includes(id)) || (ctx.writable && !ctx.writable.includes(id))
       || (binding.repo && ctx.spaces && !ctx.spaces.includes(binding.repo))) throw new HttpError(403, "目标空间或仓库超出本次运行范围");

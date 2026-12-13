@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { App } from "../../../core/app.ts";
 import { hostCaptureSpace } from "../../../kernel/identity/capture-space.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
-import { notify, releaseLater } from "../../../kernel/asks/notify.ts";
+import { notifyHost, releaseLater } from "../../../kernel/asks/notify.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { json, now, truncate } from "../../../core/util.ts";
 import { createRun } from "../../../kernel/agent/run/runs.ts";
@@ -626,7 +626,7 @@ export async function meetingEnded(app: App, id: string, why: string) {
   if (plan.spec) startAgent(app, getRow(app, id)!, plan, { final: true });
   else {
     const answered = answersText(done);
-    if (src || answered) notify(app, { title: `会议「${row.topic || "无标题"}」${src ? "的记录已保存" : "结束了"}`, body: [`规则「${plan.ruleName}」。${src ? "会后妙记生成后会补进同一份记录。" : ""}`, answered ? `\n机器人在会中聊天里：\n${truncate(answered, 3000)}` : ""].join(""), link: src ? `#/sources/${src.id}` : "#/rules", urgency: "silent" });
+    if (src || answered) notifyHost(app, { title: `会议「${row.topic || "无标题"}」${src ? "的记录已保存" : "结束了"}`, body: [`规则「${plan.ruleName}」。${src ? "会后妙记生成后会补进同一份记录。" : ""}`, answered ? `\n机器人在会中聊天里：\n${truncate(answered, 3000)}` : ""].join(""), link: src ? `#/sources/${src.id}` : "#/rules", urgency: "silent" });
   }
 }
 

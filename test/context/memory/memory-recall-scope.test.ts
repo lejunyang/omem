@@ -31,7 +31,7 @@ function setup() {
 }
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); setEmbedderForTests(null); });
 const spec = (tools = ["recall"]) => ({ ...agentSpecSchema.parse({ name: "investigator", description: "发布排查", tools }), prompt: "检查发布约定。" });
-const task = (tools?: string[]) => ({ role: "assistant" as const, spec: spec(tools), spaceId: "personal", task: "项目 A 周二发布前跑回归测试" });
+const task = (tools?: string[]) => ({ userId: "owner", role: "assistant" as const, spec: spec(tools), spaceId: "personal", task: "项目 A 周二发布前跑回归测试" });
 function memory(app: TestApp, content: string, extra: Partial<Parameters<typeof remember>[1]> = {}) {
   return remember(app, { spaceId: "personal", kind: "experience", content, createdBy: "user", ...extra });
 }
@@ -212,11 +212,11 @@ describe("recall scope over ACP", () => {
       expect(lane.mock.calls.map(([job]) => job.op)).toContain("ask-vectors");
       // Chosen by the memory's own vector, as before there were question vectors.
       expect(JSON.stringify(JSON.parse(result.text))).toContain(shared.content);
-      expect(await lessonIdsForTask(app, { role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试" })).toContain(shared.id);
+      expect(await lessonIdsForTask(app, { userId: "owner", role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试" })).toContain(shared.id);
       expect(warn.mock.calls.some(([text]) => String(text).includes("问法向量"))).toBe(true);
       // Any other failure of the search process (it died, the channel broke) is no reason to fail the run either.
       lane.mockRejectedValue(new Error("检索进程通信失败"));
-      expect(await lessonIdsForTask(app, { role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试" })).toContain(shared.id);
+      expect(await lessonIdsForTask(app, { userId: "owner", role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试" })).toContain(shared.id);
     } finally { lane.mockRestore(); warn.mockRestore(); releaseAll(); await server.close(); }
   }, 60000);
 
@@ -227,7 +227,7 @@ describe("recall scope over ACP", () => {
       const shared = memory(app, "项目 A 周二发布前跑回归测试，先核对版本。", { createdBy: "agent" });
       run(app.db, "update memories set review_verdict = 'keep' where id = ?", shared.id);
       await vectors(app); app.config.memory.passive.threshold = 0.5;
-      const first = await receive(app, { channel: "web", text: "项目 A 周二发布前跑回归测试？", mergeMs: 0 });
+      const first = await receive(app, { userId: "owner", channel: "web", text: "项目 A 周二发布前跑回归测试？", mergeMs: 0 });
       const result = await waitForRun(app, first.runId!);
       expect(result.error).toBeNull();
       const echo = JSON.parse((result.output as { answer: string }).answer);

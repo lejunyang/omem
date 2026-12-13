@@ -120,9 +120,9 @@ export function registerChatTurnTools() {
     schema: z.object({ run_id: z.string(), label: z.enum(["resolved", "next", "supplement", "corrected", "taken_over", "unrelated"]), why: z.string().trim().min(2).max(400) }),
     handler: async (ctx, a) => {
       const r = getRun(ctx.app, a.run_id);
-      const allowed = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+      const allowed = scopeFor(ctx.app, ctx.userId, ctx.spaces);
       if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人这边的运行能改判回复的结果");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人这边的运行能改判回复的结果");
       const { REPLY_LABELS, reviseReply } = await import("../reply-outcomes.ts");
       const o = reviseReply(ctx.app, a.run_id, a.label, ctx.actor === "user" ? "本人" : ctx.agentProfile ?? "Agent", a.why);
       return `已改判：${REPLY_LABELS[o.label!]}${o.first ? `（原先标的是 ${REPLY_LABELS[o.first.label]}）` : ""}`;
@@ -139,9 +139,9 @@ export function registerTakeOverRunTool() {
     schema: z.object({ run_id: z.string() }),
     handler: async (ctx, a) => {
       const r = getRun(ctx.app, a.run_id);
-      const allowed = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+      const allowed = scopeFor(ctx.app, ctx.userId, ctx.spaces);
       if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
-      if ((r.spaceId && ctx.writable && !ctx.writable.includes(r.spaceId)) || !canAccessRun(ctx.app, ctx.userId ?? OWNER, r.id, "runs.operate")) throw new HttpError(403, "不能操作这个运行");
+      if ((r.spaceId && ctx.writable && !ctx.writable.includes(r.spaceId)) || !canAccessRun(ctx.app, ctx.userId, r.id, "runs.operate")) throw new HttpError(403, "不能操作这个运行");
       const { takeOverRun } = await import("../awareness.ts");
       return takeOverRun(ctx.app, { runId: ctx.runId, userId: ctx.userId }, a.run_id);
     },

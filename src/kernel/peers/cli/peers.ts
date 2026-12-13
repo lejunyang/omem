@@ -1,4 +1,4 @@
-import { OWNER } from "../../../core/users.ts";
+import { hostAccount } from "../../identity/space-jobs.ts";
 import { one, requireSqlite, run } from "../../../core/db.ts";
 import { localStamp } from "../../../core/util.ts";
 import { existsSync } from "node:fs";
@@ -147,7 +147,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
     .action(async (o) => {
       const { invite, serviceRunning } = await import("../peers.ts");
       const app = open();
-      const r = invite(app, { url: o.url, label: o.label });
+      const r = invite(app, { url: o.url, label: o.label, userId: hostAccount(app).userId });
       console.log(`本机：${r.id}\n地址：${r.urls.join("  ") || "（无）"}\n\n在另一台设备上运行：\n\n  omem peer add ${r.code}\n`);
       if (!o.url && !r.urls.length) console.log(`注意：配置里 host 是 ${app.config.host}，只有本机能访问。删掉这一项（默认监听所有网卡）或改成 "0.0.0.0" 后 omem service restart，再重新 invite。`);
       if (!(await serviceRunning(app))) console.log("注意：本机 omem 服务现在没在运行；配对码照样有效，对方 add 之前先 omem service start。");
@@ -266,7 +266,7 @@ export function peerCommands(program: Command, open: () => App, runningServer: (
         console.log(`配置里 host 是 ${app.config.host}，只有本机能访问：直接打开 http://127.0.0.1:${app.config.port}。要从其他设备打开，删掉配置里的 host（默认监听所有网卡）后 omem service restart。`);
         return;
       }
-      const t = createApiToken(app, OWNER, o.label);
+      const t = createApiToken(app, hostAccount(app).userId, o.label);
       for (const u of urls) console.log(`${u}/?token=${t}`);
       console.log("\n任选一个对方能访问的地址；打开一次后令牌存在那个浏览器里，之后直接访问地址即可。");
       if (!(await serviceRunning(app))) console.log("注意：服务现在没在运行（omem service start）。");

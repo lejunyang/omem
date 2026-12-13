@@ -574,7 +574,7 @@ describe("roles and permissions", async () => {
     const r = await (await local("/api/access/roles", { method: "POST", body: JSON.stringify({ id: "proofreader", name: "审稿", scope: "space", permissions: ["space.read", "wiki.write"] }) })).json();
     expect(r.id).toBe("proofreader");
     expect((await local("/api/access/roles", { method: "POST", body: JSON.stringify({ name: "乱写", scope: "space", permissions: ["settings.manage"] }) })).status).toBe(400);
-    addMember(app, "other", "ann", "proofreader");
+    expect((await local("/api/spaces/other/members/ann", { method: "PUT", body: JSON.stringify({ role: "proofreader" }) })).status).toBe(200);
     expect(can(app, "ann", "wiki.write", "other")).toBe(true);
     expect(can(app, "ann", "memory.write", "other")).toBe(false);
     expect((await local("/api/access/roles/proofreader", { method: "DELETE" })).status).toBe(409);
@@ -582,7 +582,11 @@ describe("roles and permissions", async () => {
     expect(can(app, "ann", "agents.manage")).toBe(true);
     setUserRole(app, "ann", "member");
     const audit = (await (await local("/api/access/audit")).json()) as { action: string; target: string }[];
-    expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(["role.save", "user.role", "space.member"]));
+    expect(audit).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "role.save", target: "proofreader" }),
+      expect.objectContaining({ action: "space.member", target: "other" }),
+      expect.objectContaining({ action: "user.role", target: "ann" }),
+    ]));
   });
 
   it("shows a run to those who may read every space it could read", async () => {
@@ -609,7 +613,7 @@ describe("roles and permissions", async () => {
 
   it("keeps notifications and conversations to their person", async () => {
     notify(app, { userId: "ann", title: "给安的", urgency: "silent" });
-    notify(app, { title: "给本人的", urgency: "silent" });
+    notify(app, { userId: "owner", title: "给本人的", urgency: "silent" });
     expect(((await json("ann", "/api/notifications")) as { notifications: { title: string }[] }).notifications.map((n) => n.title)).toEqual(["给安的"]);
     const conv = app.db.prepare("insert into conversations(id,space_id,channel,title,created_at,updated_at,user_id) values('c_bob','team','web','x',?,?,'bob')").run(new Date().toISOString(), new Date().toISOString());
     expect(conv.changes).toBe(1);
@@ -631,6 +635,7 @@ describe("roles and permissions", async () => {
     expect(toolAllowed(app, "ann", "save_rule")).toBe(false);
     expect(toolAllowed(app, "cat", "save_rule")).toBe(true);
     expect(toolAllowed(app, "owner", "delegate_code")).toBe(true);
+    expect(toolAllowed(app, "", "delegate_code")).toBe(false);
     const token = issueToolToken({ runId: null, spaceId: "team", spaces: ["team"], tools: null, actor: "agent", userId: "ann" });
     const ctx = toolContextForToken(app, token)!;
     expect((await callTool(ctx, "save_rule", {})).text).toMatch(/没有这项权限/);

@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
-import { canWrite, normalEmail, OWNER } from "../../core/users.ts";
+import { canWrite, normalEmail } from "../../core/users.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { anchorHolder, refreshAnchors } from "./links/cite-anchors.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
@@ -188,7 +188,7 @@ export function canonicalSubject(app: App, raw: string, opts: { known?: boolean 
 }
 
 /** A chat's name or a person's, when known (a chat's only to one who may see some of it). */
-export function subjectName(app: App, subject: string, userId: string = OWNER): string | null {
+export function subjectName(app: App, subject: string, userId: string): string | null {
   const [kind, key] = [subject.slice(0, subject.indexOf(":")), subject.slice(subject.indexOf(":") + 1)];
   if (kind === "chat") {
     if (!isOwner(app, userId)) {
@@ -265,7 +265,7 @@ function refShowsPerson(app: App, r: LineRef, key: string, names: string[], same
  * The host's check of what a fact cites (src/context/sources/roles/ingest.md 第 4 步): some cited line must be the chat's,
  * or show the person. What the fact says is the agent's call; only a citation of the wrong place is refused.
  */
-function checkRefsShowSubject(app: App, subject: string, refs: LineRef[]) {
+function checkRefsShowSubject(app: App, subject: string, refs: LineRef[], userId: string) {
   if (subject.startsWith("chat:")) {
     const chat = subject.slice(5);
     if (!refs.some((r) => refInChat(app, r, chat))) throw new HttpError(400, `引用的行不在这个群（${chat}）里：群画像要引用这个群自己的消息`);
@@ -273,7 +273,7 @@ function checkRefsShowSubject(app: App, subject: string, refs: LineRef[]) {
   }
   const key = subject.slice(7);
   const ids = personIds(app, key);
-  const names = [...new Set([subjectName(app, subject), ...ids.map((id) => larkPerson(app, id)?.name)].filter((n): n is string => !!n && n.trim().length >= 2))];
+  const names = [...new Set([subjectName(app, subject, userId), ...ids.map((id) => larkPerson(app, id)?.name)].filter((n): n is string => !!n && n.trim().length >= 2))];
   const cache = new Map<string, boolean>(ids.map((id) => [id, true]));
   const same = (id: string | null) => {
     if (!id) return false;
@@ -319,7 +319,7 @@ export async function writeProfileFact(app: App, input: ProfileFactInput, w: Wri
   checkAspect(kind, input.aspect, topic);
   if (input.itemId && input.aspect !== "works_on") throw new HttpError(400, "item_id 只用在 works_on（他在做的是哪件事项或哪条线）");
   const lines = await checkLineRefs(app, input.refs, w);
-  checkRefsShowSubject(app, subject, lines);
+  checkRefsShowSubject(app, subject, lines, w.userId);
   const refs = lines.map((r) => r.ref);
   const subjects = subjectsOf(app, subject);
   const at = now();
@@ -425,7 +425,7 @@ export type ProfileMistake = { subject: string; aspect: string; topic: string | 
  * facts marked wrong (by a person on the web, or by a run that read the source again), and facts a
  * person revised. Handed to the next 整理 and the nightly write-up so the same mistake is not made again.
  */
-export function profileMistakes(app: App, subjects: string[], userId: string = OWNER, scope: string[] | null = null, limit = 3): ProfileMistake[] {
+export function profileMistakes(app: App, subjects: string[], userId: string, scope: string[] | null = null, limit = 3): ProfileMistake[] {
   if (!subjects.length || limit <= 0) return [];
   const all_ = [...new Set(subjects.flatMap((s) => subjectsOf(app, s)))];
   const cache = new Map<string, boolean>();
@@ -455,12 +455,12 @@ export function readProfile(app: App, userId: string, rawSubject: string, opts: 
 // ------------------------------------------------------------------ for 整理's task (and other runs)
 
 /** A chat's profile as a run of this person may see it (no stale facts). */
-export function chatProfile(app: App, chatId: string, userId: string = OWNER, scope: string[] | null = null): Profile {
+export function chatProfile(app: App, chatId: string, userId: string, scope: string[] | null = null): Profile {
   return readProfile(app, userId, `chat:${chatId}`, { scope });
 }
 
 /** Profiles of the people who wrote these lines (or any Feishu ids), only those with facts the reader may see. */
-export function speakerProfiles(app: App, openIds: string[], userId: string = OWNER, scope: string[] | null = null): (Profile & { id: string })[] {
+export function speakerProfiles(app: App, openIds: string[], userId: string, scope: string[] | null = null): (Profile & { id: string })[] {
   const out: (Profile & { id: string })[] = [];
   const seen = new Set<string>();
   for (const id of openIds) {
@@ -490,8 +490,8 @@ export type BatchPerson = { id: string; subject: string; name: string | null; sa
  * work is the nightly write-up's), and so are apps and ids nobody knows. Most involved first (a
  * message counts one, being @-ed two), at most `limit`.
  */
-export function batchPeople(app: App, sourceId: string, from: number, reader: { userId?: string; scope?: string[] | null } = {}, limit = 8): BatchPerson[] {
-  const userId = reader.userId ?? OWNER;
+export function batchPeople(app: App, sourceId: string, from: number, reader: { userId: string; scope?: string[] | null }, limit = 8): BatchPerson[] {
+  const { userId } = reader;
   const said = all<{ id: string; n: number }>(app.db,
     "select sender_id id, count(*) n from lark_messages where source_id = ? and line >= ? and sender_kind = 'user' and sender_id is not null group by sender_id order by n desc limit 40", sourceId, from);
   const mentioned = all<{ id: string; n: number }>(app.db,
@@ -525,7 +525,7 @@ export function batchPeople(app: App, sourceId: string, from: number, reader: { 
  * items/expiry.ts). Not an item the owner took the chat out of
  * (removed from its materials, or dropped from its 关注's list): that chat is not to be tied to it again.
  */
-export function chatOpenItems(app: App, chatId: string, userId: string = OWNER): { id: string; title: string }[] {
+export function chatOpenItems(app: App, chatId: string, userId: string): { id: string; title: string }[] {
   const sources = all<{ id: string }>(app.db, "select id from sources where kind = 'chat' and deleted_at is null and (uri = ?1 or uri like ?2)", `lark:${chatId}`, `lark:${chatId}@%`).map((r) => r.id);
   const ids = new Set<string>([
     ...all<{ item_id: string }>(app.db, "select distinct item_id from item_materials where kind = 'source' and ref in (select value from json_each(?))", JSON.stringify(sources)).map((r) => r.item_id),
@@ -537,7 +537,7 @@ export function chatOpenItems(app: App, chatId: string, userId: string = OWNER):
   const out: { id: string; title: string }[] = [];
   for (const id of ids) {
     const item = findItem(app, id);
-    if (!item || isClosed(item.status) || (item.userId ?? OWNER) !== userId || !itemAccess(app, userId, item, "read")) continue;
+    if (!item || isClosed(item.status) || item.userId !== userId || !itemAccess(app, userId, item, "read")) continue;
     if (one(app.db, "select 1 from item_chat_follow where item_id = ? and chat_id = ? and state = 'removed'", item.id, chatId) || chatFollowChoices(app, item.id).dropped.has(chatId)) continue;
     out.push({ id: item.id, title: item.title });
   }
@@ -545,7 +545,7 @@ export function chatOpenItems(app: App, chatId: string, userId: string = OWNER):
 }
 
 /** The latest findings of a chat (or of one source), for the next batch to go on from. */
-export function lastFindings(app: App, where: { chat?: string; source?: string }, userId: string = OWNER, limit = 20, scope: string[] | null = null): Finding[] {
+export function lastFindings(app: App, where: { chat?: string; source?: string }, userId: string, limit = 20, scope: string[] | null = null): Finding[] {
   return listFindings(app, userId, { ...where, limit, scope });
 }
 

@@ -26,7 +26,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
   const file = (id: string) => join(data, id + ".json");
   const message = (id: string) => JSON.parse(readFileSync(file(id), "utf8"));
   const submit = (ref: string, choice = 0) => server.inject({ method: "POST", url: "/api/plugins/localnotice/call/localnotice_answer", payload: { ref, choice } });
-  const ask = () => createAsk(app, { runId: null, question: "采用哪项？", options: [{ label: "采用" }] });
+  const ask = () => createAsk(app, { userId: "owner", runId: null, question: "采用哪项？", options: [{ label: "采用" }] });
   let headers: { authorization: string };
   beforeAll(async () => {
     mkdirSync(data, { recursive: true });
@@ -53,7 +53,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
 
   it("按当前成员列出、启用和试发出口", async () => {
     app.config.notify.outlets.owner = [];
-    const n = notify(app, { title: "未开启" });
+    const n = notify(app, { userId: "owner", title: "未开启" });
     await drainOutlets(app);
     expect(existsSync(file(n.id))).toBe(false);
     const url = "/api/notify/outlets";
@@ -74,12 +74,12 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
   });
 
   it("只留网页的通知不进插件出口，作为旧通知的新状态时也不另发", async () => {
-    const record = notify(app, { title: "读了 0 篇", urgency: "silent" });
-    const shown = notify(app, { title: "等小王批准" });
+    const record = notify(app, { userId: "owner", title: "读了 0 篇", urgency: "silent" });
+    const shown = notify(app, { userId: "owner", title: "等小王批准" });
     await drainOutlets(app);
     expect(existsSync(file(record.id))).toBe(false);
     expect(existsSync(file(shown.id))).toBe(true);
-    const settled = notify(app, { title: "小王批准了", urgency: "silent", replaces: shown.id });
+    const settled = notify(app, { userId: "owner", title: "小王批准了", urgency: "silent", replaces: shown.id });
     await drainOutlets(app);
     expect(existsSync(file(settled.id))).toBe(false);
     expect(one(app.db, "select count(*) n from outlet_deliveries where object_id in (?,?)", record.id, settled.id)).toEqual({ n: 0 });
@@ -91,12 +91,12 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     app.config.notify.quietEnd = 9;
     try {
       const item = upsertItem(app, undefined, {title:"项目 A", detail:"事项私有详情"});
-      const n = notify(app, { title: "进展", body: "第一步", link: "#/notifications", entityId: item.id });
+      const n = notify(app, { userId: "owner", title: "进展", body: "第一步", link: "#/notifications", entityId: item.id });
       await drainOutlets(app);
       expect(existsSync(file(n.id))).toBe(false);
-      const held = notify(app, { title: "等待更新" });
+      const held = notify(app, { userId: "owner", title: "等待更新" });
       await drainOutlets(app);
-      const urgent = notify(app, { title: "紧急更新", urgency: "urgent", replaces: held.id });
+      const urgent = notify(app, { userId: "owner", title: "紧急更新", urgency: "urgent", replaces: held.id });
       await drainOutlets(app);
       expect(message(held.id)).toMatchObject({ title: "紧急更新", dedupKey: held.id });
       expect(existsSync(file(urgent.id))).toBe(false);
@@ -108,13 +108,13 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
       expect(message(n.id)).not.toHaveProperty("sourceRefs");
       expect(listNotifications(app, "owner").find(x => x.id === n.id)).toMatchObject({ unread: false, pushed: { channel: outlet } });
       vi.setSystemTime(new Date("2026-11-22T23:00:00Z"));
-      const next = notify(app, { title: "第二步", replaces: n.id });
+      const next = notify(app, { userId: "owner", title: "第二步", replaces: n.id });
       await drainOutlets(app);
       expect(message(n.id).title).toBe("第二步");
       expect(existsSync(file(next.id))).toBe(false);
       vi.setSystemTime(new Date("2026-11-23T09:01:00Z"));
       app.config.notify.outlets.owner[0].minUrgency = "later";
-      const later = notify(app, { title: "汇总", urgency: "later" });
+      const later = notify(app, { userId: "owner", title: "汇总", urgency: "later" });
       await drainOutlets(app);
       expect(existsSync(file(later.id))).toBe(false);
       releaseLater(app, new Date(), { now: true });
@@ -141,8 +141,8 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     setLarkClient({ im: { message: { create } } });
     try {
       vi.setSystemTime(new Date("2026-11-21T23:00:00Z"));
-      const first = notify(app, { title: "先发的卡", link: "#/ui/first" });
-      const second = notify(app, { title: "后一条进展" });
+      const first = notify(app, { userId: "owner", title: "先发的卡", link: "#/ui/first" });
+      const second = notify(app, { userId: "owner", title: "后一条进展" });
       await lark.push(first);
       await lark.push(second);
       await drainOutlets(app);
@@ -185,7 +185,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     });
     try {
       vi.setSystemTime(new Date("2026-11-21T23:00:00Z"));
-      const n = notify(app, { title: "待补送" });
+      const n = notify(app, { userId: "owner", title: "待补送" });
       await lark.push(n);
       vi.setSystemTime(new Date("2026-11-22T09:01:00Z"));
       const pluginDelivery = drainOutlets(app);
@@ -209,7 +209,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
   });
 
   it.each([1, 3])("普通门槛保留 %i 条低优先级进展在网页", async count => {
-    const entries = Array.from({ length: count }, () => notify(app, { title: "低优先级进展", urgency: "later" }));
+    const entries = Array.from({ length: count }, () => notify(app, { userId: "owner", title: "低优先级进展", urgency: "later" }));
     expect(releaseLater(app, new Date(), { now: true })).toBe(count);
     await drainOutlets(app);
     const visible = listNotifications(app, "owner");
@@ -241,7 +241,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     expect(message(a.id)).toEqual({ closed: true });
 
     for (const context of [{ handler: "flow-stage" }, { handler: "command-gate" }]) {
-      const gated = createAsk(app, { runId: null, question: "是否继续？", context });
+      const gated = createAsk(app, { userId: "owner", runId: null, question: "是否继续？", context });
       await drainOutlets(app);
       expect(existsSync(file(gated.id))).toBe(false);
       expect(one(app.db, "select 1 from outlet_deliveries where object_id=?", gated.id)).toBeUndefined();
@@ -263,8 +263,8 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
   });
 
   it("表单沿用宿主校验，审批要有明确的授权种类和决定", async () => {
-    const form = createAsk(app, { runId: null, question: "写下名称", ui: { fields: [{ type: "text", id: "name", label: "名称", required: true }] } });
-    const approval = createAsk(app, { runId: null, kind: "approval", question: "批准试验？" });
+    const form = createAsk(app, { userId: "owner", runId: null, question: "写下名称", ui: { fields: [{ type: "text", id: "name", label: "名称", required: true }] } });
+    const approval = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "批准试验？" });
     await drainOutlets(app);
     expect(message(form.id).fields[0].id).toBe("name");
     expect(existsSync(file(approval.id))).toBe(false);
@@ -275,7 +275,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     expect((await waiting).value).toEqual({name: "项目 A"});
     app.config.notify.outlets.owner[0].minUrgency = "urgent";
     app.config.notify.outlets.owner[0].askKinds.push("approval");
-    const allowed = createAsk(app, { runId: null, kind: "approval", question: "批准试验？" });
+    const allowed = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "批准试验？" });
     await drainOutlets(app);
     expect(message(allowed.id)).toMatchObject({requiresApproval:true, urgency:"urgent"});
     await expect(answerFromOutlet(app, "localnotice", { ...input, ref: allowed.id })).rejects.toThrow("明确");
@@ -414,17 +414,17 @@ it.each(["isolated", "inprocess"] as const)("%s 只授予普通投递时隔离�
     app.config.notify.quietStart = app.config.notify.quietEnd = 0;
     app.config.notify.outlets.owner = [{ ...setting, id: "probe:probe", askKinds: ["approval"] }];
     startNotifierOutlets(app);
-    const n = notify(app, { title: "进展" });
+    const n = notify(app, { userId: "owner", title: "进展" });
     await drainOutlets(app);
     expect(heard).toContain(n.id);
     expect(listNotifications(app, "owner")[0].id).toBe(n.id);
     expect(one(app.db, "select state,attempts,error from outlet_deliveries where object_id=?", n.id)).toMatchObject({ state:"pending", attempts:1, error:expect.any(String) });
     run(app.db, "update outlet_deliveries set due=0 where object_id=?", n.id);
     await drainOutlets(app);
-    const updated = notify(app, { title: "更新", replaces:n.id });
+    const updated = notify(app, { userId: "owner", title: "更新", replaces:n.id });
     await drainOutlets(app);
     expect(one(app.db, "select state,ref from outlet_deliveries where object_id=?", updated.id)).toEqual({state:"skipped", ref:null});
-    const a = createAsk(app, { runId:null, question:"测试", kind:"approval" });
+    const a = createAsk(app, { userId: "owner", runId:null, question:"测试", kind:"approval" });
     await new Promise(resolve => setImmediate(resolve));
     await drainOutlets(app);
     expect(one(app.db, "select 1 from outlet_deliveries where object_id=?", a.id)).toBeUndefined();

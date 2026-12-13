@@ -15,7 +15,7 @@ import { ownTurn } from "../../../kernel/tools/turn.ts";
  */
 function personalSkillUser(ctx: Pick<ToolContext, "app" | "boardAccess" | "shadow" | "view" | "userId">) {
   if (ctx.boardAccess || ctx.shadow || ctx.view) return null;
-  const user = ctx.userId ?? OWNER;
+  const user = ctx.userId;
   return mayOwnSkills(ctx.app, user) ? user : null;
 }
 
@@ -23,9 +23,9 @@ export function hiddenSkills(ctx: ToolContext) {
   // A skill mounted on a space is read where that space is: a run on a borrowed device or handed out keeps to
   // its own scope, a member's run to the spaces they can read (and what the run's profile names). The owner's
   // own runs read them all.
-  const member = (ctx.userId ?? OWNER) !== OWNER;
+  const member = ctx.userId !== OWNER;
   const outside = ctx.boardAccess ? skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces)
-    : member ? skillsOutsideScope(ctx.app, ctx.profileSkills ?? (ctx.spec ? findAgentSpec(ctx.app, ctx.spec)?.skills : undefined), scopeFor(ctx.app, ctx.userId!, ctx.spaces)) : undefined;
+    : member ? skillsOutsideScope(ctx.app, ctx.profileSkills ?? (ctx.spec ? findAgentSpec(ctx.app, ctx.spec)?.skills : undefined), scopeFor(ctx.app, ctx.userId, ctx.spaces)) : undefined;
   // An evaluation arm whose configuration runs without some skills.
   const off = ctx.view?.hideSkills;
   return off?.length ? new Set([...(outside ?? []), ...off]) : outside;

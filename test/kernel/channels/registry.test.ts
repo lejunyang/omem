@@ -75,7 +75,7 @@ describe("渠道注册表", () => {
     await showSuggestions(app, viewRun);
     expect(views).toEqual(["view-1"]);
     // addNotificationSink
-    notify(app, { title: "提醒", body: "项目 A", urgency: "urgent" });
+    notify(app, { userId: "owner", title: "提醒", body: "项目 A", urgency: "urgent" });
     await settle();
     expect(notices).toEqual(["提醒"]);
 
@@ -87,7 +87,7 @@ describe("渠道注册表", () => {
     createAsk(app, { runId: null, userId: "owner", question: "撤销后的提问？", options: [{ label: "好" }] });
     run(app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,components,created_at) values(?,?,?,?,?,?,?)", "view-2", "run-view-2", thread.id, "owner", "进度", "[]", now());
     await showSuggestions(app, "run-view-2");
-    notify(app, { title: "撤销后通知", urgency: "urgent" });
+    notify(app, { userId: "owner", title: "撤销后通知", urgency: "urgent" });
     await settle();
     expect(shown).toHaveLength(1);
     expect(views).toHaveLength(1);
@@ -100,7 +100,7 @@ describe("渠道注册表", () => {
   it("没写 notice 的实例：非静默通知发到本人和绑了这个渠道的成员的私聊，静默的不发，替换通知发成新的一条，别的 App 的不进来", async () => {
     const { inst, sent } = textChannel(app, "fake-text", { owner: "owner-ext" });
     register(app, inst);
-    notify(app, { title: "提醒", body: "项目 A", urgency: "urgent" });
+    notify(app, { userId: "owner", title: "提醒", body: "项目 A", urgency: "urgent" });
     await settle();
     expect(sent.at(-1)).toEqual({ to: { channel: "fake-text", chatId: "owner-ext", kind: "p2p" }, text: "提醒\n项目 A" });
     const member = createUser(app, { name: "小王" });
@@ -109,16 +109,16 @@ describe("渠道注册表", () => {
     await settle();
     expect(sent.at(-1)).toMatchObject({ to: { chatId: "member-ext" }, text: "成员提醒\n项目 A" });
     const before = sent.length;
-    const first = notify(app, { title: "原状态", body: "等你决定", urgency: "urgent" });
+    const first = notify(app, { userId: "owner", title: "原状态", body: "等你决定", urgency: "urgent" });
     await settle();
-    notify(app, { title: "新状态", body: "已决定", urgency: "silent", replaces: first.id });
+    notify(app, { userId: "owner", title: "新状态", body: "已决定", urgency: "silent", replaces: first.id });
     await settle();
     expect(sent.slice(before).map((s) => s.text)).toEqual(["原状态\n等你决定"]);
-    notify(app, { title: "再更新", body: "有变化", urgency: "urgent", replaces: first.id });
+    notify(app, { userId: "owner", title: "再更新", body: "有变化", urgency: "urgent", replaces: first.id });
     await settle();
     expect(sent.slice(before).map((s) => s.text)).toEqual(["原状态\n等你决定", "再更新\n有变化"]);
     const n = sent.length;
-    notify(other, { title: "另一个 App 的通知", urgency: "urgent" });
+    notify(other, { userId: "owner", title: "另一个 App 的通知", urgency: "urgent" });
     await settle();
     expect(sent).toHaveLength(n);
   });
@@ -128,7 +128,7 @@ describe("渠道注册表", () => {
     inst.notice = false;
     register(app, inst);
     expect(inst.direct("owner")).not.toBeNull();
-    notify(app, { title: "提醒", body: "项目 A", urgency: "urgent" });
+    notify(app, { userId: "owner", title: "提醒", body: "项目 A", urgency: "urgent" });
     await settle();
     expect(sent).toEqual([]);
   });
@@ -180,7 +180,7 @@ describe("渠道注册表", () => {
     const undo = register(app, inst);
     const restore = clearChannels();
     expect(channelOf(app, "fake-reset")).toBeNull();
-    notify(app, { title: "清空时", urgency: "urgent" });
+    notify(app, { userId: "owner", title: "清空时", urgency: "urgent" });
     await settle();
     expect(sent).toEqual([]);
     restore();
@@ -231,7 +231,7 @@ describe("渠道注册表", () => {
     expect(await deliverToThread(app, thread.id, "aaaabbbbcccc")).toBe(true);
     expect(parts).toEqual(["aaaa", "bbbb"]);
     parts.length = 0;
-    notify(app, { title: "aaaa", body: "bbbbcccc", urgency: "urgent" });
+    notify(app, { userId: "owner", title: "aaaa", body: "bbbbcccc", urgency: "urgent" });
     await settle();
     expect(parts).toEqual(["aaaa", "bbbb"]);
     parts.length = 0;

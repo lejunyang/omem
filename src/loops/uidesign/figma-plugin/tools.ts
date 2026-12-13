@@ -11,7 +11,6 @@ import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
-import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { figmaToProbe, type FigmaLibrary, type FigmaNode } from "../../../../plugins/figma/probe.ts";
 import { countLayers, DRAFT_PAGE, MAX_LAYERS, type CanvasDraw } from "../canvas-layers.ts";
@@ -22,7 +21,7 @@ import { figmaPluginChannel, offlineText, type CanvasResult } from "./channel.ts
 
 const SECONDS = { read: 60, draw: 120, confirm: 300 };
 const NODE_ID = /^I?\d+:\d+(;I?\d+:\d+)*$/;
-const who = (ctx: ToolContext) => ctx.userId ?? OWNER;
+const who = (ctx: ToolContext) => ctx.userId;
 
 /** The one line a write leaves in audit_events and the run. */
 function recordWrite(ctx: ToolContext, tool: string, result: Record<string, unknown>, detail: Record<string, unknown>, text: string) {

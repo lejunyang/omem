@@ -7,7 +7,7 @@ import { all } from "../../core/db.ts";
 import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { HttpError, slugify } from "../../core/util.ts";
 import { spaceSettings } from "../../kernel/config/setting-levels.ts";
-import { can } from "../../kernel/identity/permissions.ts";
+import { can, requirePerm } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, addMember, OWNER } from "../../core/users.ts";
 import { spaceGuide, writeSpaceGuide } from "../../context/wiki/store.ts";
 import { q, who } from "../../kernel/http/request.ts";
@@ -28,13 +28,17 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
   server.post("/api/spaces/:id/related", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ space: z.string().min(1), note: z.string().optional() }), req.body);
+    requirePerm(app, who(req), "space.read", b.space);
     relateSpaces(app, id, b.space, { note: b.note, origin: "owner" });
-    return relatedSpaces(app, id);
+    const allowed = accessibleSpaces(app, who(req));
+    return relatedSpaces(app, id).filter(r => !allowed || allowed.includes(r.space));
   });
   server.delete("/api/spaces/:id/related/:other", async (req) => {
     const { id, other } = req.params as { id: string; other: string };
+    requirePerm(app, who(req), "space.read", other);
     unrelateSpaces(app, id, other, "owner");
-    return relatedSpaces(app, id);
+    const allowed = accessibleSpaces(app, who(req));
+    return relatedSpaces(app, id).filter(r => !allowed || allowed.includes(r.space));
   });
   server.post("/api/spaces", async (req) => {
     const b = q(z.object({ id: z.string().optional(), name: z.string().trim().min(1), kind: z.enum(["personal", "project", "repo", "learning", "topic"]).optional(), description: z.string().optional(), rootPath: z.string().trim().optional(), parent: z.string().optional(), init: z.boolean().optional() }), req.body);

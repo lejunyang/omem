@@ -209,7 +209,7 @@ describe("对象与工具", () => {
     const { app, item, s } = await setup(flow, { autoAdvance: 20 });
     vi.mocked(decisionReady).mockReturnValue(true);
     vi.mocked(decide).mockResolvedValue({ choice: "yes", probabilities: { yes: 0.9, no: 0.1 }, confidence: 0.9, by: "test" });
-    await ownerAction(app, item.id, "a", "done", "问题都认可，发到 MR 吧");
+    await ownerAction(app, item.id, "a", "done", "问题都认可，发到 MR 吧", "owner");
     expect(vi.mocked(decide).mock.calls[0][2]).toMatchObject({ type: "yesno" });
     expect(JSON.stringify(vi.mocked(decide).mock.calls[0][1])).toContain("问题都认可，发到 MR 吧");
     expect(s("pick")).toMatchObject({ state: "done", askId: null });
@@ -219,12 +219,12 @@ describe("对象与工具", () => {
 
     const unsure = await setup(flow, { autoAdvance: 20 });
     vi.mocked(decide).mockResolvedValue({ choice: "yes", probabilities: { yes: 0.55, no: 0.45 }, confidence: 0.55, by: "test" });
-    await ownerAction(unsure.app, unsure.item.id, "a", "done", "先看看");
+    await ownerAction(unsure.app, unsure.item.id, "a", "done", "先看看", "owner");
     expect(unsure.s("pick")).toMatchObject({ state: "doing", by: "owner", waitingOn: "owner" });
     expect(unsure.s("pick").note).toBe("等你：在评审概览里定每个问题");
     expect(unsure.s("pick").askId).toBeNull();
     // The owner's own step is done without having to write why.
-    await ownerAction(unsure.app, unsure.item.id, "pick", "done", "");
+    await ownerAction(unsure.app, unsure.item.id, "pick", "done", "", "owner");
     expect(unsure.s("pick")).toMatchObject({ state: "done", note: "本人做完了" });
   });
   it("运行没交结果：卡片分段写，内部编号连同代码引号一起去掉", async () => {
@@ -255,9 +255,9 @@ describe("对象与工具", () => {
     const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款", input: { itemId: item.id } });
     addLocalMaterials(app, item.id, [{ kind: "run", ref: r.id }], "owner");
     setRunOutput(app, r.id, { verdict: "approved" }); run(app.db, "update runs set status='done' where id=?", r.id);
-    await ownerAction(app, item.id, "a", "done", "需求已确认"); expect(s("b").state).toBe("done");
+    await ownerAction(app, item.id, "a", "done", "需求已确认", "owner"); expect(s("b").state).toBe("done");
     await reopenStage(app, item.id, "a", "补充需求", [], owner); expect(s("b").state).toBe("stale");
-    await ownerAction(app, item.id, "a", "done", "仍成立"); expect(s("b")).toMatchObject({ state: "done", attempt: 1 });
+    await ownerAction(app, item.id, "a", "done", "仍成立", "owner"); expect(s("b")).toMatchObject({ state: "done", attempt: 1 });
   });
   it("工具同时限制事项主人、用户空间和运行可写空间；read_item 带流程", async () => {
     const { app, item } = await setup([stage("a", { by: "wait" })]);

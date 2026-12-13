@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
-import { OWNER, scopeFor } from "../../core/users.ts";
+import { scopeFor } from "../../core/users.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { createRun, registerHandler, runUser } from "../../kernel/agent/run/runs.ts";
@@ -29,8 +29,8 @@ export function correctionLessons(app: App, spaceId: string) {
   return rows.length ? `## 本人指正过的错误\n\n${rows.map((r) => `- ${truncate(`${r.wrong.replace(/\s+/g, " ")} → ${r.right.replace(/\s+/g, " ")}`, 200)}`).join("\n")}` : "";
 }
 
-export function createCorrection(app: App, spaceId: string, input: z.input<typeof correctionInput>, opts: { userId?: string; parentId?: string | null; readable?: string[] | null; writable?: string[] | null } = {}) {
-  const userId = opts.userId ?? OWNER;
+export function createCorrection(app: App, spaceId: string, input: z.input<typeof correctionInput>, opts: { userId: string; parentId?: string | null; readable?: string[] | null; writable?: string[] | null }) {
+  const { userId } = opts;
   const allowed = scopeFor(app, userId, opts.readable ?? null);
   if ((allowed && !allowed.includes(spaceId)) || (opts.writable && !opts.writable.includes(spaceId)) || !can(app, userId, "wiki.write", spaceId) || findSpace(app, spaceId)?.kind === "worktree")
     throw new HttpError(403, `本次任务不能修改空间 ${spaceId} 的 Wiki`);
@@ -67,7 +67,7 @@ export async function correctionCandidates(app: App, correction: Correction, at 
      order by (substr(w.slug, 1, ?) = ? and instr(substr(w.slug, ?), '/') = 0) desc, w.at desc, w.id desc limit ?`,
     correction.space_id, new Date(at - 90 * 86400_000).toISOString(), correction.slug, correction.pipeline,
     folder.length, folder, folder.length + 1, limit);
-  const hits = await search(app, correction.wrong, { spaces: [correction.space_id], types: ["page"], limit: 20 });
+  const hits = await search(app, correction.wrong, { userId: correction.by, spaces: [correction.space_id], types: ["page"], limit: 20 });
   return [...new Set([...same.map((p) => p.slug), ...hits.filter((h) => h.type === "page" && h.spaceId === correction.space_id).map((h) => h.path)])]
     .filter((slug) => slug !== correction.slug)
     .sort((a, b) => Number(directory(b) === folder) - Number(directory(a) === folder))

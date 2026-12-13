@@ -77,9 +77,9 @@ describe("retrieval questions in storage", () => {
     app.config.embeddings.provider = "none";
     const p = writePage(app, "personal", "guide", { meta: { title: "入口校验", asks: ["界面为何一片空白"] }, body: "检查服务声明" }, opts);
     const m = remember(app, { spaceId: "personal", kind: "fact", subject: "请求转发", content: "检查头部版本", asks: ["按钮按下毫无反应"], tags: ["旧版客户端"] });
-    expect((await search(app, "一片空白", { types: ["page"] }))[0].id).toBe(p.id);
-    expect((await search(app, "毫无反应", { types: ["memory"] }))[0].id).toBe(m.id);
-    expect((await search(app, "旧版客户端", { types: ["memory"] }))[0].id).toBe(m.id);
+    expect((await search(app, "一片空白", { userId: "owner", types: ["page"] }))[0].id).toBe(p.id);
+    expect((await search(app, "毫无反应", { userId: "owner", types: ["memory"] }))[0].id).toBe(m.id);
+    expect((await search(app, "旧版客户端", { userId: "owner", types: ["memory"] }))[0].id).toBe(m.id);
     app.db.close();
   });
 
@@ -104,8 +104,8 @@ describe("retrieval questions in storage", () => {
     expect(rebuildAsksIndexBatch(app, 2)).toBe(0);
     expect(all(app.db, "select id,updated_at from pages order by id")).toEqual(dates);
     expect(all(app.db, "select id,updated_at from memories order by id")).toEqual(memoryDates);
-    expect((await search(app, "一片空白", { types: ["page"] }))[0].id).toBe("personal/p0");
-    expect(await search(app, "旧版客户端", { types: ["memory"] })).toHaveLength(3);
+    expect((await search(app, "一片空白", { userId: "owner", types: ["page"] }))[0].id).toBe("personal/p0");
+    expect(await search(app, "旧版客户端", { userId: "owner", types: ["memory"] })).toHaveLength(3);
     app.db.close();
   });
 });

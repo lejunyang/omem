@@ -54,8 +54,8 @@ export type Inbound = Partial<ThreadAddress> & {
   hold?: boolean;
   /** Extra input for the turn this message starts (a member's 关注: his routine account order). */
   runInput?: Record<string, unknown>;
-  /** Who sent it (resolved from the channel identity); the owner by default. */
-  userId?: string;
+  /** The sender resolved by the channel, even when another user opened the thread. */
+  userId: string;
   /** For watched chats: the person who actually wrote it (not a user of omem). */
   speaker?: string;
   /** Kept on the stored message (a plugin page's submission: meta.submission). Never an answer to an open ask. */
@@ -87,7 +87,8 @@ export type Received = { thread: Thread; messageId: string | null; runId: string
 export const isFollowOptOut = (text: string) => /^(不用跟进|别跟了)[。！!]?$/u.test(text.trim());
 
 export async function receive(app: App, inb: Inbound, selected?: CommandTask): Promise<Received> {
-  const userId = inb.userId ?? OWNER;
+  const { userId } = inb;
+  if (typeof userId !== "string" || !userId.trim()) throw new HttpError(400, "接收消息需要明确发送人");
   const item = inb.itemId ? requireReadableItem(app, inb.itemId, userId) : undefined;
   let thread: Thread;
   let started: Received["started"] = null;
@@ -125,8 +126,9 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   let turnAi = selected?.turnAi;
   let commandNotes = selected?.notes;
   let pairDouble = selected?.pairDouble ?? false;
+  const direct = !inb.asker && !inb.speaker && !inb.fromAsk && !inb.meta;
   // An in-chat review takes plain replies until it ends.
-  if (!selected && !text.startsWith("/") && thread.settings.review) {
+  if (!selected && direct && !text.startsWith("/") && thread.settings.review) {
     const reply = reviewReply(app, thread, text, userId);
     if (reply !== null) {
       addMessage(app, thread.id, "user", text, null, { ...ownerOrigin, command: true });
@@ -135,7 +137,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
     }
   }
   // The owner's own commands (设置 → 系统 → 命令) stand for what they say, for people who may use commands.
-  const expanded = !selected && !inb.asker && !inb.speaker && !inb.fromAsk && !inb.meta && text.startsWith("/") ? expandShortcut(app, text) : null;
+  const expanded = !selected && direct && text.startsWith("/") ? expandShortcut(app, text) : null;
   if (expanded !== null) text = expanded;
   if (!selected && text.startsWith("/")) {
     let reply = await runCommand(app, thread, text, inb);
@@ -211,7 +213,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
 
   // A reply to an open question (or a number picking a suggested step). When an agent is waiting
   // for it inside its turn, it is the answer there and starts no turn of its own.
-  if (!freshTask && !inb.fromAsk && !inb.speaker && !inb.asker && !inb.meta) {
+  if (!freshTask && direct) {
     const { answerFromMessage } = await import("../../asks/asks.ts");
     if (await answerFromMessage(app, thread.id, text, userId)) {
       const messageId = addMessage(app, thread.id, "user", text, null, { ...ownerOrigin, answer: true, ...(inb.externalMessageId ? { externalId: inb.externalMessageId } : {}) });
@@ -239,7 +241,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   if (inb.speaker) meta.speaker = inb.speaker;
   if (inb.asker) meta.asker = inb.asker;
   if (inb.asker && inb.askerId) meta.askerId = inb.askerId;
-  if (!inb.asker && !inb.speaker && !inb.fromAsk && !inb.meta) {
+  if (direct) {
     const pendingDouble = consumeDoubleRequest(app, thread, text, userId);
     pairDouble ||= pendingDouble;
   }

@@ -30,11 +30,11 @@ it("检索构造的只读 SQL 在临时库执行，各类全文查询保留生�
   // The four full-text queries go through the text index; run the backend's own implementation in this fixture for the same reason.
   const text = vi.spyOn(textIndex, "queryText").mockImplementation((async (app: App, _stage: string, kind: textIndex.TextKind, args: textIndex.TextQuery) => textIndex.textIndex(app).query(kind, args)) as typeof textIndex.queryText);
   try {
-    const hits = await search(app, "sampleIdentifier", { spaces: ["personal"], types: ["chunk", "page", "memory", "symbol", "requirement"] });
+    const hits = await search(app, "sampleIdentifier", { userId: "owner", spaces: ["personal"], types: ["chunk", "page", "memory", "symbol", "requirement"] });
     expect(hits.map(h => h.sourceId)).toContain(source.id);
     expect(text.mock.calls.map(call => call[2]).sort()).toEqual(["chunk", "memory", "page", "requirement"]);
     expect(query.mock.calls.length + text.mock.calls.length).toBeGreaterThan(3);
-    expect(await search(app, "absentIdentifier", { spaces: ["personal"], types: ["memory"] })).toEqual([]);
+    expect(await search(app, "absentIdentifier", { userId: "owner", spaces: ["personal"], types: ["memory"] })).toEqual([]);
   } finally { query.mockRestore(); text.mockRestore(); readProcess.closeReadProcess(app); }
 });
 

@@ -7,6 +7,7 @@ import { groupMeetingStarted, meetingEnded, ownerJoinedMeeting, resetMeetingsFor
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { casesText, nearCases, playbookPath } from "../../../src/loops/intake/listen-cases.ts";
 import { ownerMeetingsWanted } from "../../../src/loops/intake/listen-meetings.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { DEFAULT_CONTEXT_ID, getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { correctionsSinceBrief } from "../../../src/loops/intake/watch-trial.ts";
 import { resetMeetingAnswersForTests } from "../../../src/loops/intake/meeting-answers.ts";
@@ -73,7 +74,7 @@ function setup() {
 describe("meetings in 「关注」", () => {
   it("asks on a card only the owner sees; 进会旁听 joins and listens with the 关注's brief, and its notes stay with the 关注", async () => {
     const t = setup();
-    const c = saveContext(t.app, { kind: "place", name: "值班群", chats: ["oc_team"], note: "线上问题帮我盯着", brief: BRIEF, knobs: { reply: "none" } });
+    const c = saveContext(t.app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_team"], note: "线上问题帮我盯着", brief: BRIEF, knobs: { reply: "none" } });
     // What the 关注 has learned and what its groups are talking about go to the listening agent too.
     run(t.app.db, "insert into sources(id, space_id, kind, uri, title, text, hash, captured_at, updated_at) values('s_pb','personal','note',?,'经验','## 回滚 回滚前先确认值班人','h','2026-11-19','2026-11-19')", `work/${playbookPath(c)}`);
     updateThread(t.app, c.conversationId!, { summary: "在聊的话题：支付超时排查" });
@@ -117,7 +118,7 @@ describe("meetings in 「关注」", () => {
 
   it("“这个会以后不用问” keeps that topic out of later asks; “这次不用” only this once; neither counts against replies", async () => {
     const t = setup();
-    const c = saveContext(t.app, { kind: "place", name: "值班群", chats: ["oc_team"], brief: BRIEF, knobs: { reply: "draft" } });
+    const c = saveContext(t.app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_team"], brief: BRIEF, knobs: { reply: "draft" } });
     await groupMeetingStarted(t.app, "main", group("111111111", "周会"));
     expect(JSON.stringify((await t.click(t.asked()[0].message_id, "never")).card)).toContain("这个会以后不用问");
     expect(getContext(t.app, c.id)!.knobs.meetingSkip).toEqual(["周会"]);
@@ -139,8 +140,9 @@ describe("meetings in 「关注」", () => {
 
   it("leaves a meeting a rule took alone, and asks about one meeting once whichever 关注 care", async () => {
     const t = setup();
-    const place = saveContext(t.app, { kind: "place", name: "值班群", chats: ["oc_team"] });
-    const item = saveContext(t.app, { kind: "item", name: "支付改造", itemId: "i_pay", chats: ["oc_team"] });
+    const place = saveContext(t.app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_team"] });
+    const payment = upsertItem(t.app, undefined, { userId: "owner", title: "支付改造", spaceId: "personal" }, "user");
+    const item = saveContext(t.app, { kind: "item", name: payment.title, itemId: payment.id, chats: ["oc_team"] });
     // A rule that brings the bot into the group's meetings: it acts, no 关注 asks.
     const rule = saveRule(t.app, { name: "群里开会", description: "群里开会就拉机器人", enabled: true, trigger: { event: "meeting", meetingFrom: "group" }, conditions: { field: "meeting.title", op: "contains", value: "评审" }, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
     expect(await groupMeetingStarted(t.app, "main", group("444444444", "方案评审"))).toBe("交给规则判断");
@@ -165,7 +167,7 @@ describe("meetings in 「关注」", () => {
 
   it("goes straight in with meetings: listen, and does nothing with meetings: off", async () => {
     const t = setup();
-    const c = saveContext(t.app, { kind: "place", name: "值班群", chats: ["oc_team"], knobs: { meetings: "off" } });
+    const c = saveContext(t.app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_team"], knobs: { meetings: "off" } });
     expect(await groupMeetingStarted(t.app, "main", group("777777777"))).toBe("没有看群里会议的规则");
     expect(all(t.app.db, "select 1 from lark_meetings")).toHaveLength(0);
     expect(t.calls).toHaveLength(0);

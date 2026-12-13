@@ -8,9 +8,8 @@ import { setWebKey } from "./keys.ts";
 import { testWebProvider, webSettings } from "./service.ts";
 import { researchStatus, researchTasks } from "./research.ts";
 import type { FastifyRequest } from "fastify";
-import { OWNER } from "../../core/users.ts";
 
-export function registerWebRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string = () => OWNER) {
+export function registerWebRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   server.get("/api/web/research", async req => {
     const query = z.object({ before: z.string().datetime({ offset: true }).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
     return { tasks: researchTasks(app, who(req), query.before, query.limit) };

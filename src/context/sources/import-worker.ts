@@ -43,8 +43,8 @@ async function run(m: Start) {
       }),
     };
     result = m.job.kind === "sync"
-      ? await syncDirectoryLocally(app, m.job.spaceId, progress, parsers)
-      : await importDirectoryLocally(app, m.job.spaceId, m.job.dir, progress, parsers);
+      ? await syncDirectoryLocally(app, m.job.spaceId, parsers, progress)
+      : await importDirectoryLocally(app, m.job.spaceId, m.job.dir, parsers, progress);
   } catch (e) {
     error = (e as Error).message;
   } finally {

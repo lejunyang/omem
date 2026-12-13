@@ -127,7 +127,7 @@ describe("owner's conversation review", async () => {
     expect((await callTool(base, "read_run", { run: a, call: 1 })).text).toContain("录像输出的开头\n\n错误输出：\n缺少权限");
     expect((await callTool(base, "read_run", { run_id: a, call: 2 })).text).toContain("运行事件留下的错误");
     for (const text of ["看看哪一步走偏了", "我补充一下时间"]) {
-      const r = await receive(app, { conversationId: review.id, text });
+      const r = await receive(app, { userId: "owner", conversationId: review.id, text });
       expect((await waitForRun(app, r.runId!)).status).toBe("done");
       const prompt = JSON.parse(readFileSync(promptLog, "utf8").trim().split("\n").at(-1)!);
       expect(prompt).toContain('先用 read_skill(name="conversation-review")');
@@ -154,7 +154,7 @@ describe("owner's conversation review", async () => {
     const result = await callTool(base, "collect_eval_case", args);
     expect(result.isError, result.text).toBe(false);
     const caseId = /ec\w+/.exec(result.text)![0];
-    expect(getCase(app, caseId)).toMatchObject({ reference: args.reference, rubric: [{ id: 1, text: args.rubric[0] }], tags: args.tags });
+    expect(getCase(app, caseId, "owner")).toMatchObject({ reference: args.reference, rubric: [{ id: 1, text: args.rubric[0] }], tags: args.tags });
     expect(conversationReviewContext(app, settings, "owner")).toContain(`## 已在评测集里\n- ${caseId}`);
     const input = { kind: "case", conclusion: "按订单状态排查失败", refs: [`run:${a}`], detail: "现象：订单状态停在处理中；检查：按订单号查状态机日志，看最后一次流转" };
     const nomination = await callTool(base, "nominate_distill", input);

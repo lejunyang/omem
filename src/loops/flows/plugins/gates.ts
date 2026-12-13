@@ -13,6 +13,7 @@ import { readableSourceIds } from "../../../kernel/identity/visibility.ts";
 import { aliasTargets } from "../../../context/sources/links/duplicates.ts";
 import { resolveSourceUris, type SourceUriLookup } from "../../../context/sources/store.ts";
 import type { FlowEvidence } from "../../../../packages/plugin-sdk/server.ts";
+import { decisionMakers } from "../../../kernel/identity/decisions.ts";
 import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { readFlow } from "../definitions.ts";
 import { evidenceSchema } from "./signals.ts";
@@ -192,17 +193,18 @@ export async function finishStage(app: App, itemId: string, stageId: string, sta
   const card = stageCard(app, item, d, "blocked", { current: summary, problem: `有 ${failed.length} 项检查未通过。是否仍然通过？`,
     plan: "没有确认前不继续；可以先处理检查指出的问题。",
     evidence: [...failed.map(v => `${v.id}：${v.reason}`), flowEvidenceLinks(app, itemId, refs)].filter(Boolean).join("\n\n") });
-  const ask = createAsk(app, { userId: "owner", runId: by.runId ?? null, question: stageCardText(card), allowText: false,
+  const decision = { action: "flow.gate-override", itemId } as const;
+  const ask = decisionMakers(app, decision).length ? createAsk(app, { decision, runId: by.runId ?? null, question: stageCardText(card), allowText: false,
     options: [{ label: "仍然通过" }, { label: "等处理" }], context: { handler: "flow-plugin-gate", itemId, stageId, completion: completion === "accepted" && d.needs.length && continuedUpstream(app,s) ? "continued" : completion,
-      logId: one<{id:number}>(app.db, "select max(id) id from item_stage_log")!.id, stageCard: card } });
-  changeStage(app, itemId, stageId, "blocked", { ...patch, askId: ask.id, waitingOn: "owner", control: { ...s.control, ...patch.control, gateReview: review, gateReviewResult: undefined } }, by,
+      logId: one<{id:number}>(app.db, "select max(id) id from item_stage_log")!.id, stageCard: card } }) : null;
+  changeStage(app, itemId, stageId, "blocked", { ...patch, askId: ask?.id ?? null, waitingOn: "owner", control: { ...s.control, ...patch.control, gateReview: review, gateReviewResult: undefined } }, by,
     failed.map(v => `${v.id}：${v.reason}`).join("\n"), refs);
 }
-export async function overrideStageGate(app: App, itemId: string, stageId: string, askId: string) {
+export async function overrideStageGate(app: App, itemId: string, stageId: string, askId: string, userId: string) {
   const s = getStage(app, itemId, stageId), review = s.control.gateReview;
   if (s.state !== "blocked" || s.askId !== askId || !review) throw new HttpError(409, "这次检查已经处理");
   changeStage(app, itemId, stageId, "done", { askId: null, waitingOn: null,
-    control: { ...s.control, gateReview: undefined, gateReviewResult: { review, askId } } }, { actor: "owner", userId: "owner" },
+    control: { ...s.control, gateReview: undefined, gateReviewResult: { review, askId } } }, { actor: "owner", userId },
     `本人仍然通过，越过检查 ${review.failed.map(v => v.id).join("、")}\n${review.summary}`, review.refs);
-  audit(app, "owner", "flow.gate-override", itemId, { stage: stageId, checks: review.failed.map(v => v.id), askId });
+  audit(app, userId, "flow.gate-override", itemId, { stage: stageId, checks: review.failed.map(v => v.id), askId });
 }

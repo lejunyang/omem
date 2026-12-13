@@ -125,11 +125,13 @@ export const workFields = {
    * settings, except where the owner's override for them says off.
    */
   members: z.object({
+    /** Installed instances keep the original owner access. Team setups can limit the owner to their own personal space. */
+    ownerSeesPersonal: z.boolean().default(true),
     assist: z.object({
       defaults: memberAssistValues.default(() => memberAssistValues.parse({})),
       people: z.record(z.string().min(1).max(100), memberAssistOverride).default(() => ({})),
     }).default(() => ({ defaults: memberAssistValues.parse({}), people: {} })),
-  }).default(() => ({ assist: { defaults: memberAssistValues.parse({}), people: {} } })),
+  }).default(() => ({ ownerSeesPersonal: true, assist: { defaults: memberAssistValues.parse({}), people: {} } })),
   /**
    * The heartbeat (agents/jobs.ts): due reminders are delivered by the host; the agent is only needed
    * when new material may bear on something watched or waited for. `gate: decision` asks the decision

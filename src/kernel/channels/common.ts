@@ -3,7 +3,9 @@ import { receive, type Inbound } from "../agent/session/inbox.ts";
 import { getRun, waitForAnswerRun } from "../agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { notify } from "../asks/notify.ts";
-import { nameForOthers, OWNER } from "../../core/users.ts";
+import { nameForOthers } from "../../core/users.ts";
+import { hostAccount } from "../identity/space-jobs.ts";
+import { canReadRun } from "../identity/permissions.ts";
 import { refExcerpt } from "../../context/items/work/evidence.ts";
 import { citationUrl, resolveCitations } from "./citations.ts";
 
@@ -60,11 +62,13 @@ export async function answerFromChannel(
  * group, gets one plain line, and the owner gets the reason privately.
  */
 export function failureReply(app: App, runId: string, error: string, input: Inbound) {
-  const owner = (input.userId ?? OWNER) === OWNER;
+  const { userId } = hostAccount(app);
+  const owner = input.userId === userId;
   if (owner && input.isGroup !== true) return `处理失败：${error}`;
-  notify(app, { title: "有一轮没处理成", body: error, runId, link: `#/runs/${runId}`, plain: true });
+  if (!canReadRun(app, userId, runId)) return "这次没处理成，稍后可以再 @ 我试一次。";
+  notify(app, { userId, title: "有一轮没处理成", body: error, runId, link: `#/runs/${runId}`, plain: true });
   return owner ? `这次没处理成，原因已经私下发给你（运行 ${runId}）。`
-    : `这次没处理成，已经告诉${nameForOthers(app, OWNER)}了，稍后可以再 @ 我试一次。`;
+    : `这次没处理成，已经告诉${nameForOthers(app, userId)}了，稍后可以再 @ 我试一次。`;
 }
 
 export { citationUrl, externalUrl, localPathLinks, resolveCardCitations, resolveCitations, resolveCitationsSync } from "./citations.ts";
@@ -96,11 +100,11 @@ export function chunkMessage(text: string, max: number) {
  * title, followed by short excerpts of the cited lines. Sources without an external URL keep
  * their excerpt as plain text.
  */
-export function notificationOrigins(app: App, refs: string[]) {
+export function notificationOrigins(app: App, refs: string[], userId: string) {
   const groups = new Map<string, { url: string | null; title: string; excerpts: string[] }>();
   for (const ref of refs) {
     if (!/^(src|mem|msg):/.test(ref)) continue;
-    const ex = refExcerpt(app, ref);
+    const ex = refExcerpt(app, ref, undefined, userId);
     if (!ex) continue;
     const url = /^(src|msg):/.test(ref) ? citationUrl(app, ref) : null;
     // Lines of one chat share an entry (opening at the first one cited).

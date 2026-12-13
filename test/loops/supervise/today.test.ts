@@ -79,9 +79,9 @@ function morning(app: App) {
 describe("今天：拼卡", () => {
   it("只有要本人定的、快到期的、有变化的线和一行收尾；没有就不发", async () => {
     const app = fresh();
-    expect(await buildToday(app)).toBeNull();
+    expect(await buildToday(app, undefined, "owner")).toBeNull();
     const m = morning(app);
-    const t = (await buildToday(app))!;
+    const t = (await buildToday(app, undefined, "owner"))!;
     const parts = t.question.split("\n\n");
     expect(parts[0]).toBe("**今天 · 11 月 20 日（周五）**");
     expect(parts[1]).toMatch(/^\*\*要你定的（2）\*\*：在下面选，可以只选一部分，没选的我先不动。来龙去脉在 \[/);
@@ -100,9 +100,9 @@ describe("今天：拼卡", () => {
     expect(t.fields.every((f) => f.type === "choice" && !f.group && !("help" in f && f.help))).toBe(true);
     expect(t.context).toMatchObject({ handler: "today", next: expect.any(Array), digest: true });
     // A question somebody else's work asked and a held notification change nothing on it.
-    createAsk(app, { runId: null, question: "评审会定在周几？" });
-    notify(app, { title: "后台查询完成", urgency: "later" });
-    expect((await buildToday(app))!.question).toBe(t.question);
+    createAsk(app, { userId: "owner", runId: null, question: "评审会定在周几？" });
+    notify(app, { userId: "owner", title: "后台查询完成", urgency: "later" });
+    expect((await buildToday(app, undefined, "owner"))!.question).toBe(t.question);
   });
 
   it("助手自己跟的、提议的指标、复盘提的改动、自己收掉的，单独都不成一张卡", async () => {
@@ -112,9 +112,9 @@ describe("今天：拼卡", () => {
     proposedMetric(app, "退款失败数");
     const gone = upsertItem(app, undefined, { title: "整理报销单" }, "user");
     upsertItem(app, gone.id, { status: "expired", note: "自动过期：14 天没有新进展。" }, "agent");
-    notify(app, { title: "后台查询完成", urgency: "later" });
-    expect(await buildToday(app)).toBeNull();
-    expect(await sendToday(app)).toBeNull();
+    notify(app, { userId: "owner", title: "后台查询完成", urgency: "later" });
+    expect(await buildToday(app, undefined, "owner")).toBeNull();
+    expect(await sendToday(app, undefined, "owner")).toBeNull();
   });
 
   it("要定的有上限，多的在收尾那行写还有几步", async () => {
@@ -122,7 +122,7 @@ describe("今天：拼卡", () => {
     const line = upsertItem(app, undefined, { kind: "line", title: "项目 A" }, "user");
     for (let i = 0; i < TODAY_MAX.decide + 2; i++)
       run(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,created_at,updated_at) values(?,?,?,'','[]','code','open',?,?)", `nx_${i}`, line.id, `改第 ${i} 处`, new Date().toISOString(), new Date().toISOString());
-    const t = (await buildToday(app))!;
+    const t = (await buildToday(app, undefined, "owner"))!;
     expect(t.fields).toHaveLength(TODAY_MAX.decide);
     expect(t.question).toContain("还有 2 步等你定，和其余的都在[工作页]");
   });
@@ -130,17 +130,17 @@ describe("今天：拼卡", () => {
   it("没变化的线第二天不再出现；第二天什么都没有就不发", async () => {
     const app = fresh();
     morning(app);
-    expect(await sendToday(app)).not.toBeNull();
+    expect(await sendToday(app, undefined, "owner")).not.toBeNull();
     run(app.db, "update items set due_at = null");
     vi.setSystemTime(new Date("2026-11-21T02:00:00Z"));
-    expect(await buildToday(app)).toBeNull();
+    expect(await buildToday(app, undefined, "owner")).toBeNull();
   });
 
   it("助手自己跟的事带着一步来问时出现一次，点了就这么做这件事转成正式的", async () => {
     const app = fresh();
     const c = candidate(app, "勾选查看地址后取消按钮不生效");
     offerStep(app, c.id, { text: "按复现步骤定位取消按钮的处理并改掉", kind: "code", ask: "QA 提的“取消按钮不生效”，我来定位并改，改完给你看，行吗？" }, null);
-    const ask = (await sendToday(app))!;
+    const ask = (await sendToday(app, undefined, "owner"))!;
     expect(ask.ui!.fields!.map((f) => f.label)).toEqual(["「勾选查看地址后取消按钮不生效」QA 提的“取消按钮不生效”，我来定位并改，改完给你看，行吗？"]);
     const [n] = nextOf(app, c.id);
     await answerAsk(app, ask.id, { value: { [`n_${n.id}`]: "就这么做" }, by: "owner" });
@@ -152,14 +152,14 @@ describe("今天：拼卡", () => {
     const app = fresh();
     const q = teachQuestion("对账差异排查", { note: "对账有差异时先查清再找本人", recognize: "财务说对账对不上", steps: ["导出两边的流水 src:s_a#L1", "按订单号对齐", "列出只在一边的"], until: "列出差异清单", gist: "把两边流水对齐找出差异" });
     expect(q.split("\n\n")[0]).toBe("上次「对账差异排查」里你带着我做了：把两边流水对齐找出差异。以后再有这类事（财务说对账对不上），我先照做到「列出差异清单」再找你，行吗？");
-    const teach = createAsk(app, { runId: null, question: q, options: [{ label: "可以" }, { label: "改一下" }, { label: "不用" }], context: { handler: "situation-teach" } });
-    const t = (await buildToday(app))!;
+    const teach = createAsk(app, { userId: "owner", runId: null, question: q, options: [{ label: "可以" }, { label: "改一下" }, { label: "不用" }], context: { handler: "situation-teach" } });
+    const t = (await buildToday(app, undefined, "owner"))!;
     expect(t.fields).toHaveLength(1);
     expect(t.fields[0]).toMatchObject({ id: `sit_${teach.id}`, label: q.split("\n\n")[0] });
     expect(t.question).not.toContain("当时做的几步");
-    await sendToday(app);
+    await sendToday(app, undefined, "owner");
     vi.setSystemTime(new Date("2026-11-21T02:00:00Z"));
-    expect(await buildToday(app)).toBeNull();
+    expect(await buildToday(app, undefined, "owner")).toBeNull();
     expect(getAsk(app, teach.id).status).toBe("pending");
   });
 });
@@ -168,7 +168,7 @@ describe("今天：提交", () => {
   it("答了的交给原来的处理；只答一部分；别处已经定了的跳过", async () => {
     const app = fresh();
     const m = morning(app);
-    const ask = (await sendToday(app))!;
+    const ask = (await sendToday(app, undefined, "owner"))!;
     expect(ask.ui!.fields!).toHaveLength(2);
     const code = nextOf(app, m.a.id).find((n) => n.kind === "code")!;
     const [data] = nextOf(app, m.b.id);
@@ -180,7 +180,7 @@ describe("今天：提交", () => {
     expect(getAsk(app, ask.id).result).toBe("已处理：开始做 1");
     // What it offered is not offered again tomorrow.
     vi.setSystemTime(new Date("2026-11-21T02:00:00Z"));
-    expect((await buildToday(app))?.fields ?? []).toEqual([]);
+    expect((await buildToday(app, undefined, "owner"))?.fields ?? []).toEqual([]);
   });
 
   it("换版式之前发出的卡，上面的选择仍然照办", async () => {
@@ -190,7 +190,7 @@ describe("今天：提交", () => {
     upsertItem(app, gone.id, { status: "expired", note: "自动过期：14 天没有新进展。" }, "agent");
     const take = proposal(app, "加上全文检索");
     const m = proposedMetric(app, "退款失败数");
-    const old = createAsk(app, { runId: null, question: "**今天**", allowText: false, ui: { submitLabel: "提交选了的", fields: [
+    const old = createAsk(app, { userId: "owner", runId: null, question: "**今天**", allowText: false, ui: { submitLabel: "提交选了的", fields: [
       { id: `c_${c.id}`, type: "choice", label: "候选", required: false, options: ["留下", "不要"] }, { id: `r_${gone.id}`, type: "choice", label: "过期的", required: false, options: ["恢复", "就这样"] },
       { id: `a_${take}`, type: "choice", label: "改动", required: false, options: ["采纳", "不要"] }, { id: `m_${m.id}`, type: "choice", label: "指标", required: false, options: ["留下", "不要"] },
     ] }, context: { handler: "today", day: "2026-11-19", candidates: [c.id], reopen: [gone.id], profiles: [take], metrics: [m.id] } });
@@ -249,18 +249,18 @@ describe("今天：复盘提的改动", () => {
     for (const i of [0, 1, 2]) proposal(app, `加上全文检索 ${i}`);
     proposal(app, "回答前先查事项", "prompt");
     for (const i of [0, 1, 2]) proposedMetric(app, `退款失败数 ${i}`);
-    const t = (await buildToday(app))!;
+    const t = (await buildToday(app, undefined, "owner"))!;
     expect(t.question).toMatch(/复盘新提了 4 条改动，\[有空再看\]\([^)]*#\/evolution\)/);
     expect(t.fields.some((f) => f.id.startsWith("a_") || f.id.startsWith("m_"))).toBe(false);
     expect(t.question).not.toContain("退款失败数");
     // The next mornings they are not mentioned again, until one is about to lapse.
-    await sendToday(app);
+    await sendToday(app, undefined, "owner");
     vi.setSystemTime(new Date("2026-11-21T02:00:00Z"));
     const line = one<{ id: string }>(app.db, "select id from items where title = '项目 A'")!;
     submitLineState(app, running(app, "agent", { lineState: line.id }).id, { now: "截至今天，测试账号到了" });
-    expect((await buildToday(app))!.question).not.toContain("复盘");
+    expect((await buildToday(app, undefined, "owner"))!.question).not.toContain("复盘");
     run(app.db, "update profile_proposals set expiry_notice_at = ? where title = '回答前先查事项'", new Date().toISOString());
-    expect((await buildToday(app))!.question).toContain("复盘提的改动有 1 条快过期，[有空再看]");
+    expect((await buildToday(app, undefined, "owner"))!.question).toContain("复盘提的改动有 1 条快过期，[有空再看]");
   });
 
   it("开着时复盘提的改动快过期也不另发通知；关着时照旧发", async () => {
@@ -284,14 +284,14 @@ describe("今天：简报", () => {
   it("先写好的是卡的开头一段；没写就没有", async () => {
     const app = fresh();
     morning(app);
-    expect((await buildToday(app))!.question).not.toContain("联调卡在测试账号");
+    expect((await buildToday(app, undefined, "owner"))!.question).not.toContain("联调卡在测试账号");
     expect(await attachBrief(app, BRIEF)).toBe("held");
-    const q = (await buildToday(app))!.question.split("\n\n");
+    const q = (await buildToday(app, undefined, "owner"))!.question.split("\n\n");
     expect(q[0]).toBe("**今天 · 11 月 20 日（周五）**");
     expect(q[1]).toBe(BRIEF);
     // Yesterday's brief is not today's.
     vi.setSystemTime(new Date("2026-11-21T02:00:00Z"));
-    expect((await buildToday(app))?.question ?? "").not.toContain("联调卡在测试账号");
+    expect((await buildToday(app, undefined, "owner"))?.question ?? "").not.toContain("联调卡在测试账号");
   });
 
   it("晚到的更新同一张卡；卡答过了交给调用方照旧发；那天没别的事就单发一张", async () => {
@@ -333,7 +333,7 @@ describe("今天：简报", () => {
         const out = await __testHandlers.get("brief")!({ app, run: r, signal: new AbortController().signal, event() {}, output() {} });
         if (on) {
           expect(out).toMatchObject({ today: "held" });
-          expect((await buildToday(app))!.question).toContain(BRIEF);
+          expect((await buildToday(app, undefined, "owner"))!.question).toContain(BRIEF);
         } else expect(out).not.toHaveProperty("today");
       }
       expect(seen.map((s) => s.deny ?? [])).toEqual([["notify"], []]);
@@ -347,12 +347,12 @@ describe("今天：周五的周报", () => {
   it("周五写好了才有那一行，别的日子没有", async () => {
     const app = fresh();
     morning(app);
-    expect((await buildToday(app))!.question).not.toContain("本周的周报");
+    expect((await buildToday(app, undefined, "owner"))!.question).not.toContain("本周的周报");
     const f = writeWorkFile(app, { spaceId: "personal", path: weeklyPath(weekLabel(app)), text: "# 这周\n\n退款单上线。" });
-    expect((await buildToday(app))!.question).toContain("本周的[周报](");
-    expect((await buildToday(app))!.question).toContain(`#/sources/${f.id}`);
+    expect((await buildToday(app, undefined, "owner"))!.question).toContain("本周的[周报](");
+    expect((await buildToday(app, undefined, "owner"))!.question).toContain(`#/sources/${f.id}`);
     vi.setSystemTime(new Date("2026-11-19T02:00:00Z")); // Thursday
-    expect((await buildToday(app))!.question).not.toContain("本周的周报");
+    expect((await buildToday(app, undefined, "owner"))!.question).not.toContain("本周的周报");
   });
 });
 

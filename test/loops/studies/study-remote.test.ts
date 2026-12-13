@@ -74,7 +74,7 @@ async function setup(o: Opts = {}) {
   const base = await git(root, "rev-parse", "HEAD");
   const server = await startServer(there, { port: 0, quiet: true }); servers.push(server);
   if (o.serviceToken) createSpace(there, { id: "handbook", name: "手册" });
-  const code = o.serviceToken ? shareInvite(there, { label: "here", shares: [{ space: "handbook", mode: "query" }], url: there.baseUrl! }).code : invite(there, { url: there.baseUrl!, label: "here" }).code;
+  const code = o.serviceToken ? shareInvite(there, { label: "here", shares: [{ space: "handbook", mode: "query" }], url: there.baseUrl! }).code : invite(there, { userId: "owner", url: there.baseUrl!, label: "here" }).code;
   await addPeer(here, code);
   createSpace(here, { id: "project", name: "项目 A" }); createSpace(here, { id: "repo", name: "仓库 A", kind: "repo", rootPath: root, parentId: "project" });
   here.config.studies.envs = [{ id: "box", name: "构建机", note: "在构建机上跑。", thirdParty: o.thirdParty?.env ?? false, peer: "build-box" }];
@@ -236,7 +236,7 @@ describe("把试验派给另一台设备", () => {
     const g = await setup();
     await g.select();
     const [second] = g.remoteRuns();
-    await stopFlow(g.here, g.item.id);
+    await stopFlow(g.here, g.item.id, "owner");
     expect(getRun(g.there, second.id).status).toBe("cancelled");
     expect(trials(g.here, g.item.id)[0].state).toBe("queued");
   }, 90_000);

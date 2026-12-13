@@ -103,7 +103,7 @@ describe("本人取舍的统一记录", () => {
   it("提问里带上对象：通用的回答路径记下；助手看这条线时带上最近的取舍", async () => {
     const app = fresh();
     const line = upsertItem(app, undefined, { kind: "line", title: "示例商城 · 退款改造" }, "user");
-    const ask = createAsk(app, { runId: null, conversationId: null, question: "要不要？", options: [{ label: "要" }, { label: "以后再说" }], context: { choice: { kind: "line-end", target: line.id } } });
+    const ask = createAsk(app, { userId: "owner", runId: null, conversationId: null, question: "要不要？", options: [{ label: "要" }, { label: "以后再说" }], context: { choice: { kind: "line-end", target: line.id } } });
     await answerAsk(app, ask.id, { choice: 1, by: "owner" });
     expect(choiceOn(app, "owner", "line-end", line.id)).toMatchObject({ choice: "later" });
     const focus = itemFocus(app, getItem(app, line.id), "explicit");

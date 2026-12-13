@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { notify } from "../asks/notify.ts";
+import { notifyHost } from "../asks/notify.ts";
 import { peerFetch } from "./peers.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { OWNER } from "../../core/users.ts";
@@ -81,13 +81,13 @@ async function syncBack(app: App, m: Mirror) {
  * A write tool called on a mirror space: its result when the call was taken care of here (written on
  * the home, queued, or refused), null when the space is this node's own and the tool should just run.
  */
-export async function forwardToHome(app: App, ctx: { spaceId: string; userId?: string | null; runId?: string | null }, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean } | null> {
+export async function forwardToHome(app: App, ctx: { spaceId: string; userId: string; runId?: string | null }, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean } | null> {
   const space = targetSpace(app, name, args, ctx.spaceId);
   const m = mirrorOfSpace(app, space);
   // What the sync does not carry (annotations, levels, items of this node's own) stays local, as before.
   if (!m || !FORWARDED.has(name)) return null;
   const local = findSpace(app, space)?.name ?? space;
-  if ((ctx.userId ?? OWNER) !== OWNER) return { text: `空间「${local}」的主在 ${m.peer}，只有本人能从镜像往主上写。`, isError: true };
+  if (ctx.userId !== OWNER) return { text: `空间「${local}」的主在 ${m.peer}，只有本人能从镜像往主上写。`, isError: true };
   const unknown = new Set<string>();
   const out: Outgoing = { peer: m.peer, space: m.remoteSpace, tool: name, args: { ...(toHomeIds(app, m.peer, args, unknown) as Record<string, unknown>), ...("space" in args || !("memory_id" in args) ? { space: m.remoteSpace } : {}) } };
   // A memory named by this node's id: the home's id of the same memory.
@@ -138,7 +138,7 @@ export async function flushOutbox(app: App, opts: { peer?: string } = {}) {
       if (refused(e)) {
         run(app.db, "update fed_outbox set status = 'rejected', error = ?, tries = tries + 1 where id = ?", error, r.id);
         rejected++;
-        notify(app, { title: `${r.peer} 没有接受一条补发的写入`, body: `${r.tool}：${summaryOf(json(r.args, {}))}\n\n原因：${error}\n\n它留在 设置 → 设备 的发件箱里，可以删掉或到 ${r.peer} 上重做。`, link: "#/settings?tab=peers" });
+        notifyHost(app, { title: `${r.peer} 没有接受一条补发的写入`, body: `${r.tool}：${summaryOf(json(r.args, {}))}\n\n原因：${error}\n\n它留在 设置 → 设备 的发件箱里，可以删掉或到 ${r.peer} 上重做。`, link: "#/settings?tab=peers" });
       } else {
         run(app.db, "update fed_outbox set error = ?, tries = tries + 1 where id = ?", error, r.id);
         down.add(r.peer);

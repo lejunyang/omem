@@ -12,7 +12,8 @@ import { toolCommand } from "../../core/tools.ts";
 import { execFileAsync } from "../../kernel/runs/spawner.ts";
 import { HttpError, newId, sha256 } from "../../core/util.ts";
 import { hasStoredFile, markStoredFileAdded } from "../../kernel/db/stored-files.ts";
-import { OWNER } from "../../core/users.ts";
+import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { MAX_INPUT, fileParsers, pickParser, type FileParsers } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { classify } from "./chunk.ts";
 import { deleteSource, upsertSource, type SourceKind, type UpsertInput, type UpsertResult } from "./store.ts";
@@ -115,22 +116,32 @@ export async function parseFileBytes(app: App, parsers: FileParsers, key: string
     meta: { parser: parsed.parser, fields: parsed.meta, display: parsed.display, original: keepOriginal(app, file, bytes) } };
 }
 
-type FileImportOptions = { user?: string; mime?: string; parsers?: FileParsers; directoryRoot?: string };
+type FileImportOptions = {
+  uri?: string; mime?: string; directoryRoot?: string; signal?: AbortSignal; archive?: boolean;
+} & ({ user: string } | { parsers: FileParsers });
+
+/** Like automatic ingest, an attachment captured in the background belongs to its destination space. */
+export async function importCapturedFile(app: App, spaceId: string, file: string, uri: string, archive = false) {
+  const user = spaceJobUser(app, spaceId);
+  if (!user || !can(app, user, "space.read", spaceId) || !can(app, user, "sources.edit", spaceId))
+    throw new HttpError(403, "采集空间没有可导入材料的负责人");
+  return importFile(app, spaceId, file, { user, uri, archive });
+}
 
 /** Import one file into a space. Binary documents are converted; originals are kept in files/. */
-export async function importFile(app: App, spaceId: string, file: string, uri?: string, signal?: AbortSignal, archive = false, options: FileImportOptions = {}): Promise<UpsertResult | null> {
-  const source = await prepareFileImport(app, spaceId, file, uri, signal, archive, options);
+export async function importFile(app: App, spaceId: string, file: string, options: FileImportOptions): Promise<UpsertResult | null> {
+  const source = await prepareFileImport(app, spaceId, file, options);
   return source && upsertSource(app, source);
 }
 
 /** Convert before opening a transaction. Deferred imports check their originating
  * record and permissions again before committing the material and its links. */
-export async function prepareFileImport(app: App, spaceId: string, file: string, uri?: string, signal?: AbortSignal, archive = false, options: FileImportOptions = {}): Promise<UpsertInput | null> {
+export async function prepareFileImport(app: App, spaceId: string, file: string, options: FileImportOptions): Promise<UpsertInput | null> {
   const path = resolve(file);
   await ensureGrammars([path]);
   const ext = extname(path).toLowerCase();
-  const id = uri ?? basename(path);
-  const parsers = options.parsers ?? fileParsers(app, spaceId, options.user ?? OWNER, signal);
+  const { uri: id = basename(path), signal, archive = false } = options;
+  const parsers = "parsers" in options ? options.parsers : fileParsers(app, spaceId, options.user, signal);
   const parser = fileParser(app, parsers, path, options.mime);
   if (parser) {
     if (statSync(path).size > MAX_INPUT) throw new HttpError(413, "解析输入超过 200 MiB");
@@ -209,20 +220,20 @@ function globToRegex(pattern: string) {
  * Bring a repo/directory space up to date with its working tree. Only changed
  * files are re-chunked; files that disappeared become tombstones.
  */
-export async function syncDirectorySpace(app: App, spaceId: string, onProgress?: (done: number, total: number) => void, user = OWNER): Promise<ImportReport> {
+export async function syncDirectorySpace(app: App, spaceId: string, onProgress: ((done: number, total: number) => void) | undefined, user: string): Promise<ImportReport> {
   getSpace(app, spaceId);
   return directoryImport(app, { kind: "sync", spaceId, user }, onProgress);
 }
 
 /** Runs only in the import process: parsing, indexing and reference resolution may be expensive. */
-export async function syncDirectoryLocally(app: App, spaceId: string, onProgress?: (done: number, total: number) => Promise<void>, parsers = fileParsers(app, spaceId, OWNER)): Promise<ImportReport> {
+export async function syncDirectoryLocally(app: App, spaceId: string, parsers: FileParsers, onProgress?: (done: number, total: number) => Promise<void>): Promise<ImportReport> {
   let space = getSpace(app, spaceId);
   if (!space.rootPath) throw new HttpError(400, "这个空间没有关联目录");
   // A repository indexed from its baseline commit, not the working tree (code-baseline.ts, docs/v2/context/code-index.md).
   const baseline = await import("./code/code-baseline.ts");
   if (baseline.usesBaseline(space)) {
     if (!baseline.codeIndexConfig(space).mode) space = updateSpace(app, spaceId, { settings: { ...space.settings, codeIndex: { ...baseline.codeIndexConfig(space), mode: "baseline" } } });
-    return baseline.syncBaselineLocally(app, spaceId, onProgress, { parsers });
+    return baseline.syncBaselineLocally(app, spaceId, { parsers }, onProgress);
   }
   const report = emptyReport();
   // Space settings may exclude paths (archives, vendored docs): prefixes or simple globs.
@@ -236,7 +247,7 @@ export async function syncDirectoryLocally(app: App, spaceId: string, onProgress
     try {
       if (fileParser(app, parsers, rel)) {
         seen.add(rel);
-        const result = await importFile(app, spaceId, full, rel, undefined, false, { parsers, directoryRoot: space.rootPath! });
+        const result = await importFile(app, spaceId, full, { parsers, uri: rel, directoryRoot: space.rootPath! });
         if (result) tally(report, result);
       } else {
         const st = statSync(full);
@@ -280,19 +291,19 @@ export async function syncDirectoryLocally(app: App, spaceId: string, onProgress
 }
 
 /** Import an arbitrary directory into a non-repo space (uri = path relative to that directory). */
-export async function importDirectory(app: App, spaceId: string, dir: string, user = OWNER): Promise<ImportReport> {
+export async function importDirectory(app: App, spaceId: string, dir: string, user: string): Promise<ImportReport> {
   getSpace(app, spaceId);
   return directoryImport(app, { kind: "directory", spaceId, user, dir: resolve(dir) });
 }
 
-export async function importDirectoryLocally(app: App, spaceId: string, dir: string, onProgress?: (done: number, total: number) => Promise<void>, parsers = fileParsers(app, spaceId, OWNER)): Promise<ImportReport> {
+export async function importDirectoryLocally(app: App, spaceId: string, dir: string, parsers: FileParsers, onProgress?: (done: number, total: number) => Promise<void>): Promise<ImportReport> {
   const root = resolve(dir);
   const report = emptyReport();
   const files = repoFiles(root, file => !!fileParser(app, parsers, file));
   await ensureGrammars(files);
   for (const [i, rel] of files.entries()) {
     try {
-      const r = await importFile(app, spaceId, join(root, rel), `${basename(root)}/${rel}`, undefined, false, { parsers });
+      const r = await importFile(app, spaceId, join(root, rel), { parsers, uri: `${basename(root)}/${rel}` });
       if (r) tally(report, r);
       else report.skipped.push(rel);
     } catch (e) {
@@ -333,9 +344,9 @@ export function htmlToText(html: string) {
  */
 export const isLarkImportUrl = (url: string) => /feishu\.cn|larksuite\.com|larkoffice\.com/.test(url);
 
-export async function importUrl(app: App, spaceId: string, url: string, opts: { depth?: number; archive?: boolean; user?: string; skip?: (url: string) => Promise<string | null> } = {}): Promise<UpsertResult & { related?: string[]; missing?: { url: string; title: string; error: string }[] }> {
+export async function importUrl(app: App, spaceId: string, url: string, opts: { depth?: number; archive?: boolean; user: string; skip?: (url: string) => Promise<string | null> }): Promise<UpsertResult & { related?: string[]; missing?: { url: string; title: string; error: string }[] }> {
   const special = isLarkImportUrl(url);
-  const parsers = fileParsers(app, spaceId, opts.user ?? OWNER);
+  const parsers = fileParsers(app, spaceId, opts.user);
   const order = app.config.documents.parserOrder ?? [];
   const name = basename(new URL(url).pathname);
   const parser = pickParser(parsers.list, order, name, special || builtinFile(name), undefined, url);

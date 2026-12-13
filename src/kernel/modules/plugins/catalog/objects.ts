@@ -113,7 +113,7 @@ async function auditedCall(plugin: string, tool: string, ctx: ToolContext, args:
     // Written with someone else's connection shared with the caller: the row names its owner too.
     const { sharedUsesOf } = await import("../../../identity/connections/connection-sharing.ts");
     const shared = sharedUsesOf(ctx);
-    audit(ctx.app, ctx.userId ?? OWNER, "plugin.tool.write", tool, {
+    audit(ctx.app, ctx.userId, "plugin.tool.write", tool, {
       plugin,
       by: ctx.actor,
       ...(shared.length ? { connectionOwner: shared[0].owner, sharedConnections: shared } : {}),

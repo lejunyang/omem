@@ -8,7 +8,7 @@ import { all, one } from "../../core/db.ts";
 import { saveConfig } from "../../core/config.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
-import { can } from "../../kernel/identity/permissions.ts";
+import { can, runAudience } from "../../kernel/identity/permissions.ts";
 import { readerAccessNow } from "../../kernel/identity/chat-readers.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { getSource } from "../../context/sources/store.ts";
@@ -126,7 +126,7 @@ export function registerLarkRoutes(server: FastifyInstance, app: App) {
   // Reactions on what the bots sent, by profile and model (lark-feedback.ts).
   server.get("/api/feedback/stats", async (req) => {
     const days = q(z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }), req.query ?? {}).days;
-    return (await import("../../adapters/channels/lark/cards/lark-feedback.ts")).feedbackStats(app, days);
+    return (await import("../../adapters/channels/lark/cards/lark-feedback.ts")).feedbackStats(app, days, runAudience(app, who(req)));
   });
 }
 
@@ -135,12 +135,14 @@ export function registerLarkKnowledgeRoutes(server: FastifyInstance, app: App) {
   server.get("/api/lark/wiki-crawls", async req => {
     const crawls = (await import("../../adapters/channels/lark/docs/lark-wiki.ts")).listCrawls(app);
     const spaces = accessibleSpaces(app, who(req));
-    return { crawls: who(req) === OWNER ? crawls : crawls.filter(c => !spaces || spaces.includes(c.spaceId))
+    const visible = spaces ? crawls.filter(c => spaces.includes(c.spaceId)) : crawls;
+    return { crawls: who(req) === OWNER ? visible : visible
       .map(({ id, spaceId, status, read, failed, queued, docs }) => ({ id, spaceId, status, read, failed, queued, docs })) };
   });
   server.post("/api/lark/wiki-crawls/:id/:op", async (req) => {
     const w = await import("../../adapters/channels/lark/docs/lark-wiki.ts");
     const { id, op } = req.params as { id: string; op: string };
+    if (!can(app, who(req), "space.read", w.getCrawl(app, id).spaceId)) throw new HttpError(404, "没有这个知识库爬取");
     if (op === "stop") return w.stopCrawl(app, id);
     if (op === "continue") return w.continueCrawl(app, id);
     throw new HttpError(400, "未知操作");

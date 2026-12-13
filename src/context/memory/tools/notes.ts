@@ -7,7 +7,6 @@ import { HttpError, truncate, now } from "../../../core/util.ts";
 import { normalizeFolder, folderProblems, ensureFolder, moveMemories, folderTreeText, relocateFolder, removeFolder } from "../folders.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
-import { OWNER } from "../../../core/users.ts";
 import { remember, getMemory, supersede, retract } from "../store.ts";
 import { relatedIds } from "../../../core/spaces.ts";
 import { memoryProblems, provenance } from "./validation.ts";
@@ -59,7 +58,7 @@ export function registerMemoryTools() {
       }
       // Near neighbours first: the writer decides whether this restates, corrects or differs from
       // what is already there. Only agents are stopped; the owner writes as they like.
-      if (ctx.actor === "agent" && can(ctx.app, ctx.userId ?? OWNER, "memories.view", spaceId)) {
+      if (ctx.actor === "agent" && can(ctx.app, ctx.userId, "memories.view", spaceId)) {
         const { memoriesNearWrite } = await import("../passive.ts");
         const near = (await memoriesNearWrite(ctx.app, { spaceId, content: a.content, subject: a.subject, agent: agentForMemory })).filter((x) => !a.distinct_from?.includes(x.id));
         if (near.length) {
@@ -89,10 +88,10 @@ export function registerMemoryTools() {
         folder,
         agent: agentForMemory,
         // Preferences belong to the person who stated them; facts are shared knowledge of the space.
-        userId: a.kind === "preference" ? (ctx.userId ?? "owner") : null,
+        userId: a.kind === "preference" ? ctx.userId : null,
       });
       if (folder) ensureFolder(ctx.app, spaceId, folder, a.folder_description ?? "", ctx.actor === "user" ? "user" : "agent");
-      const others = relatedIds(ctx.app, spaceId).filter(id => canRead(ctx, id) && can(ctx.app, ctx.userId ?? OWNER, "memories.view", id));
+      const others = relatedIds(ctx.app, spaceId).filter(id => canRead(ctx, id) && can(ctx.app, ctx.userId, "memories.view", id));
       const alike = similarMemories(ctx.app, others, a.content, a.subject);
       const hint = alike.length
         ? `\n相关空间里有相近的记忆：${alike.map((x) => `${x.id}（${x.space_id}）「${truncate(x.content, 60)}」`).join("；")}。如果说的是同一件事且两边结论不同，以有材料依据的为准，在当前空间更正；两边都需要的约定，可以只留一处并在页面里链接。`
@@ -206,7 +205,7 @@ export function registerMemoryTools() {
             markReviewed(ctx.app, first.id, "keep", "复核拆分出的一条", reviewer);
             const ids = [first.id];
             for (const c of parts.slice(1)) {
-              const n = remember(ctx.app, { spaceId: m.spaceId, kind: m.kind, subject: m.subject, content: c, sourceRefs: m.sourceRefs, createdBy: "agent", agent: m.agent, tags: m.tags, folder: m.folder, userId: m.kind === "preference" ? (ctx.userId ?? "owner") : null, ...reviewer });
+              const n = remember(ctx.app, { spaceId: m.spaceId, kind: m.kind, subject: m.subject, content: c, sourceRefs: m.sourceRefs, createdBy: "agent", agent: m.agent, tags: m.tags, folder: m.folder, userId: m.kind === "preference" ? ctx.userId : null, ...reviewer });
               markReviewed(ctx.app, n.id, "keep", "复核拆分出的一条", reviewer);
               ids.push(n.id);
             }

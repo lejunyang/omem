@@ -71,7 +71,7 @@ it("扩展录制草稿保留定位、输入值和响应参数线索，保护输�
 });
 it("保存技能核对每一步和接口出处，失败保持旧技能", async () => {
   const { app, recording, data } = replayFixture();
-  const ctx: ToolContext = {app,actor:'agent',role:'assistant',runId:null,spaceId:'personal',spaces:null,tools:null};
+  const ctx: ToolContext = {userId: "owner", app,actor:'agent',role:'assistant',runId:null,spaceId:'personal',spaces:null,tools:null};
   const args = {name:'save-order',description:'保存订单',body:'填写订单号并保存',attach:false,from_recording:recording.id,browser_steps:data};
   expect((await callTool(ctx,'save_skill',args)).isError).toBe(false);
   const before = readSkillFile(app,args.name,BROWSER_STEPS_FILE);

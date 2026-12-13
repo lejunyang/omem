@@ -32,8 +32,7 @@ export type RunTrigger = {
 export const VIA_LABEL: Record<RunTrigger["via"], string> = { chat: "对话", guest: "访客提问", mention: "有人找你", rule: "规则", schedule: "定时", peer: "同伴设备", member: "成员操作", flow: "流程" };
 
 /** A user of omem as the one behind a run. */
-export function userBy(app: App, userId: string | null | undefined): RunTrigger["by"] {
-  const id = userId ?? OWNER;
+export function userBy(app: App, id: string): RunTrigger["by"] {
   return { key: `user:${id}`, name: id === OWNER ? "你" : userName(app, id) };
 }
 /** Someone on Feishu who is not a user (a colleague in a group, another bot). */

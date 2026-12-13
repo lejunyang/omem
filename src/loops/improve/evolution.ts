@@ -2,7 +2,12 @@ import { missTasks, type MissContext } from "../../context/wiki/miss-leads.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { listIgnoreRules, deleteIgnoreRule } from "../../kernel/asks/notify-lessons.ts";
-import { OWNER, userName } from "../../core/users.ts";
+import { userName } from "../../core/users.ts";
+import { hostAccount, requireHostAccount } from "../../kernel/identity/space-jobs.ts";
+import { canReadReplay } from "./replay/views.ts";
+import { canReadRun, runAudience } from "../../kernel/identity/permissions.ts";
+import { runSubjects, runUser } from "../../kernel/identity/run-subjects.ts";
+import { visibleRuns, type RunAudience } from "../../kernel/identity/run-scope.ts";
 import { HttpError, json, localStamp, truncate } from "../../core/util.ts";
 import { answerAsk } from "../../kernel/asks/asks.ts";
 import { beforeBehavior, behaviorChangeView, noteBehavior, ORIGINS, originOf, recentChanges, targetLink, textComparison } from "./behavior-changes.ts";
@@ -99,6 +104,7 @@ function changes(app: App, f: EvolutionFilter, since: string | undefined, askId?
 
 type ProposalRow = { id: string; target: string; kind: ProposalKind; title: string; body: string; reason: string; status: string; run_id: string | null; created_at: string; resolved_by: string | null; run_kind: string | null; via: string | null };
 function proposals(app: App, f: EvolutionFilter, since: string | undefined, id?: string): EvolutionEntry[] {
+  const { userId } = hostAccount(app);
   const where = ["1=1"], args: string[] = [];
   // A review's skill change that took effect by itself is listed as the change it made (changes()).
   if (id) { where.push("p.id = ?"); args.push(id); }
@@ -120,7 +126,7 @@ function proposals(app: App, f: EvolutionFilter, since: string | undefined, id?:
       object: { type: "skill", label: "提给团队的技能", name: share.name ?? "", link: p.status === "applied" ? targetLink("skill", share.name ?? "") : null },
       effect: `${userName(app, share.from ?? "")} 自己的技能，提给${shareWhere(app, share.to ?? "*")}：${oneline(share.description ?? "", 200)}`, reason: p.reason || null,
       state: p.status === "pending" ? "pending" : p.status === "applied" ? "applied" : p.status === "expired" ? "expired" : "rejected",
-      actions: p.status === "pending" && share.to && canReviewShare(app, p.id, share.to, OWNER) ? ["adopt", "reject"] : [],
+      actions: p.status === "pending" && share.to && canReviewShare(app, p.id, share.to, userId) ? ["adopt", "reject"] : [],
       daysLeft: p.status === "pending" ? left(p.created_at, PROPOSAL_DAYS) : null,
       compare: null, runs: [], tally: null, fixed: true,
     } satisfies EvolutionEntry;
@@ -221,14 +227,34 @@ const SOURCES = { change: changes, proposal: proposals, lesson: lessons, replay:
 /** What the assistant has tools to change (save_skill, save_agent, save_rule, the 关注's own, revise_proposal): the rest is the owner's own setting or kept elsewhere. */
 const REVISABLE = new Set<EvolutionEntry["object"]["type"]>(["skill", "profile", "rule", "watch", "playbook", "skill-groups"]);
 const refOf = (e: EvolutionEntry): EvolutionRef => ({ id: e.id, at: e.at, by: e.by.name, what: `${e.object.label}「${e.object.name}」`, state: e.state });
+/** The history is kept by the host. Never expose a hidden run via the
+ * title of a change, a replay, or a link to an earlier revision. */
+function linkedRuns(app: App, ids: string[], viewer?: RunAudience) {
+  if (!ids.length) return [];
+  const visible = visibleRuns(viewer);
+  return all<{ id: string; title: string; kind: string }>(app.db,
+    `select id, title, kind from runs where id in (${ids.map(() => "?").join(",")}) and ${visible.sql}`, ...ids, ...visible.params);
+}
+function readableEntries(app: App, entries: EvolutionEntry[], viewer?: RunAudience) {
+  if (!viewer) return entries;
+  const ids = [...new Set(entries.flatMap(e => e.runs))];
+  const visible = new Set(linkedRuns(app, ids, viewer).map(r => r.id));
+  return entries.filter(e => (!e.learning || viewer.spaces.includes(e.learning.spaceId)) && e.runs.every(id => visible.has(id)));
+}
+
 /** Each entry with 接着改 and its links. Entries outside the list (older than its days) are read one by one. */
-function rows(app: App, entries: EvolutionEntry[]): EvolutionRow[] {
+function rows(app: App, raw: EvolutionEntry[]): EvolutionRow[] {
+  const viewer = runAudience(app, hostAccount(app).userId);
+  const entries = readableEntries(app, raw, viewer);
   const links = followLinks(app);
   const known = new Map(entries.map((e) => [e.id, e]));
   const ref = (id: string) => {
-    const e = known.get(id) ?? read(app, id);
-    if (e) known.set(id, e);
-    return e ? refOf(e) : null;
+    const cached = known.get(id);
+    if (cached) return refOf(cached);
+    const e = read(app, id);
+    if (!e || !readableEntries(app, [e], viewer).length) return null;
+    known.set(id, e);
+    return refOf(e);
   };
   return entries.map((e) => ({
     ...e, revise: (e.state === "applied" || e.state === "pending") && REVISABLE.has(e.object.type) && !e.fixed,
@@ -248,13 +274,14 @@ export function listEvolution(app: App, filter: EvolutionFilter = {}) {
 
 function read(app: App, id: string): EvolutionEntry | undefined {
   const at = id.indexOf(":"), source = id.slice(0, at) as keyof typeof SOURCES, raw = id.slice(at + 1);
-  return at > 0 && source in SOURCES && raw ? SOURCES[source](app, {}, undefined, raw)[0] : undefined;
+  return at > 0 && Object.hasOwn(SOURCES, source) && raw ? SOURCES[source](app, {}, undefined, raw)[0] : undefined;
 }
 function entryOf(app: App, id: string) {
   const at = id.indexOf(":"), source = id.slice(0, at) as keyof typeof SOURCES, raw = id.slice(at + 1);
   const e = read(app, id);
-  if (!e) throw new HttpError(404, "没有这条记录");
-  return { entry: rows(app, [e])[0], source, raw };
+  const entry = e && rows(app, [e])[0];
+  if (!entry) throw new HttpError(404, "没有这条记录");
+  return { entry, source, raw };
 }
 
 /** One entry opened: what it proposed in full (for what has no comparison page), and the replays that tried it — the past run, the two answers, the verdict. */
@@ -263,11 +290,13 @@ export function evolutionDetail(app: App, id: string) {
   const p = source === "proposal" ? one<{ kind: string; body: string; target: string }>(app.db, "select kind, body, target from profile_proposals where id = ?", raw) : undefined;
   const refs = source === "change" ? json<{ id: string }[]>(one<{ refs: string | null }>(app.db, "select json_extract(context,'$.proposals') refs from asks where id = ?", raw)?.refs ?? null, []).map((r) => `proposal:${r.id}`) : [];
   const targets = source === "proposal" ? [`proposal:${raw}`] : source === "replay" ? [one<{ target_id: string }>(app.db, "select target_id from replay_effects where id = ?", raw)!.target_id] : refs;
-  const replays: ReplaySample[] = !targets.length ? [] : all<{ id: string; at: string; axis: string; verdict: string | null; variant: string; judge: string | null; base_run_id: string; baseline_run_id: string | null; arm_run_id: string | null }>(app.db,
-    `select distinct r.id, r.at, r.axis, r.verdict, r.variant, r.judge, r.base_run_id, r.baseline_run_id, r.arm_run_id from replay_effects e join replays r on r.id = e.replay_id
+  const viewer = runAudience(app, hostAccount(app).userId);
+  const replays: ReplaySample[] = !targets.length ? [] : all<{ id: string; at: string; axis: string; verdict: string | null; variant: string; judge: string | null; task_run_id: string | null; base_run_id: string; baseline_run_id: string | null; arm_run_id: string | null }>(app.db,
+    `select distinct r.id, r.at, r.axis, r.verdict, r.variant, r.judge, r.task_run_id, r.base_run_id, r.baseline_run_id, r.arm_run_id from replay_effects e join replays r on r.id = e.replay_id
      where e.target_kind = 'skill' and e.effect in ('helped', 'hurt') and e.target_id in (${targets.map(() => "?").join(",")}) order by r.at desc limit 50`, ...targets)
+    .filter(r => canReadReplay(app, viewer, r))
     .map((r) => ({ id: r.id, at: r.at, axis: r.axis, verdict: r.verdict, question: json<{ question?: string }>(r.variant, {}).question ?? "", baseRunId: r.base_run_id, baselineRunId: r.baseline_run_id, armRunId: r.arm_run_id, reason: json<{ reason?: string }>(r.judge, {}).reason ?? null }));
-  const runs = entry.runs.length ? all<{ id: string; title: string; kind: string }>(app.db, `select id, title, kind from runs where id in (${entry.runs.map(() => "?").join(",")})`, ...entry.runs) : [];
+  const runs = linkedRuns(app, entry.runs, viewer);
   // A proposed prompt is read against the one in use now.
   const current = p?.kind === "prompt" ? (isBuiltinRole(p.target) ? loadRole(p.target, app).body : findAgentSpec(app, p.target)?.prompt ?? null) : null;
   const content = p ? json<Record<string, unknown>>(p.body, {}) : {};
@@ -278,7 +307,20 @@ export function evolutionDetail(app: App, id: string) {
 }
 
 /** The owner's word on one entry: take it back, adopt it, or decline it — each through what its source already does with that word. */
-export async function actOnEvolution(app: App, id: string, action: "undo" | "adopt" | "reject", by = OWNER) {
+export async function actOnEvolution(app: App, id: string, action: "undo" | "adopt" | "reject", by: string) {
+  // A shared skill has its own signed-off text and recipients. Never open
+  // the host's history to look up a member's action. The final write also
+  // checks the original card, the version and today's permissions.
+  if (id.startsWith("proposal:") && action !== "undo") {
+    const proposal = id.slice("proposal:".length);
+    const share = one<{ body: string }>(app.db, "select body from profile_proposals where id=? and kind='share' and status='pending'", proposal);
+    if (share) {
+      const { to } = json<Partial<SkillShare>>(share.body, {});
+      if (!to || !canReviewShare(app, proposal, to, by)) throw new HttpError(403, "你不能决定这份技能提议");
+      return action === "adopt" ? applyProposal(app, proposal, by) : rejectProposal(app, proposal, by);
+    }
+  }
+  requireHostAccount(app, by);
   const { entry, source, raw } = entryOf(app, id);
   if (!entry.actions.includes(action)) throw new HttpError(409, "这条现在不能这样处理");
   if (source === "change") {
@@ -372,9 +414,13 @@ export type ReviseInput = { change_effect?: string; change_reason?: string; owne
  */
 export function reviseProposal(ctx: Pick<ToolContext, "app" | "runId" | "actor" | "shadow" | "userId">, id: string, input: ReviseInput) {
   const { app } = ctx;
-  if ((ctx.userId ?? OWNER) !== OWNER || followOfRun(app, ctx.runId) !== `proposal:${id}`) throw new HttpError(403, "只能在本人从进化页对这条提议点“接着改”打开的对话里用");
-  const p = one<{ target: string; kind: ProposalKind; status: string }>(app.db, "select target, kind, status from profile_proposals where id = ?", id);
-  if (!p) throw new HttpError(404, "没有这条提议");
+  const { userId } = hostAccount(app);
+  if (!ctx.runId || (ctx.userId && ctx.userId !== userId) || runUser(app, ctx.runId) !== userId
+    || runSubjects(app, ctx.runId).beneficiaryId !== userId || !canReadRun(app, userId, ctx.runId)
+    || followOfRun(app, ctx.runId) !== `proposal:${id}`) throw new HttpError(403, "只能在本人从进化页对这条提议点“接着改”打开的对话里用");
+  const p = one<{ target: string; kind: ProposalKind; status: string; run_id: string | null }>(app.db, "select target, kind, status, run_id from profile_proposals where id = ?", id);
+  if (!p || (p.run_id && !canReadRun(app, userId, p.run_id))) throw new HttpError(404, "没有这条提议");
+  if (p.kind === "share") throw new HttpError(403, "个人技能提议只能由提议人修改");
   if (p.status !== "pending") throw new HttpError(409, "这条提议已经处理过");
   if (p.kind === "skill") throw new HttpError(400, "技能的提议不用这个工具：用 save_skill 保存改好的全文，原提议会自动标成已有新版本");
   const { change_effect, change_reason, owner_request, prompt, ...settings } = input;

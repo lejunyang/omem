@@ -13,7 +13,7 @@ import { studyIdLabel } from "../../context/sources/tools/resolve.ts";
 import { runSteps } from "../../kernel/tools/history.ts";
 
 function toolRunAudience(ctx: ToolContext) {
-  const user = ctx.userId ?? OWNER;
+  const user = ctx.userId;
   return { spaceIds: ctx.spaces ?? undefined, visibleTo: runAudience(ctx.app, user), reviewAudience: runAudience(ctx.app, user, "code.review.view") };
 }
 
@@ -24,7 +24,7 @@ export function registerRunHistoryTools() {
     schema: z.object({ kind: z.string().optional(), status: z.string().optional(), limit: z.number().int().optional() }),
     handler: (ctx, a) =>
       listRuns(ctx.app, { ...toolRunAudience(ctx), kind: a.kind, status: a.status, limit: a.limit ?? 20 })
-        .filter(r => ctx.role !== "front-desk" || (ctx.userId ?? OWNER) === OWNER || runUser(ctx.app, r.id) === ctx.userId)
+        .filter(r => ctx.role !== "front-desk" || ctx.userId === OWNER || runUser(ctx.app, r.id) === ctx.userId)
         .map((r) => `- ${r.id} [${r.kind}/${r.status}] ${r.kindLabel ? `${r.kindLabel}：` : ""}${r.title} · ${localStamp(r.createdAt, ctx.app.config.timezone)}${r.error ? " · 错误：" + truncate(r.error, 100) : ""}`)
         .join("\n") || "（无）",
   });
@@ -47,9 +47,9 @@ export function registerRunHistoryTools() {
       if (study) throw new HttpError(400, `run_id 收到的是研究的${study} id。用 read_ledger，item 填研究的事项 id；run_id 只填运行 id（r 开头）。`);
       const r = getRun(ctx.app, id);
       if (r.spaceId) space(ctx, r.spaceId);
-      const allowed = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+      const allowed = scopeFor(ctx.app, ctx.userId, ctx.spaces);
       if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
-      const user = ctx.userId ?? OWNER;
+      const user = ctx.userId;
       if ((ctx.role === "front-desk" && user !== OWNER && runUser(ctx.app, r.id) !== user) || !canReadRun(ctx.app, user, r.id)) throw new HttpError(404, "找不到运行");
       if (["code", "review"].includes(r.kind) && !canAccessRun(ctx.app, user, r.id, "code.review.view")) return `运行 ${r.id} [${r.kind}/${r.status}] ${r.title}`;
       const ownerCalls = user === OWNER && ctx.commandHomeUser !== null && !actingMember(ctx);

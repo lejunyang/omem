@@ -191,9 +191,13 @@ describe("items close themselves", () => {
     const item = upsertItem(app, undefined, { title: "看退款单", userId: "ann", spaceId: personalSpaceId("ann"), sourceRefs: [`src:${hers.id}#L1`] });
     run(app.db, "update items set created_at = ? where id = ?", ago(0.1), item.id);
     applyBacklog(app);
+    // Someone else's ingest neither marks these lines read nor makes this member wait.
+    markIngestRead(app, hers.id, 1, 2, "owner");
     const cs = await handledCandidates(app, { userId: "ann" });
     expect(cs.map((c) => c.item.id)).toEqual([item.id]);
     expect(cs[0].lines[0].ref).toContain(hers.id);
+    createRun(app, { userId: "owner", kind: "ingest", spaceId: personalSpaceId("ann"), title: "整理聊天", input: { sourceIds: [hers.id] } });
+    expect(await handledCandidates(app, { userId: "ann" })).toHaveLength(1);
     expect(cliCalls).toBe(0);
     // The owner's own sweep has nothing of hers; hers runs for her, in her space.
     expect(await handledCandidates(app, { userId: "owner" })).toEqual([]);
@@ -204,6 +208,8 @@ describe("items close themselves", () => {
     expect(runUser(app, settle.id)).toBe("ann");
     // One at a time per person.
     expect((await sweepItems(app)).members).toBeUndefined();
+    markIngestRead(app, hers.id, 1, 2, "ann");
+    expect(await handledCandidates(app, { userId: "ann" })).toEqual([]);
   });
 });
 
@@ -224,7 +230,7 @@ describe("事项收尾 goes by what 整理 found", () => {
 
   it("hands the item-keeper the owner_reply finding and its lines, not the owner's words, and judges it once", async () => {
     const { app, chat, item } = setup();
-    markIngestRead(app, chat.id, 1, 2);
+    markIngestRead(app, chat.id, 1, 2, "owner");
     const ask = await recordFinding(app, { kind: "ask", summary: "小王请本人给员工号加白", refs: [`src:${chat.id}#L1`], itemId: item.id }, ingest);
     const reply = await recordFinding(app, { kind: "owner_reply", summary: "本人回复员工号的加白办好了", refs: [`src:${chat.id}#L2`], itemId: item.id }, ingest);
     const cs = await handledCandidates(app);
@@ -248,7 +254,7 @@ describe("事项收尾 goes by what 整理 found", () => {
 
   it("drops a finding marked wrong, and gives the corrected one in place of the old", async () => {
     const { app, chat, item } = setup();
-    markIngestRead(app, chat.id, 1, 2);
+    markIngestRead(app, chat.id, 1, 2, "owner");
     const wrong = await recordFinding(app, { kind: "result", summary: "加白已上线", refs: [`src:${chat.id}#L2`], itemId: item.id }, ingest);
     expect((await handledCandidates(app))[0].findings.map((f) => f.id)).toEqual([wrong]);
     await retractFindingAs(app, wrong, "owner", "本人只是让他再试，还没确认");
@@ -266,8 +272,8 @@ describe("事项收尾 goes by what 整理 found", () => {
   it("takes an owner_reply 整理 tied to no item when it cites the owner's later lines in the item's chat", async () => {
     const { app, chat, item } = setup();
     // 整理 is told about the item the chat's lines started, so it can tie the owner's reply to it.
-    expect(chatOpenItems(app, "oc_refund").map((i) => i.id)).toEqual([item.id]);
-    markIngestRead(app, chat.id, 1, 2);
+    expect(chatOpenItems(app, "oc_refund", "owner").map((i) => i.id)).toEqual([item.id]);
+    markIngestRead(app, chat.id, 1, 2, "owner");
     const loose = await recordFinding(app, { kind: "owner_reply", summary: "本人回复已加白", refs: [`src:${chat.id}#L2`] }, ingest);
     const elsewhere = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_other", title: "茶水间", text: line(t, "本人（本人）", "好了", "om_9") });
     await recordFinding(app, { kind: "owner_reply", summary: "本人说好了", refs: [`src:${elsewhere.id}#L1`] }, ingest);
@@ -296,7 +302,7 @@ describe("事项收尾 goes by what 整理 found", () => {
     expect(candidatesTask(app, cs)).toContain("这几行没有经过整理");
 
     // Read by a batch that finished and found nothing about the item: nothing to judge.
-    markIngestRead(app, chat.id, 3, 3);
+    markIngestRead(app, chat.id, 3, 3, "owner");
     expect(await handledCandidates(app)).toEqual([]);
     expect(item.id).toBeTruthy();
   });

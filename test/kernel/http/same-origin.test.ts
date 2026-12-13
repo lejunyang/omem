@@ -16,7 +16,7 @@ it("shows the same chat captured into two spaces once, naming the other copy", a
   const a = upsertSource(app, { spaceId: "proj-a", kind: "chat", uri: "lark:oc_refund", title: "退款群", text: "小王：退款审批改成两级\n小李：收到" });
   const b = upsertSource(app, { spaceId: "proj-b", kind: "chat", uri: "lark:oc_refund", title: "退款群", text: "小王：退款审批改成两级\n小李：收到\n小王：周三上线" });
   const other = upsertSource(app, { spaceId: "proj-b", kind: "note", uri: "note-1", title: "笔记", text: "退款审批的规则另记一份" });
-  const hits = (await search(app, "退款审批", { spaces: ["proj-a", "proj-b"] })).filter((h) => h.type === "chunk");
+  const hits = (await search(app, "退款审批", { userId: "owner", spaces: ["proj-a", "proj-b"] })).filter((h) => h.type === "chunk");
   const ids = hits.map((h) => h.sourceId);
   expect(ids.filter((id) => id === a.id || id === b.id)).toHaveLength(1);
   expect(ids).toContain(other.id);
@@ -24,11 +24,11 @@ it("shows the same chat captured into two spaces once, naming the other copy", a
   expect(shown.elsewhere?.map((e) => e.sourceId)).toEqual([shown.sourceId === a.id ? b.id : a.id]);
   // A copy the reader may not see is left out first: the one they can read is shown, and the other is not named.
   const hidden = shown.sourceId;
-  const seen = (await search(app, "退款审批", { spaces: ["proj-a", "proj-b"], visible: (id) => id !== hidden })).find((h) => h.sourceId === a.id || h.sourceId === b.id)!;
+  const seen = (await search(app, "退款审批", { userId: "owner", spaces: ["proj-a", "proj-b"], visible: (id) => id !== hidden })).find((h) => h.sourceId === a.id || h.sourceId === b.id)!;
   expect(seen.sourceId).toBe(hidden === a.id ? b.id : a.id);
   expect(seen.elsewhere).toBeUndefined();
   // Searched in one space, nothing else to name.
-  const one_ = (await search(app, "退款审批", { spaces: ["proj-a"] })).find((h) => h.sourceId === a.id)!;
+  const one_ = (await search(app, "退款审批", { userId: "owner", spaces: ["proj-a"] })).find((h) => h.sourceId === a.id)!;
   expect(one_.elsewhere).toBeUndefined();
   app.db.close();
 });

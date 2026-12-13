@@ -1,11 +1,13 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { collectIdentities, markdown } from "../../scripts/restructure/identity-inventory.ts";
-import { applyReviews, ownerSites } from "../../scripts/restructure/identity-reviews.ts";
+import { applyReviews, frozenSites, ownerSites } from "../../scripts/restructure/identity-reviews.ts";
 import { scanImplicit, sqlFindings } from "../../scripts/restructure/implicit-identity.ts";
+import { summarize } from "../../scripts/owner-inventory.ts";
 import { checkRunIdentities, runGuard } from "../../scripts/restructure/run-identity-guard.ts";
 
 const file = "src/sample.ts";
@@ -69,6 +71,32 @@ describe("第 0 期人工复核", () => {
     expect(result.map(r => r.status)).toEqual(["protected", "protected", "protected", "moved", "moved"]);
     expect(current.map(s => s.entry.category)).toEqual(["other", "other", "default", "gate", "gate"]);
     expect(current.slice(3).map(s => s.entry.reason)).toEqual(["人工复核：3", "人工复核：4"]);
+  });
+
+  it("第三期按原快照匹配，改掉判断后不能按相同行号套用旧结论", () => {
+    const root = mkdtempSync(join(tmpdir(), "omem-subjects-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+    try {
+      git("init", "-q");
+      mkdirSync(join(root, "src"));
+      writeFileSync(join(root, file), code);
+      git("add", "--", file);
+      const snapshot = git("write-tree"), rules = [rule(sites(code)[0])];
+      const changed = code.replace("!==", "===");
+      writeFileSync(join(root, file), changed);
+      const before = frozenSites(root, snapshot, rules);
+      const after = sites(changed);
+      expect(applyReviews(before, after, rules)).toMatchObject([{ status: "missing" }]);
+      expect(after[0].entry.gateKind).toBeUndefined();
+      const current = sites(code, "src/kernel/identity/reader.ts");
+      const subjects = { snapshot, reviews: applyReviews(before, current, rules) };
+      const inventory = summarize(current.map(s => s.entry), 1);
+      expect(inventory.gates).toMatchObject({ decision: 1, pending: 0 });
+      const report = markdown({ files: 1, runs: [], findings: [], reviewed: { snapshot, reviews: [], subjects, inventory } });
+      expect(report).toContain("## 第 3 期人工复核");
+      expect(report).toContain("共 1 处。原位 0，换位置 1");
+      expect(report).toContain("1 处决定权、0 处待复核");
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("不能丢失原复核位置，也不能重复使用同一条复核", () => {
@@ -143,24 +171,43 @@ describe("运行归属只减不增", () => {
     expect(runGuard(handler("wake", "...payload, userId"), baseline)).toEqual({ counts: {}, errors: [] });
   });
 
-  it("内核函数要写明用户，能认出别名、解构和对象参数的缺省值", () => {
+  it("函数要写明用户，能认出别名、解构和对象参数的缺省值", () => {
     const source = parse(`
       import { OWNER as host } from "./users.ts";
       function run(userId: string = host) {}
       const choose = ({ account: { userId: who = "owner" } }) => who;
       function notify(options = { userId: users.OWNER }) {}
       function existing(user = flag ? undefined : ("owner" as const)) {}
+      function show(viewer = host) {}
+      function routes(who = () => host) {}
       function mode(role = "owner", userId = runUser(app, id)) {}
       const { userId = OWNER } = legacy;
     `);
-    const defaults = (path: string) => scanImplicit(source, path).findings.filter(f => f.type === "kernel-default");
+    const defaults = (path: string, type: "kernel-default" | "parameter-default") => scanImplicit(source, path).findings.filter(f => f.type === type).map(f => f.line);
     for (const path of ["src/kernel/agent/run.ts", "src/core/users.ts"]) {
-      expect(defaults(path).map(f => f.line)).toEqual([3, 4, 5, 6]);
+      expect(defaults(path, "kernel-default")).toEqual([3, 4, 5, 6, 7, 8]);
     }
-    expect(defaults("src/loops/chat/session.ts")).toEqual([]);
+    for (const path of ["src/loops/chat/session.ts", "src/context/items/list.ts", "src/adapters/remote/profiles.ts"]) {
+      expect(defaults(path, "parameter-default")).toEqual([3, 4, 5, 6, 7, 8]);
+    }
   });
 
-  it("src 下创建运行要给用户，内核函数不能缺省为本人", () => {
+  it("工具调用和消息发送人不能回退到本人，比较账号和旧记录兼容不受影响", () => {
+    const source = parse(`
+      import { OWNER as host } from "./users.ts";
+      const caller = ctx.userId ?? host;
+      const user = gate.ctx.userId || "owner";
+      const login = ctx.larkUserId ?? ctx.userId ?? OWNER;
+      const ok = ctx.userId !== OWNER;
+      const old = record.userId ?? OWNER;
+      const home = ctx.commandHomeUser ?? OWNER;
+      const sender = inb.userId ?? host;
+    `);
+    const defaults = scanImplicit(source, file).findings.filter(f => f.type === "caller-default");
+    expect(defaults.map(f => f.line)).toEqual([3, 4, 5, 9]);
+  });
+
+  it("src 下创建运行和工具调用要给用户，函数的用户参数不能缺省为本人", () => {
     expect(checkRunIdentities(process.cwd()).errors).toEqual([]);
   }, 60_000);
 });
@@ -175,6 +222,14 @@ describe("隐式身份线索", () => {
     expect(r.findings.map(f => [f.type, f.migration])).toEqual([["sql-owner", true], ["sql-personal", false], ["sql-owner", false]]);
   });
 
+  it("内核拆出的批量和单版迁移仍算历史 SQL，同名业务文件照常复核", () => {
+    const sql = parse("export const v1To25 = [\"alter table t add user_id text default 'owner'\"];");
+    for (const file of ["src/kernel/db/migrations/0001-0025.ts", "src/kernel/db/migrations/0282.ts"])
+      expect(scanImplicit(sql, file).findings).toMatchObject([{ type: "sql-owner", migration: true }]);
+    for (const file of ["src/context/wiki/0001-0025.ts", "src/kernel/db/migrations/check.ts"])
+      expect(scanImplicit(sql, file).findings).toMatchObject([{ type: "sql-owner", migration: false }]);
+  });
+
   it("多行 SQL 的每个值都能回到源码行，模板插值和 Windows 换行不改变位置", () => {
     const r = scan("const s = `select ${columns} from t\r\nwhere u = 'owner'\r\nand creator='owner' and space='personal'`;");
     expect(r.findings.map(f => [f.line, f.column])).toEqual([[2, 11], [3, 13], [3, 31]]);
@@ -185,7 +240,7 @@ describe("隐式身份线索", () => {
   it("区分个人空间的值、种类和类型，缺省本人和指定用户分开计", () => {
     const r = scan('type Space = "personal"; const s = {kind:"personal",spaceId:"personal",userId:"owner"}; ' +
       'if (s.kind !== "personal") call(s.user ?? "owner"); function f(user = "owner") {}');
-    expect(r.findings.map(f => f.type)).toEqual(["personal-type", "personal-kind", "personal", "owner-user", "personal-kind", "owner-default", "owner-default"]);
+    expect(r.findings.map(f => f.type)).toEqual(["personal-type", "personal-kind", "personal", "owner-user", "personal-kind", "owner-default", "parameter-default", "owner-default"]);
     expect(scan('const x = u ?? ("owner" as const); if ("personal" === (s?.kind)) f();').findings.map(f => f.type))
       .toEqual(["owner-default", "personal-kind"]);
   });

@@ -838,7 +838,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/attention.ts",
-          "line": 351,
+          "line": 352,
           "static": true
         }
       ]
@@ -1531,12 +1531,12 @@
         },
         {
           "file": "src/kernel/agent/session/inbox.ts",
-          "line": 414,
+          "line": 416,
           "static": true
         },
         {
           "file": "src/kernel/agent/session/threads.ts",
-          "line": 346,
+          "line": 362,
           "static": true
         },
         {
@@ -1566,22 +1566,22 @@
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 107,
+          "line": 108,
           "static": true
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 110,
+          "line": 111,
           "static": true
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 113,
+          "line": 114,
           "static": true
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 116,
+          "line": 117,
           "static": true
         },
         {
@@ -1987,12 +1987,12 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 267,
+          "line": 268,
           "static": true
         },
         {
           "file": "src/context/sources/jobs/ingest.ts",
-          "line": 196,
+          "line": 203,
           "static": true
         },
         {
@@ -2042,7 +2042,7 @@
         },
         {
           "file": "src/loops/improve/outcome-review.ts",
-          "line": 189,
+          "line": 190,
           "static": true
         }
       ]

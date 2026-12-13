@@ -2,8 +2,9 @@ import { z } from "zod";
 import { embeddingStatus } from "./vectors/embeddings.ts";
 import { rerankStatus } from "./rerank.ts";
 import type { App } from "../../core/app.ts";
-import { OWNER } from "../../core/users.ts";
 import { readableSourceIds } from "../../kernel/identity/visibility.ts";
+import { hasAllSpaces } from "../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { untilAbort } from "../../core/util.ts";
 import { embedders, retrievers, rerankers, type RegisteredReranker } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
@@ -24,12 +25,14 @@ async function invoke<T>(app: App, entry: Entry, userId: string, space: string, 
     return result;
   } catch (e) {
     const first = !recent.get(entry)?.lastError;
-    const error = String(e instanceof Error ? e.message : e).slice(0, 500) || "提供者调用失败";
+    // A plugin may echo a private query or reranking candidate. The status page is host-wide.
+    const recipient = hostAccount(app).userId;
+    const error = userId === recipient ? String(e instanceof Error ? e.message : e).slice(0, 500) || "提供者调用失败" : "成员调用检索提供者失败";
     recent.set(entry, { lastMs: Math.round(performance.now() - start), lastError: error });
     if (first) {
       try {
         const { notify } = await import("../../kernel/asks/notify.ts");
-        notify(app, { title: `检索提供者调用失败：${entry.def.label}`, body: error, urgency: "later", plain: true });
+        notify(app, { userId: recipient, title: `检索提供者调用失败：${entry.def.label}`, body: error, urgency: "later", plain: true });
       } catch (error) {
         console.warn("[omem] 检索失败提醒未送达", error);
       }
@@ -48,9 +51,9 @@ export type SharedSearchAccess = {
   allows(space: string, kind: RetrievalKind): boolean;
   filter(hits: Iterable<ReadableHit>): (hit: ReadableHit) => boolean;
 };
-export function pluginHitFilter(app: App, hits: Iterable<ReadableHit>, userId = OWNER, shared?: SharedSearchAccess) {
+export function pluginHitFilter(app: App, hits: Iterable<ReadableHit>, userId: string, shared?: SharedSearchAccess) {
   if (shared) return shared.filter(hits);
-  if (userId === OWNER) return () => true;
+  if (hasAllSpaces(app, userId)) return () => true;
   const access = capabilityAccess(app, userId);
   const ids = [...new Set(Array.from(hits).flatMap(h => h.sourceId ?? []))];
   const readable = ids.length ? readableSourceIds(app, userId, ids) : new Set<string>();
@@ -62,7 +65,7 @@ function memberSearchAccess(app: App, userId: string) {
 }
 
 export async function retrieve(app: App, query: string, opts: SearchOptions, types: Set<HitType>, excluded: Set<string>): Promise<Retrieved[]> {
-  const userId = opts.userId ?? OWNER;
+  const { userId } = opts;
   const access = opts.shared ?? memberSearchAccess(app, userId);
   const scope = access.spaces.filter(id => (!opts.spaces || opts.spaces.includes(id)) && !excluded.has(id));
   const routes = await Promise.all(app.config.search.retrievers.map(async cfg => {

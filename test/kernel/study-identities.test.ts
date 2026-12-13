@@ -48,13 +48,13 @@ it("手动复盘、自动选题与评测收题排除成员、沿父运行继承�
   const { app, ask } = setup();
   const jobs = [ask("成员的一轮", "member"), ask("旧子运行", "old"), ask("为成员代办", "delegated")];
   for (const job of jobs) {
-    await expect(scheduleReplays(app, { runId: job.id, axis: "R1" })).rejects.toMatchObject({ status: 404 });
-    expect(() => caseQuestions(app, job.id)).toThrow(/没有这次运行/);
+    await expect(scheduleReplays(app, { runId: job.id, axis: "R1" }, "owner")).rejects.toMatchObject({ status: 404 });
+    expect(() => caseQuestions(app, job.id, undefined, "owner")).toThrow(/没有这次运行/);
   }
   expect(await selectQuestions(app, { max: 10 })).toEqual([]);
   expect(listRuns(app, { kind: "replay" })).toHaveLength(0);
   collectNightly(app);
-  expect(listCases(app)).toHaveLength(0);
+  expect(listCases(app, { userId: "owner" })).toHaveLength(0);
 });
 
 it("同一会话里，哪怕只有一轮换了受益人，也不能跨过它收集评测", () => {
@@ -62,9 +62,9 @@ it("同一会话里，哪怕只有一轮换了受益人，也不能跨过它收�
   const first = ask("第一轮", "owner");
   ask("第二轮", "delegated");
   const last = ask("第三轮", "owner");
-  expect(caseQuestions(app, first.id).questions.map(q => q.run.id)).toEqual([first.id]);
-  expect(caseQuestions(app, last.id).questions.map(q => q.run.id)).toEqual([last.id]);
-  expect(caseQuestions(app, last.id).anchor.context).not.toContain("第二轮");
+  expect(caseQuestions(app, first.id, undefined, "owner").questions.map(q => q.run.id)).toEqual([first.id]);
+  expect(caseQuestions(app, last.id, undefined, "owner").questions.map(q => q.run.id)).toEqual([last.id]);
+  expect(caseQuestions(app, last.id, undefined, "owner").anchor.context).not.toContain("第二轮");
 });
 
 it("管理者可以启动常规批次，但不能冒用本人选择问题或处理本人的建议", async () => {
@@ -88,7 +88,7 @@ it("管理者可以启动常规批次，但不能冒用本人选择问题或处�
 it("复盘入队后再查原问答，不能让错误的后台任务运行或继续排队", async () => {
   const { app, ask, handle } = setup();
   const base = ask("退款需要多久", "owner");
-  const { runs } = await scheduleReplays(app, { runId: base.id, axis: "R1" });
+  const { runs } = await scheduleReplays(app, { runId: base.id, axis: "R1" }, "owner");
   const replay = getRun(app, runs[0]);
   expect(one(app.db, "select user_id from runs where id=?", replay.id)).toEqual({ user_id: "owner" });
   run(app.db, "update runs set beneficiary_id=? where id=?", "editor", base.id);
@@ -100,8 +100,8 @@ it("复盘入队后再查原问答，不能让错误的后台任务运行或继�
 it("评测任务与题集要属于同一用户，成员运行不能拿走本人的评测", async () => {
   const { app, ask, handle } = setup();
   const base = ask("退款怎么办理", "owner");
-  const item = await collectCase(app, base.id, { by: "owner", scope: "turn" });
-  const input = { caseIds: [item.id], configs: [{ label: "原配置" }] };
+  const item = await collectCase(app, base.id, { userId: "owner", by: "owner", scope: "turn" });
+  const input = { userId: "owner", caseIds: [item.id], configs: [{ label: "原配置" }] };
   expect(() => startEval(app, { ...input, userId: "editor" })).toThrow(/本人/);
   const trial = startEval(app, input);
   expect(one(app.db, "select user_id,space_id from runs where id=?", trial.runId)).toEqual({ user_id: "owner", space_id: "personal" });

@@ -158,7 +158,7 @@ describe("rules", () => {
     ins("om_a", "oc_alerts", "interactive", '<card title="P1 报警">CPU 高</card>');
     ins("om_b", "oc_alerts", "text", "收到");
     ins("om_c", "oc_chat", "interactive", '<card title="周报">本周…</card>');
-    const t = await testRule(app, { name: "试", description: "报警卡片", conditions: { all: [{ field: "chat.name", op: "contains", value: "报警" }, { field: "message.cardTitle", op: "contains", value: "报警" }] }, judge: "code", actions: [{ type: "notify", urgent: false }] });
+    const t = await testRule(app, "owner", { name: "试", description: "报警卡片", conditions: { all: [{ field: "chat.name", op: "contains", value: "报警" }, { field: "message.cardTitle", op: "contains", value: "报警" }] }, judge: "code", actions: [{ type: "notify", urgent: false }] });
     expect(t.checked).toBe(3);
     expect(t.matches.map((m) => m.messageId)).toEqual(["om_a"]);
     // Trying fires nothing.

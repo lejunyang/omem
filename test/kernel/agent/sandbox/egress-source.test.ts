@@ -43,7 +43,7 @@ it.skipIf(!support.ok)("本人沙箱、执行器和浏览器分别按 HTTP 来�
     for (const service of [upstream, ssh]) { service.listen(0, host); await once(service, "listening"); }
     const url = "http://127.0.0.1:" + (upstream.address() as { port: number }).port;
     const sshPort = (ssh.address() as { port: number }).port;
-    const ctx = { app, actor: "agent" as const, tools: null, spaces: [], spaceId: "personal", runId: null };
+    const ctx = { userId: "owner", app, actor: "agent" as const, tools: null, spaces: [], spaceId: "personal", runId: null };
     expect(httpWatch(app, ctx).watch).toEqual([{ host, methods: ["POST"] }]);
     expect((await httpGate(app, ctx, { method: "GET", url })).decision).toBe("allow");
     expect((await httpGate(app, ctx, { method: "POST", url })).decision).toBe("deny");

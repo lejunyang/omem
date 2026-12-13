@@ -1,5 +1,5 @@
 import { generateWiki } from "../generate.ts";
-import { coverage, uncovered, runCoverage } from "../coverage.ts";
+import { coverageFor, runCoverage } from "../coverage.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { PageBrief } from "../../../kernel/agent/jobs.ts";
@@ -96,7 +96,9 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   });
   server.get("/api/wiki/:space/coverage", async (req) => {
     const space = (req.params as { space: string }).space;
-    return { ...coverage(app, space), uncovered: uncovered(app, space, 20), perSpace: app.config.wiki.coverage.perSpace };
+    const reader = coverageFor(app, space, who(req));
+    if (!reader) throw new HttpError(403, "不能查看这个空间的材料");
+    return { ...reader.totals(), uncovered: reader.uncovered(20), perSpace: app.config.wiki.coverage.perSpace };
   });
   server.post("/api/wiki/:space/coverage/run", async (req) => {
     return runCoverage(app, { spaceId: (req.params as { space: string }).space, userId: who(req) });

@@ -228,7 +228,7 @@ function add(app: App, s: Omit<Live, "connections" | "idleSince" | "createdAt" |
  * Long-lived browser profiles under the data directory: a login made once stays. Each person has their
  * own (the owner's at the top, as before; anyone else's under `@<user>`), so no one opens another's logins.
  */
-export function profileDir(app: App, name: string, userId: string = OWNER) {
+export function profileDir(app: App, name: string, userId: string) {
   checkName(name);
   return join(profilesRoot(app, userId), name);
 }

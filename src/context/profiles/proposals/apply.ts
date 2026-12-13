@@ -1,6 +1,8 @@
 import type { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
+import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { customizeRole, isBuiltinRole, saveRoleOverride, updateRoleMeta } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { DEFAULT_SPEC_TOOLS, findAgentSpec, saveAgentSpec, saveSkill } from "../../../kernel/agent/prompt/specs.ts";
@@ -12,7 +14,20 @@ import { OWNER, userName } from "../../../core/users.ts";
 import { contentVersion, recordChoice } from "../../items/choices.ts";
 import { proposalContent, proposalTarget, type ProposalKind } from "./store.ts";
 
-type Row = { id: string; target: string; kind: ProposalKind; body: string; status: string };
+type Row = { id: string; target: string; kind: ProposalKind; body: string; status: string; run_id: string | null };
+type Decider = string | { replayId: string };
+
+/** A replay marker describes the outcome. The account authorizing it is still the host's. */
+function decidedBy(app: App, actor: Decider, p: Pick<Row, "kind" | "run_id">) {
+  if (typeof actor !== "string" && p.kind !== "skill") throw new HttpError(409, "试用只能处理技能改动");
+  const userId = typeof actor === "string" ? actor : hostAccount(app).userId;
+  // A personal share is authorized separately by the offer and its original recipients.
+  if (p.kind !== "share") {
+    if (p.run_id && !canReadRun(app, userId, p.run_id)) throw new HttpError(404, "建议不存在");
+    if (!can(app, userId, "agents.manage")) throw new HttpError(403, "你不能决定档案提议");
+  }
+  return typeof actor === "string" ? actor : `replay:${actor.replayId}`;
+}
 
 registerAskAction("skill-share", (app, ask, ctx) => {
   if (!ask.answeredBy || typeof ctx.shareProposal !== "string" || (ask.choice !== 0 && ask.choice !== 1))
@@ -22,9 +37,10 @@ registerAskAction("skill-share", (app, ask, ctx) => {
   return ask.choice === 0 ? "已采纳，已通知提议人" : "未采纳，个人技能保持原样";
 });
 
-export function applyProposal(app: App, id: string, by: string, change?: z.infer<typeof shareChange>, askId?: string) {
-  const p = one<Row>(app.db, "select id, target, kind, body, status from profile_proposals where id = ?", id);
+export function applyProposal(app: App, id: string, actor: Decider, change?: z.infer<typeof shareChange>, askId?: string) {
+  const p = one<Row>(app.db, "select id, target, kind, body, status, run_id from profile_proposals where id = ?", id);
   if (!p) throw new HttpError(404, "建议不存在");
+  const by = decidedBy(app, actor, p);
   if (p.status !== "pending") throw new HttpError(409, "这条建议已经处理过");
   let content = JSON.parse(p.body);
   if (askId && p.kind !== "share") throw new HttpError(409, "技能提议不匹配");
@@ -76,9 +92,10 @@ export function applyProposalContent(app: App, target: string, kind: ProposalKin
   }
 }
 
-export function rejectProposal(app: App, id: string, by: string, reason?: string, askId?: string) {
-  const p = one<{ target: string; kind: string; title: string; body: string }>(app.db, "select target, kind, title, body from profile_proposals where id = ?", id);
+export function rejectProposal(app: App, id: string, actor: Decider, reason?: string, askId?: string) {
+  const p = one<Pick<Row, "target" | "kind" | "body" | "run_id"> & { title: string }>(app.db, "select target, kind, title, body, run_id from profile_proposals where id = ?", id);
   if (!p || (askId && p.kind !== "share")) throw new HttpError(404, "没有这条建议");
+  const by = decidedBy(app, actor, p);
   if (p.kind === "share") authorizeShare(app, id, proposalContent.share.parse(JSON.parse(p.body)), by, askId);
   const r = run(app.db, "update profile_proposals set status = 'rejected', resolved_at = ?, resolved_by = ? where id = ? and status = 'pending'", now(), by, id);
   if (!r.changes) throw new HttpError(404, "没有待处理的这条建议");

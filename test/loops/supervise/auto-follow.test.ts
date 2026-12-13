@@ -59,7 +59,7 @@ it("自动挂接只通知一次；首版报告生效，发起人可在进度卡�
 it("原会话退出后保留历史，重启时相同来源也不会再接管", async () => {
   const { app, thread, source } = setup();
   const task = ensureAutoFollow(app, source)!;
-  const result = await receive(app, { conversationId: thread.id, text: "别跟了！" });
+  const result = await receive(app, { userId: "owner", conversationId: thread.id, text: "别跟了！" });
   expect(result).toMatchObject({ runId: null, reply: expect.stringContaining("退出") });
   expect(autoFollowFor(app, source.kind, source.sourceId)).toBeNull();
   expect(ensureAutoFollow(app, source)).toBeNull();
@@ -72,7 +72,7 @@ it("同一原会话内有多个自动跟进时按按钮对应的任务退出", a
   const { app, thread, source } = setup();
   const a = ensureAutoFollow(app, source)!;
   const b = ensureAutoFollow(app, { ...source, sourceId: "second" })!;
-  expect((await receive(app, { conversationId: thread.id, text: "不用跟进" })).runId).toBeTruthy();
+  expect((await receive(app, { userId: "owner", conversationId: thread.id, text: "不用跟进" })).runId).toBeTruthy();
   await changeLongTask(app, a.id, { action: "detach" });
   expect(getLongTask(app, b.id).status).toBe("active");
 });

@@ -12,6 +12,7 @@ import { one } from "../../core/db.ts";
 import { saveRuleWithConfirmation } from "../../loops/rules/confirmation.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { ruleSpace } from "../../loops/rules/tools/manage.ts";
+import { ruleScope, ruleVisible } from "../../loops/rules/visibility.ts";
 import { runLarkChat, ownerAskedThisTurn } from "../../kernel/tools/turn.ts";
 
 export function registerSaveRuleTool() {
@@ -33,19 +34,20 @@ export function registerSaveRuleTool() {
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "规则只能由主助手替本人设");
       const { getRule } = await import("../../loops/rules/store.ts");
       const { describe } = await import("../../loops/rules/conditions.ts");
-      requirePerm(ctx.app, ctx.userId ?? OWNER, "rules.edit");
+      requirePerm(ctx.app, ctx.userId, "rules.edit");
       const current = a.id ? getRule(ctx.app, a.id) : undefined;
       if (current?.spaceId) ruleSpace(ctx, current.spaceId);
+      if (current && !ruleVisible(current, ruleScope(ctx.app, ctx.userId, ctx.spaces))) throw new HttpError(404, "没有这条规则");
       let input: Record<string, unknown>;
       if (a.rule) input = { ...(current ?? {}), ...a.rule, description: a.description };
       else {
         const { draftRule } = await import("../../loops/rules/compile.ts");
-        const d = await draftRule(ctx.app, a.description, current);
+        const d = await draftRule(ctx.app, ctx.userId, a.description, current, undefined, ctx.spaces);
         if (!d.rule) throw new HttpError(422, d.error ?? "没能从原话生成规则");
         input = d.rule;
       }
       const origin = ctx.runId ? getRun(ctx.app, ctx.runId).input.conversationId as string | undefined : undefined;
-      const owner = (ctx.userId ?? OWNER) === OWNER;
+      const owner = ctx.userId === OWNER;
       // Which space: the parameter, else one written in the full rule, else the rule's own (a global rule stays
       // global for the owner), else this conversation's. Every space named is one this caller may put rules in.
       const named = a.space ?? (typeof a.rule?.spaceId === "string" ? a.rule.spaceId : undefined);
@@ -77,7 +79,7 @@ export function registerSaveRuleTool() {
       const oldRule = beforeBehavior(ctx, { kind: "rule", id: a.id ?? "" });
       const { rule: saved, confirmation } = saveRuleWithConfirmation(ctx.app, {
         ...input, id: a.id, name: a.name ?? (input.name as string), enabled: a.enabled ?? current?.enabled ?? false,
-      } as never, ctx.userId ?? OWNER, { ownerAsked, runId: origin ? ctx.runId : null, ownerConversation });
+      } as never, ctx.userId, { ownerAsked, runId: origin ? ctx.runId : null, ownerConversation, spaces: ctx.spaces });
       noteBehavior(ctx, { kind: "rule", id: saved.id }, saved.name, oldRule, a);
       const where = (id?: string) => (id ? `空间「${findSpace(ctx.app, id)?.name ?? id}」（${id}）` : "全局（不属于哪个空间）");
       const placed = current && (current.spaceId ?? null) !== (saved.spaceId ?? null) ? `从${where(current.spaceId)}挪到了${where(saved.spaceId)}，它的工作文件一起挪过去` : `建在${where(saved.spaceId)}`;
@@ -88,7 +90,7 @@ export function registerSaveRuleTool() {
       let result = summary;
       if (current?.enabled && !saved.enabled && a.enabled !== false) result += "\n规则换了空间，要系统主人重新确认后才在新空间启用。";
       if (confirmation) result += `\n${confirmationNote}`;
-      else if (!saved.enabled && !owner) result += "\n规则保持停用，系统主人可在规则页核对后启用。";
+      else if (!saved.enabled && !owner) result += "\n规则保持停用，系统主人能查看涉及的空间时才可确认启用。";
       // Rules that need Feishu permissions (meetings): what is missing, with the links to apply, for the owner.
       const { rulePermissions, permissionText } = await import("../../loops/rules/permissions.ts");
       const p = await rulePermissions(ctx.app, saved);

@@ -116,7 +116,7 @@ describe("usage quota", () => {
     writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "guarded", fallback: [{ profile: "spare" }], profiles: [agent("guarded", { FAKE_REFUSAL: "1" }), agent("spare", {})] } }));
     const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
-      const { runId } = await receive(app, { channel: "web", chatId: "refusal", text: "你好", mergeMs: 0 });
+      const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "refusal", text: "你好", mergeMs: 0 });
       const r = await waitForRun(app, runId!);
       expect(r.error).toBeNull();
       expect(r.ai?.profile).toBe("spare");
@@ -136,7 +136,7 @@ describe("usage quota", () => {
     const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const turn = async (text: string) => {
-        const { runId } = await receive(app, { channel: "web", chatId: "quota", text, mergeMs: 0 });
+        const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "quota", text, mergeMs: 0 });
         const r = await waitForRun(app, runId!);
         expect(r.error).toBeNull();
         expect(r.ai?.profile).toBe("spare");
@@ -166,7 +166,7 @@ describe("usage quota", () => {
     const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const turn = async (text: string) => {
-        const { runId, thread } = await receive(app, { channel: "web", chatId: "quota-continue", text, mergeMs: 0 });
+        const { runId, thread } = await receive(app, { userId: "owner", channel: "web", chatId: "quota-continue", text, mergeMs: 0 });
         const result = await waitForRun(app, runId!);
         expect(result.error).toBeNull();
         return { result, threadId: thread.id, answer: JSON.parse(String(result.output.answer)), events: runEvents(app, runId!) };

@@ -73,7 +73,7 @@ describe("事情型关注", () => {
     // A matter's space does not decide where its group is kept.
     expect(one<{ settings: string }>(app.db, "select settings from chat_settings where channel='lark-watch' and chat_id='oc_shop'")!.settings).not.toContain("spaceId");
     expect(findThread(app, c.conversationId!)).toMatchObject({ channel: "listen", key: c.id });
-    await stopFlow(app, item.id);
+    await stopFlow(app, item.id, "owner");
     expect(getContext(app, c.id)!.status).toBe("paused");
     expect(followAnchor(app, item.id)).toBeNull();
     // Started again: the same 关注 is back.
@@ -291,7 +291,7 @@ describe("事情型关注", () => {
 describe("规则交给关注", () => {
   it("hands the event to the 关注's conversation once, whichever comes first, and says so on the confirmation card", async () => {
     const app = testApp(); apps.push(app);
-    const c = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
     const base = { name: "报错交给值班", description: "值班群里有人报错就交给值班关注", enabled: true, judge: "code" as const, conditions: { all: [{ field: "chat.id" as const, op: "equals" as const, value: "oc_ops" }, { field: "message.text" as const, op: "contains" as const, value: "报错" }] } };
     expect(() => saveRule(app, { ...base, actions: [{ type: "context", context: "ctx_missing" }] })).toThrow("没有这个关注");
     const rule = saveRule(app, { ...base, actions: [{ type: "context", context: c.id }] });

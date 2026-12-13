@@ -6,6 +6,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { readProcess } from "../../../src/context/search/read-process.ts";
 import { callTool } from "../../../src/agents/tools.ts";
+import { all } from "../../../src/core/db.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
@@ -62,7 +63,7 @@ it("按调用人和空间回读 id，融合重复命中，忽略受限、越界�
   expect(hits[1].snippet).toContain("从这里开始");
   expect(lookup.mock.calls[0][0].userId).toBe("reader");
   expect(lookup.mock.calls[0][1].spaces).toEqual(["team"]);
-  await search(app, "采购", { spaces: ["personal"] });
+  await search(app, "采购", { userId: "owner", spaces: ["personal"] });
   expect(lookup).toHaveBeenCalledTimes(1);
   expect(searchProviderStatus(app).retrievers[0]).toMatchObject({ id: route.provider, spaces: ["team"], lastMs: expect.any(Number), lastError: null });
 });
@@ -113,8 +114,8 @@ it("遵守返回上限和工作区覆盖范围，停用后恢复默认路线", a
     .retriever({ id: "lookup", label: "召回", async search() { return [main, branch].map(id => ({ type: "source", id })); } });
   undo.push(...unregister);
   app.config.search.retrievers = [{ ...route, provider: "sample:lookup", limit: 1 }];
-  expect((await search(app, "unrelated")).map(h => h.sourceId)).toEqual([main]);
-  const opts = { spaces: ["project"], overlays: ["branch"] };
+  expect((await search(app, "unrelated", { userId: "owner" })).map(h => h.sourceId)).toEqual([main]);
+  const opts = { userId: "owner", spaces: ["project"], overlays: ["branch"] };
   expect(await search(app, "unrelated", opts)).toEqual([]);
   app.config.search.retrievers[0].limit = 2;
   expect((await search(app, "unrelated", opts)).map(h => h.sourceId)).toEqual([branch]);
@@ -128,17 +129,30 @@ it("显式 recall 调用 memory 路线并保留目录和档案裁剪", async () 
   const lookup = vi.fn<Retriever["search"]>(async () => [other, privateId, keep].map(id => ({ type: "memory", id })));
   api.retriever({ id: "lookup", label: "记忆", search: lookup });
   app.config.search.retrievers = [route];
-  const result = await callTool({ app, spaceId: "personal", spaces: ["personal"], runId: null, actor: "agent", tools: new Set(["recall"]) },
+  const result = await callTool({ userId: "owner", app, spaceId: "personal", spaces: ["personal"], runId: null, actor: "agent", tools: new Set(["recall"]) },
     "recall", { query: "unrelated", folder: "资料", agent: "example" });
   expect(result.text).toContain(keep);
   expect(result.text).not.toContain(other);
   expect(result.text).not.toContain(privateId);
   expect(lookup.mock.calls[0][1].kinds).toEqual(["memory"]);
 });
+it("检索插件在报错里带回成员的问题，实例通知和状态页都不展示原文", async () => {
+  const { app, api } = setup(["team"]);
+  createSpace(app, { id: "team", name: "项目" });
+  createUser(app, { id: "reader", name: "用户" });
+  addMember(app, "team", "reader");
+  api.retriever({ id: "lookup", label: "示例", search: async (_ctx, input) => { throw new Error(input.query); } });
+  app.config.search.retrievers = [{ ...route, spaces: ["team"] }];
+  await search(app, "私下询问", { userId: "reader", spaces: ["team"] });
+  expect(searchProviderStatus(app).retrievers[0].lastError).toBe("成员调用检索提供者失败");
+  expect(all(app.db, "select user_id,body from notifications where title like '检索提供者调用失败%'"))
+    .toEqual([{ user_id: "owner", body: "成员调用检索提供者失败" }]);
+});
+
 it("全文读进程和召回同时工作，超时、异常和无效结果保留原顺序，连续失败只提醒一次", async () => {
   const { app, api } = setup();
   upsertSource(app, { spaceId: "personal", uri: "a", title: "费用", text: "费用报销", kind: "doc" });
-  const before = await search(app, "费用");
+  const before = await search(app, "费用", { userId: "owner" });
   const reader = vi.spyOn(readProcess(app), "request");
   let signal: AbortSignal | undefined;
   let beganBeforeSql = false;
@@ -150,16 +164,16 @@ it("全文读进程和召回同时工作，超时、异常和无效结果保留�
   });
   api.retriever({ id: "lookup", label: "召回", search: lookup });
   app.config.search.retrievers = [{ ...route, timeoutMs: 50 }];
-  const pending = search(app, "费用");
+  const pending = search(app, "费用", { userId: "owner" });
   expect(reader).toHaveBeenCalled();
   expect(signal?.aborted).toBe(false);
   expect(await pending).toEqual(before);
   expect(beganBeforeSql).toBe(true);
   expect(signal?.aborted).toBe(true);
   lookup.mockRejectedValueOnce(new Error("不可用"));
-  expect(await search(app, "费用")).toEqual(before);
+  expect(await search(app, "费用", { userId: "owner" })).toEqual(before);
   lookup.mockResolvedValueOnce([{ type: "memory", id: "" }]);
-  expect(await search(app, "费用")).toEqual(before);
+  expect(await search(app, "费用", { userId: "owner" })).toEqual(before);
   expect(searchProviderStatus(app).retrievers[0].lastError).toBeTruthy();
   expect(app.db.prepare("select count(*) n from notifications where title like '检索提供者调用失败%'").get()?.n).toBe(1);
 });
@@ -174,7 +188,7 @@ it("搜索和被动记忆使用选中的重排，数量、非有限分数或超�
   const score = vi.fn<import("../../../src/kernel/modules/plugins/types.ts").Reranker["score"]>(async (_ctx, req) => req.candidates.map(c => Number(c.id === b)));
   api.reranker({ id: "rank", label: "示例排序", score });
   Object.assign(app.config.rerank, { enabled: true, provider: "plugin:demo:rank", pluginPassiveThreshold: 0.5, timeoutMs: 50 });
-  const opts = { types: ["memory" as const] };
+  const opts = { userId: "owner", types: ["memory" as const] };
   expect((await search(app, "项目资料", opts)).map(h => h.id)).toEqual([b, a]);
   expect(rerankStatus(app).provider).toBe("plugin:demo:rank");
   expect((await passiveRecall(app, { text: "项目资料", spaces: ["personal"], userId: "owner", threshold: 0 })).map(h => h.memory.id)).toEqual([b]);
@@ -188,7 +202,7 @@ it("本地回退保持三位小数的同分顺序，插件成功时使用原分"
   const { app, api } = setup();
   for (const content of ["项目资料每周更新。", "项目资料包括计划。"])
     remember(app, { kind: "fact", spaceId: "personal", content });
-  const opts = { types: ["memory" as const] };
+  const opts = { userId: "owner", types: ["memory" as const] };
   const score = vi.fn(async () => [0.8001, 0.8004]);
   api.reranker({ id: "rank", label: "排序", score });
   app.config.rerank.enabled = true;

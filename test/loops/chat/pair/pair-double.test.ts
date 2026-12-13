@@ -63,7 +63,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
   const ready = (key: string, stage = "second") => vi.waitFor(() => expect(existsSync(join(home, `${key}.${stage}.ready`))).toBe(true), { timeout: 15_000 });
   const go = (key: string, stage = "second") => writeFileSync(join(home, `${key}.${stage}.go`), "");
   const begin = async (key: string, suffix = "", conversationId?: string) => {
-    const r = await ask(app, { conversationId, text: `/pair 双答 项目 A 退款要多久？ @pair ${key} @ref src:${source.id} ${suffix}` });
+    const r = await ask(app, { userId: "owner", conversationId, text: `/pair 双答 项目 A 退款要多久？ @pair ${key} @ref src:${source.id} ${suffix}` });
     threads.push(r.conversationId); return r;
   };
   const children = (id: string, kind: string) => all<{ id: string; status: string }>(app.db, "select id,status from runs where parent_id=? and kind=?", id, kind);
@@ -90,13 +90,13 @@ describe("double through fake ACP and the real MCP bridge", async () => {
   });
   it("one-shot consumes one question, cancellation clears it and ordinary questions spawn no Pair", async () => {
     const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: "first", model: "gpt-6.1-sol" } }); threads.push(t.id);
-    await receive(app, { conversationId: t.id, channel: "web", text: "/pair 双答" });
-    const r = await ask(app, { conversationId: t.id, text: "项目 A 退款多久？ @pair next-question @agree" }); await ready("next-question"); go("next-question"); await waitForRun(app, r.runId!);
+    await receive(app, { userId: "owner", conversationId: t.id, channel: "web", text: "/pair 双答" });
+    const r = await ask(app, { userId: "owner", conversationId: t.id, text: "项目 A 退款多久？ @pair next-question @agree" }); await ready("next-question"); go("next-question"); await waitForRun(app, r.runId!);
     expect(children(r.runId!, "pair-second")).toHaveLength(1);
-    const next = await ask(app, { conversationId: t.id, text: "项目 A 人工退款多久？ @pair ordinary" }); await waitForRun(app, next.runId!);
+    const next = await ask(app, { userId: "owner", conversationId: t.id, text: "项目 A 人工退款多久？ @pair ordinary" }); await waitForRun(app, next.runId!);
     expect(children(next.runId!, "pair-second")).toEqual([]);
-    await receive(app, { conversationId: t.id, channel: "web", text: "/pair 双答" }); await receive(app, { conversationId: t.id, channel: "web", text: "/pair 双答 关" });
-    const last = await ask(app, { conversationId: t.id, text: "项目 A 人工退款多久？ @pair cancelled-request" }); await waitForRun(app, last.runId!); expect(children(last.runId!, "pair-second")).toEqual([]);
+    await receive(app, { userId: "owner", conversationId: t.id, channel: "web", text: "/pair 双答" }); await receive(app, { userId: "owner", conversationId: t.id, channel: "web", text: "/pair 双答 关" });
+    const last = await ask(app, { userId: "owner", conversationId: t.id, text: "项目 A 人工退款多久？ @pair cancelled-request" }); await waitForRun(app, last.runId!); expect(children(last.runId!, "pair-second")).toEqual([]);
   });
   it.each(["second", "merge", "timeout", "merge-timeout"])("falls back to first answer when %s fails or times out", async mode => {
     const key = `fail-${mode}`;
@@ -212,7 +212,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
       expect(pairDouble(app, r.runId!).result).toBe("merged");
       const ts = turns("confirmed-first"), firstTurn = ts.find(t => !t.second && !t.merge), merge = ts.find(t => t.merge);
       expect(merge.sessionId).toBe(firstTurn.sessionId); expect(merge.pid).toBe(firstTurn.pid);
-      const next = await ask(app, { conversationId: r.conversationId, text: "继续核对普通订单 @pair confirmed-first-next" });
+      const next = await ask(app, { userId: "owner", conversationId: r.conversationId, text: "继续核对普通订单 @pair confirmed-first-next" });
       await waitForRun(app, next.runId!);
       expect(turns("confirmed-first-next")[0].sessionId).toBe(firstTurn.sessionId);
       expect(children(next.runId!, "pair-second")).toEqual([]);
@@ -228,7 +228,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
   });
   it("a prior session contributes the identical history snapshot to both new answers", async () => {
     const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: "first", model: "gpt-6.1-sol" } }); threads.push(t.id);
-    const before = await ask(app, { conversationId: t.id, text: "项目 A 的退款范围限定普通订单 @pair prior-history" }); await waitForRun(app, before.runId!);
+    const before = await ask(app, { userId: "owner", conversationId: t.id, text: "项目 A 的退款范围限定普通订单 @pair prior-history" }); await waitForRun(app, before.runId!);
     const r = await begin("history-double", "@agree", t.id); await ready("history-double"); go("history-double"); await waitForRun(app, r.runId!);
     const ts = turns("history-double"), first = ts.find(t => !t.second && !t.merge), second = ts.find(t => t.second);
     expect(first.prompt).toContain("范围限定普通订单");
@@ -261,9 +261,9 @@ describe("double through fake ACP and the real MCP bridge", async () => {
   });
   it("armed direct question consumes the pending request too", async () => {
     const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: "first", model: "gpt-6.1-sol" } }); threads.push(t.id);
-    await receive(app, { conversationId: t.id, channel: "web", text: "/pair 双答" });
+    await receive(app, { userId: "owner", conversationId: t.id, channel: "web", text: "/pair 双答" });
     const r = await begin("armed-direct", "@agree", t.id); await ready("armed-direct"); go("armed-direct"); await waitForRun(app, r.runId!);
-    const next = await ask(app, { conversationId: t.id, text: "继续核对账单 @pair after-direct" }); await waitForRun(app, next.runId!);
+    const next = await ask(app, { userId: "owner", conversationId: t.id, text: "继续核对账单 @pair after-direct" }); await waitForRun(app, next.runId!);
     expect(children(next.runId!, "pair-second")).toEqual([]);
   });
   it("double off commands only explain enabling and add no child run", async () => {
@@ -275,7 +275,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
     for (const stage of ["second", "merge"]) {
       const key = `stop-${stage}`, r = await begin(key, stage === "merge" ? "@merge-gate" : ""); await ready(key);
       if (stage === "merge") { go(key); await ready(key, "merge"); }
-      await receive(app, { conversationId: r.conversationId, channel: "web", text: "/stop" });
+      await receive(app, { userId: "owner", conversationId: r.conversationId, channel: "web", text: "/stop" });
       expect((await waitForRun(app, r.runId!)).status).toBe("cancelled");
       expect(pairDouble(app, r.runId!).result).toBe("cancelled"); expect(messages(r.conversationId)).toHaveLength(0);
       go(key); go(key, "merge");
@@ -291,7 +291,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
     run(app.db, "update runs set status='cancelled',finished_at=? where id=?", new Date().toISOString(), newRun.id);
     expect(pairForRun(app, r.runId!)).toBeUndefined();
     go("old-double"); await waitForRun(app, r.runId!);
-    const next = await ask(app, { conversationId: r.conversationId, text: "继续核对账单 @pair after-double" }); await waitForRun(app, next.runId!);
+    const next = await ask(app, { userId: "owner", conversationId: r.conversationId, text: "继续核对账单 @pair after-double" }); await waitForRun(app, next.runId!);
     expect(pairDouble(app, r.runId!).result).toBe("cancelled"); expect(children(next.runId!, "pair-second")).toEqual([]);
   });
   it("member second inherits identity and readable spaces; group channel remains filtered", async () => {
@@ -305,7 +305,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
     expect(calls.find(c => c.key === "member-double" && c.second && c.name === "read_source").result.isError).toBe(true);
     go("member-double"); await waitForRun(app, r.runId!);
     const group = createThread(app, { userId: "owner", channel: "lark", spaceId: "personal", settings: { group: true } }); threads.push(group.id);
-    const filtered = await receive(app, { conversationId: group.id, channel: "lark", text: "/pair 双答 项目 A 退款多久？" }); expect(filtered.runId).toBeNull();
+    const filtered = await receive(app, { userId: "owner", conversationId: group.id, channel: "lark", text: "/pair 双答 项目 A 退款多久？" }); expect(filtered.runId).toBeNull();
   });
   it("scout follows only the first answer and late notes enter the one merge", async () => {
     app.config.pairing.scout.enabled = true; app.config.pairing.check.enabled = true;

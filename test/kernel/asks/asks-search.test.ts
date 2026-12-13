@@ -30,10 +30,10 @@ describe("question vectors", () => {
     expect(await embedPendingAsks(app, 2)).toBe(2);
     expect(await embedPendingAsks(app, 2)).toBe(1);
     await embedPendingMemories(app);
-    const hits = await search(app, "点击没动静", { types: ["page", "memory"] });
+    const hits = await search(app, "点击没动静", { userId: "owner", types: ["page", "memory"] });
     expect(hits.map(h => h.id).sort()).toEqual([p.id, m.id].sort());
     expect(hits.every(h => h.matchedAsk === ask && h.via.includes("问法语义"))).toBe(true);
-    const lexical = await search(app, ask, { types: ["page", "memory"] });
+    const lexical = await search(app, ask, { userId: "owner", types: ["page", "memory"] });
     expect(lexical).toHaveLength(2);
     expect(lexical.every(h => h.matchedAsk === ask)).toBe(true);
     app.db.close();
@@ -47,7 +47,7 @@ describe("question vectors", () => {
     expect((await nearMemories(app, input)).map(h => [h.memory.id, h.score, h.matchedAsk])).toEqual([[m.id, 1, ask]]);
     await embedPendingMemories(app);
     expect((await nearMemories(app, input)).map(h => h.memory.id)).toEqual([m.id]);
-    expect(await lessonIdsForTask(app, { role: "assistant", spaceId: "personal", task: "点击没动静" })).toContain(m.id);
+    expect(await lessonIdsForTask(app, { userId: "owner", role: "assistant", spaceId: "personal", task: "点击没动静" })).toContain(m.id);
     const ownWins = await nearMemories(app, { ...input, text: "协议版本校验" });
     expect(ownWins[0].score).toBe(1);
     expect(ownWins[0].matchedAsk).toBeUndefined();
@@ -63,8 +63,8 @@ describe("question vectors", () => {
     remember(app, { spaceId: "personal", kind: "fact", content: "其他成员结论", asks: [ask], userId: "someone" });
     while (await embedPendingAsks(app)) {}
     expect(await nearMemories(app, { text: "点击没动静", spaces: ["personal"], threshold: 0.55, limit: 8, spec: null, userId: "owner", vettedLessons: true })).toEqual([]);
-    expect(await search(app, "点击没动静", { types: ["page", "memory"], spaces: [] })).toEqual([]);
-    expect((await search(app, "点击没动静", { types: ["memory"], spaces: ["personal"] })).every(h => h.spaceId === "personal")).toBe(true);
+    expect(await search(app, "点击没动静", { userId: "owner", types: ["page", "memory"], spaces: [] })).toEqual([]);
+    expect((await search(app, "点击没动静", { userId: "owner", types: ["memory"], spaces: ["personal"] })).every(h => h.spaceId === "personal")).toBe(true);
     app.db.close();
   });
 
@@ -81,8 +81,8 @@ describe("question vectors", () => {
     await embedPendingAsks(app);
     const next = supersede(app, m.id, { content: "新结论" });
     await embedPendingAsks(app);
-    expect((await search(app, "点击没动静", { types: ["memory"] })).map(h => h.id)).toEqual([next.id]);
-    expect((await search(app, "点击没动静", { types: ["memory"], includeHistory: true }))).toHaveLength(2);
+    expect((await search(app, "点击没动静", { userId: "owner", types: ["memory"] })).map(h => h.id)).toEqual([next.id]);
+    expect((await search(app, "点击没动静", { userId: "owner", types: ["memory"], includeHistory: true }))).toHaveLength(2);
     app.db.close();
   });
 
@@ -99,7 +99,7 @@ describe("question vectors", () => {
     // Production has no injected embedder; the disabled provider bypasses all encoding.
     resetEmbedder();
     expect(await embedPendingAsks(app)).toBe(0);
-    expect((await search(app, ask, { types: ["memory"] }))[0].matchedAsk).toBe(ask);
+    expect((await search(app, ask, { userId: "owner", types: ["memory"] }))[0].matchedAsk).toBe(ask);
     app.db.close();
   });
 
@@ -109,10 +109,10 @@ describe("question vectors", () => {
       writePage(app, "personal", `p${i}`, { meta: { title: `服务协议${i}` }, body: `校验版本${i}` }, { commit: false });
       remember(app, { spaceId: "personal", kind: "fact", subject: `服务协议${i}`, content: `校验版本${i}` });
     }
-    const before = await search(app, "服务协议 校验版本", { types: ["page", "memory"] });
+    const before = await search(app, "服务协议 校验版本", { userId: "owner", types: ["page", "memory"] });
     await embedPendingMemories(app);
     expect(await embedPendingAsks(app)).toBe(0);
-    expect(await search(app, "服务协议 校验版本", { types: ["page", "memory"] })).toEqual(before);
+    expect(await search(app, "服务协议 校验版本", { userId: "owner", types: ["page", "memory"] })).toEqual(before);
     // Original RRF used one page list and one memory list with identical rank weights.
     expect(before.map(h => h.score)).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4].map(rank => 1 / (61 + rank)));
     expect(before.some(h => "matchedAsk" in h)).toBe(false);

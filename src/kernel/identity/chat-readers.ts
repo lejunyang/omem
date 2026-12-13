@@ -41,12 +41,12 @@ export function openIdsOf(app: App, userId: string, email?: string | null) {
   return [...new Set(ids)];
 }
 
-function entry(app: App, userId: string): Entry | null {
+function entry(app: App, userId: string, fresh = false): Entry | null {
   if (userId === OWNER) return null;
   let byUser = cache.get(app);
   if (!byUser) cache.set(app, (byUser = new Map()));
   const hit = byUser.get(userId);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit;
+  if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit;
   const u = findUser(app, userId);
   const chats: Chats = new Map();
   const ids = u && !u.disabledAt && u.status === "active" ? openIdsOf(app, userId, u.email) : [];
@@ -64,8 +64,8 @@ function entry(app: App, userId: string): Entry | null {
 }
 
 /** The chats this person is in, each with where their history starts (null: all of it). */
-export function readerChats(app: App, userId: string): Chats {
-  return entry(app, userId)?.chats ?? new Map();
+export function readerChats(app: App, userId: string, opts?: { fresh?: boolean }): Chats {
+  return entry(app, userId, opts?.fresh)?.chats ?? new Map();
 }
 
 /** Forget what was worked out (tests; a sync or a new message changes it within the cache time anyway). */

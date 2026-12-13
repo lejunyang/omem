@@ -229,7 +229,7 @@ describe("members' work lines", async () => {
       sqlRun(app.db, "insert into item_stages(item_id,stage_id,state,since,updated_at) values(?,'ship','gated',?,?)", i.id, at, at);
     }
     const theirs = createAsk(app, { runId: null, conversationId: null, userId: "xw", question: "小王要回答的问题？" });
-    const owners = createAsk(app, { runId: null, conversationId: null, question: "本人要回答的问题？" });
+    const owners = createAsk(app, { userId: "owner", runId: null, conversationId: null, question: "本人要回答的问题？" });
     const p = (await get("xw", "/api/pending")) as { id: string; href: string }[];
     const ids = p.map((x) => x.id);
     expect(ids).toEqual(expect.arrayContaining([`ask:${theirs.id}`, `stage:${mine.id}:ship`]));

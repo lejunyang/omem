@@ -407,7 +407,7 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
     };
     const tool = (id: string, name: string, args: Record<string, unknown>) => {
       const turn = listRuns(app, { kind: "ask" }).find(r => r.parentId === ask.id && r.input.handoff)!;
-      return callTool({ app, runId: turn.id, role: "assistant", actor: "agent", spaceId: "personal", spaces: null, tools: null }, name, { run_id: id, ...args });
+      return callTool({ userId: "owner", app, runId: turn.id, role: "assistant", actor: "agent", spaceId: "personal", spaces: null, tools: null }, name, { run_id: id, ...args });
     };
     return { thread, ask, finish, tool };
   };
@@ -664,7 +664,7 @@ describe("a reused branch far behind origin", { timeout: 120000 }, () => {
       sql(app.db, "update runs set status = 'done' where id = ?", r2.id);
       recordCheckpoint(app, r.id, worktreesOf(app, r.id), r2.id, [], "第 2 轮");
       expect(worktreesOf(app, r.id)[0].diffBase).toBe(again);
-      const [whole] = await workPatches(app, r.id, worktreesOf(app, r.id), { from: 0 });
+      const [whole] = await workPatches(app, r.id, worktreesOf(app, r.id), { userId: "owner", from: 0 });
       expect(whole.patch).toContain("round = 1");
       expect(whole.patch).not.toContain("public-");
 

@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { ASK_WAIT_MAX } from "../../../kernel/tools/display.ts";
 import { space } from "../../../kernel/tools/scope.ts";
@@ -13,14 +12,14 @@ export function registerAskControlTools() {
     handler: async (ctx, a) => {
       const { getAsk, describeAnswer, waitForAnswer } = await import("../../../kernel/asks/asks.ts");
       const ask = getAsk(ctx.app, a.ask_id);
-      if (ask.userId !== (ctx.userId ?? OWNER) && ask.askedBy !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不是这次运行提的问题");
+      if (ask.userId !== ctx.userId && ask.askedBy !== ctx.userId) throw new HttpError(403, "不是这次运行提的问题");
       const { codeQuestionWork, codeRoundForQuestion } = await import("../code-questions.ts");
       const work = codeQuestionWork(ctx.app, ask.id);
       if (work) {
         const r = codeRoundForQuestion(ctx.app, ctx.runId);
         if (!r || (r.input.continueFrom ?? r.id) !== work) throw new HttpError(403, "这个提问不属于这次编码交办");
       }
-      const got = await waitForAnswer(ctx.app, ask.id, (a.wait_seconds ?? ASK_WAIT_MAX) * 1000, ctx.userId ?? OWNER);
+      const got = await waitForAnswer(ctx.app, ask.id, (a.wait_seconds ?? ASK_WAIT_MAX) * 1000, ctx.userId);
       return describeAnswer(got);
     },
   });
@@ -37,7 +36,7 @@ export function registerAskControlTools() {
     handler: async (ctx, a) => {
       const { conversationOfRun, getAsk, lapseAsk } = await import("../../../kernel/asks/asks.ts");
       const ask = getAsk(ctx.app, a.ask_id);
-      const me = ctx.userId ?? OWNER;
+      const me = ctx.userId;
       // Its own question, or one asked earlier in the conversation this run works in, of this person or on their behalf.
       const conversation = conversationOfRun(ctx.app, ctx.runId);
       const mine = ask.runId === ctx.runId || (!!conversation && ask.conversationId === conversation);

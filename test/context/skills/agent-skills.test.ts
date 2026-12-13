@@ -121,7 +121,7 @@ describe("taking over the agents' skill folders", () => {
     expect(hub.count).toBe(4);
     expect(hub.files["SKILL.md"]).toMatch(/## 日志\n\n- acme-logs/);
     expect(hub.files["SKILL.md"]).not.toContain("acme-cache");
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
     expect((await callTool(ctx, "read_skill", { name: "acme" })).text).toContain("## 数据库");
     expect((await callTool(ctx, "read_skill", { name: "acme-db" })).text).toContain("# acme-db");
     const out = (await callTool(ctx, "list_skills", {})).text;
@@ -151,7 +151,7 @@ describe("taking over the agents' skill folders", () => {
       }
       saveSkillGroups(app, state);
       createSpace(app, { id: "archive", name: "已归档" });
-      const ctx: ToolContext = { app, runId: null, actor: "agent", spaceId: "personal", spaces: ["personal"], tools: null, boardAccess: "read" };
+      const ctx: ToolContext = { userId: "owner", app, runId: null, actor: "agent", spaceId: "personal", spaces: ["personal"], tools: null, boardAccess: "read" };
       const read = () => callTool(ctx, "read_skill", { name: "guides", file: "purposes/01.md" });
       expect((await read()).text).toContain("guide-41");
       updateSpace(app, "archive", { settings: { skills: ["guide-41"] } });

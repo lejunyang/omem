@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { parseAiSpec, type AiSpec } from "../../kernel/agent/prompt/ai-spec.ts";
-import { canWrite, OWNER } from "../../core/users.ts";
+import { canWrite } from "../../core/users.ts";
 import { itemAccess } from "../../context/items/access.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { changeLongTask, followAiLabel, longTaskInThread, startLongTask, type LongTask } from "./long-tasks.ts";
@@ -26,7 +26,7 @@ export function longTaskText(app: App, task: LongTask) {
 }
 
 export async function supervisorCommand(app: App, thread: Thread, args: string, inb: Inbound) {
-  const userId = inb.userId ?? OWNER;
+  const userId = inb.userId;
   if (inb.asker || inb.speaker || thread.userId !== userId) return "请在自己的会话里使用 /跟进。";
   const current = longTaskInThread(app, thread.id);
   const spaceId = current?.spaceId ?? thread.spaceId;

@@ -64,7 +64,7 @@ describe("repositories under a business space", () => {
       expect(spacesWith(app, "u-wang", "space.read")).toEqual(expect.arrayContaining(["shop", "shop-web"]));
       expect(can(app, "u-wang", "space.read", "shop-web")).toBe(true);
       // list_spaces shows the repository under its business.
-      const ctx = { app, spaceId: "shop", runId: null, spaces: null, actor: "owner" } as unknown as ToolContext;
+      const ctx: ToolContext = { app, userId: "owner", spaceId: "shop", runId: null, spaces: null, tools: null, actor: "user" };
       const listed = (await callTool(ctx, "list_spaces", {})).text;
       expect(listed).toMatch(/- shop（示例商城[^\n]*\n(  [^\n]*\n)*  - shop-web（商城前端/);
     } finally { app.db.close(); }

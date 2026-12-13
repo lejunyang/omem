@@ -43,8 +43,8 @@ describe("search log", () => {
     expect(results[0]).toMatchObject({ space: "personal", score: 1, via: ["全文"] });
     expect(log(app).query).toHaveLength(500);
     upsertSource(app, { spaceId: "personal", kind: "doc", uri: "guide", title: "材料", text: "示例报销制度" });
-    const without = await search(app, "报销制度", { routes: { vector: false, plugins: false } });
-    const withLog = await searchRun.run("turn", () => search(app, "报销制度", { routes: { vector: false, plugins: false } }));
+    const without = await search(app, "报销制度", { userId: "owner", routes: { vector: false, plugins: false } });
+    const withLog = await searchRun.run("turn", () => search(app, "报销制度", { userId: "owner", routes: { vector: false, plugins: false } }));
     expect(withLog).toEqual(without);
     expect(all(app.db, "select * from search_log")).toHaveLength(1);
     const ctx = { app, runId: "turn", spaceId: "personal", userId: "owner", actor: "agent" as const, spaces: null, tools: null };
@@ -60,7 +60,7 @@ describe("search log", () => {
       begin(app, kind, kind);
       await searchRun.run(kind, () => callTool({ app, runId: kind, spaceId: "personal", userId: "owner", actor: "agent", spaces: null, tools: null }, "search", { query: "空查询" }));
     }
-    await search(app, "空查询");
+    await search(app, "空查询", { userId: "owner" });
     await callTool({ app, runId: null, spaceId: "personal", userId: "owner", actor: "agent", spaces: null, tools: null }, "search", { query: "空查询" });
     expect(all(app.db, "select * from search_log")).toEqual([]);
     for (const kind of ["ask", "front", "first-look", "guest", "lark-command"]) expect(isSearchAnswer(kind)).toBe(true);
@@ -135,7 +135,7 @@ describe("search log", () => {
     const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
     try {
       await writePage(app, "personal", "guide", { meta: { title: "报销制度", kind: "page" }, body: "报销制度：提交凭据。" });
-      const r = await receive(app, { channel: "web", chatId: "search", text: "查报销制度", mergeMs: 0 });
+      const r = await receive(app, { userId: "owner", channel: "web", chatId: "search", text: "查报销制度", mergeMs: 0 });
       const done = await waitForRun(app, r.runId!);
       expect(done.error).toBeNull();
       // Completion bookkeeping is in the worker's finally, immediately after done is published.

@@ -21,7 +21,7 @@ const app = testApp();
 afterAll(() => app.db.close());
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
-const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
 const read = async (args: Record<string, unknown>) => (await callTool(ctx, "read_source", args)).text;
 
 createSpace(app, { id: "shop", name: "示例商城", kind: "project" });

@@ -225,7 +225,7 @@ describe("answering in the meeting", () => {
     expect(w.task).toContain("需求评审");
     expect(w.task).toContain("meeting-assist");
     const { callTool } = await import("../../../../src/agents/tools.ts");
-    const ctx = { app, runId: w.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
+    const ctx = { userId: "owner", app, runId: w.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     const finding = { point: "退款现在是不是同步调银行", basis: "refund/service.ts 第 40 行起：先落库再投递消息队列，已经是异步的。", answer: "退款现在已经是异步的：先落库再发消息（refund/service.ts）。" };
     expect(JSON.stringify(await callTool(ctx, "meeting_suggest", finding))).toContain("第 1/2 条");
     const card = JSON.stringify(cards.at(-1));

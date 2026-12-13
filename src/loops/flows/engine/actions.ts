@@ -141,7 +141,7 @@ function callerNote(c: Caller, action: OwnerAction, question: StageControl["ques
   if (c.proxy) return `${c.name}代${c.proxy}${note.trim() ? `：${note.trim()}` : what}`;
   return note;
 }
-export function recordStage(app: App, itemId: string, stageId: string, note: string, refs: string[] = [], userId = "owner", expected?: { startedAt: string }) {
+export function recordStage(app: App, itemId: string, stageId: string, note: string, refs: string[] = [], userId: string, expected?: { startedAt: string }) {
   return serial(app, itemId, async () => {
     const caller = stageCaller(app, itemId, stageId, userId, "record", "只有事项本人能补录");
     const currentFlow = itemFlow(app, itemId);
@@ -177,7 +177,7 @@ export function ownerFeedback(app: App, f: ItemFlow, s: StageRow, note: string) 
   const wrong = stageTests(app, f.itemId, s.id, f.startedAt, s.round, s.control.runId).filter((t) => t.verdict === "wrong");
   return [note, wrong.length ? `本人标了不对的：\n${wrong.map((t) => `- ${t.name}${t.verdictNote ? `：${t.verdictNote}` : ""}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
 }
-export function ownerAction(app: App, itemId: string, stageId: string, action: OwnerAction, note = "", userId = "owner") {
+export function ownerAction(app: App, itemId: string, stageId: string, action: OwnerAction, note = "", userId: string) {
   return serial(app, itemId, async () => {
     const caller = stageCaller(app, itemId, stageId, userId, action);
     const question = itemFlow(app, itemId)?.definition.stages.some((d) => d.id === stageId) ? getStage(app, itemId, stageId).control.question : undefined;

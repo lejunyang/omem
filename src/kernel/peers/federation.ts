@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { createSpace, findSpace, getSpace, updateSpace } from "../../core/spaces.ts";
 import { HttpError, json, newId, now, slugify } from "../../core/util.ts";
-import { createApiToken, findUser, OWNER } from "../../core/users.ts";
+import { accessibleSpaces, createApiToken, findUser, OWNER } from "../../core/users.ts";
 import { invite, peerJson } from "./peers.ts";
 import { search, type SearchOptions } from "../../context/search/search.ts";
 import { deleteSource, sourceText, upsertSource } from "../../context/sources/store.ts";
@@ -52,10 +52,13 @@ export function setShares(app: App, userId: string, shares: { space: string; mod
   for (const s of shares) run(app.db, "insert into peer_shares(user_id,space_id,mode,kinds,created_at) values(?,?,?,?,?)", userId, s.space, s.mode ?? "query", JSON.stringify(s.kinds?.length ? s.kinds : DEFAULT_KINDS), now());
 }
 
-/** What this caller may see: the owner (one of their own devices) everything, a service account its grants. */
+/** What this caller may see: the owner (one of their own devices) their readable spaces, a service account its grants. */
 export function sharesFor(app: App, userId: string): Share[] {
-  if (userId === OWNER)
-    return all<{ id: string; name: string }>(app.db, "select id, name from spaces where kind not in ('worktree')").map((s) => ({ space: s.id, name: s.name, mode: "sync" as const, kinds: ["wiki", "memory", "source"] }));
+  if (userId === OWNER) {
+    const allowed = accessibleSpaces(app, userId);
+    return all<{ id: string; name: string }>(app.db, "select id, name from spaces where kind not in ('worktree')")
+      .filter(s => !allowed || allowed.includes(s.id)).map((s) => ({ space: s.id, name: s.name, mode: "sync" as const, kinds: ["wiki", "memory", "source"] }));
+  }
   const u = findUser(app, userId);
   if (!u || u.kind !== "service" || u.disabledAt) return [];
   return all<{ space_id: string; mode: string; kinds: string }>(app.db, "select space_id, mode, kinds from peer_shares where user_id = ?", userId).flatMap((r) => {

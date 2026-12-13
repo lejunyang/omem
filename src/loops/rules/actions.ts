@@ -225,7 +225,7 @@ async function runAction(app: App, rule: Rule, a: RuleAction, e: RuleEvent, reas
   switch (a.type) {
     case "notify": {
       const got = outputsOf(extra, 1500);
-      notify(app, { title: `规则「${rule.name}」`, body: `${eventSummary(e)}${reason ? `\n\n判断：${reason}` : ""}${got ? `\n\n前面的步骤拿到的：\n${got}` : ""}`, urgency: a.urgent ? "urgent" : "normal", link: `#/rules?id=${rule.id}` });
+      notify(app, { userId: ruleAccount(app, rule).userId, title: `规则「${rule.name}」`, body: `${eventSummary(e)}${reason ? `\n\n判断：${reason}` : ""}${got ? `\n\n前面的步骤拿到的：\n${got}` : ""}`, urgency: a.urgent ? "urgent" : "normal", link: `#/rules?id=${rule.id}` });
       return { action: "notify", ok: true, detail: "已通知本人" };
     }
     case "invite-bot": {

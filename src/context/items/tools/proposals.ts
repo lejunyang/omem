@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { requireItem, itemScope } from "../access.ts";
-import { OWNER, scopeFor } from "../../../core/users.ts";
+import { scopeFor } from "../../../core/users.ts";
 import { HttpError, now, newId } from "../../../core/util.ts";
 import { writeSpace, runThread, inScope } from "../../../kernel/tools/scope.ts";
 import { validateItemRefs } from "../work/evidence.ts";
@@ -21,13 +21,13 @@ import { manageSpaces } from "../../../kernel/tools/turn.ts";
  * writable. Settled by items/update-proposals.ts submitItemUpdate (the same again is not recorded twice).
  */
 export async function routeItemProgress(ctx: ToolContext, itemId: string, note: string, refs: string[]) {
-  const item = requireItem(ctx.app, itemId, ctx.userId ?? OWNER, "read");
-  const readable = itemScope(ctx.app, ctx.userId ?? OWNER, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
-  if ((readable && !readable.includes(item.spaceId)) || item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能发现该事项");
+  const item = requireItem(ctx.app, itemId, ctx.userId, "read");
+  const readable = itemScope(ctx.app, ctx.userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
+  if ((readable && !readable.includes(item.spaceId)) || item.userId !== ctx.userId) throw new HttpError(403, "不能发现该事项");
   writeSpace(ctx);
-  validateItemRefs(ctx.app, refs, ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
+  validateItemRefs(ctx.app, refs, ctx.userId, ctx.spaces, runThread(ctx));
   const { submitItemUpdate } = await import("../changes/update-proposals.ts");
-  return { item, ...submitItemUpdate(ctx.app, { itemId: item.id, userId: ctx.userId ?? OWNER, fromSpace: ctx.spaceId, runId: ctx.runId, note, refs }) };
+  return { item, ...submitItemUpdate(ctx.app, { itemId: item.id, userId: ctx.userId, fromSpace: ctx.spaceId, runId: ctx.runId, note, refs }) };
 }
 
 export function registerProposeItemUpdateTool() {
@@ -52,8 +52,8 @@ export function registerItemProposalTools() {
     description: "查看还没处理的跨空间事项进展提案，读来源后决定应用或驳回（本人事项的进展宿主会直接并入，这里通常只有成员的）。",
     schema: z.object({}),
     handler: (ctx) => {
-      const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
-      return JSON.stringify(all<{ item_id: string; from_space: string }>(ctx.app.db, "select * from item_update_proposals where user_id=? and status='pending' order by created_at", ctx.userId ?? OWNER).filter((p) => {
+      const readable = scopeFor(ctx.app, ctx.userId, ctx.spaces);
+      return JSON.stringify(all<{ item_id: string; from_space: string }>(ctx.app.db, "select * from item_update_proposals where user_id=? and status='pending' order by created_at", ctx.userId).filter((p) => {
         const item = getItem(ctx.app, p.item_id);
         return !readable || (readable.includes(item.spaceId) && readable.includes(p.from_space));
       }));
@@ -66,7 +66,7 @@ export function registerItemProposalTools() {
     write: true,
     schema: z.object({ proposal_id: z.string(), action: z.enum(["apply", "reject"]), reason: z.string().trim().min(1) }),
     handler: (ctx, a) => {
-      return resolveItemUpdate({ ...ctx, userId: ctx.userId ?? OWNER }, a);
+      return resolveItemUpdate(ctx, a);
     },
   });
 
@@ -85,7 +85,7 @@ export function registerItemProposalTools() {
       manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
       const from = getItem(ctx.app, a.from_item_id), to = getItem(ctx.app, a.to_item_id);
-      if (from.id === to.id || from.userId !== to.userId || from.userId !== (ctx.userId ?? OWNER)) throw new HttpError(400, "需要同一用户的两个不同事项");
+      if (from.id === to.id || from.userId !== to.userId || from.userId !== ctx.userId) throw new HttpError(400, "需要同一用户的两个不同事项");
       inScope(ctx, from.spaceId, "事项"); inScope(ctx, to.spaceId, "事项");
       validateItemRefs(ctx.app, a.source_refs, from.userId, ctx.spaces);
       if (JSON.stringify([...from.sourceRefs].sort()) !== JSON.stringify([...a.expected_source_refs].sort())) throw new HttpError(409, "事项来源已变化");
@@ -137,7 +137,7 @@ export function registerItemProposalTools() {
       if (!a.apply) return JSON.stringify({ preview: true, snapshot });
       const audit = newId("ir");
       tx(ctx.app.db, () => {
-        run(ctx.app.db, "insert into item_repairs(id,at,user_id,run_id,reason,snapshot) values(?,?,?,?,?,?)", audit, now(), ctx.userId ?? OWNER, ctx.runId, a.reason, JSON.stringify(snapshot));
+        run(ctx.app.db, "insert into item_repairs(id,at,user_id,run_id,reason,snapshot) values(?,?,?,?,?,?)", audit, now(), ctx.userId, ctx.runId, a.reason, JSON.stringify(snapshot));
         const remaining = from.sourceRefs.filter((r) => !removedSourceRefs.includes(r));
         run(ctx.app.db, "update items set source_refs=?, updated_at=? where id=?", JSON.stringify(remaining), now(), from.id);
         run(ctx.app.db, "update items set source_refs=?, updated_at=? where id=?", JSON.stringify([...new Set([...to.sourceRefs, ...a.source_refs])]), now(), to.id);

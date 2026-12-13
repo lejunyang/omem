@@ -53,7 +53,7 @@ describe("meetings the owner joins", () => {
     const stored = one<{ plan: string }>(app.db, "select plan from lark_meetings where meeting_id = 'sized'")!;
     expect(JSON.parse(stored.plan)).toMatchObject({ confirm: shouldAsk, confirmationReason: expect.stringContaining(shouldAsk ? "先发卡片" : "直接拉") });
     expect(listFirings(app, rule.id)[0].results[0].detail).toContain(shouldAsk ? "满足确认条件" : "不满足确认条件");
-    const preview = await testRule(app, rule);
+    const preview = await testRule(app, "owner", rule);
     expect(preview.matches).toHaveLength(1);
     expect(preview.matches[0]).toMatchObject({ sender: `在会 ${count} 人`, action: expect.stringContaining(shouldAsk ? "先发卡片" : "直接拉") });
     // Trying the rule never sends a card or joins a meeting.
@@ -79,7 +79,7 @@ describe("meetings the owner joins", () => {
     expect(calls).toEqual([]);
     expect(cards).toHaveLength(1);
     expect(JSON.stringify(cards[0])).toContain("在会人数未知");
-    const preview = await testRule(app, rule);
+    const preview = await testRule(app, "owner", rule);
     expect(preview.matches[0]).toMatchObject({ sender: "在会人数未知", action: expect.stringContaining("在会人数未知，先发卡片") });
     const e: RuleEvent = { key: "u", kind: "meeting", at: "", via: "test", meeting: { id: "unknown", title: "评审", participants: [], participantCount: null } };
     expect(await evaluate({ field: "meeting.participantCount", op: "lte", value: "29" }, eventReader(e))).toBe(false);
@@ -154,7 +154,7 @@ describe("meetings the owner joins", () => {
 
     // The owner leaves: the bot leaves too, the record is final, the agent writes a short summary for the owner.
     resetMeetingsForTests();
-    const held = notify(app, { title: "另一项工作已查完", urgency: "later" });
+    const held = notify(app, { userId: "owner", title: "另一项工作已查完", urgency: "later" });
     botEvents.push([{ event_id: "e4", activity_event_type: "participant_left", event_time: at(5), participant_left_items: [{ participant: { id: "ou_owner", name: "我" } }] }]);
     await tickMeetings(app);
     expect(calls.at(-1)).toMatchObject({ method: "POST", url: "/open-apis/vc/v1/bots/leave", data: { meeting_id: "m1" } });
@@ -362,7 +362,7 @@ describe("meetings started in a group", () => {
     expect(bot.joins()).toHaveLength(1);
     expect(all(app.db, "select meeting_id from lark_meetings")).toHaveLength(1);
     // Trying the rules: the group rule sees it, the owner's-meetings rule (no group) does too now that the owner is in.
-    expect((await testRule(app, groups)).matches[0].chat).toContain("项目 A 群");
+    expect((await testRule(app, "owner", groups)).matches[0].chat).toContain("项目 A 群");
   });
 
   it("without the id from the number: keyed by the number, asked on a card, and renamed once the bot's join says the id", async () => {
@@ -407,12 +407,12 @@ describe("held notifications after a meeting", () => {
       app.config.notify.laterTimes = ["09:30", "13:30"];
       // No rule/plan was needed to know the owner was in this meeting.
       await ownerJoinedMeeting(app, { id: "release", topic: "项目 A 讨论" });
-      const first = notify(app, { title: "资料已查完", urgency: "later" });
+      const first = notify(app, { userId: "owner", title: "资料已查完", urgency: "later" });
       expect(sent).toEqual([]);
       await meetingEnded(app, "release", why);
       expect(sent).toEqual([first.id]);
       expect(one(app.db, "select value from kv where key = 'notify_later_slot'")).toBeUndefined();
-      const next = notify(app, { title: "另一份资料已查完", urgency: "later" });
+      const next = notify(app, { userId: "owner", title: "另一份资料已查完", urgency: "later" });
       expect(releaseLater(app)).toBe(0);
       vi.setSystemTime(new Date(2026, 10, 15, 9, 30));
       expect(releaseLater(app)).toBe(1);

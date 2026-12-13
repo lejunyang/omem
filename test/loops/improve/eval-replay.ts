@@ -68,7 +68,7 @@ export function registerEvalReplay() {
     it("records the original answer's calls and collects it from the run", async () => {
       sourceId = oldSource(app, "plan.md", "同步约定", "每周四下午三点和小王同步项目 A 进度。");
       writeFileSync(planFile, plan([["oncall", "--team", "a"]], sourceId));
-      const { runId } = await ask(app, { text: "和小王什么时候同步" });
+      const { runId } = await ask(app, { userId: "owner", text: "和小王什么时候同步" });
       askRun = runId!;
       const original = await waitForRun(app, askRun);
       expect(original.status).toBe("done");
@@ -94,7 +94,7 @@ export function registerEvalReplay() {
     }, 60000);
 
     it("measures retrieval on the case's evidence without an agent", async () => {
-      const r = await evalRetrieval(app, { set: "default" });
+      const r = await evalRetrieval(app, { userId: "owner", set: "default" });
       expect(r).toMatchObject({ cases: 1, withoutEvidence: 0, recall10: 1, recall50: 1, mrr10: 1, ndcg10: 1 });
       expect(r.rows[0]).toMatchObject({ caseId, gold: 1, found10: 1, firstAt: 1, missed: [] });
       expect((await api<{ cases: number; recall10: number }>("POST", "/api/evals/retrieval", { set: "default", rerank: false })).recall10).toBe(1);
@@ -142,7 +142,7 @@ export function registerEvalReplay() {
       expect(cmp.tally).toEqual({ a: 0, b: 1, tie: 0, none: 0 });
       expect(cmp.rows[0]).toMatchObject({ better: "b", by: "pair", points: [{ id: 1, a: "partial", b: "met" }, { id: 2, a: "missed", b: "met" }] });
       // Read the other way round, the same case goes to the other side.
-      expect(compareConfigs(app, started.id, "B", "A").tally).toEqual({ a: 1, b: 0, tie: 0, none: 0 });
+      expect(compareConfigs(app, started.id, "B", "A", "owner").tally).toEqual({ a: 1, b: 0, tie: 0, none: 0 });
       await expect(api("GET", `/api/evals/runs/${started.id}/compare?a=A&b=A`)).rejects.toThrow(/400/);
     }, 180000);
 
@@ -205,7 +205,7 @@ export function registerEvalReplay() {
       expect(e.summary.drifted).toBe(1);
       expect(e.summary.configs.every((c) => c.scored === 0 && c.mean === null)).toBe(true);
       expect(listRuns(app, { parentId: started.runId })).toHaveLength(0);
-      expect(getCase(app, caseId).driftStreak).toBe(1);
+      expect(getCase(app, caseId, "owner").driftStreak).toBe(1);
       expect(ran()).toBe(before);
     }, 60000);
 
@@ -233,7 +233,7 @@ export function registerEvalReplay() {
       const runEval = async (configs: { label: string; note?: string }[]) => {
         const started = await api<{ id: string; runId: string }>("POST", "/api/evals/runs", { caseIds: [c.id], configs });
         expect((await waitForRun(app, started.runId)).status).toBe("done");
-        return { ...started, evaluation: getEval(app, started.id), children: listRuns(app, { parentId: started.runId }) };
+        return { ...started, evaluation: getEval(app, started.id, "owner"), children: listRuns(app, { parentId: started.runId }) };
       };
       const full = await runEval([{ label: "无参考" }]);
       expect(full.evaluation.rows[0].results.A).toMatchObject({ status: "done", turns: 3, resolvedAt: null, resolutionChecked: false });
@@ -251,7 +251,7 @@ export function registerEvalReplay() {
       expect(row.results.C).toMatchObject({ status: "done", turns: 3, resolvedAt: null, resolutionChecked: true });
       expect(row.pairs.find((p) => p.a === "A" && p.b === "B")).toMatchObject({ verdict: "b", agree: true });
       expect(rated.evaluation.summary?.configs.map((x) => [x.meanResolvedAt, x.resolutionRate, x.resolutionCases])).toEqual([[2, 1, 1], [1, 1, 1], [null, 0, 1]]);
-      expect(compareConfigs(app, rated.id, "A", "B")).toMatchObject({ a: { meanResolvedAt: 2, resolutionRate: 1 }, b: { meanResolvedAt: 1, resolutionRate: 1 }, rows: [{ a: { turns: 2, resolvedAt: 2 }, b: { turns: 1, resolvedAt: 1 } }] });
+      expect(compareConfigs(app, rated.id, "A", "B", "owner")).toMatchObject({ a: { meanResolvedAt: 2, resolutionRate: 1 }, b: { meanResolvedAt: 1, resolutionRate: 1 }, rows: [{ a: { turns: 2, resolvedAt: 2 }, b: { turns: 1, resolvedAt: 1 } }] });
       expect(rated.children.filter((r) => r.kind === "eval-arm").map((r) => [r.input.turn, r.input.asOf, r.input.baseRunId])).toEqual(expect.arrayContaining([[1, first.asOf, first.runId], [2, second.asOf, second.runId], [3, third.asOf, third.runId]]));
       expect(rated.children.filter((r) => r.kind === "eval-arm")).toHaveLength(6);
       expect(rated.children.filter((r) => r.input.mode === "resolution")).toHaveLength(6);
@@ -270,7 +270,7 @@ export function registerEvalReplay() {
       const second = pastAsk(app, "几点？", "十点。", { conv: first.conv, minutesAgo: 30 });
       const c = await api<Awaited<ReturnType<typeof collectCase>>>("POST", "/api/evals/cases", { runId: second.runId, reference: "已确认出库" });
       expect(c.original.resolvedAt).toBe(1);
-      const edited = await updateCase(app, c.id, { reference: "" });
+      const edited = await updateCase(app, c.id, { reference: "" }, "owner");
       expect(edited.original.resolvedAt).toBeUndefined();
     }, 30000);
 

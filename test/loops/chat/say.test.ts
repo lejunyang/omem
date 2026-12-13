@@ -21,11 +21,11 @@ const REMINDER = "【宿主提醒，不是本人说的】";
 
 async function waiting() {
   const app = testApp();
-  const turn = await receive(app, { channel: "say-test", chatId: "room", text: "核对项目 A", mergeMs: 0 });
+  const turn = await receive(app, { userId: "owner", channel: "say-test", chatId: "room", text: "核对项目 A", mergeMs: 0 });
   const runId = turn.runId!;
   run(app.db, "update runs set status = 'running', started_at = ? where id = ?", stamp(Date.now()), runId);
   setRunOutput(app, runId, { personalTurn: true });
-  const ctx: ToolContext = { app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
+  const ctx: ToolContext = { userId: "owner", app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
   const sent = vi.fn(async () => {});
   const unregister = registerThreadSender(turn.thread.channel, sent);
   const end = () => { unregister(); app.db.close(); };
@@ -154,7 +154,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
         patch: async (payload: typeof patches[number]) => { patches.push(payload); return { code: 0 }; },
       } },
     });
-    const turn = await receive(app, { channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
+    const turn = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
     const runId = turn.runId!;
     await expect.poll(() => replies.length, { timeout: 12_000 }).toBe(1);
     const messages = () => conversationMessages(app, turn.thread.id);
@@ -169,7 +169,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     // What it says next is appended to the same card: no second message.
     expect(getRun(app, runId).output.larkTurnCard).toBe("om_sent_1");
     setRunOutput(app, runId, { said: { count: 1, lastAt: stamp(Date.now() - 60_000) } });
-    expect((await callTool({ app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "say", { text: "记录里有 3 笔对不上。" })).text).toContain("已发中途消息");
+    expect((await callTool({ userId: "owner", app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "say", { text: "记录里有 3 笔对不上。" })).text).toContain("已发中途消息");
     expect(replies).toHaveLength(1);
     expect(patches).toHaveLength(1);
     expect(patches[0].path.message_id).toBe("om_sent_1");
@@ -178,7 +178,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     expect(conversationMessages(app, turn.thread.id).filter(m => (m.meta as { interim?: boolean }).interim).map(m => (m.meta as { larkMessageId?: string }).larkMessageId)).toEqual(["om_sent_1", "om_sent_1"]);
     expect(retryChannelReply(app, runId)).toBe(false);
     const later = stamp(Date.now() + 1000);
-    expect(coldContext(app, turn.thread, { ...interim, role: "user", createdAt: later }, [], true)).toContain("助理（中途消息）");
+    expect(coldContext(app, turn.thread, { ...interim, role: "user", createdAt: later }, [], true, "owner")).toContain("助理（中途消息）");
     // The session that said it is not told its own words again when nobody else spoke.
     expect(sinceLastTurn(app, turn.thread.id, "owner", { state: {}, lastUsedAt: stamp(Date.now() - 60_000) }, later)).toBe("");
     await expect.poll(() => runEvents(app, runId).some(e => e.type === "status" && (e.data as { text?: string }).text === `中途回复：${text.slice(0, 80)}`)).toBe(true);
@@ -192,7 +192,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     expect(getRun(app, runId).output.sayNudgedAt).toBeUndefined();
     writeFileSync(`${gate}.cmd`, "");
     await expect.poll(async () => { await nudgeLiveTurns(app); return getRun(app, runId).output.sayNudgedAt; }, { timeout: 5_000 }).toEqual(expect.any(String));
-    const ctx: ToolContext = { app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
+    const ctx: ToolContext = { userId: "owner", app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
     expect((await callTool(ctx, "list_spaces", {})).text).not.toContain(REMINDER);
 
     writeFileSync(gate, "");
@@ -242,11 +242,11 @@ it("a turn started from a card option speaks inside the conversation's topic, no
         patch: async (payload: typeof patches[number]) => { patches.push(payload); return { code: 0 }; },
       } },
     });
-    const first = await receive(app, { channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
+    const first = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
     expect((await waitForRun(app, first.runId!)).status).toBe("done");
     const before = replies.length;
     app.config.agents.profiles[0].env.FAKE_THREAD_SAY = "正在核对记录。";
-    const picked = await receive(app, { conversationId: first.thread.id, text: "按第一个建议做", fromAsk: true });
+    const picked = await receive(app, { userId: "owner", conversationId: first.thread.id, text: "按第一个建议做", fromAsk: true });
     await expect.poll(() => replies.length, { timeout: 12_000 }).toBe(before + 1);
     const card = replies[before];
     expect(card.data.reply_in_thread).toBe(true);

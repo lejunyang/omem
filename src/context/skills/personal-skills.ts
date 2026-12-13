@@ -1,11 +1,13 @@
 import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import YAML from "yaml";
+import { requireHostAccount } from "../../kernel/identity/space-jobs.ts";
+import { requirePerm } from "../../kernel/identity/permissions.ts";
 import { capabilityAccess, SKILLS_OWN } from "../../kernel/identity/capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { commitLibrary, fileHistory } from "../../core/git.ts";
-import { OWNER } from "../../core/users.ts";
+import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { HttpError, json, sha256 } from "../../core/util.ts";
 import { BROWSER_STEPS_FILE } from "../../adapters/remote/browser/browser-steps.ts";
 import { applyOverlay, listRoleStates, parseRoleText, roleOverrideText, roleSourceText } from "../../kernel/agent/prompt/builtin-roles.ts";
@@ -223,15 +225,19 @@ export function personalSkillLines(app: App, userId: string): string {
   return listPersonalSkills(app, userId).filter(s => !s.shadowed).map(s => `- ${s.name}：${s.description}`).join("\n");
 }
 
-export function takeBackSkill(app: App, name: string): PersonalSkill {
+/** Moving the whole directory may carry scripts. Both the team copy and
+ * the installation's private destination must be the caller's to manage. */
+export function takeBackSkill(app: App, name: string, userId: string): PersonalSkill {
+  requireHostAccount(app, userId);
+  requirePerm(app, userId, "agents.manage");
   checkId(name, "技能名称");
   const entry = checkedPath(app.libraryDir, ["_skills", name, ENTRY], "file");
   if (!lstatSync(entry, { throwIfNoEntry: false })) throw missing(name);
   splitFrontmatter(readFileSync(entry, "utf8"));
   const dir = dirname(entry);
-  const paths = skillParts(OWNER, name);
+  const paths = skillParts(userId, name);
   const target = join(app.libraryDir, ...paths);
-  const parent = personalSkillsDir(app, OWNER);
+  const parent = personalSkillsDir(app, userId);
   if (lstatSync(target, { throwIfNoEntry: false })) throw new HttpError(409, `本人已有名为 ${name} 的个人技能`);
 
   const mounted = listAgentSpecs(app, { includeDrafts: true }).filter(s => s.skills.includes(name)).map(s => `Agent 档案「${s.name}」`);
@@ -240,7 +246,12 @@ export function takeBackSkill(app: App, name: string): PersonalSkill {
     if (applyOverlay(meta.skills, role.overlay.skills).includes(name)) mounted.push(`内置角色「${role.name}」`);
   }
   const spaces = all<{ id: string; name: string; settings: string }>(app.db, "select id, name, settings from spaces order by id");
-  for (const s of spaces) if (spaceSkillNames(json(s.settings, {})).includes(name)) mounted.push(`空间「${s.name}」（${s.id}）`);
+  const allowed = accessibleSpaces(app, userId);
+  for (const s of spaces) {
+    if (!spaceSkillNames(json(s.settings, {})).includes(name)) continue;
+    if (allowed && !allowed.includes(s.id)) throw new HttpError(409, "还有不可见的空间在用这个技能，请先让空间主人解除挂载");
+    mounted.push(`空间「${s.name}」（${s.id}）`);
+  }
   if (mounted.length) throw new HttpError(409, `技能 ${name} 还挂在${mounted.join("、")}，请先解除挂载`);
 
   const [browser, steps] = BROWSER_STEPS_FILE.split("/");
@@ -274,5 +285,5 @@ export function takeBackSkill(app: App, name: string): PersonalSkill {
     changes.push("skill-groups.json");
   }
   commitLibrary(app.libraryDir, `user: take back skill ${name} as personal`, changes);
-  return readPersonalSkill(app, OWNER, name);
+  return readPersonalSkill(app, userId, name);
 }

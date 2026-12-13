@@ -35,7 +35,7 @@ export function closeDesktopExecutor(token: string) { sessions.get(token)?.close
 
 function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Start, lent: { source: string; path: string }[]): Session {
   const { app, commandSandbox: scope, browserProfilesRoot } = ctx;
-  const userId = ctx.userId ?? OWNER;
+  const userId = ctx.userId;
   const owner = userId === OWNER;
   const profiles = runBrowserProfilesRoot(app, userId, !!accountOf(scope!.profile));
   const state = join(mounts.home, ".ai-auto-desktop");

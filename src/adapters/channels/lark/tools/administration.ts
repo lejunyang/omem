@@ -113,7 +113,7 @@ export function registerLarkAdministrationTools() {
       spaces: z.array(z.object({ space: z.string().min(1), role: z.enum(["reader", "contributor", "editor", "manager"]).default("reader") })).max(20).optional().describe("给他们的空间和权限；不给就只登记，只有自己的个人空间"),
     }),
     handler: async (ctx, a) => {
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人能登记用户");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人能登记用户");
       // A colleague's words in the group do not add people or hand out spaces.
       const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
       const said = r?.kind === "ask" ? ((r.input.messageIds as string[] | undefined) ?? []) : [];

@@ -53,7 +53,7 @@ describe("declarative quota adapter", () => {
       expect(loadOf(app, profile)).toMatchObject({ loadPercent: 33, readAt: view.loadReadAt });
       expect(policyBackends(app, "owner").find(b => b.id === p.id)?.quota).toEqual(view);
       saveProbe(app, p.id, { at: new Date().toISOString(), agent: "fake", models: [], efforts: [] });
-      const listing = await callTool({ app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: p.id });
+      const listing = await callTool({ userId: "owner", app, actor: "agent", tools: new Set(["list_ai_backends"]), runId: null, spaceId: "personal", spaces: ["personal"] }, "list_ai_backends", { profile: p.id });
       expect(listing.isError, listing.text).toBe(false);
       const listed = JSON.parse(listing.text).backends.find((b: { id: string }) => b.id === p.id);
       expect(listed.quota).toMatchObject({ soft: true, loads: [{ model: "sample-pro", loadPercent: 33 }], loadReadAt: view.loadReadAt, loadStale: false });

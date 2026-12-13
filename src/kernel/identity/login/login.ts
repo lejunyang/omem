@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
-import { notify } from "../../asks/notify.ts";
+import { notify, notifyHost } from "../../asks/notify.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { HttpError, json, newId, now, sha256 } from "../../../core/util.ts";
 import { addMember, requireMembershipSpace, createUser, emailHolder, getUser, identitiesOf, identityOwner, linkIdentity, normalEmail, OWNER, setUserRole, updateUser, userName, type User } from "../../../core/users.ts";
@@ -170,11 +170,11 @@ export function claimByEmail(app: App, p: { channel: string; label: string }, wh
       p.channel,
     );
     if (rows.length === 1) {
-      notify(app, { title: "预建的账号已认领", body: `${who.name}（${email}）用${p.label}来了，已对应到账号 ${userName(app, rows[0].id)}（${rows[0].id}）。`, link: "#/settings?tab=members", urgency: "later" });
+      notifyHost(app, { title: "预建的账号已认领", body: `${who.name}（${email}）用${p.label}来了，已对应到账号 ${userName(app, rows[0].id)}（${rows[0].id}）。`, link: "#/settings?tab=members", urgency: "later" });
       return rows[0].id;
     }
     if (rows.length > 1) {
-      notify(app, { title: "邮箱对应了多个账号", body: `${who.name} 用${p.label}来了，邮箱 ${email} 在 ${rows.map((r) => r.id).join("、")} 上都有，没有自动对应：设置 → 成员 改掉重复的邮箱。`, link: "#/settings?tab=members", urgency: "normal" });
+      notifyHost(app, { title: "邮箱对应了多个账号", body: `${who.name} 用${p.label}来了，邮箱 ${email} 在 ${rows.map((r) => r.id).join("、")} 上都有，没有自动对应：设置 → 成员 改掉重复的邮箱。`, link: "#/settings?tab=members", urgency: "normal" });
       return null;
     }
   }
@@ -225,7 +225,7 @@ function login(app: App, p: LoginProvider, who: ProviderIdentity, inviteToken: s
     return u;
   });
   if (status === "pending")
-    notify(app, { title: "有人申请使用 omem", body: `${who.name}${who.email ? `（${who.email}）` : ""}用${p.label}登录，等你批准：设置 → 成员。`, link: "#/settings?tab=members", urgency: "normal" });
+    notifyHost(app, { title: "有人申请使用 omem", body: `${who.name}${who.email ? `（${who.email}）` : ""}用${p.label}登录，等你批准：设置 → 成员。`, link: "#/settings?tab=members", urgency: "normal" });
   return { kind: "session", userId: user.id, restricted: false, via: invite ? "invite" : p.id, returnTo, created: true };
 }
 
@@ -261,7 +261,7 @@ export function bearerLogin(app: App, p: { id: string; channel: string; label: s
     return u;
   });
   if (status === "pending")
-    notify(app, { title: "有人申请使用 omem", body: `${who.name}${who.email ? `（${who.email}）` : ""}用${p.label}从命令行来，等你批准：设置 → 成员。`, link: "#/settings?tab=members", urgency: "normal" });
+    notifyHost(app, { title: "有人申请使用 omem", body: `${who.name}${who.email ? `（${who.email}）` : ""}用${p.label}从命令行来，等你批准：设置 → 成员。`, link: "#/settings?tab=members", urgency: "normal" });
   userId = user.id;
   return userId;
 }

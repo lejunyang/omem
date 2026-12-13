@@ -51,7 +51,7 @@ export function spacesFor(ctx: ToolContext, requested?: string | null, all = fal
 }
 
 export function manageSpaces(ctx: ToolContext) {
-  const user = findUser(ctx.app, ctx.userId ?? OWNER);
+  const user = findUser(ctx.app, ctx.userId);
   if (!user || user.disabledAt || user.role !== "owner" || ctx.spaces !== null)
     throw new HttpError(403, "创建空间或关联服务器仓库仅限本人的主助手（需可访问所有空间）");
 }
@@ -62,9 +62,9 @@ export function turnLine(ctx: ToolContext, permission: "items.edit" | "items.ope
   const line = one<{ id: string; title: string; space_id: string; parent_id: string | null }>(ctx.app.db,
     `select i.id,i.title,i.space_id,i.parent_id from runs r join items i on i.id=json_extract(r.output,'$.turnContext.line.id')
       where r.id=? and r.kind='ask' and i.user_id=? and json_extract(r.output,'$.personalTurn')=1
-      and json_extract(r.output,'$.turnContext.item.via') in ('explicit','linked')`, ctx.runId, ctx.userId ?? OWNER);
+      and json_extract(r.output,'$.turnContext.item.via') in ('explicit','linked')`, ctx.runId, ctx.userId);
   const spaces = ctx.writable ?? ctx.spaces;
-  return line && (!spaces || spaces.includes(line.space_id)) && can(ctx.app, ctx.userId ?? OWNER, permission, line.space_id) ? line : undefined;
+  return line && (!spaces || spaces.includes(line.space_id)) && can(ctx.app, ctx.userId, permission, line.space_id) ? line : undefined;
 }
 
 /** The Feishu chat of the conversation this run belongs to, if it is one. */
@@ -94,7 +94,7 @@ export function ownerAskedThisTurn(ctx: ToolContext) {
  */
 export function ownTurn(ctx: ToolContext) {
   if (ctx.actor === "user" || ctx.approved || !ctx.runId || ownerAskedThisTurn(ctx)) return true;
-  const user = ctx.userId ?? OWNER;
+  const user = ctx.userId;
   if (user === OWNER) return false;
   const r = one<{ kind: string; input: string }>(ctx.app.db, "select kind, input from runs where id = ?", ctx.runId);
   if (!r || r.kind !== "ask") return false;

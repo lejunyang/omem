@@ -2,16 +2,17 @@ import { can, findRole } from "./permissions.ts";
 import type { Capability } from "./capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
-import { findSpace } from "../../core/spaces.ts";
-import { activeUser, findUser, listUsers, personalSpaceId, type User } from "../../core/users.ts";
+import { spaceHome } from "./context-ownership.ts";
+import { activeUser, findUser, listUsers, type User } from "../../core/users.ts";
 import { activeAssignment } from "./run-subjects.ts";
 
 /** The host resolves resource ids and owners. An agent cannot supply a list of approvers. */
 export type Decision =
-  | { action: "identity.use"; ownerId: string }
+  | { action: "identity.use" | "assistant.bind"; ownerId: string }
   | { action: "settings.ai.edit"; ownerId: string }
   | { action: "tool.approve"; ownerId: string; runId: string | null; grantId?: string }
   | { action: "code.delegate"; ownerId: string; spaces: string[]; limited?: { capability: Capability; repo: string } }
+  | { action: "flow.gate-override"; itemId: string }
   | { action: "space.manage"; spaceId: string }
   | { action: "agents.manage" | "settings.manage" | "users.manage" | "peers.manage" };
 
@@ -23,7 +24,9 @@ function person(user: User | null): user is User {
 export function decisionMakers(app: App, decision: Decision): string[] {
   if ("ownerId" in decision) {
     const id = decision.ownerId;
-    if (!person(findUser(app, id))) return [];
+    const user = findUser(app, id);
+    if (!person(user)) return [];
+    if (decision.action === "assistant.bind" && user.role === "observer") return [];
     if (decision.action === "settings.ai.edit" && (!can(app, id, "settings.ai.view") || !can(app, id, "settings.ai.edit"))) return [];
     if (decision.action === "tool.approve" && activeAssignment(decision.runId)?.grantId !== decision.grantId) return [];
     if (decision.action === "code.delegate") {
@@ -36,16 +39,21 @@ export function decisionMakers(app: App, decision: Decision): string[] {
     return [id];
   }
   const users = listUsers(app).filter(person);
+  if (decision.action === "flow.gate-override") {
+    // An instance-wide check can only be waived by its administrator, and only on a visible item.
+    const item = { kind: "item", id: decision.itemId } as const;
+    return users.filter(u => u.role === "owner" && can(app, u.id, "items.view", item) && can(app, u.id, "flows.operate", item)).map(u => u.id);
+  }
   if (decision.action === "space.manage") {
-    const space = findSpace(app, decision.spaceId);
-    if (!space || space.kind === "worktree") return [];
-    if (space.kind === "personal") return users.filter(u => personalSpaceId(u.id) === space.id).map(u => u.id);
+    const space = spaceHome(app, decision.spaceId);
+    if (!space) return [];
+    if (space.level === "personal") return users.some(u => u.id === space.userId) ? [space.userId] : [];
 
     // Use an explicit management role first. A global grant alone does not make someone the team's contact.
     const members = all<{ user_id: string; role: string }>(app.db,
-      "select user_id,role from space_members where space_id in (?,?)", space.id, space.parentId ?? space.id);
+      "select user_id,role from space_members where space_id in (?,?)", space.spaceId, space.parentId ?? space.spaceId);
     const managers = new Set(members.filter(m => m.role === "owner" || findRole(app, m.role)?.permissions.includes("space.manage")).map(m => m.user_id));
-    const allowed = users.filter(u => can(app, u.id, "space.manage", space.id));
+    const allowed = users.filter(u => can(app, u.id, "space.manage", space.spaceId));
     const local = allowed.filter(u => managers.has(u.id));
     return (local.length ? local : allowed).map(u => u.id);
   }

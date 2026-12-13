@@ -81,7 +81,7 @@ async function sessionRecall() {
   let ms = 0;
   for (const q of qs) {
     const t = performance.now();
-    const hits = await search(lib, q.question, { spaces: [spaceOf(q)], types: ["chunk"], limit: 50, perSource: 1 });
+    const hits = await search(lib, q.question, { userId: "owner", spaces: [spaceOf(q)], types: ["chunk"], limit: 50, perSource: 1 });
     ms += performance.now() - t;
     const ranked = hits.map((h) => sessionOf.get(h.sourceId!)).filter((x): x is string => !!x);
     const gold = new Set(q.answer_session_ids!.map(String));

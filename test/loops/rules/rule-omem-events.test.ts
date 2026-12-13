@@ -82,10 +82,10 @@ describe("omem 内部事件触发规则", () => {
     const b = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "交办：另一个", input: {} });
     setRunOutput(app, b.id, { discardedAt: new Date().toISOString() });
     setRunOutput(app, b.id, { reviewStage: "done", verdict: "approved", reviewLead: { round: 1, summary: "可以合" } });
-    const q = createAsk(app, { runId: null, question: "用哪个方案？", options: [{ label: "甲" }, { label: "乙" }] });
+    const q = createAsk(app, { userId: "owner", runId: null, question: "用哪个方案？", options: [{ label: "甲" }, { label: "乙" }] });
     run(app.db, "update asks set status='answered', choice=1 where id=?", q.id);
     app.emit({ type: "ask", id: q.id, status: "answered", conversationId: null });
-    const q2 = createAsk(app, { runId: null, question: "还要吗？" });
+    const q2 = createAsk(app, { userId: "owner", runId: null, question: "还要吗？" });
     run(app.db, "update asks set status='cancelled' where id=?", q2.id);
     app.emit({ type: "ask", id: q2.id, status: "cancelled", conversationId: null });
     await settle();

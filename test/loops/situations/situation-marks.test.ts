@@ -17,7 +17,7 @@ afterEach(() => setLarkClient(null));
 async function setup() {
   const app = testApp();
   app.config.lark.ownerOpenId = "ou_owner";
-  const c = saveContext(app, { kind: "situation", name: "项目 A", note: "调查", knobs: { instanceKey: "chat", reply: "shadow", batchMinutes: 0 } });
+  const c = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查", knobs: { instanceKey: "chat", reply: "shadow", batchMinutes: 0 } });
   await routeSituation(app, c, { key: "first", kind: "message", at: new Date().toISOString(), via: "test", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, message: { id: "first", type: "text", text: "问题", mentionsBot: false, mentionsOwner: false } }, "rule");
   const i = listSituations(app, "owner", { contextId: c.id })[0];
   const r = one<{ id: string }>(app.db, "select id from runs where lane=?", i.conversationId)!;

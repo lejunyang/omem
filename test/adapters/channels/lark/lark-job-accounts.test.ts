@@ -186,7 +186,7 @@ it("采集成员自己的附件时，解析器和后续整理都沿用该成员"
   const prepare = vi.spyOn(files, "prepareFileImport");
   expect(stored(job)).toEqual({ user_id: member, space_id: personal });
   await expect(handle(job)).resolves.toHaveProperty("sourceId");
-  expect(prepare.mock.calls[0][6]?.user).toBe(member);
+  expect(prepare.mock.calls[0][3]).toMatchObject({ user: member });
   expect(material()).toEqual({ space_id: personal });
   expect(original()).toContain("src:");
   expect(all(app.db, "select user_id,space_id from runs where kind='ingest'")).toEqual([{ user_id: member, space_id: personal }]);

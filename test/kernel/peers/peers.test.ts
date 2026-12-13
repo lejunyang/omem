@@ -37,9 +37,9 @@ describe("peers", () => {
     writeFileSync(join(server.filesDir, "fedcba9876543210.pdf"), "remote original");
 
     // relay can reach server; laptop can only reach relay.
-    await addPeer(relay, invite(server, { url: server.baseUrl! }).code);
-    await addPeer(laptop, invite(relay, { url: relay.baseUrl! }).code);
-    await addPeer(laptop, invite(server, { url: "http://unreachable.invalid" }).code, { via: "relay" });
+    await addPeer(relay, invite(server, { userId: "owner", url: server.baseUrl! }).code);
+    await addPeer(laptop, invite(relay, { userId: "owner", url: relay.baseUrl! }).code);
+    await addPeer(laptop, invite(server, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "relay" });
 
     // The address in use stops answering: the other known addresses are tried and the
     // working one is remembered, without pairing again.
@@ -124,9 +124,9 @@ describe("uploads through a middle node", () => {
     const server = await node("upserver");
     const relay = await node("uprelay");
     const laptop = await node("uplaptop");
-    await addPeer(relay, invite(server, { url: server.baseUrl! }).code);
-    await addPeer(laptop, invite(relay, { url: relay.baseUrl! }).code);
-    await addPeer(laptop, invite(server, { url: "http://unreachable.invalid" }).code, { via: "uprelay" });
+    await addPeer(relay, invite(server, { userId: "owner", url: server.baseUrl! }).code);
+    await addPeer(laptop, invite(relay, { userId: "owner", url: relay.baseUrl! }).code);
+    await addPeer(laptop, invite(server, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "uprelay" });
     const { peerFetch } = await import("../../../src/kernel/peers/peers.ts");
 
     // Every byte value, and a file name that is not ASCII: the middle node sent "{}" as JSON instead
@@ -184,7 +184,7 @@ describe("invite addresses", () => {
     expect(localUrls(b.app)).toEqual([]);
     b.app.config.host = "0.0.0.0";
     b.app.config.port = 4999;
-    const urls = decodeInvite(invite(b.app).code).urls;
+    const urls = decodeInvite(invite(b.app, { userId: "owner" }).code).urls;
     expect(urls.length).toBeGreaterThan(0);
     expect(urls.every((u) => u.endsWith(":4999"))).toBe(true);
   });

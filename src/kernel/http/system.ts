@@ -14,7 +14,7 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
   // The service's own health (core/health.ts): the owner's, like diag; the data page's 服务状态.
   server.get("/api/incidents", async (req) => {
     const { incidentQuery, listIncidents } = await import("../base/diagnostics/incidents.ts");
-    return listIncidents(app, q(incidentQuery, req.query));
+    return listIncidents(app, q(incidentQuery, req.query), who(req));
   });
   server.get("/api/health", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能看服务状态");

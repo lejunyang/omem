@@ -4,7 +4,9 @@ import { HttpError, now, truncate } from "../../../core/util.ts";
 import { isBuiltinRole, updateRoleMeta } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { findAgentSpec, findSkill, listSkills, saveAgentSpec, saveSkill, setSkillStatus, skillEditedByOwner, skillHeld, skillWriter } from "../../../kernel/agent/prompt/specs.ts";
 import { fileHistory } from "../../../core/git.ts";
-import { notify } from "../../../kernel/asks/notify.ts";
+import { canAccessRun, runAudience } from "../../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
+import { notifyHost } from "../../../kernel/asks/notify.ts";
 import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "../behavior-changes.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -111,7 +113,9 @@ export function adoptPendingReviewSkills(app: App) {
     `select p.id, p.target, p.title, coalesce(p.reason, '') reason, p.body, p.run_id, p.created_at from profile_proposals p
      where p.kind = 'skill' and p.status = 'pending' and exists (select 1 from runs r where r.id = p.run_id and r.kind = 'profile-review') order by p.created_at, p.id`);
   const groups = new Map<string, typeof rows>();
+  const { userId } = hostAccount(app), viewer = runAudience(app, userId);
   for (const p of rows) {
+    if (viewer && p.run_id && !canAccessRun(app, userId, p.run_id, "runs.view", viewer)) continue;
     const s = proposalContent.skill.safeParse(JSON.parse(p.body));
     if (s.success) groups.set(s.data.name, [...(groups.get(s.data.name) ?? []), p]);
   }
@@ -135,7 +139,7 @@ export function adoptPendingReviewSkills(app: App) {
     }
   }
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", ADOPTED_KEY, now());
-  if (done.length || left.length) notify(app, {
+  if (done.length || left.length) notifyHost(app, {
     title: done.length ? `复盘提的 ${done.length} 条技能改动已经生效` : `复盘提的 ${left.length} 条技能改动仍等你定`,
     body: [
       ...(done.length ? [`${done.length} 个技能按复盘的提议改了，已经在用：`, done.join("\n"), `复盘提的技能改动以后都这样直接生效、事后告诉你。哪条不对，${UNDO_DAYS} 天内在 Agent 页的「技能」里从“最近的改动”点开撤回。`] : []),
@@ -186,7 +190,7 @@ export function adoptDraftSkills(app: App) {
     }
   }
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", DRAFTS_KEY, now());
-  if (done.length || left.length) notify(app, {
+  if (done.length || left.length) notifyHost(app, {
     title: done.length ? `${done.length} 个技能草稿已经启用` : `${left.length} 个技能草稿没有自动启用`,
     body: [
       ...(done.length ? [`助手以前提炼的技能先当草稿，要等夜间回放两胜或你批准才用。现在改成保存后直接生效、事后告诉你，存量的 ${done.length} 个草稿这次一起启用了：`, some(done), `哪个不想要，${UNDO_DAYS} 天内在「进化」页撤回，之后也可以在技能页停用。`] : []),

@@ -7,7 +7,6 @@ import { flowItem, flowActor } from "../../context/items/tools/flow.ts";
 import { HttpError } from "../../core/util.ts";
 import { cloudPathHint, checkEvidencePaths } from "../../context/sources/tools/resolve.ts";
 import { flowRefs } from "../../loops/designs/tools/objects.ts";
-import { OWNER } from "../../core/users.ts";
 import { attachText, deleteArtifacts } from "../../kernel/agent/run/artifacts.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { one } from "../../core/db.ts";
@@ -40,7 +39,7 @@ export function registerStudyTools() {
     handler: async (ctx, a) => {
       const store = await import("../../loops/studies/store.ts");
       const item = flowItem(ctx, store.trial(ctx.app, a.trial).item_id, "write");
-      return (await import("../../loops/flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../../loops/studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId ?? OWNER));
+      return (await import("../../loops/flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../../loops/studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId));
     },
   });
 
@@ -92,7 +91,7 @@ export function registerStudyTools() {
         if (!a.reason?.trim()) throw new HttpError(400, "跟进判定发现要在 reason 写依据");
         a = { ...a, reason: `跟进判定：${a.reason.trim()}` };
       }
-      store.assertOwner(ctx.app, a.item, ctx.userId ?? OWNER);
+      store.assertOwner(ctx.app, a.item, ctx.userId);
       return (await import("../../loops/flows/engine.ts")).studyOperation(ctx.app, a.item, async () => store.reviseFinding(ctx.app, a));
     },
   });
@@ -107,9 +106,9 @@ export function registerStudyTools() {
         if (a.ai) {
           const scope = await import("../../loops/studies/scope.ts");
           const current = scope.studyScope(ctx.app, a.item).fixAI;
-          scope.putScope(ctx.app, a.item, { fixAI: { coder: a.ai.coder ?? current.coder, reviewer: a.ai.reviewer ?? current.reviewer } }, ctx.userId ?? OWNER);
+          scope.putScope(ctx.app, a.item, { fixAI: { coder: a.ai.coder ?? current.coder, reviewer: a.ai.reviewer ?? current.reviewer } }, ctx.userId);
         }
-        const n = q.queueFixes(ctx.app, a.item, a.findings, a.note, ctx.userId ?? OWNER);
+        const n = q.queueFixes(ctx.app, a.item, a.findings, a.note, ctx.userId);
         const started = await q.tickFixQueue(ctx.app, a.item);
         return `已交给改 ${n} 条，按顺序一次交办一条${started ? `；第一条的交办：${started.workId}` : "；前面还有在改的"}。`;
       });

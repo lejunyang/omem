@@ -151,8 +151,8 @@ export function workSnapshot(app: App, threadId: string, working: Run, reader: R
 }
 
 // Targets and message ids are bound to this invocation, never supplied by the agent.
-export function frontToolRun(ctx: { app: App; runId: string | null; userId?: string; role?: string }) {
-  if (ctx.role !== "front-desk" || !ctx.runId || runUser(ctx.app, ctx.runId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只有前台轮能用这个工具");
+export function frontToolRun(ctx: { app: App; runId: string | null; userId: string; role?: string }) {
+  if (ctx.role !== "front-desk" || !ctx.runId || runUser(ctx.app, ctx.runId) !== ctx.userId) throw new HttpError(403, "只有前台轮能用这个工具");
   const front = getRun(ctx.app, ctx.runId);
   if (front.kind !== "front" || front.status !== "running" || stopRequested(front.id)) throw new HttpError(409, "这次前台轮已不在运行");
   return front;

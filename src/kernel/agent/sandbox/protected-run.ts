@@ -58,7 +58,7 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
   if (!isAbsolute(cwd)) return "cwd 要写绝对路径。";
   try { if (!statSync(cwd).isDirectory()) return `cwd 不是目录：${cwd}`; } catch { return `cwd 不存在：${cwd}`; }
   const entry = ctx.via === "cloud-http" ? credentialCommand(command, a.args) : null;
-  const call = { command, argv: a.args, cwd, member: ctx.userId ?? OWNER, runId: ctx.runId };
+  const call = { command, argv: a.args, cwd, member: ctx.userId, runId: ctx.runId };
   const operation = entry ? await describeCall(app, entry, call) : null;
   if (ctx.via === "cloud-http" && (!entry || !(await credentialReadOnly(app, entry, { ...call, member: OWNER }, operation)).read))
     return `${[command, ...a.args.slice(0, 3)].join(" ")} 不是登记为只读的调用：云端运行经这个工具只能跑只读命令，没有执行。要写的操作交给本机的后端（run_agent），或在结果里写明该用哪条命令。`;

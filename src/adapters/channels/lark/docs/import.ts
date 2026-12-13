@@ -1,6 +1,6 @@
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../../core/db.ts";
-import { notify, notifyRecurring, recurringOf } from "../../../../kernel/asks/notify.ts";
+import { notifyHost, notifyHostRecurring, recurringOf } from "../../../../kernel/asks/notify.ts";
 import { json, now, truncate } from "../../../../core/util.ts";
 import { accessibleSpaces, activeUser, findUser, OWNER } from "../../../../core/users.ts";
 import { usableFeatures } from "../../../../kernel/identity/connections/connections.ts";
@@ -383,7 +383,7 @@ export function tellUnreadable(app: App, title: string, url: string | null, docs
   const line = (f: Missing) => `- ${docLine(f, title)}`;
   const body = [...groups].map(([why, list]) => `${groups.size > 1 ? `**${why}**（${list.length} 篇）：` : `${why}：`}\n${list.map(line).join("\n")}`).join("\n\n");
   const apply = groups.has(DENIED) ? "如需阅读，可打开对应的飞书链接申请权限。" : "";
-  notify(app, {
+  notifyHost(app, {
     title: `${title}：链接的飞书文档中有 ${docs.length} 篇读不到`,
     body: `${body}${docs.length > shown.length ? `\n- ……另有 ${docs.length - shown.length} 篇` : ""}\n\n${apply}${retryNote(app)}`,
     link: url,
@@ -419,12 +419,13 @@ function tellDenied(app: App, fresh: Missing[]) {
       ...(list.length > DENIED_LISTED ? [`- ……另有 ${list.length - DENIED_LISTED} 篇`] : []),
     ].join("\n"),
   };
-  notifyRecurring(app, DENIED_CAUSE, { ...text, urgency: "later", since }, { hours: 24, again: () => text });
+  notifyHostRecurring(app, DENIED_CAUSE, { ...text, urgency: "later", since }, { hours: 24, again: () => text });
 }
 
 export function canReadAs(app: App, reader: string, spaceId: string) {
+  if (accessibleSpaces(app, reader)?.includes(spaceId) === false) return false;
   if (reader === OWNER) return true;
-  if (!activeUser(findUser(app, reader)) || accessibleSpaces(app, reader)?.includes(spaceId) === false) return false;
+  if (!activeUser(findUser(app, reader))) return false;
   const connection = findConnection(app, reader, "lark");
   return connection?.status === "active" && usableFeatures(app, connection).includes("docs");
 }

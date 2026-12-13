@@ -3,14 +3,17 @@ import { resolve, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import { summarize, type Inventory } from "../owner-inventory.ts";
-import { applyReviews, historicalReviews, ownerSites, snapshot, type Review } from "./identity-reviews.ts";
+import { applyReviews, frozenSites, historicalReviews, ownerSites, snapshot, type Review } from "./identity-reviews.ts";
+import { subjectRules, subjectSnapshot } from "./identity-subjects.ts";
 import { scanImplicit, type Finding, type Location, type RunSite } from "./implicit-identity.ts";
+
+type ReviewBatch = { snapshot: string; reviews: Review[] };
 
 export type Report = {
   files: number;
   runs: RunSite[];
   findings: Finding[];
-  reviewed?: { snapshot: string; reviews: Review[]; inventory: Inventory };
+  reviewed?: ReviewBatch & { subjects: ReviewBatch; inventory: Inventory };
 };
 
 export function collectIdentities(root: string, implicitOnly = false): Report {
@@ -35,7 +38,11 @@ export function collectIdentities(root: string, implicitOnly = false): Report {
   if (!implicitOnly) {
     const { previous, rules } = historicalReviews(root);
     const reviews = applyReviews(previous, current, rules);
-    report.reviewed = { snapshot, reviews, inventory: summarize(current.map(s => s.entry), files.length) };
+    const subjects = {
+      snapshot: subjectSnapshot,
+      reviews: applyReviews(frozenSites(root, subjectSnapshot, subjectRules), current, subjectRules),
+    };
+    report.reviewed = { snapshot, reviews, subjects, inventory: summarize(current.map(s => s.entry), files.length) };
   }
   return report;
 }
@@ -45,7 +52,7 @@ const cell = (s?: string) => s?.replaceAll("|", "\\|") ?? "—";
 const runLabels = { missing: "未指定", parent: "只给父运行", dynamic: "待追参数", user: "有用户字段" };
 const types: Record<Finding["type"], string> = {
   personal: "personal 值", "personal-kind": "personal 种类", "personal-type": "personal 类型",
-  "kernel-default": "内核缺省用户", "owner-default": "owner 缺省值", "owner-user": "直接指定 owner", isOwner: "isOwner 调用",
+  "kernel-default": "内核缺省用户", "parameter-default": "模块缺省用户", "caller-default": "调用者回退到本人", "owner-default": "owner 缺省值", "owner-user": "直接指定 owner", isOwner: "isOwner 调用",
   ownerOnly: "ownerOnly 调用", callback: "作为回调传递", "sql-owner": "SQL 中的 owner", "sql-personal": "SQL 中的 personal",
 };
 
@@ -79,15 +86,19 @@ export function markdown(report: Report) {
     for (const [key, count] of groups) lines.push(`| ${key} | ${count} |`);
   }
   if (reviewed) {
-    const { reviews, inventory } = reviewed;
-    const count = (s: Review["status"]) => reviews.filter(r => r.status === s).length;
-    lines.push("", "## 第 0 期人工复核", "",
-      `共 ${reviews.length} 处。原位 ${count("unchanged")}，换位置 ${count("moved")}，没有匹配 ${count("missing")}，多义 ${count("ambiguous")}，保留缺省或符号分类 ${count("protected")}。`,
-      "", "| 当前 OWNER 分类 | 处数 |", "| --- | ---: |",
+    const { subjects, inventory } = reviewed;
+    for (const [phase, batch] of [[0, reviewed], [3, subjects]] as const) {
+      const { reviews } = batch;
+      const count = (s: Review["status"]) => reviews.filter(r => r.status === s).length;
+      lines.push("", `## 第 ${phase} 期人工复核`, "",
+        `快照 ${batch.snapshot.slice(0, 9)} 共 ${reviews.length} 处。原位 ${count("unchanged")}，换位置 ${count("moved")}，没有匹配 ${count("missing")}，多义 ${count("ambiguous")}，保留缺省或符号分类 ${count("protected")}。`);
+      const unused = reviews.filter(r => !["unchanged", "moved"].includes(r.status));
+      if (unused.length) lines.push("", "本批未沿用的结论按快照位置列出。", "",
+        ...unused.map(r => `- ${where(r.before)} · ${r.status}`));
+    }
+    lines.push("", "## 当前 OWNER 分类", "", "| 用途 | 处数 |", "| --- | ---: |",
       ...Object.entries(inventory.counts).map(([kind, counts]) => `| ${kind} | ${counts.references} |`),
-      "", "未沿用的旧结论按快照位置列出，当前行按语法重新归类。", "",
-      ...reviews.filter(r => !["unchanged", "moved"].includes(r.status)).map(r => `- ${where(r.before)} · ${r.status}`),
-    );
+      "", `权限判断里有 ${inventory.gates.admin} 处实例管理、${inventory.gates.decision} 处决定权、${inventory.gates.pending} 处待复核。`);
   }
   lines.push("", "各处线索和调用定义见 JSON 的 findings。SQL 值无法和原文逐个对上时，位置指向字符串开头。");
   return lines.join("\n") + "\n";

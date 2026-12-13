@@ -6,8 +6,9 @@ import type { FastifyRequest } from "fastify";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
+import { personalSpaceId } from "../../core/users.ts";
 import { aliasTarget } from "../../context/sources/links/duplicates.ts";
-import { can, canAccessRun, runAudience, canReadRun, isOwner, requirePerm } from "./permissions.ts";
+import { can, canAccessRun, runAudience, canReadRun, isOwner, requirePerm, resourceSpace } from "./permissions.ts";
 import { requireReadable, sourceReadable } from "./visibility.ts";
 import { readerAccessNow } from "./chat-readers.ts";
 import { holdsStage } from "../../loops/flows/people.ts";
@@ -252,7 +253,9 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // Skill groups and the agents' own skill folders (agents/agent-skills.ts): the owner's machine.
   "PUT /api/skill-groups": "owner", "PUT /api/skill-groups/:id": "owner",
   // 进化 (agents/evolution.ts): what changed how the assistant works, with the owner's 撤回 / 采纳 / 不要.
-  "GET /api/evolution": "owner", "GET /api/evolution/:id": "owner", "POST /api/evolution/:id/:action": "owner",
+  "GET /api/evolution": "owner", "GET /api/evolution/:id": "owner",
+  // The action handler admits only the named reviewers of a shared skill, or the holder of the private feed.
+  "POST /api/evolution/:id/:action": "self",
   // 评测集 (src/evals): the owner's cases, their frozen material, evaluations and the retrieval measure.
   "GET /api/evals/status": "owner", "GET /api/evals/options": "owner", "GET /api/evals/cases": "owner", "POST /api/evals/cases": "owner", "GET /api/evals/cases/preview": "owner", "GET /api/evals/cases/:id": "owner", "GET /api/evals/cases/:id/frozen": "owner",
   "PATCH /api/evals/cases/:id": "owner", "DELETE /api/evals/cases/:id": "owner", "GET /api/evals/runs": "owner", "POST /api/evals/runs": "owner", "GET /api/evals/runs/:id": "owner",
@@ -334,6 +337,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/replays": cap("settings.assistant.view"),
   "PUT /api/schedules/:id": cap("settings.assistant.edit"),
   "GET /api/lark/bot-check": cap("settings.channels.view"),
+  "POST /api/lark/bot-check/:ref/scan": "self",
   "GET /api/lark/captured": cap("settings.knowledge.view"),
   "GET /api/lark/wiki-crawls": cap("settings.knowledge.view"),
   "GET /api/search/providers": cap("settings.knowledge.view"),
@@ -493,13 +497,13 @@ async function locate(app: App, req: FastifyRequest, at: string): Promise<string
   const value = bag?.[key];
   if (typeof value !== "string" || !value) return null;
   if (!through) return value;
-  if (through === "src") return one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", aliasTarget(app, value) ?? value)?.space_id ?? null;
-  if (through === "mem") return one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", value)?.space_id ?? null;
+  if (through === "src") return resourceSpace(app, "source", aliasTarget(app, value) ?? value) ?? null;
+  if (through === "mem") return resourceSpace(app, "memory", value) ?? null;
   const lookup = moduleLookups.get(routeKey(req));
   if (lookup) return lookup(app, through, value);
   if (through === "metric") return one<{space_id:string}>(app.db,"select space_id from metrics where id=? or name=? order by created_at limit 1",value,value)?.space_id ?? null;
-  const table = { req: "req_nodes", design: "designs", item: "items" }[through as "req" | "design" | "item"];
-  if (table) return one<{ space_id: string }>(app.db, `select space_id from ${table} where id=?`, value)?.space_id ?? null;
+  if (through === "item" || through === "design" || through === "req")
+    return resourceSpace(app, through === "req" ? "requirement" : through, value) ?? null;
   if (through === "note") return one<{ space_id: string }>(app.db, "select s.space_id from source_notes n join sources s on s.id = n.source_id where n.id = ?", Number(value))?.space_id ?? null;
   return null;
 }
@@ -513,7 +517,7 @@ export function requestReviewAudience(app: App, req: FastifyRequest, userId: str
 export const routeKey = (req: FastifyRequest) => `${req.method} ${req.routeOptions.url ?? req.url.split("?")[0]}`;
 
 /**
- * Throws when this user may not use this route. The owner may use every one. A source a route names
+ * Throws when this user may not use this route. A source a route names
  * must also be one this person may read (restricted ones, Feishu access: src/kernel/identity/visibility.ts).
  */
 export function requireAskAccess(app: App, userId: string, id: string) {
@@ -531,8 +535,24 @@ export function requireAskAccess(app: App, userId: string, id: string) {
 }
 
 export async function checkRoute(app: App, req: FastifyRequest, userId: string) {
-  if (isOwner(app, userId)) return;
+  const owner = isOwner(app, userId);
+  if (owner && app.config.members.ownerSeesPersonal) return;
   const rule = ROUTE_RULES[routeKey(req)] ?? ROUTE_RULES[`* ${req.routeOptions.url}`];
+  if (owner) {
+    // Global administration still works. Even owner-only routes can name one space or run.
+    const url = req.routeOptions.url ?? "";
+    const { id } = (req.params ?? {}) as { id?: string };
+    if (id && /^\/api\/runs\/:id(?:\/|$)/.test(url) && !canReadRun(app, userId, id)) throw new HttpError(404, "运行不存在");
+    if (id && /^\/api\/spaces\/:id(?:\/|$)/.test(url) && !can(app, userId, "space.read", id)) throw new HttpError(404, "空间不存在");
+    if (!rule || typeof rule === "string" || "member" in rule || "g" in rule) {
+      // Global routes such as archive preview and bulk edits can still target a space.
+      for (const bag of [req.params, req.query, req.body] as ({ space?: unknown; spaceId?: unknown } | null)[]) {
+        for (const value of [bag?.space, bag?.spaceId])
+          if (typeof value === "string" && value && !can(app, userId, "space.read", value)) throw new HttpError(403, "没有这个空间的权限");
+      }
+      return;
+    }
+  }
   if (!rule) throw new HttpError(403, "这个接口只对 omem 的主人开放");
   if (rule === "handler") return; // The handler checks individual settings keys or the live session grant.
   if (rule === "self" && !["GET", "HEAD", "OPTIONS"].includes(req.method) && one<{ role: string }>(app.db, "select role from users where id=?", userId)?.role === "observer") {
@@ -565,7 +585,7 @@ export async function checkRoute(app: App, req: FastifyRequest, userId: string) 
     if (!canAccessRun(app, userId, id, rule.cap, audience)) throw new HttpError(rule.cap === "runs.operate" ? 403 : 404, "没有这次运行的权限");
     return;
   }
-  if ("cap" in rule && rule.at === "item-new") return requirePerm(app, userId, "items.edit", (req.body as { space?: string })?.space ?? `personal-${userId}`);
+  if ("cap" in rule && rule.at === "item-new") return requirePerm(app, userId, "items.edit", (req.body as { space?: string })?.space ?? personalSpaceId(userId));
   // The handler checks every requested change and the item's ownership together.
   if ("cap" in rule && rule.at === "item-update") return;
   if ("cap" in rule && rule.at === "item:p.id" && rule.cap.startsWith("items.")) {
@@ -574,11 +594,13 @@ export async function checkRoute(app: App, req: FastifyRequest, userId: string) 
   }
   // The person a flow stage is handed to: theirs to answer without operating the item's flow; the engine
   // decides which of done / confirm / hold / 补录 is theirs (loops/flows/engine.ts stageCaller).
-  if ("cap" in rule && rule.assignee) {
+  if (!owner && "cap" in rule && rule.assignee) {
     const { id, stage } = req.params as { id?: string; stage?: string };
     if (id && stage && holdsStage(app, id, stage, userId, routeKey(req).endsWith("/record"))) return;
   }
   const space = await locate(app, req, rule.at);
+  // Some owner views accept an omitted space. Their handlers filter the entire list.
+  if (owner && !space && !rule.at.includes(":")) return;
   // Metadata writes hide inaccessible targets just like their detail reads.
   if ("s" in rule && rule.visible && (!space || !can(app, userId, rule.visible, space))) throw new HttpError(404, "要找的内容不存在");
   if ("cap" in rule && rule.cap === "flows.view" && rule.at === "item:p.id") {

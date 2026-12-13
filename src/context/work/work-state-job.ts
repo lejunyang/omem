@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
 import { hostAccount, requireHostJob } from "../../kernel/identity/space-jobs.ts";
-import { personalContextSpaces } from "../../kernel/identity/personal-context.ts";
+import { personalContextSpaces } from "../../kernel/identity/context-ownership.ts";
 import { listItems } from "../items/store.ts";
 import { messageText } from "../../adapters/channels/lark/messages/lark-messages.ts";
 import { pageExists, readPage } from "../wiki/store.ts";
@@ -247,7 +247,7 @@ const CHATS_TO_PROFILE = 6;
  * first, then those 整理 wrote most about lately (a chat with new messages gets it from its next
  * 整理; one that went quiet only from here). Each with the last findings to judge by.
  */
-export function chatsToProfile(app: App, facts: WorkFacts, limit = CHATS_TO_PROFILE) {
+export function chatsToProfile(app: App, facts: WorkFacts, userId: string, limit = CHATS_TO_PROFILE) {
   const since = new Date(Date.now() - 30 * DAY).toISOString();
   const busy = all<{ chat_id: string }>(app.db,
     "select chat_id from source_findings where chat_id is not null and superseded_at is null and retracted = 0 and created_at > ? group by chat_id order by count(*) desc limit 60", since).map((r) => r.chat_id);
@@ -255,7 +255,7 @@ export function chatsToProfile(app: App, facts: WorkFacts, limit = CHATS_TO_PROF
   for (const chatId of new Set([...facts.chats.filter((c) => c.kind !== "p2p" && c.kind !== "bot" && c.kind !== "own-bot").map((c) => c.chatId), ...busy])) {
     if (out.length >= limit) break;
     if (/^(p2p|bot|own-bot)$/.test(chatKind(app, chatId))) continue;
-    const have = new Set<string>(chatProfile(app, chatId).facts.map((f) => f.aspect));
+    const have = new Set<string>(chatProfile(app, chatId, userId).facts.map((f) => f.aspect));
     const missing = ["purpose", "kind"].filter((a) => !have.has(a));
     if (!missing.length) continue;
     const findings = all<{ kind: string; summary: string; refs: string }>(app.db,
@@ -274,7 +274,7 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[],
   const mine = page ? sectionOf(page.body, OWNER_SECTION) : null;
   const ownerSubject = owner.id ? `person:${personKey(app, owner.id)}` : null;
   const ownerFacts = ownerSubject ? profileFacts(app, userId, ownerSubject).map(factLine) : [];
-  const chats = chatsToProfile(app, facts);
+  const chats = chatsToProfile(app, facts, userId);
   return [
     `# 整理本人的工作近况（${localDay(app, Date.now())}）`,
     "",

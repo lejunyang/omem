@@ -5,7 +5,7 @@ import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { getSource, sourceText } from "../store.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { findSpace } from "../../../core/spaces.ts";
-import { userName, OWNER, scopeFor } from "../../../core/users.ts";
+import { userName, scopeFor } from "../../../core/users.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { isPrivateChat, sourceRoute, prepareArchive, moveSource, ARCHIVE_FIELDS, archiveRuleSchema } from "../intake/archive.ts";
 import { run } from "../../../core/db.ts";
@@ -63,7 +63,7 @@ export function registerArchiveTools() {
       const byAccess = !kept && !!member && homing.memberHomingByAccess(ctx.app, member);
       // Which run judged it: a 整理 reading it, or the 归属判断 run (sources/homing.ts homingOverview; a restarted 整理 knows what it filed).
       const by = { judgedIn: reading ? "ingest" : "archive", run: ctx.runId };
-      const detail = kept ? by : { ...(archiveEvidence(ctx.app, s.id) as Record<string, unknown>), ...(member ? { member } : {}), ...(byAccess ? { byAccess: true } : {}), ...by };
+      const detail = kept ? by : { ...(archiveEvidence(ctx.app, s.id, { userId: ctx.userId, scope: ctx.spaces }) as Record<string, unknown>), ...(member ? { member } : {}), ...(byAccess ? { byAccess: true } : {}), ...by };
       moveSource(ctx.app, s.id, target, a.reason, kept ? "fallback" : "ai", undefined, a.hash, detail);
       if (byAccess) run(ctx.app.db, "update sources set visibility = 'lark-access' where id = ? and visibility = 'space'", s.id);
       // Who brought it in keeps being counted among those who have seen it.
@@ -98,7 +98,7 @@ function fileInto(ctx: ToolContext, requested: string) {
   const sp = findSpace(ctx.app, requested);
   if (!sp) throw new HttpError(400, `没有空间 ${requested}；用 list_spaces 查看`);
   if (sp.kind === "worktree") throw new HttpError(400, "不能归档到临时工作区");
-  const user = ctx.userId ?? OWNER;
+  const user = ctx.userId;
   const reach = scopeFor(ctx.app, user, null);
   if ((reach && !reach.includes(sp.id)) || !can(ctx.app, user, "sources.edit", sp.id)) throw new HttpError(403, `不能把材料放进空间 ${sp.id}`);
   return sp.id;

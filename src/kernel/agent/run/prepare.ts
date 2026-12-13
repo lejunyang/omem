@@ -4,6 +4,7 @@ import { commandLoginNote } from "../credentials/credential-execution.ts";
 import { commandDeclarations, credentialMethods, protectedCommandLabels } from "../credentials/credential-registry.ts";
 import { sceneWords, toolSections, type InstructionScene } from "../prompt/instruction-sections.ts";
 import { spacesWithCapability } from "../../identity/capabilities.ts";
+import { can } from "../../identity/permissions.ts";
 import { meshNote } from "../../peers/mesh.ts";
 import { REVIEW_TOOLS } from "../../../loops/coding/review/review.ts";
 import { acquireSandboxTmp } from "../sandbox/sandbox-tmp.ts";
@@ -206,6 +207,12 @@ export function prepareRun(
 ): PreparedRun {
   const userId = input.userId ?? runUser(app, input.runId);
   const spec = "spec" in input.actor ? input.actor.spec : null;
+  // A queued run can lose its working space before it starts. Check before
+  // choosing an account, loading its guide or mounting the working directory.
+  const spaceId = spec?.space && !input.spaceId ? spec.space : input.spaceId;
+  const space = findSpace(app, spaceId);
+  if (!space || (space.kind === "personal" && !can(app, userId, "space.read", space.id)))
+    throw new HttpError(404, `空间不存在：${spaceId}`);
   // An evaluation arm comparing versions of a role's instructions runs on the text it was given.
   const role = spec ? null : input.replay?.roleText ? roleFromText((input.actor as { role: RoleName }).role, input.replay.roleText, app) : loadRole((input.actor as { role: RoleName }).role, app);
   const roleName = role ? (input.actor as { role: RoleName }).role : "assistant";
@@ -215,9 +222,6 @@ export function prepareRun(
   const profile = withKeyedUser(input.profile ?? accountProfile(app, { ...input, userId }), userId, OWNER);
   if (!input.shadow) recordRunAI(app, input.runId, profile, false);
   if (role && input.runId && !input.shadow) run(app.db, "update runs set roles = coalesce(roles, '|') || ? || '|' where id = ? and instr(coalesce(roles, ''), ?) = 0", roleName, input.runId, `|${roleName}|`);
-  const spaceId = spec?.space && !input.spaceId ? spec.space : input.spaceId;
-  const space = findSpace(app, spaceId);
-  if (!space) throw new HttpError(404, `空间不存在：${spaceId}`);
   if (!app.baseUrl) throw new Error("omem 服务尚未启动，无法为 Agent 提供工具");
   const cwd = input.cwd ?? spec?.cwd ?? space.rootPath ?? spaceDir(app, space.id);
   const tools = new Set(spec ? (spec.tools.length ? expandTools(spec.tools) : DEFAULT_SPEC_TOOLS) : role!.tools);
@@ -377,10 +381,10 @@ export function prepareRun(
   const memorySpaces = spacesWithCapability(app, userId, "memories.view");
   const guide = spaceGuide(app, space.id).trim();
   // A coding run (a round, its reviews and helpers) also gets what its repositories say about themselves.
-  const repos = guest ? [] : workRepos(app, input.runId).filter((id) => id !== space.id).flatMap((id) => findSpace(app, id) ?? []);
+  const repos = guest ? [] : workRepos(app, input.runId).filter((id) => id !== space.id && (!allowed || allowed.includes(id))).flatMap((id) => findSpace(app, id) ?? []);
   const repoGuides = repos.map((r) => ({ r, text: spaceGuide(app, r.id).trim() })).filter((g) => g.text).map((g) => `## 仓库 ${g.r.name}（${g.r.id}）的说明（SPACE.md）\n\n${g.text}`).join("\n\n");
   // Skills mounted on the space, the business it belongs to and the repositories it works in.
-  const parent = space.parentId ? findSpace(app, space.parentId) : null;
+  const parent = space.parentId && (!allowed || allowed.includes(space.parentId)) ? findSpace(app, space.parentId) : null;
   const skillSpaces = [space, ...(parent ? [parent] : []), ...repos].filter(s => (!input.boardAccess && userId === OWNER) || !readable || readable.includes(s.id));
   const mounted = !tools.has("read_skill") ? { text: "", names: [] as string[] } : spaceSkillsText(app, skillSpaces);
   // A built-in role learns like a spec: its own experience and preferences, its regular skills first.

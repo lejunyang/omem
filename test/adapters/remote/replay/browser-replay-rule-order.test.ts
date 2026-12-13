@@ -16,7 +16,7 @@ async function approvedSkill() {
   saveSkill(f.app, { name: skill, description: "保存订单", body: "填写并保存",
     files: { [BROWSER_STEPS_FILE]: JSON.stringify(f.data) } });
   await answerAsk(f.app, listAsks(f.app, { status: "pending" })[0]!.id, { by: "owner", choice: 0 });
-  const ctx: ToolContext = { app: f.app, runId: null, actor: "agent", role: "assistant", spaceId: "personal", spaces: null, tools: null };
+  const ctx: ToolContext = { userId: "owner", app: f.app, runId: null, actor: "agent", role: "assistant", spaceId: "personal", spaces: null, tools: null };
   let request = 0;
   const gate = (present: boolean) => gateOperation(f.app, ctx,
     { kind: "http", source: "browser", method: "POST", url: `https://${f.site}/orders/1234/save` },

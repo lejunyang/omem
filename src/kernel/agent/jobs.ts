@@ -1,6 +1,6 @@
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { requireHostJob } from "../identity/space-jobs.ts";
-import { personalContextSpaces } from "../identity/personal-context.ts";
+import { personalContextSpaces } from "../identity/context-ownership.ts";
 import { can } from "../identity/permissions.ts";
 // Side-effect imports and the registrations below keep their startup order.
 import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../../loops/chat/pair/pair-scout.ts";
@@ -85,7 +85,7 @@ export { addMessage, conversationMessages, ensureConversation } from "./session/
  * Ask the assistant (web, CLI, tests). Goes through the same inbox as chat
  * channels: commands, thread resolution, burst merging, per-thread lanes.
  */
-export async function ask(app: App, input: { text: string; ownerText?: boolean; spaceId?: string; conversationId?: string; itemId?: string; channel?: string; externalId?: string; userId?: string; meta?: Record<string, unknown> }) {
+export async function ask(app: App, input: { text: string; ownerText?: boolean; spaceId?: string; conversationId?: string; itemId?: string; channel?: string; externalId?: string; userId: string; meta?: Record<string, unknown> }) {
   const r = await receive(app, {
     userId: input.userId,
     text: input.text,

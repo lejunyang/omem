@@ -57,7 +57,7 @@ async function setup(assist?: "off" | "suggest" | "act") {
   const note = (r: Run, steps: StepInput[], summary = "测试待核对部署状态", type: "info" | "result" | "scope" = "info") => noteItemChange(app, r.id, { item: item.id, type, summary, steps, refs: [ref] });
   const finish = async (r: Run) => { await finishFollow(app, r); mark(r.id, "done"); };
   const takeovers = () => listRuns(app, { kind: "item-takeover", includeQuiet: true }).filter(r => r.input.itemTakeover);
-  const report = (r: Run, id: string, extra: Record<string, unknown> = {}) => callTool({ app, runId: r.id, role: "assistant", actor: "agent", spaceId: item.spaceId, spaces: [item.spaceId], tools: new Set(["submit_item_step"]) }, "submit_item_step", { step_id: id, result: "部署记录已核对", refs: [ref], ...extra });
+  const report = (r: Run, id: string, extra: Record<string, unknown> = {}) => callTool({ userId: "owner", app, runId: r.id, role: "assistant", actor: "agent", spaceId: item.spaceId, spaces: [item.spaceId], tools: new Set(["submit_item_step"]) }, "submit_item_step", { step_id: id, result: "部署记录已核对", refs: [ref], ...extra });
   const work = (r: Run) => runTakeover({ app, run: r, signal: new AbortController().signal, event: () => {}, output: () => {} });
   return { app, item, ref, mark, batch, note, finish, takeovers, report, work };
 }
@@ -82,7 +82,7 @@ it("一批立即接手一次，只读结果写回；本人步骤只进待处理�
   expect(ask.question).toContain(`出处：[原文1](${t.ref})`);
   expect(ask.question).not.toMatch(/(^|\s)src:/m);
   expect(await pendingActions(t.app, "owner")).toEqual(expect.arrayContaining([expect.objectContaining({ title: owner.step, askId: ask.id })]));
-  expect((await buildToday(t.app))?.question).toContain(owner.step);
+  expect((await buildToday(t.app, undefined, "owner"))?.question).toContain(owner.step);
   expect((await t.report(inspection, c.steps[0].id, { done: true })).isError).toBe(false);
   expect(stepViews(t.app, c.id)[0]).toMatchObject({ status: "done", refs: [t.ref] });
   expect(lineTimeline(t.app, t.item.id).find(x => x.id === c.id)?.detail).toContain("部署记录已核对");

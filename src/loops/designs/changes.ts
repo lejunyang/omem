@@ -1,3 +1,4 @@
+import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { runPredicate, type RunAudience } from "../../kernel/identity/run-scope.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
@@ -234,13 +235,14 @@ export async function designDiff(app: App, design: Design, decision: string, aud
   const mine = decision === "outside" ? outside : by.get(decision) ?? [];
   const { worktreesOf } = await import("../coding/code.ts");
   const { workPatches } = await import("../coding/tasks/code-tasks.ts");
+  const userId = audience?.userId ?? runUser(app, root.id);
   try {
-    if (mine.length) return { patches: await workPatches(app, root.id, worktreesOf(app, root.id), { tasks: mine.map((t) => t.seq) }) };
+    if (mine.length) return { patches: await workPatches(app, root.id, worktreesOf(app, root.id), { userId, tasks: mine.map((t) => t.seq) }) };
     // No task carries it (a work not driven by tasks, a change description that lists files): its
     // files' part of everything the work changed.
     const named = (decision === "outside" ? design.body.outside ?? [] : design.body.decisions.find((d) => d.id === decision)!.files ?? []).map((f) => splitFile(design, f));
     if (!named.length) return { patches: [] };
-    const whole = await workPatches(app, root.id, worktreesOf(app, root.id), { work: true });
+    const whole = await workPatches(app, root.id, worktreesOf(app, root.id), { userId, work: true });
     return {
       patches: whole.flatMap((p) => {
         const parts = patchSections(p.patch).filter((s) => named.some((f) => f.path === s.path && (!f.space || f.space === p.space)));

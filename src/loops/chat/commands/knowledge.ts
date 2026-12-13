@@ -4,7 +4,7 @@ import { relatedIds } from "../../../core/spaces.ts";
 import { truncate, webBase, webLink } from "../../../core/util.ts";
 import { upsertItem } from "../../../context/items/store.ts";
 import { dueCards, getCard, reviewCard, studyStats } from "../../learn/cards.ts";
-import { accessibleSpaces, OWNER } from "../../../core/users.ts";
+import { canWrite, OWNER, personalSpaceId, scopeFor, turnSpaceFor } from "../../../core/users.ts";
 import { remember } from "../../../context/memory/store.ts";
 import { search } from "../../../context/search/search.ts";
 import { updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
@@ -28,15 +28,16 @@ function nextCard(app: App, thread: Thread, userId: string, goalId: string | und
 export function reviewReply(app: App, thread: Thread, text: string, userId: string): string | null {
   const r = thread.settings.review;
   if (!r) return null;
+  const card = getCard(app, r.cardId);
+  if (card.userId !== userId) return null;
   const t = text.trim();
   if (r.stage === "front") {
-    const card = getCard(app, r.cardId);
     updateThread(app, thread.id, { settings: { review: { ...r, stage: "rate" } } });
     return `${card.back}\n\n记得怎么样？回复 1 忘了 · 2 很吃力 · 3 记得 · 4 很轻松`;
   }
   const m = /^[1-4]$/.exec(t);
   if (!m) return "回复 1～4 给这张卡打分，或 /review stop 结束复习。";
-  reviewCard(app, r.cardId, Number(t) as 1 | 2 | 3 | 4);
+  reviewCard(app, r.cardId, Number(t) as 1 | 2 | 3 | 4, userId);
   return nextCard(app, thread, userId, r.goalId, r.done + 1);
 }
 
@@ -46,7 +47,8 @@ export const knowledgeCommands: Record<string, Command> = {
     help: "直接记一条记忆（不经过助理）",
     run: ({ app, thread, args, inb }) => {
       if (!args.trim()) return "用法：/remember 内容";
-      const m = remember(app, { spaceId: thread.spaceId, kind: "fact", content: args.trim(), createdBy: "user", sourceRefs: [`conv:${thread.id}`], userId: inb.userId && inb.userId !== OWNER ? inb.userId : null });
+      if (!canWrite(app, inb.userId, thread.spaceId)) return "你在这个空间没有写入权限。";
+      const m = remember(app, { spaceId: thread.spaceId, kind: "fact", content: args.trim(), createdBy: "user", sourceRefs: [`conv:${thread.id}`], userId: inb.userId !== OWNER ? inb.userId : null });
       return `已记住（${m.id}）。`;
     },
   },
@@ -55,7 +57,8 @@ export const knowledgeCommands: Record<string, Command> = {
     help: "直接记一条待办",
     run: ({ app, thread, args, inb }) => {
       if (!args.trim()) return "用法：/todo 事项";
-      const i = upsertItem(app, undefined, { spaceId: thread.spaceId, kind: "todo", title: args.trim(), sourceRefs: [`conv:${thread.id}`], userId: inb.userId ?? OWNER }, "user");
+      if (!canWrite(app, inb.userId, thread.spaceId)) return "你在这个空间没有写入权限。";
+      const i = upsertItem(app, undefined, { spaceId: thread.spaceId, kind: "todo", title: args.trim(), sourceRefs: [`conv:${thread.id}`], userId: inb.userId }, "user");
       return `已加待办（${i.id}）。`;
     },
   },
@@ -64,12 +67,11 @@ export const knowledgeCommands: Record<string, Command> = {
     help: "直接检索知识库（不经过助理）",
     run: async ({ app, thread, args, inb }) => {
       if (!args.trim()) return "用法：/search 关键词";
-      const own = inb.userId && inb.userId !== OWNER ? `personal-${inb.userId}` : "personal";
-      const allowed = accessibleSpaces(app, inb.userId ?? OWNER);
-      const related = relatedIds(app, thread.spaceId).filter((id) => !allowed || allowed.includes(id));
-      const hits = await search(app, args.trim(), { userId: inb.userId ?? OWNER, spaces: [...new Set([thread.spaceId, ...related, own])], limit: 8 });
+      const space = turnSpaceFor(app, inb.userId, thread.spaceId);
+      const spaces = scopeFor(app, inb.userId, [...new Set([space, ...relatedIds(app, space), personalSpaceId(inb.userId)])]) ?? [];
+      const hits = await search(app, args.trim(), { userId: inb.userId, spaces, limit: 8 });
       return hits.length
-        ? hits.map((h, i) => `${i + 1}. ${h.spaceId !== thread.spaceId && h.type !== "page" ? `[${h.spaceId}] ` : ""}${h.type === "page" ? `页面 ${h.path}` : h.type === "memory" ? `记忆 ${h.id}` : `${h.uri ?? h.title}${h.lineStart ? `:${h.lineStart}` : ""}`}\n   ${truncate(h.snippet.replace(/\s+/g, " "), 120)}`).join("\n")
+        ? hits.map((h, i) => `${i + 1}. ${h.spaceId !== space && h.type !== "page" ? `[${h.spaceId}] ` : ""}${h.type === "page" ? `页面 ${h.path}` : h.type === "memory" ? `记忆 ${h.id}` : `${h.uri ?? h.title}${h.lineStart ? `:${h.lineStart}` : ""}`}\n   ${truncate(h.snippet.replace(/\s+/g, " "), 120)}`).join("\n")
         : "没有命中。";
     },
   },
@@ -78,12 +80,13 @@ export const knowledgeCommands: Record<string, Command> = {
     help: "在聊天里复习到期的卡片：看题 → 回任意内容看答案 → 回 1～4 打分",
     run: ({ app, thread, args, inb }) => {
       const arg = args.trim();
+      if (thread.settings.review && getCard(app, thread.settings.review.cardId).userId !== inb.userId) return "请在自己的会话里复习。";
       if (arg === "stop") {
         const done = thread.settings.review?.done ?? 0;
         updateThread(app, thread.id, { settings: { review: null } });
         return `已结束复习，本次复习了 ${done} 张。`;
       }
-      return nextCard(app, thread, inb.userId ?? OWNER, arg || undefined, 0);
+      return nextCard(app, thread, inb.userId, arg || undefined, 0);
     },
   },
   复盘: {

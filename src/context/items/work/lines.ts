@@ -5,7 +5,7 @@ import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, json, newId, now, truncate, zonedParts } from "../../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { createAsk, cancelAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
-import { createRun, getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
+import { createRun, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { CODE_STARTERS } from "../../../agents/tool-help.ts";
 import type { RefTarget } from "../changes/changes.ts";
 import { validateItemRefs } from "./evidence.ts";
@@ -79,8 +79,6 @@ export function getNext(app: App, id: string): NextLite {
 }
 
 // ------------------------------------------------------------------ the line's state
-
-const runUser = (app: App, runId: string) => one<{ u: string }>(app.db, "select coalesce(user_id, 'owner') u from runs where id = ?", runId)?.u ?? OWNER;
 
 /** The line a run looks at (`lineState` in its input), checked: running, top-level, its person's. */
 function lineOfRun(app: App, runId: string) {
@@ -195,14 +193,14 @@ function cardMinute(app: App) {
  * line's, and the one offer on an item the assistant made on its own (still a candidate, items/auto.ts).
  * What the assistant started itself is `doing` and not among them.
  */
-export function newNextSteps(app: App, userId = OWNER) {
+export function newNextSteps(app: App, userId: string) {
   return all<NextRow & { title: string }>(app.db,
     `select n.*, i.title from item_next n join items i on i.id = n.item_id
       where n.status = 'open' and n.created_at > ? and coalesce(i.user_id,'owner') = ? and i.status not in ('done','cancelled','expired')
       order by i.title, n.created_at limit 30`, kv(app, cardAt(userId)) ?? "", userId).map((r) => ({ ...r, ...toNext(r), title: r.title }));
 }
 /** The person's next steps made until now were offered: their next card starts after them. */
-export const markNextShown = (app: App, at = new Date(), userId = OWNER) => setKv(app, cardAt(userId), at.toISOString());
+export const markNextShown = (app: App, at = new Date(), userId: string) => setKv(app, cardAt(userId), at.toISOString());
 export const NEXT_CHOICES = CHOICES;
 
 /**
@@ -210,7 +208,7 @@ export const NEXT_CHOICES = CHOICES;
  * since the last card, grouped by line, each 就这么做 / 不用 (one ask the host handles, `line-next`). Null
  * when it is not time yet, the card already went today, or there is nothing new.
  */
-export function lineNextDue(app: App, at = new Date(), userId = OWNER) {
+export function lineNextDue(app: App, at = new Date(), userId: string) {
   const local = zonedParts(at, app.config.timezone);
   if (local.hour * 60 + local.minute < cardMinute(app) || kv(app, CARD_DAY) === local.date) return null;
   setKv(app, CARD_DAY, local.date);
@@ -374,7 +372,7 @@ function proposalSources(app: App, chats: string[], sources: string[], userId: s
 }
 
 /** Open lines of a person: kind `line`, not closed. */
-export const openLines = (app: App, userId = OWNER) => all<{ id: string; title: string; space_id: string }>(app.db, "select id, title, space_id from items where kind = 'line' and coalesce(user_id,'owner') = ? and status not in ('done','cancelled','expired','candidate') order by created_at", userId);
+export const openLines = (app: App, userId: string) => all<{ id: string; title: string; space_id: string }>(app.db, "select id, title, space_id from items where kind = 'line' and coalesce(user_id,'owner') = ? and status not in ('done','cancelled','expired','candidate') order by created_at", userId);
 
 /** Materials and loose items of a proposal into a line: only adds (what is there stays), each item that hangs under nothing. */
 async function intoLine(app: App, lineId: string, p: { items: string[]; sources: string[] }, by: "agent" | "user", userId: string, runId?: string) {

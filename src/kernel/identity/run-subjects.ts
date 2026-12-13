@@ -113,8 +113,8 @@ export function assignRun(app: App, runId: string, identity: string | null, forM
  */
 export const actingAs = (runId: string | null | undefined) => activeAssignment(runId)?.identityId ?? null;
 
-type Caller = { actor?: string; userId?: string | null; runId?: string | null };
-const ownersAgent = (ctx: Caller) => ctx.actor === "agent" && (ctx.userId == null || ctx.userId === OWNER);
+type Caller = { actor?: string; userId: string; runId?: string | null };
+const ownersAgent = (ctx: Caller) => ctx.actor === "agent" && ctx.userId === OWNER;
 
 /** Whose logins (Feishu connection, declared commands) a call in the owner's rule run uses after act_as. */
 export function actingMember(ctx: Caller) {
@@ -132,5 +132,5 @@ export function actingFor(ctx: Caller) {
   return a && a.beneficiaryId === a.identityId ? a.beneficiaryId : null;
 }
 
-/** Whose permissions and inbox apply, even for a tool context that only carries a run id. */
-export const beneficiaryFor = (ctx: Caller & { app: App }) => actingFor(ctx) ?? ctx.userId ?? runUser(ctx.app, ctx.runId ?? null);
+/** A tool call always has a caller. A live assignment may change whose inbox it serves. */
+export const beneficiaryFor = (ctx: Caller) => actingFor(ctx) ?? ctx.userId;

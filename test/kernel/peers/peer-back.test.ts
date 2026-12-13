@@ -40,9 +40,9 @@ describe("calling back a device that dials out", () => {
     const laptop = await node("laptop", { agents: { profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] }] } });
     const relay = await node("relay");
     const server = await node("server");
-    await addPeer(relay.app, invite(server.app, { url: server.app.baseUrl! }).code);
-    await addPeer(laptop.app, invite(relay.app, { url: relay.app.baseUrl! }).code);
-    await addPeer(laptop.app, invite(server.app, { url: "http://unreachable.invalid" }).code, { via: "relay" });
+    await addPeer(relay.app, invite(server.app, { userId: "owner", url: server.app.baseUrl! }).code);
+    await addPeer(laptop.app, invite(relay.app, { userId: "owner", url: relay.app.baseUrl! }).code);
+    await addPeer(laptop.app, invite(server.app, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "relay" });
 
     setServeBack(laptop.app, "relay", true);
     setServeBack(laptop.app, "server", true);
@@ -72,7 +72,7 @@ describe("calling back a device that dials out", () => {
     server.app.config.agents.profiles = [{ id: "laptop-fake", name: "Fake（laptop）", transport: "acp", command: "omem", args: [], env: { OMEM_HOME: server.home, OMEM_PORT: new URL(server.app.baseUrl!).port }, idleTimeoutMs: 60_000, peer: { id: "laptop", agent: "fake" } }];
     server.app.config.agents.default = "laptop-fake";
     saveConfig(server.app.config, server.home);
-    const { runId } = await ask(server.app, { text: "反向连接能用吗" });
+    const { runId } = await ask(server.app, { userId: "owner", text: "反向连接能用吗" });
     const run = await waitForRun(server.app, runId!);
     expect(run.error).toBeNull();
     // The fake agent's answer lists the tools it was given: they are the server's, relayed from there.

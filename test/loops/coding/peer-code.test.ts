@@ -43,7 +43,7 @@ describe("coding an outside Agent on another device does itself", () => {
     // No backend at all: anything that asked a model here would fail.
     app.config.agents.default = "no-such-backend";
     app.config.review = { tiers: [{ id: "light", name: "轻量", guide: "", when: null, checks: ["reviewer"], maxRounds: 2, lead: false, confirmPlan: false }], rereviewAllEvery: 2, checks: {} };
-    const peerCtx = (caller: string): ToolContext => ({ app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", agentProfile: `peer:${caller}`, model: "claude-test", peer: { caller, session: "编码" } });
+    const peerCtx = (caller: string): ToolContext => ({ userId: "owner", app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", agentProfile: `peer:${caller}`, model: "claude-test", peer: { caller, session: "编码" } });
     const ctx = peerCtx("laptop");
     expect((await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "x", execution: { profile: "codex", reason: "y" } })).text).toMatch(/它自己做/);
     const started = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "退款只按未发货的行计算", branch: "feat/refund" });
@@ -69,7 +69,7 @@ describe("coding an outside Agent on another device does itself", () => {
     // Before the Agent hands anything in, the owner sees what it has changed so far: uncommitted edits and
     // new files too, read without touching the workspace's own index.
     const wts = worktreesOf(app, runId);
-    const [loose] = await workPatches(app, runId, wts, { work: true });
+    const [loose] = await workPatches(app, runId, wts, { userId: "owner", work: true });
     expect(loose.to).toBe(WORKTREE);
     expect(loose.patch).toContain("+  return lines.filter");
     expect(loose.patch).toContain("+++ b/lines.test.ts");
@@ -107,7 +107,7 @@ describe("coding an outside Agent on another device does itself", () => {
     expect((await listArtifacts(app, runId)).map((a) => [a.name, a.source, a.caption])).toEqual([["shot.txt", "command", "命令 node -e \"require('fs').writeFileSync(require('path').join(process.env.OMEM_ARTIFACTS, 'shot.txt'), 'list')\""], ["lines.test.ts", "agent", "新加的测试"]]);
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "git", git: "commit", message: "只退未发货的行" })).text).toMatch(/已提交/);
     // Everything committed: the change is between two commits.
-    const [committed] = await workPatches(app, runId, worktreesOf(app, runId), { work: true });
+    const [committed] = await workPatches(app, runId, worktreesOf(app, runId), { userId: "owner", work: true });
     expect(committed.to).toMatch(/^[0-9a-f]{40}$/);
     expect(committed.patch).toContain("+++ b/lines.test.ts");
     expect(fileAt(app, worktreesOf(app, runId), "shop-api", "lines.test.ts", committed.to!)!.toString()).toBe("// shipped lines\n");

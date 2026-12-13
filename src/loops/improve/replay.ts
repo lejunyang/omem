@@ -1,3 +1,4 @@
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { exampleRun, replayEvidence, ownsExample, privateStudyUser, studyRunUser, type HistoryRow } from "./study-user.ts";
 import { recordRunAI } from "../../kernel/agent/accounts/run-account.ts";
 import { runAccess } from "../../kernel/agent/sandbox/own-sandbox.ts";
@@ -124,7 +125,8 @@ export type Precheck = { own: number; ignored: number; other: number; pages: num
 export async function precheck(app: App, q: Question, candidates?: SkillCandidate[]): Promise<Precheck> {
   const base = new Set([q.spaceId, ...relatedIds(app, q.spaceId)]);
   const view: RunView = { asOf: q.asOf, sourceLevels: [...LEVELS] };
-  const hits = filterHits(app, view, await search(app, q.question.slice(0, 500), { spaces: scopeFor(app, privateStudyUser(), null) ?? undefined, includeIgnored: true, limit: 30 }).catch(() => []));
+  const { userId } = hostAccount(app);
+  const hits = filterHits(app, view, await search(app, q.question.slice(0, 500), { userId, spaces: scopeFor(app, userId, null) ?? undefined, includeIgnored: true, limit: 30 }).catch(() => []));
   const skill = (await fittingSkills(app, q, candidates))[0];
   const out: Precheck = { own: 0, ignored: 0, other: 0, pages: 0, ...(skill ? { skill } : {}) };
   for (const h of hits) {
@@ -167,10 +169,11 @@ export function modelStep(app: App, base: AI, dir: -1 | 1): AI | null {
 
 /** The AI the original run used (what the baseline re-runs on). */
 export function baseAI(app: App, q: Question): AI {
+  const { userId } = hostAccount(app);
   const ai = json<AI | null>(q.run.ai, null);
-  if (ai?.profile && allProfiles(app.config).some((p) => p.id === ai.profile && backendAvailable(p, app.home, app, privateStudyUser()))) return ai;
+  if (ai?.profile && allProfiles(app.config).some((p) => p.id === ai.profile && backendAvailable(p, app.home, app, userId))) return ai;
   const spec = q.spec ? findAgentSpec(app, q.spec) : null;
-  const p = resolveRunProfile(app, { userId: privateStudyUser(), actor: spec ? { spec } : { role: "assistant" } });
+  const p = resolveRunProfile(app, { userId, actor: spec ? { spec } : { role: "assistant" } });
   return { profile: p.id, model: p.model, effort: p.effort };
 }
 
@@ -224,7 +227,7 @@ export type Pick = { runId: string; signal: ReplaySignal; axis: ReplayAxis; ques
 export async function selectQuestions(app: App, opts: { max?: number; now?: Date; skillTurn?: boolean } = {}): Promise<Pick[]> {
   const max = opts.max ?? app.config.replay.max;
   const since = new Date((opts.now ?? new Date()).getTime() - app.config.replay.days * 86400_000).toISOString();
-  const userId = privateStudyUser();
+  const userId = hostAccount(app).userId;
   const rows = all<HistoryRow>(
     app.db,
     `select id, kind, user_id, beneficiary_id, space_id, status, input, output, ai, error, created_at, started_at, finished_at from runs
@@ -378,7 +381,7 @@ function addEffect(app: App, replayId: string, e: { targetKind: string; targetId
 export function applyEffects(app: App, replayId: string) {
   const r = one<ReplayRow>(app.db, "select * from replays where id = ?", replayId);
   if (!r || !["win", "loss"].includes(r.verdict ?? "")) return [];
-  const userId = privateStudyUser(), { base: original } = replayEvidence(app, r, userId);
+  const userId = hostAccount(app).userId, { base: original } = replayEvidence(app, r, userId);
   const variant = json<{ exclude?: string[]; spec?: string; question?: string; candidateId?: string }>(r.variant, {});
   const checks = json<{ baseline?: ArmCheck; variant?: ArmCheck }>(r.checks, {});
   const touched = json<Touched>(r.touched, { memories: [], sources: [], pages: [] });
@@ -503,7 +506,7 @@ registerHandler("replay", async (ctx) => {
   const lessons = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId, task: q.question, replay: { view: baseView, tools: REPLAY_TOOLS } }).catch(() => [] as string[]);
   const excluded = [...new Set([...touched.memories, ...lessons])];
   const research = axis === "R3" ? researchProfiles(app)[0] : null;
-  const variantAI = axis === "A1" ? modelStep(app, ai, -1) : axis === "A2" ? modelStep(app, ai, 1) : research ? (() => { const p = resolveRunProfile(app, { userId: privateStudyUser(), actor: { spec: research } }); return { profile: p.id, model: p.model, effort: p.effort }; })() : ai;
+  const variantAI = axis === "A1" ? modelStep(app, ai, -1) : axis === "A2" ? modelStep(app, ai, 1) : research ? (() => { const p = resolveRunProfile(app, { userId: userId, actor: { spec: research } }); return { profile: p.id, model: p.model, effort: p.effort }; })() : ai;
   if (!variantAI) throw new Error(`${axis} 没有可换的模型`);
   const view: RunView = {
     asOf: q.asOf,
@@ -575,8 +578,8 @@ function noteLast(app: App, value: Record<string, unknown>) {
 // ------------------------------------------------------------------ scheduling
 
 /** Managers can start the regular batch. Only the owner can select a specific private example. */
-export async function scheduleReplays(app: App, opts: { runId?: string; axis?: ReplayAxis } = {}, requester?: string) {
-  const userId = privateStudyUser(opts.runId ? requester : undefined);
+export async function scheduleReplays(app: App, opts: { runId?: string; axis?: ReplayAxis }, requester: string) {
+  const userId = opts.runId ? privateStudyUser(requester) : hostAccount(app).userId;
   const judge = judgeChoice(app);
   if (!judge.chosen || judge.error) {
     const reason = judge.error ?? JUDGE_NOT_CHOSEN;

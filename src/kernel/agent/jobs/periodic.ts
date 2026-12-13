@@ -5,7 +5,7 @@ import { studyBrief } from "../../../loops/studies/study-brief.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../../asks/notify-outcome.ts";
 import { activeUser, listUsers, nameForOthers, OWNER, personalSpaceId } from "../../../core/users.ts";
 import { hostAccount, requireHostJob } from "../../identity/space-jobs.ts";
-import { personalContextSpaces, recentUserMessages } from "../../identity/personal-context.ts";
+import { personalContextSpaces, recentUserMessages } from "../../identity/context-ownership.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { notify, releaseLater } from "../../asks/notify.ts";
@@ -290,7 +290,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
     hints: { 本人此刻: "本人在场听到、看到的内容不用再提醒", "最近 24 小时已经告诉过本人的": "关于下面这些事项，最新的在前，括号里是本人的反应。说过的不再说；要再提，写清和上次相比变了什么", 本人近况: "本人这几周在推进的事：判断一条新材料和本人有没有关系、急不急时参照" },
   });
   // New chat lines, 整理's findings on them, and the chats and people the watched items involve (heartbeat-material.ts).
-  const patrol = (await import("../../../loops/supervise/heartbeat-material.ts")).patrolMaterial(app, fresh, last, watching.map((i) => i.id));
+  const patrol = (await import("../../../loops/supervise/heartbeat-material.ts")).patrolMaterial(app, fresh, last, watching.map((i) => i.id), { userId, scope: spaces });
   const toldTitles = new Set((await import("../../../loops/chat/owner-now.ts")).toldOwner(app, watching.map((i) => i.id)).map((t) => `${t.at} ${t.title}`));
   const others = sent.filter((n) => !toldTitles.has(`${n.at} ${n.title}`));
   const task = [
@@ -494,7 +494,7 @@ export async function brief(ctx: RunContext, readsSince: (app: App, since: strin
       return kb ? `飞书知识库：上次简报以来${kb}，已交给整理。简报里用一句话提到。` : "";
     })(),
     (() => {
-      const s = studyStats(app);
+      const s = studyStats(app, { userId });
       return s.due ? `学习：${s.due} 张卡片到期待复习（共 ${s.total} 张，今天已复习 ${s.reviewedToday} 张），简报里提一句并给出“学习”页入口。` : "";
     })(),
     itemLessons(app, "brief"),

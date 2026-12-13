@@ -57,7 +57,7 @@ it("attaches to a project, reuses canonical roots and preserves other materials"
     expect(result.text).toContain("空间 project");
   }
   rmSync(join(repo, "example.ts"));
-  await syncDirectorySpace(app, "project");
+  await syncDirectorySpace(app, "project", undefined, "owner");
   const sources = listSources(app, { spaceId: "project" }).sources;
   expect(sources.map((s) => s.id)).toEqual(expect.arrayContaining([doc.id, localDoc.id]));
   expect(sources.some((s) => s.uri === "example.ts")).toBe(false);
@@ -120,7 +120,7 @@ it("still prunes files deleted from a repo that were imported before ownership w
   // Simulate rows written by older versions: no directoryRoot in meta.
   app.db.prepare("update sources set meta='{}' where space_id='legacy'").run();
   rmSync(join(legacyRepo, "gone.ts"));
-  const report = await syncDirectorySpace(app, "legacy");
+  const report = await syncDirectorySpace(app, "legacy", undefined, "owner");
   expect(report.removed).toBe(1);
   const left = listSources(app, { spaceId: "legacy" }).sources;
   expect(left.map((s) => s.uri)).toEqual(["keep.ts"]);
@@ -200,7 +200,7 @@ it("checks out submodules of cloned repositories one by one, indexes their files
     expect(listSources(app, { spaceId: "local-subs", limit: 100 }).sources.map((s) => s.uri)).toEqual(expect.arrayContaining(["app.ts"]));
     execFileSync("git", ["-C", local, "config", "submodule.libs/lib.url", join(serve, "lib.git")]);
     execFileSync("git", ["-C", local, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--", "libs/lib"], { stdio: "ignore" });
-    await syncDirectorySpace(app, "local-subs");
+    await syncDirectorySpace(app, "local-subs", undefined, "owner");
     expect(listSources(app, { spaceId: "local-subs", limit: 100 }).sources.map((s) => s.uri)).toContain("libs/lib/src/lib.ts");
   } finally {
     await new Promise<void>((done) => server.close(() => done()));

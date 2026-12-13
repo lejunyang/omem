@@ -10,14 +10,14 @@ import { flowView, ownerAction, startFlow, reportStage, updateStageBudget, recor
 import { checkPluginSignals } from "../../../src/loops/flows/plugins/signals.ts";
 import { checkGitSignals } from "../../../src/loops/flows/signals.ts";
 import { proposeFlow } from "../../../src/loops/flows/engine.ts";
-import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { addressedAsk, answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { runPluginStage } from "../../../src/loops/flows/plugins/runner.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { mergeSources } from "../../../src/context/sources/links/duplicates.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
+import { addMember, createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { gateSettingsForFlow, saveGateChecks } from "../../../src/loops/flows/plugins/gates.ts";
@@ -135,7 +135,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     await setPluginEnabled(app, "stagekit", false);
     expect(flowView(app, id).stages[0].waitingSignal?.note).toContain("没人能判断");
     expect(flowView(app,id).stages[0].waitingSignal).toMatchObject({id:"stagekit:mark",name:"stagekit:mark"});
-    await ownerAction(app, id, "mark", "done", "已人工核对");
+    await ownerAction(app, id, "mark", "done", "已人工核对", "owner");
     expect(flowView(app, id).stages[0].state).toBe("done");
     await setPluginEnabled(app, "stagekit", true);
   });
@@ -239,7 +239,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     const stages = [{id:"first",name:"准备",by:"wait"}, {...job(),needs:["first"]}];
     const item = await begin(stages);
     saveFlow(app, raw([job(true)]), "owner", true);
-    await ownerAction(app,item,"first","done","准备好了");
+    await ownerAction(app,item,"first","done","准备好了", "owner");
     const id = flowView(app,item).stages[1].by!;
     const ctx = { app, run:getRun(app,id), signal:new AbortController().signal,
       output:(data:Record<string, unknown>) => setRunOutput(app,id,data), event:() => {} };
@@ -263,21 +263,21 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
   it("检查默认不启用，拦下结果后只有本人能单次越过", async () => {
     const item = await begin([{id:"mark",name:"人工检查",by:"wait"}]);
     saveGateChecks(app,"inspect",[{id:"stagekit:word",mandatory:true}]);
-    await ownerAction(app,item,"mark","done","检查完成");
+    await ownerAction(app,item,"mark","done","检查完成", "owner");
     const s = flowView(app,item).stages[0];
     expect(s).toMatchObject({state:"blocked",gateReview:{failed:[{id:"stagekit:word",reason:"缺少已验证"}]}});
     expect(s.pluginEvidence).toContainEqual({text:"验收要求",link:"https://example.org/rule"});
-    await ownerAction(app,item,"mark","done","已验证");
+    await ownerAction(app,item,"mark","done","已验证", "owner");
     expect(flowView(app,item).stages[0]).toMatchObject({state:"done",pluginEvidence:[]});
     const blocked = await begin([{id:"mark",name:"人工检查",by:"wait"}]);
-    await ownerAction(app,blocked,"mark","done","检查完成");
+    await ownerAction(app,blocked,"mark","done","检查完成", "owner");
     const card = flowView(app,blocked).stages[0].askId!;
     await expect(answerAsk(app,card,{choice:0,by:"member"})).rejects.toThrow();
     await answerAsk(app,card,{choice:0,by:"owner"});
     expect(flowView(app,blocked).stages[0].state).toBe("done");
     expect(all<{note:string}>(app.db,"select note from item_stage_log where item_id=?",blocked).some(v => v.note.includes("越过检查 stagekit:word"))).toBe(true);
     const again = await begin([{id:"mark",name:"人工检查",by:"wait"}]);
-    await ownerAction(app,again,"mark","done","检查完成");
+    await ownerAction(app,again,"mark","done","检查完成", "owner");
     expect(flowView(app,again).stages[0].state).toBe("blocked");
     saveGateChecks(app,"inspect",[]);
   });
@@ -285,7 +285,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     createSpace(app,{id:"gate-shared",name:"共享项目"});
     const item=await begin([{id:"mark",name:"人工检查",by:"wait"}],"gate-shared");
     saveGateChecks(app,"inspect",[{id:"stagekit:word",mandatory:true}]);
-    await ownerAction(app,item,"mark","done","检查完成");
+    await ownerAction(app,item,"mark","done","检查完成", "owner");
     createUser(app,{id:"gate-reader",name:"查看成员",role:"observer"});
     addMember(app,"gate-shared","gate-reader","reader");
     const server=await startServer(app,{port:0,quiet:true});
@@ -297,14 +297,42 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
       expect((await server.inject({method:"POST",url:`/api/asks/${card}/answer`,payload:{choice:0},headers})).statusCode).toBe(403);
       await answerAsk(app,card,{choice:1,by:"owner"});
       expect((await read()).gateReview.ask).toEqual({id:card,status:"answered",choice:"hold",answeredAt:getAsk(app,card).answeredAt});
-      await ownerAction(app,item,"mark","done","检查完成");
+      await ownerAction(app,item,"mark","done","检查完成", "owner");
       const next=(await read()).askId;
       await answerAsk(app,next,{choice:0,by:"owner"});
       expect(await read()).toMatchObject({state:"done",gateReview:{ask:{id:next,status:"answered",choice:"override",answeredAt:getAsk(app,next).answeredAt}}});
-      await ownerAction(app,item,"mark","reopen","重新核对");
+      await ownerAction(app,item,"mark","reopen","重新核对", "owner");
       expect((await read()).gateReview).toBeUndefined();
     } finally {await server.close();saveGateChecks(app,"inspect",[]);}
   });
+  it("系统主人不再能看成员的个人空间后，不给他发检查卡，旧卡也不能放行", async () => {
+    const userId = createUser(app, { id: "gate-member", name: "小林" }).id;
+    const spaceId = personalSpaceId(userId);
+    saveFlow(app, raw([{ id: "mark", name: "人工检查", by: "wait" }]), "owner");
+    saveGateChecks(app, "inspect", [{ id: "stagekit:word", mandatory: true }]);
+    const item = upsertItem(app, undefined, { title: "个人事项", userId, spaceId }, "user").id;
+    const original = app.config.members.ownerSeesPersonal;
+    try {
+      await startFlow(app, item, "inspect", { actor: "owner", userId });
+      const complete = (note: string) => ownerAction(app, item, "mark", "done", note, userId);
+      await complete("尚需核实");
+      const old = flowView(app, item).stages[0].askId!;
+      expect(addressedAsk(app, old, "owner").userId).toBe("owner");
+      app.config.members.ownerSeesPersonal = false;
+      expect(() => addressedAsk(app, old, "owner")).toThrow("没有这个提问");
+      await expect(answerAsk(app, old, { choice: 0, by: "owner" })).rejects.toMatchObject({ status: 403 });
+      await expect(answerAsk(app, old, { choice: 0, by: userId })).rejects.toThrow();
+      await complete("重新检查");
+      expect(flowView(app, item).stages[0]).toMatchObject({ state: "blocked", gateReview: { ask: null, failed: [{ id: "stagekit:word" }] } });
+      expect(getAsk(app, old).status).toBe("cancelled");
+      await complete("已验证");
+      expect(flowView(app, item).stages[0].state).toBe("done");
+    } finally {
+      app.config.members.ownerSeesPersonal = original;
+      saveGateChecks(app, "inspect", []);
+    }
+  });
+
   it("全流程启用的检查只覆盖声明的阶段，停用后仍按原范围处理", async () => {
     const first = {id:"first",name:"准备",by:"wait"};
     saveFlow(app, raw([first]), "owner");
@@ -313,9 +341,9 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     for (const enabled of [true,false]) {
       await setPluginEnabled(app,"stagekit",enabled);
       const id = await begin(stages);
-      await ownerAction(app,id,"more","done","新增阶段直接完成");
+      await ownerAction(app,id,"more","done","新增阶段直接完成", "owner");
       expect(flowView(app,id).stages[1].state).toBe("done");
-      await ownerAction(app,id,"first","done","准备完毕");
+      await ownerAction(app,id,"first","done","准备完毕", "owner");
       expect(flowView(app,id).stages[0]).toMatchObject({state:"blocked",gateReview:{failed:[
         {id:"stagekit:first",reason:expect.stringContaining(enabled ? "准备结果" : "问不到")}] }});
     }
@@ -341,9 +369,9 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
       for (const check of [checks[0], {...checks[0],scope:{stages:["first","more"],spaces:[]}}]) {
         run(app.db,"update kv set value=? where key='flow-checks:inspect'",JSON.stringify([check]));
         const item = await begin([first,more]);
-        await ownerAction(app,item,"more","done","完成收尾");
+        await ownerAction(app,item,"more","done","完成收尾", "owner");
         expect(flowView(app,item).stages[1].state).toBe("done");
-        await ownerAction(app,item,"first","done","完成准备");
+        await ownerAction(app,item,"first","done","完成准备", "owner");
         expect(flowView(app,item).stages[0].gateReview?.failed[0].reason).toContain("问不到");
       }
     } finally {
@@ -366,20 +394,20 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     run(app.db,"insert or replace into kv(key,value) values('flow-checks:inspect',?)",JSON.stringify([check]));
     try {
       expect(gateSettingsForFlow(app,"inspect").pendingCheckScopes).toEqual([{id:check.id,reason:expect.stringContaining("重新加载")}]);
-      await ownerAction(app,item,"more","done","完成收尾");
+      await ownerAction(app,item,"more","done","完成收尾", "owner");
       expect(flowView(app,item).stages[1].state).toBe("done");
       createSpace(app,{id:"outside",name:"其他空间"});
       const outside = upsertItem(app,undefined,{title:"范围外作业",spaceId:"outside"},"user");
       await startFlow(app,outside.id,"inspect",owner);
-      await ownerAction(app,outside.id,"first","done","完成准备");
+      await ownerAction(app,outside.id,"first","done","完成准备", "owner");
       expect(flowView(app,outside.id).stages[0].state).toBe("done");
-      await ownerAction(app,item,"first","done","完成准备");
+      await ownerAction(app,item,"first","done","完成准备", "owner");
       expect(flowView(app,item).stages[0]).toMatchObject({state:"blocked",waitingOn:"owner",
         gateReview:{failed:[{id:check.id,reason:expect.stringContaining("适用范围待确认")}]}});
       await trustPlugin(app,"legacygate",mode);
       await setPluginEnabled(app,"legacygate",true);
       expect(gateSettingsForFlow(app,"inspect").pendingCheckScopes).toEqual([]);
-      await ownerAction(app,item,"first","done","再次提交");
+      await ownerAction(app,item,"first","done","再次提交", "owner");
       expect(flowView(app,item).stages[0].gateReview?.failed[0].reason).toContain("准备结果需复核");
     } finally {
       forgetPlugin("legacygate");
@@ -394,7 +422,7 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     });
     const item = await begin([{id:"mark",name:"核对",by:"wait",gate:"confirm"}]);
     saveGateChecks(app,"inspect",[{id:"stagekit:refs",mandatory:true}]);
-    await recordStage(app,item,"mark","本人补录",refs);
+    await recordStage(app,item,"mark","本人补录",refs, "owner");
     const stage = flowView(app,item).stages[0];
     expect(stage.evidence).toEqual(refs);
     expect(JSON.parse(stage.gateReview!.failed[0].reason)).toEqual([{text:refs[0]}]);
@@ -477,11 +505,11 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
   it("必须的检查超时暂停，非必须的检查超时放行并记下原因", async () => {
     const item = await begin([{id:"mark",name:"人工检查",by:"wait"}]);
     saveGateChecks(app,"inspect",[{id:"stagekit:slow",mandatory:true}]);
-    await ownerAction(app,item,"mark","done","已验证");
+    await ownerAction(app,item,"mark","done","已验证", "owner");
     expect(flowView(app,item).stages[0]).toMatchObject({state:"blocked",gateReview:{failed:[{id:"stagekit:slow",reason:expect.stringContaining("问不到")}]}});
     saveGateChecks(app,"inspect",[{id:"stagekit:slow",mandatory:false}]);
     const next = await begin([{id:"mark",name:"人工检查",by:"wait"}]);
-    await ownerAction(app,next,"mark","done","已验证");
+    await ownerAction(app,next,"mark","done","已验证", "owner");
     expect(flowView(app,next).stages[0].state).toBe("done");
     expect(all<{note:string}>(app.db,"select note from item_stage_log where item_id=?",next).some(v => v.note.includes("非强制检查放行"))).toBe(true);
     saveGateChecks(app,"inspect",[]);
@@ -502,26 +530,26 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     const item = await begin([{id:"first",name:"准备",by:"wait"}, {id:"mark",name:"核对",by:"wait",needs:["first"]},
       {id:"last",name:"收尾",by:"wait",needs:["mark"]}]);
     saveGateChecks(app,"inspect",[{id:"stagekit:word",mandatory:true,stages:["mark"]}]);
-    await ownerAction(app,item,"first","done","准备好了");
-    await ownerAction(app,item,"mark","done","需要复核");
+    await ownerAction(app,item,"first","done","准备好了", "owner");
+    await ownerAction(app,item,"mark","done","需要复核", "owner");
     const card = flowView(app,item).stages[1].askId!;
-    await ownerAction(app,item,"first","reopen","材料已变");
+    await ownerAction(app,item,"first","reopen","材料已变", "owner");
     await expect(answerAsk(app,card,{choice:0,by:"owner"})).rejects.toThrow();
     expect(flowView(app,item).stages.map(s => s.state)).toEqual(["doing","stale","pending"]);
-    await ownerAction(app,item,"first","done","已更新");
+    await ownerAction(app,item,"first","done","已更新", "owner");
     expect(flowView(app,item).stages[1]).toMatchObject({state:"doing",gateReview:undefined});
     saveGateChecks(app,"inspect",[]);
   });
   it("上游重开自动停下下游插件运行，旧运行不能交回结果", async () => {
     const item = await begin([{id:"first",name:"准备",by:"wait"},job()]);
     saveGateChecks(app,"inspect",[{id:"stagekit:word",mandatory:true,stages:["job"]}]);
-    await ownerAction(app,item,"first","done","已准备");
+    await ownerAction(app,item,"first","done","已准备", "owner");
     const runId = flowView(app,item).stages[1].by!;
-    await ownerAction(app,item,"first","reopen","修改准备材料");
+    await ownerAction(app,item,"first","reopen","修改准备材料", "owner");
     expect(flowView(app,item).stages[1]).toMatchObject({state:"stale",gateReview:undefined});
     expect(flowView(app,item).stages[1].askId).toBeFalsy();
     await expect(reportStage(app,item,"job",{state:"done",note:"提交作业",evidence:[runId]},{actor:"stagekit:job",runId})).rejects.toThrow();
-    await ownerAction(app,item,"first","done","材料已更新");
+    await ownerAction(app,item,"first","done","材料已更新", "owner");
     expect(flowView(app,item).stages[1]).toMatchObject({state:"doing",attempt:2});
     saveGateChecks(app,"inspect",[]);
   });
@@ -530,12 +558,12 @@ describe.each(["isolated", "inprocess"] as const)("流程插件 %s", mode => {
     for (const reopen of [false,true]) {
       const item = await begin(stages);
       saveGateChecks(app,"inspect",[{id:"stagekit:word",mandatory:true,stages:["mark"]}]);
-      await recordStage(app,item,"mark","提前补录");
+      await recordStage(app,item,"mark","提前补录", undefined, "owner");
       const card = flowView(app,item).stages[1].askId!;
       if (reopen) {
-        await ownerAction(app,item,"first","done","第一次准备完成");
-        await ownerAction(app,item,"first","reopen","材料变化");
-        await ownerAction(app,item,"first","done","第二次准备完成");
+        await ownerAction(app,item,"first","done","第一次准备完成", "owner");
+        await ownerAction(app,item,"first","reopen","材料变化", "owner");
+        await ownerAction(app,item,"first","done","第二次准备完成", "owner");
         await expect(answerAsk(app,card,{choice:0,by:"owner"})).rejects.toThrow();
         expect(flowView(app,item).stages[1].state).toBe("doing");
       } else {

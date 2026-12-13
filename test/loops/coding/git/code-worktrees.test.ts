@@ -73,12 +73,12 @@ describe("delegated coding across repositories", () => {
     expect(spaces).toEqual([worktreeSpaceId(id, "shop-api"), worktreeSpaceId(id, "shop-web")]);
     // Temporary spaces stay out of ordinary listings but are searchable.
     expect(listSpaces(app).some((s) => s.kind === "worktree")).toBe(false);
-    const hits = await search(app, "refundBadge", { spaces });
+    const hits = await search(app, "refundBadge", { userId: "owner", spaces });
     expect(hits.some((h) => h.spaceId === worktreeSpaceId(id, "shop-web"))).toBe(true);
-    expect(await search(app, "refundBadge", { spaces: ["shop-web"] })).toEqual([]);
+    expect(await search(app, "refundBadge", { userId: "owner", spaces: ["shop-web"] })).toEqual([]);
 
     // Agents may read them, never write into them.
-    const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     const refused = await callTool(ctx, "remember", { content: "退款状态由订单服务返回", kind: "fact", space: worktreeSpaceId(id, "shop-web") });
     expect(refused.isError).toBe(true);
     expect(refused.text).toMatch(/只能读/);
@@ -89,7 +89,7 @@ describe("delegated coding across repositories", () => {
     expect(readFileSync(join(api, "orders.ts"), "utf8")).toContain("refundStatus");
     expect(worktrees.every((w) => !existsSync(w.path))).toBe(true);
     expect(worktreeSpacesOf(app, id)).toEqual([]);
-    expect(await search(app, "refundBadge", { spaces })).toEqual([]);
+    expect(await search(app, "refundBadge", { userId: "owner", spaces })).toEqual([]);
     await expect(applyCodeRun(app, id)).rejects.toThrow(/已经应用过/);
     sh(web, "reset", "-q", "--hard");
     sh(web, "clean", "-qfd");

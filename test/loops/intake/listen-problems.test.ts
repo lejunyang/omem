@@ -33,7 +33,7 @@ const waiting = { title: "小王的员工号解绑不了", state: "waiting" as c
 describe("在跟的问题", () => {
   it("track_problem: a 关注's turn or a 有人找你 handling, in its own groups; what open, waiting and closed need", async () => {
     const app = testApp(); apps.push(app);
-    const c = saveContext(app, { kind: "place", name: "值班", chats: ["oc_a", "oc_b"] });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班", chats: ["oc_a", "oc_b"] });
     const turn = turnOf(app, c.conversationId!);
     await expect(trackProblem(app, turn, waiting)).rejects.toThrow("chat_id");
     await expect(trackProblem(app, turn, { ...waiting, chat_id: "oc_other" })).rejects.toThrow("不是这次处理的群");
@@ -66,7 +66,7 @@ describe("在跟的问题", () => {
 
   it("the tool: in the wake group, given to a 关注's turns and to handlings", async () => {
     const app = testApp(); apps.push(app);
-    const c = saveContext(app, { kind: "place", name: "值班", chats: ["oc_a"] });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班", chats: ["oc_a"] });
     const turn = turnOf(app, c.conversationId!);
     const tools = toolContextForToken(app, issueToolToken({ userId: "owner", runId: turn, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const r = await callTool(tools, "track_problem", { ...waiting });
@@ -76,7 +76,7 @@ describe("在跟的问题", () => {
 
   it("a 关注 reads new messages against its problems; a recheck comes into its conversation", async () => {
     const app = testApp(); apps.push(app);
-    const c = saveContext(app, { kind: "place", name: "值班", chats: ["oc_a"], knobs: { reply: "none" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班", chats: ["oc_a"], knobs: { reply: "none" } });
     await trackProblem(app, turnOf(app, c.conversationId!), { ...waiting, recheck_after: "30m" });
     await routeWatchedMessages(app, "oc_a", "值班群", [{ id: "om_1", time: String(Date.now()), sender: "小李", text: "清理好了" }]);
     const t = findThread(app, c.conversationId!)!;
@@ -121,7 +121,7 @@ describe("在跟的问题", () => {
 
   it("a rule's group adopted into a 关注 comes with its later messages, and goes back once its problems are closed and it went quiet", async () => {
     const app = testApp(); apps.push(app);
-    const c = saveContext(app, { kind: "place", name: "值班", chats: ["oc_ops"], knobs: { reply: "draft" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班", chats: ["oc_ops"], knobs: { reply: "draft" } });
     const rule = saveRule(app, { name: "新工单群", description: "新的工单群交给值班关注", enabled: true, judge: "code", conditions: { field: "message.text", op: "contains", value: "工单" }, actions: [{ type: "context", context: c.id, adopt: true }] });
     const [r] = await runActions(app, rule, msgEvent("om_t1", "oc_t1", "工单 123：员工号解绑不了"), "");
     expect(r.detail).toBe("交给关注「值班」，并把这个群收进关注");
@@ -152,7 +152,7 @@ describe("在跟的问题", () => {
 
   it("listen-coach learns how far to follow from the problems it followed", async () => {
     const app = testApp(); apps.push(app);
-    const c = saveContext(app, { kind: "place", name: "值班", chats: ["oc_a"] });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班", chats: ["oc_a"] });
     await trackProblem(app, turnOf(app, c.conversationId!), { ...waiting });
     await trackProblem(app, turnOf(app, c.conversationId!), { title: waiting.title, state: "closed", conclusion: "清理完了，小王确认能解绑" });
     const task = coachTask(app, getContext(app, c.id)!);

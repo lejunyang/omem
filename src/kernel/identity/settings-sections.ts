@@ -136,7 +136,6 @@ export const ownerControls: Record<string, string[]> = {
   "auth": [
     "PUT /api/auth/providers/:id/app",
     "POST /api/lark/user-permissions",
-    "POST /api/lark/bot-check/:ref/scan",
   ],
   "node": [
     "GET /api/diag",
@@ -202,6 +201,7 @@ export const ownerControls: Record<string, string[]> = {
   "notify.outletAskGrants": [],
   "notify.itemPush": [],
   // What the owner turns on for the members' assistants (core/member-assist.ts); a member's own switches are /api/me/assist.
+  "members.ownerSeesPersonal": [],
   "members.assist": [
     "GET /api/members/assist",
     "PUT /api/members/assist",

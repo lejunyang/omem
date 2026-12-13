@@ -2,7 +2,7 @@ import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
 import { consultationSpaces } from "./consultation.ts";
-import { capabilityAccess, declaredCapability, isCapability, disabledModuleCapability, type Capability } from "./capabilities.ts";
+import { capabilityAccess, ownerSeesAllSpaces, declaredCapability, isCapability, disabledModuleCapability, type Capability } from "./capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, json, now, slugify } from "../../core/util.ts";
@@ -12,7 +12,7 @@ import { HttpError, json, now, slugify } from "../../core/util.ts";
  * ones do not depend on a space, space ones apply to one space. Every user has one global role, and
  * one space role in each space they are a member of. A user may do P in space S when their global
  * role grants `P@*` (every space but other people's personal ones) or their role in S grants P. The
- * owner may do everything. Only grants, no denials.
+ * owner has every permission within the instance's personal space policy.
  */
 export const GLOBAL_PERMS = {
   "users.manage": "管理用户、角色、邀请和批准",
@@ -129,11 +129,33 @@ export const othersPersonal = (app: App, spaceId: string, userId: string) => {
 };
 
 export const isOwner = (app: App, userId: string) => who(app, userId)?.role === "owner";
+export function hasAllSpaces(app: App, userId: string) {
+  const u = who(app, userId);
+  return !!u?.active && ownerSeesAllSpaces(app, u.role);
+}
+
+/** For lists that must apply permissions before counting or limiting. Empty means no rows. */
+export function spacePredicate(ids: readonly string[] | null, column: "space_id" | "p.space_id" | "sources.space_id" | "m.space_id" = "space_id") {
+  if (!ids) return { sql: "1=1", params: [] };
+  return { sql: ids.length ? `${column} in (${ids.map(() => "?").join(",")})` : "1=0", params: [...ids] };
+}
 
 /** Whether the user may do this; space permissions need the space. */
 /** Space permissions that change its content: none in another server's mirror (src/kernel/peers/federation.ts), whoever asks. */
 const WRITES = new Set<Perm>(["source.write", "memory.write", "wiki.write", "capture.route"]);
 const mirrored = (app: App, spaceId: string) => !!one<{ m: string | null }>(app.db, "select json_extract(settings, '$.mirror') m from spaces where id = ?", spaceId)?.m;
+
+/** Resolve object locations through the same lookups for capability and HTTP checks. */
+export function resourceSpace(app: App, kind: "source" | "item" | "design" | "memory" | "requirement", id: string) {
+  type Row = { space_id: string };
+  switch (kind) {
+    case "source": return one<Row>(app.db, "select space_id from sources where id = ?", id)?.space_id;
+    case "item": return one<Row>(app.db, "select space_id from items where id = ?", id)?.space_id;
+    case "design": return one<Row>(app.db, "select space_id from designs where id = ?", id)?.space_id;
+    case "memory": return one<Row>(app.db, "select space_id from memories where id = ?", id)?.space_id;
+    case "requirement": return one<Row>(app.db, "select space_id from req_nodes where id = ?", id)?.space_id;
+  }
+}
 
 type Target = { kind: "run" | "item" | "source" | "design"; id: string } | { spaceId: string; userId: string; status?: string };
 export function can(app: App, userId: string, perm: Perm | Capability, target?: string | Target | null): boolean {
@@ -146,14 +168,13 @@ export function can(app: App, userId: string, perm: Perm | Capability, target?: 
       return !!capabilityAccess(app, userId, target.spaceId).source(perm, target.spaceId, own);
     }
     if (target.kind === "run") return canAccessRun(app, userId, target.id, perm);
-    const table = { item: "items", source: "sources", design: "designs" }[target.kind];
     if (target.kind === "item") {
       const item = one<{ spaceId: string; userId: string; status: string }>(app.db, "select space_id spaceId,coalesce(user_id,'owner') userId,status from items where id=?", target.id);
       return !!item && can(app, userId, perm, item);
     }
-    const row = one<{ space_id: string }>(app.db, `select space_id from ${table} where id=?`, target.id);
-    if (!row || (target.kind === "source" && sourceVisible(app, userId, target.id) !== true)) return false;
-    return can(app, userId, perm, row.space_id);
+    const space = resourceSpace(app, target.kind, target.id);
+    if (!space || (target.kind === "source" && sourceVisible(app, userId, target.id) !== true)) return false;
+    return can(app, userId, perm, space);
   }
   const spaceId = target;
   if (isCapability(perm)) return !!capabilityAccess(app, userId, spaceId ?? undefined).source(perm, spaceId ?? undefined);
@@ -163,7 +184,7 @@ export function can(app: App, userId: string, perm: Perm | Capability, target?: 
   if (consultation) return perm === "space.read" && !!spaceId && consultation.includes(spaceId);
   if (u.role === "observer" && perm !== "space.read" && perm !== "tools.external") return false;
   if (spaceId && WRITES.has(perm) && mirrored(app, spaceId)) return false;
-  if (u.role === "owner") return true;
+  if (u.role === "owner") return !spaceId || ownerSeesAllSpaces(app, u.role) || !othersPersonal(app, spaceId, userId);
   const g = grants(app, u.role);
   if (perm in GLOBAL_PERMS) return g.has(perm);
   if (!spaceId || othersPersonal(app, spaceId, userId)) return false;
@@ -175,13 +196,16 @@ export function can(app: App, userId: string, perm: Perm | Capability, target?: 
 /** Old memberships said `owner` for the space's manager. */
 const spaceRole = (role: string) => (role === "owner" ? "manager" : role);
 
-/** Spaces where the user has this permission; null means all of them (the owner). */
+/** Spaces where the user has this permission. Null means unrestricted access. */
 export function spacesWith(app: App, userId: string, perm: SpacePerm): string[] | null {
   const u = who(app, userId);
   if (!u?.active) return [];
   const consultation = consultationSpaces(app, userId);
   if (consultation) return perm === "space.read" ? consultation : [];
-  if (u.role === "owner") return null;
+  if (u.role === "owner") {
+    if (ownerSeesAllSpaces(app, u.role)) return null;
+    return all<{ id: string }>(app.db, "select id from spaces where kind != 'personal' or owner_id = ?", userId).map(s => s.id);
+  }
   if (u.role === "observer" && perm !== "space.read") return [];
   const out = new Set<string>();
   if (grants(app, u.role).has(`${perm}@*`))
@@ -218,14 +242,16 @@ export function canReadRun(app: App, userId: string, runId: string): boolean {
 }
 
 export function runAudience(app: App, userId: string, cap: Capability = "runs.view"): RunAudience | undefined {
-  if (isOwner(app, userId)) return undefined;
+  if (hasAllSpaces(app, userId)) return undefined;
   const access = capabilityAccess(app, userId);
   const has = (space: string, own: boolean) => access.source("runs.view", space, own) && access.source(cap, space, own);
   const range = (own: boolean) => access.spaces.filter(s => has(s.id, own)).map(s => s.id);
   const unscoped = access.active && !access.overrides.some(o => o.effect === "deny" && (o.capability === cap || o.capability === "runs.view"));
   const ownUnscoped = unscoped && (cap === "runs.view" || cap === "runs.operate" && access.preset !== "observer");
   const empty = unscoped && can(app, userId, "runs.read.all") && (cap === "runs.view" || cap === "runs.operate");
-  return { userId, spaces: range(false), ownSpaces: range(true), empty, ownUnscoped, ownEmpty: ownUnscoped };
+  // Before the switch, a null scope allowed the owner to quote any personal space.
+  // An explicit empty list is different: no space content was granted.
+  return { userId, spaces: range(false), ownSpaces: range(true), empty, ownUnscoped: ownUnscoped && access.preset !== "owner", ownEmpty: ownUnscoped };
 }
 
 export function canAccessRun(app: App, userId: string, id: string, cap: Capability, viewer = runAudience(app, userId, cap)) {

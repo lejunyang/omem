@@ -1,17 +1,19 @@
 import type { App } from "../../core/app.ts";
 import { one, run, withinTx } from "../../core/db.ts";
-import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { decisionMakers, type Decision } from "../identity/decisions.ts";
 
 export type AnswerPolicy = { decision: Decision; users: string[] };
-type Address = { userId?: string; decision?: Decision; context?: Record<string, unknown> };
+export type AskAddress = { userId: string; decision?: Decision } | { userId?: string; decision: Decision };
 
 /** Keep delivery and permission separate. An old card cannot acquire new approvers. */
-export function addressAsk(app: App, input: Address) {
+export function addressAsk(app: App, input: AskAddress & { context?: Record<string, unknown> }) {
   const { decision, context } = input;
   if (context && "answerPolicy" in context) throw new HttpError(400, "提问的回答名单由宿主生成");
-  if (!decision) return { recipient: input.userId ?? OWNER, context, others: [] };
+  if (!decision) {
+    if (typeof input.userId !== "string" || !input.userId.trim()) throw new HttpError(400, "提问需要指定收件人或决定权");
+    return { recipient: input.userId, context, others: [] };
+  }
   const users = decisionMakers(app, decision);
   const recipient = input.userId ?? users[0];
   if (!recipient || !users.includes(recipient)) throw new HttpError(403, "当前收件人不能决定这项操作");

@@ -5,7 +5,6 @@ import { hostAccount } from "../identity/space-jobs.ts";
 import type { AgentProfile } from "../../core/config.ts";
 import type { RoleName } from "../../core/config.ts";
 import { findSpace } from "../../core/spaces.ts";
-import { OWNER } from "../../core/users.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 import { catalogEntry } from "../agent/backends/catalog.ts";
 import { cachedProbe } from "../../loops/improve/probe.ts";
@@ -96,7 +95,7 @@ export const SEARCH_PREVIEW_MAX = 30;
 /** The retrieval behind the agents' `search` tool, as the owner: hits with where they come from and the snippet the tool shows. */
 export async function searchPreview(app: App, a: { query: string; space?: string; limit?: number }) {
   if (a.space && a.space !== "*" && !findSpace(app, a.space)) throw new HttpError(400, `没有空间 ${a.space}`);
-  const hits = await search(app, a.query, { spaces: a.space && a.space !== "*" ? [a.space] : undefined, limit: Math.min(a.limit ?? 12, SEARCH_PREVIEW_MAX) });
+  const hits = await search(app, a.query, { userId: hostAccount(app).userId, spaces: a.space && a.space !== "*" ? [a.space] : undefined, limit: Math.min(a.limit ?? 12, SEARCH_PREVIEW_MAX) });
   return hits.map((h) => ({
     type: h.type,
     id: h.id,
@@ -128,8 +127,9 @@ export async function promptPreview(app: App, a: { role?: RoleName; agent?: stri
   if (a.agent && !spec) throw new HttpError(404, `没有名为 ${a.agent} 的 Agent 档案`);
   const role = a.role ?? "assistant";
   const actor: Actor = spec ? { spec } : { role };
-  const lessons = a.task ? await lessonsForTask(app, { role, spec: spec ?? undefined, spaceId: a.space, task: a.task }) : undefined;
-  const prepared = prepareRun(app, { actor, spaceId: a.space, runId: null, userId: OWNER, lessons });
+  const { userId } = hostAccount(app);
+  const lessons = a.task ? await lessonsForTask(app, { userId, role, spec: spec ?? undefined, spaceId: a.space, task: a.task }) : undefined;
+  const prepared = prepareRun(app, { actor, spaceId: a.space, runId: null, userId, lessons });
   revokeToolToken(prepared.token);
   return {
     actor: spec ? { agent: spec.name } : { role },

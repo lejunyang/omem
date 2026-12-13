@@ -32,9 +32,9 @@ export function isAssignedSweepRule(app: App, id: unknown) {
 const ASSIGNED_REFS = `from sources s join items i on exists(select 1 from json_each(i.source_refs) where value='src:'||s.id or substr(value,1,length(s.id)+5)='src:'||s.id||'#')
   where i.user_id=? and s.uri glob 'assigned:*'`;
 
-export function syncAssigned(app: App, a: AssignedInput, ctx: { runId: string | null; userId?: string; spaceId: string; spaces?: string[] | null; writable?: string[] }) {
+export function syncAssigned(app: App, a: AssignedInput, ctx: { runId: string | null; userId: string; spaceId: string; spaces?: string[] | null; writable?: string[] }) {
   const job = ctx.runId && getRun(app, ctx.runId);
-  if (!job || job.kind !== "agent" || (ctx.userId ?? OWNER) !== OWNER || job.input.spec !== "assistant"
+  if (!job || job.kind !== "agent" || ctx.userId !== OWNER || job.input.spec !== "assistant"
     || !isAssignedSweepRule(app, (job.input.rule as { id?: string } | undefined)?.id)) throw new HttpError(403, "只由本人已启用的指派清点规则运行使用");
   const scope = scopeFor(app, OWNER, ctx.spaces ?? null);
   const readable = (space: string) => (!scope || scope.includes(space)) && can(app, OWNER, "items.view", space);

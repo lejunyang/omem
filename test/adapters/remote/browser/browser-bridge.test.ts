@@ -10,7 +10,7 @@ const info = { browserId: "home", name: "Chrome", version: "1", sites: ["example
 function fixture() {
   const app = testApp();
   run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('r1','ask','running','','{}',?)", new Date().toISOString());
-  const ctx: ToolContext = { app, actor: "agent", runId: "r1", tools: null, spaces: null, spaceId: "personal" };
+  const ctx: ToolContext = { userId: "owner", app, actor: "agent", runId: "r1", tools: null, spaces: null, spaceId: "personal" };
   const bridge = browserBridge(app);
   bridge.hello(info);
   return { app, bridge, read: (tab: number) => bridge.send(ctx, "home", "read", {}, tab) };

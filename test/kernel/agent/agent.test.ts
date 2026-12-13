@@ -20,7 +20,7 @@ describe("agent loop over ACP + MCP bridge", async () => {
 
   it("answers with tools, records events and writes a memory through the bridge", async () => {
     importText(app, "personal", { title: "约定", text: "每周四下午三点和小王同步项目A进度。" });
-    const { runId, conversationId } = await ask(app, { text: "和小王什么时候同步" });
+    const { runId, conversationId } = await ask(app, { userId: "owner", text: "和小王什么时候同步" });
     const run = await waitForRun(app, runId!);
     expect(run.error).toBeNull();
     expect(run.status).toBe("done");

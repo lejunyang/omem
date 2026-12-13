@@ -18,10 +18,10 @@ it("hands a message to the running turn through the agent's steering, without a 
   }));
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => { releaseAll(); server.close(); });
-  const first = await receive(app, { channel: "web", conversationId: "c_live", text: "查一下登录失败的原因" });
+  const first = await receive(app, { userId: "owner", channel: "web", conversationId: "c_live", text: "查一下登录失败的原因" });
   // Wait until the agent is in the turn.
   for (let i = 0; i < 100 && !liveSessionInfo(first.thread.id)?.busy; i++) await new Promise((r) => setTimeout(r, 50));
-  const extra = await receive(app, { channel: "web", conversationId: "c_live", text: "顺便看看是不是只有安卓端" });
+  const extra = await receive(app, { userId: "owner", channel: "web", conversationId: "c_live", text: "顺便看看是不是只有安卓端" });
   const done = await waitForRun(app, first.runId!);
   expect(done.error).toBeNull();
   const echo = JSON.parse(String((done.output as { answer: string }).answer)) as { steered?: string[] };
