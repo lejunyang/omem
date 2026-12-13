@@ -8,9 +8,9 @@ import { audit } from "../../../../kernel/identity/permissions.ts";
 import { runUser } from "../../../../kernel/identity/run-subjects.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
-import { markAskSent, type Ask } from "../../../../kernel/asks/asks.ts";
+import { createAsk, markAskSent, type Ask } from "../../../../kernel/asks/asks.ts";
 import {
-  atAsker, draftAsk, draftMentionReply, DRAFT_HANDLER, DROP, DROP_REASONS, mentionLinkList, mentionLinks, mentionOf, reasonChoice, SEND, whereOf,
+  atAsker, draftAsk, draftMentionReply, DRAFT_HANDLER, DROP, DROP_REASONS, mentionLinkList, mentionLinks, mentionOf, reasonChoice, REST_HANDLER, restAsk, SEND, whereOf,
   type Decided, type DraftHead, type DraftPayload, type DropEffect, type MentionChannel, type MentionInfo, type MentionLinks, type OpenDraft, type Replied,
 } from "../../../../loops/mentions/mention-reply.ts";
 import type { LegacyCard, LegacyClick, LegacyRow } from "../cards/legacy-cards.ts";
@@ -35,7 +35,8 @@ import { buildCard, cardText, decidedBlocks, larkOwnerOpenId, recordInteraction,
  * The draft card is the draft's question (mention-reply.ts draftAsk), drawn as it always was: its record
  * is `purpose = 'ask'` with `legacyPurpose: 'mention-reply'`, so a click on its form (the same names as
  * on cards from before) is put as the question's answer by `draftCardClick`, for new and rebound cards
- * alike (bot/actions/ask.ts, cards/legacy-cards.ts).
+ * alike (bot/actions/ask.ts, cards/legacy-cards.ts). 还是继续拟, offered on the card of a draft that began a
+ * rest from drafts, is a question too (`legacyPurpose: 'mention-reply-rest'`), drawn as its button always was.
  *
  * Only `larkReply` sends, and only lark-mentions.ts registers it (MentionChannel.reply): the sending
  * below is reached through the registered channel, nowhere else. What else leaves this file draws
@@ -136,13 +137,14 @@ async function present(app: App, askId: string, m: MentionInfo, draft: DraftPayl
   return { id, messageId: sent.messageId };
 }
 
-type DraftContext = { runId?: unknown; text?: unknown; head?: DraftHead; card?: string; legacyCard?: string; shown?: Record<string, unknown> };
+/** A draft's question context, and 还是继续拟's (`ended`: the card it was offered on, without its button). */
+type DraftContext = { runId?: unknown; text?: unknown; head?: DraftHead; card?: string; legacyCard?: string; shown?: Record<string, unknown>; ended?: CardSpec };
 const contextOf = (app: App, askId: string) => JSON.parse(one<{ context: string | null }>(app.db, "select context from asks where id = ?", askId)?.context ?? "{}") as DraftContext;
 function setContext(app: App, askId: string, more: Partial<DraftContext>) {
   run(app.db, "update asks set context = ? where id = ?", JSON.stringify({ ...contextOf(app, askId), ...more }), askId);
 }
 
-/** The draft question's card record: the one it was posted with, or the old card it was rebound to. */
+/** The question's card record (a draft's, or 还是继续拟's): the one it was posted with, or the old card it was rebound to. */
 function cardOf(app: App, askId: string) {
   const ctx = contextOf(app, askId);
   const id = ctx.card ?? ctx.legacyCard;
@@ -150,7 +152,7 @@ function cardOf(app: App, askId: string) {
     "select id, message_id, bot from card_interactions where id = ? and purpose = 'ask' and message_id is not null", id) : undefined;
 }
 
-/** Answering the draft's question: its card stops taking clicks, as a click on the old card closed it first. */
+/** Answering the question: its card stops taking clicks, as a click on the old card closed it first. */
 function take(app: App, askId: string, by: string) {
   const c = cardOf(app, askId);
   if (!c) return {};
@@ -191,16 +193,51 @@ function effectBlocks(effect: { line: string }): CardBlock[] {
   return effect.line ? [{ markdown: `<font color='grey'>记下了：${effect.line}。</font>` }] : [];
 }
 
+/** The card with 还是继续拟 under it. */
+const withRestButton = (card: CardSpec): CardSpec => ({ ...card, blocks: [...card.blocks, { buttons: [{ text: "还是继续拟", value: "keep-drafting" }] }] });
+
 /**
  * The card as it ends after a turned-down draft; when that began a rest from drafts and the card can be
- * changed later (`shown`), with 还是继续拟 — answered through a second interaction on the same card (the
- * draft's own is done), which keeps the card without the button.
+ * changed later (`shown`), with 还是继续拟 — a question of its own (mention-reply.ts restAsk), only the
+ * owner, answered through a second interaction on the same card (the draft's own is done), which keeps
+ * the card without the button.
  */
 function withUndo(app: App, payload: DraftPayload, m: MentionInfo, shown: Shown | undefined, rested: boolean, card: CardSpec): CardSpec {
   if (!rested || !shown?.messageId) return card;
   const owner = larkOwnerOpenId(app, "main");
-  recordInteraction(app, { messageId: shown.messageId, chatId: null, conversationId: null, runId: payload.runId, purpose: "mention-reply-rest", allowed: owner ? [owner] : [], payload: { runId: payload.runId, channel: m.channel ?? "lark", kind: m.chatKind, card }, ...(shown.bot ? { bot: shown.bot } : {}) });
-  return { ...card, blocks: [...card.blocks, { buttons: [{ text: "还是继续拟", value: "keep-drafting" }] }] };
+  const rest = { runId: payload.runId, channel: m.channel ?? "lark", kind: m.chatKind, card };
+  const ask = createAsk(app, restAsk(rest, runUser(app, payload.runId)));
+  const id = recordInteraction(app, { messageId: shown.messageId, chatId: null, conversationId: null, runId: payload.runId, purpose: "ask", allowed: owner ? [owner] : [], payload: { askId: ask.id, legacyPurpose: REST_HANDLER, ...rest }, ...(shown.bot ? { bot: shown.bot } : {}) });
+  setContext(app, ask.id, { card: id });
+  markAskSent(app, ask.id);
+  return withRestButton(card);
+}
+
+/** 还是继续拟's card (cards/renderers/mentions.ts): waiting, the card with its button; answered, what came of it; lapsed, the card with why. */
+export function restAskCard(app: App, ask: Ask): Record<string, unknown> {
+  const ctx = contextOf(app, ask.id);
+  if (ask.status !== "pending" && ctx.shown) return ctx.shown;
+  // Every 还是继续拟 question carries it (mention-reply.ts restAsk).
+  const base = ctx.ended as CardSpec;
+  if (ask.status === "pending") return buildCard(withRestButton(base));
+  return buildCard({ ...base, blocks: [...base.blocks, { note: `${ask.lapsedAs || "已失效"}${ask.lapsed ? `：${ask.lapsed}` : ""}` }] });
+}
+
+/** Any click on an old 还是继续拟 card (it has the one button) as the question's one option. */
+export const restCardClick = (): LegacyClick => ({ name: "opt_0" });
+
+/**
+ * An old 还是继续拟 card (purpose `mention-reply-rest`) as the question a new one would have
+ * (hooks/mentions.ts): the same message and face, still only the owner. Null leaves it on its own
+ * callback: its record lacks what 还是继续拟 needs.
+ */
+export function legacyRestAsk(_app: App, row: LegacyRow): ReturnType<LegacyCard["convert"]> {
+  const p = row.payload as { runId?: unknown; channel?: unknown; kind?: unknown; card?: { title?: unknown; color?: unknown; blocks?: unknown } };
+  if (typeof p.runId !== "string" || row.runId !== p.runId || typeof p.channel !== "string") return null;
+  if (p.kind !== "p2p" && p.kind !== "group") return null;
+  if (typeof p.card?.title !== "string" || typeof p.card.color !== "string" || !Array.isArray(p.card.blocks)) return null;
+  if (row.allowedUsers?.length !== 1) return null;
+  return { create: restAsk({ runId: p.runId, channel: p.channel, kind: p.kind, card: p.card }, row.allowedUsers[0]) };
 }
 
 /** 还是继续拟 done (mention-reply.ts keepDrafting): the card as it was, with what changed. */

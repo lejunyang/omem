@@ -15,6 +15,8 @@ import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts"
 import { mentionChannel, type MentionInfo } from "../../../../../src/loops/mentions/channel.ts";
 import { replyMode, replyToAsker } from "../../../../../src/loops/mentions/handling.ts";
 import { decideMentionReply, draftAsk, draftMentionReply, keepDrafting } from "../../../../../src/loops/mentions/mention-reply.ts";
+import { replyRest } from "../../../../../src/loops/mentions/reply-ladder.ts";
+import { noteAsk, noteHandling } from "../../../../../src/loops/mentions/reply-learn.ts";
 import { testApp } from "../../../../helpers.ts";
 
 /** The cards the code before the move made for the same input (generated from it, test/…/fixtures). */
@@ -251,5 +253,75 @@ describe("有人找你的草稿：谁能发、发到哪、记不记审计", () =
     expect(getAsk(app, ask.id).status).toBe("pending");
     expect(sent).toHaveLength(0);
     expect(one(app.db, "select count(*) n from audit_events where action = 'lark.mention-reply'")).toEqual({ n: 0 });
+  });
+});
+
+describe("还是继续拟改成提问", () => {
+  /** Five drafts in a row turned down (不用回): the fifth's card says drafts rest, with 还是继续拟. */
+  async function rested(app: ReturnType<typeof setup>) {
+    let last!: { r: { id: string; messageId: string }; card: Record<string, unknown> };
+    for (let i = 1; i <= 5; i++) {
+      const m = { ...group, lastMessageId: `om_q${i}` };
+      const id = handling(app, m);
+      // What later drafts learn from (reply-learn.ts): the ask and its handling, as the mention run notes them.
+      noteAsk(app, `m${i}`, mentionChannel("lark"), m, [{ id: m.lastMessageId, sender: "小王", senderId: "ou_wang", atMs: Date.now(), text: "周四能上线吗？", topicId: null, quoted: null, sourceId: null, ref: null }]);
+      noteHandling(app, `m${i}`, id, "问上线时间");
+      const r = await draftMentionReply(app, id, m, "周四可以上线。");
+      // Decided a moment after the card went out: a click finds the newest record on the message.
+      vi.setSystemTime(Date.now() + 1000);
+      const done = await click(app, r.messageId, "ou_owner", { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以上线。", reason: "", why: "" } });
+      last = { r, card: done.card!.data };
+    }
+    expect(replyRest(app, "lark", "group")).toBeTruthy();
+    const rest = one<{ id: string; askId: string }>(app.db, "select id, json_extract(payload, '$.askId') askId from card_interactions where message_id = ? and json_extract(payload, '$.legacyPurpose') = 'mention-reply-rest'", last.r.messageId)!;
+    return { ...last, rest };
+  }
+  const keepClick = { tag: "button", value: { action: "keep-drafting" } };
+
+  it("第五次不发：卡上的“还是继续拟”是只问本人的提问，不进网页列表，卡面和画出来的一样", async () => {
+    const app = setup({ group: "draft" });
+    const { card, rest } = await rested(app);
+    const blocks = JSON.stringify(card);
+    expect(blocks).toContain("还是继续拟");
+    expect(blocks).toContain("keep-drafting");
+    const ask = getAsk(app, rest.askId);
+    expect(ask).toMatchObject({ status: "pending", handler: "mention-reply-rest", userId: "owner", options: [{ label: "还是继续拟" }] });
+    expect(one(app.db, "select json_extract(context, '$.notificationOnly') n from asks where id = ?", ask.id)).toEqual({ n: 1 });
+    expect(face(askCard(app, ask))).toEqual(face(card));
+    expect(one(app.db, "select purpose, allowed from card_interactions where id = ?", rest.id)).toEqual({ purpose: "ask", allowed: JSON.stringify(["ou_owner"]) });
+  });
+
+  it("只有本人能点：成员、管理员被拒，网页上看不到；本人点了照常拟回复，卡和搬家前一样改，只做一次", async () => {
+    const app = setup({ group: "draft" });
+    const { r, rest } = await rested(app);
+    for (const who of ["ou_member", "ou_admin"]) expect((await click(app, r.messageId, who, keepClick)).toast.content).toMatch(/^只有 .+ 可以处理/);
+    for (const user of ["xiaolin", "laozhou"]) expect(() => addressedAsk(app, rest.askId, user)).toThrow(/没有这个提问/);
+    expect(replyRest(app, "lark", "group")).toBeTruthy();
+    sent.length = 0;
+    const done = await click(app, r.messageId, "ou_owner", keepClick);
+    expect(done.toast).toEqual({ type: "success", content: "照常拟回复" });
+    const back = JSON.stringify(done.card);
+    expect(back).toContain("已改回：群里找你的消息照常拟回复");
+    expect(back).not.toContain("keep-drafting");
+    expect(replyRest(app, "lark", "group")).toBeNull();
+    expect(getAsk(app, rest.askId)).toMatchObject({ status: "answered", answeredBy: "owner", result: "照常拟回复" });
+    expect(face(askCard(app, getAsk(app, rest.askId)))).toEqual(face(done.card!.data));
+    expect(sent.filter((s) => s.to === `patch:${r.messageId}`).map((s) => face(cardOf(s)))).toEqual([face(done.card!.data)]);
+    expect((await click(app, r.messageId, "ou_owner", keepClick)).toast.content).toBe("已经处理过了");
+    expect(one(app.db, "select count(*) n from audit_events where action = 'mention-reply.rest-end'")).toEqual({ n: 1 });
+  });
+
+  it("网页上答：照常拟回复，飞书卡跟着改成结果", async () => {
+    const app = setup({ group: "draft" });
+    const { r, rest } = await rested(app);
+    sent.length = 0;
+    const done = await answerAsk(app, rest.askId, { choice: 0, by: "owner" });
+    expect(done).toMatchObject({ status: "answered", result: "照常拟回复" });
+    expect(replyRest(app, "lark", "group")).toBeNull();
+    const patched = sent.filter((s) => s.to === `patch:${r.messageId}`);
+    expect(patched).toHaveLength(1);
+    expect(patched[0].content).toContain("已改回：群里找你的消息照常拟回复");
+    expect(patched[0].content).not.toContain("keep-drafting");
+    expect(one(app.db, "select status from card_interactions where id = ?", rest.id)).toEqual({ status: "done" });
   });
 });

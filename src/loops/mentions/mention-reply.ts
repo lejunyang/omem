@@ -165,6 +165,46 @@ async function answerDraft(app: App, ask: Ask, context: Record<string, unknown>,
 registerAskHandler(DRAFT_HANDLER, async () => {}, undefined, undefined, undefined, answerDraft);
 registerAskAction(DRAFT_HANDLER, (_app, ask) => (ask.value?.send === SEND ? "已回复" : "不回复"));
 
+/** The handler of 还是继续拟's question; a card from before kept this as its purpose. */
+export const REST_HANDLER = "mention-reply-rest";
+/** What 还是继续拟 carries: the channel and kind of chat whose drafts rest, and the card it ended as (the channel's own). */
+export type RestPayload = { runId: string; channel: string; kind: "p2p" | "group"; card: unknown };
+
+/**
+ * 还是继续拟 as a question, offered on the card of the draft that began a rest from drafts: asked of
+ * `userId` alone (the one its card lets click), not listed on the web. Also what an old such card is
+ * rebound to (the channel's legacy converter).
+ */
+export function restAsk(p: RestPayload, userId: string): Parameters<typeof createAsk>[1] {
+  return {
+    userId,
+    runId: p.runId,
+    conversationId: null,
+    kind: "question",
+    allowText: false,
+    question: `${p.kind === "p2p" ? "私聊" : "群"}里找你的消息先不拟回复了。还是继续拟吗？`,
+    options: [{ label: "还是继续拟" }],
+    context: { handler: REST_HANDLER, notificationOnly: true, runId: p.runId, channel: p.channel, kind: p.kind, ended: p.card },
+  };
+}
+
+/** The owner answered 还是继续拟 (its card, or the web): drafts again, as a click on the old card did. A failure leaves the card usable. */
+async function answerRest(app: App, ask: Ask, context: Record<string, unknown>, by: string) {
+  const payload = { channel: String(context.channel), kind: String(context.kind), card: context.ended };
+  const drafts = draftsOf(payload);
+  drafts.take(app, ask.id, by);
+  let card: Record<string, unknown>;
+  try {
+    card = await keepDrafting(app, payload);
+  } catch (e) {
+    drafts.giveBack(app, ask.id);
+    throw e;
+  }
+  await drafts.keep(app, ask.id, card);
+}
+registerAskHandler(REST_HANDLER, async () => {}, undefined, undefined, undefined, answerRest);
+registerAskAction(REST_HANDLER, () => "照常拟回复");
+
 /** 还是继续拟 on the card that said drafting rests: drafts again for that kind of chat. Returns the card to show. */
 export async function keepDrafting(app: App, payload: { channel?: string; kind?: string; card?: unknown }) {
   const kind = payload.kind === "p2p" ? "p2p" : "group";

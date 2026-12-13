@@ -124,7 +124,7 @@ export type MentionChannel = {
     drafts?: {
       /** Show the draft's question `askId` to the owner (`to`: the channel's own address for the reminder it rides on); the card's id and message id. */
       present(app: App, askId: string, m: MentionInfo, draft: DraftPayload, to?: Record<string, unknown>): Promise<{ id: string; messageId: string }>;
-      /** The question is being answered: its card stops taking clicks (throws when a click or the owner's own reply closed it first); where the card is. */
+      /** The question (a draft's, or 还是继续拟's) is being answered: its card stops taking clicks (throws when a click or the owner's own reply closed it first); where the card is. */
       take(app: App, askId: string, by: string): { shown?: { messageId: string; bot?: string | null } };
       /** Deciding failed: the card takes clicks again. */
       giveBack(app: App, askId: string): void;

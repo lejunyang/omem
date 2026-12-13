@@ -36,7 +36,8 @@ async function handleMentionReply(context: CardActionContext) {
 
 async function handleMentionReplyRest(context: CardActionContext) {
   const { app, inter, operator } = context;
-  // 还是继续拟 on a draft card that said drafting rests for that kind of chat (mention-reply.ts).
+  // 还是继续拟 from before it was a question that could not be rebound (cards/legacy-cards.ts): drafts
+  // again for that kind of chat, as the question does (mention-reply.ts keepDrafting).
   const { keepDrafting } = await import("../../../../../loops/mentions/mention-reply.ts");
   closeInteraction(app, inter.id, operator);
   const card = await keepDrafting(app, inter.payload as never);

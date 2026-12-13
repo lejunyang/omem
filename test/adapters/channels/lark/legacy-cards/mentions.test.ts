@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import * as larkBot from "../../../../../src/adapters/channels/lark/bot/lark-bot.ts";
+import { startLark } from "../../../../../src/adapters/channels/lark/module/bind.ts";
 import { migrateLegacyCards } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import "../../../../../src/adapters/channels/lark/hooks/mentions.ts";
 import { forgetChatBots } from "../../../../../src/adapters/channels/lark/identity/forward-group.ts";
@@ -15,7 +17,8 @@ import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { addressedAsk, answerAsk, createAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
 import type { MentionInfo } from "../../../../../src/loops/mentions/channel.ts";
-import { draftAsk, draftMentionReply, settleAnsweredDrafts } from "../../../../../src/loops/mentions/mention-reply.ts";
+import { draftAsk, draftMentionReply, restAsk, settleAnsweredDrafts } from "../../../../../src/loops/mentions/mention-reply.ts";
+import * as ladder from "../../../../../src/loops/mentions/reply-ladder.ts";
 import { testApp } from "../../../../helpers.ts";
 
 /** The cards the code before the move made (test/…/cards/fixtures): a rebound card answers with the same. */
@@ -298,5 +301,163 @@ describe("本人自己回了：旧卡、换绑过的旧卡和新提问都关掉"
     expect(await settleAnsweredDrafts(app, "oc_team")).toBe(0);
     expect((await click(app, fresh.messageId, "ou_owner", send())).toast.content).toBe("已经处理过了");
     expect(replies()).toHaveLength(0);
+  });
+});
+
+describe("有人找你的旧“还是继续拟”卡换绑成提问（经飞书模块的启动）", () => {
+  /** The Feishu module started (its bot connection faked) and stopped: old cards are rebound on the way. */
+  async function boot(app: App) {
+    vi.spyOn(larkBot, "startLarkBot").mockResolvedValue({ stop() {} } as never);
+    const stop = await startLark({ app, background: true });
+    stop();
+  }
+  const ended = { title: "没有回复", color: "grey", blocks: [{ markdown: "x" }] };
+  /** A 还是继续拟 card as the code before it was a question posted it, on the card of the draft that began the rest. */
+  function oldRest(app: App, o: { allowed?: readonly string[]; payload?: Record<string, unknown> } = {}) {
+    const runId = handling(app);
+    const messageId = `om_rest_${++cardNo}`;
+    const id = recordInteraction(app, { messageId, chatId: null, conversationId: null, runId, purpose: "mention-reply-rest", allowed: [...(o.allowed ?? ["ou_owner"])], payload: o.payload ?? { runId, channel: "lark", kind: "group", card: ended }, bot: "main" });
+    return { id, messageId, runId };
+  }
+  const keep = { tag: "button", value: { action: "keep-drafting" } };
+  /** Drafts for group chats rest (reply-ladder.ts), so 还是继续拟 has one to end. */
+  const resting = (app: App) => run(app.db, "insert into kv(key,value) values('reply_rest:lark:group', ?)", JSON.stringify({ since: new Date().toISOString(), until: new Date(Date.now() + 7 * 86400_000).toISOString(), why: "最近 5 条没用上" }));
+  const restEnds = (app: App) => one<{ n: number }>(app.db, "select count(*) n from audit_events where action = 'mention-reply.rest-end'")!.n;
+
+  it("换绑只做一次：启动、停、再启动，同一条消息、同一行，只有一条提问，不发飞书请求", async () => {
+    const app = setup();
+    const card = oldRest(app);
+    await boot(app);
+    await boot(app);
+    const asks = legacyAsks(app, card.id);
+    expect(asks).toHaveLength(1);
+    expect(getInteraction(app, card.id)).toMatchObject({ id: card.id, messageId: card.messageId, purpose: "ask", status: "open", allowed: ["ou_owner"] });
+    expect(getInteraction(app, card.id)!.payload).toEqual({ runId: card.runId, channel: "lark", kind: "group", card: ended, askId: asks[0].id, legacyPurpose: "mention-reply-rest" });
+    expect(getAsk(app, asks[0].id)).toMatchObject({ status: "pending", handler: "mention-reply-rest", userId: "owner", runId: card.runId });
+    expect(sent).toEqual([]);
+  });
+
+  it("旧按钮照常生效：回的卡和今天一样，处理只跑一次", async () => {
+    const app = setup();
+    const card = oldRest(app);
+    await boot(app);
+    const done = await click(app, card.messageId, "ou_owner", keep);
+    expect(done.toast).toEqual({ type: "success", content: "照常拟回复" });
+    expect(done.card!.data).toEqual(before["keep-drafting"].card);
+    expect(getAsk(app, legacyAsks(app, card.id)[0].id)).toMatchObject({ status: "answered", result: "照常拟回复" });
+    expect((await click(app, card.messageId, "ou_owner", keep)).toast.content).toBe("已经处理过了");
+  });
+
+  it("权限一样：别人点被拒、网页上别人答不了；本人网页先答再点旧按钮是“已经处理过了”，只跑一次", async () => {
+    const app = setup();
+    resting(app);
+    const card = oldRest(app);
+    await boot(app);
+    const askId = legacyAsks(app, card.id)[0].id;
+    expect((await click(app, card.messageId, "ou_member", keep)).toast.content).toMatch(/^只有 .+ 可以处理/);
+    expect(() => addressedAsk(app, askId, "xiaolin")).toThrow(/没有这个提问/);
+    await answerAsk(app, askId, { choice: 0, by: "owner" });
+    expect(restEnds(app)).toBe(1);
+    expect((await click(app, card.messageId, "ou_owner", keep)).toast.content).toBe("已经处理过了");
+    expect(restEnds(app)).toBe(1);
+  });
+
+  it("失败能再试：第一次没做成，卡还能点，第二次照常拟回复", async () => {
+    const app = setup();
+    resting(app);
+    const card = oldRest(app);
+    await boot(app);
+    vi.spyOn(ladder, "endReplyRest").mockImplementationOnce(() => { throw new Error("库忙"); });
+    const failed = await click(app, card.messageId, "ou_owner", keep);
+    expect(failed.toast.type).toBe("error");
+    expect(getInteraction(app, card.id)?.status).toBe("open");
+    expect(getAsk(app, legacyAsks(app, card.id)[0].id).status).toBe("pending");
+    const ok = await click(app, card.messageId, "ou_owner", keep);
+    expect(ok.toast.content).toBe("照常拟回复");
+    expect(JSON.stringify(ok.card)).toContain("已改回：群里找你的消息照常拟回复");
+    expect(restEnds(app)).toBe(1);
+  });
+
+  it.each([
+    ["缺键的 payload", { payload: { kind: "group", card: ended } }],
+    ["allowed 里有换不出用户的 open_id", { allowed: ["ou_owner", "ou_stranger"] }],
+    ["allowed 为空（谁都能点）", { allowed: [] }],
+  ] as const)("还原不了的留在旧分支（%s）：记录原样，点击照今天的分支处理一次", async (_name, o) => {
+    const app = setup();
+    resting(app);
+    const card = oldRest(app, o);
+    const row = getInteraction(app, card.id);
+    await boot(app);
+    await boot(app);
+    expect(getInteraction(app, card.id)).toEqual(row);
+    expect(one(app.db, "select count(*) n from asks")).toEqual({ n: 0 });
+    const r = await click(app, card.messageId, "ou_owner", keep);
+    expect(r.toast.content).toBe("照常拟回复");
+    expect(JSON.stringify(r.card)).toContain("已改回：群里找你的消息照常拟回复");
+    expect(getInteraction(app, card.id)?.status).toBe("done");
+    expect(restEnds(app)).toBe(1);
+  });
+
+  it("换绑失败下次再试：第一次启动这一行原样、同批另一行照换；第二次换好", async () => {
+    const app = setup();
+    const bad = oldRest(app);
+    const good = oldRest(app);
+    const real = larkReply.legacyRestAsk;
+    let calls = 0;
+    vi.spyOn(larkReply, "legacyRestAsk").mockImplementation((a, row) => {
+      if (row.id === bad.id && calls++ === 0) throw new Error("读不到运行");
+      return real(a, row);
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await boot(app);
+    warn.mockRestore();
+    expect(getInteraction(app, bad.id)?.purpose).toBe("mention-reply-rest");
+    expect(getInteraction(app, good.id)?.purpose).toBe("ask");
+    await boot(app);
+    expect(getInteraction(app, bad.id)?.purpose).toBe("ask");
+    expect(one(app.db, "select count(*) n from asks")).toEqual({ n: 2 });
+  });
+
+  it("别的设备换绑过：复用拉回来的提问，不再建；点旧按钮由它回答", async () => {
+    const app = setup();
+    const card = oldRest(app);
+    const plan = restAsk({ runId: card.runId, channel: "lark", kind: "group", card: ended }, "owner");
+    const pulled = createAsk(app, { ...plan, context: { ...plan.context, legacyCard: card.id } });
+    await boot(app);
+    await boot(app);
+    expect(legacyAsks(app, card.id).map((a) => a.id)).toEqual([pulled.id]);
+    expect(getInteraction(app, card.id)?.payload).toMatchObject({ askId: pulled.id, legacyPurpose: "mention-reply-rest" });
+    expect((await click(app, card.messageId, "ou_owner", keep)).toast.content).toBe("照常拟回复");
+    expect(getAsk(app, pulled.id).status).toBe("answered");
+  });
+
+  it("复用的提问回答名单对不上：不换绑，点击进旧分支", async () => {
+    const app = setup();
+    resting(app);
+    const card = oldRest(app);
+    const plan = restAsk({ runId: card.runId, channel: "lark", kind: "group", card: ended }, "xiaolin");
+    createAsk(app, { ...plan, context: { ...plan.context, legacyCard: card.id } });
+    await boot(app);
+    await boot(app);
+    expect(getInteraction(app, card.id)?.purpose).toBe("mention-reply-rest");
+    expect((await click(app, card.messageId, "ou_owner", keep)).toast.content).toBe("照常拟回复");
+    expect(restEnds(app)).toBe(1);
+  });
+
+  it("两台设备都换绑过：留更早的一条，另一条失效，卡指向更早的；处理只跑一次", async () => {
+    const app = setup();
+    resting(app);
+    const card = oldRest(app);
+    await boot(app);
+    const mine = legacyAsks(app, card.id)[0].id;
+    const plan = restAsk({ runId: card.runId, channel: "lark", kind: "group", card: ended }, "owner");
+    const earlier = createAsk(app, { ...plan, context: { ...plan.context, legacyCard: card.id } });
+    run(app.db, "update asks set created_at = '2000-01-01T00:00:00.000Z' where id = ?", earlier.id);
+    await boot(app);
+    expect(getAsk(app, mine).status).toBe("cancelled");
+    expect(getInteraction(app, card.id)?.payload).toMatchObject({ askId: earlier.id });
+    await click(app, card.messageId, "ou_owner", keep);
+    expect(getAsk(app, earlier.id).status).toBe("answered");
+    expect(restEnds(app)).toBe(1);
   });
 });
