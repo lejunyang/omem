@@ -77,7 +77,7 @@ export const skillHintProposalKind: ProposalKind = {
       references: Object.fromEntries(skill.files.map(path => [path, readPersonalSkillFile(app, skill.userId, name, path)])),
     });
     // The kernel settles the record and notifies its owner after this file-backed write.
-    applyShare(app, share, undefined, caller.userId);
+    applyShare(app, share, p.ref.id, caller.userId, false);
     return { ...p, resultRefs: [`skill:${name}`], undoUntil: null };
   },
   summary(p) {
