@@ -29,7 +29,7 @@ import { remoteGit } from "../git/git-command.ts";
 import { stop } from "../host/spawn.ts";
 import { onToolTokenRevoked, toolContextForToken } from "../../../agents/tools.ts";
 import type { ToolContext } from "../../tools/context.ts";
-import { larkCliInstallation } from "../../../adapters/channels/lark/lark-cli-path.ts";
+import { commandMountHandlers } from "./channel-points.ts";
 import { actingAs } from "../../../loops/rules/acting.ts";
 import { credentialMaskPlan, EXECUTOR_SCRATCH, privateTmpEnv, runDirectoryMountPlan, workspaceMountPlan } from "../sandbox/mount-plan.ts";
 
@@ -57,7 +57,9 @@ function program(name: string, writable: string[]) {
     return { real: file, path: file };
   }
   if (name === "lark-cli") {
-    const file = realpathSync(larkCliInstallation().binary);
+    const handler = commandMountHandlers().find(entry => entry.command === name);
+    if (!handler) throw new Error("未安装 @larksuite/cli；请重新安装 omem 依赖");
+    const file = realpathSync(handler.installation().binary);
     return { real: file, path: file };
   }
   for (const dir of (process.env.PATH ?? "").split(":").filter(isAbsolute)) {

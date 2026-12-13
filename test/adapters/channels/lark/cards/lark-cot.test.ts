@@ -366,3 +366,94 @@ it("a bubble that ended normally leaves nothing for the next start", async () =>
   await vi.advanceTimersByTimeAsync(1000);
   expect(db.prepare("select value from kv where key = 'lark_cot_open'").get()).toBeUndefined();
 });
+
+async function restartDb() {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { EventEmitter } = await import("node:events");
+  const db = new DatabaseSync(":memory:");
+  db.exec("create table kv (key text primary key, value text not null); create table runs (id text primary key, status text, quiet integer, output text)");
+  return { db, events: new EventEmitter() } as unknown as App & { db: import("node:sqlite").DatabaseSync; events: import("node:events").EventEmitter };
+}
+async function nextProcess() {
+  vi.resetModules();
+  const next = await import("../../../../../src/adapters/channels/lark/cards/lark-cot.ts");
+  next.setCotSdk({ request: async (r) => { requests.push(structuredClone(r)); return accepted(r); } });
+  requests = [];
+  return next;
+}
+
+it("a run that survives the restart goes on in its bubble instead of being shown as failed", async () => {
+  const withDb = await restartDb();
+  withDb.db.prepare("insert into runs values ('run_on', 'running', 0, '{}')").run();
+  expect(cot.startCot(withDb, "run_on", { chatId: "oc_test", title: "开始" })).toBe(true);
+  cot.cotEvent(withDb, "run_on", { type: "text-delta", data: { text: "查看中" } });
+  cot.cotEvent(withDb, "run_on", { type: "tool", data: { id: "tool_left", kind: "read", status: "in_progress" } });
+  await vi.advanceTimersByTimeAsync(1000);
+  const rec = JSON.parse(String((withDb.db.prepare("select value from kv where key = 'lark_cot_open'").get() as { value: string }).value)).run_on;
+  expect(rec).toMatchObject({ tools: ["tool_left"], next: 2 });
+  const before = new Set(events().filter((e) => e.event_type === "REASONING_MESSAGE_START").map((e) => JSON.parse(e.content).messageId));
+
+  const next = await nextProcess();
+  await next.closeStaleBubbles(withDb);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(requests.some((r) => r.url.includes("/complete/"))).toBe(false);
+  expect(text()).toContain("重启");
+  expect(types()).not.toContain("REASONING_START");
+  // The process goes on: the old tool row settles, new nodes never reuse an old id.
+  withDb.events.emit("event", { type: "run-event", runId: "run_on", event: { type: "tool", data: { id: "tool_left", status: "completed" } } });
+  withDb.events.emit("event", { type: "run-event", runId: "run_on", event: { type: "text-delta", data: { text: "接着写" } } });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(types().filter((t) => t === "TOOL_CALL_START")).toHaveLength(0);
+  expect(types()).toContain("TOOL_CALL_END");
+  for (const e of events().filter((e) => e.event_type === "REASONING_MESSAGE_START")) expect(before.has(JSON.parse(e.content).messageId)).toBe(false);
+  withDb.db.prepare("update runs set status = 'done' where id = 'run_on'").run();
+  withDb.events.emit("event", { type: "run", runId: "run_on", status: "done" });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(types()).toContain("RUN_FINISHED");
+  expect(requests.some((r) => r.url.includes("/complete/"))).toBe(false);
+  expect(withDb.db.prepare("select value from kv where key = 'lark_cot_open'").get()).toBeUndefined();
+  next.setCotSdk(null);
+});
+
+it("the turn's own progress claims a bubble taken over after a restart", async () => {
+  const withDb = await restartDb();
+  withDb.db.prepare("insert into runs values ('run_claim', 'running', 0, '{}')").run();
+  expect(cot.startCot(withDb, "run_claim", { chatId: "oc_test", title: "开始" })).toBe(true);
+  cot.cotEvent(withDb, "run_claim", { type: "text-delta", data: { text: "查看中" } });
+  await vi.advanceTimersByTimeAsync(1000);
+
+  const next = await nextProcess();
+  // Before the start-up sweep: the bubble left open is reused, not a second one created.
+  expect(next.startCot(withDb, "run_claim", { chatId: "oc_test", title: "开始" })).toBe(true);
+  await next.closeStaleBubbles(withDb);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(requests.filter((r) => r.method === "POST")).toHaveLength(0);
+  // Claimed: the shared listener leaves its events to the claimer.
+  withDb.events.emit("event", { type: "run-event", runId: "run_claim", event: { type: "text-delta", data: { text: "不该重复" } } });
+  next.cotEvent(withDb, "run_claim", { type: "text-delta", data: { text: "接着写" } });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(text()).not.toContain("不该重复");
+  expect(text()).toContain("接着写");
+  next.setCotSdk(null);
+});
+
+it("a run that ended while omem was away gets its bubble finished the way it ended", async () => {
+  const withDb = await restartDb();
+  withDb.db.prepare("insert into runs values ('run_ended', 'done', 0, '{}')").run();
+  expect(cot.startCot(withDb, "run_ended", { chatId: "oc_test", title: "开始" })).toBe(true);
+  cot.cotEvent(withDb, "run_ended", { type: "text-delta", data: { text: "查看中" } });
+  cot.cotEvent(withDb, "run_ended", { type: "tool", data: { id: "tool_left", kind: "read", status: "in_progress" } });
+  cot.cotEvent(withDb, "run_ended", { type: "text-delta", data: { text: "还在想" } });
+  await vi.advanceTimersByTimeAsync(1000);
+  const node = JSON.parse(String((withDb.db.prepare("select value from kv where key = 'lark_cot_open'").get() as { value: string }).value)).run_ended.node;
+  expect(node).toBeTruthy();
+
+  const next = await nextProcess();
+  await next.closeStaleBubbles(withDb);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(types()).toEqual(["REASONING_MESSAGE_END", "TOOL_CALL_END", "TOOL_CALL_RESULT", "REASONING_END", "RUN_FINISHED"]);
+  expect(JSON.parse(events()[0].content).messageId).toBe(node);
+  expect(requests.some((r) => r.url.includes("/complete/"))).toBe(false);
+  expect(withDb.db.prepare("select value from kv where key = 'lark_cot_open'").get()).toBeUndefined();
+  next.setCotSdk(null);
+});
