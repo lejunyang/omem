@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../../helpers.ts";
-import { all, run } from "../../../../../src/core/db.ts";
+import { all, one, run } from "../../../../../src/core/db.ts";
 import { answerAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
 import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { commandGate, decideCommandCard, expireCommandAsks } from "../../../../../src/kernel/agent/commands/command-gate.ts";
@@ -10,7 +10,8 @@ import { setLarkClient } from "../../../../../src/adapters/channels/lark/message
 
 /**
  * With the Feishu module off nobody draws the command rules' cards (hooks/command-cards.ts is not counted): the
- * approval is still an ask the web lists and answers, and the command runs once it is approved.
+ * approval is still an ask the web lists and answers, and the command runs once it is approved. The credential
+ * question still calls identity/lark-credential-confirm.ts directly, so it behaves as it did with the module off.
  */
 let app: ReturnType<typeof testApp>;
 const sent: unknown[] = [];
@@ -59,15 +60,14 @@ it("飞书模块关着：过期和卡片上的决定不抛新的异常，只是�
   expect(sent).toEqual([]);
 });
 
-it("飞书模块关着：凭据确认不给进入群聊、不发群里提醒，AI 登录没有去处，和没配飞书时一样", async () => {
-  const { credentialConfirmChannel } = await import("../../../../../src/kernel/agent/credentials/channel-points.ts");
-  const { aiLoginChannel } = await import("../../../../../src/kernel/agent/accounts/channel-points.ts");
-  expect(credentialConfirmChannel()).toBeUndefined();
-  expect(aiLoginChannel()).toBeUndefined();
+it("飞书模块关着：凭据确认照旧给持有人进入群聊、记下来源群，并在群里提醒（和 2af782d69 一样）", async () => {
   const { createUser, linkIdentity } = await import("../../../../../src/core/users.ts");
   const { createThread } = await import("../../../../../src/kernel/agent/session/threads.ts");
   const { confirmCredential } = await import("../../../../../src/kernel/agent/credentials/credential-confirm.ts");
   const { listAsks } = await import("../../../../../src/kernel/asks/asks.ts");
+  const record = (api: string) => async (a: unknown) => (sent.push({ api, a }), { code: 0, data: { message_id: "om_" + sent.length } });
+  const members = vi.fn(async () => ({ data: { items: [{ member_id: "ou_holder" }], has_more: false } }));
+  setLarkClient({ im: { message: { create: record("create"), reply: record("reply"), patch: record("patch") }, chatMembers: { get: members } }, request: record("request") } as never);
   createUser(app, { id: "holder", name: "持有人甲" });
   linkIdentity(app, "holder", "lark", "ou_holder");
   const thread = createThread(app, { userId: "owner", title: "核对项目 A", key: "oc_trigger#topic", channel: "lark", spaceId: "personal", settings: { group: true } });
@@ -76,8 +76,11 @@ it("飞书模块关着：凭据确认不给进入群聊、不发群里提醒，A
   const waiting = confirmCredential(app, r.id, "owner", "holder", "sample:key", "project:A", "sample show 'project A'", controller.signal);
   await vi.waitFor(() => expect(listAsks(app, { userId: "holder", status: "pending" })).toHaveLength(1));
   const ask = listAsks(app, { userId: "holder", status: "pending" })[0];
-  expect(ask.ui?.actions ?? []).toEqual([]);
+  expect(ask.ui?.actions).toEqual([{ text: "进入群聊", action: "credential:join" }]);
+  expect(JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context)).toMatchObject({ handler: "credential-confirm", chatThread: thread.id });
+  // The holder is in the source group, so the group reminder goes out at the same moment as before.
+  await vi.waitFor(() => expect((sent as { api: string }[]).some((c) => c.api === "request")).toBe(true));
+  expect(members).toHaveBeenCalled();
   await answerAsk(app, ask.id, { by: "holder", approved: true, choice: 0 });
   await expect(waiting).resolves.toBe(true);
-  expect(sent).toEqual([]);
 });
