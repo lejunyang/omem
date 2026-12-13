@@ -209,6 +209,19 @@ describe("context V0 静态契约", () => {
 
   it("真实仓库现有缺口留基线，扫描 60 秒内完成", async () => {
     const started = performance.now(), data = await repositoryInput(), report = collectContracts(data);
+    const reviewer = report.consumers.find(c => c.id === "memory-review")!;
+    expect(reviewer.tools).toContain("wait_answer");
+    expect(reviewer.declared.read).not.toContain("asks");
+    expect(report.gaps).toContainEqual(expect.objectContaining({
+      category: "declaration", consumer: "memory-review", direction: "read", kind: "asks", tool: "wait_answer",
+    }));
+    const uncertain = report.consumers.filter(c => c.uncertainTools.includes("wait_answer"));
+    expect(uncertain).toHaveLength(9);
+    for (const c of uncertain) {
+      expect(c.tools).toContain("wait_answer");
+      expect(report.gaps.some(g => g.consumer === c.id && g.tool === "wait_answer")).toBe(false);
+    }
+    for (const name of ["guest", "gatekeeper"]) expect(data.roles.find(r => r.name === name)!.tools).not.toContain("wait_answer");
     const baseline = JSON.parse(readFileSync(new URL(baselineFile, root), "utf8")) as Baseline;
     const comparison = compareBaseline(createBaseline(report, data.sources), baseline);
     expect(comparison.errors, comparison.errors.join("\n")).toEqual([]);
