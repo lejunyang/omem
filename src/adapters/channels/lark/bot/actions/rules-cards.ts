@@ -20,6 +20,8 @@ async function handleRulesAsk(context: CardActionContext) {
   const ask = getAsk(context.app, String(context.inter.payload.askId));
   if (ask.handler !== "rule-script" && ask.handler !== "probe-proposal") return asks.ask(context);
   if (ask.status === "pending") rememberRulesAsk(context.app, ask, { answerName: context.opName });
+  // A script click closes its card even when the run's approval check fails, as on the old path.
+  if (ask.handler === "rule-script" && ask.status === "pending") closeInteraction(context.app, context.inter.id, context.operator);
   const name = context.named?.[1] ?? context.action.name;
   if (!context.inter.payload.legacyPurpose && !/^(opt_\d+|approve|reject)$/.test(name ?? "") && !/^ask:\d+$/.test(String(context.value?.action ?? ""))) {
     const converter = ask.handler === "rule-script" ? scriptLegacyCard : probeLegacyCard;

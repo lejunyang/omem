@@ -147,3 +147,13 @@ it("指定用户审批的卡保留点击当时的署名和原答题人", async (
   expect(result.toast.content).toBe("已批准，开始执行");
   expect(getRun(app, r.runId!).input.approval).toMatchObject({ decidedBy: "小林（审批人）" });
 });
+it("脚本运行归属变了时保留原错误，卡片仍按旧路关闭", async () => {
+  const r = await scriptAction(app, rule(), action, event, "");
+  const [row] = all<{ id: string; message_id: string }>(app.db, "select id,message_id from card_interactions");
+  createUser(app, { id: "reader", name: "小王" });
+  run(app.db, "update runs set user_id = ? where id = ?", "reader", r.runId!);
+  const reply = await click(row.message_id, "approve");
+  expect(reply.toast.type).toBe("error"); expect(reply.toast.content).toContain("这台机器的主人");
+  expect(getInteraction(app, row.id)?.status).toBe("done");
+  expect((await click(row.message_id, "approve")).toast.content).toBe("已经处理过了");
+});
