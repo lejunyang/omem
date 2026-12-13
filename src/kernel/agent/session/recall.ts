@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import type { PreparedRun } from "../run/runner.ts";
 import { addRunEvent } from "../run/runs.ts";
-import { passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
+import { citedHits, passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
 import { skillBlock, suggestSkills } from "../../../context/skills/skill-suggest.ts";
 import { recordRecalls } from "../../../context/memory/recall-stats.ts";
 
@@ -42,6 +42,11 @@ export async function passiveForTurn(app: App, runId: string, threadId: string, 
     console.warn("[omem] 自动带上相关记忆失败：", (e as Error).message);
     return [];
   }
+}
+
+/** This turn's memories as the registered memory.passive injection gets them: citations read as they are now, when the message is written. */
+export function turnHits(app: App, hits: Awaited<ReturnType<typeof passiveForTurn>>) {
+  return citedHits(app, hits);
 }
 
 /** The old wording of the two turn sections; sessions now take them from the registered injections (context-inputs.ts turnRecalled), the injection tests compare against this. */

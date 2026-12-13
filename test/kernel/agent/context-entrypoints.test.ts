@@ -16,11 +16,45 @@ import {
   registerContext, registerContextInjection, registerContextPredicate,
 } from "../../../src/kernel/modules/context-registry.ts";
 import type { InjectionInput, Slot } from "../../../src/kernel/modules/context-types.ts";
-import type { LessonsEntryInput } from "../../../src/kernel/agent/run/context-inputs.ts";
+import type {
+  CasesFocusEntryInput, ItemsFocusEntryInput, LessonsEntryInput, MetricsFocusEntryInput, PassiveTaskEntryInput, PassiveTurnEntryInput,
+  PeopleContextColdEntryInput, SkillsIndexEntryInput, SkillsMountedEntryInput, SkillsPersonalEntryInput, SkillsSuggestTaskEntryInput,
+  SkillsSuggestTurnEntryInput, WorkSummaryColdEntryInput, WorkSummaryTurnEntryInput,
+} from "../../../src/kernel/agent/run/context-inputs.ts";
+import type { LessonsInput, PassiveTaskInput, PassiveTurnInput } from "../../../src/context/memory/injection.ts";
+import type {
+  SkillsIndexEnvironmentInput, SkillsMountedEnvironmentInput, SkillsPersonalEnvironmentInput, SkillsSuggestTaskInput, SkillsSuggestTurnInput,
+} from "../../../src/context/skills/injection.ts";
+import type { WorkSummaryColdInput, WorkSummaryTurnInput } from "../../../src/context/work/injection.ts";
+import type { PeopleContextColdInput } from "../../../src/context/sources/injection.ts";
+import type { ItemsFocusTurnInput } from "../../../src/context/items/injection.ts";
+import type { CasesFocusTurnInput } from "../../../src/loops/intake/focus-injection.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { assignRun } from "../../../src/kernel/identity/run-subjects.ts";
 import type { MetricsFocusTurnInput } from "../../../src/context/metrics/focus-injection.ts";
 import { generatePrompt } from "./context-prompt-helpers.ts";
+
+/**
+ * The entries define their payloads structurally (the kernel does not import the providers' types); this only
+ * compiles while every payload has each field its provider's input reads, with a fitting type.
+ */
+type Fits<Provider, Entry extends Provider> = Entry;
+type EntryPayloadsFit = [
+  Fits<LessonsInput, LessonsEntryInput>,
+  Fits<SkillsMountedEnvironmentInput, SkillsMountedEntryInput>,
+  Fits<SkillsIndexEnvironmentInput, SkillsIndexEntryInput>,
+  Fits<SkillsPersonalEnvironmentInput, SkillsPersonalEntryInput>,
+  Fits<PassiveTaskInput, PassiveTaskEntryInput>,
+  Fits<SkillsSuggestTaskInput, SkillsSuggestTaskEntryInput>,
+  Fits<WorkSummaryColdInput, WorkSummaryColdEntryInput>,
+  Fits<PeopleContextColdInput, PeopleContextColdEntryInput>,
+  Fits<PassiveTurnInput, PassiveTurnEntryInput>,
+  Fits<SkillsSuggestTurnInput, SkillsSuggestTurnEntryInput>,
+  Fits<WorkSummaryTurnInput, WorkSummaryTurnEntryInput>,
+  Fits<ItemsFocusTurnInput, ItemsFocusEntryInput>,
+  Fits<MetricsFocusTurnInput, MetricsFocusEntryInput>,
+  Fits<CasesFocusTurnInput, CasesFocusEntryInput>,
+];
 
 type App = ReturnType<typeof testApp>;
 const apps: App[] = [];
@@ -83,6 +117,13 @@ function prepare(app: App, input: Partial<Parameters<typeof prepareRun>[1]> = {}
   tokens.push(prep.token);
   return prep;
 }
+
+describe("入口的专有输入", () => {
+  it("和提供方的输入类型对得上（由 npm run typecheck 核对 EntryPayloadsFit）", () => {
+    const checked: EntryPayloadsFit["length"] = 14;
+    expect(checked).toBe(14);
+  });
+});
 
 describe("运行入口经登记表取 environment 段", () => {
   it("换成桩后 system 跟着变，段的标题和位置由入口保留", () => {

@@ -4,22 +4,12 @@ import { contextDeclarations, contextInjection } from "../../modules/context-reg
 import { matchesContextCondition, type ConditionInput } from "../../modules/context-conditions.ts";
 import { runBeneficiary } from "../../identity/run-subjects.ts";
 import type { InjectionInput, Slot } from "../../modules/context-types.ts";
-import { listAgentSpecs, listSkills, skillsOutsideScope, skillUsable, spaceSkillNames } from "../prompt/specs.ts";
+import { listAgentSpecs, mountedSkills, skillIndexEntries, skillsOutsideScope } from "../prompt/specs.ts";
 import type { AgentsIndexEnvironmentInput } from "../prompt/injection.ts";
-import { groupOf, groupTitle, loadSkillGroups, skillEnabled } from "../../../context/skills/skill-groups.ts";
 import { personalSkillLines } from "../../../context/skills/personal-skills.ts";
-import { citeText } from "../../../context/sources/links/cite-anchors.ts";
-import type { LessonsInput, PassiveTaskInput, PassiveTurnInput } from "../../../context/memory/injection.ts";
-import type {
-  SkillsIndexEnvironmentInput, SkillsMountedEnvironmentInput, SkillsPersonalEnvironmentInput, SkillsSuggestTaskInput, SkillsSuggestTurnInput,
-} from "../../../context/skills/injection.ts";
-import type { WorkSummaryColdInput, WorkSummaryTurnInput } from "../../../context/work/injection.ts";
-import type { PeopleContextColdInput, PeopleContextPayload } from "../../../context/sources/injection.ts";
-import type { FocusParts, ItemsFocusTurnInput } from "../../../context/items/injection.ts";
-import type { MetricsFocusTurnInput } from "../../../context/metrics/focus-injection.ts";
-import type { CasesFocusPayload, CasesFocusTurnInput } from "../../../loops/intake/focus-injection.ts";
+import type { passiveForTurn, skillsForTurn } from "../session/recall.ts";
 import type { LessonSet } from "./lessons.ts";
-import type { PreparedRun } from "./prepare.ts";
+import type { PreparedRun, taskSkillHints } from "./prepare.ts";
 
 /** 各槽共有的输入；slot 和专有字段由调用点补上。 */
 export type InjectionBase = Omit<InjectionInput, "slot"> & ConditionInput;
@@ -30,6 +20,31 @@ export type ContextBase = Pick<InjectionInput, "runId" | "beneficiary" | "spaceI
 export function runContextBase(app: App, runId: string | null, userId: string, spaceId: string, readable: string[] | null): ContextBase {
   return { runId, beneficiary: runId ? runBeneficiary(app, runId) : userId, spaceId, readable };
 }
+
+/*
+ * 各段的专有输入在入口这边按结构定义（设计文档 §2.2），内核不引入提供方的类型；
+ * 和提供方输入类型是否对得上由 test/kernel/agent/context-entrypoints.test.ts 核对。
+ */
+type MemoryHits = Awaited<ReturnType<typeof passiveForTurn>>;
+type WorkFields = { ownerTurn: boolean; hasItem: boolean; inject: boolean; brief: string };
+/** memory.lessons：预算好的 told，另带入口实际的取数用户和经验归属（own = spec?.name ?? roleName）。 */
+export type LessonsEntryInput = InjectionInput<"environment"> & { told: LessonSet; canRecall: boolean; userId: string; own: string };
+export type SkillsMountedEntryInput = InjectionInput<"environment"> & { mounted: ReturnType<typeof mountedSkills> };
+export type SkillsIndexEntryInput = InjectionInput<"environment"> & ReturnType<typeof skillIndexEntries> & { namedSkills?: readonly string[]; compact: boolean };
+export type SkillsPersonalEntryInput = InjectionInput<"environment"> & { personalSkills: string; guest: boolean; boardAccess: boolean; shadow: boolean; replay: boolean };
+export type PassiveTaskEntryInput = InjectionInput<"task"> & { hits: MemoryHits; canRecall: boolean };
+export type SkillsSuggestTaskEntryInput = InjectionInput<"task"> & { suggest: boolean; replay: boolean; taskHits: Awaited<ReturnType<typeof taskSkillHints>> };
+export type WorkSummaryColdEntryInput = InjectionInput<"cold"> & WorkFields;
+export type PeopleContextEntryPayload = { parts: readonly string[]; left: number; heading: string | false };
+export type PeopleContextColdEntryInput = InjectionInput<"cold"> & { chatId: string; hasReader: boolean; context: PeopleContextEntryPayload };
+export type PassiveTurnEntryInput = InjectionInput<"turn"> & { hits: MemoryHits; withTools: boolean };
+export type SkillsSuggestTurnEntryInput = InjectionInput<"turn"> & { skillSuggest: boolean; replay: boolean; text: string; withTools: boolean; hits: Awaited<ReturnType<typeof skillsForTurn>> };
+export type WorkSummaryTurnEntryInput = InjectionInput<"turn"> & WorkFields & { currentBrief: string; canResume: boolean; stamp: string | null; workStateSeen: string | null | undefined };
+export type FocusEntryParts = { title: string; detail: string; sections: readonly { name: string; text: string; budget: number }[] };
+export type ItemsFocusEntryInput = InjectionInput<"turn"> & FocusEntryParts;
+export type MetricsFocusEntryInput = InjectionInput<"turn"> & { flagged: readonly string[] };
+export type CasesFocusEntryPayload = { name: string; note: string; valid: string; path: string; sourceId: string | null };
+export type CasesFocusEntryInput = InjectionInput<"turn"> & { context: CasesFocusEntryPayload | null };
 
 export function injectionBase(app: App, prep: Pick<PreparedRun, "contextBase" | "tools" | "scene" | "capabilities">): InjectionBase {
   return { app, ...prep.contextBase, tools: prep.tools, scene: prep.scene, localTools: prep.capabilities.localTools };
@@ -63,30 +78,6 @@ export function declaredBudget(id: string): number {
   return budget.max;
 }
 
-type Mounted = SkillsMountedEnvironmentInput["mounted"][number];
-type SkillIndex = Pick<SkillsIndexEnvironmentInput, "entries" | "groups">;
-
-/** 这些空间挂载的技能和各自的用途空间（与 spaceSkillsText 同一取数）。 */
-function mountedSkills(app: App, spaces: readonly { name: string; settings: Record<string, unknown> }[]): Mounted[] {
-  const by = new Map<string, string[]>();
-  for (const sp of spaces) for (const n of spaceSkillNames(sp.settings)) by.set(n, [...(by.get(n) ?? []), sp.name]);
-  const groups = loadSkillGroups(app);
-  return listSkills(app).filter((s) => by.has(s.name) && skillUsable(app, s) && skillEnabled(groups, s.name))
-    .map(s => ({ name: s.name, description: s.description, spaces: by.get(s.name)! }));
-}
-
-/** 技能目录的条目和分组（与 skillIndex 同一取数）。 */
-function skillIndexInput(app: App, mounted: readonly string[], outside: ReadonlySet<string>): SkillIndex {
-  const groups = loadSkillGroups(app, outside);
-  const entries = listSkills(app, { exclude: outside }).filter((s) => skillUsable(app, s) && skillEnabled(groups, s.name) && !mounted.includes(s.name))
-    .map((s) => ({ name: s.name, description: s.description, group: groupOf(groups, s.name) }));
-  return { entries, groups: Object.fromEntries(entries.filter(s => s.group).map(s => [s.group!, {
-    title: groupTitle(groups, s.group!), description: groups.groups[s.group!]?.description?.trim() || "" }])) };
-}
-
-/** memory.lessons 的专有输入：除了预算好的 told，另带入口实际的取数用户和经验归属（own = spec?.name ?? roleName）。 */
-export type LessonsEntryInput = LessonsInput & { userId: string; own: string };
-
 export type EnvironmentInputs = {
   told: LessonSet; canRecall: boolean; own: string;
   skillSpaces: readonly { name: string; settings: Record<string, unknown> }[]; namedSkills?: string[]; skillsOutside?: ReadonlySet<string>; compact: boolean;
@@ -104,71 +95,64 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
   const { guest, boardAccess, shadow, replay, namedSkills } = input;
   const mounted = !tools.has("read_skill") ? [] : mountedSkills(app, input.skillSpaces);
   const mountedNames = mounted.map(s => s.name);
-  const index = !tools.has("read_skill") ? { entries: [], groups: {} } : skillIndexInput(app, mountedNames, input.skillsOutside ?? skillsOutsideScope(app, namedSkills, []));
+  const index = !tools.has("read_skill") ? { entries: [], groups: {} } : skillIndexEntries(app, mountedNames, input.skillsOutside ?? skillsOutsideScope(app, namedSkills, []));
   // The person's own skills (personal-skills.ts), in runs for them only: not a guest's turn, a borrowed device, a shadow run or a replay arm.
   const personalSkills = !tools.has("read_skill") || guest || boardAccess || shadow || replay ? "" : personalSkillLines(app, input.userId);
   const agents = input.roleName === "assistant" && !input.spec && input.agentUse ? listAgentSpecs(app) : [];
   return {
     mountedNames,
     lessons: injected<"environment", LessonsEntryInput & ConditionInput>("memory.lessons", { ...env, userId: input.userId, own: input.own, told: input.told, canRecall: input.canRecall }),
-    mounted: injected<"environment", SkillsMountedEnvironmentInput & ConditionInput>("skills.mounted", { ...env, mounted }),
-    skills: injected<"environment", SkillsIndexEnvironmentInput & ConditionInput>("skills.index", { ...env, ...index, namedSkills, compact: input.compact }),
-    ownSkills: injected<"environment", SkillsPersonalEnvironmentInput & ConditionInput>("skills.personal", { ...env, personalSkills, guest, boardAccess, shadow, replay }),
+    mounted: injected<"environment", SkillsMountedEntryInput & ConditionInput>("skills.mounted", { ...env, mounted }),
+    skills: injected<"environment", SkillsIndexEntryInput & ConditionInput>("skills.index", { ...env, ...index, namedSkills, compact: input.compact }),
+    ownSkills: injected<"environment", SkillsPersonalEntryInput & ConditionInput>("skills.personal", { ...env, personalSkills, guest, boardAccess, shadow, replay }),
     agents: injected<"environment", AgentsIndexEnvironmentInput & ConditionInput>("agents.index", { ...env, roleName: input.roleName, spec: input.spec, agentUse: input.agentUse, agents }),
   };
 }
 
-type Hits = PassiveTaskInput["hits"];
-
-/** 命中记忆里的引用按现在的材料改写（原 passiveBlock 带 app 时的做法）。 */
-function cited(app: App, hits: Hits): Hits {
-  return hits.map((h) => ({ ...h, memory: { ...h.memory, content: citeText(app, `mem:${h.memory.id}`, h.memory.content, { footer: false }) } }));
-}
-
-/** task 槽：相关记忆和相近技能，接在任务正文后面。 */
-export function taskBlocks(base: InjectionBase, input: { task: string; hits: Hits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskInput["taskHits"] }): string[] {
+/** task 槽：相关记忆和相近技能，接在任务正文后面。hits 的引用已由调用方按现在的材料改写（passive.ts citedHits）。 */
+export function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"] }): string[] {
   const task = { ...base, slot: "task" as const, task: input.task };
   return [
-    injected<"task", PassiveTaskInput & ConditionInput>("memory.passive", { ...task, hits: cited(base.app, input.hits), canRecall: input.canRecall }),
-    injected<"task", SkillsSuggestTaskInput & ConditionInput>("skills.suggest", { ...task, suggest: input.suggest, replay: input.replay, taskHits: input.skillHits }),
+    injected<"task", PassiveTaskEntryInput & ConditionInput>("memory.passive", { ...task, hits: input.hits, canRecall: input.canRecall }),
+    injected<"task", SkillsSuggestTaskEntryInput & ConditionInput>("skills.suggest", { ...task, suggest: input.suggest, replay: input.replay, taskHits: input.skillHits }),
   ];
 }
 
 /** cold 槽：新会话背景里的本人近况和群与人的画像。 */
-export function coldBlocks(base: InjectionBase, work: Pick<WorkSummaryColdInput, "ownerTurn" | "hasItem" | "inject" | "brief">,
-  people: { chatId: string; hasReader: boolean; context: PeopleContextPayload | null }): string[] {
+export function coldBlocks(base: InjectionBase, work: WorkFields,
+  people: { chatId: string; hasReader: boolean; context: PeopleContextEntryPayload | null }): string[] {
   const cold = { ...base, slot: "cold" as const };
   return [
-    injected<"cold", WorkSummaryColdInput & ConditionInput>("work.summary", { ...cold, ...work }),
-    injected<"cold", PeopleContextColdInput & ConditionInput>("people.context", { ...cold, chatId: people.chatId, hasReader: people.hasReader,
+    injected<"cold", WorkSummaryColdEntryInput & ConditionInput>("work.summary", { ...cold, ...work }),
+    injected<"cold", PeopleContextColdEntryInput & ConditionInput>("people.context", { ...cold, chatId: people.chatId, hasReader: people.hasReader,
       context: people.context ?? { parts: [], left: 0, heading: false } }),
   ].filter(Boolean);
 }
 
-/** turn 槽：这条消息相关的记忆和技能，两段之间空一行。 */
-export function turnRecalled(base: InjectionBase, input: { hits: Hits; withTools: boolean; skillSuggest: boolean; replay: boolean; text: string; skillHits: SkillsSuggestTurnInput["hits"] }): string {
+/** turn 槽：这条消息相关的记忆和技能，两段之间空一行。hits 的引用已由调用方改写（recall.ts turnHits）。 */
+export function turnRecalled(base: InjectionBase, input: { hits: MemoryHits; withTools: boolean; skillSuggest: boolean; replay: boolean; text: string; skillHits: SkillsSuggestTurnEntryInput["hits"] }): string {
   const turn = { ...base, slot: "turn" as const };
   return [
-    injected<"turn", PassiveTurnInput & ConditionInput>("memory.passive", { ...turn, hits: cited(base.app, input.hits), withTools: input.withTools }),
-    injected<"turn", SkillsSuggestTurnInput & ConditionInput>("skills.suggest", { ...turn, skillSuggest: input.skillSuggest, replay: input.replay,
+    injected<"turn", PassiveTurnEntryInput & ConditionInput>("memory.passive", { ...turn, hits: input.hits, withTools: input.withTools }),
+    injected<"turn", SkillsSuggestTurnEntryInput & ConditionInput>("skills.suggest", { ...turn, skillSuggest: input.skillSuggest, replay: input.replay,
       text: input.text, withTools: input.withTools, hits: input.skillHits }),
   ].filter(Boolean).join("\n\n");
 }
 
 /** turn 槽：会话开始后近况重新整理过时重发。 */
-export function workTurn(base: InjectionBase, input: Omit<WorkSummaryTurnInput, keyof InjectionInput>): string {
-  return injected<"turn", WorkSummaryTurnInput & ConditionInput>("work.summary", { ...base, slot: "turn", ...input });
+export function workTurn(base: InjectionBase, input: Omit<WorkSummaryTurnEntryInput, keyof InjectionInput>): string {
+  return injected<"turn", WorkSummaryTurnEntryInput & ConditionInput>("work.summary", { ...base, slot: "turn", ...input });
 }
 
 /** 焦点的组合与两个子段。 */
-export function itemsFocusText(base: InjectionBase, parts: FocusParts): string {
-  return injected<"turn", ItemsFocusTurnInput & ConditionInput>("items.focus", { ...base, slot: "turn", ...parts });
+export function itemsFocusText(base: InjectionBase, parts: FocusEntryParts): string {
+  return injected<"turn", ItemsFocusEntryInput & ConditionInput>("items.focus", { ...base, slot: "turn", ...parts });
 }
 
 export function metricsFocusText(base: InjectionBase, flagged: readonly string[]): string {
-  return injected<"turn", MetricsFocusTurnInput & ConditionInput>("metrics.focus", { ...base, slot: "turn", flagged });
+  return injected<"turn", MetricsFocusEntryInput & ConditionInput>("metrics.focus", { ...base, slot: "turn", flagged });
 }
 
-export function casesFocusText(base: InjectionBase, context: CasesFocusPayload | null): string {
-  return injected<"turn", CasesFocusTurnInput & ConditionInput>("cases.focus", { ...base, slot: "turn", context });
+export function casesFocusText(base: InjectionBase, context: CasesFocusEntryPayload | null): string {
+  return injected<"turn", CasesFocusEntryInput & ConditionInput>("cases.focus", { ...base, slot: "turn", context });
 }
