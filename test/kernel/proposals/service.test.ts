@@ -56,9 +56,38 @@ const note: ProposalKind = {
 };
 registerProposalKind(fixture.id, note);
 
+// 原表种类：记录和提问都归它自己，详情给出它那张提问的凭据；小陈不在它那张提问的名单里。
+const LEGACY = "fixture.legacy";
+const legacyRows = new Map<string, Proposal>();
+const legacyDone: { action: string; by: string }[] = [];
+const legacyAsk = (id: string) => `legacy-ask:${id}`;
+const settleLegacy = (p: Proposal, state: "applied" | "rejected", by: string) => {
+  legacyDone.push({ action: state, by });
+  const next = { ...p, state, nativeState: state, version: randomUUID(), decided: { by, at: new Date().toISOString() } };
+  legacyRows.set(p.ref.id, next);
+  return next;
+};
+const legacy: ProposalKind = {
+  id: LEGACY, label: "旧笔记",
+  list: async () => ({ entries: [], next: null }),
+  read: async (_app, id, caller) => {
+    const p = legacyRows.get(id);
+    if (!p) throw new HttpError(404, "提议不存在");
+    return { proposal: p, diff: [], actions: p.state === "pending" && caller.userId !== "carol" ? ["adopt", "reject"] : [],
+      originView: null, ...(p.state === "pending" && { review: { askId: legacyAsk(id), version: p.version } }) };
+  },
+  decision: (_app, p) => p.to?.level === "space" ? { action: "space.manage", spaceId: p.to.spaceId } : null,
+  validate: async () => {},
+  preview: async () => [],
+  adopt: async (_app, p, caller) => settleLegacy(p, "applied", caller.userId),
+  reject: async (_app, p, caller) => settleLegacy(p, "rejected", caller.userId),
+  summary: p => ({ text: p.title, link: null }),
+};
+registerProposalKind(fixture.id, legacy);
+
 let known: readonly ModuleManifest[] = [];
 const apps: ReturnType<typeof testApp>[] = [];
-beforeEach(() => { blocked.clear(); failUndo.clear(); changeOnUndo.clear(); });
+beforeEach(() => { blocked.clear(); failUndo.clear(); changeOnUndo.clear(); legacyRows.clear(); legacyDone.length = 0; });
 afterEach(() => {
   runModuleSync(known, known);
   for (const app of apps.splice(0)) app.db.close();
@@ -379,4 +408,30 @@ it("维护分批续扫：同一种类超过一批的待决定记录，连续几�
   const later = at + 2.1 * day;
   expect(sweepProposals(app, later).expired + sweepProposals(app, later).expired).toBe(201);
   expect(all(app.db, "select id from proposals where state='expired'")).toHaveLength(201);
+});
+
+it("原表种类：详情给出的提问凭据交给通用决定入口照样有效，名单和通知仍归它自己的执行器", async () => {
+  const app = setup();
+  const p: Proposal = { ref: { kind: LEGACY, id: "old-1" }, from: { level: "personal", userId: "alice", spaceId: personalSpaceId("alice") },
+    to: { level: "space", spaceId: "proj-a" }, title: "旧的笔记提议", change: {}, origin: { type: "human", userId: "alice", runId: null },
+    evidence: { refs: [] }, state: "pending", nativeState: "pending", version: "v1", decision: { action: "space.manage", spaceId: "proj-a" }, decided: null,
+    expiresAt: null, undoUntil: null, resultRefs: [], createdAt: "2026-12-01T10:00:00.000Z" };
+  legacyRows.set("old-1", p);
+  const detail = await readProposalDetail(app, human("bob"), p.ref);
+  expect(detail).toMatchObject({ actions: ["adopt", "reject"], review: { askId: legacyAsk("old-1"), version: "v1" } });
+  // 它自己的名单里没有小陈；小周不是项目 A 的管理者，种类给出的决定权把他挡掉。
+  expect((await readProposalDetail(app, human("carol"), p.ref)).actions).toEqual([]);
+  expect((await readProposalDetail(app, human("dave"), p.ref)).actions).toEqual([]);
+  await expect(decideProposal(app, human("dave"), p.ref, { action: "adopt", version: "v1", askId: legacyAsk("old-1") })).rejects.toMatchObject({ status: 403 });
+  await expect(decideProposal(app, human("bob"), p.ref, { action: "adopt", version: "v1", askId: "legacy-ask:other" })).rejects.toMatchObject({ status: 409 });
+  await expect(decideProposal(app, human("bob"), p.ref, { action: "adopt", version: "v0", askId: legacyAsk("old-1") })).rejects.toBeInstanceOf(ProposalConflictError);
+  expect(legacyDone).toEqual([]);
+
+  const done = await decideProposal(app, human("bob"), p.ref, { action: "adopt", version: detail.proposal.version, askId: detail.review!.askId });
+  expect(done).toMatchObject({ state: "applied", decided: { by: "bob" } });
+  expect(legacyDone).toEqual([{ action: "applied", by: "bob" }]);
+  // 内核不替它建提问、不另发结果通知。
+  expect(openProposalAsk(app, p.ref)).toBeUndefined();
+  expect(notices(app, "alice")).toEqual([]);
+  await expect(decideProposal(app, human("bob"), p.ref, { action: "reject", version: done.version })).rejects.toMatchObject({ status: 409, message: "这条提议已经处理过了" });
 });
