@@ -32,9 +32,6 @@
     "src/kernel/agent/commands/command-trouble.ts",
     "src/kernel/agent/credentials/credential-confirm.ts",
     "src/kernel/agent/jobs.ts",
-    "src/kernel/agent/run/runs.ts",
-    "src/kernel/agent/session/sessions.ts",
-    "src/kernel/agent/session/turn-others.ts",
     "src/kernel/asks/notify-gate.ts",
     "src/kernel/asks/notify-read.ts",
     "src/kernel/channels/citations.ts",
@@ -45,7 +42,6 @@
     "src/loops/chat/commands.ts",
     "src/loops/chat/front-desk.ts",
     "src/loops/chat/front-separate.ts",
-    "src/loops/coding/code.ts",
     "src/loops/flows/reconcile.ts",
     "src/loops/intake/listen-first-look.ts",
     "src/loops/intake/listen-meetings.ts",
@@ -57,12 +53,8 @@
     "src/loops/rules/engine.ts",
     "src/loops/rules/forward.ts",
     "src/loops/rules/listen/first-look.ts",
-    "src/loops/rules/probes/probes.ts",
-    "src/loops/rules/script.ts",
     "src/loops/situations/escalations.ts",
-    "src/loops/situations/tools.ts",
-    "src/loops/supervise/long-task-card.ts",
-    "src/loops/supervise/supervisor-report.ts"
+    "src/loops/situations/tools.ts"
   ],
   "channelSql": [
     "src/adapters/backends/doubao/doubao-send.ts",

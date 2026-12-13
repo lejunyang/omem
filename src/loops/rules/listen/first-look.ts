@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run as sql } from "../../../core/db.ts";
@@ -55,7 +56,6 @@ export type Outcome = { outcome: OutcomeKind; text: string; evidence?: string; n
   point?: string; options?: { label: string; then?: string }[] };
 export type LookMessage = { id: string; text: string; sender: string; topicId?: string | null; at: string };
 type AgentAction = Extract<RuleAction, { type: "agent" }>;
-
 export type FirstLookInput = {
   source: "rule" | "listen" | "situation" | "mention";
   /** Whose rule or 关注 it is: the first message and its buttons are theirs. */
@@ -387,7 +387,6 @@ export type CardPayload = { lookRunId: string; stage: "first" | "deep"; body: Ca
 
 /** The field on a first-look card where the user writes which way to look further (DIRECTION_FIELD in the form's value). */
 export const DIRECTION_FIELD = "direction";
-
 /**
  * The card's buttons, then (when it can be continued) a box to say which way to look and 接着查: with
  * the deep run going, what is written there reaches it; otherwise a deep run starts with it.
@@ -436,6 +435,7 @@ async function firstBody(app: App, input: FirstLookInput, messages: LookMessage[
 
 /** Send a card to the user: in the group only they see, else their private chat with the bot. */
 async function sendTo(app: App, run: Run, input: FirstLookInput, to: Dest, body: CardBody, buttons: Buttons, payload: Omit<CardPayload, "body" | "buttons" | "ephemeral">, why: string[]) {
+  if (!moduleEnabled("lark")) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
   const send = await import("../../../adapters/channels/lark/messages/lark-send.ts");
   const userLark = await larkIdOf(app, input.userId, input.bot);
   const allowed = userLark ? [userLark] : [];
@@ -571,7 +571,7 @@ async function deepRule(app: App, r: Run, input: FirstLookInput, d: Delivered, m
  * first message's 不用查了 is put away. `answer` null: it had nothing more to say.
  */
 export async function deliverDeep(app: App, deep: Run, answer: string | null, lookId = (deep.input.firstLook as { runId?: string } | undefined)?.runId) {
-  if (!lookId) return;
+  if (!lookId || !moduleEnabled("lark")) return;
   const look = getRun(app, lookId);
   const input = look.input as unknown as FirstLookInput;
   const d = look.output.delivered as Delivered | undefined;

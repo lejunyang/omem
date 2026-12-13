@@ -4,7 +4,9 @@
 // identities. Business code holds an address and user ids, never a provider's own ids or card formats.
 import type { Ask, ShownView } from "../asks/asks.ts";
 import type { Notification, NotifyUrgency } from "../asks/notify.ts";
-import type { Thread } from "../agent/session/threads.ts";
+import type { App } from "../../core/app.ts";
+import type { Actor } from "../agent/run/runner.ts";
+import type { Thread, ThreadMessage } from "../agent/session/threads.ts";
 
 /** A group, private chat or topic inside an instance. `channel` is the instance id, the same value as conversations.channel. */
 export type ChatAddress = {
@@ -82,14 +84,19 @@ export type ChannelInstance = {
   /** Draw a view (`show`); false falls back to its text. */
   view?(view: ShownView): Promise<boolean>;
   /** One message updated while a run goes on; without it only the start and the result are posted. */
-  progress?(to: ChatAddress, runId: string): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> };
+  progress?(to: ChatAddress, runId: string, options?: { reply?: { answersOwner: boolean } }): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> };
   openTopic?(at: SentRef, title: string): Promise<ChatAddress>;
   upload?(to: ChatAddress, file: { path: string; kind: "image" | "file" }, meta: SendMeta): Promise<SentRef | null>;
   readState?(refs: SentRef[], userId: string): Promise<Record<string, boolean | null>>;
   reactionsBy?(ref: SentRef, userId: string): Promise<string[] | null>;
   chat?(chatId: string): Promise<{ name: string; kind: "p2p" | "group"; members?: ChatMember[] } | null>;
   /** Where a turn in this thread may post, and the note a group turn carries. Left out: only back into the thread, no note. */
-  thread?: { scope(t: Thread, userId: string): { chats: string[] | null; draft?: boolean }; notes?(t: Thread, group: boolean): string };
+  thread?: {
+    scope(t: Thread, userId: string): { chats: string[] | null; draft?: boolean; bot?: string };
+    notes?(t: Thread, group: boolean, messages?: ThreadMessage[], actor?: Actor): string;
+    lookedAbout?(chatId: string, messages: { meta: Record<string, unknown> }[]): string[];
+    watch?(): Promise<{ memoriesFor(app: App, text: string, context: { spaceId: string | null; userId: string }, messages: ThreadMessage[], limit: number): Promise<string> }>;
+  };
   stop?(): void | Promise<void>;
 };
 

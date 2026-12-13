@@ -11,10 +11,14 @@ import { upsertSource } from "../../../src/context/sources/store.ts";
 import { all, openDb } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 
-const servers: { close(): Promise<unknown> }[] = [];
-// Several whole servers: closing them one after another has gone past the default 10 s on a busy runner.
+const servers: { close(): Promise<unknown>; server: { closeAllConnections?(): void } }[] = [];
+// Several whole servers that keep connections open to one another (calls back, streams): a close waits for
+// every connection to end, and on a busy runner one that the other side still held never did. The nodes are
+// all going away, so their connections are dropped while the closes run.
 afterAll(async () => {
-  await Promise.all(servers.map(s => s.close()));
+  const closing = Promise.all(servers.map(s => s.close()));
+  const drop = setInterval(() => { for (const s of servers) s.server.closeAllConnections?.(); }, 200);
+  try { await closing; } finally { clearInterval(drop); }
 }, 60_000);
 
 async function node(id: string) {

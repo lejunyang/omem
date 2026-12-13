@@ -12,7 +12,7 @@ import { answerOnCard, setTurnCard, startProgress, turnCard } from "../cards/lar
 import { larkActor } from "../lark-cli.ts";
 import { readMessageIds } from "../lark-read.ts";
 import { buildCard, larkClientFor, larkOwnerOpenId, larkPrivateChat, openLarkTopic, reactLark, sendLark, updateLarkCard, uploadLark, type Target } from "../messages/lark-send.ts";
-import { groupReplyNote, larkScope } from "../session.ts";
+import { larkThread, replyProgress } from "./thread.ts";
 
 /** The contract has reaction caps; its callable react entry is still missing. */
 export type LarkChannelInstance = ChannelInstance & { react(ref: SentRef, emoji: string): Promise<void> };
@@ -98,7 +98,8 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       if (owner) users.set(owner, ownerUserId);
       return { ...basic, members: people.map(m => ({ externalId: m.member_id, name: m.name ?? "", userId: users.get(m.member_id) ?? null, bot: false })) };
     },
-    progress: (to, runId) => {
+    progress: (to, runId, options) => {
+      if (options?.reply) return replyProgress(app, bot, to, runId, options.reply.answersOwner);
       const at = target(to, { runId, purpose: "progress" });
       let markdown = "";
       const pending = withBot(bot, async () => {
@@ -119,9 +120,6 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
         }),
       };
     },
-    thread: {
-      scope: larkScope,
-      notes: (t, group) => t.settings.spec ? "" : groupReplyNote(t, threadMessages(app, t.id, { limit: 200 }), { role: "assistant" }, group),
-    },
+    thread: larkThread(app),
   };
 }

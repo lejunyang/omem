@@ -11,7 +11,7 @@ import { addRunEvent, createRun, getRun, setRunOutput, updateQueuedRun, cancelRu
 import { run as sql } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 import { eventSummary } from "./compile.ts";
-import { decidedBlocks } from "../../adapters/channels/lark/messages/lark-send.ts";
+import { extend, extensions } from "../../kernel/modules/extension-points.ts";
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";
 
 /**
@@ -23,8 +23,8 @@ import type { Rule, RuleAction, RuleEvent } from "./types.ts";
  */
 
 type ScriptAction = Extract<RuleAction, { type: "script" }>;
-type Approver = { id: string; idType: "open_id" | "user_id"; name: string; why: string };
-type ScriptInput = {
+export type Approver = { id: string; idType: "open_id" | "user_id"; name: string; why: string };
+export type ScriptInput = {
   ruleId: string;
   ruleName: string;
   runtime: ScriptAction["runtime"];
@@ -33,6 +33,20 @@ type ScriptInput = {
   event: RuleEvent;
   approval: { by: ScriptAction["approval"]["by"]; status: "none" | "waiting" | "approved" | "declined"; approver?: Approver; decidedBy?: string; decidedAt?: string };
 };
+
+/** Identity, card presentation and delivery belong to the channel; the rule owns the decision. */
+export type RuleScriptChannel = {
+  owner(app: App, why: string): Approver;
+  person(app: App, who: string, why: string): Promise<Approver | null>;
+  send(app: App, runId: string, input: ScriptInput, approver: Approver): Promise<void>;
+};
+declare module "../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints { ruleScriptCards: RuleScriptChannel }
+}
+export const ruleScriptChannel = () => extensions("ruleScriptCards")[0];
+export function registerRuleScriptChannel(module: string, channel: RuleScriptChannel) {
+  extend(module, "ruleScriptCards", channel);
+}
 
 /** How long an approval card stays good: past this the run does not start. */
 const APPROVAL_DAYS = 3;
@@ -87,12 +101,9 @@ export async function scriptNow(app: App, rule: Rule, a: ScriptAction, e: RuleEv
 
 /** Who approves: the owner, the person named on the rule, or the one the model reads off the event. */
 async function approverFor(app: App, a: ScriptAction, e: RuleEvent, reason: string): Promise<Approver> {
-  const { larkOwnerOpenId } = await import("../../adapters/channels/lark/messages/lark-send.ts");
-  const owner = (why: string): Approver => {
-    const id = larkOwnerOpenId(app, "main");
-    if (!id) throw new HttpError(400, "主机器人还不知道你是谁，没法发审批卡片");
-    return { id, idType: "open_id", name: "本人", why };
-  };
+  const channel = ruleScriptChannel();
+  if (!channel) throw new HttpError(400, "主机器人还不知道你是谁，没法发审批卡片");
+  const owner = (why: string) => channel.owner(app, why);
   if (a.approval.by === "owner") return owner("规则要本人批准");
   let who = a.approval.person?.trim() ?? "";
   let why = "规则指定的审批人";
@@ -103,11 +114,8 @@ async function approverFor(app: App, a: ScriptAction, e: RuleEvent, reason: stri
     why = `模型判断：${picked.reason}`;
   }
   if (!who) return owner("没有写审批人，改由本人批准");
-  const { resolveMention } = await import("../../adapters/channels/lark/identity/lark-people.ts");
   try {
-    const p = await resolveMention(app, who);
-    if ("all" in p) return owner("审批人不能是所有人，改由本人批准");
-    return { id: p.userId, idType: p.userId.startsWith("ou_") ? "open_id" : "user_id", name: p.name || who, why };
+    return await channel.person(app, who, why) ?? owner("审批人不能是所有人，改由本人批准");
   } catch (err) {
     return owner(`找不到审批人「${who}」（${(err as Error).message.slice(0, 80)}），改由本人批准`);
   }
@@ -127,52 +135,35 @@ async function pickApprover(app: App, a: ScriptAction, e: RuleEvent, reason: str
   return v?.who?.trim() ? { who: v.who.trim(), reason: String(v.reason ?? "") } : null;
 }
 
-export function scriptCard(input: ScriptInput, state?: "approved" | "declined" | "expired", note?: string, timeZone?: string) {
-  const lines = input.code.split(/\r?\n/);
-  const shown = lines.slice(0, 30).join("\n") + (lines.length > 30 ? `\n…（共 ${lines.length} 行）` : "");
-  const blocks: Record<string, unknown>[] = [
-    { fields: [{ label: "规则", value: input.ruleName }, { label: "运行", value: `${input.runtime} · 最长 ${input.timeoutSec} 秒` }] },
-    { markdown: `**触发**：${truncate(eventSummary(input.event), 600)}` },
-    { markdown: `\`\`\`${input.runtime === "node" ? "js" : input.runtime === "python" ? "python" : "bash"}\n${shown}\n\`\`\`` },
-  ];
-  if (input.approval.approver) blocks.push({ note: `审批人：${input.approval.approver.name}（${input.approval.approver.why}）` });
-  if (!state) blocks.push({ buttons: [{ text: "执行", value: "approve", style: "primary" }, { text: "不执行", value: "decline" }] });
-  else
-    blocks.push(...decidedBlocks({
-      verdict: note ?? (state === "approved" ? "批准，开始执行" : state === "declined" ? "不执行" : "已过期，没有执行"),
-      by: state === "expired" ? null : input.approval.decidedBy,
-      at: state === "expired" ? null : input.approval.decidedAt,
-      timeZone,
-    }));
-  return { title: state ? `规则「${input.ruleName}」的脚本` : "要执行这段脚本吗？", color: state === "approved" ? "green" : state ? "grey" : "orange", blocks };
-}
+export type ScriptDecision = { input: ScriptInput; trigger: string; state: "approved" | "declined" | "expired"; note?: string; timeZone?: string };
+
+export const scriptTrigger = (input: ScriptInput) => eventSummary(input.event);
 
 async function sendApprovalCard(app: App, rule: Rule, runId: string, input: ScriptInput, approver: Approver) {
-  const { buildCard, recordInteraction, sendLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
-  const sent = await sendLark({ userId: approver.id, userIdType: approver.idType, bot: "main" }, { card: buildCard(scriptCard(input) as never) });
-  recordInteraction(app, { messageId: sent.messageId, chatId: null, conversationId: null, runId, purpose: "rule-script", allowed: [approver.id], payload: { runId }, bot: "main" });
+  const channel = ruleScriptChannel()!;
+  await channel.send(app, runId, input, approver);
   if (approver.name !== "本人") notify(app, { userId: requireHostRun(app, runId).userId, title: `规则「${rule.name}」的脚本等 ${approver.name} 批准`, body: approver.why, link: `#/runs/${runId}`, urgency: "silent" });
 }
 
-/** The approver pressed a button on the card (lark-actions.ts). Returns the card to show instead. */
-export function decideScript(app: App, payload: { runId: string }, approve: boolean, by: string) {
+/** The approver's decision. The channel renders the receipt. */
+export function decideScript(app: App, payload: { runId: string }, approve: boolean, by: string): ScriptDecision {
   const r = getRun(app, payload.runId);
   if (r.kind !== "rule-script") throw new HttpError(403, "这次运行不接受脚本审批");
   requireHostRun(app, r.id);
   const input = r.input as unknown as ScriptInput;
-  if (r.status !== "queued") return scriptCard(input, r.status === "cancelled" ? "declined" : "approved", "已经处理过了", app.config.timezone);
+  if (r.status !== "queued") return { input, trigger: scriptTrigger(input), state: r.status === "cancelled" ? "declined" : "approved", note: "已经处理过了", timeZone: app.config.timezone };
   if (Date.parse(r.createdAt) + APPROVAL_DAYS * 86400_000 < Date.now()) {
     cancelRun(app, r.id);
-    return scriptCard(input, "expired");
+    return { input, trigger: scriptTrigger(input), state: "expired" };
   }
   const approval = { ...input.approval, status: approve ? ("approved" as const) : ("declined" as const), decidedBy: by, decidedAt: new Date().toISOString() };
   if (!approve) {
     updateQueuedRun(app, r.id, { input: { ...r.input, approval } });
     cancelRun(app, r.id);
-    return scriptCard({ ...input, approval }, "declined", undefined, app.config.timezone);
+    return { input: { ...input, approval }, trigger: scriptTrigger(input), state: "declined", timeZone: app.config.timezone };
   }
   updateQueuedRun(app, r.id, { input: { ...r.input, approval }, notBefore: new Date().toISOString() });
-  return scriptCard({ ...input, approval }, "approved", undefined, app.config.timezone);
+  return { input: { ...input, approval }, trigger: scriptTrigger(input), state: "approved", timeZone: app.config.timezone };
 }
 
 /** The program for a runtime, or why this machine cannot run it. */

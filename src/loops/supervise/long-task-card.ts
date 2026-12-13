@@ -2,48 +2,88 @@ import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import type { Notification } from "../../kernel/asks/notify.ts";
 import { canWrite } from "../../core/users.ts";
-import { getLongTask } from "./long-tasks.ts";
-import { wakesToday } from "./supervisor.ts";
-import { webLink } from "../../core/util.ts";
-import { resolveCitationsSync } from "../../kernel/channels/citations.ts";
-import { buildCard, type CardButton } from "../../adapters/channels/lark/messages/lark-send.ts";
+import { changeLongTask, followAiLabel, getLongTask, type LongTask } from "./long-tasks.ts";
+import { HttpError } from "../../core/util.ts";
+import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
+import { getThread } from "../../kernel/agent/session/threads.ts";
+import { supervisorCommand } from "./supervisor-command.ts";
+import { requireAnswerer } from "../../kernel/asks/recipients.ts";
 
-/**
- * The owner's card of a long task (a notification with `view: "long-task"`, agents/supervisor-report.ts
- * tellOwner): what the task says now, and the buttons the owner would press on it — pause or resume, end (or
- * stop following), open its page. The buttons follow the task's state as it is when the card is drawn, so
- * every card ever sent for the task, and each edit of one, offers what can be done now.
- */
-export function longTaskCard(app: App, n: Pick<Notification, "title" | "body" | "link" | "entityId" | "runId" | "tone">) {
-  const task = one<{ id: string; status: string; auto: number; stalled: number }>(app.db,
-    "select id, status, source_kind is not null auto, json_extract(state,'$.stalled') is not null stalled from long_tasks where item_id=?", n.entityId ?? "");
-  const closed = !task || task.status === "ended" || task.status === "done";
-  // The day's rounds are used up (agents/supervisor.ts wakesToday): only the owner starts one before midnight.
-  const spent = !closed && task.status === "active" && !task.stalled && wakesToday(app, getLongTask(app, task.id)).spent;
-  const controls: CardButton[] = closed ? [] : [
-    ...(spent ? [{ text: "现在跟进一轮", value: `long-task:wake:${task.id}`, style: "primary" as const }] : []),
-    // Its AI could not run and it stopped trying (agents/supervisor.ts waitForAi): the owner starts it again.
-    ...(task.status !== "paused" && task.stalled ? [{ text: "再试一次", value: `long-task:resume:${task.id}`, style: "primary" as const }, { text: "换跟进的 AI", value: `long-task:ai:${task.id}` }] : []),
-    task.status === "paused" ? { text: "继续", value: `long-task:resume:${task.id}`, style: "primary" } : { text: "暂停", value: `long-task:pause:${task.id}` },
-    // A follow-up that attached itself to a study or a delegation hands the work back (its questions go to the
-    // owner again); one the owner started is simply ended.
-    task.auto ? { text: "不用跟进", value: `long-task:detach:${task.id}`, confirm: "不再跟进这件事？工作按原来的方式继续，之前的报告都保留。" }
-      : { text: "结束", value: `long-task:end:${task.id}`, confirm: "确认结束这件长任务？之前的报告和工作都保留。" },
-  ];
-  let open: CardButton[] = [];
-  try {
-    const url = new URL(webLink(app, n.link ?? ""));
-    if (url.protocol === "https:" || url.protocol === "http:") open = [{ text: "看完整进度", url: url.href }];
-  } catch { /* No web address configured: the page cannot be opened from Feishu. */ }
-  return buildCard({
-    title: n.title,
-    color: task?.status === "done" ? "green" : closed || task.status === "paused" ? "grey" : n.tone === "warning" ? "orange" : "blue",
-    blocks: [
-      { markdown: resolveCitationsSync(app, n.body, n.runId ? { runId: n.runId } : {}) || " " },
-      ...(controls.length || open.length ? [{ buttons: [...controls, ...open] }] : []),
-    ],
-  });
+// The channel's card adapter uses this boundary for task data and controls.
+export { getLongTask };
+export type { LongTask };
+export { wakesToday, patchSupervisorState, supervisorState } from "./supervisor.ts";
+export { ownerNotice } from "./supervisor-report.ts";
+
+export type LongTaskNotice = Pick<Notification, "title" | "body" | "link" | "entityId" | "runId" | "tone">;
+
+/** The notification carrier retains its existing entry; the channel owns its drawing. */
+export function longTaskCard(app: App, n: LongTaskNotice) {
+  return extensions("longTaskCards")[0]?.notice(app, n) ?? {};
 }
+
+export type LongTaskCardOp = "pause" | "resume" | "end" | "detach" | "ai" | "wake" | "budget" | "brief";
+
+/** Progress controls are side actions: none answers or closes the task's card. */
+export function supervisorCardInput(app: App, task: LongTask, record: string): Parameters<typeof createAsk>[1] {
+  const closed = ["ended", "done"].includes(task.status);
+  const actions = closed ? [] : [
+    { text: task.status === "paused" ? "继续" : "暂停", action: `long-task:${task.status === "paused" ? "resume" : "pause"}:${task.id}` },
+    { text: "加 3 小时", action: `long-task:budget:${task.id}` },
+    { text: "换跟进的 AI", action: `long-task:ai:${task.id}` },
+    { text: "结束", action: `long-task:end:${task.id}` },
+    ...(task.sourceKind ? [{ text: "修改任务书", action: `long-task:brief:${task.id}` }, { text: "不用跟进", action: `long-task:detach:${task.id}` }] : []),
+  ];
+  return { userId: task.userId, decision: { action: "identity.use", ownerId: task.userId }, runId: null,
+    conversationId: task.threadId, question: "长任务进度", allowText: false,
+    ui: { head: { title: "长任务进度", subtitle: `由 ${followAiLabel(task.ai)} 跟进` }, body: record, actions },
+    context: { handler: "supervisor", longTaskId: task.id, notificationOnly: true } };
+}
+
+/** The channel's notification and progress drawings are optional while its module is disabled. */
+declare module "../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints {
+    longTaskCards?: {
+      notice(app: App, n: LongTaskNotice): Record<string, unknown>;
+      progress(app: App, task: LongTask, ask: Ask): Promise<void>;
+    };
+  }
+}
+
+/** The old supervisor callback and a rebound card use the same operation, permission and reply. */
+export async function supervisorCardAction(app: App, taskId: string, op: LongTaskCardOp | undefined, userId: string | null) {
+  const task = getLongTask(app, taskId);
+  if (task.userId !== userId || !canWrite(app, task.userId, task.spaceId)) return { toast: { type: "error", content: "只有任务发起人可以操作" } };
+  if (!op) return { toast: { type: "error", content: "未知的长任务操作" } };
+  if (op === "detach") {
+    await changeLongTask(app, task.id, { action: "detach" });
+    return { toast: { type: "success", content: "已退出自动跟进" } };
+  }
+  if (op === "brief") {
+    (await import("./supervisor-report.ts")).editAutoBrief(app, task);
+    return { toast: { type: "info", content: "在话题里的卡片上修改任务书" } };
+  }
+  if (op === "ai") {
+    (await import("./supervisor-report.ts")).askFollowAi(app, task);
+    return { toast: { type: "info", content: "在话题里的卡片上选择跟进的 AI" } };
+  }
+  const args = { pause: "暂停", resume: "继续", end: "结束", budget: "加 3 小时", wake: "" }[op];
+  if (op === "wake") return longTaskCardAction(app, { taskId, op, itemId: task.itemId, userId });
+  const thread = getThread(app, task.threadId);
+  try {
+    const reply = await supervisorCommand(app, thread, args, { userId: task.userId, channel: thread.channel, text: "/跟进 " + args });
+    return { toast: { type: "info", content: String(reply).slice(0, 80) } };
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    return { toast: { type: "info", content: ("命令失败：" + error.message).slice(0, 80) } };
+  }
+}
+
+registerAskHandler("supervisor", async () => {}, undefined, undefined, undefined, async (app, _ask, context, by) => {
+  requireAnswerer(app, context, by);
+  throw new HttpError(400, "请使用长任务卡上的操作按钮");
+});
 
 type CardAction = { toast: { type: string; content: string }; card?: Record<string, unknown> };
 
@@ -52,7 +92,7 @@ type CardAction = { toast: { type: string; content: string }; card?: Record<stri
  * card was sent for, `askId` the question the button sits beside: a button only acts on the task of that item or
  * question, and only for the person who started it. The card comes back as the task reads after the change.
  */
-export async function longTaskCardAction(app: App, input: { taskId: string; op: "pause" | "resume" | "end" | "detach" | "ai" | "wake"; itemId?: string; askId?: string; userId: string | null }): Promise<CardAction> {
+export async function longTaskCardAction(app: App, input: { taskId: string; op: LongTaskCardOp; itemId?: string; askId?: string; userId: string | null }): Promise<CardAction> {
   const { changeLongTask, getLongTask } = await import("./long-tasks.ts");
   const { ownerNotice } = await import("./supervisor-report.ts");
   let task;
@@ -61,6 +101,8 @@ export async function longTaskCardAction(app: App, input: { taskId: string; op: 
   const asked = input.askId ? one<{ task: string | null }>(app.db, "select json_extract(context,'$.longTaskId') task from asks where id=?", input.askId)?.task : null;
   if (input.askId ? asked !== task.id : task.itemId !== input.itemId) return { toast: { type: "error", content: "按钮与长任务不匹配" } };
   if (!input.userId || task.userId !== input.userId || !canWrite(app, task.userId, task.spaceId)) return { toast: { type: "error", content: "只有任务发起人可以操作" } };
+  if (input.askId && one<{ handler: string }>(app.db, "select json_extract(context,'$.handler') handler from asks where id=?", input.askId)?.handler === "supervisor")
+    return supervisorCardAction(app, task.id, input.op, input.userId);
   let toast: CardAction["toast"];
   try {
     if (input.op === "ai") {
@@ -69,6 +111,7 @@ export async function longTaskCardAction(app: App, input: { taskId: string; op: 
       (await import("./supervisor-report.ts")).askFollowAi(app, task);
       return { toast: { type: "info", content: "在这件任务的会话里选跟进的 AI" } };
     }
+    if (input.op === "budget" || input.op === "brief") return { toast: { type: "error", content: "未知的长任务操作" } };
     await changeLongTask(app, task.id, { action: input.op });
     toast = { type: "success", content: { pause: "已暂停，不会再提醒", resume: "已继续跟进", end: "已结束", detach: "已退出跟进", wake: "已叫它现在跟进一轮" }[input.op] };
   } catch (error) {
