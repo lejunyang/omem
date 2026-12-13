@@ -1,15 +1,18 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { all, one, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { createSpace, findSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
+import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
 import { readProposal } from "../../../src/kernel/proposals/repository.ts";
 import { listVisibleProposals, readProposalDetail, sweepProposals, submitDraft } from "../../../src/kernel/proposals/service.ts";
-import { personalSkillVersion, readPersonalSkill, savePersonalSkill } from "../../../src/context/skills/personal-skills.ts";
+import { findPersonalSkill, personalSkillVersion, readPersonalSkill, savePersonalSkill } from "../../../src/context/skills/personal-skills.ts";
 import { notePersonalSkillRead, promoteTick } from "../../../src/context/skills/skill-promote.ts";
 import { setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { saveSkill } from "../../../src/kernel/agent/prompt/specs.ts";
+import { findSkill, saveSkill, spaceSkillNames } from "../../../src/kernel/agent/prompt/specs.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
 
 type TestApp = ReturnType<typeof testApp>;
@@ -85,6 +88,51 @@ it("主人提交同一个 id 后转成待决定，只通知目标的决定人", 
   expect(listNotifications(app, "reader")).toEqual([]);
   expect(listNotifications(app, "owner")).toEqual([]);
   await expect(submitDraft(app, caller("author"), draft.ref, { version: draft.version, to: pending.to! })).rejects.toMatchObject({ statusCode: 409 });
+});
+
+it("管理者从确认卡采纳候选，同一记录生效、技能挂到目标空间并通知主人", async () => {
+  const app = setup();
+  used(app);
+  savePersonalSkill(app, "author", { ...sample(), files: { "references/check.md": "原说明" } }, "user");
+  await promoteTick(app);
+  const [draft] = (await drafts(app)).entries;
+  const pending = await submitDraft(app, caller("author"), draft.ref, { version: draft.version, to: { level: "space", spaceId: "team-a" } });
+  expect((await readProposalDetail(app, caller("manager"), pending.ref)).actions).toContain("adopt");
+  const ask = getAsk(app, openProposalAsk(app, pending.ref)!.id);
+  const choice = ask.options.findIndex(o => o.label === "采纳");
+  expect(choice).toBe(0);
+  const answered = await answerAsk(app, ask.id, { by: "manager", choice });
+  expect(answered).toMatchObject({ status: "answered", answeredBy: "manager", result: "已采纳，已通知提议人" });
+  expect(readProposal(app.db, pending.ref)).toMatchObject({ ref: draft.ref, state: "applied", nativeState: "applied",
+    change: draft.change, decided: { by: "manager" }, resultRefs: ["skill:weekly"], undoUntil: null });
+  expect(count(app)).toBe(1);
+  expect(findSkill(app, "weekly")).toMatchObject({ ...sample(), status: "active", files: ["references/check.md"] });
+  expect(readFileSync(join(findSkill(app, "weekly")!.dir, "references/check.md"), "utf8")).toBe("原说明");
+  expect(spaceSkillNames(findSpace(app, "team-a")!.settings)).toEqual(["weekly"]);
+  expect(findPersonalSkill(app, "author", "weekly")).toBeNull();
+  expect(openProposalAsk(app, pending.ref)).toBeUndefined();
+  expect(listNotifications(app, "author").filter(n => n.title.includes("已采纳"))).toMatchObject([
+    { title: `你的提议已采纳：${pending.title}` },
+  ]);
+});
+
+it.each(["正文", "附件"])("提交后%s变化，确认卡采纳返回 409，保留待决定记录和未回答的提问", async part => {
+  const app = setup();
+  used(app);
+  savePersonalSkill(app, "author", { ...sample(), files: { "references/check.md": "原说明" } }, "user");
+  await promoteTick(app);
+  const [draft] = (await drafts(app)).entries;
+  const pending = await submitDraft(app, caller("author"), draft.ref, { version: draft.version, to: { level: "space", spaceId: "team-a" } });
+  const ask = getAsk(app, openProposalAsk(app, pending.ref)!.id);
+  savePersonalSkill(app, "author", { ...sample("weekly", part === "正文" ? "新的步骤" : sample().body),
+    files: { "references/check.md": part === "附件" ? "新的说明" : "原说明" } }, "user");
+  await expect(answerAsk(app, ask.id, { by: "manager", choice: 0 })).rejects.toMatchObject({ status: 409 });
+  expect(readProposal(app.db, pending.ref)).toEqual(pending);
+  expect(getAsk(app, ask.id)).toEqual(ask);
+  expect(findSkill(app, "weekly")).toBeNull();
+  expect(spaceSkillNames(findSpace(app, "team-a")!.settings)).toEqual([]);
+  expect(findPersonalSkill(app, "author", "weekly")).not.toBeNull();
+  expect(listNotifications(app, "author")).toHaveLength(1);
 });
 
 it.each(["正文", "附件"])("草稿后%s变化，主人提交返回 409 并保留原草稿", async part => {

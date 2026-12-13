@@ -4,8 +4,10 @@ import { personalSpaceId } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
 import type { ProposalKind } from "../../../kernel/proposals/types.ts";
-import { findPersonalSkill, mayOwnSkills, personalSkillVersion } from "../personal-skills.ts";
+import { findPersonalSkill, mayOwnSkills, personalSkillVersion, readPersonalSkillFile } from "../personal-skills.ts";
+import { applyShare } from "../share/apply.ts";
 import { checkShareTarget } from "../share/review.ts";
+import { shareSchema } from "../share/schema.ts";
 
 const inputSchema = z.object({
   name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
@@ -56,6 +58,22 @@ export const skillHintProposalKind: ProposalKind = {
   async preview(_app, p) {
     const { name, sourceVersion } = changeSchema.parse(p.change);
     return [{ label: "候选技能", before: null, after: name }, { label: "发现时的版本", before: null, after: sourceVersion }];
+  },
+  async adopt(app, p, caller) {
+    if (p.from.level !== "personal" || p.to?.level !== "space")
+      throw new HttpError(400, "技能候选须从个人提交到团队空间");
+    const { name, sourceVersion } = changeSchema.parse(p.change);
+    const skill = source(app, p.from.userId, name);
+    if (personalSkillVersion(app, skill) !== sourceVersion)
+      throw new HttpError(409, "技能内容已变化，请重新确认");
+    const share = shareSchema.parse({
+      from: p.from.userId, source: name, name, sourceVersion, to: p.to.spaceId,
+      description: skill.description, body: skill.body,
+      references: Object.fromEntries(skill.files.map(path => [path, readPersonalSkillFile(app, skill.userId, name, path)])),
+    });
+    // The kernel settles the record and notifies its owner after this file-backed write.
+    applyShare(app, share, undefined, caller.userId);
+    return { ...p, resultRefs: [`skill:${name}`], undoUntil: null };
   },
   summary(p) {
     const { name } = changeSchema.parse(p.change);
