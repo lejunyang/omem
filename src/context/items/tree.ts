@@ -4,7 +4,6 @@ import { accessibleSpaces } from "../../core/users.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { mayFollow, sharedLine } from "./members/people.ts";
 import { addItemEvent, getItem, isClosed } from "./store.ts";
-export { composeFocus, type FocusSection } from "./injection.ts";
 
 /**
  * Items hang under one another (docs/v2/status.md “工作线”): requirements, defects and reviews under a work line
