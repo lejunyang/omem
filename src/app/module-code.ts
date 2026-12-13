@@ -3,6 +3,7 @@
 // Loaded wherever a data directory is opened (core/app.ts) and wherever the tools are (agents/tools.ts),
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import "./context-code.ts";
+import "./proposal-code.ts";
 import "../loops/mocks/tools/index.ts";
 import "../loops/uidesign/tools/index.ts";
 import "../loops/rules/channel-events.ts";

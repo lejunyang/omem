@@ -34,10 +34,10 @@ async function propose(ctx: ToolContext, itemId: string, refs: string[]) {
 }
 
 describe("事项更新原表 provider", () => {
-  it("加载只导出，由调用方登记", () => {
-    expect(findProposalKind(provider.id)).toBeUndefined();
-    registerProposalKind(null, provider);
+  it("加载只导出，登记由组装负责", () => {
+    // src/app/proposal-code.ts names the permanent kinds; a second registration of the same kind is refused.
     expect(findProposalKind(provider.id)).toBe(provider);
+    expect(() => registerProposalKind(null, provider)).toThrow(/登记了两次/);
   });
   it("旧工具采纳后读到 applied；provider 采纳后旧表和旧工具同状态", async () => {
     const { app, item, refs, ctx } = fixture();

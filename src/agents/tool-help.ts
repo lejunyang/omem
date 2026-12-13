@@ -60,6 +60,7 @@ export const DIRECT_ALL = 30;
  */
 export type ToolCapability = Capability | GlobalPerm | "memory.write" | "wiki.write" | "owner";
 export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: string; doc?: string; tools: readonly string[] }[] = [
+  { id: "proposals", capability: "ask.send", label: "提议的统一读取与晋升", doc: "proposals", tools: ["list_proposals", "read_proposal", "propose_promotion"] },
   { id: "web", capability: "search.use", label: "外部搜索与调研", doc: "web", tools: WEB_TOOL_NAMES },
   { id: "study", capability: "owner", label: "研究：方向、试验和发现", doc: "flows", tools: ["propose_directions", "trial_report", "read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "study_push"] },
   { id: "flow", capability: "owner", label: "流程：一件事的阶段和关卡", doc: "flows", tools: ["list_flows", "save_flow", "flow_start", "stage_report", "stage_reopen", "note_item_change", "submit_item_step", "claim_commits", "attach_object", "read_flow_reviews", "read_flow_object", "submit_flow_reconcile"] },

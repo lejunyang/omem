@@ -20,6 +20,15 @@ import { workRoutes } from "./routes/work.ts";
 export type { RouteRule } from "./routes/rule.ts";
 
 export const ROUTE_RULES: Record<string, RouteRule> = {
+  // The proposal service checks the caller's visibility and the saved decision recipients.
+  "GET /api/proposal-kinds": "self",
+  "GET /api/proposals": "self",
+  "GET /api/proposals/:kind/:id": "self",
+  "POST /api/proposals": "self",
+  "POST /api/proposals/:kind/:id/decide": "self",
+  "POST /api/proposals/:kind/:id/submit": "self",
+  "POST /api/proposals/:kind/:id/withdraw": "self",
+  "POST /api/proposals/:kind/:id/undo": "self",
   "GET /api/modules": "self",
   "GET /api/runs/:id/git/*": "public",
   "POST /api/runs/:id/git/*": "public",
