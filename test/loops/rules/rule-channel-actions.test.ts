@@ -2,14 +2,17 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../src/core/app.ts";
+import { one, run } from "../../../src/core/db.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import * as invites from "../../../src/adapters/channels/lark/identity/lark-invite.ts";
 import * as personal from "../../../src/adapters/channels/lark/lark-personal.ts";
 import * as meetings from "../../../src/adapters/channels/lark/lark-meetings.ts";
+import * as forwardGroups from "../../../src/adapters/channels/lark/identity/forward-group.ts";
 import * as watching from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
 import { runActions } from "../../../src/loops/rules/actions.ts";
+import { targetChat } from "../../../src/loops/rules/forward.ts";
 import { ruleAction } from "../../../src/loops/rules/channel-points.ts";
 import { actionSchema, type Rule, type RuleAction, type RuleEvent } from "../../../src/loops/rules/types.ts";
 import { testApp } from "../../helpers.ts";
@@ -95,4 +98,65 @@ it("飞书模块关着时这几个动作都没有处理者：各自记一条失�
   })));
   for (const spy of [invite, capture, watch, join]) expect(spy).not.toHaveBeenCalled();
   expect(cli).not.toHaveBeenCalled();
+});
+
+function fakeLark() {
+  const sent: { chat: string; uuid?: string }[] = [];
+  const cli: string[][] = [];
+  setLarkClient({ im: { message: { create: async ({ data }: { data: { receive_id: string; uuid?: string } }) => {
+    sent.push({ chat: data.receive_id, uuid: data.uuid });
+    return { code: 0, data: { message_id: `om_sent_${sent.length}` } };
+  } } } });
+  setLarkCliForTests(async (args) => {
+    cli.push(args);
+    if (args.includes("+chat-members-list")) return { data: { bots: [] } };
+    if (args.includes("+chat-create")) return { data: { chat_id: "oc_made" } };
+    return { data: {} };
+  });
+  return { sent, cli };
+}
+const audits = () => one<{ n: number }>(app.db, "select count(*) n from audit_events")!.n;
+
+it("forward 经飞书处理者找目标：拉机器人进群、建三人群只建一次，审计和搬迁前一样不写", async () => {
+  const { sent, cli } = fakeLark();
+  const groups = vi.spyOn(forwardGroups, "forwardGroup");
+  const execute = vi.spyOn(ruleAction("lark", "forward")!, "execute");
+  const before = audits();
+
+  const toGroup = ruleWith({ type: "forward", to: { chatId: "oc_duty", name: "值班群", kind: "group" }, note: "" });
+  expect(await runActions(app, toGroup, message, "")).toEqual([
+    { action: "forward", ok: true, detail: "已转发到「值班群」，已用你的身份把机器人拉进「值班群」" },
+  ]);
+  expect(groups).toHaveBeenLastCalledWith(app, "项目 A", { chatId: "oc_duty", name: "值班群", kind: "group" }, undefined);
+  expect(cli.filter(a => a.includes("chat.members"))).toHaveLength(1);
+
+  const toPerson = ruleWith({ type: "forward", to: { chatId: "oc_wang", name: "小王", kind: "p2p" }, note: "" });
+  run(app.db, "insert into lark_messages(message_id, chat_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms, mentions) values('om_p','oc_wang','ou_wang','小王','user','text','在吗',1,'[]')");
+  const first = await runActions(app, toPerson, message, "");
+  expect(first[0]).toMatchObject({ ok: true, detail: "已转发到「小王」，已用你的身份建群「项目 A：小王」（你、小王 和机器人）" });
+  const again = await runActions(app, toPerson, { ...message, key: "lark:om_b", message: { ...message.message!, id: "om_b" } }, "");
+  expect(again[0]).toMatchObject({ ok: true, detail: "已转发到「小王」" });
+  expect(cli.filter(a => a.includes("+chat-create"))).toHaveLength(1);
+  expect(sent.map(s => s.chat)).toEqual(["oc_duty", "oc_made", "oc_made"]);
+  expect(new Set(sent.map(s => s.uuid)).size).toBe(3);
+  expect(audits()).toBe(before);
+
+  const identity = { userId: "owner", loginUserId: "owner", decisionUserId: "owner" };
+  expect(execute).toHaveBeenCalledTimes(3);
+  for (const call of execute.mock.calls) expect(call[1]).toEqual(identity);
+  // 有人找你 borrows the same lookup, for the installation's account.
+  expect(await targetChat(app, "有人找你", { chatId: "oc_wang", name: "小王", kind: "p2p" })).toEqual({ chatId: "oc_made", note: "" });
+  expect(execute.mock.calls[3][1]).toEqual(identity);
+});
+
+it("飞书模块关着时 forward 没有处理者：和没配飞书一样记失败，不建群、不发消息", async () => {
+  const { sent, cli } = fakeLark();
+  syncModules({ modules: { disabled: ["lark"] } });
+  const rule = ruleWith({ type: "forward", to: { chatId: "oc_wang", name: "小王", kind: "p2p" }, note: "" });
+  expect(await runActions(app, rule, message, "")).toEqual([
+    { action: "forward", ok: false, detail: "没有配置飞书机器人（lark.appId），没法转发" },
+  ]);
+  await expect(targetChat(app, "有人找你", { chatId: "oc_duty", name: "值班群", kind: "group" })).rejects.toThrow("没有配置飞书机器人");
+  expect(cli).toEqual([]);
+  expect(sent).toEqual([]);
 });
