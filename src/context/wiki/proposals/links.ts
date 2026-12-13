@@ -81,13 +81,16 @@ function attachmentText(text: string) {
   return text;
 }
 
-/** Address forms emitted by stored-file links, run artifacts and local file paths.
- * Scan every occurrence, including titles, attributes, reference definitions and code.
+/** What the page renderer turns into a file request (web/src/lib/markdown.ts): stored files and run artifacts.
+ * Scan every occurrence, including titles, attributes, reference definitions and code. A stored file's own name
+ * (16 hex digits and an extension) written bare or under a relative or drive path is an attachment written the
+ * wrong way: it would be a broken image on the team page. Any other relative path is left alone, since pages
+ * about code are full of them (`./gradlew build`, `cd ../web`).
  */
 const ATTACHMENT_ADDRESSES = [
   { type: "stored", pattern: /(?:omem-file|\/api\/files)[^\s"'<>`()[\],{}]*/g },
   { type: "artifact", pattern: /\/api\/artifacts[^\s"'<>`()[\],{}]*/g },
-  { type: "local", pattern: /(?<![\w:/.-])(?:file:|files\/|\.\.?\/|[A-Za-z]:[\\/])[^\s"'<>`()[\],{}]*|(?<![\w./:%;&=?#@+-])[a-f0-9]{16}\.[a-z0-9]+/g },
+  { type: "local", pattern: /(?<![\w:/.-])(?:file:|files\/|\.\.?\/|[A-Za-z]:[\\/])(?:[^\s"'<>`()[\],{}]*[\\/])?[a-f0-9]{16}\.[a-z0-9]+(?![\w.-])[^\s"'<>`()[\],{}]*|(?<![\w./:%;&=?#@+-])[a-f0-9]{16}\.[a-z0-9]+/g },
 ] as const;
 
 /** Stored attachments retain their existing ownership; a public destination source must own them. */

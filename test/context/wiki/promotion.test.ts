@@ -473,6 +473,18 @@ it.each([
   expect(all(app.db, "select id from proposals")).toEqual([]);
 });
 
+// Pages about code are full of relative and drive paths; none of them is fetched as an attachment.
+it.each([
+  "运行 `./gradlew build` 即可。",
+  "先 `cd ../web && pnpm dev`，再打开页面。",
+  '入口里写的是 `import { run } from "./util.ts"`。',
+  "工具装在 C:/tools/bin，配置见 files/readme.md。",
+])("正文里普通的相对路径和盘符路径不算附件：%s", async body => {
+  const { app, input } = setup();
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, body } } })).resolves.toMatchObject({ state: "pending" });
+});
+
 it("公开外链、srcset 的 data URI 及无关 HTML 属性可采纳", async () => {
   const { app, input, offer } = setup();
   const body = `<img alt="公开截图" data-note="普通说明"
