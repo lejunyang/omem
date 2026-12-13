@@ -1,5 +1,6 @@
 import { run } from "../../../../../core/db.ts";
 import { rawCard, safeJson, type CardActionContext, type CardActionHandlers } from "./shared.ts";
+import { scriptDecisionCard } from "../../cards/renderers/rules-cards.ts";
 import { buildCard, closeInteraction, getInteraction } from "../../messages/lark-send.ts";
 
 export const actionHandlers = {
@@ -15,7 +16,7 @@ async function handleRuleScript(context: CardActionContext) {
   const approve = (value as { action?: string } | undefined)?.action === "approve";
   closeInteraction(app, inter.id, operator);
   try {
-    const card = decideScript(app, inter.payload as { runId: string }, approve, opName);
+    const card = scriptDecisionCard(decideScript(app, inter.payload as { runId: string }, approve, opName));
     return { toast: { type: "success", content: approve ? "已批准，开始执行" : "不执行" }, card: rawCard(buildCard(card as never)) };
   } catch (e) {
     return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };

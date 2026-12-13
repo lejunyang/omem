@@ -1,0 +1,81 @@
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { testApp } from "../../../../helpers.ts";
+import { all, run } from "../../../../../src/core/db.ts";
+import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
+import { createAsk, answerAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
+import { getRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import { syncModules } from "../../../../../src/kernel/modules/host.ts";
+import { scriptAction, type ScriptInput, type ScriptDecision } from "../../../../../src/loops/rules/script.ts";
+import { saveRule } from "../../../../../src/loops/rules/store.ts";
+import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
+import { getInteraction, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { scriptAskCard } from "../../../../../src/adapters/channels/lark/cards/renderers/rules-cards.ts";
+import * as people from "../../../../../src/adapters/channels/lark/identity/lark-people.ts";
+import "../../../../../src/adapters/channels/lark/hooks/rules-cards.ts";
+
+let app: ReturnType<typeof testApp>;
+const sent: any[] = [];
+beforeEach(() => {
+  app = testApp();
+  app.config.timezone = "Asia/Shanghai";
+  app.config.lark.ownerOpenId = "ou_owner";
+  sent.length = 0;
+  const send = async (args: unknown) => { sent.push(args); return { code: 0, data: { message_id: `om_card_${sent.length}` } }; };
+  setLarkClient({ im: { message: { create: send, patch: async () => ({ code: 0 }) } } });
+});
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); setLarkClient(null); syncModules({}); app.db.close(); });
+
+const fixtures = JSON.parse(readFileSync(new URL("./rules-card-fixtures/script.json", import.meta.url), "utf8")) as { input: ScriptInput; state?: ScriptDecision["state"]; expected: unknown }[];
+it("脚本卡和处理后的卡逐字段等于迁移前的 JSON", () => {
+  for (const { input, state, expected } of fixtures) {
+    const ask = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "要执行这段脚本吗？", context: {
+      handler: "rule-script", notificationOnly: true, scriptInput: input,
+      ...(state ? { scriptDecision: { input, state, timeZone: "Asia/Shanghai" } } : {}),
+    } });
+    expect(scriptAskCard(app, ask)).toEqual(expected);
+  }
+});
+
+const event = fixtures[0].input.event;
+const action = { type: "script" as const, runtime: "node" as const, code: "console.log('示例')", timeoutSec: 20, approval: { by: "owner" as const } };
+function rule(a = action) {
+  return saveRule(app, { name: "项目 A", description: "核对导出", enabled: true, trigger: { event: "message" }, conditions: { field: "message.text", op: "contains", value: "导出" }, judge: "code", actions: [a] }, "user", "owner");
+}
+const click = (messageId: string, act: string, who = "ou_owner") => handleCardAction(app, { operator: { open_id: who }, context: { open_message_id: messageId }, action: { value: { action: act } } });
+it.each([true, false])("脚本批准权限不变，卡片和网页并发只处理一次：%s", async approve => {
+  const r = await scriptAction(app, rule(), action, event, "");
+  const [row] = all<{ id: string; payload: string; allowed: string; message_id: string; purpose: string }>(app.db, "select id,payload,allowed,message_id,purpose from card_interactions");
+  expect(row.purpose).toBe("ask"); expect(JSON.parse(row.allowed)).toEqual(["ou_owner"]);
+  const askId = JSON.parse(row.payload).askId;
+  createUser(app, { id: "reader", name: "小林" }); linkIdentity(app, "reader", "lark", "ou_reader", { kind: "alias" });
+  await expect(answerAsk(app, askId, { approved: approve, by: "reader" })).rejects.toMatchObject({ status: 403 });
+  expect((await click(row.message_id, "approve", "ou_reader")).toast.type).toBe("error");
+  const replies = await Promise.allSettled([answerAsk(app, askId, { approved: approve, by: "owner" }), click(row.message_id, approve ? "approve" : "decline")]);
+  expect(replies.some(r => r.status === "fulfilled")).toBe(true);
+  expect(getAsk(app, askId)).toMatchObject({ status: "answered", approved: approve, result: approve ? "已批准，开始执行" : "不执行" });
+  expect(getRun(app, r.runId!).input.approval).toMatchObject({ status: approve ? "approved" : "declined", decidedBy: "本人" });
+  expect(getInteraction(app, row.id)?.status).toBe("done");
+  expect((await click(row.message_id, "approve")).toast.content).toBe("已经处理过了");
+});
+it("脚本过期后点击仍取消运行并画原来的过期卡", async () => {
+  const r = await scriptAction(app, rule(), action, event, "");
+  run(app.db, "update runs set created_at = ? where id = ?", "2020-01-01T00:00:00Z", r.runId!);
+  const [row] = all<{ message_id: string }>(app.db, "select message_id from card_interactions");
+  const reply = await click(row.message_id, "approve");
+  expect(JSON.stringify(reply.card)).toContain("已过期，没有执行");
+  expect(getRun(app, r.runId!).status).toBe("cancelled");
+});
+it("没有 omem 用户的审批人继续收到原权限的旧卡", async () => {
+  vi.spyOn(people, "resolveMention").mockResolvedValue({ userId: "ou_external", name: "小林", email: null });
+  const a = { ...action, approval: { by: "person", person: "小林" } } as unknown as typeof action;
+  await scriptAction(app, rule(a), a, event, "");
+  const [row] = all<{ purpose: string; allowed: string }>(app.db, "select purpose,allowed from card_interactions");
+  expect(row.purpose).toBe("rule-script"); expect(JSON.parse(row.allowed)).toEqual(["ou_external"]);
+  expect(all(app.db, "select id from asks")).toHaveLength(0);
+});
+it("飞书关闭时没有审批处理者，沿用没有机器人身份时的错误", async () => {
+  app.config.modules.disabled = ["lark"]; syncModules(app.config);
+  await expect(scriptAction(app, rule(), action, event, "")).rejects.toThrow("主机器人还不知道你是谁，没法发审批卡片");
+  expect(all(app.db, "select id from asks")).toHaveLength(0); expect(sent).toHaveLength(0);
+});
