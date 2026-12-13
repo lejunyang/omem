@@ -1,0 +1,78 @@
+import type { App } from "../../../../../core/app.ts";
+import { truncate } from "../../../../../core/util.ts";
+import { commandLine, fence } from "../../../../../kernel/agent/command-gate/policy.ts";
+import { commandChoices, preCommands, runInfo, type GateContext } from "../../../../../kernel/agent/command-gate/requests.ts";
+import type { CommandCardState } from "../../../../../kernel/agent/commands/channel-points.ts";
+import { operationFactText } from "../../../../../kernel/agent/commands/operation-facts.ts";
+import { cardText } from "../../messages/lark-send.ts";
+
+/**
+ * The approval cards of the command rules (kernel/agent/commands/command-gate.ts), as they were drawn there:
+ * the approver's card and a pre-request's card in the business chat, waiting or settled.
+ */
+type CardState = CommandCardState["state"];
+
+/** A pre-request's card: the business summary first, then the exact calls, and who may approve them. */
+function preCard(app: App, c: GateContext, state?: CardState) {
+  const p = c.pre!;
+  const calls = preCommands(c);
+  const dirs = [...new Set(calls.map((x) => x.cwd ?? "不限"))].join("、");
+  const blocks: Record<string, unknown>[] = [
+    { markdown: cardText(p.summary) },
+    { markdown: `\`\`\`\n${fence(truncate(calls.map((x) => commandLine(x.command, x.shown)).join("\n"), 3000))}\n\`\`\`` },
+    { fields: [{ label: "目录", value: truncate(dirs || "（未知）", 200) }, { label: "规则", value: c.judge ?? `第 ${c.rule + 1} 条（${c.command}）` }] },
+  ];
+  const reasons = [...new Set(calls.flatMap((x) => x.judgeReason ? [x.judgeReason] : []))];
+  if (reasons.length) blocks.push({ note: "插件判定：" + cardText(reasons.join("；")) });
+  blocks.push({ note: `可以批准：${cardText(p.approvers.map((a) => a.name).join("、"))}` });
+  if (!state) {
+    blocks.push({ note: `${new Date(c.expiresAt).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone })} 前有效，${calls.length > 1 ? "每条命令" : ""}只放行一次` });
+    blocks.push({ buttons: [{ text: calls.length > 1 ? `批准这 ${calls.length} 条` : "批准", value: "approve", style: "primary" }, { text: "拒绝", value: "decline", style: "danger" }] });
+  } else {
+    const by = state.by ? `${cardText(state.by)} ` : "";
+    blocks.push({ note: state.kind === "approved" ? `${by}已批准` : state.kind === "declined" ? `${by}已拒绝${state.text ? `：${cardText(state.text)}` : ""}` : "已过期，没有批准" });
+    const outcomes = calls.filter((x) => x.outcome).map((x) => calls.length > 1 ? `第 ${x.index + 1} 条：${x.outcome}` : x.outcome!);
+    if (outcomes.length) blocks.push({ note: cardText(outcomes.join("\n")) });
+  }
+  return { title: p.title, color: state?.kind === "approved" ? "green" : state ? "grey" : "orange", blocks };
+}
+
+/** The approval card (Feishu); `state` once it is settled. */
+export function commandCard(app: App, c: GateContext, runId: string | null, state?: CardState) {
+  if (c.pre) return preCard(app, c, state);
+  const info = runInfo(app, runId);
+  const line = commandLine(c.command, c.shown ?? c.args);
+  const guest = c.ruleId?.startsWith("guest/");
+  const blocks: Record<string, unknown>[] = [
+    { markdown: c.operation ? `**命令**\n${cardText(line)}` : `\`\`\`\n${fence(truncate(line, 1500))}\n\`\`\`` },
+    { fields: [{ label: c.kind === "http" ? "页面" : "目录", value: truncate(c.cwd || "（未知）", 200) }, { label: "规则", value: c.browser?.rule ?? c.judge ?? (guest ? "替群里的同事运行" : c.lendChoice ? "借出的浏览器资料：写请求逐条批准" : c.kind === "http" ? `第 ${c.rule + 1} 条` : `第 ${c.rule + 1} 条（${c.command}）`) }] },
+  ];
+  if (c.operation) blocks.push({ note: cardText(operationFactText(c.operation)) });
+  if (c.judgeReason) blocks.push({ note: "插件判定：" + cardText(c.judgeReason) });
+  if (c.fieldSummary) blocks.push({ note: `规则检查的字段：${cardText(c.fieldSummary)}` });
+  if (c.argsHash && !c.shown) blocks.push({ note: `参数摘要：${c.argsHash.slice(0,16)} · 规则 ${cardText(c.ruleId ?? "")}（版本 ${c.revision}）` });
+  if (info) blocks.push({ markdown: `**发起**：${/^https?:/.test(info.link) ? `[${cardText(truncate(info.title, 80))}](${info.link})` : cardText(truncate(info.title, 80))} · ${cardText(info.who)}${info.rule ? ` · 规则「${cardText(info.rule)}」` : ""}` });
+  if (c.preApproved) blocks.push({ markdown: `**已有人批准**：${cardText(truncate(c.preApproved, 300))}` });
+  if (c.reason) blocks.push({ markdown: guest ? cardText(truncate(c.reason, 600)) : `**原因（Agent 填写）**：${cardText(truncate(c.reason, 600))}` });
+  if (c.note && !guest) blocks.push({ markdown: `**${c.browser ? "审批规则" : "这条命令会改什么"}**：${cardText(truncate(c.note, 600))}` });
+  blocks.push({ note: `审批人：${cardText(c.approverName)}（${cardText(c.approverWhy)}）` });
+  if (!state) {
+    blocks.push({ note: `${new Date(c.expiresAt).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone })} 前有效` });
+    const choices = commandChoices(c).filter(o => runId || o.action !== "run" || c.judge);
+    const buttons = choices.map((o, i) => ({ text: o.label, value: o.action, ...(i === 0 ? { style: "primary" } : {}) }));
+    const decline = { text: c.effectChoices === "guest" || c.effectChoices === "owner-lend" ? "不行" : "拒绝", value: "decline", style: "danger" };
+    if (c.effectChoices) {
+      for (const b of buttons) blocks.push({ buttons: [b] });
+      blocks.push({ buttons: [decline] });
+    } else blocks.push({ buttons: [...buttons, decline] });
+  } else {
+    const by = state.by ? `${cardText(state.by)} ` : "";
+    blocks.push({ note: state.kind === "approved" ? `${by}已批准${state.text ? `：${cardText(state.text)}` : ""}` : state.kind === "declined" ? `${by}已拒绝${state.text ? `：${cardText(state.text)}` : ""}` : "已过期，没有批准" });
+  }
+  const title = c.browser ? (state ? "网页请求审批" : "要放行这个网页请求吗？")
+    : state ? "命令审批" : c.effectChoices === "guest" || c.effectChoices === "owner-lend" ? "这条命令是只读还是会修改数据？" : "要放行这条命令吗？";
+  return { title, color: state?.kind === "approved" ? "green" : state ? "grey" : "orange", blocks };
+}
+
+/** The card a decision on it shows (bot/actions/commands.ts). */
+export const commandDecisionCard = (app: App, d: CommandCardState) => commandCard(app, d.context, d.runId, d.state);

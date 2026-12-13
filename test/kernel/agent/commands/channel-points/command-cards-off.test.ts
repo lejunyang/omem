@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { testApp } from "../../../../helpers.ts";
+import { all, one, run } from "../../../../../src/core/db.ts";
+import { answerAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
+import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import { commandGate, decideCommandCard, expireCommandAsks } from "../../../../../src/kernel/agent/commands/command-gate.ts";
+import { commandApprovals } from "../../../../../src/kernel/agent/commands/channel-points.ts";
+import { syncModules } from "../../../../../src/kernel/modules/host.ts";
+import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+
+/**
+ * With the Feishu module off nobody draws the command rules' cards (hooks/command-cards.ts is not counted): the
+ * approval is still an ask the web lists and answers, and the command runs once it is approved. The credential
+ * question still calls identity/lark-credential-confirm.ts directly, so it behaves as it did with the module off.
+ */
+let app: ReturnType<typeof testApp>;
+const sent: unknown[] = [];
+beforeEach(() => {
+  app = testApp();
+  app.config.lark.enabled = true;
+  app.config.lark.ownerOpenId = "ou_owner";
+  app.config.modules.disabled = ["lark"];
+  syncModules(app.config);
+  sent.length = 0;
+  setLarkClient({ im: { message: { create: async (a: unknown) => (sent.push(a), { code: 0, data: { message_id: "om_x" } }), patch: async (a: unknown) => (sent.push(a), { code: 0 }) } } } as never);
+  app.config.security.operationRules = [{ id: "deploy", revision: 1, enabled: true, title: "发布前要批准", action: "approve",
+    match: { kind: "command", executable: "acmectl" }, approval: { approver: "owner", waitSeconds: 1 } }];
+});
+afterEach(() => { vi.restoreAllMocks(); setLarkClient(null); syncModules({}); app.db.close(); });
+
+it("飞书模块关着：命令审批的提问照样建、网页上能批、批完命令照样执行，不发飞书消息", async () => {
+  expect(commandApprovals()).toBeUndefined();
+  const runId = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "示例任务", input: {} }).id;
+  run(app.db, "update runs set status='running' where id=?", runId);
+  const ctx = { app, runId, userId: "owner", commandHomeUser: "owner", actor: "agent" as const, commandTurn: "turn-1", spaces: [], tools: null, spaceId: "personal" };
+  const call = () => commandGate(app, ctx, { command: "acmectl", args: ["deploy"], cwd: "/srv/project-a" });
+  const first = await call();
+  expect(first).toMatchObject({ decision: "pending" });
+  const ask = getAsk(app, first.askId!);
+  expect(ask).toMatchObject({ status: "pending", userId: "owner", kind: "approval" });
+  expect(ask.question).toContain("Agent 要执行受保护的命令");
+  await vi.waitFor(() => expect(all<{ title: string }>(app.db, "select title from notifications").map((n) => n.title)).toContain("有操作等你批准"));
+  await answerAsk(app, ask.id, { by: "owner", approved: true, choice: 0 });
+  expect(getAsk(app, ask.id).status).toBe("answered");
+  expect((await call()).decision).toBe("allow");
+  expect(sent).toEqual([]);
+  expect(all(app.db, "select id from card_interactions")).toEqual([]);
+});
+
+it("飞书模块关着：审批人写成 lark:<本人的名字> 时仍认作本人，网页上给三个范围、选“以后按这条规则放行”生效（和 2af782d69 一样）", async () => {
+  run(app.db, "insert into lark_people (bot_open_id, name, updated_at) values (?, ?, ?)", "ou_owner", "本人甲", new Date().toISOString());
+  app.config.security.operationRules[0].approval!.approver = "lark:本人甲";
+  const runId = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "示例任务", input: {} }).id;
+  run(app.db, "update runs set status='running' where id=?", runId);
+  const ctx = { app, runId, userId: "owner", commandHomeUser: "owner", actor: "agent" as const, commandTurn: "turn-1", spaces: [], tools: null, spaceId: "personal" };
+  const call = () => commandGate(app, ctx, { command: "acmectl", args: ["deploy"], cwd: "/srv/project-a" });
+  const first = await call();
+  const ask = getAsk(app, first.askId!);
+  const c = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context);
+  // Values printed by the same case on 2af782d69, before the move.
+  expect({ userId: ask.userId, ownerLark: c.ownerLark, ownerChoices: c.ownerChoices, lark: c.lark, approverName: c.approverName }).toEqual({
+    userId: "owner", ownerLark: "ou_owner", ownerChoices: true, lark: { id: "ou_owner", idType: "open_id" }, approverName: "本人甲" });
+  expect(ask.options).toEqual([{ label: "只这一次" }, { label: "这次运行里的同类操作" }, { label: "以后按这条规则放行" }]);
+  await answerAsk(app, ask.id, { by: "owner", approved: true, choice: 2 });
+  expect(getAsk(app, ask.id).status).toBe("answered");
+  expect((await call()).decision).toBe("allow");
+  expect(sent).toEqual([]);
+});
+
+it("飞书模块关着：过期和卡片上的决定不抛新的异常，只是没有卡可改", async () => {
+  const runId = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "示例任务", input: {} }).id;
+  run(app.db, "update runs set status='running' where id=?", runId);
+  const ctx = { app, runId, userId: "owner", commandHomeUser: "owner", actor: "agent" as const, commandTurn: "turn-1", spaces: [], tools: null, spaceId: "personal" };
+  const a = await commandGate(app, ctx, { command: "acmectl", args: ["deploy", "a"], cwd: "/srv/project-a" });
+  const b = await commandGate(app, ctx, { command: "acmectl", args: ["deploy", "b"], cwd: "/srv/project-a" });
+  await expect(decideCommandCard(app, { askId: a.askId }, false, "owner")).resolves.toMatchObject({ runId, state: { kind: "declined" } });
+  run(app.db, "update asks set context=json_set(context,'$.expiresAt',?) where id=?", "2000-01-01T00:00:00.000Z", b.askId!);
+  await expect(expireCommandAsks(app)).resolves.toBe(1);
+  expect(getAsk(app, b.askId!).status).toBe("cancelled");
+  expect(sent).toEqual([]);
+});
+
+it("飞书模块关着：凭据确认照旧给持有人进入群聊、记下来源群，并在群里提醒（和 2af782d69 一样）", async () => {
+  const { createUser, linkIdentity } = await import("../../../../../src/core/users.ts");
+  const { createThread } = await import("../../../../../src/kernel/agent/session/threads.ts");
+  const { confirmCredential } = await import("../../../../../src/kernel/agent/credentials/credential-confirm.ts");
+  const { listAsks } = await import("../../../../../src/kernel/asks/asks.ts");
+  const record = (api: string) => async (a: unknown) => (sent.push({ api, a }), { code: 0, data: { message_id: "om_" + sent.length } });
+  const members = vi.fn(async () => ({ data: { items: [{ member_id: "ou_holder" }], has_more: false } }));
+  setLarkClient({ im: { message: { create: record("create"), reply: record("reply"), patch: record("patch") }, chatMembers: { get: members } }, request: record("request") } as never);
+  createUser(app, { id: "holder", name: "持有人甲" });
+  linkIdentity(app, "holder", "lark", "ou_holder");
+  const thread = createThread(app, { userId: "owner", title: "核对项目 A", key: "oc_trigger#topic", channel: "lark", spaceId: "personal", settings: { group: true } });
+  const r = createRun(app, { userId: "owner", kind: "ask", title: "核对项目", input: { conversationId: thread.id } });
+  const controller = new AbortController();
+  const waiting = confirmCredential(app, r.id, "owner", "holder", "sample:key", "project:A", "sample show 'project A'", controller.signal);
+  await vi.waitFor(() => expect(listAsks(app, { userId: "holder", status: "pending" })).toHaveLength(1));
+  const ask = listAsks(app, { userId: "holder", status: "pending" })[0];
+  expect(ask.ui?.actions).toEqual([{ text: "进入群聊", action: "credential:join" }]);
+  expect(JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context)).toMatchObject({ handler: "credential-confirm", chatThread: thread.id });
+  // The holder is in the source group, so the group reminder goes out at the same moment as before.
+  await vi.waitFor(() => expect((sent as { api: string }[]).some((c) => c.api === "request")).toBe(true));
+  expect(members).toHaveBeenCalled();
+  await answerAsk(app, ask.id, { by: "holder", approved: true, choice: 0 });
+  await expect(waiting).resolves.toBe(true);
+});
