@@ -39,7 +39,7 @@ function setup(disabled = false) {
   const messages = threadMessages(app, t.id).filter(m => m.id === id);
   const job = createRun(app, { kind: "ask", userId: "owner", spaceId: "personal", title: "核对", lane: t.id, input: { conversationId: t.id, messageIds: [id] } });
   const prompts: string[] = [];
-  vi.spyOn(acp, "openAcp").mockResolvedValue({ sessionId: "fake", agent: "fake", resumed: false, system: false, alive: () => true, close() {}, discard: async () => {}, steer: async () => "unsupported", prompt: async (request) => { prompts.push(request); return { text: "已核对项目 A", agent: "fake" }; } } as AcpHandle);
+  vi.spyOn(acp, "openAcp").mockResolvedValue({ sessionId: "fake", agent: "fake", resumed: false, system: false, alive: () => true, close() {}, discard: async () => {}, steer: async () => "unsupported", prompt: async (request) => { prompts.push(request); return { text: "已核对项目 A", agent: "fake", stopReason: "end_turn" }; } } as AcpHandle);
   const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "已核对项目 A", agent: "fake", stopReason: "end_turn" });
   const prep = vi.spyOn(runner, "prepareRun");
   const turn = () => threadTurn({ app, run: job, signal: new AbortController().signal, event() {}, output(data) { setRunOutput(app, job.id, data); } }, t.id, messages, "owner");
