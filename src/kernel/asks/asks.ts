@@ -285,7 +285,7 @@ async function show(app: App, ask: Ask) {
   // No card for it: the web shows asks itself; text chats get a numbered list (a number picks);
   // an ask with no conversation is a notification pointing to the web.
   const channel = ask.conversationId ? one<{ channel: string }>(app.db, "select channel from conversations where id = ?", ask.conversationId)?.channel : null;
-  if (channel && channel !== "web" && channel !== "cli" && !channel.startsWith("plugin:")) {
+  if (channel && (await import("../channels/registry.ts")).channelOf(app, channel)) {
     const { deliverToThread } = await import("../agent/session/inbox.ts");
     await deliverToThread(app, ask.conversationId!, askText(ask, app), { ask: ask.id });
   } else if (!ask.conversationId && ask.kind !== "suggestion") {
