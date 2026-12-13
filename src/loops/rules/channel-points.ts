@@ -11,6 +11,7 @@ export type RuleMeetingRequest = Extract<RuleAction, { type: "meeting-bot" }> & 
 };
 export type RuleForwardTarget = { chatId: string; name: string; kind: "group" | "p2p" };
 export type RulePermissionInput = Pick<Rule, "trigger" | "actions" | "enabled"> & { spaceId?: string };
+export type RuleWatchOptions = Pick<Extract<RuleAction, { type: "watch" }>, "spec" | "on" | "pattern" | "reply"> & { note?: string };
 
 /** 动作分别登记：没有实现的能力没有处理者，第三波调用方按渠道和动作取。 */
 export type RuleActionMethods = {
@@ -19,6 +20,8 @@ export type RuleActionMethods = {
   "meeting-bot": (app: App, identity: RuleChannelIdentity, request: RuleMeetingRequest, event: RuleEvent) => Promise<string>;
   /** 只解析转发目标；文本、去重和发送仍由规则环节负责。 */
   forward: (app: App, identity: RuleChannelIdentity, label: string, target: RuleForwardTarget, person?: { id: string; name: string }) => Promise<{ chatId: string; note: string }>;
+  /** 把群之后的消息交给一个处理者（规则动作“交给处理者”）。 */
+  watch: (app: App, identity: RuleChannelIdentity, chatId: string, options: RuleWatchOptions) => Promise<void>;
 };
 export type RuleActionKind = keyof RuleActionMethods;
 export type RuleActionHandler = {

@@ -46,9 +46,9 @@ afterEach(() => {
   rmSync(app.home, { recursive: true, force: true });
 });
 
-it("已有的三个飞书规则动作随模块关闭消失，重新打开恢复同一处理者", () => {
+it("飞书规则动作随模块关闭消失，重新打开恢复同一处理者", () => {
   const handlers = ruleActions();
-  expect(handlers.map(handler => handler.type)).toEqual(["invite-bot", "capture", "meeting-bot"]);
+  expect(handlers.map(handler => handler.type)).toEqual(["invite-bot", "capture", "meeting-bot", "forward", "watch"]);
   for (const handler of handlers) {
     expect(handler).toMatchObject({ id: "lark", label: "飞书" });
     expect(ruleAction("lark", handler.type)).toBe(handler);
@@ -61,12 +61,13 @@ it("已有的三个飞书规则动作随模块关闭消失，重新打开恢复�
   for (const handler of handlers) expect(ruleAction("lark", handler.type)).toBe(handler);
 });
 
-it("B1 的转发建群和权限检查保持未登记", () => {
+it("B1 的转发建群和权限检查随模块开关", () => {
   for (const disabled of [[], ["lark"], []]) {
     syncModules({ modules: { disabled } });
-    expect(ruleAction("lark", "forward")).toBeNull();
-    expect(permissionChecks()).toEqual([]);
-    expect(permissionCheck("lark")).toBeNull();
+    const on = !disabled.length;
+    expect(ruleAction("lark", "forward") !== null).toBe(on);
+    expect(permissionChecks().length).toBe(on ? 1 : 0);
+    expect(permissionCheck("lark") !== null).toBe(on);
   }
   expect(ruleAction("unknown", "invite-bot")).toBeNull();
 });
