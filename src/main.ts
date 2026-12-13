@@ -16,6 +16,7 @@ import { backupOnly } from "./kernel/base/node-mode.ts";
 import { useProcessZone } from "./core/util.ts";
 import { runCoverage } from "./context/wiki/coverage.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
+import { moduleEnabled } from "./kernel/modules/switch.ts";
 import { embedPending, embedPendingMemories, embedPendingAsks } from "./context/search/vectors/embeddings.ts";
 import { readProcess } from "./context/search/read-process.ts";
 import { startMemoryWatch } from "./kernel/base/diagnostics/memory-watch.ts";
@@ -82,18 +83,6 @@ registerScheduleKind("brief", (app) => {
 });
 // The weekly report: the brief role on the week's material, written to a work file (agents/weekly-report.ts).
 registerScheduleKind("weekly-report", (app) => void import("./loops/supervise/weekly-report.ts").then((m) => m.scheduleWeeklyReport(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 周报排队失败：${(e as Error).message}`); }));
-registerScheduleKind("lark-curate", (app, s) => {
-  const { userId, spaceId } = hostAccount(app);
-  return createRun(app, { kind: "curate", userId, spaceId, title: "筛选值得关注的飞书群", input: { direction: (s.config as { direction?: string }).direction } });
-});
-// Who can see what in Feishu, so members read their chats and documents filed elsewhere (auth/lark-readers-sync.ts).
-registerScheduleKind("lark-readers", (app) => void import("./adapters/channels/lark/auth/lark-readers-sync.ts").then((m) => m.syncLarkReaders(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 同步飞书的阅读范围失败：", (e as Error).message); }));
-registerScheduleKind("lark-poll", (app) => {
-  import("./adapters/channels/lark/lark-personal.ts").then((m) => m.pollLark(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 飞书消息采集失败：", e.message); });
-  // Then the people who connected their own Feishu (src/kernel/identity/connections/connections.ts), and connections nobody used lately kept alive.
-  import("./adapters/channels/lark/lark-member-capture.ts").then((m) => m.pollMembers(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 成员的飞书采集失败：", e.message); });
-  import("./kernel/identity/connections/connections.ts").then((m) => m.renewConnections(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 续期飞书连接失败：", e.message); });
-});
 
 // Other servers' spaces this one mirrors (core/federation.ts).
 registerScheduleKind("peer-backup", (app) => {
@@ -105,21 +94,6 @@ registerScheduleKind("peer-sync", (app) => {
   import("./kernel/peers/federation.ts").then((m) => m.syncAll(app)).catch((e) => console.warn("[omem] 同步其他服务的空间失败：", e.message));
 });
 
-registerScheduleKind("lark-docs-watch", (app) => {
-  // The bot subscribes to a batch of captured documents first: those get their changes by event.
-  void (async () => {
-    const { larkBotInfo } = await import("./adapters/channels/lark/messages/lark-send.ts");
-    if (larkBotInfo("main")) await (await import("./adapters/channels/lark/docs/lark-doc-events.ts")).subscribeCapturedDocs(app).catch((e) => console.warn("[omem] 订阅飞书文档变化失败：", e.message));
-    (await import("./adapters/channels/lark/docs/lark-docs.ts")).checkInBackground(app);
-  })().catch((e) => console.warn("[omem] 检查飞书文档更新失败：", e.message));
-});
-
-// Feishu knowledge bases (channels/lark-knowledge.ts): weekly discovery, the nightly reading and digest.
-registerScheduleKind("lark-kb-discover", (app) => {
-  import("./adapters/channels/lark/docs/lark-knowledge.ts")
-    .then((m) => m.discoverKnowledgeBases(app, { scheduled: true }))
-    .catch((e) => console.warn("[omem] 发现飞书知识库失败：", e.message));
-});
 // Material leaving the owner's personal space (sources/homing.ts): working files follow their item, new evidence is judged again.
 registerScheduleKind("quality-audit", (app) => void import("./context/sources/quality/audit.ts").then((m) => m.scheduleAudit(app)).catch((e) => console.warn(`[omem] 抽检排队失败：${(e as Error).message}`)));
 registerScheduleKind("archive-sweep", (app) => {
@@ -130,11 +104,6 @@ registerScheduleKind("archive-sweep", (app) => {
 registerScheduleKind("review-thread-sync", app => void import("./loops/coding/review/review-sync.ts").then(m => m.refreshThreads(app)).catch(e => console.warn("[omem] 讨论同步失败", e)));
 registerScheduleKind("item-provider-sync", (app) => void import("./context/items/providers.ts").then(m => m.syncItemProviders(app)).catch(e => console.warn("[omem] 事项同步失败", e)));
 registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
-registerScheduleKind("lark-kb-read", (app) => {
-  import("./adapters/channels/lark/docs/lark-knowledge.ts")
-    .then((m) => m.knowledgeNightly(app))
-    .catch((e) => console.warn("[omem] 读飞书知识库失败：", e.message));
-});
 
 export type BootOptions = { port?: number; host?: string; quiet?: boolean; background?: boolean };
 
@@ -146,7 +115,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   useProcessZone(app.config.timezone);
   ensurePersonalSpace(app);
   ensureDefaultSchedules(app);
-  (await import("./adapters/channels/lark/docs/lark-docs.ts")).migrateMissingDocReaders(app);
   // Built-in roles copied only to attach a skill follow the source again (builtin-roles.ts).
   const { simplifyRoleCopies } = await import("./kernel/agent/prompt/builtin-roles.ts");
   for (const n of simplifyRoleCopies(app)) console.log(`[omem] 内置角色 ${n} 只多挂了技能或工具：改成叠加设置，以后跟着源码更新`);
@@ -160,7 +128,9 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     const r = (await import("./context/wiki/questions.ts")).retireQuestionAsks(app);
     if (r.asks || r.questions) console.log(`[omem] Wiki 未决问题不再发卡片问本人：关掉 ${r.asks} 张还开着的问题卡片，${r.questions} 个问题留在页面的未决问题清单里${r.restored ? `（其中 ${r.restored} 个从卡片补回）` : ""}`);
   };
-  if (opts.background === false || !app.config.lark.enabled) await retireWikiForms();
+  if (opts.background === false || !app.config.lark.enabled || !moduleEnabled("lark")) await retireWikiForms();
+  // The lark module says when its bot's start succeeded or failed (adapters/channels/lark/module/bound.ts LARK_BOT_SETTLED).
+  else app.events.once("lark-bot-settled", () => void retireWikiForms().catch((e) => console.warn("[omem] 关掉旧的 Wiki 问题卡片失败：", e.message)));
   await sweepWorktreeSpaces(app);
   // Snapshots an earlier process kept for a puller (core/pull-held.ts): gigabytes nobody can ask for any more.
   (await import("./kernel/peers/pull-held.ts")).clearHeldSnapshots(app);
@@ -338,11 +308,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       setTimeout(tick, 15_000).unref();
       setInterval(tick, 60_000).unref();
     }
-    // The owner's commands in one-to-one chats (lark.commands; nothing happens while it is off).
-    setInterval(() => {
-      if (app.config.lark.commands.enabled)
-        import("./adapters/channels/lark/bot/lark-commands.ts").then((m) => m.pollOwnerCommands(app)).catch((e) => console.warn("[omem] 读取私聊指令失败：", e.message));
-    }, 60_000).unref();
     // Rules set to check every minute (a login code someone asks for): the owner's search, not the capture.
     setInterval(() => {
       import("./loops/rules/fast.ts").then((m) => m.pollFastRules(app)).catch((e) => console.warn("[omem] 规则快速检查失败：", e.message));
@@ -351,22 +316,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       mark("定时：持续跟进");
       import("./loops/situations/awareness.ts").then(m => m.tickSituations(app)).catch(e => console.warn("[omem] 持续跟进的检查失败：", e.message));
     }, 15_000).unref();
-    // Documents rules watch that the bot cannot subscribe to: checked on the rule's schedule instead.
-    setInterval(() => {
-      import("./adapters/channels/lark/docs/lark-doc-events.ts").then((m) => m.pollRuleDocs(app)).catch((e) => console.warn("[omem] 定时检查规则盯的文档失败：", e.message));
-    }, 60_000).unref();
-    // The owner's meetings, for meeting rules and 「关注」 (nothing runs while neither wants them).
-    setInterval(() => {
-      mark("定时：会议");
-      import("./adapters/channels/lark/lark-meetings.ts").then((m) => m.tickMeetings(app)).catch((e) => console.warn("[omem] 跟进会议失败：", e.message));
-    }, 15_000).unref();
-    import("./adapters/channels/lark/messages/lark-messages.ts")
-      .then((m) => m.cleanUpLarkIds(app))
-      .catch((e) => console.warn("[omem] 整理飞书聊天里的 id 失败：", e.message));
-    // Long jobs interrupted by a restart carry on (runs are re-queued by the worker itself).
-    import("./adapters/channels/lark/docs/lark-docs.ts")
-      .then((m) => m.resumeRefresh(app))
-      .catch((e) => console.warn("[omem] 继续重新读取飞书文档失败：", e.message));
     // Answers given before citations were counted count too (once).
     import("./context/sources/links/cites.ts")
       .then((m) => m.backfillCites(app))
@@ -377,26 +326,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       import("./context/sources/links/cite-backfill.ts")
         .then((m) => { if (m.resumeCiteBackfill(app)) console.log("[omem] 开始（或继续）为已有材料补建引用锚"); })
         .catch((e) => console.warn("[omem] 补建引用锚失败：", e.message));
-    }, 60_000).unref();
-    // Long chats captured whole over months are put aside as history, so new messages stop rewriting
-    // them (channels/lark-chat-roll.ts): a few minutes after start, a few chats at a time, once.
-    import("./adapters/channels/lark/messages/lark-chat-roll.ts")
-      .then((m) => m.startChatRollMigration(app))
-      .catch((e) => console.warn("[omem] 安排拆分大群聊材料失败：", e.message));
-    import("./adapters/channels/lark/docs/lark-wiki.ts")
-      .then((m) => m.resumeCrawls(app))
-      .catch((e) => console.warn("[omem] 继续爬取飞书知识库失败：", e.message));
-    // Knowledge bases: pages that failed before reasons were kept get their rows (once per crawl), and
-    // with `readMode: steady` a few docs are read every few minutes (nothing happens in nightly mode).
-    import("./adapters/channels/lark/docs/lark-knowledge.ts")
-      .then((m) => {
-        const n = m.backfillFailures(app);
-        if (n) console.log(`[omem] 飞书知识库：补记了 ${n} 个之前没读到的页面，可以在知识库页重试`);
-      })
-      .catch((e) => console.warn("[omem] 补记知识库没读到的页面失败：", e.message));
-    setInterval(() => {
-      if (app.config.lark.knowledge?.readMode !== "steady") return;
-      import("./adapters/channels/lark/docs/lark-knowledge.ts").then((m) => m.tickKnowledgePace(app)).catch((e) => console.warn("[omem] 持续读飞书知识库失败：", e.message));
     }, 60_000).unref();
     // Compressing attachments: a job cut off by the restart carries on; media.auto picks up new files.
     void import("./kernel/base/media/media.ts").then((m) => {
@@ -460,29 +389,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
         // A first load with no snapshot reads every vector (20+ s for a million); it is not cut short.
         readProcess(app, "vector").request({ op: "prepare" }, 10 * 60_000).catch(() => {});
       }, 1000).unref();
-    }
-    if (app.config.telegram.enabled) {
-      const { startTelegram } = await import("./adapters/channels/telegram/telegram.ts");
-      startTelegram(app).catch((e) => console.warn("[omem] Telegram 启动失败：", e.message));
-    }
-    if (app.config.onebot.enabled) {
-      const { startOneBot } = await import("./adapters/channels/onebot/onebot.ts");
-      startOneBot(app).catch((e) => console.warn("[omem] OneBot 启动失败：", e.message));
-    }
-    // The owner's lark-cli login gone (expired, dropped): a link to log in again, not only failures in the log.
-    (await import("./adapters/channels/lark/identity/lark-auth.ts")).watchOwnerLogin(app);
-    // Members read the owner by name (users.ts nameForOthers): the Feishu login's name when none was set in omem.
-    if (app.config.lark.enabled) {
-      const { noteOwnerLarkName } = await import("./core/users.ts");
-      void (await import("./adapters/channels/lark/identity/lark-auth.ts")).cliUser().then((u) => noteOwnerLarkName(app, u?.name), () => {});
-      const { startLarkBot } = await import("./adapters/channels/lark/bot/lark-bot.ts");
-      startLarkBot(app)
-        .catch((e) => console.warn("[omem] 飞书机器人启动失败：", e.message))
-        .finally(() => retireWikiForms().catch((e) => console.warn("[omem] 关掉旧的 Wiki 问题卡片失败：", e.message)));
-      if (app.config.lark.bots.some((b) => b.enabled)) {
-        const { startLarkBots } = await import("./adapters/channels/lark/bot/lark-bots.ts");
-        void startLarkBots(app);
-      }
     }
   }
   return { app, server };

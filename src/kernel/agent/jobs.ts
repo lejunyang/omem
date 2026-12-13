@@ -1,6 +1,4 @@
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
-import { requireHostJob } from "../identity/space-jobs.ts";
-import { personalContextSpaces } from "../identity/context-ownership.ts";
 import { can } from "../identity/permissions.ts";
 // Side-effect imports and the registrations below keep their startup order.
 import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../../loops/chat/pair/pair-scout.ts";
@@ -32,8 +30,6 @@ import { addMessage, getThread, handedReportAgent, threadMessages, updateThread,
 import { addRunEvent, getRun, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, type RunContext } from "./run/runs.ts";
 import { aiLoginWait } from "./credentials/credential-wait.ts";
 import { expireTemporaryRules } from "../../loops/supervise/wakes.ts";
-// Also registers the kb-scout handler (channels/lark-knowledge.ts).
-import { readsSince } from "../../adapters/channels/lark/docs/lark-knowledge.ts";
 import "../../context/profiles/profile-jobs.ts";
 import "../../loops/coding/tasks/req-split.ts";
 // Assessing someone else's technical design (designs/assess.ts).
@@ -54,13 +50,11 @@ import "../../context/sources/quality/audit.ts";
 import "../../context/wiki/corrections.ts";
 // Also registers the mention handler (someone looking for the owner: triage, then maybe a handling).
 import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../../loops/mentions/mentions.ts";
-// The Feishu channel of 有人找你 (runs queued before a restart find it registered).
-import "../../adapters/channels/lark/messages/lark-mentions.ts";
 // Review rounds after a confirmed plan, and the owner's answers to review asks.
 import "../../loops/coding/review/review-chain.ts";
 // Owner questions of task-driven delegations are answered through cards too.
 import "../../loops/coding/code-loop.ts";
-import { agent, quietOf, quietReason } from "./jobs/role.ts";
+import { agent, quietReason } from "./jobs/role.ts";
 import { reviewNotes, organizeMemories } from "../../context/memory/jobs/review.ts";
 import { planWiki, writeWiki, lintWiki, organizeWiki, syncSpace } from "../../context/wiki/jobs/pages.ts";
 import { organizeSkills } from "../../context/skills/jobs/organize.ts";
@@ -75,7 +69,6 @@ export { learningTick } from "../../loops/learn/jobs/cards.ts";
 registerHandler("tab-plan", async ctx => (await import("../../adapters/remote/browser/browser-tabs-plan.ts")).runTabPlan(ctx));
 
 registerHandler("supervise", async ctx => (await import("../../loops/supervise/supervisor.ts")).runSupervisor(ctx));
-registerHandler("lark-resource-parse", async ctx => (await import("../../adapters/channels/lark/docs/lark-resource-parse.ts")).parseLarkResource(ctx));
 
 // ---------------------------------------------------------------- conversations
 
@@ -587,25 +580,7 @@ registerHandler("heartbeat", ctx => heartbeat(ctx, {
   deferredAsks: () => import("../../adapters/channels/lark/cards/lark-asks.ts"),
 }));
 registerHandler("dream", dream);
-registerHandler("brief", ctx => brief(ctx, readsSince));
-
-// ------------------------------------------------------------------ curate
-
-registerHandler("curate", async (ctx) => {
-  const { userId, spaceId } = requireHostJob(ctx.app, ctx.run);
-  const { direction } = ctx.run.input as { direction?: string };
-  if (!direction?.trim()) return { quiet: true, summary: "还没有设置筛选方向" };
-  const { previewUnsubscribed } = await import("../../adapters/channels/lark/lark-personal.ts");
-  const chats = await previewUnsubscribed(ctx.app);
-  if (!chats.length) return { quiet: true, summary: "没有新的候选群" };
-  const task = [
-    `筛选方向：${direction}`,
-    `还没订阅的群（最近三天的消息预览）：\n${chats.map((c) => `### ${c.name}（${c.chatId}）\n${c.preview.map((p) => `- ${p}`).join("\n") || "（最近没有消息）"}`).join("\n\n")}`,
-  ].join("\n\n");
-  const spaces = personalContextSpaces(ctx.app, userId);
-  const r = await agent(ctx, "curator", spaceId, task, spaces, spaces);
-  return quietOf(ctx, r.text);
-});
+registerHandler("brief", async ctx => brief(ctx, (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).readsSince));
 
 registerHandler("tutor", tutor);
 registerHandler("learn-feed", feedGoal);
@@ -638,6 +613,3 @@ registerHandler("peer-agent", async () => ({ ended: "服务重启，会话结束
 // review queued by an older omem just ends.
 registerHandler("speaking-review", async () => ({ ended: "口语练习已并入英语学习插件，由陪练评价；这条旧的评价运行不再执行" }));
 
-registerHandler("guest", async (ctx) => (await import("../../adapters/channels/lark/bot/lark-guest.ts")).guestRun(ctx));
-
-registerHandler("lark-command", async (ctx) => (await import("../../adapters/channels/lark/bot/lark-commands.ts")).commandRun(ctx));

@@ -9,6 +9,8 @@ import { registerRefreshItemNotificationTool, registerRetryCodeProgressTool } fr
 import { registerLarkSendTool, registerLarkCardTool, registerLarkFileAndWatchTools } from "./sending.ts";
 import { registerLarkInviteTool } from "./invite.ts";
 import { registerLarkCommandTools } from "./commands.ts";
+// The implementations behind the manifest's run kinds and schedules (module/bound.ts).
+import "../module/bind.ts";
 
 export { registerLarkReactTool, registerRequestCommandApprovalTool } from "./delivery.ts";
 export { registerLarkChatCreateTool } from "./invites.ts";

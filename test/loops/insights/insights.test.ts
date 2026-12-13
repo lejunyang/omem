@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { rmSync } from "node:fs";
 import { runKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
+import { moduleList } from "../../../src/app/module-list.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
@@ -136,7 +137,7 @@ it("研究按事项可读空间隔离，权限撤销后不复用缓存，没有�
   expect(report(a).sections.some(s => s.id === "study")).toBe(false);
 });
 it("场景表精确覆盖 RunKind，新类型必须有场景", () => {
-  expect(Object.keys(sceneTable).sort()).toEqual([...runKinds].sort());
+  expect(Object.keys(sceneTable).sort()).toEqual([...runKinds, ...moduleList.flatMap(m => m.adopts?.runKinds ?? [])].sort());
   expect(sceneOf({ kind: "agent", spec: "wiki-writer" })).toBe("文档与知识");
   expect(sceneOf({ kind: "agent", spec: "custom" })).toBe("排查");
   expect(sceneOf({ kind: "agent", via: "mention" })).toBe("提醒与跟进");
