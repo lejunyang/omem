@@ -403,7 +403,7 @@
       }
     },
     "json_extract": {
-      "count": 714,
+      "count": 718,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -420,12 +420,14 @@
         "src/adapters/channels/lark/cards/lark-ui.ts": 1,
         "src/adapters/channels/lark/cards/lark-work-progress.ts": 1,
         "src/adapters/channels/lark/cards/legacy-cards.ts": 3,
+        "src/adapters/channels/lark/cards/renderers/supervise.ts": 2,
         "src/adapters/channels/lark/docs/import.ts": 1,
         "src/adapters/channels/lark/docs/lark-doc-approval.ts": 1,
         "src/adapters/channels/lark/docs/lark-doc-events.ts": 2,
         "src/adapters/channels/lark/docs/lark-docs.ts": 4,
         "src/adapters/channels/lark/docs/lark-knowledge.ts": 2,
         "src/adapters/channels/lark/docs/links.ts": 1,
+        "src/adapters/channels/lark/hooks/supervise.ts": 1,
         "src/adapters/channels/lark/knowledge/reading.ts": 1,
         "src/adapters/channels/lark/lark-meetings.ts": 3,
         "src/adapters/channels/lark/lark-personal.ts": 2,
@@ -706,7 +708,7 @@
         "src/loops/supervise/long-tasks.ts": 1,
         "src/loops/supervise/supervisor-branches.ts": 1,
         "src/loops/supervise/supervisor-code.ts": 3,
-        "src/loops/supervise/supervisor-report.ts": 6,
+        "src/loops/supervise/supervisor-report.ts": 7,
         "src/loops/supervise/supervisor.ts": 3,
         "src/loops/supervise/tools/asks.ts": 2,
         "src/loops/supervise/wakes.ts": 5,

@@ -24,7 +24,7 @@ async function handleAsk(context: CardActionContext) {
   }
   const by = operatorUser() ?? operator;
   // A button beside the answer (ui.actions): it does its own thing and the question stays open, card as it is.
-  const side = /^long-task:(pause|resume):([^:]+)$/.exec(String(value?.action ?? ""));
+  const side = /^long-task:(pause|resume|end|detach|ai|wake|budget|brief):([^:]+)$/.exec(String(value?.action ?? ""));
   if (String(value?.action ?? "") === "credential:join") {
     // A credential question's 进入群聊: the holder asks to be added to the group the question came from.
     const { joinCredentialChat } = await import("../../identity/lark-credential-confirm.ts");
