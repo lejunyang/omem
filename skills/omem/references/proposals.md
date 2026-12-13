@@ -24,7 +24,7 @@
 | --- | --- |
 | `source` | `mem:<源记忆id>`；源须在提议人的个人空间且当前有效 |
 | `to` | `{ "level": "space", "spaceId": "project-a" }`；本期只支持个人到团队空间 |
-| `content.kind` | `fact`、`agreement`、`experience`、`person`、`decision`；个人偏好改成团队约定或经验 |
+| `content.kind` | `fact`、`agreement`、`experience`、`person`、`decision`；个人偏好须改成 `agreement` 或 `experience`，其他源记忆保持原种类；不符合时提议返回 422 |
 | `content.subject` / `content.content` | 确认公开的主题和团队版正文，正文走原记忆质量检查 |
 | `content.sourceRefs` | 可选，最多 20 个；使用目标空间的公开 `src:` 或共享 `mem:` 依据，不填私人来源；源记忆的 `mem:` 来源链由提供方自动添加 |
 | `content.excerpt` | `{ "start": 0, "end": 12 }`；源正文的 UTF-16 字符范围，起点含、终点不含。提供方逐字截取，不接收调用方编写的摘录文字或版本 |

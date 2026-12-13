@@ -73,6 +73,38 @@ it("源保留、目标新 id、mem 来源链，个人偏好改写为无个人归
   expect(result).toMatchObject({ state: "applied", decided: { by: "lead" } });
 });
 
+it.each(["fact", "person"] as const)("提议时拒绝把个人偏好改成 %s，须改写成团队约定或经验", async targetKind => {
+  const { app, input, source } = setup();
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, kind: targetKind } } })).rejects.toMatchObject({
+    status: 422, message: expect.stringContaining("团队约定或经验"),
+  });
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+  expect(getMemory(app, source.id)).toEqual(source);
+});
+
+it("提议时拒绝把事实改成决定，非偏好记忆保持源种类", async () => {
+  const { app, input, source } = setup();
+  const before = updateMemoryText(app, source.id, { kind: "fact" });
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, kind: "decision" } } })).rejects.toMatchObject({
+    status: 422, message: expect.stringContaining("保持源记忆种类"),
+  });
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+  expect(getMemory(app, source.id)).toEqual(before);
+});
+
+it.each(["experience", "fact"] as const)("符合来源种类约束的 %s 团队版可以提议并采纳", async targetKind => {
+  const { app, input, source } = setup();
+  if (targetKind === "fact") updateMemoryText(app, source.id, { kind: "fact" });
+  const before = getMemory(app, source.id);
+  const p = await submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, kind: targetKind } } });
+  const result = await adopt(app, p);
+  expect(getMemory(app, result.resultRefs[0].slice(4)).kind).toBe(targetKind);
+  expect(getMemory(app, source.id)).toEqual(before);
+});
+
 it("团队在 pending 只看确认版与逐字摘录，draft 只由主人查看且源直接读取权限不变", async () => {
   const { app, input, offer, excerptText, source } = setup();
   const draft = await recordDiscovery(app, { kind: kind.id, input, ownerId: "writer" });
