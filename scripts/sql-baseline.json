@@ -403,7 +403,7 @@
       }
     },
     "json_extract": {
-      "count": 710,
+      "count": 714,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -419,6 +419,7 @@
         "src/adapters/channels/lark/cards/lark-progress.ts": 1,
         "src/adapters/channels/lark/cards/lark-ui.ts": 1,
         "src/adapters/channels/lark/cards/lark-work-progress.ts": 1,
+        "src/adapters/channels/lark/cards/legacy-cards.ts": 3,
         "src/adapters/channels/lark/docs/import.ts": 1,
         "src/adapters/channels/lark/docs/lark-doc-approval.ts": 1,
         "src/adapters/channels/lark/docs/lark-doc-events.ts": 2,
@@ -456,7 +457,7 @@
         "src/context/items/members/member-routine.ts": 1,
         "src/context/items/members/places.ts": 2,
         "src/context/items/notice.ts": 1,
-        "src/context/items/pending.ts": 5,
+        "src/context/items/pending.ts": 6,
         "src/context/items/provider-schema.ts": 1,
         "src/context/items/store.ts": 1,
         "src/context/items/today-time.ts": 1,
@@ -910,7 +911,7 @@
       }
     },
     "json_set": {
-      "count": 88,
+      "count": 90,
       "files": {
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
         "src/adapters/channels/lark/bot/lark-bot.ts": 1,
@@ -918,6 +919,7 @@
         "src/adapters/channels/lark/cards/lark-asks.ts": 2,
         "src/adapters/channels/lark/cards/lark-code-progress.ts": 2,
         "src/adapters/channels/lark/cards/lark-work-progress.ts": 1,
+        "src/adapters/channels/lark/cards/legacy-cards.ts": 2,
         "src/adapters/channels/telegram/refs.ts": 2,
         "src/adapters/remote/watch/watch-results.ts": 1,
         "src/context/items/notice-actions.ts": 1,
