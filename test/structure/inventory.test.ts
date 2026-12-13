@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
 import { beforeAll, describe, expect, it } from "vitest";
 import { collectStructure, compareStructure, createStructureBaseline, renderChannelSymbols, renderReport, DIR_LIMIT, FILE_LIMIT } from "../../scripts/structure-inventory.ts";
 import type { StructureBaseline, StructureInventory } from "../../scripts/structure-inventory.ts";
 
 function withFixture<T>(files: Record<string, string>, read: (root: string) => T): T {
-  const root = mkdtempSync(join(process.cwd(), ".structure-inventory-"));
+  const root = mkdtempSync(join(tmpdir(), "omem-structure-inventory-"));
   try {
     for (const [path, text] of Object.entries(files)) {
       const target = join(root, path);
@@ -319,6 +320,8 @@ describe("结构清单", () => {
       "scripts/structure-baseline.json": JSON.stringify(emptyBaseline),
       "src/example/a.ts": 'import { sendLark } from "../adapters/channels/lark/messages/lark-send.ts"; app.config.lark; one(db, "select * from lark_messages"); larkCli(["im", "+messages-send", "--as", "user"]);',
     }, root => {
+      // The copied script resolves its packages from the fixture: the repository's, linked in.
+      symlinkSync(join(process.cwd(), "node_modules"), join(root, "node_modules"));
       execFileSync("git", ["init", "--quiet"], { cwd: root });
       execFileSync("git", ["add", "src"], { cwd: root });
       const cli = (...args: string[]) => execFileSync(process.execPath, ["scripts/structure-inventory.ts", ...args], { cwd: root, encoding: "utf8", timeout: 15_000, stdio: "pipe" });

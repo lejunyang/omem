@@ -63,6 +63,143 @@ def publish(path, value):
     os.replace(tmp, path)
 
 
+def plain_dir(path):
+    """A directory a lower layer can be merged into: no link, no whiteout, not opaque."""
+    return path.is_dir() and not path.is_symlink() and "user.overlay.opaque" not in os.listxattr(path)
+
+
+def same_attrs(path, source):
+    s = source.stat()
+    os.chmod(path, stat.S_IMODE(s.st_mode))
+    os.utime(path, ns=(s.st_atime_ns, s.st_mtime_ns))
+
+
+# Existing files of a split directory are copied into its stub layer up to this size (writable through the
+# layer), bigger ones are bound read-only. The number of layers is capped for the length of bwrap's arguments.
+COPY_LIMIT = 1 << 20
+PART_LIMIT = 1500
+
+
+def split_home(req, run, base):
+    """
+    A mount point below HOME is locked in the sandbox's user namespace: the kernel refuses a lower layer with
+    one below it. Each directory with a mount point below gets a layer over a stub of its entries, every entry
+    without one a layer of its own over the real one, and the mount point itself a read-only bind.
+    """
+    home = Path(req["home"])
+    mounts = set(req["submounts"])
+    covered = req.get("covered", [])
+    hide_sockets = req.get("socketsHidden", False)
+    mask = run / "mask"
+    parts = []
+
+    def inside(rel, roots):
+        return any(rel == r or rel.startswith(r + "/") for r in roots)
+
+    def layers(rel):
+        return [str(d) for d in ((base / rel) if base else None, mask / rel) if d and plain_dir(d)]
+
+    def upper(rel):
+        if len(parts) >= PART_LIMIT:
+            raise ValueError(f"HOME 下有挂载点时要分开挂的层超过 {PART_LIMIT} 个")
+        folder = run / "parts" / str(len(parts))
+        for name in ("upper", "work"):
+            (folder / name).mkdir(parents=True)
+        top = base / rel if base and plain_dir(base / rel) else home / rel
+        same_attrs(folder / "upper", top)
+        return dict(path=rel, upper=str(folder / "upper"), work=str(folder / "work"))
+
+    def stub(entry, dest, content=False):
+        """The entry's name and type; a small file's content too (False when it cannot be read)."""
+        if entry.is_symlink():
+            os.symlink(os.readlink(entry.path), dest)
+        elif entry.is_dir(follow_symlinks=False):
+            dest.mkdir()
+            same_attrs(dest, Path(entry.path))
+        else:
+            dest.touch()
+            if content:
+                try:
+                    shutil.copyfile(entry.path, dest, follow_symlinks=False)
+                except OSError:
+                    return False
+                same_attrs(dest, Path(entry.path))
+        return True
+
+    def split(rel):
+        # HOME's own layer keeps the run's upper and work directories (begin), over its stub.
+        skel = run / "skel" / rel
+        if rel:
+            parts.append(dict(upper(rel), real=False, sources=[str(skel), *layers(rel)]))
+        with os.scandir(home / rel) as entries:
+            for entry in entries:
+                child = os.path.join(rel, entry.name) if rel else entry.name
+                dest = skel / entry.name
+                if inside(child, covered):
+                    stub(entry, dest)
+                    continue
+                # The identity already replaced it (a file, link, whiteout or opaque folder): nothing below shows.
+                if base and os.path.lexists(base / child) and not plain_dir(base / child):
+                    continue
+                # Only the directory entry's own type: a mount point is not looked into.
+                if child in mounts:
+                    stub(entry, dest)
+                    parts.append(dict(path=child, bind=True))
+                elif entry.is_symlink():
+                    stub(entry, dest)
+                elif entry.is_dir(follow_symlinks=False):
+                    if any(m.startswith(child + "/") for m in mounts):
+                        dest.mkdir()
+                        split(child)
+                    else:
+                        stub(entry, dest)
+                        parts.append(dict(upper(child), real=True, sources=layers(child)))
+                elif entry.is_file(follow_symlinks=False):
+                    small = entry.stat(follow_symlinks=False).st_size <= COPY_LIMIT
+                    if not stub(entry, dest, content=small) or not small:
+                        parts.append(dict(path=child, bind=True))
+                elif not hide_sockets and (stat.S_ISSOCK(mode := entry.stat(follow_symlinks=False).st_mode) or stat.S_ISFIFO(mode)):
+                    stub(entry, dest)
+                    parts.append(dict(path=child, bind=True))
+        # After its entries: they change the time, and a read-only mode would refuse them.
+        if rel:
+            same_attrs(skel, home / rel)
+
+    (run / "skel").mkdir()
+    split("")
+    (run / "parts.json").write_text(json.dumps([p for p in parts if "upper" in p]))
+    return parts
+
+
+def merge_parts(run, target):
+    """A split run's layers, shallowest first, each into its place in the new generation."""
+    parts = json.loads((run / "parts.json").read_text()) if (run / "parts.json").exists() else []
+    by_path = {p["path"]: Path(p["upper"]) for p in parts}
+    attrs = []
+    for part in sorted(parts, key=lambda p: p["path"].count("/")):
+        upper = Path(part["upper"])
+        if not any(upper.iterdir()):
+            continue
+        dest, rel = target, ""
+        for name in Path(part["path"]).parts:
+            dest, rel = dest / name, os.path.join(rel, name)
+            if dest.is_symlink() or not dest.is_dir():
+                if os.path.lexists(dest):
+                    discard(dest)
+                dest.mkdir()
+                if rel in by_path:
+                    attrs.append((dest, by_path[rel]))
+        merge(upper, dest)
+        attrs.append((dest, upper))
+    for dest, upper in sorted(attrs, key=lambda a: -len(a[0].parts)):
+        same_attrs(dest, upper)
+
+
+def changed(run):
+    parts = json.loads((run / "parts.json").read_text()) if (run / "parts.json").exists() else []
+    return any((run / "upper").iterdir()) or any(any(Path(p["upper"]).iterdir()) for p in parts)
+
+
 def collect(folder, head):
     keep = {head.read_text()} if head.exists() else set()
     for run in folder.glob("run-*"):
@@ -147,12 +284,17 @@ def main():
                     os.setxattr(dest, "user.overlay.opaque", b"y")
                 else:
                     dest.touch()
-            return dict(run=str(run), base=str(folder / current) if current else None)
+            base = folder / current if current else None
+            if req.get("home"):
+                same_attrs(run / "upper", Path(req["home"]))
+            split = bool(req.get("submounts"))
+            parts = split_home(req, run, base) if split else []
+            return dict(run=str(run), base=str(base) if base else None, split=split, parts=parts)
         elif action == "finish":
             run = Path(req["run"])
             if run.parent != folder or not run.name.startswith("run-"):
                 raise ValueError("身份层运行目录不匹配")
-            applied = (run / "epoch").read_text() == epoch.read_text() and any((run / "upper").iterdir())
+            applied = (run / "epoch").read_text() == epoch.read_text() and changed(run)
             concurrent = applied and (run / "base").read_text() != current
             if applied:
                 new = "gen-" + uuid.uuid4().hex
@@ -162,6 +304,7 @@ def main():
                 else:
                     target.mkdir()
                 merge(run / "upper", target)
+                merge_parts(run, target)
                 publish(head, new)
             discard(run)
         collect(folder, head)
