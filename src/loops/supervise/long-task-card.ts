@@ -10,6 +10,12 @@ import { getThread } from "../../kernel/agent/session/threads.ts";
 import { supervisorCommand } from "./supervisor-command.ts";
 import { requireAnswerer } from "../../kernel/asks/recipients.ts";
 
+// The channel's card adapter uses this boundary for task data and controls.
+export { getLongTask };
+export type { LongTask };
+export { wakesToday, patchSupervisorState, supervisorState } from "./supervisor.ts";
+export { ownerNotice } from "./supervisor-report.ts";
+
 export type LongTaskNotice = Pick<Notification, "title" | "body" | "link" | "entityId" | "runId" | "tone">;
 
 /** The notification carrier retains its existing entry; the channel owns its drawing. */

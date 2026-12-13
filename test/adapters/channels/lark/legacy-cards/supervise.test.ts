@@ -121,6 +121,13 @@ it("旁路处理失败仍可再点，成功后也保持 pending", async () => {
   expect(getAsk(app, askId).status).toBe("pending");
 });
 
+it("旧卡未知操作仍先检查任务主人，再报告未知操作", async () => {
+  const { app, task } = fixture([]);
+  expect((await click(app, "unknown", "ou_other")).toast).toEqual({ type: "error", content: "只有任务发起人可以操作" });
+  expect((await click(app, "unknown")).toast).toEqual({ type: "error", content: "未知的长任务操作" });
+  expect(getLongTask(app, task.id).status).toBe("active");
+});
+
 it.each([true, false])("拉回来的提问名单相符=%s，只复用相符的提问", async matches => {
   const { app, task, id } = fixture();
   const input = supervisorCardInput(app, task, "完整记录");

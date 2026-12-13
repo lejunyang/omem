@@ -2,10 +2,7 @@ import type { App } from "../../../../../core/app.ts";
 import { one } from "../../../../../core/db.ts";
 import { webLink } from "../../../../../core/util.ts";
 import { resolveCitationsSync } from "../../../../../kernel/channels/citations.ts";
-import { getLongTask } from "../../../../../loops/supervise/long-tasks.ts";
-import { wakesToday } from "../../../../../loops/supervise/supervisor.ts";
-import { ownerNotice } from "../../../../../loops/supervise/supervisor-report.ts";
-import type { LongTaskNotice } from "../../../../../loops/supervise/long-task-card.ts";
+import { getLongTask, wakesToday, ownerNotice, type LongTaskNotice } from "../../../../../loops/supervise/long-task-card.ts";
 import { buildCard, type CardButton } from "../../messages/lark-send.ts";
 import type { AskRenderer } from "./index.ts";
 
