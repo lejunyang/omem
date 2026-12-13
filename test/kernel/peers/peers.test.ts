@@ -12,9 +12,10 @@ import { all, openDb } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
+// Several whole servers: closing them one after another has gone past the default 10 s on a busy runner.
 afterAll(async () => {
-  for (const s of servers) await s.close();
-});
+  await Promise.all(servers.map(s => s.close()));
+}, 60_000);
 
 async function node(id: string) {
   const home = mkdtempSync(join(tmpdir(), `omem-peer-${id}-`));

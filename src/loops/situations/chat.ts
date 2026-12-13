@@ -3,6 +3,7 @@ import { one, run } from "../../core/db.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { updateThread } from "../../kernel/agent/session/threads.ts";
+import { guestPolicyHandlers } from "../../kernel/channels/points.ts";
 import { getContext, larkScopeOf } from "../intake/listen.ts";
 import { addMaterials } from "../../context/items/work/materials.ts";
 import { addItemEvent } from "../../context/items/store.ts";
@@ -10,6 +11,7 @@ import { deliverSituation, instanceOfThread, requireInstance, touchSituation, ty
 import { requireSituation } from "./settings.ts";
 
 export function claimingSituation(app: App, chatId: string) {
+  if (!guestPolicyHandlers().some(policy => policy.channel === "lark")) return;
   return one<{ id: string }>(app.db, `select s.id from situation_instances s join listen_contexts c on c.id=s.context_id
     where s.chat_id=? and s.status='active' and s.chat_id is not null and s.user_id=? and s.closing_run is null
       and c.kind='situation' and c.user_id=? and c.status='active' and (c.expires_at is null or c.expires_at>?)
@@ -21,8 +23,8 @@ export async function claimSituationQuestion(app: App, q: { chatId: string; mess
   const instance = row && requireInstance(app, OWNER, row.id);
   if (!instance) return false;
   if (!q.userId) {
-    const { takeSituationGuestAsk } = await import("../../adapters/channels/lark/bot/lark-guest.ts");
-    if (!takeSituationGuestAsk(app, q.senderId, q.messageId)) return true;
+    const policy = guestPolicyHandlers().find(policy => policy.channel === "lark")!;
+    if (!policy.takeAsk(app, q.senderId, q.messageId)) return true;
   }
   const c = requireSituation(app, OWNER, instance.contextId);
   const key = `lark:${q.messageId}`;
