@@ -63,7 +63,9 @@ it("用量提示只给技能主人留下名字和版本草稿，管理者没有�
     origin: { type: "host", userId: "author", runId: null }, evidence: { refs: [], usage: { runs: 5, days: 14 } },
   });
   expect(draft.change).toEqual({ name: "weekly", sourceVersion: personalSkillVersion(app, readPersonalSkill(app, "author", "weekly")) });
-  expect((await readProposalDetail(app, caller("author"), draft.ref)).proposal).toEqual(draft);
+  const detail = await readProposalDetail(app, caller("author"), draft.ref);
+  expect(detail.proposal).toEqual(draft);
+  expect(detail.diff).toEqual([{ label: "候选技能", before: null, after: "weekly" }]);
   for (const userId of ["manager", "reader", "owner"]) {
     expect((await listVisibleProposals(app, caller(userId), { limit: 50 })).entries).toEqual([]);
     await expect(readProposalDetail(app, caller(userId), draft.ref)).rejects.toMatchObject({ status: 404 });

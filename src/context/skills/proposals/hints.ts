@@ -61,8 +61,8 @@ export const skillHintProposalKind: ProposalKind = {
     }
   },
   async preview(_app, p) {
-    const { name, sourceVersion } = changeSchema.parse(p.change);
-    return [{ label: "候选技能", before: null, after: name }, { label: "发现时的版本", before: null, after: sourceVersion }];
+    const { name } = changeSchema.parse(p.change);
+    return [{ label: "候选技能", before: null, after: name }];
   },
   async adopt(app, p, caller) {
     if (p.from.level !== "personal" || p.to?.level !== "space")
