@@ -69,6 +69,15 @@ export function updateProposalState(db: Db, ref: ProposalRef, version: string,
   return next;
 }
 
+/**
+ * A draft that never got a target cannot take another state (every other state needs one): when it lapses
+ * the record goes away. Only its owner ever saw it, and nothing refers to it.
+ */
+export function dropDraft(db: Db, ref: ProposalRef, version: string): void {
+  const result = run(db, "delete from proposals where kind=? and id=? and version=? and state='draft' and to_scope is null", ref.kind, ref.id, version);
+  if (Number(result.changes) !== 1) throw new ProposalConflictError(ref);
+}
+
 type Cursor = { createdAt: string; kind: string; id: string };
 /** Original-table providers use the same cursor and order: newest first, then kind and id ascending. */
 export function encodeProposalCursor(entry: Proposal): string {
