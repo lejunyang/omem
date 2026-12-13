@@ -1,4 +1,4 @@
-import { def } from "../../../../kernel/tools/registry.ts";
+import { def as coreDef, moduleDef } from "../../../../kernel/tools/registry.ts";
 import { z } from "zod";
 import { one, all } from "../../../../core/db.ts";
 import { writeSpace, space, runThread } from "../../../../kernel/tools/scope.ts";
@@ -6,6 +6,8 @@ import { OWNER, requireMembershipSpace, identityOwner } from "../../../../core/u
 import { HttpError } from "../../../../core/util.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { findSpace } from "../../../../core/spaces.ts";
+
+const def = moduleDef("lark");
 
 export function registerLarkAdministrationTools() {
   def({
@@ -103,7 +105,7 @@ export function registerLarkAdministrationTools() {
     },
   });
 
-  def({
+  coreDef({
     name: "add_users",
     description:
       "把本人在消息里点名（@）的人登记为 omem 的用户：记下名字、飞书身份和邮箱，之后他们用飞书（或这个邮箱）登录就直接对应到这个账号，不用再批准；按本人说的给空间权限（reader 只读、contributor 可补充、editor 可写、manager 管理）。已经是用户的人只补空间权限和邮箱。只在本人自己的消息里要求时用。",

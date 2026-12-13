@@ -14,7 +14,7 @@ import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { all, one } from "../../core/db.ts";
 import { ancestorIds, MAX_DEPTH } from "../../context/items/tree.ts";
 import { ownTurn, turnLine } from "../../kernel/tools/turn.ts";
-import { notOwnersBusiness } from "./lark.ts";
+import { notOwnersBusiness } from "../../adapters/channels/lark/tools/maintenance.ts";
 import type { App } from "../../core/app.ts";
 import { citeText } from "../../context/sources/links/cite-anchors.ts";
 import { can } from "../../kernel/identity/permissions.ts";
