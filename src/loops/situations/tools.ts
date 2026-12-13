@@ -93,7 +93,8 @@ export async function updateFromTurn(ctx: ToolContext, a: z.infer<typeof updateS
     contextForBinding(ctx.app, i);
     const reader = situationChats("lark");
     if (!reader) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
-    const name = await reader.readChat(ctx.app, ctx.userId, chat);
+    // The situation's own account (checked above), as before this went through the channel: not whoever the turn runs for.
+    const name = await reader.readChat(ctx.app, i.userId, chat);
     next = withinTx(ctx.app.db, () => {
       bindSituationChat(ctx.app, i, chat, name, runId);
       const fresh = requireInstance(ctx.app, i.userId, i.id);
