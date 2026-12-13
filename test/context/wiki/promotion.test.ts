@@ -187,6 +187,39 @@ it("同 slug 提完整合入版，目标原 aliases 保留，撤销恢复采纳�
   expect(restored.meta).toEqual(before.meta);
 });
 
+it.each([false, true])("合入省略类型和摘要时冻结目标元数据，显式提供则更新：%s", async explicit => {
+  const { app, source, input } = setup();
+  const before = writePage(app, targetSpace, source.slug, { meta: { title: "原指南", kind: "guide", summary: "原指南摘要" },
+    body: "原团队正文。" }, { actor: "user" });
+  const meta = explicit ? { title: "评审答复", kind: "page", summary: "新摘要" } : { title: "评审答复" };
+  const offered = await callTool(context(app, "writer"), "propose_promotion", {
+    kind: kind.id, ...input, content: { ...input.content, meta },
+  });
+  expect(offered.isError).toBe(false);
+  const p = JSON.parse(offered.text) as Proposal;
+  const expected = { title: meta.title, kind: explicit ? "page" : "guide", summary: explicit ? "新摘要" : "原指南摘要" };
+  expect(p.change).toMatchObject({ body: { meta: expected } });
+  const detail = await callTool(context(app, "lead"), "read_proposal", p.ref);
+  expect(detail.isError).toBe(false);
+  expect(JSON.parse(detail.text).proposal.change).toMatchObject({ body: { meta: expected } });
+  const result = await adopt(app, p);
+  expect(readPage(app, targetSpace, source.slug).meta).toMatchObject(expected);
+  expect(one(app.db, "select kind,summary from pages where id=?", `${targetSpace}/${source.slug}`))
+    .toEqual({ kind: expected.kind, summary: expected.summary });
+  await undo(app, result);
+  expect(readPage(app, targetSpace, source.slug).meta).toEqual(before.meta);
+});
+
+it("新建省略类型时采用普通页面默认值，不复制源页摘要", async () => {
+  const { app, input } = setup();
+  const p = await submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, meta: { title: "评审答复" } } } });
+  expect(p.change).toMatchObject({ body: { meta: { kind: "page" } } });
+  await adopt(app, p);
+  expect(readPage(app, targetSpace, input.content.slug).meta.kind).toBe("page");
+  expect(readPage(app, targetSpace, input.content.slug).meta.summary).toBeUndefined();
+});
+
 it("新建成果撤销删除页和索引，源 aliases 仍可打开", async () => {
   const { app, source, personal, offer } = setup();
   const result = await adopt(app, await offer());
