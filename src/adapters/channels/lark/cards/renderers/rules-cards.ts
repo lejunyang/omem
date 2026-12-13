@@ -2,18 +2,16 @@ import type { App } from "../../../../../core/app.ts";
 import { one } from "../../../../../core/db.ts";
 import { truncate } from "../../../../../core/util.ts";
 import type { Ask } from "../../../../../kernel/asks/asks.ts";
-import type { Proposal, ProposalDecision } from "../../../../../loops/rules/probes/probes.ts";
-import type { ScriptInput, ScriptDecision } from "../../../../../loops/rules/script.ts";
-import { eventSummary } from "../../../../../loops/rules/compile.ts";
+import type { Proposal, ProposalDecision, ScriptInput, ScriptDecision } from "../../hooks/rules-cards.ts";
 import { buildCard, decidedBlocks } from "../../messages/lark-send.ts";
 import type { AskRenderer } from "./index.ts";
 
-export function scriptCard(input: ScriptInput, state?: "approved" | "declined" | "expired", note?: string, timeZone?: string) {
+export function scriptCard(input: ScriptInput, trigger: string, state?: "approved" | "declined" | "expired", note?: string, timeZone?: string) {
   const lines = input.code.split(/\r?\n/);
   const shown = lines.slice(0, 30).join("\n") + (lines.length > 30 ? `\n…（共 ${lines.length} 行）` : "");
   const blocks: Record<string, unknown>[] = [
     { fields: [{ label: "规则", value: input.ruleName }, { label: "运行", value: `${input.runtime} · 最长 ${input.timeoutSec} 秒` }] },
-    { markdown: `**触发**：${truncate(eventSummary(input.event), 600)}` },
+    { markdown: `**触发**：${truncate(trigger, 600)}` },
     { markdown: `\`\`\`${input.runtime === "node" ? "js" : input.runtime === "python" ? "python" : "bash"}\n${shown}\n\`\`\`` },
   ];
   if (input.approval.approver) blocks.push({ note: `审批人：${input.approval.approver.name}（${input.approval.approver.why}）` });
@@ -29,14 +27,14 @@ export function scriptCard(input: ScriptInput, state?: "approved" | "declined" |
 }
 
 export function scriptDecisionCard(decision: ScriptDecision) {
-  return scriptCard(decision.input, decision.state, decision.note, decision.timeZone);
+  return scriptCard(decision.input, decision.trigger, decision.state, decision.note, decision.timeZone);
 }
 
 export function scriptAskCard(app: App, ask: Ask) {
   const context = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context);
   const decision = context.scriptDecision as ScriptDecision | undefined;
   const input = context.scriptInput as ScriptInput;
-  return buildCard((decision ? scriptDecisionCard(decision) : scriptCard(input, ask.status === "pending" ? undefined : "expired")) as never);
+  return buildCard((decision ? scriptDecisionCard(decision) : scriptCard(input, context.scriptTrigger, ask.status === "pending" ? undefined : "expired")) as never);
 }
 
 const lang = (r: string) => (r === "node" ? "js" : r === "python" ? "python" : "bash");
@@ -56,7 +54,6 @@ export function proposalCard(p: Proposal, state?: { saved: boolean; by: string; 
   }
   return { title: state ? `预查「${p.name}」${state.saved ? "已保存" : "没有保存"}` : `要保存预查「${p.name}」吗？`, color: state ? (state.saved ? "green" : "grey") : "blue", blocks };
 }
-
 
 export function proposalAskCard(app: App, ask: Ask) {
   const context = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context);

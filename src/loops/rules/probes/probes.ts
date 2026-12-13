@@ -248,6 +248,7 @@ export type ProposalDecision = { saved: boolean; by: string; at: string; note: s
 export type ProbeProposalChannel = {
   target(app: App): { userId?: string; deliverTo: ChatAddress };
   send(app: App, from: { runId: string | null; conversationId?: string | null }, proposal: Proposal, ask: Ask | null): Promise<{ inGroup: boolean }>;
+  decided(app: App, ask: Ask, decision: ProposalDecision): void;
   closed(app: App, ask: Ask): Promise<void>;
 };
 declare module "../../../kernel/modules/extension-points.ts" {
@@ -259,6 +260,7 @@ export const registerProbeProposalChannel = (module: string, channel: ProbePropo
 export function proposalAskInput(proposal: Proposal, from: { runId: string | null; conversationId?: string | null }, userId: string, deliverTo?: ChatAddress) {
   return { userId, runId: from.runId, conversationId: from.conversationId ?? null,
     question: `要保存预查「${proposal.name}」吗？`, options: [{ label: "保存" }, { label: "不要", style: "default" as const }], allowText: false,
+    ui: { head: { title: `要保存预查「${proposal.name}」吗？` }, body: `${proposal.description}\n\n${proposal.why}\n\n${proposal.runtime} · 最长 ${proposal.timeout_sec ?? 20} 秒\n\n${proposal.code}` },
     context: { handler: "probe-proposal", notificationOnly: true, proposal, ...(deliverTo ? { deliverTo } : {}) } };
 }
 
@@ -295,7 +297,7 @@ export function decideProposal(app: App, payload: { proposal: Proposal }, act: s
 
 function commitProposalAnswer(app: App, ask: Ask, context: Record<string, unknown>) {
   const decision = decideProposal(app, { proposal: context.proposal as Proposal }, ask.choice === 0 ? "save" : "drop", "本人");
-  run(app.db, "update asks set context = ? where id = ?", JSON.stringify({ ...context, proposalDecision: decision }), ask.id);
+  probeProposalChannel()?.decided(app, ask, decision);
   return decision.saved ? "已保存" : "不要了";
 }
 registerAskHandler("probe-proposal", async () => {}, (_app, ask, _context, by, answer) => {

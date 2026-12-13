@@ -104,7 +104,11 @@ it.each<Kind>(["rule-script", "probe-proposal"])("%s 转换失败不影响另一
   const bad = oldCard(kind); const good = oldCard(kind);
   const converter = kind === "rule-script" ? scriptLegacyCard : probeLegacyCard;
   const original = converter.convert;
-  vi.spyOn(converter, "convert").mockImplementationOnce(() => { throw new Error("暂时读不到"); }).mockImplementation(original);
+  let fail = true;
+  vi.spyOn(converter, "convert").mockImplementation((app, row) => {
+    if (row.id === bad.id && fail) { fail = false; throw new Error("暂时读不到"); }
+    return original(app, row);
+  });
   await start(); expect(getInteraction(app, bad.id)?.purpose).toBe(kind); expect(getInteraction(app, good.id)?.purpose).toBe("ask");
   await start(); expect(getInteraction(app, bad.id)?.purpose).toBe("ask"); expect(askIds(bad.id)).toHaveLength(1);
 });
@@ -127,7 +131,47 @@ it.each<Kind>(["rule-script", "probe-proposal"])("%s 两台都换绑后保留较
 it("换绑后的探针保存失败能再试，效果和提问一起落库", async () => {
   const card = oldCard("probe-proposal"); await start(); const id = askIds(card.id)[0];
   const original = db.run;
-  const spy = vi.spyOn(db, "run").mockImplementation((...args) => { if (args[1].startsWith("insert into kv")) throw new Error("暂时不可用"); return original(args[0], args[1], ...args.slice(2)); });
+  const spy = vi.spyOn(db, "run").mockImplementation((database, sql, ...params) => { if (sql.startsWith("insert into kv")) throw new Error("暂时不可用"); return Reflect.apply(original, undefined, [database, sql, ...params]); });
   expect((await click(card, "save")).toast.type).toBe("error"); expect(getAsk(app, id).status).toBe("pending");
   spy.mockRestore(); expect((await click(card, "save")).toast.content).toBe("已保存");
+});
+
+function oldFirstLook(allowed = ["ou_owner"]) {
+  const look = createRun(app, { userId: "owner", kind: "first-look", title: "项目 A", input: {
+    source: "rule", userId: "owner", brief: "核对导出", probes: [], to: "ephemeral", direct: true,
+    chat: { id: "oc_example", name: "项目 A", kind: "group" }, messages: [{ id: "om_question", text: "导出失败", sender: "小王", at: "2026-12-13T11:00:00Z" }],
+  } });
+  run(app.db, "update runs set status = 'done' where id = ?", look.id);
+  const messageId = `om_first_${++seq}`;
+  const payload = { lookRunId: look.id, stage: "first", body: { title: "帮你回复", color: "green", blocks: [{ markdown: "模板需要更新。" }] },
+    buttons: { share: true, stop: true, dismiss: true }, share: "模板需要更新。", chatId: "oc_example", replyTo: "om_question", bot: "main", source: "rule" };
+  const id = recordInteraction(app, { messageId, chatId: "oc_example", conversationId: null, runId: look.id, purpose: "first-look", allowed, payload, bot: "main" });
+  return { id, messageId, payload };
+}
+it("先看一眼保留旧路，多次按钮和原地修改仍按当前 payload 生效", async () => {
+  const replies: string[] = [];
+  setLarkClient({ im: { message: { reply: async ({ data }: any) => { replies.push(data.content); return { code: 0, data: { message_id: "om_reply" } }; } } } });
+  const card = oldFirstLook(); await start(); await start();
+  expect(getInteraction(app, card.id)?.purpose).toBe("first-look"); expect(askIds(card.id)).toEqual([]);
+  expect(legacyCardFor("first-look")?.convert(app, { ...getInteraction(app, card.id)!, allowedUsers: ["owner"] })).toBeNull();
+  expect((await click(card, "share", "ou_reader")).toast.type).toBe("error");
+  const attempts = await Promise.all([click(card, "share"), click(card, "share")]);
+  expect(attempts.filter(r => r.toast.content === "已发到群里")).toHaveLength(1); expect(replies).toHaveLength(1);
+  expect(getInteraction(app, card.id)).toMatchObject({ status: "open", payload: { buttons: { share: false, stop: true, dismiss: false } } });
+  expect((await click(card, "stop")).toast.content).toBe("深查已经结束");
+  expect(getInteraction(app, card.id)?.status).toBe("done");
+  const changed = oldFirstLook();
+  run(app.db, "update card_interactions set payload = ? where id = ?", JSON.stringify({ ...changed.payload, buttons: { dismiss: true } }), changed.id);
+  await start(); expect((await click(changed, "share")).toast.content).toBe("好的"); expect(replies).toHaveLength(1);
+});
+it("先看一眼处理失败仍可再答；空 allowed 的接着查照旧拒绝", async () => {
+  const card = oldFirstLook(); await start();
+  let failing = true;
+  setLarkClient({ im: { message: { reply: async () => { if (failing) throw new Error("发不出去"); return { code: 0, data: { message_id: "om_reply" } }; } } } });
+  expect((await click(card, "share")).toast.content).toContain("没有办成"); expect(getInteraction(app, card.id)?.status).toBe("open");
+  failing = false; expect((await click(card, "share")).toast.content).toBe("已发到群里");
+  const unknown = oldFirstLook([]); const before = getInteraction(app, unknown.id); await start(); await start();
+  expect(getInteraction(app, unknown.id)).toEqual(before); expect(askIds(unknown.id)).toEqual([]);
+  const reply = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: unknown.messageId }, action: { name: "submit", form_value: { direction: "核对模板" } } });
+  expect(reply.toast.content).toBe("无法确认卡片的主人"); expect(getInteraction(app, unknown.id)?.status).toBe("open");
 });

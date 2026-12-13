@@ -1,19 +1,37 @@
 import { run } from "../../../../../core/db.ts";
 import { rawCard, safeJson, type CardActionContext, type CardActionHandlers } from "./shared.ts";
+import { actionHandlers as asks } from "./ask.ts";
+import { decideScript, decideProposal, decideCard, rememberRulesAsk, scriptLegacyCard, probeLegacyCard } from "../../hooks/rules-cards.ts";
 import { getAsk, answerAsk } from "../../../../../kernel/asks/asks.ts";
 import { proposalAskCard, proposalCard, scriptDecisionCard } from "../../cards/renderers/rules-cards.ts";
 import { buildCard, closeInteraction, getInteraction } from "../../messages/lark-send.ts";
 
 export const actionHandlers = {
+  ask: handleRulesAsk,
   "rule-script": handleRuleScript,
   "probe-proposal": handleFirstLook,
   "first-look": handleFirstLook,
 } satisfies CardActionHandlers;
 
+/** Preserve this batch's button values and clicker's displayed name, then use the ordinary question path. */
+async function handleRulesAsk(context: CardActionContext) {
+  const purpose = context.inter.payload.rulesCard ?? context.inter.payload.legacyPurpose;
+  if (purpose !== "rule-script" && purpose !== "probe-proposal") return asks.ask(context);
+  const ask = getAsk(context.app, String(context.inter.payload.askId));
+  if (ask.handler !== "rule-script" && ask.handler !== "probe-proposal") return asks.ask(context);
+  if (ask.status === "pending") rememberRulesAsk(context.app, ask, { answerName: context.opName });
+  const name = context.named?.[1] ?? context.action.name;
+  if (!context.inter.payload.legacyPurpose && !/^(opt_\d+|approve|reject)$/.test(name ?? "") && !/^ask:\d+$/.test(String(context.value?.action ?? ""))) {
+    const converter = ask.handler === "rule-script" ? scriptLegacyCard : probeLegacyCard;
+    const mapped = converter.click({ ...context.inter, allowedUsers: [ask.userId] }, { name: context.action.name, value: context.value, formValue: context.action.form_value });
+    context = { ...context, named: null, action: { ...context.action, name: mapped.name }, value: mapped.value ?? context.value };
+  }
+  return asks.ask(context);
+}
+
 async function handleRuleScript(context: CardActionContext) {
   const { app, inter, operator, value, opName } = context;
   // A rule's script waiting for its approver (rules/script.ts).
-  const { decideScript } = await import("../../../../../loops/rules/script.ts");
   const approve = (value as { action?: string } | undefined)?.action === "approve";
   closeInteraction(app, inter.id, operator);
   try {
@@ -48,11 +66,11 @@ async function handleFirstLook(context: CardActionContext) {
   } else closeInteraction(app, inter.id, operator);
   try {
     if (inter.purpose === "probe-proposal") {
-      const decision = (await import("../../../../../loops/rules/probes/probes.ts")).decideProposal(app, inter.payload as never, act, opName);
+      const decision = decideProposal(app, inter.payload as never, act, opName);
       const card = proposalCard(inter.payload.proposal as never, decision, app.config.timezone);
       return { toast: { type: "success", content: act === "save" ? "已保存" : "不要了" }, card: rawCard(buildCard(card as never)) };
     }
-    const r = await (await import("../../../../../loops/rules/listen/first-look.ts")).decideCard(app, inter.id, inter.payload as never, act, opName, direction);
+    const r = await decideCard(app, inter.id, inter.payload as never, act, opName, direction);
     if (r.keepOpen) run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
     return { toast: { type: "success", content: r.toast }, card: rawCard(r.card) };
   } catch (e) {

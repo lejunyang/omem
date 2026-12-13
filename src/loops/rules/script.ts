@@ -13,6 +13,7 @@ import { now } from "../../core/util.ts";
 import { eventSummary } from "./compile.ts";
 import { createAsk, type Ask } from "../../kernel/asks/asks.ts";
 import { registerAskHandler, registerAskAction } from "../../kernel/asks/handlers.ts";
+import type { ChatAddress } from "../../kernel/channels/contract.ts";
 import { extend, extensions } from "../../kernel/modules/extension-points.ts";
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";
 
@@ -25,7 +26,7 @@ import type { Rule, RuleAction, RuleEvent } from "./types.ts";
  */
 
 type ScriptAction = Extract<RuleAction, { type: "script" }>;
-export type Approver = { id: string; idType: "open_id" | "user_id"; name: string; why: string; userId?: string };
+export type Approver = { id: string; idType: "open_id" | "user_id"; name: string; why: string; userId?: string; deliverTo?: ChatAddress };
 export type ScriptInput = {
   ruleId: string;
   ruleName: string;
@@ -41,6 +42,7 @@ export type RuleScriptChannel = {
   owner(app: App, why: string): Approver;
   person(app: App, who: string, why: string): Promise<Approver | null>;
   send(app: App, runId: string, input: ScriptInput, approver: Approver, ask: Ask | null): Promise<void>;
+  decided(app: App, ask: Ask, decision: ScriptDecision): void;
   closed(app: App, ask: Ask): Promise<void>;
 };
 declare module "../../kernel/modules/extension-points.ts" {
@@ -136,19 +138,22 @@ async function pickApprover(app: App, a: ScriptAction, e: RuleEvent, reason: str
   return v?.who?.trim() ? { who: v.who.trim(), reason: String(v.reason ?? "") } : null;
 }
 
-export type ScriptDecision = { input: ScriptInput; state: "approved" | "declined" | "expired"; note?: string; timeZone?: string };
+export type ScriptDecision = { input: ScriptInput; trigger: string; state: "approved" | "declined" | "expired"; note?: string; timeZone?: string };
 
-export function scriptAskInput(app: App, runId: string, userId: string) {
+export const scriptTrigger = (input: ScriptInput) => eventSummary(input.event);
+
+export function scriptAskInput(app: App, runId: string, userId: string, deliverTo?: ChatAddress) {
   const r = getRun(app, runId);
   const input = r.input as unknown as ScriptInput;
   return { userId, runId, conversationId: null, kind: "approval" as const, question: "要执行这段脚本吗？", allowText: false,
-    context: { handler: "rule-script", notificationOnly: true, scriptRunId: runId, scriptInput: input } };
+    ui: { head: { title: `规则「${input.ruleName}」的脚本` }, body: `${scriptTrigger(input)}\n\n${input.runtime} · 最长 ${input.timeoutSec} 秒\n\n${input.code}` },
+    context: { handler: "rule-script", notificationOnly: true, scriptRunId: runId, scriptInput: input, scriptTrigger: scriptTrigger(input), ...(deliverTo ? { deliverTo } : {}) } };
 }
 
 async function sendApprovalCard(app: App, rule: Rule, runId: string, input: ScriptInput, approver: Approver) {
   const channel = ruleScriptChannel()!;
   // A channel-only person must keep the old card: a question cannot express their permission.
-  const ask = approver.userId ? createAsk(app, scriptAskInput(app, runId, approver.userId)) : null;
+  const ask = approver.userId ? createAsk(app, scriptAskInput(app, runId, approver.userId, approver.deliverTo)) : null;
   await channel.send(app, runId, input, approver, ask);
   if (approver.name !== "本人") notify(app, { userId: requireHostRun(app, runId).userId, title: `规则「${rule.name}」的脚本等 ${approver.name} 批准`, body: approver.why, link: `#/runs/${runId}`, urgency: "silent" });
 }
@@ -159,26 +164,26 @@ export function decideScript(app: App, payload: { runId: string }, approve: bool
   if (r.kind !== "rule-script") throw new HttpError(403, "这次运行不接受脚本审批");
   requireHostRun(app, r.id);
   const input = r.input as unknown as ScriptInput;
-  if (r.status !== "queued") return { input, state: r.status === "cancelled" ? "declined" : "approved", note: "已经处理过了", timeZone: app.config.timezone };
+  if (r.status !== "queued") return { input, trigger: scriptTrigger(input), state: r.status === "cancelled" ? "declined" : "approved", note: "已经处理过了", timeZone: app.config.timezone };
   if (Date.parse(r.createdAt) + APPROVAL_DAYS * 86400_000 < Date.now()) {
     cancelRun(app, r.id);
-    return { input, state: "expired" };
+    return { input, trigger: scriptTrigger(input), state: "expired" };
   }
   const approval = { ...input.approval, status: approve ? ("approved" as const) : ("declined" as const), decidedBy: by, decidedAt: new Date().toISOString() };
   if (!approve) {
     updateQueuedRun(app, r.id, { input: { ...r.input, approval } });
     cancelRun(app, r.id);
-    return { input: { ...input, approval }, state: "declined", timeZone: app.config.timezone };
+    return { input: { ...input, approval }, trigger: scriptTrigger(input), state: "declined", timeZone: app.config.timezone };
   }
   updateQueuedRun(app, r.id, { input: { ...r.input, approval }, notBefore: new Date().toISOString() });
-  return { input: { ...input, approval }, state: "approved", timeZone: app.config.timezone };
+  return { input: { ...input, approval }, trigger: scriptTrigger(input), state: "approved", timeZone: app.config.timezone };
 }
 
 function commitScriptAnswer(app: App, ask: Ask, context: Record<string, unknown>) {
   const input = context.scriptInput as ScriptInput;
-  const by = input.approval.approver?.name ?? ask.answeredBy!;
+  const by = String(context.answerName ?? input.approval.approver?.name ?? ask.answeredBy!);
   const decision = decideScript(app, { runId: String(context.scriptRunId) }, !!ask.approved, by);
-  sql(app.db, "update asks set context = ? where id = ?", JSON.stringify({ ...context, scriptDecision: decision }), ask.id);
+  ruleScriptChannel()?.decided(app, ask, decision);
   return ask.approved ? "已批准，开始执行" : "不执行";
 }
 // These small decisions finish before the click is acknowledged, including their original toast.

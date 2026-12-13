@@ -6,7 +6,7 @@ import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { createAsk, answerAsk, getAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
 import { getRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
-import { scriptAction, type ScriptInput, type ScriptDecision } from "../../../../../src/loops/rules/script.ts";
+import { scriptAction, scriptTrigger, type ScriptInput, type ScriptDecision } from "../../../../../src/loops/rules/script.ts";
 import { saveRule } from "../../../../../src/loops/rules/store.ts";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { getInteraction, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -36,8 +36,8 @@ const fixtures = JSON.parse(readFileSync(new URL("./rules-card-fixtures/script.j
 it("脚本卡和处理后的卡逐字段等于迁移前的 JSON", () => {
   for (const { input, state, expected } of fixtures) {
     const ask = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "要执行这段脚本吗？", context: {
-      handler: "rule-script", notificationOnly: true, scriptInput: input,
-      ...(state ? { scriptDecision: { input, state, timeZone: "Asia/Shanghai" } } : {}),
+      handler: "rule-script", notificationOnly: true, scriptInput: input, scriptTrigger: scriptTrigger(input),
+      ...(state ? { scriptDecision: { input, trigger: scriptTrigger(input), state, timeZone: "Asia/Shanghai" } } : {}),
     } });
     expect(scriptAskCard(app, ask)).toEqual(expected);
   }
@@ -120,9 +120,9 @@ it("探针保存失败保留待答提问，恢复后可再点保存", async () =
   const [inter] = all<{ message_id: string; payload: string }>(app.db, "select message_id,payload from card_interactions");
   const id = JSON.parse(inter.payload).askId;
   const originalRun = db.run;
-  const spy = vi.spyOn(db, "run").mockImplementation((...args) => {
-    if (args[1].startsWith("insert into kv")) throw new Error("暂时不可用");
-    return originalRun(args[0], args[1], ...args.slice(2));
+  const spy = vi.spyOn(db, "run").mockImplementation((database, sql, ...params) => {
+    if (sql.startsWith("insert into kv")) throw new Error("暂时不可用");
+    return Reflect.apply(originalRun, undefined, [database, sql, ...params]);
   });
   expect((await click(inter.message_id, "save")).toast.type).toBe("error");
   expect(getAsk(app, id).status).toBe("pending");
@@ -133,4 +133,17 @@ it("飞书关闭时探针提议沿用未知机器人身份的错误，不建提�
   app.config.modules.disabled = ["lark"]; syncModules(app.config);
   await expect(proposeProbe(app, { runId: null }, proposalFixtures[0].proposal)).rejects.toThrow("主机器人还不知道你是谁，没法发只给你看的卡片");
   expect(all(app.db, "select id from asks")).toHaveLength(0); expect(sent).toHaveLength(0);
+});
+it("指定用户审批的卡保留点击当时的署名和原答题人", async () => {
+  createUser(app, { id: "approver", name: "小林" }); linkIdentity(app, "approver", "lark", "ou_approver", { kind: "alias" });
+  vi.spyOn(people, "resolveMention").mockResolvedValue({ userId: "ou_approver", name: "小林", email: null });
+  const a = { ...action, approval: { by: "person", person: "小林" } } as unknown as typeof action;
+  const r = await scriptAction(app, rule(a), a, event, "");
+  const [row] = all<{ message_id: string; allowed: string; payload: string }>(app.db, "select message_id,allowed,payload from card_interactions");
+  expect(JSON.parse(row.allowed)).toEqual(["ou_approver"]);
+  expect(getAsk(app, JSON.parse(row.payload).askId).userId).toBe("approver");
+  expect((await click(row.message_id, "approve")).toast.type).toBe("error");
+  const result = await handleCardAction(app, { operator: { open_id: "ou_approver" }, context: { open_message_id: row.message_id }, action: { value: { action: "approve" } } }, async () => "小林（审批人）");
+  expect(result.toast.content).toBe("已批准，开始执行");
+  expect(getRun(app, r.runId!).input.approval).toMatchObject({ decidedBy: "小林（审批人）" });
 });
