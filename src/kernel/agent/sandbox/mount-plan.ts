@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { Config } from "../../../core/config.ts";
 import type { OwnMountConfig } from "./own-sandbox.ts";
 import type { SandboxPlan, SandboxAccount, WorkspaceMounts } from "./sandbox.ts";
+import type { HomeOverlay } from "./sandbox-home.ts";
 import { commandMounts } from "../commands/command-mounts.ts";
 
 export const egressRelayPath = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "../egress/egress-relay.ts" : "../egress/egress-relay.js", import.meta.url));
@@ -255,7 +256,8 @@ function unlessDenied<T>(read: () => T): T | undefined {
 export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   const pinned = new Set<string>();
   const rank = { dir: 0, tmpfs: 1, overlay: 2, ro: 3, layer: 4, rw: 5 } as const;
-  const ops = new Map<string, { path: string; kind: keyof typeof rank }>();
+  type Op = { path: string; kind: keyof typeof rank; layer?: Omit<HomeOverlay, "home" | "parts">; source?: string };
+  const ops = new Map<string, Op>();
   const add = (path: string, kind: keyof typeof rank) => {
     const p = posix.normalize(path).replace(/\/+$/, "") || "/";
     if (p === "/" || !p.startsWith("/")) return;
@@ -279,6 +281,14 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   for (const p of plan.ro) add(p, "ro");
   for (const p of plan.rw) add(p, "rw");
   if (plan.workLayer) add(plan.workLayer, "layer");
+  // The split HOME layer's entries (sandbox-home.ts): never over what the plan mounts or hides itself.
+  const home = plan.overlay && posix.normalize(plan.overlay.home).replace(/\/+$/, "");
+  for (const part of plan.overlay?.parts ?? []) {
+    const p = posix.normalize(part.path).replace(/\/+$/, "");
+    if (!home || !inside(p, home) || p === home || ops.has(p)) continue;
+    if ([...ops.values()].some(op => (op.kind === "tmpfs" || op.kind === "dir") && op.path !== home && inside(op.path, home) && inside(p, op.path))) continue;
+    ops.set(p, "bind" in part ? { path: p, kind: "ro", source: part.bind } : { path: p, kind: "overlay", layer: part });
+  }
   // /proc/self/mountinfo names the folder behind the private /tmp. Codex-based backends (traex, codex)
   // also mask their daemon folder at that name before running a command, so it has to exist there too.
   const tmpAlias = privateTmpAlias(plan.privateTmp);
@@ -318,9 +328,9 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
     } finally { dir.closeSync(); }
   }
   const sorted = [...ops.values()].sort((a, b) => depth(a.path) - depth(b.path) || rank[a.kind] - rank[b.kind] || a.path.localeCompare(b.path));
-  const mounts = sorted.flatMap(({ kind, path }) => {
+  const mounts = sorted.flatMap(({ kind, path, layer: part, source }) => {
     if (kind === "overlay") {
-      const layer = plan.overlay!;
+      const layer = part ?? plan.overlay!;
       return [...layer.sources.flatMap(src => ["--overlay-src", src]), "--overlay", layer.upper, layer.work, path];
     }
     if (kind === "layer") return ["--overlay-src", path, "--tmp-overlay", path];
@@ -328,7 +338,7 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
     if (kind === "tmpfs" && plan.dataView?.path === path) return ["--ro-bind", plan.dataView.source, path];
     if (kind === "tmpfs" && path === "/tmp" && plan.privateTmp) return ["--bind", plan.privateTmp, path];
     if (kind === "tmpfs") return ["--tmpfs", path];
-    return [kind === "ro" ? "--ro-bind-try" : "--bind", path, path];
+    return [kind === "ro" ? "--ro-bind-try" : "--bind", source ?? path, path];
   });
   const links = (plan.links ?? []).flatMap(({ path, target }) => ["--symlink", target, path]);
   const pointers = (plan.pointers ?? []).flatMap(p => ["--ro-bind", p.source, p.path]);
