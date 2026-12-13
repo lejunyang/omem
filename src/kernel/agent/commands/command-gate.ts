@@ -16,7 +16,7 @@ import { audit } from "../../identity/permissions.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
 import { askNotice, cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../asks/asks.ts";
 import type { ToolContext } from "../../tools/context.ts";
-import { commandApprovals, type CommandCardState } from "./channel-points.ts";
+import { approvalOwnerId, commandApprovals, type CommandCardState } from "./channel-points.ts";
 import { commandLine, legacyArgs, safeReason, type Approver, entryMatches, type PolicyDecision, commandPolicy, guestReadsAllowed, findMember, fence, requestLine } from "../command-gate/policy.ts";
 import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, waitDecision, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun } from "../command-gate/requests.ts";
 
@@ -33,8 +33,8 @@ export { type BrowserCheck, type Decision, signalDecision, waitDecision, release
  * entry points with read-only mounts and use an authorized executor for credentialed commands.
  */
 
-/** The owner's id where approval cards go (the channel's main bot); undefined without one. */
-const ownerLark = (app: App) => commandApprovals()?.ownerId(app);
+/** The owner's id where approval cards go (the channel's main bot), also while its module is off; undefined without one. */
+const ownerLark = approvalOwnerId;
 /** The escaping card text had, kept for the question the web and the cards show. */
 const markupText = (s: string) => s.replace(/[&<>*_~`#:[\]()|]/g, (c) => `&#${c.codePointAt(0)};`);
 

@@ -5,7 +5,7 @@ import { cancelAsk, markAskSent } from "../../../../kernel/asks/asks.ts";
 import { settled } from "../../../../kernel/agent/command-gate/requests.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
 import { onModuleSync } from "../../../../kernel/modules/sync.ts";
-import type {} from "../../../../kernel/agent/commands/channel-points.ts";
+import { registerApprovalOwner } from "../../../../kernel/agent/commands/channel-points.ts";
 import { commandCard } from "../cards/renderers/command-cards.ts";
 import { applyCardMentions } from "../identity/lark-people.ts";
 import { buildCard, closeInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, sendLark, updateLarkCard } from "../messages/lark-send.ts";
@@ -17,8 +17,11 @@ import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
  * The command rules' approval cards in Feishu (kernel/agent/commands/command-gate.ts holds the asks and decides):
  * the approver's private card from the main bot, a pre-request's card in the business chat, and the card once settled.
  */
+// Not gated by the module switch, as larkOwnerOpenId was read before: with the module off the web still
+// takes an approver named lark:<owner> for the owner and offers him the wider grants.
+registerApprovalOwner((app) => larkOwnerOpenId(app, "main"));
+
 extend("lark", "commandApprovals", {
-  ownerId: (app) => larkOwnerOpenId(app, "main"),
   approverIds(app, userId, name, bot) {
     const main = !bot || bot === "main";
     const openId = userId === OWNER ? larkOwnerOpenId(app, "main") : larkOpenIdOf(app, userId);
