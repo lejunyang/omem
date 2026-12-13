@@ -49,7 +49,9 @@ declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints { ruleScriptCards: RuleScriptChannel }
 }
 export const ruleScriptChannel = () => extensions("ruleScriptCards")[0];
-export const registerRuleScriptChannel = (module: string, channel: RuleScriptChannel) => extend(module, "ruleScriptCards", channel);
+export function registerRuleScriptChannel(module: string, channel: RuleScriptChannel) {
+  extend(module, "ruleScriptCards", channel);
+}
 
 /** How long an approval card stays good: past this the run does not start. */
 const APPROVAL_DAYS = 3;

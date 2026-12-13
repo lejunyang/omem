@@ -255,7 +255,9 @@ declare module "../../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints { probeProposalCards: ProbeProposalChannel }
 }
 export const probeProposalChannel = () => extensions("probeProposalCards")[0];
-export const registerProbeProposalChannel = (module: string, channel: ProbeProposalChannel) => extend(module, "probeProposalCards", channel);
+export function registerProbeProposalChannel(module: string, channel: ProbeProposalChannel) {
+  extend(module, "probeProposalCards", channel);
+}
 
 export function proposalAskInput(proposal: Proposal, from: { runId: string | null; conversationId?: string | null }, userId: string, deliverTo?: ChatAddress) {
   return { userId, runId: from.runId, conversationId: from.conversationId ?? null,
