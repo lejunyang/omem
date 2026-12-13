@@ -5,7 +5,7 @@ import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
 import { HttpError } from "../../../src/core/util.ts";
-import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { addAskSink, answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { modules, runModuleSync } from "../../../src/kernel/modules/sync.ts";
 import type { ModuleManifest } from "../../../src/kernel/modules/manifest.ts";
 import { askDeciders, openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
@@ -205,12 +205,35 @@ it("版本 409：记录变了以后用旧 version 决定被拒，网页和卡片
   expect(getAsk(app, ask.id).status).toBe("pending");
   expect(readProposal(app.db, p.ref)).toEqual(before);
   expect(results(app, p)).toBe(0);
+});
 
-  // 领域校验没过：同样 409，卡片还开着。
-  blocked.add(p.ref.id);
-  await expect(decideProposal(app, human("bob"), p.ref, { action: "adopt", version: before!.version })).rejects.toThrow(/目标已经变了/);
-  expect(getAsk(app, ask.id).status).toBe("pending");
-  expect(readProposal(app.db, p.ref)).toEqual(before);
+it("领域校验没过：网页和卡片同样被拒，原提问、版本和名单都留着，卡片不关、不重新路由；目标恢复后原卡照常采纳", async () => {
+  const app = setup();
+  const closed: string[] = [];
+  const off = addAskSink({ show: async () => false, closed: async (_app, a) => void closed.push(a.id) });
+  try {
+    const p = await submitProposal(app, human("alice"), { kind: KIND, input: { text: "口径", to: "proj-a" } });
+    const ask = openProposalAsk(app, p.ref)!;
+    // 来源或目标变了，记录本身的 version 没变。
+    blocked.add(p.ref.id);
+    await expect(decideProposal(app, human("bob"), p.ref, { action: "adopt", version: p.version })).rejects.toThrow(/目标已经变了/);
+    await expect(answerAsk(app, ask.id, { choice: 0, by: "bob", deferEffects: true })).rejects.toThrow(/目标已经变了/);
+    await new Promise(r => setTimeout(r, 100));
+    expect(getAsk(app, ask.id)).toMatchObject({ status: "pending", answeredBy: null });
+    expect(closed).not.toContain(ask.id);
+    expect(openProposalAsk(app, p.ref)).toEqual(ask);
+    expect(readProposal(app.db, p.ref)).toEqual(p);
+    expect(results(app, p)).toBe(0);
+    expect(sweepProposals(app)).toMatchObject({ rerouted: 0 });
+    expect(openProposalAsk(app, p.ref)).toEqual(ask);
+
+    blocked.delete(p.ref.id);
+    await answerAsk(app, ask.id, { choice: 0, by: "carol" });
+    expect(readProposal(app.db, p.ref)).toMatchObject({ state: "applied", decided: { by: "carol" } });
+    expect(getAsk(app, ask.id)).toMatchObject({ status: "answered", result: "已采纳，已通知提议人" });
+    expect(closed).toContain(ask.id);
+    expect(results(app, p)).toBe(1);
+  } finally { off(); }
 });
 
 it("两人抢答：只有一个生效，另一个得到“已经处理过了”", async () => {

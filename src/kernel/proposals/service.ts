@@ -10,7 +10,7 @@ import { decisionMakers } from "../identity/decisions.ts";
 import { findProposalKind, listProposalKinds } from "./registry.ts";
 import { compareProposals, decodeProposalCursor, encodeProposalCursor, insertProposal, listProposals,
   ProposalConflictError, proposalFromRow, readProposal, updateProposalState, type ProposalRow } from "./repository.ts";
-import { answerAction, answerChoice, askDeciders, canDecide, decidedProposalAsk, decidesFor, eligibleDeciders, HANDLED,
+import { answerAction, answerChoice, askDeciders, askedProposal, canDecide, decidedProposalAsk, decidesFor, eligibleDeciders, HANDLED,
   notifyDeciders, openProposalAsk, PROPOSAL_ASK, toProposalAsk, type ProposalAsk } from "./asks.ts";
 import type { Level, Proposal, ProposalAction, ProposalCaller, ProposalDetail, ProposalEffect, ProposalKind, ProposalPage,
   ProposalQuery, ProposalRef, ProposalState } from "./types.ts";
@@ -296,30 +296,37 @@ function settledState(action: ProposalAction, caller: ProposalCaller, done: (Pro
   return { state: action === "reject" ? "rejected" : "withdrawn", expiresAt: null, ...(action === "reject" && { decided }) };
 }
 
+/** Compare-and-swap the record to its state after the action. */
+const settle = (app: App, p: Proposal, update: StateUpdate): Proposal =>
+  ({ ...p, ...update, nativeState: update.state, version: updateProposalState(app.db, p.ref, p.version, update) });
+
+/** After a kernel-table record is settled: drop its reminder and tell the proposer (unless they did it). */
+function settled(app: App, p: Proposal, caller: ProposalCaller, action: ProposalAction, note: string) {
+  forgetReminder(app, p.ref);
+  if (p.origin.userId !== caller.userId) tellProposer(app, p, `你的提议${OUTCOME[action]}：${p.title}`, action === "reject" ? note || undefined : undefined);
+}
+
 /**
- * The domain write and the state change. Callers have already checked version, state and authority.
- * An original-table provider's executor does both, with its own question, events and notices.
+ * The domain write and the state change. Callers have already checked version, state, authority and,
+ * for adopting, the kind's validation. An original-table provider's executor does both, with its own
+ * question, events and notices.
  */
 async function execute(app: App, kind: ProposalKind, p: Proposal, caller: ProposalCaller, action: ProposalAction, note: string): Promise<Proposal> {
   if (!provides(kind, action)) throw new HttpError(409, `「${kind.label}」不支持这个动作`);
-  if (action === "adopt") await kind.validate(app, p, caller);
   if (!native(kind)) return action === "reject" ? kind.reject!(app, p, caller, note) : kind[action]!(app, p, caller);
   let result: Proposal;
-  const settle = (update: StateUpdate) =>
-    ({ ...p, ...update, nativeState: update.state, version: updateProposalState(app.db, p.ref, p.version, update) });
   if (kind.commit) {
     // Database results: the domain write and the compare-and-swap commit or roll back together.
-    result = tx(app.db, () => settle(settledState(action, caller, kind.commit!(app, p, caller, action, note))));
+    result = tx(app.db, () => settle(app, p, settledState(action, caller, kind.commit!(app, p, caller, action, note))));
   } else {
     const done = action === "reject" ? await kind.reject?.(app, p, caller, note) : await kind[action]?.(app, p, caller);
-    try { result = settle(settledState(action, caller, done)); } catch (error) {
+    try { result = settle(app, p, settledState(action, caller, done)); } catch (error) {
       // A file-backed result is not atomic with the record: say what was written so it can be reconciled by hand.
       if (error instanceof ProposalConflictError && done) throw new HttpError(409, `改动已写入（${done.resultRefs.join("、") || "无成果引用"}），但提议在这期间变了，状态没有更新：请核对成果后再处理`);
       throw error;
     }
   }
-  forgetReminder(app, p.ref);
-  if (p.origin.userId !== caller.userId) tellProposer(app, p, `你的提议${OUTCOME[action]}：${p.title}`, action === "reject" ? note || undefined : undefined);
+  settled(app, p, caller, action, note);
   return result;
 }
 
@@ -341,13 +348,77 @@ async function decideOriginal(app: App, kind: ProposalKind, ref: ProposalRef, ca
   if (input.action === "undo" && !undoable(kind, p)) throw new HttpError(409, "这条提议不能撤销，或已过撤销期限");
   if (input.action !== "withdraw" && p.decision && !decisionMakers(app, p.decision).includes(caller.userId))
     throw new HttpError(403, "你不能决定这条提议");
+  if (input.action === "adopt") await kind.validate(app, p, caller);
   return execute(app, kind, p, caller, input.action, input.note ?? "");
 }
 
+/** The card's record as it is now: the kind must be enabled and the record still at the version asked about. */
+function answeredRecord(app: App, context: Record<string, unknown>): { kind: ProposalKind; p: Proposal } {
+  const ref = { kind: String(context.proposalKind), id: String(context.proposalId) };
+  const kind = enabledKind(ref.kind);
+  if (!native(kind)) throw new HttpError(409, STALE_ASK);
+  const p = readProposal(app.db, ref);
+  if (!p || p.version !== context.proposalVersion) throw new ProposalConflictError(ref);
+  if (p.state !== "pending") throw new HttpError(409, HANDLED);
+  return { kind, p };
+}
+
+const ANSWERED = { adopt: "已采纳，已通知提议人", reject: "未采纳，已通知提议人" };
+
+const answerNote = (ask: Ask) => ask.answer?.split("：").slice(1).join("：") ?? "";
+
 /**
- * The single decision entry for HTTP, tools and cards. Checks the record's version, the caller against
- * the saved recipients still holding the decision, and the provider's validation; when a question is
- * open the decision is recorded as its answer, so of two concurrent deciders only one wins.
+ * Adopting or rejecting a kernel-table record, awaited before the answer is written (the ask's prepare
+ * step), whether the answer comes from a card or from decideProposal: the record at the asked version,
+ * the answerer among the saved recipients still holding the decision, and the kind's validation. Any
+ * failure leaves the question open with its version and recipients; nothing is routed again.
+ */
+export async function checkProposalAnswer(app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) {
+  const { kind, p } = answeredRecord(app, context);
+  const action = answerAction(answer);
+  if (!provides(kind, action) || !canDecide(app, askedProposal(ask.id, context), by))
+    throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
+  if (action === "adopt") await kind.validate(app, p, { userId: by, runId: null });
+}
+
+/**
+ * Inside the answer's transaction, after the wait: the record is read again, and a database kind's
+ * result and state change commit with the answer or not at all. Returns the card's result line.
+ */
+export function commitProposalAnswer(app: App, ask: Ask, context: Record<string, unknown>): string | undefined {
+  const { kind, p } = answeredRecord(app, context);
+  if (!kind.commit) return undefined;
+  const action = answerAction(ask), caller = { userId: ask.answeredBy!, runId: null };
+  settle(app, p, settledState(action, caller, kind.commit(app, p, caller, action, answerNote(ask))));
+  return ANSWERED[action];
+}
+
+/**
+ * After the answer is written. A database kind is already settled: only the proposer is told. Any other
+ * kind writes its result now; when that fails the record stays pending without an open question, and the
+ * sweep routes it again like any record whose question is gone.
+ */
+export async function settleProposalAnswer(app: App, ask: Ask, context: Record<string, unknown>) {
+  const ref = { kind: String(context.proposalKind), id: String(context.proposalId) };
+  const kind = enabledKind(ref.kind);
+  const caller = { userId: ask.answeredBy!, runId: null };
+  const action = answerAction(ask), note = answerNote(ask);
+  if (kind.commit) return settled(app, readProposal(app.db, ref)!, caller, action, note);
+  try {
+    const p = readProposal(app.db, ref);
+    if (!p || p.version !== context.proposalVersion) throw new ProposalConflictError(ref);
+    await execute(app, kind, p, caller, action, note);
+    setAskResult(app, ask.id, ANSWERED[action]);
+  } catch (error) {
+    setAskResult(app, ask.id, `失败：${(error as Error).message}`);
+    throw error;
+  }
+}
+
+/**
+ * The single decision entry for HTTP and tools; cards answer the same question and go through the same
+ * checks. Adopting and rejecting are recorded as the open question's answer, so the version, authority and
+ * validation checks are the answer's own, and of two concurrent deciders only one wins.
  */
 export async function decideProposal(app: App, caller: ProposalCaller, ref: ProposalRef, input: DecideInput): Promise<Proposal> {
   const kind = enabledKind(ref.kind);
@@ -355,12 +426,10 @@ export async function decideProposal(app: App, caller: ProposalCaller, ref: Prop
   const p = load(app, ref, caller);
   if (p.version !== input.version) throw new ProposalConflictError(ref);
   const ask = openProposalAsk(app, ref);
-  const allowed = actionsFor(app, kind, p, caller.userId, ask).includes(input.action);
   if (deciding(input.action)) {
     if (p.state !== "pending") throw new HttpError(409, HANDLED);
     if (input.askId !== undefined && ask?.id !== input.askId) throw new HttpError(409, STALE_ASK);
-    if (!ask || !allowed) throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
-    if (input.action === "adopt") await kind.validate(app, p, caller);
+    if (!ask) throw new HttpError(403, "你不能决定这条提议，或这类提议不支持这个动作");
     try {
       await answerAsk(app, ask.id, { choice: answerChoice(input.action), text: input.note, by: caller.userId });
     } catch (error) {
@@ -369,7 +438,7 @@ export async function decideProposal(app: App, caller: ProposalCaller, ref: Prop
     }
     return readProposal(app.db, ref)!;
   }
-  if (!allowed) {
+  if (!actionsFor(app, kind, p, caller.userId, ask).includes(input.action)) {
     if (input.action === "withdraw") throw new HttpError(403, "只有提议人能撤回待决定的提议");
     throw undoable(kind, p) ? new HttpError(403, "你不在决定这条提议的名单里，或已经没有权限，不能撤销")
       : new HttpError(409, "这条提议不能撤销，或已过撤销期限");
@@ -377,27 +446,6 @@ export async function decideProposal(app: App, caller: ProposalCaller, ref: Prop
   const result = await execute(app, kind, p, caller, input.action, input.note ?? "");
   if (ask) lapseAsk(app, ask.id, input.action === "withdraw" ? "提议人撤回了提议" : "提议已撤销");
   return result;
-}
-
-/** The card path (asks.ts): the answer is recorded, now perform it. A failure leaves the record pending and routes it again. */
-export async function decideFromAsk(app: App, ask: Ask, context: Record<string, unknown>) {
-  const ref = { kind: String(context.proposalKind), id: String(context.proposalId) };
-  const kind = enabledKind(ref.kind);
-  const caller = { userId: ask.answeredBy!, runId: null };
-  const action = answerAction(ask);
-  const note = ask.answer?.split("：").slice(1).join("：") ?? "";
-  try {
-    const p = native(kind) ? readProposal(app.db, ref) : (await kind.read(app, ref.id, caller)).proposal;
-    if (!p || p.version !== context.proposalVersion) throw new ProposalConflictError(ref);
-    await execute(app, kind, p, caller, action, note);
-    setAskResult(app, ask.id, action === "adopt" ? "已采纳，已通知提议人" : "未采纳，已通知提议人");
-  } catch (error) {
-    setAskResult(app, ask.id, `失败：${(error as Error).message}`);
-    // Only an orphaned record is routed again; a newer question (someone else rerouted it) stays as it is.
-    const p = native(kind) ? readProposal(app.db, ref) : undefined;
-    if (p?.state === "pending" && !openProposalAsk(app, ref)) reroute(app, kind, p, "上次决定没有完成");
-    throw error;
-  }
 }
 
 // ---- Routing changes and expiry --------------------------------------------------------------

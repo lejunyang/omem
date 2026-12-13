@@ -7,8 +7,6 @@ import { registerAskHandler } from "../asks/handlers.ts";
 import { notify } from "../asks/notify.ts";
 import type { AnswerPolicy } from "../asks/recipients.ts";
 import { decisionMakers, type Decision } from "../identity/decisions.ts";
-import { findProposalKind } from "./registry.ts";
-import { ProposalConflictError, readProposal } from "./repository.ts";
 import type { Proposal, ProposalKind, ProposalRef } from "./types.ts";
 
 export const PROPOSAL_ASK = "proposal-decide";
@@ -76,23 +74,29 @@ export function notifyDeciders(app: App, kind: ProposalKind, proposal: Proposal,
   }
 }
 
-/** Card answers are checked like the HTTP decision before they are recorded; a stale or disabled one stays open. */
-function guard(app: App, context: Record<string, unknown>, choice: number | null) {
-  const ref = { kind: String(context.proposalKind), id: String(context.proposalId) };
-  const kind = findProposalKind(ref.kind);
-  if (!kind) throw new HttpError(409, `提议种类「${ref.kind}」已停用，重新启用后再决定`);
-  if (choice !== ADOPT && choice !== REJECT) throw new HttpError(400, "请选择采纳或不采纳");
-  if (kind.store !== "proposals") return;
-  const proposal = readProposal(app.db, ref);
-  if (!proposal || proposal.version !== context.proposalVersion) throw new ProposalConflictError(ref);
-  if (proposal.state !== "pending") throw new HttpError(409, HANDLED);
+/** The action a card answer takes; a text-only reply decides nothing. */
+export function answerAction(ask: Pick<Ask, "choice">): "adopt" | "reject" {
+  if (ask.choice === ADOPT) return "adopt";
+  if (ask.choice === REJECT) return "reject";
+  throw new HttpError(400, "请选择采纳或不采纳");
 }
-
-export const answerAction = (ask: Ask) => ask.choice === ADOPT ? "adopt" as const : "reject" as const;
 export const answerChoice = (action: "adopt" | "reject") => action === "adopt" ? ADOPT : REJECT;
 
-registerAskHandler(PROPOSAL_ASK, async (app, ask, context) => {
-  // Loaded on use: the service imports this file to create the questions.
-  const { decideFromAsk } = await import("./service.ts");
-  await decideFromAsk(app, ask, context);
-}, (app, _ask, context, _by, answer) => guard(app, context, answer.choice));
+/** The question an answer is given to, as saved when it was asked. */
+export const askedProposal = (id: string, context: Record<string, unknown>): ProposalAsk =>
+  ({ id, version: String(context.proposalVersion), policy: context.answerPolicy as AnswerPolicy });
+
+/**
+ * Every answer, from a card or from the service's decision entry, goes through the service's one decision
+ * flow: version, authority and the kind's validation are awaited before the answer is written (a failure
+ * keeps the question open with its version and recipients); a database kind's result commits with the
+ * answer; the rest is done after it. The service is loaded on use: it imports this file to create questions.
+ */
+let decisions: typeof import("./service.ts") | undefined;
+const service = async () => decisions ??= await import("./service.ts");
+registerAskHandler(PROPOSAL_ASK,
+  async (app, ask, context) => (await service()).settleProposalAnswer(app, ask, context),
+  undefined, undefined,
+  // The answer's prepare step has loaded the service by now.
+  (app, ask, context) => decisions!.commitProposalAnswer(app, ask, context),
+  async (app, ask, context, by, answer) => (await service()).checkProposalAnswer(app, ask, context, by, answer));
