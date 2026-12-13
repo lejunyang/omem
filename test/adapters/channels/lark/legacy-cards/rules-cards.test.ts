@@ -132,7 +132,10 @@ it("换绑后的探针保存失败能再试，效果和提问一起落库", asyn
   const card = oldCard("probe-proposal"); await start(); const id = askIds(card.id)[0];
   const original = db.run;
   const spy = vi.spyOn(db, "run").mockImplementation((database, sql, ...params) => { if (sql.startsWith("insert into kv")) throw new Error("暂时不可用"); return Reflect.apply(original, undefined, [database, sql, ...params]); });
-  expect((await click(card, "save")).toast.type).toBe("error"); expect(getAsk(app, id).status).toBe("pending");
+  const failed = await click(card, "save");
+  expect(failed.toast).toEqual({ type: "error", content: "没有办成：暂时不可用" });
+  expect(getAsk(app, id).status).toBe("pending");
+  expect(one(app.db, "select status,handled_at,handled_by from card_interactions where id = ?", card.id)).toEqual({ status: "open", handled_at: null, handled_by: null });
   spy.mockRestore(); expect((await click(card, "save")).toast.content).toBe("已保存");
 });
 

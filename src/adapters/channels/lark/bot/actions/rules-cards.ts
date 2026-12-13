@@ -28,7 +28,12 @@ async function handleRulesAsk(context: CardActionContext) {
     const mapped = converter.click({ ...context.inter, allowedUsers: [ask.userId] }, { name: context.action.name, value: context.value, formValue: context.action.form_value });
     context = { ...context, named: null, action: { ...context.action, name: mapped.name }, value: mapped.value ?? context.value };
   }
-  return asks.ask(context);
+  const result = await asks.ask(context);
+  if (ask.handler === "probe-proposal" && result.toast.type === "error" && getAsk(context.app, ask.id).status === "pending") {
+    run(context.app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", context.inter.id);
+    return { ...result, toast: { ...result.toast, content: `没有办成：${result.toast.content}`.slice(0, 80) } };
+  }
+  return result;
 }
 
 async function handleRuleScript(context: CardActionContext) {
