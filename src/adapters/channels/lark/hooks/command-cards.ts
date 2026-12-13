@@ -6,14 +6,11 @@ import { settled } from "../../../../kernel/agent/command-gate/requests.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
 import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import type {} from "../../../../kernel/agent/commands/channel-points.ts";
-import type {} from "../../../../kernel/agent/credentials/channel-points.ts";
-import type {} from "../../../../kernel/agent/accounts/channel-points.ts";
 import { commandCard } from "../cards/renderers/command-cards.ts";
-import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../identity/lark-ai-login.ts";
-import { credentialChatOf, remindHolderInGroup } from "../identity/lark-credential-confirm.ts";
 import { applyCardMentions } from "../identity/lark-people.ts";
 import { buildCard, closeInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, sendLark, updateLarkCard } from "../messages/lark-send.ts";
-// Last: the identity files above load the host first, so legacy-cards.ts has finished loading before the other hooks register in it.
+// Only for the load order: lark-asks.ts loads the host first, so legacy-cards.ts has finished loading before the other hooks register in it.
+import "../cards/lark-asks.ts";
 import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
 
 /**
@@ -58,22 +55,6 @@ extend("lark", "commandApprovals", {
     closeInteraction(app, row.id, ask.answeredBy ?? "");
     await updateLarkCard(row.message_id, buildCard(commandCard(app, c, ask.runId, settled(app, ask)) as never), c.pre?.bot ?? "main").catch(() => {});
   },
-});
-
-// The holder's way into the source group of a credential question, and his card there (identity/lark-credential-confirm.ts).
-extend("lark", "credentialConfirm", {
-  offersChat: (thread) => credentialChatOf(thread),
-  remindInGroup: (app, ask, thread, runId) => remindHolderInGroup(app, ask, thread, runId),
-});
-
-// A member's AI login card and the notes about it, where the run came from (identity/lark-ai-login.ts).
-extend("lark", "aiLoginCards", {
-  reachable(app, where) {
-    const { chatId, recipient } = loginDestination(app, where);
-    return !!(chatId || recipient);
-  },
-  status: (app, where, text) => sendAiLoginStatus(app, where, text),
-  card: (app, where, name, text, reply, meanwhile) => sendAiLoginCard(app, where, name, text, reply, meanwhile),
 });
 
 // Command approvals stay cards of their own in this batch (B4b moves their drawing, it does not make them questions):

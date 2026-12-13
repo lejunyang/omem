@@ -10,11 +10,11 @@ import { createThread } from "../../../../../../src/kernel/agent/session/threads
 import { registerLarkAsks } from "../../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { rememberPerson } from "../../../../../../src/adapters/channels/lark/identity/lark-people.ts";
 import { setLarkClient } from "../../../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { aiLoginChannel } from "../../../../../../src/kernel/agent/accounts/channel-points.ts";
+import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../../../../../../src/adapters/channels/lark/identity/lark-ai-login.ts";
 
 /**
- * The credential question and the AI login card after their callers went through extension points: the question,
- * the holder's cards and the login card equal what the code before produced (fixtures/*.json, generated on
+ * The credential question and the AI login card (their kernel callers still call the identity files directly): the
+ * question, the holder's cards and the login card equal what the code before produced (fixtures/*.json, generated on
  * 2af782d69 with CAPTURE_COMMAND_CARDS=1).
  */
 const capture = !!process.env.CAPTURE_COMMAND_CARDS;
@@ -29,8 +29,7 @@ function same(name: string, actual: unknown) {
   }
   expect(value).toEqual(JSON.parse(readFileSync(file, "utf8")));
 }
-/** The AI login card as the kernel reaches it now (hooks/command-cards.ts); the fixture came from identity/lark-ai-login.ts called directly. */
-const login = () => aiLoginChannel()!;
+const login = { destination: loginDestination, card: sendAiLoginCard, status: sendAiLoginStatus };
 
 let app: ReturnType<typeof testApp>;
 const calls: { api: string; args: unknown }[] = [];
@@ -97,13 +96,13 @@ it("AI 登录卡：私聊、群里只给发起人看、话题里另发提示，�
   const out: Record<string, unknown> = {};
   for (const [key, where] of Object.entries(wheres)) {
     calls.length = 0;
-    const reachable = login().reachable(app, where);
-    const card = await login().card(app, where, "示例 AI", "请用自己的账号授权，完成后这次运行会继续。", { url: "https://auth.example.test/device", code: "WXYZ-1234" } as never, key === "group")
+    const destination = login.destination(app, where);
+    const card = await login.card(app, where, "示例 AI", "请用自己的账号授权，完成后这次运行会继续。", { url: "https://auth.example.test/device", code: "WXYZ-1234" } as never, key === "group")
       .then(() => "ok", (e: Error) => e.message);
-    const qr = await login().card(app, where, "示例 AI", "扫码授权", { qr: "data:image/png;base64," + Buffer.from("png").toString("base64") } as never).then(() => "ok", (e: Error) => e.message);
-    const nothing = await login().card(app, where, "示例 AI", "无", {} as never).then(() => "ok", (e: Error) => e.message);
-    const status = await login().status(app, where, "示例 AI 登录等待已超时。");
-    out[key] = { reachable, card, qr, nothing, status, calls: [...calls] };
+    const qr = await login.card(app, where, "示例 AI", "扫码授权", { qr: "data:image/png;base64," + Buffer.from("png").toString("base64") } as never).then(() => "ok", (e: Error) => e.message);
+    const nothing = await login.card(app, where, "示例 AI", "无", {} as never).then(() => "ok", (e: Error) => e.message);
+    const status = await login.status(app, where, "示例 AI 登录等待已超时。");
+    out[key] = { reachable: !!(destination.chatId || destination.recipient), card, qr, nothing, status, calls: [...calls] };
   }
   same("ai-login", stable(out, [group.id, chat.id, web.id]));
 });
