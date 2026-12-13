@@ -23,13 +23,6 @@ export function getEntry(app: App, id: string): SourceEntry | null {
   return r ? toEntry(r) : null;
 }
 
-/** Entries by id, in one query; ids not found are left out. */
-export function entriesByIds(app: App, ids: string[]): SourceEntry[] {
-  if (!ids.length) return [];
-  return all<Row>(app.db, `select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries
-    where id in (${ids.map(() => "?").join(",")})`, ...ids).map(toEntry);
-}
-
 /** The live entry of an original in a space, if any (the partial unique index keeps it to one). */
 export function liveEntry(app: App, sourceId: string, spaceId: string): SourceEntry | null {
   const r = one<Row>(app.db, "select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries where source_id=? and space_id=? and revoked_at is null limit 1", sourceId, spaceId);

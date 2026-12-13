@@ -3,10 +3,11 @@ import { testApp } from "../../../helpers.ts";
 import { one, run, tx } from "../../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId } from "../../../../src/core/users.ts";
-import { setVisibility, sourcesVisibleViaEntries, sourceVisibleViaEntry } from "../../../../src/kernel/identity/visibility.ts";
+import { setVisibility, sourceVisibleViaEntry } from "../../../../src/kernel/identity/visibility.ts";
 import { decideProposal, listVisibleProposals, submitProposal } from "../../../../src/kernel/proposals/service.ts";
 import type { Proposal } from "../../../../src/kernel/proposals/types.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { entriesShownTo } from "../../../../src/context/sources/shared/access.ts";
 import { sourceShareProposalKind as kind } from "../../../../src/context/sources/shared/provider.ts";
 import "../../../../src/app/proposal-code.ts";
 
@@ -170,7 +171,7 @@ it("跨种类同一时刻混排：被藏的分享夹在中间，每页 1 条一�
   expect((await pages(app, "peer", 50)).flat()).toHaveLength(4 + 301);
 });
 
-it("批量判断和逐条判断对每种原件、每个读者给出同样的结果", () => {
+it("一次查询的条目判断和逐条判断对每种原件、每个读者给出同样的结果", () => {
   const { app, own } = setup();
   createUser(app, { id: "boss", name: "小钱", role: "owner" });
   createSpace(app, { id: "project-b", name: "项目 B" });
@@ -196,9 +197,14 @@ it("批量判断和逐条判断对每种原件、每个读者给出同样的结�
     ownLark, "reader", 1, fresh, ownLark, "peer", 0, fresh, spaceLark, "reader", 1, stale);
   const refs = [plain, restricted, ownLark, spaceLark, restrictedB, open, perReader, "missing"]
     .flatMap(originalId => ["project-a", "project-b"].map(entrySpaceId => ({ originalId, entrySpaceId })));
+  const ids = refs.map((r, i) => {
+    insert(app, "source_entries", { id: `se_${i}`, space_id: r.entrySpaceId, source_id: r.originalId, created_by: "writer", created_at: at(i) });
+    return `se_${i}`;
+  });
   for (const user of ["writer", "lead", "reader", "peer", "boss"]) {
-    const batch = sourcesVisibleViaEntries(app, user, refs);
-    expect(batch, user).toEqual(refs.map(r => sourceVisibleViaEntry(app, user, r.originalId, r.entrySpaceId)));
+    const shown = entriesShownTo(app, user, ids);
+    // An entry whose original is gone is not shown, even to someone who sees every space.
+    expect(ids.map(id => shown.has(id)), user).toEqual(refs.map(r => r.originalId !== "missing" && sourceVisibleViaEntry(app, user, r.originalId, r.entrySpaceId) === true));
   }
   // The cases above really differ: allowed, refused and unknown all occur.
   expect(new Set(refs.flatMap(r => ["reader", "peer"].map(u => String(sourceVisibleViaEntry(app, u, r.originalId, r.entrySpaceId)))))).toEqual(new Set(["true", "false", "check"]));
