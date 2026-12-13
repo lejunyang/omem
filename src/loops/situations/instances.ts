@@ -17,6 +17,7 @@ import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, H
 import { activeSituation, requireSituation } from "./settings.ts";
 import { backfillWatch, forgetWatch } from "./watch.ts";
 import { notify, recurringOf } from "../../kernel/asks/notify.ts";
+import { guestIdentityOf, guestPolicyHandlers } from "../../kernel/channels/points.ts";
 
 export const WINDOW_MS = DEFAULT_WINDOW_MINUTES * 60_000;
 export const MAX_ACTIVE = DEFAULT_ACTIVE;
@@ -153,9 +154,10 @@ async function yieldsToGroupQuestion(app: App, e: RuleEvent, key: string) {
   const { claimingSituation } = await import("./chat.ts");
   if (claimingSituation(app, e.chat.id)) return true;
   if (e.message.botWillAnswer === false) return false;
-  const { answersHumanGroupAsk } = await import("../../adapters/channels/lark/bot/lark-guest.ts");
-  const { larkUser } = await import("../../adapters/channels/lark/bot/lark-bots.ts");
-  return answersHumanGroupAsk(app, e.sender.kind === "owner" ? OWNER : larkUser(app, { open_id: e.sender.id }, e.bot));
+  const policy = guestPolicyHandlers().find(policy => policy.channel === "lark");
+  if (!policy) return false;
+  const userId = e.sender.kind === "owner" ? OWNER : guestIdentityOf("lark")?.userOf(app, e.sender.id, e.bot) ?? null;
+  return policy.answersGroupAsk(app, userId);
 }
 
 export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId: string) {
