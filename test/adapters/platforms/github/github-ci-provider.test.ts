@@ -119,6 +119,24 @@ describe("GitHub 的 CI 提供者", () => {
     expect(dropRunnerNoise(["a", "Post job cleanup.", "b"])).toEqual(["a", "Post job cleanup.", "b"]);
   });
 
+  it("测试早早报了失败、步骤很久之后才结束时，摘录里有那条失败的测试", () => {
+    const ok = (from: number, n: number) => Array.from({ length: n }, (_, i) => `ok ${from + i} - case ${from + i}`);
+    const failed = ["# Subtest: saving is counted once", "not ok 98 - saving is counted once", "  ---", "  location: 'tests/browser/save.test.mjs:284:1'",
+      "  error: |-", "    Expected values to be strictly equal:", "    0 !== 1", "  code: 'ERR_ASSERTION'", "  ..."];
+    const log = ["##[group]Run node --test tests/browser/*.test.mjs", "##[endgroup]", ...ok(1, 97), ...failed, ...ok(99, 150),
+      "# tests 248", "# pass 247", "# fail 1", "##[error]Process completed with exit code 1."].join("\n");
+    for (const out of [logExcerpt(log, 4000), cutLog(log, 12000)]) {
+      expect(out).toContain("not ok 98 - saving is counted once");
+      expect(out).toContain("tests/browser/save.test.mjs:284:1");
+      expect(out).toContain("0 !== 1");
+      expect(out).toContain("# fail 1");
+    }
+    expect(logExcerpt(log, 4000).length).toBeLessThanOrEqual(4000);
+    // A failure already inside the part around the error is not repeated.
+    const near = ["##[group]Run tests", ...failed, "##[error]Process completed with exit code 1."].join("\n");
+    expect(logExcerpt(near, 4000).match(/not ok 98/g)).toHaveLength(1);
+  });
+
   it("运行器起不来、被取消、拉依赖的网络错误算 infra", async () => {
     const make = (conclusion: string, text: string) => github({
       runs: [run("build", "failure")],
