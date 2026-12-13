@@ -23,10 +23,12 @@ export type CredentialMethod = Omit<CredentialDef, "provides"> & {
 };
 const match = z.object({ subcommand: z.array(z.string().min(1)).min(1).optional(),
   args: z.array(z.string()).optional(), options: z.record(z.string(), z.union([z.string(), z.boolean()])).optional() }).strict();
+/** `credential`: the missing login is another credential of the same plugin (checked when a failure names it). */
+const otherLogin = z.string().regex(ID).optional();
 const outcome = z.union([
-  z.object({ json: z.string().startsWith("$."), equals: z.union([z.string(), z.number(), z.boolean(), z.null()]) }).strict(),
-  z.object({ json: z.string().startsWith("$."), present: z.literal(true) }).strict(),
-  z.object({ json: z.string().startsWith("$."), contains: z.string().min(4).max(200) }).strict(),
+  z.object({ json: z.string().startsWith("$."), equals: z.union([z.string(), z.number(), z.boolean(), z.null()]), credential: otherLogin }).strict(),
+  z.object({ json: z.string().startsWith("$."), present: z.literal(true), credential: otherLogin }).strict(),
+  z.object({ json: z.string().startsWith("$."), contains: z.string().min(4).max(200), credential: otherLogin }).strict(),
 ]);
 const providesSchema = z.object({
   backends: z.array(z.string().min(1).max(100)).max(32).default([]),
@@ -49,7 +51,7 @@ const providesSchema = z.object({
     resource: z.array(z.object({ match, key: z.string().min(1).max(1024) }).strict()).max(64).optional(),
     outcome: z.custom<NonNullable<CredentialCommand["outcome"]>>(v => typeof v === "function").optional(),
     outcomes: z.object({ unauthenticated: z.array(outcome).optional(), expired: z.array(outcome).optional(),
-      denied: z.array(outcome).optional(), applyUrl: z.union([z.string().startsWith("$."), z.array(z.string().startsWith("$.")).min(1).max(8)]).optional() }).strict().optional(),
+      denied: z.array(outcome.refine(o => !o.credential, "只有 unauthenticated 和 expired 可以指向另一个凭据")).optional(), applyUrl: z.union([z.string().startsWith("$."), z.array(z.string().startsWith("$.")).min(1).max(8)]).optional() }).strict().optional(),
   }).strict()).max(128).default([]),
 }).strict();
 /** A command's login state, folders and files: what is masked, mounted and cleared as its login. */
