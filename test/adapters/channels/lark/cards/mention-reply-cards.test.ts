@@ -324,4 +324,17 @@ describe("还是继续拟改成提问", () => {
     expect(patched[0].content).not.toContain("keep-drafting");
     expect(one(app.db, "select status from card_interactions where id = ?", rest.id)).toEqual({ status: "done" });
   });
+
+  it("飞书模块关着时网页上答：不照常拟回复，提问还开着，卡不改", async () => {
+    const app = setup({ group: "draft" });
+    const { rest } = await rested(app);
+    setDisabledModules(["lark"]);
+    sent.length = 0;
+    await expect(answerAsk(app, rest.askId, { choice: 0, by: "owner" })).rejects.toThrow(/没有配置飞书机器人/);
+    expect(replyRest(app, "lark", "group")).toBeTruthy();
+    expect(getAsk(app, rest.askId).status).toBe("pending");
+    expect(one(app.db, "select status from card_interactions where id = ?", rest.id)).toEqual({ status: "open" });
+    expect(sent).toHaveLength(0);
+    expect(one(app.db, "select count(*) n from audit_events where action = 'mention-reply.rest-end'")).toEqual({ n: 0 });
+  });
 });
