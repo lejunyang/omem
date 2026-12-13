@@ -6,7 +6,7 @@ import { sessionOthersSchema, type SessionOthers } from "../../../core/config.ts
 import { all, one } from "../../../core/db.ts";
 import { accessibleSpaces, getUser, OWNER, personalSpaceId, updateUser, userName } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
-import { guestSpaces } from "../../../adapters/channels/lark/bot/lark-guest.ts";
+import { guestPolicyHandlers } from "../../channels/points.ts";
 import { personOfMessage } from "./person-sessions.ts";
 import { runUser, type Run } from "../run/runs.ts";
 import { findThread, guestSender, messagesById } from "./threads.ts";
@@ -48,7 +48,7 @@ export function othersForTurn(app: App, work: Run) {
 /** A transferred message keeps its speaker and authority. The work run keeps its own permissions. */
 export function othersNote(app: App, work: Run, sender: string, mode: Exclude<SessionOthers, "separate">, meta: Record<string, unknown>) {
   const thread = work.kind === "ask" && work.lane ? findThread(app, work.lane) : undefined;
-  const speaking = sender.startsWith("guest:") ? guestSpaces(app, thread?.spaceId ?? work.spaceId ?? undefined) : accessibleSpaces(app, sender);
+  const speaking = sender.startsWith("guest:") ? (guestPolicyHandlers().find(h => h.channel === "lark")?.spaces(app, thread?.spaceId ?? work.spaceId ?? undefined) ?? []) : accessibleSpaces(app, sender);
   const scope = one<{ scope: string | null }>(app.db, "select scope from runs where id=?", work.id)?.scope;
   const relevant = scope ? JSON.parse(scope) as string[] : all<{ id: string }>(app.db, "select id from spaces order by id").map(s => s.id);
   const author = turnPerson(app, work);
