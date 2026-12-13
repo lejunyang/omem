@@ -1,4 +1,5 @@
 import "./module-code.ts";
+import "../kernel/proposals/tools.ts";
 import { registerProfileChangeTools } from "../loops/improve/tools/proposals.ts";
 import { registerLearningTools, registerLearningProgress } from "../loops/learn/tools/index.ts";
 import { registerSuperviseReportTool, registerLongTaskTools } from "../loops/supervise/tools/long-tasks.ts";
