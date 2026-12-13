@@ -7,6 +7,7 @@ import { __testHandlers, getRun } from "../../../../src/kernel/agent/run/runs.ts
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
+import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { addMaterials } from "../../../../src/context/items/work/materials.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
 import { appendToSource } from "../../../../src/context/sources/store.ts";
@@ -23,6 +24,7 @@ afterEach(async () => {
   setLarkClient(null);
   onLarkSent(null);
   vi.restoreAllMocks();
+  syncModules({ modules: { disabled: [] } });
   await new Promise(setImmediate);
   for (const app of apps.splice(0)) { app.db.close(); await rm(app.home, { recursive: true, force: true }); }
 });
@@ -72,6 +74,16 @@ it("把草稿发到群里：经实例发出的飞书请求和投递回执与原�
 it("机器人没有实例时，批准草稿报的错和原来 deliverLark 没连上时相同", async () => {
   const { app, card, create, choice } = await blockedCard(false);
   setLarkClient(null);
+  const before = await deliverLark({ chatId, runId: card.runId, bot: "main" }, { text: draft }).then(() => null, (e: Error & { status?: number }) => ({ message: e.message, status: e.status }));
+  await expect(answerAsk(app, card.id, { by: "owner", choice })).rejects.toMatchObject(before!);
+  expect(before).toEqual({ message: "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务", status: 503 });
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("开着飞书时出的卡，关掉飞书后再批准草稿：报的错和原来 deliverLark 没连上时相同", async () => {
+  const { app, card, create, choice } = await blockedCard(false);
+  setLarkClient(null);
+  syncModules({ modules: { disabled: ["lark"] } });
   const before = await deliverLark({ chatId, runId: card.runId, bot: "main" }, { text: draft }).then(() => null, (e: Error & { status?: number }) => ({ message: e.message, status: e.status }));
   await expect(answerAsk(app, card.id, { by: "owner", choice })).rejects.toMatchObject(before!);
   expect(before).toEqual({ message: "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务", status: 503 });

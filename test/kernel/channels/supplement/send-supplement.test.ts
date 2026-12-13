@@ -50,9 +50,11 @@ it("飞书没有实例时，必须送到的发送抛 sendLark 在机器人没连
   await expect(deliverTo(app, { channel: "lark:helper", chatId: "oc_demo", kind: "group" }, "你好")).rejects.toMatchObject({ message: "飞书机器人 helper 未连接", status: 503 });
 });
 
-it("飞书模块关着时，必须送到的发送抛通用的未连接错误，不是未处理的异常类型", async () => {
+it("飞书模块关着时，必须送到的发送仍报飞书没连上的那句和 503；没有登记说法的渠道报通用的未连接", async () => {
   const app = open({ modules: { disabled: ["lark"] } });
-  await expect(deliverTo(app, { channel: "lark", chatId: "oc_demo", kind: "group" }, "你好")).rejects.toThrow("渠道 lark 未连接");
+  await expect(deliverTo(app, { channel: "lark", chatId: "oc_demo", kind: "group" }, "你好"))
+    .rejects.toMatchObject({ message: "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务", status: 503 });
+  await expect(deliverTo(app, { channel: "demo", chatId: "c1", kind: "group" }, "你好")).rejects.toThrow("渠道 demo 未连接");
 });
 
 it("Telegram 收到带 plain 的发送照常发文本", async () => {
