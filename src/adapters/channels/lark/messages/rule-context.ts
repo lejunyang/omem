@@ -1,26 +1,25 @@
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { messageSourceSpaces } from "../../../../kernel/identity/capture-space.ts";
-import type { Said } from "../../../../loops/rules/context.ts";
-import type { RuleEvent } from "../../../../loops/rules/types.ts";
+import type { ChannelEvent } from "../../../../kernel/channels/events.ts";
 import { larkCli } from "../lark-cli.ts";
 import { capturedRuleMessage, fetchMessages, ownerOpenId } from "../lark-personal.ts";
 import { flattenReplies, isApp, mentionIds, messageText, parentOf, timeMs, type LarkMessage } from "./lark-messages.ts";
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "+00:00");
 
-function said(app: App, m: LarkMessage, owner: string | undefined, topicId: string | null): Said {
+function said(app: App, m: LarkMessage, owner: string | undefined, topicId: string | null) {
   const ownApp = app.config.lark.appId;
   return {
     id: m.message_id, at: timeMs(m.create_time),
     who: ownApp && m.sender?.id === ownApp ? "omem 机器人" : (m.sender?.name ?? "?"),
-    kind: owner && m.sender?.id === owner ? "owner" : isApp(m) ? "bot" : "user",
+    kind: owner && m.sender?.id === owner ? "owner" as const : isApp(m) ? "bot" as const : "user" as const,
     text: messageText(m), parentId: parentOf(m) || null, topicId: m.thread_id ?? topicId,
   };
 }
 
 /** 只读讨论列表；合并存储和参与判断由规则环节完成。 */
-export async function fromCli(app: App, chatId: string, topicId: string | null, sinceMs: number): Promise<Said[]> {
+export async function fromCli(app: App, chatId: string, topicId: string | null, sinceMs: number) {
   const args = topicId
     ? ["im", "+threads-messages-list", "--thread", topicId, "--order", "desc"]
     : ["im", "+chat-messages-list", "--chat-id", chatId, "--order", "desc", "--start", iso(sinceMs), "--end", iso(Date.now() + 60_000)];
@@ -32,10 +31,10 @@ export async function fromCli(app: App, chatId: string, topicId: string | null, 
 }
 
 /** 保留分页时的来源快照，避免事件转换补入材料后改变原来源空间。 */
-export async function search(app: App, queries: string[], start: number, end: number): Promise<RuleEvent[]> {
+export async function search(app: App, queries: string[], start: number, end: number): Promise<ChannelEvent[]> {
   const owner = await ownerOpenId();
   if (!owner) return [];
-  const events: RuleEvent[] = [];
+  const events: ChannelEvent[] = [];
   const origins = new Map<string, string[] | undefined>();
   const collect = async (args: string[], kind: "group" | "p2p") => {
     const candidate = (m: LarkMessage) => m.chat_id && m.msg_type !== "system" && m.sender?.id !== owner;
@@ -71,7 +70,7 @@ async function eventOf(app: App, m: LarkMessage, kind: "group" | "p2p", owner: s
 }
 
 /** 等待步骤的一页只读消息，时间和文本匹配由规则环节完成。 */
-export async function waitMessages(app: App, chatId: string, sinceMs: number, endMs: number): Promise<Said[]> {
+export async function waitMessages(app: App, chatId: string, sinceMs: number, endMs: number) {
   const owner = await ownerOpenId();
   const messages = await fetchMessages(["+chat-messages-list", "--chat-id", chatId, "--order", "asc"], sinceMs, endMs, { pages: 1 });
   return messages.filter(m => m.msg_type !== "system").map(m => ({ ...said(app, m, owner, null), who: m.sender?.name ?? "?" }));

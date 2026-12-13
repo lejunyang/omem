@@ -1,9 +1,9 @@
-import { registerRuleContext } from "../../../../loops/rules/channel-points.ts";
+import { extend } from "../../../../kernel/modules/extension-points.ts";
 import { asLarkUser } from "../auth/lark-user.ts";
 import { ownerOpenId } from "../lark-personal.ts";
 import { fromCli, search, waitMessages } from "../messages/rule-context.ts";
 
-registerRuleContext("lark", {
+extend("lark", "ruleContext", {
   id: "lark", label: "飞书",
   discussion: (app, identity, chatId, topicId, sinceMs) => asLarkUser(app, identity.loginUserId, () => fromCli(app, chatId, topicId, sinceMs)),
   searchAvailable: (app, identity) => asLarkUser(app, identity.loginUserId, async () => !!await ownerOpenId()),
