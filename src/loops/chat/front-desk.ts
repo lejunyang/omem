@@ -1,7 +1,7 @@
 import { PAIR_LABELS } from "./pair/pair-labels.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { relatedSpaces, findSpace, spaceFamily, createSpace } from "../../core/spaces.ts";
+import { relatedSpaces, findSpace, createSpace } from "../../core/spaces.ts";
 import { nameForOthers, OWNER, scopeFor, turnSpaceFor, userName } from "../../core/users.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
@@ -349,16 +349,10 @@ export async function runFrontDesk(ctx: RunContext) {
   return { answer, messageId };
 }
 
-// With no channel handler, keep the unconfigured channel's business spaces and empty placeholder.
+// Guests come in through a channel, and what they may read is that channel's policy. With none registered
+// (its module is off) a guest reads nothing: the run stands in the empty space.
 function guestSpaces(app: App, groupSpace: string) {
-  const policy = guestPolicyHandlers().find(h => h.channel === "lark");
-  if (policy) return policy.spaces(app, groupSpace);
-  const out: string[] = [];
-  const group = findSpace(app, groupSpace);
-  const add = (id: string) => { for (const s of spaceFamily(app, id)) if (!out.includes(s)) out.push(s); };
-  if (group && group.kind !== "personal") add(group.id);
-  for (const id of app.config.lark.guests.spaces) if (findSpace(app, id)) add(id);
-  return out;
+  return guestPolicyHandlers().find(h => h.channel === "lark")?.spaces(app, groupSpace) ?? [];
 }
 
 function emptyGuestSpace(app: App) {
