@@ -276,8 +276,11 @@ export const RESTART_RESUME_MS = 12 * 3600_000;
  * recent one on an ACP agent, the session it was in. The session is kept from cleanup (ready -1,
  * its earlier state saved) until the run continues in it or ends (session-cleanup.ts).
  */
+/** How many times this process marked restarted runs (session-cleanup.ts rescans for them when it changes). */
+export const restartMarks = new WeakMap<App, number>();
 export function markRestarted(app: App) {
-  const cut = all<{ id: string; kind: string; started_at: string | null }>(app.db, "select id, kind, started_at from runs where status = 'running' and json_extract(input,'$.boardDevice.mode') is not 'remote'");
+  restartMarks.set(app, (restartMarks.get(app) ?? 0) + 1);
+  const cut =all<{ id: string; kind: string; started_at: string | null }>(app.db, "select id, kind, started_at from runs where status = 'running' and json_extract(input,'$.boardDevice.mode') is not 'remote'");
   const recent = new Date(Date.now() - RESTART_RESUME_MS).toISOString();
   for (const r of cut) {
     const writes = one<{ n: number }>(app.db, "select count(*) n from run_events where run_id = ? and type = 'tool-write'", r.id)!.n;

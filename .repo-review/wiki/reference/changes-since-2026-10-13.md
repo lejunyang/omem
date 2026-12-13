@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-14
 ---
 
+## 2026-12-14　每分钟的会话清理为什么让主线程卡半秒？交办里跑测试为什么一天两千多条 git 走到常驻服务？
+
+- **现象**：常驻服务器的错误日志每分钟一条“事件循环卡了 500–700 毫秒”，点名的是会话清理的 `json_extract(input,'$.restarted.sessionId')`，一天累计约 15 分钟。交办在沙箱里跑 omem 自己的测试时，测试从临时目录 `git fetch` / `git clone` 的命令全部经执行器在常驻服务上跑，12-13 一天 2443 条，每条都写运行事件和审计。
+- **原因**：`releaseRetainedSessions` 每分钟对整张 `runs` 表做 JSON 条件扫描（约 130 毫秒，结果几乎总是空的）；判断交办是否一周没有新运行时每个交办各扫一遍本周运行（约 30 毫秒一次，常有十来个）；找被替换的对话会话时对每条保留会话把 `conversations` 整表扫一遍（约 100 毫秒）。`remoteGit` 把所有 `fetch`、`clone`、`push` 都算远端，不看仓库是不是本机路径。
+- **改动**：重启标记只由 `markRestarted` 写，整表只在它之后和每小时找一次，其间只按 id 看上次还在跑的运行；本周运行每轮只扫一次，建成集合查；仍挂在对话上的会话先一次读出来再比对。常驻服务器数据上这一步从约 550 毫秒降到约 70 毫秒。`remoteGit` 在仓库参数是本机路径或 `file://`、命令里没有网络地址（含选项值里的）时算本地，远端名和网络地址照旧经执行器；这个函数会被沙箱的命令包装按源码嵌进去，所以用到的东西都写在函数里面。结构测试的夹具从仓库根目录改到系统临时目录，只读检出里不再报 `EROFS`。
+- **位置**：`src/kernel/agent/session/session-cleanup.ts`、`src/kernel/agent/run/runs.ts` 的 `restartMarks`、`src/kernel/agent/git/git-command.ts`；测试 `test/kernel/agent/sessions/session-cleanup.test.ts`、`test/kernel/agent/commands/command-executor.test.ts`、`test/structure/*.test.ts`、`test/kernel/db/dialect/sql-inventory.test.ts`。
+
 ## 2026-12-14　重启后任务还在跑，思考气泡为什么显示任务失败？
 
 - **现象**：一轮回答正在出思考气泡时 omem 重启。Agent 宿主把这一轮接了回来（“接回重启前仍在运行的……这一轮没有中断”），任务继续改文档，飞书里的气泡却已经显示任务失败，之后的过程也不再进气泡。
