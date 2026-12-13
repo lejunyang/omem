@@ -33,6 +33,10 @@ export type RuleContextChannel = {
   label: string;
   /** fromCli 的只读讨论列表；存储合并和参与判断仍由规则环节负责。 */
   discussion(app: App, identity: RuleChannelIdentity, chatId: string, topicId: string | null, sinceMs: number): Promise<Said[]>;
+  /** 没有个人登录时不推进快速规则的时间窗。 */
+  searchAvailable?(app: App, identity: RuleChannelIdentity): Promise<boolean>;
+  /** 等待步骤只读列消息；匹配、最新一条和超时仍由规则环节判断。 */
+  waitMessages?(app: App, identity: RuleChannelIdentity, chatId: string, sinceMs: number, endMs: number): Promise<Said[]>;
   /** 快速规则按词和时间窗搜索，返回已有规则事件结构。 */
   search(app: App, identity: RuleChannelIdentity, queries: string[], sinceMs: number, endMs: number): Promise<RuleEvent[]>;
 };
