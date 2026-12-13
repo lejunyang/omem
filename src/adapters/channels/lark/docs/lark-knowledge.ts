@@ -5,7 +5,7 @@ import { notify } from "../../../../kernel/asks/notify.ts";
 import { createSpace, findSpace, kindLabel, listSpaces, relatedSpaces } from "../../../../core/spaces.ts";
 import { HttpError, json, now, slugify } from "../../../../core/util.ts";
 import { runRole } from "../../../../kernel/agent/run/runner.ts";
-import { createRun, registerHandler } from "../../../../kernel/agent/run/runs.ts";
+import { createRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { hostAccount, isHostJob, requireHostJob } from "../../../../kernel/identity/space-jobs.ts";
 import { runSpaceLimit } from "../../../../kernel/identity/run-subjects.ts";
 import { setNodeLevel } from "../../../../context/sources/intake/attention.ts";
@@ -258,7 +258,8 @@ export function scoutAccount(app: App, runId: string) {
   return account;
 }
 
-registerHandler("kb-scout", async (ctx) => {
+/** The kb-scout run, declared by the lark module (module/data.ts). */
+export async function scoutRun(ctx: RunContext) {
   const { userId, spaceId } = scoutAccount(ctx.app, ctx.run.id);
   const ids = (ctx.run.input.kbIds as string[] | undefined) ?? [];
   const kbs = ids.map((id) => getKb(ctx.app, id)).filter((k): k is KnowledgeBase => !!k && !k.goneAt && (k.status === "new" || k.status === "later"));
@@ -276,7 +277,7 @@ registerHandler("kb-scout", async (ctx) => {
     for (const id of ids) run(ctx.app.db, "update wiki_spaces set scouted_at = ? where id = ?", at, id);
     if (!ctx.signal.aborted) scheduleScout(ctx.app, ctx.run.id);
   }
-});
+}
 
 const describeProposal = (app: App, kb: KnowledgeBase, p: KbProposal | null = kb.proposal) => {
   if (!p) return "";
