@@ -13,6 +13,7 @@ import { syncModules } from "../kernel/modules/host.ts";
 import "../app/module-code.ts";
 
 export type AppEvent =
+  | { type: "channel-events"; events: import("../kernel/channels/events.ts").ChannelEvent[] }
   | { type: "remote-grant-ended"; userId: string; sessionId: string; grantId: string; ended: "expired" | "revoked" | "closed" }
   | { type: "work"; workId: string }
   | { type: "network"; policyId: string }

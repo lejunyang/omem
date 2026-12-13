@@ -5,7 +5,7 @@ import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
-import { registerLarkWatchRoutes, registerRuleOptionsRoutes } from "./lark.ts";
+import { registerLarkWatchRoutes, registerRuleOptionsRoutes } from "./server.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerRuleRoutes(server: FastifyInstance, app: App) {

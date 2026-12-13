@@ -1,3 +1,5 @@
+import type { ChannelEvent } from "../../kernel/channels/events.ts";
+export type { ChannelEvent } from "../../kernel/channels/events.ts";
 import { COMMAND_TIMEOUT_SEC } from "../../core/util.ts";
 import { z } from "zod";
 
@@ -372,52 +374,10 @@ export type RuleInput = z.input<typeof ruleInputSchema>;
 export type Temporary = { expiresAt: string; once: boolean; setBy: { runId: string | null; agent: string; userId?: string }; setAt: string; watch: string };
 export type Rule = z.infer<typeof ruleInputSchema> & { id: string; origin?: { plugin: string; name: string; file: string } | { kind: "situation"; contextId: string; name: string; manual?: boolean; plugin?: never; file?: never } | null; createdAt: string; updatedAt: string; createdBy: string; hits: number; lastFiredAt: string | null; temporary: Temporary | null };
 
-/** What a rule sees of one event. Only filled what the source knows; `chat.bots` is read on demand. */
-export type RuleEvent = {
-  /** Dedupe key: one message (or chat, or schedule tick) is handled once per rule. */
-  key: string;
-  kind: "message" | "chat-new" | "schedule" | "meeting" | "doc" | "object" | "omem";
-  at: string;
-  chat?: { id: string; name: string; kind: "group" | "p2p"; event?: "updated" | "disbanded" | "member-added" };
-  sender?: { id?: string; name: string; email?: string | null; kind: "owner" | "user" | "bot" };
-  message?: {
-    id: string; text: string; type: string; mentionsOwner: boolean; mentionsBot: boolean; topicId?: string | null; cardTitle?: string | null;
-    /** Capture checked whether an @ is eligible for the addressed bot's direct reply path. */
-    botWillAnswer?: boolean;
-  };
-  /** Origin of incoming chat content, independent of the rule's execution space. */
-  sourceSpaces?: string[];
-  /** The meeting the owner joined. participantCount: null = unknown; omitted = count participants. invitedCount: null or omitted = unknown. */
-  meeting?: { id: string; no?: string; title: string; participants: string[]; participantCount?: number | null; invitedCount?: number | null; host?: string; calendarEventId?: string; chat?: { id: string; name: string }; startedBy?: string; ownerIn?: boolean };
-  /** A document that changed (lark-doc-events.ts): what changed, who changed it, who it @-mentions. */
-  doc?: { token: string; type: string; title: string; url: string; location?: string; space?: string; sourceId?: string };
-  change?: {
-    kind: "edit" | "comment" | "record" | "field";
-    text: string;
-    added?: string;
-    /** A spreadsheet's row (row 1 is the header) in a worksheet: each new or changed row is its own event. */
-    sheet?: string;
-    row?: number;
-    /** A multidimensional table's record: each record is its own event. */
-    recordId?: string;
-    tableId?: string;
-    action?: "added" | "edited" | "deleted";
-    editor?: string;
-    editorEmail?: string | null;
-    /** The editor's open_id as the bot sees them: what lark_send can @. */
-    editorId?: string;
-    mentions: string[];
-    mentionsOwner: boolean;
-    mentionsBot: boolean;
-    commentId?: string;
-    /** When the change was first heard (the burst may be handed on minutes later). */
-    heardAt?: string;
-    /**
-     * Everyone who made it is the owner (lark_write also writes as the owner, so a rule's own write-back
-     * is one); unset when who made it is unknown.
-     */
-    byOwner?: boolean;
-  };
+/** What a rule sees of an event, including its own non-channel triggers and action context. */
+export type RuleEvent = Omit<ChannelEvent, "kind" | "via"> & {
+  kind: ChannelEvent["kind"] | "schedule" | "object" | "omem";
+  via: ChannelEvent["via"] | "schedule" | "object" | "omem";
   /**
    * A plugin object linked to items changed state (src/loops/flows/plugins/objects.ts): only the items in
    * spaces the rules' owner can read; `space` is the first one's, where an agent reads.
@@ -425,10 +385,6 @@ export type RuleEvent = {
   object?: { id: string; kind: string; label: string; title: string; change?: "status" | "updated"; note?: string; from: string; fromLabel: string; to: string; toLabel: string; link: string; items: { id: string; title: string; space: string }[]; space: string };
   /** Something that happened inside omem (src/loops/rules/omem-events.ts). */
   omem?: OmemFacts;
-  /** Where it came from: the bot sees groups it is in in real time; the owner's capture sees every chat. */
-  via: "bot" | "capture" | "schedule" | "test" | "meeting" | "doc" | "object" | "omem";
-  /** The Feishu bot that saw it (via bot): "main" or one of lark.bots; its agent answers through it. */
-  bot?: string;
   /** The message a “wait for a message” step got (fast.ts); the actions after it use it as what to pass on. */
   awaited?: { chatId: string; chatName: string; id: string; text: string; sender: string; at: string };
 };
