@@ -236,6 +236,21 @@ it("领域校验没过：网页和卡片同样被拒，原提问、版本和名�
   } finally { off(); }
 });
 
+it("没选目标的草稿到期：记录收掉，不报错；主人的列表里不再有它，别的记录不受影响", async () => {
+  const app = setup();
+  const kept = await recordDiscovery(app, { kind: KIND, input: { text: "有目标的草稿", to: "proj-a" }, ownerId: "alice" });
+  const bare = await recordDiscovery(app, { kind: KIND, input: { text: "还没选目标", to: "proj-a" }, ownerId: "alice" });
+  // 宿主发现的候选可以先不带目标：主人提交时再选。
+  run(app.db, "update proposals set to_scope=null where kind=? and id=?", bare.ref.kind, bare.ref.id);
+  expect(readProposal(app.db, bare.ref)).toMatchObject({ state: "draft", to: null });
+  expect(sweepProposals(app, Date.now() + 30 * 86400_000)).toMatchObject({ folded: 2 });
+  expect(readProposal(app.db, bare.ref)).toBeUndefined();
+  expect(readProposal(app.db, kept.ref)!.state).toBe("expired");
+  expect((await listVisibleProposals(app, human("alice"), { limit: 10, state: "draft" })).entries).toEqual([]);
+  // 再清扫一遍没有东西可收。
+  expect(sweepProposals(app, Date.now() + 31 * 86400_000)).toMatchObject({ folded: 0 });
+});
+
 it("两人抢答：只有一个生效，另一个得到“已经处理过了”", async () => {
   const app = setup();
   const p = await submitProposal(app, human("alice"), { kind: KIND, input: { text: "口径", to: "proj-a" } });

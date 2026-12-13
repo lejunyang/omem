@@ -9,7 +9,7 @@ import { notify } from "../asks/notify.ts";
 import { decisionMakers } from "../identity/decisions.ts";
 import { findProposalKind, listProposalKinds } from "./registry.ts";
 import { compareProposals, decodeProposalCursor, encodeProposalCursor, insertProposal, listProposals,
-  ProposalConflictError, proposalFromRow, readProposal, updateProposalState, type ProposalRow } from "./repository.ts";
+  dropDraft, ProposalConflictError, proposalFromRow, readProposal, updateProposalState, type ProposalRow } from "./repository.ts";
 import { answerAction, answerChoice, askDeciders, askedProposal, canDecide, decidedProposalAsk, decidesFor, eligibleDeciders, HANDLED,
   notifyDeciders, openProposalAsk, PROPOSAL_ASK, toProposalAsk, type ProposalAsk } from "./asks.ts";
 import type { Level, Proposal, ProposalAction, ProposalCaller, ProposalDetail, ProposalEffect, ProposalKind, ProposalPage,
@@ -516,7 +516,8 @@ export function sweepProposals(app: App, at = Date.now()) {
     }
     for (const p of nextBatch(app, kind.id, "draft")) {
       if (!p.expiresAt || Date.parse(p.expiresAt) > at) continue;
-      updateProposalState(app.db, p.ref, p.version, { state: "expired" });
+      if (p.to) updateProposalState(app.db, p.ref, p.version, { state: "expired" });
+      else dropDraft(app.db, p.ref, p.version);
       counts.folded++;
     }
   }
