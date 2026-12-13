@@ -182,7 +182,8 @@ export function classifyFailure(command: CredentialCommand, output: string, fail
       const paths = [command.outcomes.applyUrl ?? []].flat();
       let applyUrl: string | null = null;
       for (const path of paths) if ((applyUrl = applicationUrl(field(json, path)))) break;
-      return { reason, applyUrl };
+      const credential = reason === "denied" ? undefined : command.outcomes[reason]!.find(p => matches(json!, p))!.credential;
+      return { reason, applyUrl, ...(credential && { credential }) };
     }
   }
   if (failed && json && genericDenial(json as Record<string, unknown>)) return { reason: "denied" as const, applyUrl: null };
@@ -220,7 +221,17 @@ export function takeOwnerLent(runId: string, args: string[]) {
 }
 
 /** Why a credential command failed, as the plugin (its outcome hook or declared outcomes) or the agent's report (report_command_trouble) say. */
-export type CommandTrouble = { reason: "denied" | "expired" | "unauthenticated"; applyUrl: string | null; resource?: string };
+export type CommandTrouble = { reason: "denied" | "expired" | "unauthenticated"; applyUrl: string | null; resource?: string; credential?: string };
+
+type Method = ReturnType<typeof credentialMethods>[number];
+/**
+ * The login a failure is about: the command's own credential, or another credential of the same plugin the
+ * outcome names (a tool's second sign-in for some features). An unknown id falls back to the command's own.
+ */
+export function troubleLogin(method: Method, trouble: { reason?: string; credential?: string }): Method {
+  if (!trouble.credential || (trouble.reason !== "unauthenticated" && trouble.reason !== "expired")) return method;
+  return credentialMethods().find(m => m.plugin === method.plugin && m.kind === `${m.plugin}:${trouble.credential}`) ?? method;
+}
 export { executedCommands, type ExecutedCommand } from "../commands/command-record.ts";
 
 /**
@@ -237,7 +248,8 @@ export async function pluginOutcome(app: App, entry: NonNullable<ReturnType<type
   const described = description === undefined ? await describeCall(app, entry, input) : description;
   const verdict = await credentialOutcomeCall(app, method, command.outcome, describedCall(input, described));
   if (!verdict || method.signal.aborted) return null;
-  return { ...verdict, applyUrl: verdict.reason === "denied" ? applicationUrl(verdict.applyUrl) : null };
+  return { ...verdict, applyUrl: verdict.reason === "denied" ? applicationUrl(verdict.applyUrl) : null,
+    credential: verdict.reason === "expired" || verdict.reason === "unauthenticated" ? verdict.credential : undefined };
 }
 
 /**
@@ -246,7 +258,9 @@ export async function pluginOutcome(app: App, entry: NonNullable<ReturnType<type
  * plugin had said so (the plugin's hook was asked about the report first); the execution itself was recorded when it ended.
  */
 export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema>, remind = true, onBehalf = false,
-  verdict?: CommandTrouble): Promise<{ reason?: OutcomeReason; applyUrl?: string | null; notice?: string; why?: string; unrecognized?: boolean }> {
+  verdict?: CommandTrouble): Promise<{ reason?: OutcomeReason; applyUrl?: string | null; notice?: string; why?: string; unrecognized?: boolean;
+    /** The login the failure is about when it is not the command's own credential (troubleLogin). */
+    login?: Method }> {
   const entry = credentialCommand(req.command, req.args);
   if (!entry) return {};
   const { method, command } = entry;
@@ -273,7 +287,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     commandSucceeded(app, seen, (holder) => !["expired", "missing"].includes(credentialHold(app, holder, method.kind).state));
     return {};
   }
-  const result: { reason: OutcomeReason; applyUrl: string | null; why?: string } = verdict ?? (hook && hook.reason !== "ok" ? { reason: hook.reason, applyUrl: hook.applyUrl, why: hook.why }
+  const result: { reason: OutcomeReason; applyUrl: string | null; why?: string; credential?: string } = verdict ?? (hook && hook.reason !== "ok" ? { reason: hook.reason, applyUrl: hook.applyUrl, why: hook.why, credential: hook.credential }
     : learned ? { reason: learned.kind, applyUrl: learned.applyUrl, why: learned.why } : classifyFailure(command, req.output, true));
   if (!verdict) {
     record(result.reason);
@@ -287,11 +301,14 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     return { ...result, ...(!hook && { unrecognized: true }), ...(hint && { notice: hint }) };
   }
   let notice: string | undefined;
+  const login = troubleLogin(method, result);
+  const { credential: _, ...shown } = result;
   if (result.reason === "expired" || result.reason === "unauthenticated") {
+    const method = login;
     // A conversation is stuck on it: omem starts the login now (the card carries the official link)
     // and the conversation goes on once it works (credential-wait.ts). Otherwise only a reminder.
     const requester = runBeneficiary(app, runId);
-    if (alreadyResumed(app, user, method.kind, runId, requester)) return { ...result,
+    if (alreadyResumed(app, user, method.kind, runId, requester)) return { ...shown, ...(login !== entry.method && { login }),
       notice: `${method.name}恢复后，命令仍报未认证。这项请求已停止自动续跑；请核对命令实际使用的登录环境。` };
     const renews = renewableLogin(user, method, credentialHold(app, user, method.kind));
     // Only one's own login (or the owner's): a lender is not asked to log in because a borrower's command failed.
@@ -317,5 +334,6 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     }
   }
   const said = [learned?.notice, notice].filter(Boolean).join(" ");
-  return said ? { ...result, notice: said } : result;
+  const out = { ...shown, ...(login !== method && { login }) };
+  return said ? { ...out, notice: said } : out;
 }
