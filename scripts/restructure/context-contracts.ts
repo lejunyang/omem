@@ -511,9 +511,9 @@ export async function repositoryInput(directory = root): Promise<Input> {
     const raw = readFileSync(absolute, "utf8").replace(/\r\n/g, "\n");
     const match = /^---\n([\s\S]*?)\n---\n/.exec(raw);
     const meta = (match ? YAML.parse(match[1]) : {}) as { tools?: string[] };
-    // 与 prepareRun 一样补非访客技能；CORE_TOOLS 只影响直接展示，不向角色授出全部工具。
+    // 与 prepareRun 一样补非访客技能和审批等待；CORE_TOOLS 只影响直接展示，不向角色授出全部工具。
     const tools = [...(meta.tools ?? [])];
-    if (!["guest", "gatekeeper"].includes(name)) tools.push("list_skills", "read_skill");
+    if (!["guest", "gatekeeper"].includes(name)) tools.push("list_skills", "read_skill", "wait_answer");
     if (name === "assistant") tools.push("ask_user", "suggest_next", "withdraw_ask", "write_file");
     return { name, file: normalized(absolute).slice(normalized(directory).length + 1), tools, line: raw.split("\n").findIndex(line => /^tools:/.test(line)) + 1 };
   });
