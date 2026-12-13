@@ -161,7 +161,7 @@ export function listAsks(app: App, opts: { status?: Ask["status"]; conversationI
 }
 
 /** Channels that show asks (the Feishu bot registers one); `closed` updates what was shown once it is settled. */
-type Sink = { show(app: App, ask: Ask): Promise<boolean>; closed?(app: App, ask: Ask): Promise<void>; revised?(app: App, ask: Ask): Promise<void> };
+type Sink = { show(app: App, ask: Ask): Promise<boolean>; closed?(app: App, ask: Ask): Promise<void>; revised?(app: App, ask: Ask): Promise<void>; suggestionFallbackMs?(app: App, channel: string): number | undefined };
 const sinks: Sink[] = [];
 export function addAskSink(s: Sink) {
   sinks.push(s); let on = true; return () => { if (on) sinks.splice(sinks.indexOf(s), 1); on = false; };
@@ -735,10 +735,10 @@ export const LARK_SUGGESTION_FALLBACK_MS = 60_000;
 export async function settleAsks(app: App, runId: string) {
   for (const r of all<Row>(app.db, "select * from asks where run_id = ? and kind != 'suggestion' and status = 'answered' and consumed = 0 and json_extract(context,'$.codeQuestionWorkId') is null", runId)) await deliverAnswer(app, toAsk(r));
   const channel = one<{ channel: string }>(app.db, "select c.channel from conversations c join runs r on c.id = json_extract(r.input, '$.conversationId') where r.id = ?", runId)?.channel;
-  // Feishu shows them once the reply is posted (a short timer could overtake a slow send); the long
-  // one only catches a reply that never went out, so its buttons and confirmations are not lost.
-  const lark = channel === "lark" || !!channel?.startsWith("lark:");
-  const t = setTimeout(() => void showSuggestions(app, runId).catch(() => {}), lark ? LARK_SUGGESTION_FALLBACK_MS : 4000);
+  // The instance declares how long its reply can take; during migration its old outlet can declare it.
+  const fallbackMs = channel ? (await import("../channels/registry.ts")).channelOf(app, channel)?.suggestionFallbackMs
+    ?? sinks.map(s => s.suggestionFallbackMs?.(app, channel)).find(ms => ms != null) : undefined;
+  const t = setTimeout(() => void showSuggestions(app, runId).catch(() => {}), fallbackMs ?? 4000);
   t.unref();
 }
 

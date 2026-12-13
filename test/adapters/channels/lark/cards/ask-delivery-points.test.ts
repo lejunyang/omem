@@ -4,14 +4,100 @@ import { askRenderers } from "../../../../../src/adapters/channels/lark/cards/re
 import { larkChannelInstance } from "../../../../../src/adapters/channels/lark/channel/instance.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { addMessage, createThread } from "../../../../../src/kernel/agent/session/threads.ts";
-import { addAskSink, askText, createAsk, getAsk, releaseAsk } from "../../../../../src/kernel/asks/asks.ts";
+import { addAskSink, askText, createAsk, getAsk, LARK_SUGGESTION_FALLBACK_MS, releaseAsk, settleAsks, showSuggestions } from "../../../../../src/kernel/asks/asks.ts";
 import type { ChannelInstance, ChatAddress } from "../../../../../src/kernel/channels/contract.ts";
 import { registerChannel } from "../../../../../src/kernel/channels/registry.ts";
 import { registerThreadSender } from "../../../../../src/kernel/agent/session/inbox.ts";
 import { registerPluginChannel } from "../../../../../src/kernel/modules/plugins/catalog/channels.ts";
 import type { LoadedPlugin } from "../../../../../src/kernel/modules/plugins/registry.ts";
-import { all } from "../../../../../src/core/db.ts";
+import { all, run } from "../../../../../src/core/db.ts";
 import { testApp } from "../../../../helpers.ts";
+
+describe("建议回退声明", () => {
+  const app = testApp();
+  const show = vi.fn(async () => true);
+  const undo: (() => void)[] = [];
+  let removeSink: () => void;
+  beforeAll(() => {
+    // Keep the run's real settle/show path; the channel's ask outlet is a stub.
+    removeSink = addAskSink({ show });
+    registerLarkAsks(app, () => "ou_owner");
+  });
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+  afterEach(() => {
+    vi.clearAllTimers(); vi.useRealTimers(); show.mockClear();
+    for (const u of undo.splice(0).reverse()) u();
+  });
+  afterAll(() => { removeSink(); app.db.close(); });
+  const instance = (id: string): ChannelInstance => ({
+    id, provider: "example", label: "示例渠道", maxLength: 4000, caps: {}, notice: false,
+    direct: () => null, send: vi.fn(async () => null),
+  });
+  const suggestion = (a: ReturnType<typeof testApp>, channel: string | null) => {
+    const thread = channel ? createThread(a, { userId: "owner", channel, key: "example-room", spaceId: "personal" }) : null;
+    const runId = `run_${crypto.randomUUID()}`;
+    run(a.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "agent", "personal", "done", "项目 A", JSON.stringify({ conversationId: thread?.id }), new Date().toISOString());
+    return createAsk(a, { userId: "owner", runId, kind: "suggestion", question: "继续项目 A？", options: [{ label: "继续" }] });
+  };
+  const expectFallback = async (a: ReturnType<typeof testApp>, channel: string | null, ms: number) => {
+    const ask = suggestion(a, channel);
+    await settleAsks(a, ask.runId!);
+    await vi.advanceTimersByTimeAsync(ms > 0 ? ms - 1 : 0);
+    if (ms > 0) {
+      expect(show).not.toHaveBeenCalled();
+      expect(getAsk(a, ask.id).shownAt).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(show).toHaveBeenCalledExactlyOnceWith(a, expect.objectContaining({ id: ask.id }));
+    expect(getAsk(a, ask.id).shownAt).not.toBeNull();
+  };
+
+  it("主飞书保留 60 秒回退", async () => {
+    undo.push(registerChannel(app, larkChannelInstance(app, "main")));
+    await expectFallback(app, "lark", LARK_SUGGESTION_FALLBACK_MS);
+  });
+  it("旧出口登记后才注册的额外飞书保留 60 秒回退", async () => {
+    undo.push(registerChannel(app, larkChannelInstance(app, "example-extra")));
+    await expectFallback(app, "lark:example-extra", LARK_SUGGESTION_FALLBACK_MS);
+  });
+  it.each(["example-chat", "web", null])("%s 没有声明时回退为 4 秒", async channel => {
+    if (channel === "example-chat") undo.push(registerChannel(app, instance(channel)));
+    await expectFallback(app, channel, 4000);
+  });
+  it.each([1500, 0])("实例显式声明 %i 毫秒优先于旧飞书出口", async ms => {
+    const inst = larkChannelInstance(app, "main");
+    inst.suggestionFallbackMs = ms;
+    undo.push(registerChannel(app, inst));
+    await expectFallback(app, inst.id, ms);
+  });
+  it("非飞书的实例声明同样生效", async () => {
+    const inst = instance("example-declared");
+    inst.suggestionFallbackMs = 2500;
+    undo.push(registerChannel(app, inst));
+    await expectFallback(app, inst.id, 2500);
+  });
+  it.each([1700, 0])("未登记实例也可使用旧出口的 %i 毫秒声明", async ms => {
+    undo.push(addAskSink({ show: async () => false,
+      suggestionFallbackMs: (a, channel) => a === app && channel === "example-legacy" ? ms : undefined,
+    }));
+    await expectFallback(app, "example-legacy", ms);
+  });
+  it("不同 app 不串用飞书旧出口声明", async () => {
+    const other = testApp();
+    try {
+      undo.push(registerChannel(other, larkChannelInstance(other, "main")));
+      await expectFallback(other, "lark", 4000);
+    } finally { other.db.close(); }
+  });
+  it("回复已投递时立即展示，回退计时不重复展示", async () => {
+    const ask = suggestion(app, "lark");
+    await settleAsks(app, ask.runId!);
+    await showSuggestions(app, ask.runId!);
+    expect(show).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(LARK_SUGGESTION_FALLBACK_MS);
+    expect(show).toHaveBeenCalledOnce();
+  });
+});
 
 describe("提问投递和飞书渲染表", () => {
   const app = testApp();
