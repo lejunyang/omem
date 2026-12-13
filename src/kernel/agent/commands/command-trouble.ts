@@ -26,6 +26,7 @@ import { OWNER } from "../../../core/users.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { createAsk, registerAskHandler } from "../../asks/asks.ts";
 import { commandLine } from "./command-gate.ts";
+import { loginTroubleHandlers } from "./channel-points.ts";
 import { shownArgv } from "./command-args.ts";
 import { baseName, executedCommands, failureHint, rememberExecuted, type ExecutedCommand } from "./command-record.ts";
 import { borrowedAiLogin, commandWords, credentialCommand, reportable } from "../credentials/credential-outcome.ts";
@@ -148,7 +149,7 @@ async function hostLogin(ctx: ToolContext, runId: string, a: TroubleReport & { k
   const out: string[] = [];
   if (reason !== "denied" && program === "lark-cli" && last.holder === OWNER) {
     // omem's own Feishu reads use the same login: ask for it again as they do (lark-auth.ts watchOwnerLogin).
-    const done = (await import("../../../adapters/channels/lark/lark-cli.ts")).ownerLoginGone();
+    const done = loginTroubleHandlers().find(handler => handler.command === program)?.loginGone(app, last.holder);
     if (done) return [`已按 lark-cli ${KIND_TEXT[reason]}处理：${done}`, dropped].filter(Boolean).join("\n");
   }
   if (reason === "denied") {
