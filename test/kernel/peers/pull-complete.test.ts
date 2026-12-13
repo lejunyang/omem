@@ -106,7 +106,6 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       "text_index_state",
       // Each database owns its structure versions; they never travel as business data.
       "omem_module_versions",
-      "proposals",
       ...modules().flatMap(m => m.pull?.device ?? [])]);
     const covered = new Set(["spaces", "sources", "lark_people", ...pullTables.map((t) => t.name)]);
     const tables = all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%_fts%' and name not like 'memory_fts%'");
