@@ -1,4 +1,4 @@
-import { enabledModules } from "../../kernel/modules/host.ts";
+import { disabledModuleIds, enabledModules } from "../../kernel/modules/host.ts";
 import { modulePublicRoutes, routeKey } from "../../kernel/identity/routes.ts";
 import { stopNetworkPolicies } from "../../kernel/agent/egress/network-policy.ts";
 import { existsSync } from "node:fs";
@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import fastifyCompress from "@fastify/compress";
-import Fastify, { type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { attachPluginStreams, registerHookRoutes, registerPluginRoutes } from "../../kernel/modules/plugins/http.ts";
 import { detachIdeWeb } from "../../adapters/remote/ide/ide-web.ts";
@@ -53,7 +53,6 @@ import { registerSourceAttentionRoutes } from "../../context/sources/http/attent
 import { registerDigestJobRoutes } from "../../context/memory/http/digest.ts";
 import { registerAgentLoadRoutes } from "../../kernel/agent/http/load.ts";
 import { registerSourceReadRoutes } from "../../context/sources/http/read.ts";
-import { registerLarkMessageRoutes, registerLarkFolderRoutes, registerLarkRoutes, registerLarkKnowledgeRoutes } from "./lark.ts";
 import { registerSourceImportRoutes } from "../../context/sources/http/import.ts";
 import { registerStoredFileRoutes } from "../../kernel/http/files.ts";
 import { registerSearchRoutes } from "./search.ts";
@@ -82,6 +81,17 @@ import { registerInsightRoutes } from "./insights.ts";
 import { registerSearchProviderRoutes } from "../../context/search/http/providers.ts";
 import { registerSettingsRoutes } from "./settings.ts";
 import { authOf, who } from "../../kernel/http/request.ts";
+
+// Old route registrars in rules.ts enter the same module boot queue as startServer.
+const moduleRouteServers = new WeakSet<FastifyInstance>();
+function registerModuleRoutes(server: FastifyInstance, app: App) {
+  if (moduleRouteServers.has(server)) return;
+  moduleRouteServers.add(server);
+  server.after(async () => {
+    for (const m of enabledModules()) await m.routes?.register(server, app, who);
+  });
+}
+export { registerModuleRoutes as registerLarkWatchRoutes, registerModuleRoutes as registerRuleOptionsRoutes };
 
 /** GET /api/share/<token>: exactly this, no query, no other path under it. */
 const SHARE_ROUTE = /^\/api\/share\/[A-Za-z0-9_-]{43}$/;
@@ -168,6 +178,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.decorateRequest("userId", null);
   server.addHook("onRequest", async (req, reply) => {
     const route = req.routeOptions.url;
+    const path = req.url.split("?")[0];
+    if (disabledModuleIds().some(id => path.startsWith(`/api/${id}/`))) throw new HttpError(404, "模块已关闭");
     mark(`${req.method} ${route ?? req.url.split("?")[0]}`);
     if (route === RUN_GIT_ROUTE) return; // Run credentials only, including Basic; never a login session.
     if (route?.startsWith("/api/hooks/")) return;
@@ -232,7 +244,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerDigestJobRoutes(server, app);
   registerAgentLoadRoutes(server, app);
   registerSourceReadRoutes(server, app);
-  registerLarkMessageRoutes(server, app);
   registerSourceImportRoutes(server, app);
   registerStoredFileRoutes(server, app);
   registerSearchRoutes(server, app);
@@ -284,13 +295,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerAskRoutes(server, app);
   registerNotificationRoutes(server, app);
   registerArchiveRuleRoutes(server, app);
-  registerLarkFolderRoutes(server, app);
   registerArchiveRoutes(server, app);
   registerRuleRoutes(server, app);
   registerHomeRoutes(server, app);
-  registerLarkRoutes(server, app);
   await registerEvaluationRoutes(server, app);
-  registerLarkKnowledgeRoutes(server, app);
   registerAgentCatalogRoutes(server, app);
   registerSystemRoutes(server, app);
   await registerPeerRoutes(server, app);
@@ -319,7 +327,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     });
   }
 
-  for (const m of enabledModules()) await m.routes?.register(server, app, who);
+  registerModuleRoutes(server, app);
 
   const configured = opts.host ?? app.config.host;
   // "localhost" can resolve to ::1 only; listen on 127.0.0.1 so local clients always reach it.

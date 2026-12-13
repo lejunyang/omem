@@ -11,7 +11,6 @@ import { cliRuntime } from "./app/cli/runtime.ts";
 import { webCommand, serviceCommands, cloudToolsCommand } from "./app/cli/service.ts";
 import { peerCommands } from "./kernel/peers/cli/peers.ts";
 import { doubaoCommands } from "./adapters/backends/doubao/cli/doubao.ts";
-import { larkCommands } from "./app/cli/lark.ts";
 import { sourceCommands, syncCommand, importV1Command } from "./app/cli/sources.ts";
 import { pluginCommands } from "./kernel/modules/cli/plugins.ts";
 import { userCommands } from "./kernel/identity/cli/users.ts";
@@ -50,7 +49,6 @@ serviceCommands(program, runtime);
 peerCommands(program, open, runtime.runningServer);
 cloudToolsCommand(program, runtime);
 doubaoCommands(program, open);
-larkCommands(program, runtime);
 // Register space share with the user commands, on the same space subtree.
 const space = sourceCommands(program, runtime);
 pluginCommands(program, open);

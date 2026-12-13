@@ -3,7 +3,7 @@ import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { resolveIdentity, userName, OWNER, getUser } from "../../../../core/users.ts";
 import { HttpError, json, now, truncate } from "../../../../core/util.ts";
-import type { RuleEvent } from "../../../../loops/rules/types.ts";
+import { emitChannelEvents, type ChannelEvent } from "../../../../kernel/channels/events.ts";
 import { SNAPSHOT_MAX, type SheetsCopy, keepSheetCopy, rowChanges, lineDiff, mentionsIn } from "../doc-events/sheets.ts";
 import { botCall, type RecordChange, fieldSchemas, recordText } from "../doc-events/records.ts";
 
@@ -352,15 +352,15 @@ function addRecords(p: Pending, data: any, operators: string[]) {
  * copy yet, so this one becomes the copy and nothing fires; so does a sheet whose header row changed.
  * A change that leaves every row as it was (formatting, say) fires nothing. null: unreadable.
  */
-async function sheetRowEvents(app: App, token: string, p: Pending, sub: Sub, source: SourceRow | undefined, ownerId: (id: string) => boolean): Promise<RuleEvent[] | null> {
+async function sheetRowEvents(app: App, token: string, p: Pending, sub: Sub, source: SourceRow | undefined, ownerId: (id: string) => boolean): Promise<ChannelEvent[] | null> {
   const before = json<SheetsCopy | null>(sub.snapshot ?? "null", null);
   const after = await keepSheetCopy(app, token);
   if (!before?.sheets) return [];
   const editors = [...(await Promise.all([...p.editors].map((id) => personOf(app, p.bot, id)))), ...(p.names ?? []).map((name) => ({ name, email: null }))];
   const ids = [...p.editors, ...(p.polledIds ?? [])];
   const byOwner = ids.length ? ids.every(ownerId) : undefined;
-  const doc: NonNullable<RuleEvent["doc"]> = { token, type: p.type, title: source?.title ?? sub.title ?? "", url: sub.link || (source ? json<{ url?: string }>(source.meta, {}).url ?? source.uri : ""), ...(source ? { location: locationOf(source.meta), space: source.space_id, sourceId: source.id } : sub.space_id ? { space: sub.space_id } : {}) };
-  const out: RuleEvent[] = [];
+  const doc: NonNullable<ChannelEvent["doc"]> = { token, type: p.type, title: source?.title ?? sub.title ?? "", url: sub.link || (source ? json<{ url?: string }>(source.meta, {}).url ?? source.uri : ""), ...(source ? { location: locationOf(source.meta), space: source.space_id, sourceId: source.id } : sub.space_id ? { space: sub.space_id } : {}) };
+  const out: ChannelEvent[] = [];
   for (const [id, now_] of Object.entries(after.sheets)) {
     const was = before.sheets[id];
     if (!was || was.header !== now_.header) continue;
@@ -463,15 +463,14 @@ function locationOf(meta: string) {
  * also keyed by its revision or burst so a later edit fires again; an added record fires once), field
  * changes as one more; any other document is one event for the burst.
  */
-async function flush(app: App, token: string, p: Pending): Promise<RuleEvent[]> {
+async function flush(app: App, token: string, p: Pending): Promise<ChannelEvent[]> {
   const sub = one<Sub>(app.db, "select * from lark_doc_subscriptions where file_token = ?", token);
   const source = sourceFor(app, token, sub);
   const owner = await whoIsOwner(app);
   const ownerId = (id: string) => owner.ids.has(id) || resolveIdentity(app, "lark", id) === OWNER;
-  const { dispatchRuleEvent } = await import("../../../../loops/rules/engine.ts");
   if (p.records.size || p.fields.length) {
-    const doc: NonNullable<RuleEvent["doc"]> = { token, type: p.type, title: source?.title ?? sub?.title ?? "", url: sub?.link || (source ? json<{ url?: string }>(source.meta, {}).url ?? source.uri : ""), ...(source ? { location: locationOf(source.meta), space: source.space_id, sourceId: source.id } : sub?.space_id ? { space: sub.space_id } : {}) };
-    const events: RuleEvent[] = [];
+    const doc: NonNullable<ChannelEvent["doc"]> = { token, type: p.type, title: source?.title ?? sub?.title ?? "", url: sub?.link || (source ? json<{ url?: string }>(source.meta, {}).url ?? source.uri : ""), ...(source ? { location: locationOf(source.meta), space: source.space_id, sourceId: source.id } : sub?.space_id ? { space: sub.space_id } : {}) };
+    const events: ChannelEvent[] = [];
     for (const r of p.records.values()) {
       const editors = await Promise.all([...r.editors].map((id) => personOf(app, p.bot, id)));
       events.push({
@@ -508,7 +507,7 @@ async function flush(app: App, token: string, p: Pending): Promise<RuleEvent[]> 
         bot: p.bot,
       });
     }
-    for (const e of events) await dispatchRuleEvent(app, e);
+    for (const e of events) await emitChannelEvents(app, [e]);
     return events;
   }
   if (p.type === "sheet" && sub) {
@@ -517,7 +516,7 @@ async function flush(app: App, token: string, p: Pending): Promise<RuleEvent[]> 
       return null;
     });
     if (rows) {
-      for (const e of rows) await dispatchRuleEvent(app, e);
+      for (const e of rows) await emitChannelEvents(app, [e]);
       return rows;
     }
   }
@@ -558,7 +557,7 @@ async function flush(app: App, token: string, p: Pending): Promise<RuleEvent[]> 
     // Spreadsheets and tables are not read here, captured or not: only that they changed is known.
     (["sheet", "bitable"].includes(p.type) ? "（表格有改动，不比对单元格内容）" :
     source || sub?.snapshot ? "（格式或图片等改动，文字没有变化）" : sub?.link && ["docx", "doc"].includes(p.type) ? "（内容有改动；之前没有这篇的内容，从下一次改动起能说出改了什么）" : "（内容有改动；这篇没有存在 omem 里，读不到具体改了什么）");
-  const e: RuleEvent = {
+  const e: ChannelEvent = {
     key: `doc:${token}:${Date.now()}`,
     kind: "doc",
     at: now(),
@@ -578,7 +577,7 @@ async function flush(app: App, token: string, p: Pending): Promise<RuleEvent[]> 
     via: "doc",
     bot: p.bot,
   };
-  await dispatchRuleEvent(app, e);
+  await emitChannelEvents(app, [e]);
   return [e];
 }
 
@@ -627,7 +626,7 @@ async function onComment(app: App, bot: string, data: any) {
   const author = from ? await personOf(app, bot, from) : null;
   const owner = await whoIsOwner(app);
   const names = await Promise.all(mentioned.map(async (id) => (await personOf(app, bot, id)).name));
-  const e: RuleEvent = {
+  const e: ChannelEvent = {
     key: `doc-comment:${commentId}:${data.reply_id ?? ""}`,
     kind: "doc",
     at: now(),
@@ -644,6 +643,5 @@ async function onComment(app: App, bot: string, data: any) {
     via: "doc",
     bot,
   };
-  const { dispatchRuleEvent } = await import("../../../../loops/rules/engine.ts");
-  await dispatchRuleEvent(app, e);
+  await emitChannelEvents(app, [e]);
 }

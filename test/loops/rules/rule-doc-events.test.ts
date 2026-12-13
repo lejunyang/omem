@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { askModel } from "../../../src/kernel/agent/backends/oneshot.ts";
+import * as oneshot from "../../../src/kernel/agent/backends/oneshot.ts";
 import { getRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
@@ -16,13 +16,13 @@ import { listFirings, saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleInput } from "../../../src/loops/rules/types.ts";
 import { testApp } from "../../helpers.ts";
 
-vi.mock("../../../src/kernel/agent/backends/oneshot.ts", async (original) => ({ ...(await original<typeof import("../../../src/kernel/agent/backends/oneshot.ts")>()), askModel: vi.fn() }));
+const askModel = vi.spyOn(oneshot, "askModel").mockResolvedValue(null);
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => {
   setLarkClient(null);
   setLarkCliForTests(null);
-  vi.mocked(askModel).mockReset();
+  vi.mocked(askModel).mockReset().mockResolvedValue(null);
   for (const app of apps.splice(0)) app.db.close();
 });
 
