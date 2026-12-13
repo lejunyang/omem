@@ -2,6 +2,7 @@ import type { App } from "../../../../core/app.ts";
 import { registerRuleAction, type RuleChannelIdentity } from "../../../../loops/rules/channel-points.ts";
 import { requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { asLarkUser } from "../auth/lark-user.ts";
+import { forwardGroup } from "../identity/forward-group.ts";
 import { inviteOwnBot } from "../identity/lark-invite.ts";
 import { captureChatNow } from "../lark-personal.ts";
 import { watchChat } from "../messages/lark-watch.ts";
@@ -30,6 +31,11 @@ registerRuleAction("lark", {
     const { meetingAction } = await import("../lark-meetings.ts");
     return meetingAction(app, request, event);
   }),
+});
+
+registerRuleAction("lark", {
+  id: "lark", label: "飞书", type: "forward",
+  execute: (app, identity, label, target, person) => asRuleAccount(app, identity, () => forwardGroup(app, label, target, person)),
 });
 
 registerRuleAction("lark", {
