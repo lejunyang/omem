@@ -38,8 +38,8 @@ afterEach(async () => {
   rmSync(app.home, { recursive: true, force: true });
 });
 
-function cursor(id: string, name: string, kind = "group", muted = 0) {
-  run(app.db, "insert into lark_cursors(chat_id,name,kind,chat_mode,muted,last_time,last_ids,updated_at) values(?,?,?,?,?,?,?,?)", id, name, kind, kind === "p2p" ? "p2p" : "group", muted, Date.now(), "[]", at());
+function cursor(id: string, name: string, kind = "group", muted = 0, lastTime = Date.now()) {
+  run(app.db, "insert into lark_cursors(chat_id,name,kind,chat_mode,muted,last_time,last_ids,updated_at) values(?,?,?,?,?,?,?,?)", id, name, kind, kind === "p2p" ? "p2p" : "group", muted, lastTime, "[]", at());
 }
 function member() {
   createUser(app, { id: "member", name: "小林" });
@@ -71,10 +71,11 @@ it("关注接口经处理者取群名和背景，保留游标、材料标题和�
 });
 
 it("可选的采集群处理者保留群类型、静音过滤和空群名的回退", async () => {
-  cursor("oc_group", "项目 A");
-  cursor("oc_topic", "", "topic");
-  cursor("oc_muted", "项目 B", "group", 1);
-  cursor("oc_private", "私聊", "p2p");
+  const now = Date.now();
+  cursor("oc_group", "项目 A", "group", 0, now - 1000);
+  cursor("oc_topic", "", "topic", 0, now - 2000);
+  cursor("oc_muted", "项目 B", "group", 1, now);
+  cursor("oc_private", "私聊", "p2p", 0, now - 500);
   const capture = vi.spyOn(watchChannel("lark")!, "capturedGroups");
   const response = await server.inject({ method: "GET", url: "/api/listen/chats" });
   expect(response.statusCode).toBe(200);
