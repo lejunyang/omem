@@ -82,18 +82,6 @@ registerScheduleKind("brief", (app) => {
 });
 // The weekly report: the brief role on the week's material, written to a work file (agents/weekly-report.ts).
 registerScheduleKind("weekly-report", (app) => void import("./loops/supervise/weekly-report.ts").then((m) => m.scheduleWeeklyReport(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 周报排队失败：${(e as Error).message}`); }));
-registerScheduleKind("lark-curate", (app, s) => {
-  const { userId, spaceId } = hostAccount(app);
-  return createRun(app, { kind: "curate", userId, spaceId, title: "筛选值得关注的飞书群", input: { direction: (s.config as { direction?: string }).direction } });
-});
-// Who can see what in Feishu, so members read their chats and documents filed elsewhere (auth/lark-readers-sync.ts).
-registerScheduleKind("lark-readers", (app) => void import("./adapters/channels/lark/auth/lark-readers-sync.ts").then((m) => m.syncLarkReaders(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 同步飞书的阅读范围失败：", (e as Error).message); }));
-registerScheduleKind("lark-poll", (app) => {
-  import("./adapters/channels/lark/lark-personal.ts").then((m) => m.pollLark(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 飞书消息采集失败：", e.message); });
-  // Then the people who connected their own Feishu (src/kernel/identity/connections/connections.ts), and connections nobody used lately kept alive.
-  import("./adapters/channels/lark/lark-member-capture.ts").then((m) => m.pollMembers(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 成员的飞书采集失败：", e.message); });
-  import("./kernel/identity/connections/connections.ts").then((m) => m.renewConnections(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 续期飞书连接失败：", e.message); });
-});
 
 // Other servers' spaces this one mirrors (core/federation.ts).
 registerScheduleKind("peer-backup", (app) => {
@@ -105,21 +93,6 @@ registerScheduleKind("peer-sync", (app) => {
   import("./kernel/peers/federation.ts").then((m) => m.syncAll(app)).catch((e) => console.warn("[omem] 同步其他服务的空间失败：", e.message));
 });
 
-registerScheduleKind("lark-docs-watch", (app) => {
-  // The bot subscribes to a batch of captured documents first: those get their changes by event.
-  void (async () => {
-    const { larkBotInfo } = await import("./adapters/channels/lark/messages/lark-send.ts");
-    if (larkBotInfo("main")) await (await import("./adapters/channels/lark/docs/lark-doc-events.ts")).subscribeCapturedDocs(app).catch((e) => console.warn("[omem] 订阅飞书文档变化失败：", e.message));
-    (await import("./adapters/channels/lark/docs/lark-docs.ts")).checkInBackground(app);
-  })().catch((e) => console.warn("[omem] 检查飞书文档更新失败：", e.message));
-});
-
-// Feishu knowledge bases (channels/lark-knowledge.ts): weekly discovery, the nightly reading and digest.
-registerScheduleKind("lark-kb-discover", (app) => {
-  import("./adapters/channels/lark/docs/lark-knowledge.ts")
-    .then((m) => m.discoverKnowledgeBases(app, { scheduled: true }))
-    .catch((e) => console.warn("[omem] 发现飞书知识库失败：", e.message));
-});
 // Material leaving the owner's personal space (sources/homing.ts): working files follow their item, new evidence is judged again.
 registerScheduleKind("quality-audit", (app) => void import("./context/sources/quality/audit.ts").then((m) => m.scheduleAudit(app)).catch((e) => console.warn(`[omem] 抽检排队失败：${(e as Error).message}`)));
 registerScheduleKind("archive-sweep", (app) => {
@@ -130,11 +103,6 @@ registerScheduleKind("archive-sweep", (app) => {
 registerScheduleKind("review-thread-sync", app => void import("./loops/coding/review/review-sync.ts").then(m => m.refreshThreads(app)).catch(e => console.warn("[omem] 讨论同步失败", e)));
 registerScheduleKind("item-provider-sync", (app) => void import("./context/items/providers.ts").then(m => m.syncItemProviders(app)).catch(e => console.warn("[omem] 事项同步失败", e)));
 registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
-registerScheduleKind("lark-kb-read", (app) => {
-  import("./adapters/channels/lark/docs/lark-knowledge.ts")
-    .then((m) => m.knowledgeNightly(app))
-    .catch((e) => console.warn("[omem] 读飞书知识库失败：", e.message));
-});
 
 export type BootOptions = { port?: number; host?: string; quiet?: boolean; background?: boolean };
 
