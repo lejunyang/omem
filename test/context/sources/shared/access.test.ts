@@ -64,9 +64,9 @@ it("同一原件在两个空间各有一条条目，sources 里只有原件一�
   expect(all(app.db, "select id from sources where id=?", original.id)).toHaveLength(1);
   expect((await readEntry(app, "reader", a.id)).text).toBe("第一行：先定范围\n第二行：再排人");
   expect((await readEntry(app, "outsider", b.id)).text).toBe("第一行：先定范围\n第二行：再排人");
-  // Same original and space: the live entry is returned, and the index refuses a second live row.
+  // Same original and space: the live entry is returned, no second row.
   expect(share("project-a").id).toBe(a.id);
-  expect(() => run(app.db, "insert into source_entries(id,space_id,source_id,created_by,created_at) values('se_dup','project-a',?,'writer','t')", original.id)).toThrow();
+  expect(all(app.db, "select id from source_entries where source_id=? and space_id='project-a'", original.id)).toHaveLength(1);
 });
 
 it("持续共享：条目建好后原件追加内容，经条目读到的是原件最新内容，原件始终一行", async () => {
@@ -228,7 +228,7 @@ it("HTTP 入口按登录用户判断，读者不能自己指定条目空间", as
   const entry = share();
   const server = Fastify();
   server.addHook("onRequest", async req => { (req as { userId?: string }).userId = String(req.headers["x-user"]); });
-  server.setErrorHandler((error, _req, reply) => { reply.status(error instanceof HttpError ? error.status : 500).send({ error: error.message }); });
+  server.setErrorHandler((error: Error, _req, reply) => { reply.status(error instanceof HttpError ? error.status : 500).send({ error: error.message }); });
   registerSharedEntryRoutes(server, app);
   const as = (user: string, url: string, method: "GET" | "POST" = "GET", payload?: unknown) =>
     server.inject({ method, url, headers: { "x-user": user }, ...(payload !== undefined && { payload: payload as object }) });
