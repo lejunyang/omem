@@ -33,9 +33,9 @@ function http(app: ReturnType<typeof testApp>) {
 
 describe("沉淀提名原表 provider", () => {
   it("加载只导出，登记由组装负责", () => {
-    expect(findProposalKind(provider.id)).toBeUndefined();
-    registerProposalKind(null, provider);
+    // src/app/proposal-code.ts names the permanent kinds; a second registration of the same kind is refused.
     expect(findProposalKind(provider.id)).toBe(provider);
+    expect(() => registerProposalKind(null, provider)).toThrow(/登记了两次/);
   });
   it("保留所有原生状态，只有 owner 等待决定，pending 写作中没有动作", async () => {
     const app = fixture();

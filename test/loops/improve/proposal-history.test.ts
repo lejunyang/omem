@@ -53,7 +53,7 @@ it("原进化页按安装者隔离，成员读不到列表和直链", async () =
   old("legacy");
   createUser(app, { id: "member", name: "小王" });
   const member = { userId: "member", runId: null };
-  await expect(provider.list(app, { limit: 20 }, member)).rejects.toMatchObject({ status: 403 });
+  await expect(provider.list(app, { limit: 20 }, member)).resolves.toEqual({ entries: [], next: null });
   await expect(provider.read(app, "command:legacy", member)).rejects.toMatchObject({ status: 403 });
 });
 

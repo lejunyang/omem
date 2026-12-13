@@ -72,7 +72,8 @@ async function checked(app: App, proposal: Proposal, caller: ProposalCaller) {
 }
 
 async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
-  if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 200) throw new HttpError(400, "提议每页条数须为 1–200");
+  // The service asks for one more than its page (at most 200) to know whether a next page exists.
+  if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 201) throw new HttpError(400, "提议每页条数须为 1–200");
   if (query.kind && query.kind !== "skill.publish") return { entries: [], next: null };
   const managers = decisionMakers(app, decision), entries: Proposal[] = [];
   let cursor = query.cursor;

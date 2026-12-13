@@ -81,6 +81,7 @@ import { registerInsightRoutes } from "./insights.ts";
 import { registerSearchProviderRoutes } from "../../context/search/http/providers.ts";
 import { registerSettingsRoutes } from "./settings.ts";
 import { authOf, who } from "../../kernel/http/request.ts";
+import { registerProposalRoutes } from "../../kernel/proposals/http.ts";
 
 // Old route registrars in rules.ts enter the same module boot queue as startServer.
 const moduleRouteServers = new WeakSet<FastifyInstance>();
@@ -219,6 +220,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     await checkRoute(app, req, r.userId);
   });
   registerAuthRoutes(server, app, who, authOf);
+  registerProposalRoutes(server, app);
   server.get("/api/modules", async () => enabledModules().map(({ id, label, description }) => ({ id, label, description })));
   server.post("/api/auth/whoami", async (req, reply) => {
     reply.header("cache-control", "no-store");
