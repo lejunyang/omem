@@ -778,6 +778,8 @@
 
 20. 临时工作区中依次运行 `git status`、`git remote update` 和 `git submodule update --remote`。两条远端更新均使用模拟 Git 登录，逐条核对 `command.execute` 的完整 argv 与 cwd。`status`、查看和增删 remote、`--remote` 仅作为路径名的子模块更新保持本地判定。再运行 `git archive --remote=<远端> master 某文件`：同样经执行器、用成员自己的 Git 登录，不在 Agent 沙箱里直接起 ssh；`git archive HEAD` 留在本地。成员登录了一份会写 `~/.ssh/config` 的 Git 登录（SSH 密钥）后，在沙箱里运行一条不在清单里的远端操作（如 `git submodule update --init`、`git remote show origin`，地址是 SSH 形式）：内部的 `ssh` 经执行器运行，argv 前面多了 `-F <他的账号目录>/.ssh/config`，主机校验和密钥都用他的，不再报 Host key verification failed。把那条操作的地址换成同一主机的 HTTPS 形式再跑一遍：沙箱里的 `git ls-remote --get-url <HTTPS 地址>` 给出 SSH 形式，操作同样成功；带口令的改写（`user:口令@主机:`、`https://令牌@主机/`）不进沙箱。
 
+20a. 在本人沙箱里从本机路径取提交：`git fetch -q /tmp/<目录>/library HEAD:refs/x`、`git clone -q /tmp/<目录> work` 直接在沙箱里完成，运行事件里没有“沙箱命令执行结束：git”，审计里没有对应的 `command.execute`；`git fetch origin`、`git clone https://…` 仍经执行器。
+
 21. `includeKinds` 只放 `review`、完全访问为 `sandboxed` 时发起一次交办：编码轮记“本轮未列入本人沙箱的运行类型：code”，评审项和评审负责人记“在 omem 沙箱里”和后端的完全访问模式；评审在编码工作区跑 vitest 不再申请跳出沙箱。HOME 没有写时复制层时，评审在沙箱里跑 vitest 能写链到主检出的 `node_modules/.vite-temp` 和工作树里被忽略的 `dist/`，写被跟踪的源码报只读。评审经 ACP 申请写 `node_modules/.vite-temp` 下的文件放行，改被跟踪的源码拒绝。模拟 Agent 停在一个没结束的命令里超过空闲时限：报错写出命令，换后端接着做，但这个后端不记“刚出故障”。
 22. 自带沙箱的后端（2026-12-10）：TraeX 在本人沙箱里跑一轮，让它用 Python 往 `$OMEM_RUN_DIR` 写一张图：写成功，没有 `Read-only file system`；进程参数里有 `default_permissions="omem"` 和列出草稿目录的 `permissions.omem.filesystem`，没有 `~/.trae`。让它往 HOME 下别的目录写仍失败。成员用借来的本人登录、恢复上一轮的会话时同样能写本轮的草稿目录。
 
@@ -6119,3 +6121,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 核心路径的登记点 | 模块开着时登记的处理者被调到：带标记的 agent 运行交给模块、回收工作区前问占用者、评审事实有值且评审设置列出、飞书回复被认领后不交给助手、插件拿到 `saveProbe`（沙箱里的插件经 RPC 交给处理者）、编码轮每轮开始记结束查（要重做就在同一会话重做，要停就带着它的话失败）、空间设置里模块的键交给 `normalize`；关着时这些路径照“没有模块”走，写着模块事实的评审条件照样能读、只是不成立，沙箱里调 `saveProbe` 报“模块没有打开”，编码轮不记不查照常做完；关了再开，评审设置重新列出模块的事实 | `test/kernel/extension-points.test.ts`（用替身模块）；设计模块自己的处理者由 `test/loops/uidesign/uidesign-fix.test.ts`、`uidesign-protos`、`uidesign-comments`、`uidesign-checks`、`uidesign-spec-scopes`、`uidesign-playground`、`uidesign-probe`、`figma-tools` 照旧覆盖 |
 | 关着时改空间设置 | 设计模块关着：保存空间时 `uidesign` 的值没变照存，变了返回 400“模块已关闭”，原值不动 | 同上 |
 | 还没覆盖的 | 模块关着时：设计助理档案和技能仍然加载；已经排进来的原型运行会被当普通助手轮跑（没有在 worker 处取消）；设置卡、空间设置页、账号页、数据页里设计模块的部分还显示 | 等后续验收 |
+
+## 会话清理每分钟检查和结构测试的临时目录（2026-12-14）
+
+- 重启打断的运行保留的会话：运行还在跑时第一轮检查保留，运行结束后的下一轮放掉并清理；第二轮只按上一轮记下的运行 id 查，不再整表扫描（`test/kernel/agent/sessions/session-cleanup.test.ts` 的 “lets a restarted run's kept session go once the run ends”）。常驻服务器上看错误日志：“事件循环卡了 … `select id, json_extract(input,'$.restarted.sessionId')`” 不再每分钟出现，只在启动后和每小时一次。
+- 结构清单、分层、`OWNER` 引用和 SQL 清点的测试在只读检出里也能跑：夹具建在系统临时目录（`test/structure/inventory.test.ts`、`layers.test.ts`、`owner-inventory.test.ts`、`test/kernel/db/dialect/sql-inventory.test.ts`），复制出去的脚本经链接的 `node_modules` 找依赖。

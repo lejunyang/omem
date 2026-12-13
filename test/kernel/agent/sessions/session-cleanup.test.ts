@@ -13,7 +13,7 @@ import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setu
 import { sqliteOnly, testApp } from "../../../helpers.ts";
 import { agentProfileSchema, saveConfig } from "../../../../src/core/config.ts";
 import { keepSession } from "../../../../src/loops/coding/branch/code-overlap.ts";
-import { createRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, markRestarted, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
 
@@ -244,6 +244,24 @@ describe("unified ACP cleanup", () => {
     run(app.db, "update runs set status='failed' where id=?", r.id);
     await recoverSessionCleanup(app, () => {});
     expect(deleted().sort()).toEqual(["failed-attempt", "lost-at-restart"]);
+    expect(pending(app)).toEqual([]);
+  });
+
+  it("lets a restarted run's kept session go once the run ends, looking only at the runs it found still going", async () => {
+    const { app, profile, deleted } = acpApp(true);
+    const r = createRun(app, { userId: "owner", kind: "code", title: "重启前在跑" });
+    run(app.db, "update runs set status='running', started_at=? where id=?", new Date().toISOString(), r.id);
+    // Disposable before the restart: markRestarted keeps it (ready -1) and the run's end gives it back.
+    const cleanup = await sessionCleanup(app, profile, { cwd: app.home, runId: r.id }, () => {});
+    cleanup.created("kept-at-restart");
+    run(app.db, "insert into run_events(run_id, seq, at, type, data) values(?, 1, ?, 'session', ?)", r.id, new Date().toISOString(), JSON.stringify({ sessionId: "kept-at-restart" }));
+    markRestarted(app);
+    expect(pending(app)).toMatchObject([{ session_id: "kept-at-restart", ready: -1 }]);
+    await recoverSessionCleanup(app, () => {});
+    expect(pending(app)).toMatchObject([{ ready: -1 }]);
+    run(app.db, "update runs set status='done' where id=?", r.id);
+    await recoverSessionCleanup(app, () => {});
+    expect(deleted()).toEqual(["kept-at-restart"]);
     expect(pending(app)).toEqual([]);
   });
 

@@ -1,5 +1,6 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { collectInventory, compareBaseline, createBaseline, renderMarkdown, sqliteFeatures, SQLITE_FILE_MODULES, DIRECT_SQL_EXCEPTIONS } from "../../../../scripts/sql-inventory.ts";
@@ -9,7 +10,7 @@ import type { Baseline } from "../../../../scripts/sql-inventory.ts";
 afterEach(() => setImmediate());
 
 function fixture(files: Record<string, string>) {
-  const root = mkdtempSync(join(process.cwd(), ".sql-inventory-"));
+  const root = mkdtempSync(join(tmpdir(), "omem-sql-inventory-"));
   try {
     for (const [path, code] of Object.entries(files)) {
       mkdirSync(join(root, path, ".."), { recursive: true });
