@@ -65,8 +65,13 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   if (!appId || !appSecret)
     throw new Error(extra ? `没有 ${appId} 的 App Secret：运行 omem setup → 渠道 → 飞书 → 添加机器人` : "还没有绑定飞书机器人：运行 omem setup → 渠道 → 飞书机器人（扫码创建或授权已有应用）");
   const client = new lark.Client({ appId, appSecret, domain: lark.Domain.Feishu, logger: sdkLogger });
-  const handlers = await setupLarkBot(app, ref, client);
+  // Before setupLarkBot: registering an instance also registers the registry's generic thread sender for this
+  // channel, and the bot's own (bot/replies.ts: citations, ask cards, the Feishu message id, the fallback to the
+  // private chat) must be the one left standing. Until the instance takes that over, the order keeps it.
   const unregisterChannel = registerLarkChannel(app, ref);
+  let handlers: Awaited<ReturnType<typeof setupLarkBot>>;
+  try { handlers = await setupLarkBot(app, ref, client); }
+  catch (e) { unregisterChannel(); throw e; }
   const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
     "im.chat.member.user.added_v1": (d: unknown) => handlers.memberAdded(d),
     "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),

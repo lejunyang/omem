@@ -6,6 +6,7 @@ import { one, run } from "../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { createThread, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { deliverToThread } from "../../../../src/kernel/agent/session/inbox.ts";
 import { notify } from "../../../../src/kernel/asks/notify.ts";
 import { channelOf, clearChannels, reach, sendTo } from "../../../../src/kernel/channels/registry.ts";
 import type { ChatAddress } from "../../../../src/kernel/channels/contract.ts";
@@ -100,6 +101,16 @@ it("同一 App 重复设置主机器人不登记实例，正式启动后登记�
   expect(channelOf(app, "lark")).not.toBeNull();
   main.stop();
   expect(channelOf(app, "lark")).toBeNull();
+});
+
+it("登记实例后，会话的后续结果仍由机器人原来的发送函数发出", async () => {
+  // The bot's own sender (bot/replies.ts) records what the result became in Feishu; the registry's generic one does not.
+  const t = createThread(app, { channel: "lark", key: "oc_demo", spaceId: "personal", userId: "owner" });
+  await start();
+  await deliverToThread(app, t.id, "交办做完了：项目 A");
+  expect(mainRequests.filter(r => r.method === "create" || r.method === "reply")).toHaveLength(1);
+  const meta = JSON.parse(one<{ meta: string }>(app.db, "select meta from messages where conversation_id=? order by rowid desc limit 1", t.id)!.meta);
+  expect(meta.larkMessageId).toMatch(/^om_main_/);
 });
 
 it("sendTo 的请求与 sendLark 相同，并保留发送记录", async () => {
