@@ -41,6 +41,10 @@ const fresh = () => {
   apps.push(app);
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "strong", transport: "acp", command: process.execPath, model: "model-x" })];
   app.config.agents.default = "strong";
+  // A stretch is the answers of one local day. The cases place answers 24 to 36 hours back, so the local clock is
+  // put at about noon: run at any hour, they fall on the same day (around 05:00 local they straddled midnight).
+  const shift = 12 - new Date().getUTCHours();
+  app.config.timezone = shift ? `Etc/GMT${shift > 0 ? "-" : "+"}${Math.abs(shift)}` : "Etc/GMT";
   // Whatever the hour the tests run at; the hours have their own case.
   Object.assign(app.config.replies.outcome.review, { fromHour: 0, toHour: 24 });
   return app;
