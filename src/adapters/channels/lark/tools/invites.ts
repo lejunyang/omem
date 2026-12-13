@@ -33,7 +33,7 @@ export async function inviteHere(ctx: ToolContext, resolved: ResolvedInvite[]): 
   if (!chat || !ownTurn(ctx)) return null;
   if (!resolved.every((r) => r.chatId === chat && r.people.length && !r.bots.length)) return null;
   const inv = await import("../identity/lark-invite.ts");
-  const outcomes = await inv.runInvites(ctx.app, resolved, { runId: ctx.runId, bot: ctx.larkBot, ownerIdentity: false, requestedBy: ctx.userId ?? OWNER });
+  const outcomes = await inv.runInvites(ctx.app, resolved, { runId: ctx.runId, bot: ctx.larkBot, ownerIdentity: false, requestedBy: ctx.userId });
   const done = inv.describeOutcomes(outcomes.map((o) => ({ ...o, left: [] })));
   const rest = resolved.map((r, i) => ({ ...r, people: r.people.filter((p) => outcomes[i].leftOpenIds.includes(p.openId)) })).filter((r) => r.people.length);
   if (!rest.length) return `${done}\n（机器人在这个群里直接拉的：在回复里说一声拉了谁。）`;
@@ -63,15 +63,15 @@ export async function memberInvite(ctx: ToolContext, a: InviteArgs) {
   // stay the owner's: looked up, approved and added as the owner.
   const inGroups = await memberInGroups(ctx, a.invites.map((i) => i.chat_id));
   const mine = a.invites.filter((_, i) => inGroups[i]);
-  if (mine.length === a.invites.length) return asLarkUser(ctx.app, ctx.userId!, () => memberInviteAsMember(ctx, a), ctx.runId);
+  if (mine.length === a.invites.length) return asLarkUser(ctx.app, ctx.userId, () => memberInviteAsMember(ctx, a), ctx.runId);
   if (mine.length) throw new HttpError(400, `分两次调用：你在的群（${mine.map((i) => i.chat_id).join("、")}）由你自己批准，其余的群要等本人批准`);
   return asLarkUser(ctx.app, OWNER, () => memberInviteAsOwner(ctx, a), ctx.runId);
 }
 
 /** Whether the member is in each chat, by their own Feishu login; false when they have none or it cannot tell. */
 async function memberInGroups(ctx: ToolContext, chats: string[]): Promise<boolean[]> {
-  if (!canActOnLark(ctx.app, ctx.userId!)) return chats.map(() => false);
-  return asLarkUser(ctx.app, ctx.userId!, () =>
+  if (!canActOnLark(ctx.app, ctx.userId)) return chats.map(() => false);
+  return asLarkUser(ctx.app, ctx.userId, () =>
     Promise.all(chats.map(async (id) => {
       if (!/^oc_[\w-]+$/.test(id)) return false;
       try {
@@ -90,7 +90,7 @@ async function memberInGroups(ctx: ToolContext, chats: string[]): Promise<boolea
  */
 async function memberInviteAsMember(ctx: ToolContext, a: InviteArgs) {
   const inv = await import("../identity/lark-invite.ts");
-  const requester = ctx.userId!;
+  const requester = ctx.userId;
   let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
   const hasPeople = resolved.some((r) => r.people.length > 0);
   const direct = (ctx.approved && ctx.approvedBy === requester) || (!hasPeople && !ctx.app.config.lark.invite.botApproval && ownTurn(ctx));
@@ -118,7 +118,7 @@ async function memberInviteAsMember(ctx: ToolContext, a: InviteArgs) {
 async function memberInviteAsOwner(ctx: ToolContext, a: InviteArgs) {
   const inv = await import("../identity/lark-invite.ts");
   let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
-  const requester = ctx.userId!;
+  const requester = ctx.userId;
   // Running after the owner's OK (the approval executor marks who answered).
   if (ctx.approved && ctx.approvedBy === OWNER) {
     const outcomes = await inv.runInvites(ctx.app, resolved, { runId: ctx.runId, approved: true, bot: ctx.larkBot, requestedBy: requester });
@@ -163,7 +163,7 @@ export function registerLarkChatCreateTool() {
       // Like the other lark_* tools: omem's own runs (an outside agent over `omem mcp` has no Feishu scope), or the person themself.
       if (ctx.actor === "agent" && ctx.larkChats === undefined) throw new HttpError(403, "建群只在 omem 自己的运行里可用");
       if (!ctx.app.config.lark.enabled || !ctx.app.config.lark.appId) throw new HttpError(400, "没有配置 omem 的飞书机器人（lark.appId），没法建群");
-      const requester = ctx.userId ?? OWNER;
+      const requester = ctx.userId;
       const bot = ctx.larkBot || "main";
       const inv = await import("../identity/lark-invite.ts");
       // People are looked up in the owner's directory, as for lark_invite; the group itself is the bot's.

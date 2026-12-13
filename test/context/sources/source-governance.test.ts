@@ -52,7 +52,7 @@ describe("how annotations weigh in search", () => {
     const b = upsertSource(app, { spaceId: "proj", kind: "doc", uri: "b.md", title: "发布 B", text: body("B") }).id;
     return { app, a, b };
   };
-  const scoreOf = async (app: ReturnType<typeof testApp>, id: string) => (await search(app, "发布前检查 灰度 回滚", { spaces: ["proj"] })).find((h) => h.sourceId === id)?.score ?? 0;
+  const scoreOf = async (app: ReturnType<typeof testApp>, id: string) => (await search(app, "发布前检查 灰度 回滚", { userId: "owner", spaces: ["proj"] })).find((h) => h.sourceId === id)?.score ?? 0;
 
   it("weighs a note by how much of the hit it covers, an agent's at half strength until confirmed, none once rejected", async () => {
     const { app, a, b } = setup();
@@ -74,11 +74,11 @@ describe("how annotations weigh in search", () => {
     const { app, a, b } = setup();
     const fix = upsertSource(app, { spaceId: "proj", kind: "doc", uri: "fix.md", title: "更正", text: "现在发布前只检查第 1 项。" }).id;
     addSourceNote(app, { sourceId: a, kind: "wrong", note: "整份过时的流程", ref: `src:${fix}#L1-L1`, by: "agent" });
-    const hit = (await search(app, "发布前检查 灰度 回滚", { spaces: ["proj"] })).find((h) => h.sourceId === a)!;
+    const hit = (await search(app, "发布前检查 灰度 回滚", { userId: "owner", spaces: ["proj"] })).find((h) => h.sourceId === a)!;
     expect(hit.notes?.join(" ")).toContain("现在发布前只检查第 1 项");
     addSourceNote(app, { sourceId: a, kind: "wrong", note: "本人确认有误", by: "owner" });
     addSourceNote(app, { sourceId: b, lineStart: 1, lineEnd: 20, kind: "exclude", note: "测试数据", by: "owner" });
-    const ids = (await search(app, "发布前检查 灰度 回滚", { spaces: ["proj"] })).map((h) => h.sourceId);
+    const ids = (await search(app, "发布前检查 灰度 回滚", { userId: "owner", spaces: ["proj"] })).map((h) => h.sourceId);
     expect(ids).not.toContain(a);
     expect(ids).not.toContain(b);
   });
@@ -87,8 +87,8 @@ describe("how annotations weigh in search", () => {
     const { app, a, b } = setup();
     const n1 = addSourceNote(app, { sourceId: a, lineStart: 2, lineEnd: 2, kind: "outdated", note: "旧", by: "agent" });
     addSourceNote(app, { sourceId: b, lineStart: 2, lineEnd: 2, kind: "key", note: "关键", by: "agent" });
-    await search(app, "发布前检查 灰度 回滚", { spaces: ["proj"] });
-    await search(app, "发布前检查 灰度", { spaces: ["proj"] });
+    await search(app, "发布前检查 灰度 回滚", { userId: "owner", spaces: ["proj"] });
+    await search(app, "发布前检查 灰度", { userId: "owner", spaces: ["proj"] });
     upsertSource(app, { spaceId: "proj", kind: "chat", uri: "lark:oc_n", title: "通知群", text: "机器人通知", meta: { chatId: "oc_n", chatMode: "group" } });
     setNodeLevel(app, "proj", "chat:oc_n", "ignore", "agent", { reason: "刷屏" });
     // Another model looks first (note-review): the owner only gets what it could not settle…
@@ -126,7 +126,7 @@ describe("citations", () => {
   it("annotate_source takes a quote and the exclude kind; read_source shows the status", async () => {
     const app = testApp();
     const id = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "y.md", title: "Y", text: "第一行\n测试账号 a/b\n第三行" }).id;
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
     const r = await callTool(ctx, "annotate_source", { source: id, kind: "exclude", quote: "测试账号 a/b", note: "测试数据，不要检索" });
     expect(r.text).toMatch(/L2/);
     const read = await callTool(ctx, "read_source", { source: id });

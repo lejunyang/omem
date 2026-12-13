@@ -15,7 +15,7 @@ afterAll(() => app.db.close());
 
 createSpace(app, { id: "shop", name: "示例商城", kind: "project" });
 createSpace(app, { id: "ops", name: "项目 A 运维", kind: "project" });
-const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
 
 const refund = ["export function refund(order) {", "  if (order.paid) {", "    return issueRefund(order.id);", "  }", "  return null;", "}"].join("\n");
 const code = (uri: string, text: string, spaceId = "shop") => upsertSource(app, { spaceId, kind: "code", uri, title: uri, text }).id;
@@ -32,7 +32,7 @@ describe("memories reach agents with their citations as they read now", () => {
     expect(found).toContain(`src:${id}#L5-L7`);
     expect(found).not.toContain(`src:${id}#L2-L4`);
 
-    const told = await lessonsForTask(app, { role: "assistant", spaceId: "shop", task: "退款怎么处理" });
+    const told = await lessonsForTask(app, { userId: "owner", role: "assistant", spaceId: "shop", task: "退款怎么处理" });
     expect(told).toContain(`经验 mem:${m.id}`);
     expect(told).toContain(`src:${id}#L5-L7`);
 

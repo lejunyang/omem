@@ -1,7 +1,7 @@
-import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
-import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
-import { requireSpaceJob } from "../../../kernel/identity/space-jobs.ts";
-import { sourceVisible } from "../../../kernel/identity/visibility.ts";
+import { can, isOwner, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { runReadScope, runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
+import { requireSpaceJob, spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
+import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { outcomeLine, outcomeStats } from "../../../kernel/asks/notify-outcome.ts";
 import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { canFile, ingestJudges, queueArchive, sourceRoute, moveSource, prepareArchive } from "../intake/archive.ts";
@@ -12,7 +12,7 @@ import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, typ
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../../core/db.ts";
 import { findSpace, relatedIds } from "../../../core/spaces.ts";
-import { now, truncate } from "../../../core/util.ts";
+import { HttpError, json, now, truncate } from "../../../core/util.ts";
 import { itemLessons } from "../../items/work/auto.ts";
 import { getSource, ingestedTo, markIngestedTo, sourceLineCount, sourceText } from "../store.ts";
 import { runRole } from "../../../kernel/agent/run/runner.ts";
@@ -128,14 +128,15 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
     let first: ReturnType<typeof createRun> | null = null;
     for (const [space, ids] of groups) {
       // One waiting run per person and space. Keep each source's note when origins differ.
-      const userId = ingestUser(app, space);
+      const userId = spaceJobUser(app, space);
+      if (!userId || !can(app, userId, "space.read", space) || !can(app, userId, "sources.view", space)) continue;
       let r = queuedIngest(app, space, userId);
       let due = r ? one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", r.id)?.not_before ?? null : null;
       for (const id of ids) {
         const start = startOf.get(id) ?? 1;
         const soon = new Date(Date.now() + 30_000).toISOString();
         if (r) {
-          const input = addToBatch(r.input, id, start, note);
+          const input = addToBatch({ ...r.input, spaceJob: true }, id, start, note);
           // Counted from the earliest line the batch reads: lines that came while it waited add up.
           const small = chats.has(id) && chatBacklogSmall(app, id, (input.sourceStarts as Record<string, number>)[id]);
           // A few more chat lines never hurry a waiting batch; enough of them, or a document, brings a long wait forward.
@@ -146,7 +147,7 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
         } else {
           const notBefore = chats.has(id) && chatBacklogSmall(app, id, start) ? new Date(Date.now() + app.config.ingest.chatWaitMinutes * 60_000).toISOString() : soon;
           r = createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore, userId,
-            title: "整理新材料（1）", input: { sourceIds: [id], sourceStarts: { [id]: start }, note } });
+            title: "整理新材料（1）", input: { spaceJob: true, sourceIds: [id], sourceStarts: { [id]: start }, note } });
           due = notBefore;
         }
         first ??= r;
@@ -161,7 +162,7 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
 /** How many sources one 整理 run reads; what is beyond waits for the next run of the space. */
 export const INGEST_BATCH = 40;
 const ingestTitle = (input: Record<string, unknown>) => `整理新材料（${(input.sourceIds as string[]).length}）`;
-type IngestInput = Record<string, unknown> & { sourceIds: string[]; sourceStarts?: Record<string, number>; note?: string; sourceNotes?: Record<string, string> };
+type IngestInput = Record<string, unknown> & { spaceJob?: boolean; sourceIds: string[]; sourceStarts?: Record<string, number>; note?: string; sourceNotes?: Record<string, string> };
 /** Where a source in a batch came from (its own note once they differ, else the batch's). */
 const noteOf = (input: Record<string, unknown>, id: string) => (input.sourceNotes as Record<string, string> | undefined)?.[id] ?? String(input.note ?? "");
 
@@ -188,19 +189,27 @@ function partOf(input: IngestInput, ids: string[]): IngestInput {
   return { ...input, sourceIds: ids, sourceStarts: pick(input.sourceStarts) ?? {}, ...(notes ? { sourceNotes: notes } : {}) };
 }
 
-/** Automatic capture and old unassigned rows belong to the personal space's user or the instance. */
-const ingestUser = (app: App, space: string) => memberOfSpace(app, space) ?? OWNER;
+/** Folding batches cannot widen the snapshot of either one. A null scope is unrestricted. */
+function narrowQueuedBatch(app: App, id: string, limit: string[] | null) {
+  if (limit === null) return;
+  const scope = one<{ scope: string | null }>(app.db, "select scope from runs where id=?", id)?.scope;
+  const previous = scope === null ? null : json<string[]>(scope, []);
+  const merged = previous ? previous.filter(s => limit.includes(s)) : limit;
+  run(app.db, "update runs set scope=? where id=? and status='queued'", JSON.stringify(merged), id);
+}
 
 /** Fold a restarted or delayed batch into the oldest waiting run for the same person and space. */
 function queuedIngest(app: App, space: string, userId: string) {
   const rows = all<{ id: string }>(app.db,
-    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, ingestUser(app, space), userId);
+    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, spaceJobUser(app, space), userId);
   if (!rows.length) return null;
   const target = getRun(app, rows[0].id);
   if (rows.length === 1) return target;
   let input: Record<string, unknown> = target.input;
   for (const { id } of rows.slice(1)) {
     const later = getRun(app, id);
+    if (later.input.spaceJob) input = { ...input, spaceJob: true };
+    narrowQueuedBatch(app, target.id, runSpaceLimit(app, id));
     const starts = later.input.sourceStarts as Record<string, number> | undefined;
     for (const s of (later.input.sourceIds as string[] | undefined) ?? []) input = addToBatch(input, s, starts?.[s] ?? 1, noteOf(later.input, s));
     if (run(app.db, "update runs set status='cancelled', quiet=1, finished_at=? where id=? and status='queued'", now(), id).changes) {
@@ -217,21 +226,49 @@ function queuedIngest(app: App, space: string, userId: string) {
 export function foldQueuedIngest(app: App) {
   const keys = all<{ space_id: string; user_id: string | null }>(app.db,
     "select distinct space_id,user_id from runs where kind='ingest' and status='queued' and parent_id is null and space_id is not null");
-  for (const { space_id, user_id } of keys) tx(app.db, () => queuedIngest(app, space_id, user_id ?? ingestUser(app, space_id)));
+  for (const { space_id, user_id } of keys) tx(app.db, () => {
+    const userId = user_id ?? spaceJobUser(app, space_id);
+    if (userId) queuedIngest(app, space_id, userId);
+  });
+}
+
+/** Automatic batches stay with the recorded space owner. An explicit member batch is personal. */
+function ingestAccount(ctx: RunContext, spaceJob: boolean) {
+  const { app, run: job } = ctx;
+  const userId = spaceJob ? requireSpaceJob(app, job).userId : runUser(app, job.id);
+  if (!job.spaceId || (!spaceJob && !runReadScope(app, job.id, [job.spaceId]).length))
+    throw new HttpError(403, "整理任务已不能读取这个空间");
+  requirePerm(app, userId, "sources.view", job.spaceId);
+  return userId;
+}
+
+/** The prompt can outlive a grant or a source move, especially when a comparison waits in the queue. */
+function checkIngestPrompt(ctx: RunContext, userId: string, spaceJob: boolean, ids: string[], spaces: string[]) {
+  if (ingestAccount(ctx, spaceJob) !== userId || runReadScope(ctx.app, ctx.run.id, spaces).length !== spaces.length)
+    throw new HttpError(403, "整理任务的账号或空间权限已变化");
+  for (const id of ids) {
+    if (!one(ctx.app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", id, ctx.run.spaceId)
+        || sourceVisible(ctx.app, userId, id) !== true) throw new HttpError(403, "待整理的材料已移走或不再可读");
+  }
 }
 
 /** Take the first batch. Leftovers precede any newer material for this person. */
 function takeIngestBatch(ctx: RunContext): IngestInput {
   const app = ctx.app, id = ctx.run.id, space = ctx.run.spaceId!;
   return tx(app.db, () => {
-    const recorded = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)!.user_id;
-    const userId = recorded ?? (ctx.run.parentId ? runUser(app, ctx.run.parentId) : ingestUser(app, space));
+    const { user_id: recorded, scope: prior } = one<{ user_id: string | null; scope: string | null }>(app.db, "select user_id,scope from runs where id=?", id)!;
+    const userId = recorded ?? (ctx.run.parentId ? runUser(app, ctx.run.parentId) : spaceJobUser(app, space));
+    if (!userId) throw new HttpError(403, "找不到整理任务的账号");
     requirePerm(app, userId, "space.read", space);
     if (recorded === null) {
-      const scope = scopeFor(app, userId, Array.isArray(ctx.run.input.spaces) ? ctx.run.input.spaces as string[] : null);
+      const requested = Array.isArray(ctx.run.input.spaces) ? ctx.run.input.spaces as string[] : null;
+      const scope = scopeFor(app, userId, prior === null ? requested : json<string[]>(prior, []).filter(s => !requested || requested.includes(s)));
       run(app.db, "update runs set user_id=?, beneficiary_id=?, identity_id=?, scope=? where id=?", userId, userId, userId, scope === null ? null : JSON.stringify(scope), id);
     }
     const input = getRun(app, id).input as IngestInput;
+    // Older automatic batches in shared spaces had the installation account and no explicit marker.
+    input.spaceJob ??= !ctx.run.parentId && (recorded === null || isOwner(app, userId));
+    ingestAccount(ctx, input.spaceJob);
     const ids = input.sourceIds ?? [];
     if (ids.length <= INGEST_BATCH) return readOnce(ctx, input);
     const mine = partOf(input, ids.slice(0, INGEST_BATCH));
@@ -240,12 +277,16 @@ function takeIngestBatch(ctx: RunContext): IngestInput {
     // What it works on is what it reads now (run-scope.ts).
     run(app.db, "delete from run_scope where run_id = ? and via = 'input'", id);
     recordRunStart(app, id);
+    const limit = runSpaceLimit(app, id);
     const waiting = queuedIngest(app, space, userId);
     if (waiting) {
+      if (waiting.input.spaceJob) rest.spaceJob = true;
+      narrowQueuedBatch(app, waiting.id, limit);
       const starts = waiting.input.sourceStarts as Record<string, number> | undefined;
       for (const s of waiting.input.sourceIds as string[]) rest = addToBatch(rest, s, starts?.[s] ?? 1, noteOf(waiting.input, s));
       updateQueuedRun(app, waiting.id, { input: rest, title: ingestTitle(rest), notBefore: now() });
     } else {
+      if (limit !== null) rest.spaces = limit;
       createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore: now(), userId, title: ingestTitle(rest), input: rest });
     }
     ctx.event("status", { text: `这一批读前 ${INGEST_BATCH} 份，其余 ${ids.length - INGEST_BATCH} 份留给这个空间的下一批` });
@@ -271,8 +312,8 @@ function readOnce(ctx: RunContext, input: IngestInput): IngestInput {
   const reader = runUser(app, ctx.run.id);
   const by = (who: string) => who.startsWith("copy:") ? `材料 ${who.slice(5)} 的整理` : `运行 ${who}`;
   for (const id of input.sourceIds ?? []) {
-    const kind = one<{ kind: string }>(app.db, "select kind from sources where id = ?", id)?.kind;
-    if (!kind) { keep.push(id); continue; }
+    const kind = one<{ kind: string }>(app.db, "select kind from sources where id=? and space_id=? and deleted_at is null", id, ctx.run.spaceId)?.kind;
+    if (!kind || sourceVisible(app, reader, id) === false) continue;
     if (kind !== "chat") {
       let doc: ReturnType<typeof planDocRead> = null;
       try { doc = planDocRead(app, id, ctx.run.id); } catch (e) { ctx.event("status", { text: `材料 ${id} 没能和同一篇文档的其他副本对齐，照常读：${(e as Error).message}` }); }
@@ -317,7 +358,7 @@ function readOnce(ctx: RunContext, input: IngestInput): IngestInput {
   const out: IngestInput = { ...partOf({ ...input, sourceStarts: starts }, keep), ...(Object.keys(copySkips).length ? { copySkips } : {}), ...(Object.keys(groupUsers).length ? { groupUsers } : {}) };
   if (!Object.keys(copySkips).length) delete out.copySkips;
   if (!Object.keys(groupUsers).length) delete out.groupUsers;
-  run(app.db, "update runs set input = ?, title = ? where id = ?", JSON.stringify(out), keep.length ? ingestTitle(out) : "整理新材料（已由别处读过）", ctx.run.id);
+  run(app.db, "update runs set input = ?, title = ? where id = ?", JSON.stringify(out), keep.length ? ingestTitle(out) : "整理新材料（没有可读的新内容）", ctx.run.id);
   run(app.db, "delete from run_scope where run_id = ? and via = 'input'", ctx.run.id);
   recordRunStart(app, ctx.run.id);
   return out;
@@ -375,7 +416,7 @@ export async function runArchive(ctx: RunContext) {
     }
     if (!candidates.length) return { quiet: true };
     // The facts the host has on where they belong (src/context/sources/intake/homing.ts), for the whole batch at once; the archivist judges.
-    const evidence = archiveEvidenceFor(ctx.app, candidates.map((c) => c.id));
+    const evidence = archiveEvidenceFor(ctx.app, candidates.map((c) => c.id), { userId, scope: spaces });
     for (const c of candidates) {
       const e = evidence.get(c.id)!;
       if (spaces && c.allowed) c.allowed = c.allowed.filter(s => spaces.includes(s));
@@ -411,16 +452,19 @@ export async function draftArchiveRule(ctx: RunContext) {
 
 export async function runIngest(ctx: RunContext, hooks: IngestHooks) {
   const batch = takeIngestBatch(ctx) as IngestInput & { copySkips?: Record<string, string>; groupUsers?: Record<string, string[]> };
-  const { note, sourceStarts, sourceNotes, copySkips, groupUsers } = batch;
-  // Everything in it was read through another person's copy of the same group (readOnce).
-  if (!batch.sourceIds.length) return { quiet: true, summary: "这批材料已由同一个群或同一篇文档的其他副本读过" };
+  const { sourceStarts } = batch;
+  const userId = runUser(ctx.app, ctx.run.id);
+  const readable: string[] = [];
+  for (const id of batch.sourceIds) if (await sourceReadable(ctx.app, userId, id)) readable.push(id);
+  if (!readable.length) return { quiet: true, summary: "这批没有可读的新材料" };
   // Where the material that no setting or rule placed belongs is judged in this same reading (sources/ingest-homing.ts).
   const firstLine = (id: string) => {
     try { return sourceStarts?.[id] ?? (getSource(ctx.app, id).meta as { appendedFrom?: number }).appendedFrom; } catch { return undefined; }
   };
-  const lineOf = Object.fromEntries(batch.sourceIds.map((id) => [id, firstLine(id)]));
+  const lineOf = Object.fromEntries(readable.map((id) => [id, firstLine(id)]));
   const homing = await import("../intake/ingest-homing.ts");
-  const judging = await homing.startJudging(ctx.app, ctx.run.id, ctx.run.spaceId!, batch.sourceIds, lineOf);
+  checkIngestPrompt(ctx, userId, !!batch.spaceJob, readable, []);
+  const judging = await homing.startJudging(ctx.app, ctx.run.id, ctx.run.spaceId!, readable, lineOf);
   const sourceIds = judging.keep;
   if (!sourceIds.length) return { quiet: true, summary: "这批材料都交给了别的空间或“判断材料归属”" };
   try {
@@ -432,8 +476,9 @@ export async function runIngest(ctx: RunContext, hooks: IngestHooks) {
 
 async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Record<string, string>; groupUsers?: Record<string, string[]> }, judging: { candidates: { id: string }[]; section: string }, { handedToMentions, replyLine, guests, findings, places }: IngestHooks) {
   const { sourceIds, note, sourceStarts, sourceNotes, copySkips, groupUsers } = batch;
-  // Whom it reads for: the owner, or the member whose personal space this is (takeIngestBatch).
-  const user = runUser(ctx.app, ctx.run.id);
+  const user = ingestAccount(ctx, !!batch.spaceJob);
+  const spaceId = ctx.run.spaceId!;
+  const spaces = runReadScope(ctx.app, ctx.run.id, [spaceId, ...relatedIds(ctx.app, spaceId)]);
   const owners = user === OWNER;
   // Optional local judge: mark parts that look like instructions aimed at the assistant.
   const flagged = new Map<string, string>();
@@ -478,7 +523,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
       return `- 材料 ${id}（已不存在）`;
     }
   });
-  const known = await knownNearMaterial(ctx.app, ctx.run.spaceId!, sourceIds, sourceStarts);
+  const known = await knownNearMaterial(ctx.app, user, spaceId, spaces, sourceIds, sourceStarts);
   // Someone looking for the owner in these lines: triaged and maybe handled apart (mentions/mentions.ts), which tells the owner.
   // “有人找你” handles those looking for the owner only: a member's batch has no lines to leave to it.
   const handed = owners ? handedToMentions(ctx.app, sourceIds) : [];
@@ -503,7 +548,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   const starts = Object.fromEntries(sourceIds.map((id) => {
     try { return [id, sourceStarts?.[id] ?? (getSource(ctx.app, id).meta as { appendedFrom?: number }).appendedFrom]; } catch { return [id, undefined]; }
   }));
-  const chatsBefore = await (await import("../run-context.ts")).ingestContext(ctx.app, sourceIds, starts, { userId: user, scope: [ctx.run.spaceId!, ...relatedIds(ctx.app, ctx.run.spaceId!)] });
+  const chatsBefore = await (await import("../run-context.ts")).ingestContext(ctx.app, sourceIds, starts, { userId: user, scope: spaces });
   // Who “本人” is in these chats: @ someone else is not looking for them.
   const me = nameForOthers(ctx.app, user);
   const whoNote = `\n\n这次整理是替 ${me} 做的：材料里的“本人”是 ${me}（聊天里标“（本人）”的发言人）；@ 别人的消息不是找 ${me}。`;
@@ -513,19 +558,20 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   // Shared lines already on this material (items/shared-lines.ts): what is theirs goes on them, not into another line.
   const sharedNote = (await import("../../items/members/shared-lines.ts")).sharedLinesTask(ctx.app, user, sourceIds, groupUsers ?? {});
   const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${sharedNote}${mentions}${outsideNote}${chatsBefore}${judging.section}${known}${lessons ? `\n\n${lessons}` : ""}`;
+  checkIngestPrompt(ctx, user, !!batch.spaceJob, sourceIds, spaces);
   // Comparison: the same material through other backends/models; their writes are only recorded.
   for (const c of ctx.app.config.memory.compare)
     createRun(ctx.app, {
       kind: "ingest-shadow", userId: user,
       spaceId: ctx.run.spaceId!,
       title: `对比：${c.profile}${c.model ? ` · ${c.model}` : ""}${c.effort ? ` · ${c.effort}` : ""}`,
-      input: { task, profile: c.profile, model: c.model, effort: c.effort },
+      input: { task, profile: c.profile, model: c.model, effort: c.effort, sourceIds, spaces, spaceJob: batch.spaceJob },
       parentId: ctx.run.id,
     });
   // Judging where material belongs needs these two; a batch with nothing to judge goes without them (and their instructions).
   let r: Awaited<ReturnType<typeof agent>>;
   try {
-    r = await agent(ctx, "ingest", ctx.run.spaceId!, task, undefined, undefined, judging.candidates.length ? undefined : ["classify_source", "list_spaces"]);
+    r = await agent(ctx, "ingest", spaceId, task, undefined, spaces, judging.candidates.length ? undefined : ["classify_source", "list_spaces"]);
   } finally {
     // Those it wrote for are told once, whatever became of the rest of the run (items/read-for.ts).
     if (groupNote) try { (await import("../../items/members/read-for.ts")).tellReadFor(ctx.app, ctx.run.id); } catch (e) { ctx.event("status", { text: `没能告诉被整理的人：${(e as Error).message}` }); }
@@ -544,7 +590,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
  * Existing memories close to the new material, so ingest sees what is already known before it
  * writes (and corrects instead of repeating). Needs memory vectors; empty without.
  */
-async function knownNearMaterial(app: App, spaceId: string, sourceIds: string[], sourceStarts?: Record<string, number>): Promise<string> {
+async function knownNearMaterial(app: App, userId: string, spaceId: string, spaces: string[], sourceIds: string[], sourceStarts?: Record<string, number>): Promise<string> {
   const windows: string[] = [];
   for (const id of sourceIds) {
     try {
@@ -554,10 +600,9 @@ async function knownNearMaterial(app: App, spaceId: string, sourceIds: string[],
     } catch {}
   }
   const best = new Map<string, { line: string; score: number }>();
-  const spaces = [spaceId, ...relatedIds(app, spaceId)];
   try {
     for (const w of windows)
-      for (const h of await nearMemories(app, { text: w, sourceSpaces: [spaceId], spaces, threshold: 0.6, limit: 6, kind: "passage" })) {
+      for (const h of await nearMemories(app, { text: w, userId, sourceSpaces: [spaceId], spaces, threshold: 0.6, limit: 6, kind: "passage" })) {
         const m = h.memory;
         if ((best.get(m.id)?.score ?? 0) < h.score) best.set(m.id, { score: h.score, line: `- ${m.id} [${m.spaceId}/${m.kind}] ${m.subject ? m.subject + "：" : ""}${truncate(m.content, 160)}（${m.validFrom?.slice(0, 10) ?? "?"} 起）` });
       }
@@ -569,8 +614,12 @@ async function knownNearMaterial(app: App, spaceId: string, sourceIds: string[],
 }
 
 export async function runIngestShadow(ctx: RunContext) {
-  requirePerm(ctx.app, runUser(ctx.app, ctx.run.id), "space.read", ctx.run.spaceId);
-  const { task, profile, model, effort } = ctx.run.input as { task: string; profile: string; model?: string; effort?: string };
+  const userId = runUser(ctx.app, ctx.run.id);
+  const { task, profile, model, effort, spaces, sourceIds, spaceJob } = ctx.run.input as {
+    task: string; profile: string; model?: string; effort?: string; spaces?: string[]; sourceIds?: string[]; spaceJob?: boolean;
+  };
+  if (ctx.run.parentId && runUser(ctx.app, ctx.run.parentId) !== userId) throw new HttpError(403, "对比账号与整理任务不符");
+  checkIngestPrompt(ctx, userId, spaceJob ?? isOwner(ctx.app, userId), sourceIds ?? [], spaces ?? []);
   const r = await runRole(ctx.app, {
     role: "ingest",
     spaceId: ctx.run.spaceId!,
@@ -581,6 +630,7 @@ export async function runIngestShadow(ctx: RunContext) {
     profileId: profile,
     model,
     effort,
+    readScope: spaces,
     shadow: { parentRunId: ctx.run.parentId ?? null },
   });
   run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);

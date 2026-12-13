@@ -22,7 +22,7 @@ it("文件示例按 README 到达越过卡，默认结果直接通过", async ()
     writeFileSync(join(data,"ready.txt"),"ready");
     startWorker(app);
     for (const blocked of [true,false]) {
-      const ask = proposeFlow(app,blocked ? yaml : yaml.replace(", with: { verified: false }",""),{actor:"owner"});
+      const ask = proposeFlow(app,blocked ? yaml : yaml.replace(", with: { verified: false }",""),{userId: "owner", actor:"owner"});
       await answerAsk(app,ask.id,{choice:0,by:"owner"});
       saveGateChecks(app,"local-check",[{id:"stagekit:word",stages:["write"],mandatory:true}]);
       const item = upsertItem(app,undefined,{title:"示例检查",spaceId:"personal"},"user");

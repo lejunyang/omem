@@ -5,7 +5,7 @@ import { HttpError, json, now } from "../../core/util.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { readLarkSecrets } from "../../adapters/channels/lark/lark-setup.ts";
 import { accessToken } from "./connections/connections.ts";
-import { can, isOwner, spacesWith } from "./permissions.ts";
+import { can, hasAllSpaces, isOwner, spacePredicate, spacesWith } from "./permissions.ts";
 import { authFetch } from "./connections/providers.ts";
 
 /**
@@ -64,6 +64,8 @@ export const viewersOf = (app: App, sourceId: string) => all<{ user_id: string }
 export function restrictedSourceFilter(app: App, userId: string) {
   const manages = spacesWith(app, userId, "space.manage");
   if (!manages) return { sql: "1", params: [] };
+  // The owner's unqualified catalog also uses this filter for totals and pagination.
+  if (isOwner(app, userId)) return spacePredicate(manages, "sources.space_id");
   return {
     sql: "(sources.visibility != 'restricted' or sources.space_id in (select value from json_each(?)) or exists (select 1 from source_viewers v where v.source_id=sources.id and v.user_id=?))",
     params: [JSON.stringify(manages), userId],
@@ -79,9 +81,10 @@ export function readableSourceQuery(app: App, userId: string, spaceId?: string, 
     ${spaceId ? "and sources.space_id=? and sources.deleted_at is null" : ""}
     and ((coalesce(json_extract(spaces.settings,'$.larkAccess'),0)=0 and sources.visibility!='lark-access') or sources.kind!='doc'
       or coalesce(json_extract(sources.meta,'$.documentId'),'')=''
-      or exists(select 1 from lark_doc_public p where p.token=json_extract(sources.meta,'$.documentId') and p.open=1)
-      or exists(select 1 from source_access a where a.source_id=sources.id and a.user_id=? and a.allowed=1))`;
-  return { sql, params: [...(ids ? [JSON.stringify(ids)] : []), ...restricted.params, ...(spaceId ? [spaceId] : []), userId] };
+      or (?=1 and exists(select 1 from lark_doc_public p where p.token=json_extract(sources.meta,'$.documentId') and p.open=1))
+      or exists(select 1 from source_access a where a.source_id=sources.id and a.user_id=? and a.allowed=1 and a.checked_at>?))`;
+  return { sql, params: [...(ids ? [JSON.stringify(ids)] : []), ...restricted.params, ...(spaceId ? [spaceId] : []),
+    Number(hasFeishuIdentity(app, userId)), userId, new Date(Date.now() - DAY_MS).toISOString()] };
 }
 
 /** Source text a plugin may receive. */
@@ -92,7 +95,7 @@ export function readableSourceIds(app: App, userId: string, ids: string[], space
 
 /** Hidden IDs for a space's catalog and annotation queue, without checking individual rows. */
 export function hiddenSourceIds(app: App, userId: string, spaceId: string) {
-  if (isOwner(app, userId) || can(app, userId, "space.manage", spaceId)) return undefined;
+  if (can(app, userId, "space.manage", spaceId)) return undefined;
   return new Set(all<{ id: string }>(app.db, `select id from sources where space_id=? and visibility='restricted'
     and not exists(select 1 from source_viewers v where v.user_id=? and v.source_id=sources.id)`, spaceId, userId).map(s => s.id));
 }
@@ -110,9 +113,10 @@ export function keptHere(app: App, sourceId: string) {
 
 /** What is known now: true / false, or "check" when Feishu has to be asked (sourceReadable does). */
 export function sourceVisible(app: App, userId: string, sourceId: string): boolean | "check" {
-  if (isOwner(app, userId)) return true;
+  if (hasAllSpaces(app, userId)) return true;
   const r = rowOf(app, sourceId);
   if (!r || !can(app, userId, "sources.view", r.space_id)) return false;
+  if (isOwner(app, userId)) return true;
   if (r.visibility === "restricted" && !can(app, userId, "space.manage", r.space_id) && !one(app.db, "select 1 from source_viewers where source_id = ? and user_id = ?", sourceId, userId)) return false;
   if (feishuDecides(app, r)) {
     // The whole company may read it by link (auth/lark-readers-sync.ts): anyone here with a Feishu identity.
@@ -177,7 +181,7 @@ export async function requireReadable(app: App, userId: string, sourceId: string
  * whose access is not known yet keep their title, without the text (and are checked in the background).
  */
 export function visibleHits<H extends { sourceId?: string; snippet: string; type?: string; spaceId?: string }>(app: App, userId: string, hits: H[]): H[] {
-  if (isOwner(app, userId)) return hits;
+  if (hasAllSpaces(app, userId)) return hits;
   const access = capabilityAccess(app, userId);
   const types: Record<string, Capability> = { page: "wiki.view", memory: "memories.view", requirement: "requirements.view" };
   const out: H[] = [];
@@ -197,9 +201,9 @@ export function visibleHits<H extends { sourceId?: string; snippet: string; type
   return out;
 }
 
-/** For search (SearchOptions.visible): whether a source may be shown at all; one to check is shown by title. None for the owner. */
+/** For search (SearchOptions.visible): whether a source may be shown at all; one to check is shown by title. None for unrestricted access. */
 export function hitFilter(app: App, userId: string) {
-  if (isOwner(app, userId)) return undefined;
+  if (hasAllSpaces(app, userId)) return undefined;
   return (sourceId: string) => sourceVisible(app, userId, sourceId) !== false;
 }
 

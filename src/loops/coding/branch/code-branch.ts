@@ -5,7 +5,6 @@ import { all, one } from "../../../core/db.ts";
 import { fetchBranch, fetchBranchAsync, git, gitAsync } from "../../../core/git.ts";
 import { findSpace, getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
-import { OWNER } from "../../../core/users.ts";
 import { cancelHostAsks, ROUND_ASKS } from "../../../kernel/asks/asks.ts";
 import { getRun, reviveReviewedRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { dropWorktreeSpace, worktreeSpacesOf, type WorktreeRef } from "./worktree-index.ts";
@@ -535,7 +534,3 @@ async function pushedOutside(app: App, out: Record<string, unknown>, wts: Worktr
   }
   return res;
 }
-
-export const ownerOnly = (userId: string | null | undefined) => {
-  if ((userId ?? OWNER) !== OWNER) throw new HttpError(403, "分支操作只对本人开放");
-};

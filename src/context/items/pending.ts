@@ -1,4 +1,6 @@
 import type { App } from "../../core/app.ts";
+import { runAudience } from "../../kernel/identity/permissions.ts";
+import { visibleProposalSource } from "../profiles/proposals/list.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { all } from "../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
@@ -74,11 +76,12 @@ export type PendingProfileProposal = { id: string; target: string; kind: "prompt
 export function pendingProfileProposals(app: App, userId: string, limit = 100): PendingProfileProposal[] {
   if (userId !== OWNER) return [];
   const { visible, rows } = scoped(app, userId);
+  const source = visibleProposalSource(runAudience(app, userId));
   // Put off or said no to in another place (items/choices.ts): left out until that runs out or the change reads differently.
   return rows<PendingProfileProposal & { body: string }>(`select p.id,p.target,p.kind,p.title,coalesce(p.reason,'') reason,p.created_at at,p.expiry_notice_at noticedAt,p.body
     from profile_proposals p left join runs r on r.id=p.run_id
-    where p.status='pending' and p.kind!='share' and coalesce(r.user_id,'owner')=? and ${visible("r.space_id")}
-    order by p.expiry_notice_at is null, p.created_at desc limit ?`, userId, limit)
+    where p.status='pending' and p.kind!='share' and coalesce(r.user_id,'owner')=? and ${visible("r.space_id")} and ${source.sql}
+    order by p.expiry_notice_at is null, p.created_at desc limit ?`, userId, ...source.params, limit)
     .filter((p) => mayPropose(app, userId, "profile", `${p.target}:${p.kind}:${fingerprint(p.title)}`, contentVersion(p.body)).ok).map(({ body: _b, ...p }) => p);
 }
 

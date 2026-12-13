@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
-import { OWNER, scopeFor } from "../../core/users.ts";
+import { scopeFor } from "../../core/users.ts";
 import { requireItem } from "../../context/items/access.ts";
 import { HttpError } from "../../core/util.ts";
 import { def } from "../../kernel/tools/registry.ts";
@@ -19,7 +19,7 @@ import { larkPost } from "./lark.ts";
  * with only read access to the item, and what they say is their own word (`person`), never the owner's.
  */
 async function heldStage(ctx: ToolContext, itemId: string, stageId: string) {
-  const userId = ctx.userId ?? OWNER;
+  const userId = ctx.userId;
   if (!(await import("../../loops/flows/people.ts")).holdsStage(ctx.app, itemId, stageId, userId)) return null;
   const item = requireItem(ctx.app, itemId, userId, "read");
   if (item.userId === userId) return null;

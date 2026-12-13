@@ -190,7 +190,7 @@ describe("持续跟进的规则", () => {
     const { instance: i, runId } = await startSituation(app, "owner", c.id, "版本 A");
     await waitForRun(app, runId!);
     updateSituation(app, i, { current: "刚验证项目 A 的入口" }, runId!);
-    const other = await receive(app, { channel: "web", text: "请核对项目 A 的表现" });
+    const other = await receive(app, { userId: "owner", channel: "web", text: "请核对项目 A 的表现" });
     expect((await waitForRun(app, other.runId!)).status).toBe("done");
     expect(readFileSync(prompts, "utf8")).toContain("正在进行的跟进");
     expect(readFileSync(prompts, "utf8")).toContain("刚验证项目 A 的入口");
@@ -248,7 +248,7 @@ describe("持续跟进的规则", () => {
     const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", settings: { itemId: i.id } });
     addLocalMaterials(app, i.id, [{ kind: "conversation", ref: t.id }], "owner");
     for (const text of ["先核对范围", "再查测试记录", "最后收集结论"]) {
-      const r = await receive(app, { conversationId: t.id, text });
+      const r = await receive(app, { userId: "owner", conversationId: t.id, text });
       await waitForRun(app, r.runId!);
       if (text === "再查测试记录") expect(teachingSteps(app, getItem(app, i.id))).toHaveLength(2);
     }
@@ -264,7 +264,7 @@ describe("持续跟进的规则", () => {
     expect(await proposeSituation(app, i.id, teaching.id, { ...args, gist: "核对范围后查记录收结论" })).toContain("明早的卡片上问本人一次");
     const p = (await pendingActions(app, "owner")).find(x => x.label === "持续跟进" && x.itemId === i.id)!;
     expect(p.askId).toBeTruthy();
-    expect((await buildToday(app))?.fields.find(f => f.id === `sit_${p.askId}`)).toMatchObject({ options: ["可以", "改一改", "不用"] });
+    expect((await buildToday(app, undefined, "owner"))?.fields.find(f => f.id === `sit_${p.askId}`)).toMatchObject({ options: ["可以", "改一改", "不用"] });
     await answerAsk(app, p.askId!, { choice: 2, by: "owner" });
     expect(await proposeSituation(app, i.id, teaching.id, args)).toContain("说过不用");
     fakeDecision(() => ({ type: "predicate", probability: 0.99 }));

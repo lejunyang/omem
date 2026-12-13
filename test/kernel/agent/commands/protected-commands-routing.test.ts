@@ -133,7 +133,7 @@ it("a watched group's unattended turn prefers them too, and moves off the Doubao
   const app = setup(true);
   const local = { ...app.config.agents.profiles[1], env: { FAKE_MODE: "thread" } };
   app.config.agents.profiles[1] = local;
-  const ctx = saveContext(app, { kind: "place", name: "示例商城值班群", chats: ["oc_ops"], note: "有人报线上问题时帮我查", knobs: { reply: "none", batchMinutes: 5 } });
+  const ctx = saveContext(app, { userId: "owner", kind: "place", name: "示例商城值班群", chats: ["oc_ops"], note: "有人报线上问题时帮我查", knobs: { reply: "none", batchMinutes: 5 } });
   const conv = ctx.conversationId!;
   const turn = async (text: string) => {
     addMessage(app, conv, "user", text, null, { speaker: "小王" });

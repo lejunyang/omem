@@ -3,7 +3,6 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { assignedToolInput, syncAssigned, assignedInput } from "../members/assigned-sweep.ts";
 import { refs } from "../../../kernel/tools/refs.ts";
 import { requireItem } from "../access.ts";
-import { OWNER } from "../../../core/users.ts";
 import { inScope, runThread } from "../../../kernel/tools/scope.ts";
 import { HttpError } from "../../../core/util.ts";
 import { validateItemRefs } from "../work/evidence.ts";
@@ -41,15 +40,15 @@ export function registerSettleItemsTool() {
       const out: string[] = [];
       for (const v of a.verdicts) {
         try {
-          const item = requireItem(ctx.app, v.item_id, ctx.userId ?? OWNER, "write");
+          const item = requireItem(ctx.app, v.item_id, ctx.userId, "write");
           inScope(ctx, item.spaceId, "事项");
-          if (item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能修改他人的事项");
+          if (item.userId !== ctx.userId) throw new HttpError(403, "不能修改他人的事项");
           if (["done", "cancelled", "expired"].includes(item.status)) {
             out.push(`${item.id} 已经是 ${item.status}，跳过`);
             continue;
           }
           const evidence = (v.evidence ?? []).filter((r) => r.startsWith("src:") || r.startsWith("msg:"));
-          validateItemRefs(ctx.app, evidence, ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
+          validateItemRefs(ctx.app, evidence, ctx.userId, ctx.spaces, runThread(ctx));
           const reason = v.reason.trim().replace(/[。.!！\s]+$/, "");
           if (v.verdict === "keep") {
             // New evidence is progress: its period starts again. Without any, nothing changes (it expires as scheduled).
@@ -82,7 +81,7 @@ export function registerItemRepairTools() {
     handler: (ctx, a) => {
       manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
-      const notification = one(ctx.app.db, "select * from notifications where id=? and user_id=?", a.notification_id, ctx.userId ?? OWNER);
+      const notification = one(ctx.app.db, "select * from notifications where id=? and user_id=?", a.notification_id, ctx.userId);
       if (!notification) throw new HttpError(404, "通知不存在");
       const interactions = all(ctx.app.db, "select * from card_interactions where json_extract(payload,'$.notificationId')=?", a.notification_id);
       return JSON.stringify({ notification, interactions });
@@ -96,7 +95,7 @@ export function registerItemRepairTools() {
     handler: (ctx, a) => {
       manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
-      const audit = one(ctx.app.db, "select * from item_repairs where id=? and user_id=?", a.repair_id, ctx.userId ?? OWNER);
+      const audit = one(ctx.app.db, "select * from item_repairs where id=? and user_id=?", a.repair_id, ctx.userId);
       if (!audit) throw new HttpError(404, "审计不存在");
       return JSON.stringify(audit);
     },

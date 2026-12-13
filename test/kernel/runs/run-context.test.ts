@@ -112,7 +112,7 @@ describe("the chats and people of a run", async () => {
     const since = new Date(now - 1500).toISOString();
     noteIngestRead(app, OWNER, [{ sourceId: chat.id, from: 1, to: 2, version: "v1" }]);
     const fresh = [{ id: chat.id, space_id: "proj", uri: "lark:oc_refund", title: "退款改造群", kind: "chat" }, { id: secret.id, space_id: "personal", uri: "note:secret", title: "单聊", kind: "note" }];
-    const p = patrolMaterial(app, fresh, since, [item.id]);
+    const p = patrolMaterial(app, fresh, since, [item.id], { userId: "owner" });
     expect(p.list).toContain(`- ${chat.id} proj:lark:oc_refund「退款改造群」(chat)：新内容在第 2–3 行，整理读过其中第 2 行（整理结果 1 条，见下）`);
     expect(p.list).toContain(`- ${secret.id} personal:note:secret「单聊」(note)`);
     expect(p.findings).toContain(`[progress] 小王在改接口（事项 ${item.id}「退款接口周五联调」）`);

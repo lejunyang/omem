@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { foldQueuedIngest, INGEST_BATCH, scheduleIngest } from "../../../../src/kernel/agent/jobs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
+import * as passive from "../../../../src/context/memory/passive.ts";
+import { ingestJudges } from "../../../../src/context/sources/intake/archive.ts";
+import { runSpaceLimit } from "../../../../src/kernel/identity/run-subjects.ts";
 import { __testHandlers, cancelRun, createRun, getRun, listRuns, runUser } from "../../../../src/kernel/agent/run/runs.ts";
 import { addMember, createUser, removeMember } from "../../../../src/core/users.ts";
 import { run, one } from "../../../../src/core/db.ts";
-import { createSpace } from "../../../../src/core/spaces.ts";
+import { createSpace, relateSpaces } from "../../../../src/core/spaces.ts";
 import { appendToSource, getSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { persistChatMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { testApp } from "../../../helpers.ts";
@@ -129,6 +132,80 @@ describe("ingest batching", () => {
     save(msg("om_5", "历史订单不动。"));
     expect(getSource(app, id).meta.appendedFrom).toBe(4);
     expect(scheduleIngest(app, "personal", [id], "飞书新消息、日程或妙记")!.input.sourceStarts).toEqual({ [id]: 4 });
+  });
+
+  it("自动整理按团队空间登记的主人排队，换人后旧批次和对比都不能继续", async () => {
+    const app = setup();
+    const space = "team";
+    createSpace(app, { id: space, name: "团队" });
+    createUser(app, { id: "manager", name: "成员" });
+    addMember(app, space, "manager", "manager");
+    app.config.memory.compare = [{ profile: "compare" }];
+    const ids = notes(app, space, INGEST_BATCH + 3);
+    const old = scheduleIngest(app, space, [ids[0]])!;
+    run(app.db, "update spaces set owner_id=? where id=?", "manager", space);
+    const current = scheduleIngest(app, space, ids.slice(1))!;
+    createSpace(app, { id: "late", name: "后来加入" });
+    relateSpaces(app, space, "late", { origin: "owner" });
+    addMember(app, "late", "manager", "manager");
+    expect(runUser(app, current.id)).toBe("manager");
+    expect(getRun(app, old.id).input.sourceIds).toEqual([ids[0]]);
+    await expect(start(app, old.id)).rejects.toMatchObject({ status: 403 });
+    expect(runner.runRole).not.toHaveBeenCalled();
+    const lookups: Parameters<typeof passive.nearMemories>[1][] = [];
+    vi.spyOn(passive, "nearMemories").mockImplementation(async (_, input) => { lookups.push(input); return []; });
+    expect(await start(app, current.id)).toEqual(ids.slice(1, INGEST_BATCH + 1));
+    expect(lookups[0]).toMatchObject({ userId: "manager", spaces: [space] });
+    const [next] = queued(app, space);
+    const [shadow] = listRuns(app, { kind: "ingest-shadow" });
+    expect(runUser(app, next.id)).toBe("manager");
+    expect(runSpaceLimit(app, next.id)).not.toContain("late");
+    expect(runUser(app, shadow.id)).toBe("manager");
+    run(app.db, "update spaces set owner_id=? where id=?", "owner", space);
+    // The previous manager still has read permission on this project.
+    await expect(start(app, next.id)).rejects.toMatchObject({ status: 403 });
+    await expect(__testHandlers.get("ingest-shadow")!({ app, run: shadow, signal: new AbortController().signal, event() {}, output() {} }))
+      .rejects.toMatchObject({ status: 403 });
+    expect(runner.runRole).not.toHaveBeenCalled();
+  });
+
+  it("材料移走或账号失去权限时跳过，不能从本机账号补读", async () => {
+    const app = setup();
+    const space = "team";
+    createSpace(app, { id: space, name: "团队" });
+    createUser(app, { id: "manager", name: "成员" });
+    run(app.db, "update spaces set owner_id=? where id=?", "manager", space);
+    const [gone, kept] = notes(app, space, 2);
+    expect(scheduleIngest(app, space, [gone])).toBeNull();
+    addMember(app, space, "manager", "reader");
+    expect(ingestJudges(app, space)).toBe(false);
+    addMember(app, space, "manager", "manager");
+    expect(ingestJudges(app, space)).toBe(true);
+    const job = scheduleIngest(app, space, [gone, kept])!;
+    run(app.db, "update sources set space_id='personal' where id=?", gone);
+    expect(await start(app, job.id)).toEqual([kept]);
+    const [more] = notes(app, space, 1, 2);
+    const revoked = scheduleIngest(app, space, [more])!;
+    removeMember(app, space, "manager");
+    await expect(start(app, revoked.id)).rejects.toMatchObject({ status: 403 });
+    expect(runner.runRole).not.toHaveBeenCalled();
+  });
+
+  it("重启合批保留两次排队都能读的范围，对比不再带出已转移的材料", async () => {
+    const app = setup();
+    const space = "personal";
+    app.config.memory.compare = [{ profile: "compare" }];
+    const [a, b] = notes(app, space, 2);
+    createSpace(app, { id: "team", name: "团队" });
+    const first = scheduleIngest(app, space, [a])!;
+    createRun(app, { kind: "ingest", userId: "owner", title: "受限批次", spaceId: space, input: { sourceIds: [b], spaces: [space] } });
+    foldQueuedIngest(app);
+    expect(runSpaceLimit(app, first.id)).toEqual([space]);
+    expect(await start(app, first.id)).toEqual([a, b]);
+    const [shadow] = listRuns(app, { kind: "ingest-shadow" });
+    run(app.db, "update sources set space_id='team' where id=?", b);
+    await expect(__testHandlers.get("ingest-shadow")!({ app, run: shadow, signal: new AbortController().signal, event() {}, output() {} }))
+      .rejects.toMatchObject({ status: 403 });
   });
 
   it("同一项目两个人的整理各自拆批、重启合并，对比任务跟随实际用户", async () => {

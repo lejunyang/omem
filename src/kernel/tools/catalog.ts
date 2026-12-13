@@ -43,16 +43,17 @@ export function dropUnavailable(app: App, userId: string, names: Set<string>) {
 }
 
 export function contextToolNames(ctx: ToolContext) {
+  if (!ctx.userId?.trim()) return new Set<string>();
   return withConsultationTool(ctx, () => namesForCaller(ctx));
 }
 
 function namesForCaller(ctx: ToolContext) {
   const names = new Set(toolList(ctx.tools).map(tool => tool.name));
   // Modules may preserve hand-in tools for a member's specialized run.
-  const fixKept = ctx.userId && ctx.userId !== OWNER ? [...names].filter((t) => extensions("runToolGrants").some((grant) => grant(ctx.app, ctx.userId!, ctx.runId, t))) : [];
-  trimTools(ctx.app, ctx.userId ?? OWNER, names, ctx);
+  const fixKept = ctx.userId !== OWNER ? [...names].filter((t) => extensions("runToolGrants").some((grant) => grant(ctx.app, ctx.userId, ctx.runId, t))) : [];
+  trimTools(ctx.app, ctx.userId, names, ctx);
   for (const t of fixKept) names.add(t);
-  dropUnavailable(ctx.app, ctx.userId ?? OWNER, names);
+  dropUnavailable(ctx.app, ctx.userId, names);
   if (ctx.role === "guest" || ctx.role === "gatekeeper") for (const name of WEB_TOOL_NAMES) names.delete(name);
   return names;
 }

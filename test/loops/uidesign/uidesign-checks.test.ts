@@ -54,7 +54,7 @@ describe("finish_task 时的界面规范检查", () => {
     sh("add", "--", file);
     sh("commit", "-qm", `T${seq}\n\nOmem-Task: T${seq}`);
   };
-  const ctx = (): ToolContext => ({ app, runId: root.id, spaceId: "shop-web", spaces: ["shop", "shop-web"], tools: new Set(["finish_task"]), actor: "agent", role: "coder" });
+  const ctx = (): ToolContext => ({ userId: "owner", app, runId: root.id, spaceId: "shop-web", spaces: ["shop", "shop-web"], tools: new Set(["finish_task"]), actor: "agent", role: "coder" });
   const task = (title: string) => {
     const t = addTask(app, root.id, { title, kind: "build" }, "coder");
     updateTask(app, root.id, t.seq, { state: "coding", coderRun: root.id });

@@ -100,10 +100,10 @@ function itemLines(app: App, input: TriageInput, spaces: string[] | null) {
 }
 
 /** One search over memories and Wiki pages: title and one line each. */
-async function hitLines(app: App, text: string, spaces: string[] | null) {
+async function hitLines(app: App, text: string, spaces: string[] | null, userId: string) {
   try {
     const { search } = await import("../../context/search/search.ts");
-    const hits = await search(app, truncate(text, 300), { ...(spaces ? { spaces } : {}), types: ["memory", "page"], limit: LIMITS.hits });
+    const hits = await search(app, truncate(text, 300), { userId, ...(spaces ? { spaces } : {}), types: ["memory", "page"], limit: LIMITS.hits });
     return hits.map((h) => `- [${h.type === "memory" ? "记忆" : "页面"}] ${truncate(h.title || h.path, 50)}：${truncate(h.snippet.replace(/\s+/g, " "), 90)}`);
   } catch (e) {
     console.warn("[omem] 分诊时检索相关资料失败：", (e as Error).message);
@@ -128,7 +128,7 @@ export async function triageMaterial(app: App, channel: MentionChannel, input: T
   const text = input.messages.map((m) => m.text).join("\n");
   const ignore = listIgnoreRules(app).map((r) => `- ${r.rule}`);
   const items = itemLines(app, input, spaces);
-  const hits = await hitLines(app, text, spaces);
+  const hits = await hitLines(app, text, spaces, userId);
   const links = linkLines(app, input.messages.map((m) => m.text));
   const talk = channel.talkAround(app, input.chatId, input.topicId, input.messages);
   const guidance = app.config.mentions.guidance.trim();

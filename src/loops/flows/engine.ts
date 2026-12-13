@@ -1,5 +1,6 @@
 import { mark } from "../../kernel/base/diagnostics/loop-monitor.ts";
 import { checkStudyGate, followStudyRound, isTrials, isFixes, pushAuthorized } from "./engine/studies.ts";
+import { decisionMakers } from "../../kernel/identity/decisions.ts";
 import { continuedUpstream, overrideStageGate } from "./plugins/gates.ts";
 import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import { itemAccess, requireItem } from "../../context/items/access.ts";
@@ -156,10 +157,12 @@ registerAskHandler("flow-stage", async (app, ask, ctx) => {
 
 registerAskHandler("flow-plugin-gate", async (app, ask, ctx) => {
   const item = String(ctx.itemId), stage = String(ctx.stageId);
-  if (ask.choice === 0) await overrideStageGate(app, item, stage, ask.id);
+  if (ask.choice === 0) await overrideStageGate(app, item, stage, ask.id, ask.userId);
   await advanceNow(app, item, "本人处理插件检查");
 }, (app, ask, ctx, by) => {
-  if (by !== "owner" || ask.userId !== "owner") throw new HttpError(403, "插件检查只能由本人越过");
+  // Cards saved before answer policies were recorded also need today's permission check.
+  if (by !== ask.userId || !decisionMakers(app, { action: "flow.gate-override", itemId: String(ctx.itemId) }).includes(by))
+    throw new HttpError(403, "只有能操作该事项的系统主人可以例外放行");
   const item = String(ctx.itemId), s = getStage(app, item, String(ctx.stageId));
   const f = running(app, item);
   if (s.askId !== ask.id || s.state !== "blocked" || !s.control.gateReview)

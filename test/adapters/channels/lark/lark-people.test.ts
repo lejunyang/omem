@@ -314,13 +314,13 @@ describe("people across Feishu apps", () => {
     fakeContacts({ [A]: { name: "小王", email: "wang@example.com" } });
     const src = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_old", title: "旧群", text: `[2026-10-10 10:00] 审批: <card> ⏎ @小王(${A}) 请审批 (om_1)\n[2026-10-10 10:01] 小王: 好 (om_2)` });
     storeMessages(app, "oc_old", [{ message_id: "om_1", msg_type: "interactive", content: `@小王(${A}) 请审批`, create_time: "1", sender: { id: "cli_x", sender_type: "app" } }] as never, {});
-    expect((await search(app, A, { limit: 5 })).length).toBeGreaterThan(0);
+    expect((await search(app, A, { userId: "owner", limit: 5 })).length).toBeGreaterThan(0);
     await cleanUpLarkIds(app);
     const text = one<{ text: string }>(app.db, "select text from sources where id = ?", src.id)!.text;
     expect(text).toBe("[2026-10-10 10:00] 审批: <card> ⏎ @小王 请审批 (om_1)\n[2026-10-10 10:01] 小王: 好 (om_2)");
     // Search no longer finds the id.
-    expect(await search(app, A, { limit: 5 })).toEqual([]);
-    expect((await search(app, "请审批", { limit: 5 })).length).toBeGreaterThan(0);
+    expect(await search(app, A, { userId: "owner", limit: 5 })).toEqual([]);
+    expect((await search(app, "请审批", { userId: "owner", limit: 5 })).length).toBeGreaterThan(0);
     expect(peopleByCliIds(app, [A]).get(A)?.email).toBe("wang@example.com");
   });
 });

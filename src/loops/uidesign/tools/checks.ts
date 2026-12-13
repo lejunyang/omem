@@ -1,7 +1,7 @@
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { z } from "zod";
 import { HttpError, truncate } from "../../../core/util.ts";
-import { OWNER, scopeFor } from "../../../core/users.ts";
+import { scopeFor } from "../../../core/users.ts";
 import { space, canRead, runThread } from "../../../kernel/tools/scope.ts";
 import { getRun, addRunEvent } from "../../../kernel/agent/run/runs.ts";
 import { pickSpaceSpec, specNameFor, spaceSpecs } from "../spec.ts";
@@ -22,7 +22,7 @@ def({
   }),
   handler: async (ctx, a) => {
     if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 不能发起只改样式的交办");
-    const user = ctx.userId ?? OWNER;
+    const user = ctx.userId;
     const repo = space(ctx, a.repo_space);
     const { startFix } = await import("../fix.ts");
     const r = await startFix(ctx.app, { userId: user, repoSpace: repo, branch: a.branch, request: a.request, findings: a.findings, itemId: a.item_id, parentRunId: ctx.runId });
@@ -50,7 +50,7 @@ def({
     const { workDirOf } = await import("../../coding/branch/workspaces.ts");
     const { changeBase } = await import("../../coding/branch/code-branch.ts");
     const wts = own ?? (workId ? worktreesOf(ctx.app, workId) : []);
-    const readable = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+    const readable = scopeFor(ctx.app, ctx.userId, ctx.spaces);
     const roots = wts.filter((w) => !readable || readable.includes(w.space)).map((w) => {
       const dir = workDirOf(w);
       let base: string | null = w.base || null;
@@ -74,7 +74,7 @@ def({
       const findings = checks.carryStatus(ctx.app, target, "source", r.result.findings);
       const open = findings.filter((f) => f.status === "open");
       const c = checks.recordCheck(ctx.app, {
-        spaceId: r.space, runId: ctx.runId, workId, kind: "source", target, spec: r.spec || null, by: ctx.userId ?? OWNER, findings,
+        spaceId: r.space, runId: ctx.runId, workId, kind: "source", target, spec: r.spec || null, by: ctx.userId, findings,
         outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean", summary: { files: r.result.files, ...(r.unmatched ? { note: `另有 ${r.unmatched} 个文件没有对应的设计规范，没有查` } : {}) },
       });
       kept.push(`${c.id}${out.roots.length > 1 ? `（${r.space}）` : ""}${c.summary.ignored ? `，其中 ${c.summary.ignored} 条以前忽略过` : ""}`);
@@ -118,7 +118,7 @@ def({
       return c ? { name: c.name, how: c.scope ? `按页面地址和视口宽度选的${c.label ? `（${c.label}）` : ""}` : "默认的" } : null;
     })();
     const specName = chosen?.name ?? null;
-    const base = { spaceId: id, runId: ctx.runId, workId, target, scene: probe.scene ?? null, probeId: a.probe, spec: specName, by: ctx.userId ?? OWNER };
+    const base = { spaceId: id, runId: ctx.runId, workId, target, scene: probe.scene ?? null, probeId: a.probe, spec: specName, by: ctx.userId };
     const out: string[] = [];
     if (chosen && spaceSpecs(ctx.app, id).length > 1) out.push(`用的是${chosen.how}规范 ${chosen.name}。`);
     let spec: import("../types.ts").Spec | null;
@@ -147,8 +147,8 @@ def({
     if (a.baseline) {
       if (ctx.shadow) throw new HttpError(403, "对比运行不做对照检查");
       const { compareAndRecord, resolveBaseline } = await import("../compare-check.ts");
-      const scope = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
-      const baseline = await resolveBaseline(ctx.app, { userId: ctx.userId ?? OWNER, runId: ctx.runId, spaceId: id, canRead: (s) => !scope || scope.includes(s) }, a.baseline);
+      const scope = scopeFor(ctx.app, ctx.userId, ctx.spaces);
+      const baseline = await resolveBaseline(ctx.app, { userId: ctx.userId, runId: ctx.runId, spaceId: id, canRead: (s) => !scope || scope.includes(s) }, a.baseline);
       const r = compareAndRecord(ctx.app, { ...base, target: a.target?.trim() || `${target} 对照 ${baseline.key}`, actual: probe, actualId: a.probe, baseline, pairs: a.pairs, spec, specName });
       out.push(r.text);
     }
@@ -163,7 +163,7 @@ async function protoSceneAddress(ctx: ToolContext, ref: string): Promise<{ url: 
   const version = parts.length && /^\d+$/.test(parts[0]) ? Number(parts.shift()) : undefined;
   const sceneName = parts.join(":").trim();
   const { protoConventions, readProto } = await import("../protos/index.ts");
-  const p = readProto(ctx.app, ctx.userId ?? OWNER, protoId);
+  const p = readProto(ctx.app, ctx.userId, protoId);
   space(ctx, canRead(ctx, p.repoSpaceId) ? p.repoSpaceId : p.spaceId);
   const seq = version ?? p.version;
   const v = p.versions.find((x) => x.seq === seq);
@@ -209,7 +209,7 @@ def({
     const browser = await import("../probe/browser.ts");
     const { loadSpecNamed, SpecError } = await import("../spec.ts");
     const { pageWhere } = await import("../spec-scope.ts");
-    const userId = ctx.userId ?? OWNER;
+    const userId = ctx.userId;
     const notes: string[] = [];
     // The spec that recognizes components: the one asked for, else by the page's address and viewport (uidesign.specs).
     const specOf = (id: string, width?: number) => {
@@ -297,12 +297,12 @@ def({
   }),
   handler: async (ctx, a) => {
     const checks = await import("../checks.ts");
-    const scope = scopeFor(ctx.app, ctx.userId ?? OWNER, ctx.spaces);
+    const scope = scopeFor(ctx.app, ctx.userId, ctx.spaces);
     if (a.update) {
       if (ctx.shadow) throw new HttpError(403, "对比运行不改问题状态");
       // A review check reads and reports (submit_review); what to fix or ignore is the people's call.
       if (ctx.tools?.has("submit_review")) throw new HttpError(403, "评审只读问题清单，不改状态：要改的写进 submit_review");
-      const res = checks.updateFindings(ctx.app, { userId: ctx.userId ?? OWNER, runId: ctx.runId, conversationId: runThread(ctx) }, scope, a.update);
+      const res = checks.updateFindings(ctx.app, { userId: ctx.userId, runId: ctx.runId, conversationId: runThread(ctx) }, scope, a.update);
       if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_findings", args: { update: a.update.map((u) => ({ id: u.id, status: u.status })) }, result: `${res.filter((r) => !r.error).length} 条已改` });
       return res.map((r) => `- ${r.id}：${r.error ? `没改（${r.error}）` : `${r.status}${r.proposal ? `，已提议例外 ${r.proposal}` : ""}`}`).join("\n");
     }

@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FastifyRequest } from "fastify";
+import { who } from "../../src/kernel/http/request.ts";
+import { invite } from "../../src/kernel/peers/peers.ts";
+import { requireHostAccount } from "../../src/kernel/identity/space-jobs.ts";
+import { saveContext, listContexts } from "../../src/loops/intake/listen.ts";
+import { upsertItem } from "../../src/context/items/store.ts";
+import { submitLineState } from "../../src/context/items/work/lines.ts";
+import { takeOverRun } from "../../src/loops/chat/awareness.ts";
 import { receive } from "../../src/kernel/agent/session/inbox.ts";
 import "../../src/kernel/agent/jobs.ts";
 import { retryRun } from "../../src/kernel/agent/run/retry.ts";
 import * as runner from "../../src/kernel/agent/run/runner.ts";
-import { __testHandlers, cancelRun, createRun, listRuns, runUser, stopRun } from "../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, cancelRun, createRun, getRun, listRuns, runUser, stopRun } from "../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
 import { createThread } from "../../src/kernel/agent/session/threads.ts";
 import { revokeToolToken, toolContextForToken } from "../../src/agents/tools.ts";
@@ -12,7 +20,7 @@ import { canReadRun } from "../../src/kernel/identity/permissions.ts";
 import { agentProfileSchema } from "../../src/core/config.ts";
 import { one, run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
-import { accessibleSpaces, addMember, createUser, removeMember } from "../../src/core/users.ts";
+import { accessibleSpaces, addMember, createUser, removeMember, updateUser } from "../../src/core/users.ts";
 import { LOOSE_PAGES, movePages, writePage } from "../../src/context/wiki/store.ts";
 import { testApp } from "../helpers.ts";
 import { inspectRunIdentities } from "./run-identity-cases.ts";
@@ -46,6 +54,63 @@ function expectUser(app: ReturnType<typeof testApp>, id: string, user: string) {
 }
 
 describe("成员发起的运行", () => {
+  it("未认证请求拿不到本人权限，配对也不能借用缺失或停用的账号", () => {
+    const app = memberApp();
+    const tokens = () => one<{ n: number }>(app.db, "select count(*) n from api_tokens")!.n;
+    const before = tokens();
+    for (const missing of [undefined, null, "", "  "]) {
+      expect(() => who({ userId: missing } as unknown as FastifyRequest)).toThrowError(expect.objectContaining({ status: 401 }));
+      expect(() => requireHostAccount(app, missing as string)).toThrowError(expect.objectContaining({ status: 403 }));
+      expect(() => invite(app, { userId: missing as string })).toThrow("配对需要有效的用户账号");
+    }
+    updateUser(app, userId, { disabled: true });
+    expect(() => invite(app, { userId })).toThrow("配对需要有效的用户账号");
+    expect(tokens()).toBe(before);
+  });
+
+  it("接手旧子运行按父运行找发起人，实例主人不能代替成员接手", () => {
+    const app = memberApp();
+    const parent = createRun(app, { kind: "agent", title: "发起整理", userId, spaceId });
+    const child = createRun(app, { kind: "ingest", title: "继续整理", userId, spaceId, parentId: parent.id });
+    run(app.db, "update runs set user_id=null where id=?", child.id);
+    expect(() => takeOverRun(app, { runId: null, userId: "owner" }, child.id)).toThrow("只能接手自己的运行");
+    expect(getRun(app, child.id).status).toBe("queued");
+    takeOverRun(app, { runId: null, userId }, child.id);
+    expect(getRun(app, child.id).output?.takenOverBy).toBe(userId);
+  });
+
+  it("新关注必须有归属，更新沿用原账号，找不到的事项不能记到本人名下", () => {
+    const app = memberApp();
+    const place = { kind: "place" as const, chats: ["oc_room"] };
+    const before = listContexts(app).length;
+    expect(() => saveContext(app, { ...place, userId: "" })).toThrow("新建关注需要指定用户");
+    expect(() => saveContext(app, { ...place, id: "ctx-missing" })).toThrow("新建关注需要指定用户");
+    expect(() => saveContext(app, { kind: "item", itemId: "missing" })).toThrow("关注的事项不存在");
+    expect(listContexts(app)).toHaveLength(before);
+    const member = saveContext(app, { ...place, userId });
+    const update = saveContext(app, { id: member.id, kind: "place", status: "paused" });
+    expect(update.userId).toBe(userId);
+    updateUser(app, userId, { disabled: true });
+    expect(() => saveContext(app, { ...place, userId })).toThrow("关注需要有效的用户账号");
+  });
+
+  it("成员事项的关注会话和旧工作线子运行都沿用原成员", () => {
+    const app = memberApp();
+    const item = (userId: string) => upsertItem(app, undefined, { userId, spaceId, kind: "line", title: "项目进度" }, "user");
+    const line = item(userId);
+    const ctx = saveContext(app, { kind: "item", itemId: line.id, spaceId });
+    expect(ctx.userId).toBe(userId);
+    expect(one<{ user_id: string }>(app.db, "select user_id from conversations where id=?", ctx.conversationId)?.user_id).toBe(userId);
+    const parent = createRun(app, { kind: "work-state", userId, spaceId, title: "归工作线" });
+    const child = (lineState: string) => {
+      const r = createRun(app, { kind: "agent", userId, spaceId, title: "看进度", input: { lineState }, parentId: parent.id });
+      run(app.db, "update runs set status='running', user_id=null where id=?", r.id);
+      return r.id;
+    };
+    expect(() => submitLineState(app, child(line.id), { now: "进度已核对" })).not.toThrow();
+    expect(() => submitLineState(app, child(item("owner").id), { now: "进度已核对" })).toThrow("不是这条线本人的运行");
+  });
+
   it("新运行必须写明发起人，父运行和输入里的用户不能补这个字段", () => {
     const app = memberApp();
     const parent = createRun(app, { kind: "agent", title: "发起请教", userId, spaceId });
@@ -121,15 +186,25 @@ describe("成员发起的运行", () => {
     }
   });
 
+  it("缺少发送人时拒绝在已有会话里下命令，也不自动创建会话", async () => {
+    const app = memberApp();
+    const t = createThread(app, { userId, channel: "web", spaceId });
+    // @ts-expect-error 模拟未传发送人的旧入口。
+    await expect(receive(app, { conversationId: t.id, text: "/todo 新任务" })).rejects.toThrow(/发送人/);
+    await expect(receive(app, { userId: " ", conversationId: "unknown", text: "整理问题" })).rejects.toThrow(/发送人/);
+    expect(one(app.db, "select id from conversations where id='unknown'")).toBeUndefined();
+    expect(listRuns(app)).toHaveLength(0);
+  });
+
   it("/as 单次交办按当前消息的发起人归属，即使会话由另一个人创建", async () => {
     const app = memberApp();
     saveAgentSpec(app, { name: "sample", description: "整理示例", prompt: "整理项目说明。" }, "user");
-    for (const [creator, sender] of [["owner", userId], [userId, undefined]] as const) {
+    for (const [creator, sender] of [["owner", userId], [userId, "owner"]] as const) {
       const thread = createThread(app, { userId: creator, channel: "web", spaceId });
       const sent = await receive(app, { conversationId: thread.id, userId: sender, text: "/as sample 整理项目说明" });
       const task = listRuns(app, { kind: "agent" }).find(r => r.input.threadId === thread.id)!;
       expect(sent.reply).toContain(task.id);
-      expectUser(app, task.id, sender ?? "owner");
+      expectUser(app, task.id, sender);
     }
   });
 });

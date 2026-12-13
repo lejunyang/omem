@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
-import { notify } from "../../kernel/asks/notify.ts";
+import { notifyHost } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
 import { getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
@@ -212,11 +212,11 @@ export async function decideMentionReply(app: App, payload: DraftPayload, send: 
       const unchecked = (r as { outcome?: string }).outcome === "unverified";
       const onCard = await settle(buildCard({ title: unchecked ? "已发出（未核对）" : "已回复", color: unchecked ? "orange" : "green", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: `确认发送：${r.where}${r.note}` })] }));
       // The card could not be changed (it still says 正在发送): the result is said once, apart. An unchecked one was already said.
-      if (!onCard && !unchecked) notify(app, { title: `已回复 ${m.senderName}`, body: `${r.where}${r.note}\n\n发出的内容：\n${truncate(text, 1500)}`, runId: payload.runId, link: `#/runs/${payload.runId}` });
+      if (!onCard && !unchecked) notifyHost(app, { title: `已回复 ${m.senderName}`, body: `${r.where}${r.note}\n\n发出的内容：\n${truncate(text, 1500)}`, runId: payload.runId, link: `#/runs/${payload.runId}` });
     }).catch(async (e) => {
       await settle(buildCard({ title: "没有发出", color: "red", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: `确认发送，但没有发出去：${truncate((e as Error).message.split("\n")[0], 200)}` })] }));
       if ((e as { told?: boolean }).told) return;
-      notify(app, { title: `回复 ${m.senderName} 没有成功`, body: `${(e as Error).message}\n\n这条没有发出去，也不会自动再发。要回的话请你自己在和 ${m.senderName} 的私聊里回。\n\n要发的内容：\n${truncate(text, 1500)}`, runId: payload.runId, link: `#/runs/${payload.runId}` });
+      notifyHost(app, { title: `回复 ${m.senderName} 没有成功`, body: `${(e as Error).message}\n\n这条没有发出去，也不会自动再发。要回的话请你自己在和 ${m.senderName} 的私聊里回。\n\n要发的内容：\n${truncate(text, 1500)}`, runId: payload.runId, link: `#/runs/${payload.runId}` });
     });
     return buildCard({ title: "正在经豆包发送", color: "blue", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: "确认发送：经豆包以你的身份在私聊里发，发完核对后结果会更新在这张卡片上" })] });
   }
@@ -365,7 +365,7 @@ async function doubaoReply(app: App, runId: string, m: MentionInfo, text: string
       : d.outcome === "mismatch"
         ? `私聊里读到的和要发的不一样。请打开和 ${m.senderName} 的私聊看一眼实际发了什么，不对的话请你自己更正。不会自动再发。`
         : `这条没有发出去，也不会自动再发。要回的话请你自己在和 ${m.senderName} 的私聊里回。`;
-    notify(app, {
+    notifyHost(app, {
       title: d.ok ? `回复 ${m.senderName} 已发出，但没能核对` : `回复 ${m.senderName} 没有成功`,
       body: `${todo}\n\n${line}\n\n${d.ok ? "发出的内容" : "要发的内容"}：\n${truncate(body, 1500)}`,
       runId,

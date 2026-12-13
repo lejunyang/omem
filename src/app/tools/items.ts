@@ -33,7 +33,7 @@ function forGroupMember(ctx: ToolContext, target: string, refs: string[]) {
   const people = new Set(Object.values(groups).flat());
   const user = people.has(target) ? target : [...people].find((p) => userName(ctx.app, p) === target || nameForOthers(ctx.app, p) === target);
   if (!user) throw new HttpError(400, `${target} 不在这次整理的群或文档里：for_user 只能填任务里列出的人`);
-  if (user === (ctx.userId ?? OWNER)) return null;
+  if (user === ctx.userId) return null;
   const cited = refs.filter((x) => x.startsWith("src:")).map((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1]);
   if (!cited.length || cited.some((id) => !id || !groups[id]?.includes(user)))
     throw new HttpError(400, `写给${nameForOthers(ctx.app, user)}的事项，source_refs 只能引用他所在的那个群或他能读的那篇文档（任务里列出的材料）的行`);
@@ -112,19 +112,19 @@ export function registerItemUpdateTool() {
       const id = a.id ?? (noteOnly ? line?.id : undefined);
       if (a.change_type && (onItsOwn || !id || !a.note?.trim())) throw new HttpError(400, "记关键变化需要本人对话、事项和 note");
       const operation = id && Object.keys(a).every(key => ["id", "status", "note", "change_type", "space"].includes(key));
-      const existing = id ? requireItem(ctx.app, id, ctx.userId ?? OWNER, operation ? "operate" : "write") : null;
-      if (existing && !operation && (a.status || a.note)) requireItem(ctx.app, existing.id, ctx.userId ?? OWNER, "operate");
+      const existing = id ? requireItem(ctx.app, id, ctx.userId, operation ? "operate" : "write") : null;
+      if (existing && !operation && (a.status || a.note)) requireItem(ctx.app, existing.id, ctx.userId, "operate");
       if (existing) {
         inScope(ctx, existing.spaceId, "事项", operation ? "items.operate" : "items.edit");
-        if (existing.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能修改他人的事项");
+        if (existing.userId !== ctx.userId) throw new HttpError(403, "不能修改他人的事项");
         if (a.space && a.space !== existing.spaceId) throw new HttpError(400, "事项 id 与空间不匹配");
       }
-      const userId = ctx.userId ?? OWNER;
+      const userId = ctx.userId;
       const spaceId = existing?.spaceId ?? space(ctx, a.space);
       if (!existing) inScope(ctx, spaceId, "事项", "items.edit");
       if (!existing && !itemAccess(ctx.app, userId, { spaceId, userId }, "write")) throw new HttpError(403, "不能在这个空间创建事项");
       // Removal may revoke stale/deleted refs, but must match this item's exact old set.
-      if (a.source_refs_mode !== "remove") validateItemRefs(ctx.app, a.source_refs ?? [], ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
+      if (a.source_refs_mode !== "remove") validateItemRefs(ctx.app, a.source_refs ?? [], ctx.userId, ctx.spaces, runThread(ctx));
       // A 整理 may start a shared line (共同的线, items/shared-lines.ts sharedLinesTask) in a shared space where
       // several people push on one matter: the person it reads for is its 主人; the others join as their items go on it.
       const people = await import("../../context/items/members/people.ts");
@@ -145,7 +145,7 @@ export function registerItemUpdateTool() {
       const parent = a.parent === undefined ? implicit?.id : a.parent;
       for (const p of writableParents(ctx.app, userId, existing?.parentId ?? null, parent)) {
         inScope(ctx, p.spaceId, "上层事项", "items.edit");
-        if (p.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能挂到本人自己的事项下");
+        if (p.userId !== ctx.userId) throw new HttpError(403, "只能挂到本人自己的事项下");
       }
       if (existing && a.parent) (await import("../../context/items/tree.ts")).checkParent(ctx.app, existing.id, a.parent);
       if (existing?.status === "candidate" && onItsOwn && a.status)
@@ -157,12 +157,12 @@ export function registerItemUpdateTool() {
         const auto = await import("../../context/items/work/auto.ts");
         if (!a.why) throw new HttpError(400, "这件事不是本人这一轮要你建的：用 why 写一句本人为什么会要它（本人自己的话并带 src:/msg: 引用、它属于哪个「关注」或规则、或它服务本人近况里的哪条线）。说不出来就不要建，有价值的结论写进记忆或页面。");
         if (!a.follow) throw new HttpError(400, "还要用 follow 写清要跟的是什么：盯什么结果、出现什么信号算这件事完了。只写得出“留意一下”的不要建，有价值的结论写进记忆或页面。");
-        validateItemRefs(ctx.app, auto.whyRefs(a.why), ctx.userId ?? OWNER, ctx.spaces, runThread(ctx));
-        const same = auto.sameAutoItem(ctx.app, ctx.userId ?? OWNER, a.title ?? "");
+        validateItemRefs(ctx.app, auto.whyRefs(a.why), ctx.userId, ctx.spaces, runThread(ctx));
+        const same = auto.sameAutoItem(ctx.app, ctx.userId, a.title ?? "");
         if (same?.candidate) return `同样的事助手已经自己跟着了：${same.id}「${same.title}」，不用再建。有新进展用 upsert_item(id) 记上。`;
         if (same) throw new HttpError(409, `本人最近不要过同样的事项（${same.id}「${same.title}」），不再建。真有新情况，写进记忆或在给本人的话里说`);
         const { creatorOf } = await import("../../context/items/work/auto-cases.ts");
-        gate = await auto.gateItem(ctx.app, { kind: a.kind ?? "todo", title: a.title ?? "", detail: a.detail, dueAt: a.due_at, remindAt: a.remind_at, why: a.why, follow: a.follow, step: a.my_step?.text, runId: ctx.runId, creator: creatorOf(ctx.app, ctx.runId), userId: ctx.userId ?? OWNER });
+        gate = await auto.gateItem(ctx.app, { kind: a.kind ?? "todo", title: a.title ?? "", detail: a.detail, dueAt: a.due_at, remindAt: a.remind_at, why: a.why, follow: a.follow, step: a.my_step?.text, runId: ctx.runId, creator: creatorOf(ctx.app, ctx.runId), userId: ctx.userId });
         if (gate.skip) return `没有建「${a.title ?? ""}」（${gate.how}）：看起来不是本人要亲自做、等或定的事，或者已经结束，或者说不清要跟什么。不要换个说法再建；有价值的结论写进记忆或页面，确实要本人知道的在给本人的话里说。`;
       }
 
@@ -187,7 +187,7 @@ export function registerItemUpdateTool() {
           sourceRefs: a.source_refs,
           sourceRefsMode: a.source_refs_mode,
           expectedSourceRefs: a.expected_source_refs,
-          userId: existing ? undefined : (ctx.userId ?? "owner"),
+          userId: existing ? undefined : ctx.userId,
         },
         actor,
         ctx.runId ?? undefined,
@@ -215,8 +215,8 @@ export function registerItemUpdateTool() {
         parentLine = implicit ? `\n已挂到《${implicit.title}》下，不属于它的话用 parent: null 移出。` : linked ? `\n它引用了只有${nameForOthers(ctx.app, item.userId)}读得到的材料，留在原处；共同的线 ${parent}「${getItem(ctx.app, parent!).title}」上登记了他也在跟。` : parent ? `\n归到 ${parent}「${getItem(ctx.app, parent).title}」下面${item.spaceId !== (existing?.spaceId ?? spaceId) ? `（移进了空间 ${item.spaceId}）` : ""}。` : "\n已从上层移出。";
       }
       const { addMaterials, removeMaterials } = await import("../../context/items/work/materials.ts");
-      const added = materialsAdd?.length ? await addMaterials(ctx.app, item.id, materialsAdd, ctx.userId ?? OWNER, !existing && !onItsOwn ? "user" : ctx.actor, ctx.runId ?? undefined) : [];
-      const removed = materialsRemove?.length ? removeMaterials(ctx.app, item.id, materialsRemove, ctx.userId ?? OWNER, ctx.actor) : 0;
+      const added = materialsAdd?.length ? await addMaterials(ctx.app, item.id, materialsAdd, ctx.userId, !existing && !onItsOwn ? "user" : ctx.actor, ctx.runId ?? undefined) : [];
+      const removed = materialsRemove?.length ? removeMaterials(ctx.app, item.id, materialsRemove, ctx.userId, ctx.actor) : 0;
       const materialsLine = added.length || removed ? `\n材料：${added.length ? `加入 ${added.map((m) => `#${m.id} ${m.label}`).join("、")}` : ""}${added.length && removed ? "；" : ""}${removed ? `移除 ${removed} 项` : ""}` : "";
       // A problem worked through over several steps is worth keeping as a case (see src/kernel/agent/roles/_common.md).
       const closedWithHistory = existing && item.status === "done" && existing.status !== "done" && itemEvents(ctx.app, item.id).length >= 4;
@@ -267,24 +267,24 @@ export function registerReadItemTool() {
     schema: z.object({ item_id: z.string({ error: "请用 item_id 填 list_items 或 search 返回的事项 id" }).describe("事项 id"),
       events_before: z.number().int().positive().optional().describe("往前翻时间线：只看 id 小于它的那些（填上次返回的 earlierEvents.before）") }),
     handler: async (ctx, a) => {
-      const item = requireItem(ctx.app, a.item_id, ctx.userId ?? OWNER, "read");
-      const readable = itemScope(ctx.app, ctx.userId ?? OWNER, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
+      const item = requireItem(ctx.app, a.item_id, ctx.userId, "read");
+      const readable = itemScope(ctx.app, ctx.userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
       if (readable && !readable.includes(item.spaceId)) throw new HttpError(403, "不能读取该事项");
       const { listWorkFiles } = await import("../../context/sources/work.ts");
-      const files = listWorkFiles(ctx.app, { item: item.id, spaces: readable, userId: ctx.userId ?? OWNER }).map((f) => ({ id: `src:${f.id}`, path: f.uri, title: f.title, updatedAt: f.updatedAt, expiresAt: f.expiresAt, lines: f.lines }));
+      const files = listWorkFiles(ctx.app, { item: item.id, spaces: readable, userId: ctx.userId }).map((f) => ({ id: `src:${f.id}`, path: f.uri, title: f.title, updatedAt: f.updatedAt, expiresAt: f.expiresAt, lines: f.lines }));
       const { materialViews } = await import("../../context/items/work/materials.ts");
-      const materials = (await materialViews(ctx.app, item.id, ctx.userId ?? OWNER)).filter(m => !readable || (m.spaceId && readable.includes(m.spaceId))).map((m) => ({ id: m.id, kind: m.kind, ref: m.kind === "source" ? `src:${m.ref}` : m.ref, title: m.title, ...m.meta, hash: undefined, readable: m.readable, ...(m.changed ? { changedSinceAdded: true } : {}), ...(m.missing ? { missing: true } : {}) }));
+      const materials = (await materialViews(ctx.app, item.id, ctx.userId)).filter(m => !readable || (m.spaceId && readable.includes(m.spaceId))).map((m) => ({ id: m.id, kind: m.kind, ref: m.kind === "source" ? `src:${m.ref}` : m.ref, title: m.title, ...m.meta, hash: undefined, readable: m.readable, ...(m.changed ? { changedSinceAdded: true } : {}), ...(m.missing ? { missing: true } : {}) }));
       // Where the work goes on and what is running for it (items/places.ts).
       const { itemPlaces, itemRuns } = await import("../../context/items/members/places.ts");
-      const places = (item.userId === (ctx.userId ?? OWNER) ? itemPlaces(ctx.app, item.id, ctx.userId ?? OWNER) : []).map(({ link: _, spaceId: __, ...p }) => ({ ...p, ref: p.kind === "source" ? `src:${p.ref}` : p.ref }));
-      const runs = itemRuns(ctx.app, item.id, ctx.userId ?? OWNER, item.userId !== (ctx.userId ?? OWNER)).filter((r) => r.id !== ctx.runId);
+      const places = (item.userId === ctx.userId ? itemPlaces(ctx.app, item.id, ctx.userId) : []).map(({ link: _, spaceId: __, ...p }) => ({ ...p, ref: p.kind === "source" ? `src:${p.ref}` : p.ref }));
+      const runs = itemRuns(ctx.app, item.id, ctx.userId, item.userId !== ctx.userId).filter((r) => r.id !== ctx.runId);
       // Where it hangs and what hangs under it (items/tree.ts); a line's suggested next steps (items/lines.ts).
       const parent = item.parentId ? one<{ id: string; title: string; kind: string; status: string }>(ctx.app.db, "select id, title, kind, status from items where id = ? and (? is null or space_id in (select value from json_each(?)))", item.parentId, readable && JSON.stringify(readable), readable && JSON.stringify(readable)) ?? null : null;
       const children = all<{ id: string; title: string; kind: string; status: string; due_at: string | null }>(ctx.app.db, "select id, title, kind, status, due_at from items where parent_id = ? and (? is null or space_id in (select value from json_each(?))) order by created_at", item.id, readable && JSON.stringify(readable), readable && JSON.stringify(readable)).map((c) => ({ id: c.id, title: c.title, kind: c.kind, status: c.status, dueAt: c.due_at }));
       const next = all<{ id: string; text: string; why: string; kind: string; status: string; created_at: string }>(ctx.app.db, "select id, text, why, kind, status, created_at from item_next where item_id = ? and status in ('open','doing') order by created_at desc limit 10", item.id);
       // What the owner was already told about it lately, and how they took it (owner-now.ts): for a run about to tell them more.
-      const told = item.userId === (ctx.userId ?? OWNER) && item.userId === OWNER ? (await import("../../loops/chat/owner-now.ts")).toldOwner(ctx.app, [item.id]).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
-      return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId ?? OWNER,"flows.view",item.spaceId) ? flowForAgent((await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
+      const told = item.userId === ctx.userId && item.userId === OWNER ? (await import("../../loops/chat/owner-now.ts")).toldOwner(ctx.app, [item.id]).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
+      return JSON.stringify({ item, ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId,"flows.view",item.spaceId) ? flowForAgent((await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
     },
   });
 }

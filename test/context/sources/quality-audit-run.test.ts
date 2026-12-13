@@ -123,7 +123,7 @@ it("records reads only for answering roles and write provenance through tools", 
   const { slug } = seed();
   const answering = createRun(app, { userId: "owner", kind: "ask", spaceId: "project", title: "示例提问" });
   run(app.db, "update runs set status = 'done' where id = ?", answering.id);
-  const ctx: ToolContext = { app, runId: answering.id, spaceId: "project", spaces: null, tools: null, actor: "agent", role: "assistant" };
+  const ctx: ToolContext = { userId: "owner", app, runId: answering.id, spaceId: "project", spaces: null, tools: null, actor: "agent", role: "assistant" };
   expect((await callTool(ctx, "read_page", { page: slug })).isError).toBe(false);
   expect((await callTool({ ...ctx, role: "ingest" }, "read_page", { page: slug })).isError).toBe(false);
   expect(one<{ n: number }>(app.db, "select n from page_reads where slug = ?", slug)?.n).toBe(1);
@@ -226,7 +226,7 @@ it("schedules a level-only audit, records unsure once, and disables level sampli
 it("restricts the level hand-in tool to its scoped checker sub-step", async () => {
   const task = createRun(app, { userId: "owner", kind: "quality-audit", spaceId: "project", title: "提交边界" });
   run(app.db, "update runs set status = 'running', output = ? where id = ?", JSON.stringify({ levelTarget: { spaceId: "project", target: "level-source:demo" } }), task.id);
-  const ctx: ToolContext = { app, runId: task.id, spaceId: "project", spaces: ["project"], tools: new Set(["submit_level_check"]), actor: "agent", role: "wiki-checker" };
+  const ctx: ToolContext = { userId: "owner", app, runId: task.id, spaceId: "project", spaces: ["project"], tools: new Set(["submit_level_check"]), actor: "agent", role: "wiki-checker" };
   const verdict = { verdict: "wrong", suggestedLevel: "normal", reason: "示例依据" };
   expect((await callTool({ ...ctx, role: "assistant" }, "submit_level_check", verdict)).isError).toBe(true);
   expect((await callTool({ ...ctx, spaces: [] }, "submit_level_check", verdict)).isError).toBe(true);

@@ -34,7 +34,7 @@ function setup() {
   ], { by: "user", label: "本人" }, { canWrite: () => {}, canRead: () => {}, defaultSpace: "shop" });
   const code = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款", input: { task: "退款", repos: ["shop-web"] } });
   setRunOutput(app, code.id, { worktrees: [{ space: "shop-web", path: dir, branch: "main", base: git("rev-parse", "HEAD").trim() }] });
-  const ctx: ToolContext = { app, runId: code.id, spaceId: "shop", spaces: ["shop", "shop-web"], tools: null, actor: "agent", role: "coder" };
+  const ctx: ToolContext = { userId: "owner", app, runId: code.id, spaceId: "shop", spaces: ["shop", "shop-web"], tools: null, actor: "agent", role: "coder" };
   return { app, dir, git, keys: r.keys, code, ctx };
 }
 

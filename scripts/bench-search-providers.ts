@@ -16,7 +16,7 @@ const before: number[] = [];
 const after: number[] = [];
 async function timed(fn: typeof search, query: string, times: number[], warm: boolean) {
   const start = performance.now();
-  const hits = await fn(app, query, { spaces: ["personal"], limit: 10 });
+  const hits = await fn(app, query, { userId: "owner", spaces: ["personal"], limit: 10 });
   if (!warm) times.push(performance.now() - start);
   return hits;
 }

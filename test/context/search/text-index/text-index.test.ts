@@ -26,7 +26,7 @@ vi.mock("../../../../src/core/util.ts", async importOriginal => ({
 const baselineFile = new URL("../../../fixtures/text-index-baseline.json.gz", import.meta.url);
 const words = ["退款 refundPayment json_extract", "事务 sqlQuery sync_key", "权限 accessToken user_id", "页面 wikiPage source_id", "订单 orderTotal item_count"];
 const queries = ["退款", "refundPayment", "json_extract", "sqlQuery", "refund", "refun", "订单 事务", "accessToken user_id", "wikiPage", "不存在的词 zzznone", ""];
-const profiles: SearchOptions[] = [{}, { spaces: ["project-a"] }, { types: ["chunk"], sourceKinds: ["note"] }, { types: ["page"] }, { types: ["memory"], includeHistory: true }, { types: ["requirement"] }, { spaces: ["project-b"], types: ["chunk", "memory"] }];
+const profiles: Omit<SearchOptions, "userId">[] = [{}, { spaces: ["project-a"] }, { types: ["chunk"], sourceKinds: ["note"] }, { types: ["page"] }, { types: ["memory"], includeHistory: true }, { types: ["requirement"] }, { spaces: ["project-b"], types: ["chunk", "memory"] }];
 
 /** Capture FTS membership AND every token/position: contentless tables do not retain their text. */
 function indexState(app: ReturnType<typeof sqliteTestApp>) {
@@ -62,7 +62,7 @@ function comparable(captured: unknown) {
 
 async function results(app: ReturnType<typeof sqliteTestApp>) {
   const result = [];
-  for (const query of queries) for (const options of profiles) result.push({ query, options, hits: (await search(app, query, { ...options, routes: { vector: false, symbol: false, plugins: false }, record: false })).map(h => ({ id: h.id, type: h.type, score: h.score })) });
+  for (const query of queries) for (const options of profiles) result.push({ query, options, hits: (await search(app, query, { userId: "owner", ...options, routes: { vector: false, symbol: false, plugins: false }, record: false })).map(h => ({ id: h.id, type: h.type, score: h.score })) });
   return result;
 }
 

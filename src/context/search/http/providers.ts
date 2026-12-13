@@ -33,7 +33,7 @@ export function registerSearchProviderRoutes(server: FastifyInstance, app: App) 
     const cfg = q(configSchema.shape.rerank, { ...app.config.rerank, ...body, api });
     const at = Date.now();
     try {
-      const results = await testReranker(app, cfg);
+      const results = await testReranker(app, cfg, who(req));
       return { ok: true, results, elapsedMs: Date.now() - at, error: null };
     } catch (e) { return { ok: false, results: [], elapsedMs: Date.now() - at, error: (e as Error).message.slice(0, 500) }; }
   });

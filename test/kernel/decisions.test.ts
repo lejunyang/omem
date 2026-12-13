@@ -24,6 +24,14 @@ function setup() {
   return app;
 }
 
+it("提问必须写明收件人或决定权，漏传和空值都不落库", () => {
+  const app = setup();
+  // @ts-expect-error 旧入口未给收件人时也不能转交给本人。
+  expect(() => createAsk(app, { runId: null, question: "谁来确认" })).toThrow(/收件人/);
+  expect(() => createAsk(app, { runId: null, userId: " ", question: "谁来确认" })).toThrow(/收件人/);
+  expect(all(app.db, "select id from asks")).toHaveLength(0);
+});
+
 it("个人空间和连接只认主人，停用后不会转交空间管理者或实例管理员", () => {
   const app = setup();
   const identity = () => decisionMakers(app, { action: "identity.use", ownerId: "member" });
@@ -84,7 +92,7 @@ it("同一张卡可以指定多位管理者，网页答卡时取原名单和当�
     expect((await answer("member")).statusCode).toBe(200);
     expect(getAsk(app, ask.id)).toMatchObject({ status: "answered", answeredBy: "member" });
     expect((await answer("member")).statusCode).toBe(409);
-    expect(() => createAsk(app, { runId: null, question: "确认", context: { answerPolicy: { users: ["member"] } } })).toThrow(/宿主/);
+    expect(() => createAsk(app, { userId: "owner", runId: null, question: "确认", context: { answerPolicy: { users: ["member"] } } })).toThrow(/宿主/);
     run(app.db, "delete from asks where id=?", ask.id);
     expect(otherRecipients()).toEqual([]);
   } finally { await server.close(); }

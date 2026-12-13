@@ -61,7 +61,7 @@ describe("逐项交付和阶段检查", () => {
     const second = issue("准备报表", ["report.ts"]);
     const sha = commit("refund.ts", "退款金额\n\nOmem-Task: T1");
     updateTask(app, root.id, first.seq, { state: "done", coderRun: root.id, commits: { "project-a": [sha] } });
-    const result = await callTool({ app, runId: root.id, spaceId: "project-a", spaces: ["project-a"], tools: new Set(["finish_task"]), actor: "agent", role: "coder" }, "finish_task", { checkpoint: [{ task: "T1", validation: "退款用例通过" }] });
+    const result = await callTool({ userId: "owner", app, runId: root.id, spaceId: "project-a", spaces: ["project-a"], tools: new Set(["finish_task"]), actor: "agent", role: "coder" }, "finish_task", { checkpoint: [{ task: "T1", validation: "退款用例通过" }] });
     expect(result.isError, result.text).toBe(false);
     const asks = listAsks(app, { status: "pending" });
     expect(asks).toHaveLength(1);
@@ -85,7 +85,7 @@ describe("逐项交付和阶段检查", () => {
 
   it("记录全量、复用同一提交，按计划跑相关检查或跳过纯文档", async () => {
     const runChecks = (choices: Parameters<typeof runStageChecks>[2], event = vi.fn()) => runStageChecks(app, getRun(app, root.id), choices, signal, event);
-    const plan = (choice: Record<string, unknown>) => callTool({ app, runId: root.id, spaceId: "project-a", spaces: ["project-a"], tools: new Set(["plan_review"]), actor: "agent", role: "review-lead" }, "plan_review", {
+    const plan = (choice: Record<string, unknown>) => callTool({ userId: "owner", app, runId: root.id, spaceId: "project-a", spaces: ["project-a"], tools: new Set(["plan_review"]), actor: "agent", role: "review-lead" }, "plan_review", {
       checks: [{ name: "reviewer", focus: "核对退款" }], summary: "检查受影响范围", repository_checks: [{ space: "project-a", ...choice }],
     });
     const first = vi.fn();

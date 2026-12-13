@@ -15,7 +15,7 @@ export function registerBrowserTools() {
     schema: z.object({ limit: z.number().int().min(1).max(50).optional() }),
     handler: async (ctx, a) => {
       const { fromExtension, listRecordings } = await import("../recording/recordings.ts");
-      const list = listRecordings(ctx.app, ctx.userId ?? OWNER, a.limit ?? 20);
+      const list = listRecordings(ctx.app, ctx.userId, a.limit ?? 20);
       if (!list.length) return "还没有录制。";
       return list.map((r) => `- ${r.id}（${fromExtension(r) ? "Chrome 扩展" : r.kind === "browser" ? "浏览器" : "桌面"}，${localStamp(r.createdAt, ctx.app.config.timezone)}，${r.status}）${r.goal || "（没写要做的事）"}：${r.summary.actions ?? r.summary.replayable ?? 0} 个动作${r.summary.requests ? `，${r.summary.requests} 个请求` : ""}${r.skill ? `，已成技能 ${r.skill}` : ""}`).join("\n");
     },
@@ -34,7 +34,7 @@ export function registerBrowserTools() {
       bodies: z.boolean().optional(),
       noise: z.boolean().optional(),
     }),
-    handler: async (ctx, a) => (await import("../recording/recordings.ts")).readRecording(ctx.app, a.id, ctx.userId ?? OWNER, a),
+    handler: async (ctx, a) => (await import("../recording/recordings.ts")).readRecording(ctx.app, a.id, ctx.userId, a),
   });
 
   def(tabsTool);
@@ -79,7 +79,7 @@ export function registerBrowserTools() {
     description: "起草一条网页请求操作规则，由本人点启用后生效。本人说刚才某一步的接口要审批，先用 read_recording part=requests 找到那个请求，拿不准就问本人。默认由发起人（caller）批准。也可以直接指定方法、主机和路径。",
     write: true, schema: operationRuleProposal,
     handler: (ctx, a) => {
-      if ((ctx.userId ?? OWNER) !== OWNER) throw new HttpError(403, "只有本人可以起草操作规则");
+      if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人可以起草操作规则");
       const ask = proposeOperationRule(ctx.app, ctx.runId, a);
       return `操作规则草稿等本人确认：${ask.id}`;
     },

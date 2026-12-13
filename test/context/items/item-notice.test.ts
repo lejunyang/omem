@@ -4,6 +4,7 @@ import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { notify } from "../../../src/kernel/asks/notify.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem } from "../../../src/context/items/store.ts";
+import { createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { persistChatMessages, type LarkMessage } from "../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import "../../../src/adapters/channels/lark/messages/lark-mentions.ts";
@@ -131,7 +132,7 @@ describe("整理不直接提醒：要本人定或做的交给“有人找你”"
 describe("卡片：结论、要你做、助手已经做了、具名引用、反馈", () => {
   it("decide 卡片有要你做和选项按钮，引用写成谁在哪说的，旧通知的数字引用和“原话：”换成名字", () => {
     const { app, item, ref } = fixture();
-    const n = notify(app, { title: "周三上线要你点头", body: `小王在等你点头 [小王在项目群说的](${ref("om_a")})。`, entity: "item", entityId: item.id, sourceRefs: [ref("om_a")], need: "decide", ask: "周三上线要你点头", did: "核对了上线计划，回滚预案已备好", options: [{ label: "可以上", then: "回复小王周三可以上线" }, { label: "先不上" }] });
+    const n = notify(app, { userId: "owner", title: "周三上线要你点头", body: `小王在等你点头 [小王在项目群说的](${ref("om_a")})。`, entity: "item", entityId: item.id, sourceRefs: [ref("om_a")], need: "decide", ask: "周三上线要你点头", did: "核对了上线计划，回滚预案已备好", options: [{ label: "可以上", then: "回复小王周三可以上线" }, { label: "先不上" }] });
     const card = JSON.stringify(itemNotificationCard(app, n));
     expect(card).toContain("要你定");
     expect(card).toContain("item:opt:0");
@@ -143,17 +144,26 @@ describe("卡片：结论、要你做、助手已经做了、具名引用、反�
     expect(card).not.toContain("item:done:");
     // An older notice: numbered citation after 原话：, its long quote; named by who said it where.
     const old = `截止时间变了。\n原话：[1](${ref("om_a")}) 「周三上线需要负责人点头，大家看一下有没有别的问题，没有就按这个走」`;
-    const named = namedCitations(app, { sourceRefs: [ref("om_a")] }, old);
+    const member = createUser(app, { id: "notice-reader", name: "小林" });
+    const recipient = { userId: member.id, sourceRefs: [ref("om_a")] };
+    const hidden = namedCitations(app, recipient, old);
+    expect(hidden).toContain("原文");
+    expect(namedCitations(app, recipient, old.replace(/「.*」/, "「内部消息」"))).not.toContain("内部消息");
+    expect(hidden).not.toMatch(/项目 A 讨论群|src:|没有就按这个走/);
+    const memberCard = JSON.stringify(itemNotificationCard(app, { ...n, ...recipient, body: old }));
+    expect(memberCard).not.toMatch(/项目 A 讨论群|oc_team|om_a|没有就按这个走/);
+    const named = namedCitations(app, { userId: "owner", sourceRefs: [ref("om_a")] }, old);
     expect(named).not.toContain("原话");
     expect(named).not.toContain("[1]");
     expect(named).toContain("小王在「项目 A 讨论群」说的");
+    expect(named).toContain(ref("om_a"));
     expect(named).not.toContain("没有就按这个走");
   });
 
   it("点选项：助手接着做，结果回来作为这张卡片的结果；反馈记成结果，办完了关掉事项；旧按钮照常", async () => {
     const { app, item, ref } = fixture();
     app.config.lark.ownerOpenId = "ou_owner";
-    const n = notify(app, { title: "周三上线要你点头", body: "小王在等", entity: "item", entityId: item.id, sourceRefs: [ref("om_a")], need: "decide", ask: "周三上线要你点头", did: "核对了计划", options: [{ label: "可以上", then: "回复小王周三可以上线" }, { label: "先不上" }] });
+    const n = notify(app, { userId: "owner", title: "周三上线要你点头", body: "小王在等", entity: "item", entityId: item.id, sourceRefs: [ref("om_a")], need: "decide", ask: "周三上线要你点头", did: "核对了计划", options: [{ label: "可以上", then: "回复小王周三可以上线" }, { label: "先不上" }] });
     recordInteraction(app, { messageId: "om_card", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: item.id, notificationId: n.id, userId: "owner" } });
     const press = (action: Record<string, unknown>) => handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_card" }, action } as never);
     const r = await press({ value: { action: "item:opt:0" } });
@@ -176,7 +186,7 @@ describe("卡片：结论、要你做、助手已经做了、具名引用、反�
     expect(done).toMatchObject({ need: "result", entityId: item.id, urgency: "normal" });
 
     // Feedback from the list.
-    const m = notify(app, { title: "小王问了上线时间", body: "小王在问", entity: "item", entityId: item.id, need: "act", ask: "回复小王", did: "查了计划" });
+    const m = notify(app, { userId: "owner", title: "小王问了上线时间", body: "小王在问", entity: "item", entityId: item.id, need: "act", ask: "回复小王", did: "查了计划" });
     recordInteraction(app, { messageId: "om_card2", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: item.id, notificationId: m.id, userId: "owner" } });
     const f = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_card2" }, action: { name: "submit", form_value: { feedback: "done" } } } as never);
     expect(f.toast.type, f.toast.content).toBe("success");
@@ -193,7 +203,7 @@ describe("卡片：结论、要你做、助手已经做了、具名引用、反�
   it("结论不对：记成负面结果并写到事项时间线", async () => {
     const { app, item } = fixture();
     app.config.lark.ownerOpenId = "ou_owner";
-    const n = notify(app, { title: "上线推迟到周五", body: "小王说推迟", entity: "item", entityId: item.id, need: "result", did: "查了群消息" });
+    const n = notify(app, { userId: "owner", title: "上线推迟到周五", body: "小王说推迟", entity: "item", entityId: item.id, need: "result", did: "查了群消息" });
     recordInteraction(app, { messageId: "om_c", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: item.id, notificationId: n.id, userId: "owner" } });
     const r = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_c" }, action: { name: "submit", form_value: { feedback: "wrong" } } } as never);
     expect(r.toast.type, r.toast.content).toBe("success");

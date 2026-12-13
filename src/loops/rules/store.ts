@@ -12,6 +12,7 @@ import { checkWaitRule } from "./fast.ts";
 import { ruleInputSchema, type Rule, type RuleAction, type RuleInput, type Temporary } from "./types.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { findUser, OWNER } from "../../core/users.ts";
+import { ruleVisible } from "./visibility.ts";
 import { forgetRunAs, syncRunAs } from "./run-as.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { moveRuleWorkFiles } from "../../context/sources/work.ts";
@@ -173,7 +174,7 @@ export function getRule(app: App, id: string): Rule {
 }
 
 export type RuleSaveInput = RuleInput & { id?: string; temporary?: Temporary };
-type SaveOptions = { ownerAsked?: boolean; origin?: Rule["origin"] };
+type SaveOptions = { ownerAsked?: boolean; origin?: Rule["origin"]; allowed?: Set<string> | null };
 
 export function saveRule(app: App, input: RuleSaveInput, by: "user" | "agent" = "user", actor?: string, opts: SaveOptions = {}): Rule {
   return persistRule(app, input, by, actor, opts).rule;
@@ -182,9 +183,11 @@ export function saveRule(app: App, input: RuleSaveInput, by: "user" | "agent" = 
 /** Check the stored rule before writing either its new state or its schedule. */
 export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent", actor?: string, opts: SaveOptions = {}) {
   const existing = input.id ? findRule(app, input.id) : null;
+  if (existing && opts.allowed && !ruleVisible(existing, opts.allowed)) throw new HttpError(404, "没有这条规则");
   if (existing?.origin && "kind" in existing.origin && (!opts.origin || !("kind" in opts.origin) || opts.origin.contextId !== existing.origin.contextId))
     throw new HttpError(409, "这是持续跟进的规则：在规则页改它，或用 save_situation");
   const r = ruleInputSchema.parse(input);
+  if (opts.allowed && !ruleVisible(r, opts.allowed)) throw new HttpError(403, "不能访问这条规则涉及的空间");
   if (r.actions.some((a) => a.type === "script") && (by !== "user" || actor !== OWNER || input.temporary))
     throw new HttpError(403, "带脚本的规则只能由本人在规则页保存：脚本在这台机器上执行");
   // 完全访问 is the owner's decision on the rules page; an agent saving the rule keeps what was there.

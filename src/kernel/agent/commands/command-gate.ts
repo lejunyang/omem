@@ -9,6 +9,8 @@ import type { App } from "../../../core/app.ts";
 import { operationRuleSchema, type CommandRule, type OperationRule } from "../../../core/config.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
+import { canReadRun } from "../../identity/permissions.ts";
+import { hostAccount } from "../../identity/space-jobs.ts";
 import { activeUser, findUser, larkOpenIdOf, nameForOthers, OWNER } from "../../../core/users.ts";
 import { audit } from "../../identity/permissions.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
@@ -86,6 +88,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
    */
   lend?: { lender: string; ask?: { ruleId: string; host: string; title: string } }} = {}, session?: string, egress?: { evaluate: () => ReturnType<typeof decide>; fallback: boolean; waitSeconds: number; fieldSummary?: string; signal?: AbortSignal }): Promise<Decision> {
   const who = operationWho(ctx);
+  const beneficiaryId = who.member;
   if (req.lend) who.member = req.lend.lender;
   const lendAsk = req.lend?.ask;
   const forLend = (d: PolicyDecision): PolicyDecision => !lendAsk || d.action === "deny" || (d.rule && d.action === "approve") ? d
@@ -207,7 +210,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
       ? (await import("../credentials/credential-execution.ts")).ownerLendLine(app, ctx, command, op.argv!, operation) : null;
     const reason = safeReason(guest ? `替群里的同事${asker ? ` ${asker} ` : ""}运行，用的是你的登录${req.reason ? `；${req.reason}` : ""}` : req.reason);
     ask = pending() ?? await openAsk(app, { runId, key, chain, command, args, cwd, rule, index, approver, reason,
-      grant: { judge: decision.plugin, judgeReason: decision.reason, keyed: !!(decision.plugin && decision.judgeKey && runId),
+      grant: { beneficiaryId, judge: decision.plugin, judgeReason: decision.reason, keyed: !!(decision.plugin && decision.judgeKey && runId),
         ...(decision.plugin && decision.remember ? { remember: decision.remember, rememberChoice: decision.judgeKey && runId ? 2 : 1 } : {}),
         operation: operation ?? undefined,
         effectChoices: approver.userId === OWNER && operation?.effect === "unknown"
@@ -222,8 +225,9 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     if (preNote && markPre(app, preNote.id, preNote.index, `执行时还要 ${approver.name === "本人" ? nameForOthers(app, OWNER) : approver.name} 再批一次`, true)) void refreshCard(app, preNote.id);
     record(app, runId, actor, "command.ask", { command, args: op.kind === "command" ? shownArgv(op.argv!) : args, cwd, approver: approver.name, result: `等 ${approver.name} 批准（${approver.why}）`, rule: index, askId: ask.id });
     if (rule.approver === "run" && approver.userId !== OWNER) {
+      const { userId } = hostAccount(app);
       const { notify } = await import("../../asks/notify.ts");
-      notify(app, { title: `运行提名 ${approver.name} 审批命令`, body: truncate(commandLine(command, args), 300), link: runId ? `#/runs/${runId}` : "#/", urgency: "silent" });
+      if (!runId || canReadRun(app, userId, runId)) notify(app, { userId, title: `运行提名 ${approver.name} 审批命令`, body: truncate(commandLine(command, args), 300), link: runId ? `#/runs/${runId}` : "#/", urgency: "silent" });
     }
   } else approverName = (safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)?.context) as GateContext).approverName;
   // What the agent reads may end up in an answer to other people: the owner by name there.

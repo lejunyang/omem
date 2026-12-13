@@ -71,6 +71,7 @@ async function samples(): Promise<Record<string, Card>> {
   try {
     const cards: Record<string, Card> = {};
     const stage = createAsk(app, {
+      userId: "owner",
       runId: null,
       question: "**「实现与自测」卡住了**\n\n事项：退款改造：部分退款支持按商品行退",
       options: [{ label: "让助手接着做" }, { label: "我已处理，继续" }, { label: "先不处理" }],
@@ -95,6 +96,7 @@ async function samples(): Promise<Record<string, Card>> {
     cards["stage-blocked"] = askCard(app, stage);
     // A block whose carrier offered options: they are the buttons, its note keeps its own headings.
     const picked = createAsk(app, {
+      userId: "owner",
       runId: null,
       question: "**「建报警」卡住了**\n\n事项：退款改造：退款失败报警",
       options: [{ label: "按推荐改并写表（推荐）" }, { label: "只改阈值" }, { label: "先不改" }, { label: "我已处理，继续" }, { label: "先不处理" }],
@@ -124,13 +126,13 @@ async function samples(): Promise<Record<string, Card>> {
       { id: "D3", kind: "refactor", title: "旧的整单退款入口改走新接口", question: { text: "旧入口是直接下线，还是灰度两周后下线？", options: ["直接下线", "灰度两周"], recommended: 1 } },
       { id: "D4", kind: "add", title: "回归按三种退款组合钉死" },
     ], concerns: [] } } as unknown as Pick<Design, "id" | "revision" | "body">;
-    cards["design-confirm"] = askCard(app, createAsk(app, { runId: null, ...designConfirmation(app, design, "部分退款支持按商品行退", "") }));
+    cards["design-confirm"] = askCard(app, createAsk(app, { userId: "owner", runId: null, ...designConfirmation(app, design, "部分退款支持按商品行退", "") }));
     // Nothing left to decide: answered with the buttons (this renderer leaves a form's dropdowns empty).
     const settled = { ...design, body: { ...design.body, decisions: design.body.decisions.map(({ question: _, ...d }) => d) } } as typeof design;
-    cards["design-ready"] = askCard(app, createAsk(app, { runId: null, ...designConfirmation(app, settled, "部分退款支持按商品行退", "") }));
+    cards["design-ready"] = askCard(app, createAsk(app, { userId: "owner", runId: null, ...designConfirmation(app, settled, "部分退款支持按商品行退", "") }));
 
-    cards["approval"] = askCard(app, createAsk(app, { runId: null, kind: "approval", question: "要在预发执行 `refund-bff` 的回滚脚本，把今天 14:20 的部署退回上一版。", tool: "run_command", args: {}, allowText: true }));
-    cards["question"] = askCard(app, createAsk(app, { runId: null, question: "今天的退款对账要不要先按旧口径出？\n\n新口径按商品行算，对账脚本还没改完；旧口径会把部分退款记成金额不一致，需要人工核对约 30 单。", options: [{ label: "先按旧口径出" }, { label: "等新口径" }], allowText: true }));
+    cards["approval"] = askCard(app, createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "要在预发执行 `refund-bff` 的回滚脚本，把今天 14:20 的部署退回上一版。", tool: "run_command", args: {}, allowText: true }));
+    cards["question"] = askCard(app, createAsk(app, { userId: "owner", runId: null, question: "今天的退款对账要不要先按旧口径出？\n\n新口径按商品行算，对账脚本还没改完；旧口径会把部分退款记成金额不一致，需要人工核对约 30 单。", options: [{ label: "先按旧口径出" }, { label: "等新口径" }], allowText: true }));
 
     // The end of a review (review-chain.ts): the ruling in a sentence and a few points, the most serious problems a line each.
     const reviewed = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "评审：部分退款支持按商品行退", input: { task: "评审退款分支", repos: ["personal"], branches: { personal: { branch: "feat/line-refund" } }, othersWork: false } });
@@ -190,7 +192,7 @@ async function samples(): Promise<Record<string, Card>> {
 
       const told = handling();
       const title = mentionTitle(mention, "修复已上线，测试账号可以加回白名单");
-      cards["mention"] = notificationCard(app, notify(app, { title, body: `小王请你把上周退掉的那批测试账号加回白名单。\n\n${story}\n\n加回去要你在管理后台操作，我这边做不了。`, runId: told, link: `#/runs/${told}` }, { push: false }));
+      cards["mention"] = notificationCard(app, notify(app, { userId: "owner", title, body: `小王请你把上周退掉的那批测试账号加回白名单。\n\n${story}\n\n加回去要你在管理后台操作，我这边做不了。`, runId: told, link: `#/runs/${told}` }, { push: false }));
 
       const drafted = handling();
       const draftHead = { title: mentionTitle(mention, "请你把测试账号加回白名单，回复拟好了"), markdown: resolveCitationsSync(app, `${story}\n\n加回去要你在管理后台操作；先替你回一句，发不发你定。`) };
@@ -236,7 +238,7 @@ async function samples(): Promise<Record<string, Card>> {
       cards["first-look-answered"] = buildCard(firstLookCardSpec({ title: "帮你回复", subtitle: "群「项目 A 讨论群」 · 关注「退款值班」", color: "green", blocks: [quote, { hr: true }, { markdown: "通道 12:05 回调失败（银行卡已注销），退款退回了余额，让用户在钱包里查。" }] }, { share: true, dismiss: true, continueDeep: true }, "小林 14:20 让接着查：再确认余额到账时间") as never);
     }
 
-    cards["form"] = askCard(app, createAsk(app, { runId: null, question: "上线安排还差几件事要你定。", allowText: true, ui: { fields: [
+    cards["form"] = askCard(app, createAsk(app, { userId: "owner", runId: null, question: "上线安排还差几件事要你定。", allowText: true, ui: { fields: [
       { id: "when", type: "date", label: "哪天上线", required: true },
       { id: "scope", type: "choice", label: "先放多少流量", options: ["5%", "20%", "全量"], default: "5%", required: true },
       { id: "notify", type: "toggle", label: "要不要提前通知客服", required: false },
@@ -264,10 +266,10 @@ async function samples(): Promise<Record<string, Card>> {
       const bug = upsertItem(app, undefined, { title: "勾选查看地址后取消按钮不生效" }, "agent");
       app.db.prepare("update items set status = 'candidate' where id = ?").run(bug.id);
       offerStep(app, bug.id, { text: "按复现步骤定位取消按钮的处理并改掉", kind: "code", ask: "QA 提的“取消按钮不生效”，我来定位并改，改完给你看再提交，行吗？" }, null);
-      createAsk(app, { runId: null, conversationId: null, context: { handler: "situation-teach" }, options: [{ label: "可以" }, { label: "改一改" }, { label: "不用" }],
+      createAsk(app, { userId: "owner", runId: null, conversationId: null, context: { handler: "situation-teach" }, options: [{ label: "可以" }, { label: "改一改" }, { label: "不用" }],
         question: teachQuestion("对账差异排查", { note: "对账有差异时先查清再找本人", recognize: "财务说对账对不上", steps: ["导出两边的流水", "按订单号对齐", "列出只在一边的"], until: "列出差异清单", gist: "把两边流水对齐找出差异" }) });
       await attachBrief(app, "今天先定回放要不要加预算：财务周四要看 10 月的对账结果。小王问的测试账号我查到上周已经开好，回复草稿放在项目 A 的线上了。");
-      const today = await sendToday(app);
+      const today = await sendToday(app, undefined, "owner");
       if (today) cards["today"] = askCard(app, today);
     }
     // A long task's own card to the owner (long-task-card.ts): where it stands, what waits on them, and pause / end.

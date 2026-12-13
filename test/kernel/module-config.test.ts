@@ -180,7 +180,7 @@ it("关闭模块后设置不返回它、修改被拒，保存其他设置仍留�
 it("关闭设计模块时交付检查直接跳过，不解析模块配置", async () => {
   const app = testApp(homeWith({ modules: { disabled: ["uidesign"] }, uidesign: { lintOnFinish: "wrong" } }));
   try {
-    expect(await lintFinishedTask(app, { rootId: "work", runId: "round", seq: 1, worktrees: [] }))
+    expect(await lintFinishedTask(app, { userId: "owner", rootId: "work", runId: "round", seq: 1, worktrees: [] }))
       .toEqual({ hold: false, note: null, reply: null, check: null });
     expect(listChecks(app, null)).toEqual([]);
   } finally { app.db.close(); }

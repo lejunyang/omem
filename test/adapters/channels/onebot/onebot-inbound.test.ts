@@ -155,7 +155,7 @@ describe("OneBot 入站空间和群前文", () => {
     linkIdentity(runtime.app, member.id, "onebot", "14");
     expect(reach(runtime.app, member.id, "onebot")).toEqual({ channel: "onebot", chatId: "private:14", kind: "p2p" });
     const before = sent.length;
-    notify(runtime.app, { title: "主人提醒", body: "项目 A", urgency: "urgent" });
+    notify(runtime.app, { userId: "owner", title: "主人提醒", body: "项目 A", urgency: "urgent" });
     notify(runtime.app, { title: "成员提醒", body: "项目 A", userId: member.id, urgency: "urgent" });
     await expect.poll(() => sent.length).toBe(before + 2);
     expect(sent.slice(before)).toEqual(expect.arrayContaining([
@@ -192,7 +192,7 @@ describe("OneBot 入站空间和群前文", () => {
     const thread = one<{ id: string }>(runtime.app.db, "select id from conversations where channel=? and external_id=? limit 1", "onebot", "group:7")!;
     expect(await deliverToThread(runtime.app, thread.id, "关闭后补发")).toBe(false);
     const before = sent.length;
-    notify(runtime.app, { title: "关闭后提醒", urgency: "urgent" });
+    notify(runtime.app, { userId: "owner", title: "关闭后提醒", urgency: "urgent" });
     // notify delivery is asynchronous; this waits for the same event loop as the sink dispatch.
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(sent).toHaveLength(before);

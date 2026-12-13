@@ -315,7 +315,7 @@ describe("流程上下文跟进", () => {
     await finishFollow(t.app, r); await finishFollow(t.app, r);
     expect(listAsks(t.app, { runId: r.id })).toHaveLength(0);
     expect(all(t.app.db, "select id from notifications")).toHaveLength(before);
-    const read = await callTool({ app: t.app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }, "read_item", { item_id: t.item.id });
+    const read = await callTool({ userId: "owner", app: t.app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" }, "read_item", { item_id: t.item.id });
     expect(JSON.parse(read.text).flow.changes[0]).toMatchObject({ type: "info", status: "noted", refs: [ref] });
     expect(flowView(t.app, t.item.id).follow[0]).toMatchObject({ line: 2, pending: 0 });
     expect(one<{ outcome: string }>(t.app.db, "select outcome from flow_signals where type='context.batch'")!.outcome).toBe("记了 1 条变化，问了本人 0 条");
@@ -392,7 +392,7 @@ describe("流程上下文跟进", () => {
   });
   it.each([0, 1, 2])("已完成阶段的范围变化，等待本人选 %s 后才处理", async (choice) => {
     const t = await setup();
-    await ownerAction(t.app, t.item.id, "code", "done", "编码已完"); await ownerAction(t.app, t.item.id, "verify", "done", "验证已完");
+    await ownerAction(t.app, t.item.id, "code", "done", "编码已完", "owner"); await ownerAction(t.app, t.item.id, "verify", "done", "验证已完", "owner");
     const { r, ref } = await t.processing();
     const change = noteItemChange(t.app, r.id, { item: t.item.id, type: "scope", summary: "小王提出运费也要退", detail: "原来只退商品款；小王提出还退运费，尚未同意", stages: ["code", "verify"], refs: [ref] });
     expect(getStage(t.app, t.item.id, "code").state).toBe("done");
@@ -421,7 +421,7 @@ describe("流程上下文跟进", () => {
     const f = JSON.parse(one<{ definition: string }>(t.app.db, "select definition from item_flows where item_id=?", t.item.id)!.definition);
     f.stages[1].by = { run: {} };
     run(t.app.db, "update item_flows set definition=? where item_id=?", JSON.stringify(f), t.item.id);
-    await ownerAction(t.app, t.item.id, "code", "done", "编码已完");
+    await ownerAction(t.app, t.item.id, "code", "done", "编码已完", "owner");
     const stageRun = getRun(t.app, getStage(t.app, t.item.id, "verify").control.runId!);
     expect(stageRun.input.task).toContain("## 最近的变化"); expect(stageRun.input.task).toContain("小王说测试账号还没到");
   });
@@ -441,7 +441,7 @@ describe("流程上下文跟进", () => {
     noteItemChange(t.app, r.id, { item: t.item.id, type: "decision", summary: "本人确定补运费", stages: ["code"], refs: [ref] });
     await finishFollow(t.app, r); const ask = listAsks(t.app, { runId: r.id })[0];
     run(t.app.db, "update runs set status='done' where id=?", r.id);
-    await stopFlow(t.app, t.item.id); t.message(); await followContexts(t.app);
+    await stopFlow(t.app, t.item.id, "owner"); t.message(); await followContexts(t.app);
     expect(t.queued()).toHaveLength(1); expect(flowView(t.app, t.item.id).follow).toEqual([]);
     await expect(answerAsk(t.app, ask.id, { choice: 0, by: "owner" })).rejects.toThrow("流程");
     await startFlow(t.app, t.item.id, "demo", owner); await followContexts(t.app);

@@ -186,7 +186,7 @@ describe("流程 HTTP", () => {
     const v = (await server.inject(`/api/items/${item.id}/flow`)).json();
     expect(v.stages[0].tests.find((t: { name: string }) => t.name === "退款金额")).toMatchObject({ id: fresh.id, verdict: null });
     expect((await sign(a.id, "ok")).statusCode).toBe(404);
-    await ownerAction(app, item.id, "verify", "done", "通过"); await ownerAction(app, item.id, "after", "done", "通过");
+    await ownerAction(app, item.id, "verify", "done", "通过", "owner"); await ownerAction(app, item.id, "after", "done", "通过", "owner");
     await startRound(app, item.id, { actor: "owner", userId: "owner" });
     expect((await sign(fresh.id, "ok")).statusCode).toBe(404);
   });
@@ -247,7 +247,7 @@ describe("流程 HTTP", () => {
     createUser(app, { id: "reader-rounds", name: "成员乙" }); addMember(app, "project", "reader-rounds", "editor");
     const headers = { authorization: `Bearer ${createApiToken(app, "reader-rounds", "test")}` };
     for (const path of ["round", "stages/check/budget"]) expect((await server.inject({ method: "POST", url: `${url}/${path}`, payload: {}, headers })).statusCode).toBe(403);
-    await ownerAction(app, item.id, "check", "done", "核验完成");
+    await ownerAction(app, item.id, "check", "done", "核验完成", "owner");
     const result = (await server.inject({ method: "POST", url: `${url}/round`, payload: {} })).json();
     expect(result.flow).toMatchObject({ round: 2, canStartRound: false }); expect(result.rounds[0]).toMatchObject({ round: 1 });
     expect(result.stages[0].budget).toEqual({ minutes: 60, trials: 4 });
@@ -276,11 +276,11 @@ describe("流程 HTTP", () => {
     await startFlow(app, item.id, "demo", { actor: "owner" });
     const listed = async () => (await server.inject("/api/items?status=all")).json().find((i: { id: string }) => i.id === item.id);
     expect((await listed()).flow).toEqual({ stage: "check", name: "核验", waiting: true });
-    await ownerAction(app, item.id, "check", "confirm");
+    await ownerAction(app, item.id, "check", "confirm", undefined, "owner");
     expect((await listed()).flow).toEqual({ stage: "check", name: "核验", waiting: false });
-    await ownerAction(app, item.id, "check", "done", "核验完成");
+    await ownerAction(app, item.id, "check", "done", "核验完成", "owner");
     expect((await listed()).flow).toBeNull();
-    await ownerAction(app, item.id, "check", "reopen", "重看");
+    await ownerAction(app, item.id, "check", "reopen", "重看", "owner");
     await server.inject({ method: "DELETE", url: `/api/items/${item.id}/flow` });
     expect((await listed()).flow).toBeNull();
     createUser(app, { id: "reader", name: "成员甲" });
@@ -357,7 +357,7 @@ describe("流程随事项拉取", () => {
     await startFlow(local, own.id, "demo", { actor: "owner" });
     await startFlow(remote, item.id, "demo", { actor: "owner" });
     run(remote.db, "insert into flow_gate_grants(flow_id,stage_id,user_id,granted_at,updated_at) values('demo','check','owner','2026-01-01','2026-01-01')");
-    await ownerAction(remote, item.id, "check", "confirm");
+    await ownerAction(remote, item.id, "check", "confirm", undefined, "owner");
     await reportStage(remote, item.id, "check", { state: "done", note: "远端已核验", evidence: [`src:${b.id}#L2`] }, { actor: "assistant" });
     const snapshot = async (): Promise<Fetched> => {
       const dir = join(local.home, `snapshot-${Date.now()}`); mkdirSync(dir);

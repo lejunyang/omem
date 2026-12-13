@@ -31,7 +31,7 @@ export async function runSendFile(ctx: ToolContext, path: string): Promise<strin
   const artifact = await runArtifactFile(ctx, path);
   if (artifact) return artifact;
   const box = ctx.commandSandbox;
-  const user = ctx.userId ?? OWNER;
+  const user = ctx.userId;
   if (!box && user === OWNER) return path;
   const { realpathSync, statSync } = await import("node:fs");
   const { posix, relative, resolve: resolvePath } = await import("node:path");

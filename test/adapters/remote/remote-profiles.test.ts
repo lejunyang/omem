@@ -41,7 +41,7 @@ describe("browser profiles", () => {
     const text = await r.text();
     return { status: r.status, body: text ? JSON.parse(text) : null };
   };
-  const make = (name: string, meta?: object, userId?: string) => {
+  const make = (name: string, meta?: object, userId = "owner") => {
     const dir = join(profilesRoot(app, userId), name);
     mkdirSync(join(dir, "Default"), { recursive: true });
     writeFileSync(join(dir, "Default", "Cookies"), "x".repeat(2048));
@@ -80,7 +80,7 @@ describe("browser profiles", () => {
     expect(r.body.name).toBe("shop-test");
     expect(r.body.mentions.files).toEqual(["_skills/order-flow/SKILL.md"]);
     expect(r.body.mentions.memories.map((m: any) => m.subject)).toEqual(["测试环境登录"]);
-    const root = profilesRoot(app);
+    const root = profilesRoot(app, "owner");
     expect(existsSync(join(root, "shop-test-1234"))).toBe(false);
     expect(existsSync(join(root, "shop-test", "Default", "Cookies"))).toBe(true);
     expect(readAliases(root)).toEqual({ "shop-test-1234": "shop-test" });
@@ -96,7 +96,7 @@ describe("browser profiles", () => {
   });
 
   it("the skill's browser.mjs opens a renamed profile under its old name and lists temporary ones", () => {
-    const root = profilesRoot(app);
+    const root = profilesRoot(app, "owner");
     const env = { ...process.env, OMEM_BROWSER_PROFILES: root, OMEM_HOME: app.home };
     const closed = JSON.parse(execFileSync(process.execPath, [script, "close", "shop-test-1234"], { env, encoding: "utf8" }));
     expect(closed).toEqual({ profile: "shop-checkout", renamedFrom: "shop-test-1234", closed: false });
@@ -107,8 +107,8 @@ describe("browser profiles", () => {
 
   it("deletes a profile and the aliases that led to it", async () => {
     expect((await api("DELETE", "/api/remote/profiles/shop-checkout")).status).toBe(200);
-    expect(existsSync(join(profilesRoot(app), "shop-checkout"))).toBe(false);
-    expect(readAliases(profilesRoot(app))).toEqual({});
+    expect(existsSync(join(profilesRoot(app, "owner"), "shop-checkout"))).toBe(false);
+    expect(readAliases(profilesRoot(app, "owner"))).toEqual({});
     expect((await api("DELETE", "/api/remote/profiles/shop-checkout")).status).toBe(404);
     expect((await api("DELETE", "/api/remote/profiles/..%2Fx")).status).toBe(400);
   });
@@ -120,18 +120,18 @@ describe("browser profiles", () => {
     expect(days).toBeGreaterThan(6.9);
     expect(days).toBeLessThan(7.1);
     await api("PATCH", "/api/remote/profiles/shop-buyer", { keepDays: null });
-    expect(readMeta(join(profilesRoot(app), "shop-buyer")).expiresAt).toBeUndefined();
+    expect(readMeta(join(profilesRoot(app, "owner"), "shop-buyer")).expiresAt).toBeUndefined();
 
     const past = { createdAt: "2026-11-01T00:00:00Z", expiresAt: "2026-11-02T00:00:00Z" };
     make("old-check", past);
     make("old-but-open", past);
     make("wang-check", past, "wang");
-    const devtools = await fakeDevTools(join(profilesRoot(app), "old-but-open"));
+    const devtools = await fakeDevTools(join(profilesRoot(app, "owner"), "old-but-open"));
     try {
       const gone = await sweepExpired(app, () => new Set());
       expect(gone.sort()).toEqual(["@wang/wang-check", "old-check"]);
-      expect(existsSync(join(profilesRoot(app), "old-but-open"))).toBe(true);
-      expect(existsSync(join(profilesRoot(app), "order-check"))).toBe(true);
+      expect(existsSync(join(profilesRoot(app, "owner"), "old-but-open"))).toBe(true);
+      expect(existsSync(join(profilesRoot(app, "owner"), "order-check"))).toBe(true);
     } finally {
       devtools.close();
     }
@@ -142,7 +142,7 @@ describe("browser profiles", () => {
 
   it("keeps profile names inside a person's own directory", () => {
     expect(profileDir(app, "工作", "wang")).toBe(join(app.home, "remote", "profiles", "@wang", "工作"));
-    expect(() => profileDir(app, "../x")).toThrow();
+    expect(() => profileDir(app, "../x", "owner")).toThrow();
   });
 });
 

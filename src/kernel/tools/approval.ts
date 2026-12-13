@@ -1,4 +1,4 @@
-import { activeAssignment, runUser } from "../identity/run-subjects.ts";
+import { activeAssignment } from "../identity/run-subjects.ts";
 import type { ToolContext } from "./context.ts";
 import type { OperationRule } from "../../core/config.ts";
 import { userName } from "../../core/users.ts";
@@ -8,7 +8,7 @@ import { truncate } from "../../core/util.ts";
 export async function held(ctx: ToolContext, name: string, args: Record<string, unknown>, question?: string, extraContext?: Record<string, unknown>, rule?: OperationRule, larkApprover?: string): Promise<{ text: string; isError: boolean }> {
   const { createAsk, describeAnswer, waitForAnswer } = await import("../asks/asks.ts");
   const { app, tools: allowed, ...rest } = ctx;
-  const requester = ctx.userId ?? runUser(app, ctx.runId);
+  const requester = ctx.userId;
   const delegated = larkApprover !== undefined && larkApprover !== requester;
   const ownerId = rule ? ctx.operationGrant!.approver : larkApprover ?? requester;
   const grantId = activeAssignment(ctx.runId)?.grantId;

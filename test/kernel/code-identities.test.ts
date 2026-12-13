@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from "vitest";
+import { askDeliver } from "../../src/loops/coding/loop/advance.ts";
 import { answerAsk, createAsk, getAsk } from "../../src/kernel/asks/asks.ts";
 import { reviewMetrics, runCodeTask } from "../../src/loops/coding/code.ts";
 import { followCodePlan } from "../../src/loops/coding/code-auto-follow.ts";
@@ -34,6 +35,23 @@ function setup(by = "dev") {
   const reviews = () => all<{ id: string; user_id: string }>(app.db, "select id,user_id from runs where kind='review' and parent_id=?", code.id);
   return { app, code, ask, chain, plan, thread, reviews };
 }
+
+it("提前交付卡只问发起交办的人，旧卡和成员撤权后都不能代答", async () => {
+  const { app, code } = setup();
+  const offer = askDeliver(app, code.id, code, []);
+  expect(offer.userId).toBe("dev");
+  expect(offer.answerers).toEqual(["dev"]);
+  await expect(answerAsk(app, offer.id, { by: "owner", choice: 0 })).rejects.toMatchObject({ status: 403 });
+  const legacy = createAsk(app, { userId: "owner", runId: code.id, question: "上次的交付问题",
+    options: [{ label: "暂不处理" }], context: { handler: "work-deliver", rootId: code.id } });
+  await expect(answerAsk(app, legacy.id, { by: "owner", choice: 0 })).rejects.toMatchObject({ status: 403 });
+  removeMember(app, "shop", "dev");
+  await expect(answerAsk(app, offer.id, { by: "dev", choice: 0 })).rejects.toMatchObject({ status: 403 });
+  expect(getAsk(app, offer.id).status).toBe("pending");
+  addMember(app, "shop", "dev", "editor");
+  await answerAsk(app, offer.id, { by: "dev", choice: 0 });
+  expect(getAsk(app, offer.id)).toMatchObject({ status: "answered", answeredBy: "dev" });
+});
 
 it("评审计划、修改意见和应用卡都问发起交办的成员，其他人不能抢答", async () => {
   const { app, code, chain, plan, reviews } = setup();
@@ -79,6 +97,11 @@ it("只改样式的授权限于原仓库、原发起人和受约束的轮次，�
     kind: "code", spaceId: "shop", title: "继续调整", userId, input: { continueFrom: start.id, repos },
   });
   expect(requireCodeUser(app, start)).toBe("dev");
+  setRunOutput(app, start.id, { worktrees: [{ space: "web", path: app.runsDir, branch: "style", commits: true }] });
+  const delivery = askDeliver(app, start.id, start, []);
+  expect(delivery.options.map(o => o.label)).toEqual(["剩下的以后再做"]);
+  await expect(answerAsk(app, delivery.id, { by: "dev", text: "先推送验证" })).rejects.toMatchObject({ status: 403 });
+  expect(getAsk(app, delivery.id).status).toBe("pending");
   expect(requireCodeUser(app, next(["web"]))).toBe("dev");
   expect(() => requireCodeUser(app, code)).toThrow(/权限/);
   expect(() => reviewAddress(app, next(["web", "shop"]))).toThrow(/授权/);

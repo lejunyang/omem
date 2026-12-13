@@ -13,13 +13,13 @@ import { testApp } from "../../../helpers.ts";
 describe("messages sent while a turn runs", () => {
   it("reach the running turn at its next tool call instead of waiting for a turn of their own", async () => {
     const app = testApp();
-    const first = await receive(app, { channel: "web", conversationId: "c_steer", text: "查一下登录失败的原因" });
+    const first = await receive(app, { userId: "owner", channel: "web", conversationId: "c_steer", text: "查一下登录失败的原因" });
     run(app.db, "update runs set status = 'running' where id = ?", first.runId);
     setRunOutput(app, first.runId!, { personalTurn: true });
     // Nothing waits yet: no tool call picks anything up.
     expect(takeSteering(app, first.runId!)).toBeNull();
 
-    const extra = await receive(app, { channel: "web", conversationId: "c_steer", text: "顺便看看是不是只有安卓端" });
+    const extra = await receive(app, { userId: "owner", channel: "web", conversationId: "c_steer", text: "顺便看看是不是只有安卓端" });
     expect(extra.runId).not.toBe(first.runId);
     const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: first.runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     const r = await callTool(ctx, "list_spaces", {});
@@ -42,7 +42,7 @@ describe("messages sent while a turn runs", () => {
 
   it("include a wake that lands while the turn runs, such as an approved command, instead of a turn behind it", async () => {
     const app = testApp();
-    const first = await receive(app, { channel: "web", conversationId: "c_wake_steer", text: "申请权限后执行" });
+    const first = await receive(app, { userId: "owner", channel: "web", conversationId: "c_wake_steer", text: "申请权限后执行" });
     run(app.db, "update runs set status = 'running' where id = ?", first.runId);
     const w = fireWake(app, { note: "本人已批准命令 `tool apply`，请原样重新执行", target: { conversationId: "c_wake_steer" }, setBy: { runId: first.runId!, agent: "命令审批" }, setAt: new Date().toISOString() });
     expect(getRun(app, w.runId!).status).toBe("queued");
@@ -62,10 +62,10 @@ describe("messages sent while a turn runs", () => {
   it("gives immediate steering the same say instructions and replies under the added question", async () => {
     const app = testApp();
     const chat = { channel: "lark", chatId: "oc_injected", topicId: "omt_injected", isGroup: true, mergeMs: 0 };
-    const first = await receive(app, { ...chat, externalMessageId: "om_first", text: "查一下退款规则" });
+    const first = await receive(app, { userId: "owner", ...chat, externalMessageId: "om_first", text: "查一下退款规则" });
     run(app.db, "update runs set status = 'running' where id = ?", first.runId);
     setRunOutput(app, first.runId!, { personalTurn: true });
-    const extra = await receive(app, { ...chat, externalMessageId: "om_extra", text: "查到哪了？" });
+    const extra = await receive(app, { userId: "owner", ...chat, externalMessageId: "om_extra", text: "查到哪了？" });
     expect(await injectSteering(app, first.runId!, async text => {
       expect(text).toContain("查到哪了？");
       expect(text).toContain("问进度或现在就能答：立刻用 say");
@@ -84,7 +84,7 @@ describe("messages sent while a turn runs", () => {
   it("leave the turn that takes over when a turn switches its own AI", async () => {
     const app = testApp();
     app.config.agents.profiles.push({ id: "other", name: "other", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
-    const first = await receive(app, { channel: "web", conversationId: "c_switch", text: "换个 AI 再查" });
+    const first = await receive(app, { userId: "owner", channel: "web", conversationId: "c_switch", text: "换个 AI 再查" });
     run(app.db, "update runs set status = 'running' where id = ?", first.runId);
     const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: first.runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
     // The turn hands itself to another AI: the run that does it again waits in the same lane with the same message.
@@ -110,7 +110,7 @@ describe("messages sent while a turn runs", () => {
     const first = await receive(app, { ...chat, userId: wang.id, text: "查一下首页访问" });
     run(app.db, "update runs set status = 'running' where id = ?", first.runId);
     // The owner's note would lose the owner's own tools inside 小王's turn: it gets a turn of its own.
-    const owner = await receive(app, { ...chat, text: "把图发群里" });
+    const owner = await receive(app, { userId: "owner", ...chat, text: "把图发群里" });
     expect(takeSteering(app, first.runId!)).toBeNull();
     expect(getRun(app, owner.runId!).status).toBe("queued");
     run(app.db, "update runs set status = 'cancelled' where id = ?", owner.runId);
@@ -131,10 +131,10 @@ describe("messages sent while a turn runs", () => {
     const more = await receive(app, { ...chat, userId: wang.id, text: "也看下移动端" });
     expect(more).toMatchObject({ merged: true, runId: first.runId });
     // The owner's words keep the owner's permissions: a turn of their own.
-    const owner = await receive(app, { ...chat, text: "把图发群里" });
+    const owner = await receive(app, { userId: "owner", ...chat, text: "把图发群里" });
     expect(owner.merged).toBe(false);
     // A colleague who is not a user, asking through the owner's turn, never joins someone else's.
-    const guest = await receive(app, { ...chat, asker: "访客小张", text: "我也想问" });
+    const guest = await receive(app, { userId: "owner", ...chat, asker: "访客小张", text: "我也想问" });
     expect(guest.merged).toBe(false);
     app.db.close();
   });

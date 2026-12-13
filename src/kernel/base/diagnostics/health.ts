@@ -8,7 +8,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { LONG_STALL_MS, takeLoopWindow, timed, UNTIMED } from "./loop-monitor.ts";
 import { memoryNow } from "./memory-watch.ts";
-import { notify, type NotifyInput } from "../../asks/notify.ts";
+import { notifyHost, type NotifyInput } from "../../asks/notify.ts";
 import { localStamp } from "../../../core/util.ts";
 import { defineMetric, getMetric } from "../../../context/metrics/metrics.ts";
 import { readCrashes, readProcessPids } from "../../../context/search/read-process.ts";
@@ -411,11 +411,11 @@ export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, op
   const before = JSON.stringify(open);
   for (const v of verdicts) {
     const cur = open[v.kind];
-    const base: NotifyInput = { title: v.title, body: v.body, link: LINK, plain: true };
+    const base: Omit<NotifyInput, "userId"> = { title: v.title, body: v.body, link: LINK, plain: true };
     try {
       if (v.bad) {
         if (!cur || opts.repeatDaily && dayKey(app, Date.parse(cur.since)) !== dayKey(app, Date.now())) {
-          const n = notify(app, { ...base, tone: "warning", ...(cur && { replaces: cur.id }) });
+          const n = notifyHost(app, { ...base, tone: "warning", ...(cur && { replaces: cur.id }) });
           open[v.kind] = { id: n.id, since: n.at, good: 0, last: v.body };
           recordIncident(app, { area: "host", code: `health-${v.kind}`, severity: "warn", message: v.body, fingerprint: v.kind });
           if (!cur) emitTelemetry(app, "health.alert.opened", () => ({ fields: { metrics: { kind: v.kind }, meta: { title: v.title, message: v.body } } }));
@@ -423,12 +423,12 @@ export function applyVerdicts(app: App, verdicts: Verdict[], goodFor: number, op
           cur.good = 0;
           // The hourly judgement words the newer state; the minute checks only keep it open.
           if (!opts.repeatDaily && opts.update !== false && cur.last !== v.body) {
-            const n = notify(app, { ...base, body: `${v.body}\n（${localStamp(cur.since, app.config.timezone, { short: true })} 开始提醒，还没好）`, replaces: cur.id, tone: "warning", urgency: "silent" });
+            const n = notifyHost(app, { ...base, body: `${v.body}\n（${localStamp(cur.since, app.config.timezone, { short: true })} 开始提醒，还没好）`, replaces: cur.id, tone: "warning", urgency: "silent" });
             open[v.kind] = { ...cur, id: n.id, last: v.body };
           }
         }
       } else if (cur && ++cur.good >= goodFor) {
-        notify(app, { title: `已恢复：${v.title.replace(/^omem /, "")}`, body: `${localStamp(cur.since, app.config.timezone, { short: true })} 提醒的问题，最近 ${goodFor} 次检查都正常了。`, link: LINK, plain: true, replaces: cur.id, tone: "done", urgency: "silent" });
+        notifyHost(app, { title: `已恢复：${v.title.replace(/^omem /, "")}`, body: `${localStamp(cur.since, app.config.timezone, { short: true })} 提醒的问题，最近 ${goodFor} 次检查都正常了。`, link: LINK, plain: true, replaces: cur.id, tone: "done", urgency: "silent" });
         emitTelemetry(app, "health.alert.closed", () => ({ fields: { metrics: { kind: v.kind, durationMs: Date.now() - Date.parse(cur.since) }, meta: { title: v.title } } }));
         delete open[v.kind];
       }
@@ -504,7 +504,11 @@ export function startHealth(app: App, opts: { now?: () => number } = {}) {
 /** What the page and `omem status` show: whether it is fine now, the series, where the stalls came from. */
 export function healthReport(app: App, now = Date.now()) {
   const open = loadAlerts(app);
-  const alerts = Object.entries(open).map(([kind, a]) => {
+  const alerts = Object.entries(open).flatMap(([kind, a]) => {
+    if (kind === "run-setup") {
+      const current = judgeRunSetup(app, now);
+      return current.bad ? [{ kind, since: a!.since, title: current.title, body: current.body }] : [];
+    }
     const n = one<{ title: string; body: string }>(app.db, "select title, body from notifications where id = ?", a!.id);
     return { kind, since: a!.since, title: n?.title ?? "", body: n?.body ?? "" };
   });

@@ -1,6 +1,5 @@
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { getGoal, upsertGoal, listGoals, goalSummary } from "../goals.ts";
-import { OWNER } from "../../../core/users.ts";
 import { canRead, writeSpace } from "../../../kernel/tools/scope.ts";
 import { HttpError } from "../../../core/util.ts";
 import { def } from "../../../kernel/tools/registry.ts";
@@ -10,7 +9,7 @@ import { createCard } from "../cards.ts";
 
 function learningGoal(ctx: ToolContext, id: string) {
   const goal = getGoal(ctx.app, id);
-  if (goal.userId !== (ctx.userId ?? OWNER) || !canRead(ctx, goal.spaceId)) throw new HttpError(404, "学习目标不存在");
+  if (goal.userId !== ctx.userId || !canRead(ctx, goal.spaceId)) throw new HttpError(404, "学习目标不存在");
   return goal;
 }
 
@@ -22,7 +21,7 @@ export function registerLearningTools() {
     schema: z.object({ front: z.string(), back: z.string(), source_refs: refs, space: z.string().optional(), goal: z.string().optional().describe("学习目标 id") }),
     handler: (ctx, a) => {
       const goal = a.goal ? learningGoal(ctx, a.goal) : null;
-      const r = createCard(ctx.app, { spaceId: writeSpace(ctx, goal?.spaceId ?? a.space), front: a.front, back: a.back, sourceRefs: a.source_refs, userId: goal?.userId ?? ctx.userId ?? "owner", goalId: goal?.id ?? null });
+      const r = createCard(ctx.app, { spaceId: writeSpace(ctx, goal?.spaceId ?? a.space), front: a.front, back: a.back, sourceRefs: a.source_refs, userId: goal?.userId ?? ctx.userId, goalId: goal?.id ?? null });
       return r.created ? `已创建卡片 ${r.card.id}` : `已有相同卡片 ${r.card.id}`;
     },
   });
@@ -51,7 +50,7 @@ export function registerLearningTools() {
         dailyNew: a.daily_new,
         remindAt: a.remind_at,
         status: a.status,
-        userId: a.id ? undefined : (ctx.userId ?? "owner"),
+        userId: ctx.userId,
       });
       return `学习目标 ${g.id}「${g.title}」：空间 ${g.spaceId}，每天 ${g.dailyNew} 张新卡，${g.remindAt} 提醒（${g.status}）。`;
     },
@@ -64,7 +63,7 @@ export function registerLearningProgress() {
     description: "查看学习目标的进度：卡片数、已掌握、到期、近 30 天复习次数与记住率、连续天数、反复忘记的卡。",
     schema: z.object({ goal: z.string().optional() }),
     handler: (ctx, a) => {
-      const goals = a.goal ? [learningGoal(ctx, a.goal)] : listGoals(ctx.app, { userId: ctx.userId ?? OWNER, status: "all" }).filter(g => canRead(ctx, g.spaceId));
+      const goals = a.goal ? [learningGoal(ctx, a.goal)] : listGoals(ctx.app, ctx.userId).filter(g => canRead(ctx, g.spaceId));
       if (!goals.length) return "还没有学习目标。本人想学什么时可以用 set_learning_goal 建一个。";
       return goals.map((g) => `- ${g.id} [${g.status}] ${goalSummary(ctx.app, g).text}（每天 ${g.dailyNew} 张新卡，${g.remindAt} 提醒）`).join("\n");
     },

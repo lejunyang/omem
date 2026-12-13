@@ -18,9 +18,9 @@ export function bindPairMerge(app: App, runId: string, parent: string, user: str
   map.set(runId, { parent, user });
   return () => map!.delete(runId);
 }
-export function addPairMerge(ctx: { app: App; runId: string | null; userId?: string }, summary: PairMerge) {
+export function addPairMerge(ctx: { app: App; runId: string | null; userId: string }, summary: PairMerge) {
   const binding = ctx.runId && mergers.get(ctx.app)?.get(ctx.runId);
-  if (!binding || binding.user !== (ctx.userId ?? "owner")) throw new HttpError(403, "只有本轮 Pair 合成可以交摘要");
+  if (!binding || binding.user !== ctx.userId) throw new HttpError(403, "只有本轮 Pair 合成可以交摘要");
   const changed = run(ctx.app.db, `update pair_doubles set agreed=?,one_sided=?,conflicts=?,resolved=?,unresolved=?
     where run_id=? and merge_run_id=? and result='running' and agreed is null`,
     summary.agreed, summary.oneSided, summary.conflicts, summary.resolved, summary.unresolved, binding.parent, ctx.runId).changes;

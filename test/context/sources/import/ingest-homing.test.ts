@@ -39,7 +39,7 @@ function started(app: ReturnType<typeof testApp>, space = "personal"): Run {
   return getRun(app, r.id);
 }
 const reading = (app: ReturnType<typeof testApp>, r: Run, extra: Partial<ToolContext> = {}): ToolContext =>
-  ({ app, runId: r.id, spaceId: r.spaceId!, spaces: [r.spaceId!], writable: [r.spaceId!], tools: null, actor: "agent", role: "ingest", ...extra });
+  ({ userId: "owner", app, runId: r.id, spaceId: r.spaceId!, spaces: [r.spaceId!], writable: [r.spaceId!], tools: null, actor: "agent", role: "ingest", ...extra });
 const starts = (r: Run) => (r.input.sourceStarts ?? {}) as Record<string, number>;
 
 describe("整理 judges where new material belongs as it reads it", () => {
@@ -164,7 +164,7 @@ describe("整理 judges where new material belongs as it reads it", () => {
     expect(scheduleIngest(app, "personal", [c.id])).toBeNull();
     expect(listRuns(app, { kind: "archive" })).toHaveLength(1);
     // The 归属判断 run judges it (kept), then 整理 reads it from line 2, where the failed run started.
-    const ctx: ToolContext = { app, runId: archive[0].id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
+    const ctx: ToolContext = { userId: "owner", app, runId: archive[0].id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
     expect((await callTool(ctx, "classify_source", { source_id: c.id, hash: getSource(app, c.id).hash, space: "personal", reason: "多个主题混杂的群", verdict: "personal" })).isError).toBe(false);
     await __testHandlers.get("archive")!({ app, run: getRun(app, archive[0].id), signal: new AbortController().signal, event() {}, output() {} });
     const next = listRuns(app, { kind: "ingest", status: "queued" }).find((x) => x.spaceId === "personal")!;

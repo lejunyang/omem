@@ -49,7 +49,7 @@ describe("recall search accounting", () => {
     const own = memory(app, "报销制度要求留发票", { ...base, agent: "investigator" });
     for (const [i, extra] of [{ folder: "生活" }, { tags: ["其他"] }, { subject: "采购" }, { agent: "other-profile" }].entries())
       memory(app, `报销制度的其他约定 ${i}`, { ...base, ...extra });
-    const hits = await search(app, "报销制度", { spaces: ["personal"], types: ["memory"], limit: 100 });
+    const hits = await search(app, "报销制度", { userId: "owner", spaces: ["personal"], types: ["memory"], limit: 100 });
     const expected = hits.filter(h => h.id === shared.id || h.id === own.id);
     expect(hits).toHaveLength(6);
     const text = await recall(ctx, { query: " *报销制度?%  ", space: "personal", folder: "工作", tag: "凭据", subject: "差旅", agent: "investigator" });
@@ -80,7 +80,7 @@ describe("recall search accounting", () => {
     const { app, ctx } = setup();
     for (let i = 0; i < 24; i++) memory(app, `报销制度约定 ${i}`);
     await searchRun.run(ctx.runId!, () => callTool(ctx, "search", { query: "不存在的材料", scope: "pages" }));
-    const expected = await search(app, "报销制度", { types: ["memory"], limit: 100 });
+    const expected = await search(app, "报销制度", { userId: "owner", types: ["memory"], limit: 100 });
     const text = await recall(ctx, { query: "报销制度", subject: "" });
     expect(rows(app)).toHaveLength(2);
     expect(rows(app)[0]).toMatchObject({ opened: "[]", opened_other: 0 });
@@ -128,7 +128,7 @@ describe("recall search accounting", () => {
       const m = memory(app, "报销制度要留凭据");
       run(app.db, "update memories set created_at = '2026-10-01T00:00:00.000Z' where id = ?", m.id);
       app.config.agents.profiles[0].env!.FAKE_SEARCH_ANSWER = `按 [记忆](mem:${m.id}) 留凭据。`;
-      const r = await receive(app, { channel: "web", chatId: "recall", text: "查报销制度", mergeMs: 0 });
+      const r = await receive(app, { userId: "owner", channel: "web", chatId: "recall", text: "查报销制度", mergeMs: 0 });
       expect((await waitForRun(app, r.runId!)).error).toBeNull();
       await vi.waitFor(() => expect(JSON.parse(rows(app)[0].cited)).toEqual([`mem:${m.id}`]));
       expect(rows(app)).toHaveLength(1);

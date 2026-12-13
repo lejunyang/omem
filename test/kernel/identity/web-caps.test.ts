@@ -14,6 +14,13 @@ describe("what the page offers by capability (web/src/lib/caps.ts)", () => {
     expect(hasPerm("code.delegate", owner)).toBe(true);
   });
 
+  it("respects the owner's finite space list without losing global management", () => {
+    const owner = person({ role: "owner", spaces: ["personal", "shop"] });
+    expect(capIn("items.edit", "shop", {}, owner)).toBe(true);
+    expect(capIn("items.edit", "personal-reader", { own: true }, owner)).toBe(false);
+    expect(hasCap("settings.members.edit", owner)).toBe(true);
+  });
+
   it("hides a built-in module that is off, for the owner too; an older server turns nothing off", () => {
     followMe(() => null);
     expect(moduleOn("uidesign")).toBe(true);

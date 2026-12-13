@@ -99,12 +99,12 @@ describe("流程结束时存回顾", () => {
   it("走完：标明怎么结束的，各段的数字、关卡直接同意、返工；事项页能读到", async () => {
     const app = appFor(); saveFlow(app, flow(stages), "owner");
     const i = await item(app);
-    await ownerAction(app, i.id, "plan", "confirm");
-    await ownerAction(app, i.id, "plan", "done", "方案定了");
+    await ownerAction(app, i.id, "plan", "confirm", undefined, "owner");
+    await ownerAction(app, i.id, "plan", "done", "方案定了", "owner");
     await finish(app, i.id, "code");
     await reopenStage(app, i.id, "code", "评审之后又有提交", [], owner);
     await finish(app, i.id, "code");
-    await ownerAction(app, i.id, "push", "skip", "这次不用推送");
+    await ownerAction(app, i.id, "push", "skip", "这次不用推送", "owner");
     expect(itemFlow(app, i.id)!.endedAt).toBeTruthy();
     const r = storedReview(app, i.id, itemFlow(app, i.id)!.startedAt)!;
     expect(r).toMatchObject({ how: "completed", flowId: "demo", reworks: 1, rounds: 1 });
@@ -119,24 +119,24 @@ describe("流程结束时存回顾", () => {
   it("本人停止和事项关闭也存，关闭会结束任何流程", async () => {
     const app = appFor(); saveFlow(app, flow(stages), "owner");
     const stopped = await item(app, "停下的");
-    await stopFlow(app, stopped.id);
+    await stopFlow(app, stopped.id, "owner");
     expect(storedReview(app, stopped.id, itemFlow(app, stopped.id)!.startedAt)).toMatchObject({ how: "stopped" });
     const closed = await item(app, "关掉的");
-    await ownerAction(app, closed.id, "plan", "confirm");
+    await ownerAction(app, closed.id, "plan", "confirm", undefined, "owner");
     upsertItem(app, closed.id, { status: "done" }, "user");
     await advance(app, closed.id);
     expect(itemFlow(app, closed.id)!.endedAt).toBeTruthy();
     expect(storedReview(app, closed.id, itemFlow(app, closed.id)!.startedAt)).toMatchObject({ how: "closed" });
     // A flow ended again after a reopen is reviewed again under the same key, not twice.
-    await ownerAction(app, stopped.id, "plan", "reopen", "再看一下");
-    await stopFlow(app, stopped.id);
+    await ownerAction(app, stopped.id, "plan", "reopen", "再看一下", "owner");
+    await stopFlow(app, stopped.id, "owner");
     expect(all(app.db, "select how from item_flow_reviews where item_id=?", stopped.id)).toEqual([{ how: "stopped" }]);
   });
   it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("回顾随事项拉取", async () => {
     expect(pullTables.find((t) => t.name === "item_flow_reviews")).toMatchObject({ key: ["item_id", "started_at"], newer: "updated_at" });
     const local = testApp(), remote = testApp();
     saveFlow(remote, flow([{ id: "only", name: "唯一", by: "wait" }]), "owner");
-    const i = await item(remote); await stopFlow(remote, i.id);
+    const i = await item(remote); await stopFlow(remote, i.id, "owner");
     const dir = mkdtempSync(join(tmpdir(), "omem-snap-test-")), archive = join(dir, "snapshot.tar");
     await pipeline(await snapshotStream(remote), createWriteStream(archive));
     execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: dir }); rmSync(archive);
@@ -220,7 +220,7 @@ describe("重开上游时正在做的下游", () => {
   async function setup() {
     const app = appFor(); saveFlow(app, flow(stages), "owner");
     const i = await item(app);
-    await ownerAction(app, i.id, "plan", "done", "方案定了");
+    await ownerAction(app, i.id, "plan", "done", "方案定了", "owner");
     const runId = getStage(app, i.id, "code").control.runId!;
     await reopenStage(app, i.id, "plan", "范围变了：部分发货也退运费", [], owner);
     const s = () => getStage(app, i.id, "code");
@@ -233,14 +233,14 @@ describe("重开上游时正在做的下游", () => {
     expect(t.s().note).toContain("因为「方案」重开，停下了「编码」，「方案」做完后会重新开始");
     expect(getRun(t.app, t.runId).status).toBe("cancelled");
     expect(getStage(t.app, t.i.id, "test").state).toBe("pending");
-    await ownerAction(t.app, t.i.id, "plan", "done", "新方案定了");
+    await ownerAction(t.app, t.i.id, "plan", "done", "新方案定了", "owner");
     expect(t.s()).toMatchObject({ state: "doing", attempt: 2 });
     expect(getRun(t.app, t.s().control.runId!).input.task).toContain("上游「方案」重开了：范围变了");
   });
   it("本人做的下游只标待复核，不发停下卡片", async () => {
     const app = appFor(); saveFlow(app, flow([stages[0], { id: "publish", name: "发布", by: "owner" }]), "owner");
     const i = await item(app);
-    await ownerAction(app, i.id, "plan", "done", "方案定了");
+    await ownerAction(app, i.id, "plan", "done", "方案定了", "owner");
     expect(getStage(app, i.id, "publish")).toMatchObject({ state: "doing", waitingOn: "owner", askId: null });
     await reopenStage(app, i.id, "plan", "范围变了", [], owner);
     expect(getStage(app, i.id, "publish")).toMatchObject({ state: "stale", by: "owner", askId: null, attempt: 1 });

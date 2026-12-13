@@ -114,8 +114,8 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
     if (["create_space", "connect_repository"].includes(name) && scope.spaces !== null)
       return { ...denied, reason: `这项操作需要${nameForOthers(app, OWNER)}在不限空间的会话中发起` };
     if (cap === "owner") return userId === OWNER && access.preset === "owner"
-      ? scope : { ...denied, reason: `这项操作仅限${nameForOthers(app, OWNER)}` };
-    if (access.preset === "owner") return scope;
+      ? allowedScope : { ...denied, reason: `这项操作仅限${nameForOthers(app, OWNER)}` };
+    if (access.preset === "owner") return allowedScope;
     if (name === "save_skill") return access.source("skills.own") || can(app, userId, "agents.manage") ? allowedScope : denied;
     // Retrieval metadata can belong to either kind; the handler checks the target permission.
     if (name === "add_asks") {
@@ -145,8 +145,8 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
   };
 }
 
-export function toolAllowed(app: App, userId: string | undefined | null, name: string) {
-  return !("deniedCapability" in memberToolAccess(app, userId ?? OWNER)(name));
+export function toolAllowed(app: App, userId: string, name: string) {
+  return !!userId && !("deniedCapability" in memberToolAccess(app, userId)(name));
 }
 
 export function trimTools(app: App, userId: string, tools: Set<string>, scope?: ToolScope) {

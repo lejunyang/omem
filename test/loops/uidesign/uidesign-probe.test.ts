@@ -306,7 +306,7 @@ describe("uidesign_probe 工具", () => {
     const root: ProbeNode = { id: "n1", sel: "body", tag: "body", box: [0, 0, 1440, 900], style: {}, children: [
       { id: "n2", sel: "button.acme-btn", tag: "button", comp: { name: "Button" }, box: [0, 0, 64, 32], style: {}, children: [] }] };
     setProbeBrowserForTests(async () => ({ value: okResult({ root, nodes: 2 }), png: new Uint8Array([1, 2]) }));
-    const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: new Set(["uidesign_probe"]), actor: "agent", role: "assistant" } as ToolContext;
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: new Set(["uidesign_probe"]), actor: "agent", role: "assistant" } as ToolContext;
     const r = await callTool(ctx, "uidesign_probe", { target: "http://localhost:5173/orders", via: "server" }) as { isError?: boolean; text: string };
     expect(r.isError).toBeFalsy();
     const text = r.text;
@@ -322,7 +322,7 @@ describe("uidesign_probe 工具", () => {
   it("原型 id 和不允许的地址都说清楚", async () => {
     const app = testApp();
     createSpace(app, { id: "shop", name: "示例商城" });
-    const ctx = { app, runId: null, spaceId: "shop", spaces: null, tools: new Set(["uidesign_probe"]), actor: "agent", role: "assistant" } as ToolContext;
+    const ctx = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: new Set(["uidesign_probe"]), actor: "agent", role: "assistant" } as ToolContext;
     expect(await callTool(ctx, "uidesign_probe", { target: "udp0abc123def456" })).toMatchObject({ isError: true, text: expect.stringContaining("没有这个原型") });
     expect(await callTool(ctx, "uidesign_probe", { target: "https://shop.example.com/", via: "server" })).toMatchObject({ isError: true, text: expect.stringContaining("via=browser") });
     expect(await callTool(ctx, "uidesign_probe", { target: "https://shop.example.com/", via: "browser" })).toMatchObject({ isError: true, text: expect.stringContaining("浏览器没连上") });

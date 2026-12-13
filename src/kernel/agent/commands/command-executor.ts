@@ -251,7 +251,7 @@ export function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mounts: 
 export async function collectedExecution(ctx: ToolContext, call: Call, command: CredentialCommand, method: CredentialMethod, signal: AbortSignal, check: (cwd: string) => void) {
   const scope = ctx.commandSandbox;
   if (!scope) throw new Error("本轮没有命令执行器");
-  const user = ctx.userId ?? OWNER;
+  const user = ctx.userId;
   const isolatedLogin = user !== OWNER && !!command.memberCommandEnv;
   const executionScope = isolatedLogin ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
   const place = executorCwd(executionScope, call.cwd);
@@ -271,7 +271,7 @@ function commandActor(ctx: ToolContext) {
 }
 
 export function sameCommandIdentity(ctx: ToolContext) {
-  return commandActor(ctx) && ctx.commandHomeUser === (ctx.userId ?? OWNER);
+  return commandActor(ctx) && ctx.commandHomeUser === ctx.userId;
 }
 
 /** `ownerApproved`: the gate held this call for the owner, who approved it (a turn answering a colleague, credential-outcome.ts `guestCredential`). */
@@ -291,7 +291,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
     throw new HttpError(403, "本轮没有使用桌面或浏览器的权限");
   if (!desktop && !command && !declared && !standard && !git && !currentRules(app).some(r => r.enabled && r.match.kind === "command" && r.match.executable === call.command)) return;
   const npm = call.command === "npm" || call.command === "pnpm";
-  const user = ctx.userId ?? OWNER;
+  const user = ctx.userId;
   // A member's run on the owner's AI login: a declared command runs here as the requester, on his own login.
   const asRequester = !!entry && borrowedAiLogin(ctx) && usableCredential(app, user, entry.method.kind);
   const forGuest = ownerApproved && !!entry && !!guestCredential(ctx, call.command, call.args);

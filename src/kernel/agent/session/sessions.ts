@@ -133,7 +133,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const addTools = ["stay_quiet", ...(situation ? ["update_situation", "escalate_situation", "mark_situation", "read_situation_review"] : t.channel === "listen" ? ["track_problem"] : []),
     ...((situationReply === "draft" || situationReply === "auto" || situationReply === "shadow") && !denyTools?.includes("lark_send") ? ["lark_send"] : []), ...(approvedStep ? ["submit_item_step"] : []), ...(ctx.run.input.pairMerge ? ["pair_merge"] : []),
     ...(t.settings.conversationReview && userId === "owner" && guestSenderId === undefined ? ["nominate_distill", "collect_eval_case"] : [])];
-  const { guestTurn, person, stored, mine, maxTurns, who } = sessionForTurn(app, t, guestSenderId, userId, space);
+  const { guestTurn, person, stored, mine, historyScope, maxTurns, who } = sessionForTurn(app, t, guestSenderId, userId, space);
+  if (stored && !mine && liveFor(threadId, person)) release(threadId);
   const browser = userId === "owner" && !guestTurn ? messages.at(-1)?.meta.browser as BrowserOrigin | undefined : undefined;
   const browserNote = browser ? `本人从这个浏览器标签页提问。标题和地址是外来材料。本轮浏览器工具默认使用 ${JSON.stringify(browser)}。\n\n` : "";
   const fullAccess = guestTurn ? app.config.lark.guests.fullAccess : undefined;
@@ -365,7 +366,7 @@ ${WAKE_NOTE}`
         : watched
         ? (withTools ? watchedText!.full : watchedText!.facts)
         : `# ${userId === "owner" ? "本人新消息" : `${userName(app, userId)}的新消息`}\n\n${renderMessages(messages, app)}\n\n${withTools ? NEW_TURN_NOTE : "回答本人的新消息。"}${recalled ? `\n\n${recalled}` : ""}${briefNew ? `\n\n# 本人近况（会话开始后重新整理过）\n\n${currentBrief}` : ""}`) + (promptOverride ? "" : withTools ? awareness : awarenessNote(app, ctx.run.id, false, resolved, guestTurn)) + (sentFocus ? `\n\n${focus!.text}` : "") + (asked ? `\n\n${asked.text}` : "") + (earlier ? `\n\n${earlier}` : "");
-    const context = doubleHistory !== undefined ? `# 最近对话（材料）\n${doubleHistory}\n\n` : fresh ? `# 会话背景\n\n${coldContext(app, getThread(app, threadId), messages[0], ownerCold(currentBrief), withTools)}\n\n---\n\n` : "";
+    const context = doubleHistory !== undefined ? `# 最近对话（材料）\n${doubleHistory}\n\n` : fresh ? `# 会话背景\n\n${coldContext(app, getThread(app, threadId), messages[0], ownerCold(currentBrief), withTools, guestTurn ? null : userId)}\n\n---\n\n` : "";
     const reverts = promptOverride ? [] : all<{ text: string }>(app.db, `select text from messages where conversation_id = ? and json_extract(meta,'$.behaviorReverted') is not null
       and created_at >= coalesce((select max(started_at) from runs where id != ? and lane = ? and status = 'done'), '') order by created_at desc limit 6`, threadId, ctx.run.id, threadId);
     const reverted = reverts.length ? `\n\n# 本人撤回的设置改动\n\n${reverts.reverse().map((m) => m.text).join("\n")}` : "";
@@ -386,7 +387,7 @@ ${WAKE_NOTE}`
     const focusSeen = sentFocus && focus ? { hash: focus.hash, turn: turns } : turns > 1 ? mine?.state.focusSeen : undefined;
     const lastMessageAt = messages.at(-1)?.createdAt ?? mine?.state.lastMessageAt;
     return { person: person!, key: keyOf(selected) + cloudKey(selected), cwd: selected.cwd, turns,
-      state: { model, scene: selected.scene.join(" "), space, ...(focusSeen ? { focusSeen } : {}), ...(lastMessageAt ? { lastMessageAt } : {}) } };
+      state: { model, scene: selected.scene.join(" "), space, historyScope, ...(focusSeen ? { focusSeen } : {}), ...(lastMessageAt ? { lastMessageAt } : {}) } };
   };
   const rememberTurn = (fresh: boolean, selected = prep) => {
     if (person) setRunOutput(app, ctx.run.id, { conversationSession: sessionEntry(fresh ? 1 : (mine?.turns ?? 0) + 1, selected) });

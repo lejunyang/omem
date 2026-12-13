@@ -35,7 +35,7 @@ export async function setupBoardPeers() {
     servers.push(await startServer(a,{port:0,quiet:true}));
     saveConfig(a.config,a.home);
   }
-  await addPeer(here,invite(there,{url:there.baseUrl!,label:"desk"}).code);
+  await addPeer(here,invite(there,{userId: "owner", url:there.baseUrl!,label:"desk"}).code);
   const thread = createThread(here,{ userId: "owner",spaceId:"personal",channel:"web"});
   const origin = createRun(here,{userId:"owner",kind:"ask",spaceId:"personal",title:"核对材料",input:{conversationId:thread.id}});
   const ctx: ToolContext = {app:here,runId:origin.id,userId:"owner",actor:"agent",spaceId:"personal",spaces:null,tools:null};

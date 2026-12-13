@@ -6,6 +6,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../src/agen
 import { all, one, run } from "../../../src/core/db.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { routeWatchedMessages, seedContext } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
+import { upsertItem } from "../../../src/context/items/store.ts";
 import { chatListened, contextsOfChat, getContext, migrateWatches, saveContext } from "../../../src/loops/intake/listen.ts";
 import { casesText, nearCases, playbookOf } from "../../../src/loops/intake/listen-cases.ts";
 import { remember } from "../../../src/context/memory/store.ts";
@@ -34,7 +35,7 @@ const now = () => String(Date.now());
 describe("「关注」", () => {
   it("reads several groups in one conversation, each message saying which group it is from", async () => {
     const app = testApp();
-    const c = saveContext(app, { kind: "place", name: "异常通知需求", chats: ["oc_req", "oc_dev"], knobs: { reply: "none" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "异常通知需求", chats: ["oc_req", "oc_dev"], knobs: { reply: "none" } });
     expect(chatListened(app, "oc_req") && chatListened(app, "oc_dev")).toBe(true);
     await routeWatchedMessages(app, "oc_req", "需求群", [{ id: "om_r1", time: now(), sender: "产品", text: "消息要支持撤回吗" }]);
     await routeWatchedMessages(app, "oc_dev", "开发群", [{ id: "om_d1", time: now(), sender: "后端", text: "撤回接口还没排期" }]);
@@ -52,8 +53,9 @@ describe("「关注」", () => {
     const app = testApp();
     app.config.lark.ownerOpenId = "ou_owner";
     setLarkClient(fakeClient());
-    const place = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], brief: { handle: ["报错"], skip: [], valid: "有依据", at: new Date().toISOString() } });
-    const item = saveContext(app, { kind: "item", name: "事项 A", itemId: "i_a", chats: ["oc_ops"], knobs: { reply: "draft" } });
+    const place = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"], brief: { handle: ["报错"], skip: [], valid: "有依据", at: new Date().toISOString() } });
+    const a = upsertItem(app, undefined, { userId: "owner", title: "事项 A", spaceId: "personal" }, "user");
+    const item = saveContext(app, { kind: "item", name: a.title, itemId: a.id, chats: ["oc_ops"], knobs: { reply: "draft" } });
     expect(contextsOfChat(app, "oc_ops").map((c) => c.id)).toEqual([item.id, place.id]);
     await routeWatchedMessages(app, "oc_ops", "值班群", [{ id: "om_x", time: now(), sender: "小王", text: "事项 A 的页面报错了" }]);
     const inPlace = threadMessages(app, place.conversationId!)[0];
@@ -75,7 +77,7 @@ describe("「关注」", () => {
 
   it("turns knobs into the handler's instructions instead of fixed rules", async () => {
     const app = testApp();
-    const c = saveContext(app, { kind: "place", name: "答疑群", chats: ["oc_help"], brief: { handle: ["接口问题"], skip: [], valid: "有依据", at: new Date().toISOString() } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "答疑群", chats: ["oc_help"], brief: { handle: ["接口问题"], skip: [], valid: "有依据", at: new Date().toISOString() } });
     await routeWatchedMessages(app, "oc_help", "答疑群", [{ id: "om_h1", time: now(), sender: "小王", text: "@本人 这个要不要改", mentions: ["ou_owner"] }]);
     const t = findThread(app, c.conversationId!)!;
     const msgs = threadMessages(app, t.id);
@@ -97,7 +99,7 @@ describe("「关注」", () => {
       run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,content,create_ms) values(?,?,?,?,?,?)", id, "oc_bg", "小王", "user", text, Date.now() - ago);
     insert("om_b1", 30 * 3600_000, "昨天定了先做 A");
     insert("om_b2", 2 * 3600_000, "B 页面打不开谁能看下");
-    const c = saveContext(app, { kind: "place", name: "背景群", chats: ["oc_bg"], knobs: { reply: "none", backlog: "24h" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "背景群", chats: ["oc_bg"], knobs: { reply: "none", backlog: "24h" } });
     expect(await seedContext(app, c)).toBe(1);
     const msgs = threadMessages(app, c.conversationId!);
     expect(msgs.find((m) => m.text.includes("B 页面打不开"))!.text).toContain("关注开始前发的");
@@ -105,7 +107,7 @@ describe("「关注」", () => {
     // A summary is on its way for the background.
     expect(listRuns(app, { kind: "thread-summary" })).toHaveLength(1);
     // Backlog off: everything is background, nothing to handle.
-    const d = saveContext(app, { kind: "place", name: "只看背景", chats: ["oc_bg2"], knobs: { reply: "none", backlog: "off" } });
+    const d = saveContext(app, { userId: "owner", kind: "place", name: "只看背景", chats: ["oc_bg2"], knobs: { reply: "none", backlog: "off" } });
     run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,content,create_ms) values('om_c1','oc_bg2','小李','user','有人在吗',?)", Date.now() - 3600_000);
     expect(await seedContext(app, d)).toBe(0);
     expect(threadMessages(app, d.conversationId!)[0].text).toContain("有人在吗");
@@ -130,7 +132,7 @@ describe("「关注」", () => {
 
   it("finds the cases closest to a new message: same person, same group, alike in words", () => {
     const app = testApp();
-    const c = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
     const add = (id: string, asker: string, chat: string, ask: string, extra: Record<string, string>) =>
       run(app.db, `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,last_ms,created_at,context_id,decision,owner_reply,draft) values(?,'lark',?,'group','值班群',?,?,0,?,?,?,?,?)`,
         id, chat, asker, ask, new Date().toISOString(), c.id, extra.decision ?? null, extra.owner_reply ?? null, extra.draft ?? null);
@@ -168,7 +170,7 @@ describe("「关注」", () => {
     const { createRun } = await import("../../../src/kernel/agent/run/runs.ts");
     const { coachDue, collectOwnerReplies } = await import("../../../src/loops/intake/listen-coach.ts");
     const { playbookPath } = await import("../../../src/loops/intake/listen-cases.ts");
-    const c = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"], knobs: { reply: "none" } });
     await routeWatchedMessages(app, "oc_ops", "值班群", [{ id: "om_q", time: now(), sender: "小王", text: "周会改到几点" }]);
     const batch = listRuns(app, { kind: "ask" })[0];
     const handler = toolContextForToken(app, issueToolToken({ userId: "owner", runId: batch.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
@@ -184,7 +186,8 @@ describe("「关注」", () => {
     expect(one(app.db, "select owner_reply, asker_name from reply_samples where id = 'rs_own_om_mine'")).toMatchObject({ owner_reply: "是 POI 被过滤了，找地点值班", asker_name: "小李" });
 
     // The same group in a second 关注: the owner's reply is a case of each, and the pass goes on (it once stopped at the clash).
-    const other = saveContext(app, { kind: "item", name: "事项 B", itemId: "i_b", chats: ["oc_ops"], knobs: { reply: "none" } });
+    const b = upsertItem(app, undefined, { userId: "owner", title: "事项 B", spaceId: "personal" }, "user");
+    const other = saveContext(app, { kind: "item", name: b.title, itemId: b.id, chats: ["oc_ops"], knobs: { reply: "none" } });
     run(app.db, "insert into lark_messages(message_id,chat_id,parent_id,sender_name,sender_kind,content,create_ms) values('om_mine2','oc_ops','om_ask','本人','owner','补一句：先清缓存',?)", ms + 10);
     run(app.db, "update kv set value = ? where key = 'listen_owner_replies_ms'", String(ms - 5000));
     expect(collectOwnerReplies(app)).toBe(1);
@@ -260,7 +263,7 @@ describe("learning a 关注 from history", () => {
   it("turns the owner's past answers in closed groups into cases, quoted or not, once, and queues the coach", async () => {
     const app = testApp();
     const { learnFromHistory } = await import("../../../src/loops/intake/listen-coach.ts");
-    const c = saveContext(app, { kind: "place", name: "工单群", chats: ["oc_live"], knobs: { reply: "none" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "工单群", chats: ["oc_live"], knobs: { reply: "none" } });
     const day = 86400_000, t = Date.now() - 3 * day;
     const msg = (id: string, chat: string, kind: string, text: string, at: number, parent: string | null = null) =>
       run(app.db, "insert into lark_messages(message_id,chat_id,parent_id,sender_name,sender_kind,content,create_ms) values(?,?,?,?,?,?,?)", id, chat, parent, kind === "owner" ? "本人" : kind === "app" ? "工单机器人" : "小王", kind, text, at);

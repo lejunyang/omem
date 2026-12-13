@@ -50,7 +50,7 @@ describe("the same document captured by its docx link and as a knowledge-base pa
     // Old ids resolve: getSource / readSource, read_source, citations in memories, share snapshots.
     expect(getSource(app, docx).id).toBe(wiki);
     expect(readSource(app, docx, 2, 2).text).toBe("退款按已发货行计算。");
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
     expect((await callTool(ctx, "read_source", { source: `src:${docx}#L2` })).text).toContain(`材料 ${wiki}`);
     expect(one<{ source_refs: string }>(app.db, "select source_refs from memories where id = ?", mem.id)!.source_refs).toContain(docx);
     app.config.webUrl = "https://omem.example.com";
@@ -59,7 +59,7 @@ describe("the same document captured by its docx link and as a knowledge-base pa
     share!.save();
     expect(readShare(app, share!.url.split("/").pop()!)?.items[0]).toMatchObject({ kind: "source", lines: expect.arrayContaining(["退款按已发货行计算。"]) });
     // Search finds only the wiki copy; merging again finds nothing; the docx row is a tombstone with its text.
-    expect([...new Set((await search(app, "退款 已发货", { spaces: ["personal"], types: ["chunk"] })).map((h) => h.sourceId))]).toEqual([wiki]);
+    expect([...new Set((await search(app, "退款 已发货", { userId: "owner", spaces: ["personal"], types: ["chunk"] })).map((h) => h.sourceId))]).toEqual([wiki]);
     expect(mergeDuplicateDocs(app, { dryRun: false })).toMatchObject({ pairs: 0, merged: 0 });
     expect(one(app.db, "select deleted_at is not null gone, length(text) > 0 kept from sources where id = ?", docx)).toEqual({ gone: 1, kept: 1 });
     expect(JSON.parse(one<{ detail: string }>(app.db, "select detail from source_aliases where alias_id = ?", docx)!.detail)).toMatchObject({ notes: [expect.objectContaining({ from: [3, 3], to: [3, 3] })] });
@@ -92,10 +92,10 @@ describe("the same document captured by its docx link and as a knowledge-base pa
     const app = testApp();
     const text = "# 值班手册\n报警先看大盘，再看最近的发布。";
     const ids = ["a.md", "b.md", "c.md"].map((uri) => upsertSource(app, { spaceId: "personal", kind: "doc", uri, title: uri, text }).id);
-    const hits = (await search(app, "报警 大盘 发布", { spaces: ["personal"] })).filter((h) => h.type === "chunk");
+    const hits = (await search(app, "报警 大盘 发布", { userId: "owner", spaces: ["personal"] })).filter((h) => h.type === "chunk");
     expect(hits).toHaveLength(1);
     expect(hits[0].sameAs?.map((s) => s.sourceId).sort()).toEqual(ids.filter((id) => id !== hits[0].sourceId).sort());
-    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent" };
     expect((await callTool(ctx, "search", { query: "报警 大盘 发布" })).text).toContain("另有 2 份相同内容");
     run(app.db, "select 1");
   });

@@ -45,7 +45,7 @@ it("negative wins over acted, known and read; removed and other people's reactio
 
 it("catches up a missed report reaction when labelling negative, once", async () => {
   setRung(app, "lark_write", "report");
-  reportDone(app, { who: "助理" }, "lark_write", {}, { text: "已更新", isError: false });
+  reportDone(app, { userId: "owner", who: "助理" }, "lark_write", {}, { text: "已更新", isError: false });
   const report = listNotifications(app, "owner")[0];
   setNotificationCard(app, report.id, "missed-report");
   run(app.db, "update notifications set at = ? where id = ?", old(), report.id);

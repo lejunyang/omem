@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import type { App } from "../../../core/app.ts";
 import { one, run, withinTx } from "../../../core/db.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
-import { notifyRecurring } from "../../asks/notify.ts";
+import { notifyHostRecurring } from "../../asks/notify.ts";
 import { codeVersion } from "../../peers/peers.ts";
 import { OWNER } from "../../../core/users.ts";
 import { sha256 } from "../../../core/util.ts";
@@ -264,7 +264,7 @@ function tellOwner(app: App, failures: ConformanceFailure[], key: string) {
     recordIncident(app, { area: "sandbox", code: "conformance", severity: "error", fingerprint: `conformance:${key}:${failure.plan}:${failure.id}`,
       message: `${failure.plan} · ${failure.name}：${failure.reason}`.slice(0, 600), detail: { plan: failure.plan, check: failure.id } });
   const errors = failures.filter(f => f.id === "plan"), checks = failures.filter(f => f.id !== "plan");
-  notifyRecurring(app, "sandbox-conformance:" + key, {
+  notifyHostRecurring(app, "sandbox-conformance:" + key, {
     title: "沙箱兼容矩阵：" + (errors.length ? `${errors.length} 个计划没能跑起来` + (checks.length ? `，${checks.length} 项检查没有通过` : "") : `${checks.length} 项没有通过`),
     body: [
       ...(errors.length ? [`矩阵有 ${errors.length} 个计划没能跑起来，尚未得到这些计划的检查结果：`, ...errors.map(f => `· ${f.plan}：${f.reason}`)] : []),

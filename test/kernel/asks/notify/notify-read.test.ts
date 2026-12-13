@@ -23,11 +23,11 @@ describe("web notifications follow Feishu", () => {
   it("pushed, kept quiet and in-app-only ones leave the bell; the list still has them all", () => {
     const app = testApp();
     try {
-      const pushed = notify(app, { title: "已推送" });
-      const card = notify(app, { title: "发了卡片" });
-      const quiet = notify(app, { title: "没推" });
-      notify(app, { title: "只在应用内", urgency: "silent" });
-      notify(app, { title: "没能推到" });
+      const pushed = notify(app, { userId: "owner", title: "已推送" });
+      const card = notify(app, { userId: "owner", title: "发了卡片" });
+      const quiet = notify(app, { userId: "owner", title: "没推" });
+      notify(app, { userId: "owner", title: "只在应用内", urgency: "silent" });
+      notify(app, { userId: "owner", title: "没能推到" });
       markPushed(app, pushed.id, "lark", "om_a");
       setNotificationCard(app, card.id, "om_b", "main");
       markQuiet(app, quiet.id, "按免提醒规则没有推");
@@ -41,10 +41,10 @@ describe("web notifications follow Feishu", () => {
   it("read in Feishu: a reply quoting the card, a reaction on it, a click on its buttons", async () => {
     const app = testApp();
     try {
-      const replied = notify(app, { title: "回复过" });
-      const reacted = notify(app, { title: "点过表情" });
-      const clicked = notify(app, { title: "点了按钮" });
-      const untouched = notify(app, { title: "没动" });
+      const replied = notify(app, { userId: "owner", title: "回复过" });
+      const reacted = notify(app, { userId: "owner", title: "点过表情" });
+      const clicked = notify(app, { userId: "owner", title: "点了按钮" });
+      const untouched = notify(app, { userId: "owner", title: "没动" });
       markPushed(app, replied.id, "lark", "om_r");
       markPushed(app, reacted.id, "lark", "om_e");
       markPushed(app, clicked.id, "lark", "om_c");
@@ -71,9 +71,9 @@ describe("web notifications follow Feishu", () => {
         calls.push(args);
         return { data: { items: [{ message_id: "om_1", is_read: true }, { message_id: "om_2", is_read: false }] } };
       });
-      const a = notify(app, { title: "读过" });
-      const b = notify(app, { title: "没读" });
-      const c = notify(app, { title: "也没读" });
+      const a = notify(app, { userId: "owner", title: "读过" });
+      const b = notify(app, { userId: "owner", title: "没读" });
+      const c = notify(app, { userId: "owner", title: "也没读" });
       markPushed(app, a.id, "lark", "om_1");
       markPushed(app, b.id, "lark", "om_2");
       markPushed(app, c.id, "lark", "om_3");
@@ -91,9 +91,9 @@ describe("web notifications follow Feishu", () => {
   it("once after the upgrade, notifications pushed before this was recorded count as pushed", () => {
     const app = testApp();
     try {
-      const withCard = notify(app, { title: "有卡片 id 的" });
-      const itemCard = notify(app, { title: "事项卡片" });
-      notify(app, { title: "从没推过" });
+      const withCard = notify(app, { userId: "owner", title: "有卡片 id 的" });
+      const itemCard = notify(app, { userId: "owner", title: "事项卡片" });
+      notify(app, { userId: "owner", title: "从没推过" });
       run(app.db, "update notifications set context = json_set(context, '$.larkMessageId', 'om_old') where id = ?", withCard.id);
       recordInteraction(app, { messageId: "om_item", chatId: null, conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: "i1", notificationId: itemCard.id, userId: "owner" } });
       expect(backfillPushed(app)).toBe(2);

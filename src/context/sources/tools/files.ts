@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { requireReadable } from "../../../kernel/identity/visibility.ts";
-import { OWNER } from "../../../core/users.ts";
 import { getSource, sourceText, upsertSource } from "../store.ts";
 import { inScope, writeSpace } from "../../../kernel/tools/scope.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -16,7 +15,7 @@ export function registerSourceNoteTools() {
     schema: z.object({ source: z.string(), description: z.string().describe("Markdown：先一句话概括，再写图中文字和细节") }),
     handler: async (ctx, a) => {
       const id = await resolveSource(ctx, a.source);
-      await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
+      await requireReadable(ctx.app, ctx.userId, id);
       const s = getSource(ctx.app, id);
       inScope(ctx, s.spaceId, "材料", "sources.edit");
       if (s.kind !== "image") throw new HttpError(400, "只能为图片材料补充描述");
@@ -65,7 +64,7 @@ export function registerSourceImportTools() {
     write: true,
     schema: z.object({ url: z.string().url(), space: z.string().optional(), depth: z.number().int().min(0).max(5).optional() }),
     handler: async (ctx, a) => {
-      const r = await importUrl(ctx.app, writeSpace(ctx, a.space, "sources.edit"), a.url, { depth: a.depth, user: ctx.userId ?? OWNER });
+      const r = await importUrl(ctx.app, writeSpace(ctx, a.space, "sources.edit"), a.url, { depth: a.depth, user: ctx.userId });
       const linked = r.related?.length ? `；链接的文档新增或更新 ${r.related.length} 篇：${r.related.join("、")}` : "";
       const missing = r.missing?.length ? `；读不到 ${r.missing.length} 篇：${r.missing.map((m) => m.title || m.url).join("、")}` : "";
       return `已保存材料 ${r.id}（${r.status}）${linked}${missing}`;

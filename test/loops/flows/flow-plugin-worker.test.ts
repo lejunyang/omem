@@ -66,7 +66,7 @@ it.each(modes)("等待续查时停止会取消已保存的外部作业 %s", asyn
   const view = await startFlow(app,item.id,mode,{actor:"owner"});
   const id = view.stages[0].by!;
   await vi.waitFor(() => expect(getRun(app,id)).toMatchObject({status:"queued",output:{runnerResult:{ref:id,status:"running"}}}));
-  await stopFlow(app,item.id);
+  await stopFlow(app,item.id, "owner");
   expect(getRun(app,id).status).toBe("cancelled");
   expect(readFileSync(join(app.home,"plugin-data",mode,id+".cancel"),"utf8")).toBe("cancel");
 });

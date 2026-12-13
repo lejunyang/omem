@@ -105,7 +105,7 @@ describe("the owner's say", async () => {
     const ids = ["x", "y", "z"].map((x) => kept(app, `doc/${x}`));
     run(app.db, "update runs set input = ? where id = ?", JSON.stringify({ sourceIds: ids }), r.id);
     run(app.db, "update source_routes set pending = 1 where source_id in (?,?,?)", ...ids);
-    const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
+    const ctx: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
     for (const id of ids) {
       const res = await callTool(ctx, "classify_source", { source_id: id, hash: getSource(app, id).hash, space: "personal", verdict: "unsure", candidates: ["project-a", "project-b"], reason: "两个项目都提到" });
       expect(res.isError).toBe(false);
@@ -125,7 +125,7 @@ describe("the owner's say", async () => {
     // No 整理 holds it (nothing asked for one): the 归属判断 run takes it.
     adoptPending(app, 0);
     const r = listRuns(app, { kind: "archive" })[0];
-    const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
+    const ctx: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "archivist" };
     expect((await callTool(ctx, "classify_source", { source_id: s.id, hash: getSource(app, s.id).hash, space: "project-a", verdict: "business", reason: "讲项目 A 的接口" })).isError).toBe(false);
     expect(getSource(app, s.id).spaceId).toBe("personal");
     expect(homingOverview(app).undecided[0]).toMatchObject({ id: s.id, verdict: "proposed", suggested: ["project-a"] });
@@ -139,7 +139,7 @@ describe("working files follow the work", async () => {
     const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "对账", input: { itemId: item.id } });
     expect(matterSpace(app, r.id, "personal")).toMatchObject({ space: "project-a" });
     const earlier = writeWorkFile(app, { spaceId: "personal", path: "recon/progress", text: "第一批" });
-    const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "assistant" };
+    const ctx: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "assistant" };
     const res = await callTool(ctx, "write_file", { path: "recon/progress", content: "第二批", mode: "append" });
     expect(res.text).toContain("跟着事项「退款对账」");
     expect(getSource(app, earlier.id)).toMatchObject({ spaceId: "project-a" });
@@ -177,19 +177,19 @@ describe("citations readers cannot open", async () => {
     run(app.db, "insert into source_aliases(alias_id, source_id, reason, created_at) values('s_old', ?, 'merge', ?)", mine, now());
     page(app, "project-a", "refund", ["s_old", own, other]);
     // Only the owner reads project A: nothing is out of reach.
-    expect((await citationReach(app, "project-a")).entries).toHaveLength(0);
+    expect((await citationReach(app, "project-a", "owner")).entries).toHaveLength(0);
     createUser(app, { id: "colleague", name: "小王" });
     addMember(app, "project-a", "colleague", "reader");
-    const r = await citationReach(app, "project-a");
+    const r = await citationReach(app, "project-a", "owner");
     expect(r.readers.sort()).toEqual(["colleague", "owner"]);
     expect(r.entries.map((e) => [e.sourceId, e.blocked, e.rejudgeable]).sort()).toEqual([[mine, ["colleague"], true], [other, ["colleague"], false]].sort());
     // The colleague asking sees no title of what they may not read.
     expect((await citationReach(app, "project-a", "colleague")).entries.every((e) => e.title === "")).toBe(true);
-    expect(await queueUnreachable(app, "project-a")).toEqual({ queued: 1, found: 1 });
+    expect(await queueUnreachable(app, "project-a", "owner")).toEqual({ queued: 1, found: 1 });
     expect(one<{ priority: number; source_id: string }>(app.db, "select priority, source_id from archive_recheck")).toEqual({ priority: 0, source_id: mine });
     // Readable once it is filed into project A.
     moveSource(app, mine, "project-a", "本人指定");
-    expect((await citationReach(app, "project-a")).entries.map((e) => e.sourceId)).toEqual([other]);
+    expect((await citationReach(app, "project-a", "owner")).entries.map((e) => e.sourceId)).toEqual([other]);
   });
 });
 
@@ -199,12 +199,12 @@ describe("a moved source is still found", async () => {
     const s = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://example.com/refund", title: "退款对账说明", text: "退款对账每天凌晨跑一次", archive: true });
     page(app, "project-a", "x", [s.id]);
     moveSource(app, s.id, "project-a", "旁证都指向项目 A", "ai");
-    const inA = await search(app, "退款对账", { spaces: ["project-a"] });
+    const inA = await search(app, "退款对账", { userId: "owner", spaces: ["project-a"] });
     expect(inA.some((h) => h.sourceId === s.id)).toBe(true);
-    const inPersonal = await search(app, "退款对账", { spaces: ["personal"] });
+    const inPersonal = await search(app, "退款对账", { userId: "owner", spaces: ["personal"] });
     expect(inPersonal.some((h) => h.sourceId === s.id)).toBe(false);
     expect(readSource(app, s.id).source.spaceId).toBe("project-a");
-    expect((await citationReach(app, "project-a")).citedSources).toBe(1);
+    expect((await citationReach(app, "project-a", "owner")).citedSources).toBe(1);
     const again = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://example.com/refund", title: "退款对账说明", text: "退款对账每天凌晨两点跑一次", archive: true });
     expect(again.id).toBe(s.id);
     expect(getSource(app, s.id).spaceId).toBe("project-a");
@@ -235,10 +235,10 @@ describe("the check on a busy server", () => {
     const s = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/OLDLINKED0001", title: "旧文档", text: "正文" });
     // Captured before lark_doc_links existed.
     run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms) values('old1', 'oc_old', '见 https://tenant.larkoffice.com/docx/OLDLINKED0001', 1)");
-    expect(archiveEvidence(app, s.id).linkedIn).toBeUndefined();
+    expect(archiveEvidence(app, s.id, { userId: "owner", scope: null }).linkedIn).toBeUndefined();
     const report = await sweepHoming(app);
     expect(report.links).toEqual({ read: 1, complete: true });
-    expect(archiveEvidence(app, s.id).linkedIn).toMatchObject([{ chat: "oc_old", messages: 1 }]);
+    expect(archiveEvidence(app, s.id, { userId: "owner", scope: null }).linkedIn).toMatchObject([{ chat: "oc_old", messages: 1 }]);
   });
 });
 

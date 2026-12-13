@@ -16,6 +16,7 @@ import { ask } from "../../../../src/kernel/agent/jobs.ts";
 import { boot } from "../../../../src/main.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
 import { all } from "../../../../src/core/db.ts";
+import { createUser, updateUser } from "../../../../src/core/users.ts";
 
 function manualClock() {
   let at = Date.now(); const jobs = new Set<{ at: number; fn: () => void }>();
@@ -71,18 +72,18 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
   }] }, sessions: { mergeMs: 0 }, pairing: { watch: { enabled: true } } }));
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   let time = manualClock(); setPairWatchClockForTests(app, time.clock);
-  const active: { runId: string; conversationId: string }[] = [];
+  const active: { runId: string; conversationId: string; userId: string }[] = [];
   afterEach(async () => {
-    for (const r of active.splice(0)) { stopPair(app, r.conversationId); await receive(app, { conversationId: r.conversationId, text: "/stop", channel: "web" }); await waitForRun(app, r.runId); }
-    Object.assign(app.config.pairing.watch, { enabled: true, askOwner: false, maxLooks: 4, afterMinutes: 5, afterToolCalls: 40, everyMinutes: 5 });
+    for (const r of active.splice(0)) { stopPair(app, r.conversationId); await receive(app, { userId: r.userId, conversationId: r.conversationId, text: "/stop", channel: "web" }); await waitForRun(app, r.runId); }
+    Object.assign(app.config.pairing.watch, { enabled: true, askOwner: false, members: false, maxLooks: 4, afterMinutes: 5, afterToolCalls: 40, everyMinutes: 5 });
     time = manualClock(); setPairWatchClockForTests(app, time.clock);
   });
   afterAll(async () => { releaseAll(); await server.close(); });
   const go = (key: string, part: string) => writeFileSync(join(home, `${key}.${part}.go`), "");
   const ready = (key: string, part: string) => vi.waitFor(() => expect(existsSync(join(home, `${key}.${part}.ready`))).toBe(true), { timeout: 15_000 });
-  const begin = async (key: string, suffix = "") => {
-    const r = await ask(app, { text: `核对项目 A 的退款 @pair ${key} @work-gate ${suffix}` });
-    active.push({ runId: r.runId!, conversationId: r.conversationId }); await ready(key, "work"); return { ...r, runId: r.runId! };
+  const begin = async (key: string, suffix = "", userId = "owner") => {
+    const r = await ask(app, { userId, text: `核对项目 A 的退款 @pair ${key} @work-gate ${suffix}` });
+    active.push({ userId, runId: r.runId!, conversationId: r.conversationId }); await ready(key, "work"); return { ...r, runId: r.runId! };
   };
   const children = (id: string) => all<{ id: string; status: string }>(app.db, "select id,status from runs where parent_id=? and kind='pair-watch' order by rowid", id);
   const verdict = (key: string, kind: "ok" | "nudge" | "ask-owner") => writeFileSync(join(home, `${key}.watch-verdict`), JSON.stringify(kind === "ok" ? { verdict: kind, text: "正在打开新的原文，进展正常" } : {
@@ -163,6 +164,29 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
     await expect(answerAsk(app, row.ask_id!, { choice: 2, by: "owner" })).rejects.toThrow();
     expect(pairLooks(app, r.runId)[0].owner_choice).toBeNull();
   });
+  it("成员这一轮的建议只问成员，系统主人不能代他停止", async () => {
+    const member = createUser(app, { id: "watch-member", name: "小林" });
+    Object.assign(app.config.pairing.watch, { askOwner: true, members: true });
+    const key = "member-direction", r = await begin(key, "", member.id);
+    verdict(key, "ask-owner"); time.advance(300_000); await finishLook(key, r.runId, 1);
+    const row = pairLooks(app, r.runId)[0];
+    const id = row.ask_id!;
+    expect(getAsk(app, id).userId).toBe(member.id);
+    expect(all(app.db, "select user_id from notifications where json_extract(context,'$.askId')=?", id)).toEqual([{ user_id: member.id }]);
+    await expect(answerAsk(app, id, { choice: 2, by: "owner" })).rejects.toThrow();
+    expect(getRun(app, r.runId).status).toBe("running");
+    expect(pairLooks(app, r.runId)[0].owner_choice).toBeNull();
+    updateUser(app, member.id, { disabled: true });
+    try {
+      await expect(answerAsk(app, id, { choice: 2, by: member.id })).rejects.toThrow("发起人");
+      expect(getAsk(app, id).status).toBe("pending");
+    } finally {
+      updateUser(app, member.id, { disabled: false });
+    }
+    await answerAsk(app, id, { choice: 2, by: member.id });
+    expect((await waitForRun(app, r.runId)).status).toBe("cancelled");
+    expect(pairLooks(app, r.runId)[0].owner_choice).toBe("stop");
+  });
   it("ask-owner disabled only records its verdict", async () => {
     const r = await begin("ask-off"); verdict("ask-off", "ask-owner"); time.advance(300_000); await finishLook("ask-off", r.runId, 1);
     expect(pairLooks(app, r.runId)[0]).toMatchObject({ verdict: "ask-owner", ask_id: null, delivered_at: null });
@@ -227,8 +251,8 @@ describe("watch live answers with fake ACP and an injected clock", async () => {
     const key = `end-${mode}`, r = await begin(key); time.advance(300_000); await ready(key, "watch-1");
     const child = children(r.runId)[0];
     if (mode === "answer") { go(key, "work"); await waitForRun(app, r.runId); }
-    else if (mode === "stop") await receive(app, { conversationId: r.conversationId, text: "/stop", channel: "web" });
-    else { const next = await ask(app, { conversationId: r.conversationId, text: "继续核对退款 @pair next" }); go(key, "work"); await waitForRun(app, next.runId!); }
+    else if (mode === "stop") await receive(app, { userId: "owner", conversationId: r.conversationId, text: "/stop", channel: "web" });
+    else { const next = await ask(app, { userId: "owner", conversationId: r.conversationId, text: "继续核对退款 @pair next" }); go(key, "work"); await waitForRun(app, next.runId!); }
     expect((await waitForRun(app, child.id)).status).toBe("cancelled");
     expect(time.count()).toBe(0); expect(pairLooks(app, r.runId)[0].delivered_at).toBeNull();
   });

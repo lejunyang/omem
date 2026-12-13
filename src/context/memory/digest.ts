@@ -6,7 +6,7 @@ import { getSpace } from "../../core/spaces.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { effectiveLevel, filterSql, LEVEL_LABELS, LEVELS, levelSql, nodeLevels, sourceFilter, sourceNotes, noteText, type SourceFilter } from "../sources/intake/attention.ts";
 import { catalog, nodePath, sourcesUnder } from "../sources/catalog.ts";
-import { chatFacts, factLine } from "../sources/intake/chat-brief.ts";
+import { chatFacts, factLine, type Reader } from "../sources/intake/chat-brief.ts";
 import { executionSchema, type Execution } from "../../kernel/agent/execution.ts";
 import { quietReason } from "../../loops/chat/quiet.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
@@ -324,15 +324,15 @@ export function ownerChoices(app: App, spaceId: string) {
  * For grading a chat: what 整理 wrote about it (purpose, kind, lately) and the level 整理 gave it or
  * another month of it after reading the lines, with the reason. The triager weighs these; nothing is decided here.
  */
-function chatNotes(app: App, s: { id: string; kind: string; uri: string; meta: string }) {
-  const { facts, ingestLevel } = chatFacts(app, { ...s, meta: json<Record<string, unknown>>(s.meta, {}) });
+function chatNotes(app: App, s: { id: string; kind: string; uri: string; meta: string }, reader: Reader) {
+  const { facts, ingestLevel } = chatFacts(app, { ...s, meta: json<Record<string, unknown>>(s.meta, {}) }, reader);
   const lines: string[] = [];
   if (facts.length) lines.push(`  群画像：${facts.map((f) => `${factLine(f)}`).join("；")}`);
   if (ingestLevel) lines.push(`  整理读过${ingestLevel.sourceId === s.id ? "后" : `同一个群的 ${ingestLevel.sourceId} 后`}定的档：${LEVEL_LABELS[ingestLevel.level]}${ingestLevel.reason ? `（${truncate(ingestLevel.reason, 80)}）` : ""}`);
   return lines.length ? `\n${lines.join("\n")}` : "";
 }
 
-function sourceLines(app: App, ids: string[], head: number, includeContext: boolean, spaceId?: string) {
+function sourceLines(app: App, ids: string[], head: number, reader: Reader | null, spaceId?: string) {
   const cat = spaceId ? catalog(app, spaceId) : null;
   return ids.map((id) => {
     const s = one<{ id: string; kind: string; title: string; uri: string; meta: string; attention: string | null; attention_by: string | null; node_level: string | null; node_level_by: string | null; updated_at: string; text: string }>(
@@ -346,9 +346,9 @@ function sourceLines(app: App, ids: string[], head: number, includeContext: bool
     const lv = effectiveLevel(s);
     const level = lv.level !== "normal" ? `，现在：${LEVEL_LABELS[lv.level]}${lv.by === "owner" ? "（本人定的）" : ""}${lv.inherited ? "（随目录）" : ""}` : "";
     const notes = sourceNotes(app, id);
-    const came = includeContext ? broughtBy(app, meta) : "";
+    const came = reader ? broughtBy(app, meta) : "";
     const top = head ? `\n  开头：${truncate(s.text.slice(0, head).replace(/\s+/g, " "), head)}` : "";
-    const chat = includeContext && head && s.kind === "chat" ? chatNotes(app, s) : "";
+    const chat = reader && head && s.kind === "chat" ? chatNotes(app, s, reader) : "";
     return `- ${s.id} 〔${s.kind}〕${s.title}${where ? `（${where}）` : ""} · ${lines} 行 · 更新于 ${s.updated_at.slice(0, 10)}${came ? ` · ${came}` : ""}${level}${notes.length ? `\n  已有标注：${notes.map(noteText).join(" ")}` : ""}${chat}${top}`;
   }).filter(Boolean).join("\n");
 }
@@ -408,16 +408,16 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
   const userId = requireBatchUser(ctx, job);
   const hashes = batchSources(ctx.app, userId, job.spaceId, requested);
   const sourceIds = [...hashes.keys()];
-  const includeContext = isOwner(ctx.app, userId);
+  const reader = isOwner(ctx.app, userId) ? { userId, scope: [job.spaceId] } : null;
   const b = job.body;
   const goal = b.goal ? `\n\n## 本人要的\n\n${b.goal}` : "";
   const forAgent = b.agent ? `\n\n## 经验写给谁\n\n这批材料的经验（遇到 X 先看 Y、某类问题的判断方法）写成 \`${b.agent}\` 的专属记忆：\`remember(kind="experience", agent="${b.agent}", …)\`；案例写成页面（\`cases/<主题>\`），记忆里链接到它。` : "";
   // Hand-picked examples, full folders, other documents and chat history may include private sources.
-  const choices = mode === "triage" && includeContext ? ownerChoices(ctx.app, job.spaceId) : "";
-  const folders = mode === "triage" && includeContext ? folderLines(ctx.app, job.spaceId, sourceIds) : "";
+  const choices = mode === "triage" && reader ? ownerChoices(ctx.app, job.spaceId) : "";
+  const folders = mode === "triage" && reader ? folderLines(ctx.app, job.spaceId, sourceIds) : "";
   const task = mode === "triage"
-    ? `给下面 ${sourceIds.length} 份材料分级（空间 ${job.spaceId}）。${goal}${choices ? `\n\n## 本人在这个空间定过的档\n\n${choices}` : ""}${folders ? `\n\n## 所在目录\n\n${folders}` : ""}\n\n## 材料\n\n${sourceLines(ctx.app, sourceIds, 300, includeContext, includeContext ? job.spaceId : undefined)}`
-    : `整理下面 ${sourceIds.length} 份已经入库的材料（空间 ${job.spaceId}）。${goal}${forAgent}\n\n## 材料（重点关注的在前）\n\n${sourceLines(ctx.app, sourceIds, 0, includeContext)}\n\n## 正文（带行号，标注时用这些行号）\n\n${sourceBodies(ctx.app, sourceIds, b.chars ?? DIGEST_CHARS)}`;
+    ? `给下面 ${sourceIds.length} 份材料分级（空间 ${job.spaceId}）。${goal}${choices ? `\n\n## 本人在这个空间定过的档\n\n${choices}` : ""}${folders ? `\n\n## 所在目录\n\n${folders}` : ""}\n\n## 材料\n\n${sourceLines(ctx.app, sourceIds, 300, reader, reader ? job.spaceId : undefined)}`
+    : `整理下面 ${sourceIds.length} 份已经入库的材料（空间 ${job.spaceId}）。${goal}${forAgent}\n\n## 材料（重点关注的在前）\n\n${sourceLines(ctx.app, sourceIds, 0, reader)}\n\n## 正文（带行号，标注时用这些行号）\n\n${sourceBodies(ctx.app, sourceIds, b.chars ?? DIGEST_CHARS)}`;
   let ok = false;
   try {
     if (!sourceIds.length) {

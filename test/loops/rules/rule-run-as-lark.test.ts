@@ -17,7 +17,9 @@ import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark
 import { getCrawl, resumeCrawls, startCrawl } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { asRuleLarkUser } from "../../../src/adapters/channels/lark/auth/lark-user.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { createUser, linkIdentity } from "../../../src/core/users.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser, linkIdentity, personalSpaceId, removeMember } from "../../../src/core/users.ts";
+import { assignRun } from "../../../src/kernel/identity/run-subjects.ts";
 import { decideRunAs, endActing } from "../../../src/loops/rules/run-as.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import { testApp } from "../../helpers.ts";
@@ -262,17 +264,28 @@ it("显式机器人文档工具在成员没有个人登录时仍能用机器人�
   expect(all(app.db, "select 1 from audit_events where action = 'lark.run-as.write'")).toHaveLength(0);
 });
 
-it("知识库爬取保存读取者，恢复后台读取时仍用成员身份", async () => {
+it.each([
+  { forMember: false, revoked: false },
+  { forMember: true, revoked: false },
+  { forMember: true, revoked: true },
+])("知识库恢复后用原连接读取，按原受益人和现有权限通知（为成员做 $forMember，撤权 $revoked）", async ({ forMember, revoked }) => {
   connect();
   const actor = { userId: member, ruleId, runId: ctx.runId! };
+  assignRun(app, actor.runId, member, forMember);
+  const recipient = forMember ? member : "owner";
+  const spaceId = revoked ? createSpace(app, { id: "team", name: "项目 A" }).id : personalSpaceId(recipient);
+  if (revoked) addMember(app, spaceId, member, "editor");
   const crawl = await asRuleLarkUser(app, actor, () =>
-    startCrawl(app, { spaceId: "personal", url: `${origin}/wiki/Root`, depth: 0 }, { background: false }));
-  expect(getCrawl(app, crawl.id).reader).toEqual(actor);
+    startCrawl(app, { spaceId, url: `${origin}/wiki/Root`, depth: 0 }, { background: false }));
+  expect(getCrawl(app, crawl.id)).toMatchObject({ reader: actor, notifyUserId: recipient });
+  endActing(actor.runId);
+  if (revoked) removeMember(app, spaceId, member);
   // Start the worker outside the tool's async context, like a server restarting.
   calls.length = 0;
   expect(larkActor.getStore()).toBeUndefined();
   resumeCrawls(app);
   await expect.poll(() => getCrawl(app, crawl.id).status).toBe("done");
+  expect(all(app.db, "select user_id from notifications where title like '飞书知识库读取完成%'")).toEqual(revoked ? [] : [{ user_id: recipient }]);
   expect(remoteCalls().some(({ args }) => args.includes("+fetch"))).toBe(true);
   expect(remoteCalls().every(({ actor }) => actor === member)).toBe(true);
 });

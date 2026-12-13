@@ -68,7 +68,7 @@ it("records bounded query context and per-stage timings on the calling run", asy
   try {
     upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例退款", text: "退款申请经审核后提交" });
     const r = createRun(app, { userId: "owner", kind: "ask", title: "示例检索" });
-    const hits = await searchRun.run(r.id, () => search(app, "退款", { spaces: ["personal"], types: ["chunk"] }));
+    const hits = await searchRun.run(r.id, () => search(app, "退款", { userId: "owner", spaces: ["personal"], types: ["chunk"] }));
     expect(hits.length).toBeGreaterThan(0);
     const row = app.db.prepare("select data from run_events where run_id=? and type='search'").get(r.id) as { data: string };
     expect(JSON.parse(row.data)).toMatchObject({ query: "退款", spaces: 1, partial: false, stages: { fts: { status: "ok" }, "fts.sql": { status: "ok" } } });
@@ -82,7 +82,7 @@ it("keeps full-text hits when the independent vector channel times out", async (
   const timeout = vi.spyOn(readProcess(app, "vector"), "request").mockRejectedValue(new SearchTimeout());
   try {
     const src = upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "退款", text: "退款申请经审核后提交" });
-    const hits = await search(app, "退款", { types: ["chunk"] });
+    const hits = await search(app, "退款", { userId: "owner", types: ["chunk"] });
     expect(hits.map((h) => h.sourceId)).toContain(src.id);
     expect(searchLatency(app).at(-1)).toMatchObject({ partial: true, stages: { vector: { status: "timeout" }, fts: { status: "ok" } } });
   } finally { timeout.mockRestore(); closeReadProcess(app); app.db.close(); }

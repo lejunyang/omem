@@ -13,7 +13,6 @@ import { extensions } from "../../../kernel/modules/extension-points.ts";
 import { git } from "../../../core/git.ts";
 import { artifactRoots } from "../../../kernel/tools/files.ts";
 import { checkBrief } from "../../../loops/supervise/brief.ts";
-import { OWNER } from "../../../core/users.ts";
 import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";
 
 export function registerTaskPlanTools() {
@@ -280,7 +279,7 @@ export function registerTaskReportTools() {
     }),
     handler: async (ctx, a) => {
       if (a.action === "answer_question" || a.action === "ask_owner" || a.action === "sync_abort" || a.action === "sync_retry" || a.action === "sync_owner") {
-        const userId = ctx.userId ?? OWNER;
+        const userId = ctx.userId;
         if (a.action === "sync_abort" || a.action === "sync_retry" || a.action === "sync_owner") {
           if (a.action === "sync_owner") checkCodeOwnerQuestion(a.note, "需要本人处理的原因");
           return (await import("../../../loops/coding/code.ts")).settleCodeSync(ctx.app, { runId: a.run_id, callerId: ctx.runId, userId, action: a.action, note: a.note, resume: a.resume }, id => codeSpace(ctx, id));
@@ -307,7 +306,7 @@ export function registerTaskReportTools() {
       }
       const t = await import("../../../loops/coding/tasks/code-tasks.ts");
       const rootId = t.workRootOf(ctx.app, a.run_id);
-      if (t.workOwner(ctx.app, rootId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只能处理本人的交办");
+      if (t.workOwner(ctx.app, rootId) !== ctx.userId) throw new HttpError(403, "只能处理本人的交办");
       if (a.action === "add") {
         if (!a.title?.trim()) throw new HttpError(400, "add 要写 title（这一项要做成什么）");
         const made = (await import("../../../loops/coding/code-loop.ts")).addAssistantTask(ctx.app, rootId, { title: a.title, doneWhen: a.note, ownerWords: ownerAskedThisTurn(ctx) }, ctx.role === "supervisor" ? "supervisor" : "assistant");

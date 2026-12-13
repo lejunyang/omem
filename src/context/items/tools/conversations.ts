@@ -15,7 +15,7 @@ export function registerConversationTools() {
     description: "列出会话（网页、飞书私聊/群/话题、Telegram、QQ 等），带摘要。用来找“上次在哪个群/话题里聊过 X”，再用 read_conversation 读原话。",
     schema: z.object({ query: z.string().optional().describe("按标题或摘要筛选"), channel: z.string().optional(), include_archived: z.boolean().optional(), limit: z.number().int().min(1).max(50).optional() }),
     handler: (ctx, a) => {
-      const list = listThreads(ctx.app, { query: a.query, channel: a.channel, includeArchived: a.include_archived ?? !!a.query, limit: a.limit ?? 20, userId: ctx.userId ?? "owner" }).filter((t) => !ctx.spaces || ctx.spaces.includes(t.spaceId));
+      const list = listThreads(ctx.app, { query: a.query, channel: a.channel, includeArchived: a.include_archived ?? !!a.query, limit: a.limit ?? 20, userId: ctx.userId }).filter((t) => !ctx.spaces || ctx.spaces.includes(t.spaceId));
       return list.length ? list.map((t) => describeThread(t, ctx.app.config.timezone)).join("\n") : "没有找到会话。也可以用 search 搜对话内容（材料类型 conversation）。";
     },
   });
@@ -31,7 +31,7 @@ export function registerConversationTools() {
       const reader = readerOf(ctx);
       const answering = inAnsweredChat(ctx.app, runThread(ctx), t.id) || (!!reader && readerConversation(ctx.app, reader, t.id));
       if (!answering && ctx.spaces && !ctx.spaces.includes(t.spaceId)) throw new HttpError(403, `本次任务不能访问空间 ${t.spaceId} 的会话`);
-      if (!answering && t.userId !== (ctx.userId ?? "owner") && (ctx.userId ?? "owner") !== "owner") throw new HttpError(403, "不能读别人的会话");
+      if (!answering && t.userId !== ctx.userId && ctx.userId !== "owner") throw new HttpError(403, "不能读别人的会话");
       let msgs = threadMessages(ctx.app, t.id, { limit: a.limit ?? 30, before: a.before });
       // Someone else's talk in a chat of theirs: from where their Feishu history starts, when that is known (auth/chat-readers.ts).
       const since = answering && reader && t.userId !== reader && t.key ? readerChats(ctx.app, reader).get(t.key.split("#")[0]!) : undefined;

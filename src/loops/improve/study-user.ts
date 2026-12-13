@@ -19,7 +19,7 @@ export function exampleRun(app: App, id: string, userId: string) {
 }
 
 // Replay uses private recall and the evaluation can retry recorded reads with the instance login.
-export function privateStudyUser(userId = OWNER) {
+export function privateStudyUser(userId: string) {
   if (userId !== OWNER) throw new HttpError(403, "只有本人可以使用本人的复盘和评测");
   return userId;
 }

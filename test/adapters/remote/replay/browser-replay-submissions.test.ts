@@ -20,7 +20,7 @@ function fixture(kind: "click" | "enter", change?: (steps: RecordingImport["step
     startUrl: "https://shop.example.test/orders", startedAt: 100, steps, organize: false,
     network: [{ at: 520, tab: 7, method: "POST", url: "https://shop.example.test/orders/8812/save", type: "Fetch", status: 201 }],
   }));
-  const ctx: ToolContext = { app, actor: "agent", role: "assistant", runId: null, spaceId: "personal", spaces: null, tools: null };
+  const ctx: ToolContext = { userId: "owner", app, actor: "agent", role: "assistant", runId: null, spaceId: "personal", spaces: null, tools: null };
   return { app, recording, ctx };
 }
 

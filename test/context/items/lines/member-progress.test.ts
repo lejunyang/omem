@@ -93,7 +93,7 @@ describe("ask_member_progress", () => {
 
   it("notes the answer word for word as one change of the line, once, and tells the owner", async () => {
     const { app, line } = setup();
-    const { askId } = await askMemberProgress(app, { itemId: line.id, member: "xw", question: "退款接口联调到哪了？" });
+    const { askId } = await askMemberProgress(app, { by: "owner", itemId: line.id, member: "xw", question: "退款接口联调到哪了？" });
     // Only the person asked may answer.
     await expect(answerAsk(app, askId, { text: "我来替他答", by: "xl" })).rejects.toThrow();
     await answerAsk(app, askId, { text: "联调完了一半，周四前能完", by: "xw" });
@@ -109,7 +109,7 @@ describe("ask_member_progress", () => {
 
   it("keeps “现在说不了” and does not ask the same person about the same item again for a while", async () => {
     const { app, line } = setup();
-    const { askId } = await askMemberProgress(app, { itemId: line.id, member: "xw", question: "到哪了？" });
+    const { askId } = await askMemberProgress(app, { by: "owner", itemId: line.id, member: "xw", question: "到哪了？" });
     await answerAsk(app, askId, { choice: 0, by: "xw" });
     expect(all(app.db, "select id from item_changes where item_id = ?", line.id)).toHaveLength(0);
     const again = await callTool(turn(app, { ownerAsked: true }), "ask_member_progress", { item_id: line.id, member: "小王", question: "现在呢？" });

@@ -52,7 +52,7 @@ export function registerPersonalSkillRoutes(server: FastifyInstance, app: App) {
     const shares = all<{ status: string; n: number }>(app.db, "select status, count(*) n from profile_proposals where kind = 'share' group by status");
     return { people: m.personalSkillStats(app).filter((p) => p.skills > 0), hints: await m.promoteHints(app), shares: Object.fromEntries(shares.map((s) => [s.status, s.n])) };
   });
-  server.post<{ Params: { name: string } }>("/api/skills/:name/take-back", async req => takeBackSkill(app, req.params.name));
+  server.post<{ Params: { name: string } }>("/api/skills/:name/take-back", async req => takeBackSkill(app, req.params.name, who(req)));
   server.get<{ Params: { id: string } }>("/api/members/:id/skills", async req => ({ skills: personalSkillSummaries(req.params.id) }));
   server.get<{ Params: { id: string; name: string } }>("/api/members/:id/skills/:name", async req => readPersonalSkill(app, req.params.id, req.params.name));
 }

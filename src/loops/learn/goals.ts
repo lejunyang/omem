@@ -58,15 +58,17 @@ export function getGoal(app: App, id: string) {
   return toGoal(r);
 }
 
-export function listGoals(app: App, opts: { userId?: string; status?: string } = {}) {
-  const w: string[] = [];
-  const p: string[] = [];
-  if (opts.userId) w.push("user_id = ?"), p.push(opts.userId);
-  if (opts.status && opts.status !== "all") w.push("status = ?"), p.push(opts.status);
-  return all<Row>(app.db, `select * from learn_goals ${w.length ? "where " + w.join(" and ") : ""} order by created_at`, ...p).map(toGoal);
+export function listGoals(app: App, userId: string) {
+  return all<Row>(app.db, "select * from learn_goals where user_id = ? order by created_at", userId).map(toGoal);
 }
 
-export function upsertGoal(app: App, id: string | undefined, input: Partial<Omit<LearnGoal, "id" | "createdAt" | "updatedAt">>) {
+/** Only the scheduler iterates over other users' goals. Each runs under its own account. */
+export function scheduledGoals(app: App) {
+  return all<Row>(app.db, "select * from learn_goals where status = 'active' order by created_at").map(toGoal);
+}
+
+export function upsertGoal(app: App, id: string | undefined, input: Partial<Omit<LearnGoal, "id" | "createdAt" | "updatedAt">> & { userId: string }) {
+  if (!input.userId?.trim()) throw new HttpError(400, "学习目标需要指定用户");
   if (input.remindAt && !/^\d{1,2}:\d{2}$/.test(input.remindAt)) throw new HttpError(400, "提醒时间写成 HH:MM");
   const at = now();
   if (!id) {
@@ -76,7 +78,7 @@ export function upsertGoal(app: App, id: string | undefined, input: Partial<Omit
       app.db,
       "insert into learn_goals(id,user_id,space_id,title,detail,daily_new,remind_at,status,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)",
       gid,
-      input.userId ?? "owner",
+      input.userId,
       input.spaceId,
       input.title,
       input.detail ?? "",
@@ -89,6 +91,7 @@ export function upsertGoal(app: App, id: string | undefined, input: Partial<Omit
     return getGoal(app, gid);
   }
   const g = getGoal(app, id);
+  if (g.userId !== input.userId) throw new HttpError(404, "学习目标不存在");
   const n = { ...g, ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as LearnGoal;
   run(
     app.db,

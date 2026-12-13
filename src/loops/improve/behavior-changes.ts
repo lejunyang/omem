@@ -6,6 +6,10 @@ import { all, one, run } from "../../core/db.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
+import { conversationUserMessages } from "../../kernel/identity/context-ownership.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { runSubjects, runUser } from "../../kernel/identity/run-subjects.ts";
+import { canReadRun } from "../../kernel/identity/permissions.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { findRule, saveRule, deleteRule } from "../rules/store.ts";
 import { contextRevision, getContext, restoreContextRevision } from "../intake/listen.ts";
@@ -114,13 +118,22 @@ export function beforeBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" 
 type TurnInput = { coordinate?: unknown; handoff?: unknown; fromAsk?: unknown; userId?: string; conversationId?: string; messageIds?: string[] };
 /** The owner's own turn in a conversation with the assistant: not a round of agents reporting back, not somebody else speaking in a group. */
 function ownerTurn(app: App, id: string) {
-  const r = one<{ input: string; output: string; trigger: string | null }>(app.db, "select input,output,trigger from runs where id=? and kind='ask' and coalesce(user_id,'owner')='owner'", id);
+  const r = one<{ input: string; output: string; trigger: string | null }>(app.db, "select input,output,trigger from runs where id=? and kind='ask'", id);
   if (!r) return null;
+  // Changes affect the installation's copy. An old child can inherit a member
+  // from its parent, and a host run can be doing work for a different person.
+  const { userId } = hostAccount(app);
+  if (runUser(app, id) !== userId || runSubjects(app, id).beneficiaryId !== userId || !canReadRun(app, userId, id)) return null;
   const input = json<TurnInput>(r.input, {});
-  if (input.coordinate || input.handoff || (input.userId ?? OWNER) !== OWNER || !input.conversationId) return null;
-  const by = json<RunTrigger | null>(r.trigger, null)?.by;
-  if (by && by.key !== `user:${OWNER}`) return null;
-  return { input, steered: json<{ steered?: string[] }>(r.output, {}).steered ?? [] };
+  if (input.coordinate || input.handoff || (input.userId && input.userId !== userId) || !input.conversationId) return null;
+  const trigger = json<RunTrigger | null>(r.trigger, null);
+  if (trigger && (trigger.followUp || !["chat", "member"].includes(trigger.via) || (trigger.by && trigger.by.key !== `user:${userId}`))) return null;
+  const conversationId = input.conversationId;
+  if (findThread(app, conversationId)?.userId !== userId) return null;
+  const messages = [...(input.messageIds ?? []), ...(json<{ steered?: string[] }>(r.output, {}).steered ?? [])];
+  const words = messages.flatMap(id => conversationUserMessages(app, userId, conversationId, { id }));
+  if (messages.length && !words.length && !input.fromAsk) return null;
+  return { fromAsk: input.fromAsk, words };
 }
 /**
  * The owner is in the conversation this run answers: what it changed is said in the reply they are
@@ -129,10 +142,9 @@ function ownerTurn(app: App, id: string) {
 export const ownerPresent = (app: App, runId: string) => !!ownerTurn(app, runId);
 /** `quote` is something the owner wrote in the messages this turn answers: the change is on their word, not the assistant's own idea. */
 export function ownerSaid(app: App, id: string | null | undefined, quote: string | undefined) {
-  const t = id && quote ? ownerTurn(app, id) : null;
-  if (!t || t.input.fromAsk) return false;
-  return [...(t.input.messageIds ?? []), ...t.steered].some((msg) => one(app.db, `select 1 from messages where id=? and conversation_id=? and role='user' and instr(text, ?) > 0
-    and json_extract(meta,'$.speaker') is null and json_extract(meta,'$.asker') is null and json_extract(meta,'$.wake') is null and coalesce(json_extract(meta,'$.userId'),'owner')='owner'`, msg, t.input.conversationId!, quote!));
+  if (!id || !quote?.trim()) return false;
+  const t = ownerTurn(app, id);
+  return !!t && !t.fromAsk && t.words.some(m => m.text.includes(quote));
 }
 /** The owner asked for this very thing by name. */
 function wasRequested(app: App, id: string, quote: string | undefined, target: Target, name: string) {
@@ -593,12 +605,13 @@ export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | 
   if (!Object.keys(delta).length) return;
   settleOldChanges(app);
   const key = `${target.kind}:${target.id}`;
-  const prior = one<{ id: string; context: string; created_at: string }>(app.db, `select id, context, created_at from asks where status='pending' and user_id='owner'
-    and json_extract(context,'$.handler')=? and json_extract(context,'$.changeKey')=? order by created_at desc limit 1`, BEHAVIOR_CHANGE, key);
+  const { userId } = hostAccount(app);
+  const prior = one<{ id: string; context: string; created_at: string }>(app.db, `select id, context, created_at from asks where status='pending' and user_id=?
+    and json_extract(context,'$.handler')=? and json_extract(context,'$.changeKey')=? order by created_at desc limit 1`, userId, BEHAVIOR_CHANGE, key);
   const old = prior ? json<Stored>(prior.context, {}) : null;
   const notice = !prior ? undefined : old?.notificationId
-    ? one<{ id: string; held: number | null; urgency: string | null }>(app.db, "select id, json_extract(context,'$.held') held, json_extract(context,'$.urgency') urgency from notifications where id=?", old.notificationId)
-    : one<{ id: string; held: number | null; urgency: string | null }>(app.db, "select id, json_extract(context,'$.held') held, json_extract(context,'$.urgency') urgency from notifications where user_id='owner' and json_extract(context,'$.askId')=? order by at desc limit 1", prior.id);
+    ? one<{ id: string; held: number | null; urgency: string | null }>(app.db, "select id, json_extract(context,'$.held') held, json_extract(context,'$.urgency') urgency from notifications where id=? and user_id=?", old.notificationId, userId)
+    : one<{ id: string; held: number | null; urgency: string | null }>(app.db, "select id, json_extract(context,'$.held') held, json_extract(context,'$.urgency') urgency from notifications where user_id=? and json_extract(context,'$.askId')=? order by at desc limit 1", userId, prior.id);
   // Said in the reply the owner is reading: the notice is for looking back on the web, not a card of its own.
   const present = ownerPresent(app, runId);
   // A write the owner was not there for does not disappear into a notice that never went out.
@@ -637,7 +650,7 @@ export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | 
   const title = change.explicit ? `按你说的${verb ?? "改了"}${what}` : verb ? `${verb}${what}` : `${what}更新了`;
   const proposals = [...(merge ? old?.proposals ?? [] : []), ...(opts.reviews ?? [])];
   const context = { handler: BEHAVIOR_CHANGE, notificationOnly: true, changeKey: key, change, title, name, notes, ...(proposals.length ? { proposals } : {}), ...(follows ? { follows } : {}) };
-  const askId = merge && prior ? prior.id : createAsk(app, { runId: null, conversationId: null, userId: OWNER, question: title, options: [{ label: UNDO, style: "default" }], allowText: false, context }).id;
+  const askId = merge && prior ? prior.id : createAsk(app, { runId: null, conversationId: null, userId, question: title, options: [{ label: UNDO, style: "default" }], allowText: false, context }).id;
   // A proposal that waited for the owner gives way to the version they asked for here.
   if (follows) closeRevised(app, follows);
   // The web list opens in-app addresses; the Feishu card needs the full web address, or no link.
@@ -655,7 +668,7 @@ export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | 
   }
   run(app.db, "update asks set question=?, ui=? where id=?", question, ui, askId);
   if (opts.quiet) return askId;
-  const n = notify(app, { title, body, askId, runId, urgency: present ? "silent" : "later", link: `#/ui/${askId}` });
+  const n = notify(app, { userId, title, body, askId, runId, urgency: present ? "silent" : "later", link: `#/ui/${askId}` });
   run(app.db, "update asks set context=json_set(context,'$.notificationId',?) where id=?", n.id, askId);
   return askId;
 }

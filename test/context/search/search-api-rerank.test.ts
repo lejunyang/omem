@@ -27,7 +27,7 @@ it("云端按两种协议重排、按外部分数过门槛，超时和坏响应�
   try {
     const a = remember(app, { kind: "fact", spaceId: "personal", content: "项目资料每周更新。" }).id;
     const b = remember(app, { kind: "fact", spaceId: "personal", content: "项目资料包括计划。" }).id;
-    const opts = { types: ["memory" as const] };
+    const opts = { userId: "owner", types: ["memory" as const] };
     const before = (await search(app, "项目资料", opts)).map(h => h.id);
     Object.assign(app.config.rerank, { enabled: true, provider: "api", maxTokens: 128, pluginPassiveThreshold: -2,
       api: { url: "http://127.0.0.1:" + (service.address() as AddressInfo).port, model: "rank", timeoutMs: 500, apiKeyEnv: "TEST_RANK_KEY" } });

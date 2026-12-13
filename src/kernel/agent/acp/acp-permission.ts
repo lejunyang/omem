@@ -8,8 +8,7 @@ import { gateOperation } from "../commands/command-gate.ts";
 import { sawCommandGate } from "../commands/command-gate-watch.ts";
 import { auditOperation, decide, digest, operationWho, type Operation } from "../commands/operation-policy.ts";
 import { under } from "../sandbox/own-sandbox.ts";
-import { toolContextForToken } from "../../../agents/tools.ts";
-import type { ToolContext } from "../../tools/context.ts";
+import { modelOnlyContext, toolContextForToken } from "../../tools/tokens.ts";
 
 type ToolCall = RequestPermissionRequest["toolCall"];
 const fileKinds = { read: "read", edit: "write", delete: "delete", move: "rename" } as const;
@@ -96,7 +95,7 @@ export function withKnownCall(call: ToolCall, known?: Partial<ToolCall>): ToolCa
 }
 
 export async function acpPermission(request: RequestPermissionRequest, opts: {
-  app?: App; token?: string; runId?: string | null; backend: string; cwd: string; writable: boolean; guardedDir?: string;
+  app?: App; token?: string; runId?: string | null; accountUserId?: string; backend: string; cwd: string; writable: boolean; guardedDir?: string;
   /** Folders of the run's own (its private /tmp, its scratch folder) as the agent sees them. */
   scratch?: string[];
 }) {
@@ -112,9 +111,8 @@ export async function acpPermission(request: RequestPermissionRequest, opts: {
   let allowed = opts.writable || !changes || own;
   const targets = changes && !allowed ? ops.flatMap(op => op.kind === "file" ? [op.path] : []) : [];
   if (opts.app && ops.length) {
-    const ctx: ToolContext | null = opts.token ? toolContextForToken(opts.app, opts.token) : {
-      app: opts.app, runId: opts.runId ?? null, spaceId: "", spaces: [], tools: new Set(), agentProfile: opts.backend, actor: "agent",
-    };
+    const ctx = opts.token ? toolContextForToken(opts.app, opts.token)
+      : modelOnlyContext(opts.app, opts.backend, opts.runId ?? null, opts.accountUserId);
     if (!ctx) allowed = false;
     else {
       const who = operationWho(ctx);

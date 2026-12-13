@@ -28,7 +28,7 @@ it("keeps HTTP responsive during repository parsing and indexing, then syncs cha
   let changed = 0;
   app.events.on("event", e => { if (e.type === "changed" && e.entity === "source" && e.spaceId === "example") changed++; });
   try {
-    const work = syncDirectorySpace(app, "example", () => announce()).then((r) => { finished = true; return r; });
+    const work = syncDirectorySpace(app, "example", () => announce(), "owner").then((r) => { finished = true; return r; });
     await began;
     expect(finished).toBe(false);
     const before = performance.now();
@@ -41,7 +41,7 @@ it("keeps HTTP responsive during repository parsing and indexing, then syncs cha
     expect(getSpace(app, "example").settings.lastSync).toBeTruthy();
     writeFileSync(join(root, "sample0.ts"), readFileSync(join(root, "sample0.ts"), "utf8") + "\nexport const changed = true;");
     rmSync(join(root, "sample1.ts"));
-    expect(await syncDirectorySpace(app, "example")).toMatchObject({ created: 0, updated: 1, removed: 1 });
+    expect(await syncDirectorySpace(app, "example", undefined, "owner")).toMatchObject({ created: 0, updated: 1, removed: 1 });
     expect(listSources(app, { spaceId: "example", limit: 200 }).total).toBe(119);
   } finally { await server.close(); app.db.close(); }
 }, 30_000);
@@ -50,16 +50,16 @@ it("imports ordinary directories in the same isolated path and cancels work when
   const { app, root } = fixture();
   let closed = false;
   try {
-    const report = await importDirectory(app, "personal", root);
+    const report = await importDirectory(app, "personal", root, "owner");
     expect(report.created).toBe(120);
     let announce!: () => void;
     const began = new Promise<void>((resolve) => { announce = resolve; });
-    const work = syncDirectorySpace(app, "example", () => announce());
+    const work = syncDirectorySpace(app, "example", () => announce(), "owner");
     const rejected = expect(work).rejects.toThrow(/导入取消/);
     await began;
     app.db.close();
     closed = true;
     await rejected;
-    await expect(syncDirectorySpace(app, "example")).rejects.toThrow();
+    await expect(syncDirectorySpace(app, "example", undefined, "owner")).rejects.toThrow();
   } finally { if (!closed) app.db.close(); }
 }, 30_000);

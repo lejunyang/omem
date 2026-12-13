@@ -7,7 +7,7 @@ import { json } from "../../../../core/util.ts";
 import { hasStoredFile } from "../../../../kernel/db/stored-files.ts";
 import { existingChatSpace } from "../../../../kernel/identity/capture-space.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
-import { importFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
+import { importCapturedFile, keepOriginal, needsDocumentConversion } from "../../../../context/sources/import.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { queueResourceParsing } from "../docs/lark-resource-parse.ts";
 import { appendedStart, findSourceByUri, sourceText, upsertSource, type UpsertResult } from "../../../../context/sources/store.ts";
@@ -189,7 +189,7 @@ export async function keepResources(app: App, spaceId: string, chatId: string, m
         if (asSources && !optional && !ref.sourceId && needsDocumentConversion(file)) {
           ref.parse ??= { status: "pending" };
         } else if (asSources && !optional && !ref.sourceId) {
-          const imported = await importFile(app, spaceId, file, `lark:${chatId}/${name ?? basename(file)}`, undefined, true);
+          const imported = await importCapturedFile(app, spaceId, file, `lark:${chatId}/${name ?? basename(file)}`, true);
           if (imported) ref.sourceId = imported.id;
         }
       } catch (e) {
@@ -596,8 +596,8 @@ export function fillResourcesInBackground(app: App, chatIds?: string[], notifyCo
   if (!total) return { started: false, reason: "没有缺图片或附件的消息" };
   void fillResources(app, chatIds)
     .then(async (p) => {
-      const { notify } = await import("../../../../kernel/asks/notify.ts");
-      notify(app, { title: `飞书图片和附件补拉完成：${p.fetched}/${p.total}`, body: p.failed ? `${p.failed} 个读不到（多半是已过期、被撤回或没有权限）。` : "全部补齐。", ...(notifyConversationId ? { larkConversationId: notifyConversationId } : { urgency: "later" as const }) });
+      const { notifyHost } = await import("../../../../kernel/asks/notify.ts");
+      notifyHost(app, { title: `飞书图片和附件补拉完成：${p.fetched}/${p.total}`, body: p.failed ? `${p.failed} 个读不到（多半是已过期、被撤回或没有权限）。` : "全部补齐。", ...(notifyConversationId ? { larkConversationId: notifyConversationId } : { urgency: "later" as const }) });
     })
     .catch((e) => console.warn("[omem] 补拉飞书图片和附件失败：", (e as Error).message));
   return { started: true, total };

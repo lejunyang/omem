@@ -481,8 +481,8 @@ export function noteIngestRead(app: App, userId: string, reads: { sourceId: stri
       JSON.stringify({ r: merged.slice(-50), v: x.version } satisfies IngestReads));
   }
 }
-export const ingestReadRanges = (app: App, id: string, userId = "owner") => ingestRead(app, userId, id).r;
-export function markIngestRead(app: App, id: string, from: number, to: number, userId = "owner") {
+export const ingestReadRanges = (app: App, id: string, userId: string) => ingestRead(app, userId, id).r;
+export function markIngestRead(app: App, id: string, from: number, to: number, userId: string) {
   const version = one<{ updated_at: string }>(app.db, "select updated_at from sources where id = ?", id)?.updated_at ?? "";
   noteIngestRead(app, userId, [{ sourceId: id, from, to, version }]);
 }

@@ -79,7 +79,7 @@ it("规则替成员请教档案，保留成员和规则都可用的范围", asyn
   } finally { close(); }
 });
 
-it("缺少用户字段时恢复原成员，不能越过空间边界请教档案或使用本人的跨设备授权", async () => {
+it("缺少用户字段时拒绝调用，成员不能越过空间边界请教档案或使用本人的跨设备授权", async () => {
   const { app, ctx, children, close } = fixture();
   try {
     saveAgentSpec(app, { name: "personal-x", description: "私有", prompt: "核对", status: "active", space: "personal" }, "user");
@@ -87,8 +87,9 @@ it("缺少用户字段时恢复原成员，不能越过空间边界请教档案�
     expect((await ask("personal-x")).isError).toBe(true);
     expect((await ask("check-x@other")).text).toContain("只有本人的运行");
     const own = createRun(app, { kind: "agent", spaceId: "shop", title: "成员任务", userId: "dev" });
+    // @ts-expect-error 模拟没有传使用人的旧调用方。
     const out = await callTool({ ...ctx, runId: own.id, userId: undefined }, "ask_agent", { name: "personal-x", question: "核对" });
-    expect(out.isError).toBe(true);
+    expect(out).toMatchObject({ isError: true, text: expect.stringContaining("缺少使用人") });
     expect(children()).toHaveLength(0);
     expect(execute).not.toHaveBeenCalled();
   } finally { close(); }

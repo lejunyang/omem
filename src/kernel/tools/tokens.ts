@@ -4,10 +4,18 @@ import { closeDesktopExecutor } from "../agent/commands/desktop-executor.ts";
 import type { App } from "../../core/app.ts";
 import { HttpError, sameSecret } from "../../core/util.ts";
 import { hostAccount } from "../identity/space-jobs.ts";
+import { runUser } from "../identity/run-subjects.ts";
+
+/** ACP and network rules also cover model calls without tools. A shared login pays
+ * for the model, but never replaces the person whose run is doing the work. */
+export function modelOnlyContext(app: App, backend: string, runId: string | null, accountUserId?: string): ToolContext {
+  const userId = runId ? runUser(app, runId) : accountUserId ?? hostAccount(app).userId;
+  return { app, runId, userId, spaceId: "", spaces: [], tools: new Set(), agentProfile: backend, actor: "agent" };
+}
 
 // --------------------------------------------------------------- tool tokens
 
-type TokenContext = Omit<ToolContext, "app"> & { userId: string };
+type TokenContext = Omit<ToolContext, "app">;
 const tokens = new Map<string, TokenContext>();
 
 export function issueToolToken(ctx: TokenContext) {
@@ -97,7 +105,7 @@ export function forgetToolTokensForTests() {
   aliases.clear();
 }
 
-export function toolContextForToken(app: App, token: string): (ToolContext & { userId: string }) | null {
+export function toolContextForToken(app: App, token: string): ToolContext | null {
   const ctx = tokens.get(token);
   if (ctx) return { app, ...ctx, token };
   if (app.internalToken && sameSecret(token, app.internalToken)) return { app, runId: null, ...hostAccount(app), spaces: null, tools: null, actor: "user" };

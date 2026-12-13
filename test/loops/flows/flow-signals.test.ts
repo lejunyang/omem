@@ -198,7 +198,7 @@ describe("Git 完成信号", () => {
   });
   it("本人仍能手动完成，后来的信号不会再完成一次", async () => {
     const t = await setup();
-    await ownerAction(t.app, t.item.id, "push", "done", "本人已核对"); t.push();
+    await ownerAction(t.app, t.item.id, "push", "done", "本人已核对", "owner"); t.push();
     await checkGitSignals(t.app); expect(t.s().state).toBe("done"); expect(t.s("deploy").state).toBe("doing");
     expect(signals(t.app)).toHaveLength(0);
   });
@@ -274,10 +274,10 @@ describe("Git 完成信号", () => {
     vi.spyOn(gitTools, "gitAsync").mockImplementation(async (...args) => {
       if (first) {
         first = false;
-        if (action === "stop") await stopFlow(t.app, t.item.id);
+        if (action === "stop") await stopFlow(t.app, t.item.id, "owner");
         else if (action === "reopen") await reopenStage(t.app, t.item.id, "push", "重新核对", [], owner);
         else {
-          await stopFlow(t.app, t.item.id);
+          await stopFlow(t.app, t.item.id, "owner");
           saveFlow(t.app, YAML.stringify({ id: "other", name: "另一个流程", stages: [{ id: "check", name: "核对", by: "wait" }] }), "owner");
           await startFlow(t.app, t.item.id, "other", owner);
         }
@@ -290,7 +290,7 @@ describe("Git 完成信号", () => {
   it("只留三十天的信号记录，没有等待阶段时也清理", async () => {
     const t = await setup();
     run(t.app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,?,?,?,?,?)", "2000-01-01", "git.pushed", "[]", t.item.id, "push", "旧记录");
-    await ownerAction(t.app, t.item.id, "push", "done", "本人核对");
+    await ownerAction(t.app, t.item.id, "push", "done", "本人核对", "owner");
     await checkGitSignals(t.app); expect(signals(t.app)).toHaveLength(0);
     expect(one(t.app.db, "select value from kv where key like 'flow-git-checked:%'")).toBeUndefined();
   });

@@ -4,6 +4,7 @@ import { del, get, patch, post } from "../../../api";
 import { confirmDialog } from "../../../lib/dialog";
 import { state, toast } from "../../../store";
 import HelpText from "../../../ui/HelpText.vue";
+import LarkBotScan from "./LarkBotScan.vue";
 import Icon from "../../../ui/Icon.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
@@ -128,6 +129,7 @@ async function create() {
         <span class="spacer" />
         <template v-if="a.manage">
           <UiCheckbox :model-value="a.enabled" switch size="sm" @change="(v) => save(a, { enabled: v }, v ? '已启用' : '已停用，重启后不再回答')">启用</UiCheckbox>
+          <LarkBotScan v-if="own && a.mine && a.enabled && state.me?.role !== 'observer'" :bot-ref="a.id" />
           <button class="btn ghost sm danger" @click="remove(a)">移除</button>
         </template>
       </div>
@@ -137,7 +139,7 @@ async function create() {
           <div class="field grow"><span>回答者</span><UiSelect :model-value="a.agent" width="100%" aria-label="回答者" :options="agentOptions(a.agent)" @change="(v) => save(a, { agent: v })" /></div>
           <label v-if="isOwner" class="field limit"><span>每天最多（空着不限）</span><input class="input sm" type="number" inputmode="numeric" min="1" :value="a.dailyRuns ?? ''" placeholder="不限" @change="setLimit(a, ($event.target as HTMLInputElement).value)" /></label>
         </div>
-        <label class="field"><span>建它的人在这个应用里的 open_id（每个应用不同，扫码创建时自动填；它靠这个认出主人）<span v-if="a.appId" class="muted mono"> · {{ a.appId }}</span></span><input class="input mono" :value="a.ownerOpenId ?? ''" placeholder="不知道可先私聊这个机器人一句，再看运行日志" @change="save(a, { ownerOpenId: ($event.target as HTMLInputElement).value })" /></label>
+        <label v-if="a.mine" class="field"><span>建它的人在这个应用里的 open_id（每个应用不同，扫码创建时自动填；它靠这个认出主人）<span v-if="a.appId" class="muted mono"> · {{ a.appId }}</span></span><input class="input mono" :value="a.ownerOpenId ?? ''" placeholder="不知道可先私聊这个机器人一句，再看运行日志" @change="save(a, { ownerOpenId: ($event.target as HTMLInputElement).value })" /></label>
       </template>
       <p v-else class="muted small">{{ a.description || "（没有说明）" }}</p>
     </div>

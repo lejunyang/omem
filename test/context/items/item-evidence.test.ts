@@ -34,10 +34,10 @@ describe("item evidence and notification scope", () => {
   it("deduplicates final external URLs, snapshots each event, and keeps accumulated evidence", () => {
     const { app, refs, fresh } = fixture();
     const item = upsertItem(app, undefined, { title: "项目 A 发布", sourceRefs: refs });
-    const first = notify(app, { title: "创建", body: `[第一段](${refs[0]}) [第二段](${refs[1]}) [直链](https://example.com/plan)`, entityId: item.id });
+    const first = notify(app, { userId: "owner", title: "创建", body: `[第一段](${refs[0]}) [第二段](${refs[1]}) [直链](https://example.com/plan)`, entityId: item.id });
     upsertItem(app, item.id, { sourceRefs: [fresh], note: "接口交付变化" });
-    const second = notify(app, { title: "进展", body: `[旧文](${refs[0]}) [新文](${fresh})`, entityId: item.id });
-    expect(notificationOrigins(app, refs).match(/https:\/\//g)).toHaveLength(1);
+    const second = notify(app, { userId: "owner", title: "进展", body: `[旧文](${refs[0]}) [新文](${fresh})`, entityId: item.id });
+    expect(notificationOrigins(app, refs, "owner").match(/https:\/\//g)).toHaveLength(1);
     expect(first.sourceRefs).toEqual(refs);
     const firstCard = JSON.stringify(itemNotificationCard(app, first));
     expect(firstCard.match(/https:\/\/example\.com\/plan/g)).toHaveLength(1);
@@ -48,14 +48,14 @@ describe("item evidence and notification scope", () => {
     const originsOnly = JSON.stringify(itemNotificationCard(app, { ...first, body: "", sourceRefs: [...refs, fresh] }));
     expect(originsOnly.match(/https:\/\/example\.com\/plan/g)).toHaveLength(1);
     expect(originsOnly.match(/https:\/\/example\.com\/schema/g)).toHaveLength(1);
-    expect(() => notify(app, { title: "错配事件", entityId: item.id, eventId: first.eventId, sourceRefs: [fresh] })).toThrow(/不属于指定事件/);
+    expect(() => notify(app, { userId: "owner", title: "错配事件", entityId: item.id, eventId: first.eventId, sourceRefs: [fresh] })).toThrow(/不属于指定事件/);
     const card = JSON.stringify(itemNotificationCard(app, second));
     expect(card.match(/https:\/\/example\.com\/schema/g)).toHaveLength(1);
     expect(card).not.toContain("https://example.com/plan");
     expect(getItem(app, item.id).sourceRefs).toEqual([...refs, fresh]);
     expect(listNotifications(app, "owner").find((n) => n.id === first.id)?.sourceRefs).toEqual(refs);
     const another = upsertItem(app, undefined, { title: "其他任务" });
-    expect(() => notify(app, { title: "错误事件", entityId: another.id, eventId: second.eventId })).toThrow(/事件不属于/);
+    expect(() => notify(app, { userId: "owner", title: "错误事件", entityId: another.id, eventId: second.eventId })).toThrow(/事件不属于/);
   });
 
   it("supports explicit source corrections with stale-set checks and retains history", async () => {
@@ -76,9 +76,9 @@ describe("item evidence and notification scope", () => {
     expect((await callTool(ctx, "upsert_item", { id: item.id, note: "撤回错误引用", source_refs_mode: "remove", source_refs: [refs[0]], expected_source_refs: [fresh] })).isError).toBe(true);
     expect((await callTool(ctx, "upsert_item", { id: item.id, note: "撤回错误引用", source_refs_mode: "remove", source_refs: [fresh], expected_source_refs: [fresh] })).isError).toBe(false);
     expect(getItem(app, item.id).sourceRefs).toEqual([]);
-    expect(notify(app, { title: "旧事件不复活", entityId: item.id, eventId: itemEvents(app, item.id)[0].id }).sourceRefs).toEqual([]);
-    expect(() => notify(app, { title: "不能显式恢复", entityId: item.id, sourceRefs: [fresh] })).toThrow(/当前有效来源/);
-    expect(notify(app, { title: "已纠正", entityId: item.id }).sourceRefs).toEqual([]);
+    expect(notify(app, { userId: "owner", title: "旧事件不复活", entityId: item.id, eventId: itemEvents(app, item.id)[0].id }).sourceRefs).toEqual([]);
+    expect(() => notify(app, { userId: "owner", title: "不能显式恢复", entityId: item.id, sourceRefs: [fresh] })).toThrow(/当前有效来源/);
+    expect(notify(app, { userId: "owner", title: "已纠正", entityId: item.id }).sourceRefs).toEqual([]);
   });
 
   it("keeps scheduled reminder evidence distinct from later progress", () => {
@@ -252,7 +252,7 @@ describe("item evidence and notification scope", () => {
     upsertItem(app, from.id, { note: "待迁移进展", sourceRefs: [refs[0], fresh] });
     const movedEvent = itemEvents(app, from.id).at(-1)!;
     const origin = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理", notBefore: "2999-01-01T00:00:00Z" });
-    const n = notify(app, { title: "进展", entityId: from.id, eventId: movedEvent.id, runId: origin.id });
+    const n = notify(app, { userId: "owner", title: "进展", entityId: from.id, eventId: movedEvent.id, runId: origin.id });
     const args = { from_item_id: from.id, to_item_id: to.id, event_ids: [movedEvent.id], source_refs: [refs[0], fresh], expected_source_refs: [refs[0], fresh], run_id: origin.id, notification_id: n.id, title: "独立交付进展", body: "交付更新", reason: "纠正错误关联" };
     const preview = await callTool(ctx, "repair_item_association", args);
     expect(preview.isError, preview.text).toBe(false);
@@ -265,7 +265,7 @@ describe("item evidence and notification scope", () => {
     expect(itemEvents(app, from.id)).toContainEqual(keptEvent);
     expect(itemEvents(app, from.id)).not.toContainEqual(movedEvent);
     expect(itemEvents(app, to.id)).toContainEqual({ ...movedEvent, itemId: to.id });
-    expect(notify(app, { title: "保留事件仍可通知", entityId: from.id, eventId: keptEvent.id }).sourceRefs).toEqual([refs[0]]);
+    expect(notify(app, { userId: "owner", title: "保留事件仍可通知", entityId: from.id, eventId: keptEvent.id }).sourceRefs).toEqual([refs[0]]);
     const audit = /审计 (ir\w+)/.exec(result.text)![1];
     const saved = await callTool(ctx, "read_item_repair", { repair_id: audit });
     expect(JSON.parse(JSON.parse(saved.text).snapshot)).toMatchObject({ retainedSourceRefs: [refs[0]], removedSourceRefs: [fresh] });
@@ -278,9 +278,9 @@ describe("item evidence and notification scope", () => {
     upsertItem(app, from.id, { note: "接口进展挂错", sourceRefs: [fresh] });
     const event = itemEvents(app, from.id).at(-1)!;
     const origin = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理", notBefore: "2999-01-01T00:00:00Z" });
-    const n = notify(app, { title: "进展", body: "待复核", entityId: from.id, sourceRefs: [fresh], runId: origin.id });
+    const n = notify(app, { userId: "owner", title: "进展", body: "待复核", entityId: from.id, sourceRefs: [fresh], runId: origin.id });
     const interaction = recordInteraction(app, { messageId: "om_old", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: from.id, notificationId: n.id } });
-    const repeated = notify(app, { title: "重复通知", body: "待复核", entityId: from.id, sourceRefs: [fresh], runId: origin.id });
+    const repeated = notify(app, { userId: "owner", title: "重复通知", body: "待复核", entityId: from.id, sourceRefs: [fresh], runId: origin.id });
     const duplicateCard = recordInteraction(app, { messageId: "om_duplicate", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: from.id, notificationId: n.id } });
     const repeatedCard = recordInteraction(app, { messageId: "om_repeated", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: from.id, notificationId: repeated.id } });
     const args = { notification_ids: [repeated.id], interaction_ids: [duplicateCard, repeatedCard], from_item_id: from.id, to_item_id: to.id, event_ids: [event.id], source_refs: [fresh], expected_source_refs: [...refs, fresh], notification_id: n.id, interaction_id: interaction, run_id: origin.id, title: "接口交付更新", body: "Schema 已明确", reason: "误关联具体交付", apply: false };

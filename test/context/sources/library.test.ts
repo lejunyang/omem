@@ -15,29 +15,29 @@ describe("sources and search", () => {
     const app = testApp();
     const doc = importText(app, "personal", { title: "项目A 约定", text: "# 项目A\n\n## 预算\n项目A 的预算上限是 80 元，由小王负责。\n" });
     upsertSource(app, { spaceId: "personal", kind: "code", uri: "src/budget.ts", title: "src/budget.ts", text: "export function checkBudget(limit: number) {\n  return limit <= 80;\n}\n" });
-    const zh = await search(app, "预算上限是多少");
+    const zh = await search(app, "预算上限是多少", { userId: "owner" });
     expect(zh[0].sourceId).toBe(doc.id);
     expect(zh[0].path).toBe("项目A / 预算");
-    const sym = await search(app, "checkBudget");
+    const sym = await search(app, "checkBudget", { userId: "owner" });
     expect(sym[0].uri).toBe("src/budget.ts");
     expect(sym[0].via).toContain("符号");
 
     const again = upsertSource(app, { spaceId: "personal", kind: "note", uri: (readSource(app, doc.id).source.uri), title: "项目A 约定", text: "# 项目A\n\n## 预算\n预算上限改为 120 元。\n" });
     expect(again).toEqual({ id: doc.id, status: "updated" });
-    expect((await search(app, "80 元 小王负责")).some((h) => h.sourceId === doc.id && h.snippet.includes("80"))).toBe(false);
+    expect((await search(app, "80 元 小王负责", { userId: "owner" })).some((h) => h.sourceId === doc.id && h.snippet.includes("80"))).toBe(false);
     expect(upsertSource(app, { spaceId: "personal", kind: "note", uri: readSource(app, doc.id).source.uri, title: "x", text: "# 项目A\n\n## 预算\n预算上限改为 120 元。\n" }).status).toBe("unchanged");
 
     deleteSource(app, doc.id);
     expect(readSource(app, doc.id).source.deletedAt).toBeTruthy();
-    expect((await search(app, "预算上限")).some((h) => h.sourceId === doc.id)).toBe(false);
+    expect((await search(app, "预算上限", { userId: "owner" })).some((h) => h.sourceId === doc.id)).toBe(false);
   });
 
   it("keeps spaces apart unless asked", async () => {
     const app = testApp();
     createSpace(app, { id: "english", name: "英语", kind: "learning" });
     importText(app, "english", { title: "words", text: "serendipity 意外发现的好运" });
-    expect(await search(app, "serendipity", { spaces: ["personal"] })).toHaveLength(0);
-    expect(await search(app, "serendipity", { spaces: ["english"] })).toHaveLength(1);
+    expect(await search(app, "serendipity", { userId: "owner", spaces: ["personal"] })).toHaveLength(0);
+    expect(await search(app, "serendipity", { userId: "owner", spaces: ["english"] })).toHaveLength(1);
   });
 
   it("appends chat lines and remembers where new content starts", () => {
@@ -68,9 +68,9 @@ describe("memories", () => {
     ]);
     expect(chain[0].validTo).toBe(chain[1].validFrom);
     expect(() => supersede(app, m1.id, { content: "again" })).toThrow(/已不是当前有效/);
-    const active = await search(app, "项目A 预算", { types: ["memory"] });
+    const active = await search(app, "项目A 预算", { userId: "owner", types: ["memory"] });
     expect(active.map((h) => h.id)).toEqual([m2.id]);
-    const all = await search(app, "项目A 预算", { types: ["memory"], includeHistory: true });
+    const all = await search(app, "项目A 预算", { userId: "owner", types: ["memory"], includeHistory: true });
     expect(all).toHaveLength(2);
   });
 });
@@ -104,7 +104,7 @@ describe("wiki", () => {
     upsertSource(app, { spaceId: "personal", kind: "code", uri: "a.ts", title: "a.ts", text: "export const a = 2;\n" });
     expect(pageContext(app, "personal", "overview").sources[0].stale).toBe(true);
     expect(listPages(app, "personal").find((p) => p.slug === "overview")!.staleSources).toBe(1);
-    expect((await search(app, "整体 概览", { types: ["page"] }))[0].path).toBe("overview");
+    expect((await search(app, "整体 概览", { userId: "owner", types: ["page"] }))[0].path).toBe("overview");
     expect(readPage(app, "personal", "overview").meta.title).toBe("概览");
     expect(() => writePage(app, "personal", "../escape", { meta: { title: "x" }, body: "" })).toThrow();
   });
@@ -115,7 +115,7 @@ describe("tools", () => {
     const app = testApp();
     createSpace(app, { id: "secret", name: "secret" });
     const s = importText(app, "secret", { title: "s", text: "机密内容" });
-    const ctx = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: new Set(["read_source", "search"]), actor: "agent" as const };
+    const ctx = { userId: "owner", app, runId: null, spaceId: "personal", spaces: ["personal"], tools: new Set(["read_source", "search"]), actor: "agent" as const };
     expect((await callTool(ctx, "read_source", { source: s.id })).isError).toBe(true);
     expect((await callTool(ctx, "search", { query: "机密", space: "secret" })).text).toMatch(/不能访问/);
     expect((await callTool(ctx, "remember", { content: "x", kind: "fact" })).text).toMatch(/不可用/);
@@ -138,11 +138,11 @@ describe("tools", () => {
 describe("cards", () => {
   it("schedules with FSRS and dedupes", () => {
     const app = testApp();
-    const { card } = createCard(app, { spaceId: "personal", front: "serendipity", back: "意外发现的好运" });
-    expect(createCard(app, { spaceId: "personal", front: "serendipity", back: "x" }).created).toBe(false);
-    expect(dueCards(app).map((c) => c.id)).toEqual([card.id]);
-    const after = reviewCard(app, card.id, 3);
+    const { card } = createCard(app, { userId: "owner", spaceId: "personal", front: "serendipity", back: "意外发现的好运" });
+    expect(createCard(app, { userId: "owner", spaceId: "personal", front: "serendipity", back: "x" }).created).toBe(false);
+    expect(dueCards(app, { userId: "owner" }).map((c) => c.id)).toEqual([card.id]);
+    const after = reviewCard(app, card.id, 3, "owner");
     expect(new Date(after.dueAt).getTime()).toBeGreaterThan(Date.now());
-    expect(dueCards(app)).toHaveLength(0);
+    expect(dueCards(app, { userId: "owner" })).toHaveLength(0);
   });
 });

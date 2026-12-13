@@ -80,9 +80,9 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
   it("同一件事近一天已经告诉过本人时，任务里带出那条通知和本人的反应，不在“上次巡检以来”里再列一遍", async () => {
     probability = 0.9;
     const item = one<{ id: string }>(app.db, "select id from items where status != 'done' and title = '等待审计材料'")!;
-    const n = notify(app, { title: "等待审计材料：小王说周五前给不了", body: "小王在群里说审计材料要到下周二。\n原话见群聊。", entity: "item", entityId: item.id, sourceRefs: [], graceDone: true }, { push: false });
+    const n = notify(app, { userId: "owner", title: "等待审计材料：小王说周五前给不了", body: "小王在群里说审计材料要到下周二。\n原话见群聊。", entity: "item", entityId: item.id, sourceRefs: [], graceDone: true }, { push: false });
     run(app.db, "update notifications set at = ?, read_at = ? where id = ?", new Date(Date.now() - 3 * 3600_000).toISOString(), new Date(Date.now() - 2 * 3600_000).toISOString(), n.id);
-    notify(app, { title: "周报已生成", body: "可以去看了。" }, { push: false });
+    notify(app, { userId: "owner", title: "周报已生成", body: "可以去看了。" }, { push: false });
     await tick();
     const task = promptLog()[0];
     expect(task).toContain("最近 24 小时已经告诉过本人的（关于下面这些事项，最新的在前，括号里是本人的反应。说过的不再说；要再提，写清和上次相比变了什么）：");
@@ -96,7 +96,7 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     app.config.notify.laterTimes = ["00:00"];
     const delivered: string[] = [];
     addNotificationSink((n) => { if (n.title === "后台查询已完成") delivered.push(n.id); });
-    const held = notify(app, { title: "后台查询已完成", urgency: "later" });
+    const held = notify(app, { userId: "owner", title: "后台查询已完成", urgency: "later" });
     expect(delivered).toEqual([]);
     await tick();
     expect(asked).toBe(0); expect(delivered).toEqual([held.id]);

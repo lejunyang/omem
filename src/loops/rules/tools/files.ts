@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { requireItem } from "../../../context/items/access.ts";
-import { OWNER } from "../../../core/users.ts";
 import { writeSpace, inScope } from "../../../kernel/tools/scope.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { matterSpace } from "../../../context/sources/intake/homing.ts";
@@ -29,11 +28,11 @@ export function registerWriteFileTool() {
     }),
     handler: async (ctx, a) => {
       const { writeWorkFile } = await import("../../../context/sources/work.ts");
-      const item = a.item ? requireItem(ctx.app, a.item, ctx.userId ?? OWNER, "write") : null;
+      const item = a.item ? requireItem(ctx.app, a.item, ctx.userId, "write") : null;
       let spaceId = writeSpace(ctx, a.space ?? item?.spaceId, "sources.edit");
       if (item) {
         inScope(ctx, item.spaceId, "事项", "items.edit");
-        if (item.userId !== (ctx.userId ?? OWNER)) throw new HttpError(403, "不能给他人的事项挂文件");
+        if (item.userId !== ctx.userId) throw new HttpError(403, "不能给他人的事项挂文件");
       }
       // A run in the owner's personal space working on one business space's item, conversation, bound
       // chat or rule writes there (src/context/sources/intake/homing.ts), when this run may write there.

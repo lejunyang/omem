@@ -6,7 +6,6 @@ import { codeSpace, space } from "../../../kernel/tools/scope.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { runUser, getRun } from "../../../kernel/agent/run/runs.ts";
-import { OWNER } from "../../../core/users.ts";
 import { executionSchema, type Execution, validateExecution } from "../../../kernel/agent/execution.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
@@ -52,7 +51,7 @@ export function registerSyncBranchTool() {
       return action <= 1 && (!a.resolved || a.continue) && (action ? a.onto === undefined && a.pull === undefined && a.mode === undefined && a.fetch === undefined : a.pull !== false || !!a.onto);
     }, "开始同步、执行待同步请求、继续和中止须分开调用"),
     handler: (ctx, a) => {
-      if (ctx.role !== "coder" || !ctx.runId || runUser(ctx.app, ctx.runId) !== (ctx.userId ?? OWNER)) throw new HttpError(403, "只有本轮主编码可以同步工作分支");
+      if (ctx.role !== "coder" || !ctx.runId || runUser(ctx.app, ctx.runId) !== ctx.userId) throw new HttpError(403, "只有本轮主编码可以同步工作分支");
       return syncBranchTool(ctx.app, ctx.runId, a, id => { codeSpace(ctx, id); });
     },
   });

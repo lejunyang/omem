@@ -41,7 +41,7 @@ describe("coding seen from the requirement tree", () => {
     const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款改造", userId: OWNER }, "user");
     addLocalMaterials(app, item.id, [{ kind: "req", ref: page }], OWNER, "user");
 
-    const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     const started = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "退款只按未发货的行计算", item_id: item.id });
     expect(started.isError).toBeFalsy();
     const id = started.text.match(/运行 (r\w+)/)![1];
@@ -102,7 +102,7 @@ describe("coding seen from the requirement tree", () => {
     const [fa] = roundFindings(app, a.id, 1);
     const [fb, fb2] = roundFindings(app, b.id, 1);
     // Both reviews wait for the owner on the home page.
-    const card = (runId: string, handler: string) => createAsk(app, { runId, conversationId: null, question: "怎么继续？", options: [{ label: "按评审修改" }], context: { handler, codeRunId: runId } });
+    const card = (runId: string, handler: string) => createAsk(app, { userId: "owner", runId, conversationId: null, question: "怎么继续？", options: [{ label: "按评审修改" }], context: { handler, codeRunId: runId } });
     const cardA = card(a.id, "review-done"), cardB = card(b.id, "review-done"), retryB = card(b.id, "review-retry");
     // Without saying so, another review's finding is not this one's.
     await expect(startFix(app, a.id, { findingIds: [fa.id, fb.id] }, OWNER)).rejects.toThrow(/同一分支/);
@@ -138,9 +138,9 @@ describe("coding seen from the requirement tree", () => {
     const first = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "交办", input: { task: "x", repos: ["shop-api"] } });
     run(app.db, "update runs set status = 'done' where id = ?", first.id);
     const second = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "交办第 2 轮", input: { task: "y", repos: ["shop-api"], continueFrom: first.id, round: 2 } });
-    const old = createAsk(app, { runId: first.id, conversationId: null, question: "停下来了", context: { handler: "review-escalation", codeRunId: first.id } });
-    const current = createAsk(app, { runId: second.id, conversationId: null, question: "评审计划", context: { handler: "review-plan", codeRunId: second.id } });
-    const agentQuestion = createAsk(app, { runId: first.id, conversationId: null, question: "要改哪个文件？" });
+    const old = createAsk(app, { userId: "owner", runId: first.id, conversationId: null, question: "停下来了", context: { handler: "review-escalation", codeRunId: first.id } });
+    const current = createAsk(app, { userId: "owner", runId: second.id, conversationId: null, question: "评审计划", context: { handler: "review-plan", codeRunId: second.id } });
+    const agentQuestion = createAsk(app, { userId: "owner", runId: first.id, conversationId: null, question: "要改哪个文件？" });
     expect(sweepRoundAsks(app)).toBe(1);
     expect([old, current, agentQuestion].map((c) => getAsk(app, c.id).status)).toEqual(["cancelled", "pending", "pending"]);
     // Discarded: the latest round's card goes too.
@@ -203,7 +203,7 @@ describe("a delegation in another repository than the item's code", () => {
       { by: "user", label: "本人" }, { canWrite: () => {}, canRead: () => {}, defaultSpace: "shop" });
     const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "订单详情改造", userId: OWNER }, "user");
     addLocalMaterials(app, item.id, [{ kind: "req", ref: tree.keys.page }], OWNER, "user");
-    const ctx: ToolContext = { app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     const { workItem, materialsBrief, itemsOfRun } = await import("../../../src/context/items/work/materials.ts");
     const { listCodeWorks } = await import("../../../src/loops/coding/tasks/code-works.ts");
 

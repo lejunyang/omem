@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { userName } from "../../../core/users.ts";
-import { addRunEvent, getRun } from "../../../kernel/agent/run/runs.ts";
+import { addRunEvent, getRun, runUser } from "../../../kernel/agent/run/runs.ts";
 import { canFile, ingestJudges, moveSource, prepareArchive, queueArchive, sourceRoute } from "./archive.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "./homing.ts";
 import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
@@ -86,6 +86,7 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
   const filedHere: string[] = [];
   const said: string[] = [];
   const filing = canFile(app);
+  const userId = runUser(app, runId);
   for (const id of sourceIds) {
     let s;
     try { s = getSource(app, id); } catch { keep.push(id); continue; }
@@ -117,7 +118,7 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
         keep.push(id);
         continue;
       }
-      if (!ingestJudges(app, spaceId)) {
+      if (!ingestJudges(app, spaceId, userId)) {
         deferToArchive(app, id, start);
         said.push(`材料 ${id} 交给“判断材料归属”（这次的整理角色判断不了归属）`);
         continue;
@@ -135,8 +136,8 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
   }
   if (candidates.length) {
     // The facts the host has on where they belong (sources/homing.ts), for the whole batch at once.
-    const evidence = archiveEvidenceFor(app, candidates.map((c) => c.id));
     const spaces = runSpaceLimit(app, runId);
+    const evidence = archiveEvidenceFor(app, candidates.map((c) => c.id), { userId, scope: spaces });
     for (const c of candidates) {
       const e = evidence.get(c.id)!;
       if (spaces && c.allowed) c.allowed = c.allowed.filter(space => spaces.includes(space));

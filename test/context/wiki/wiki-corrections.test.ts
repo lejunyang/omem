@@ -61,7 +61,7 @@ it("records a web correction with latest pipeline, validates input and lists it"
     expect((await server.inject({ method: "POST", url: "/api/wiki/route/corrections", payload: data })).statusCode).toBe(data.slug === "missing" ? 404 : 400);
   }
   writePage(app, "route", "owner-written", { meta: { title: "本人写的示例页" }, body: "旧说法" }, { actor: "user", commit: false });
-  const unknown = createCorrection(app, "route", { ...payload, slug: "owner-written" });
+  const unknown = createCorrection(app, "route", { ...payload, slug: "owner-written" }, { userId: "owner" });
   expect(listCorrections(app, "route").find((c) => c.id === unknown.id)?.pipeline).toBeNull();
   cancelQueued();
 });
@@ -135,7 +135,7 @@ it("rewrites now, checks candidates over ACP, fixes only a matching page and not
   seed("flow", "guides/original", "错误样本");
   seed("flow", "guides/wrong", "错误样本");
   seed("flow", "guides/ok", "正确的示例正文");
-  const created = createCorrection(app, "flow", { slug: "guides/original", wrong: "转写未取得", right: "材料里有转写" });
+  const created = createCorrection(app, "flow", { slug: "guides/original", wrong: "转写未取得", right: "材料里有转写" }, { userId: "owner" });
   startWorker(app);
   const done = await waitForRun(app, created.sweepRunId!);
   expect(done.status, done.error ?? "").toBe("done");
@@ -163,7 +163,7 @@ it("rewrites now, checks candidates over ACP, fixes only a matching page and not
 it("disables the sweep without losing the correction or sending an empty report", async () => {
   app.config.wiki.corrections.sweep = 0;
   const before = all(app.db, "select id from notifications").length;
-  const created = createCorrection(app, "flow", { slug: "guides/original", wrong: "另一处错误", right: "新的口径" });
+  const created = createCorrection(app, "flow", { slug: "guides/original", wrong: "另一处错误", right: "新的口径" }, { userId: "owner" });
   expect(created.sweepRunId).toBeNull();
   const done = await waitForRun(app, created.writeRuns[0]);
   expect(done.status, done.error ?? "").toBe("done");
@@ -178,7 +178,7 @@ it("counts no failed repair as fixed, and reports the failure without claiming i
   seed("failed", "sibling", "错误样本");
   app.config.wiki.corrections.sweep = 15;
   writeFileSync(writeFile, "skip");
-  const created = createCorrection(app, "failed", { slug: "original", wrong: "转写未取得", right: "材料里有转写" });
+  const created = createCorrection(app, "failed", { slug: "original", wrong: "转写未取得", right: "材料里有转写" }, { userId: "owner" });
   const done = await waitForRun(app, created.sweepRunId!);
   writeFileSync(writeFile, "corrections");
   expect(done.status, done.error ?? "").toBe("done");
@@ -194,7 +194,7 @@ it("keeps a sweep with no matching mistakes quiet and still sends one later repo
   createSpace(app, { id: "clean", name: "示例正确空间" });
   seed("clean", "original");
   seed("clean", "sibling");
-  const created = createCorrection(app, "clean", { slug: "original", wrong: "旧口径", right: "新口径" });
+  const created = createCorrection(app, "clean", { slug: "original", wrong: "旧口径", right: "新口径" }, { userId: "owner" });
   const done = await waitForRun(app, created.sweepRunId!);
   expect(done.status, done.error ?? "").toBe("done");
   expect(done).toMatchObject({ quiet: true, output: { checked: 1, fixed: 0 } });

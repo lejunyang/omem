@@ -13,7 +13,7 @@ export function sandboxData(app: App, user: string) {
   const data = canonical(app.home);
   const allowed = accessibleSpaces(app, user);
   const known = listSpaces(app);
-  const spaces = user === "owner" ? null : known.map(s => s.id).filter(id => !allowed || allowed.includes(id));
+  const spaces = allowed && known.map(s => s.id).filter(id => allowed.includes(id));
   const roots = new Map<string, boolean>();
   const repoDir = join(data, "repos");
   const pulled = join(repoDir, "pulled");

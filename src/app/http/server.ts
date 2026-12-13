@@ -165,7 +165,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // API auth (src/kernel/identity/http.ts): a token, a login session, or this machine (the owner, unless a
   // token is configured). What each route needs is in src/kernel/identity/routes.ts, checked once the body is
   // parsed (some rules find the space in it).
-  server.decorateRequest("userId", "owner");
+  server.decorateRequest("userId", null);
   server.addHook("onRequest", async (req, reply) => {
     const route = req.routeOptions.url;
     mark(`${req.method} ${route ?? req.url.split("?")[0]}`);

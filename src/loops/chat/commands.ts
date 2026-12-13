@@ -13,8 +13,9 @@ import { resolveModelOption } from "../../kernel/agent/backends/models.ts";
 import { backendAvailable } from "../../kernel/agent/backends/availability.ts";
 import type { App } from "../../core/app.ts";
 import { allProfiles, saveConfig, type Config } from "../../core/config.ts";
-import { truncate, webLink } from "../../core/util.ts";
-import { accessibleSpaces, nameForOthers, OWNER, userName } from "../../core/users.ts";
+import { HttpError, truncate, webLink } from "../../core/util.ts";
+import { accessibleSpaces, nameForOthers, OWNER, turnSpaceFor, userName } from "../../core/users.ts";
+import { can, runAudience } from "../../kernel/identity/permissions.ts";
 import type { Inbound } from "../../kernel/agent/session/inbox.ts";
 import { createRun, listRuns } from "../../kernel/agent/run/runs.ts";
 import { releaseThreadSession } from "../../kernel/agent/session/sessions.ts";
@@ -35,12 +36,11 @@ export { reviewReply } from "./commands/knowledge.ts";
  * Unknown `/words` fall through to the assistant as ordinary text.
  */
 
-const commandUser = (inb: Inbound) => inb.userId ?? OWNER;
 const commands: Record<string, Command> = {
   help: {
     usage: "/help [all]",
     help: "列出命令",
-    run: ({ app, args }) => args.toLowerCase() !== "all" ? [
+    run: ({ app, args, inb }) => args.toLowerCase() !== "all" || inb.asker || inb.speaker ? [
       line("topic"), "/<后端> [模型] [强度] [任务] — 换 AI，带任务时立刻开做，之后的对话也接着用（/ai off 恢复）；也可用组名",
       "/跟进 [AI] 任务 — 让指定的 AI 持续跟进", line("stop"), line("new"), "后端名、启动命令名、你加的别名都能当命令。完整清单见 /help all，或网页 设置 → 系统 → 命令。",
     ].join("\n") : [
@@ -65,12 +65,12 @@ const commands: Record<string, Command> = {
     help: "恢复会话默认 AI，或保存这类任务的默认 AI",
     run: ({ app, thread, args, inb }) => {
       if (args.toLowerCase() !== "off") {
-        const parsed = parseAiCommand(app, "/ai " + args, inb.userId ?? thread.userId);
+        const parsed = parseAiCommand(app, "/ai " + args, inb.userId);
         if (!parsed || typeof parsed === "string") return refuse(parsed ?? "用法：/ai save 后端 模型 强度，或 /ai off。");
         if (parsed.spec.unknown) return refuse(parsed.spec.unknown);
         return aiCommand(app, thread, "/ai " + args, inb)!;
       }
-      const userId = inb.userId ?? OWNER;
+      const userId = inb.userId;
       if (userId !== OWNER) {
         if (!isAiMember(app, userId)) return refuse("这个账号不能设置会话 AI。");
         setMemberThreadAi(app, thread.id, userId, { profile: undefined, model: undefined, effort: undefined });
@@ -89,7 +89,7 @@ const commands: Record<string, Command> = {
     run: async ({ app, thread, args, inb, chained }) => {
       const text = args.trim();
       const profiles = allProfiles(app.config);
-      const userId = inb.userId ?? OWNER;
+      const userId = inb.userId;
       if (userId !== OWNER) {
         if (!isAiMember(app, userId)) return refuse("这个账号不能设置会话模型。");
         const personal = memberAi(app, userId);
@@ -186,7 +186,7 @@ const commands: Record<string, Command> = {
     run: ({ app, thread, args, inb }) => {
       const id = args.trim();
       const profiles = allProfiles(app.config);
-      const userId = inb.userId ?? OWNER;
+      const userId = inb.userId;
       if (userId !== OWNER) {
         if (!isAiMember(app, userId)) return refuse("这个账号不能设置会话后端。");
         const local = memberThreadAi(app, thread, userId);
@@ -225,9 +225,10 @@ const commands: Record<string, Command> = {
       const spec = findAgentSpec(app, name);
       if (!spec) return refuse(`没有档案 ${name}。可用：${listAgentSpecs(app).map((a) => a.name).join(", ") || "（还没有，可以让助理帮你建）"}`);
       if (spec.status !== "active") return refuse(`档案 ${name} 还是草稿，先 /approve agent ${name}。`);
+      if (spec.space && !can(app, inb.userId, "space.read", spec.space)) return refuse("你不能访问这个档案使用的空间。");
       const task = rest.join(" ");
       if (task) {
-        const r = createRun(app, { kind: "agent", spaceId: spec.space ?? thread.spaceId, userId: commandUser(inb), title: `${spec.name}：${truncate(task, 50)}`, input: { spec: spec.name, task, threadId: thread.id } });
+        const r = createRun(app, { kind: "agent", spaceId: spec.space ?? turnSpaceFor(app, inb.userId, thread.spaceId), userId: inb.userId, title: `${spec.name}：${truncate(task, 50)}`, input: { spec: spec.name, task, threadId: thread.id } });
         return `已交给 ${spec.name}（${r.id}），完成后结果会发回这里。`;
       }
       updateThread(app, thread.id, { settings: { spec: spec.name } });
@@ -238,23 +239,24 @@ const commands: Record<string, Command> = {
   agents: {
     usage: "/agents",
     help: "Agent 档案列表（含草稿）",
-    run: ({ app }) => {
-      const list = listAgentSpecs(app, { includeDrafts: true });
+    run: ({ app, inb }) => {
+      const list = listAgentSpecs(app, { includeDrafts: can(app, inb.userId, "agents.manage") });
       return list.length ? list.map((a) => `- ${a.name}${a.status === "draft" ? "（草稿）" : ""}：${a.description}`).join("\n") : "还没有 Agent 档案。可以对助理说“建一个负责 xx 的 Agent”。";
     },
   },
   skills: {
     usage: "/skills",
     help: "技能列表（含停用的）",
-    run: ({ app }) => {
-      const list = listSkills(app, { includeDrafts: true });
+    run: ({ app, inb }) => {
+      const list = listSkills(app, { includeDrafts: can(app, inb.userId, "agents.manage") });
       return list.length ? list.map((s) => `- ${s.name}${s.status === "draft" ? "（停用）" : ""}：${s.description}`).join("\n") : "还没有技能。可以对助理说“把刚才的做法记成技能”。";
     },
   },
   approve: {
     usage: "/approve <agent|skill> <名称>",
     help: "启用助理起草的档案，或停用了的技能",
-    run: ({ app, args }) => {
+    run: ({ app, args, inb }) => {
+      if (!can(app, inb.userId, "agents.manage")) return "没有管理权限，不能启用档案或技能。";
       const [kind, name] = args.trim().split(/\s+/);
       if (kind === "skill" && name && findSkill(app, name)) return (setSkillStatus(app, name, "active", "user"), `技能 ${name} 已启用。`);
       if (kind === "agent" && name && findAgentSpec(app, name)) return (saveAgentSpec(app, { name, status: "active" }, "user"), `Agent 档案 ${name} 已启用。`);
@@ -292,7 +294,7 @@ const commands: Record<string, Command> = {
     usage: "/watch <档案|off> [all|mention|keyword:<正则>] [none|draft|auto]",
     help: "（在群里或带 oc_ 群 id）把这个群的消息交给某个 Agent 档案处理",
     run: async ({ app, thread, args, inb }) => {
-      if ((inb.userId ?? OWNER) !== OWNER) return `只有${nameForOthers(app, OWNER)}可以设置群监听。`;
+      if (inb.userId !== OWNER) return `只有${nameForOthers(app, OWNER)}可以设置群监听。`;
       const parts = args.trim().split(/\s+/).filter(Boolean);
       const chatId = parts[0]?.startsWith("oc_") ? parts.shift()! : thread.channel === "lark" ? chatKey(thread) : "";
       if (!chatId) return "在飞书群里发这个命令，或写上群 id：/watch oc_xxx 档案名 …";
@@ -324,9 +326,9 @@ const commands: Record<string, Command> = {
       const doubleQuestion = words?.[1] === doubleWord && args.trim().replace(/\s+/g, " ") !== doubleWord + " 关" ? words[2]?.trim() ?? "" : "";
       if (args.trim() === doubleWord || doubleQuestion) {
         if (!app.config.pairing.double.enabled) return PAIR_LABELS.doubleDisabled;
-        if (!doubleRequestAllowed(app, thread, inb.userId ?? OWNER)) return `${PAIR_LABELS.double} 没有对这个渠道或成员打开。`;
+        if (!doubleRequestAllowed(app, thread, inb.userId)) return `${PAIR_LABELS.double} 没有对这个渠道或成员打开。`;
         if (doubleQuestion) return { thread, task: doubleQuestion, pairDouble: true };
-        updateThread(app, thread.id, { settings: { pairing: { ...thread.settings.pairing, double: { pendingFor: inb.userId ?? OWNER } } } });
+        updateThread(app, thread.id, { settings: { pairing: { ...thread.settings.pairing, double: { pendingFor: inb.userId } } } });
         return `下一问${PAIR_LABELS.double}，用掉一次后恢复平时的回答。`;
       }
       const action = PAIR_COMMAND_ALIASES.actions[args.trim().replace(/\s+/g, " ") as keyof typeof PAIR_COMMAND_ALIASES.actions];
@@ -338,7 +340,7 @@ const commands: Record<string, Command> = {
         pairing.watch = { enabled: false };
         pairing.double = { pendingFor: null };
       } else if (action === "double-off") {
-        if ((inb.userId ?? OWNER) !== OWNER && pairing.double?.pendingFor !== inb.userId) return `本会话没有你待用的${PAIR_LABELS.double}。`;
+        if (inb.userId !== OWNER && pairing.double?.pendingFor !== inb.userId) return `本会话没有你待用的${PAIR_LABELS.double}。`;
         pairing.double = { pendingFor: null };
       } else if (action === "watch" || action === "watch-off") {
         pairing.watch = { enabled: action === "watch" };
@@ -353,7 +355,7 @@ const commands: Record<string, Command> = {
         const enabled = override?.enabled ?? cfg.enabled, deliver = override?.deliver ?? cfg.deliver;
         return `${enabled ? `${PAIR_LABELS[part]} · ${deliver === "hold" ? part === "check" ? PAIR_LABELS.checkHold : PAIR_LABELS.hold : PAIR_LABELS.followup}` : "关"}（${override ? "会话设置" : "跟随总设置"}）`;
       };
-      return `本会话 ${PAIR_LABELS.name}：${status("scout")}；${PAIR_LABELS.check}：${status("check")}；${PAIR_LABELS.watch}：${(pairing.watch?.enabled ?? app.config.pairing.watch.enabled) ? "开" : "关"}（${pairing.watch ? "会话设置" : "跟随总设置"}）；${PAIR_LABELS.double}：${pairing.double?.pendingFor === (inb.userId ?? OWNER) ? "下一问待用" : "没有待用的一次"}。`;
+      return `本会话 ${PAIR_LABELS.name}：${status("scout")}；${PAIR_LABELS.check}：${status("check")}；${PAIR_LABELS.watch}：${(pairing.watch?.enabled ?? app.config.pairing.watch.enabled) ? "开" : "关"}（${pairing.watch ? "会话设置" : "跟随总设置"}）；${PAIR_LABELS.double}：${pairing.double?.pendingFor === inb.userId ? "下一问待用" : "没有待用的一次"}。`;
     },
   },
   调研: {
@@ -363,7 +365,7 @@ const commands: Record<string, Command> = {
       if (inb.asker || inb.speaker) return "请在本人或成员自己的会话里发起调研。";
       if (!args) return "用法：/调研 <问题>";
       const { startResearchLongTask } = await import("../../adapters/web-search/command.ts");
-      const { task } = startResearchLongTask(app, thread, inb.userId ?? OWNER, args);
+      const { task } = startResearchLongTask(app, thread, inb.userId, args);
       return `已交给调研角色，[查看进度](${webLink(app, `#/ask/${task.threadId}`)})。结论和报告会回到本会话。`;
     },
   },
@@ -371,7 +373,7 @@ const commands: Record<string, Command> = {
     usage: "/whoami",
     help: "我是谁、能访问哪些空间",
     run: ({ app, inb }) => {
-      const id = inb.userId ?? OWNER;
+      const id = inb.userId;
       const spaces = accessibleSpaces(app, id);
       return `${userName(app, id)}（${id}）· 可访问空间：${spaces ? spaces.join(", ") || "无" : "全部"}`;
     },
@@ -384,7 +386,7 @@ const commands: Record<string, Command> = {
       const base = app.config.webUrl?.trim().replace(/\/+$/, "");
       if (!app.config.auth.enabled || !base) return "omem 还没有打开多人登录，或没有填网页地址（设置 → 成员 / 渠道）。";
       const { createLoginLink } = await import("../../kernel/identity/login/login.ts");
-      const code = createLoginLink(app, inb.userId ?? OWNER, thread.channel);
+      const code = createLoginLink(app, inb.userId, thread.channel);
       return `在浏览器里打开，点“登录”：${base}/api/auth/link/${code}\n\n5 分钟内有效，只能用一次，不要转发给别人。`;
     },
   },
@@ -397,12 +399,12 @@ const commands: Record<string, Command> = {
     usage: "/演示 <要教什么>",
     help: "开始一次演示：之后在 Chrome 扩展里选中页面上的内容、录制，和你在飞书里发的消息都记进这次演示，/演示结束 后交给助手整理（在关注的群里发会连上那个关注）；不带内容看现在的演示",
     run: async ({ app, thread, args, inb }) => {
-      if ((inb.userId ?? OWNER) !== OWNER) return `只有${nameForOthers(app, OWNER)}可以演示。`;
+      if (inb.userId !== OWNER) return `只有${nameForOthers(app, OWNER)}可以演示。`;
       const demos = await import("../../adapters/remote/demos.ts");
       const goal = args.trim();
       if (!goal || goal === "结束") {
         if (goal === "结束") return commands["演示结束"].run({ app, thread, args: "", inb });
-        const d = demos.currentDemo(app);
+        const d = demos.currentDemo(app, inb.userId);
         return d ? `正在演示「${d.goal}」（${d.id}${d.context ? `，关注「${d.context.name}」` : ""}），${demoCounts(d)}。做完发 /演示结束。` : "现在没有在演示。用法：/演示 要教什么（例如 /演示 值班群里有人报退款失败时怎么查）";
       }
       const L = await import("../intake/listen.ts");
@@ -420,9 +422,9 @@ const commands: Record<string, Command> = {
     usage: "/演示结束 [技能|经验|不整理]",
     help: "结束现在的演示，交给助手整理成技能或经验（不整理：只结束）",
     run: async ({ app, args, inb }) => {
-      if ((inb.userId ?? OWNER) !== OWNER) return `只有${nameForOthers(app, OWNER)}可以演示。`;
+      if (inb.userId !== OWNER) return `只有${nameForOthers(app, OWNER)}可以演示。`;
       const demos = await import("../../adapters/remote/demos.ts");
-      const d = demos.currentDemo(app);
+      const d = demos.currentDemo(app, inb.userId);
       if (!d) return "现在没有在演示。";
       const organize = parseDemoOrganize(args, !!(d.context || d.item));
       if (!organize) return "用法：/演示结束 [技能|经验|不整理]";
@@ -437,8 +439,8 @@ const commands: Record<string, Command> = {
   runs: {
     usage: "/runs",
     help: "最近的后台任务",
-    run: ({ app }) =>
-      listRuns(app, { limit: 10 })
+    run: ({ app, inb }) =>
+      listRuns(app, { limit: 10, visibleTo: runAudience(app, inb.userId), reviewAudience: runAudience(app, inb.userId, "code.review.view") })
         .map((r) => `- ${r.id} [${r.kind}/${r.status}] ${truncate(r.title, 40)}`)
         .join("\n") || "没有任务。",
   },
@@ -483,8 +485,8 @@ type ChainStep =
   | { kind: "command"; name: string; args: string; text: string }
   | { kind: "ai"; spec: AiSpec; save: boolean; text: string };
 
-/** Commands people other than the user (guests, someone else's addition) may not use. */
-const othersMayNot = ["ai", "agent", "model", "topic"];
+/** Help, stopping one's own turn, and commands that give guests a specific refusal. */
+const guestCommands = new Set(["help", "stop", "复盘", "跟进", "调研", PAIR_COMMAND_ALIASES.name]);
 
 /**
  * The commands written together at the start of a message (`/opus5.5 /topic 问题`), with the words
@@ -549,7 +551,7 @@ export function parseCommandChain(app: App, text: string, userId: string): { ste
  * and the one reply says what took effect and what did not.
  */
 async function runChain(app: App, thread: Thread, steps: ChainStep[], task: string, inb: Inbound): Promise<CommandResult> {
-  const userId = commandUser(inb);
+  const userId = inb.userId;
   const isOpener = (s: ChainStep) => s.kind === "command" && commands[s.name].chain === "opens";
   const openers = steps.filter(isOpener);
   const none = "这条消息里的命令都没有执行。";
@@ -605,20 +607,18 @@ async function runChain(app: App, thread: Thread, steps: ChainStep[], task: stri
 }
 
 /** Run a slash command, or several written together; null when the text is not a known command. */
-export async function runCommand(app: App, thread: Thread, text: string, request: Inbound): Promise<CommandResult | null> {
-  const inb = { ...request, userId: request.userId ?? thread.userId };
+export async function runCommand(app: App, thread: Thread, text: string, inb: Inbound): Promise<CommandResult | null> {
+  if (!inb.userId?.trim()) throw new HttpError(400, "执行会话命令需要明确发送人");
   const p = parseCommand(text);
   const cmd = p && Object.hasOwn(commands, p.name) ? commands[p.name] : undefined;
-  const others = !!(inb.asker || inb.speaker || inb.fromAsk || inb.meta);
+  // Quoted material and answers to host questions must not act as the receiving account.
+  if (inb.fromAsk || inb.meta) return null;
+  const guest = !!(inb.asker || inb.speaker);
+  if (guest && (!cmd || !p || !guestCommands.has(p.name))) return null;
   try {
-    const chain = parseCommandChain(app, text, inb.userId);
-    if (chain && chain.steps.length > 1) {
-      // Someone else's words: any command they may not use makes the whole message plain text.
-      if (others && chain.steps.some(s => s.kind === "ai" || othersMayNot.includes(s.name))) return null;
-      return await runChain(app, thread, chain.steps, chain.task, inb);
-    }
-    if (others) {
-      if (!cmd || othersMayNot.includes(p!.name)) return null;
+    if (!guest) {
+      const chain = parseCommandChain(app, text, inb.userId);
+      if (chain && chain.steps.length > 1) return await runChain(app, thread, chain.steps, chain.task, inb);
     }
     if (cmd && p) {
       const r = await cmd.run({ app, thread, args: p.args, inb });

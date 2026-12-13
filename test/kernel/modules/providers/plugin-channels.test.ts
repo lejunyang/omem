@@ -68,7 +68,7 @@ describe("插件聊天渠道", async () => {
 
   it("通知给本人或成员的私聊，长消息分段；send 出错只记录", async () => {
     const before = fixture().sent.length;
-    notify(app, { title: "提醒", body: "项目 A", urgency: "urgent" });
+    notify(app, { userId: "owner", title: "提醒", body: "项目 A", urgency: "urgent" });
     await new Promise((r) => setTimeout(r, 30));
     expect(fixture().sent.at(-1)).toMatchObject({ to: { chatId: "owner-platform" }, text: "提醒\n项目 A" });
     const user = createUser(app, { name: "小王" }); linkIdentity(app, user.id, "chatfixture-matrix", "member-platform");
@@ -89,7 +89,7 @@ describe("插件聊天渠道", async () => {
     const thread = one<{ id: string }>(app.db, "select id from conversations where channel='chatfixture-matrix'")!;
     await setPluginEnabled(app, "chatfixture", false);
     expect(await deliverToThread(app, thread.id, "停止后不发")).toBe(false);
-    notify(app, { title: "停止后通知", urgency: "urgent" });
+    notify(app, { userId: "owner", title: "停止后通知", urgency: "urgent" });
     await old.receive(message("owner-platform"));
     await new Promise((r) => setTimeout(r, 30));
     expect(old.sent).toHaveLength(before);
@@ -98,7 +98,7 @@ describe("插件聊天渠道", async () => {
     expect(resolveIdentity(app, "chatfixture-matrix", "owner-platform")).toBeNull();
     expect(getPlugin("chatfixture").channels[0].running).toBe(false);
     await setPluginEnabled(app, "chatfixture", true);
-    notify(app, { title: "重新启用", urgency: "urgent" });
+    notify(app, { userId: "owner", title: "重新启用", urgency: "urgent" });
     await new Promise((r) => setTimeout(r, 30));
     expect(fixture().sent).toHaveLength(1);
     untrustPlugin(app, "chatfixture");

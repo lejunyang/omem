@@ -15,7 +15,7 @@ afterAll(() => {
 describe("long questions", () => {
   it("keep more of the message in the titles and show the whole question on the run page", async () => {
     const text = "退款改造里，" + "已发货的订单行要不要也允许部分退款，需要看一下现在的规则和上周讨论的结论。".repeat(6);
-    const r = await receive(app, { channel: "web", text, mergeMs: 0 });
+    const r = await receive(app, { userId: "owner", channel: "web", text, mergeMs: 0 });
     const run = getRun(app, r.runId!);
     expect(run.title.length).toBeGreaterThan(100);
     expect(run.title.length).toBeLessThanOrEqual(200);

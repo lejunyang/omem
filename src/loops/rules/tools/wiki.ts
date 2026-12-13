@@ -35,7 +35,7 @@ export function registerNominateDistillTool() {
       const { nominate, nominatorOf, STATUS_LABELS } = await import("../../../context/wiki/distill.ts");
       const origin = nominatorOf(ctx.app, ctx.runId, { task: a.task, item: a.item });
       if (origin === "review") {
-        if ((ctx.userId ?? OWNER) !== OWNER || ctx.commandHomeUser === null || actingMember(ctx)) throw new HttpError(403, "只有本人可以在复盘时提名");
+        if (ctx.userId !== OWNER || ctx.commandHomeUser === null || actingMember(ctx)) throw new HttpError(403, "只有本人可以在复盘时提名");
         wikiSpace(ctx, a.space);
         const current = runThread(ctx);
         const automatic = current ? findThread(ctx.app, current)?.settings.conversationReview?.runIds.slice(-20) : undefined;

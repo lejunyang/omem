@@ -3,6 +3,9 @@ import { LARK_WIKI_NODE_READ, LARK_WIKI_SPACE_READ } from "../../../../kernel/id
 import { asRuleLarkUser, type RuleLarkUser } from "../auth/lark-user.ts";
 import { all, one, run, stmt } from "../../../../core/db.ts";
 import { notify } from "../../../../kernel/asks/notify.ts";
+import { can } from "../../../../kernel/identity/permissions.ts";
+import { runBeneficiary } from "../../../../kernel/identity/run-subjects.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { HttpError, json, newId } from "../../../../core/util.ts";
 import { asOwner } from "../identity/lark-auth.ts";
 import { larkActing, larkCli } from "../lark-cli.ts";
@@ -252,6 +255,8 @@ export type WikiCrawl = {
   id: string;
   /** The member whose connection this rule's crawl uses, including after a restart. */
   reader?: RuleLarkUser;
+  /** A rule can borrow a connection without giving its owner the result. */
+  notifyUserId?: string;
   /** omem space the docs go into. */
   spaceId: string;
   root: string;
@@ -315,7 +320,7 @@ function put(app: App, c: WikiCrawl) {
 
 /** A crawl as the owner and agents see it (without the queue). */
 export function crawlSummary(c: WikiCrawl) {
-  const { queue, seen, ids, ...rest } = c;
+  const { queue, seen, ids, notifyUserId: _recipient, ...rest } = c;
   return { ...rest, queued: queue.length, docs: ids.length, errors: c.errors.slice(-5) };
 }
 
@@ -355,6 +360,7 @@ export async function startSpaceCrawl(app: App, input: { spaceId: string; wikiSp
   const at = new Date().toISOString();
   const c: WikiCrawl = {
     id: newId("wc"),
+    notifyUserId: hostAccount(app).userId,
     spaceId: input.spaceId,
     root: `${input.origin}/wiki/space/${input.wikiSpaceId}`,
     rootTitle: input.title,
@@ -400,6 +406,7 @@ export async function startCrawl(app: App, input: { spaceId: string; url: string
   const c: WikiCrawl = {
     id: newId("wc"),
     reader,
+    notifyUserId: actor?.runId ? runBeneficiary(app, actor.runId) : actor?.userId ?? hostAccount(app).userId,
     spaceId: input.spaceId,
     root: url,
     rootTitle: node.title,
@@ -694,8 +701,11 @@ async function handOver(app: App, c: WikiCrawl, done: boolean) {
     }
   }
   run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", `${KEY}:${c.id}`, JSON.stringify({ n: c.ids.length }));
-  if (done)
+  if (!done) return;
+  const recipient = c.notifyUserId ?? (c.reader ? null : hostAccount(app).userId);
+  if (recipient && can(app, recipient, "space.read", c.spaceId))
     notify(app, {
+      userId: recipient,
       title: `飞书知识库读取完成：《${c.rootTitle ?? c.root}》`,
       body: `读了 ${c.read} 篇${c.known ? `，${c.known} 篇空间里已有、没再读` : ""}${c.failed ? `，${c.failed} 篇失败` : ""}${c.skipped ? `，${c.skipped} 个页面没读（不是文档、超出层数或总量）` : ""}，${deferred ? "读到的按每晚的节奏交给整理" : "已交给整理"}。`,
       urgency: "silent",

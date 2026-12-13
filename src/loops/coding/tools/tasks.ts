@@ -97,7 +97,7 @@ export function registerTaskDispatchTools() {
       const { run: r, actor } = await taskRound(ctx, "ask_reviewer");
       const t = await import("../tasks/code-tasks.ts");
       const { askReviewer } = await import("../code-loop.ts");
-      return askReviewer(ctx.app, r.id, actor, t.parseTaskRef(a.task), a.question, ctx.userId ?? undefined);
+      return askReviewer(ctx.app, r.id, actor, t.parseTaskRef(a.task), a.question, ctx.userId);
     },
   });
 }

@@ -256,7 +256,7 @@ export async function borrowProfile(ctx: ToolContext, a: { owner: string; profil
   const { app } = ctx;
   if (!ctx.runId || !ctx.token || !ctx.commandSandbox || !ctx.browserProfilesRoot)
     throw new HttpError(409, "这次运行没有沙箱里的桌面执行器，借不了浏览器资料");
-  const borrower = ctx.userId ?? OWNER;
+  const borrower = ctx.userId;
   if (!person(app, borrower)) throw new HttpError(403, "停用的用户不能借用");
   const lender = findMember(app, a.owner);
   if (!lender) throw new HttpError(404, `找不到「${a.owner}」这个人（写名字、邮箱或成员 id；omem 的主人写“本人”）`);

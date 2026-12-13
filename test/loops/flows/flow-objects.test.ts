@@ -317,7 +317,7 @@ describe("流程中的插件对象", () => {
     const i = item(); saveFlow(app, raw("owner", { object: kind, status: "merged" }), "user"); await startFlow(app, i.id, "objects", owner);
     set("older", { status: "merged" }); await attachObject(app, i.id, url("older"), "owner"); await attachObject(app, i.id, url("newer"), "owner");
     expect(getStage(app, i.id, "merge").state).toBe("done");
-    await ownerAction(app, i.id, "merge", "reopen", "需要重新确认"); await advance(app, i.id);
+    await ownerAction(app, i.id, "merge", "reopen", "需要重新确认", "owner"); await advance(app, i.id);
     expect(getStage(app, i.id, "merge").state).toBe("doing");
     set("newer", { status: "merged" }); oldChecks(); await pollObjects(app);
     expect(getStage(app, i.id, "merge").state).toBe("done");
@@ -325,7 +325,7 @@ describe("流程中的插件对象", () => {
   it("对象承担的阶段重开后，不沿用先前终态", async () => {
     const i = item(); saveFlow(app, raw(), "user"); await startFlow(app, i.id, "objects", owner);
     set("1", { status: "merged" }); await attachObject(app, i.id, url(), "owner");
-    await ownerAction(app, i.id, "merge", "reopen", "再次核验"); await advance(app, i.id);
+    await ownerAction(app, i.id, "merge", "reopen", "再次核验", "owner"); await advance(app, i.id);
     expect(getStage(app, i.id, "merge").state).toBe("doing");
     expect(stageLog(app, i.id).filter((s) => s.stageId === "merge" && s.toState === "done")).toHaveLength(1);
   });

@@ -95,7 +95,7 @@ describe("a coding round's result handed to the assistant", () => {
       expect(hostToldOwner(app, handoff)).toEqual([]);
       expect(mayStayQuiet(app, getRun(app, "r_handoff"))).toBe(false);
       createAsk(app, { runId: "r_round6", conversationId: t.id, userId: "owner", question: "**需求做完了：退款改造**\n\n评审还提了 1 个问题待改", options: [{ label: "先推送验证" }, { label: "剩下的以后再做" }], context: { handler: "work-deliver", rootId: "r_work" } });
-      notify(app, { title: "交办暂停：自动推进到了第 6 轮", body: "还有 2 项待做。", link: "#/runs/r_round6" });
+      notify(app, { userId: "owner", title: "交办暂停：自动推进到了第 6 轮", body: "还有 2 项待做。", link: "#/runs/r_round6" });
       const told = hostToldOwner(app, handoff);
       expect(told).toHaveLength(2);
       expect(told[0]).toContain("需求做完了");

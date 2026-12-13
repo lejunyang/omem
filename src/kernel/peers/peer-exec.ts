@@ -169,9 +169,9 @@ export const peerCommands: Record<string, Command> = {
     description: "另一台设备的备份没成功：在这里提醒本人（经这台的飞书机器人）",
     schema: z.object({ from: z.string().min(1).max(80), title: z.string().min(1).max(120), body: z.string().max(1500).default("") }).strict(),
     run: async (app, a) => {
-      const { notify, pushesToOwner } = await import("../asks/notify.ts");
+      const { notifyHost, pushesToOwner } = await import("../asks/notify.ts");
       const pushed = pushesToOwner(app);
-      if (pushed) notify(app, { title: `${a.title}（${a.from} 上的备份）`, body: a.body, tone: "warning" });
+      if (pushed) notifyHost(app, { title: `${a.title}（${a.from} 上的备份）`, body: a.body, tone: "warning" });
       return { pushed };
     },
   },
@@ -350,7 +350,7 @@ export const peerCommands: Record<string, Command> = {
         ...(main.docs ? { docs: main.docs } : {}),
         others: bots.filter((b) => b.ref !== a.bot).map((b) => ({ ref: b.ref, name: b.name, error: b.error, missing: b.scopes.missing, eventsMissing: b.events.missing.map((e) => e.name) })),
       };
-      if (a.scan) out.scan = await updateLarkBotByScan(app, a.bot);
+      if (a.scan) out.scan = await updateLarkBotByScan(app, a.bot, hostAccount(app).userId);
       return out;
     },
   },
@@ -424,8 +424,8 @@ export const peerCommands: Record<string, Command> = {
       return await new Promise((resolve) => {
         authorizeDoubao(app.home, target, (url, userCode, expiresIn) => resolve({ appId: target.appId, url, userCode, expiresInMinutes: Math.round(expiresIn / 60) }))
           .then(async () => {
-            const { notify } = await import("../asks/notify.ts");
-            notify(app, { title: "豆包已授权", body: `应用 ${target.name ?? target.appId} 的豆包授权已保存，可以把后端设为 doubao` });
+            const { notifyHost } = await import("../asks/notify.ts");
+            notifyHost(app, { title: "豆包已授权", body: `应用 ${target.name ?? target.appId} 的豆包授权已保存，可以把后端设为 doubao` });
           })
           .catch((e) => resolve({ error: (e as Error).message }));
       });
@@ -596,10 +596,14 @@ export const peerCommands: Record<string, Command> = {
   "wiki-coverage": {
     description: "各空间重点文档已有多少份被 Wiki 引用（只读）",
     schema: z.object({}),
-    run: async (app) => {
-      const { coverage } = await import("../../context/wiki/coverage.ts");
+    run: async (app, _args, caller) => {
+      const { coverageFor } = await import("../../context/wiki/coverage.ts");
       const { listSpaces } = await import("../../core/spaces.ts");
-      return listSpaces(app).map((s) => ({ spaceId: s.id, name: s.name, ...coverage(app, s.id) }));
+      const userId = caller?.user ?? hostAccount(app).userId;
+      return listSpaces(app).flatMap(s => {
+        const reader = coverageFor(app, s.id, userId);
+        return reader ? [{ spaceId: s.id, name: s.name, ...reader.totals() }] : [];
+      });
     },
   },
   "memories-stats": {
@@ -647,7 +651,7 @@ export const peerCommands: Record<string, Command> = {
   "replay-run": {
     description: "立即排一次夜间复盘：不带参数按选题规则挑 replay.max 题；run_id 复盘那一次运行（问答或档案运行），axis 指定轴（R1 R2 R3 S1 S2 M1 M2 M3 W1 W2 A1 A2 K1）。没给 replay-judge 选模型时不运行并返回原因",
     schema: z.object({ run_id: z.string().regex(/^r[0-9a-z]{6,40}$/).optional(), axis: z.enum(REPLAY_AXES).optional() }),
-    run: async (app, a, caller) => (await import("../../loops/improve/replay.ts")).scheduleReplays(app, { runId: a.run_id, axis: a.axis }, caller?.user),
+    run: async (app, a, caller) => (await import("../../loops/improve/replay.ts")).scheduleReplays(app, { runId: a.run_id, axis: a.axis }, caller?.user ?? hostAccount(app).userId),
   },
   agents: {
     description: "这台机器上的 AI 后端：命令、是否装好、ACP 适配器（npm 包）的已装版本、配置的模型和强度、缓存的探测结果（不启动 Agent）",

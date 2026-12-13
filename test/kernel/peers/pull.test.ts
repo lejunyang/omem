@@ -69,11 +69,11 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     expect(text("plan.md")).toBe("预算 120");
     expect(text("lark:oc_1").split("\n")).toHaveLength(3);
     // Indexes were rebuilt: the merged text is searchable.
-    expect((await search(local, "预算 120")).some((h) => h.snippet.includes("120"))).toBe(true);
+    expect((await search(local, "预算 120", { userId: "owner" })).some((h) => h.snippet.includes("120"))).toBe(true);
     // Memories: the supersede chain and the local-only one.
     const mems = all<{ content: string; status: string }>(local.db, "select content, status from memories order by created_at");
     expect(mems.map((m) => `${m.status}:${m.content}`).sort()).toEqual(["active:周五和小王同步", "active:回复用中文", "superseded:周四和小王同步"].sort());
-    expect((await search(local, "小王")).some((h) => h.type === "memory")).toBe(true);
+    expect((await search(local, "小王", { userId: "owner" })).some((h) => h.type === "memory")).toBe(true);
     expect(all(local.db, "select 1 from memories where id = ?", mine.id)).toHaveLength(1);
     // Item and its whole timeline.
     expect(all(local.db, "select * from item_events where item_id = ?", item.id).length).toBeGreaterThanOrEqual(2);

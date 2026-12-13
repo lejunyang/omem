@@ -92,7 +92,7 @@ describe("阶段推进", () => {
     await done(app, item.id, "a"); expect(s("b").state).toBe("doing");
     await done(app, item.id, "b"); expect(s("c")).toMatchObject({ state: "doing", by: "owner" });
     expect(s("c").askId).toBeNull();
-    await ownerAction(app, item.id, "c", "done");
+    await ownerAction(app, item.id, "c", "done", undefined, "owner");
     expect(itemFlow(app, item.id)!.endedAt).toBeTruthy();
     expect(one(app.db, "select status from items where id=?", item.id)).toMatchObject({ status: "open" });
     const n = all(app.db, "select * from notifications where title=?", item.title).length;
@@ -135,7 +135,7 @@ describe("阶段推进", () => {
     // A forged question addressed to another person cannot consent for the item owner either.
     run(app.db, "update asks set status='pending',user_id='another' where id=?", s("a").askId!);
     await expect(answerAsk(app, s("a").askId!, { choice: 0, by: "owner" })).rejects.toThrow("本人"); expect(s("a").state).toBe("gated");
-    await ownerAction(app, item.id, "a", "confirm"); expect(s("a")).toMatchObject({ state: "doing", attempt: 1 });
+    await ownerAction(app, item.id, "a", "confirm", undefined, "owner"); expect(s("a")).toMatchObject({ state: "doing", attempt: 1 });
   });
   it("一轮里的阶段连着自己开始，不因为段数停下来问；并发推进不重复起运行", async () => {
     const { app, item, s } = await setup([stage("a"), stage("b"), stage("c")], { autoAdvance: 2 });
@@ -192,7 +192,7 @@ describe("阶段推进", () => {
       if (attempt < 3) expect(getRun(app, s("a").by!).input.task).toContain("补上边界情况");
     }
     expect(s("a").state).toBe("blocked"); expect(s("a").note).toContain("三次");
-    await ownerAction(app, item.id, "a", "done", "本人已经核验"); expect(s("a").state).toBe("done");
+    await ownerAction(app, item.id, "a", "done", "本人已经核验", "owner"); expect(s("a").state).toBe("done");
   });
   it("跳过和拒绝必须补理由，单点按钮不会静默跳过", async () => {
     const { app, s } = await setup([stage("a", { gate: "confirm" })]);
@@ -214,15 +214,15 @@ describe("阶段推进", () => {
     await reopenStage(app, item.id, "a", "前提改了", [], owner);
     expect(s("b").state).toBe("stale"); expect(s("c").state).toBe("skipped");
     await done(app, item.id, "a"); expect(s("b")).toMatchObject({ state: "doing", attempt: 2 });
-    await done(app, item.id, "b"); await ownerAction(app, item.id, "d", "done", "已核验");
-    await ownerAction(app, item.id, "a", "reopen", "本人重开已结束流程"); expect(itemFlow(app, item.id)!.endedAt).toBeNull();
+    await done(app, item.id, "b"); await ownerAction(app, item.id, "d", "done", "已核验", "owner");
+    await ownerAction(app, item.id, "a", "reopen", "本人重开已结束流程", "owner"); expect(itemFlow(app, item.id)!.endedAt).toBeNull();
   });
   it("停止撤回提问且结束后不再推进；本人自己暂停、停止不发进度卡", async () => {
     const { app, item, s } = await setup([stage("a", { gate: "confirm" })]);
     const ask = s("a").askId!;
-    await ownerAction(app, item.id, "a", "hold");
+    await ownerAction(app, item.id, "a", "hold", undefined, "owner");
     expect(getAsk(app, ask).status).toBe("cancelled");
-    await stopFlow(app, item.id); expect(itemFlow(app, item.id)!.endedAt).toBeTruthy();
+    await stopFlow(app, item.id, "owner"); expect(itemFlow(app, item.id)!.endedAt).toBeTruthy();
     await advance(app, item.id); expect(s("a").state).toBe("gated");
     expect(itemFlow(app, item.id)!.card).toBeFalsy();
   });
@@ -234,7 +234,7 @@ describe("阶段推进", () => {
     await flowReminders(app, new Date(since + 2 * 86400_000)); expect(count()).toBe(1);
     await flowReminders(app, new Date(since + 4 * 86400_000)); expect(count()).toBe(1);
     await flowReminders(app, new Date(since + 6 * 86400_000)); expect(count()).toBe(2);
-    await ownerAction(app, item.id, "a", "hold"); expect(s("a").control.reminders).toBe(0);
+    await ownerAction(app, item.id, "a", "hold", undefined, "owner"); expect(s("a").control.reminders).toBe(0);
     const heldAt = Date.parse(s("a").control.reminderAt!);
     await flowReminders(app, new Date(heldAt + 86400_000)); expect(count()).toBe(2);
     expect(s("a").state).toBe("gated");
@@ -256,19 +256,19 @@ describe("只有本人能定的事", () => {
     expect(notices).toEqual([{ body: expect.stringContaining("做完不用回来点"), urgency: "later" }]);
     expect(notices[0].body).not.toContain("做完点做完了");
     expect(flowStageCards(app, item.id, "owner").get("manual")).toMatchObject({ askId: null, title: "「manual」到你了" });
-    await ownerAction(app, item.id, "manual", "done", "抽查通过");
+    await ownerAction(app, item.id, "manual", "done", "抽查通过", "owner");
     expect(s("manual").state).toBe("done");
     expect(s("explicit")).toMatchObject({ state: "gated", control: { gateLimit: false } });
     const gate = getAsk(app, s("explicit").askId!);
     expect(gate.question).toContain("**这一段做什么**\n你来做。"); expect(gate.question).not.toContain("要你定的事");
     await answerAsk(app, gate.id, { by: "owner", choice: 0 });
     expect(s("explicit")).toMatchObject({ state: "doing", waitingOn: "owner" });
-    await ownerAction(app, item.id, "explicit", "done");
+    await ownerAction(app, item.id, "explicit", "done", undefined, "owner");
     expect(getAsk(app, s("conditional").askId!).question).toContain("这一段要做吗？");
   });
   it("以前发出的本人阶段“开始吗”卡片被收回，直接轮到本人", async () => {
     const { app, item, s } = await setup([stage("prep", { by: "wait" }), stage("owner", { by: "owner" })]);
-    const ask = createAsk(app, { runId: null, question: "轮到这一段了，开始吗？", options: [{ label: "开始" }], context: { handler: "flow-stage", itemId: item.id, stageId: "owner", startedAt: itemFlow(app, item.id)!.startedAt, kind: "gate" } });
+    const ask = createAsk(app, { userId: "owner", runId: null, question: "轮到这一段了，开始吗？", options: [{ label: "开始" }], context: { handler: "flow-stage", itemId: item.id, stageId: "owner", startedAt: itemFlow(app, item.id)!.startedAt, kind: "gate" } });
     run(app.db, "update item_stages set state='gated', ask_id=?, waiting_on='owner', control=? where item_id=? and stage_id='owner'", ask.id, JSON.stringify({ question: "gate", gateLimit: true }), item.id);
     await done(app, item.id, "prep");
     expect(getAsk(app, ask.id).status).toBe("cancelled");
@@ -292,7 +292,7 @@ describe("只有本人能定的事", () => {
     await reopenStage(app, item.id, "coding", "按新稿改", [], owner);
     expect(s("verify")).toMatchObject({ state: "pending", askId: null, note: "上游「编码」重开，收回了开始确认" });
     expect(getAsk(app, before).status).not.toBe("pending");
-    const old = createAsk(app, { runId: null, question: "旧的开始确认", options: [{ label: "开始" }] });
+    const old = createAsk(app, { userId: "owner", runId: null, question: "旧的开始确认", options: [{ label: "开始" }] });
     run(app.db, "update item_stages set state='gated',ask_id=?,control=json_set(control,'$.question','gate') where item_id=? and stage_id='verify'", old.id, item.id);
     await advance(app, item.id);
     expect(getAsk(app, old.id).status).not.toBe("pending");
@@ -305,10 +305,10 @@ describe("只有本人能定的事", () => {
     const { app, item, s } = await setup([stage("a", { gate: "confirm" }), stage("b"), stage("c"), stage("d")]);
     const cards = () => all<{ id: string; body: string }>(app.db, "select id, body from notifications where json_extract(context, '$.entityId') = ?", item.id);
     expect(cards()).toHaveLength(0);
-    await ownerAction(app, item.id, "a", "confirm");
+    await ownerAction(app, item.id, "a", "confirm", undefined, "owner");
     expect(cards()).toHaveLength(0);
     const agent = { actor: "assistant", userId: "owner" };
-    await ownerAction(app, item.id, "a", "done", "本人自己做完了");
+    await ownerAction(app, item.id, "a", "done", "本人自己做完了", "owner");
     expect(cards()).toHaveLength(0);
     await reportStage(app, item.id, "b", { state: "blocked", note: "部署失败（ask0mabcdefgh1234567）", waitingOn: "等本人给环境" }, agent);
     const first = getAsk(app, s("b").askId!);
@@ -334,7 +334,7 @@ describe("只有本人能定的事", () => {
     expect(done).not.toContain("ask0");
     expect(done).toContain("确认后接着：b");
     expect(done).toContain(`[看运行](https://omem.example.test/#/runs/${r})`);
-    await ownerAction(app, item.id, "a", "confirm");
+    await ownerAction(app, item.id, "a", "confirm", undefined, "owner");
     const gate = getAsk(app, s("b").askId!).question;
     expect(gate.split("\n\n")[0]).toBe("**「b」等你确认开始**");
     expect(gate).toContain("**这一段做什么**\n助手来做。\n在测试环境逐条验收。截图留证");
@@ -405,7 +405,7 @@ describe("只有本人能定的事", () => {
     const d = make("不修了", "a".repeat(40));
     await startFlow(app, d.id, "demo", owner);
     expect(runOf(d.id)).toBe(shared.id);
-    await stopFlow(app, d.id);
+    await stopFlow(app, d.id, "owner");
     expect(getRun(app, shared.id).status).toBe("queued");
     expect((getRun(app, shared.id).input.items as { itemId: string }[]).map((x) => x.itemId)).toEqual([a.id, b.id]);
     expect(() => parseFlow(yaml([stage("x", { by: "owner", together: "push" })]))).toThrow("together");
@@ -473,7 +473,7 @@ describe("只有本人能定的事", () => {
     const agent = { actor: "assistant", userId: "owner" };
     for (const id of ["clarify", "release", "check"]) await expect(reportStage(app, item.id, id, { state: "skip", note: "看起来不需要" }, agent)).rejects.toThrow("不能由你跳过");
     expect(s("clarify").state).toBe("doing");
-    await ownerAction(app, item.id, "clarify", "skip", "这次需求很清楚");
+    await ownerAction(app, item.id, "clarify", "skip", "这次需求很清楚", "owner");
     expect(s("clarify").state).toBe("skipped");
     expect(s("auto").state).toBe("doing");
     await reportStage(app, item.id, "auto", { state: "skip", note: "这次没有可做的" }, agent);
@@ -485,7 +485,7 @@ describe("跳过阶段仍等上游", () => {
   const chain = [stage("push", { name: "推送", by: "wait" }), stage("verify", { by: "wait" }), stage("accept", { by: "wait" }), stage("release", { name: "上线", by: "owner" })];
   async function skippedChain() {
     const result = await setup(chain);
-    for (const middle of ["verify", "accept"]) await ownerAction(result.app, result.item.id, middle, "skip", "这次不做");
+    for (const middle of ["verify", "accept"]) await ownerAction(result.app, result.item.id, middle, "skip", "这次不做", "owner");
     return result;
   }
   it("跳过两段以后，下游仍等未完成的推送；手动跳过仍可用", async () => {
@@ -493,7 +493,7 @@ describe("跳过阶段仍等上游", () => {
     expect(s("release")).toMatchObject({ state: "pending", attempt: 0 });
     await done(app, item.id, "push");
     expect(s("release")).toMatchObject({ state: "doing", waitingOn: "owner", askId: null });
-    await ownerAction(app, item.id, "release", "skip", "这次不发布");
+    await ownerAction(app, item.id, "release", "skip", "这次不发布", "owner");
     expect(s("release").state).toBe("skipped");
   });
   it.each(["未动", "本人写过说明", "承担者写过说明", "承担运行只排队", "承担运行已开始"])("旧流程提前上线：%s", async (activity) => {

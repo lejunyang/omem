@@ -47,7 +47,7 @@ describe("which coordination turns only move the work on", () => {
     expect(onlyMovedOn(app, turn.id, ask.id)).toBe(false);
     app.config.agents.progress = { messages: "milestones", thinking: "own" };
     // A question to the owner in the turn (ask_user, an approval) is a milestone.
-    createAsk(app, { runId: turn.id, question: "用哪个口径？", options: [{ label: "A" }] });
+    createAsk(app, { userId: "owner", runId: turn.id, question: "用哪个口径？", options: [{ label: "A" }] });
     expect(onlyMovedOn(app, turn.id, ask.id)).toBe(false);
     app.db.close();
   });

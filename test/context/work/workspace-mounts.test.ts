@@ -384,7 +384,7 @@ describe("delegation sandbox mounts", () => {
       'echo first > initial && git add initial && git commit -qm "partial" -m "Omem-Task: T1" && git rev-parse HEAD && echo last > remaining'],
       {}, wt.slot, { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, workspaceMounts(app, [wt], actor.id));
     const first = execFileSync(cmd.file, cmd.args, { env: cmd.env, encoding: "utf8" }).trim();
-    const ctx = { app, runId: actor.id, spaceId: repo.id, spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
+    const ctx = { userId: "owner", app, runId: actor.id, spaceId: repo.id, spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
     const result = await callTool(ctx, "finish_task", { task: task.seq, summary: "代码与测试已完成" });
     expect(result.isError, result.text).toBe(false);
     const git = (...args: string[]) => execFileSync("git", args, { cwd: wt.path, encoding: "utf8" }).trim();
@@ -461,7 +461,7 @@ describe("delegation sandbox mounts", () => {
         execFileSync(cmd.file, cmd.args, { env: cmd.env });
       };
       run(`cd ${repos[0].id} && echo first > first && git add first && git commit -qm "Omem-Task: T1"`);
-      const ctx = { app, runId: actor, spaceId: repos[0].id, spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
+      const ctx = { userId: "owner", app, runId: actor, spaceId: repos[0].id, spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
       const result = await callTool(ctx, "finish_task", { task: tasks[0], summary: "第一项完成" });
       expect(result.isError, result.text).toBe(false);
       run(`cd ${repos[0].id} && echo part > part && git add part && git commit -qm "Omem-Task: T2"`);

@@ -144,11 +144,15 @@ export function memberAccessProfile(app: App, userId: string) {
   return { preset: user?.role ?? "", kind: user?.kind, active,
     memberCredentials: active && user.kind === "person" && user.role !== "observer" };
 }
+/** Instance management and unrestricted space access are separate grants. */
+export const ownerSeesAllSpaces = (app: App, role: string) => role === "owner" && app.config.members.ownerSeesPersonal;
+
 /** Request-local snapshot. A null target requests only global capabilities. */
 export function capabilityAccess(app: App, userId: string, targetSpace?: string | null) {
   const profile = memberAccessProfile(app, userId);
   const roles = new Map(listRoles(app).map(r => [r.id, r.permissions]));
   const { preset, active } = profile;
+  const allSpaces = ownerSeesAllSpaces(app, preset);
   const consultation = profile.kind === "service" ? consultationSpaces(app, userId) : null;
   const grants = roles.get(preset) ?? [];
   const overrides = [
@@ -169,7 +173,11 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
         ? "spaceRole" : null;
     }
     if (byId.get(space ?? "")?.mirror && ["items.edit", "items.operate", "flows.operate", "sources.edit"].includes(cap)) return null;
-    if (preset === "owner") return "preset";
+    if (preset === "owner") {
+      const s = space && byId.get(space);
+      if (!allSpaces && space && (!s || (s.kind === "personal" && s.owner_id !== userId))) return null;
+      return "preset";
+    }
     const local: string[] = [];
     if (!globalCapability(cap)) {
       const s = byId.get(space ?? "");
@@ -192,7 +200,7 @@ export function capabilityAccess(app: App, userId: string, targetSpace?: string 
     if (!(preset === "observer" && byId.get(space ?? "")?.kind === "personal") && local.some(p => p === cap || legacyCapabilities[p]?.includes(cap))) return "spaceRole";
     return null;
   }
-  const range = (cap: Capability, own = false) => active && isCapability(cap) && preset === "owner" ? null : spaces.filter(s => source(cap, s.id, own)).map(s => s.id);
+  const range = (cap: Capability, own = false) => active && isCapability(cap) && allSpaces ? null : spaces.filter(s => source(cap, s.id, own)).map(s => s.id);
   return { ...profile, overrides, source, range, spaces };
 }
 export const spacesWithCapability = (app: App, userId: string, cap: Capability) => capabilityAccess(app, userId).range(cap);

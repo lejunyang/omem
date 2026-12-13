@@ -194,7 +194,7 @@ describe("run artifacts", () => {
     expect(text).toContain("退款按行计算\n");
     expect(text).toMatch(/### nope\.ts\n仓库里没有这个文件/);
     // Through the tool, within the caller's spaces.
-    const ctx: ToolContext = { app, runId: null, spaceId: "shop-api", spaces: ["personal"], tools: null, actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop-api", spaces: ["personal"], tools: null, actor: "agent" };
     expect(await callTool(ctx, "code_history", { space: "shop-api", paths: ["refund.ts"] })).toMatchObject({ isError: true });
     expect(await callTool({ ...ctx, spaces: ["shop-api"] }, "code_history", { space: "shop-api", paths: ["refund.ts"] })).toMatchObject({ isError: false });
   });

@@ -54,7 +54,7 @@ describe("background Feishu notifications about what the owner already knows", (
 
   function draft(extra: Partial<Parameters<typeof notify>[1]> = {}) {
     const r = createRun(app, { userId: "owner", kind: "heartbeat", title: "后台巡检" });
-    return notify(app, { title: "项目 A 已恢复", body: "登录检查 APP-12345 已通过。", runId: r.id, agentInitiated: true, ...extra }, { push: false });
+    return notify(app, { userId: "owner", title: "项目 A 已恢复", body: "登录检查 APP-12345 已通过。", runId: r.id, agentInitiated: true, ...extra }, { push: false });
   }
 
   it("uses matched owner messages from other chats and records a known outcome", async () => {
@@ -125,7 +125,7 @@ describe("background Feishu notifications about what the owner already knows", (
 
   it("keeps asks, urgent notifications and explicit rule notifications out of the decision", async () => {
     ownerSaid("我已经办完 APP-12345。");
-    const ask = createAsk(app, { runId: null, kind: "approval", question: "是否关闭 APP-12345？", context: { afterReply: true } });
+    const ask = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "是否关闭 APP-12345？", context: { afterReply: true } });
     await outlet.push(draft({ askId: ask.id }));
     await outlet.push(draft({ urgency: "urgent" }));
     await outlet.push(draft({ agentInitiated: false, title: "规则「项目 A」" }));
@@ -143,7 +143,7 @@ describe("background Feishu notifications about what the owner already knows", (
       createRun(app, { userId: "owner", kind: "ask", title: "本人要求的结果", input: { conversationId: t.id, messageIds: [m] } }),
     ];
     for (const r of inputs) {
-      const res = await callTool({ app, actor: "agent", spaceId: "personal", spaces: null, tools: null, runId: r.id },
+      const res = await callTool({ userId: "owner", app, actor: "agent", spaceId: "personal", spaces: null, tools: null, runId: r.id },
         "notify", { title: r.title, body: "APP-12345 已恢复。" });
       expect(res.isError, res.text).toBe(false);
     }

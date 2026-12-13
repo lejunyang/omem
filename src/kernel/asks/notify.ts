@@ -6,6 +6,7 @@ import { all, one, run } from "../../core/db.ts";
 import { addItemEvent, getItem, itemEvents } from "../../context/items/store.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { canWrite, OWNER } from "../../core/users.ts";
+import { hostAccount } from "../identity/space-jobs.ts";
 import { itemPushMuted } from "../../context/items/item-push.ts";
 import { HttpError, json, localStamp, newId, now, truncate, webLink, zonedParts } from "../../core/util.ts";
 
@@ -170,10 +171,24 @@ export function addNotificationSink(sink: Sink) {
 
 export type NotifyInput = Parameters<typeof notify>[1];
 
-/** Notify a person (the owner by default): stored in-app and pushed to the channels that know them. */
+/** Installation-wide settings, machine logins and services managed by the host account. */
+export function notifyHost(app: App, input: Omit<NotifyInput, "userId">, opts?: Parameters<typeof notify>[2]) {
+  return notify(app, { ...input, userId: hostAccount(app).userId }, opts);
+}
+
+export function notifyHostRecurring(app: App, cause: string, input: Omit<NotifyInput, "userId">, opts?: Parameters<typeof notifyRecurring>[3]) {
+  return notifyRecurring(app, cause, { ...input, userId: hostAccount(app).userId }, opts);
+}
+
+function notificationRecipient(userId: string) {
+  if (typeof userId !== "string" || !userId.trim()) throw new HttpError(400, "通知需要指定收件人");
+  return userId;
+}
+
+/** Store a notification for the specified person and push it to their channels. */
 export function notify(
   app: App,
-  input: { title: string; body?: string; link?: string | null; userId?: string; entity?: string; entityId?: string; sourceRefs?: string[]; eventId?: number; runId?: string | null; urgency?: NotifyUrgency; scheduled?: boolean; plain?: boolean; digest?: { closed: string[]; soon: string[]; candidates?: string[]; effects?: string[] }; replaces?: string; tone?: NotifyTone;
+  input: { title: string; body?: string; link?: string | null; userId: string; entity?: string; entityId?: string; sourceRefs?: string[]; eventId?: number; runId?: string | null; urgency?: NotifyUrgency; scheduled?: boolean; plain?: boolean; digest?: { closed: string[]; soon: string[]; candidates?: string[]; effects?: string[] }; replaces?: string; tone?: NotifyTone;
     /** The host already gave the owner their time before this run started (mentions/mentions.ts): no first-nudge grace. */
     askId?: string;
     agentInitiated?: boolean;
@@ -190,7 +205,7 @@ export function notify(
     need?: NotifyNeed; ask?: string; did?: string; options?: NotifyOption[] },
   { push = true } = {},
 ) {
-  const userId = input.userId ?? "owner";
+  const userId = notificationRecipient(input.userId);
   if (input.body?.includes("<RichMediaReference>") || input.title.includes("<RichMediaReference>"))
     input = { ...input, title: plainAgentMarkup(input.title), body: input.body && plainAgentMarkup(input.body) };
   // What it asks of the owner decides whether it pings: only for the owner to know, never; a finished
@@ -258,7 +273,7 @@ export function notify(
     body: input.body ?? "",
     link: input.link ?? null,
     readAt: null,
-    userId: input.userId ?? "owner",
+    userId,
     urgency: input.urgency ?? "normal",
     ...(input.scheduled ? { scheduled: true } : {}),
     ...(input.plain ? { plain: true } : {}),
@@ -475,7 +490,7 @@ export const RECUR_HOURS = 6;
  * latest body) does not fit, e.g. when the body should list every occurrence.
  */
 export function notifyRecurring(app: App, cause: string, input: NotifyInput, opts: { hours?: number; again?: (r: { times: number; since: string }) => { title?: string; body?: string } } = {}) {
-  const userId = input.userId ?? "owner";
+  const userId = notificationRecipient(input.userId);
   const windowMs = (opts.hours ?? RECUR_HOURS) * 3600_000;
   const prior = recurringOf(app, cause, userId, opts.hours);
   if (!prior) return notify(app, { ...input, cause });

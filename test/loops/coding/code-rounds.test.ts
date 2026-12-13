@@ -30,7 +30,7 @@ describe("a delegation driven by tasks", () => {
       run(app.db, "update runs set status = 'running' where id = ?", r.id);
       const sync = addTask(app, r.id, { title: "同步远端最新代码", kind: "build" }, "coder");
       const scope = addTask(app, r.id, { title: "存量订单怎么算", kind: "build", state: "owner", question: "存量订单按哪个口径？", options: ["旧口径", "新口径"] }, "coder");
-      const coder: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
+      const coder: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
       const block = async () => {
         updateTask(app, r.id, sync.seq, { state: "coding", coderRun: r.id });
         return callTool(coder, "report_task", { task: `T${sync.seq}`, kind: "blocked", reason: "Git 目录只读，fetch 写不了 FETCH_HEAD" });
@@ -98,7 +98,7 @@ describe("a delegation driven by tasks", () => {
       const test = addTask(app, r.id, { title: "旧测试断言离页后仍发请求", kind: "fix" }, "coder");
       const scope = addTask(app, r.id, { title: "存量订单怎么算", kind: "build" }, "coder");
       for (const x of [test, scope]) updateTask(app, r.id, x.seq, { state: "coding", coderRun: r.id });
-      const coder: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
+      const coder: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
       const cards = () => listAsks(app, { status: "pending" }).filter((a) => a.handler === "code-task");
       const wakes = () => all<{ id: string }>(app.db, "select id from runs where kind = 'ask' and json_extract(input, '$.handoff.kind') = 'code-tasks'");
       const options = ["按新行为改写这个用例", "删掉这个用例"];
@@ -149,7 +149,7 @@ describe("a delegation driven by tasks", () => {
       run(app.db, "update runs set status = 'running' where id = ?", r.id);
       const x = addTask(app, r.id, { title: "存量订单怎么算", kind: "build" }, "coder");
       updateTask(app, r.id, x.seq, { state: "coding", coderRun: r.id });
-      const coder: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
+      const coder: ToolContext = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
       expect((await callTool(coder, "report_task", { task: `T${x.seq}`, kind: "owner", reason: "需求没写", question: "存量订单按哪个口径？", options: ["旧口径", "新口径"] })).text).toContain("交给本人");
       expect(listTasks(app, r.id)[0]).toMatchObject({ state: "owner", question: "存量订单按哪个口径？", options: ["旧口径", "新口径"] });
       // review-lead's question too.

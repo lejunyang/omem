@@ -35,6 +35,8 @@ describe("assistants: each bot is someone's", () => {
     await expect(updateAssistant(app, wang, "wang-helper", { dailyRuns: 100 })).rejects.toThrow(/主人设置/);
     expect(await updateAssistant(app, wang, "wang-helper", { description: "改周报和邮件" })).toMatchObject({ description: "改周报和邮件" });
     expect(await updateAssistant(app, "owner", "wang-helper", { dailyRuns: 1 })).toMatchObject({ dailyRuns: 1 });
+    await expect(updateAssistant(app, "owner", "wang-helper", { ownerOpenId: "ou_other" })).rejects.toThrow(/只有助手的主人/);
+    expect(await updateAssistant(app, wang, "wang-helper", { ownerOpenId: "ou_new" })).toMatchObject({ ownerOpenId: "ou_new" });
     expect(() => removeAssistant(app, wang, "oncall")).toThrow(/只能管理自己的助手/);
     removeAssistant(app, wang, "wang-helper");
     expect(app.config.lark.bots.map((b) => b.id)).toEqual(["oncall"]);

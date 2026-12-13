@@ -30,7 +30,7 @@ export async function evaluateAsks(app: App) {
   async function evaluate() {
     const rows: ResultRow[] = [];
     for (const q of cases) {
-      const hits = await search(app, q.query, { types: ["page", "memory"], limit: 10 });
+      const hits = await search(app, q.query, { userId: "owner", types: ["page", "memory"], limit: 10 });
       const rank = hits.findIndex(h => h.id === targets.get(q.relevant)) + 1;
       rows.push({ ...q, rank, ndcg: rank ? 1 / Math.log2(rank + 1) : 0, reciprocalRank: rank ? 1 / rank : 0,
         hits: hits.map(h => ({ id: h.id, score: h.score, matchedAsk: h.matchedAsk })) });

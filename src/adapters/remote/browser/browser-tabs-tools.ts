@@ -14,7 +14,7 @@ const denied = "本人没有允许助手查看全部标签页，可以请本人�
 
 type Overview = { browser: string; snapshot: TabSnapshot };
 function target(ctx: ToolContext, browser?: string) {
-  if ((ctx.userId ?? OWNER) !== OWNER || (ctx.larkUserId && ctx.larkUserId !== OWNER)) return "只有本人的运行可以查看或提议整理全部标签页";
+  if (ctx.userId !== OWNER || (ctx.larkUserId && ctx.larkUserId !== OWNER)) return "只有本人的运行可以查看或提议整理全部标签页";
   if (!ctx.runId) return "请在本人的助手对话里整理标签页";
   const bridge = browserBridge(ctx.app);
   const browsers = bridge.list();

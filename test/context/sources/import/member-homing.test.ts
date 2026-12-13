@@ -46,7 +46,7 @@ const archivist = (app: ReturnType<typeof testApp>, sourceId: string): ToolConte
   // Nothing asked for 整理 here: the 归属判断 run takes what waits (the member's 整理 judges it otherwise, test/context/sources/import/ingest-homing.test.ts).
   adoptPending(app, 0);
   const r = listRuns(app, { kind: "archive" }).find((x) => (x.input.sourceIds as string[]).includes(sourceId))!;
-  return { app, runId: r.id, spaceId: r.spaceId!, spaces: null, tools: null, actor: "agent", role: "archivist" };
+  return { userId: "owner", app, runId: r.id, spaceId: r.spaceId!, spaces: null, tools: null, actor: "agent", role: "archivist" };
 };
 const classify = (app: ReturnType<typeof testApp>, id: string, space: string) =>
   callTool(archivist(app, id), "classify_source", { source_id: id, hash: getSource(app, id).hash, space, reason: "讲的是项目 A 的对账口径", verdict: space.startsWith("personal") ? "personal" : "business" });

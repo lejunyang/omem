@@ -23,7 +23,7 @@ describe("a 关注's meeting: what the listening agent noted, end to end", async
   });
 
   it("goes into the 关注's conversation, unless the window stayed quiet", async () => {
-    const c = saveContext(app, { kind: "place", name: "值班群", chats: ["oc_team"], knobs: { reply: "none" } });
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_team"], knobs: { reply: "none" } });
     saveAgentSpec(app, { name: "listener-say", description: "旁听", prompt: "旁听", status: "active", agent: "say" }, "user");
     saveAgentSpec(app, { name: "listener-quiet", description: "旁听", prompt: "旁听", status: "active", agent: "quiet" }, "user");
     const window = (spec: string) =>

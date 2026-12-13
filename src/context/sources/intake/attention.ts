@@ -6,6 +6,7 @@ import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archi
 import { hashOf, passageOf, quoteOf, locate } from "../links/anchor.ts";
 import { catalog, catalogSourceChanged, nodePath, ROW_SQL, sourcesUnder, type Catalog, type CatalogRow } from "../catalog.ts";
 import { timed } from "../../../kernel/base/diagnostics/loop-monitor.ts";
+import { spacePredicate } from "../../../kernel/identity/permissions.ts";
 import type { UpsertInput } from "../store.ts";
 
 /**
@@ -379,13 +380,14 @@ export function applyAttentionRules(app: App, id: string, input: Pick<UpsertInpu
 }
 
 /** Apply the rules to material already stored (sources nobody chose a level for). */
-export function applyAttentionRulesToExisting(app: App, space?: string) {
+export function applyAttentionRulesToExisting(app: App, spaces: string[] | null) {
+  const within = spacePredicate(spaces);
   const rules = listAttentionRules(app);
   let changed = 0;
   const rows = all<{ id: string; kind: string; title: string; uri: string; text: string; meta: string; attention: string | null }>(
     app.db,
-    `select id, kind, title, uri, text, meta, attention from sources where deleted_at is null and kind not in ('code','conversation','activity','work') and (attention_by is null or attention_by = 'rule') ${space ? "and space_id = ?" : ""}`,
-    ...(space ? [space] : []),
+    `select id, kind, title, uri, text, meta, attention from sources where deleted_at is null and kind not in ('code','conversation','activity','work') and (attention_by is null or attention_by = 'rule') and ${within.sql}`,
+    ...within.params,
   );
   tx(app.db, () => {
     for (const s of rows) {

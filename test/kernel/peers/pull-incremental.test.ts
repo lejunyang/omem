@@ -48,7 +48,7 @@ describe("the snapshot a pull takes", async () => {
   run(B.db, "update sources set uri = (select uri from sources where id = ?) where id = ?", mine.id, mine.id);
   const travelUri = one<{ uri: string }>(A.db, "select uri from sources where id = ?", travel.id)!.uri;
   run(B.db, "update sources set uri = ? where id = ?", travelUri, mine.id);
-  await addPeer(B, invite(A, { url: A.baseUrl! }).code);
+  await addPeer(B, invite(A, { userId: "owner", url: A.baseUrl! }).code);
 
   const open = (dir: string) => new DatabaseSync(join(dir, "omem.db"), { readOnly: true });
   let takenAt = "";

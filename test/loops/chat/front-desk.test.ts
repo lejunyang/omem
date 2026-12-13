@@ -44,7 +44,7 @@ describe("front desk during a live ask", async () => {
   const age = (id: string) => run(app.db, "update runs set started_at=? where id=?", new Date(Date.now() - FRONT_AFTER_MS).toISOString(), id);
   const channel = (key: string) => ({ channel: "front-test", chatId: key, mergeMs: 0 });
   const held = async (key: string, old = true) => {
-    const first = await receive(app, { ...channel(key), text: `查清项目 A 的退款差异 @hold ${key}` });
+    const first = await receive(app, { userId: "owner", ...channel(key), text: `查清项目 A 的退款差异 @hold ${key}` });
     await ready(key);
     if (old) age(first.runId!);
     return { id: first.runId!, thread: first.thread.id, messageId: first.messageId!, unlock: () => release(key) };
@@ -54,7 +54,7 @@ describe("front desk during a live ask", async () => {
   it("steers a short turn exactly as before", async () => {
     const work = await held("short", false);
     try {
-      const extra = await receive(app, { ...channel("short"), text: "只查退款" });
+      const extra = await receive(app, { userId: "owner", ...channel("short"), text: "只查退款" });
       expect(getRun(app, extra.runId!).kind).toBe("ask");
       expect((await waitForRun(app, extra.runId!)).output.steeredInto).toBe(work.id);
       expect(listRuns(app, { kind: "front" })).toHaveLength(0);
@@ -64,7 +64,7 @@ describe("front desk during a live ask", async () => {
   it("answers in a separate lane, and the next main prompt gets that Q&A once", async () => {
     const work = await held("context");
     try {
-      const front = await ask(app, { conversationId: work.thread, text: "退款进展怎样？" });
+      const front = await ask(app, { userId: "owner", conversationId: work.thread, text: "退款进展怎样？" });
       const done = await waitForRun(app, front.runId!);
       expect(done).toMatchObject({ kind: "front", lane: `front:${work.thread}`, status: "done", output: { answer: FRONT_ANSWER } });
       expect(getRun(app, work.id)).toMatchObject({ status: "running", output: {} });
@@ -79,7 +79,7 @@ describe("front desk during a live ask", async () => {
     expect(JSON.parse(String(original.output.answer))).toMatchObject({ turn: 1 });
     expect(original.output.steered).toBeUndefined();
     for (const next of ["把账单编号也列一下", "按金额排序"]) {
-      const follow = await ask(app, { conversationId: work.thread, text: next });
+      const follow = await ask(app, { userId: "owner", conversationId: work.thread, text: next });
       expect((await waitForRun(app, follow.runId!)).status).toBe("done");
       const prompt = prompts().findLast(p => p.includes(`msg:${follow.messageId}`))!;
       const counts = (text: string) => prompt.split(text).length - 1;
@@ -119,12 +119,12 @@ describe("front desk during a live ask", async () => {
       expect(snapshot).not.toContain("勿带入的工具输出");
       expect(snapshot.match(/search：完成/g)).toHaveLength(1);
       expect(snapshot.length).toBeLessThanOrEqual(6000);
-      const front = await receive(app, { ...channel("tree"), text: "查细一点 @front-read" });
+      const front = await receive(app, { userId: "owner", ...channel("tree"), text: "查细一点 @front-read" });
       const result = await waitForRun(app, front.runId!);
       expect(String(result.output.answer)).toContain("已经找到待核对的三笔");
       expect(String(result.output.answer)).toContain(grandchild.id);
       expect(String(result.output.answer)).not.toContain("勿带入的工具输出");
-      const board = await receive(app, { ...channel("tree"), text: "看任务树 @front-work" });
+      const board = await receive(app, { userId: "owner", ...channel("tree"), text: "看任务树 @front-work" });
       expect(String((await waitForRun(app, board.runId!)).output.answer)).toContain(grandchild.id);
       const called = JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!);
       expect(called.tools.filter((t: string) => !t.startsWith("omem_"))).toEqual(expect.arrayContaining(["pass_to_turn", "stop_turn", "work_status"]));
@@ -140,7 +140,7 @@ describe("front desk during a live ask", async () => {
   it("passes a supplement once and leaves the original final answer intact", async () => {
     const work = await held("pass");
     try {
-      const front = await receive(app, { ...channel("pass"), text: "加上退款渠道 @front-pass" });
+      const front = await receive(app, { userId: "owner", ...channel("pass"), text: "加上退款渠道 @front-pass" });
       const done = await waitForRun(app, front.runId!);
       const target = getRun(app, String(done.output.passedTo));
       expect(target).toMatchObject({ kind: "ask", lane: work.thread, status: "cancelled",
@@ -154,7 +154,7 @@ describe("front desk during a live ask", async () => {
   it("lets the original turn collect a waiting transfer at its next omem tool", async () => {
     const work = await held("next-tool");
     try {
-      const front = await receive(app, { ...channel("next-tool"), text: "只核对项目 A 的退款 @front-pass" });
+      const front = await receive(app, { userId: "owner", ...channel("next-tool"), text: "只核对项目 A 的退款 @front-pass" });
       const done = await waitForRun(app, front.runId!);
       const next = String(done.output.passedTo);
       expect(getRun(app, next).status).toBe("queued");
@@ -174,7 +174,7 @@ describe("front desk during a live ask", async () => {
     const sent: { text: string; meta: Record<string, unknown> }[] = [];
     const undo = registerThreadSender("front-test", async (_t, text, meta) => { sent.push({ text, meta }); });
     try {
-      const front = await receive(app, { ...channel(key), text: `再查明细 ${script}`, externalMessageId: "external-supplement" });
+      const front = await receive(app, { userId: "owner", ...channel(key), text: `再查明细 ${script}`, externalMessageId: "external-supplement" });
       const done = await waitForRun(app, front.runId!);
       const next = getRun(app, String(done.output.passedTo));
       expect(String(done.output.answer)).toContain("等它接走");
@@ -195,13 +195,13 @@ describe("front desk during a live ask", async () => {
     const child = createRun(app, { userId: runUser(app, work.id), kind: "agent", title: "独立核对", parentId: work.id, notBefore: future });
     const next = createRun(app, { userId: "owner", kind: "ask", title: "后续任务", lane: work.thread, notBefore: future });
     try {
-      const front = await receive(app, { ...channel("stop"), text: "停止正在处理的这一轮 @front-stop" });
+      const front = await receive(app, { userId: "owner", ...channel("stop"), text: "停止正在处理的这一轮 @front-stop" });
       const done = await waitForRun(app, front.runId!);
       expect(done.output.answer).toContain("已要求停止");
       work.unlock();
       expect((await waitForRun(app, work.id)).status).toBe("cancelled");
       for (const r of [child, next]) expect(getRun(app, r.id).status).toBe("queued");
-      const denied = await callTool({ app, runId: done.id, spaceId: "personal", spaces: null, tools: new Set(["pass_to_turn"]), actor: "agent" }, "pass_to_turn", {});
+      const denied = await callTool({ userId: "owner", app, runId: done.id, spaceId: "personal", spaces: null, tools: new Set(["pass_to_turn"]), actor: "agent" }, "pass_to_turn", {});
       expect(denied.isError).toBe(true);
     } finally { work.unlock(); cancelRun(app, child.id); cancelRun(app, next.id); }
   });
@@ -209,10 +209,10 @@ describe("front desk during a live ask", async () => {
   it("merges a queued front burst and follows handedTo when the work finishes first", async () => {
     const work = await held("race");
     let id = "";
-    const first = answerFromChannel(app, { ...channel("race"), mergeMs: 60_000, text: "第一条补充" }, { onStart: runId => { id ||= runId; } });
+    const first = answerFromChannel(app, { userId: "owner", ...channel("race"), mergeMs: 60_000, text: "第一条补充" }, { onStart: runId => { id ||= runId; } });
     try {
       await vi.waitFor(() => expect(id).not.toBe(""));
-      const second = await receive(app, { ...channel("race"), mergeMs: 60_000, text: "第二条补充" });
+      const second = await receive(app, { userId: "owner", ...channel("race"), mergeMs: 60_000, text: "第二条补充" });
       expect(second).toMatchObject({ runId: id, merged: false });
       expect((await server.inject(`/api/conversations/${work.thread}`)).json().front).toEqual([{ runId: id, startedAt: null, status: "queued" }]);
       work.unlock(); await waitForRun(app, work.id);
@@ -242,11 +242,11 @@ describe("front desk during a live ask", async () => {
     const runs: string[] = [];
     try {
       for (const extra of [{ asker: "小林" }, { fromAsk: true }, { meta: { submission: true } }, { speaker: "小林" }]) {
-        const r = await receive(app, { conversationId: thread.id, text: "新增补充", mergeMs: 60_000, ...extra });
+        const r = await receive(app, { userId: "owner", conversationId: thread.id, text: "新增补充", mergeMs: 60_000, ...extra });
         runs.push(r.runId!);
         expect(getRun(app, r.runId!).kind).toBe("ask");
       }
-      const watched = await receive(app, { conversationId: listen.id, text: "关注范围", mergeMs: 60_000 });
+      const watched = await receive(app, { userId: "owner", conversationId: listen.id, text: "关注范围", mergeMs: 60_000 });
       runs.push(watched.runId!);
       expect(getRun(app, watched.runId!).kind).toBe("ask");
     } finally {
@@ -268,15 +268,15 @@ describe("front desk during a live ask", async () => {
     const answer = markRunning(busy.id, { answer: true });
     const runs: string[] = [];
     try {
-      const plain = await receive(app, { conversationId: quiet.id, text: "进展怎样？", mergeMs: 60_000 });
+      const plain = await receive(app, { userId: "owner", conversationId: quiet.id, text: "进展怎样？", mergeMs: 60_000 });
       runs.push(plain.runId!);
       expect(getRun(app, plain.runId!)).toMatchObject({ kind: "front", input: { workingRunIds: [wake] } });
-      const named = await receive(app, { conversationId: quiet.id, text: "/fake 换它查一下退款", mergeMs: 60_000 });
+      const named = await receive(app, { userId: "owner", conversationId: quiet.id, text: "/fake 换它查一下退款", mergeMs: 60_000 });
       runs.push(named.runId!);
       expect(named.runId).not.toBe(plain.runId);
       expect(getRun(app, named.runId!)).toMatchObject({ kind: "front", input: { workingRunIds: [wake], turnAi: { profile: "fake" } } });
       // Someone waits on the turn under way: a message naming an AI queues its own turn as before.
-      const own = await receive(app, { conversationId: busy.id, text: "/fake 换它查一下退款", mergeMs: 60_000 });
+      const own = await receive(app, { userId: "owner", conversationId: busy.id, text: "/fake 换它查一下退款", mergeMs: 60_000 });
       runs.push(own.runId!);
       expect(getRun(app, own.runId!)).toMatchObject({ kind: "ask", lane: busy.id, input: { answer: true, turnAi: { profile: "fake" } } });
     } finally {
@@ -297,7 +297,7 @@ describe("front desk during a live ask", async () => {
     const space = createSpace(app, { id: `front-${key}`, name: "项目 A" });
     const member = createUser(app, { id: `member-${key}`, name: "小王" });
     addMember(app, space.id, member.id, "editor");
-    const first = (text: string) => receive(app, { ...channel(key), spaceId: space.id, text });
+    const first = (text: string) => receive(app, { userId: "owner", ...channel(key), spaceId: space.id, text });
     const byMember = (text: string) => receive(app, { ...channel(key), spaceId: space.id, text, userId: member.id });
     return { space, member, first, byMember };
   }
@@ -383,7 +383,7 @@ describe("front desk during a live ask", async () => {
   it("gives no way to split off a follow-up to one's own turn", async () => {
     const work = await held("own-follow");
     try {
-      const r = await receive(app, { ...channel("own-follow"), text: "你看看最近的需求呢 @front-pass" });
+      const r = await receive(app, { userId: "owner", ...channel("own-follow"), text: "你看看最近的需求呢 @front-pass" });
       expect((await waitForRun(app, r.runId!)).output.passedTarget).toBe(work.id);
       const called = JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!);
       expect(called.tools).toContain("pass_to_turn");
@@ -394,7 +394,7 @@ describe("front desk during a live ask", async () => {
   it("keeps askers distinct and gives them the restricted front tools", async () => {
     const work = await held("asker", false);
     try {
-      const r = await receive(app, { ...channel("asker"), asker: "小林", askerId: "ou_colleague", larkSenderId: "ou_colleague", text: "问眼下进展 @front-stop" });
+      const r = await receive(app, { userId: "owner", ...channel("asker"), asker: "小林", askerId: "ou_colleague", larkSenderId: "ou_colleague", text: "问眼下进展 @front-stop" });
       const done = await waitForRun(app, r.runId!);
       expect(done).toMatchObject({ kind: "front", output: { answer: expect.stringContaining("只有这轮的发起人或主人") } });
       const called = JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!);
@@ -407,16 +407,16 @@ describe("front desk during a live ask", async () => {
 
   it("lends the owner's login to a colleague's turn on the owner's own message, and offers the tool to nobody else", async () => {
     const colleague = { asker: "小林", askerId: "ou_colleague", larkSenderId: "ou_colleague" };
-    const first = await receive(app, { ...channel("lend"), ...colleague, text: "查清项目 A 的退款差异 @hold lend" });
+    const first = await receive(app, { userId: "owner", ...channel("lend"), ...colleague, text: "查清项目 A 的退款差异 @hold lend" });
     await ready("lend");
     age(first.runId!);
     const lastCall = () => JSON.parse(readFileSync(toolsLog, "utf8").trim().split("\n").at(-1)!) as { name: string; answer: string; tools: string[] };
     try {
-      const theirs = await receive(app, { ...channel("lend"), ...colleague, text: "用他的权限查吧 @front-login" });
+      const theirs = await receive(app, { userId: "owner", ...channel("lend"), ...colleague, text: "用他的权限查吧 @front-login" });
       await waitForRun(app, theirs.runId!);
       expect(lastCall().tools).not.toContain("use_owner_login");
       expect(getRun(app, first.runId!).output.ownerLogin).toBeUndefined();
-      const mine = await receive(app, { ...channel("lend"), text: "换我的权限，别一条条申请了 @front-login" });
+      const mine = await receive(app, { userId: "owner", ...channel("lend"), text: "换我的权限，别一条条申请了 @front-login" });
       expect((await waitForRun(app, mine.runId!)).output.answer).toContain("已放行");
       expect(lastCall()).toMatchObject({ name: "use_owner_login", tools: expect.arrayContaining(["use_owner_login"]) });
       expect(getRun(app, first.runId!).output.ownerLogin).toMatchObject({ frontRunId: mine.runId });
@@ -498,7 +498,7 @@ describe("front desk during a live ask", async () => {
       const start = await b("小王前台第一问");
       expect((await b("小王前台第二问")).runId).toBe(start.runId);
       age(work.runId!);
-      const a = await receive(app, { ...channel("pair"), text: "本人前台问", mergeMs: 60_000 });
+      const a = await receive(app, { userId: "owner", ...channel("pair"), text: "本人前台问", mergeMs: 60_000 });
       expect(a.runId).not.toBe(start.runId);
       expect(getRun(app, a.runId!).lane).toBe(getRun(app, start.runId!).lane);
       for (const r of [start, a]) updateQueuedRun(app, r.runId!, { notBefore: new Date().toISOString() });
@@ -555,7 +555,7 @@ describe("front desk during a live ask", async () => {
       }, delete: async () => ({ code: 0 }) } },
     });
     const address = { channel: "lark", chatId: `oc_${key}`, isGroup: true, ...(nested ? { topicId: "omt_original" } : {}), mergeMs: 0 };
-    const first = await receive(app, { ...address, externalMessageId: `om_work_${key}`, text: `原来的工作 @hold ${key}` });
+    const first = await receive(app, { userId: "owner", ...address, externalMessageId: `om_work_${key}`, text: `原来的工作 @hold ${key}` });
     await ready(key);
     age(first.runId!);
     startedByOther(first.runId!);
@@ -563,7 +563,7 @@ describe("front desk during a live ask", async () => {
     const movedKey = `${key}-other`;
     let movedRunId: string | undefined;
     try {
-      const answer = answerFromChannel(app, { ...address, externalMessageId: `om_new_${key}`, larkSenderId: "ou_owner", text: `另一件事原话 @front-split @hold ${movedKey}` }, { onStart: id => { before.push(id); } });
+      const answer = answerFromChannel(app, { userId: "owner", ...address, externalMessageId: `om_new_${key}`, larkSenderId: "ou_owner", text: `另一件事原话 @front-split @hold ${movedKey}` }, { onStart: id => { before.push(id); } });
       // Original channel waiter returns without waiting for the new work (below it's still held).
       expect(await answer).toBeNull();
       expect(before).toHaveLength(1);
@@ -593,7 +593,7 @@ describe("front desk during a live ask", async () => {
       release(key);
       await waitForRun(app, first.runId!);
       setChatSettings(app, address.channel, address.chatId, { mode: "chat" });
-      const follow = await receive(app, { ...address, topicId: "omt_split", externalMessageId: `om_continue_${key}`, text: "接着核对" });
+      const follow = await receive(app, { userId: "owner", ...address, topicId: "omt_split", externalMessageId: `om_continue_${key}`, text: "接着核对" });
       expect(follow.thread.id).toBe(next.id);
       await waitForRun(app, follow.runId!);
     } finally {
@@ -608,7 +608,7 @@ describe("front desk during a live ask", async () => {
     const work = await held("web-split");
     startedByOther(work.id);
     try {
-      const r = await ask(app, { conversationId: work.thread, text: "新账单相关 @front-split" });
+      const r = await ask(app, { userId: "owner", conversationId: work.thread, text: "新账单相关 @front-split" });
       const outcome = await waitForAnswerRun(app, r.runId!);
       expect(outcome.id).toBe(r.runId);
       const moved = outcome.output.movedTo as { conversationId: string; runId: string };
@@ -634,11 +634,11 @@ describe("front desk during a live ask", async () => {
     const { r, close, inb } = runningRule("oc_rules", "omt_refund");
     try {
       for (const changes of [{ chatId: "oc_other" }, { topicId: "omt_other" }, { addressedToBot: false }]) {
-        const outside = await receive(app, { ...inb, ...changes, text: "这里无对应规则", mergeMs: 60_000 });
+        const outside = await receive(app, { userId: "owner", ...inb, ...changes, text: "这里无对应规则", mergeMs: 60_000 });
         expect(getRun(app, outside.runId!).kind).toBe("ask");
         cancelRun(app, outside.runId!);
       }
-      const front = await receive(app, { ...inb, text: "再核对这一笔 @front-pass", externalMessageId: "om_rule_add" });
+      const front = await receive(app, { userId: "owner", ...inb, text: "再核对这一笔 @front-pass", externalMessageId: "om_rule_add" });
       const res = await waitForRun(app, front.runId!);
       expect(res).toMatchObject({ kind: "front", input: { workingRunIds: [r.id] } });
       const prompt = prompts().findLast(p => p.includes(`msg:${front.messageId}`))!;
@@ -683,15 +683,15 @@ describe("front desk during a live ask", async () => {
       const memberPrompt = prompts().findLast(p => p.includes(`msg:${denied.messageId}`))!;
       expect(memberPrompt).toContain("群里公开的差异");
       for (const hidden of ["规则的私有标题", "规则的私有任务", "触发摘要：记录有差异", "退款规则"]) expect(memberPrompt).not.toContain(hidden);
-      const declined = await receive(app, { ...inb, text: "试着转交 @front-pass" });
+      const declined = await receive(app, { userId: "owner", ...inb, text: "试着转交 @front-pass" });
       expect((await waitForRun(app, declined.runId!)).output.answer).toContain("规则不接收追加事件");
       const hops: string[] = [];
-      const answer = await answerFromChannel(app, { ...inb, text: "和规则无关 @front-hand" }, { onStart: id => { hops.push(id); } });
+      const answer = await answerFromChannel(app, { userId: "owner", ...inb, text: "和规则无关 @front-hand" }, { onStart: id => { hops.push(id); } });
       expect(JSON.parse(answer!).msgs).toEqual(["和规则无关 @front-hand"]);
       expect(hops).toHaveLength(2);
       expect(getRun(app, hops[0]).output.handedTo).toBe(hops[1]);
       expect(getRun(app, hops[1])).toMatchObject({ kind: "ask", lane: declined.thread.id });
-      const stopped = await receive(app, { ...inb, text: "停止规则 @front-stop" });
+      const stopped = await receive(app, { userId: "owner", ...inb, text: "停止规则 @front-stop" });
       expect((await waitForRun(app, stopped.runId!)).output.answer).toContain("已要求停止");
       expect(controller.signal.aborted).toBe(true);
     } finally { remove(); close(); }
@@ -699,14 +699,14 @@ describe("front desk during a live ask", async () => {
 
   it("requires the target when a rule and an ask are both running in the same scope", async () => {
     const { r, close, inb } = runningRule("oc_two", "omt_two");
-    const ask = await receive(app, { ...inb, addressedToBot: false, text: "主助手另一个工作 @hold two" });
+    const ask = await receive(app, { userId: "owner", ...inb, addressedToBot: false, text: "主助手另一个工作 @hold two" });
     await ready("two");
     try {
-      const choose = await receive(app, { ...inb, text: "未选目标 @front-pass" });
+      const choose = await receive(app, { userId: "owner", ...inb, text: "未选目标 @front-pass" });
       const result = await waitForRun(app, choose.runId!);
       expect(result.input.workingRunIds).toEqual([ask.runId, r.id]);
       expect(result.output.answer).toContain("请用 run_id 指定");
-      const pass = await receive(app, { ...inb, text: `补充给规则 @front-pass @target ${r.id}` });
+      const pass = await receive(app, { userId: "owner", ...inb, text: `补充给规则 @front-pass @target ${r.id}` });
       const done = await waitForRun(app, pass.runId!);
       expect(done.output.passedTarget).toBe(r.id);
       expect(takeSteering(app, r.id)).toContain("补充给规则");

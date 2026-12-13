@@ -3,7 +3,6 @@ import { z } from "zod";
 import { addRunEvent } from "../agent/run/runs.ts";
 import { HttpError } from "../../core/util.ts";
 import { createHash } from "node:crypto";
-import { OWNER } from "../../core/users.ts";
 
 export function registerImageTools() {
   def({
@@ -57,7 +56,7 @@ export function registerImageTools() {
       const { createHash } = await import("node:crypto");
       const { attachBytes } = await import("../agent/run/artifacts.ts");
       const art = await attachBytes(ctx.app, ctx.runId, png, `qr-${createHash("sha256").update(a.text).digest("hex").slice(0, 10)}.png`, {
-        source: "agent", by: ctx.userId ?? OWNER, caption: a.caption || `二维码：${a.text.length > 80 ? `${a.text.slice(0, 80)}…` : a.text}`,
+        source: "agent", by: ctx.userId, caption: a.caption || `二维码：${a.text.length > 80 ? `${a.text.slice(0, 80)}…` : a.text}`,
       });
       return [
         `二维码已存成产物 ${art.id}（版本 ${qr.version}，${qr.size}×${qr.size} 模块，纠错 ${qr.level}，${bytes} 字节）。`,

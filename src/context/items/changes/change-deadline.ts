@@ -38,7 +38,10 @@ export function decidedDeadline(app: App, c: Deadline, runId?: string) {
   const before = item.dueAt ? Date.parse(item.dueAt) : NaN, after = c.due ? Date.parse(c.due) : NaN;
   const urgent = Number.isFinite(before) && Number.isFinite(after) && after < before && after - Date.now() < SOON_MS;
   // Cited after the sentence it supports, by who said it where (the card names an unnamed one the same way).
-  const cited = refs.slice(0, 3).map((ref) => `[${refName(app, ref)}](${ref})`).join(" ");
+  const cited = refs.slice(0, 3).flatMap(ref => {
+    const label = refName(app, ref, item.userId);
+    return label ? [`[${label}](${ref})`] : [];
+  }).join(" ");
   const body = `${c.summary}${cited ? ` ${cited}` : ""}\n\n截止时间：${item.dueAt ?? "未定"} → ${c.due ?? "未定"}`;
   notifyChange(app, {
     userId: item.userId, title, body, entity: "item", entityId: item.id, sourceRefs: refs, runId, link: `#/items/${item.id}`, ...(previous ? { replaces: previous.id } : {}),

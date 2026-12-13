@@ -177,7 +177,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     run(app.db, "delete from kv where key = 'heartbeat_at'");
     const hb = await waitForRun(app, createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" }).id);
     expect(hb.status).toBe("done");
-    const r = await ask(app, { text: "这周我该先做什么？" });
+    const r = await ask(app, { userId: "owner", text: "这周我该先做什么？" });
     await waitForRun(app, r.runId!);
     const log = readFileSync(prompts, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string);
     expect(log.find((p) => p.includes("关注/等待中的事项"))).toContain("本人近况（本人这几周在推进的事");
@@ -190,7 +190,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     const spaces = guestSpaces(app, "personal");
     expect(spaces).not.toContain("personal");
-    const ctx: ToolContext = { app, runId: null, spaceId: "project-a", spaces: ["project-a"], tools: new Set(["read_page", "list_pages"]), actor: "agent" };
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "project-a", spaces: ["project-a"], tools: new Set(["read_page", "list_pages"]), actor: "agent" };
     const r = await callTool(ctx, "read_page", { space: "personal", page: "people/小王-wang" });
     expect(r.isError).toBe(true);
     expect((await callTool(ctx, "list_pages", { space: "personal" })).isError).toBe(true);

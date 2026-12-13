@@ -5,7 +5,9 @@ import { reactionEventsQuiet } from "../cards/lark-feedback.ts";
 import { DOC_SCOPES } from "../docs/lark-doc-events.ts";
 import { DOUBAO_REQUIRED, DOUBAO_SCOPES } from "../../../backends/doubao/doubao-scopes.ts";
 import { doubaoTokenSource } from "../../../backends/doubao/doubao-auth.ts";
-import { OWNER } from "../../../../core/users.ts";
+import { HttpError } from "../../../../core/util.ts";
+import { decisionMakers } from "../../../../kernel/identity/decisions.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { checkLarkApp, larkAppSecret, larkEventLink, larkScopeLink, LARK_BOT_ADDONS, LARK_BOT_CALLBACKS, LARK_BOT_EVENTS, registerLarkBot, saveLarkSecret, type LarkCheck } from "../lark-setup.ts";
 
 /**
@@ -60,12 +62,17 @@ function botApps(app: App) {
 
 const norm = (s: string) => s.trim().toLowerCase();
 
+function missingEvents(subscribed: string[] | null | undefined) {
+  if (!subscribed) return [];
+  const have = new Set(subscribed.map(norm));
+  return LARK_BOT_EVENTS.filter(e => !have.has(norm(e.name)));
+}
+
 /** One app's check result into what the settings page shows. Pure (tests feed it a fake check). */
 export function summarizeCheck(app: App, ref: string, appId: string, check: LarkCheck): BotCheck {
   const scopesMissing = check.scopesUnknown ? [] : check.missingScopes;
   // The app info does not always list its events; the version online does (what Feishu delivers anyway).
   const subscribed = check.events ?? check.publishedEvents ?? null;
-  const have = new Set((subscribed ?? []).map(norm));
   const published = check.events && check.publishedEvents ? new Set(check.publishedEvents.map(norm)) : null;
   const cbHave = new Set((check.callbacks ?? []).map(norm));
   return {
@@ -76,7 +83,7 @@ export function summarizeCheck(app: App, ref: string, appId: string, check: Lark
     scopes: { missing: scopesMissing, unknown: !!check.scopesUnknown, link: scopesMissing.length ? larkScopeLink(appId, scopesMissing) : check.scopesUnknown ? larkScopeLink(appId, LARK_BOT_ADDONS.scopes.tenant) : null },
     events: {
       subscribed,
-      missing: subscribed ? LARK_BOT_EVENTS.filter((e) => !have.has(norm(e.name))) : [],
+      missing: missingEvents(subscribed),
       unpublished: subscribed && published ? subscribed.filter((e) => !published.has(norm(e))) : [],
       mode: check.eventMode ?? null,
       link: larkEventLink(appId),
@@ -102,7 +109,7 @@ function doubaoScopes(app: App, appId: string, have: Set<string>) {
   const optional = DOUBAO_SCOPES.filter((s) => !DOUBAO_REQUIRED.includes(s) && !have.has(s));
   return { missing, optional, link: missing.length || optional.length ? larkScopeLink(appId, [...missing, ...optional], undefined, "user") : null,
     // The owner, through this app: `omem doubao auth`, or (the main bot) the account page connection.
-    authorized: !!doubaoTokenSource(app, OWNER, { env: { DOUBAO_APP_ID: appId } }) };
+    authorized: !!doubaoTokenSource(app, hostAccount(app).userId, { env: { DOUBAO_APP_ID: appId } }) };
 }
 
 function docScopes(appId: string, have: Set<string>) {
@@ -150,29 +157,60 @@ export async function checkLarkBots(app: App, request?: typeof fetch): Promise<B
   return out;
 }
 
-/**
- * Update an existing bot app by scan: Feishu's registration flow for this app with omem's scopes,
- * events and callbacks (lark-setup.ts LARK_BOT_ADDONS). Resolves with the QR link at once; when the
- * owner has confirmed, the new secret is saved and a notification says what is still missing.
- */
-export async function updateLarkBotByScan(app: App, ref: string): Promise<{ url: string; expiresInMinutes: number } | { error: string }> {
-  const b = botApps(app).find((x) => x.ref === ref);
-  if (!b) return { error: `没有启用的飞书机器人 ${ref}` };
+/** Resolve the owner from the binding, never from the body of the request. Secrets are
+ * indexed by app id, so an ambiguous binding (even to a disabled bot) cannot be updated. */
+export function scanTarget(app: App, ref: string, userId: string): string | null {
+  const { appId: main, bots } = app.config.lark;
+  const bindings = [{ id: "main", appId: main, enabled: !!main, userId: undefined }, ...bots];
+  const matches = bindings.filter(b => b.id === ref);
+  if (matches.length !== 1 || !matches[0].enabled) return null;
+  const [bot] = matches;
+  const appId = bot.appId;
+  if (!appId || bindings.some(b => b !== bot && b.appId === appId)) return null;
+  const ownerId = bot.userId ?? hostAccount(app).userId;
+  return ownerId === userId && decisionMakers(app, { action: "assistant.bind", ownerId }).includes(userId) ? appId : null;
+}
+
+/** Return the QR link immediately. The user, bot or app can change before the scan completes. */
+export async function updateLarkBotByScan(app: App, ref: string, userId: string): Promise<{ url: string; expiresInMinutes: number } | { error: string }> {
+  const { notify } = await import("../../../../kernel/asks/notify.ts");
+  const appId = scanTarget(app, ref, userId);
+  if (!appId) throw new HttpError(403, "只能更新自己已绑定并启用的机器人");
+  const stillMine = () => scanTarget(app, ref, userId) === appId;
   return await new Promise((resolve) => {
-    registerLarkBot({ appId: b.appId, onQr: (url, expires) => resolve({ url, expiresInMinutes: Math.round(expires / 60) }) })
+    const controller = new AbortController();
+    let issued = false;
+    registerLarkBot({ appId, signal: controller.signal, onQr: (url, expires) => {
+      if (!stillMine()) {
+        resolve({ error: "机器人绑定或账号权限已变化，请刷新后重试" });
+        controller.abort();
+        return;
+      }
+      issued = true;
+      resolve({ url, expiresInMinutes: Math.round(expires / 60) });
+    } })
       .then(async (creds) => {
+        if (!issued || creds.appId !== appId || !stillMine()) throw new Error("机器人绑定或账号权限已变化");
         const before = await checkLarkApp(creds.appId, creds.appSecret).catch(() => null);
+        if (!stillMine()) throw new Error("机器人绑定或账号权限已变化");
         saveLarkSecret(app.home, { ...creds, name: before?.botName });
-        const s = before ? summarizeCheck(app, ref, creds.appId, before) : null;
-        const gaps = s ? [...s.scopes.missing, ...s.events.missing.filter((e) => !e.optional).map((e) => e.name)] : [];
-        const { notify } = await import("../../../../kernel/asks/notify.ts");
+        // An assistant's receipt needs no access to other accounts or the installation's usage.
+        const events = missingEvents(before?.events ?? before?.publishedEvents);
+        const gaps = [...(before?.missingScopes ?? []), ...events.filter(e => !e.optional).map(e => e.name)];
+        const unknown = !before || before.error || before.scopesUnknown;
         notify(app, {
+          userId,
           title: `飞书机器人 ${ref} 的权限和事件已更新`,
-          body: gaps.length ? `仍缺：${gaps.join("、")}（可能在等管理员审批，或要在开发者后台发布新版本）` : "权限和事件订阅已补齐；新订阅在应用发布新版本后生效。",
+          body: gaps.length ? `仍缺：${gaps.join("、")}（可能在等管理员审批，或要在开发者后台发布新版本）`
+            : unknown ? "已保存应用凭据，暂时无法核对权限和事件订阅。" : "权限和事件订阅已补齐。新订阅在应用发布新版本后生效。",
           // Something is still missing: the owner has a step to take. All there: a result to know of.
           urgency: gaps.length ? "normal" : "later",
         });
       })
-      .catch((e) => resolve({ error: (e as Error).message }));
+      .catch(() => {
+        if (!issued) return resolve({ error: "未能生成扫码链接，请稍后重试" });
+        if (decisionMakers(app, { action: "assistant.bind", ownerId: userId }).includes(userId))
+          notify(app, { userId, title: "飞书机器人未能更新", body: "请检查扫码是否过期、助手是否仍归你且已启用，然后重试。" });
+      });
   });
 }

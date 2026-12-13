@@ -1,3 +1,4 @@
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
@@ -230,7 +231,7 @@ function guardedNames(app: App): Set<string> {
 
 // ------------------------------------------------------------------ collecting
 
-export type CollectInput = CaseRange & { by: "owner" | "assistant"; userId?: string; reference?: string; rubric?: string[]; tags?: string[]; replayId?: string; evolutionId?: string; signal?: string };
+export type CollectInput = CaseRange & { by: "owner" | "assistant"; userId: string; reference?: string; rubric?: string[]; tags?: string[]; replayId?: string; evolutionId?: string; signal?: string };
 
 export class CaseAlreadyCollected extends HttpError {
   readonly caseId: string;
@@ -393,16 +394,16 @@ const cleanTags = (tags?: string[]) => [...new Set((tags ?? []).map((t) => t.tri
 
 // ------------------------------------------------------------------ reading and editing
 
-export function getCase(app: App, id: string, userId = "owner"): EvalCase {
+export function getCase(app: App, id: string, userId: string): EvalCase {
   const r = one<Row>(app.db, "select * from eval_cases where id = ? and user_id = ?", id, userId);
   if (!r || r.status === "deleted") throw new HttpError(404, `没有这道评测题：${id}`);
   return toCase(r);
 }
 
-export type CaseFilter = { userId?: string; status?: "active" | "stale" | "retired" | "all"; tag?: string; q?: string; runId?: string; addedBy?: "owner" | "assistant"; limit?: number };
-export function listCases(app: App, f: CaseFilter = {}): EvalCase[] {
+export type CaseFilter = { userId: string; status?: "active" | "stale" | "retired" | "all"; tag?: string; q?: string; runId?: string; addedBy?: "owner" | "assistant"; limit?: number };
+export function listCases(app: App, f: CaseFilter): EvalCase[] {
   const where = ["user_id = ?", "status != 'deleted'"];
-  const params: (string | number)[] = [f.userId ?? "owner"];
+  const params: (string | number)[] = [f.userId];
   if (f.status && f.status !== "all") {
     where.push("status = ?");
     params.push(f.status);
@@ -416,7 +417,7 @@ export function listCases(app: App, f: CaseFilter = {}): EvalCase[] {
     params.push(f.tag);
   }
   if (f.runId) {
-    const userId = f.userId ?? "owner";
+    const userId = f.userId;
     let id = f.runId;
     try { id = resolveCaseRun(app, id, userId).id; } catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }
     where.push("(base_run_id = ? or exists (select 1 from json_each(eval_cases.turns) t where json_extract(t.value, '$.runId') = ?))");
@@ -431,12 +432,12 @@ export function listCases(app: App, f: CaseFilter = {}): EvalCase[] {
 }
 
 /** The cases an evaluation runs when nothing else is said: active ones (stale ones only when pinned). */
-export function defaultSet(app: App, userId = "owner") {
+export function defaultSet(app: App, userId: string) {
   return all<Row>(app.db, "select * from eval_cases where user_id = ? and (status = 'active' or (status = 'stale' and pinned = 1)) order by created_at", userId).map(toCase);
 }
 
 /** `default`, `all`, `tag:<标签>`, or case ids separated by commas. */
-export function resolveSet(app: App, spec: string, userId = "owner"): EvalCase[] {
+export function resolveSet(app: App, spec: string, userId: string): EvalCase[] {
   const s = spec.trim();
   if (!s || s === "default") return defaultSet(app, userId);
   if (s === "all") return listCases(app, { userId, status: "all" }).filter((c) => c.status !== "retired").reverse();
@@ -445,7 +446,7 @@ export function resolveSet(app: App, spec: string, userId = "owner"): EvalCase[]
 }
 
 export type CasePatch = { reference?: string; rubric?: string[]; tags?: string[]; pinned?: boolean; status?: "active" };
-export async function updateCase(app: App, id: string, patch: CasePatch, userId = "owner"): Promise<EvalCase> {
+export async function updateCase(app: App, id: string, patch: CasePatch, userId: string): Promise<EvalCase> {
   const c = getCase(app, id, userId);
   const sets: string[] = [];
   const params: (string | number | null)[] = [];
@@ -496,7 +497,7 @@ async function judgeOriginal(app: App, c: EvalCase): Promise<EvalCase> {
 }
 
 /** Removes a case: its frozen files go, the row stays (as deleted) so earlier results still name it. */
-export function deleteCase(app: App, id: string, userId = "owner") {
+export function deleteCase(app: App, id: string, userId: string) {
   getCase(app, id, userId);
   run(app.db, "update eval_cases set status = 'deleted', updated_at = ? where id = ?", now(), id);
   rmSync(caseDir(app, id), { recursive: true, force: true });
@@ -520,7 +521,7 @@ export function loadFrozen(app: App, id: string): { pack: FrozenPack; tape: Tape
 }
 
 /** What the page shows of a case's frozen material: each piece with how it stands today, each call with whether a re-run can be answered from it. */
-export function caseMaterials(app: App, id: string, userId = "owner") {
+export function caseMaterials(app: App, id: string, userId: string) {
   const c = getCase(app, id, userId);
   const { pack, tape } = loadFrozen(app, id);
   return {
@@ -534,7 +535,7 @@ export function caseMaterials(app: App, id: string, userId = "owner") {
 }
 
 /** One frozen piece in full, for the page: a source's kept lines, a page's body, or what a recorded call returned. */
-export function frozenPiece(app: App, id: string, kind: "source" | "page" | "call", ref: string, userId = "owner"): { title: string; text: string; note: string } {
+export function frozenPiece(app: App, id: string, kind: "source" | "page" | "call", ref: string, userId: string): { title: string; text: string; note: string } {
   getCase(app, id, userId);
   const { pack, tape } = loadFrozen(app, id);
   if (kind === "source") {
@@ -641,7 +642,7 @@ export function collectNightly(app: App, opts: { now?: Date; max?: number } = {}
   );
   const added: EvalCase[] = [];
   const picked: { runId: string; signal: "negative" | "correction" }[] = [];
-  const userId = privateStudyUser();
+  const userId = hostAccount(app).userId;
   for (const r of rows) {
     if (!ownsExample(app, r, userId)) continue;
     const q = questionOf(app, r, userId);
@@ -653,7 +654,7 @@ export function collectNightly(app: App, opts: { now?: Date; max?: number } = {}
   picked.sort((a, b) => (a.signal === b.signal ? 0 : a.signal === "negative" ? -1 : 1));
   for (const p of picked) {
     if (added.length >= (opts.max ?? NIGHTLY_MAX)) break;
-    try { added.push(saveCase(app, p.runId, { by: "assistant", signal: p.signal, tags: [SIGNAL_LABEL[p.signal]] })); }
+    try { added.push(saveCase(app, p.runId, { userId, by: "assistant", signal: p.signal, tags: [SIGNAL_LABEL[p.signal]] })); }
     catch (e) { if (!(e instanceof CaseAlreadyCollected)) console.warn(`[omem] 评测集：没能收进 ${p.runId}：${(e as Error).message}`); }
   }
   const extra = all<{ id: string }>(

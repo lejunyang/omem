@@ -46,7 +46,7 @@ export function registerOrganizeSkillsTool() {
  */
 async function savePersonalFromTool(ctx: ToolContext, a: { name: string; description: string; body: string; files?: Record<string, string>; owner_request?: string; change_effect?: string; change_reason?: string }) {
   if (ctx.boardAccess || ctx.shadow || ctx.view) throw new HttpError(403, "这次运行不能存个人技能");
-  const me = ctx.userId ?? OWNER;
+  const me = ctx.userId;
   const whose = me === OWNER ? "本人" : userName(ctx.app, me);
   if (!mayOwnSkills(ctx.app, me)) throw new HttpError(403, `${nameForOthers(ctx.app, OWNER)}还没有给${whose}打开“建自己的技能”`);
   if (!ownTurn(ctx)) throw new HttpError(403, `个人技能只在${whose}自己的对话里、按他的话存。这次是后台运行：把想固定下来的做法写进回复或报告，由他决定要不要存`);
@@ -85,7 +85,7 @@ export function registerSaveSkillTool() {
       attach: z.boolean().optional().describe("保存后是否挂到目标档案，默认 true；false 表示只建技能、不改任何档案"),
     }),
     handler: async (ctx, a) => {
-      const manages = can(ctx.app, ctx.userId ?? OWNER, "agents.manage");
+      const manages = can(ctx.app, ctx.userId, "agents.manage");
       if ((a.scope ?? (manages ? "team" : "personal")) === "personal") {
         if (a.agent !== undefined || a.attach === true || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined)
           throw new HttpError(400, "个人技能不挂档案，也不带录制和浏览器固定步骤：去掉 agent、attach、from_recording、browser_steps、recording_requests");
@@ -93,7 +93,7 @@ export function registerSaveSkillTool() {
       }
       if (!manages) {
         // A member's change to a team skill waits for whoever manages skills (docs/v2/context/personal-skills.md 5.4).
-        const me = ctx.userId ?? OWNER, whose = userName(ctx.app, me), keeper = nameForOthers(ctx.app, OWNER);
+        const me = ctx.userId, whose = userName(ctx.app, me), keeper = nameForOthers(ctx.app, OWNER);
         if (!findSkill(ctx.app, a.name) || hiddenSkills(ctx)?.has(a.name)) throw new HttpError(403, `团队技能只有${keeper}和管理员能新建。要存成${whose}自己的技能用 scope=personal，之后可以用 share_skill 提给团队`);
         if (a.agent !== undefined || a.attach === true || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined || Object.keys(a.files ?? {}).length)
           throw new HttpError(400, "给团队技能提改动只能改说明和正文：去掉 files、agent、attach、from_recording、browser_steps、recording_requests");
@@ -113,12 +113,12 @@ export function registerSaveSkillTool() {
       if (steps !== undefined) {
         const data = validateBrowserSteps(steps);
         const { verifySkillBrowserSteps } = await import("../../adapters/remote/recording/recordings.ts");
-        await verifySkillBrowserSteps(ctx.app, a.from_recording ?? data.recording, ctx.userId ?? OWNER, data);
+        await verifySkillBrowserSteps(ctx.app, a.from_recording ?? data.recording, ctx.userId, data);
         files = { ...files, [BROWSER_STEPS_FILE]: JSON.stringify(data, null, 2) };
       }
       if (a.from_recording) {
         const { skillFilesOf } = await import("../../adapters/remote/recording/recordings.ts");
-        files = { ...await skillFilesOf(ctx.app, a.from_recording, ctx.userId ?? OWNER, a.recording_requests), ...files };
+        files = { ...await skillFilesOf(ctx.app, a.from_recording, ctx.userId, a.recording_requests), ...files };
       }
       const targetSkill = { kind: "skill", id: a.name } as const;
       const fileNames = Object.keys(files ?? {});

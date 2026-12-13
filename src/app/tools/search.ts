@@ -61,15 +61,15 @@ async function querySourceSpaces(ctx: ToolContext) {
  * Search as this run sees the library. A replay arm (ctx.view) searches wide (every level, the memory
  * history) through the cache it shares with the other arm, then keeps what its view lets through.
  */
-async function viewSearch(ctx: ToolContext, query: string, opts: SearchOptions) {
+async function viewSearch(ctx: ToolContext, query: string, opts: Omit<SearchOptions, "userId">) {
   const view = ctx.view;
   // Sources the person this run works for may not see (restricted, Feishu access) are left out (src/kernel/identity/visibility.ts).
-  const visible = hitFilter(ctx.app, ctx.userId ?? OWNER);
-  if (!view) return visibleHits(ctx.app, ctx.userId ?? OWNER, await search(ctx.app, query, { ...opts, userId: ctx.userId ?? OWNER, visible }));
+  const visible = hitFilter(ctx.app, ctx.userId);
+  if (!view) return visibleHits(ctx.app, ctx.userId, await search(ctx.app, query, { ...opts, userId: ctx.userId, visible }));
   const limit = opts.limit ?? 20;
-  const wide: SearchOptions = { ...opts, userId: ctx.userId ?? OWNER, visible, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
+  const wide: SearchOptions = { ...opts, userId: ctx.userId, visible, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
   const hits = await cached(view, ["search", query, wide, view.asOf ?? null], () => search(ctx.app, query, wide));
-  return visibleHits(ctx.app, ctx.userId ?? OWNER, filterHits(ctx.app, view, hits)).slice(0, limit);
+  return visibleHits(ctx.app, ctx.userId, filterHits(ctx.app, view, hits)).slice(0, limit);
 }
 
 export function registerSourceSearchTools() {
@@ -196,7 +196,7 @@ export function registerSourceSearchTools() {
       // Read as one of their groups (auth/chat-readers.ts) when their spaces do not reach it: a chat from their first message on.
       const reader = readerOf(ctx);
       const asReader = reader && !id.startsWith("__") && !canRead(ctx, getSource(ctx.app, id).spaceId) ? await readerAccessNow(ctx.app, reader, id) : null;
-      if (!location && !id.startsWith("__") && !asReader) await requireReadable(ctx.app, ctx.userId ?? OWNER, id);
+      if (!location && !id.startsWith("__") && !asReader) await requireReadable(ctx.app, ctx.userId, id);
       const from = a.from ?? location?.line ?? 1;
       const to = Math.min(a.to ?? (location && a.from === undefined ? location.line : from + 399), from + 399);
       const view = ctx.view;
@@ -281,7 +281,7 @@ export function registerSourceScanTools() {
     }),
     handler: async (ctx, a) => {
       const sp = spacesFor(ctx, a.space);
-      const member = ctx.userId ?? OWNER;
+      const member = ctx.userId;
       const within = (cap: Capability) => {
         const range = spacesWithCapability(ctx.app, member, cap);
         return range ? range.filter(id => !sp || sp.includes(id)) : sp;
@@ -375,7 +375,7 @@ export function registerSourceScanTools() {
     handler: (ctx, a) => {
       const sp = space(ctx, a.space);
       if (a.recent_days && a.under !== undefined) throw new HttpError(400, "recent_days 按整个空间列出，请去掉 under");
-      if (a.under !== undefined || (!a.query && !a.recent_days)) return catalogListing(ctx, sp, a.under ?? "", a.depth ?? 1, { hiddenSources: hiddenSourceIds(ctx.app, ctx.userId ?? OWNER, sp), kind: a.kind, level: a.level, q: a.query }, a.limit ?? 200);
+      if (a.under !== undefined || (!a.query && !a.recent_days)) return catalogListing(ctx, sp, a.under ?? "", a.depth ?? 1, { hiddenSources: hiddenSourceIds(ctx.app, ctx.userId, sp), kind: a.kind, level: a.level, q: a.query }, a.limit ?? 200);
       const r = listSources(ctx.app, { userId: ctx.userId, spaceId: sp, q: a.query, kind: a.kind, level: a.level, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
       // A replay arm does not see what was captured after the question or levels it was told to leave out.
       if (ctx.view) r.sources = r.sources.filter((s) => !sourceHidden(ctx.view, { captured_at: s.capturedAt, level: s.level?.level ?? null }));

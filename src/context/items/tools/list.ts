@@ -2,7 +2,7 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { ITEM_KINDS, listItems, itemEvents } from "../store.ts";
 import { itemScope } from "../access.ts";
-import { OWNER, canWrite } from "../../../core/users.ts";
+import { canWrite } from "../../../core/users.ts";
 import { all } from "../../../core/db.ts";
 import { truncate, localStamp } from "../../../core/util.ts";
 import { spacesFor } from "../../../kernel/tools/turn.ts";
@@ -20,16 +20,16 @@ export function registerListItemsTool() {
       with_timeline: z.boolean().optional(),
     }),
     handler: (ctx, a) => {
-      const discovery = itemScope(ctx.app, ctx.userId ?? OWNER, (a.space === "*" && ctx.itemDiscoverySpaces !== undefined ? ctx.itemDiscoverySpaces : spacesFor(ctx, a.space)) ?? null);
+      const discovery = itemScope(ctx.app, ctx.userId, (a.space === "*" && ctx.itemDiscoverySpaces !== undefined ? ctx.itemDiscoverySpaces : spacesFor(ctx, a.space)) ?? null);
       // A replay arm: items that did not exist yet are left out, and so is their later progress.
       const asOf = ctx.view?.asOf;
-      const items = listItems(ctx.app, { status: a.status ?? "active", kind: a.kind, q: a.query, ...discovery, userId: ctx.userId ?? OWNER, limit: 100, parentId: a.parent }).filter((i) => !asOf || i.createdAt <= asOf);
+      const items = listItems(ctx.app, { status: a.status ?? "active", kind: a.kind, q: a.query, ...discovery, userId: ctx.userId, limit: 100, parentId: a.parent }).filter((i) => !asOf || i.createdAt <= asOf);
       if (!items.length) return "没有符合条件的事项。";
       const under = new Map(all<{ parent_id: string; n: number }>(ctx.app.db, `select parent_id, count(*) n from items where parent_id in (${items.map(() => "?").join(",")}) and (? is null or space_id in (select value from json_each(?))) and status not in ('done','cancelled','expired','candidate') group by parent_id`, ...items.map((i) => i.id), JSON.stringify(discovery.spaceIds) ?? null, JSON.stringify(discovery.spaceIds) ?? null).map((r) => [r.parent_id, r.n]));
       const tree = (i: { parentId: string | null; id: string }) => `${i.parentId ? ` 上层 ${i.parentId}` : ""}${under.get(i.id) ? ` 下面 ${under.get(i.id)} 件在办` : ""}`;
       return items
         .map((i) => {
-          const head = `- ${i.id} [${i.kind}/${i.status}] ${i.title}${tree(i)}${i.dueAt ? ` 截止 ${i.dueAt}` : ""}${i.remindAt ? ` 提醒 ${i.remindAt}` : ""}${i.waitingOn ? ` 等待 ${i.waitingOn}` : ""}（空间 ${i.spaceId}；${(!ctx.writable || ctx.writable.includes(i.spaceId)) && canWrite(ctx.app, ctx.userId ?? OWNER, i.spaceId) ? "可写" : `只读：用 ${ctx.tools?.has("record_findings") ? "record_findings 带 item_id" : "propose_item_update"} 路由，勿挂到其他事项`}）${i.detail ? "\n  " + truncate(i.detail, 200) : ""}`;
+          const head = `- ${i.id} [${i.kind}/${i.status}] ${i.title}${tree(i)}${i.dueAt ? ` 截止 ${i.dueAt}` : ""}${i.remindAt ? ` 提醒 ${i.remindAt}` : ""}${i.waitingOn ? ` 等待 ${i.waitingOn}` : ""}（空间 ${i.spaceId}；${(!ctx.writable || ctx.writable.includes(i.spaceId)) && canWrite(ctx.app, ctx.userId, i.spaceId) ? "可写" : `只读：用 ${ctx.tools?.has("record_findings") ? "record_findings 带 item_id" : "propose_item_update"} 路由，勿挂到其他事项`}）${i.detail ? "\n  " + truncate(i.detail, 200) : ""}`;
           if (!a.with_timeline) return head;
           return head + "\n" + itemEvents(ctx.app, i.id).filter((e) => !asOf || e.at <= asOf).slice(-6).map((e) => `    · ${localStamp(e.at, ctx.app.config.timezone)} ${e.actor}: ${truncate(e.text, 160)} [事件 ${e.id}] ${e.sourceRefs.join(" ")}`).join("\n");
         })

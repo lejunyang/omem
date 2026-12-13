@@ -7,7 +7,6 @@ import { writeSpace, space } from "../../../kernel/tools/scope.ts";
 import { ownerAskedThisTurn, runLarkChat } from "../../../kernel/tools/turn.ts";
 import { readSituationReviewArgs, readSituationReview, markSituationArgs, markSituation } from "../marks.ts";
 import { situationOfRun } from "../chat.ts";
-import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 
 export function registerSituationTools() {
@@ -22,7 +21,7 @@ export function registerSituationTools() {
   def({ name: "read_situation_review", schema: readSituationReviewArgs,
     description: "分页读本次跟进的影子回复或后来真人答复；after用next，真人分页另带message，more=false才读完。",
     handler: (ctx, a) => {
-      const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+      const i = situationOfRun(ctx.app, ctx.runId, ctx.userId);
       if (!i) throw new HttpError(403, "只能读取本次持续跟进的复查材料");
       space(ctx, i.spaceId);
       return JSON.stringify(readSituationReview(ctx.app, i, a));
@@ -31,7 +30,7 @@ export function registerSituationTools() {
   def({ name: "mark_situation", write: true, schema: markSituationArgs,
     description: "这一次跟进记录业务归属、结局或影子回复判定；判断必须带依据，shadow填本次影子编号。",
     handler: (ctx, a) => {
-      const i = situationOfRun(ctx.app, ctx.runId, ctx.userId ?? OWNER);
+      const i = situationOfRun(ctx.app, ctx.runId, ctx.userId);
       if (!ctx.runId || !i) throw new HttpError(403, "只能记录本次持续跟进的判断");
       writeSpace(ctx, i.spaceId, "items.edit");
       return markSituation(ctx.app, i, a, ctx.runId);

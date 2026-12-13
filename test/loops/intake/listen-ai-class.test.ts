@@ -20,7 +20,7 @@ it("runs a 关注's unattended batches as routine watching and chooses again onc
   app.config.agents.routing = { ...app.config.agents.routing, automatic: true, candidates: [{ profile: "plain", when: "日常的活" }] };
   // The owner keeps the strong one out of routine watching; conversations have no rule of their own.
   app.config.agents.policy = policySchema.parse({ classes: { watch: { deny: ["ai:strong"] } } });
-  const ctx = saveContext(app, { kind: "place", name: "项目 A 值班群", chats: ["oc_ops"], note: "有人报线上问题时帮我查", knobs: { reply: "none", batchMinutes: 5 } });
+  const ctx = saveContext(app, { userId: "owner", kind: "place", name: "项目 A 值班群", chats: ["oc_ops"], note: "有人报线上问题时帮我查", knobs: { reply: "none", batchMinutes: 5 } });
   const conv = ctx.conversationId!;
   const turn = async (text: string, meta: Record<string, unknown>) => {
     addMessage(app, conv, "user", text, null, meta);

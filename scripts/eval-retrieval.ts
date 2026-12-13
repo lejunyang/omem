@@ -74,7 +74,7 @@ const dcg = (grades: number[]) => grades.reduce((s, g, i) => s + (2 ** g - 1) / 
 let ndcg = 0, r10 = 0, r50 = 0, mrr = 0, ms = 0;
 for (const q of queries) {
   const t = performance.now();
-  const hits = await search(app, q.text, { types: ["chunk"], limit: 50, perSource: 1, routes: vectorOnly ? { fts: false, symbol: false } : undefined, ftsWeight: opt("--fts-weight", "") ? Number(opt("--fts-weight", "")) : undefined });
+  const hits = await search(app, q.text, { userId: "owner", types: ["chunk"], limit: 50, perSource: 1, routes: vectorOnly ? { fts: false, symbol: false } : undefined, ftsWeight: opt("--fts-weight", "") ? Number(opt("--fts-weight", "")) : undefined });
   ms += performance.now() - t;
   const ranked = hits.map((h) => uriOf.get(h.sourceId!)!).filter(Boolean);
   const relevant = Object.entries(q.rels).filter(([, g]) => g > 0);

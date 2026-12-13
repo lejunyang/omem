@@ -29,8 +29,11 @@ export function checkRunIdentities(root: string) {
   const { runs, findings } = collectIdentities(root, true);
   if (!runs.length) throw new Error("没有扫描到 createRun 调用，请检查扫描范围");
   const result = runGuard(runs, JSON.parse(readFileSync(baseline, "utf8")) as Counts);
-  for (const site of findings) if (site.type === "kernel-default") {
-    result.errors.push(`${site.file}:${site.line}:${site.column}  内核函数不能缺省为本人  ${site.evidence}`);
+  for (const site of findings) {
+    const reason = site.type === "kernel-default" ? "内核函数不能缺省为本人"
+      : site.type === "parameter-default" ? "模块函数不能缺省为本人"
+      : site.type === "caller-default" ? "不能把调用者回退到本人" : null;
+    if (reason) result.errors.push(`${site.file}:${site.line}:${site.column}  ${reason}  ${site.evidence}`);
   }
   return result;
 }

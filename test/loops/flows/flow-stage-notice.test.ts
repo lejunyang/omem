@@ -60,7 +60,7 @@ describe("阶段的运行自己告诉本人的话", () => {
     const after = t.notices().filter((n) => n.context.held === 1 && !one<{ read_at: string | null }>(t.app.db, "select read_at from notifications where id=?", n.id)!.read_at);
     expect(after.map((n) => n.context.view)).toEqual(["flow"]);
     // Once the flow has a card that reached the owner, a stage's word edits it instead of adding one.
-    const progress = notify(t.app, { title: t.item.title, body: "**「发到合并请求」做完了**", entity: "item", entityId: t.item.id, sourceRefs: [], graceDone: true, view: "flow" }, { push: false });
+    const progress = notify(t.app, { userId: "owner", title: t.item.title, body: "**「发到合并请求」做完了**", entity: "item", entityId: t.item.id, sourceRefs: [], graceDone: true, view: "flow" }, { push: false });
     run(t.app.db, "update notifications set context=json_set(context,'$.larkMessageId','om_card') where id=?", progress.id);
     run(t.app.db, "update item_flows set card=? where item_id=?", progress.id, t.item.id);
     const again = await callTool(t.ctx("final"), "notify", { title: "退款改造：小王改完了，复审通过", body: "可以合并。", entity: "item", entity_id: t.item.id, source_refs: [] });

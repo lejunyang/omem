@@ -33,12 +33,12 @@ describe("a space has one home: writes into its mirror go there", async () => {
 
   createSpace(A, { id: "handbook", name: "手册" });
   const doc = importText(A, "handbook", { title: "报销制度", text: "# 报销制度\n\n差旅报销在出差结束后 30 天内提交。\n住宿标准一线城市每晚 600 元。", kind: "doc" });
-  await addPeer(B, invite(A, { url: A.baseUrl! }).code);
+  await addPeer(B, invite(A, { userId: "owner", url: A.baseUrl! }).code);
   const sub = await subscribe(B, { peer: "server", remoteSpace: "handbook", mode: "sync" });
   await syncAll(B);
   const mirror = sub.localSpace;
   const localDoc = one<{ local_id: string }>(B.db, "select local_id from peer_aliases where peer = 'server' and entity = 'source' and remote_id = ?", doc.id)!.local_id;
-  const ctx = (): ToolContext => ({ app: B, spaceId: mirror, spaces: null, tools: null, actor: "agent", profile: "test", approved: true, runId: null }) as ToolContext;
+  const ctx = (): ToolContext => ({ userId: "owner", app: B, spaceId: mirror, spaces: null, tools: null, actor: "agent", profile: "test", approved: true, runId: null }) as ToolContext;
   const memoriesOn = (app: typeof A, space: string) => all<{ content: string; source_refs: string }>(app.db, "select content, source_refs from memories where space_id = ? and status = 'active' order by created_at", space);
 
   it("writes a memory on the home, with the home's ids, and it comes back with the sync", async () => {

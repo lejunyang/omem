@@ -22,6 +22,7 @@ import { queueCodeWork } from "../code-delegate.ts";
 import { workItem } from "../../../context/items/work/materials.ts";
 import { readRunFile, type RunFile } from "../../../kernel/agent/run/run-file.ts";
 import { q, who } from "../../../kernel/http/request.ts";
+import { requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
 
 export function registerCodeRoutes(server: FastifyInstance, app: App) {
   // The delegations an editor opened on `folder` belongs to (the VS Code extension, docs/v2/adapters/ide.md).
@@ -75,7 +76,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   server.post("/api/runs/:id/branch", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ space: z.string().min(1), action: z.enum(["rename", "checkout", "squash"]), name: z.string().trim().max(200).optional(), message: z.string().trim().max(10000).optional() }), req.body);
-    if (who(req) !== OWNER) throw new HttpError(403, "分支操作只对本人开放");
+    requireHostAccount(app, who(req));
     const m = await import("../branch/code-branch.ts");
     if (b.action === "rename") return m.renameWorkBranch(app, id, b.space, b.name ?? "");
     if (b.action === "checkout") return m.checkoutInMain(app, id, b.space);
@@ -85,7 +86,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   server.post("/api/runs/:id/sync", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ onto: z.string().trim().min(1).max(200), mode: z.enum(["merge", "rebase"]).optional() }), req.body);
-    if (who(req) !== OWNER) throw new HttpError(403, "分支操作只对本人开放");
+    requireHostAccount(app, who(req));
     return (await import("../code.ts")).queueSyncRound(app, id, { onto: b.onto, mode: b.mode ?? "merge" }, who(req));
   });
   server.get("/api/runs/:id/git", async (req) => {
