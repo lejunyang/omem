@@ -11,7 +11,7 @@ import { releaseAll, threadTurn } from "../../../../src/kernel/agent/session/ses
 import { othersNote } from "../../../../src/kernel/agent/session/turn-others.ts";
 import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
-import { larkThread } from "../../../../src/adapters/channels/lark/hooks/sessions.ts";
+import { larkThread } from "../../../../src/adapters/channels/lark/channel/thread.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as dispatch from "../../../../src/kernel/agent/run/dispatch.ts";
 import * as acp from "../../../../src/kernel/agent/acp/acp.ts";
