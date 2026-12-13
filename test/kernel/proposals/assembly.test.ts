@@ -13,7 +13,7 @@ it("组装重复加载只登记一次，常驻种类不随模块关闭", async (
   expect(new Set(before.map(kind => kind.id)).size).toBe(before.length);
   syncModules({ modules: { disabled: ["mocks", "uidesign"] } });
   const permanent = before.filter(kind => !["mock.change", "uidesign.spec"].includes(kind.id));
-  expect(permanent).toHaveLength(7);
+  expect(permanent).toHaveLength(8);
   expect(listProposalKinds()).toEqual(permanent);
   syncModules({});
   expect(listProposalKinds()).toEqual(before);
