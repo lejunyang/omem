@@ -1,0 +1,11 @@
+import { all } from "../../core/db.ts";
+export function inspect(all: Function) {
+  all(null, "select * from memories");
+}
+export function nested(db: unknown) {
+  {
+    const all = (a: unknown, b: string) => b;
+    all(db, "select * from memories");
+  }
+  all(db, "select * from memories");
+}

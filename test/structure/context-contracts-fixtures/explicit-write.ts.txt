@@ -1,0 +1,4 @@
+import { run } from "../../core/db.ts";
+export function save(db: unknown) {
+  run(db, "update memories set content = ? where id = ?", "text", "id");
+}
