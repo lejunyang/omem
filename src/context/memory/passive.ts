@@ -102,8 +102,13 @@ export async function passiveRecall(
  * citations read as they are now (sources/cite-anchors.ts); a replay arm leaves it out and reads them as they stood.
  */
 export function passiveBlock(hits: PassiveHit[], about: "这条消息" | "这次任务" = "这条消息", withTools = true, app?: App): string {
+  return formatPassiveBlock(app ? hits.map((h) => ({ ...h, memory: { ...h.memory, content: citeText(app, `mem:${h.memory.id}`, h.memory.content, { footer: false }) } })) : hits, about, withTools);
+}
+
+/** Format hits whose citations have already been resolved by the caller. */
+export function formatPassiveBlock(hits: PassiveHit[], about: "这条消息" | "这次任务", withTools: boolean): string {
   if (!hits.length) return "";
-  const lines = hits.map(({ memory: m }) => `- mem:${m.id} [${m.kind}${m.agent ? "，本档案" : ""}] ${m.subject ? m.subject + "：" : ""}${app ? citeText(app, `mem:${m.id}`, m.content, { footer: false }) : m.content}（${m.validFrom?.slice(0, 10) ?? "?"} 起）`);
+  const lines = hits.map(({ memory: m }) => `- mem:${m.id} [${m.kind}${m.agent ? "，本档案" : ""}] ${m.subject ? m.subject + "：" : ""}${m.content}（${m.validFrom?.slice(0, 10) ?? "?"} 起）`);
   return `## 可能相关的记忆\n\n按${about}自动找到的，只供参考：不相关就忽略，不要为了用上而提起；用到时照常写 mem:<id>${withTools ? "，要核实或找更多用 recall" : ""}。\n\n${lines.join("\n")}`;
 }
 
