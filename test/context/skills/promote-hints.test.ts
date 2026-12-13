@@ -17,7 +17,7 @@ import { fileHistory } from "../../../src/core/git.ts";
 import { proposeShare } from "../../../src/context/skills/skill-share.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { remember } from "../../../src/context/memory/store.ts";
-import { fakeEmbedder, testApp } from "../../helpers.ts";
+import { testApp } from "../../helpers.ts";
 
 type TestApp = ReturnType<typeof testApp>;
 const apps: TestApp[] = [];
@@ -225,7 +225,9 @@ it("已有通知去重键的提示不回填草稿", async () => {
 it("多人相近和团队相近只保留现有通知，不写任何草稿", async () => {
   const app = setup();
   app.config.embeddings.provider = "local";
-  setEmbedderForTests(fakeEmbedder());
+  setEmbedderForTests({ id: "test:promotion-hints", async embed(texts) {
+    return texts.map(() => new Float32Array([1, 0]));
+  } });
   savePersonalSkill(app, "author", sample("weekly-author"), "user");
   savePersonalSkill(app, "reader", sample("weekly-reader"), "user");
   saveSkill(app, sample("weekly-team"), "user");
@@ -265,8 +267,10 @@ it("草稿到期由服务收起，不通知管理者也不发布", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse(draft.expiresAt!) + 1);
   await expect(submitDraft(app, caller("author"), draft.ref, { version: draft.version, to: { level: "space", spaceId: "team-a" } })).rejects.toMatchObject({ status: 409 });
-  await sweepProposals(app);
-  expect(readProposal(app.db, draft.ref)?.state).toBe("expired");
+  expect(sweepProposals(app)).toMatchObject({ folded: 1 });
+  expect(readProposal(app.db, draft.ref)).toBeUndefined();
+  expect((await drafts(app)).entries).toEqual([]);
   expect(listNotifications(app, "manager")).toEqual([]);
-  expect(readProposal(app.db, draft.ref)?.resultRefs).toEqual([]);
+  expect(findSkill(app, "weekly")).toBeNull();
+  expect(findPersonalSkill(app, "author", "weekly")).not.toBeNull();
 });
