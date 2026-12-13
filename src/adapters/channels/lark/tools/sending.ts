@@ -4,7 +4,7 @@ import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { HttpError, now, localStamp } from "../../../../core/util.ts";
 import { one } from "../../../../core/db.ts";
 import { OWNER, userName, larkOpenIdOf } from "../../../../core/users.ts";
-import { def } from "../../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { runThread, writeSpace } from "../../../../kernel/tools/scope.ts";
 import { situationQuestionOfRun, situationOfRun, situationChatScope, situationSendError } from "../../../../loops/situations/chat.ts";
 import { getContext } from "../../../../loops/intake/listen.ts";
@@ -14,6 +14,8 @@ import { type LarkTargetArgs, larkGuard, larkDelivery, deliveryNote, larkTarget,
 import { runSendFile } from "../../../../kernel/tools/files.ts";
 import { changeWords, beforeBehavior, noteBehavior } from "../../../../loops/improve/behavior-changes.ts";
 import { getItem } from "../../../../context/items/store.ts";
+
+const def = moduleDef("lark");
 
 export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("../messages/lark-send.ts").Content, opts: { allowed?: string[]; waitForAction?: boolean } = {}) {
   const originalContent = content;

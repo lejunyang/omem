@@ -13,12 +13,14 @@ import {
   type DocEditScope, type WikiWriteOperation, type WikiWriteTarget, docEditDecision, wikiWriteDecision,
   WIKI_WRITE_OPERATIONS, type WikiWriteScope, docPreview,
 } from "../docs/lark-doc-approval.ts";
-import { def } from "../../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { all, one } from "../../../../core/db.ts";
 import { boardLarkDocument } from "../board-lark-read.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { runSendFile } from "../../../../kernel/tools/files.ts";
 import { AGENT_NOTE } from "../../../../kernel/asks/asks.ts";
+
+const def = moduleDef("lark");
 
 // ---- Feishu docs written as the owner -------------------------------------------------
 
