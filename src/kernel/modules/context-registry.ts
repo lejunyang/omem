@@ -1,5 +1,6 @@
-// 声明与绑定的进程级登记表。本期没有启动读取方，只导入类型。
+// 声明与绑定的进程级登记表；模块消费者随启用清单重算。
 import type { ConsumerDeclaration, ContextDeclaration, ContextId, Injection, InjectionInput, InjectionPort, InjectionPredicate, Slot } from "./context-types.ts";
+import { onModuleSync } from "./sync.ts";
 
 type RegisteredContext = { owner: string; declaration: ContextDeclaration };
 type RegisteredConsumer = { owner: string; consumer: ConsumerDeclaration };
@@ -12,12 +13,26 @@ function emptyRegistry() {
   return {
     contexts: new Map<ContextId, RegisteredContext>(),
     consumers: new Map<string, RegisteredConsumer>(),
+    moduleConsumers: new Map<string, RegisteredConsumer>(),
     tools: new Map<string, ToolKinds>(),
     injections: new Map<string, Map<Slot, Binding<StoredPort>>>(),
     predicates: new Map<string, Map<Slot, Binding<InjectionPredicate<never>>>>(),
   };
 }
 let registry = emptyRegistry();
+
+onModuleSync(enabled => {
+  const consumers = new Map<string, RegisteredConsumer>();
+  for (const module of enabled) {
+    for (const consumer of module.consumers ?? []) {
+      if (registry.consumers.has(consumer.id) || consumers.has(consumer.id)) {
+        throw new Error(`context 消费者 ${consumer.id} 登记了两次（提供方 ${module.id}）`);
+      }
+      consumers.set(consumer.id, { owner: module.id, consumer });
+    }
+  }
+  registry.moduleConsumers = consumers;
+});
 
 /** owner 是模块 ID 或组装层指定的常驻提供方名。整批检查重复后再登记。 */
 export function registerContext(owner: string, declarations: readonly ContextDeclaration[]): void {
@@ -46,7 +61,7 @@ export function registerContext(owner: string, declarations: readonly ContextDec
 export function registerConsumers(owner: string, consumers: readonly ConsumerDeclaration[]): void {
   const ids = new Set<string>();
   for (const consumer of consumers) {
-    if (registry.consumers.has(consumer.id) || ids.has(consumer.id)) {
+    if (registry.consumers.has(consumer.id) || registry.moduleConsumers.has(consumer.id) || ids.has(consumer.id)) {
       throw new Error(`context 消费者 ${consumer.id} 登记了两次（提供方 ${owner}）`);
     }
     ids.add(consumer.id);
@@ -56,9 +71,9 @@ export function registerConsumers(owner: string, consumers: readonly ConsumerDec
 
 export const contextDeclarations = (): readonly RegisteredContext[] => [...registry.contexts.values()];
 export const contextDeclaration = (id: ContextId): RegisteredContext | undefined => registry.contexts.get(id);
-export const contextConsumers = (): readonly RegisteredConsumer[] => [...registry.consumers.values()];
+export const contextConsumers = (): readonly RegisteredConsumer[] => [...registry.consumers.values(), ...registry.moduleConsumers.values()];
 /** 返回消费者声明中的 reads / writes，保留 required 标记及提供方。 */
-export const contextConsumer = (id: string): RegisteredConsumer | undefined => registry.consumers.get(id);
+export const contextConsumer = (id: string): RegisteredConsumer | undefined => registry.consumers.get(id) ?? registry.moduleConsumers.get(id);
 
 /** 不传 access 时聚合读写种类；共用一个工具的多个种类各保留一次。 */
 export function contextKindsForTool(tool: string, access?: "read" | "write"): readonly ContextId[] {
