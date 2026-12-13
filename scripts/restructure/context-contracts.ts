@@ -69,6 +69,8 @@ export interface Inventory {
 /** `ambiguities` is only a count: the list itself is in `--report`, and it is not compared. */
 export interface Baseline { version: 1; gaps: Record<string, number>; ambiguities: number }
 const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
+/** Code-unit order: `localeCompare` follows the machine's locale, and the baseline is compared byte for byte. */
+const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const normalized = (file: string) => file.replace(/\\/g, "/");
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const baselineFile = "scripts/context-contracts-baseline.json";
@@ -458,7 +460,7 @@ function analyze(input: Input): Inventory {
     const info = nodeInfo.get(node)!;
     gaps.push({ ...location(node, info.file, `知识工具 ${tool} 未映射到种类`), category: "declaration", consumer: "<tool-mapping>", direction: toolAccesses.get(tool)!.some(a => a.direction === "read") ? "read" : "write", kind: "<unmapped>", tool });
   }
-  const uniqueEvidence = <T extends Evidence>(list: T[]) => [...new Map(list.map(item => [JSON.stringify(item), item])).values()].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.detail.localeCompare(b.detail));
+  const uniqueEvidence = <T extends Evidence>(list: T[]) => [...new Map(list.map(item => [JSON.stringify(item), item])).values()].sort((a, b) => byCode(a.file, b.file) || a.line - b.line || byCode(a.detail, b.detail));
   return { tools, unmapped, consumers: reports, accesses, gaps: uniqueEvidence(gaps), ambiguities: uniqueEvidence(ambiguities.filter(a => /^src\/(?:loops|context)\//.test(a.file) || a.detail.startsWith("角色") || a.detail.startsWith("未知工具"))) };
 }
 
@@ -470,7 +472,7 @@ export function gapKey(gap: Gap, sources: Input["sources"]): string {
 export function createBaseline(inventory: Inventory, sources: Input["sources"]): Baseline {
   const counts: Record<string, number> = {};
   for (const gap of inventory.gaps) { const key = gapKey(gap, sources); counts[key] = (counts[key] ?? 0) + 1; }
-  return { version: 1, gaps: Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b))), ambiguities: inventory.ambiguities.length };
+  return { version: 1, gaps: Object.fromEntries(Object.entries(counts).sort(([a], [b]) => byCode(a, b))), ambiguities: inventory.ambiguities.length };
 }
 export function compareBaseline(current: Baseline, baseline: Baseline): { errors: string[]; decreases: string[] } {
   const errors = Object.entries(current.gaps).filter(([key, count]) => count > (baseline.gaps[key] ?? 0)).map(([key, count]) => `${key}：${baseline.gaps[key] ?? 0} → ${count}`);
