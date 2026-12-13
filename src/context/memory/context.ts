@@ -9,7 +9,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       tools: ["search", "recall", "read_source", "list_memory_folders"], search: true,
       injections: [
         {
-          id: "memory.lessons", slot: "environment", order: 10,
+          id: "memory.lessons", slots: ["environment"], inputs: { environment: "LessonsInput" }, order: 10,
           condition: { predicate: "memory.lessonsAvailable" },
           // 对话：偏好 60、专属经验全带阈值 12/超限取 6；任务：专属偏好 16、经验 12、共享 8。
           // lessonsOfTask 用任务前 2000 字挑选；lessonFloor 保留在原实现，不是输出字符预算。
@@ -19,12 +19,8 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
           ],
         },
         {
-          id: "memory.passive", slot: "task", order: 10,
-          condition: { predicate: "memory.passiveAvailable" },
-          budgets: [{ unit: "items", max: 5, setting: "memory.passive.limit" }],
-        },
-        {
-          id: "memory.passive", slot: "turn", order: 10,
+          id: "memory.passive", slots: ["task", "turn"],
+          inputs: { task: "PassiveTaskInput", turn: "PassiveTurnInput" }, order: 10,
           condition: { predicate: "memory.passiveAvailable" },
           budgets: [{ unit: "items", max: 5, setting: "memory.passive.limit" }],
         },
