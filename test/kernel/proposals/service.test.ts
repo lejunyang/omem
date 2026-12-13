@@ -16,10 +16,13 @@ import { decideProposal, listVisibleProposals, readProposalDetail, recordDiscove
 import type { Proposal, ProposalKind } from "../../../src/kernel/proposals/types.ts";
 import { testApp } from "../../helpers.ts";
 
-// 测试自己登记的种类：笔记从个人空间提到团队空间，采纳时在 kv 里留一条成果（DB 型，和状态同一事务）。
+// 测试自己登记的种类：笔记从个人空间提到团队空间，采纳时在 kv 里留一条成果（DB 型，和状态同一事务）；
+// 正文带“可撤销”的，七天内可以撤销，撤销删掉这条成果。
 const KIND = "fixture.note";
 const fixture = { id: "proposal-fixture", label: "提议样例" } as ModuleManifest;
 const blocked = new Set<string>();
+const failUndo = new Set<string>(); // 撤销删掉成果后领域校验失败
+const changeOnUndo = new Set<string>(); // 撤销删掉成果后记录被别人改了，状态更新对不上版本
 const schema = z.object({ text: z.string(), to: z.string() });
 const note: ProposalKind = {
   id: KIND, label: "笔记", store: "proposals", schema,
@@ -36,9 +39,18 @@ const note: ProposalKind = {
   decision: (_app, p) => p.to?.level === "space" ? { action: "space.manage", spaceId: p.to.spaceId } : null,
   validate: async (_app, p) => { if (blocked.has(p.ref.id)) throw new HttpError(409, "目标已经变了"); },
   preview: async (_app, p) => [{ label: "正文", before: null, after: (p.change as { text: string }).text }],
-  commit: (app, p) => {
-    run(app.db, "insert into kv(key,value) values(?,?)", `fixture-result:${p.ref.id}`, "1");
-    return { resultRefs: [`note:${p.ref.id}`], undoUntil: null };
+  commit: (app, p, _caller, action) => {
+    const key = `fixture-result:${p.ref.id}`;
+    if (action === "adopt") {
+      run(app.db, "insert into kv(key,value) values(?,?)", key, "1");
+      const undoable = (p.change as { text: string }).text.includes("可撤销");
+      return { resultRefs: [`note:${p.ref.id}`], undoUntil: undoable ? new Date(Date.now() + 7 * 86400_000).toISOString() : null };
+    }
+    if (action !== "undo") return;
+    run(app.db, "delete from kv where key=?", key);
+    if (failUndo.has(p.ref.id)) throw new HttpError(409, "成果已被别人改过");
+    if (changeOnUndo.has(p.ref.id)) updateProposalState(app.db, p.ref, p.version, { state: "applied" });
+    return { resultRefs: [], undoUntil: null };
   },
   summary: p => ({ text: p.title, link: null }),
 };
@@ -46,7 +58,7 @@ registerProposalKind(fixture.id, note);
 
 let known: readonly ModuleManifest[] = [];
 const apps: ReturnType<typeof testApp>[] = [];
-beforeEach(() => { blocked.clear(); });
+beforeEach(() => { blocked.clear(); failUndo.clear(); changeOnUndo.clear(); });
 afterEach(() => {
   runModuleSync(known, known);
   for (const app of apps.splice(0)) app.db.close();
@@ -252,4 +264,30 @@ it("过期：两天前提醒决定人，提醒后至少再留两天才过期；�
   expect(readProposal(app.db, draft.ref)!.state).toBe("expired");
   expect(one(app.db, "select 1 from kv where key like 'proposals.reminded:%'")).toBeUndefined();
   expect(notices(app, "alice").map(n => n.title)).toContain("你的提议已过期：把笔记提到 proj-a");
+});
+
+it("DB 型撤销：成果和状态在同一事务里，撤销中途失败或记录被改了，两边一起回滚", async () => {
+  const app = setup();
+  const p = await submitProposal(app, human("alice"), { kind: KIND, input: { text: "可撤销的口径", to: "proj-a" } });
+  const adopted = await decideProposal(app, human("bob"), p.ref, { action: "adopt", version: p.version });
+  expect(adopted).toMatchObject({ state: "applied", resultRefs: [`note:${p.ref.id}`], undoUntil: expect.any(String) });
+  expect(results(app, p)).toBe(1);
+
+  failUndo.add(p.ref.id);
+  await expect(decideProposal(app, human("bob"), p.ref, { action: "undo", version: adopted.version })).rejects.toThrow(/成果已被别人改过/);
+  expect(readProposal(app.db, p.ref)).toEqual(adopted);
+  expect(results(app, p)).toBe(1);
+
+  failUndo.clear();
+  changeOnUndo.add(p.ref.id);
+  await expect(decideProposal(app, human("bob"), p.ref, { action: "undo", version: adopted.version })).rejects.toBeInstanceOf(ProposalConflictError);
+  expect(readProposal(app.db, p.ref)).toEqual(adopted);
+  expect(results(app, p)).toBe(1);
+
+  changeOnUndo.clear();
+  const undone = await decideProposal(app, human("bob"), p.ref, { action: "undo", version: adopted.version });
+  expect(undone).toMatchObject({ state: "withdrawn", decided: { by: "bob" }, resultRefs: [], undoUntil: null });
+  expect(readProposal(app.db, p.ref)).toMatchObject({ state: "withdrawn", resultRefs: [] });
+  expect(results(app, p)).toBe(0);
+  expect(notices(app, "alice").map(n => n.title)).toContain("你的提议已撤销：把笔记提到 proj-a");
 });
