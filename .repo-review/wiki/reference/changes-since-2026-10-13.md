@@ -5,6 +5,18 @@ kind: reference
 updated: 2026-12-13
 ---
 
+## 2026-12-13　Windows 上 Codex 为什么一启动就退出？
+
+`vendor/codex-prefetch.cjs` 用 `process.execve` 换成真正的 Codex 进程。Windows 的 Node 也有这个函数，但调用就抛 `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`，于是 Windows 上每次用 Codex 的运行都在启动时失败。现在 Windows 上直接走子进程那条路，退出码照传（`test/kernel/agent/acp/cli-args.test.ts`）。
+
+## 2026-12-13　派到“仅备份”设备上的研究试验为什么一直排队？
+
+“仅备份”的设备只开对话类运行，后台类一律留在队列。别的设备派来的试验（`peer-trial`）属于后台类，所以把这样一台机器登记成研究的执行环境后，试验在本机显示进行中，在那台上永远不开始。
+
+- **派来的试验照常跑**：`src/kernel/base/node-mode.ts` 的 `BACKUP_RUNS` 列出仅备份时仍然开始的后台运行，现在只有 `peer-trial`；`runs.ts` 的 `nextRunnable` 按它放行。
+- **别的不变**：这台自己的定时和后台运行、别的设备任务板派来的任务（`peer-work`）仍留在队列。
+- **排队原因写明**：被留住的运行，排队原因是“这台只做备份：后台运行不开始，用途改回完整后接着跑”。
+
 ## 2026-12-13　CI 红了，日志摘录里为什么没有失败的测试？
 
 测试运行器在某条测试失败时就报了（TAP 的 `not ok`、Rust 的 `panicked at`、Go 的 `--- FAIL`），整套跑完后步骤才以 `##[error]` 结束，两处可以隔几百行。摘录原来只围着 `##[error]` 和末尾取，失败的测试名和断言落在省略的部分里，`github_run` 的 `max` 调多大都拿不到。
