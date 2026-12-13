@@ -78,6 +78,10 @@ export function checkedPromotion(app: App, p: Proposal) {
   const source = promotionSource(app, change.sourceId, p.from.userId);
   if (source.spaceId !== p.from.spaceId || memoryVersion(source) !== change.sourceVersion)
     throw new HttpError(409, "源记忆版本已变化，请重新提出晋升");
+  if (source.kind === "preference" && change.body.kind !== "agreement" && change.body.kind !== "experience")
+    throw new HttpError(422, "个人偏好须改写为团队约定或经验（agreement/experience）");
+  if (source.kind !== "preference" && change.body.kind !== source.kind)
+    throw new HttpError(422, `团队版须保持源记忆种类（${source.kind}）`);
   const target = promotionTarget(app, p.to.spaceId, change.body.subject);
   if (target?.id !== change.target?.id || (target && memoryVersion(target) !== change.target?.version))
     throw new HttpError(409, "目标同主题记忆已变化，请重新提出晋升");
