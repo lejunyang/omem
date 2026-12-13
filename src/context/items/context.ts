@@ -13,7 +13,8 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       search: false,
       injections: [{
         id: "items.focus",
-        slot: "turn",
+        slots: ["turn"],
+        inputs: { turn: "ItemsFocusTurnInput" },
         order: 20,
         condition: { when: [["chat"]], predicate: "items.focus" },
         group: "focus",

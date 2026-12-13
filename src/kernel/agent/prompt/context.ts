@@ -14,7 +14,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     tools: ["list_agents", "read_change"],
     search: false,
     injections: [{
-      id: "agents.index", slot: "environment", order: 40,
+      id: "agents.index", slots: ["environment"], inputs: { environment: "AgentsIndexEnvironmentInput" }, order: 40,
       // 只给未指定 spec 的主助手带目录，predicate 保留角色判定。
       condition: { tools: [["run_agent", "ask_agent"]], predicate: "agents.index" },
     }],
