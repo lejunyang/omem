@@ -55,7 +55,12 @@ const view = (e: SourceEntry, originalId: string, state: EntryState, access: Ent
  */
 export function resolveEntry(app: App, userId: string, entryId: string): EntryView {
   const e = getEntry(app, entryId);
-  if (!e || !can(app, userId, "sources.view", e.spaceId)) throw new HttpError(404, `条目不存在：${entryId}`);
+  if (!e) throw new HttpError(404, `条目不存在：${entryId}`);
+  return resolveEntryRow(app, userId, e);
+}
+
+function resolveEntryRow(app: App, userId: string, e: SourceEntry): EntryView {
+  if (!can(app, userId, "sources.view", e.spaceId)) throw new HttpError(404, `条目不存在：${e.id}`);
   const originalId = canonicalSourceId(app, e.sourceId);
   if (e.revokedAt) return view(e, originalId, "revoked", null, null);
   const s = originalOf(app, e.sourceId);
@@ -80,7 +85,7 @@ export function listEntries(app: App, userId: string, spaceId: string, limit: nu
   if (!can(app, userId, "sources.view", spaceId)) throw new HttpError(403, "你不能读这个空间的材料");
   const out: EntryView[] = [];
   for (const e of liveEntriesIn(app, spaceId, limit)) {
-    try { out.push(resolveEntry(app, userId, e.id)); } catch (error) {
+    try { out.push(resolveEntryRow(app, userId, e)); } catch (error) {
       if (!(error instanceof HttpError && (error.status === 403 || error.status === 404))) throw error;
     }
   }
