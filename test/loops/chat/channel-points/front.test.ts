@@ -54,15 +54,10 @@ it("没有访客可读空间时经 emptySpace 创建和原入口相同的占位�
   expect(runner.runRole).toHaveBeenCalledWith(app, expect.objectContaining({ spaceId: expected, spaces: [expected], readScope: [expected] }));
 });
 
-it("模块关闭仍使用原业务空间顺序和空空间，无新增异常", async () => {
+it("模块关闭时没有访客策略：访客什么都读不到，只落在空的占位空间里", async () => {
   createSpace(app, { id: "project", name: "项目 A", kind: "project" });
-  createSpace(app, { id: "repo", name: "项目 A 代码", kind: "repo", rootPath: app.home, parentId: "project" });
-  app.config.lark.guests.spaces = ["project", "missing"];
-  const expected = guestSpaces(app, "personal");
+  app.config.lark.guests.spaces = ["project"];
   syncModules({ modules: { disabled: ["lark"] } });
-  await runFront(front());
-  expect(runner.runRole).toHaveBeenCalledWith(app, expect.objectContaining({ spaceId: expected[0], spaces: expected, readScope: expected }));
-  app.config.lark.guests.spaces = []; vi.mocked(runner.runRole).mockClear();
   await runFront(front());
   expect(findSpace(app, "guest")).toMatchObject({ name: "访客（空）", kind: "topic" });
   expect(runner.runRole).toHaveBeenCalledWith(app, expect.objectContaining({ spaceId: "guest", spaces: ["guest"], readScope: ["guest"] }));

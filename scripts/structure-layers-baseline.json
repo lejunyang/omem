@@ -149,7 +149,7 @@
     "kernel:tools>loops:intake": 1,
     "kernel:tools>loops:rules": 1,
     "kernel:tools>loops:situations": 1,
-    "loops:chat>adapters:channels/lark": 9,
+    "loops:chat>adapters:channels/lark": 2,
     "loops:chat>adapters:remote": 1,
     "loops:chat>adapters:web-search": 1,
     "loops:chat>loops:coding": 6,
