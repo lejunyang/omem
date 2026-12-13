@@ -3,7 +3,9 @@ import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { runLarkChat } from "../../../../kernel/tools/turn.ts";
-import { def } from "../../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../../kernel/tools/registry.ts";
+
+const def = moduleDef("lark");
 
 // ---- Feishu bot messaging ---------------------------------------------------------
 
