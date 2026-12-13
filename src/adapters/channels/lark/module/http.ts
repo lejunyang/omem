@@ -1,7 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../../core/app.ts";
 import type { ModuleManifest } from "../../../../kernel/modules/manifest.ts";
-import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 
 export const http = {
   routes: {
@@ -56,20 +55,22 @@ export const http = {
       "GET /api/feedback/stats",
     ],
     async register(server, app) {
-      await registerLarkMessageRoutes(server, app);
+      const { OWNER } = await import("../../../../core/users.ts");
+      await registerLarkMessageRoutes(server, app, OWNER);
       await registerLarkFolderRoutes(server, app);
-      await registerLarkRoutes(server, app);
-      await registerLarkKnowledgeRoutes(server, app);
+      await registerLarkRoutes(server, app, OWNER);
+      await registerLarkKnowledgeRoutes(server, app, OWNER);
+      await registerLarkWatchRoutes(server, app, OWNER);
+      await registerRuleOptionsRoutes(server, app, OWNER);
     },
   },
 } satisfies Partial<ModuleManifest>;
 
-export async function registerLarkMessageRoutes(server: FastifyInstance, app: App) {
+export async function registerLarkMessageRoutes(server: FastifyInstance, app: App, owner: string) {
   const { z } = await import("zod");
   const { HttpError } = await import("../../../../core/util.ts");
   const { can } = await import("../../../../kernel/identity/permissions.ts");
   const { readerAccessNow } = await import("../../../../kernel/identity/chat-readers.ts");
-  const { OWNER } = await import("../../../../core/users.ts");
   const { getSource } = await import("../../../../context/sources/store.ts");
   const { q, who } = await import("../../../../kernel/http/request.ts");
   const { sendStoredFile } = await import("../../../../kernel/http/files.ts");
@@ -80,7 +81,7 @@ export async function registerLarkMessageRoutes(server: FastifyInstance, app: Ap
     const id = (req.params as { id: string }).id;
     const user = who(req);
     // One of their chats filed elsewhere (auth/chat-readers.ts): from where their Feishu history starts, no earlier quotes.
-    if (user !== OWNER && !can(app, user, "sources.view", getSource(app, id).spaceId)) {
+    if (user !== owner && !can(app, user, "sources.view", getSource(app, id).spaceId)) {
       const access = await readerAccessNow(app, user, id);
       if (access?.kind !== "chat") throw new HttpError(404, "要找的内容不存在");
       const r = sourceMessages(app, id, o.from, o.to);
@@ -91,7 +92,7 @@ export async function registerLarkMessageRoutes(server: FastifyInstance, app: Ap
   });
   // A chat image or file that was not downloaded at capture time: fetched once, then served as a stored file.
   server.get("/api/lark/messages/:mid/resources/:key", async (req, reply) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人可以读取飞书消息资源");
+    if (who(req) !== owner) throw new HttpError(403, "只有本人可以读取飞书消息资源");
     const { mid, key } = req.params as { mid: string; key: string };
     if (!/^om_[\w-]{4,80}$/.test(mid) || !/^(?:img|file)_[\w-]{4,120}$/.test(key)) throw new HttpError(400, "bad id");
     const { messageResourceFile } = await import("../messages/lark-messages.ts");
@@ -114,93 +115,84 @@ export async function registerLarkFolderRoutes(server: FastifyInstance, app: App
   });
 }
 
-export function registerLarkWatchRoutes(server: FastifyInstance, app: App) {
-  if (!moduleEnabled("lark")) return;
-  server.after(async () => {
-    const { HttpError } = await import("../../../../core/util.ts");
-      const { OWNER } = await import("../../../../core/users.ts");
-    const { who } = await import("../../../../kernel/http/request.ts");
-    // Groups being watched (set_chat_watch): listed with the wake-ups, can be stopped.
-    server.get("/api/watches", async (req) => (who(req) === OWNER ? (await import("../messages/lark-watch.ts")).listWatches(app) : []));
-    server.delete("/api/watches/:chatId", async (req) => {
-      if (who(req) !== OWNER) throw new HttpError(403, "只有本人可以取消关注");
-      await (await import("../messages/lark-watch.ts")).unwatchChat(app, (req.params as { chatId: string }).chatId);
-      return { ok: true };
-    });
+export async function registerLarkWatchRoutes(server: FastifyInstance, app: App, owner: string) {
+  const { HttpError } = await import("../../../../core/util.ts");
+  const { who } = await import("../../../../kernel/http/request.ts");
+  // Groups being watched (set_chat_watch): listed with the wake-ups, can be stopped.
+  server.get("/api/watches", async (req) => (who(req) === owner ? (await import("../messages/lark-watch.ts")).listWatches(app) : []));
+  server.delete("/api/watches/:chatId", async (req) => {
+    if (who(req) !== owner) throw new HttpError(403, "只有本人可以取消关注");
+    await (await import("../messages/lark-watch.ts")).unwatchChat(app, (req.params as { chatId: string }).chatId);
+    return { ok: true };
   });
 }
 
-export function registerRuleOptionsRoutes(server: FastifyInstance, app: App) {
-  if (!moduleEnabled("lark")) return;
-  server.after(async () => {
-    const { listAgentSpecs } = await import("../../../../kernel/agent/prompt/specs.ts");
-    const { userProbe } = await import("../../../../loops/improve/probe.ts");
-    const { listAgentProfiles, resolveRunProfile } = await import("../../../../kernel/agent/run/runner.ts");
-    const { all, one } = await import("../../../../core/db.ts");
-      const { OWNER } = await import("../../../../core/users.ts");
-    const { categoryStatus } = await import("../../../../kernel/agent/ai/ai-keys.ts");
-    const { who } = await import("../../../../kernel/http/request.ts");
-    // A profile whose backend is gone still lists (with no default shown).
-    const defaultBackendOf = (f: () => string) => {
-      try {
-        return f();
-      } catch {
-        return "";
-      }
+export async function registerRuleOptionsRoutes(server: FastifyInstance, app: App, owner: string) {
+  const { listAgentSpecs } = await import("../../../../kernel/agent/prompt/specs.ts");
+  const { userProbe } = await import("../../../../loops/improve/probe.ts");
+  const { listAgentProfiles, resolveRunProfile } = await import("../../../../kernel/agent/run/runner.ts");
+  const { all, one } = await import("../../../../core/db.ts");
+  const { categoryStatus } = await import("../../../../kernel/agent/ai/ai-keys.ts");
+  const { who } = await import("../../../../kernel/http/request.ts");
+  // A profile whose backend is gone still lists (with no default shown).
+  const defaultBackendOf = (f: () => string) => {
+    try {
+      return f();
+    } catch {
+      return "";
+    }
+  };
+  server.get("/api/rule-options", async (req) => {
+    const { FIELDS, OPS, EVENT_FIELDS, OMEM_TYPE_LABEL: OMEM_TYPE_LABELS } = await import("../../../../loops/rules/types.ts");
+    const { larkBotInfo } = await import("../messages/lark-send.ts");
+    const { ruleGroups } = await import("../../../../loops/rules/destinations.ts");
+    return {
+      fields: FIELDS,
+      ops: OPS,
+      eventFields: EVENT_FIELDS,
+      // The plugin object kinds enabled now: what an “对象状态变化” rule can be about, with their states.
+      objectKinds: (await import("../../../../kernel/modules/plugins/catalog/objects.ts")).pluginObjectKinds().map((k) => ({ kind: k.kind, label: k.label, statuses: k.statuses, final: k.final })),
+      // omem's own events an “omem 里发生的事” rule can be about (rules/omem-events.ts).
+      omemTypes: (await import("../../../../loops/rules/types.ts")).OMEM_TYPES.map((t) => ({ type: t, label: OMEM_TYPE_LABELS[t] })),
+      // omem's bots a meeting rule can bring in ("main" and lark.bots).
+      bots: [
+        ...(app.config.lark.appId ? [{ id: "main", name: one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value ?? larkBotInfo("main")?.name ?? "主机器人" }] : []),
+        ...app.config.lark.bots.filter((b) => b.enabled).map((b) => ({ id: b.id, name: larkBotInfo(b.id)?.name ?? b.id })),
+      ],
+      // `agent`: the backend each one runs on when a rule does not pick one (shown as the default).
+      specs: [
+        { name: "assistant", description: "主助手：未指定专用档案的日常任务", agent: defaultBackendOf(() => resolveRunProfile(app, { userId: who(req), actor: { role: "assistant" } }).id) },
+        ...listAgentSpecs(app).map((s) => ({ name: s.name, description: s.description, agent: defaultBackendOf(() => resolveRunProfile(app, { userId: who(req), actor: { spec: s } }).id) })),
+      ],
+      // The AI a rule's agent action may be pinned to (AiDefaults on the rules page).
+      backends: listAgentProfiles(app, who(req)).map((p) => ({ id: p.id, name: p.name ?? p.id, installed: p.installed, transport: p.transport, model: p.model, effort: p.effort, pluginBackend: p.pluginBackend, probe: userProbe(app, who(req), p.id) })),
+      chats: all<{ chat_id: string; name: string; chat_mode: string | null }>(app.db, "select chat_id, name, chat_mode from lark_cursors where chat_id like 'oc_%' and name != '' order by updated_at desc limit 300"),
+      conversations: all(app.db, "select id,title,channel,space_id,external_id from conversations where user_id = ? order by updated_at desc limit 300", owner),
+      botReady: !!app.config.lark.appId,
+      groups: ruleGroups(app),
+      // 「关注」 a rule can hand its events to (交给关注, action `context`): places and matters, paused ones too.
+      contexts: (await import("../../../../loops/intake/listen.ts")).listContexts(app, { userId: owner }).filter((c) => c.kind !== "default")
+        .map((c) => ({ id: c.id, name: c.name, kind: c.kind, chats: c.chats.length, status: c.status, itemId: c.itemId })),
+      // Whether a rule's “决策模型” choice has one to use (settings → AI → 决策).
+      decision: (({ ready, detail }) => ({ ready, detail }))(categoryStatus(app.config, "decision", app.home)),
     };
-    server.get("/api/rule-options", async (req) => {
-      const { FIELDS, OPS, EVENT_FIELDS } = await import("../../../../loops/rules/types.ts");
-      const { larkBotInfo } = await import("../messages/lark-send.ts");
-      const { ruleGroups } = await import("../../../../loops/rules/destinations.ts");
-      return {
-        fields: FIELDS,
-        ops: OPS,
-        eventFields: EVENT_FIELDS,
-        // The plugin object kinds enabled now: what an “对象状态变化” rule can be about, with their states.
-        objectKinds: (await import("../../../../kernel/modules/plugins/catalog/objects.ts")).pluginObjectKinds().map((k) => ({ kind: k.kind, label: k.label, statuses: k.statuses, final: k.final })),
-        // omem's own events an “omem 里发生的事” rule can be about (rules/omem-events.ts).
-        omemTypes: (await import("../../../../loops/rules/types.ts")).OMEM_TYPES.map((t) => ({ type: t, label: OMEM_TYPE_LABELS[t] })),
-        // omem's bots a meeting rule can bring in ("main" and lark.bots).
-        bots: [
-          ...(app.config.lark.appId ? [{ id: "main", name: one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value ?? larkBotInfo("main")?.name ?? "主机器人" }] : []),
-          ...app.config.lark.bots.filter((b) => b.enabled).map((b) => ({ id: b.id, name: larkBotInfo(b.id)?.name ?? b.id })),
-        ],
-        // `agent`: the backend each one runs on when a rule does not pick one (shown as the default).
-        specs: [
-          { name: "assistant", description: "主助手：未指定专用档案的日常任务", agent: defaultBackendOf(() => resolveRunProfile(app, { userId: who(req), actor: { role: "assistant" } }).id) },
-          ...listAgentSpecs(app).map((s) => ({ name: s.name, description: s.description, agent: defaultBackendOf(() => resolveRunProfile(app, { userId: who(req), actor: { spec: s } }).id) })),
-        ],
-        // The AI a rule's agent action may be pinned to (AiDefaults on the rules page).
-        backends: listAgentProfiles(app, who(req)).map((p) => ({ id: p.id, name: p.name ?? p.id, installed: p.installed, transport: p.transport, model: p.model, effort: p.effort, pluginBackend: p.pluginBackend, probe: userProbe(app, who(req), p.id) })),
-        chats: all<{ chat_id: string; name: string; chat_mode: string | null }>(app.db, "select chat_id, name, chat_mode from lark_cursors where chat_id like 'oc_%' and name != '' order by updated_at desc limit 300"),
-        conversations: all(app.db, "select id,title,channel,space_id,external_id from conversations where user_id = ? order by updated_at desc limit 300", OWNER),
-        botReady: !!app.config.lark.appId,
-        groups: ruleGroups(app),
-        // 「关注」 a rule can hand its events to (交给关注, action `context`): places and matters, paused ones too.
-        contexts: (await import("../../../../loops/intake/listen.ts")).listContexts(app, { userId: OWNER }).filter((c) => c.kind !== "default")
-          .map((c) => ({ id: c.id, name: c.name, kind: c.kind, chats: c.chats.length, status: c.status, itemId: c.itemId })),
-        // Whether a rule's “决策模型” choice has one to use (settings → AI → 决策).
-        decision: (({ ready, detail }) => ({ ready, detail }))(categoryStatus(app.config, "decision", app.home)),
-      };
-    });
   });
 }
 
-export async function registerLarkRoutes(server: FastifyInstance, app: App) {
+export async function registerLarkRoutes(server: FastifyInstance, app: App, owner: string) {
   const { z } = await import("zod");
   const { HttpError } = await import("../../../../core/util.ts");
   const { runAudience } = await import("../../../../kernel/identity/permissions.ts");
-  const { OWNER } = await import("../../../../core/users.ts");
   const { registerLarkCaptureRoutes } = await import("../http/capture.ts");
   const { q, who } = await import("../../../../kernel/http/request.ts");
   registerLarkCaptureRoutes(server, app);
   // Sending one-to-one messages as the owner through Doubao (doubao-send.ts): whether it can, and the owner's test message to themselves.
   server.get("/api/lark/doubao-send", async (req) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能看豆包发送的状态");
+    if (who(req) !== owner) throw new HttpError(403, "只有本人能看豆包发送的状态");
     return (await import("../../../../adapters/backends/doubao/doubao-send.ts")).doubaoSendStatus(app);
   });
   server.post("/api/lark/doubao-send/test", async (req) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能试发");
+    if (who(req) !== owner) throw new HttpError(403, "只有本人能试发");
     return (await import("../../../../adapters/backends/doubao/doubao-send.ts")).doubaoSelfTest(app);
   });
   // Reactions on what the bots sent, by profile and model (lark-feedback.ts).
@@ -210,20 +202,20 @@ export async function registerLarkRoutes(server: FastifyInstance, app: App) {
   });
 }
 
-export async function registerLarkKnowledgeRoutes(server: FastifyInstance, app: App) {
+export async function registerLarkKnowledgeRoutes(server: FastifyInstance, app: App, owner: string) {
   const { z } = await import("zod");
   const { one } = await import("../../../../core/db.ts");
   const { saveConfig } = await import("../../../../core/config.ts");
   const { HttpError } = await import("../../../../core/util.ts");
   const { can } = await import("../../../../kernel/identity/permissions.ts");
-  const { accessibleSpaces, OWNER } = await import("../../../../core/users.ts");
+  const { accessibleSpaces } = await import("../../../../core/users.ts");
   const { q, who, ownerOnly } = await import("../../../../kernel/http/request.ts");
   // Knowledge-base crawls (lark-wiki.ts): progress, continue, stop.
   server.get("/api/lark/wiki-crawls", async req => {
     const crawls = (await import("../docs/lark-wiki.ts")).listCrawls(app);
     const spaces = accessibleSpaces(app, who(req));
     const visible = spaces ? crawls.filter(c => spaces.includes(c.spaceId)) : crawls;
-    return { crawls: who(req) === OWNER ? visible : visible
+    return { crawls: who(req) === owner ? visible : visible
       .map(({ id, spaceId, status, read, failed, queued, docs }) => ({ id, spaceId, status, read, failed, queued, docs })) };
   });
   server.post("/api/lark/wiki-crawls/:id/:op", async (req) => {
