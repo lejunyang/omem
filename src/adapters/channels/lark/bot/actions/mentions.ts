@@ -9,7 +9,8 @@ export const actionHandlers = {
 
 async function handleMentionReply(context: CardActionContext) {
   const { app, inter, operator, messageId, action, value, opName } = context;
-  // A reply to someone who looked for the owner (mention-reply.ts): the owner sends it (maybe edited) or not.
+  // A draft card from before drafts were questions that could not be rebound (cards/legacy-cards.ts):
+  // decided as the question is (mention-reply.ts decideMentionReply); the owner sends it (maybe edited) or not.
   const { decideMentionReply } = await import("../../../../../loops/mentions/mention-reply.ts");
   const formValue = typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value;
   const form = (formValue && typeof formValue === "object" ? formValue : {}) as { reply?: unknown; reason?: unknown; why?: unknown };
@@ -35,7 +36,8 @@ async function handleMentionReply(context: CardActionContext) {
 
 async function handleMentionReplyRest(context: CardActionContext) {
   const { app, inter, operator } = context;
-  // 还是继续拟 on a draft card that said drafting rests for that kind of chat (mention-reply.ts).
+  // 还是继续拟 from before it was a question that could not be rebound (cards/legacy-cards.ts): drafts
+  // again for that kind of chat, as the question does (mention-reply.ts keepDrafting).
   const { keepDrafting } = await import("../../../../../loops/mentions/mention-reply.ts");
   closeInteraction(app, inter.id, operator);
   const card = await keepDrafting(app, inter.payload as never);
