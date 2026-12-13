@@ -509,5 +509,5 @@ export function watchPromotionQuestion(c: ListenContext) {
   return intakeQuestion(c.userId, "watch-promote", { contextId: c.id }, { c }, `关注「${c.name}」的回复以后直接发吗？`, ["auto", "draft"], ["以后直接发", "还是先给我看"], c.conversationId);
 }
 registerIntakeHandler("watch-brief", (app, p, action, form, by) => decideBrief(app, p as { contextId: string; at: string }, action, form, by));
-registerIntakeHandler("watch-draft", (app, p, action, form, by) => decideWatchDraft(app, p as WatchDraft, action, form && typeof form.reply === "string" ? form.reply : null, by));
+registerIntakeHandler("watch-draft", (app, p, action, form, by) => decideWatchDraft(app, p as WatchDraft, action, form ? String(form.reply ?? "") : null, by));
 registerIntakeHandler("watch-promote", (app, p, action, _form, by) => decidePromotion(app, p as { contextId: string }, action, by));

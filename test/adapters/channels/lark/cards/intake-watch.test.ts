@@ -1,0 +1,88 @@
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setup } from "./intake-meetings-fixture.ts";
+import { renderIntakeCard } from "../../../../../src/adapters/channels/lark/cards/renderers/intake-meetings.ts";
+import { askBrief, draftWatchReply, maybeAskPromotion, watchPromotionQuestion } from "../../../../../src/loops/intake/watch-trial.ts";
+import { getContext, saveContext } from "../../../../../src/loops/intake/listen.ts";
+import { answerAsk, getAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
+import { postIntakeQuestion } from "../../../../../src/loops/intake/listen-meetings.ts";
+import { pendingView } from "../../../../../src/context/items/pending.ts";
+import { answeredMeanwhile } from "../../../../../src/loops/intake/listen-first-look.ts";
+import { all, one } from "../../../../../src/core/db.ts";
+import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts";
+import type { FirstLookInput } from "../../../../../src/loops/rules/listen/first-look.ts";
+
+const fixtures = JSON.parse(readFileSync(new URL("./intake-meetings-fixtures.json", import.meta.url), "utf8")) as { purpose: string; data: Record<string, unknown>; expected: Record<string, unknown> }[];
+afterEach(() => vi.restoreAllMocks());
+const input = (contextId: string) => ({ contextId, chatId: "oc_a", runId: null, target: { chatId: "oc_a", replyTo: "question", inThread: true }, content: { text: "定在周一。" } });
+
+describe("试运行提问", () => {
+  fixtures.filter(f => f.purpose.startsWith("watch-")).forEach((f, i) => it(`旧卡 JSON 对照 ${i + 1}：${f.purpose}`, () => {
+    expect(renderIntakeCard(f.purpose, f.data)).toEqual(f.expected);
+  }));
+  it("说明表单保留编辑和清空；成员只在自己的私聊收到，其他用户不能回答", async () => {
+    const t = setup();
+    const c = saveContext(t.app, { userId: "member", kind: "place", name: "成员关注", chats: ["oc_a"], brief: t.c.brief });
+    await askBrief(t.app, c.id, true);
+    expect(t.requests.find(r => r.op === "create").data.receive_id).toBe("ou_member");
+    expect(t.requests.some(r => r.url === "/open-apis/ephemeral/v1/send")).toBe(false);
+    const id = JSON.parse(t.inter("watch-brief").payload).askId;
+    expect(getAsk(t.app, id).answerers).toEqual(["member"]);
+    await expect(answerAsk(t.app, id, { choice: 1, by: "owner" })).rejects.toMatchObject({ status: 403 });
+    expect((await t.click("watch-brief", "stop", "ou_owner")).toast.content).toContain("只有");
+    const result = await t.click("watch-brief", "", "ou_member", { handle: "问题排查", skip: "", valid: "查到依据再答" });
+    expect(JSON.stringify(result)).toContain("按这个关注");
+    expect(getContext(t.app, c.id)!.brief).toMatchObject({ handle: ["问题排查"], skip: [], valid: "查到依据再答" });
+    expect(listAsks(t.app, { userId: "member" })).toEqual([]);
+  });
+  it("新草稿计入待确认和群内已有草稿；发送只做一次且保留话题回复", async () => {
+    const t = setup();
+    const since = new Date().toISOString();
+    await draftWatchReply(t.app, input(t.c.id));
+    const id = JSON.parse(t.inter("watch-draft").payload).askId;
+    expect((await pendingView(t.app, "owner")).drafts).toBe(1);
+    const look: FirstLookInput = { source: "listen", userId: "owner", chat: { id: "oc_a", name: "项目 A 群", kind: "group" }, messages: [], brief: "", probes: [], to: "dm", direct: false, listen: { contextId: t.c.id, conversationId: t.c.conversationId!, name: t.c.name } };
+    expect(answeredMeanwhile(t.app, look, [], since)).toBe("这个群还有一条等本人确认的草稿");
+    await expect(answerAsk(t.app, id, { choice: 0, by: "other" })).rejects.toMatchObject({ status: 403 });
+    const results = await Promise.all([t.click("watch-draft", "send", "ou_owner", { reply: "改到周二。" }), t.click("watch-draft", "send", "ou_owner", { reply: "改到周二。" })]);
+    expect(JSON.stringify(results)).toContain("已发送");
+    const posts = t.requests.filter(r => r.op === "reply");
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ path: { message_id: "question" }, data: { reply_in_thread: true } });
+    expect(posts[0].data.content).toContain("改到周二。");
+    expect(one(t.app.db, "select decision from reply_samples where context_id=?", t.c.id)).toMatchObject({ decision: "edited" });
+    expect((await pendingView(t.app, "owner")).drafts).toBe(0);
+  });
+  it("清空草稿不发送，五种不发原因都记录且只记录一次", async () => {
+    const t = setup();
+    await draftWatchReply(t.app, input(t.c.id));
+    expect(JSON.stringify(await t.click("watch-draft", "send", "ou_owner", { reply: "" }))).toContain("没有发");
+    for (const reason of ["not-ours", "owner-decides", "wrong", "useless", "self"]) {
+      await draftWatchReply(t.app, input(t.c.id));
+      await t.click("watch-draft", `drop:${reason}`);
+      await t.click("watch-draft", `drop:${reason}`);
+    }
+    expect(t.requests.filter(r => r.op === "reply")).toHaveLength(0);
+    expect(all<{ reason: string | null }>(t.app.db, "select reason from reply_samples where context_id=? order by rowid", t.c.id).map(r => r.reason)).toEqual([null, "not-ours", "owner-decides", "wrong", "useless", "self"]);
+  });
+  it("升档只允许本人答，自动回复与保留草稿的设置和审计只写一次", async () => {
+    const t = setup();
+    await postIntakeQuestion(t.app, watchPromotionQuestion(t.c), "oc_a");
+    await Promise.all([t.click("watch-promote", "auto"), t.click("watch-promote", "auto")]);
+    expect(getContext(t.app, t.c.id)!.knobs.reply).toBe("auto");
+    expect(all(t.app.db, "select id from audit_events where action='lark.watch.reply' and target=?", t.c.id)).toHaveLength(1);
+    await postIntakeQuestion(t.app, watchPromotionQuestion(getContext(t.app, t.c.id)!), "oc_a");
+    await t.click("watch-promote", "draft");
+    expect(getContext(t.app, t.c.id)!.knobs.reply).toBe("draft");
+  });
+  it("飞书关掉时说明、草稿和升档都不发，不留下待答草稿", async () => {
+    const t = setup();
+    setDisabledModules(["lark"]);
+    expect(await askBrief(t.app, t.c.id, false)).toBeNull();
+    expect(await draftWatchReply(t.app, input(t.c.id))).toBeNull();
+    expect(await maybeAskPromotion(t.app, t.c.id)).toBe(false);
+    expect(t.requests).toEqual([]);
+    expect(all(t.app.db, "select id from asks")).toHaveLength(0);
+    expect((await pendingView(t.app, "owner")).drafts).toBe(0);
+  });
+});
