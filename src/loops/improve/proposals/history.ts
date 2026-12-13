@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { HttpError, sha256 } from "../../../core/util.ts";
 import { runAudience } from "../../../kernel/identity/permissions.ts";
-import { requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
+import { hostAccount, requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { compareProposals, decodeProposalCursor, encodeProposalCursor } from "../../../kernel/proposals/repository.ts";
 import type { Proposal, ProposalCaller, ProposalKind, ProposalQuery, ProposalState } from "../../../kernel/proposals/types.ts";
@@ -31,7 +31,9 @@ function command(row: CommandProposalHistory): Proposal {
 function authorize(app: App, caller: ProposalCaller) { requireHostAccount(app, caller.userId); }
 function enabled() { return moduleEnabled("improve"); }
 async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
-  authorize(app, caller);
+  // The list is read across every kind: for anyone but the host account this kind has nothing to show, and
+  // must not fail the other kinds' entries. Reading one entry by id still refuses (read below).
+  if (hostAccount(app).userId !== caller.userId) return { entries: [], next: null };
   if (!enabled() || query.kind !== undefined && query.kind !== kindId || query.space !== undefined) return { entries: [], next: null };
   const cursor = query.cursor === undefined ? null : decodeProposalCursor(query.cursor);
   // Evolution already bounds each historical source. Its readers keep the original visibility and links.
