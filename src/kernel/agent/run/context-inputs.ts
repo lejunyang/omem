@@ -84,8 +84,11 @@ function skillIndexInput(app: App, mounted: readonly string[], outside: Readonly
     title: groupTitle(groups, s.group!), description: groups.groups[s.group!]?.description?.trim() || "" }])) };
 }
 
+/** memory.lessons 的专有输入：除了预算好的 told，另带入口实际的取数用户和经验归属（own = spec?.name ?? roleName）。 */
+export type LessonsEntryInput = LessonsInput & { userId: string; own: string };
+
 export type EnvironmentInputs = {
-  told: LessonSet; canRecall: boolean;
+  told: LessonSet; canRecall: boolean; own: string;
   skillSpaces: readonly { name: string; settings: Record<string, unknown> }[]; namedSkills?: string[]; skillsOutside?: ReadonlySet<string>; compact: boolean;
   userId: string; guest: boolean; boardAccess: boolean; shadow: boolean; replay: boolean;
   roleName: string; spec: AgentsIndexEnvironmentInput["spec"]; agentUse: string;
@@ -107,7 +110,7 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
   const agents = input.roleName === "assistant" && !input.spec && input.agentUse ? listAgentSpecs(app) : [];
   return {
     mountedNames,
-    lessons: injected<"environment", LessonsInput & ConditionInput>("memory.lessons", { ...env, told: input.told, canRecall: input.canRecall }),
+    lessons: injected<"environment", LessonsEntryInput & ConditionInput>("memory.lessons", { ...env, userId: input.userId, own: input.own, told: input.told, canRecall: input.canRecall }),
     mounted: injected<"environment", SkillsMountedEnvironmentInput & ConditionInput>("skills.mounted", { ...env, mounted }),
     skills: injected<"environment", SkillsIndexEnvironmentInput & ConditionInput>("skills.index", { ...env, ...index, namedSkills, compact: input.compact }),
     ownSkills: injected<"environment", SkillsPersonalEnvironmentInput & ConditionInput>("skills.personal", { ...env, personalSkills, guest, boardAccess, shadow, replay }),

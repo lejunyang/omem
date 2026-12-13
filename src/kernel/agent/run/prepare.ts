@@ -410,7 +410,7 @@ export function prepareRun(
   const awareness = input.awarenessNote?.(tools.size > 0) ?? "";
   const scene = sceneWords({ chat: false, ...input.scene, awareness: !!(input.scene?.awareness || awareness), situation: input.scene?.situation || awareness.includes("# 正在进行的跟进\n") }, tools);
   // The sections from the registered context injections, each at its old place in the environment (context-inputs.ts).
-  const { lessons: lessonsBlock, mounted, mountedNames, skills, ownSkills, agents } = environmentBlocks(injectionBase(app, { contextBase, tools, scene, capabilities }), { told, canRecall: tools.has("recall"),
+  const { lessons: lessonsBlock, mounted, mountedNames, skills, ownSkills, agents } = environmentBlocks(injectionBase(app, { contextBase, tools, scene, capabilities }), { told, canRecall: tools.has("recall"), own: spec?.name ?? roleName,
     skillSpaces, namedSkills, skillsOutside, compact: suggest, userId, guest, boardAccess: !!input.boardAccess, shadow: !!input.shadow, replay: !!input.replay, roleName, spec: spec ?? undefined, agentUse });
   const lessons = formatLessons(told, tools.has("recall"));
   const matched: string[] = [];
