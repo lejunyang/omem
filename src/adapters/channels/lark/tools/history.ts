@@ -1,11 +1,13 @@
 import { z } from "zod";
-import { def } from "../../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { OWNER } from "../../../../core/users.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { canRead, space, runThread } from "../../../../kernel/tools/scope.ts";
 import { one } from "../../../../core/db.ts";
 import { runLarkChat } from "../../../../kernel/tools/turn.ts";
+
+const def = moduleDef("lark");
 
 export function registerLarkChatHistoryTool() {
   def({

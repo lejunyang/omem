@@ -1,0 +1,15 @@
+// 后续各批在自己的文件登记扩展，入口随飞书模块代码加载。
+import "./rules-actions.ts";
+import "./rules-cards.ts";
+import "./rules-context.ts";
+import "./commands.ts";
+import "./sessions.ts";
+import "./intake-chats.ts";
+import "./intake-meetings.ts";
+import "./chat.ts";
+import "./situations.ts";
+import "./mentions.ts";
+import "./supervise.ts";
+import "./context.ts";
+import "./kernel.ts";
+import "./doubao.ts";

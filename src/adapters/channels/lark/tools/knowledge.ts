@@ -1,10 +1,12 @@
 import { z } from "zod";
-import { def } from "../../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { HttpError, slugify } from "../../../../core/util.ts";
 import { writeSpace, inScope } from "../../../../kernel/tools/scope.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { beneficiaryFor } from "../../../../kernel/identity/run-subjects.ts";
 import { findSpace } from "../../../../core/spaces.ts";
+
+const def = moduleDef("lark");
 
 export function registerLarkKnowledgeTools() {
   def({
