@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, one } from "../../core/db.ts";
+import { one } from "../../core/db.ts";
 import { userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { createAsk, type Ask } from "../asks/asks.ts";
@@ -25,16 +25,16 @@ export function toProposalAsk(row: Row): ProposalAsk {
   return { id: row.id, version: context.proposalVersion, policy: context.answerPolicy };
 }
 
-function latestAsk(app: App, ref: ProposalRef, status: "pending" | "answered"): ProposalAsk | undefined {
-  const row = one<Row>(app.db, `select id,context from asks where status=? and json_extract(context,'$.handler')=?
+function latestAsk(app: App, ref: ProposalRef, status: "pending" | "answered", since = ""): ProposalAsk | undefined {
+  const row = one<Row>(app.db, `select id,context from asks where status=? and created_at>=? and json_extract(context,'$.handler')=?
     and json_extract(context,'$.proposalKind')=? and json_extract(context,'$.proposalId')=? order by created_at desc limit 1`,
-  status, PROPOSAL_ASK, ref.kind, ref.id);
+  status, since, PROPOSAL_ASK, ref.kind, ref.id);
   return row && toProposalAsk(row);
 }
 
 export const openProposalAsk = (app: App, ref: ProposalRef) => latestAsk(app, ref, "pending");
-/** The question a record was decided on: its saved recipients still bound who may undo the result. */
-export const decidedProposalAsk = (app: App, ref: ProposalRef) => latestAsk(app, ref, "answered");
+/** The question a record was decided on (asked after it was created): its saved recipients still bound who may undo the result. */
+export const decidedProposalAsk = (app: App, p: Proposal) => latestAsk(app, p.ref, "answered", p.createdAt);
 
 /** Answers count only from the saved recipients who still hold the decision; nobody is added to an old card. */
 export function eligibleDeciders(app: App, ask: ProposalAsk): string[] {
@@ -46,15 +46,16 @@ export function canDecide(app: App, ask: ProposalAsk, userId: string): boolean {
   return ask.policy.users.includes(userId) && decisionMakers(app, ask.policy.decision).includes(userId);
 }
 
-/** Records this person may decide now, read through their own recipient index (bounded, not a table scan). */
-export function decidableRefs(app: App, userId: string): ProposalRef[] {
-  const rows = all<Row>(app.db, `select id,context from asks where status='pending' and json_extract(context,'$.handler')=?
-    and (user_id=? or id in (select ask_id from ask_other_recipients where user_id=?)) order by created_at desc limit 500`,
-  PROPOSAL_ASK, userId, userId);
-  return rows.filter(row => canDecide(app, toProposalAsk(row), userId)).map(row => {
-    const context = JSON.parse(row.context) as Context;
-    return { kind: context.proposalKind, id: context.proposalId };
-  });
+/** canDecide over many questions of one person: each distinct decision is resolved to its current holders once. */
+export function decidesFor(app: App, userId: string): (ask: ProposalAsk) => boolean {
+  const holds = new Map<string, boolean>();
+  return ask => {
+    if (!ask.policy.users.includes(userId)) return false;
+    const key = JSON.stringify(ask.policy.decision);
+    let held = holds.get(key);
+    if (held === undefined) holds.set(key, held = decisionMakers(app, ask.policy.decision).includes(userId));
+    return held;
+  };
 }
 
 /** The answer list comes from the decision; nobody can pass approvers. Call inside the routing transaction. */
