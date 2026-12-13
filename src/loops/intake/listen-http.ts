@@ -16,6 +16,7 @@ import { escalationsSchema } from "../situations/escalation-schema.ts";
 import { conditionSchema } from "../rules/types.ts";
 import { HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
 import { VERDICTS } from "./watch-trial.ts";
+import { watchChannel } from "./channel-points.ts";
 
 /**
  * The web side of 「关注」(连接 → 飞书会话): the list with the default “someone looks for you”, one 关注 in
@@ -64,11 +65,10 @@ function parse<T extends z.ZodTypeAny>(schema: T, body: unknown): z.infer<T> {
 const briefSchema = z.object({ handle: z.array(z.string().trim().min(1).max(200)).max(12), skip: z.array(z.string().trim().min(1).max(200)).max(12), valid: z.string().trim().max(600) });
 
 function groupNames(app: App, chats: string[]) {
+  const channel = watchChannel("lark");
   return chats.map((id) => ({
     id,
-    name: one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", id)?.name
-      || one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null limit 1", `lark:${id}`)?.title
-      || id,
+    name: channel?.groupName(app, id) ?? id,
   }));
 }
 
@@ -214,7 +214,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
   server.get("/api/listen/chats", async (req) => {
     const userId = caller(req);
     if (userId !== OWNER) return { chats: await observableChats(app, userId), skipped: lastSkip(app, userId) };
-    const chats = all<{ id: string; name: string }>(app.db, "select chat_id id, name from lark_cursors where kind in ('group','topic','') and muted = 0 order by last_time desc limit 500");
+    const chats = watchChannel("lark")?.capturedGroups?.(app) ?? [];
     return { chats: chats.map((c) => ({ id: c.id, name: c.name || c.id, via: "capture" as const })), skipped: null };
   });
 
@@ -264,9 +264,9 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     if ((knobs.reply ?? "draft") !== "none" && !b.brief?.handle.length) throw new HttpError(400, "要在群里回复的关注先写要处理哪些消息（或回复方式选“只看不回”）");
     const input = { chats: b.chats, spaceId: b.spaceId, spec: b.spec, knobs };
     await memberInput(userId, input);
-    const { groupName, seedContext } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
-    const c = saveContext(app, { kind: "place", userId, name: b.name, chats: input.chats, note: b.note, spec: input.spec, spaceId: input.spaceId, brief: b.brief ? { ...b.brief, at: now(), confirmedAt: now() } : undefined, knobs: input.knobs, expiresAt: b.expiresAt ?? null }, (id) => groupName(app, id));
-    await seedContext(app, c).catch(() => 0);
+    const channel = watchChannel("lark");
+    const c = saveContext(app, { kind: "place", userId, name: b.name, chats: input.chats, note: b.note, spec: input.spec, spaceId: input.spaceId, brief: b.brief ? { ...b.brief, at: now(), confirmedAt: now() } : undefined, knobs: input.knobs, expiresAt: b.expiresAt ?? null }, (id) => channel?.groupName(app, id) ?? id);
+    await channel?.seedContext(app, c).catch(() => 0);
     return view(app, getContext(app, c.id)!, userId);
   });
 
