@@ -5,14 +5,16 @@ import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace, findSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
-import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
 import { readProposal } from "../../../src/kernel/proposals/repository.ts";
 import { listVisibleProposals, readProposalDetail, sweepProposals, submitDraft } from "../../../src/kernel/proposals/service.ts";
 import { findPersonalSkill, personalSkillVersion, readPersonalSkill, savePersonalSkill } from "../../../src/context/skills/personal-skills.ts";
 import { notePersonalSkillRead, promoteTick } from "../../../src/context/skills/skill-promote.ts";
 import { setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { findSkill, saveSkill, spaceSkillNames } from "../../../src/kernel/agent/prompt/specs.ts";
+import { findSkill, saveSkill, skillWriter, spaceSkillNames } from "../../../src/kernel/agent/prompt/specs.ts";
+import { fileHistory } from "../../../src/core/git.ts";
+import { proposeShare } from "../../../src/context/skills/skill-share.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
@@ -127,6 +129,7 @@ it("管理者从确认卡采纳候选，同一记录生效、技能挂到目标�
   const ask = getAsk(app, openProposalAsk(app, pending.ref)!.id);
   const choice = ask.options.findIndex(o => o.label === "采纳");
   expect(choice).toBe(0);
+  const before = new Set(listNotifications(app, "author").map(n => n.id));
   const answered = await answerAsk(app, ask.id, { by: "manager", choice });
   expect(answered).toMatchObject({ status: "answered", answeredBy: "manager", result: "已采纳，已通知提议人" });
   expect(readProposal(app.db, pending.ref)).toMatchObject({ ref: draft.ref, state: "applied", nativeState: "applied",
@@ -137,9 +140,31 @@ it("管理者从确认卡采纳候选，同一记录生效、技能挂到目标�
   expect(spaceSkillNames(findSpace(app, "team-a")!.settings)).toEqual(["weekly"]);
   expect(findPersonalSkill(app, "author", "weekly")).toBeNull();
   expect(openProposalAsk(app, pending.ref)).toBeUndefined();
-  expect(listNotifications(app, "author").filter(n => n.title.includes("已采纳"))).toMatchObject([
+  expect(skillWriter(app, "weekly")).toBe("agent");
+  expect(fileHistory(app.libraryDir, "_skills/weekly/SKILL.md", 1)[0].message).toBe(`user: adopt proposal ${pending.ref.id} for skill weekly`);
+  expect(listNotifications(app, "author").filter(n => !before.has(n.id))).toMatchObject([
     { title: `你的提议已采纳：${pending.title}` },
   ]);
+});
+
+it("旧个人分享从确认卡采纳，保留采纳提交信息和一条分享通知", async () => {
+  const app = setup();
+  savePersonalSkill(app, "author", sample(), "user");
+  const proposal = proposeShare(app, "author", { source: "weekly", to: "team-a" }, null);
+  expect(proposal.applied).toBe(false);
+  const ask = listAsks(app, { userId: "manager", status: "pending" }).find(a => a.handler === "skill-share")!;
+  const before = new Set(listNotifications(app, "author").map(n => n.id));
+  await expect(answerAsk(app, ask.id, { by: "manager", choice: 0 })).resolves.toMatchObject({
+    status: "answered", result: "已采纳，已通知提议人",
+  });
+  expect(one(app.db, "select status from profile_proposals where id=?", proposal.id)).toEqual({ status: "applied" });
+  expect(skillWriter(app, "weekly")).toBe("agent");
+  expect(fileHistory(app.libraryDir, "_skills/weekly/SKILL.md", 1)[0].message).toBe(`user: adopt proposal ${proposal.id} for skill weekly`);
+  expect(listNotifications(app, "author").filter(n => !before.has(n.id))).toMatchObject([
+    { title: "你提给团队的技能「weekly」被采纳了" },
+  ]);
+  expect(findPersonalSkill(app, "author", "weekly")).toBeNull();
+  expect(spaceSkillNames(findSpace(app, "team-a")!.settings)).toEqual(["weekly"]);
 });
 
 it.each(["正文", "附件"])("提交后%s变化，确认卡采纳返回 409，保留待决定记录和未回答的提问", async part => {
