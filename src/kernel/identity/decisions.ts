@@ -14,7 +14,11 @@ export type Decision =
   | { action: "code.delegate"; ownerId: string; spaces: string[]; limited?: { capability: Capability; repo: string } }
   | { action: "flow.gate-override"; itemId: string }
   | { action: "space.manage"; spaceId: string }
-  | { action: "agents.manage" | "settings.manage" | "users.manage" | "peers.manage" };
+  | { action: "agents.manage" | "settings.manage" | "users.manage" | "peers.manage" }
+  /** Whoever currently holds a capability, on this space or globally. The provider still limits which objects they see. */
+  | { action: "capability"; capability: Capability; spaceId: string | null }
+  /** The resource's owner decides; a disabled owner leaves no one, as for the other owner decisions. */
+  | { action: "resource.decide"; ownerId: string };
 
 function person(user: User | null): user is User {
   return activeUser(user) && user.kind === "person";
@@ -27,6 +31,7 @@ export function decisionMakers(app: App, decision: Decision): string[] {
     const user = findUser(app, id);
     if (!person(user)) return [];
     if (decision.action === "assistant.bind" && user.role === "observer") return [];
+    if (decision.action === "resource.decide" && user.role === "observer") return [];
     if (decision.action === "settings.ai.edit" && (!can(app, id, "settings.ai.view") || !can(app, id, "settings.ai.edit"))) return [];
     if (decision.action === "tool.approve" && activeAssignment(decision.runId)?.grantId !== decision.grantId) return [];
     if (decision.action === "code.delegate") {
@@ -39,6 +44,10 @@ export function decisionMakers(app: App, decision: Decision): string[] {
     return [id];
   }
   const users = listUsers(app).filter(person);
+  if (decision.action === "capability") {
+    // A read-only observer never decides, whatever its grants say.
+    return users.filter(u => u.role !== "observer" && can(app, u.id, decision.capability, decision.spaceId)).map(u => u.id);
+  }
   if (decision.action === "flow.gate-override") {
     // An instance-wide check can only be waived by its administrator, and only on a visible item.
     const item = { kind: "item", id: decision.itemId } as const;

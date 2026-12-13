@@ -1,12 +1,12 @@
 import { afterEach, expect, it } from "vitest";
 import { createAsk, getAsk } from "../../src/kernel/asks/asks.ts";
 import { saveRole } from "../../src/kernel/identity/permissions.ts";
-import { all, run } from "../../src/core/db.ts";
+import { all, one, run } from "../../src/core/db.ts";
 import { serviceAccount } from "../../src/kernel/peers/federation.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, personalSpaceId, removeMember, updateUser } from "../../src/core/users.ts";
 import { decisionMakers } from "../../src/kernel/identity/decisions.ts";
-import { askEventFor } from "../../src/kernel/asks/recipients.ts";
+import { askEventFor, requireAnswerer } from "../../src/kernel/asks/recipients.ts";
 import { startServer } from "../../src/app/http/server.ts";
 import { testApp } from "../helpers.ts";
 
@@ -96,4 +96,47 @@ it("同一张卡可以指定多位管理者，网页答卡时取原名单和当�
     run(app.db, "delete from asks where id=?", ask.id);
     expect(otherRecipients()).toEqual([]);
   } finally { await server.close(); }
+});
+
+it("能力决定找当前在这个空间或全局有这项能力的在用真人，观察者和停用的人不算", () => {
+  const app = setup();
+  createUser(app, { id: "admin", name: "管理员", role: "admin" });
+  createUser(app, { id: "watcher", name: "观察者", role: "observer" });
+  addMember(app, "shop", "watcher", "reader");
+  createSpace(app, { id: "other", name: "项目 B" });
+  const holders = (capability: "items.edit" | "items.view" | "rules.edit", spaceId: string | null) =>
+    decisionMakers(app, { action: "capability", capability, spaceId }).sort();
+  // 空间编辑者有改事项的能力，只读成员和别的空间的人没有；实例管理员按全局授权也有。
+  expect(holders("items.edit", "shop")).toEqual(["admin", "manager", "member", "owner"]);
+  expect(holders("items.edit", "other")).toEqual(["admin", "owner"]);
+  // 观察者即使能读也不当决定人。
+  expect(holders("items.view", "shop")).not.toContain("watcher");
+  expect(holders("rules.edit", null)).toEqual(["admin", "owner"]);
+  updateUser(app, "member", { disabled: true });
+  expect(holders("items.edit", "shop")).toEqual(["admin", "manager", "owner"]);
+  removeMember(app, "shop", "manager");
+  expect(holders("items.edit", "shop")).toEqual(["admin", "owner"]);
+});
+
+it("资源主人决定只认主人本人，停用或是观察者时返回空名单，不落到管理员", () => {
+  const app = setup();
+  createUser(app, { id: "admin", name: "管理员", role: "admin" });
+  createUser(app, { id: "watcher", name: "观察者", role: "observer" });
+  const owners = (ownerId: string) => decisionMakers(app, { action: "resource.decide", ownerId });
+  expect(owners("member")).toEqual(["member"]);
+  expect(owners("watcher")).toEqual([]);
+  expect(owners("missing")).toEqual([]);
+  expect(owners(serviceAccount(app, "设备"))).toEqual([]);
+  updateUser(app, "member", { disabled: true });
+  expect(owners("member")).toEqual([]);
+  // 旧卡按原名单校验：主人停用后，管理员不能借这张卡回答。
+  updateUser(app, "member", { disabled: false });
+  const ask = createAsk(app, { runId: null, question: "要不要并入", decision: { action: "resource.decide", ownerId: "member" }, context: { noCard: true } });
+  expect(ask).toMatchObject({ userId: "member", answerers: ["member"] });
+  expect(askEventFor(app, ask.id, "admin")).toBe(false);
+  const context = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id=?", ask.id)!.context);
+  expect(() => requireAnswerer(app, context, "member")).not.toThrow();
+  expect(() => requireAnswerer(app, context, "admin")).toThrow(/名单/);
+  updateUser(app, "member", { disabled: true });
+  expect(() => requireAnswerer(app, context, "member")).toThrow(/名单/);
 });

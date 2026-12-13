@@ -19,13 +19,19 @@ type AskGuard = (app: App, ask: Ask, context: Record<string, unknown>, by: strin
 type AnswerScope = (app: App, context: Record<string, unknown>, answer: () => Promise<Ask>) => Promise<Ask>;
 /** A small receipt or state change that must commit with the answer. The handler still delivers it. */
 type AnswerCommit = (app: App, ask: Ask, context: Record<string, unknown>) => string | undefined;
-export const askHandlers = new Map<string, { handle: AskHandler; guard?: AskGuard; scope?: AnswerScope; commit?: AnswerCommit }>();
+/**
+ * An awaitable check (a domain validation) before the answer is written. Throwing leaves the ask pending
+ * and its card open; after it resolves the answer transaction still re-checks that the ask is pending and
+ * the answerer on its list, so of two concurrent answers only one is recorded.
+ */
+type AnswerPrepare = (app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) => Promise<void>;
+export const askHandlers = new Map<string, { handle: AskHandler; guard?: AskGuard; scope?: AnswerScope; commit?: AnswerCommit; prepare?: AnswerPrepare }>();
 /** Small deterministic actions commit with the answer, before acknowledging the click. */
 export const askActions = new Map<string, (app: App, ask: Ask, context: Record<string, unknown>) => string>();
 export function registerAskAction(name: string, action: (app: App, ask: Ask, context: Record<string, unknown>) => string) {
   askActions.set(name, action);
 }
 export const isImmediateAsk = (ask: Ask) => !!ask.handler && askActions.has(ask.handler);
-export function registerAskHandler(name: string, handle: AskHandler, guard?: AskGuard, scope?: AnswerScope, commit?: AnswerCommit) {
-  askHandlers.set(name, { handle, guard, scope, commit });
+export function registerAskHandler(name: string, handle: AskHandler, guard?: AskGuard, scope?: AnswerScope, commit?: AnswerCommit, prepare?: AnswerPrepare) {
+  askHandlers.set(name, { handle, guard, scope, commit, prepare });
 }
