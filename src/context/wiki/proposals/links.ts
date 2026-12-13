@@ -49,8 +49,12 @@ export function checkEvidence(app: App, spaceId: string, refs: string[]) {
 
 /** Stored attachments retain their existing ownership; a public destination source must own them. */
 export function checkAttachments(app: App, spaceId: string, body: string) {
-  for (const match of body.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
-    const uri = decodeURIComponent(match[1]);
+  const uris = [
+    ...body.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g),
+    ...body.matchAll(/\b(?:src|href)\s*=\s*"((?:omem-file:|\/api\/files\/)[^"]*)"/gi),
+    ...body.matchAll(/^\s*\[[^\]]+\]:\s*(\S+)/gm),
+  ].map(match => decodeURIComponent(match[1]));
+  for (const uri of new Set(uris)) {
     const file = /^(?:omem-file:|\/api\/files\/)([^?#/]+)(?:[?#].*)?$/.exec(uri)?.[1];
     if (file) {
       const sources = all<{ id: string }>(app.db, `select distinct s.id from stored_file_refs r join sources s on s.id=r.target

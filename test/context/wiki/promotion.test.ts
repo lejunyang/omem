@@ -257,6 +257,45 @@ it("私人附件和相对 URI 拒绝，目标公开材料拥有的附件可以�
   expect(readPage(app, targetSpace, result.resultRefs[0].split("/").slice(1).join("/")).body).toContain("omem-file:team.png");
 });
 
+const attachmentBodies = [
+  '<img src="omem-file:private.png">',
+  '<img src="/api/files/private.png">',
+  '<video src="omem-file:private.png"></video>',
+  '<a href="/api/files/private.png">附件</a>',
+  '![图][x]\n[x]: omem-file:private.png',
+  '[附件][x]\n[x]: /api/files/private.png',
+];
+
+it.each(attachmentBodies)("HTML 或参考式私人附件提交返回 422：%s", async body => {
+  const { app, personal, input } = setup();
+  upsertSource(app, { spaceId: personal, kind: "image", uri: "image:private", title: "私人截图",
+    text: "![图](omem-file:private.png)", meta: { original: "private.png" } });
+  const offered = await callTool(context(app, "writer"), "propose_promotion", {
+    kind: kind.id, ...input, content: { ...input.content, body },
+  });
+  expect(offered.isError).toBe(true);
+  expect(offered.text).toContain("private.png");
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, body } } })).rejects.toMatchObject({ status: 422 });
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+  expect(resolveSlug(app, targetSpace, input.content.slug)).toBeNull();
+});
+
+it.each(attachmentBodies)("HTML 或参考式附件有目标公开同名归属时可提交采纳：%s", async body => {
+  const { app, personal, input } = setup();
+  for (const spaceId of [personal, targetSpace]) upsertSource(app, { spaceId, kind: "image",
+    uri: "image:attachment", title: "截图", text: "![图](omem-file:private.png)", meta: { original: "private.png" } });
+  const offered = await callTool(context(app, "writer"), "propose_promotion", {
+    kind: kind.id, ...input, content: { ...input.content, body },
+  });
+  expect(offered.isError).toBe(false);
+  const result = await adopt(app, JSON.parse(offered.text) as Proposal);
+  expect(result.state).toBe("applied");
+  const opened = await callTool(context(app, "reader"), "read_page", { page: input.content.slug, space: targetSpace });
+  expect(opened.isError).toBe(false);
+  expect(opened.text).toContain(body);
+});
+
 it("采纳在异步校验后再次检查版本，两个管理者并发只写一页", async () => {
   const { app, source, offer } = setup();
   const p = await offer(), original = kind.validate;
