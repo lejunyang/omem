@@ -6,7 +6,7 @@ import { listVisibleProposals, readProposalDetail } from "../../../kernel/propos
 import type { ProposalKind } from "../../../kernel/proposals/types.ts";
 import { findPersonalSkill, mayOwnSkills, personalSkillVersion, readPersonalSkillFile } from "../personal-skills.ts";
 import { applyShare } from "../share/apply.ts";
-import { checkShareTarget } from "../share/review.ts";
+import { checkShare } from "../share/review.ts";
 import { shareSchema } from "../share/schema.ts";
 
 const inputSchema = z.object({
@@ -48,11 +48,16 @@ export const skillHintProposalKind: ProposalKind = {
       throw new HttpError(403, "只能提议自己的技能");
     if (p.expiresAt && Date.parse(p.expiresAt) <= Date.now()) throw new HttpError(409, "技能候选已到期，请重新确认");
     const { name, sourceVersion } = changeSchema.parse(p.change);
-    if (personalSkillVersion(app, source(app, p.from.userId, name)) !== sourceVersion)
+    const skill = source(app, p.from.userId, name);
+    if (personalSkillVersion(app, skill) !== sourceVersion)
       throw new HttpError(409, "技能内容已变化，请重新确认");
     if (p.to) {
       if (p.to.level !== "space") throw new HttpError(400, "技能候选请选择团队空间");
-      checkShareTarget(app, p.from.userId, p.to.spaceId);
+      checkShare(app, shareSchema.parse({
+        from: p.from.userId, source: name, name, sourceVersion, to: p.to.spaceId,
+        description: skill.description, body: skill.body,
+        references: Object.fromEntries(skill.files.map(path => [path, readPersonalSkillFile(app, skill.userId, name, path)])),
+      }));
     }
   },
   async preview(_app, p) {

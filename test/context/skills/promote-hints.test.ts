@@ -13,6 +13,8 @@ import { findPersonalSkill, personalSkillVersion, readPersonalSkill, savePersona
 import { notePersonalSkillRead, promoteTick } from "../../../src/context/skills/skill-promote.ts";
 import { setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { findSkill, saveSkill, spaceSkillNames } from "../../../src/kernel/agent/prompt/specs.ts";
+import { importText } from "../../../src/context/sources/import.ts";
+import { remember } from "../../../src/context/memory/store.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
 
 type TestApp = ReturnType<typeof testApp>;
@@ -88,6 +90,30 @@ it("主人提交同一个 id 后转成待决定，只通知目标的决定人", 
   expect(listNotifications(app, "reader")).toEqual([]);
   expect(listNotifications(app, "owner")).toEqual([]);
   await expect(submitDraft(app, caller("author"), draft.ref, { version: draft.version, to: pending.to! })).rejects.toMatchObject({ statusCode: 409 });
+});
+
+it.each([
+  ["正文", "src"], ["附件", "src"], ["正文", "mem"], ["附件", "mem"],
+])("%s引用了目标空间读不到的%s，提交失败并保留草稿，不给管理者发卡", async (part, kind) => {
+  const app = setup();
+  used(app);
+  const spaceId = personalSpaceId("author");
+  const material = kind === "src" ? importText(app, spaceId, { title: "个人周报", text: "个人项目进展" })
+    : remember(app, { spaceId, kind: "preference", content: "周报先按项目分段", userId: "author" });
+  const ref = `${kind}:${material.id}`;
+  const text = `照 [样例](${ref}#L1-L1) 整理周报`;
+  savePersonalSkill(app, "author", { ...sample("weekly", part === "正文" ? text : sample().body),
+    files: { "references/check.md": part === "附件" ? text : "原说明" } }, "user");
+  await promoteTick(app);
+  const [draft] = (await drafts(app)).entries;
+  await expect(submitDraft(app, caller("author"), draft.ref, { version: draft.version, to: { level: "space", spaceId: "team-a" } }))
+    .rejects.toMatchObject({ status: 400, message: expect.stringContaining(ref) });
+  expect(readProposal(app.db, draft.ref)).toEqual(draft);
+  expect(openProposalAsk(app, draft.ref)).toBeUndefined();
+  expect((await drafts(app, "manager")).entries).toEqual([]);
+  expect(listNotifications(app, "manager")).toEqual([]);
+  expect(findSkill(app, "weekly")).toBeNull();
+  expect(findPersonalSkill(app, "author", "weekly")).not.toBeNull();
 });
 
 it("管理者从确认卡采纳候选，同一记录生效、技能挂到目标空间并通知主人", async () => {
