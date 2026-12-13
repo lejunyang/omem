@@ -63,3 +63,14 @@ export type IntakeCards = {
   ownerCard(app: App, userId: string, chatId: string | null, card: Record<string, unknown>, purpose: string, payload: Record<string, unknown>, conversationId: string | null, runId: string | null): Promise<{ messageId: string; inGroup: boolean }>;
   deliver(target: IntakeTarget, content: IntakeContent, delivery?: IntakeDelivery): Promise<{ messageId: string }>;
 };
+
+/** Business-owned card restoration and decisions; adapters keep transport and rendering. */
+export type IntakeCardBehavior = {
+  restore(app: App, payload: Record<string, unknown>, userId: string): IntakeQuestion | null;
+  decide(app: App, payload: Record<string, unknown>, action: string, form: Record<string, unknown> | null, by: string): Promise<Record<string, unknown>>;
+};
+export const intakeCardBehaviors = new Map<string, IntakeCardBehavior>();
+export const WATCH_DROP_REASONS = { "not-ours": "不该回", "owner-decides": "该我来定", wrong: "结论不对或没依据", useless: "没帮上忙", self: "我自己回" } as const;
+export type { IntakeQuestion, ListenContext };
+export type { DraftPayload } from "./meeting-answers.ts";
+export type { WatchDraft } from "./watch-trial.ts";

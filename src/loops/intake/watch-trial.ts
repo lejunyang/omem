@@ -5,7 +5,7 @@ import { audit } from "../../kernel/identity/permissions.ts";
 import { userName } from "../../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { addMessage, type WatchBrief } from "../../kernel/agent/session/threads.ts";
-import type { IntakeContent as Content, IntakeDelivery as Delivery, IntakeTarget as Target } from "./channel-points.ts";
+import { WATCH_DROP_REASONS, type IntakeContent as Content, type IntakeDelivery as Delivery, type IntakeTarget as Target } from "./channel-points.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { intakeCards, intakeQuestion, postIntakeQuestion, registerIntakeHandler } from "./listen-meetings.ts";
 import { contextOfConversation, getContext, requireContext, saveContext, type ListenContext } from "./listen.ts";
@@ -26,7 +26,6 @@ import { contextOfConversation, getContext, requireContext, saveContext, type Li
  *
  * The host only keeps the record and the cards; what to reply stays the handler's, whether to send the owner's.
  */
-export const WATCH_DROP_REASONS = { "not-ours": "不该回", "owner-decides": "该我来定", wrong: "结论不对或没依据", useless: "没帮上忙", self: "我自己回" } as const;
 type DropReason = keyof typeof WATCH_DROP_REASONS;
 /** Corrections (not sent, edited, disliked, marked wrong on the web) since the brief before the handler is asked to redraft it. */
 export const REVISE_AFTER = 3;
@@ -508,6 +507,15 @@ export function watchDraftQuestion(c: ListenContext, p: WatchDraft, name: string
 export function watchPromotionQuestion(c: ListenContext) {
   return intakeQuestion(c.userId, "watch-promote", { contextId: c.id }, { c }, `关注「${c.name}」的回复以后直接发吗？`, ["auto", "draft"], ["以后直接发", "还是先给我看"], c.conversationId);
 }
-registerIntakeHandler("watch-brief", (app, p, action, form, by) => decideBrief(app, p as { contextId: string; at: string }, action, form, by));
-registerIntakeHandler("watch-draft", (app, p, action, form, by) => decideWatchDraft(app, p as WatchDraft, action, form ? String(form.reply ?? "") : null, by));
-registerIntakeHandler("watch-promote", (app, p, action, _form, by) => decidePromotion(app, p as { contextId: string }, action, by));
+function restoreWatchQuestion(app: App, purpose: string, p: Record<string, unknown>, userId: string) {
+  if (typeof p.contextId !== "string") return null;
+  const c = getContext(app, p.contextId);
+  if (!c || c.userId !== userId) return null;
+  if (purpose === "watch-promote") return watchPromotionQuestion(c);
+  if (purpose === "watch-brief") return typeof p.at === "string" && c.brief?.at === p.at ? watchBriefQuestion(c, false) : null;
+  if (!["caseId", "chatId", "draft"].every(key => typeof p[key] === "string") || !p.target || !p.content || typeof p.target !== "object" || typeof p.content !== "object") return null;
+  return watchDraftQuestion(c, p as WatchDraft, chatName(app, String(p.chatId)), 0);
+}
+registerIntakeHandler("watch-brief", (app, p, action, form, by) => decideBrief(app, p as { contextId: string; at: string }, action, form, by), (app, p, userId) => restoreWatchQuestion(app, "watch-brief", p, userId));
+registerIntakeHandler("watch-draft", (app, p, action, form, by) => decideWatchDraft(app, p as WatchDraft, action, form ? String(form.reply ?? "") : null, by), (app, p, userId) => restoreWatchQuestion(app, "watch-draft", p, userId));
+registerIntakeHandler("watch-promote", (app, p, action, _form, by) => decidePromotion(app, p as { contextId: string }, action, by), (app, p, userId) => restoreWatchQuestion(app, "watch-promote", p, userId));

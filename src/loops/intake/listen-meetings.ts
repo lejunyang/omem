@@ -7,7 +7,7 @@ import { registerAskHandler, type createAsk, type Ask } from "../../kernel/asks/
 import { requireAnswerer } from "../../kernel/asks/recipients.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { userName } from "../../core/users.ts";
-import { watchChannels, type MeetingRow } from "./channel-points.ts";
+import { intakeCardBehaviors, watchChannels, type IntakeCardBehavior, type MeetingRow } from "./channel-points.ts";
 import { playbookOf } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, noteInContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
@@ -209,7 +209,8 @@ export async function postIntakeQuestion(app: App, input: IntakeQuestion, chatId
 
 /** Keep retryable domain effects and the recorded answer under the same per-question lock. */
 const answering = new WeakMap<App, Map<string, Promise<unknown>>>();
-export function registerIntakeHandler(name: string, decide: (app: App, payload: Record<string, unknown>, action: string, form: Record<string, unknown> | null, by: string) => Promise<Record<string, unknown>>) {
+export function registerIntakeHandler(name: string, decide: IntakeCardBehavior["decide"], restore: IntakeCardBehavior["restore"]) {
+  intakeCardBehaviors.set(name, { decide, restore });
   const settle = async (app: App, ask: Ask, context: Record<string, unknown>) => {
     if (!intakeCards()) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
     const actions = context.actions as string[];
@@ -240,4 +241,9 @@ export function registerIntakeHandler(name: string, decide: (app: App, payload: 
     if (!answer.ui?.fields?.length) await settle(app, answer, context);
   });
 }
-registerIntakeHandler("listen-meeting", (app, p, action, _form, by) => decideListenMeeting(app, p as ListenMeetingCard, action, by));
+registerIntakeHandler("listen-meeting", (app, p, action, _form, by) => decideListenMeeting(app, p as ListenMeetingCard, action, by), (app, p, userId) => {
+  if (typeof p.meetingId !== "string" || typeof p.contextId !== "string") return null;
+  const row = meetingChannel()?.findMeetingRow(app, p.meetingId);
+  const c = getContext(app, p.contextId);
+  return row && c ? listenMeetingQuestion(userId, c, row) : null;
+});

@@ -1,12 +1,9 @@
-import { getContext } from "../../../../loops/intake/listen.ts";
 import type { App } from "../../../../core/app.ts";
 import { one, run } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { findUser, larkOpenIdOf, userName } from "../../../../core/users.ts";
 import { hostAccount, requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
-import type { MeetingChannel } from "../../../../loops/intake/channel-points.ts";
-import { listenMeetingQuestion, type IntakeQuestion } from "../../../../loops/intake/listen-meetings.ts";
-import { meetingAnswerQuestion, type DraftPayload } from "../../../../loops/intake/meeting-answers.ts";
+import { intakeCardBehaviors, type MeetingChannel, type IntakeQuestion } from "../../../../loops/intake/channel-points.ts";
 import { registerLegacyCard } from "../cards/legacy-cards.ts";
 import { renderIntakeCard } from "../cards/renderers/intake-meetings.ts";
 import * as meetings from "../lark-meetings.ts";
@@ -120,32 +117,8 @@ for (const purpose of ["listen-meeting", "meeting-answer", "watch-brief", "watch
   purpose,
   convert(app, row) {
     if (row.allowedUsers?.length !== 1 || findUser(app, row.allowedUsers[0])!.role === "observer") return null;
-    const p = row.payload;
-    if (purpose.startsWith("watch-")) {
-      if (typeof p.contextId !== "string") return null;
-      const c = getContext(app, p.contextId);
-      if (!c || c.userId !== row.allowedUsers[0]) return null;
-      if (purpose === "watch-promote") return { create: watchPromotionQuestion(c) };
-      if (purpose === "watch-brief") {
-        if (typeof p.at !== "string" || c.brief?.at !== p.at) return null;
-        return { create: watchBriefQuestion(c, false) };
-      }
-      if (!["caseId", "chatId", "draft"].every(key => typeof p[key] === "string") || !p.target || !p.content || typeof p.target !== "object" || typeof p.content !== "object") return null;
-      const name = one<{ title: string }>(app.db, "select title from sources where uri=? and deleted_at is null limit 1", `lark:${p.chatId}`)?.title
-        ?? one<{ name: string }>(app.db, "select name from lark_cursors where chat_id=?", String(p.chatId))?.name ?? String(p.chatId);
-      return { create: watchDraftQuestion(c, p as WatchDraft, name, 0) };
-    }
-    if (typeof p.meetingId !== "string") return null;
-    if (purpose === "listen-meeting") {
-      if (typeof p.contextId !== "string") return null;
-      const m = meetings.findMeetingRow(app, p.meetingId);
-      const c = getContext(app, p.contextId);
-      if (!m || !c) return null;
-      return { create: listenMeetingQuestion(row.allowedUsers[0], c, m) };
-    }
-    if (!["topic", "botName", "runId", "asker", "question", "answer"].every(key => typeof p[key] === "string") || typeof p.bot !== "string") return null;
-    return { create: meetingAnswerQuestion(row.allowedUsers[0], p as DraftPayload) };
+    const input = intakeCardBehaviors.get(purpose)!.restore(app, row.payload, row.allowedUsers[0]);
+    return input ? { create: input } : null;
   },
   click: (_row, action) => click(purpose, action),
 });
-import { watchBriefQuestion, watchDraftQuestion, watchPromotionQuestion, type WatchDraft } from "../../../../loops/intake/watch-trial.ts";
