@@ -39,7 +39,7 @@ it("unwatch 经扩展点传入同一群，和原入口一样暂停关注", async
 });
 
 it("model 卡面经过扩展点，和未改动的原卡输出逐字段相同", async () => {
-  app.config.agents.profiles = [{ id: "sample", transport: "acp", command: "sample", model: "model-a" }];
+  app.config.agents.profiles = [{ id: "sample", transport: "acp", command: "sample", args: [], env: {}, idleTimeoutMs: 60000, model: "model-a" }];
   app.config.agents.default = "sample";
   run(app.db, "insert into kv(key,value) values(?,?)", "probe:sample", JSON.stringify({ models: ["model-a", "model-b"], efforts: ["low", "high"] }));
   const t = thread();
