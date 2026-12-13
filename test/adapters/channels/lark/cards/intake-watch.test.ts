@@ -53,6 +53,26 @@ describe("试运行提问", () => {
     expect(one(t.app.db, "select decision from reply_samples where context_id=?", t.c.id)).toMatchObject({ decision: "edited" });
     expect((await pendingView(t.app, "owner")).drafts).toBe(0);
   });
+  it("成员的新草稿只交给成员，本人不能代答，也不计入本人的待确认草稿", async () => {
+    const t = setup();
+    const c = saveContext(t.app, { userId: "member", kind: "place", name: "成员关注", chats: ["oc_a"], brief: t.c.brief });
+    await draftWatchReply(t.app, input(c.id));
+    const inter = t.inter("watch-draft");
+    const id = JSON.parse(inter.payload).askId;
+    expect(getAsk(t.app, id).answerers).toEqual(["member"]);
+    expect(one(t.app.db, "select allowed,chat_id from card_interactions where id=?", inter.id)).toEqual({ allowed: JSON.stringify(["ou_member"]), chat_id: null });
+    expect(t.requests.find(r => r.op === "create").data.receive_id).toBe("ou_member");
+    expect(t.requests.some(r => r.url === "/open-apis/ephemeral/v1/send")).toBe(false);
+    expect(getAsk(t.app, id).status).toBe("pending");
+    expect((await pendingView(t.app, "member")).drafts).toBe(0);
+    expect((await pendingView(t.app, "owner")).drafts).toBe(0);
+    await expect(answerAsk(t.app, id, { choice: 0, by: "owner" })).rejects.toMatchObject({ status: 403 });
+    expect((await t.click("watch-draft", "send", "ou_owner")).toast.type).toBe("error");
+    expect((await t.click("watch-draft", "send", "ou_member")).toast.type).toBe("success");
+    expect((await t.click("watch-draft", "send", "ou_member")).toast.content).toBe("已经处理过了");
+    expect(t.requests.filter(r => r.op === "reply")).toHaveLength(1);
+    expect((await pendingView(t.app, "member")).drafts).toBe(0);
+  });
   it("清空草稿不发送，五种不发原因都记录且只记录一次", async () => {
     const t = setup();
     await draftWatchReply(t.app, input(t.c.id));

@@ -10,6 +10,9 @@ import { answerAsk, createAsk, getAsk } from "../../../../../src/kernel/asks/ask
 import { getContext } from "../../../../../src/loops/intake/listen.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import { pendingView } from "../../../../../src/context/items/pending.ts";
+import { renderers } from "../../../../../src/adapters/channels/lark/cards/renderers/intake-meetings.ts";
+import { intakeCards } from "../../../../../src/loops/intake/listen-meetings.ts";
+import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts";
 
 const purposes = ["listen-meeting", "meeting-answer", "watch-brief", "watch-draft", "watch-promote"] as const;
 const at = "2026-12-13T11:04:45.232Z";
@@ -38,7 +41,123 @@ function setupOld() {
 
 const actionOf = (purpose: typeof purposes[number]) => ({ "listen-meeting": "skip", "meeting-answer": "skip", "watch-brief": "stop", "watch-draft": "drop:wrong", "watch-promote": "draft" })[purpose];
 
+type Purpose = typeof purposes[number];
+const answers: { purpose: Purpose; action: string; form?: Record<string, string> }[] = [
+  ...["join", "skip", "never"].map(action => ({ purpose: "listen-meeting" as const, action })),
+  ...["send", "skip", "pause"].map(action => ({ purpose: "meeting-answer" as const, action })),
+  { purpose: "watch-brief", action: "confirm", form: { handle: "上线讨论", skip: "", valid: "查到依据再答" } },
+  { purpose: "watch-brief", action: "stop" },
+  { purpose: "watch-draft", action: "send", form: { reply: "改到周二。" } },
+  { purpose: "watch-draft", action: "send", form: { reply: "" } },
+  ...["not-ours", "owner-decides", "wrong", "useless", "self"].map(reason => ({ purpose: "watch-draft" as const, action: `drop:${reason}` })),
+  ...["auto", "draft"].map(action => ({ purpose: "watch-promote" as const, action })),
+];
+
+function effects(t: ReturnType<typeof setupOld>) {
+  const c = getContext(t.app, t.c.id)!;
+  return {
+    context: { status: c.status, knobs: c.knobs, brief: c.brief },
+    meeting: meetings.meetingRow(t.app, "m_a")!.answers,
+    samples: all(t.app.db, "select decision,reason,final,reply_id from reply_samples order by created_at,id"),
+    audits: all(t.app.db, "select action from audit_events order by at,id"),
+    messages: all(t.app.db, "select role,text from messages where conversation_id=? order by created_at,id", c.conversationId),
+    replies: t.requests.filter(r => r.op === "reply").map(r => ({ path: r.path, data: r.data })),
+  };
+}
+
 describe("会议和试运行旧卡", () => {
+  it.each(answers)("$purpose 的 $action（$form）与未换绑旧回调的卡面和效果逐字段一致", async ({ purpose, action, form }) => {
+    vi.spyOn(meetings, "startListenPlan").mockResolvedValue("已入会");
+    vi.spyOn(meetings, "sendMeetingMessage").mockResolvedValue(undefined);
+    const old = setupOld();
+    const oldId = old.insert(purpose);
+    const expected = await old.click(oldId, action, "ou_owner", form);
+    expect(expected.toast.type).toBe("success");
+    expect(getInteraction(old.app, oldId)!.purpose).toBe(purpose);
+    const expectedEffects = effects(old);
+
+    const moved = setupOld();
+    const movedId = moved.insert(purpose);
+    await moved.boot();
+    const askId = String(getInteraction(moved.app, movedId)!.payload.askId);
+    const actual = await moved.click(movedId, action, "ou_owner", form);
+    expect(actual.toast.type).toBe("success");
+    expect(actual.card).toEqual(expected.card);
+    expect(renderers.get(purpose)!(moved.app, getAsk(moved.app, askId), {})).toEqual((expected.card as { data: unknown }).data);
+    expect(effects(moved)).toEqual(expectedEffects);
+    expect((await moved.click(movedId, action, "ou_owner", form)).toast.content).toBe("已经处理过了");
+    expect(effects(moved)).toEqual(expectedEffects);
+  });
+
+  it.each(purposes)("%s 网页先回答，再点旧按钮只返回已处理", async purpose => {
+    const t = setupOld();
+    const id = t.insert(purpose);
+    await t.boot();
+    const askId = String(getInteraction(t.app, id)!.payload.askId);
+    const choice = getAsk(t.app, askId).options.length - 1;
+    await answerAsk(t.app, askId, { choice, by: "owner" });
+    const before = effects(t);
+    expect((await t.click(id, actionOf(purpose))).toast.content).toBe("已经处理过了");
+    expect(effects(t)).toEqual(before);
+  });
+
+  it.each(purposes)("%s 部分旧数据丢失时不换绑，不改变旧记录", async purpose => {
+    const t = setupOld();
+    const payload = { ...t.payloads[purpose] } as Record<string, unknown>;
+    if (purpose === "listen-meeting") payload.meetingId = "missing";
+    else if (purpose === "meeting-answer") delete payload.answer;
+    else if (purpose === "watch-brief") payload.at = "2026-12-12T10:00:00Z";
+    else if (purpose === "watch-draft") delete payload.content;
+    else payload.contextId = "missing";
+    const id = t.insert(purpose, payload);
+    const before = getInteraction(t.app, id);
+    await t.boot(); await t.boot();
+    expect(getInteraction(t.app, id)).toEqual(before);
+    expect(all(t.app.db, "select id from asks")).toEqual([]);
+    expect(t.requests).toEqual([]);
+  });
+
+  it.each(purposes)("%s 换绑后关闭飞书，回答保留待答且无效果；重开只处理一次", async purpose => {
+    const t = setupOld();
+    const id = t.insert(purpose);
+    await t.boot();
+    const askId = String(getInteraction(t.app, id)!.payload.askId);
+    const before = effects(t);
+    setDisabledModules(["lark"]);
+    expect((await t.click(id, actionOf(purpose))).toast.type).toBe("error");
+    expect(getAsk(t.app, askId).status).toBe("pending");
+    expect(getInteraction(t.app, id)!.status).toBe("open");
+    expect(effects(t)).toEqual(before);
+    expect(t.requests).toEqual([]);
+    setDisabledModules([]);
+    expect((await t.click(id, actionOf(purpose))).toast.type).toBe("success");
+    const after = effects(t);
+    expect((await t.click(id, actionOf(purpose))).toast.content).toBe("已经处理过了");
+    expect(effects(t)).toEqual(after);
+  });
+
+  it.each(["meeting-answer", "watch-draft"] as const)("%s 发送失败后旧按钮可重试，成功后的发送和审计只做一次", async purpose => {
+    const t = setupOld();
+    const id = t.insert(purpose);
+    await t.boot();
+    const askId = String(getInteraction(t.app, id)!.payload.askId);
+    const post = purpose === "meeting-answer"
+      ? vi.spyOn(meetings, "sendMeetingMessage").mockRejectedValueOnce(new Error("发送失败")).mockResolvedValue(undefined)
+      : vi.spyOn(intakeCards()!, "deliver").mockRejectedValueOnce(new Error("发送失败"));
+    expect((await t.click(id, "send")).toast.type).toBe("error");
+    expect(getAsk(t.app, askId).status).toBe("pending");
+    expect(getInteraction(t.app, id)!.status).toBe("open");
+    expect((await t.click(id, "send")).toast.type).toBe("success");
+    const after = effects(t);
+    expect((await t.click(id, "send")).toast.content).toBe("已经处理过了");
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(effects(t)).toEqual(after);
+    if (purpose === "meeting-answer") {
+      expect(JSON.parse(meetings.meetingRow(t.app, "m_a")!.answers!).sent).toHaveLength(1);
+      expect(all(t.app.db, "select id from audit_events where action='lark.meeting-answer'")).toHaveLength(1);
+    } else expect(t.requests.filter(r => r.op === "reply")).toHaveLength(1);
+  });
+
   it.each(purposes)("%s 启动两次换绑只做一次，同一条消息，不发卡、不改卡", async purpose => {
     const t = setupOld();
     const id = t.insert(purpose);
