@@ -65,7 +65,7 @@ it("技能五槽 input 名与声明一致，同步绑定齐全，seal 通过", (
 });
 
 describe("environment 目录字节对照", () => {
-  it.each([undefined, [], ["own", "grouped-0"]])("完整/压缩目录，namedSkills=%j", names => {
+  it.each([{ names: undefined }, { names: [] }, { names: ["own", "grouped-0"] }])("完整/压缩目录，namedSkills=$names", ({ names }) => {
     for (const name of ["own", "loose", ...Array.from({ length: 9 }, (_, i) => `grouped-${i}`), "z-group", "disabled", "hidden", "mounted"]) saveSkill(app, sample(name), "user");
     saveSkillGroups(app, { groups: {
       methods: { title: "方法目录", description: "  按用途核对  ", enabled: true },
