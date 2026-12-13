@@ -6,7 +6,7 @@ import { readProposal } from "../../../kernel/proposals/repository.ts";
 import type { Level } from "../../../kernel/proposals/types.ts";
 import { canonicalSourceId } from "../links/duplicates.ts";
 import { getSource, readSource, type Source } from "../store.ts";
-import { getEntry, liveEntriesIn, markRevoked, type SourceEntry } from "./entries.ts";
+import { getEntry, liveEntriesIn, revokeLive, type SourceEntry } from "./entries.ts";
 
 /**
  * Reading through a share entry, always for a named caller. The entry only stands in for the
@@ -93,15 +93,17 @@ export function listEntries(app: App, userId: string, spaceId: string, limit: nu
 }
 
 /**
- * Close one entry: the person who shared it (any time) or a manager of the target space. Reading
- * through it says "revoked" afterwards; the original and its other entries stay as they are.
+ * Take a share back: the person who shared it (any time) or a manager of the target space. Every live
+ * entry of that original in that space is closed, not only the one named (one left behind would keep
+ * the space reading); reading through them says "revoked" afterwards. The original and its entries in
+ * other spaces stay as they are. 409 when nothing was live.
  */
 export function revokeEntry(app: App, userId: string, entryId: string, reason: string): EntryView {
   const e = getEntry(app, entryId);
   if (!e || (e.createdBy !== userId && !can(app, userId, "sources.view", e.spaceId))) throw new HttpError(404, `条目不存在：${entryId}`);
   if (e.createdBy !== userId && !can(app, userId, "space.manage", e.spaceId)) throw new HttpError(403, "只有分享这份材料的人或目标空间的管理者能撤销条目");
-  if (!markRevoked(app, entryId, userId, reason || (e.createdBy === userId ? "分享人收回了分享" : "目标空间管理者撤销了条目")))
-    throw new HttpError(409, "这个条目已经撤销");
+  const why = reason || (e.createdBy === userId ? "分享人收回了分享" : "目标空间管理者撤销了条目");
+  if (!revokeLive(app, e.sourceId, canonicalSourceId(app, e.sourceId), e.spaceId, userId, why)) throw new HttpError(409, "这个条目已经撤销");
   const after = getEntry(app, entryId)!;
   return view(after, canonicalSourceId(app, after.sourceId), "revoked", null, null);
 }
