@@ -195,7 +195,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   } catch (e) { console.warn(`[omem] 迁移成员的例行整理开关失败：${(e as Error).message}`); }
   // omem's own events (runs, reviews, questions, items, flow stages, plugin signals) as rule triggers.
   (await import("./loops/rules/omem-events.ts")).attachOmemEvents(app);
-  await import("./loops/rules/channel-events.ts");
   // A rule's run that failed or was cancelled gives the messages 有人找你 left to it back (mentions/rule-return.ts).
   (await import("./loops/mentions/rule-return.ts")).attachRuleReturns(app);
   // Which built-in modules are off was settled when the data directory was opened (kernel/modules/host.ts): say so once.

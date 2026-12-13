@@ -52,7 +52,7 @@ beforeEach(() => {
 
 describe("channel events", () => {
   it("handles and awaits the first channel event after a cold boot, once per App", async () => {
-    // beforeEach resets the module graph. Only boot loads the subscription; the engine is a stub.
+    // beforeEach resets the module graph. The application entry loads the subscription; the engine is a stub.
     const { boot } = await import("../../../src/main.ts");
     const { testHome } = await import("../../helpers.ts");
     const { emitChannelEvents } = await import("../../../src/kernel/channels/events.ts");
@@ -78,6 +78,29 @@ describe("channel events", () => {
         finish();
         await pending;
         await server.close();
+        app.db.close();
+        expect(app.events.listenerCount("channel-events")).toBe(0);
+        rmSync(home, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("handles the first channel event after opening data without boot, once per App", async () => {
+    const { App } = await import("../../../src/core/app.ts");
+    const { testHome } = await import("../../helpers.ts");
+    const { emitChannelEvents } = await import("../../../src/kernel/channels/events.ts");
+    for (let i = 0; i < 2; i++) {
+      const home = testHome({ lark: { enabled: false } });
+      const app = App.open(home);
+      try {
+        const events = [{ ...event, key: `message:open-${i}` }];
+        for (let j = 0; j < 2; j++) {
+          dispatchRuleEvents.mockClear();
+          await emitChannelEvents(app, events);
+          expect(dispatchRuleEvents).toHaveBeenCalledExactlyOnceWith(app, events);
+          expect(app.events.listenerCount("channel-events")).toBe(1);
+        }
+      } finally {
         app.db.close();
         expect(app.events.listenerCount("channel-events")).toBe(0);
         rmSync(home, { recursive: true, force: true });
