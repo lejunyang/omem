@@ -1,0 +1,1484 @@
+[
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "node",
+      "code": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "要执行这段脚本吗？"
+        },
+        "template": "orange"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**node · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```js\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\n…（共 33 行）\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "执行"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "approve"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不执行"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "decline"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "node",
+      "code": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "state": "approved",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "规则「项目 A」的脚本"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**node · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```js\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\n…（共 33 行）\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 · 12-13 19&#58;00　批准，开始执行</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "node",
+      "code": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "state": "declined",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "规则「项目 A」的脚本"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**node · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```js\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\n…（共 33 行）\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 · 12-13 19&#58;00　不执行</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "node",
+      "code": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "state": "expired",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "规则「项目 A」的脚本"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**node · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```js\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\n…（共 33 行）\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>已过期，没有执行</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "python",
+      "code": "line 1\nline 2",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "要执行这段脚本吗？"
+        },
+        "template": "orange"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**python · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```python\nline 1\nline 2\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "执行"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "approve"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不执行"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "decline"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "python",
+      "code": "line 1\nline 2",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "state": "approved",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "规则「项目 A」的脚本"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**python · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```python\nline 1\nline 2\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 · 12-13 19&#58;00　批准，开始执行</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "python",
+      "code": "line 1\nline 2",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "state": "declined",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "规则「项目 A」的脚本"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**python · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```python\nline 1\nline 2\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 · 12-13 19&#58;00　不执行</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "python",
+      "code": "line 1\nline 2",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "state": "expired",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "规则「项目 A」的脚本"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**python · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```python\nline 1\nline 2\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>已过期，没有执行</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "bash",
+      "code": "line 1\nline 2",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "要执行这段脚本吗？"
+        },
+        "template": "orange"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**bash · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```bash\nline 1\nline 2\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "执行"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "approve"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不执行"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "decline"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "bash",
+      "code": "line 1\nline 2",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "state": "approved",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "规则「项目 A」的脚本"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**bash · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```bash\nline 1\nline 2\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 · 12-13 19&#58;00　批准，开始执行</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "bash",
+      "code": "line 1\nline 2",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "state": "declined",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "规则「项目 A」的脚本"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**bash · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```bash\nline 1\nline 2\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>小林 · 12-13 19&#58;00　不执行</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "input": {
+      "ruleId": "rule-a",
+      "ruleName": "项目 A",
+      "runtime": "bash",
+      "code": "line 1\nline 2",
+      "timeoutSec": 20,
+      "event": {
+        "key": "lark:om_example",
+        "kind": "message",
+        "at": "2026-12-13T11:00:00Z",
+        "via": "bot",
+        "chat": {
+          "id": "oc_example",
+          "name": "项目 A",
+          "kind": "group"
+        },
+        "sender": {
+          "name": "小王",
+          "kind": "user"
+        },
+        "message": {
+          "id": "om_example",
+          "text": "请核对导出",
+          "type": "text",
+          "mentionsOwner": false,
+          "mentionsBot": false
+        }
+      },
+      "approval": {
+        "by": "owner",
+        "status": "waiting",
+        "approver": {
+          "id": "ou_owner",
+          "idType": "open_id",
+          "name": "本人",
+          "why": "规则要本人批准"
+        },
+        "decidedBy": "小林",
+        "decidedAt": "2026-12-13T11:00:00Z"
+      }
+    },
+    "state": "expired",
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "规则「项目 A」的脚本"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey-50",
+            "horizontal_spacing": "12px",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>规则</font>\n**项目 A**"
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "weighted",
+                "weight": 1,
+                "padding": "8px 12px 8px 12px",
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<font color='grey'>运行</font>\n**bash · 最长 20 秒**"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "**触发**：群「项目 A」（oc_example）；发送人 小王；消息：请核对导出"
+          },
+          {
+            "tag": "markdown",
+            "content": "```bash\nline 1\nline 2\n```"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>审批人：本人（规则要本人批准）</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>已过期，没有执行</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  }
+]

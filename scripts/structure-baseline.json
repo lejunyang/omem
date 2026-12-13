@@ -54,8 +54,6 @@
     "src/loops/rules/engine.ts",
     "src/loops/rules/forward.ts",
     "src/loops/rules/listen/first-look.ts",
-    "src/loops/rules/probes/probes.ts",
-    "src/loops/rules/script.ts",
     "src/loops/situations/escalations.ts",
     "src/loops/situations/tools.ts",
     "src/loops/supervise/long-task-card.ts",
