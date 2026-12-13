@@ -4,6 +4,7 @@ import { requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { asLarkUser } from "../auth/lark-user.ts";
 import { inviteOwnBot } from "../identity/lark-invite.ts";
 import { captureChatNow } from "../lark-personal.ts";
+import { watchChat } from "../messages/lark-watch.ts";
 
 /** 现有规则入口只为本机账号执行；个人登录和会议确认也都属于这个账号。 */
 function asRuleAccount<T>(app: App, identity: RuleChannelIdentity, fn: () => T): T {
@@ -31,4 +32,9 @@ registerRuleAction("lark", {
   }),
 });
 
-// B1 将 targetChat 和 rulePermissions 搬进飞书后，再登记 forward 和 permissionChecks。
+registerRuleAction("lark", {
+  id: "lark", label: "飞书", type: "watch",
+  execute: (app, identity, chatId, options) => asRuleAccount(app, identity, async () => {
+    await watchChat(app, chatId, options);
+  }),
+});
