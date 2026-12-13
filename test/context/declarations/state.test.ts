@@ -115,12 +115,15 @@ describe("状态类种类声明", () => {
       const focus = declarations.flatMap(d => d.read.injections.map(i => ({ kind: d.id, injection: i }))).filter(i => i.injection.id === "items.focus");
       expect(focus).toHaveLength(1);
       expect(focus[0]).toEqual({ kind: "items", injection: {
-        id: "items.focus", slot: "turn", order: 20, group: "focus",
+        id: "items.focus", slots: ["turn"], inputs: { turn: "ItemsFocusTurnInput" }, order: 20, group: "focus",
         condition: { when: [["chat"]], predicate: "items.focus" },
         budgets: [{ unit: "chars", max: app.config.sessions.turnContextChars, setting: "sessions.turnContextChars" }],
       } });
       const summary = work[0].read.injections;
-      expect(summary.map(i => i.slot)).toEqual(["cold", "turn"]);
+      expect(summary).toHaveLength(1);
+      expect(summary[0]).toMatchObject({
+        slots: ["cold", "turn"], inputs: { cold: "WorkSummaryColdInput", turn: "WorkSummaryTurnInput" }, order: 10,
+      });
       for (const i of summary) expect(i).toMatchObject({
         id: "work.summary", condition: { when: [["chat"]], predicate: "work.summary" },
         budgets: [{ unit: "chars", max: app.config.workState.briefChars, setting: "workState.briefChars" }],
@@ -128,7 +131,7 @@ describe("状态类种类声明", () => {
       expect(app.config.sessions.turnContextChars).toBe(1800);
       expect(app.config.workState.briefChars).toBe(500);
       for (const d of declarations) for (const i of d.read.injections) expect(i.condition?.predicate).toMatch(new RegExp(`^${d.id}\\.`));
-      expect(declarations.flatMap(d => d.read.injections.map(i => `${i.id}:${i.slot}`))).toHaveLength(3);
+      expect(declarations.flatMap(d => d.read.injections.flatMap(i => i.slots.map(slot => `${i.id}:${slot}`)))).toHaveLength(3);
     } finally { app.db.close(); }
   });
 

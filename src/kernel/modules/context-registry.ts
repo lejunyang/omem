@@ -1,7 +1,7 @@
 // 声明与绑定的进程级登记表。本期没有启动读取方，只导入类型。
-import type { ConsumerDeclaration, ContextDeclaration, ContextId, Injection, LegacyInjection, InjectionInput, InjectionPort, InjectionPredicate, Slot } from "./context-types.ts";
+import type { ConsumerDeclaration, ContextDeclaration, ContextId, Injection, InjectionInput, InjectionPort, InjectionPredicate, Slot } from "./context-types.ts";
 
-type RegisteredContext = { owner: string; declaration: ContextDeclaration<Injection | LegacyInjection> };
+type RegisteredContext = { owner: string; declaration: ContextDeclaration };
 type RegisteredConsumer = { owner: string; consumer: ConsumerDeclaration };
 type Binding<T> = { owner: string; inputName: string; value: T };
 // 登记表容纳不同提供方的专有输入；读取时由提供方指定完整 payload 类型。
@@ -20,7 +20,7 @@ function emptyRegistry() {
 let registry = emptyRegistry();
 
 /** owner 是模块 ID 或组装层指定的常驻提供方名。整批检查重复后再登记。 */
-export function registerContext(owner: string, declarations: readonly ContextDeclaration<Injection | LegacyInjection>[]): void {
+export function registerContext(owner: string, declarations: readonly ContextDeclaration[]): void {
   const ids = new Set<ContextId>();
   for (const declaration of declarations) {
     if (registry.contexts.has(declaration.id) || ids.has(declaration.id)) {
@@ -70,7 +70,7 @@ export function contextKindsForTool(tool: string, access?: "read" | "write"): re
 /** 所有提供方登记完后单独调用；登记顺序不要求依赖先出现。 */
 export function validateContextRegistry(): void {
   const state = new Map<ContextId, "visiting" | "done">();
-  const visit = (declaration: ContextDeclaration<Injection | LegacyInjection>, path: readonly ContextId[]) => {
+  const visit = (declaration: ContextDeclaration, path: readonly ContextId[]) => {
     if (state.get(declaration.id) === "done") return;
     if (state.get(declaration.id) === "visiting") {
       throw new Error(`context 种类依赖成环：${[...path, declaration.id].join(" → ")}`);
@@ -128,14 +128,9 @@ export function contextPredicate<S extends Slot, I extends InjectionInput<S> = I
 /** 全部声明和绑定加载完后校验一次；只检查登记，不调用 renderer 或 predicate。 */
 export function sealContextBindings(): void {
   const declarations: { kind: ContextId; injection: Injection }[] = [];
-  const legacy: string[] = [];
   for (const { declaration } of registry.contexts.values()) {
-    for (const injection of declaration.read.injections) {
-      if ("slots" in injection) declarations.push({ kind: declaration.id, injection });
-      else legacy.push(`种类 ${declaration.id} 注入 ${injection.id} 槽 ${injection.slot}`);
-    }
+    for (const injection of declaration.read.injections) declarations.push({ kind: declaration.id, injection });
   }
-  if (legacy.length) throw new Error(`context 注入还没迁移到 slots / inputs：${legacy.join("；")}`);
 
   const byId = new Map<string, { kind: ContextId; injection: Injection }>();
   const predicateInputs = new Map<string, Map<Slot, { kind: ContextId; injectionId: string; inputName: string }>>();

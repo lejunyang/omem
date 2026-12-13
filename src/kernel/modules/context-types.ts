@@ -29,18 +29,14 @@ export type Injection = {
   group?: string;
 };
 
-/** 声明迁移后删除。保留已登记的单槽声明，不参与新绑定契约。 */
-export type LegacyInjection = Omit<Injection, "slots" | "inputs"> & { slot: Slot };
-
-/** 旧声明和读取方迁移后，默认形状改为 Injection。 */
-export type ContextDeclaration<I extends Injection | LegacyInjection = LegacyInjection> = {
+export type ContextDeclaration = {
   id: ContextId;
   label: string;
   switchable: boolean;
   /** 支持的存储归属，不授予访问权限。 */
   scopes: readonly ContextScope[];
   storage: { tables?: readonly string[]; files?: readonly string[] };
-  read: { tools?: readonly string[]; search: boolean; injections: readonly I[] };
+  read: { tools?: readonly string[]; search: boolean; injections: readonly Injection[] };
   write: { tools: readonly string[]; check?: string; review?: string };
   /** 实现的定位名，登记表不按名字调用实现。 */
   origin: { refs: readonly string[]; reader: string };
@@ -60,7 +56,7 @@ export type ConsumerDeclaration = {
 };
 
 export type ContextContribution = {
-  context?: readonly ContextDeclaration<Injection | LegacyInjection>[];
+  context?: readonly ContextDeclaration[];
   consumers?: readonly ConsumerDeclaration[];
 };
 

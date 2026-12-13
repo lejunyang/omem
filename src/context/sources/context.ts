@@ -9,7 +9,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       tools: ["search", "scan", "find_symbol", "read_source", "source_outline", "list_sources", "read_findings"],
       search: true,
       // 材料片段和整理发现由原入口构造 task；保持行号、引用和顺序，不再复制正文。
-      injections: [{ id: "sources.task", slot: "task", order: 0, condition: { predicate: "sources.taskProvided" } }],
+      injections: [],
     },
     write: {
       tools: ["import_url", "save_note", "write_file", "move_file", "describe_source", "classify_source", "set_source_attention", "annotate_source", "review_notes", "record_findings", "revise_source_finding", "lark_wiki_crawl", "peer_read"],
@@ -45,12 +45,8 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       // 原入口可把 2400 字总预算改为 1800/1500/1200；条数依次为群、人、线，顺序和余量仍归提供方。
       injections: [
         {
-          id: "people.context", slot: "task", order: 20,
-          condition: { predicate: "people.contextAvailable" }, group: "people.context",
-          budgets: [{ unit: "chars", max: 2400 }, { unit: "items", max: 4 }, { unit: "items", max: 8 }, { unit: "items", max: 6 }],
-        },
-        {
-          id: "people.context", slot: "cold", order: 20,
+          id: "people.context", slots: ["task", "cold"],
+          inputs: { task: "PeopleContextTaskInput", cold: "PeopleContextColdInput" }, order: 20,
           condition: { predicate: "people.contextAvailable" }, group: "people.context",
           budgets: [{ unit: "chars", max: 2400 }, { unit: "items", max: 4 }, { unit: "items", max: 8 }, { unit: "items", max: 6 }],
         },
