@@ -7,10 +7,12 @@ import { deliverToThread } from "../../../../../src/kernel/agent/session/inbox.t
 import { answerAsk, createAsk, getAsk, lapseAsk, LARK_SUGGESTION_FALLBACK_MS, reviseAsk, showSuggestions } from "../../../../../src/kernel/asks/asks.ts";
 import { notify, notificationCardOf } from "../../../../../src/kernel/asks/notify.ts";
 import { channelOf, clearChannels } from "../../../../../src/kernel/channels/registry.ts";
+import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { startLarkBot } from "../../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { releaseDeferredAsks } from "../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 import { onLarkSent, setLarkBotClient, setMentionResolver, setReplyFallback } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import * as larkSend from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 
 const sdk = vi.hoisted(() => ({ clients: new Map<string, unknown>(), fail: false }));
 vi.mock("@larksuiteoapi/node-sdk", async importOriginal => ({
@@ -74,6 +76,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const stop of stops.splice(0).reverse()) stop();
+  syncModules({ modules: { disabled: [] } });
   clearChannels(); restoreChannels(); vi.clearAllTimers(); vi.useRealTimers();
   setLarkBotClient("main", null); setLarkBotClient("extra", null);
   onLarkSent(null); setMentionResolver(null); setReplyFallback(null); setLarkCliForTests(null);
@@ -138,6 +141,35 @@ it("夜间提问由生产登记补发一次，已回答或失效的卡不补发"
   expect(one(app.db, "select json_extract(context,'$.deferredUntil') later, json_extract(context,'$.sentAt') sent from asks where id=?", waiting.id)).toEqual({ later: null, sent: "2026-04-01T01:00:00.000Z" });
 });
 
+it("停用模块或停止主实例后延后提问静默保留，重新启动后只补发一次", async () => {
+  app.config.notify.quietStart = 22; app.config.notify.quietEnd = 9;
+  vi.setSystemTime(new Date("2026-04-01T02:00:00+08:00"));
+  const connection = await start();
+  const waiting = ask();
+  const deferred = () => one(app.db, "select json_extract(context,'$.deferredUntil') later from asks where id=?", waiting.id);
+  expect(deferred()).toEqual({ later: "2026-04-01T01:00:00.000Z" });
+  connection.stop(); connection.stop();
+  expect(channelOf(app, "lark")).toBeNull();
+  vi.setSystemTime(new Date("2026-04-01T09:00:00+08:00"));
+  const send = vi.spyOn(larkSend, "sendLark");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await releaseDeferredAsks(app); await releaseDeferredAsks(app);
+    expect(send).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled(); expect(sent()).toHaveLength(0);
+    expect(getAsk(app, waiting.id).status).toBe("pending");
+    expect(deferred()).toEqual({ later: "2026-04-01T01:00:00.000Z" });
+    await start();
+    app.config.modules.disabled = ["lark"]; syncModules(app.config);
+    await releaseDeferredAsks(app); await releaseDeferredAsks(app);
+    expect(send).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled(); expect(sent()).toHaveLength(0);
+    expect(deferred()).toEqual({ later: "2026-04-01T01:00:00.000Z" });
+    app.config.modules.disabled = []; syncModules(app.config);
+    await releaseDeferredAsks(app); await releaseDeferredAsks(app);
+    expect(send).toHaveBeenCalledTimes(1); expect(warn).not.toHaveBeenCalled(); expect(sent()).toHaveLength(1);
+    expect(deferred()).toEqual({ later: null });
+  } finally { send.mockRestore(); warn.mockRestore(); }
+});
+
 it("show 的展示块在真实会话出口发一张卡", async () => {
   await start();
   const task = viewRun();
@@ -145,6 +177,27 @@ it("show 的展示块在真实会话出口发一张卡", async () => {
   expect(sent()).toHaveLength(1); expect(sent()[0].args.data.msg_type).toBe("interactive");
   expect(sent()[0].args.data.content).toContain("项目 A 的结果");
   expect(sent()[0].args.data.content).toContain("检查完成");
+});
+
+it.each(["setup", "connection"])("%s 启动失败后延后提问静默保留，成功启动后补发一次", async failure => {
+  app.config.notify.quietStart = 22; app.config.notify.quietEnd = 9;
+  vi.setSystemTime(new Date("2026-04-01T02:00:00+08:00"));
+  const connection = await start(); const waiting = ask(); connection.stop();
+  const event = failure === "setup" ? vi.spyOn(app.events, "on").mockImplementationOnce(() => { throw new Error("演示设置失败"); }) : undefined;
+  sdk.fail = failure === "connection";
+  try { await expect(start()).rejects.toThrow(failure === "setup" ? "演示设置失败" : "演示连接失败"); }
+  finally { event?.mockRestore(); sdk.fail = false; }
+  expect(channelOf(app, "lark")).toBeNull();
+  vi.setSystemTime(new Date("2026-04-01T09:00:00+08:00"));
+  const send = vi.spyOn(larkSend, "sendLark"); const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await releaseDeferredAsks(app); await releaseDeferredAsks(app);
+    expect(send).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled(); expect(sent()).toHaveLength(0);
+    expect(getAsk(app, waiting.id).status).toBe("pending");
+    expect(one(app.db, "select json_extract(context,'$.deferredUntil') later from asks where id=?", waiting.id)).toEqual({ later: "2026-04-01T01:00:00.000Z" });
+    await start(); await releaseDeferredAsks(app); await releaseDeferredAsks(app);
+    expect(send).toHaveBeenCalledTimes(1); expect(warn).not.toHaveBeenCalled(); expect(sent()).toHaveLength(1);
+  } finally { send.mockRestore(); warn.mockRestore(); }
 });
 
 it("替换通知更新原卡，额外机器人不再发一份", async () => {

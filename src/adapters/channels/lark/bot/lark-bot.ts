@@ -72,9 +72,10 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   // private chat) must be the one left standing. Until the instance takes that over, the order keeps it.
   const parts = ref === "main" ? { ...larkAskParts(app, () => cfg.ownerOpenId), notice: larkNotificationOutlet(app).push } : undefined;
   const unregisterChannel = registerChannel(app, larkChannelInstance(app, ref, parts));
+  const unregister = () => { unregisterChannel(); parts?.unregister(); };
   let handlers: Awaited<ReturnType<typeof setupLarkBot>>;
   try { handlers = await setupLarkBot(app, ref, client); }
-  catch (e) { unregisterChannel(); throw e; }
+  catch (e) { unregister(); throw e; }
   const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
     "im.chat.member.user.added_v1": (d: unknown) => handlers.memberAdded(d),
     "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),
@@ -101,9 +102,9 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
     onReconnected: () => { recordIncident(app, { area: "channel", code: "ws-reconnected", severity: "info", message: `${name}的长连接已重连`, fingerprint: ref, detail: { downtimeMs: droppedAt ? Date.now() - droppedAt : 0 } }); console.warn(`[omem] ${name}的长连接已重连${droppedAt ? `（断开 ${Math.round((Date.now() - droppedAt) / 1000)} 秒）` : ""}`); droppedAt = 0; },
     onError: (e: Error) => { recordIncident(app, { area: "channel", code: "ws-error", severity: "error", message: e.message, fingerprint: ref }); console.warn(`[omem] ${name}的长连接出错：${e.message}`); } });
   try { await ws.start({ eventDispatcher: dispatcher }); }
-  catch (e) { unregisterChannel(); handlers.stop(); throw e; }
+  catch (e) { unregister(); handlers.stop(); throw e; }
   console.log(extra ? `[omem] 飞书机器人 ${ref}（${larkBotInfo(ref)?.name ?? appId}）已连接，回答者：${extra.agent}` : "[omem] 飞书机器人已连接");
-  return { stop: () => { ws.close({ force: true }); unregisterChannel(); handlers.stop(); } };
+  return { stop: () => { ws.close({ force: true }); unregister(); handlers.stop(); } };
 }
 
 /** Everything a bot does with what it receives, given its client (tests pass a fake one). */
