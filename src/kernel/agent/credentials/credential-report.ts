@@ -88,7 +88,8 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
         "看输出里具体报的是什么：这个命令自己缓存的令牌、要单独开通的资源权限、参数或服务端错误。不要让对方重新登录，也不要再按登录问题报告这次失败；查不下去就把输出原话和缺什么告诉对方。";
     }
   }
-  const trouble: CommandTrouble = { reason, applyUrl: reason === "denied" ? plugin?.applyUrl ?? applyUrl : null, ...(plugin?.resource ? { resource: plugin.resource } : {}) };
+  const trouble: CommandTrouble = { reason, applyUrl: reason === "denied" ? plugin?.applyUrl ?? applyUrl : null, ...(plugin?.resource ? { resource: plugin.resource } : {}),
+    ...(plugin?.credential ? { credential: plugin.credential } : {}) };
   addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}${judged && reason !== said ? `，插件判断是${KIND_TEXT[reason]}` : plugin ? "，插件确认" : ""}：${a.why}`.slice(0, 600),
     commandTrouble: { kind: entry.method.kind, holder: last.holder, reason, applyUrl: trouble.applyUrl, resource: plugin?.resource ?? a.resource ?? null, ...(plugin ? { plugin: plugin.reason } : {}) } });
   // The plugin had no opinion: what happens next (the same command on another login, a renewed login) may prove the
