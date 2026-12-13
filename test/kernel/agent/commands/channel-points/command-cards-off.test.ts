@@ -47,6 +47,26 @@ it("飞书模块关着：命令审批的提问照样建、网页上能批、批�
   expect(all(app.db, "select id from card_interactions")).toEqual([]);
 });
 
+it("飞书模块关着：审批人写成 lark:<本人的名字> 时仍认作本人，网页上给三个范围、选“以后按这条规则放行”生效（和 2af782d69 一样）", async () => {
+  run(app.db, "insert into lark_people (bot_open_id, name, updated_at) values (?, ?, ?)", "ou_owner", "本人甲", new Date().toISOString());
+  app.config.security.operationRules[0].approval!.approver = "lark:本人甲";
+  const runId = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "示例任务", input: {} }).id;
+  run(app.db, "update runs set status='running' where id=?", runId);
+  const ctx = { app, runId, userId: "owner", commandHomeUser: "owner", actor: "agent" as const, commandTurn: "turn-1", spaces: [], tools: null, spaceId: "personal" };
+  const call = () => commandGate(app, ctx, { command: "acmectl", args: ["deploy"], cwd: "/srv/project-a" });
+  const first = await call();
+  const ask = getAsk(app, first.askId!);
+  const c = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context);
+  // Values printed by the same case on 2af782d69, before the move.
+  expect({ userId: ask.userId, ownerLark: c.ownerLark, ownerChoices: c.ownerChoices, lark: c.lark, approverName: c.approverName }).toEqual({
+    userId: "owner", ownerLark: "ou_owner", ownerChoices: true, lark: { id: "ou_owner", idType: "open_id" }, approverName: "本人甲" });
+  expect(ask.options).toEqual([{ label: "只这一次" }, { label: "这次运行里的同类操作" }, { label: "以后按这条规则放行" }]);
+  await answerAsk(app, ask.id, { by: "owner", approved: true, choice: 2 });
+  expect(getAsk(app, ask.id).status).toBe("answered");
+  expect((await call()).decision).toBe("allow");
+  expect(sent).toEqual([]);
+});
+
 it("飞书模块关着：过期和卡片上的决定不抛新的异常，只是没有卡可改", async () => {
   const runId = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "示例任务", input: {} }).id;
   run(app.db, "update runs set status='running' where id=?", runId);

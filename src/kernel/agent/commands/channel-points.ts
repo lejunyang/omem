@@ -19,8 +19,6 @@ export type CommandCardState = { context: GateContext; runId: string | null; sta
  * every decision stay in the kernel; the web answers it without any of these.
  */
 export type CommandApprovals = {
-  /** The owner's id on the main bot, the one an approval card for the owner goes to; undefined when unknown. */
-  ownerId(app: App): string | undefined;
   /** A pre-request approver: the id the card @s and the ids whose clicks count. Throws when he cannot approve on the card. */
   approverIds(app: App, userId: string, name: string, bot: string | null): { lark: string; larkIds: string[] };
   /** The approver's card for an ask that has his id; marks the ask sent and records who may press it. */
@@ -43,3 +41,15 @@ declare module "../../modules/extension-points.ts" {
 export const commandMountHandlers = (): CommandMount[] => extensions("commandMounts");
 export const loginTroubleHandlers = (): LoginTrouble[] => extensions("loginTroubles");
 export const commandApprovals = (): CommandApprovals | undefined => extensions("commandApprovals")[0];
+
+/**
+ * The owner's id on the channel's main bot, read from its configuration. It says who the owner is and posts
+ * nothing, so it is asked even while the channel module is off: an approver a rule names by his channel name
+ * is still the owner then, and the web still offers him the wider grants. Hence it is registered here, apart
+ * from the module-gated handlers above, by the channel's code (which is loaded either way).
+ */
+let ownerIdOf: ((app: App) => string | undefined) | null = null;
+export function registerApprovalOwner(fn: (app: App) => string | undefined) {
+  ownerIdOf = fn;
+}
+export const approvalOwnerId = (app: App): string | undefined => ownerIdOf?.(app);
