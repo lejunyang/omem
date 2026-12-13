@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,9 @@ import { expect, it, vi } from "vitest";
 import { ownRun } from "../../../../src/kernel/agent/run/own-run.ts";
 import { clearHomeLayer, homeLayers, homeStore, homeSubmounts, layersWork, overlaySupport } from "../../../../src/kernel/agent/sandbox/sandbox-home.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { bwrapArgs } from "../../../../src/kernel/agent/sandbox/mount-plan.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
+import { openDataView } from "../../../../src/kernel/agent/sandbox/sandbox-view.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -30,6 +32,23 @@ it("HOME 下的挂载点按相对路径列出（内核拒绝把带锁定子挂�
     expect(homeSubmounts(home, join(dir, "missing"))).toEqual([]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+it("分开挂的 HOME 层：各项按深度挂在 HOME 之后，隐藏的和计划自己挂的路径上不挂，只读绑定从给定的来源来", () => {
+  const home = "/home/u";
+  const layer = (path: string) => ({ path, sources: ["/store/real" + path], upper: "/store/u" + path, work: "/store/w" + path });
+  const { args } = bwrapArgs({ cwd: "/", command: "/bin/true", args: [], minimalRoot: true, hide: [`${home}/.ssh`], ro: [], rw: [`${home}/work`],
+    overlay: { home, sources: ["/store/skel"], upper: "/store/upper", work: "/store/work", parts: [
+      layer(`${home}/.config`), { path: `${home}/drive`, bind: "/view/drive" }, layer(`${home}/.ssh`), layer(`${home}/.ssh/inner`), layer(`${home}/work`),
+    ] } });
+  const line = args.join(" ");
+  expect(line).toContain(`--overlay-src /store/skel --overlay /store/upper /store/work ${home} `);
+  expect(line).toContain(`--overlay-src /store/real${home}/.config --overlay /store/u${home}/.config /store/w${home}/.config ${home}/.config`);
+  expect(line).toContain(`--ro-bind-try /view/drive ${home}/drive`);
+  expect(line.indexOf(`--overlay /store/upper`)).toBeLessThan(line.indexOf(`${home}/.config`));
+  for (const path of [".ssh", ".ssh/inner", "work"]) expect(line).not.toContain(`/store/u${home}/${path}`);
+  expect(line).toContain(`--tmpfs ${home}/.ssh`);
+  expect(line).toContain(`--bind ${home}/work ${home}/work`);
+});
+
 it.skipIf(!support.ok)("HOME 没有身份层时，只读的工作目录有一层用完即丢的：后端自己的沙箱能在里面建挂载点，宿主目录不变 " + (support.reason ?? ""), async ctx => {
   const app = testApp();
   const home = mkdtempSync(join(tmpdir(), "work-layer-home-"));
@@ -41,7 +60,7 @@ it.skipIf(!support.ok)("HOME 没有身份层时，只读的工作目录有一层
     writeFileSync(join(cwd, "note"), "host");
     app.config.agents.ownSandbox.mode = "require";
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
-    // A restricted run never gets the HOME layer, as when a mount point sits below HOME.
+    // A restricted run never gets the HOME layer.
     const { box, note } = ownRun(app, profile, cwd, true, undefined, { userId: "owner", restricted: true });
     expect(box!.workLayer).toBe(realpathSync(cwd));
     expect(note).toContain("工作目录只读：本轮在里面写的东西不落盘");
@@ -138,3 +157,79 @@ it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持�
     rmSync(app.home, { recursive: true, force: true });
   }
 }, 30000);
+
+it.skipIf(!support.ok || !existsSync("/dev/fuse"))("HOME 下有挂载点时身份层分开挂：挂载点只读，其余照样写进同一身份层，旧版本照用 " + (support.reason ?? ""), async ctx => {
+  const app = testApp();
+  const root = mkdtempSync(join(tmpdir(), "split-home-"));
+  const home = join(root, "home"), cwd = join(home, "project"), remote = join(root, "remote");
+  vi.stubEnv("HOME", home);
+  const store = homeStore(app.home, home, "owner");
+  const views: { close: () => void }[] = [];
+  try {
+    const capability = overlaySupport(store);
+    ctx.skip(!capability.ok, capability.reason);
+    for (const dir of [cwd, remote, join(home, ".config", "osdk"), join(home, ".cache", "deep"), join(home, ".private")]) mkdirSync(dir, { recursive: true });
+    chmodSync(join(home, ".private"), 0o700);
+    writeFileSync(join(remote, "remote"), "drive");
+    writeFileSync(join(home, ".bashrc"), "host\n");
+    writeFileSync(join(home, "big"), Buffer.alloc(2 << 20));
+    writeFileSync(join(home, ".netrc"), "fixture");
+    writeFileSync(join(home, ".cache", "deep", "kept"), "host");
+    symlinkSync(".config", join(home, "link"));
+    app.config.agents.ownSandbox.mode = "require";
+    const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
+    const shell = async (script: string) => {
+      const { box, note } = ownRun(app, profile, cwd, false, undefined, { userId: "owner" });
+      const notes: string[] = [];
+      box!.onSandboxStatus = text => notes.push(text);
+      const child = launch("/bin/sh", ["-ec", script], { cwd, ownSandbox: box });
+      let out = "", err = "";
+      child.stdout.on("data", d => out += d);
+      child.stderr.on("data", d => err += d);
+      expect((await once(child, "close"))[0], err + notes.join("\n")).toBe(0);
+      expect(notes).toEqual([]);
+      return { out, note: note! };
+    };
+    // A layer saved while nothing was mounted below HOME (the whole-HOME form).
+    await shell('cd "$HOME"; echo old > .config/old; mkdir -p .cache/deep/portal; rm .cache/deep/kept');
+    // A drive folder and a mount deeper down, both FUSE.
+    views.push(openDataView({ data: remote, socketsHidden: true }, [], undefined, join(home, "drive")));
+    views.push(openDataView({ data: remote, socketsHidden: true }, [], undefined, join(home, ".cache", "deep", "portal")));
+    expect(homeSubmounts(home).sort()).toEqual([".cache/deep/portal", "drive"]);
+    const first = await shell(`cd "$HOME"
+      test "$(cat .config/old)" = old; test ! -e .cache/deep/kept
+      echo x > .config/osdk/x; echo x > .cache/x; mkdir .npm; echo x > .npm/x; echo more >> .bashrc; echo x > link/through
+      test "$(stat -c %a .private)" = 700; test ! -s .netrc; test "$(cat drive/remote)" = drive; test "$(cat .cache/deep/portal/remote)" = drive
+      if touch drive/new 2>/dev/null; then exit 3; fi
+      if echo x >> big 2>/dev/null; then exit 4; fi
+      echo x > .cache/deep/new`);
+    expect(first.note).toContain("HOME 下有挂载点（~/.cache/deep/portal、~/drive），挂载点保持只读；所在目录（~、~/.cache、~/.cache/deep）逐项分层");
+    for (const path of [".config/osdk/x", ".cache/x", ".npm", ".config/old", ".config/through", ".cache/deep/new"]) expect(existsSync(join(home, path)), path).toBe(false);
+    expect(readFileSync(join(home, ".bashrc"), "utf8")).toBe("host\n");
+    expect(existsSync(join(home, ".cache", "deep", "kept"))).toBe(true);
+    // The next run of the same identity, still split.
+    await shell(`cd "$HOME"; test -f .config/osdk/x; test -f .cache/x; test -f .npm/x; test -f .config/through; test -f .cache/deep/new
+      test "$(cat .bashrc)" = "$(printf 'host\\nmore')"; test ! -e .cache/deep/kept`);
+    // Behind the egress proxy HOME's sockets stay out of the split layer too.
+    const socket = createServer();
+    await new Promise<void>(ok => socket.listen(join(home, "service.sock"), ok));
+    try {
+      await shell('test -S "$HOME/service.sock"');
+      app.config.security.egress.mode = "all-sandboxed";
+      await shell('cd "$HOME"; test ! -e service.sock; test -f .npm/x; test "$(cat drive/remote)" = drive; echo y > .cache/y');
+    } finally { app.config.security.egress.mode = "strict-only"; await new Promise<void>(ok => socket.close(() => ok())); }
+    expect(existsSync(join(home, ".cache", "y"))).toBe(false);
+    // The mounts go away: the whole-HOME form reads the same layer.
+    for (const view of views.splice(0)) view.close();
+    expect(homeSubmounts(home)).toEqual([]);
+    const whole = await shell(`cd "$HOME"; test -f .config/osdk/x; test -f .npm/x; test -f .cache/deep/new; test ! -e .cache/deep/kept
+      test "$(cat .bashrc)" = "$(printf 'host\\nmore')"; test "$(stat -c %a .private)" = 700; test -f .cache/y`);
+    expect(whole.note).not.toContain("挂载点");
+  } finally {
+    for (const view of views) view.close();
+    vi.unstubAllEnvs(); app.db.close();
+    rmSync(store.root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+    rmSync(app.home, { recursive: true, force: true });
+  }
+}, 60000);

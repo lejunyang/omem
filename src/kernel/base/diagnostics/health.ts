@@ -7,7 +7,7 @@ import { getHeapStatistics } from "node:v8";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { LONG_STALL_MS, takeLoopWindow, timed, UNTIMED } from "./loop-monitor.ts";
-import { memoryNow } from "./memory-watch.ts";
+import { memoryNow, rssOf } from "./memory-watch.ts";
 import { notifyHost, type NotifyInput } from "../../asks/notify.ts";
 import { localStamp } from "../../../core/util.ts";
 import { defineMetric, getMetric } from "../../../context/metrics/metrics.ts";
@@ -108,13 +108,6 @@ export function addPoints(app: App, at: number, points: Point[]) {
     }
 }
 
-/** RSS of a process in MB from /proc (Linux); null elsewhere or when it is gone. */
-function rssOf(pid: number): number | null {
-  try {
-    const kb = /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1];
-    return kb ? Math.round(Number(kb) / 1024) : null;
-  } catch { return null; }
-}
 /** The machine's available memory as a share of the total (Linux), null elsewhere. */
 function availableShare(): number | null {
   try {
@@ -125,7 +118,7 @@ function availableShare(): number | null {
   } catch { return null; }
 }
 
-/** Memory now: the main process, the search processes together, the heap against its limit, the machine. */
+/** Memory now: main process, RSS for every search worker and their sum, and machine headroom. */
 export function memorySample(app: App) {
   const main = memoryNow();
   const lanes = readProcessPids(app).map((p) => ({ ...p, rssMb: rssOf(p.pid) }));

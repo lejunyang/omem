@@ -1,0 +1,168 @@
+import { fork, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { availableParallelism } from "node:os";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { closeReadProcess, readProcess, SearchTimeout, type ReadJob } from "../../../src/context/search/read-process.ts";
+import { vectorChanges } from "../../../src/context/search/vectors/vectors.ts";
+import { sqliteTestApp } from "../../helpers.ts";
+
+vi.mock("node:child_process", async (original) => ({
+  ...await original<typeof import("node:child_process")>(), fork: vi.fn(),
+}));
+
+class Worker extends EventEmitter {
+  pid: number;
+  connected = true;
+  jobs: { id: number; job: ReadJob }[] = [];
+  unref() {}
+  kill = vi.fn(() => { this.connected = false; });
+  send = vi.fn((message: { id: number; job: ReadJob }) => {
+    if (message.job) this.jobs.push(message);
+  });
+
+  constructor(pid: number) {
+    super();
+    this.pid = pid;
+  }
+
+  reply(result?: unknown) {
+    const request = this.jobs.shift();
+    expect(request).toBeDefined();
+    this.emit("message", { id: request!.id, result });
+  }
+}
+
+let app: ReturnType<typeof sqliteTestApp>;
+let workers: Worker[];
+const sql = (n: number) => ({ op: "sql" as const, sql: "select ? as n", params: [n] });
+const tick = () => vi.advanceTimersByTimeAsync(0);
+const sqlSize = Math.min(4, Math.max(2, Math.floor(availableParallelism() / 16)));
+
+beforeEach(() => {
+  app = sqliteTestApp();
+  workers = [];
+  vi.useFakeTimers();
+  vi.mocked(fork).mockReset().mockImplementation(() => {
+    const worker = new Worker(workers.length + 10000);
+    workers.push(worker);
+    return worker as unknown as ChildProcess;
+  });
+});
+
+afterEach(() => {
+  closeReadProcess(app);
+  vi.useRealTimers();
+  app.db.close();
+});
+
+it("starts lazily and reuses a live idle worker while another worker is busy", async () => {
+  const pool = readProcess(app);
+  expect(pool.pids).toEqual([]);
+  const cold = pool.request(sql(1));
+  await tick();
+  expect(pool.pids).toEqual([workers[0].pid]);
+  workers[0].reply(1);
+  await expect(cold).resolves.toBe(1);
+
+  const slow = pool.request(sql(2));
+  const fast = pool.request(sql(3));
+  await tick();
+  expect(workers.map(w => w.jobs[0]?.job)).toEqual([sql(2), sql(3)]);
+  workers[1].reply(3);
+  await expect(fast).resolves.toBe(3);
+
+  const next = pool.request(sql(4));
+  await tick();
+  expect(workers).toHaveLength(2);
+  expect(workers[1].jobs[0].job).toEqual(sql(4));
+  workers[1].reply(4);
+  workers[0].reply(2);
+  await expect(Promise.all([slow, next])).resolves.toEqual([2, 4]);
+});
+
+it("uses the shortest queue at capacity and counts waiting against the deadline", async () => {
+  const pool = readProcess(app);
+  const busy = Array.from({ length: sqlSize }, (_, i) => pool.request(sql(i)));
+  const expires = expect(pool.request(sql(10), 20)).rejects.toBeInstanceOf(SearchTimeout);
+  const next = pool.request(sql(11));
+  await vi.advanceTimersByTimeAsync(20);
+  await expires;
+  expect(workers).toHaveLength(sqlSize);
+  expect(workers.every(w => w.jobs.length === 1 && !w.kill.mock.calls.length)).toBe(true);
+
+  for (const worker of workers) worker.reply();
+  await Promise.all(busy);
+  await tick();
+  expect(workers[0].jobs).toEqual([]);
+  expect(workers[1].jobs[0].job).toEqual(sql(11));
+  workers[1].reply(11);
+  await expect(next).resolves.toBe(11);
+});
+
+it("keeps a different worker's queued read after an active read times out", async () => {
+  const pool = readProcess(app);
+  const timedOut = expect(pool.request(sql(0), 20)).rejects.toBeInstanceOf(SearchTimeout);
+  const busy = Array.from({ length: sqlSize - 1 }, (_, i) => pool.request(sql(i + 1)));
+  const cancelled = expect(pool.request(sql(10))).rejects.toBeInstanceOf(SearchTimeout);
+  const next = pool.request(sql(11));
+  await vi.advanceTimersByTimeAsync(20);
+  await Promise.all([timedOut, cancelled]);
+  expect(workers[0].kill).toHaveBeenCalledWith("SIGKILL");
+  expect(pool.pids).toEqual(workers.slice(1).map(w => w.pid));
+
+  for (const worker of workers.slice(1)) worker.reply();
+  await Promise.all(busy);
+  await tick();
+  expect(workers[1].jobs[0].job).toEqual(sql(11));
+  workers[1].reply(11);
+  await expect(next).resolves.toBe(11);
+});
+
+it("stops active and waiting reads across lanes when the app closes", async () => {
+  const pool = readProcess(app);
+  const result = Promise.allSettled([
+    ...Array.from({ length: sqlSize + 1 }, (_, i) => pool.request(sql(i))),
+    readProcess(app, "vector").request({ op: "prepare" }),
+  ]);
+  await tick();
+  app.events.emit("close");
+  expect(pool.pids).toEqual([]);
+  expect(workers).toHaveLength(sqlSize + 1);
+  for (const worker of workers) expect(worker.kill).toHaveBeenCalledWith("SIGKILL");
+  expect((await result).every(r => r.status === "rejected")).toBe(true);
+});
+
+it("keeps one vector worker alive through a timeout and forwards invalidation", async () => {
+  const pool = readProcess(app, "vector");
+  const timedOut = expect(pool.request({ op: "prepare" }, 20)).rejects.toBeInstanceOf(SearchTimeout);
+  const next = pool.request({ op: "prepare" });
+  await vi.advanceTimersByTimeAsync(20);
+  await timedOut;
+  expect(workers).toHaveLength(1);
+  const [worker] = workers;
+  expect(worker.kill).not.toHaveBeenCalled();
+  expect(worker.jobs).toHaveLength(1);
+  expect(vi.mocked(fork).mock.calls[0][1]).toEqual([expect.any(String), "1800000"]);
+  const change = { op: "clear" };
+  vectorChanges.emit("change", change);
+  expect(worker.send).toHaveBeenCalledWith({ op: "invalidate", change }, expect.any(Function));
+  worker.reply();
+  await tick();
+  worker.reply();
+  await next;
+});
+
+it("splits auto reranking threads between two workers and keeps explicit thread counts", async () => {
+  const pool = readProcess(app, "rerank");
+  const config = app.config.rerank;
+  const job = { op: "rerank" as const, query: "退款", passages: ["申请退款"], config: { rerank: config }, timeoutMs: 1000 };
+  const auto = pool.request(job);
+  const manual = pool.request({ ...job, config: { rerank: { ...config, threads: 3 } } });
+  await tick();
+  expect(workers).toHaveLength(2);
+  expect(workers[0].jobs[0].job).toMatchObject({ config: { rerank: { threads: Math.max(1, Math.min(16, Math.floor(availableParallelism() / 2))) } } });
+  expect(workers[1].jobs[0].job).toMatchObject({ config: { rerank: { threads: 3 } } });
+  expect(config.threads).toBe(0);
+  for (const worker of workers) worker.reply([1]);
+  await Promise.all([auto, manual]);
+});

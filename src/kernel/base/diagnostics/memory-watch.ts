@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 /**
  * The process's memory over time, so a leak can be told from a plateau. A native arena (the local
  * embedding model keeps its peak) or a loaded vector matrix grows once and stays; a leak keeps the
@@ -10,6 +12,14 @@ const EVERY_MS = 10 * 60_000;
 const KEEP = 6 * 24 * 2; // two days
 
 const mb = (n: number) => Math.round(n / 1024 / 1024);
+
+/** RSS of a process in MB from /proc (Linux); null elsewhere or when it is gone. */
+export function rssOf(pid: number): number | null {
+  try {
+    const kb = /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1];
+    return kb ? mb(Number(kb) * 1024) : null;
+  } catch { return null; }
+}
 
 export function memoryNow(): Sample & { heapTotalMb: number } {
   const m = process.memoryUsage();
