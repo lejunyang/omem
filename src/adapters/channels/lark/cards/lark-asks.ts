@@ -1,6 +1,6 @@
 import { askUrgency } from "../../../../kernel/asks/ask-urgency.ts";
 import { briefParts } from "../../../../loops/supervise/brief.ts";
-import { addAskSink, addViewSink, answerAsk, getAsk, isImmediateAsk, markAskSent, uiLink, type Ask } from "../../../../kernel/asks/asks.ts";
+import { addAskSink, addViewSink, answerAsk, getAsk, isImmediateAsk, LARK_SUGGESTION_FALLBACK_MS, markAskSent, uiLink, type Ask } from "../../../../kernel/asks/asks.ts";
 import { cardImages, viewCardBlocks, viewColor, viewFullyDrawn, viewSummary, viewTarget, type CardImage } from "./lark-ui.ts";
 import { fieldsText, normalizeAnswers, type Tone, type UiField } from "../../../../kernel/asks/ui-blocks.ts";
 import type { App } from "../../../../core/app.ts";
@@ -432,6 +432,8 @@ export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined
     return true;
   });
   addAskSink({
+    // Extra bots may register later; resolve the conversation's channel when its run settles.
+    suggestionFallbackMs: (a, channel) => a === app && (channel === "lark" || channel.startsWith("lark:")) ? LARK_SUGGESTION_FALLBACK_MS : undefined,
     async show(app, ask) {
       // A held command sends its own approval card to an approver with a Feishu id (agents/command-gate.ts):
       // shown already, so no notification card says the same again.
