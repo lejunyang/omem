@@ -140,12 +140,12 @@ it("reach 按指定用户和机器人找私聊，不把未知用户发给安装�
   expect(reach(app, "owner")?.chatId).toBe("oc_owner");
 });
 
-it("主机器人与额外机器人都配置本人时，urgent 通知只经旧出口发一张卡", async () => {
+it("主机器人接上提问、展示和通知，额外机器人配置本人时 urgent 仍只发主机器人一张卡", async () => {
   await start();
   await startLarkBots(app);
   const extra = channelOf(app, "lark:review-bot")!;
-  expect([instance().notice, extra.notice]).toEqual([false, false]);
-  expect([instance().asks, instance().view, extra.asks, extra.view]).toEqual([undefined, undefined, undefined, undefined]);
+  expect([instance().notice, extra.notice]).toEqual([expect.any(Function), false]);
+  expect([instance().asks?.show, instance().view, extra.asks, extra.view]).toEqual([expect.any(Function), expect.any(Function), undefined, undefined]);
   notify(app, { userId: "owner", title: "需要检查", body: "请确认项目 A 的结果", urgency: "urgent", plain: true });
   await expect.poll(() => mainRequests.length).toBe(1);
   expect(mainRequests[0]).toMatchObject({ method: "create", args: { data: { receive_id: "ou_owner", msg_type: "interactive" } } });
