@@ -4,7 +4,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { deliveryPlan, notify, type NotifyTone } from "../../kernel/asks/notify.ts";
 import { HttpError, now, webLink, sameJson } from "../../core/util.ts";
-import { cancelAsk, createAsk, getAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
+import { cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
+import { requireAnswerer } from "../../kernel/asks/recipients.ts";
 import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, longTaskName, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
 import { addRunEvent, getRun } from "../../kernel/agent/run/runs.ts";
 import { patchSupervisorState, scheduleSupervisorTimer, supervisorFacts, supervisorHours, supervisorUsage, supervisorState, waitingTaskQuestions, wakesToday } from "./supervisor.ts";
@@ -15,6 +16,15 @@ import { supervisorCardInput } from "./long-task-card.ts";
 import type { UiField } from "../../kernel/asks/ui-blocks.ts";
 
 const labels: Record<Report["status"], string> = { "on-track": "按计划推进", drifting: "正在纠偏", stuck: "遇到阻塞", "needs-owner": "等你决定", done: "已完成" };
+
+/** Keep the existing refusal text while the host policy decides who may answer. */
+function supervisorAnswerer(app: App, _ask: Ask, context: Record<string, unknown>, by: string) {
+  try { requireAnswerer(app, context, by); }
+  catch (error) {
+    if (error instanceof HttpError && error.status === 403) throw new HttpError(403, "只有这次使用飞书身份的成员能批准");
+    throw error;
+  }
+}
 
 /** Plans of this task's delegations waiting on the owner's card: the follow-up cannot confirm them, so the card says so. */
 export function plansForOwner(app: App, task: LongTask) {
@@ -364,7 +374,7 @@ registerAskHandler("supervisor-questions", async (app, ask, context) => {
   await changeLongTask(app, task.id, { action: "supplement", text: choices.join("\n") });
   // The answered questions leave the owner's card at once, not with the next round's report.
   tellOwner(app, task.id);
-});
+}, supervisorAnswerer);
 
 export async function submitSupervisorReport(app: App, runId: string, report: Report) {
   const round = getRun(app, runId);
@@ -487,7 +497,7 @@ registerAskHandler("supervisor-brief", async (app, ask, context) => {
     patchSupervisorState(app, task.id, { briefAsk: null });
   });
   await refreshSupervisorCard(app, task.id);
-});
+}, supervisorAnswerer);
 
 
 /** Ask the owner, in the task's own conversation, which AI follows it from here (answered by supervisor-ai). */
@@ -507,4 +517,4 @@ registerAskHandler("supervisor-ai", async (app, ask, context) => {
   const profile = String(values.profile ?? "").trim();
   await changeLongTask(app, task.id, { action: "ai", ai: { profile,
     model: String(values.model ?? "").trim() || undefined, effort: String(values.effort ?? "").trim() || undefined } });
-});
+}, supervisorAnswerer);
