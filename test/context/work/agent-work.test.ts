@@ -5,7 +5,7 @@ import { addMessage, createThread, threadMessages } from "../../../src/kernel/ag
 import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { autoTurnsSinceOwner, maxAutoTurns, workContext, workDeliveryTarget, workInConversation, type AgentWork } from "../../../src/context/work/agent-work.ts";
 import { deliverCoordination } from "../../../src/kernel/agent/jobs.ts";
-import { cutSegment, KEEPS_REPLY_TOGETHER, replyFromSegments } from "../../../src/kernel/agent/types.ts";
+import { ANSWER_BEFORE_BUTTONS, cutSegment, KEEPS_REPLY_TOGETHER, replyFromSegments } from "../../../src/kernel/agent/types.ts";
 import { localPathLinks } from "../../../src/kernel/channels/common.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -236,6 +236,26 @@ describe("replies", () => {
     work[work.length - 1] += answer;
     expect(replyFromSegments(work)).toBe(answer);
     expect(KEEPS_REPLY_TOGETHER.test("omem tool search query=suggest_next_steps")).toBe(false);
+  });
+
+  it("leaves out what comes after attaching buttons to an answer already written", () => {
+    const answer = `他的账号没有缺权限，是把“没登录”报成了“没权限”。\n\n${"实际报错是缺少浏览器会话，换账号重跑也超时了。".repeat(14)}`;
+    expect(answer.length).toBeGreaterThanOrEqual(ANSWER_BEFORE_BUTTONS);
+    const turn = (steps: Array<string | { tool: string }>) => {
+      const segments = [""];
+      for (const s of steps) typeof s === "string" ? (segments[segments.length - 1] += s) : cutSegment(segments, s.tool);
+      return replyFromSegments(segments) ?? segments.join("");
+    };
+    // A closing line, even after a failed first call, and a copy of the whole answer are both left out.
+    expect(turn(["我先查。", { tool: "omem: search" }, answer, { tool: "omem: suggest_next" }, { tool: "omem: suggest_next" }, "The answer above is my full reply. Below it are two buttons."])).toBe(answer);
+    expect(turn([answer, { tool: "mcp__omem__suggest_next" }, "参数写错了，重新附。", { tool: "mcp__omem__suggest_next" }, answer])).toBe(answer);
+    // A lead-in before the call is not an answer: the answer written after it is kept, together with it.
+    const lead = "核对做完了，正在附上下一步按钮，然后给结论。";
+    expect(turn([{ tool: "Terminal" }, lead, { tool: "omem: suggest_next" }, answer])).toBe(`${lead}\n\n${answer}`);
+    // Real work after the buttons starts the reply afresh.
+    expect(turn([answer, { tool: "omem: suggest_next" }, "再查一下。", { tool: "omem: search" }, "补充：查到第 4 条。".repeat(10)])).toBe("补充：查到第 4 条。".repeat(10));
+    // Nothing after the call: the answer stands.
+    expect(turn([answer, { tool: "omem: suggest_next" }])).toBe(answer);
   });
 
   it("turns links to files on this machine into readable references", () => {
