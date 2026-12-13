@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { findSpace } from "../../../core/spaces.ts";
 import { HttpError, sha256, stableJson } from "../../../core/util.ts";
 import { spaceHome } from "../../../kernel/identity/context-ownership.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
+import { keptHere } from "../../../kernel/identity/visibility.ts";
 import type { Proposal } from "../../../kernel/proposals/types.ts";
 import { checkMemory, formatProblems } from "../quality.ts";
 import { getMemory, type Memory } from "../store.ts";
@@ -59,10 +59,9 @@ function checkEvidence(app: App, spaceId: string, refs: string[]) {
     if (!match) throw new HttpError(422, "团队版依据须为目标空间可读的 src: 或 mem: 引用");
     const [, kind, id] = match;
     if (kind === "src") {
-      const source = one<{ space_id: string; visibility: string; deleted_at: string | null; kind: string }>(app.db,
-        "select space_id,visibility,deleted_at,kind from sources where id=?", id);
-      if (source?.space_id === spaceId && source.visibility === "space" && !source.deleted_at &&
-        !(source.kind === "doc" && findSpace(app, spaceId)?.settings.larkAccess)) continue;
+      const source = one<{ space_id: string; deleted_at: string | null }>(app.db,
+        "select space_id,deleted_at from sources where id=?", id);
+      if (source?.space_id === spaceId && !source.deleted_at && !keptHere(app, id)) continue;
     } else {
       const memory = one<{ space_id: string; user_id: string | null; agent: string | null }>(app.db,
         "select space_id,user_id,agent from memories where id=?", id);
