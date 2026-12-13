@@ -12,13 +12,15 @@ import { isFollowOptOut, retryChannelReply } from "../../../../kernel/agent/sess
 import { addRunEvent, getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { one, run } from "../../../../core/db.ts";
-import { addNotificationSink, setPushChannel } from "../../../../kernel/asks/notify.ts";
+import { setPushChannel } from "../../../../kernel/asks/notify.ts";
+import { registerChannel } from "../../../../kernel/channels/registry.ts";
+import { larkChannelInstance } from "../channel/instance.ts";
 import { nameForOthers, OWNER } from "../../../../core/users.ts";
 import { withBot } from "../bot-context.ts";
 import { findSourceByUri, sourceText } from "../../../../context/sources/store.ts";
 import { answerFromChannel, resolveCitations } from "../../../../kernel/channels/common.ts";
 import { registerCodeProgress } from "../cards/lark-code-progress.ts";
-import { registerLarkAsks } from "../cards/lark-asks.ts";
+import { larkAskParts } from "../cards/lark-asks.ts";
 import { showSuggestions } from "../../../../kernel/asks/asks.ts";
 import { answerOnCard, setTurnCard, startReplyProgress, turnCard } from "../cards/lark-progress.ts";
 import { closeStaleBubbles, finishCot } from "../cards/lark-cot.ts";
@@ -28,7 +30,7 @@ import { handleCardAction } from "./lark-actions.ts";
 import { larkBotInfo, larkOwnerOpenId, onLarkSent, openLarkTopic, postedByOmem, reactLark, sendLark, setLarkBotClient, unreactLark } from "../messages/lark-send.ts";
 import {
   bindAnswerer, botChannel, botRoster, chatContext, contextLines, keepsRecords, larkUser, learnPeerIds, personSpoke, registerRelay, relayMentions, renderBotMentions,
-  rosterNote, topicIsolated, registerLarkChannel, type BotRef,
+  rosterNote, topicIsolated, type BotRef,
 } from "./lark-bots.ts";
 import { chatRecordSpace, readChatHistory } from "./lark-bot-history.ts";
 import { larkAppSecret } from "../lark-setup.ts";
@@ -68,7 +70,8 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   // Before setupLarkBot: registering an instance also registers the registry's generic thread sender for this
   // channel, and the bot's own (bot/replies.ts: citations, ask cards, the Feishu message id, the fallback to the
   // private chat) must be the one left standing. Until the instance takes that over, the order keeps it.
-  const unregisterChannel = registerLarkChannel(app, ref);
+  const parts = ref === "main" ? { ...larkAskParts(app, () => cfg.ownerOpenId), notice: larkNotificationOutlet(app).push } : undefined;
+  const unregisterChannel = registerChannel(app, larkChannelInstance(app, ref, parts));
   let handlers: Awaited<ReturnType<typeof setupLarkBot>>;
   try { handlers = await setupLarkBot(app, ref, client); }
   catch (e) { unregisterChannel(); throw e; }
@@ -153,7 +156,6 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   // Shared by all bots; each follows the conversation or card it belongs to.
   if (!extra) {
     registerCodeProgress(app);
-    registerLarkAsks(app, () => cfg.ownerOpenId);
     watchAgentBubbles(app);
     watchWorkProgress(app);
     // Thinking bubbles the previous process left spinning (a restart mid-turn) are ended once.
@@ -164,7 +166,6 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
 
   if (!extra) {
     const outlet = larkNotificationOutlet(app);
-    addNotificationSink(n => outlet.push(n));
     setPushChannel(app, "lark", true);
     setInterval(() => void outlet.sendDeferred().catch(() => {}), 5 * 60_000).unref();
   }
