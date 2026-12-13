@@ -32,7 +32,7 @@ describe("context V0 静态契约", () => {
     expect(report.gaps).toHaveLength(1);
     expect(report.gaps[0]).toMatchObject({ consumer: "demo", direction, kind: "memory", category: "implementation", line: 3 });
     const baseline = createBaseline(report, data.sources);
-    expect(compareBaseline(baseline, { version: 1, gaps: {}, ambiguities: [] }).errors).toHaveLength(1);
+    expect(compareBaseline(baseline, { version: 1, gaps: {}, ambiguities: 0 }).errors).toHaveLength(1);
     data.consumers = [consumer("demo", direction === "read" ? ["memory"] : [], direction === "write" ? ["memory"] : [])];
     expect(collectContracts(data).gaps).toEqual([]);
   });
@@ -177,33 +177,33 @@ describe("context V0 静态契约", () => {
     expect(compareBaseline(createBaseline(collectContracts(moved), moved.sources), before).errors).toEqual([]);
     moved.sources[0].text += '\nimport { run } from "../../core/db.ts"; run(null, "delete from memories");';
     expect(compareBaseline(createBaseline(collectContracts(moved), moved.sources), before).errors).toHaveLength(1);
-    const removed: Baseline = { version: 1, gaps: {}, ambiguities: [] };
+    const removed: Baseline = { version: 1, gaps: {}, ambiguities: 0 };
     expect(compareBaseline(removed, before).decreases).toHaveLength(1);
-    expect(compareBaseline({ ...removed, ambiguities: [{ file: "demo.ts", line: 1, detail: "unknown" }] }, removed).errors).toEqual([]);
+    expect(compareBaseline({ ...removed, ambiguities: 1 }, removed).errors).toEqual([]);
   });
 
   it("新扫描器可以独立原生加载", () => {
     execFileSync(process.execPath, ["--input-type=module", "-e", "await import('./scripts/restructure/context-contracts.ts')"], { cwd: fileURLToPath(root), timeout: 20_000, stdio: "pipe" });
   });
 
-  it("真实 CLI 空基线报错且拒绝扩大，已确认基线更新通过", () => {
+  it("真实 CLI 空基线报错；--update-baseline 列出新增并写入，之后检查通过", () => {
     const directory = mkdtempSync(join(tmpdir(), "context-contracts-")), file = join(directory, "baseline.json");
     const cli = (args: string[]) => spawnSync(process.execPath, ["scripts/restructure/context-contracts.ts", ...args, `--baseline=${file}`], {
       cwd: fileURLToPath(root), encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024,
     });
     try {
-      const empty = JSON.stringify({ version: 1, gaps: {}, ambiguities: [] });
+      const empty = JSON.stringify({ version: 1, gaps: {}, ambiguities: 0 });
       writeFileSync(file, empty);
       const red = cli([]);
       expect(red.status, red.error?.message).toBe(1);
       expect(red.stdout).toContain("条新增缺口");
-      const rejected = cli(["--update-baseline"]);
-      expect(rejected.status, rejected.error?.message).toBe(1);
-      expect(readFileSync(file, "utf8")).toBe(empty);
-      writeFileSync(file, readFileSync(new URL(baselineFile, root), "utf8"));
-      const green = cli(["--update-baseline"]);
+      const updated = cli(["--update-baseline"]);
+      expect(updated.status, updated.stderr || updated.error?.message).toBe(0);
+      expect(updated.stdout).toContain("新增：");
+      expect(updated.stdout).toContain("已更新");
+      expect(readFileSync(file, "utf8")).toBe(readFileSync(new URL(baselineFile, root), "utf8"));
+      const green = cli([]);
       expect(green.status, green.stderr || green.error?.message).toBe(0);
-      expect(green.stdout).toContain("已更新");
     } finally { rmSync(directory, { recursive: true, force: true }); }
   }, 90_000);
 

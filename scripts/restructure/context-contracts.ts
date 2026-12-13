@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createHash } from "node:crypto";
 import ts from "typescript";
 import YAML from "yaml";
 import { expandTools, CORE_TOOLS, ROLE_TOOLS, TOOL_GROUPS, unknownGroups } from "../../src/agents/tool-help.ts";
@@ -67,7 +66,8 @@ export interface Inventory {
   gaps: Gap[];
   ambiguities: Evidence[];
 }
-export interface Baseline { version: 1; gaps: Record<string, number>; ambiguities: Evidence[] }
+/** `ambiguities` is only a count: the list itself is in `--report`, and it is not compared. */
+export interface Baseline { version: 1; gaps: Record<string, number>; ambiguities: number }
 const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
 const normalized = (file: string) => file.replace(/\\/g, "/");
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -462,17 +462,15 @@ function analyze(input: Input): Inventory {
   return { tools, unmapped, consumers: reports, accesses, gaps: uniqueEvidence(gaps), ambiguities: uniqueEvidence(ambiguities.filter(a => /^src\/(?:loops|context)\//.test(a.file) || a.detail.startsWith("角色") || a.detail.startsWith("未知工具"))) };
 }
 
-/** 身份按语义和所在源码行内容计数；插入无关行不会消耗新额度。 */
+/** 按消费者、方向、种类、文件和读写的对象计数，不带行号和行内容：改写或挪动已有的一行不算新缺口，同一文件里多出一处同样的读写才算。 */
 export function gapKey(gap: Gap, sources: Input["sources"]): string {
-  const source = sources.find(s => normalized(s.file) === gap.file);
-  const line = source?.text.split(/\r?\n/)[gap.line - 1]?.trim() ?? "";
-  const anchor = gap.tool ? gap.tool : createHash("sha256").update(line).digest("hex").slice(0, 12);
-  return [gap.category, gap.consumer, gap.direction, gap.kind, gap.file, anchor, gap.detail].join(" | ");
+  void sources;
+  return [gap.category, gap.consumer, gap.direction, gap.kind, gap.file, gap.tool ?? "-", gap.detail].join(" | ");
 }
 export function createBaseline(inventory: Inventory, sources: Input["sources"]): Baseline {
   const counts: Record<string, number> = {};
   for (const gap of inventory.gaps) { const key = gapKey(gap, sources); counts[key] = (counts[key] ?? 0) + 1; }
-  return { version: 1, gaps: Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b))), ambiguities: inventory.ambiguities };
+  return { version: 1, gaps: Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b))), ambiguities: inventory.ambiguities.length };
 }
 export function compareBaseline(current: Baseline, baseline: Baseline): { errors: string[]; decreases: string[] } {
   const errors = Object.entries(current.gaps).filter(([key, count]) => count > (baseline.gaps[key] ?? 0)).map(([key, count]) => `${key}：${baseline.gaps[key] ?? 0} → ${count}`);
@@ -554,7 +552,9 @@ async function main(args: string[]) {
   if (args[0] === "--report") { console.log(renderReport(inventory)); return; }
   if (args[0] === "--json") { console.log(JSON.stringify(inventory, null, 2)); return; }
   const comparison = existsSync(file) ? compareBaseline(current, JSON.parse(readFileSync(file, "utf8")) as Baseline) : { errors: [], decreases: [] };
-  if (args[0] === "--update-baseline" && !comparison.errors.length) {
+  if (args[0] === "--update-baseline") {
+    // Like the other structure baselines: growth is accepted here and explained in the commit message.
+    for (const error of comparison.errors) console.log(`新增：${error}`);
     writeFileSync(file, JSON.stringify(current, null, 2) + "\n");
     console.log(`已更新 ${baselineArgs[0] ?? baselineFile}`);
   } else {
