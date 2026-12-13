@@ -1,10 +1,28 @@
 import { EventEmitter } from "node:events";
+import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../../../src/core/app.ts";
 import type { ChannelEvent } from "../../../src/kernel/channels/events.ts";
 
 const { dispatchRuleEvents } = vi.hoisted(() => ({ dispatchRuleEvents: vi.fn() }));
 vi.mock("../../../src/loops/rules/engine.ts", () => ({ dispatchRuleEvents }));
+vi.mock("../../../src/kernel/agent/run/runs.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../../src/kernel/agent/run/runs.ts")>(),
+  startWorker: vi.fn(),
+}));
+vi.mock("../../../src/kernel/agent/session/session-cleanup.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../../src/kernel/agent/session/session-cleanup.ts")>(),
+  startSessionCleanup: vi.fn(),
+}));
+vi.mock("../../../src/adapters/remote/bridge/browser-guard.ts", () => ({ startBrowserGuard: vi.fn() }));
+vi.mock("../../../src/loops/improve/probe.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../../src/loops/improve/probe.ts")>(),
+  loadProbedModelNames: vi.fn(),
+}));
+vi.mock("../../../src/context/sources/code/code-index.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../../src/context/sources/code/code-index.ts")>(),
+  expireOverlays: vi.fn().mockResolvedValue({ dropped: [] }),
+}));
 
 // The bus only needs the App's emitter. The rule entry is mocked; no agent or browser starts.
 const appForBus = () => ({ events: new EventEmitter() }) as App;
@@ -33,6 +51,40 @@ beforeEach(() => {
 });
 
 describe("channel events", () => {
+  it("handles and awaits the first channel event after a cold boot, once per App", async () => {
+    // beforeEach resets the module graph. Only boot loads the subscription; the engine is a stub.
+    const { boot } = await import("../../../src/main.ts");
+    const { testHome } = await import("../../helpers.ts");
+    const { emitChannelEvents } = await import("../../../src/kernel/channels/events.ts");
+    for (let i = 0; i < 2; i++) {
+      const home = testHome({ lark: { enabled: false } });
+      const { app, server } = await boot(home, { port: 0, host: "127.0.0.1", quiet: true, background: false });
+      let finish!: () => void;
+      let pending: Promise<void> | undefined;
+      try {
+        const events = [{ ...event, key: `message:boot-${i}` }];
+        dispatchRuleEvents.mockClear().mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+        const done = vi.fn();
+        pending = emitChannelEvents(app, events).then(done);
+        expect(dispatchRuleEvents).toHaveBeenCalledExactlyOnceWith(app, events);
+        expect(dispatchRuleEvents.mock.calls[0][1]).toStrictEqual(events);
+        expect(app.events.listenerCount("channel-events")).toBe(1);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(done).not.toHaveBeenCalled();
+        finish();
+        await pending;
+        expect(done).toHaveBeenCalledOnce();
+      } finally {
+        finish();
+        await pending;
+        await server.close();
+        app.db.close();
+        expect(app.events.listenerCount("channel-events")).toBe(0);
+        rmSync(home, { recursive: true, force: true });
+      }
+    }
+  });
+
   it.each(["message", "chat-new", "meeting", "doc"] as const)("passes every %s field to the rule entry unchanged", async (kind) => {
     const { emitChannelEvents } = await import("../../../src/kernel/channels/events.ts");
     await import(subscription);
