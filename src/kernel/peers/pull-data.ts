@@ -58,6 +58,8 @@ const corePullTables: Table[] = [
   { name: "memory_rejections", key: ["id"] },
   { name: "shadow_writes", key: ["id"] },
   { name: "profile_proposals", key: ["id"], newer: "sync_updated_at" },
+  // New proposal records travel; pending asks are localized by pull.ts, never reusable on this device.
+  { name: "proposals", key: ["id"], newer: "updated_at" },
   { name: "item_repairs", key: ["id"] },
   { name: "item_update_proposals", key: ["id"], newer: "sync_updated_at" },
   // 整理结果与画像 (sources/findings.ts, sources/profiles.ts): rows are only added and marked superseded.
