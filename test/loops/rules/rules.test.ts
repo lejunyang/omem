@@ -5,6 +5,8 @@ import { all, one, run } from "../../../src/core/db.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { describe as describeCond, evaluate, eventReader } from "../../../src/loops/rules/conditions.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { followedTopic, setDiscussionForTests, type Said } from "../../../src/loops/rules/context.ts";
 import { dispatchRuleEvent, fireAfterWait, fireScheduledRule, testRule } from "../../../src/loops/rules/engine.ts";
@@ -28,6 +30,7 @@ it.each(["owner", "chat"] as const)("keeps hidden thinking independent from succ
   const app = testApp();
   const sent: string[] = [];
   setLarkClient({ im: { message: { create: async ({ data }: any) => { sent.push(data.receive_id); return { code: 0, data: { message_id: "om_failure" } }; } } } });
+  const unregister = registerChannel(app, larkChannelInstance(app, "main"));
   try {
     const thread = createThread(app, { channel: "lark", key: "oc_reports", spaceId: "personal", userId: "owner" });
     const rule = saveRule(app, { name: "每周提醒", description: "成功发群提醒，失败按所选位置报告", enabled: true,
@@ -46,7 +49,7 @@ it.each(["owner", "chat"] as const)("keeps hidden thinking independent from succ
     expect(sent).toEqual(failureTo === "chat" ? ["oc_reports"] : []);
     expect(listNotifications(app, "owner").filter(n => n.title.includes("每周提醒"))).toHaveLength(failureTo === "owner" ? 1 : 0);
     expect((await callTool({ ...ctx, runId: null }, "report_rule_failure", { summary: "不属于运行" })).isError).toBe(true);
-  } finally { setLarkClient(null); app.db.close(); }
+  } finally { unregister(); setLarkClient(null); app.db.close(); }
 });
 
 describe("rule conditions", () => {

@@ -63,7 +63,7 @@ it("attaches to a project, reuses canonical roots and preserves other materials"
   expect(sources.some((s) => s.uri === "example.ts")).toBe(false);
   expect(listSpaces(app).length).toBe(3);
   expect((await callTool(ctx, "connect_repository", { repository: root })).isError).toBe(true);
-});
+}, 60_000); // five directory syncs, each in its own import process (2–3 s apiece to start): 11–16 s on CI
 
 it("rejects dangerous or credential-bearing transports", () => {
   for (const url of ["file:///tmp/x", "ext::sh -c bad", "--upload-pack=bad", "https://user:secret@example.com/repo.git", "https://token@example.com/repo.git", "https://example.com/repo?token=secret"])
