@@ -13,3 +13,4 @@ import "./supervise.ts";
 import "./context.ts";
 import "./kernel.ts";
 import "./doubao.ts";
+import "./login.ts";
