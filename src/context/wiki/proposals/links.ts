@@ -47,14 +47,43 @@ export function checkEvidence(app: App, spaceId: string, refs: string[]) {
   }
 }
 
+/** Extract destinations independently of Markdown titles, then tokenize HTML attributes. */
+function attachmentUris(body: string) {
+  const uris = [
+    ...body.matchAll(/\]\(\s*(?:<([^<>\n]+)>|([^\s)]+))/g),
+    ...body.matchAll(/^\s*\[[^\]]+\]:\s*(?:<([^<>\n]+)>|(\S+))/gm),
+  ].map(match => match[1] ?? match[2]);
+  for (const tag of body.matchAll(/<[a-z][^"'<>]*(?:(?:"[^"]*"|'[^']*')[^"'<>]*)*>/gi)) {
+    for (const attr of tag[0].matchAll(/([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)) {
+      const name = attr[1].toLowerCase(), value = attr[2] ?? attr[3] ?? attr[4];
+      if (name === "src" || name === "href") uris.push(value.trim());
+      if (name === "srcset") uris.push(...srcsetUris(value));
+    }
+  }
+  return uris.map(uri => decodeURIComponent(uri));
+}
+
+/** A srcset URL ends at whitespace; commas inside data URLs belong to the URL. */
+function srcsetUris(value: string) {
+  const uris: string[] = [];
+  let rest = value;
+  while (rest) {
+    const candidate = /^[\s,]*(\S+)\s*/.exec(rest);
+    if (!candidate) break;
+    const uri = candidate[1];
+    uris.push(uri.replace(/,+$/, ""));
+    rest = rest.slice(candidate[0].length);
+    if (uri.endsWith(",")) continue;
+    const comma = rest.indexOf(",");
+    if (comma < 0) break;
+    rest = rest.slice(comma + 1);
+  }
+  return uris;
+}
+
 /** Stored attachments retain their existing ownership; a public destination source must own them. */
 export function checkAttachments(app: App, spaceId: string, body: string) {
-  const uris = [
-    ...body.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g),
-    ...body.matchAll(/\b(?:src|href)\s*=\s*"((?:omem-file:|\/api\/files\/)[^"]*)"/gi),
-    ...body.matchAll(/^\s*\[[^\]]+\]:\s*(\S+)/gm),
-  ].map(match => decodeURIComponent(match[1]));
-  for (const uri of new Set(uris)) {
+  for (const uri of new Set(attachmentUris(body))) {
     const file = /^(?:omem-file:|\/api\/files\/)([^?#/]+)(?:[?#].*)?$/.exec(uri)?.[1];
     if (file) {
       const sources = all<{ id: string }>(app.db, `select distinct s.id from stored_file_refs r join sources s on s.id=r.target
