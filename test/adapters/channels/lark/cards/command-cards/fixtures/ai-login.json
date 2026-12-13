@@ -1,0 +1,717 @@
+{
+  "private": {
+    "reachable": true,
+    "card": "ok",
+    "qr": "ok",
+    "nothing": "登录没有返回 HTTPS 链接或二维码",
+    "status": true,
+    "calls": [
+      {
+        "api": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "open_id"
+          },
+          "data": {
+            "receive_id": "ou_ann",
+            "msg_type": "interactive",
+            "content": {
+              "schema": "2.0",
+              "config": {
+                "update_multi": true,
+                "width_mode": "default"
+              },
+              "header": {
+                "title": {
+                  "tag": "plain_text",
+                  "content": "登录 示例 AI"
+                },
+                "template": "blue"
+              },
+              "body": {
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "请用自己的账号授权，完成后这次运行会继续。"
+                  },
+                  {
+                    "tag": "column_set",
+                    "flex_mode": "bisect",
+                    "background_style": "grey-50",
+                    "horizontal_spacing": "12px",
+                    "columns": [
+                      {
+                        "tag": "column",
+                        "width": "weighted",
+                        "weight": 1,
+                        "padding": "8px 12px 8px 12px",
+                        "elements": [
+                          {
+                            "tag": "markdown",
+                            "content": "<font color='grey'>设备码</font>\n**WXYZ-1234**"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "column_set",
+                    "flex_mode": "flow",
+                    "columns": [
+                      {
+                        "tag": "column",
+                        "width": "auto",
+                        "elements": [
+                          {
+                            "tag": "button",
+                            "name": "btn_0",
+                            "text": {
+                              "tag": "plain_text",
+                              "content": "打开官方授权页"
+                            },
+                            "type": "primary",
+                            "behaviors": [
+                              {
+                                "type": "open_url",
+                                "default_url": "https://auth.example.test/device"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "api": "image",
+        "args": {
+          "data": {
+            "image_type": "message",
+            "image": {
+              "type": "Buffer",
+              "data": [
+                112,
+                110,
+                103
+              ]
+            }
+          }
+        }
+      },
+      {
+        "api": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "open_id"
+          },
+          "data": {
+            "receive_id": "ou_ann",
+            "msg_type": "interactive",
+            "content": {
+              "schema": "2.0",
+              "config": {
+                "update_multi": true,
+                "width_mode": "default"
+              },
+              "header": {
+                "title": {
+                  "tag": "plain_text",
+                  "content": "登录 示例 AI"
+                },
+                "template": "blue"
+              },
+              "body": {
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "扫码授权"
+                  },
+                  {
+                    "tag": "img",
+                    "img_key": "img_qr",
+                    "alt": {
+                      "tag": "plain_text",
+                      "content": "示例 AI 授权二维码"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "api": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "open_id"
+          },
+          "data": {
+            "receive_id": "ou_ann",
+            "msg_type": "text",
+            "content": {
+              "text": "示例 AI 登录等待已超时。"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "group": {
+    "reachable": true,
+    "card": "ok",
+    "qr": "ok",
+    "nothing": "登录没有返回 HTTPS 链接或二维码",
+    "status": true,
+    "calls": [
+      {
+        "api": "request",
+        "args": {
+          "method": "POST",
+          "url": "/open-apis/ephemeral/v1/send",
+          "data": {
+            "chat_id": "oc_group",
+            "open_id": "ou_sender",
+            "msg_type": "interactive",
+            "card": {
+              "schema": "2.0",
+              "config": {
+                "update_multi": true,
+                "width_mode": "default"
+              },
+              "header": {
+                "title": {
+                  "tag": "plain_text",
+                  "content": "登录 示例 AI"
+                },
+                "template": "blue"
+              },
+              "body": {
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<at id=ou_sender></at>"
+                  },
+                  {
+                    "tag": "markdown",
+                    "content": "请用自己的账号授权，完成后这次运行会继续。"
+                  },
+                  {
+                    "tag": "column_set",
+                    "flex_mode": "bisect",
+                    "background_style": "grey-50",
+                    "horizontal_spacing": "12px",
+                    "columns": [
+                      {
+                        "tag": "column",
+                        "width": "weighted",
+                        "weight": 1,
+                        "padding": "8px 12px 8px 12px",
+                        "elements": [
+                          {
+                            "tag": "markdown",
+                            "content": "<font color='grey'>设备码</font>\n**WXYZ-1234**"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "column_set",
+                    "flex_mode": "flow",
+                    "columns": [
+                      {
+                        "tag": "column",
+                        "width": "auto",
+                        "elements": [
+                          {
+                            "tag": "button",
+                            "name": "btn_0",
+                            "text": {
+                              "tag": "plain_text",
+                              "content": "打开官方授权页"
+                            },
+                            "type": "primary",
+                            "behaviors": [
+                              {
+                                "type": "open_url",
+                                "default_url": "https://auth.example.test/device"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "api": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "text",
+            "content": {
+              "text": "需要发起人登录 示例 AI。授权卡片已在本群单独发给你，这次先尝试其他可用 AI。"
+            },
+            "reply_in_thread": true
+          }
+        }
+      },
+      {
+        "api": "image",
+        "args": {
+          "data": {
+            "image_type": "message",
+            "image": {
+              "type": "Buffer",
+              "data": [
+                112,
+                110,
+                103
+              ]
+            }
+          }
+        }
+      },
+      {
+        "api": "request",
+        "args": {
+          "method": "POST",
+          "url": "/open-apis/ephemeral/v1/send",
+          "data": {
+            "chat_id": "oc_group",
+            "open_id": "ou_sender",
+            "msg_type": "interactive",
+            "card": {
+              "schema": "2.0",
+              "config": {
+                "update_multi": true,
+                "width_mode": "default"
+              },
+              "header": {
+                "title": {
+                  "tag": "plain_text",
+                  "content": "登录 示例 AI"
+                },
+                "template": "blue"
+              },
+              "body": {
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "<at id=ou_sender></at>"
+                  },
+                  {
+                    "tag": "markdown",
+                    "content": "扫码授权"
+                  },
+                  {
+                    "tag": "img",
+                    "img_key": "img_qr",
+                    "alt": {
+                      "tag": "plain_text",
+                      "content": "示例 AI 授权二维码"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "api": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "text",
+            "content": {
+              "text": "需要发起人登录 示例 AI。授权卡片已在本群单独发给你，完成后这次运行会继续。"
+            },
+            "reply_in_thread": true
+          }
+        }
+      },
+      {
+        "api": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "text",
+            "content": {
+              "text": "示例 AI 登录等待已超时。"
+            },
+            "reply_in_thread": true
+          }
+        }
+      }
+    ]
+  },
+  "chat": {
+    "reachable": true,
+    "card": "ok",
+    "qr": "ok",
+    "nothing": "登录没有返回 HTTPS 链接或二维码",
+    "status": true,
+    "calls": [
+      {
+        "api": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": {
+              "schema": "2.0",
+              "config": {
+                "update_multi": true,
+                "width_mode": "default"
+              },
+              "header": {
+                "title": {
+                  "tag": "plain_text",
+                  "content": "登录 示例 AI"
+                },
+                "template": "blue"
+              },
+              "body": {
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "请用自己的账号授权，完成后这次运行会继续。"
+                  },
+                  {
+                    "tag": "column_set",
+                    "flex_mode": "bisect",
+                    "background_style": "grey-50",
+                    "horizontal_spacing": "12px",
+                    "columns": [
+                      {
+                        "tag": "column",
+                        "width": "weighted",
+                        "weight": 1,
+                        "padding": "8px 12px 8px 12px",
+                        "elements": [
+                          {
+                            "tag": "markdown",
+                            "content": "<font color='grey'>设备码</font>\n**WXYZ-1234**"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "column_set",
+                    "flex_mode": "flow",
+                    "columns": [
+                      {
+                        "tag": "column",
+                        "width": "auto",
+                        "elements": [
+                          {
+                            "tag": "button",
+                            "name": "btn_0",
+                            "text": {
+                              "tag": "plain_text",
+                              "content": "打开官方授权页"
+                            },
+                            "type": "primary",
+                            "behaviors": [
+                              {
+                                "type": "open_url",
+                                "default_url": "https://auth.example.test/device"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "reply_in_thread": false
+          }
+        }
+      },
+      {
+        "api": "image",
+        "args": {
+          "data": {
+            "image_type": "message",
+            "image": {
+              "type": "Buffer",
+              "data": [
+                112,
+                110,
+                103
+              ]
+            }
+          }
+        }
+      },
+      {
+        "api": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": {
+              "schema": "2.0",
+              "config": {
+                "update_multi": true,
+                "width_mode": "default"
+              },
+              "header": {
+                "title": {
+                  "tag": "plain_text",
+                  "content": "登录 示例 AI"
+                },
+                "template": "blue"
+              },
+              "body": {
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "扫码授权"
+                  },
+                  {
+                    "tag": "img",
+                    "img_key": "img_qr",
+                    "alt": {
+                      "tag": "plain_text",
+                      "content": "示例 AI 授权二维码"
+                    }
+                  }
+                ]
+              }
+            },
+            "reply_in_thread": false
+          }
+        }
+      },
+      {
+        "api": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "text",
+            "content": {
+              "text": "示例 AI 登录等待已超时。"
+            },
+            "reply_in_thread": false
+          }
+        }
+      }
+    ]
+  },
+  "web": {
+    "reachable": true,
+    "card": "ok",
+    "qr": "ok",
+    "nothing": "登录没有返回 HTTPS 链接或二维码",
+    "status": true,
+    "calls": [
+      {
+        "api": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "open_id"
+          },
+          "data": {
+            "receive_id": "ou_ann",
+            "msg_type": "interactive",
+            "content": {
+              "schema": "2.0",
+              "config": {
+                "update_multi": true,
+                "width_mode": "default"
+              },
+              "header": {
+                "title": {
+                  "tag": "plain_text",
+                  "content": "登录 示例 AI"
+                },
+                "template": "blue"
+              },
+              "body": {
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "请用自己的账号授权，完成后这次运行会继续。"
+                  },
+                  {
+                    "tag": "column_set",
+                    "flex_mode": "bisect",
+                    "background_style": "grey-50",
+                    "horizontal_spacing": "12px",
+                    "columns": [
+                      {
+                        "tag": "column",
+                        "width": "weighted",
+                        "weight": 1,
+                        "padding": "8px 12px 8px 12px",
+                        "elements": [
+                          {
+                            "tag": "markdown",
+                            "content": "<font color='grey'>设备码</font>\n**WXYZ-1234**"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "column_set",
+                    "flex_mode": "flow",
+                    "columns": [
+                      {
+                        "tag": "column",
+                        "width": "auto",
+                        "elements": [
+                          {
+                            "tag": "button",
+                            "name": "btn_0",
+                            "text": {
+                              "tag": "plain_text",
+                              "content": "打开官方授权页"
+                            },
+                            "type": "primary",
+                            "behaviors": [
+                              {
+                                "type": "open_url",
+                                "default_url": "https://auth.example.test/device"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "api": "image",
+        "args": {
+          "data": {
+            "image_type": "message",
+            "image": {
+              "type": "Buffer",
+              "data": [
+                112,
+                110,
+                103
+              ]
+            }
+          }
+        }
+      },
+      {
+        "api": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "open_id"
+          },
+          "data": {
+            "receive_id": "ou_ann",
+            "msg_type": "interactive",
+            "content": {
+              "schema": "2.0",
+              "config": {
+                "update_multi": true,
+                "width_mode": "default"
+              },
+              "header": {
+                "title": {
+                  "tag": "plain_text",
+                  "content": "登录 示例 AI"
+                },
+                "template": "blue"
+              },
+              "body": {
+                "elements": [
+                  {
+                    "tag": "markdown",
+                    "content": "扫码授权"
+                  },
+                  {
+                    "tag": "img",
+                    "img_key": "img_qr",
+                    "alt": {
+                      "tag": "plain_text",
+                      "content": "示例 AI 授权二维码"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "api": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "open_id"
+          },
+          "data": {
+            "receive_id": "ou_ann",
+            "msg_type": "text",
+            "content": {
+              "text": "示例 AI 登录等待已超时。"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "nobody": {
+    "reachable": false,
+    "card": "没有可发送授权卡片的飞书会话",
+    "qr": "没有可发送授权卡片的飞书会话",
+    "nothing": "登录没有返回 HTTPS 链接或二维码",
+    "status": false,
+    "calls": [
+      {
+        "api": "image",
+        "args": {
+          "data": {
+            "image_type": "message",
+            "image": {
+              "type": "Buffer",
+              "data": [
+                112,
+                110,
+                103
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}
