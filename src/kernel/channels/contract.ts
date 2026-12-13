@@ -55,6 +55,8 @@ export type ChannelInstance = {
   emptyAnswer?: string | null;
   /** A failed turn's reply; null posts nothing. Left out: “处理失败：…” in the chat. */
   onTurnError?(error: unknown): string | null;
+  /** How long to wait before showing suggestions if the channel has not posted the reply. Left out: the legacy outlet's delay, then 4000 ms. */
+  suggestionFallbackMs?: number;
 
   // ---- required
   /**
