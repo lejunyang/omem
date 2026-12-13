@@ -403,7 +403,7 @@
       }
     },
     "json_extract": {
-      "count": 709,
+      "count": 710,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -413,7 +413,7 @@
         "src/adapters/channels/lark/bot/messages.ts": 2,
         "src/adapters/channels/lark/bot/notifications.ts": 3,
         "src/adapters/channels/lark/bot/replies.ts": 1,
-        "src/adapters/channels/lark/cards/lark-asks.ts": 10,
+        "src/adapters/channels/lark/cards/lark-asks.ts": 11,
         "src/adapters/channels/lark/cards/lark-code-progress.ts": 7,
         "src/adapters/channels/lark/cards/lark-feedback.ts": 2,
         "src/adapters/channels/lark/cards/lark-progress.ts": 1,

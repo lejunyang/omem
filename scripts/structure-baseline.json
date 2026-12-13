@@ -2,9 +2,7 @@
   "dirLimit": 25,
   "fileLimit": 800,
   "dirs": {},
-  "files": {
-    "src/kernel/asks/asks.ts": 801
-  },
+  "files": {},
   "owner": {
     "total": 1194,
     "outsideIdentity": 1143,
