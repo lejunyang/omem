@@ -147,26 +147,30 @@ export function sourceVisible(app: App, userId: string, sourceId: string): boole
  * Read through a share entry (sources/shared/): `sources.view` is checked on the entry's target space,
  * everything else on the original as for `sourceVisible`. Managing the target space does not make
  * anyone a viewer of a restricted original. A copy read with one person's Feishu (`meta.perReader`)
- * is never read through an entry. The caller has already checked that the entry is live.
+ * is never read through an entry, not even by someone who sees every space. The caller has already
+ * checked that the entry is live.
  */
 export function sourceVisibleViaEntry(app: App, userId: string, originalId: string, entrySpaceId: string): boolean | "check" {
-  if (hasAllSpaces(app, userId)) return true;
   const r = rowOf(app, originalId);
-  if (!r || json<{ perReader?: unknown }>(r.meta, {}).perReader || !can(app, userId, "sources.view", entrySpaceId)) return false;
+  if (!r || json<{ perReader?: unknown }>(r.meta, {}).perReader) return false;
+  if (hasAllSpaces(app, userId)) return true;
+  if (!can(app, userId, "sources.view", entrySpaceId)) return false;
   return originalLimits(app, userId, r);
 }
 
 /**
  * The SQL form of `sourceVisibleViaEntry(...) === true`, to leave records out before a LIMIT: a
  * condition on a `sources` row (joined with its space as `spaces`) read through an entry whose target
- * space is in the column `entrySpace`. "check" counts as not readable; nothing asks Feishu.
+ * space is in the column `entrySpace`. "check" counts as not readable; nothing asks Feishu. A
+ * per-reader copy stays out even for someone who sees every space.
  */
 export function viaEntryVisibleSql(app: App, userId: string, entrySpace: string): { sql: string; params: (string | number)[] } {
-  if (hasAllSpaces(app, userId)) return { sql: "1=1", params: [] };
+  const notPerReader = "coalesce(json_extract(sources.meta,'$.perReader'),0)=0";
+  if (hasAllSpaces(app, userId)) return { sql: notPerReader, params: [] };
   const readers = spacesWithCapability(app, userId, "sources.view");
   const space = readers === null ? { sql: "1=1", params: [] }
     : { sql: readers.length ? `${entrySpace} in (${readers.map(() => "?").join(",")})` : "1=0", params: readers };
-  const own = `coalesce(json_extract(sources.meta,'$.perReader'),0)=0 and ${space.sql}`;
+  const own = `${notPerReader} and ${space.sql}`;
   if (isOwner(app, userId)) return { sql: own, params: space.params };
   const restricted = restrictedSourceFilter(app, userId), feishu = feishuAllowsSql(app, userId);
   return { sql: `${own} and ${restricted.sql} and ${feishu.sql}`, params: [...space.params, ...restricted.params, ...feishu.params] };
