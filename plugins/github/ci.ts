@@ -92,8 +92,16 @@ export function dropRunnerNoise(lines: string[]): string[] {
 }
 
 /**
+ * A test runner's own line for one failed test (TAP `not ok`, Rust's panic, Go's `--- FAIL`, the
+ * reporters of node and jest). The step's `##[error]` comes only after the rest of the suite has run,
+ * often hundreds of lines later.
+ */
+export const TEST_FAILURE = /^\s*not ok \d+|\bpanicked at |^\s*--- FAIL|^\s*✖ |^FAIL\s|AssertionError/;
+
+/**
  * The part of a job's log that tells what failed: from where the failing step's output starts (its
- * `##[group]`, or some lines before the first `##[error]`) to just after the error, and the last lines;
+ * `##[group]`, or some lines before the first `##[error]`) to just after the error, the first failed
+ * test when the runner reported it earlier than that, and the last lines;
  * within `limit` characters, the end of each part kept when it has to be cut.
  */
 export function logExcerpt(text: string, limit: number): string {
@@ -109,11 +117,13 @@ export function logExcerpt(text: string, limit: number): string {
   const tail = Math.max(0, lines.length - 30);
   if (!parts.length || tail > parts[0][1]) parts.push([tail, lines.length]);
   else parts[0][1] = lines.length;
+  const test = lines.findIndex((l) => TEST_FAILURE.test(l));
+  if (test >= 0 && test < parts[0][0]) parts.unshift([Math.max(0, test - 3), Math.min(parts[0][0], test + 30)]);
   const cut = (s: string, n: number) => (s.length <= n ? s : `……\n${s.slice(s.length - n + 3)}`);
   const texts = parts.map(([a, b]) => lines.slice(a, b).join("\n"));
   if (texts.length === 1) return cut(texts[0], limit);
-  const each = Math.floor((limit - 8) / 2);
-  return `${cut(texts[0], each)}\n……\n${cut(texts[1], each)}`;
+  const each = Math.floor((limit - 8 * (texts.length - 1)) / texts.length);
+  return texts.map((t) => cut(t, each)).join("\n……\n");
 }
 
 /** A job's log: the API answers with a redirect to a short-lived address, fetched without our token. */
