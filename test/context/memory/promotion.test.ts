@@ -2,9 +2,10 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
 import { getAsk } from "../../../src/kernel/asks/asks.ts";
+import { setVisibility, sourceVisible } from "../../../src/kernel/identity/visibility.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
 import { readProposal } from "../../../src/kernel/proposals/repository.ts";
@@ -179,6 +180,37 @@ it("引用只放目标公开证据，私有材料、私有记忆和正文中的�
   const p = await submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: { ...input.content, sourceRefs: [`src:${publicSource.id}#L1-L1`] } } });
   const result = await adopt(app, p);
   expect(getMemory(app, result.resultRefs[0].slice(4)).sourceRefs).toContain(`src:${publicSource.id}#L1-L1`);
+});
+
+it.each(["Word", "PDF"])("按来源权限过滤的空间允许本地导入的 %s 作为团队公开依据", async format => {
+  const { app, input } = setup();
+  updateSpace(app, "project-a", { settings: { larkAccess: true } });
+  const source = upsertSource(app, { spaceId: "project-a", kind: "doc", uri: `import:team.${format.toLowerCase()}`,
+    title: "团队答复约定", text: "团队答复先结论后依据。", meta: { original: `team.${format.toLowerCase()}` } });
+  expect(sourceVisible(app, "reader", source.id)).toBe(true);
+  const p = await submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, sourceRefs: [`src:${source.id}`] } } });
+  const result = await adopt(app, p);
+  expect(getMemory(app, result.resultRefs[0].slice(4)).sourceRefs).toContain(`src:${source.id}`);
+});
+
+it.each(["restricted", "lark-access", "按来源权限过滤"])("%s 材料即使提出者或管理者可读，也不能成为团队公开依据", async access => {
+  const { app, input } = setup();
+  if (access === "按来源权限过滤") updateSpace(app, "project-a", { settings: { larkAccess: true } });
+  const source = upsertSource(app, { spaceId: "project-a", kind: "doc", uri: "https://tenant.larkoffice.com/docx/team-evidence",
+    title: "受限答复约定", text: "团队答复先结论后依据。", meta: { documentId: "team-evidence" } });
+  if (access === "restricted") setVisibility(app, source.id, "restricted", ["writer"]);
+  else {
+    if (access === "lark-access") setVisibility(app, source.id, "lark-access");
+    for (const userId of ["writer", "lead"])
+      run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,1,?)", source.id, userId, new Date().toISOString());
+  }
+  expect(sourceVisible(app, "writer", source.id)).toBe(true);
+  expect(sourceVisible(app, "lead", source.id)).toBe(true);
+  expect(sourceVisible(app, "reader", source.id)).not.toBe(true);
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, sourceRefs: [`src:${source.id}`] } } })).rejects.toMatchObject({ status: 422 });
+  expect(all(app.db, "select id from proposals")).toEqual([]);
 });
 
 it("事务内重验阻止校验后目标变化，两个管理者并发采纳只写一份成果", async () => {
