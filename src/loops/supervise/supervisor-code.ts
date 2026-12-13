@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { one, withinTx } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
-import { answerAsk, createAsk, getAsk } from "../../kernel/asks/asks.ts";
+import { OPTION_LABEL_MAX, answerAsk, createAsk, getAsk } from "../../kernel/asks/asks.ts";
 import { routeCodeQuestion } from "../coding/code-questions.ts";
 import { getLongTask, longTaskInThread, type LongTask } from "./long-tasks.ts";
 import { fieldsText } from "../../kernel/asks/ui-blocks.ts";
@@ -148,6 +148,12 @@ export async function answerWorkerQuestion(app: App, taskId: string, questionId:
   if (!routed) throw new HttpError(404, "这个问题不在本任务的跟进清单里");
   const ask = getAsk(app, questionId);
   if (ask.status === "answered" && ask.answer === answer.trim()) return;
-  const choice = ask.options.findIndex(option => option.label === answer.trim());
+  const said = answer.trim();
+  let choice = ask.options.findIndex(option => option.label.trim() === said);
+  // A long option is cut for the card. The follow-up read the whole sentence in the question and may write that back.
+  if (choice < 0) {
+    const cut = ask.options.flatMap((option, i) => option.label.length >= OPTION_LABEL_MAX - 1 && said.startsWith(option.label.trim()) ? [i] : []);
+    if (cut.length === 1) choice = cut[0];
+  }
   await answerAsk(app, questionId, { by: ownerId && (ask.handler?.startsWith("study-") || ask.handler === "flow-stage") ? ownerId : "supervisor", ...(choice < 0 ? { text: answer } : { choice }) });
 }
