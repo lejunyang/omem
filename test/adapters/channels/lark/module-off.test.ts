@@ -12,6 +12,7 @@ import { now } from "../../../../src/core/util.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
 import { larkModule } from "../../../../src/adapters/channels/lark/module.ts";
+import type { ModuleManifest } from "../../../../src/kernel/modules/manifest.ts";
 import { migrateLegacyCards, registerLegacyCard, type LegacyCard } from "../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import { getInteraction, recordInteraction, type Interaction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
@@ -393,7 +394,8 @@ it("关着重启：六种定时不列出、模块 start 不调、旧名的排队
   const queued = larkKinds.map(kind => insertOld(prepared, kind));
   prepared.db.close();
   writeHomeConfig(home, { modules: { disabled: ["lark"] } });
-  const start = vi.spyOn(larkModule, "start");
+  // `start` is optional on the manifest type; spy on it as required so the mock keeps its type.
+  const start = vi.spyOn(larkModule as Required<ModuleManifest>, "start");
   setLarkCliForTests(async () => ({}));
   const { app, server } = await boot(home, { port: 0, host: "127.0.0.1", quiet: true, background: false });
   try {
