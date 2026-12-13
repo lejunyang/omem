@@ -7,3 +7,6 @@ export const bound: {
   /** The runners of the six Feishu schedules, by schedule id. A firing may create its run right away (run-trigger.ts reads that synchronously). */
   schedules?: Record<string, (app: App, s: Schedule) => unknown>;
 } = {};
+
+/** Emitted on `app.events` once the main bot's start has succeeded or failed (bind.ts startLark); src/main.ts listens by this name. */
+export const LARK_BOT_SETTLED = "lark-bot-settled";

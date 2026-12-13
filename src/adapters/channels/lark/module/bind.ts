@@ -1,4 +1,4 @@
-// The implementations behind the lark manifest's run kinds and schedules (module/data.ts, bound.ts).
+// The implementations behind the lark manifest's run kinds, schedules and start (module/data.ts, start.ts, bound.ts).
 // Loaded with the module's tools (tools/index.ts, through src/app/module-code.ts): wherever a data directory is opened.
 import type { App } from "../../../../core/app.ts";
 import { personalContextSpaces } from "../../../../kernel/identity/context-ownership.ts";
@@ -6,7 +6,9 @@ import { hostAccount, requireHostJob } from "../../../../kernel/identity/space-j
 import { recordIncident } from "../../../../kernel/base/diagnostics/incidents.ts";
 import { createRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { agent, quietOf } from "../../../../kernel/agent/jobs/role.ts";
-import { bound } from "./bound.ts";
+import { backupOnly } from "../../../../kernel/base/node-mode.ts";
+import { mark } from "../../../../kernel/base/diagnostics/loop-monitor.ts";
+import { bound, LARK_BOT_SETTLED } from "./bound.ts";
 
 /** The weekly screening of Feishu groups worth watching, by the direction the owner set. */
 export async function curateRun(ctx: RunContext) {
@@ -64,3 +66,79 @@ bound.schedules = {
   },
 };
 
+/**
+ * The module's start (start.ts): what src/main.ts used to do for Feishu, in the same order and under the same
+ * conditions. Old cards are rebound before the bot connects, so no click reaches a card half rebound.
+ * Returns what to stop at shutdown: the timers, and the main bot once it is connected.
+ */
+
+export async function startLark({ app, background }: { app: App; background: boolean }): Promise<() => void> {
+  const timers: NodeJS.Timeout[] = [];
+  let bot: { stop(): void } | undefined;
+  const stop = () => { for (const t of timers) clearInterval(t); bot?.stop(); };
+  // The Feishu channel of 有人找你 (runs queued before a restart find it registered).
+  await import("../messages/lark-mentions.ts");
+  (await import("../docs/lark-docs.ts")).migrateMissingDocReaders(app);
+  // A backup-only instance (kernel/base/node-mode.ts) keeps no channels.
+  if (!background || backupOnly(app)) return stop;
+  const every = (ms: number, tick: () => void) => { const t = setInterval(tick, ms); t.unref(); timers.push(t); };
+  // The owner's commands in one-to-one chats (lark.commands; nothing happens while it is off).
+  every(60_000, () => {
+    if (app.config.lark.commands.enabled)
+      import("../bot/lark-commands.ts").then((m) => m.pollOwnerCommands(app)).catch((e) => console.warn("[omem] 读取私聊指令失败：", e.message));
+  });
+  // Documents rules watch that the bot cannot subscribe to: checked on the rule's schedule instead.
+  every(60_000, () => {
+    import("../docs/lark-doc-events.ts").then((m) => m.pollRuleDocs(app)).catch((e) => console.warn("[omem] 定时检查规则盯的文档失败：", e.message));
+  });
+  // The owner's meetings, for meeting rules and 「关注」 (nothing runs while neither wants them).
+  every(15_000, () => {
+    mark("定时：会议");
+    import("../lark-meetings.ts").then((m) => m.tickMeetings(app)).catch((e) => console.warn("[omem] 跟进会议失败：", e.message));
+  });
+  import("../messages/lark-messages.ts")
+    .then((m) => m.cleanUpLarkIds(app))
+    .catch((e) => console.warn("[omem] 整理飞书聊天里的 id 失败：", e.message));
+  // Long jobs interrupted by a restart carry on (runs are re-queued by the worker itself).
+  import("../docs/lark-docs.ts")
+    .then((m) => m.resumeRefresh(app))
+    .catch((e) => console.warn("[omem] 继续重新读取飞书文档失败：", e.message));
+  // Long chats captured whole over months are put aside as history, so new messages stop rewriting
+  // them (messages/lark-chat-roll.ts): a few minutes after start, a few chats at a time, once.
+  import("../messages/lark-chat-roll.ts")
+    .then((m) => m.startChatRollMigration(app))
+    .catch((e) => console.warn("[omem] 安排拆分大群聊材料失败：", e.message));
+  import("../docs/lark-wiki.ts")
+    .then((m) => m.resumeCrawls(app))
+    .catch((e) => console.warn("[omem] 继续爬取飞书知识库失败：", e.message));
+  // Knowledge bases: pages that failed before reasons were kept get their rows (once per crawl), and
+  // with `readMode: steady` a few docs are read every few minutes (nothing happens in nightly mode).
+  import("../docs/lark-knowledge.ts")
+    .then((m) => {
+      const n = m.backfillFailures(app);
+      if (n) console.log(`[omem] 飞书知识库：补记了 ${n} 个之前没读到的页面，可以在知识库页重试`);
+    })
+    .catch((e) => console.warn("[omem] 补记知识库没读到的页面失败：", e.message));
+  every(60_000, () => {
+    if (app.config.lark.knowledge?.readMode !== "steady") return;
+    import("../docs/lark-knowledge.ts").then((m) => m.tickKnowledgePace(app)).catch((e) => console.warn("[omem] 持续读飞书知识库失败：", e.message));
+  });
+  // The owner's lark-cli login gone (expired, dropped): a link to log in again, not only failures in the log.
+  (await import("../identity/lark-auth.ts")).watchOwnerLogin(app);
+  // Members read the owner by name (users.ts nameForOthers): the Feishu login's name when none was set in omem.
+  if (app.config.lark.enabled) {
+    const { noteOwnerLarkName } = await import("../../../../core/users.ts");
+    void (await import("../identity/lark-auth.ts")).cliUser().then((u) => noteOwnerLarkName(app, u?.name), () => {});
+    const { startLarkBot } = await import("../bot/lark-bot.ts");
+    (await import("../cards/legacy-cards.ts")).migrateLegacyCards(app);
+    startLarkBot(app)
+      .then((b) => { bot = b; }, (e) => console.warn("[omem] 飞书机器人启动失败：", e.message))
+      // src/main.ts waits for this to close the Wiki question cards still open in the chat.
+      .finally(() => app.events.emit(LARK_BOT_SETTLED));
+    if (app.config.lark.bots.some((b) => b.enabled)) {
+      const { startLarkBots } = await import("../bot/lark-bots.ts");
+      void startLarkBots(app);
+    }
+  }
+  return stop;
+}
