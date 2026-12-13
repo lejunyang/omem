@@ -7,6 +7,7 @@ import { createAsk, getAsk, answerAsk, listAsks } from "../../../../../src/kerne
 import { confirmLongTaskBrief, getLongTask, startLongTask } from "../../../../../src/loops/supervise/long-tasks.ts";
 import { patchSupervisorState } from "../../../../../src/loops/supervise/supervisor.ts";
 import { supervisorCardInput } from "../../../../../src/loops/supervise/long-task-card.ts";
+import * as taskCards from "../../../../../src/loops/supervise/long-task-card.ts";
 import { supervisorLegacyCard } from "../../../../../src/adapters/channels/lark/hooks/supervise.ts";
 import { getInteraction, recordInteraction, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
@@ -32,7 +33,7 @@ function fixture(allowed = ["ou_owner"]) {
   run(app.db, "update long_tasks set source_kind='study',source_id=? where id=?", task.itemId, task.id);
   run(app.db, "update conversations set channel='lark',external_id='oc_example#omt_example',settings=? where id=?", JSON.stringify({ lastMessageId: "om_anchor" }), task.threadId);
   const lead = createRun(app, { userId: "owner", kind: "supervise", title: "核对", input: { longTaskId: task.id } });
-  setRunOutput(app, lead.id, { progressText: "完整记录", supervisorReport: { stage: "核对", status: "on-track", progress: { done: [], doing: [], next: [] }, askOwner: [] } });
+  setRunOutput(app, lead.id, { progressText: "完整记录", supervisorReport: { stage: "核对", status: "on-track", progress: { done: [], doing: [], next: [] }, askOwner: [], goalCheck: [], decisions: [], actions: [] } });
   patchSupervisorState(app, task.id, { lastReport: lead.id, cardId: "om_old" });
   const id = recordInteraction(app, { purpose: "supervisor", messageId: "om_old", conversationId: task.threadId, chatId: "oc_example", runId: null, allowed, payload: { longTaskId: task.id } });
   setLarkClient({ im: { message: { patch, create } } });
@@ -63,7 +64,7 @@ it.each(["暂停", "继续", "结束", "加 3 小时", "change-ai", "edit-brief"
   migrateLegacyCards(moved.app);
   const a = await click(moved.app, action), b = await click(kept.app, action);
   // The toast contains a task id for the command controls: compare after replacing those ids.
-  expect(a.toast.content.replaceAll(moved.task.id, "TASK")).toBe(b.toast.content.replaceAll(kept.task.id, "TASK"));
+  expect(a.toast.content.replaceAll(moved.task.id, "TASK").replaceAll(moved.task.threadId, "THREAD")).toBe(b.toast.content.replaceAll(kept.task.id, "TASK").replaceAll(kept.task.threadId, "THREAD"));
   expect(a.toast.type).toBe(b.toast.type);
   const now = getLongTask(moved.app, moved.task.id);
   expect(now.status).toBe(getLongTask(kept.app, kept.task.id).status);
@@ -72,7 +73,7 @@ it.each(["暂停", "继续", "结束", "加 3 小时", "change-ai", "edit-brief"
   expect(getAsk(moved.app, asks(moved.app, moved.id)[0].id).status).toBe("pending");
 });
 
-it.each([[], ["ou_unknown"]])("空或换不出人的名单 %j 保留旧记录，主人仍按旧权限操作", async allowed => {
+it.each([[[]], [["ou_unknown"]]])("空或换不出人的名单 %j 保留旧记录，主人仍按旧权限操作", async allowed => {
   const { app, id, task } = fixture(allowed);
   const before = getInteraction(app, id);
   await start(app); stops.pop()!(); await start(app);
@@ -105,6 +106,19 @@ it("转换失败下次启动再试，失败事务没有留下提问", async () =
   vi.spyOn(supervisorLegacyCard, "convert").mockImplementationOnce(() => { throw new Error("暂时失败"); }).mockImplementation(original);
   await start(app); expect(asks(app, id)).toEqual([]); expect(getInteraction(app, id)?.purpose).toBe("supervisor");
   stops.pop()!(); await start(app); expect(asks(app, id)).toHaveLength(1);
+});
+
+it("旁路处理失败仍可再点，成功后也保持 pending", async () => {
+  const { app, task, id } = fixture(); migrateLegacyCards(app);
+  const askId = asks(app, id)[0].id;
+  const original = taskCards.longTaskCardAction;
+  vi.spyOn(taskCards, "longTaskCardAction").mockRejectedValueOnce(new Error("暂时失败")).mockImplementation(original);
+  await expect(click(app, "暂停")).rejects.toThrow("暂时失败");
+  expect(getAsk(app, askId).status).toBe("pending");
+  expect(getInteraction(app, id)?.status).toBe("open");
+  await click(app, "暂停");
+  expect(getLongTask(app, task.id).status).toBe("paused");
+  expect(getAsk(app, askId).status).toBe("pending");
 });
 
 it.each([true, false])("拉回来的提问名单相符=%s，只复用相符的提问", async matches => {

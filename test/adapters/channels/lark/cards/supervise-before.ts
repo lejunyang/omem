@@ -2,7 +2,7 @@
 import type { App } from "../../../../../src/core/app.ts";
 import { one } from "../../../../../src/core/db.ts";
 import type { Notification } from "../../../../../src/kernel/asks/notify.ts";
-import { getLongTask } from "../../../../../src/loops/supervise/long-tasks.ts";
+import { getLongTask, followAiLabel, type LongTask } from "../../../../../src/loops/supervise/long-tasks.ts";
 import { wakesToday } from "../../../../../src/loops/supervise/supervisor.ts";
 import { webLink } from "../../../../../src/core/util.ts";
 import { resolveCitationsSync } from "../../../../../src/kernel/channels/citations.ts";
@@ -39,3 +39,17 @@ export function beforeLongTaskCard(app: App, n: Pick<Notification, "title" | "bo
   });
 }
 
+
+import { ownerNotice } from "../../../../../src/loops/supervise/supervisor-report.ts";
+
+export function beforeSupervisorCard(app: App, task: LongTask, record: string) {
+  const controls = ["ended", "done"].includes(task.status) ? [] : [{ buttons: [
+    { text: task.status === "paused" ? "继续" : "暂停", value: task.status === "paused" ? "继续" : "暂停" },
+    { text: "加 3 小时", value: "加 3 小时" }, { text: "换跟进的 AI", value: "change-ai" }, { text: "结束", value: "结束", confirm: "确认结束这件长任务？" },
+  ] }, ...(task.sourceKind ? [{ buttons: [
+    { text: "修改任务书", value: "edit-brief" }, { text: "不用跟进", value: "detach" },
+  ] }] : [])];
+  const notice = ownerNotice(app, task);
+  return buildCard({ title: "长任务进度", subtitle: `由 ${followAiLabel(task.ai)} 跟进`, color: "wathet", blocks: [
+    { markdown: `**${notice.headline}**\n\n${notice.body}` }, { fold: { title: "任务书和这一轮的完整记录", markdown: record } }, ...controls] });
+}
