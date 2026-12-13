@@ -409,9 +409,4 @@ const peers = {
 
 export const start = {
   extends: { peerCommands: [peers] },
-  async start() {
-    const { larkProvider } = await import("../auth/lark.ts");
-    const { registerLoginProvider } = await import("../../../../kernel/identity/connections/providers.ts");
-    registerLoginProvider(larkProvider, "lark");
-  },
 } satisfies Partial<ModuleManifest>;
