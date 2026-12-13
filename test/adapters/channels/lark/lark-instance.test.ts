@@ -9,7 +9,7 @@ import { createThread, updateThread } from "../../../../src/kernel/agent/session
 import { notify } from "../../../../src/kernel/asks/notify.ts";
 import { channelOf, clearChannels, reach, sendTo } from "../../../../src/kernel/channels/registry.ts";
 import type { ChatAddress } from "../../../../src/kernel/channels/contract.ts";
-import { startLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
+import { setupLarkBot, startLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { startLarkBots } from "../../../../src/adapters/channels/lark/bot/lark-bots.ts";
 import type { LarkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
@@ -87,6 +87,19 @@ afterEach(() => {
   setLarkBotClient("main", null); setLarkBotClient("review-bot", null);
   onLarkSent(null); setMentionResolver(null); setReplyFallback(null); setLarkCliForTests(null);
   vi.unstubAllEnvs(); sdk.clients.clear(); app.db.close();
+});
+
+it("同一 App 重复设置主机器人不登记实例，正式启动后登记并在停止时撤销", async () => {
+  const client = sdk.clients.get("cli_demo");
+  const first = await setupLarkBot(app, "main", client);
+  expect(channelOf(app, "lark")).toBeNull();
+  const second = await setupLarkBot(app, "main", client);
+  expect(channelOf(app, "lark")).toBeNull();
+  first.stop(); second.stop();
+  const main = await start();
+  expect(channelOf(app, "lark")).not.toBeNull();
+  main.stop();
+  expect(channelOf(app, "lark")).toBeNull();
 });
 
 it("sendTo 的请求与 sendLark 相同，并保留发送记录", async () => {
