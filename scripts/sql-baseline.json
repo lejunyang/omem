@@ -403,7 +403,7 @@
       }
     },
     "json_extract": {
-      "count": 718,
+      "count": 719,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -433,6 +433,7 @@
         "src/adapters/channels/lark/lark-personal.ts": 2,
         "src/adapters/channels/lark/messages/lark-send.ts": 1,
         "src/adapters/channels/lark/messages/lark-watch.ts": 2,
+        "src/adapters/channels/lark/messages/mention-reply.ts": 1,
         "src/adapters/channels/lark/tools/administration.ts": 1,
         "src/adapters/channels/lark/tools/documents.ts": 2,
         "src/adapters/channels/lark/tools/invites.ts": 2,

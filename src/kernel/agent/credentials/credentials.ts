@@ -274,6 +274,7 @@ export async function readOnlyCredentialCall(app: App, method: CredentialMethod,
 const outcomeVerdictSchema = z.object({
   reason: z.enum(["denied", "expired", "unauthenticated", "failed", "ok"]),
   applyUrl: z.string().max(2000).optional(), resource: z.string().min(1).max(1024).optional(), why: z.string().max(400).optional(),
+  credential: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
 }).strip().nullable();
 
 /**

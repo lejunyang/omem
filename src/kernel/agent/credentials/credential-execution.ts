@@ -14,7 +14,7 @@ import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
 import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
 import { baseName, executedCommands, rememberExecuted } from "../commands/command-record.ts";
 import { learnOwnerFallback, normalizeOutput, outputApplyUrl } from "../../../loops/improve/command-learning.ts";
-import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, type CommandTrouble } from "./credential-outcome.ts";
+import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
 import { collectLentOutput } from "./lent-output.ts";
 import { commandStateRels, credentialMethods } from "./credential-registry.ts";
@@ -251,6 +251,8 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx, said && ownerSaid(app, runId, requester));
   const name = userName(app, requester);
   let last: Execution | undefined, reason: keyof typeof REASON_TEXT = prior?.reason ?? "none", applyUrl: string | null = prior?.applyUrl ?? null;
+  // The login his command lacked: the command's own, or another credential of the plugin its outcome named.
+  let login = prior ? troubleLogin(method, prior) : method;
   if (!said && !prior && usableCredential(app, requester, kind)) {
     const own = await runWith(ctx, entry, args, requester, eligible, runSignal,
       { reason: "发起人自己的登录", text: `使用${name}自己的${method.name}运行 ${display}。` });
@@ -265,6 +267,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
       }
       reason = result.reason;
       applyUrl = result.applyUrl ?? null;
+      login = result.login ?? method;
     } else if (ownHome) return { notice: `无法用${name}自己的${method.name}运行这条命令` };
     // Not isolated and his login cannot be started here: the owner's login below still answers.
   }
@@ -278,16 +281,17 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
     const text = `${nameForOthers(app, OWNER)}在会话里说了这一轮用他的${method.name}；这次用他的登录运行 ${display}。`;
     return ownerRun(ctx, entry, args, display, ownerReady, runSignal, isolated, last, reason, "本人在会话里说这一轮用他的登录", text);
   }
-  const refreshing = reason !== "denied" && credentialRefreshPending(requester, method, credentialHold(app, requester, kind));
-  if (!refreshing) inviteCredential(app, requester, method, reason, { command: display, applyUrl, covered: usable });
-  const asked = refreshing ? "omem 正在自动续签" : reason === "denied" ? (applyUrl ? "已把申请链接发给他" : "") : `已提醒他授权${method.name}`;
+  const refreshing = reason !== "denied" && credentialRefreshPending(requester, login, credentialHold(app, requester, login.kind));
+  if (!refreshing) inviteCredential(app, requester, login, reason, { command: display, applyUrl, covered: usable });
+  const asked = refreshing ? "omem 正在自动续签" : reason === "denied" ? (applyUrl ? "已把申请链接发给他" : "") : `已提醒他授权${login.name}`;
+  const lacks = `${name}${REASON_TEXT[reason]}${login.name}${reason === "none" ? "登录" : ""}${asked ? "，" + asked : ""}`;
   if (!usable || !eligible()) {
     const loan = resource && eligible() ? await lendExecution(ctx, entry, args, resource, display, live, runSignal,
       { denied: false, skip: OWNER, last, applyUrl }) : undefined;
     return loan && (loan.execution || loan.decision || loan.notice) ? loan
-      : { execution: last, notice: `${name}${REASON_TEXT[reason]}${method.name}${reason === "none" ? "登录" : ""}${asked ? "，" + asked : ""}。` };
+      : { execution: last, notice: `${lacks}。` };
   }
-  const text = `${name}${REASON_TEXT[reason]}${method.name}${reason === "none" ? "登录" : ""}${asked ? "，" + asked : ""}；这次用${nameForOthers(app, OWNER)}的${method.name}运行 ${display}。`;
+  const text = `${lacks}；这次用${nameForOthers(app, OWNER)}的${method.name}运行 ${display}。`;
   return ownerRun(ctx, entry, args, display, ownerReady, runSignal, isolated || !!resource, last, reason, "发起人的登录查不到，用本人的登录兜底", text,
     resource ? { resource, live, eligible } : undefined);
 }
