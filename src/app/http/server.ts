@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import fastifyCompress from "@fastify/compress";
-import Fastify, { type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { attachPluginStreams, registerHookRoutes, registerPluginRoutes } from "../../kernel/modules/plugins/http.ts";
 import { detachIdeWeb } from "../../adapters/remote/ide/ide-web.ts";
@@ -81,6 +81,17 @@ import { registerInsightRoutes } from "./insights.ts";
 import { registerSearchProviderRoutes } from "../../context/search/http/providers.ts";
 import { registerSettingsRoutes } from "./settings.ts";
 import { authOf, who } from "../../kernel/http/request.ts";
+
+// Old route registrars in rules.ts enter the same module boot queue as startServer.
+const moduleRouteServers = new WeakSet<FastifyInstance>();
+function registerModuleRoutes(server: FastifyInstance, app: App) {
+  if (moduleRouteServers.has(server)) return;
+  moduleRouteServers.add(server);
+  server.after(async () => {
+    for (const m of enabledModules()) await m.routes?.register(server, app, who);
+  });
+}
+export { registerModuleRoutes as registerLarkWatchRoutes, registerModuleRoutes as registerRuleOptionsRoutes };
 
 /** GET /api/share/<token>: exactly this, no query, no other path under it. */
 const SHARE_ROUTE = /^\/api\/share\/[A-Za-z0-9_-]{43}$/;
@@ -316,7 +327,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     });
   }
 
-  for (const m of enabledModules()) await m.routes?.register(server, app, who);
+  registerModuleRoutes(server, app);
 
   const configured = opts.host ?? app.config.host;
   // "localhost" can resolve to ::1 only; listen on 127.0.0.1 so local clients always reach it.
