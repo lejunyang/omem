@@ -563,7 +563,9 @@ function kick(app: App) {
         // A confirm card held back while the assistant was still at the work (code-confirm-hold.ts) goes out now, if it still waits.
         if (r.kind === "ask" || r.kind === "wake" || r.kind === "code" || r.kind === "review")
           void import("../../../loops/coding/code-confirm-hold.ts").then((m) => m.releaseHeldConfirms(app)).catch((e) => console.warn(`[omem] 确认卡没能发出：${(e as Error).message}`));
-        kick(app);
+        // The data directory may have been closed while this run was finishing (shutdown, a test's teardown).
+        try { kick(app); }
+        catch (e) { console.warn(`[omem] 排下一个运行失败：${(e as Error).message}`); }
         // Answers that came in while it worked go to its conversation; its suggested next steps are shown.
         import("../../asks/asks.ts")
           .then(({ settleAsks }) => settleAsks(app, r.id))
