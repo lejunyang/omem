@@ -49,8 +49,13 @@ export type CredentialContext = {
  * Matches the JSON a failed command printed: the whole output, a whole line, or else the object inside a
  * line of text (`Error: {...} (errno=401)`). `equals` compares the field; `present` matches any non-empty value;
  * `contains` matches a string field holding that text (a message whose wording carries changing details).
+ *
+ * `credential` (under `unauthenticated` or `expired`, hosts with `supportsOutcomeCredential`): the login that is
+ * missing is another credential of the same plugin (its `id`), not the one providing the command — a tool that
+ * needs a second sign-in for some features. omem expires and starts that login, and the person is sent its link.
  */
-export type CredentialOutcome = { json: string; equals: unknown } | { json: string; present: true } | { json: string; contains: string };
+type OutcomeLogin = { credential?: string };
+export type CredentialOutcome = OutcomeLogin & ({ json: string; equals: unknown } | { json: string; present: true } | { json: string; contains: string });
 type CommandMatch = {
   subcommand?: string[];
   /** Exact argument vector, including flags. */
@@ -157,6 +162,8 @@ export type CommandOutcomeVerdict = {
   applyUrl?: string;
   /** With `denied`: the resource it was refused, when the command's `resource` declarations cannot tell. */
   resource?: string;
+  /** With `unauthenticated` or `expired`: the missing login is this other credential of the plugin (see `CredentialOutcome`). */
+  credential?: string;
   /** One sentence for the agent and the run record, mainly with `failed` after a report. */
   why?: string;
 };
@@ -243,6 +250,8 @@ export type CredentialApi = {
   supportsMemberCommandEnv?: true;
   /** Older hosts omit this flag: they reject a command's `describe` and a verdict's `askEffect`. */
   supportsCommandDescribe?: true;
+  /** Older hosts omit this flag: they reject `credential` in an outcome rule and ignore it in an outcome verdict. */
+  supportsOutcomeCredential?: true;
   /** Check the host's declaration rules without reading values or claiming a variable. */
   acceptsCommandLoginEnv?(key: string): boolean;
   credential(def: CredentialDef): void;
