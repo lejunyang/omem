@@ -57,6 +57,16 @@ export type GuestIdentity = {
   userOf(app: App, senderId: string | undefined, bot: string | undefined): string | null;
 };
 
+/**
+ * Which identity of a channel the current work speaks as, where the channel keeps that in the
+ * async context instead of passing it everywhere (Feishu: which bot). `within` runs `fn` as the
+ * identity the given conversation channel belongs to (`lark` → the main bot, `lark:<id>` → that one).
+ */
+export type ChannelScope = {
+  channel: string;
+  within<T>(channel: string, fn: () => T): T;
+};
+
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
     runFeedback: RunFeedback;
@@ -65,6 +75,7 @@ declare module "../modules/extension-points.ts" {
     guestIdentity?: GuestIdentity;
     knowledgeReads?: KnowledgeReads;
     threadContext?: ThreadContext;
+    channelScope?: ChannelScope;
   }
 }
 
@@ -76,3 +87,14 @@ export const guestIdentityOf = (channel: string) => extensions("guestIdentity").
 export const knowledgeReadHandlers = () => extensions("knowledgeReads");
 
 export const threadContextHandlers = () => extensions("threadContext");
+
+/** Runs `fn` speaking as the identity this conversation channel belongs to. A channel without a scope: as is. */
+export function withinChannel<T>(channel: string, fn: () => T): T {
+  const scope = extensions("channelScope").find(h => h && (channel === h.channel || channel.startsWith(`${h.channel}:`)));
+  return scope ? scope.within(channel, fn) : fn();
+}
+
+/** Runs `fn` as every channel's default identity, whatever the caller's async context was speaking as. */
+export function withDefaultChannels<T>(fn: () => T): T {
+  return extensions("channelScope").reduce<() => T>((next, h) => h ? () => h.within(h.channel, next) : next, fn)();
+}

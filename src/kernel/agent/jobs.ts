@@ -1,5 +1,4 @@
-import { channelOf, sendTo } from "../channels/registry.ts";
-import { knowledgeReadHandlers } from "../channels/points.ts";
+import { knowledgeReadHandlers, withinChannel } from "../channels/points.ts";
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { can } from "../identity/permissions.ts";
 // Side-effect imports and the registrations below keep their startup order.
@@ -111,11 +110,19 @@ registerHandler("ask", async ctx => {
   const [chatId, topic] = (thread.key ?? "").split("#");
   if (!chatId || !topic || !thread.settings.lastMessageId) return runAsk(ctx);
   const own = runUser(ctx.app, ctx.run.id) === "owner" && !messagesById(ctx.app, thread.id, ctx.run.input.messageIds).some(m => m.meta.asker);
-  const progress = channelOf(ctx.app, thread.channel)?.progress?.({ channel: thread.channel, chatId,
-    kind: thread.settings.group ? "group" : "p2p", topicId: topic, replyTo: thread.settings.lastMessageId }, ctx.run.id, { reply: { answersOwner: own } });
-  let ok = false;
-  try { const out = await runAsk(ctx); ok = true; return out; }
-  finally { await progress?.close(ok); }
+  // Still the Feishu calls themselves: through the instance's progress the thinking bubble of a moved topic did
+  // not show (front-desk.test.ts), so this call site waits for the instance to be made equal first.
+  const { startReplyProgress } = await import("../../adapters/channels/lark/cards/lark-progress.ts");
+  const { finishCot } = await import("../../adapters/channels/lark/cards/lark-cot.ts");
+  const { showThinking } = await import("../../adapters/channels/lark/cards/lark-agent-cot.ts");
+  // The whole turn speaks as the bot this topic belongs to, not only its progress.
+  return withinChannel(thread.channel, async () => {
+    const progress = startReplyProgress(ctx.app, { chatId, messageId: thread.settings.lastMessageId!, inThread: true }, ctx.run.id,
+      { bubble: showThinking(ctx.app, own), fallbackCard: false });
+    let ok = false;
+    try { const out = await runAsk(ctx); ok = true; return out; }
+    finally { finishCot(ctx.app, ctx.run.id, ok); await progress.close(); }
+  });
 });
 
 async function runAsk(ctx: RunContext) {
@@ -507,9 +514,11 @@ async function runAgentTask(ctx: RunContext) {
     if (ctx.run.input.firstLook) await (await import("../../loops/rules/listen/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt) {
-      await sendTo(ctx.app, { channel: lark?.bot && lark.bot !== "main" ? `lark:${lark.bot}` : "lark",
-        chatId: replyAt.chatId, kind: "group", replyTo: replyAt.messageId,
-        ...(replyAt.inThread !== false ? { topicId: replyAt.messageId } : {}) }, answer, { runId: ctx.run.id });
+      // Still sendLark itself: it fails the run when the bot is not connected, where sending through the
+      // registry would drop the answer (rule-merge.test.ts).
+      const { sendLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
+      const { resolveCitations } = await import("../channels/common.ts");
+      await sendLark({ replyTo: replyAt.messageId, inThread: replyAt.inThread !== false, bot: lark?.bot, runId: ctx.run.id }, { markdown: await resolveCitations(ctx.app, answer, { runId: ctx.run.id, chatId: replyAt.chatId }) });
     }
     else notify(ctx.app, { userId: runBeneficiary(ctx.app, ctx.run.id), title: `${name}（规则「${rule.name}」）`, body: truncate(answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true });
   } else if (threadId && !agentWorkId && ctx.run.parentId && !(ctx.run.input as { wake?: boolean }).wake) {

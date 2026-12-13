@@ -22,6 +22,7 @@ import { disabledRunModule, hasDisabledRuns, handlers, type RunContext } from ".
 import type { RunKind } from "./run-kinds.ts";
 import { type Run, type Row, toRun, getRun } from "../runs/read.ts";
 import { flushRunText, addRunEvent, forgetRunSequence } from "../runs/events.ts";
+import { withDefaultChannels } from "../../channels/points.ts";
 
 export { registerHandler, type RunContext, type RunHandler } from "../../runs/handlers.ts";
 export type { RunKind } from "./run-kinds.ts";
@@ -492,7 +493,7 @@ function kick(app: App) {
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
     beginSearchLog(app, { ...r, userId: person });
-    searchRun.run(r.id, async () => handler(ctx))
+    withDefaultChannels(() => searchRun.run(r.id, async () => handler(ctx)))
       .finally(() => releaseAssignment(r.id))
       .then((out) => {
         flushRunText(app, r.id);
