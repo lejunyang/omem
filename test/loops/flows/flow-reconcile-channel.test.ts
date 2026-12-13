@@ -15,6 +15,7 @@ import { appendToSource } from "../../../src/context/sources/store.ts";
 import { reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { queueReconcile } from "../../../src/loops/flows/reconcile.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
+import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp, testHome } from "../../helpers.ts";
 
 const apps: App[] = [], undo: (() => void)[] = [];
@@ -23,6 +24,7 @@ const owner = { actor: "owner", userId: "owner" };
 
 afterEach(async () => {
   for (const stop of undo.splice(0)) stop();
+  setLarkClient(null);
   vi.restoreAllMocks();
   await new Promise(setImmediate);
   for (const app of apps.splice(0)) {
@@ -32,22 +34,25 @@ afterEach(async () => {
   syncModules({ modules: { disabled: [] } });
 });
 
-async function setup(disabled = false) {
+async function setup(disabled = false, member: boolean | null = true) {
   const app = disabled ? testApp(testHome({ modules: { disabled: ["lark"] } })) : testApp();
   apps.push(app);
+  const membership = vi.fn(async () => ({ code: 0, data: member === null ? {} : { is_in_chat: member } }));
+  if (!disabled) setLarkClient({ im: { chatMembers: { isInChat: membership } } });
   const item = upsertItem(app, undefined, { title: "项目 A 缺陷" }, "user");
   await startFlow(app, item.id, { stages: [{ id: "verify", name: "复测", by: "wait", fixed: false }] }, owner);
   const source = appendToSource(app, { spaceId: "personal", kind: "chat", uri: `lark:${chatId}`, title: "示例群", lines: ["[小王] 待补复测"] });
   await addMaterials(app, item.id, [{ kind: "source", ref: source.id }], "owner");
   await reportStage(app, item.id, "verify", { state: "blocked", waitingOn: "小王", note: "没有复测结果" }, owner);
-  return { app, item };
+  return { app, item, membership };
 }
 
-function instance(chat: ChannelInstance["chat"]) {
+function instance() {
+  const chat = vi.fn<NonNullable<ChannelInstance["chat"]>>(async () => ({ name: "示例群", kind: "group" }));
   const send = vi.fn<ChannelInstance["send"]>(async to => ({ channel: to.channel, chatId: to.chatId, messageId: "om_example" }));
   const inst: ChannelInstance = { id: "lark", provider: "lark", label: "演示渠道", maxLength: 18000,
     caps: { members: true }, notice: false, direct: () => null, send, chat };
-  return { inst, send };
+  return { inst, send, chat };
 }
 
 async function reconcile(app: App, itemId: string) {
@@ -66,22 +71,23 @@ async function reconcile(app: App, itemId: string) {
   return { queued, card: listAsks(app).find(ask => ask.status === "pending")! };
 }
 
-it.each([true, false] as const)("对账通过渠道实例查询关联群，机器人在群=%s", async member => {
-  const { app, item } = await setup();
-  const chat = vi.fn<NonNullable<ChannelInstance["chat"]>>(async () => member ? { name: "示例群", kind: "group" } : null);
-  const { inst, send } = instance(chat);
+it.each([true, false, null] as const)("对账保留成员查询三态，机器人在群=%s", async member => {
+  const { app, item, membership } = await setup(false, member);
+  const { inst, send, chat } = instance();
   undo.push(registerChannel(app, inst));
   const { card } = await reconcile(app, item.id);
-  expect(chat).toHaveBeenCalledExactlyOnceWith(chatId);
-  expect(card.options.some(option => option.label === "把草稿发到群里")).toBe(member);
-  if (!member) expect(card.question).toContain("机器人不在这个群，发不了");
+  expect(membership).toHaveBeenCalledExactlyOnceWith({ path: { chat_id: chatId } });
+  expect(chat).not.toHaveBeenCalled();
+  expect(card.options.some(option => option.label === "把草稿发到群里")).toBe(member === true);
+  if (member === false) expect(card.question).toContain("机器人不在这个群，发不了");
+  if (member === null) expect(card.question).toContain("未能确认机器人在群里");
   expect(send).not.toHaveBeenCalled();
   expect(getStage(app, item.id, "verify").state).toBe("blocked");
 });
 
 it("批准群草稿经渠道实例发送，保留运行来源且只发送一次", async () => {
   const { app, item } = await setup();
-  const { inst, send } = instance(async () => ({ name: "示例群", kind: "group" }));
+  const { inst, send } = instance();
   undo.push(registerChannel(app, inst));
   const { queued, card } = await reconcile(app, item.id);
   const choice = card.options.findIndex(option => option.label === "把草稿发到群里");
@@ -93,9 +99,10 @@ it("批准群草稿经渠道实例发送，保留运行来源且只发送一次"
   expect(getStage(app, item.id, "verify").state).toBe("blocked");
 });
 
-it("渠道群查询失败时保留草稿并提示无法确认", async () => {
-  const { app, item } = await setup();
-  const { inst, send } = instance(async () => { throw new Error("查询失败"); });
+it("成员查询失败时保留草稿并提示无法确认", async () => {
+  const { app, item, membership } = await setup();
+  membership.mockRejectedValueOnce(new Error("查询失败"));
+  const { inst, send } = instance();
   undo.push(registerChannel(app, inst));
   const { card } = await reconcile(app, item.id);
   expect(card.question).toContain("未能确认机器人在群里");
@@ -115,7 +122,7 @@ it("关闭飞书后对账继续，草稿留在原阶段卡片供本人处理", a
 
 it("批准前渠道已注销时报告发送失败，不记录草稿已发送", async () => {
   const { app, item } = await setup();
-  const { inst, send } = instance(async () => ({ name: "示例群", kind: "group" }));
+  const { inst, send } = instance();
   const stop = registerChannel(app, inst);
   undo.push(stop);
   const { card } = await reconcile(app, item.id);
