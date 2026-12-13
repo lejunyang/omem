@@ -12,7 +12,7 @@ import { evidenceTextSchema } from "../../kernel/agent/run/artifacts.ts";
 import { checkBrief } from "../../loops/supervise/brief.ts";
 import { checkEvidencePaths } from "../../context/sources/tools/resolve.ts";
 import { reconcileResultSchema } from "../../loops/flows/reconcile-schema.ts";
-import { larkPost } from "./lark.ts";
+import { larkPost } from "../../adapters/channels/lark/tools/sending.ts";
 
 /**
  * A stage handed to the caller on someone else's item (loops/flows/people.ts): they may report on that stage
