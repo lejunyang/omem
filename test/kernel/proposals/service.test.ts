@@ -435,3 +435,27 @@ it("原表种类：详情给出的提问凭据交给通用决定入口照样有�
   expect(notices(app, "alice")).toEqual([]);
   await expect(decideProposal(app, human("bob"), p.ref, { action: "reject", version: done.version })).rejects.toMatchObject({ status: 409, message: "这条提议已经处理过了" });
 });
+
+it("没人接替时退回草稿：同一轮维护不把它收起，给主人新的草稿期限，有了管理者还能提交", async () => {
+  const app = setup();
+  createSpace(app, { id: "proj-d", name: "项目 D" });
+  addMember(app, "proj-d", "dave", "manager");
+  const p = await submitProposal(app, human("alice"), { kind: KIND, input: { text: "口径", to: "proj-d" } });
+  // 目标空间被删掉：原决定人失权，也找不到任何接替的人。
+  run(app.db, "delete from space_members where space_id=?", "proj-d");
+  run(app.db, "delete from spaces where id=?", "proj-d");
+  // 离线很久才维护：原来的期限早已过了。
+  const at = Date.now() + 20 * 86400_000;
+  expect(sweepProposals(app, at)).toMatchObject({ rerouted: 1, folded: 0 });
+  const draft = readProposal(app.db, p.ref)!;
+  expect(draft).toMatchObject({ state: "draft", decision: null });
+  expect(Date.parse(draft.expiresAt!)).toBeGreaterThan(at);
+  expect(notices(app, "alice").map(n => n.title)).toContain("目标暂时没有管理者，提议先留在草稿里");
+  expect(sweepProposals(app, at)).toMatchObject({ folded: 0 });
+
+  createSpace(app, { id: "proj-d", name: "项目 D" });
+  addMember(app, "proj-d", "dave", "manager");
+  const pending = await submitDraft(app, human("alice"), p.ref, { version: draft.version });
+  expect(pending).toMatchObject({ state: "pending", decision: { action: "space.manage", spaceId: "proj-d" } });
+  expect(openProposalAsk(app, p.ref)!.policy.users).toEqual(["dave"]);
+});

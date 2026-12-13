@@ -402,13 +402,17 @@ export async function decideFromAsk(app: App, ask: Ask, context: Record<string, 
 
 // ---- Routing changes and expiry --------------------------------------------------------------
 
-/** Every original decider lost the right (or the question is gone): the same record is routed again with a new version. */
-function reroute(app: App, kind: ProposalKind, p: Proposal, reason: string): Proposal {
+/**
+ * Every original decider lost the right (or the question is gone): the same record is routed again with a
+ * new version. With nobody to decide it goes back to its owner as a draft, with a fresh draft period so the
+ * owner can still submit it once the target has a manager.
+ */
+function reroute(app: App, kind: ProposalKind, p: Proposal, reason: string, at = Date.now()): Proposal {
   const ask = openProposalAsk(app, p.ref);
   if (ask) lapseAsk(app, ask.id, reason);
   const routed = route(app, kind, p, decision => updateProposalState(app.db, p.ref, p.version, { state: "pending", decision }));
   if (routed) return routed;
-  updateProposalState(app.db, p.ref, p.version, { state: "draft", decision: null });
+  updateProposalState(app.db, p.ref, p.version, { state: "draft", decision: null, expiresAt: iso(at + PENDING_DAYS * DAY) });
   forgetReminder(app, p.ref);
   tellProposer(app, p, NO_MANAGER, p.title);
   return readProposal(app.db, p.ref)!;
@@ -442,7 +446,7 @@ export function sweepProposals(app: App, at = Date.now()) {
     for (const p of nextBatch(app, kind.id, "pending")) {
       const ask = openProposalAsk(app, p.ref);
       if (!ask || ask.version !== p.version || !eligibleDeciders(app, ask).length) {
-        reroute(app, kind, p, "原来的决定人已经没有权限，提议已重新路由");
+        reroute(app, kind, p, "原来的决定人已经没有权限，提议已重新路由", at);
         counts.rerouted++;
         continue;
       }
