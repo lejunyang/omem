@@ -1,18 +1,19 @@
 import Fastify from "fastify";
 import { afterEach, expect, it } from "vitest";
 import { testApp } from "../../../helpers.ts";
-import { run } from "../../../../src/core/db.ts";
+import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { HttpError } from "../../../../src/core/util.ts";
 import { setAuthFetchForTests } from "../../../../src/kernel/identity/connections/providers.ts";
 import { storeConnection } from "../../../../src/kernel/identity/vault.ts";
-import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
+import { hasAllSpaces } from "../../../../src/kernel/identity/permissions.ts";
+import { setVisibility, sourceVisibleViaEntry } from "../../../../src/kernel/identity/visibility.ts";
 import { registerProposalRoutes } from "../../../../src/kernel/proposals/http.ts";
 import { decideProposal, listVisibleProposals, readProposalDetail, submitProposal } from "../../../../src/kernel/proposals/service.ts";
 import type { Proposal } from "../../../../src/kernel/proposals/types.ts";
 import { deleteSource, upsertSource } from "../../../../src/context/sources/store.ts";
-import { revokeEntry } from "../../../../src/context/sources/shared/access.ts";
+import { entriesShownTo, readEntry, revokeEntry } from "../../../../src/context/sources/shared/access.ts";
 import { sourceShareProposalKind as kind } from "../../../../src/context/sources/shared/provider.ts";
 import "../../../../src/app/proposal-code.ts";
 
@@ -168,4 +169,29 @@ it("HTTP：名单外的成员列表里没有、详情 404；名单内的成员�
   expect(await ids("lead")).toEqual([p.ref.id]);
   expect((await as("lead", `/api/proposals/${kind.id}/${p.ref.id}`)).statusCode).toBe(200);
   await server.close();
+});
+
+it("实例主人默认能看所有空间，遗留的按读者采集原件（perReader）的条目仍读不到，提议也看不到", async () => {
+  const { app, chat, doc, offer } = setup();
+  createUser(app, { id: "boss", name: "小钱", role: "owner" });
+  // Default settings: the owner sees every space, personal ones included.
+  expect(hasAllSpaces(app, "boss")).toBe(true);
+  const copy = doc("doc_reader"), plain = chat();
+  const leftover = await adopt(app, await offer(copy.id)), ordinary = await adopt(app, await offer(plain.id));
+  // An entry left over from before the check: its original is a per-reader copy now.
+  run(app.db, "update sources set meta=json_set(meta,'$.perReader',1) where id=?", copy.id);
+  const entryOf = (p: Proposal) => p.resultRefs[0].slice(4);
+  const status = (p: Promise<unknown>) => p.then(() => 200, (e: unknown) => e instanceof HttpError ? e.status : -1);
+  expect(one(app.db, "select 1 from source_entries where id=? and revoked_at is null", entryOf(leftover))).toBeTruthy();
+  expect(sourceVisibleViaEntry(app, "boss", copy.id, "project-a")).toBe(false);
+  expect([...entriesShownTo(app, "boss", [entryOf(leftover), entryOf(ordinary)])]).toEqual([entryOf(ordinary)]);
+  expect(await sees(app, "boss", leftover)).toBe(false);
+  expect(await status(readEntry(app, "boss", entryOf(leftover)))).toBe(403);
+  // The ordinary share stays readable for the owner; members keep both sides as before.
+  expect(sourceVisibleViaEntry(app, "boss", plain.id, "project-a")).toBe(true);
+  expect(await sees(app, "boss", ordinary)).toBe(true);
+  expect((await readEntry(app, "boss", entryOf(ordinary))).text).toBe("第一行：先定范围");
+  expect(await sees(app, "reader", ordinary)).toBe(true);
+  expect(await sees(app, "reader", leftover)).toBe(false);
+  expect(await sees(app, "outsider", ordinary)).toBe(false);
 });
