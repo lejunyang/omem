@@ -8,7 +8,7 @@ import { HttpError } from "../../../src/core/util.ts";
 import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { modules, runModuleSync } from "../../../src/kernel/modules/sync.ts";
 import type { ModuleManifest } from "../../../src/kernel/modules/manifest.ts";
-import { openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
+import { askDeciders, openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
 import { registerProposalKind } from "../../../src/kernel/proposals/registry.ts";
 import { insertProposal, ProposalConflictError, readProposal, updateProposalState } from "../../../src/kernel/proposals/repository.ts";
 import { decideProposal, listVisibleProposals, readProposalDetail, recordDiscovery, submitDraft, submitProposal,
@@ -316,4 +316,44 @@ it("撤销也按原名单：采纳后新加的管理者看不到撤销、调用�
   updateProposalState(app.db, late.ref, lateAdopted.version, { state: "applied", undoUntil: new Date(Date.now() - 1000).toISOString() });
   const expired = readProposal(app.db, late.ref)!;
   await expect(decideProposal(app, human("carol"), late.ref, { action: "undo", version: expired.version })).rejects.toMatchObject({ status: 409 });
+});
+
+/** 直接写一条待决定的记录和它的提问（绕开逐条通知，造大量数据用）。 */
+function pendingNote(app: ReturnType<typeof testApp>, id: string, spaceId: string, createdAt: string, expiresAt: string | null = null) {
+  const decision = { action: "space.manage" as const, spaceId };
+  const p = insertProposal(app.db, { ref: { kind: KIND, id }, from: { level: "personal", userId: "alice", spaceId: personalSpaceId("alice") },
+    to: { level: "space", spaceId }, title: id, change: { text: id }, origin: { type: "human", userId: "alice", runId: null },
+    evidence: { refs: [] }, state: "pending", nativeState: "pending", version: randomUUID(), decision, decided: null,
+    expiresAt, undoUntil: null, resultRefs: [], createdAt });
+  askDeciders(app, note, p, decision);
+  return p;
+}
+
+it("待决定很多时翻页不漏：超过一批的候选里夹着已失权的，逐页读到全部仍有权的记录", async () => {
+  const app = setup();
+  createSpace(app, { id: "proj-c", name: "项目 C" });
+  addMember(app, "proj-c", "bob", "manager");
+  addMember(app, "proj-c", "carol", "manager");
+  const start = Date.parse("2026-12-01T00:00:00.000Z");
+  const expected: string[] = [];
+  for (let i = 0; i < 668; i++) {
+    const spaceId = i % 4 === 3 ? "proj-c" : "proj-a";
+    const id = `n${String(i).padStart(4, "0")}`;
+    pendingNote(app, id, spaceId, new Date(start - i * 1000).toISOString());
+    if (spaceId === "proj-a") expected.push(id);
+  }
+  // bob 在项目 C 失权：那些提问仍在他名下，但列表里不该有。
+  removeMember(app, "proj-c", "bob");
+  const seen: string[] = [];
+  let cursor: string | undefined, pages = 0;
+  do {
+    const page = await listVisibleProposals(app, human("bob"), { limit: 100, cursor });
+    seen.push(...page.entries.map(p => p.ref.id));
+    pages++;
+    cursor = page.next ?? undefined;
+  } while (cursor);
+  expect(expected).toHaveLength(501);
+  expect(seen).toEqual(expected);
+  expect(pages).toBe(6);
+  expect((await listVisibleProposals(app, human("carol"), { limit: 200, space: "proj-c" })).entries).toHaveLength(167);
 });

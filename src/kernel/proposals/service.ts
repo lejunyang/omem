@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx, type SqlParams } from "../../core/db.ts";
+import { all, one, run, tx } from "../../core/db.ts";
 import { accessibleSpaces, activeUser, findUser } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { answerAsk, lapseAsk, setAskResult, type Ask } from "../asks/asks.ts";
@@ -8,9 +9,9 @@ import { notify } from "../asks/notify.ts";
 import { decisionMakers } from "../identity/decisions.ts";
 import { findProposalKind, listProposalKinds } from "./registry.ts";
 import { compareProposals, decodeProposalCursor, encodeProposalCursor, insertProposal, listProposals,
-  ProposalConflictError, readProposal, updateProposalState } from "./repository.ts";
-import { answerAction, answerChoice, askDeciders, canDecide, decidableRefs, decidedProposalAsk, eligibleDeciders, HANDLED,
-  notifyDeciders, openProposalAsk, type ProposalAsk } from "./asks.ts";
+  ProposalConflictError, proposalFromRow, readProposal, updateProposalState, type ProposalRow } from "./repository.ts";
+import { answerAction, answerChoice, askDeciders, canDecide, decidedProposalAsk, decidesFor, eligibleDeciders, HANDLED,
+  notifyDeciders, openProposalAsk, PROPOSAL_ASK, toProposalAsk, type ProposalAsk } from "./asks.ts";
 import type { Level, Proposal, ProposalAction, ProposalCaller, ProposalDetail, ProposalEffect, ProposalKind, ProposalPage,
   ProposalQuery, ProposalRef, ProposalState } from "./types.ts";
 
@@ -74,50 +75,84 @@ function pageLimit(limit: number): number {
   return limit;
 }
 
-/** Kernel-table records the caller may see, filtered in SQL before the LIMIT so hidden rows cost nothing and leak no count. */
-function visibleRows(app: App, kinds: string[], query: ProposalQuery, caller: ProposalCaller, limit: number): Proposal[] {
-  if (!kinds.length) return [];
-  const where = [`kind in (${kinds.map(() => "?").join(",")})`], params: SqlParams = [...kinds];
-  if (query.state !== undefined) { where.push("state=?"); params.push(query.state); }
+type Cursor = ReturnType<typeof decodeProposalCursor>;
+/** Candidates read per query when scanning someone's open questions; a page may take several batches. */
+const SCAN_BATCH = 200;
+
+/** The list's own conditions on the kernel table (alias p), from the cursor onwards in the repository's order. */
+function listFilters(kinds: string[], query: ProposalQuery, cursor: Cursor | undefined): { where: string[]; params: string[] } {
+  const where = [`p.kind in (${kinds.map(() => "?").join(",")})`], params = [...kinds];
+  if (query.state !== undefined) { where.push("p.state=?"); params.push(query.state); }
   if (query.space !== undefined) {
-    where.push("(json_extract(from_scope,'$.spaceId')=? or json_extract(to_scope,'$.spaceId')=?)");
+    where.push("(json_extract(p.from_scope,'$.spaceId')=? or json_extract(p.to_scope,'$.spaceId')=?)");
     params.push(query.space, query.space);
   }
-  if (query.cursor !== undefined) {
-    const cursor = decodeProposalCursor(query.cursor);
-    where.push("(created_at < ? or (created_at = ? and (kind > ? or (kind = ? and id > ?))))");
+  if (cursor) {
+    where.push("(p.created_at < ? or (p.created_at = ? and (p.kind > ? or (p.kind = ? and p.id > ?))))");
     params.push(cursor.createdAt, cursor.createdAt, cursor.kind, cursor.kind, cursor.id);
   }
-  const who = ["json_extract(origin,'$.userId')=?", "(state<>'draft' and decided_by=?)"];
+  return { where, params };
+}
+
+/** Records the caller proposed or decided, and results their target lets them read: authorized in SQL before the LIMIT. */
+function ownRows(app: App, kinds: string[], query: ProposalQuery, caller: ProposalCaller, limit: number): Proposal[] {
+  const { where, params } = listFilters(kinds, query, query.cursor === undefined ? undefined : decodeProposalCursor(query.cursor));
+  const who = ["json_extract(p.origin,'$.userId')=?", "(p.state<>'draft' and p.decided_by=?)"];
   params.push(caller.userId, caller.userId);
-  const deciding = decidableRefs(app, caller.userId);
-  if (deciding.length) {
-    who.push(`(state in ('pending','processing') and (${deciding.map(() => "(kind=? and id=?)").join(" or ")}))`);
-    for (const ref of deciding) params.push(ref.kind, ref.id);
-  }
   if (activeUser(findUser(app, caller.userId))) {
     const spaces = accessibleSpaces(app, caller.userId);
-    const readable = spaces === null ? "to_scope is not null"
-      : `(json_extract(to_scope,'$.level')='library'${spaces.length ? ` or json_extract(to_scope,'$.spaceId') in (${spaces.map(() => "?").join(",")})` : ""})`;
-    who.push(`(state='applied' and ${readable})`);
+    const readable = spaces === null ? "p.to_scope is not null"
+      : `(json_extract(p.to_scope,'$.level')='library'${spaces.length ? ` or json_extract(p.to_scope,'$.spaceId') in (${spaces.map(() => "?").join(",")})` : ""})`;
+    who.push(`(p.state='applied' and ${readable})`);
     if (spaces) params.push(...spaces);
   }
   where.push(`(${who.join(" or ")})`);
-  const ids = all<{ kind: string; id: string }>(app.db, `select kind,id from proposals where ${where.join(" and ")}
-    order by created_at desc,kind,id limit ?`, ...params, limit);
-  return ids.map(ref => readProposal(app.db, ref)!);
+  return all<ProposalRow>(app.db, `select p.* from proposals p where ${where.join(" and ")}
+    order by p.created_at desc,p.kind,p.id limit ?`, ...params, limit).map(proposalFromRow);
+}
+
+/**
+ * Pending records the caller may decide now: their own open questions (recipient index) joined to the
+ * records under the list's conditions, in list order. Each batch keeps the saved recipients who still
+ * hold the decision; batches continue from the last candidate until a page is filled or none are left,
+ * so no count of questions caps what can be listed.
+ */
+async function decidingRows(app: App, kinds: string[], query: ProposalQuery, caller: ProposalCaller, limit: number): Promise<Proposal[]> {
+  if (query.state !== undefined && query.state !== "pending" && query.state !== "processing") return [];
+  const decides = decidesFor(app, caller.userId);
+  const found = new Map<string, Proposal>();
+  let cursor = query.cursor === undefined ? undefined : decodeProposalCursor(query.cursor);
+  for (;;) {
+    const { where, params } = listFilters(kinds, query, cursor);
+    const rows = all<ProposalRow & { ask_id: string; ask_context: string }>(app.db, `select p.*,a.id ask_id,a.context ask_context
+      from asks a join proposals p on p.kind=json_extract(a.context,'$.proposalKind') and p.id=json_extract(a.context,'$.proposalId')
+      where a.status='pending' and json_extract(a.context,'$.handler')=?
+        and (a.user_id=? or a.id in (select ask_id from ask_other_recipients where user_id=?))
+        and p.state in ('pending','processing') and ${where.join(" and ")}
+      order by p.created_at desc,p.kind,p.id limit ?`, PROPOSAL_ASK, caller.userId, caller.userId, ...params, SCAN_BATCH);
+    for (const row of rows) {
+      if (decides(toProposalAsk({ id: row.ask_id, context: row.ask_context }))) found.set(`${row.kind}\n${row.id}`, proposalFromRow(row));
+    }
+    if (found.size >= limit || rows.length < SCAN_BATCH) return [...found.values()];
+    const last = rows[rows.length - 1];
+    cursor = { createdAt: last.created_at, kind: last.kind, id: last.id };
+    await setImmediate();
+  }
 }
 
 /**
  * One list over every enabled kind. Original-table providers authorize inside their own list; the kernel
- * table is filtered here. Order and cursor are the repository's (time desc, kind, id), as in listMergedProposals.
+ * table is authorized here before each LIMIT. Order and cursor are the repository's (time desc, kind, id).
  */
 export async function listVisibleProposals(app: App, caller: ProposalCaller, query: ProposalQuery): Promise<ProposalPage> {
   const limit = pageLimit(query.limit);
   const kinds = listProposalKinds().filter(kind => query.kind === undefined || kind.id === query.kind);
-  const lists = await Promise.all(kinds.filter(kind => !native(kind)).map(kind => kind.list(app, { ...query, limit: limit + 1 }, caller)));
-  const entries = [...visibleRows(app, kinds.filter(native).map(kind => kind.id), query, caller, limit + 1),
-    ...lists.flatMap(list => list.entries)].sort(compareProposals);
+  const ids = kinds.filter(native).map(kind => kind.id);
+  const [deciding, ...lists] = await Promise.all([ids.length ? decidingRows(app, ids, query, caller, limit + 1) : [],
+    ...kinds.filter(kind => !native(kind)).map(kind => kind.list(app, { ...query, limit: limit + 1 }, caller).then(list => list.entries))]);
+  const own = ids.length ? ownRows(app, ids, query, caller, limit + 1) : [];
+  // Someone can both propose and decide a record: list it once.
+  const entries = [...new Map([...own, ...deciding, ...lists.flat()].map(p => [`${p.ref.kind}\n${p.ref.id}`, p])).values()].sort(compareProposals);
   return { entries: entries.slice(0, limit), next: entries.length > limit ? encodeProposalCursor(entries[limit - 1]) : null };
 }
 
@@ -144,7 +179,7 @@ const undoable = (kind: ProposalKind, p: Proposal) =>
 /** Undoing is a decision too: on kernel-table records only the recipients of the answered question who still hold the decision. */
 function undoer(app: App, kind: ProposalKind, p: Proposal, userId: string): boolean {
   if (!native(kind)) return !p.decision || decisionMakers(app, p.decision).includes(userId);
-  const asked = decidedProposalAsk(app, p.ref);
+  const asked = decidedProposalAsk(app, p);
   return !!asked && canDecide(app, asked, userId);
 }
 
