@@ -1,7 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { notifyRecurring } from "../../kernel/asks/notify.ts";
 import { getRun, runUser, setRunOutput } from "../../kernel/agent/run/runs.ts";
-import { sendLark } from "../../adapters/channels/lark/messages/lark-send.ts";
+import { channelOf } from "../../kernel/channels/registry.ts";
 import { HttpError } from "../../core/util.ts";
 
 /** One rule's failures, however it failed (the agent's own report, its script): repeats fold into one notification. */
@@ -27,7 +27,12 @@ async function deliverFailure(app: App, runId: string, summary: string) {
   let to = rule.failureTo ?? "owner";
   const body = `规则「${rule.name}」执行失败：\n${summary}`;
   if (to === "chat" && rule.failureChatId) {
-    try { await sendLark({ chatId: rule.failureChatId, bot: rule.failureBot, runId, purpose: "answer" }, { markdown: body }); }
+    const channel = !rule.failureBot || rule.failureBot === "main" ? "lark" : `lark:${rule.failureBot}`;
+    const instance = channelOf(app, channel);
+    try {
+      if (instance) await instance.send({ channel, chatId: rule.failureChatId, kind: "group" }, body, { runId, purpose: "answer" });
+      else to = "owner";
+    }
     catch { to = "owner"; }
   } else to = "owner";
   // A rule that keeps failing (every alarm it handles, say) is one card that counts, not one message per run.
