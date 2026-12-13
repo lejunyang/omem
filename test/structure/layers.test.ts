@@ -1,11 +1,12 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { allowed, collectLayers, compareLayers, createLayerBaseline, importsOf, placeOf } from "../../scripts/structure-layers.ts";
 import type { LayerBaseline } from "../../scripts/structure-layers.ts";
 
 function fixture(files: Record<string, string>) {
-  const root = mkdtempSync(join(process.cwd(), ".structure-layers-"));
+  const root = mkdtempSync(join(tmpdir(), "omem-structure-layers-"));
   try {
     for (const [path, code] of Object.entries(files)) {
       mkdirSync(join(root, path, ".."), { recursive: true });

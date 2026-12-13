@@ -1,5 +1,5 @@
 import { doubaoRunCredential } from "../../../adapters/backends/doubao/doubao-auth.ts";
-import { runUser } from "../run/runs.ts";
+import { restartMarks, runUser } from "../run/runs.ts";
 
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -249,24 +249,56 @@ export function retryFailedSessionCleanup(app: App, backendKey: string, sessionI
     where backend_key = ? and session_id = ? and failed_at is not null`, now(), backendKey, sessionId).changes;
 }
 
-/** No run of this delegation (its rounds, reviews and second looks) is pending or started within a week. */
-function codingIdle(app: App, rootId: string) {
+/**
+ * Delegations with a run pending or started within a week: what a delegation's rounds, reviews and second
+ * looks name it by. One pass over the week's runs per sweep, built only when some delegation needs it.
+ */
+function busyDelegations(app: App) {
   const since = new Date(Date.now() - UNCLAIMED_IDLE_MS).toISOString();
+  const busy = new Set<string>();
+  for (const r of all<Record<"id" | "a" | "b" | "c" | "d", string | null>>(app.db,
+    `select id, json_extract(input,'$.continueFrom') a, json_extract(input,'$.codeRunId') b, json_extract(input,'$.workId') c,
+       json_extract(input,'$.secondLookOf') d from runs where status in ('queued','running') or created_at >= ?`, since))
+    for (const id of [r.id, r.a, r.b, r.c, r.d]) if (typeof id === "string") busy.add(id);
+  return { busy };
+}
+
+/** No run of this delegation (its rounds, reviews and second looks) is pending or started within a week. */
+function codingIdle(app: App, rootId: string, recent: () => ReturnType<typeof busyDelegations>) {
   const root = one<{ created_at: string }>(app.db, "select created_at from runs where id = ?", rootId);
-  if (!root || root.created_at >= since) return false;
-  return !one(app.db, `select 1 from runs where (id = ? or json_extract(input,'$.continueFrom') = ? or json_extract(input,'$.codeRunId') = ?
-      or json_extract(input,'$.workId') = ? or json_extract(input,'$.secondLookOf') = ?)
-    and (status in ('queued','running') or created_at >= ?) limit 1`, rootId, rootId, rootId, rootId, rootId, since);
+  if (!root || root.created_at >= new Date(Date.now() - UNCLAIMED_IDLE_MS).toISOString()) return false;
+  return !recent().busy.has(rootId);
+}
+
+/**
+ * Runs a restart cut off that still hold a kept session. Only markRestarted sets the marker, so the whole
+ * table is read once per process, after each markRestarted and hourly (another process sharing the
+ * library); between those, only the runs found still going are looked at again.
+ */
+const restartedScan = new WeakMap<App, { at: number; marks: number; pending: Set<string> }>();
+const RESTARTED_RESCAN_MS = 60 * 60_000;
+function restartedRuns(app: App) {
+  const scan = restartedScan.get(app), marks = restartMarks.get(app) ?? 0;
+  const full = !scan || scan.marks !== marks || Date.now() - scan.at >= RESTARTED_RESCAN_MS;
+  type Row = { id: string; sid: string; ready: number; status: string };
+  const rows = full
+    ? all<Row>(app.db, `select id, json_extract(input,'$.restarted.sessionId') sid, json_extract(input,'$.restarted.ready') ready, status from runs
+       where json_extract(input,'$.restarted.sessionId') is not null and json_extract(input,'$.restarted.used') is null`)
+    : [...scan.pending].flatMap(id => {
+      const r = one<{ input: string; status: string }>(app.db, "select input, status from runs where id = ?", id);
+      const mark = r && json<{ restarted?: { sessionId?: string; ready?: number; used?: unknown } }>(r.input, {}).restarted;
+      return r && mark?.sessionId && mark.used == null ? [{ id, sid: mark.sessionId, ready: mark.ready ?? 0, status: r.status }] : [];
+    });
+  const going = (r: { status: string }) => r.status === "queued" || r.status === "running";
+  restartedScan.set(app, { at: full ? Date.now() : scan!.at, marks, pending: new Set(rows.filter(going).map(r => r.id)) });
+  return rows.filter(r => !going(r));
 }
 
 /** Release retained sessions once their conversation, task or follow-up no longer needs them. */
 function releaseRetainedSessions(app: App) {
   // A session kept for a run a restart cut off (runs.ts markRestarted) goes back to what it was
   // once the run ended without continuing in it.
-  const restarted = all<{ id: string; sid: string; ready: number }>(app.db,
-    `select id, json_extract(input,'$.restarted.sessionId') sid, json_extract(input,'$.restarted.ready') ready from runs
-     where json_extract(input,'$.restarted.sessionId') is not null and json_extract(input,'$.restarted.used') is null and status not in ('queued','running')`);
-  for (const r of restarted) {
+  for (const r of restartedRuns(app)) {
     if (r.ready >= 0) run(app.db, "update session_cleanup set ready = 1, retry_at = ? where session_id = ? and transport = 'acp' and ready = -1", now(), r.sid);
     run(app.db, "update runs set input = json_set(input, '$.restarted.used', json('true')) where id = ?", r.id);
   }
@@ -321,6 +353,8 @@ function releaseRetainedSessions(app: App) {
      where s.ready = -1 and r.status not in ('queued','running')
        and (r.kind in ('code','review') or (r.kind='agent' and json_type(r.input,'$.secondLookOf')='text'))`);
   const over = new Map<string, boolean>();
+  let recent: ReturnType<typeof busyDelegations> | undefined;
+  const recentOnce = () => recent ??= busyDelegations(app);
   for (const p of coding) {
     if (activeElsewhere(app, p) || resumeIds.has(p.session_id)) continue;
     const input = json<{ continueFrom?: string; codeRunId?: string; workId?: string; secondLookOf?: string }>(p.input, {});
@@ -331,7 +365,7 @@ function releaseRetainedSessions(app: App) {
     if (!over.has(rootId)) {
       const root = one<{ output: string }>(app.db, "select output from runs where id = ?", rootId);
       const o = json<{ appliedAt?: string; discardedAt?: string }>(root?.output ?? "{}", {});
-      over.set(rootId, !root || !!o.appliedAt || !!o.discardedAt || codingIdle(app, rootId));
+      over.set(rootId, !root || !!o.appliedAt || !!o.discardedAt || codingIdle(app, rootId, recentOnce));
     }
     if (over.get(rootId)) update(app, p, "ready = 1, retry_at = ?", now());
   }
@@ -339,11 +373,12 @@ function releaseRetainedSessions(app: App) {
   // every session still attached to a conversation, any person's in it (person-sessions.ts), including
   // one available through /resume; an entry of a deleted conversation or a removed member is not.
   pruneUnusableSessions(app);
+  // conversations.agent_session has no index: read the attached sessions once instead of per kept session.
+  const attached = new Set(all<{ id: string }>(app.db, "select agent_session id from conversations where agent_session is not null").map(r => r.id));
   const replaced = all<Pending>(app.db,
     `select s.* from session_cleanup s join runs r on r.id=s.run_id
      where s.ready=-1 and r.kind='ask' and r.status not in ('queued','running')
-       and not exists(select 1 from conversations c where c.agent_session=s.session_id)
-       and not exists(select 1 from conversation_sessions cs where cs.agent_session=s.session_id)`);
+       and not exists(select 1 from conversation_sessions cs where cs.agent_session=s.session_id)`).filter(p => !attached.has(p.session_id));
   for (const p of replaced) {
     if (activeElsewhere(app, p) || resumeIds.has(p.session_id) || (p.run_id && resumeRuns.has(p.run_id))) continue;
     update(app, p, "ready = 1, retry_at = ?", now());

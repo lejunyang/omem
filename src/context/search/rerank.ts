@@ -13,7 +13,7 @@ import { rerankers } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
  * transformers.js) reads the question together with each passage and gives a relevance in 0–1.
  * On T2Retrieval it lifts nDCG@10 of the fused list by 3–5 points (docs/v2/evaluation.md).
  *
- * It costs CPU per question, so calls run one at a time; a call that cannot finish within
+ * Each process scores one question at a time. A call that cannot finish within
  * `rerank.timeoutMs` (waiting included) stops at the next batch and returns null, and the
  * caller keeps its own order.
  */
