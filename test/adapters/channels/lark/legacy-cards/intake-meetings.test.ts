@@ -7,11 +7,12 @@ import { getInteraction, recordInteraction, type Interaction } from "../../../..
 import { legacyCardFor, migrateLegacyCards, type LegacyRow } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { answerAsk, createAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
-import { getContext } from "../../../../../src/loops/intake/listen.ts";
+import { getContext, saveContext } from "../../../../../src/loops/intake/listen.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import { pendingView } from "../../../../../src/context/items/pending.ts";
 import { renderers } from "../../../../../src/adapters/channels/lark/cards/renderers/intake-meetings.ts";
 import { intakeCards } from "../../../../../src/loops/intake/listen-meetings.ts";
+import { decisionMakers } from "../../../../../src/kernel/identity/decisions.ts";
 import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts";
 // startLark loads this in a detached task; settle its module loading before testing repeated starts.
 import "../../../../../src/adapters/channels/lark/docs/lark-knowledge.ts";
@@ -149,13 +150,21 @@ describe("会议和试运行旧卡", () => {
     const id = t.insert(purpose);
     await t.boot();
     const askId = String(getInteraction(t.app, id)!.payload.askId);
+    const face = renderers.get(purpose)!(t.app, getAsk(t.app, askId), {});
+    const closed = vi.fn();
+    t.app.events.on("outlet-close", closed);
     const post = purpose === "meeting-answer"
       ? vi.spyOn(meetings, "sendMeetingMessage").mockRejectedValueOnce(new Error("发送失败")).mockResolvedValue(undefined)
       : vi.spyOn(intakeCards()!, "deliver").mockRejectedValueOnce(new Error("发送失败"));
     expect((await t.click(id, "send")).toast.type).toBe("error");
     expect(getAsk(t.app, askId).status).toBe("pending");
     expect(getInteraction(t.app, id)!.status).toBe("open");
+    expect(renderers.get(purpose)!(t.app, getAsk(t.app, askId), {})).toEqual(face);
+    expect(closed).not.toHaveBeenCalled();
+    expect(t.requests.filter(r => r.op === "patch")).toHaveLength(0);
     expect((await t.click(id, "send")).toast.type).toBe("success");
+    expect(getAsk(t.app, askId)).toMatchObject({ status: "answered", consumed: true });
+    expect(closed).toHaveBeenCalledTimes(1);
     const after = effects(t);
     expect((await t.click(id, "send")).toast.content).toBe("已经处理过了");
     expect(post).toHaveBeenCalledTimes(2);
@@ -166,6 +175,30 @@ describe("会议和试运行旧卡", () => {
     } else expect(t.requests.filter(r => r.op === "reply")).toHaveLength(1);
   });
 
+  it.each(["watch-brief", "watch-draft"] as const)("observer 的 %s 经真实启动两次仍保留旧卡和原 allowed", async purpose => {
+    const t = setupOld();
+    run(t.app.db, "update users set role='observer' where id='member'");
+    const c = saveContext(t.app, { userId: "member", kind: "place", name: "成员关注", chats: ["oc_a"], brief: t.c.brief });
+    const payload = purpose === "watch-brief" ? { contextId: c.id, at: c.brief!.at } : { ...t.payloads[purpose], contextId: c.id };
+    const id = t.insert(purpose, payload, ["ou_member"]);
+    const before = getInteraction(t.app, id);
+    expect(decisionMakers(t.app, { action: "resource.decide", ownerId: "member" })).toEqual([]);
+    await t.boot(); await t.boot();
+    expect(getInteraction(t.app, id)).toEqual(before);
+    expect(all(t.app.db, "select id from asks")).toHaveLength(0);
+    const form = purpose === "watch-brief" ? { handle: "问题排查", skip: "", valid: "有依据" } : { reply: "定在周二。" };
+    const action = purpose === "watch-brief" ? "confirm" : "send";
+    expect((await t.click(id, action, "ou_owner", form)).toast.type).toBe("error");
+    expect(getInteraction(t.app, id)!.status).toBe("open");
+    expect((await t.click(id, action, "ou_member", form)).toast.type).toBe("success");
+    const after = effects(t);
+    expect((await t.click(id, action, "ou_member", form)).toast.content).toBe("已经处理过了");
+    expect(effects(t)).toEqual(after);
+    expect(all(t.app.db, "select id from asks")).toHaveLength(0);
+    if (purpose === "watch-brief") expect(getContext(t.app, c.id)!.brief).toMatchObject({ handle: ["问题排查"], skip: [], valid: "有依据" });
+    else expect(t.requests.filter(r => r.op === "reply")).toHaveLength(1);
+    expect(decisionMakers(t.app, { action: "resource.decide", ownerId: "member" })).toEqual([]);
+  });
   it.each(purposes)("%s 启动两次换绑只做一次，同一条消息，不发卡、不改卡", async purpose => {
     const t = setupOld();
     const id = t.insert(purpose);

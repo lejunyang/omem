@@ -61,11 +61,13 @@ describe("会议提问", () => {
     const face = askCard(t.app, getAsk(t.app, id));
     const closed = vi.fn();
     t.app.events.on("outlet-close", closed);
+    const beforeJoin: ReturnType<typeof getAsk>[] = [];
     const join = vi.spyOn(meetings, "startListenPlan").mockImplementationOnce(async () => {
-      expect(getAsk(t.app, id)).toMatchObject({ status: "pending", answer: null, answeredAt: null, consumed: false });
+      beforeJoin.push(getAsk(t.app, id));
       throw new Error("入会失败");
     }).mockResolvedValue("已把 小助理 拉进会议");
     expect((await t.click("listen-meeting", "join")).toast.type).toBe("error");
+    expect(beforeJoin[0]).toMatchObject({ status: "pending", answer: null, answeredAt: null, consumed: false });
     expect(getInteraction(t.app, inter.id)).toMatchObject({ id: inter.id, messageId: inter.message_id, status: "open" });
     expect(getAsk(t.app, id)).toMatchObject({ status: "pending", answer: null, choice: null, result: null, answeredAt: null, consumed: false });
     expect(askCard(t.app, getAsk(t.app, id))).toEqual(face);
