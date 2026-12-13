@@ -22,7 +22,7 @@ it.each([500, 80])("cold/turn 独立沿用旧 brief 的 %i 字预算、工具提
     expect(brief.includes("全文 read_page")).toBe(withTools);
     expect(brief.split("\n")[0].length).toBe(chars);
     const cold: WorkSummaryColdInput = { ...common, slot: "cold", ownerTurn: true, hasItem: false, inject: true, brief };
-    const turn: WorkSummaryTurnInput = { ...common, slot: "turn", ownerTurn: true, hasItem: false, inject: true, brief, canResume: true, stamp: "new", workStateSeen: "old" };
+    const turn: WorkSummaryTurnInput = { ...common, slot: "turn", ownerTurn: true, hasItem: false, inject: true, brief, currentBrief: brief, canResume: true, stamp: "new", workStateSeen: "old" };
     bytes(contextInjection<"cold", WorkSummaryColdInput>("work.summary", "cold")!.value.render(cold), `## 本人近况\n\n${brief}`);
     bytes(contextInjection<"turn", WorkSummaryTurnInput>("work.summary", "turn")!.value.render(turn) as string, `# 本人近况（会话开始后重新整理过）\n\n${brief}`);
   }
@@ -32,7 +32,7 @@ it("cold 与 turn 分别保留主人/无事项/开关及续轮 stamp 条件", ()
   restore = clearContextRegistryForTests();
   registerWorkSummaryInjections();
   const cold: WorkSummaryColdInput = { ...common, slot: "cold", ownerTurn: true, hasItem: false, inject: true, brief: "摘要" };
-  const turn: WorkSummaryTurnInput = { ...cold, slot: "turn", canResume: true, stamp: "new", workStateSeen: "old" };
+  const turn: WorkSummaryTurnInput = { ...cold, slot: "turn", currentBrief: cold.brief, canResume: true, stamp: "new", workStateSeen: "old" };
   const allowCold = contextPredicate<"cold", WorkSummaryColdInput>("work.summary", "cold")!.value;
   const allowTurn = contextPredicate<"turn", WorkSummaryTurnInput>("work.summary", "turn")!.value;
   for (const patch of [{}, { ownerTurn: false }, { hasItem: true }, { inject: false }, { brief: "" }]) {
@@ -45,4 +45,8 @@ it("cold 与 turn 分别保留主人/无事项/开关及续轮 stamp 条件", ()
   expect(allowTurn({ ...turn, canResume: false })).toBe(false);
   expect(allowTurn({ ...turn, workStateSeen: "new" })).toBe(false);
   expect(allowTurn({ ...turn, workStateSeen: undefined })).toBe(true);
+  const changed = { ...turn, currentBrief: "无工具的摘要" };
+  expect(allowTurn(changed)).toBe(true);
+  bytes(contextInjection<"turn", WorkSummaryTurnInput>("work.summary", "turn")!.value.render(changed) as string, "# 本人近况（会话开始后重新整理过）\n\n无工具的摘要");
+  expect(allowTurn({ ...turn, currentBrief: "" })).toBe(true);
 });
