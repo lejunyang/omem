@@ -13,7 +13,7 @@ import { compareProposals, decodeProposalCursor, encodeProposalCursor, insertPro
 import { answerAction, answerChoice, askDeciders, askedProposal, canDecide, decidedProposalAsk, decidesFor, eligibleDeciders, HANDLED,
   notifyDeciders, openProposalAsk, PROPOSAL_ASK, toProposalAsk, type ProposalAsk } from "./asks.ts";
 import type { Level, Proposal, ProposalAction, ProposalCaller, ProposalDetail, ProposalEffect, ProposalKind, ProposalPage,
-  ProposalQuery, ProposalRef, ProposalState } from "./types.ts";
+  ProposalQuery, ProposalRef, ProposalState, SqlValue } from "./types.ts";
 
 export type { ProposalAction };
 export type DecideInput = { action: ProposalAction; version: string; askId?: string; note?: string };
@@ -114,19 +114,36 @@ function listFilters(kinds: string[], query: ProposalQuery, cursor: Cursor | und
 }
 
 /**
+ * The results branch narrowed by the listed kinds' `visibleWhere`, so records their `visibleTo` would
+ * hide are left out before the LIMIT. Without such kinds the branch is as it was.
+ */
+function narrowedResults(app: App, userId: string, kinds: string[], readable: string): { sql: string; params: SqlValue[] } {
+  const narrowing = kinds.flatMap(id => {
+    const kind = findProposalKind(id);
+    return kind?.visibleWhere ? [{ id, where: kind.visibleWhere(app, userId) }] : [];
+  });
+  if (!narrowing.length) return { sql: readable, params: [] };
+  const sql = `${readable} and (p.kind not in (${narrowing.map(() => "?").join(",")})${narrowing.map(n => ` or (p.kind=? and (${n.where.sql}))`).join("")})`;
+  return { sql, params: [...narrowing.map(n => n.id), ...narrowing.flatMap(n => [n.id, ...n.where.params])] };
+}
+
+/**
  * Records the caller proposed or decided, and results their target lets them read: authorized in SQL
- * before the LIMIT, then narrowed by the kinds' `visibleTo`. A batch with some hidden continues from its
- * last row until a page is filled or none are left.
+ * before the LIMIT (with the kinds' `visibleWhere`), then checked by the kinds' `visibleTo`. A batch
+ * with some hidden by `visibleTo` alone continues from its last row until a page is filled or none are
+ * left; with a `visibleWhere` that agrees, that is a single query.
  */
 async function ownRows(app: App, kinds: string[], query: ProposalQuery, caller: ProposalCaller, limit: number): Promise<Proposal[]> {
   const who = ["json_extract(p.origin,'$.userId')=?", "(p.state<>'draft' and p.decided_by=?)"];
-  const whoParams = [caller.userId, caller.userId];
+  const whoParams: SqlValue[] = [caller.userId, caller.userId];
   if (activeUser(findUser(app, caller.userId))) {
     const spaces = accessibleSpaces(app, caller.userId);
     const readable = spaces === null ? "p.to_scope is not null"
       : `(json_extract(p.to_scope,'$.level')='library'${spaces.length ? ` or json_extract(p.to_scope,'$.spaceId') in (${spaces.map(() => "?").join(",")})` : ""})`;
-    who.push(`(p.state='applied' and ${readable})`);
+    const results = narrowedResults(app, caller.userId, kinds, readable);
+    who.push(`(p.state='applied' and ${results.sql})`);
     if (spaces) whoParams.push(...spaces);
+    whoParams.push(...results.params);
   }
   const found: Proposal[] = [];
   let cursor = query.cursor === undefined ? undefined : decodeProposalCursor(query.cursor);

@@ -1,7 +1,7 @@
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
 import type { Proposal, ProposalKind } from "../../../kernel/proposals/types.ts";
-import { entriesShownTo, SHARE_KIND } from "./access.ts";
+import { entriesShownTo, SHARE_KIND, shownEntryWhere } from "./access.ts";
 import { getEntry, insertEntry, liveEntry, markRevoked } from "./entries.ts";
 import { checkedShare, shareSource, shareTarget, sourceShareChange, sourceShareSchema } from "./promotion.ts";
 
@@ -38,6 +38,8 @@ export const sourceShareProposalKind: ProposalKind = {
     const shown = entriesShownTo(app, userId, proposals.flatMap(p => entryOf(p) ?? []));
     return proposals.map(p => shown.has(entryOf(p) ?? ""));
   },
+  /** The same rule before the list's LIMIT, so a reader kept out of many shares does not read past them. */
+  visibleWhere: shownEntryWhere,
   list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: SHARE_KIND }),
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: SHARE_KIND, id }),
   decision: (_app, p) => p.to?.level === "space" ? { action: "space.manage", spaceId: p.to.spaceId } : null,

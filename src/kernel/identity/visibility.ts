@@ -1,4 +1,4 @@
-import { capabilityAccess, type Capability } from "./capabilities.ts";
+import { capabilityAccess, spacesWithCapability, type Capability } from "./capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
@@ -46,8 +46,6 @@ export function hasFeishuIdentity(app: App, userId: string) {
 }
 const larkAccessSpace = (app: App, spaceId: string) => !!findSpace(app, spaceId)?.settings.larkAccess;
 const docToken = (r: Row) => (r.kind === "doc" ? (json<{ documentId?: string }>(r.meta, {}).documentId ?? null) : null);
-/** Read in full only by those Feishu lets view it: the space's setting, or the document's own. */
-const feishuDecides = (app: App, r: Row) => !!docToken(r) && (r.visibility === "lark-access" || larkAccessSpace(app, r.space_id));
 export type Visibility = "space" | "restricted" | "lark-access";
 
 export function setVisibility(app: App, sourceId: string, visibility: Visibility, viewers: string[] = []) {
@@ -72,19 +70,25 @@ export function restrictedSourceFilter(app: App, userId: string) {
   };
 }
 
+/** The Feishu check answered “may view” (not “no”, not unknown), on `sources` joined with its space as `spaces`. */
+function feishuAllowsSql(app: App, userId: string) {
+  return { sql: `((coalesce(json_extract(spaces.settings,'$.larkAccess'),0)=0 and sources.visibility!='lark-access') or sources.kind!='doc'
+      or coalesce(json_extract(sources.meta,'$.documentId'),'')=''
+      or (?=1 and exists(select 1 from lark_doc_public p where p.token=json_extract(sources.meta,'$.documentId') and p.open=1))
+      or exists(select 1 from source_access a where a.source_id=sources.id and a.user_id=? and a.allowed=1 and a.checked_at>?))`,
+  params: [Number(hasFeishuIdentity(app, userId)), userId, new Date(Date.now() - DAY_MS).toISOString()] };
+}
+
 /** Only sources with known access. The caller must also check the space capability.
  * Selecting from this query before LIMIT keeps inaccessible sources out of counts and entire batches. */
 export function readableSourceQuery(app: App, userId: string, spaceId?: string, ids?: string[]) {
   const restricted = restrictedSourceFilter(app, userId);
+  const feishu = feishuAllowsSql(app, userId);
   const sql = `select sources.id from sources join spaces on spaces.id=sources.space_id
     where ${ids ? "sources.id in (select value from json_each(?)) and " : ""}${restricted.sql}
     ${spaceId ? "and sources.space_id=? and sources.deleted_at is null" : ""}
-    and ((coalesce(json_extract(spaces.settings,'$.larkAccess'),0)=0 and sources.visibility!='lark-access') or sources.kind!='doc'
-      or coalesce(json_extract(sources.meta,'$.documentId'),'')=''
-      or (?=1 and exists(select 1 from lark_doc_public p where p.token=json_extract(sources.meta,'$.documentId') and p.open=1))
-      or exists(select 1 from source_access a where a.source_id=sources.id and a.user_id=? and a.allowed=1 and a.checked_at>?))`;
-  return { sql, params: [...(ids ? [JSON.stringify(ids)] : []), ...restricted.params, ...(spaceId ? [spaceId] : []),
-    Number(hasFeishuIdentity(app, userId)), userId, new Date(Date.now() - DAY_MS).toISOString()] };
+    and ${feishu.sql}`;
+  return { sql, params: [...(ids ? [JSON.stringify(ids)] : []), ...restricted.params, ...(spaceId ? [spaceId] : []), ...feishu.params] };
 }
 
 /** Source text a plugin may receive. */
@@ -111,18 +115,38 @@ export function keptHere(app: App, sourceId: string) {
   return keptHereIds(app, [sourceId]).has(sourceId);
 }
 
+/** What the original's limits look up about one reader: asked row by row, or loaded once for a batch. */
+type Facts = {
+  manages(spaceId: string): boolean;
+  viewer(sourceId: string): boolean;
+  larkSpace(spaceId: string): boolean;
+  open(token: string): boolean;
+  feishuIdentity(): boolean;
+  access(sourceId: string): { allowed: number; checked_at: string } | undefined;
+};
+const rowFacts = (app: App, userId: string): Facts => ({
+  manages: spaceId => can(app, userId, "space.manage", spaceId),
+  viewer: sourceId => !!one(app.db, "select 1 from source_viewers where source_id = ? and user_id = ?", sourceId, userId),
+  larkSpace: spaceId => larkAccessSpace(app, spaceId),
+  open: token => !!one(app.db, "select 1 from lark_doc_public where token = ? and open = 1", token),
+  feishuIdentity: () => hasFeishuIdentity(app, userId),
+  access: sourceId => one<{ allowed: number; checked_at: string }>(app.db, "select allowed, checked_at from source_access where source_id = ? and user_id = ?", sourceId, userId),
+});
+
 /**
  * The original's own limits once the space is allowed: restricted (its viewers and its own space's
  * managers) and the Feishu check (its space's setting or its own property). Always judged on the
  * original's row and space, whichever space let the reader in.
  */
-function originalLimits(app: App, userId: string, r: Row): boolean | "check" {
+function originalLimits(app: App, userId: string, r: Row, facts: Facts = rowFacts(app, userId)): boolean | "check" {
   if (isOwner(app, userId)) return true;
-  if (r.visibility === "restricted" && !can(app, userId, "space.manage", r.space_id) && !one(app.db, "select 1 from source_viewers where source_id = ? and user_id = ?", r.id, userId)) return false;
-  if (feishuDecides(app, r)) {
+  if (r.visibility === "restricted" && !facts.manages(r.space_id) && !facts.viewer(r.id)) return false;
+  const token = docToken(r);
+  // Read in full only by those Feishu lets view it: the space's setting, or the document's own.
+  if (token && (r.visibility === "lark-access" || facts.larkSpace(r.space_id))) {
     // The whole company may read it by link (auth/lark-readers-sync.ts): anyone here with a Feishu identity.
-    if (one(app.db, "select 1 from lark_doc_public where token = ? and open = 1", docToken(r)) && hasFeishuIdentity(app, userId)) return true;
-    const c = one<{ allowed: number; checked_at: string }>(app.db, "select allowed, checked_at from source_access where source_id = ? and user_id = ?", r.id, userId);
+    if (facts.open(token) && facts.feishuIdentity()) return true;
+    const c = facts.access(r.id);
     if (c && Date.now() - Date.parse(c.checked_at) < DAY_MS) return !!c.allowed;
     return "check";
   }
@@ -148,6 +172,63 @@ export function sourceVisibleViaEntry(app: App, userId: string, originalId: stri
   const r = rowOf(app, originalId);
   if (!r || json<{ perReader?: unknown }>(r.meta, {}).perReader || !can(app, userId, "sources.view", entrySpaceId)) return false;
   return originalLimits(app, userId, r);
+}
+
+export type EntryRef = { originalId: string; entrySpaceId: string };
+
+/**
+ * `sourceVisibleViaEntry` for a batch of reads, same rule: the originals with their spaces' settings,
+ * the reader's viewer rows, Feishu answers, open links, managed spaces and capabilities are each read
+ * once for the batch, not per original. For lists showing a page of records about shared materials;
+ * nothing asks Feishu.
+ */
+export function sourcesVisibleViaEntries(app: App, userId: string, refs: EntryRef[]): (boolean | "check")[] {
+  if (hasAllSpaces(app, userId)) return refs.map(() => true);
+  if (!refs.length) return [];
+  const ids = [...new Set(refs.map(r => r.originalId))];
+  const marks = (list: string[]) => list.map(() => "?").join(",");
+  const rows = new Map(all<Row & { lark: unknown }>(app.db, `select s.id, s.space_id, s.kind, s.visibility, s.meta, s.uri,
+    json_extract(p.settings, '$.larkAccess') lark from sources s join spaces p on p.id = s.space_id
+    where s.id in (${marks(ids)})`, ...ids).map(r => [r.id, r]));
+  const larkSpaces = new Set([...rows.values()].filter(r => r.lark).map(r => r.space_id));
+  const listed = (sql: string, ...params: string[]) => new Set(all<{ v: string }>(app.db, sql, ...params).map(r => r.v));
+  const viewers = listed(`select source_id v from source_viewers where user_id = ? and source_id in (${marks(ids)})`, userId, ...ids);
+  const tokens = [...rows.values()].map(docToken).filter((t): t is string => !!t);
+  const open = tokens.length ? listed(`select token v from lark_doc_public where open = 1 and token in (${marks(tokens)})`, ...tokens) : new Set<string>();
+  const access = new Map(all<{ source_id: string; allowed: number; checked_at: string }>(app.db,
+    `select source_id, allowed, checked_at from source_access where user_id = ? and source_id in (${marks(ids)})`, userId, ...ids).map(r => [r.source_id, r]));
+  const manages = spacesWith(app, userId, "space.manage");
+  let identity: boolean | undefined;
+  const facts: Facts = {
+    manages: spaceId => manages === null || manages.includes(spaceId),
+    viewer: sourceId => viewers.has(sourceId),
+    larkSpace: spaceId => larkSpaces.has(spaceId),
+    open: token => open.has(token),
+    feishuIdentity: () => (identity ??= hasFeishuIdentity(app, userId)),
+    access: sourceId => access.get(sourceId),
+  };
+  const capabilities = capabilityAccess(app, userId);
+  return refs.map(({ originalId, entrySpaceId }) => {
+    const r = rows.get(originalId);
+    if (!r || json<{ perReader?: unknown }>(r.meta, {}).perReader || !capabilities.source("sources.view", entrySpaceId)) return false;
+    return originalLimits(app, userId, r, facts);
+  });
+}
+
+/**
+ * The SQL form of `sourceVisibleViaEntry(...) === true`, to leave records out before a LIMIT: a
+ * condition on a `sources` row (joined with its space as `spaces`) read through an entry whose target
+ * space is in the column `entrySpace`. "check" counts as not readable; nothing asks Feishu.
+ */
+export function viaEntryVisibleSql(app: App, userId: string, entrySpace: string): { sql: string; params: (string | number)[] } {
+  if (hasAllSpaces(app, userId)) return { sql: "1=1", params: [] };
+  const readers = spacesWithCapability(app, userId, "sources.view");
+  const space = readers === null ? { sql: "1=1", params: [] }
+    : { sql: readers.length ? `${entrySpace} in (${readers.map(() => "?").join(",")})` : "1=0", params: readers };
+  const own = `coalesce(json_extract(sources.meta,'$.perReader'),0)=0 and ${space.sql}`;
+  if (isOwner(app, userId)) return { sql: own, params: space.params };
+  const restricted = restrictedSourceFilter(app, userId), feishu = feishuAllowsSql(app, userId);
+  return { sql: `${own} and ${restricted.sql} and ${feishu.sql}`, params: [...space.params, ...restricted.params, ...feishu.params] };
 }
 
 /** When asking Feishu failed (not an answer: expired connection, missing scope, network), per person and source. */
