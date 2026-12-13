@@ -208,7 +208,7 @@
     "loops:rules>loops:mentions": 2,
     "loops:rules>loops:situations": 6,
     "loops:rules>loops:supervise": 1,
-    "loops:situations>adapters:channels/lark": 7,
+    "loops:situations>adapters:channels/lark": 4,
     "loops:situations>loops:intake": 11,
     "loops:situations>loops:rules": 13,
     "loops:studies>loops:coding": 13,

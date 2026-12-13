@@ -1,0 +1,54 @@
+import { can } from "../../../kernel/identity/permissions.ts";
+import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
+import type { ProposalKind } from "../../../kernel/proposals/types.ts";
+import { HttpError, newId, now } from "../../../core/util.ts";
+import { getMemory, rememberInTransaction, retractInTransaction, supersedeInTransaction } from "../store.ts";
+import { checkedPromotion, memoryPromotionChange, memoryPromotionSchema, memoryVersion,
+  promotionSource, promotionTarget, publishedExcerpt } from "./promotion.ts";
+
+/** Kernel-table kind: the service owns persistence, visibility, questions and settlement. */
+export const memoryPromotionProposalKind: ProposalKind = {
+  id: "memory.promote", label: "记忆晋升", store: "proposals", schema: memoryPromotionSchema,
+  promotions: [{ from: "personal", to: "space" }],
+  async create(app, input, caller) {
+    const { source: ref, to, content } = memoryPromotionSchema.parse(input);
+    const source = promotionSource(app, ref.slice(4), caller.userId);
+    if (!can(app, caller.userId, "memories.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+    const target = promotionTarget(app, to.spaceId, content.subject);
+    const { excerpt, draft, ...body } = content;
+    const published = publishedExcerpt(source, excerpt);
+    return { ref: { kind: this.id, id: newId("p") }, from: { level: "personal", userId: caller.userId, spaceId: source.spaceId }, to,
+      title: `将「${body.subject}」${target ? "更正到" : "晋升到"}团队空间`,
+      change: { body, sourceId: source.id, sourceVersion: memoryVersion(source), targetSpaceId: to.spaceId, excerpt,
+        target: target ? { id: target.id, version: memoryVersion(target), content: target.content } : null },
+      origin: { type: caller.runId ? "agent" : "human", userId: caller.userId, runId: caller.runId },
+      evidence: { refs: body.sourceRefs, published: [published] }, state: draft ? "draft" : "pending", nativeState: draft ? "draft" : "pending",
+      version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now() };
+  },
+  list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: "memory.promote" }),
+  read: (app, id, caller) => readProposalDetail(app, caller, { kind: "memory.promote", id }),
+  decision: (_app, p) => p.to?.level === "space" ? { action: "space.manage", spaceId: p.to.spaceId } : null,
+  async validate(app, p) { checkedPromotion(app, p); },
+  async preview(_app, p) {
+    const change = memoryPromotionChange.parse(p.change);
+    return [{ label: "团队记忆", before: change.target?.content ?? null, after: change.body.content }];
+  },
+  commit(app, p, _caller, action, note) {
+    if (action === "adopt") {
+      // Recheck after the async validation, under the same transaction as the result and record.
+      const { change, sourceRefs, target } = checkedPromotion(app, p);
+      const input = { ...change.body, spaceId: change.targetSpaceId, sourceRefs, userId: null, agent: null, createdBy: "user" as const };
+      const result = target ? supersedeInTransaction(app, target.id, input) : rememberInTransaction(app, input);
+      return { resultRefs: [`mem:${result.id}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
+    }
+    if (action === "undo") {
+      const result = getMemory(app, p.resultRefs[0].slice(4));
+      const { body } = memoryPromotionChange.parse(p.change);
+      if (result.status !== "active" || result.content !== body.content || result.subject !== body.subject || result.kind !== body.kind)
+        throw new HttpError(409, "晋升成果已被更正或撤回，不能撤销；请在目标空间处理最新版本");
+      retractInTransaction(app, result.id, note);
+      return { resultRefs: p.resultRefs, undoUntil: null };
+    }
+  },
+  summary: p => ({ text: p.title, link: "#/evolution" }),
+};
