@@ -187,7 +187,7 @@
     "loops:insights>loops:chat": 1,
     "loops:insights>loops:flows": 1,
     "loops:insights>loops:studies": 2,
-    "loops:intake>adapters:channels/lark": 12,
+    "loops:intake>adapters:channels/lark": 9,
     "loops:intake>loops:flows": 1,
     "loops:intake>loops:improve": 1,
     "loops:intake>loops:mentions": 1,

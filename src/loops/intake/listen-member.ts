@@ -8,6 +8,7 @@ import { HttpError, now } from "../../core/util.ts";
 import { knownGroup } from "../../context/sources/intake/chat-copies.ts";
 import { accountProblem, routineRunInput, routineToday } from "../../context/items/members/member-routine.ts";
 import { contextOfConversation, type ListenContext, type ListenKnobs } from "./listen.ts";
+import { watchChannel } from "./channel-points.ts";
 
 /**
  * 成员的观察 (docs/v2/context/team-work.md 第 3 节): a member's own 关注.
@@ -49,16 +50,16 @@ const BOT_CACHE_MS = 10 * 60_000;
 const botCache = new Map<string, { at: number; in: boolean }>();
 
 /** Whether omem's main bot is in the group: asked of Feishu as the bot, kept a few minutes. */
-export async function botInGroup(chatId: string): Promise<boolean> {
+export async function botInGroup(app: App, chatId: string): Promise<boolean> {
+  const channel = watchChannel("lark");
+  if (!botCheckForTests && !channel?.botInGroup) return false;
   const hit = botCache.get(chatId);
   if (hit && Date.now() - hit.at < BOT_CACHE_MS) return hit.in;
   let inChat = false;
   if (botCheckForTests) inChat = await botCheckForTests(chatId).catch(() => false);
   else {
     try {
-      const { larkClientFor } = await import("../../adapters/channels/lark/messages/lark-send.ts");
-      const m = (await larkClientFor("main").request({ method: "GET", url: `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members/is_in_chat` })) as { code?: number; data?: { is_in_chat?: boolean } };
-      inChat = !m?.code && m?.data?.is_in_chat === true;
+      inChat = await channel!.botInGroup!(app, chatId);
     } catch {
       inChat = false;
     }
@@ -84,13 +85,14 @@ export type ObservableChat = { id: string; name: string; via: "capture" | "bot" 
  * too. Private chats never. At most MAX_CANDIDATES of the second kind are asked about (each is a question to Feishu).
  */
 export async function observableChats(app: App, userId: string): Promise<ObservableChat[]> {
-  const { groupName } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
+  const channel = watchChannel("lark");
+  const groupName = (id: string) => channel?.groupName(app, id) ?? id;
   const out = new Map<string, ObservableChat>();
-  for (const id of capturedChats(app, userId)) if (knownGroup(app, id)) out.set(id, { id, name: groupName(app, id), via: "capture" });
+  for (const id of capturedChats(app, userId)) if (knownGroup(app, id)) out.set(id, { id, name: groupName(id), via: "capture" });
   const theirs = [...readerChats(app, userId).keys()].filter((id) => !out.has(id)).slice(0, MAX_CANDIDATES);
   for (const id of theirs) {
-    if (!knownGroup(app, id) || !(await botInGroup(id))) continue;
-    out.set(id, { id, name: groupName(app, id), via: "bot" });
+    if (!knownGroup(app, id) || !(await botInGroup(app, id))) continue;
+    out.set(id, { id, name: groupName(id), via: "bot" });
   }
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name, "zh"));
 }
@@ -101,7 +103,7 @@ export async function cannotObserve(app: App, userId: string, chatId: string): P
   if (!knownGroup(app, chatId)) return "只能关注群，私聊和还认不出是群的会话不行";
   if (capturedChats(app, userId).includes(chatId)) return null;
   if (!readerChats(app, userId).has(chatId)) return "你不在这个群里（按飞书最近一次列出的群成员）";
-  if (!(await botInGroup(chatId))) return "这个群你没有采集，机器人也不在里面：在 账号 里打开群聊采集，或把机器人拉进群";
+  if (!(await botInGroup(app, chatId))) return "这个群你没有采集，机器人也不在里面：在 账号 里打开群聊采集，或把机器人拉进群";
   return null;
 }
 
