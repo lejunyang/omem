@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 700,
+      "count": 701,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -314,6 +314,7 @@
         "src/loops/flows/reconcile.ts": 5,
         "src/loops/flows/review.ts": 2,
         "src/loops/improve/behavior-changes.ts": 2,
+        "src/loops/improve/command-learning.ts": 1,
         "src/loops/improve/evals/cases.ts": 2,
         "src/loops/improve/evolution.ts": 8,
         "src/loops/improve/proposals/expiry.ts": 2,
