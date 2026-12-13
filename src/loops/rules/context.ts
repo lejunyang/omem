@@ -2,6 +2,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, truncate, localStamp } from "../../core/util.ts";
 import type { RuleEvent } from "./types.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { ruleContext } from "./channel-points.ts";
 
 /**
  * What is being said around an event: the topic it is in, or the chat around it. Rules use it to
@@ -13,35 +15,9 @@ import type { RuleEvent } from "./types.ts";
  */
 export type Said = { id: string; at: number; who: string; kind: "owner" | "bot" | "user"; text: string; parentId: string | null; topicId: string | null };
 
-const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "+00:00");
-
 let cliOverride: ((chatId: string, topicId: string | null, sinceMs: number) => Promise<Said[]>) | null = null;
 export function setDiscussionForTests(fn: typeof cliOverride) {
   cliOverride = fn;
-}
-
-async function fromCli(app: App, chatId: string, topicId: string | null, sinceMs: number): Promise<Said[]> {
-  if (cliOverride) return cliOverride(chatId, topicId, sinceMs);
-  const { larkCli } = await import("../../adapters/channels/lark/lark-cli.ts");
-  const { flattenReplies, isApp, messageText, parentOf, timeMs } = await import("../../adapters/channels/lark/messages/lark-messages.ts");
-  const { ownerOpenId } = await import("../../adapters/channels/lark/lark-personal.ts");
-  const args = topicId
-    ? ["im", "+threads-messages-list", "--thread", topicId, "--order", "desc"]
-    : ["im", "+chat-messages-list", "--chat-id", chatId, "--order", "desc", "--start", iso(sinceMs), "--end", iso(Date.now() + 60_000)];
-  const v = await larkCli([...args, "--page-size", "50", "--no-reactions", "--as", "user", "--format", "json"], 60_000);
-  const owner = await ownerOpenId();
-  const ownApp = app.config.lark.appId;
-  return flattenReplies(v.data?.messages ?? [])
-    .filter((m) => !m.deleted && m.msg_type !== "system")
-    .map((m) => ({
-      id: m.message_id,
-      at: timeMs(m.create_time),
-      who: ownApp && m.sender?.id === ownApp ? "omem 机器人" : (m.sender?.name ?? "?"),
-      kind: owner && m.sender?.id === owner ? ("owner" as const) : isApp(m) ? ("bot" as const) : ("user" as const),
-      text: messageText(m),
-      parentId: parentOf(m) || null,
-      topicId: m.thread_id ?? topicId,
-    }));
 }
 
 function fromStore(app: App, chatId: string, topicId: string | null, sinceMs: number): Said[] {
@@ -63,7 +39,11 @@ export async function discussion(app: App, e: RuleEvent, opts: { sinceMs?: numbe
   const byId = new Map<string, Said>();
   for (const m of fromStore(app, e.chat.id, topicId, sinceMs)) byId.set(m.id, m);
   try {
-    for (const m of await fromCli(app, e.chat.id, topicId, sinceMs)) byId.set(m.id, m);
+    const { userId } = hostAccount(app);
+    const identity = { userId, loginUserId: userId, decisionUserId: userId };
+    const fresh = cliOverride ? await cliOverride(e.chat.id, topicId, sinceMs)
+      : await ruleContext("lark")?.discussion(app, identity, e.chat.id, topicId, sinceMs) ?? [];
+    for (const m of fresh) byId.set(m.id, m);
   } catch {
     // lark-cli unavailable or the owner left the chat: what is stored has to do.
   }
