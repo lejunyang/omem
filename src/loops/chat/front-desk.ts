@@ -1,12 +1,12 @@
 import { PAIR_LABELS } from "./pair/pair-labels.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
-import { relatedSpaces } from "../../core/spaces.ts";
+import { relatedSpaces, findSpace, createSpace } from "../../core/spaces.ts";
 import { nameForOthers, OWNER, scopeFor, turnSpaceFor, userName } from "../../core/users.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import { HttpError, truncate } from "../../core/util.ts";
-import { guestSpaces, emptyGuestSpace } from "../../adapters/channels/lark/bot/lark-guest.ts";
+import { guestPolicyHandlers } from "../../kernel/channels/points.ts";
 import { queueRuleSupplement, type RuleTrigger } from "../rules/actions.ts";
 import { findRule } from "../rules/store.ts";
 import { workInConversation } from "../../context/work/agent-work.ts";
@@ -347,6 +347,23 @@ export async function runFrontDesk(ctx: RunContext) {
     return { answer, messageId, channelDelivered: true };
   }
   return { answer, messageId };
+}
+
+// Guests come in through a channel, and what they may read is that channel's policy. With none registered
+// (its module is off) a guest reads nothing: the run stands in the empty space.
+function guestSpaces(app: App, groupSpace: string) {
+  return guestPolicyHandlers().find(h => h.channel === "lark")?.spaces(app, groupSpace) ?? [];
+}
+
+function emptyGuestSpace(app: App) {
+  const policy = guestPolicyHandlers().find(h => h.channel === "lark");
+  if (policy) return policy.emptySpace(app);
+  if (!findSpace(app, "guest")) {
+    try {
+      createSpace(app, { id: "guest", name: "访客（空）", kind: "topic", description: "未登记的人提问时，没有可读空间就用这个空的空间；不要往里放资料" });
+    } catch {}
+  }
+  return "guest";
 }
 
 export const FRONT_TOOLS = ["read_run", "work_status", "list_runs", "search", "read_source", "recall", "read_item", "list_items", "read_conversation", "pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login"] as const;

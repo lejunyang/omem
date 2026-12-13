@@ -28,17 +28,28 @@ export type LegacyCard = {
 };
 
 const DUPLICATE = "同一张旧卡的重复提问";
-const cards = new Map<string, LegacyCard>();
+/**
+ * The registrations. Hoisted and made on first use, not a module `const`: when this file is the first one
+ * loaded, its own imports come back round to the hooks files, which register here before this module's
+ * body has run.
+ */
+var registered: Map<string, LegacyCard> | undefined;
+function table() {
+  return (registered ??= new Map<string, LegacyCard>());
+}
 
 /** Each batch that turns a card into a question calls this from its own hooks/<name>.ts. Returns the undo. */
 export function registerLegacyCard(card: LegacyCard): () => void {
   if (card.purpose === "ask") throw new Error("提问卡不需要换绑");
+  const cards = table();
   if (cards.has(card.purpose)) throw new Error(`旧卡 ${card.purpose} 已经登记过转换器`);
   cards.set(card.purpose, card);
   return () => { if (cards.get(card.purpose) === card) cards.delete(card.purpose); };
 }
 
-export const legacyCardFor = (purpose: string) => cards.get(purpose);
+export function legacyCardFor(purpose: string) {
+  return table().get(purpose);
+}
 
 export function legacyRow(app: App, inter: Interaction): LegacyRow {
   // An entry may be an open_id of this bot or a user_id every bot shares (as mayAct and tellDeciders read it).
@@ -102,7 +113,7 @@ function rebind(app: App, id: string, index: LegacyIndex): string {
   // A pull from another process may have added this card's question since the index was read.
   if (askCount(app) !== index.count) Object.assign(index, legacyIndex(app));
   const inter = getInteraction(app, id);
-  const card = inter && inter.status === "open" && inter.messageId ? cards.get(inter.purpose) : undefined;
+  const card = inter && inter.status === "open" && inter.messageId ? table().get(inter.purpose) : undefined;
   if (!inter || !card) throw new Kept("记录已经变化");
   const row = legacyRow(app, inter);
   if (!row.allowedUsers) throw new Kept("allowed 里有人对不上 omem 用户");
@@ -154,7 +165,7 @@ export function migrateLegacyCards(app: App): { moved: number; kept: number; fai
     }
   }
   // Oldest first, `id` breaking ties, whatever order each database returns them in.
-  const rows = [...cards.keys()].flatMap((purpose) => all<{ id: string; created_at: string }>(app.db,
+  const rows = [...table().keys()].flatMap((purpose) => all<{ id: string; created_at: string }>(app.db,
     "select id, created_at from card_interactions where status = 'open' and message_id is not null and purpose = ?", purpose))
     .sort((a, b) => a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   for (const { id } of rows) {

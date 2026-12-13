@@ -24,6 +24,7 @@ import { chatSettings, setChatSettings, threadMessages, updateThread, type Threa
 import { type Ctx, type CommandResult, type Refusal, refuse, isRefusal, type Command, chatKey } from "./commands/types.ts";
 import { sessionCommands } from "./commands/sessions.ts";
 import { knowledgeCommands } from "./commands/knowledge.ts";
+import { chatWatch, chatModelCard } from "./channel-points.ts";
 
 export { stopConversationRuns } from "./commands/sessions.ts";
 export { reviewReply } from "./commands/knowledge.ts";
@@ -83,7 +84,6 @@ const commands: Record<string, Command> = {
   },
   model: {
     chain: "sets",
-    card: (c) => modelCardCommand(c),
     usage: "/model [模型名] [effort=low|medium|high] | off | save <模型> [effort=…] | save off",
     help: "查看或更换会话模型及思考强度。成员用 save 保存个人默认，off 清除会话选择，save off 清除个人模型和强度",
     run: async ({ app, thread, args, inb, chained }) => {
@@ -124,7 +124,7 @@ const commands: Record<string, Command> = {
       if (!text) {
         // In Feishu the bare command opens the interactive model card; elsewhere, and among other commands, text.
         if (inb.channel === "lark" && !chained) {
-          const card = await commands.model.card?.({ app, thread, args: "", inb });
+          const card = chatModelCard("lark")?.modelCard(app, thread.id);
           if (card) return JSON.stringify({ __omem_card: card });
         }
         const models = probe?.models ?? (profile?.model ? [profile.model] : []);
@@ -298,7 +298,7 @@ const commands: Record<string, Command> = {
       const parts = args.trim().split(/\s+/).filter(Boolean);
       const chatId = parts[0]?.startsWith("oc_") ? parts.shift()! : thread.channel === "lark" ? chatKey(thread) : "";
       if (!chatId) return "在飞书群里发这个命令，或写上群 id：/watch oc_xxx 档案名 …";
-      const { watchChat, unwatchChat } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
+      const watch = chatWatch("lark");
       const { contextsOfChat } = await import("../intake/listen.ts");
       const spec = parts[0];
       if (!spec) {
@@ -306,13 +306,13 @@ const commands: Record<string, Command> = {
         return rs.length ? rs.map((r) => `${chatId} 在关注「${r.name}」里，交给 ${r.spec} 处理：${r.knobs.listen}${r.knobs.pattern ? ` ${r.knobs.pattern}` : ""}，回复 ${r.knobs.reply}`).join("\n") : `${chatId} 没有设置关注。`;
       }
       if (spec === "off") {
-        await unwatchChat(app, chatId);
+        await watch?.unwatch(app, chatId);
         return `已取消 ${chatId} 的关注。`;
       }
       const onArg = parts.find((p) => /^(all|mention|keyword:)/.test(p)) ?? "all";
       const reply = (parts.find((p) => /^(none|draft|auto)$/.test(p)) ?? "draft") as "none" | "draft" | "auto";
       const on = onArg.startsWith("keyword:") ? "keyword" : (onArg as "all" | "mention");
-      await watchChat(app, chatId, { spec, on, pattern: on === "keyword" ? onArg.slice(8) : undefined, reply });
+      await watch?.watch(app, chatId, { spec, on, pattern: on === "keyword" ? onArg.slice(8) : undefined, reply });
       return `已设置：${chatId} 的${on === "all" ? "新消息" : on === "mention" ? " @ 消息" : `匹配 ${onArg.slice(8)} 的消息`}交给 ${spec}，回复方式 ${reply}${reply === "auto" ? "（机器人需要在群里）" : ""}。`;
     },
   },
@@ -667,11 +667,6 @@ export function lastMessages(app: App, threadId: string, n = 5) {
   return threadMessages(app, threadId, { limit: n });
 }
 
-// /model card for Feishu (built from the thread's current model state).
-async function modelCardCommand(c: Ctx) {
-  const { modelCard } = await import("../../adapters/channels/lark/bot/lark-model-card.ts");
-  return modelCard(c.app, c.thread.id);
-}
 
 // /model helpers: probe cache and loose "name effort=high" parsing.
 /** What the thread's person can choose: their own account's models when they are logged in to the backend. */

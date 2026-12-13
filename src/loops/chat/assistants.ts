@@ -5,6 +5,7 @@ import { OWNER, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { decisionMakers } from "../../kernel/identity/decisions.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { assistantChannel } from "./channel-points.ts";
 
 /**
  * Assistants (docs/v2/kernel/mesh.md §7): each is someone's — the owner's main assistant (the main bot), and
@@ -48,8 +49,7 @@ function todayRuns(app: App, id: string) {
 }
 
 async function botNames() {
-  const { larkBotInfo } = await import("../../adapters/channels/lark/messages/lark-send.ts");
-  return (ref: string) => larkBotInfo(ref)?.name ?? null;
+  return (ref: string) => assistantChannel("lark")?.botInfo(ref)?.name ?? null;
 }
 
 function describe(app: App, b: Bot) {
@@ -126,15 +126,15 @@ export async function createAssistant(app: App, userId: string, input: NewAssist
   requireBinding(app, userId, input.appId);
   const agent = input.agent || "assistant";
   checkAgent(app, agent);
-  const { checkLarkApp, saveLarkSecret } = await import("../../adapters/channels/lark/lark-setup.ts");
+  const channel = assistantChannel("lark");
   // The secret is checked against Feishu before anything is saved; its bot name is the default name.
-  const check = await checkLarkApp(input.appId, input.appSecret.trim()).catch((e) => {
+  const check = await channel?.checkApp(input.appId, input.appSecret.trim()).catch((e) => {
     throw new HttpError(400, `飞书不认这组 App ID 和 Secret：${(e as Error).message.slice(0, 160)}`);
   });
-  if (check.error) throw new HttpError(400, "无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
+  if (!check || check.error) throw new HttpError(400, "无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
   // Another request may have bound this app while Feishu checked the secret.
   requireBinding(app, userId, input.appId);
-  saveLarkSecret(app.home, { appId: input.appId, appSecret: input.appSecret.trim(), ownerOpenId: input.ownerOpenId, brand: input.brand, name: check?.botName });
+  channel!.saveSecret(app.home, { appId: input.appId, appSecret: input.appSecret.trim(), ownerOpenId: input.ownerOpenId, brand: input.brand, name: check?.botName });
   const id = newId(app, input.name || check?.botName || "", input.appId);
   const bot: Bot = {
     id, appId: input.appId, agent, enabled: true,
@@ -145,8 +145,7 @@ export async function createAssistant(app: App, userId: string, input: NewAssist
   };
   save(app, [...app.config.lark.bots, bot]);
   if (app.config.lark.enabled) {
-    const { startLarkBot } = await import("../../adapters/channels/lark/bot/lark-bot.ts");
-    await startLarkBot(app, id).catch((e) => console.warn(`[omem] 助手 ${id} 的机器人没有连上：`, (e as Error).message));
+    await channel!.startBot(app, id).catch((e) => console.warn(`[omem] 助手 ${id} 的机器人没有连上：`, (e as Error).message));
   }
   return (await listAssistants(app)).find((a) => a.id === id)!;
 }
@@ -169,8 +168,7 @@ export async function updateAssistant(app: App, userId: string, id: string, patc
   };
   save(app, app.config.lark.bots.map((x) => (x.id === id ? next : x)));
   if (patch.enabled && !b.enabled && app.config.lark.enabled) {
-    const { startLarkBot } = await import("../../adapters/channels/lark/bot/lark-bot.ts");
-    await startLarkBot(app, id).catch((e) => console.warn(`[omem] 助手 ${id} 的机器人没有连上：`, (e as Error).message));
+    await assistantChannel("lark")?.startBot(app, id).catch((e) => console.warn(`[omem] 助手 ${id} 的机器人没有连上：`, (e as Error).message));
   }
   return (await listAssistants(app)).find((a) => a.id === id)!;
 }
@@ -190,10 +188,10 @@ export function removeAssistant(app: App, userId: string, id: string) {
 export async function scanNewAssistant(app: App, userId: string, input: { name?: string; description?: string; agent?: string }): Promise<{ url: string; expiresInMinutes: number } | { error: string }> {
   const agent = input.agent || "assistant";
   checkAgent(app, agent);
-  const { registerLarkBot } = await import("../../adapters/channels/lark/lark-setup.ts");
+  const channel = assistantChannel("lark");
   const { notify } = await import("../../kernel/asks/notify.ts");
   return await new Promise((resolve) => {
-    registerLarkBot({ name: input.name?.trim() || undefined, onQr: (url, expires) => resolve({ url, expiresInMinutes: Math.round(expires / 60) }) })
+    (channel ? channel.registerBot({ name: input.name?.trim() || undefined, onQr: (url, expires) => resolve({ url, expiresInMinutes: Math.round(expires / 60) }) }) : Promise.reject(new Error("飞书没有返回有效的应用凭据")))
       .then(async (creds) => {
         const a = await createAssistant(app, userId, { ...input, agent, appId: creds.appId, appSecret: creds.appSecret, ownerOpenId: creds.ownerOpenId, brand: creds.brand });
         notify(app, { title: `助手「${a.name}」已建好`, body: `飞书机器人 ${creds.appId} 已绑定${a.connected ? "并连上" : "，还没连上（看设置 → 渠道 → 机器人权限与事件）"}。在飞书里搜它的名字，私聊它试试。`, userId, link: "#/account" });
