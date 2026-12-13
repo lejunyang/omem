@@ -45,7 +45,7 @@ import { peopleChatsPayload, speakersOfChat } from "../../../context/sources/run
 import { awarenessNote } from "../../../loops/chat/awareness.ts";
 import type { Execution } from "../execution.ts";
 import { type Live, live, liveFor, release, releaseAll, keepAlive, sessionForTurn, sessionKeys } from "./live.ts";
-import { skillsForTurn, passiveForTurn } from "./recall.ts";
+import { skillsForTurn, passiveForTurn, turnHits } from "./recall.ts";
 import { coldBlocks, injectionBase, turnRecalled, workTurn } from "../run/context-inputs.ts";
 import { larkScope, lookedAbout, groupReplyNote, loadLarkWatch } from "../../../adapters/channels/lark/session.ts";
 import { threadActor, renderMessages, coldContext, sinceLastTurn, NEW_TURN_NOTE, coordinationNote } from "./history.ts";
@@ -347,7 +347,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     if (!promptOverride) ctx.event("focus", { ...resolved.context, blocks: sentFocus ? focus!.blocks : [], chars: sentFocus ? focus!.text.length : 0 });
     // The registered context injections for this turn and a new session's background (context-inputs.ts).
     const base = injectionBase(app, selected);
-    const recalled = turnRecalled(base, { hits, withTools, skillSuggest: !!prep.skillSuggest, replay: false, text: said, skillHits });
+    const recalled = turnRecalled(base, { hits: turnHits(app, hits), withTools, skillSuggest: !!prep.skillSuggest, replay: false, text: said, skillHits });
     const briefNew = workTurn(base, { ...work, brief, currentBrief, canResume, stamp: briefStamp, workStateSeen });
     const groupReply = groupReplyNote(t, messages, actor, scene.chat);
     const newPart = promptOverride ?? (!withTools && (coordinate || handoff || woken)
