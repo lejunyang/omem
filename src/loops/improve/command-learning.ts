@@ -5,6 +5,7 @@ import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { cancelAsk } from "../../kernel/asks/asks.ts";
 import { applicationUrl } from "../../kernel/agent/credentials/credential-access.ts";
 import { addRunEvent } from "../../kernel/agent/run/runs.ts";
+import { visibleRuns, type RunAudience } from "../../kernel/identity/run-scope.ts";
 
 /**
  * Learning from the agent's reports about failed commands (report_command_trouble): when what happened next
@@ -288,6 +289,23 @@ export type LearnedView = {
   createdAt: string; confirmedAt: string; hits: number; lastHitAt: string | null; covered: boolean; runId: string | null;
 };
 export type ProposalView = { id: string; state: "asked" | "running" | "declined" | "text"; askId: string | null; runId: string | null; repo: string | null; examples: number; at: string };
+
+export type CommandProposalHistory = { id: string; plugin: string; state: ProposalView["state"]; ask_id: string | null;
+  run_id: string | null; repo: string | null; examples: string; created_at: string; updated_at: string };
+
+/** Retired proposals are read-only, with the same run visibility as other history. */
+export function commandProposalHistory(app: App, viewer: RunAudience | undefined, query: {
+  id?: string; before?: { at: string; id: string }; state?: ProposalView["state"]; excludeDeclined?: boolean; limit: number;
+}): CommandProposalHistory[] {
+  const visible = visibleRuns(viewer, "r");
+  return all<CommandProposalHistory>(app.db, `select p.* from command_trouble_proposals p left join runs r on r.id=p.run_id
+    where (? is null or p.id=?) and (? is null or p.state=?) and (?=0 or p.state<>'declined')
+      and (? is null or p.created_at<? or (p.created_at=? and p.id>?))
+      and (p.run_id is null or (r.id is not null and ${visible.sql}))
+    order by p.created_at desc,p.id limit ?`, query.id ?? null, query.id ?? null, query.state ?? null, query.state ?? null, query.excludeDeclined ? 1 : 0,
+    query.before?.at ?? null, query.before?.at ?? null, query.before?.at ?? null, query.before?.id ?? "",
+    ...visible.params, query.limit);
+}
 
 /** One plugin's examples (`plugin` its id) or those of commands no credential plugin owns (`plugin` null). */
 export function learnedExamples(app: App, plugin: string | null): { examples: LearnedView[]; proposal: ProposalView | null } {

@@ -6,6 +6,7 @@ import { json, truncate } from "../../core/util.ts";
 import { personCard, workStateBrief } from "../work/work-state.ts";
 import { findItem, isClosed } from "../items/store.ts";
 import { chatOpenItems, chatProfile, personKey, profileFacts, subjectName, type ProfileFact } from "./profiles.ts";
+import { renderPeopleContext, type PeopleContextPayload } from "./injection.ts";
 
 /**
  * 人物和群的上下文: what a run is told about the chats and the people its work involves, made in one
@@ -183,6 +184,11 @@ function rootLine(app: App, itemId: string): { id: string; title: string; userId
  * with nothing on record are left out; "" when nothing at all is.
  */
 export function peopleChatsContext(app: App, subjects: Partial<ContextSubjects>, reader: ContextReader, opts: ContextOptions = {}): string {
+  return renderPeopleContext(peopleChatsPayload(app, subjects, reader, opts));
+}
+
+/** 按原入口的权限、条数和剩余额度取段；renderer 只接已选好的结果。 */
+export function peopleChatsPayload(app: App, subjects: Partial<ContextSubjects>, reader: ContextReader, opts: ContextOptions = {}): PeopleContextPayload {
   const max = opts.maxChars ?? LIMITS.chars;
   const items = [...new Set(subjects.items ?? [])];
   const parts: string[] = [];
@@ -219,10 +225,7 @@ export function peopleChatsContext(app: App, subjects: Partial<ContextSubjects>,
     used += line.length + 1;
   }
   if (people.length) parts.push(`人\n${people.join("\n")}`);
-  if (!parts.length) return "";
-  const more = left ? `\n\n（还有 ${left} 个群或人没有列出，需要时用 read_profile 读）` : "";
-  const heading = opts.heading === false ? "" : `${opts.heading ?? CONTEXT_HEADING}\n\n`;
-  return `${heading}${parts.join("\n\n")}${more}`;
+  return { parts, left, heading: opts.heading ?? CONTEXT_HEADING };
 }
 
 // ------------------------------------------------------------------ what a run involves
