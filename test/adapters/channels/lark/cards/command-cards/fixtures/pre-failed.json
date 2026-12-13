@@ -1,0 +1,9 @@
+{
+  "error": "审批卡片没发出去：网络断开",
+  "asks": [
+    {
+      "status": "cancelled",
+      "result": "审批卡片没发出去"
+    }
+  ]
+}
