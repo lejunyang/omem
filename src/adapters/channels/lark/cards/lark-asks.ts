@@ -423,17 +423,15 @@ export async function releaseDeferredAsks(app: App, at = new Date()) {
   }
 }
 
-export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined) {
+export function larkAskParts(app: App, ownerOpenId: () => string | undefined) {
   registered.set(app, ownerOpenId);
-  addViewSink(async (app, view) => {
+  const view: Parameters<typeof addViewSink>[0] = async (app, view) => {
     const to = viewTarget(app, view.conversationId);
     if (!to) return false;
     await sendLark(to, { card: viewCard(app, view, await cardImages(view.components, to.bot, app)) });
     return true;
-  });
-  addAskSink({
-    // Extra bots may register later; resolve the conversation's channel when its run settles.
-    suggestionFallbackMs: (_a, channel) => channel === "lark" || channel.startsWith("lark:") ? LARK_SUGGESTION_FALLBACK_MS : undefined,
+  };
+  const asks = {
     async show(app, ask) {
       // A held command sends its own approval card to an approver with a Feishu id (agents/command-gate.ts):
       // shown already, so no notification card says the same again.
@@ -464,7 +462,18 @@ export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined
       closeInteraction(app, row.id, ask.answeredBy ?? "");
       await updateLarkCard(row.message_id, askCard(app, ask), getInteraction(app, row.id)?.bot).catch(() => {});
     },
+  } satisfies Parameters<typeof addAskSink>[0];
+  return { asks, view };
+}
+
+/** Compatibility registration for callers that do not start a channel instance. */
+export function registerLarkAsks(app: App, ownerOpenId: () => string | undefined) {
+  const { asks, view } = larkAskParts(app, ownerOpenId);
+  addAskSink({ ...asks,
+    // Compatibility callers have no instance to declare the reply's fallback delay.
+    suggestionFallbackMs: (_a, channel) => channel === "lark" || channel.startsWith("lark:") ? LARK_SUGGESTION_FALLBACK_MS : undefined,
   });
+  addViewSink(view);
 }
 
 /** A card form much bigger than this goes to the web page instead (Feishu caps a card at about 30 KB). */
