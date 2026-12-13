@@ -293,13 +293,13 @@ function offerOwnerQuestions(app: App, task: LongTask, runId: string, asked: Rep
   const waiting = new Map(deliveriesForOwner(app, task).map(d => [d.id, d]));
   const label = (q: Report["askOwner"][number]) => q.deliveries?.length
     ? `${q.question}\n\n${q.deliveries.map(id => `- ${waiting.get(id)?.title ?? id}`).join("\n")}\n\n选「${q.options[0]}」就逐个确认推送到 origin。` : q.question;
-  createAsk(app, { runId, userId: task.userId, conversationId: task.threadId,
+  createAsk(app, { runId, userId: task.userId, decision: { action: "identity.use", ownerId: task.userId }, conversationId: task.threadId,
     question: `长任务「${longTaskName(app, task)}」有 ${qs.length} 个问题要你定。`,
     allowText: false, ui: { submitLabel: "确认选择", fields: qs.map((q, i) => ({ id: `q${i}`, type: "choice", label: label(q),
       options: q.options, default: q.prefer, required: true, help: `跟进的判断：建议选「${q.prefer}」。${q.why}` })),
       // No time for it now: pausing is one press away, and the question stays to be answered later.
       actions: [{ text: "暂停这件长任务", action: `long-task:pause:${task.id}` }] },
-    context: { handler: "supervisor-questions", longTaskId: task.id, questions: qs, larkApprover: task.userId },
+    context: { handler: "supervisor-questions", longTaskId: task.id, questions: qs },
   });
 }
 
@@ -471,10 +471,10 @@ function proposeBrief(app: App, task: LongTask, runId: string | null, proposed: 
       { type: "number", id: "codeRounds", label: "工作轮数", required: true, min: 1, default: task.budget.codeRounds },
       { type: "number", id: "dailyWakes", label: "每日跟进唤醒上限", required: true, min: 1, default: task.budget.dailyWakes });
   }
-  const ask = createAsk(app, { runId, conversationId: task.threadId, userId: task.userId, allowText: false,
+  const ask = createAsk(app, { runId, conversationId: task.threadId, userId: task.userId, decision: { action: "identity.use", ownerId: task.userId }, allowText: false,
     question: `请确认长任务「${longTaskName(app, task)}」的跟进任务书。可以直接修改下面各项。`,
     ui: { submitLabel: "确认任务书", fields },
-    context: { handler: "supervisor-brief", longTaskId: task.id, larkApprover: task.userId, proposed },
+    context: { handler: "supervisor-brief", longTaskId: task.id, proposed },
   });
   patchSupervisorState(app, task.id, { briefAsk: ask.id });
 }
@@ -500,8 +500,8 @@ registerAskHandler("supervisor-brief", async (app, ask, context) => {
 
 /** Ask the owner, in the task's own conversation, which AI follows it from here (answered by supervisor-ai). */
 export function askFollowAi(app: App, task: LongTask) {
-  createAsk(app, { conversationId: task.threadId, runId: null, userId: task.userId, question: "这件长任务接下来由哪个 AI 跟进？",
-    context: { handler: "supervisor-ai", longTaskId: task.id, larkApprover: task.userId }, allowText: false,
+  createAsk(app, { conversationId: task.threadId, runId: null, userId: task.userId, decision: { action: "identity.use", ownerId: task.userId }, question: "这件长任务接下来由哪个 AI 跟进？",
+    context: { handler: "supervisor-ai", longTaskId: task.id }, allowText: false,
     ui: { submitLabel: "更换跟进的 AI", fields: [
       { type: "text", id: "profile", label: "后端", required: true, default: task.ai.profile },
       { type: "text", id: "model", label: "模型", required: false, default: task.ai.model },
