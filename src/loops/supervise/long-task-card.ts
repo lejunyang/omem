@@ -71,8 +71,13 @@ export async function supervisorCardAction(app: App, taskId: string, op: LongTas
   const args = { pause: "暂停", resume: "继续", end: "结束", budget: "加 3 小时", wake: "" }[op];
   if (op === "wake") return longTaskCardAction(app, { taskId, op, itemId: task.itemId, userId });
   const thread = getThread(app, task.threadId);
-  const reply = await supervisorCommand(app, thread, args, { userId: task.userId, channel: thread.channel, text: "/跟进 " + args });
-  return { toast: { type: "info", content: String(reply).slice(0, 80) } };
+  try {
+    const reply = await supervisorCommand(app, thread, args, { userId: task.userId, channel: thread.channel, text: "/跟进 " + args });
+    return { toast: { type: "info", content: String(reply).slice(0, 80) } };
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    return { toast: { type: "info", content: ("命令失败：" + error.message).slice(0, 80) } };
+  }
 }
 
 registerAskHandler("supervisor", async () => {}, undefined, undefined, undefined, async (app, _ask, context, by) => {

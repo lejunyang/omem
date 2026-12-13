@@ -16,6 +16,8 @@ import * as bot from "../../../../../src/adapters/channels/lark/bot/lark-bot.ts"
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { migrateLegacyCards } from "../../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
+import { getThread } from "../../../../../src/kernel/agent/session/threads.ts";
+import { runCommand } from "../../../../../src/loops/chat/commands.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const stops: (() => void)[] = [];
@@ -71,6 +73,37 @@ it.each(["暂停", "继续", "结束", "加 3 小时", "change-ai", "edit-brief"
   if (action === "加 3 小时") expect(now.budget.hours).toBe(moved.task.budget.hours + 3);
   if (["change-ai", "edit-brief"].includes(action)) expect(listAsks(moved.app, { conversationId: moved.task.threadId }).map(a => a.handler)).toContain(action === "change-ai" ? "supervisor-ai" : "supervisor-brief");
   expect(getAsk(moved.app, asks(moved.app, moved.id)[0].id).status).toBe("pending");
+});
+
+it.each(["新提问卡", "换绑旧卡", "保留旧卡"])("%s 过期后点继续等控制按钮，失败提示与 main 的命令路径一致", async kind => {
+  const { app, task, id } = fixture(kind === "保留旧卡" ? [] : ["ou_owner"]);
+  run(app.db, "update long_tasks set status='paused' where id=?", task.id);
+  let askId: string | undefined;
+  if (kind === "新提问卡") {
+    const ask = createAsk(app, supervisorCardInput(app, getLongTask(app, task.id), "完整记录"));
+    askId = ask.id;
+    run(app.db, "update card_interactions set purpose='ask',payload=? where id=?", JSON.stringify({ askId, longTaskId: task.id }), id);
+  } else if (kind === "换绑旧卡") {
+    migrateLegacyCards(app);
+    askId = asks(app, id)[0].id;
+  }
+  const thread = getThread(app, task.threadId);
+  const controls = ["继续", "暂停", "结束", "加 3 小时"];
+  const actions = kind === "新提问卡" ? controls.filter(text => getAsk(app, askId!).ui!.actions!.some(a => a.text === text)) : controls;
+  for (const status of ["ended", "done"]) {
+    // The message still has its paused controls after the task ended elsewhere.
+    run(app.db, "update long_tasks set status=? where id=?", status, task.id);
+    for (const action of actions) {
+      const text = "/跟进 " + action;
+      const before = await runCommand(app, thread, text, { userId: task.userId, channel: thread.channel, text });
+      expect(before).toBe("命令失败：这件长任务已结束");
+      const value = kind === "新提问卡" ? getAsk(app, askId!).ui!.actions!.find(a => a.text === action)!.action : action;
+      expect((await click(app, value)).toast).toEqual({ type: "info", content: String(before).slice(0, 80) });
+      expect(getLongTask(app, task.id)).toMatchObject({ status, budget: task.budget });
+      expect(getInteraction(app, id)?.status).toBe("open");
+      if (askId) expect(getAsk(app, askId).status).toBe("pending");
+    }
+  }
 });
 
 it.each([[[]], [["ou_unknown"]]])("空或换不出人的名单 %j 保留旧记录，主人仍按旧权限操作", async allowed => {
