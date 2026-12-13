@@ -487,3 +487,6 @@ export function fieldsText(fields: UiField[]) {
     })
     .join("\n");
 }
+
+/** What a card keeps of an option. The cut never ends in a space, so the text written back still matches. */
+export const OPTION_LABEL_MAX = 40;
