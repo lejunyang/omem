@@ -1,6 +1,7 @@
 import { validatePolicy } from "./ai-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../ai/ai-policy-schema.ts";
 import { toolSections } from "./instruction-sections.ts";
+import { mountedSkillsText, skillIndexText } from "./skill-text.ts";
 import { cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -532,9 +533,6 @@ export function skillsOutsideScope(app: App, profileSkills: string[] | undefined
   return outside;
 }
 
-/** A name and what it is for. Where its files are is said by read_skill, when it has any to run. */
-const skillLine = (s: Skill) => `- ${s.name}：${s.description}`;
-
 /**
  * The skills a run is told about. `names`: its own (a profile's or a role's regular skills), each
  * with its description; the rest only by name, so a specialist does not carry every runbook's
@@ -546,27 +544,9 @@ const skillLine = (s: Skill) => `- ${s.name}：${s.description}`;
 export function skillIndex(app: App, names?: string[], mounted: string[] = [], outside = skillsOutsideScope(app, names, []), compact = false) {
   const groups = loadSkillGroups(app, outside);
   const list = listSkills(app, { exclude: outside }).filter((s) => skillUsable(app, s) && skillEnabled(groups, s.name) && !mounted.includes(s.name));
-  // A skill in a group is offered through the group (agent-skills.ts), one line for all of them,
-  // unless the run's profile names it.
-  const grouped = new Map<string, string[]>();
-  const loose = list.filter((s) => {
-    const g = groupOf(groups, s.name);
-    if (!g || names?.includes(s.name)) return true;
-    grouped.set(g, [...(grouped.get(g) ?? []), s.name]);
-    return false;
-  });
-  const groupLines = [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([g, ms]) => `- ${g}（技能分组「${groupTitle(groups, g)}」，${ms.length} 个技能）：${groups.groups[g]?.description?.trim() || `如 ${ms.slice(0, 8).join("、")}${ms.length > 8 ? " 等" : ""}`}（按用途找技能：read_skill name=${g}）`);
-  if (!names) return [...loose.map(skillLine), ...groupLines].join("\n");
-  const own = loose.filter((s) => names.includes(s.name));
-  const rest = loose.filter((s) => !names.includes(s.name));
-  if (!compact) return [...own.map(skillLine), ...(rest.length ? [`- 其他技能（用到时 read_skill 读全文）：${rest.map((s) => s.name).join("、")}`] : []), ...groupLines].join("\n");
-  const groupNames = [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([g, ms]) => `${g}「${groupTitle(groups, g)}」${ms.length} 个`);
-  return [
-    ...own.map(skillLine),
-    ...(rest.length ? [`- 其他技能：${rest.map((s) => s.name).join("、")}`] : []),
-    ...(groupNames.length ? [`- 技能分组（read_skill name=<组名> 按用途列出组里的技能）：${groupNames.join("、")}`] : []),
-    ...(rest.length || groupNames.length ? ["- 和每条消息或任务相近的技能，说明会自动附在那条消息后面；要看全部说明用 list_skills"] : []),
-  ].join("\n");
+  const entries = list.map((s) => ({ name: s.name, description: s.description, group: groupOf(groups, s.name) }));
+  const titles = Object.fromEntries(entries.filter(s => s.group).map(s => [s.group!, { title: groupTitle(groups, s.group!), description: groups.groups[s.group!]?.description?.trim() || "" }]));
+  return skillIndexText(entries, titles, names, compact);
 }
 
 /** The skills mounted on these spaces, each with the spaces it is for. */
@@ -575,7 +555,7 @@ export function spaceSkillsText(app: App, spaces: { id: string; name: string; se
   for (const sp of spaces) for (const n of spaceSkillNames(sp.settings)) by.set(n, [...(by.get(n) ?? []), sp.name]);
   const groups = loadSkillGroups(app);
   const skills = listSkills(app).filter((s) => by.has(s.name) && skillUsable(app, s) && skillEnabled(groups, s.name));
-  return { text: skills.map((s) => `${skillLine(s)}　用于：${by.get(s.name)!.join("、")}`).join("\n"), names: skills.map((s) => s.name) };
+  return { text: mountedSkillsText(skills.map(s => ({ name: s.name, description: s.description, spaces: by.get(s.name)! }))), names: skills.map((s) => s.name) };
 }
 
 export function agentIndex(app: App) {
