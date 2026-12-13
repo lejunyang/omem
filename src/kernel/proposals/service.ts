@@ -11,9 +11,10 @@ import { compareProposals, decodeProposalCursor, encodeProposalCursor, insertPro
   ProposalConflictError, readProposal, updateProposalState } from "./repository.ts";
 import { answerAction, answerChoice, askDeciders, canDecide, decidableRefs, eligibleDeciders, HANDLED,
   notifyDeciders, openProposalAsk, type ProposalAsk } from "./asks.ts";
-import type { Level, Proposal, ProposalCaller, ProposalDetail, ProposalKind, ProposalPage, ProposalQuery, ProposalRef } from "./types.ts";
+import type { Level, Proposal, ProposalAction, ProposalCaller, ProposalDetail, ProposalEffect, ProposalKind, ProposalPage,
+  ProposalQuery, ProposalRef, ProposalState } from "./types.ts";
 
-export type ProposalAction = ProposalDetail["actions"][number];
+export type { ProposalAction };
 export type DecideInput = { action: ProposalAction; version: string; askId?: string; note?: string };
 
 const DAY = 86400_000;
@@ -22,6 +23,17 @@ export const REMIND_DAYS = 2;
 
 const native = (kind: ProposalKind) => kind.store === "proposals";
 const iso = (ms: number) => new Date(ms).toISOString();
+
+/**
+ * Whether the kind can perform the action at all. A kernel-table kind with `commit` does every action
+ * there; otherwise each action is its own method, except that kernel-table records can be rejected and
+ * withdrawn without a domain step.
+ */
+function provides(kind: ProposalKind, action: ProposalAction): boolean {
+  if (native(kind) && kind.commit) return true;
+  if (action === "reject" || action === "withdraw") return native(kind) || !!kind[action];
+  return !!kind[action];
+}
 
 function enabledKind(id: string): ProposalKind {
   const kind = findProposalKind(id);
@@ -118,11 +130,11 @@ function decider(app: App, kind: ProposalKind, p: Proposal, userId: string, ask:
 function actionsFor(app: App, kind: ProposalKind, p: Proposal, userId: string, ask: ProposalAsk | undefined): ProposalAction[] {
   const actions: ProposalAction[] = [];
   if (p.state === "pending" && decider(app, kind, p, userId, ask)) {
-    if (native(kind) ? kind.commit || kind.adopt : kind.adopt) actions.push("adopt");
-    if (native(kind) || kind.reject) actions.push("reject");
+    if (provides(kind, "adopt")) actions.push("adopt");
+    if (provides(kind, "reject")) actions.push("reject");
   }
-  if ((p.state === "pending" || p.state === "draft") && p.origin.userId === userId && (native(kind) || kind.withdraw)) actions.push("withdraw");
-  if (p.state === "applied" && kind.undo && p.undoUntil && Date.parse(p.undoUntil) > Date.now()
+  if ((p.state === "pending" || p.state === "draft") && p.origin.userId === userId && provides(kind, "withdraw")) actions.push("withdraw");
+  if (p.state === "applied" && provides(kind, "undo") && p.undoUntil && Date.parse(p.undoUntil) > Date.now()
     && (!p.decision || decisionMakers(app, p.decision).includes(userId))) actions.push("undo");
   return actions;
 }
@@ -230,33 +242,35 @@ export async function submitDraft(app: App, caller: ProposalCaller, ref: Proposa
 
 const OUTCOME: Record<ProposalAction, string> = { adopt: "已采纳", reject: "没有采纳", withdraw: "已撤回", undo: "已撤销" };
 
+type StateUpdate = Parameters<typeof updateProposalState>[3];
+
+/** The record after an action on a kernel-table kind. Undoing a `commit` kind ends it as withdrawn, decided by whoever undid it. */
+function settledState(action: ProposalAction, caller: ProposalCaller, done: (ProposalEffect & { state?: ProposalState }) | void): StateUpdate {
+  const decided = { by: caller.userId, at: new Date().toISOString() };
+  if (action === "adopt") return { state: "applied", decided, expiresAt: null, resultRefs: done?.resultRefs ?? [], undoUntil: done?.undoUntil ?? null };
+  if (action === "undo") return { state: done?.state ?? "withdrawn", decided, resultRefs: done?.resultRefs ?? [], undoUntil: null };
+  return { state: action === "reject" ? "rejected" : "withdrawn", expiresAt: null, ...(action === "reject" && { decided }) };
+}
+
 /** The domain write and the state change. Callers have already checked version, state and authority. */
 async function execute(app: App, kind: ProposalKind, p: Proposal, caller: ProposalCaller, action: ProposalAction, note: string): Promise<Proposal> {
-  const own = action === "reject" ? kind.reject : kind[action];
-  // Kernel-table records can be rejected and withdrawn without a domain step; adopting and undoing always need one.
-  if (!own && (!native(kind) || action === "undo" || (action === "adopt" && !kind.commit)))
-    throw new HttpError(409, `「${kind.label}」不支持这个动作`);
+  if (!provides(kind, action)) throw new HttpError(409, `「${kind.label}」不支持这个动作`);
   if (action === "adopt") await kind.validate(app, p, caller);
   let result: Proposal;
+  const settle = (update: StateUpdate) =>
+    ({ ...p, ...update, nativeState: update.state, version: updateProposalState(app.db, p.ref, p.version, update) });
   if (!native(kind)) {
     if (action === "reject") result = await kind.reject!(app, p, caller, note);
     else result = await kind[action]!(app, p, caller);
+  } else if (kind.commit) {
+    // Database results: the domain write and the compare-and-swap commit or roll back together.
+    result = tx(app.db, () => settle(settledState(action, caller, kind.commit!(app, p, caller, action, note))));
   } else {
-    const decided = { by: caller.userId, at: new Date().toISOString() };
-    const settle = (update: Parameters<typeof updateProposalState>[3]) =>
-      ({ ...p, ...update, nativeState: update.state, version: updateProposalState(app.db, p.ref, p.version, update) });
-    if (action === "adopt" && kind.commit) {
-      result = tx(app.db, () => settle({ state: "applied", decided, expiresAt: null, ...kind.commit!(app, p, caller) }));
-    } else {
-      const done = action === "reject" ? await kind.reject?.(app, p, caller, note) : await kind[action]?.(app, p, caller);
-      const update = action === "adopt" ? { state: "applied" as const, decided, expiresAt: null, resultRefs: done!.resultRefs, undoUntil: done!.undoUntil }
-        : action === "undo" ? { state: done!.state, decided, resultRefs: done!.resultRefs, undoUntil: null }
-        : { state: action === "reject" ? "rejected" as const : "withdrawn" as const, expiresAt: null, ...(action === "reject" && { decided }) };
-      try { result = settle(update); } catch (error) {
-        // A file-backed result is not atomic with the record: say what was written so it can be reconciled by hand.
-        if (error instanceof ProposalConflictError && done) throw new HttpError(409, `改动已写入（${done.resultRefs.join("、") || "无成果引用"}），但提议在这期间变了，状态没有更新：请核对成果后再处理`);
-        throw error;
-      }
+    const done = action === "reject" ? await kind.reject?.(app, p, caller, note) : await kind[action]?.(app, p, caller);
+    try { result = settle(settledState(action, caller, done)); } catch (error) {
+      // A file-backed result is not atomic with the record: say what was written so it can be reconciled by hand.
+      if (error instanceof ProposalConflictError && done) throw new HttpError(409, `改动已写入（${done.resultRefs.join("、") || "无成果引用"}），但提议在这期间变了，状态没有更新：请核对成果后再处理`);
+      throw error;
     }
   }
   forgetReminder(app, p.ref);
