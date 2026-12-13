@@ -262,7 +262,7 @@ export function registerProbeProposalChannel(module: string, channel: ProbePropo
 export function proposalAskInput(proposal: Proposal, from: { runId: string | null; conversationId?: string | null }, userId: string, deliverTo?: ChatAddress) {
   return { userId, runId: from.runId, conversationId: from.conversationId ?? null,
     question: `要保存预查「${proposal.name}」吗？`, options: [{ label: "保存" }, { label: "不要", style: "default" as const }], allowText: false,
-    ui: { head: { title: `要保存预查「${proposal.name}」吗？` }, body: `${proposal.description}\n\n${proposal.why}\n\n${proposal.runtime} · 最长 ${proposal.timeout_sec ?? 20} 秒\n\n${proposal.code}` },
+    ui: { head: { title: `要保存预查「${proposal.name}」吗？` }, body: `${proposal.description}\n\n${proposal.why}\n\n${proposal.runtime} · 最长 ${proposal.timeout_sec ?? 20} 秒\n\n\`\`\`${proposal.runtime === "node" ? "js" : proposal.runtime}\n${proposal.code.replace(/```/g, "ʼʼʼ")}\n\`\`\`` },
     context: { handler: "probe-proposal", notificationOnly: true, proposal, ...(deliverTo ? { deliverTo } : {}) } };
 }
 

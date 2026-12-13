@@ -148,7 +148,7 @@ export function scriptAskInput(app: App, runId: string, userId: string, deliverT
   const r = getRun(app, runId);
   const input = r.input as unknown as ScriptInput;
   return { userId, runId, conversationId: null, kind: "approval" as const, question: "要执行这段脚本吗？", allowText: false,
-    ui: { head: { title: `规则「${input.ruleName}」的脚本` }, body: `${scriptTrigger(input)}\n\n${input.runtime} · 最长 ${input.timeoutSec} 秒\n\n${input.code}` },
+    ui: { head: { title: `规则「${input.ruleName}」的脚本` }, body: `${scriptTrigger(input)}\n\n${input.runtime} · 最长 ${input.timeoutSec} 秒\n\n\`\`\`${input.runtime === "node" ? "js" : input.runtime}\n${input.code.replace(/```/g, "ʼʼʼ")}\n\`\`\`` },
     context: { handler: "rule-script", notificationOnly: true, scriptRunId: runId, scriptInput: input, scriptTrigger: scriptTrigger(input), ...(deliverTo ? { deliverTo } : {}) } };
 }
 

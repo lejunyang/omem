@@ -92,8 +92,9 @@ export const probeLegacyCard: LegacyCard = {
     if (typeof row.payload.askId === "string") return { existing: row.payload.askId };
     const parsed = proposalSchema.safeParse(row.payload.proposal);
     if (!parsed.success) return null;
+    const recipient = getInteraction(app, row.id)!.allowed[0];
     return { create: proposalAskInput(parsed.data, { runId: row.runId, conversationId: row.conversationId }, row.allowedUsers[0],
-      { channel: row.bot && row.bot !== "main" ? `lark:${row.bot}` : "lark", chatId: row.chatId ?? row.allowedUsers[0], kind: row.chatId ? "group" : "p2p" }) };
+      { channel: row.bot && row.bot !== "main" ? `lark:${row.bot}` : "lark", chatId: row.chatId ?? recipient, kind: row.chatId ? "group" : "p2p" }) };
   },
   click(_row, action) {
     return { name: (action.value as { action?: string } | undefined)?.action === "save" ? "opt_0" : "opt_1" };

@@ -68,6 +68,7 @@ it.each<Kind>(["rule-script", "probe-proposal"])("%s 两次真实模块启动只
   await start(); await start();
   expect(askIds(card.id)).toHaveLength(1);
   expect(getInteraction(app, card.id)).toMatchObject({ id: before.id, messageId: before.messageId, purpose: "ask", allowed: before.allowed, status: "open", payload: { ...before.payload, askId: askIds(card.id)[0], legacyPurpose: kind } });
+  if (kind === "probe-proposal") expect(JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", askIds(card.id)[0])!.context).deliverTo).toEqual({ channel: "lark", chatId: "ou_owner", kind: "p2p" });
   expect(requests).toEqual([]);
 });
 it.each([ ["rule-script", "approve"], ["rule-script", "decline"], ["probe-proposal", "save"], ["probe-proposal", "drop"] ] as const)("%s 的旧按钮 %s 同样生效，权限和结果不变", async (kind, act) => {
