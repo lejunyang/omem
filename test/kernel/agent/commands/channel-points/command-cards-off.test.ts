@@ -1,0 +1,60 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { testApp } from "../../../../helpers.ts";
+import { all, run } from "../../../../../src/core/db.ts";
+import { answerAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
+import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import { commandGate, decideCommandCard, expireCommandAsks } from "../../../../../src/kernel/agent/commands/command-gate.ts";
+import { commandApprovals } from "../../../../../src/kernel/agent/commands/channel-points.ts";
+import { syncModules } from "../../../../../src/kernel/modules/host.ts";
+import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+
+/**
+ * With the Feishu module off nobody draws the command rules' cards (hooks/command-cards.ts is not counted): the
+ * approval is still an ask the web lists and answers, and the command runs once it is approved.
+ */
+let app: ReturnType<typeof testApp>;
+const sent: unknown[] = [];
+beforeEach(() => {
+  app = testApp();
+  app.config.lark.enabled = true;
+  app.config.lark.ownerOpenId = "ou_owner";
+  app.config.modules.disabled = ["lark"];
+  syncModules(app.config);
+  sent.length = 0;
+  setLarkClient({ im: { message: { create: async (a: unknown) => (sent.push(a), { code: 0, data: { message_id: "om_x" } }), patch: async (a: unknown) => (sent.push(a), { code: 0 }) } } } as never);
+  app.config.security.operationRules = [{ id: "deploy", revision: 1, enabled: true, title: "发布前要批准", action: "approve",
+    match: { kind: "command", executable: "acmectl" }, approval: { approver: "owner", waitSeconds: 1 } }];
+});
+afterEach(() => { vi.restoreAllMocks(); setLarkClient(null); syncModules({}); app.db.close(); });
+
+it("飞书模块关着：命令审批的提问照样建、网页上能批、批完命令照样执行，不发飞书消息", async () => {
+  expect(commandApprovals()).toBeUndefined();
+  const runId = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "示例任务", input: {} }).id;
+  run(app.db, "update runs set status='running' where id=?", runId);
+  const ctx = { app, runId, userId: "owner", commandHomeUser: "owner", actor: "agent" as const, commandTurn: "turn-1", spaces: [], tools: null, spaceId: "personal" };
+  const call = () => commandGate(app, ctx, { command: "acmectl", args: ["deploy"], cwd: "/srv/project-a" });
+  const first = await call();
+  expect(first).toMatchObject({ decision: "pending" });
+  const ask = getAsk(app, first.askId!);
+  expect(ask).toMatchObject({ status: "pending", userId: "owner", kind: "approval" });
+  expect(ask.question).toContain("Agent 要执行受保护的命令");
+  await vi.waitFor(() => expect(all<{ title: string }>(app.db, "select title from notifications").map((n) => n.title)).toContain("有操作等你批准"));
+  await answerAsk(app, ask.id, { by: "owner", approved: true, choice: 0 });
+  expect(getAsk(app, ask.id).status).toBe("answered");
+  expect((await call()).decision).toBe("allow");
+  expect(sent).toEqual([]);
+  expect(all(app.db, "select id from card_interactions")).toEqual([]);
+});
+
+it("飞书模块关着：过期和卡片上的决定不抛新的异常，只是没有卡可改", async () => {
+  const runId = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "示例任务", input: {} }).id;
+  run(app.db, "update runs set status='running' where id=?", runId);
+  const ctx = { app, runId, userId: "owner", commandHomeUser: "owner", actor: "agent" as const, commandTurn: "turn-1", spaces: [], tools: null, spaceId: "personal" };
+  const a = await commandGate(app, ctx, { command: "acmectl", args: ["deploy", "a"], cwd: "/srv/project-a" });
+  const b = await commandGate(app, ctx, { command: "acmectl", args: ["deploy", "b"], cwd: "/srv/project-a" });
+  await expect(decideCommandCard(app, { askId: a.askId }, false, "owner")).resolves.toMatchObject({ runId, state: { kind: "declined" } });
+  run(app.db, "update asks set context=json_set(context,'$.expiresAt',?) where id=?", "2000-01-01T00:00:00.000Z", b.askId!);
+  await expect(expireCommandAsks(app)).resolves.toBe(1);
+  expect(getAsk(app, b.askId!).status).toBe("cancelled");
+  expect(sent).toEqual([]);
+});

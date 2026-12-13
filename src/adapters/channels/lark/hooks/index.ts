@@ -3,6 +3,7 @@ import "./rules-actions.ts";
 import "./rules-cards.ts";
 import "./rules-context.ts";
 import "./commands.ts";
+import "./command-cards.ts";
 import "./sessions.ts";
 import "./intake-chats.ts";
 import "./intake-meetings.ts";
