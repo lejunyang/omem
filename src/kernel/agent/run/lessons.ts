@@ -58,6 +58,11 @@ const lessonLines = (rows: Lesson[]) => {
 /** The preferences and experience a run is told, and which memories those are (passive recall and the recall accounting leave them out or count them). */
 export type LessonSet = { text: string; ids: string[]; recallNote?: string };
 
+/** Join the precomputed lessons and the folder hint, using the run's actual recall capability. */
+export function formatLessons(told: LessonSet, canRecall: boolean): string {
+  return [told.text, canRecall && told.recallNote].filter(Boolean).join("\n\n");
+}
+
 /** Preferences a conversation carries whatever it turns out to be about. */
 const STANDING_PREFS = 60;
 /**
@@ -153,7 +158,7 @@ export async function lessonIdsForTask(app: App, input: LessonInput) {
 
 export async function lessonsForTask(app: App, input: LessonInput) {
   const told = await lessonsOfTask(app, input);
-  return [told.text, told.recallNote].filter(Boolean).join("\n\n");
+  return formatLessons(told, true);
 }
 
 /**

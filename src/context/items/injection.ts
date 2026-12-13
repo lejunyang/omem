@@ -1,0 +1,29 @@
+import { sha256, truncate } from "../../core/util.ts";
+import type { InjectionInput } from "../../kernel/modules/context-types.ts";
+import { registerContextInjection, registerContextPredicate } from "../../kernel/modules/context-registry.ts";
+
+export type FocusSection = { name: string; text: string; budget: number };
+export type FocusParts = { title: string; detail: string; sections: readonly FocusSection[] };
+/** personalTurn/focus 的选择在会话入口完成，不把关注对象或取数回调交给组合。 */
+export type ItemsFocusTurnInput = InjectionInput<"turn"> & FocusParts;
+
+export function composeFocus(input: FocusParts, maxChars: number) {
+  const parts = [{ name: "标题", text: input.title }];
+  let remaining = maxChars - input.title.length - input.detail.length - 1;
+  for (const section of input.sections) {
+    if (!section.text || remaining < 12) continue;
+    const text = truncate(section.text, Math.min(remaining - 1, section.budget));
+    parts.push({ name: section.name, text });
+    remaining -= text.length + 1;
+  }
+  parts.push({ name: "详情", text: input.detail });
+  const text = parts.map(p => p.text).join("\n");
+  return { text, hash: sha256(text), blocks: parts.map(p => ({ name: p.name, chars: p.text.length })) };
+}
+
+export function registerItemsFocusInjection(): void {
+  registerContextPredicate<"turn", ItemsFocusTurnInput>("items", "items.focus", "turn", "ItemsFocusTurnInput", input => !!input.title);
+  registerContextInjection<"turn", ItemsFocusTurnInput>("items", "items.focus", "turn", "ItemsFocusTurnInput", {
+    mode: "sync", render: input => composeFocus(input, input.app.config.sessions.turnContextChars).text,
+  });
+}

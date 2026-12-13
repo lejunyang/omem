@@ -1,5 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { currentBot } from "../bot-context.ts";
+import { registerChannel } from "../../../../kernel/channels/registry.ts";
+import { larkChannelInstance } from "../channel/instance.ts";
 import { one, run } from "../../../../core/db.ts";
 import { OWNER, resolveIdentity, userName } from "../../../../core/users.ts";
 import { findAgentSpec } from "../../../../kernel/agent/prompt/specs.ts";
@@ -29,6 +31,9 @@ import { isApp, mentionIds, type LarkMessage } from "../messages/lark-messages.t
 export type LarkBot = App["config"]["lark"]["bots"][number];
 /** "main" is the main bot; anything else one of lark.bots. */
 export type BotRef = "main" | string;
+
+/** Register main and extra bots alike; the caller owns the returned lifecycle undo. */
+export const registerLarkChannel = (app: App, bot: BotRef) => registerChannel(app, larkChannelInstance(app, bot));
 
 export type Turn = { chatId: string; topicId?: string; replyTo: string; text: string; from: BotRef };
 const relays = new Map<BotRef, (t: Turn) => Promise<void>>();

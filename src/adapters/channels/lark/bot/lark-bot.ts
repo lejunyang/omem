@@ -28,7 +28,7 @@ import { handleCardAction } from "./lark-actions.ts";
 import { larkBotInfo, larkOwnerOpenId, onLarkSent, openLarkTopic, postedByOmem, reactLark, sendLark, setLarkBotClient, unreactLark } from "../messages/lark-send.ts";
 import {
   bindAnswerer, botChannel, botRoster, chatContext, contextLines, keepsRecords, larkUser, learnPeerIds, personSpoke, registerRelay, relayMentions, renderBotMentions,
-  rosterNote, topicIsolated, type BotRef,
+  rosterNote, topicIsolated, registerLarkChannel, type BotRef,
 } from "./lark-bots.ts";
 import { chatRecordSpace, readChatHistory } from "./lark-bot-history.ts";
 import { larkAppSecret } from "../lark-setup.ts";
@@ -65,7 +65,13 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   if (!appId || !appSecret)
     throw new Error(extra ? `没有 ${appId} 的 App Secret：运行 omem setup → 渠道 → 飞书 → 添加机器人` : "还没有绑定飞书机器人：运行 omem setup → 渠道 → 飞书机器人（扫码创建或授权已有应用）");
   const client = new lark.Client({ appId, appSecret, domain: lark.Domain.Feishu, logger: sdkLogger });
-  const handlers = await setupLarkBot(app, ref, client);
+  // Before setupLarkBot: registering an instance also registers the registry's generic thread sender for this
+  // channel, and the bot's own (bot/replies.ts: citations, ask cards, the Feishu message id, the fallback to the
+  // private chat) must be the one left standing. Until the instance takes that over, the order keeps it.
+  const unregisterChannel = registerLarkChannel(app, ref);
+  let handlers: Awaited<ReturnType<typeof setupLarkBot>>;
+  try { handlers = await setupLarkBot(app, ref, client); }
+  catch (e) { unregisterChannel(); throw e; }
   const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
     "im.chat.member.user.added_v1": (d: unknown) => handlers.memberAdded(d),
     "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),
@@ -91,8 +97,10 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
     onReconnecting: () => { recordIncident(app, { area: "channel", code: "ws-disconnected", severity: "warn", message: `${name}的长连接断开，正在重连`, fingerprint: ref }); droppedAt ||= Date.now(); console.warn(`[omem] ${name}的长连接断开，正在重连`); },
     onReconnected: () => { recordIncident(app, { area: "channel", code: "ws-reconnected", severity: "info", message: `${name}的长连接已重连`, fingerprint: ref, detail: { downtimeMs: droppedAt ? Date.now() - droppedAt : 0 } }); console.warn(`[omem] ${name}的长连接已重连${droppedAt ? `（断开 ${Math.round((Date.now() - droppedAt) / 1000)} 秒）` : ""}`); droppedAt = 0; },
     onError: (e: Error) => { recordIncident(app, { area: "channel", code: "ws-error", severity: "error", message: e.message, fingerprint: ref }); console.warn(`[omem] ${name}的长连接出错：${e.message}`); } });
-  await ws.start({ eventDispatcher: dispatcher });
+  try { await ws.start({ eventDispatcher: dispatcher }); }
+  catch (e) { unregisterChannel(); handlers.stop(); throw e; }
   console.log(extra ? `[omem] 飞书机器人 ${ref}（${larkBotInfo(ref)?.name ?? appId}）已连接，回答者：${extra.agent}` : "[omem] 飞书机器人已连接");
+  return { stop: () => { ws.close({ force: true }); unregisterChannel(); handlers.stop(); } };
 }
 
 /** Everything a bot does with what it receives, given its client (tests pass a fake one). */
@@ -748,6 +756,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     },
     /** The handling of the last message (tests wait for it). */
     settled: () => processing,
+    stop: () => { setLarkBotClient(ref, null); },
   };
 }
 

@@ -1,10 +1,10 @@
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
-import { localStamp, sha256, truncate } from "../../../core/util.ts";
-import { playbookPath } from "../../../loops/intake/listen-cases.ts";
-import { changeOf, describeChange, listMetrics } from "../../../context/metrics/metrics.ts";
-import { descendantIds } from "../../../context/items/tree.ts";
+import { localStamp, truncate } from "../../../core/util.ts";
+import { playbookPath, renderCasesFocus } from "../../../loops/intake/listen-cases.ts";
+import { changeOf, describeChange, listMetrics, METRICS_FOCUS_BUDGET, renderMetricsFocus } from "../../../context/metrics/metrics.ts";
+import { composeFocus, descendantIds, type FocusSection } from "../../../context/items/tree.ts";
 import type { itemFocus } from "./turn-context.ts";
 
 type Focus = ReturnType<typeof itemFocus>;
@@ -42,13 +42,9 @@ export function focusBlock(app: App, focus: Focus, userId: string) {
   const date = (at: string) => localStamp(at, app.config.timezone).slice(0, 10);
   const head = "# 这一轮在说的事";
   const tail = `要更多就 read_item(${item.id})。${line ? "这一轮新建的相关事项、变化默认挂在这条线下。" : ""}`;
-  const parts = [{ name: "标题", text: head }];
-  let remaining = app.config.sessions.turnContextChars - head.length - tail.length - 1;
+  const sections: FocusSection[] = [];
   const block = (name: string, lines: string[], budget: number) => {
-    if (!lines.length || remaining < 12) return;
-    const text = truncate(lines.join("\n"), Math.min(remaining - 1, budget));
-    parts.push({ name, text });
-    remaining -= text.length + 1;
+    if (lines.length) sections.push({ name, text: lines.join("\n"), budget });
   };
   const spaces = accessibleSpaces(app, userId);
   if (line) {
@@ -77,15 +73,15 @@ export function focusBlock(app: App, focus: Focus, userId: string) {
       return `${asked ? label : `${label}（${state}）`} · ${date(c.at)} [${kinds[c.type] ?? c.type}] ${compact(c.summary, 65)}`;
     }), asked ? 260 : 400);
   }
-  block("指标", flaggedOnLine(app, ids, spaces).map(s => `越过门槛 · ${compact(s, 70)}`), 235);
+  sections.push({ name: "指标", text: renderMetricsFocus({ flagged: flaggedOnLine(app, ids, spaces) }), budget: METRICS_FOCUS_BUDGET });
   // What the person already said yes or no to on this line (items/choices.ts): not proposed again.
   block("取舍", (context.choices ?? []).map(c => `本人取舍 · ${compact(c, 80)}`), 260);
   if (listen && (!spaces || (spaces.includes(listen.spaceId ?? item.spaceId)))) {
     const path = playbookPath(listen);
     const file = one<{ id: string }>(app.db, "select id from sources where uri=? and space_id=? and deleted_at is null limit 1", `work/${path}`, listen.spaceId ?? item.spaceId);
-    block("关注", [`关注《${compact(listen.name, 40)}》 ${compact(listen.note || listen.brief?.valid || "", 60)}`.trim(), ...(file ? [`经验文件 ${path}，要细节用 read_file 读，或 read_source(src:${file.id})。`] : [])], 200);
+    block("关注", [renderCasesFocus({ context: {
+      name: listen.name, note: listen.note ?? "", valid: listen.brief?.valid ?? "", path, sourceId: file?.id ?? null,
+    } })], 200);
   }
-  parts.push({ name: "详情", text: tail });
-  const text = parts.map(p => p.text).join("\n");
-  return { text, hash: sha256(text), blocks: parts.map(p => ({ name: p.name, chars: p.text.length })) };
+  return composeFocus({ title: head, detail: tail, sections }, app.config.sessions.turnContextChars);
 }
