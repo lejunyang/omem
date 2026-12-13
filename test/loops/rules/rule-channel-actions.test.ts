@@ -13,7 +13,9 @@ import * as forwardGroups from "../../../src/adapters/channels/lark/identity/for
 import * as watching from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
 import { runActions } from "../../../src/loops/rules/actions.ts";
 import { targetChat } from "../../../src/loops/rules/forward.ts";
-import { ruleAction } from "../../../src/loops/rules/channel-points.ts";
+import { permissionCheck, ruleAction } from "../../../src/loops/rules/channel-points.ts";
+import { permissionText, rulePermissions } from "../../../src/loops/rules/permissions.ts";
+import { larkRulePermissions } from "../../../src/adapters/channels/lark/identity/rule-permissions.ts";
 import { actionSchema, type Rule, type RuleAction, type RuleEvent } from "../../../src/loops/rules/types.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -159,4 +161,31 @@ it("飞书模块关着时 forward 没有处理者：和没配飞书一样记失�
   await expect(targetChat(app, "有人找你", { chatId: "oc_duty", name: "值班群", kind: "group" })).rejects.toThrow("没有配置飞书机器人");
   expect(cli).toEqual([]);
   expect(sent).toEqual([]);
+});
+
+const meetingRule = {
+  trigger: { event: "meeting", once: "event", waitMinutes: 0, unless: [], meetingFrom: "both" },
+  actions: [actionSchema.parse({ type: "meeting-bot", bots: ["main"], confirm: false, record: false, spec: "", leaveWithOwner: false, answer: true })],
+  enabled: true,
+} as never;
+
+it("权限检查经飞书登记的 permissionChecks：报告和直接调用飞书的检查相同", async () => {
+  setLarkCliForTests(async (args) => (args[0] === "auth" && args[1] === "scopes" ? { userScopes: [] } : { data: {} }));
+  const check = vi.spyOn(permissionCheck("lark")!, "check");
+  const direct = await larkRulePermissions(app, meetingRule);
+  const report = await rulePermissions(app, meetingRule);
+  expect(report).toEqual(direct);
+  expect(report.issues.length + report.notes.length).toBeGreaterThan(0);
+  expect(check).toHaveBeenCalledOnce();
+  expect(check.mock.calls[0][1]).toEqual({ userId: "owner", loginUserId: "owner", decisionUserId: "owner" });
+});
+
+it("飞书模块关着时没有权限检查：返回空报告，不调 lark-cli", async () => {
+  const cli = vi.fn();
+  setLarkCliForTests(cli);
+  syncModules({ modules: { disabled: ["lark"] } });
+  const report = await rulePermissions(app, meetingRule);
+  expect(report).toEqual({ issues: [], notes: [], ok: [] });
+  expect(permissionText(report)).toBe("权限检查：需要的权限都在");
+  expect(cli).not.toHaveBeenCalled();
 });

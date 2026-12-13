@@ -1,9 +1,10 @@
 import type { App } from "../../../../core/app.ts";
-import { registerRuleAction, type RuleChannelIdentity } from "../../../../loops/rules/channel-points.ts";
+import { registerPermissionCheck, registerRuleAction, type RuleChannelIdentity } from "../../../../loops/rules/channel-points.ts";
 import { requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { asLarkUser } from "../auth/lark-user.ts";
 import { forwardGroup } from "../identity/forward-group.ts";
 import { inviteOwnBot } from "../identity/lark-invite.ts";
+import { larkRulePermissions } from "../identity/rule-permissions.ts";
 import { captureChatNow } from "../lark-personal.ts";
 import { watchChat } from "../messages/lark-watch.ts";
 
@@ -36,6 +37,14 @@ registerRuleAction("lark", {
 registerRuleAction("lark", {
   id: "lark", label: "飞书", type: "forward",
   execute: (app, identity, label, target, person) => asRuleAccount(app, identity, () => forwardGroup(app, label, target, person)),
+});
+
+// Reads Feishu as whoever calls now, as before the move: the rules page with lark-cli's own login,
+// save_rule with its tool call's identity (a member's own run reads with the member's connection).
+// Switching to `identity.loginUserId` here would hand a member the owner's scopes and login link.
+registerPermissionCheck("lark", {
+  id: "lark", label: "飞书",
+  check: (app, _identity, rule) => larkRulePermissions(app, rule),
 });
 
 registerRuleAction("lark", {
