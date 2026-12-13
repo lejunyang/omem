@@ -13,6 +13,8 @@ import { pendingView } from "../../../../../src/context/items/pending.ts";
 import { renderers } from "../../../../../src/adapters/channels/lark/cards/renderers/intake-meetings.ts";
 import { intakeCards } from "../../../../../src/loops/intake/listen-meetings.ts";
 import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts";
+// startLark loads this in a detached task; settle its module loading before testing repeated starts.
+import "../../../../../src/adapters/channels/lark/docs/lark-knowledge.ts";
 
 const purposes = ["listen-meeting", "meeting-answer", "watch-brief", "watch-draft", "watch-promote"] as const;
 const at = "2026-12-13T11:04:45.232Z";
@@ -115,6 +117,12 @@ describe("会议和试运行旧卡", () => {
     expect(getInteraction(t.app, id)).toEqual(before);
     expect(all(t.app.db, "select id from asks")).toEqual([]);
     expect(t.requests).toEqual([]);
+    expect((await t.click(id, actionOf(purpose), "ou_other")).toast.type).toBe("error");
+    expect((await t.click(id, actionOf(purpose))).toast.type).toBe("success");
+    expect(getInteraction(t.app, id)!.purpose).toBe(purpose);
+    const after = effects(t);
+    expect((await t.click(id, actionOf(purpose))).toast.content).toBe("已经处理过了");
+    expect(effects(t)).toEqual(after);
   });
 
   it.each(purposes)("%s 换绑后关闭飞书，回答保留待答且无效果；重开只处理一次", async purpose => {
