@@ -3,7 +3,7 @@ import { cancelBoard, maintainBoards, settleBoardRun } from "../../../context/wo
 import { releaseRun } from "../backends/capacity.ts";
 import { finishCodeAssistantTurn, trySettleCodeChain } from "../../../loops/coding/tasks/code-chain.ts";
 import { timed } from "../../base/diagnostics/loop-monitor.ts";
-import { backupOnly } from "../../base/node-mode.ts";
+import { BACKUP_RUNS, backupOnly } from "../../base/node-mode.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../../../core/app.ts";
 import { enqueuePluginEvent } from "../../modules/plugins/hooks/event-store.ts";
@@ -214,7 +214,7 @@ const classOf = (r: { kind: string; input: string }): Cls => (rowAnswer(r) ? "in
  */
 const INTERACTIVE_TOTAL_PEOPLE = 3;
 const limitOf = (app: App, cls: Cls) => (cls === "interactive" ? app.config.interactiveConcurrency * INTERACTIVE_TOTAL_PEOPLE : cls === "bulk" ? bulkSlots(app) : app.config.concurrency);
-function inList(s: Set<string>) { return [...s].map((k) => `'${k}'`).join(","); }
+function inList(s: ReadonlySet<string>) { return [...s].map((k) => `'${k}'`).join(","); }
 // Older child runs may only carry a parent. Resolve them the same way as their handler.
 const personOf = (app: App, row: Pick<Row, "id" | "user_id">) => row.user_id ?? runUser(app, row.id);
 const runningFor = (app: App, userId: string) => all<Pick<Row, "id" | "user_id">>(app.db,
@@ -351,6 +351,7 @@ export function queueReason(app: App, r: Run): string | null {
     if (busy || older) return `等同一会话里前面的运行${busy ? `（${busy.id} 进行中）` : ""}${older ? `，前面还有 ${older} 个` : ""}`;
   }
   const cls = classOf(row);
+  if (backupOnly(app) && cls !== "interactive" && !BACKUP_RUNS.has(row.kind)) return "这台只做备份：后台运行不开始，用途改回完整后接着跑";
   if (cls === "interactive") {
     const user = personOf(app, row), mine = runningFor(app, user), each = app.config.interactiveConcurrency;
     if (mine >= each) return `等${userName(app, user)}自己的对话空位：每人同时最多 ${each} 个，正在运行 ${mine} 个`;
@@ -390,8 +391,9 @@ function claimRun(app: App, row: Row, person: string) {
 }
 
 function nextRunnable(app: App): Row | undefined {
-  // A backup-only instance (core/node-mode.ts) runs only what someone starts; background and bulk runs wait in the queue.
-  const open = ((backupOnly(app) ? ["interactive"] : ["interactive", "background", "bulk"]) as Cls[]).filter((c) => active[c] < limitOf(app, c));
+  // A backup-only instance (base/node-mode.ts) runs what someone starts and the trials another device sent; its other background and bulk runs wait in the queue.
+  const backup = backupOnly(app);
+  const open = ((backup ? ["interactive", "background"] : ["interactive", "background", "bulk"]) as Cls[]).filter((c) => active[c] < limitOf(app, c));
   if (!open.length) return;
   const candidates = all<Row>(
     app.db,
@@ -400,7 +402,7 @@ function nextRunnable(app: App): Row | undefined {
          or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?
          or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))
        and ${boardSlot}
-       and (${open.map((c) => `(${classSql(c, "q.")})`).join(" or ")})
+       and (${open.map((c) => `(${classSql(c, "q.")}${backup && c === "background" ? ` and q.kind in (${inList(BACKUP_RUNS)})` : ""})`).join(" or ")})
        and (not ${answerSql("q.")} or q.user_id is null or q.user_id not in (select value from json_each(?)))
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'
