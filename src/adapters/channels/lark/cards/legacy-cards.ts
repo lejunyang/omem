@@ -13,7 +13,7 @@ import { getInteraction, type Interaction } from "../messages/lark-send.ts";
  */
 
 export type LegacyRow = Pick<Interaction, "id" | "messageId" | "chatId" | "conversationId" | "runId" | "purpose" | "payload" | "bot"> & {
-  /** `allowed` as omem users through the bot that posted the card; [] is anyone in the chat today; null when one id has no user. */
+  /** `allowed` as omem users through the bot that posted the card; [] is anyone in the chat today (never rebound); null when one id has no user. */
   allowedUsers: string[] | null;
 };
 
@@ -47,12 +47,8 @@ export function legacyRow(app: App, inter: Interaction): LegacyRow {
   return { id, messageId, chatId, conversationId, runId, purpose, payload, bot, allowedUsers: users.some((u) => !u) ? null : [...new Set(users as string[])] };
 }
 
-/**
- * Whether the question's answerers are the card's clickers. An empty `allowed` (anyone in the chat) can
- * only be narrowed by a question; otherwise both lists must be the same people.
- */
+/** Whether the question's answerers are exactly the card's clickers. */
 function sameAnswerers(ask: Ask, users: string[]) {
-  if (!users.length) return true;
   const answerers = new Set(ask.answerers ?? [ask.userId]);
   return answerers.size === users.length && users.every((u) => answerers.has(u));
 }
@@ -110,6 +106,8 @@ function rebind(app: App, id: string, index: LegacyIndex): string {
   if (!inter || !card) throw new Kept("记录已经变化");
   const row = legacyRow(app, inter);
   if (!row.allowedUsers) throw new Kept("allowed 里有人对不上 omem 用户");
+  // Anyone in the chat may click it today, and a question always has a list of answerers.
+  if (!row.allowedUsers.length) throw new Kept("allowed 为空（群里谁都能点），提问没有不限人的回答名单");
   const found = index.byCard.get(id)?.[0];
   let ask: Ask;
   if (found) {
