@@ -4,7 +4,7 @@ import { HttpError } from "../../core/util.ts";
 import { OPTION_LABEL_MAX, answerAsk, createAsk, getAsk } from "../../kernel/asks/asks.ts";
 import { routeCodeQuestion } from "../coding/code-questions.ts";
 import { getLongTask, longTaskInThread, type LongTask } from "./long-tasks.ts";
-import { fieldsText } from "../../kernel/asks/ui-blocks.ts";
+import { OPTION_LABEL_MAX, fieldsText } from "../../kernel/asks/ui-blocks.ts";
 import { createRun, runUser } from "../../kernel/agent/run/runs.ts";
 import { followCodePlan } from "../coding/code-auto-follow.ts";
 import { autoFollowFor } from "./auto-follow.ts";

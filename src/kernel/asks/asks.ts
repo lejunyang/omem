@@ -4,7 +4,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
 import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy, type AskAddress } from "./recipients.ts";
-import { fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
+import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../../context/items/choices.ts";
 import { stageCardUi } from "../../loops/flows/stages/card.ts";
 import { askActions, askHandlers, disabledAskModule } from "./handlers.ts";

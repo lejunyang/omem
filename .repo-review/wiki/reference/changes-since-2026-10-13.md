@@ -9,7 +9,7 @@ updated: 2026-12-13
 
 卡片的选项只留前 40 个字。方向的目标比这长、第 40 个字又正好是空格时，存下来的选项以空格结尾，跟进写回的文字去掉首尾空格后对不上，宿主一直回“请按研究关卡的原选项回答”，这一轮停在“定方向”。
 
-- **截断后不留结尾空格**：新建的提问选项截到 40 字后去掉尾部空格（`src/kernel/asks/asks.ts` 的 `OPTION_LABEL_MAX`）。
+- **截断后不留结尾空格**：新建的提问选项截到 40 字后去掉尾部空格（`src/kernel/asks/ui-blocks.ts` 的 `OPTION_LABEL_MAX`，`asks.ts` 的 `createAsk` 用它）。
 - **跟进写回时两边都去空格再比**：已经存下来、带结尾空格的选项也能选上。
 - **写回整句也算**：选项被截过时，跟进把提问正文里的整句目标写回来，只要它以唯一一个被截选项开头，就算选了那一项（`src/loops/supervise/supervisor-code.ts` 的 `answerWorkerQuestion`）。
 
