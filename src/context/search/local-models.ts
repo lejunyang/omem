@@ -21,10 +21,10 @@ const COMMON = ["config.json", "tokenizer.json", "tokenizer_config.json", "speci
  * each search process (query vectors, passage vectors, rerank) has its own session: on a 64-core machine
  * that is 32 spinning threads each. Measured with bge-reranker-v2-m3 q8, 20 passages: one at a time,
  * 32 threads 1.0 s and 33 CPU-seconds, 16 threads 1.0 s and 16; three at once, 32 threads 5.5–11.7 s
- * each, 16 threads 1.7 s. Half the logical cores, at most 16, is the same as the default up to 32 cores.
+ * each, 16 threads 1.7 s. Divide the available cores into shares and keep the measured cap of 16.
  */
-export function onnxThreads(set = 0) {
-  return set > 0 ? set : Math.max(1, Math.min(16, Math.floor(availableParallelism() / 2)));
+export function onnxThreads(set = 0, processes = 2) {
+  return set > 0 ? set : Math.max(1, Math.min(16, Math.floor(availableParallelism() / processes)));
 }
 
 /** Hub ids omem can hand to osdk: the same aliases, sources and files as osdk.toml and `omem setup`. */
