@@ -1,7 +1,7 @@
 import { validatePolicy } from "./ai-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../ai/ai-policy-schema.ts";
 import { toolSections } from "./instruction-sections.ts";
-import { mountedSkillsText, skillIndexText } from "./skill-text.ts";
+import { mountedSkillsText, skillIndexText, type SkillIndexEntry, type SkillIndexGroups } from "./skill-text.ts";
 import { cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -542,20 +542,31 @@ export function skillsOutsideScope(app: App, profileSkills: string[] | undefined
  * (skill-suggest.ts), so the groups are named in one line instead of described one by one.
  */
 export function skillIndex(app: App, names?: string[], mounted: string[] = [], outside = skillsOutsideScope(app, names, []), compact = false) {
+  const { entries, groups } = skillIndexEntries(app, mounted, outside);
+  return skillIndexText(entries, groups, names, compact);
+}
+
+/** The directory's entries and the titles of their groups, before formatting (skillIndex; the run entry hands them to skills.index). */
+export function skillIndexEntries(app: App, mounted: readonly string[], outside: ReadonlySet<string>): { entries: SkillIndexEntry[]; groups: SkillIndexGroups } {
   const groups = loadSkillGroups(app, outside);
   const list = listSkills(app, { exclude: outside }).filter((s) => skillUsable(app, s) && skillEnabled(groups, s.name) && !mounted.includes(s.name));
   const entries = list.map((s) => ({ name: s.name, description: s.description, group: groupOf(groups, s.name) }));
-  const titles = Object.fromEntries(entries.filter(s => s.group).map(s => [s.group!, { title: groupTitle(groups, s.group!), description: groups.groups[s.group!]?.description?.trim() || "" }]));
-  return skillIndexText(entries, titles, names, compact);
+  return { entries, groups: Object.fromEntries(entries.filter(s => s.group).map(s => [s.group!, { title: groupTitle(groups, s.group!), description: groups.groups[s.group!]?.description?.trim() || "" }])) };
 }
 
 /** The skills mounted on these spaces, each with the spaces it is for. */
 export function spaceSkillsText(app: App, spaces: { id: string; name: string; settings: Record<string, unknown> }[]): { text: string; names: string[] } {
+  const skills = mountedSkills(app, spaces);
+  return { text: mountedSkillsText(skills), names: skills.map((s) => s.name) };
+}
+
+/** The mounted skills before formatting (spaceSkillsText; the run entry hands them to skills.mounted). */
+export function mountedSkills(app: App, spaces: readonly { name: string; settings: Record<string, unknown> }[]) {
   const by = new Map<string, string[]>();
   for (const sp of spaces) for (const n of spaceSkillNames(sp.settings)) by.set(n, [...(by.get(n) ?? []), sp.name]);
   const groups = loadSkillGroups(app);
-  const skills = listSkills(app).filter((s) => by.has(s.name) && skillUsable(app, s) && skillEnabled(groups, s.name));
-  return { text: mountedSkillsText(skills.map(s => ({ name: s.name, description: s.description, spaces: by.get(s.name)! }))), names: skills.map((s) => s.name) };
+  return listSkills(app).filter((s) => by.has(s.name) && skillUsable(app, s) && skillEnabled(groups, s.name))
+    .map(s => ({ name: s.name, description: s.description, spaces: by.get(s.name)! }));
 }
 
 export function agentIndex(app: App, entries: readonly Pick<AgentSpec, "name" | "description">[] = listAgentSpecs(app)) {
