@@ -46,9 +46,9 @@ afterEach(() => {
   rmSync(app.home, { recursive: true, force: true });
 });
 
-it("已有的三个飞书规则动作随模块关闭消失，重新打开恢复同一处理者", () => {
+it("飞书规则动作随模块关闭消失，重新打开恢复同一处理者", () => {
   const handlers = ruleActions();
-  expect(handlers.map(handler => handler.type)).toEqual(["invite-bot", "capture", "meeting-bot"]);
+  expect(handlers.map(handler => handler.type)).toEqual(["invite-bot", "capture", "meeting-bot", "watch"]);
   for (const handler of handlers) {
     expect(handler).toMatchObject({ id: "lark", label: "飞书" });
     expect(ruleAction("lark", handler.type)).toBe(handler);
