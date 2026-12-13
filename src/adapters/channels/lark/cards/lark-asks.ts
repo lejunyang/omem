@@ -12,6 +12,8 @@ import { resolveCitationsSync } from "../../../../kernel/channels/common.ts";
 import { bindInteraction, buildCard, buttonRows, cardMentions, cardText, closeInteraction, decidedBlocks, decidedColor, getInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, resultSummary, sendEphemeral, sendLark, textWidth, updateLarkCard, type CardBlock, type CardButton, type CardField, type CardSpec, type Target } from "../messages/lark-send.ts";
 import { botOfChannel } from "../bot-context.ts";
 import { getTask } from "../../../../loops/coding/tasks/code-tasks.ts";
+import type { ChatAddress } from "../../../../kernel/channels/contract.ts";
+import { askRenderers, type AskRenderOptions } from "./renderers/index.ts";
 
 /**
  * Asks in Feishu: a card in the conversation's chat or topic (or the person's private chat with
@@ -123,7 +125,11 @@ function header(ask: Ask, title?: string): Pick<CardSpec, "title" | "subtitle" |
  * `mention`: the person who has to answer, in the posting bot's ids; @-ed at the top of a card posted
  * in a group (only while it waits for them). `images`: the uploaded images of its view (`cardImages`).
  */
-export function askCard(app: App, ask: Ask, opts: { mention?: string | null; note?: string; title?: string; images?: Map<string, CardImage> } = {}): Record<string, unknown> {
+export function askCard(app: App, ask: Ask, opts: AskRenderOptions = {}): Record<string, unknown> {
+  const handlerRenderer = ask.handler ? askRenderers.get(ask.handler) : undefined;
+  const purpose = handlerRenderer ? null : one<{ purpose: string | null }>(app.db, "select json_extract(context, '$.purpose') purpose from asks where id = ?", ask.id)?.purpose;
+  const renderer = handlerRenderer ?? (purpose ? askRenderers.get(purpose) : undefined);
+  if (renderer) return renderer(app, ask, opts);
   if (ask.status !== "pending") return answeredCard(app, ask);
   const blocks: CardBlock[] = ask.handler === "credential-confirm" ? [{ markdown: cardText(ask.question) }] : questionBlocks(app, ask);
   // The asking turn's answer, when it only said again what the card says (foldIntoAsk): kept, folded.
@@ -237,6 +243,16 @@ function answeredCard(app: App, ask: Ask): Record<string, unknown> {
 function targetFor(app: App, ask: Ask, ownerOpenId: string | undefined): { target: Target; chatId: string | null; bot: string } | null {
   // A command held by the command rules sends its own card to its approver (agents/command-gate.ts).
   if (ask.handler === "command-gate") return null;
+  const context = one<{ context: string | null }>(app.db, "select context from asks where id = ?", ask.id)?.context;
+  const deliverTo = (JSON.parse(context ?? "{}") as { deliverTo?: ChatAddress }).deliverTo;
+  if (deliverTo) {
+    if (deliverTo.channel !== "lark" && !deliverTo.channel.startsWith("lark:")) return null;
+    const bot = botOfChannel(deliverTo.channel);
+    const replyTo = deliverTo.replyTo ?? (deliverTo.topicId ? one<{ message_id: string }>(app.db,
+      "select message_id from lark_messages where chat_id = ? and thread_id = ? order by create_ms desc limit 1", deliverTo.chatId, deliverTo.topicId)?.message_id : undefined);
+    return { target: { ...(deliverTo.chatId.startsWith("ou_") ? { userId: deliverTo.chatId } : { chatId: deliverTo.chatId }), bot,
+      ...(replyTo ? { replyTo, inThread: !!deliverTo.topicId, conversationId: ask.conversationId } : {}) }, chatId: deliverTo.chatId, bot };
+  }
   // Asked of someone else: their own private chat with the bot, never the asker's chat.
   if (ask.askedBy) {
     const openId = ask.userId === OWNER ? ownerOpenId : larkOpenIdOf(app, ask.userId);
