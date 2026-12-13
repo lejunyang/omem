@@ -1,0 +1,288 @@
+import { setImmediate } from "node:timers/promises";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { testApp } from "../../helpers.ts";
+import { all, one, run } from "../../../src/core/db.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
+import { getAsk } from "../../../src/kernel/asks/asks.ts";
+import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
+import { readProposal } from "../../../src/kernel/proposals/repository.ts";
+import { registerProposalKind } from "../../../src/kernel/proposals/registry.ts";
+import { decideProposal, listVisibleProposals, readProposalDetail, recordDiscovery, submitDraft, submitProposal } from "../../../src/kernel/proposals/service.ts";
+import type { Proposal } from "../../../src/kernel/proposals/types.ts";
+import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
+import { wikiPromotionProposalKind as kind } from "../../../src/context/wiki/proposals/provider.ts";
+import { writePage, readPage, resolveSlug, deletePage, pageContext, replacePageAsks, movePages, confirmPage } from "../../../src/context/wiki/store.ts";
+import { addQuestions, listQuestions } from "../../../src/context/wiki/questions.ts";
+import { pageChecks } from "../../../src/context/wiki/verify.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { remember } from "../../../src/context/memory/store.ts";
+
+registerProposalKind(null, kind);
+const apps: ReturnType<typeof testApp>[] = [];
+beforeEach(async () => { await setImmediate(); });
+afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db.close(); });
+const caller = (userId: string) => ({ userId, runId: null });
+const targetSpace = "project-a";
+const teamBody = "团队评审答复先写结论，再列依据。\n";
+function setup() {
+  const app = testApp(); apps.push(app);
+  for (const [id, name] of [["writer", "小王"], ["lead", "小林"], ["reader", "小陈"], ["other", "小周"]]) createUser(app, { id, name });
+  createSpace(app, { id: targetSpace, name: "项目 A" });
+  createSpace(app, { id: "project-b", name: "项目 B" });
+  addMember(app, targetSpace, "writer", "reader");
+  addMember(app, targetSpace, "lead", "manager");
+  addMember(app, targetSpace, "reader", "reader");
+  addMember(app, "project-b", "other", "manager");
+  const personal = personalSpaceId("writer");
+  const source = writePage(app, personal, "guide/reply", { meta: { title: "个人习惯", kind: "guide", aliases: ["old-reply"],
+    privateNote: "私人写作备注" }, body: "私人行程不公开。答复先写结论，再列依据。私稿只给自己。" }, { actor: "user", runId: "private-run" });
+  addQuestions(app, personal, source.slug, [{ question: "私稿未决问题" }], { source: "writer", runId: "private-run" });
+  const excerptText = "答复先写结论，再列依据。", start = source.body.indexOf(excerptText);
+  const input = { source: `page:${source.id}`, to: { level: "space" as const, spaceId: targetSpace },
+    content: { slug: "guide/reply", meta: { title: "评审答复", kind: "guide" }, body: teamBody,
+      excerpt: { start, end: start + excerptText.length } } };
+  const offer = (content = input.content) => submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content } });
+  return { app, source, personal, input, offer, excerptText };
+}
+const adopt = (app: ReturnType<typeof testApp>, p: Proposal, userId = "lead") =>
+  decideProposal(app, caller(userId), p.ref, { action: "adopt", version: p.version });
+const undo = (app: ReturnType<typeof testApp>, p: Proposal) =>
+  decideProposal(app, caller("lead"), p.ref, { action: "undo", version: p.version });
+const put = (app: ReturnType<typeof testApp>, space: string, slug: string, body: string) =>
+  writePage(app, space, slug, { meta: { title: "参考页", kind: "guide" }, body }, { actor: "user" });
+function context(app: ReturnType<typeof testApp>, userId: string): ToolContext {
+  return { app, userId, runId: null, spaceId: targetSpace, spaces: null, actor: "agent",
+    tools: new Set(["propose_promotion", "list_proposals", "read_proposal", "read_page", "search"]) };
+}
+
+it("只声明个人到空间，目标空间管理者决定，提出者无需目标写权", async () => {
+  const { app, offer } = setup(), p = await offer();
+  expect(kind.promotions).toEqual([{ from: "personal", to: "space" }]);
+  expect(kind.store).toBe("proposals");
+  expect(p.decision).toEqual({ action: "space.manage", spaceId: targetSpace });
+  await expect(adopt(app, p, "writer")).rejects.toMatchObject({ status: 403 });
+  await expect(adopt(app, p, "other")).rejects.toMatchObject({ status: 404 });
+  removeMember(app, targetSpace, "lead");
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 404 });
+});
+
+it("采纳新页保留源正文和 aliases，不复制私有运行、未决问题和复核状态", async () => {
+  const { app, source, personal, offer } = setup();
+  const questions = listQuestions(app, { spaceId: personal, page: source.slug });
+  const p = await offer();
+  expect(resolveSlug(app, targetSpace, source.slug)).toBeNull();
+  const result = await adopt(app, p), target = readPage(app, targetSpace, source.slug);
+  expect(result).toMatchObject({ state: "applied", resultRefs: [`page:${target.id}`] });
+  expect(target.body).toBe(teamBody);
+  expect(target.meta).not.toHaveProperty("aliases");
+  expect(JSON.stringify(target)).not.toMatch(/私人|私稿|private-run/);
+  expect(readPage(app, personal, source.slug)).toEqual(source);
+  expect(resolveSlug(app, personal, "old-reply")).toBe(source.slug);
+  expect(resolveSlug(app, targetSpace, "old-reply")).toBeNull();
+  expect(listQuestions(app, { spaceId: personal, page: source.slug })).toEqual(questions);
+  expect(listQuestions(app, { spaceId: targetSpace, page: source.slug })).toEqual([]);
+  expect(pageChecks(app, targetSpace, source.slug)).toEqual([]);
+  expect(one(app.db, "select actor,run_id from page_writes where space_id=? and slug=?", targetSpace, source.slug)).toEqual({ actor: "user", run_id: null });
+});
+
+it("裸链接映射目标页及目标 aliases，保留锚点和显示文字，引用索引同步", async () => {
+  const { app, offer, input } = setup();
+  put(app, targetSpace, "guide/reference", "团队参考。");
+  movePages(app, targetSpace, [{ from: "guide/reference", to: "guide/current" }]);
+  const p = await offer({ ...input.content, body: "[[guide/reference#步骤|参考]] 与 [参考](wiki:guide/reference#步骤)" });
+  const result = await adopt(app, p);
+  expect(readPage(app, targetSpace, "guide/reply").body).toBe("[[guide/current#步骤|参考]] 与 [参考](wiki:guide/current#步骤)\n");
+  expect(pageContext(app, targetSpace, "guide/reply").missingLinks).toEqual([]);
+  expect(all(app.db, "select to_id from page_links where from_id=?", result.resultRefs[0].slice(5))).toEqual([{ to_id: `${targetSpace}/guide/current` }]);
+});
+
+it("裸链接缺目标须显式标源空间，显式私人或不可读跨空间链接在提交时阻止", async () => {
+  const { app, personal, offer, input } = setup();
+  put(app, personal, "secret", "私人参考。");
+  put(app, "project-b", "reference", "项目 B 参考。");
+  for (const link of ["secret", `${personal}:secret`, "project-b:reference", "project-a:missing"]) {
+    await expect(offer({ ...input.content, body: `[[${link}|参考]]` })).rejects.toMatchObject({ status: 422, message: expect.stringContaining(link) });
+  }
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+});
+
+it("显式跨空间页面对所有目标读者可读时可保留，权限变化后采纳拒绝", async () => {
+  const { app, input, offer } = setup();
+  put(app, "project-b", "reference", "项目 B 参考。");
+  for (const id of ["writer", "lead", "reader"]) addMember(app, "project-b", id, "reader");
+  const p = await offer({ ...input.content, body: "[[project-b:reference#细节|参考]]" });
+  const result = await adopt(app, p);
+  expect(readPage(app, targetSpace, "guide/reply").body).toContain("[[project-b:reference#细节|参考]]");
+  await undo(app, result);
+  const next = await offer({ ...input.content, body: "[[project-b:reference]]" });
+  removeMember(app, "project-b", "reader");
+  await expect(adopt(app, next)).rejects.toMatchObject({ status: 422 });
+  expect(resolveSlug(app, targetSpace, "guide/reply")).toBeNull();
+});
+
+it("团队 pending 只看到确认正文与逐字摘录，个人 draft 只有主人能读", async () => {
+  const { app, input, offer, source, excerptText } = setup();
+  const draft = await recordDiscovery(app, { kind: kind.id, input, ownerId: "writer" });
+  expect((await listVisibleProposals(app, caller("lead"), { limit: 10, kind: kind.id })).entries).toEqual([]);
+  await expect(readProposalDetail(app, caller("lead"), draft.ref)).rejects.toMatchObject({ status: 404 });
+  expect((await submitDraft(app, caller("writer"), draft.ref, { version: draft.version })).ref).toEqual(draft.ref);
+  const p = await offer(), detail = await kind.read(app, p.ref.id, caller("lead"));
+  expect(JSON.stringify(detail)).not.toMatch(/私稿|私人行程|private-run|privateNote/);
+  expect(detail.proposal.origin.runId).toBeNull();
+  expect(detail.proposal.evidence.published).toEqual([{ ref: `page:${source.id}`, version: expect.any(String), text: excerptText }]);
+  expect(detail.diff).toEqual([{ label: "团队 Wiki 页", before: null, after: teamBody }]);
+});
+
+it("公开摘录由提供方从指定版本抽取，拒绝伪造字段和越界范围", async () => {
+  const { app, input, offer } = setup();
+  for (const excerpt of [{ start: 0, end: 9999 }, { start: 5, end: 2 }, { start: 0, end: 2, text: "伪造原话" }])
+    await expect(offer({ ...input.content, excerpt })).rejects.toThrow();
+  for (const content of [{ ...input.content, sourceVersion: "伪造" }, { ...input.content, meta: { ...input.content.meta, aliases: ["secret"] } }])
+    await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content } })).rejects.toThrow();
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+});
+
+it.each(["源改正文", "源删除", "目标改正文", "目标删除", "新建同 slug"])("%s 后采纳 409，源和目标及提问保持原样", async action => {
+  const { app, personal, source, offer } = setup();
+  if (action.startsWith("目标")) put(app, targetSpace, source.slug, "原团队正文。");
+  const p = await offer();
+  if (action === "源改正文") put(app, personal, source.slug, "新的私稿正文。");
+  else if (action === "源删除") deletePage(app, personal, source.slug);
+  else if (action === "目标删除") deletePage(app, targetSpace, source.slug);
+  else put(app, targetSpace, source.slug, "别人新写的正文。");
+  const before = all(app.db, "select * from pages order by id"), ask = openProposalAsk(app, p.ref)!;
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
+  expect(all(app.db, "select * from pages order by id")).toEqual(before);
+  expect(readProposal(app.db, p.ref)?.state).toBe("pending");
+  expect(getAsk(app, ask.id).status).toBe("pending");
+});
+
+it("阅读、问法和复核元数据变化不算正文版本冲突", async () => {
+  const { app, source, personal, offer } = setup();
+  put(app, targetSpace, source.slug, "原团队正文。");
+  const p = await offer();
+  for (const space of [personal, targetSpace]) {
+    replacePageAsks(app, space, source.slug, ["怎样答复评审？"]);
+    confirmPage(app, space, source.slug);
+    run(app.db, "insert into page_reads(space_id,slug,day,n) values(?,?,?,1)", space, source.slug, "2026-12-13");
+  }
+  expect((await adopt(app, p)).state).toBe("applied");
+});
+
+it("同 slug 提完整合入版，目标原 aliases 保留，撤销恢复采纳前正文和元数据", async () => {
+  const { app, source, offer } = setup();
+  const before = writePage(app, targetSpace, source.slug, { meta: { title: "旧标题", kind: "guide", aliases: ["team-old"], asks: ["旧问法"], tags: ["原标签"] }, body: "原团队正文。" }, { actor: "user" });
+  const result = await adopt(app, await offer());
+  expect(readPage(app, targetSpace, source.slug).body).toBe(teamBody);
+  expect(resolveSlug(app, targetSpace, "team-old")).toBe(source.slug);
+  expect((await undo(app, result)).state).toBe("withdrawn");
+  const restored = readPage(app, targetSpace, source.slug);
+  expect(restored.body).toBe(before.body);
+  expect(restored.meta).toEqual(before.meta);
+});
+
+it("新建成果撤销删除页和索引，源 aliases 仍可打开", async () => {
+  const { app, source, personal, offer } = setup();
+  const result = await adopt(app, await offer());
+  await undo(app, result);
+  expect(resolveSlug(app, targetSpace, source.slug)).toBeNull();
+  expect(one(app.db, "select id from pages where id=?", `${targetSpace}/${source.slug}`)).toBeUndefined();
+  expect(resolveSlug(app, personal, "old-reply")).toBe(source.slug);
+});
+
+it.each([false, true])("撤销%s成果不覆盖别人后来的正文", async merge => {
+  const { app, source, offer } = setup();
+  if (merge) put(app, targetSpace, source.slug, "原团队正文。");
+  const result = await adopt(app, await offer());
+  const modified = put(app, targetSpace, source.slug, "别人后来的正文。");
+  await expect(undo(app, result)).rejects.toMatchObject({ status: 409 });
+  expect(readPage(app, targetSpace, source.slug)).toEqual(modified);
+  expect(readProposal(app.db, result.ref)?.state).toBe("applied");
+});
+
+it.each(["kind", "people-slug", "alias"])("源画像卡按 %s 识别并拒绝", async mode => {
+  const { app, personal, input } = setup();
+  const slug = mode === "kind" ? "profile" : "people/example";
+  writePage(app, personal, slug, { meta: { title: "人物卡", kind: mode === "kind" ? "person" : "guide", aliases: ["profile-old"] }, body: "人物近况。" });
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, source: `page:${personal}/${mode === "alias" ? "profile-old" : slug}`, content: { ...input.content, excerpt: { start: 0, end: 2 } } } })).rejects.toMatchObject({ status: 422, message: expect.stringContaining("画像卡") });
+});
+
+it("拒绝和撤回不写页面，只能提自己的个人页且目标须团队空间", async () => {
+  const { app, source, input, offer } = setup();
+  await expect(submitProposal(app, caller("reader"), { kind: kind.id, input })).rejects.toMatchObject({ status: 403 });
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, to: { level: "space", spaceId: personalSpaceId("writer") } } })).rejects.toMatchObject({ status: 400 });
+  const rejected = await offer();
+  expect((await decideProposal(app, caller("lead"), rejected.ref, { action: "reject", version: rejected.version })).state).toBe("rejected");
+  const withdrawn = await offer();
+  expect((await decideProposal(app, caller("writer"), withdrawn.ref, { action: "withdraw", version: withdrawn.version })).state).toBe("withdrawn");
+  expect(resolveSlug(app, targetSpace, source.slug)).toBeNull();
+});
+
+it("目标公开 src 与共享 mem 引用保留，私有、受限及消息引用逐项拒绝", async () => {
+  const { app, personal, offer, input } = setup();
+  const publicSource = upsertSource(app, { spaceId: targetSpace, kind: "note", uri: "note:team", title: "团队依据", text: "团队答复约定。" });
+  const privateSource = upsertSource(app, { spaceId: personal, kind: "note", uri: "note:private", title: "私稿", text: "私人依据。" });
+  const restricted = upsertSource(app, { spaceId: targetSpace, kind: "note", uri: "note:restricted", title: "受限依据", text: "受限依据。" });
+  setVisibility(app, restricted.id, "restricted", ["writer", "lead"]);
+  const publicMemory = remember(app, { spaceId: targetSpace, kind: "agreement", subject: "答复规范", content: "先写结论。", createdBy: "user" });
+  const privateMemory = remember(app, { spaceId: personal, kind: "preference", subject: "私人习惯", content: "我先写结论。", userId: "writer", createdBy: "user" });
+  for (const ref of [`src:${privateSource.id}`, `src:${restricted.id}`, `mem:${privateMemory.id}`, "msg:private", `src:${publicSource.id}#L1-L99`])
+    await expect(offer({ ...input.content, body: `答复依据 [说明](${ref})` })).rejects.toMatchObject({ status: 422 });
+  const p = await offer({ ...input.content, body: `答复依据 [材料](src:${publicSource.id}#L1-L1) 与 [记忆](mem:${publicMemory.id})` });
+  await adopt(app, p);
+  expect(pageContext(app, targetSpace, input.content.slug).sources[0].sourceId).toBe(publicSource.id);
+});
+
+it.each(["restricted", "lark-access", "space-filter"])("按记忆晋升的权限边界拒绝 %s 依据", async mode => {
+  const { app, offer, input } = setup();
+  if (mode === "space-filter") updateSpace(app, targetSpace, { settings: { larkAccess: true } });
+  const s = upsertSource(app, { spaceId: targetSpace, kind: "doc", uri: "https://tenant.larkoffice.com/docx/team-evidence", title: "依据", text: "答复约定。", meta: { documentId: "team-evidence" } });
+  if (mode !== "space-filter") setVisibility(app, s.id, mode === "restricted" ? "restricted" : "lark-access", ["writer", "lead"]);
+  await expect(offer({ ...input.content, body: `[依据](src:${s.id})` })).rejects.toMatchObject({ status: 422 });
+});
+
+it("私人附件和相对 URI 拒绝，目标公开材料拥有的附件可以保留", async () => {
+  const { app, personal, input, offer } = setup();
+  upsertSource(app, { spaceId: personal, kind: "image", uri: "image:private", title: "私人截图", text: "![图](omem-file:private.png)", meta: { original: "private.png" } });
+  for (const uri of ["omem-file:private.png", "/api/files/private.png", "./private.png", "file:private.png"])
+    await expect(offer({ ...input.content, body: `![图](${uri})` })).rejects.toMatchObject({ status: 422, message: expect.stringContaining(uri) });
+  upsertSource(app, { spaceId: targetSpace, kind: "image", uri: "image:team", title: "团队截图", text: "![图](omem-file:team.png)", meta: { original: "team.png" } });
+  const result = await adopt(app, await offer({ ...input.content, body: "![图](omem-file:team.png)" }));
+  expect(readPage(app, targetSpace, result.resultRefs[0].split("/").slice(1).join("/")).body).toContain("omem-file:team.png");
+});
+
+it("采纳在异步校验后再次检查版本，两个管理者并发只写一页", async () => {
+  const { app, source, offer } = setup();
+  const p = await offer(), original = kind.validate;
+  vi.spyOn(kind, "validate").mockImplementation(async (...args) => {
+    await original(...args);
+    put(app, targetSpace, source.slug, "校验之后别人新增的正文。");
+  });
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
+  expect(readPage(app, targetSpace, source.slug).body).toBe("校验之后别人新增的正文。\n");
+  expect(readProposal(app.db, p.ref)?.state).toBe("pending");
+  vi.restoreAllMocks();
+  const next = await offer();
+  createUser(app, { id: "lead2", name: "小方" }); addMember(app, targetSpace, "lead2", "manager");
+  // A new proposal captures both managers in the original recipient list.
+  const concurrent = await offer();
+  const results = await Promise.allSettled([adopt(app, concurrent), adopt(app, concurrent, "lead2")]);
+  expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+  expect(results.filter(r => r.status === "rejected")).toHaveLength(1);
+  expect(readPage(app, targetSpace, source.slug).body).toBe(teamBody);
+  expect(readProposal(app.db, next.ref)?.state).toBe("pending");
+});
+
+it("存储摘录被篡改时拒绝采纳，源在采纳后修改仍可撤销这次成果", async () => {
+  const { app, source, personal, offer } = setup(), p = await offer();
+  run(app.db, "update proposals set evidence=? where id=?", JSON.stringify({ ...p.evidence,
+    published: [{ ...p.evidence.published![0], text: "伪造公开原话" }] }), p.ref.id);
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
+  expect(resolveSlug(app, targetSpace, source.slug)).toBeNull();
+  const result = await adopt(app, await offer());
+  const revised = put(app, personal, source.slug, "个人新版本正文。");
+  await undo(app, result);
+  expect(readPage(app, personal, source.slug)).toEqual(revised);
+});
