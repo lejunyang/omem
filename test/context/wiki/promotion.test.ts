@@ -1,9 +1,12 @@
 import { setImmediate } from "node:timers/promises";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
+import { addMember, createUser, createApiToken, personalSpaceId, removeMember } from "../../../src/core/users.ts";
+import { startServer } from "../../../src/app/http/server.ts";
 import { getAsk } from "../../../src/kernel/asks/asks.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { openProposalAsk } from "../../../src/kernel/proposals/asks.ts";
@@ -282,50 +285,50 @@ it.each(["restricted", "lark-access", "space-filter"])("按记忆晋升的权限
 
 it("私人附件和相对 URI 拒绝，目标公开材料拥有的附件可以保留", async () => {
   const { app, personal, input, offer } = setup();
-  upsertSource(app, { spaceId: personal, kind: "image", uri: "image:private", title: "私人截图", text: "![图](omem-file:private.png)", meta: { original: "private.png" } });
-  for (const uri of ["omem-file:private.png", "/api/files/private.png", "./private.png", "private.png", "file:private.png"])
+  upsertSource(app, { spaceId: personal, kind: "image", uri: "image:private", title: "私人截图", text: "![图](omem-file:fedcba9876543210.png)", meta: { original: "fedcba9876543210.png" } });
+  for (const uri of ["omem-file:fedcba9876543210.png", "/api/files/fedcba9876543210.png", "./fedcba9876543210.png", "fedcba9876543210.png", "file:fedcba9876543210.png"])
     await expect(offer({ ...input.content, body: `![图](${uri})` })).rejects.toMatchObject({ status: 422, message: expect.stringContaining(uri) });
-  upsertSource(app, { spaceId: targetSpace, kind: "image", uri: "image:team", title: "团队截图", text: "![图](omem-file:team.png)", meta: { original: "team.png" } });
-  const result = await adopt(app, await offer({ ...input.content, body: "![图](omem-file:team.png)" }));
-  expect(readPage(app, targetSpace, result.resultRefs[0].split("/").slice(1).join("/")).body).toContain("omem-file:team.png");
+  upsertSource(app, { spaceId: targetSpace, kind: "image", uri: "image:team", title: "团队截图", text: "![图](omem-file:0123456789abcdef.png)", meta: { original: "0123456789abcdef.png" } });
+  const result = await adopt(app, await offer({ ...input.content, body: "![图](omem-file:0123456789abcdef.png)" }));
+  expect(readPage(app, targetSpace, result.resultRefs[0].split("/").slice(1).join("/")).body).toContain("omem-file:0123456789abcdef.png");
 });
 
 const attachmentBodies = [
-  '<img src="omem-file:private.png">',
-  '<img src="/api/files/private.png">',
-  "<img src='omem-file:private.png'>",
-  '<img src=omem-file:private.png>',
-  "<a href='/api/files/private.png'>附件</a>",
-  '<a href=/api/files/private.png>附件</a>',
-  '<IMG SRC = omem-file:private.png>',
-  '<img srcset="omem-file:private.png 1x, /api/files/private.png 2x">',
-  "<img srcset='omem-file:private.png 640w, /api/files/private.png 1280w'>",
-  '<img srcset=omem-file:private.png>',
-  '<img srcset="https://example.org/public.png 1x, omem-file:private.png 2x">',
-  '<img srcset="omem-file:private.png, https://example.org/public.png 2x">',
-  '<img srcset="data:image/png;base64,aGVsbG8= 1x, omem-file:private.png 2x">',
-  '<video src="omem-file:private.png"></video>',
-  '<a href="/api/files/private.png">附件</a>',
-  '![图](omem-file:private.png "标题")',
-  "![图](omem-file:private.png '标题')",
-  '![图](omem-file:private.png (标题))',
-  '![图](omem-file:private.png \t)',
-  '![图](<omem-file:private.png> "标题")',
-  '[附件](/api/files/private.png\n)',
-  '![图][x]\n[x]: omem-file:private.png',
-  '[附件][x]\n[x]: /api/files/private.png',
-  "![图][x]\n[x]: <omem-file:private.png> '标题'",
+  '<img src="omem-file:fedcba9876543210.png">',
+  '<img src="/api/files/fedcba9876543210.png">',
+  "<img src='omem-file:fedcba9876543210.png'>",
+  '<img src=omem-file:fedcba9876543210.png>',
+  "<a href='/api/files/fedcba9876543210.png'>附件</a>",
+  '<a href=/api/files/fedcba9876543210.png>附件</a>',
+  '<IMG SRC = omem-file:fedcba9876543210.png>',
+  '<img srcset="omem-file:fedcba9876543210.png 1x, /api/files/fedcba9876543210.png 2x">',
+  "<img srcset='omem-file:fedcba9876543210.png 640w, /api/files/fedcba9876543210.png 1280w'>",
+  '<img srcset=omem-file:fedcba9876543210.png>',
+  '<img srcset="https://example.org/public.png 1x, omem-file:fedcba9876543210.png 2x">',
+  '<img srcset="omem-file:fedcba9876543210.png, https://example.org/public.png 2x">',
+  '<img srcset="data:image/png;base64,aGVsbG8= 1x, omem-file:fedcba9876543210.png 2x">',
+  '<video src="omem-file:fedcba9876543210.png"></video>',
+  '<a href="/api/files/fedcba9876543210.png">附件</a>',
+  '![图](omem-file:fedcba9876543210.png "标题")',
+  "![图](omem-file:fedcba9876543210.png '标题')",
+  '![图](omem-file:fedcba9876543210.png (标题))',
+  '![图](omem-file:fedcba9876543210.png \t)',
+  '![图](<omem-file:fedcba9876543210.png> "标题")',
+  '[附件](/api/files/fedcba9876543210.png\n)',
+  '![图][x]\n[x]: omem-file:fedcba9876543210.png',
+  '[附件][x]\n[x]: /api/files/fedcba9876543210.png',
+  "![图][x]\n[x]: <omem-file:fedcba9876543210.png> '标题'",
 ];
 
 it.each(attachmentBodies)("各种附件写法的私人归属提交返回 422：%s", async body => {
   const { app, personal, input } = setup();
   upsertSource(app, { spaceId: personal, kind: "image", uri: "image:private", title: "私人截图",
-    text: "![图](omem-file:private.png)", meta: { original: "private.png" } });
+    text: "![图](omem-file:fedcba9876543210.png)", meta: { original: "fedcba9876543210.png" } });
   const offered = await callTool(context(app, "writer"), "propose_promotion", {
     kind: kind.id, ...input, content: { ...input.content, body },
   });
   expect(offered.isError).toBe(true);
-  expect(offered.text).toContain("private.png");
+  expect(offered.text).toContain("fedcba9876543210.png");
   await expect(submitProposal(app, caller("writer"), { kind: kind.id,
     input: { ...input, content: { ...input.content, body } } })).rejects.toMatchObject({ status: 422 });
   expect(all(app.db, "select id from proposals")).toEqual([]);
@@ -335,7 +338,7 @@ it.each(attachmentBodies)("各种附件写法的私人归属提交返回 422：%
 it.each(attachmentBodies)("各种附件写法有目标公开同名归属时可提交采纳：%s", async body => {
   const { app, personal, input } = setup();
   for (const spaceId of [personal, targetSpace]) upsertSource(app, { spaceId, kind: "image",
-    uri: "image:attachment", title: "截图", text: "![图](omem-file:private.png)", meta: { original: "private.png" } });
+    uri: "image:attachment", title: "截图", text: "![图](omem-file:fedcba9876543210.png)", meta: { original: "fedcba9876543210.png" } });
   const offered = await callTool(context(app, "writer"), "propose_promotion", {
     kind: kind.id, ...input, content: { ...input.content, body },
   });
@@ -347,26 +350,124 @@ it.each(attachmentBodies)("各种附件写法有目标公开同名归属时可�
   expect(opened.text).toContain(body);
 });
 
+const scannedAttachmentBodies = [
+  "<omem-file:fedcba9876543210.png>",
+  "![图][x]\n> [x]: omem-file:fedcba9876543210.png",
+  "![图][x]\n- [x]: /api/files/fedcba9876543210.png",
+  "<img src='omem-file&colon;fedcba9876543210&period;png'>",
+  "<img src=&sol;api&sol;files&sol;fedcba9876543210&period;png>",
+  "![图](omem-file&#58;fedcba9876543210.png '标题')",
+  "[附件](&#x2f;api&#x2f;files&#x2f;fedcba9876543210.png)",
+  "![图](omem-file%3Afedcba9876543210.png)",
+  "[附件](%2Fapi%2Ffiles%2Ffedcba9876543210.png)",
+  "[附件](%252Fapi%252Ffiles%252Ffedcba9876543210.png)",
+  "[附件](%25252Fapi%25252Ffiles%25252Ffedcba9876543210.png)",
+  "[附件](&percnt;2Fapi&percnt;2Ffiles&percnt;2Ffedcba9876543210.png)",
+  "[附件](omem-file%26colon%3Bfedcba9876543210.png)",
+  "[附件](%FF%2Fapi%2Ffiles%2Ffedcba9876543210.png)",
+  "<img srcset='omem-file&colon;fedcba9876543210&period;png 1x, https://example.org/public.png 2x'>",
+  "[附件](omem-file:f&#101;dcba9876543210.png)",
+  "[外链](https://example.org/ '标题 omem-file:fedcba9876543210.png')",
+  "```md\n![示例](omem-file:fedcba9876543210.png)\n```",
+  "`/api/files/fedcba9876543210.png`",
+  "# 附件 /api/files/fedcba9876543210.png",
+  "<img alt=omem-file:fedcba9876543210.png src=https://example.org/public.png>",
+];
+
+it.each(scannedAttachmentBodies)("全文扫描私人附件，工具和服务入口均拒绝且不落提议：%s", async body => {
+  const { app, personal, input } = setup();
+  upsertSource(app, { spaceId: personal, kind: "image", uri: "image:private", title: "私人附件",
+    text: "![图](omem-file:fedcba9876543210.png)", meta: { original: "fedcba9876543210.png" } });
+  const offered = await callTool(context(app, "writer"), "propose_promotion", {
+    kind: kind.id, ...input, content: { ...input.content, body },
+  });
+  expect(offered.isError).toBe(true);
+  expect(offered.text).toContain("fedcba9876543210.png");
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id,
+    input: { ...input, content: { ...input.content, body } } })).rejects.toMatchObject({ status: 422,
+    message: expect.stringContaining("fedcba9876543210.png") });
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+  expect(resolveSlug(app, targetSpace, input.content.slug)).toBeNull();
+});
+
 it.each([
-  '<img src="./private.png">',
-  "<img src='./private.png'>",
-  '<img src=./private.png>',
-  '<a href="./private.png">附件</a>',
-  '<img srcset="https://example.org/public.png 1x, ./private.png 2x">',
-  "<img srcset='./private.png 1x, https://example.org/public.png 2x'>",
-  '<img srcset=./private.png>',
-  '![图](./private.png "标题")',
-  "![图](./private.png '标题')",
-  '![图](./private.png (标题))',
-  '![图](./private.png \t)',
-  '![图](<./private.png>)',
+  "omem-file:", "/api/files/", "omem-file", "/api/files", "/api/files/?name=fedcba9876543210.png",
+  "/api/files/fedcba9876543210.png/extra", "omem-file:private%ZZ.png", "/api/files/%E0%A4.png",
+  "omem-file:fedcba9876543210.png%", "/api/artifacts/demo.token/fedcba9876543210.png",
+  "/api/files/0123456789abcdef.png&unknown;", "omem-file:&#1114112;", "omem-file:&#xD800;",
+  "omem-file:example.png", "files/0123456789abcdef.png",
+])("附件形态无法解析或不是公开材料文件时返回 422：%s", async address => {
+  const { app, input, offer } = setup();
+  const body = `附件：<${address}>`;
+  const offered = await callTool(context(app, "writer"), "propose_promotion", {
+    kind: kind.id, ...input, content: { ...input.content, body },
+  });
+  expect(offered.isError).toBe(true);
+  expect(offered.text).toContain(address);
+  await expect(offer({ ...input.content, body })).rejects.toMatchObject({ status: 422, message: expect.stringContaining(address) });
+  expect(all(app.db, "select id from proposals")).toEqual([]);
+});
+
+it("残缺百分号普通外链原样采纳，其他位置坏编码不妨碍校验附件", async () => {
+  const { app, input, offer } = setup();
+  const body = `<a href='https://example.org/100%'>外链</a>\n<img src=https://example.org/%ZZ.png>\n[外链](https://example.org/%E0%A4 '标题')`;
+  const result = await adopt(app, await offer({ ...input.content, body }));
+  expect(result.state).toBe("applied");
+  expect(readPage(app, targetSpace, input.content.slug).body).toBe(body + "\n");
+  const denied = `${body}\n[附件](%2Fapi%2Ffiles%2Ffedcba9876543210.png)`;
+  await expect(offer({ ...input.content, body: denied })).rejects.toMatchObject({ status: 422, message: expect.stringContaining("fedcba9876543210.png") });
+});
+
+it("公开附件全文扫描后可采纳，成员打开团队页并通过实际接口下载，私人附件仍返回 404", async () => {
+  const { app, personal, input } = setup();
+  const name = "0123456789abcdef.png", privateName = "fedcba9876543210.png";
+  mkdirSync(app.filesDir, { recursive: true });
+  writeFileSync(join(app.filesDir, name), "公开附件内容");
+  writeFileSync(join(app.filesDir, privateName), "私人附件内容");
+  for (const [spaceId, file] of [[targetSpace, name], [personal, privateName]])
+    upsertSource(app, { spaceId, kind: "image", uri: `image:${file}`, title: "附件", text: `![图](omem-file:${file})`, meta: { original: file } });
+  const body = `<omem-file:${name}>\n<img src='/api/files/${name}'>\n![图][x]\n> [x]: omem-file:${name}\n` +
+    `[附件](%2Fapi%2Ffiles%2F${name})\n<img src=omem-file&colon;${name}>`;
+  const offered = await callTool(context(app, "writer"), "propose_promotion", { kind: kind.id, ...input, content: { ...input.content, body } });
+  expect(offered.isError).toBe(false);
+  const p = JSON.parse(offered.text) as Proposal;
+  const listed = await callTool(context(app, "lead"), "list_proposals", { kind: kind.id, state: "pending", space: targetSpace });
+  expect(JSON.parse(listed.text).entries.map((entry: Proposal) => entry.ref)).toContainEqual(p.ref);
+  await adopt(app, p);
+  const opened = await callTool(context(app, "reader"), "read_page", { page: input.content.slug, space: targetSpace });
+  expect(opened.isError).toBe(false);
+  expect(opened.text).toContain(body);
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    const headers = { authorization: `Bearer ${createApiToken(app, "reader", "test")}` };
+    const url = readPage(app, targetSpace, input.content.slug).body.match(/<img src='([^']+)'/)![1];
+    const download = await server.inject({ url, headers });
+    expect(download.statusCode).toBe(200);
+    expect(download.body).toBe("公开附件内容");
+    expect((await server.inject({ url: `/api/files/${privateName}`, headers })).statusCode).toBe(404);
+  } finally { await server.close(); }
+});
+
+it.each([
+  '<img src="./fedcba9876543210.png">',
+  "<img src='./fedcba9876543210.png'>",
+  '<img src=./fedcba9876543210.png>',
+  '<a href="./fedcba9876543210.png">附件</a>',
+  '<img srcset="https://example.org/public.png 1x, ./fedcba9876543210.png 2x">',
+  "<img srcset='./fedcba9876543210.png 1x, https://example.org/public.png 2x'>",
+  '<img srcset=./fedcba9876543210.png>',
+  '![图](./fedcba9876543210.png "标题")',
+  "![图](./fedcba9876543210.png '标题')",
+  '![图](./fedcba9876543210.png (标题))',
+  '![图](./fedcba9876543210.png \t)',
+  '![图](<./fedcba9876543210.png>)',
 ])("各种附件写法的相对 URI 在工具入口拒绝：%s", async body => {
   const { app, input } = setup();
   const offered = await callTool(context(app, "writer"), "propose_promotion", {
     kind: kind.id, ...input, content: { ...input.content, body },
   });
   expect(offered.isError).toBe(true);
-  expect(offered.text).toContain("./private.png");
+  expect(offered.text).toContain("./fedcba9876543210.png");
   await expect(submitProposal(app, caller("writer"), { kind: kind.id,
     input: { ...input, content: { ...input.content, body } } })).rejects.toMatchObject({ status: 422 });
   expect(all(app.db, "select id from proposals")).toEqual([]);
@@ -374,7 +475,7 @@ it.each([
 
 it("公开外链、srcset 的 data URI 及无关 HTML 属性可采纳", async () => {
   const { app, input, offer } = setup();
-  const body = `<img alt="src='omem-file:private.png' >" data-src="./private.png"
+  const body = `<img alt="公开截图" data-note="普通说明"
     srcset="data:image/png;base64,aGVsbG8= 1x, https://example.org/public.png 2x">
     [外链](https://example.org/ '标题')`;
   const result = await adopt(app, await offer({ ...input.content, body }));

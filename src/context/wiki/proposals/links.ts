@@ -47,52 +47,66 @@ export function checkEvidence(app: App, spaceId: string, refs: string[]) {
   }
 }
 
-/** Extract destinations independently of Markdown titles, then tokenize HTML attributes. */
-function attachmentUris(body: string) {
-  const uris = [
-    ...body.matchAll(/\]\(\s*(?:<([^<>\n]+)>|([^\s)]+))/g),
-    ...body.matchAll(/^\s*\[[^\]]+\]:\s*(?:<([^<>\n]+)>|(\S+))/gm),
-  ].map(match => match[1] ?? match[2]);
-  for (const tag of body.matchAll(/<[a-z][^"'<>]*(?:(?:"[^"]*"|'[^']*')[^"'<>]*)*>/gi)) {
-    for (const attr of tag[0].matchAll(/([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)) {
-      const name = attr[1].toLowerCase(), value = attr[2] ?? attr[3] ?? attr[4];
-      if (name === "src" || name === "href") uris.push(value.trim());
-      if (name === "srcset") uris.push(...srcsetUris(value));
-    }
+/** Every HTML named entity that can produce ASCII URI characters or whitespace.
+ * Other named entities cannot form an ASCII stored-file name; keeping them makes it invalid.
+ */
+const URI_ENTITIES: Record<string, string> = {
+  AMP: "&", amp: "&", apos: "'", ast: "*", bsol: "\\", colon: ":", comma: ",", commat: "@",
+  DiacriticalGrave: "`", dollar: "$", equals: "=", excl: "!", fjlig: "fj", grave: "`", GT: ">", gt: ">",
+  Hat: "^", lbrace: "{", lbrack: "[", lcub: "{", lowbar: "_", lpar: "(", lsqb: "[", LT: "<", lt: "<",
+  midast: "*", NewLine: "\n", num: "#", percnt: "%", period: ".", plus: "+", quest: "?", QUOT: '"', quot: '"',
+  rbrace: "}", rbrack: "]", rcub: "}", rpar: ")", rsqb: "]", semi: ";", sol: "/", Tab: "\t",
+  UnderBar: "_", verbar: "|", vert: "|", VerticalLine: "|",
+  emsp13: "\u2004", emsp14: "\u2005", emsp: "\u2003", ensp: "\u2002", hairsp: "\u200a",
+  MediumSpace: "\u205f", nbsp: "\u00a0", NonBreakingSpace: "\u00a0", numsp: "\u2007", puncsp: "\u2008",
+  ThickSpace: "\u205f\u200a", thinsp: "\u2009", ThinSpace: "\u2009", VeryThinSpace: "\u200a",
+};
+
+/** Only the checking copy changes. Bad percent runs stay intact and cannot hide good runs. */
+function attachmentText(text: string) {
+  for (let pass = 0; pass < 3; pass++) {
+    const before = text;
+    text = text.replace(/&#(?:x([\da-f]+)|(\d+));?|&([A-Za-z][A-Za-z\d]+);/gi, (raw, hex: string, decimal: string, name: string) => {
+      if (name) return Object.hasOwn(URI_ENTITIES, name) ? URI_ENTITIES[name] : raw;
+      const code = hex ? parseInt(hex, 16) : Number(decimal);
+      return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : raw;
+    }).replace(/(?:%[\da-f]{2})+/gi, raw => {
+      try { return decodeURIComponent(raw); } catch {
+        // Invalid UTF-8 must not hide adjacent ASCII address bytes such as %2F.
+        return raw.replace(/%([0-7][\da-f])/gi, (_m, byte: string) => String.fromCharCode(parseInt(byte, 16)));
+      }
+    });
+    if (text === before) break;
   }
-  return uris.map(uri => decodeURIComponent(uri));
+  return text;
 }
 
-/** A srcset URL ends at whitespace; commas inside data URLs belong to the URL. */
-function srcsetUris(value: string) {
-  const uris: string[] = [];
-  let rest = value;
-  while (rest) {
-    const candidate = /^[\s,]*(\S+)\s*/.exec(rest);
-    if (!candidate) break;
-    const uri = candidate[1];
-    uris.push(uri.replace(/,+$/, ""));
-    rest = rest.slice(candidate[0].length);
-    if (uri.endsWith(",")) continue;
-    const comma = rest.indexOf(",");
-    if (comma < 0) break;
-    rest = rest.slice(comma + 1);
-  }
-  return uris;
-}
+/** Address forms emitted by stored-file links, run artifacts and local file paths.
+ * Scan every occurrence, including titles, attributes, reference definitions and code.
+ */
+const ATTACHMENT_ADDRESSES = [
+  { type: "stored", pattern: /(?:omem-file|\/api\/files)[^\s"'<>`()[\],{}]*/g },
+  { type: "artifact", pattern: /\/api\/artifacts[^\s"'<>`()[\],{}]*/g },
+  { type: "local", pattern: /(?<![\w:/.-])(?:file:|files\/|\.\.?\/|[A-Za-z]:[\\/])[^\s"'<>`()[\],{}]*|(?<![\w./:%;&=?#@+-])[a-f0-9]{16}\.[a-z0-9]+/g },
+] as const;
 
 /** Stored attachments retain their existing ownership; a public destination source must own them. */
 export function checkAttachments(app: App, spaceId: string, body: string) {
-  for (const uri of new Set(attachmentUris(body))) {
-    const file = /^(?:omem-file:|\/api\/files\/)([^?#/]+)(?:[?#].*)?$/.exec(uri)?.[1];
-    if (file) {
+  const checked = new Set<string>();
+  const normalized = attachmentText(body);
+  for (const text of new Set([body, normalized])) for (const address of ATTACHMENT_ADDRESSES) {
+    for (const match of text.matchAll(address.pattern)) {
+      const uri = text === body ? attachmentText(match[0]) : match[0];
+      if (checked.has(uri)) continue;
+      checked.add(uri);
+      const segment = match[0] === uri ? uri : `${match[0]}（解码后 ${uri}）`;
+      const file = address.type === "stored" && /^(?:omem-file:|\/api\/files\/)([a-f0-9]{16}\.[a-z0-9]+)(?:[?#].*)?$/.exec(uri)?.[1];
+      if (!file) throw new HttpError(422, `附件地址 ${segment} 无法解析为目标空间的公开材料文件，请移除或改用公开附件`);
       const sources = all<{ id: string }>(app.db, `select distinct s.id from stored_file_refs r join sources s on s.id=r.target
         where r.name=? and r.origin='sources' and s.space_id=? and s.deleted_at is null limit 100`, file, spaceId);
       const kept = keptHereIds(app, sources.map(s => s.id));
       if (sources.some(s => !kept.has(s.id))) continue;
-      throw new HttpError(422, `附件 ${uri} 没有目标空间的公开材料归属，请改用目标空间公开附件`);
+      throw new HttpError(422, `附件 ${segment} 没有目标空间的公开材料归属，请改用目标空间公开附件`);
     }
-    if (/^(?:file:|\/|\.\.?\/|[A-Za-z]:[\\/])/.test(uri) || !/^(?:[A-Za-z][A-Za-z0-9+.-]*:|#)/.test(uri))
-      throw new HttpError(422, `附件或相对链接 ${uri} 无法在目标空间解析，请改用公开附件或显式 Wiki 链接`);
   }
 }
