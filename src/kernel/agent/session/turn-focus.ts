@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
 import { localStamp, truncate } from "../../../core/util.ts";
-import { CASES_FOCUS_BUDGET, playbookPath, renderCasesFocus } from "../../../loops/intake/listen-cases.ts";
+import { playbookPath, renderCasesFocus } from "../../../loops/intake/listen-cases.ts";
 import { changeOf, describeChange, listMetrics, METRICS_FOCUS_BUDGET, renderMetricsFocus } from "../../../context/metrics/metrics.ts";
 import { composeFocus, descendantIds, type FocusSection } from "../../../context/items/tree.ts";
 import type { itemFocus } from "./turn-context.ts";
@@ -79,9 +79,9 @@ export function focusBlock(app: App, focus: Focus, userId: string) {
   if (listen && (!spaces || (spaces.includes(listen.spaceId ?? item.spaceId)))) {
     const path = playbookPath(listen);
     const file = one<{ id: string }>(app.db, "select id from sources where uri=? and space_id=? and deleted_at is null limit 1", `work/${path}`, listen.spaceId ?? item.spaceId);
-    sections.push({ name: "关注", text: renderCasesFocus({ context: {
+    block("关注", [renderCasesFocus({ context: {
       name: listen.name, note: listen.note ?? "", valid: listen.brief?.valid ?? "", path, sourceId: file?.id ?? null,
-    } }), budget: CASES_FOCUS_BUDGET });
+    } })], 200);
   }
   return composeFocus({ title: head, detail: tail, sections }, app.config.sessions.turnContextChars);
 }
