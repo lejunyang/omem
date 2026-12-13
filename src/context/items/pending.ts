@@ -181,7 +181,12 @@ export async function pendingView(app: App, userId: string) {
       select c.purpose,c.created_at at from card_interactions c left join runs r on r.id=c.run_id left join conversations t on t.id=c.conversation_id
       where c.status='open' and c.purpose in ('draft','mention-reply','watch-draft','meeting-answer')
         and c.created_at >= ? and coalesce(r.user_id,t.user_id,'owner')=? and ${visible("r.space_id")} and ${visible("t.space_id")}
-      order by c.created_at desc limit 100) group by purpose`, draftSince, userId);
+      union all
+      select json_extract(a.context,'$.handler'),c.created_at from asks a join card_interactions c on c.purpose='ask' and json_extract(c.payload,'$.askId')=a.id
+        left join runs r on r.id=c.run_id left join conversations t on t.id=c.conversation_id
+      where a.status='pending' and json_extract(a.context,'$.handler') in ('draft','mention-reply','watch-draft','meeting-answer') and c.status='open'
+        and c.created_at >= ? and coalesce(r.user_id,t.user_id,'owner')=? and ${visible("r.space_id")} and ${visible("t.space_id")}
+      order by at desc limit 100) group by purpose`, draftSince, userId, draftSince, userId);
     for (const c of cards) {
       drafts += c.count;
       add("draft", c.purpose, "reply", "草稿", `${c.count} 条回复草稿在飞书里等你点发送`, c.at, { count: c.count, href: app.config.lark.appId ? `https://applink.feishu.cn/client/bot/open?appId=${encodeURIComponent(app.config.lark.appId)}` : "#/work" });
