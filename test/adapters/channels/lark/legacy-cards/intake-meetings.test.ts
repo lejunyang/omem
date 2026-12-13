@@ -71,11 +71,14 @@ function effects(t: ReturnType<typeof setupOld>) {
   };
 }
 
-// Skipped for now. In the default forks pool every case passes, but one of the worker's reports to vitest
-// goes unanswered for 60 s ("[vitest-worker]: Timeout calling onTaskUpdate") and the whole run counts as
-// failed. Giving this one file the threads pool (poolMatchGlobs) hid that locally and broke CI: a pool group
-// of one file cannot be sharded four ways. Not the frozen Date, and not the start's background work.
-describe.skip("会议和试运行旧卡", () => {
+// Every case here is synchronous database work and mocks that resolve at once, so the whole file runs as
+// one unbroken chain of microtasks: for its hundred seconds the event loop never turns, and the worker can
+// neither send its reports to vitest nor read the replies. When the loop turns at last, the timers of
+// reports older than 60 s fire before the replies are read ("[vitest-worker]: Timeout calling
+// onTaskUpdate") and the run counts as failed with every case passing. Let the loop turn after each case.
+afterEach(() => new Promise<void>(resolve => setImmediate(resolve)));
+
+describe("会议和试运行旧卡", () => {
   it.each(answers)("$purpose 的 $action（$form）与未换绑旧回调的卡面和效果逐字段一致", async ({ purpose, action, form }) => {
     vi.spyOn(meetings, "startListenPlan").mockResolvedValue("已入会");
     vi.spyOn(meetings, "sendMeetingMessage").mockResolvedValue(undefined);
