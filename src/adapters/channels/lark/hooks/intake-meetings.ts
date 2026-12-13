@@ -110,11 +110,25 @@ function click(purpose: string, action: { name?: string; value?: unknown; formVa
   }
   return { ...action, name: `opt_${actions[purpose].indexOf(act)}` };
 }
-for (const purpose of ["listen-meeting", "meeting-answer"] as const) registerLegacyCard({
+for (const purpose of ["listen-meeting", "meeting-answer", "watch-brief", "watch-draft", "watch-promote"] as const) registerLegacyCard({
   purpose,
   convert(app, row) {
     if (row.allowedUsers?.length !== 1) return null;
     const p = row.payload;
+    if (purpose.startsWith("watch-")) {
+      if (typeof p.contextId !== "string") return null;
+      const c = getContext(app, p.contextId);
+      if (!c || c.userId !== row.allowedUsers[0]) return null;
+      if (purpose === "watch-promote") return { create: watchPromotionQuestion(c) };
+      if (purpose === "watch-brief") {
+        if (typeof p.at !== "string" || c.brief?.at !== p.at) return null;
+        return { create: watchBriefQuestion(c, false) };
+      }
+      if (!["caseId", "chatId", "draft"].every(key => typeof p[key] === "string") || !p.target || !p.content || typeof p.target !== "object" || typeof p.content !== "object") return null;
+      const name = one<{ title: string }>(app.db, "select title from sources where uri=? and deleted_at is null limit 1", `lark:${p.chatId}`)?.title
+        ?? one<{ name: string }>(app.db, "select name from lark_cursors where chat_id=?", p.chatId)?.name ?? String(p.chatId);
+      return { create: watchDraftQuestion(c, p as WatchDraft, name, 0) };
+    }
     if (typeof p.meetingId !== "string") return null;
     if (purpose === "listen-meeting") {
       if (typeof p.contextId !== "string") return null;
@@ -128,3 +142,4 @@ for (const purpose of ["listen-meeting", "meeting-answer"] as const) registerLeg
   },
   click: (_row, action) => click(purpose, action),
 });
+import { watchBriefQuestion, watchDraftQuestion, watchPromotionQuestion, type WatchDraft } from "../../../../loops/intake/watch-trial.ts";

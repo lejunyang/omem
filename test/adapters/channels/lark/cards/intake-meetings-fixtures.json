@@ -1280,6 +1280,930 @@
     }
   },
   {
+    "purpose": "watch-brief",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "revised": false
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "关注「项目 A」之前跟你对一下"
+        },
+        "template": "orange"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "你说的：帮我看着上线讨论\n回复方式：试运行：回复先给你看，连续 3 条照发后问你要不要直接发。下面是我打算怎么做，可以直接改，每行一条。"
+          },
+          {
+            "tag": "form",
+            "name": "watch_brief",
+            "vertical_spacing": "4px",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "**1. 要处理哪些消息**"
+              },
+              {
+                "tag": "input",
+                "name": "handle",
+                "width": "fill",
+                "input_type": "multiline_text",
+                "rows": 3,
+                "default_value": "上线讨论"
+              },
+              {
+                "tag": "markdown",
+                "content": "**2. 哪些不处理**",
+                "margin": "12px 0px 0px 0px"
+              },
+              {
+                "tag": "input",
+                "name": "skip",
+                "width": "fill",
+                "input_type": "multiline_text",
+                "rows": 3,
+                "default_value": "闲聊"
+              },
+              {
+                "tag": "markdown",
+                "content": "**3. 什么样的结论才值得发出来**",
+                "margin": "12px 0px 0px 0px"
+              },
+              {
+                "tag": "input",
+                "name": "valid",
+                "width": "fill",
+                "input_type": "multiline_text",
+                "rows": 3,
+                "default_value": "有依据"
+              },
+              {
+                "tag": "column_set",
+                "flex_mode": "flow",
+                "margin": "12px 0px 0px 0px",
+                "columns": [
+                  {
+                    "tag": "column",
+                    "width": "auto",
+                    "elements": [
+                      {
+                        "tag": "button",
+                        "name": "submit",
+                        "text": {
+                          "tag": "plain_text",
+                          "content": "按这个来"
+                        },
+                        "type": "primary",
+                        "form_action_type": "submit"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不关注了"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "stop"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>只有你能看到这张卡片。确认之前回复都只发草稿给你。在 连接 → 飞书会话 里可以改更多设置。</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "watch-brief",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "revised": true
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "关注「项目 A」的说明按你最近的决定改了"
+        },
+        "template": "orange"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "你说的：帮我看着上线讨论\n回复方式：试运行：回复先给你看，连续 3 条照发后问你要不要直接发。下面是我打算怎么做，可以直接改，每行一条。"
+          },
+          {
+            "tag": "form",
+            "name": "watch_brief",
+            "vertical_spacing": "4px",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "**1. 要处理哪些消息**"
+              },
+              {
+                "tag": "input",
+                "name": "handle",
+                "width": "fill",
+                "input_type": "multiline_text",
+                "rows": 3,
+                "default_value": "上线讨论"
+              },
+              {
+                "tag": "markdown",
+                "content": "**2. 哪些不处理**",
+                "margin": "12px 0px 0px 0px"
+              },
+              {
+                "tag": "input",
+                "name": "skip",
+                "width": "fill",
+                "input_type": "multiline_text",
+                "rows": 3,
+                "default_value": "闲聊"
+              },
+              {
+                "tag": "markdown",
+                "content": "**3. 什么样的结论才值得发出来**",
+                "margin": "12px 0px 0px 0px"
+              },
+              {
+                "tag": "input",
+                "name": "valid",
+                "width": "fill",
+                "input_type": "multiline_text",
+                "rows": 3,
+                "default_value": "有依据"
+              },
+              {
+                "tag": "column_set",
+                "flex_mode": "flow",
+                "margin": "12px 0px 0px 0px",
+                "columns": [
+                  {
+                    "tag": "column",
+                    "width": "auto",
+                    "elements": [
+                      {
+                        "tag": "button",
+                        "name": "submit",
+                        "text": {
+                          "tag": "plain_text",
+                          "content": "按这个来"
+                        },
+                        "type": "primary",
+                        "form_action_type": "submit"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不关注了"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "stop"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>只有你能看到这张卡片。确认之前回复都只发草稿给你。在 连接 → 飞书会话 里可以改更多设置。</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "watch-draft",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "p": {
+        "contextId": "ctx",
+        "caseId": "sample",
+        "chatId": "oc_a",
+        "runId": null,
+        "target": {
+          "chatId": "oc_a"
+        },
+        "content": {
+          "text": "定在周一。"
+        },
+        "draft": "定在周一。",
+        "ask": "小王：上线时间定了吗？"
+      },
+      "name": "项目 A 群",
+      "sentInRow": 2
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "在「项目 A 群」回复吗？"
+        },
+        "template": "orange"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "回复 小王：上线时间定了吗？"
+          },
+          {
+            "tag": "form",
+            "name": "watch_reply",
+            "vertical_spacing": "4px",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "**回复内容（可以直接改）**"
+              },
+              {
+                "tag": "input",
+                "name": "reply",
+                "width": "fill",
+                "input_type": "multiline_text",
+                "rows": 3,
+                "default_value": "定在周一。"
+              },
+              {
+                "tag": "column_set",
+                "flex_mode": "flow",
+                "margin": "12px 0px 0px 0px",
+                "columns": [
+                  {
+                    "tag": "column",
+                    "width": "auto",
+                    "elements": [
+                      {
+                        "tag": "button",
+                        "name": "submit",
+                        "text": {
+                          "tag": "plain_text",
+                          "content": "发送"
+                        },
+                        "type": "primary",
+                        "form_action_type": "submit"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不发：不该回"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop:not-ours"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_2",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不发：该我来定"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop:owner-decides"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_3",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不发：结论不对或没依据"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop:wrong"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_4",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不发：没帮上忙"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop:useless"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_5",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "我自己回"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop:self"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>只有你能看到这张卡片（关注「项目 A」）。连续照发 3 条后会问你要不要直接发（现在 2 条）。</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "watch-draft",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": false,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "p": {
+        "contextId": "ctx",
+        "caseId": "sample",
+        "chatId": "oc_a",
+        "runId": null,
+        "target": {
+          "chatId": "oc_a"
+        },
+        "content": {
+          "text": "定在周一。"
+        },
+        "draft": "定在周一。"
+      },
+      "name": "项目 A 群",
+      "sentInRow": 0
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "在「项目 A 群」回复吗？"
+        },
+        "template": "orange"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "发到群里"
+          },
+          {
+            "tag": "form",
+            "name": "watch_reply",
+            "vertical_spacing": "4px",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "**回复内容（可以直接改）**"
+              },
+              {
+                "tag": "input",
+                "name": "reply",
+                "width": "fill",
+                "input_type": "multiline_text",
+                "rows": 3,
+                "default_value": "定在周一。"
+              },
+              {
+                "tag": "column_set",
+                "flex_mode": "flow",
+                "margin": "12px 0px 0px 0px",
+                "columns": [
+                  {
+                    "tag": "column",
+                    "width": "auto",
+                    "elements": [
+                      {
+                        "tag": "button",
+                        "name": "submit",
+                        "text": {
+                          "tag": "plain_text",
+                          "content": "发送"
+                        },
+                        "type": "primary",
+                        "form_action_type": "submit"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不发：不该回"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop:not-ours"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_2",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不发：该我来定"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop:owner-decides"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_3",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不发：结论不对或没依据"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop:wrong"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_4",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "不发：没帮上忙"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop:useless"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_5",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "我自己回"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "drop:self"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>只有你能看到这张卡片（关注「项目 A」）。</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "watch-promote",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "关注「项目 A」的回复以后直接发吗？"
+        },
+        "template": "blue"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "最近 3 条草稿你都照发了。直接发以后，回复不再先给你看；你对哪条自动回复点了不满意的表情，就改回先给你看。"
+          },
+          {
+            "tag": "column_set",
+            "flex_mode": "flow",
+            "columns": [
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_0",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "以后直接发"
+                    },
+                    "type": "primary",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "auto"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                  {
+                    "tag": "button",
+                    "name": "btn_1",
+                    "text": {
+                      "tag": "plain_text",
+                      "content": "还是先给我看"
+                    },
+                    "type": "default",
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "draft"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>只有你能看到这张卡片</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
     "purpose": "listen-meeting-result",
     "data": {
       "c": {
@@ -2096,6 +3020,234 @@
           {
             "tag": "markdown",
             "content": "<font color='grey'>本人 · 12-13 19&#58;04　没有发</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "watch-brief-result",
+    "data": {
+      "c": {
+        "id": "ctx",
+        "userId": "owner",
+        "kind": "place",
+        "name": "项目 A",
+        "note": "帮我看着上线讨论",
+        "conversationId": "conv",
+        "chats": [
+          "oc_a"
+        ],
+        "status": "active",
+        "knobs": {
+          "reply": "draft",
+          "wantsAuto": true,
+          "promoteAfter": 3
+        },
+        "brief": {
+          "handle": [
+            "上线讨论"
+          ],
+          "skip": [
+            "闲聊"
+          ],
+          "valid": "有依据",
+          "at": "2026-12-13T10:00:00Z"
+        }
+      },
+      "brief": {
+        "handle": [
+          "上线讨论"
+        ],
+        "skip": [
+          "闲聊"
+        ],
+        "valid": "有依据",
+        "at": "2026-12-13T10:00:00Z"
+      },
+      "title": "按这个关注「项目 A」",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai",
+        "verdict": "确认"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "按这个关注「项目 A」"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "**要处理**\n- 上线讨论\n**不处理**\n- 闲聊\n**值得发的结论**：有依据\n回复方式：试运行：回复先给你看，连续 3 条照发后问你要不要直接发"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　确认</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "watch-draft-result",
+    "data": {
+      "sent": true,
+      "text": "定在周一。",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai",
+        "verdict": "确认发送"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "已发送"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "定在周一。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　确认发送</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "watch-draft-result",
+    "data": {
+      "sent": false,
+      "text": "定在周一。",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai",
+        "verdict": "决定不发"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "没有发"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "定在周一。"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　决定不发</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "watch-promote-result",
+    "data": {
+      "title": "「项目 A」的回复以后直接发",
+      "color": "green",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai",
+        "verdict": "以后直接发"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "「项目 A」的回复以后直接发"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　以后直接发</font>",
+            "text_size": "notation"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "purpose": "watch-promote-result",
+    "data": {
+      "title": "「项目 A」的回复还是先给你看",
+      "color": "grey",
+      "decided": {
+        "by": "本人",
+        "at": "2026-12-13T11:04:45.232Z",
+        "timeZone": "Asia/Shanghai",
+        "verdict": "还是先给我看"
+      }
+    },
+    "expected": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true,
+        "width_mode": "default"
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "「项目 A」的回复还是先给你看"
+        },
+        "template": "grey"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>本人 · 12-13 19&#58;04　还是先给我看</font>",
             "text_size": "notation"
           }
         ]
