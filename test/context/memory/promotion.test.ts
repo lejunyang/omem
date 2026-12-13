@@ -14,7 +14,8 @@ import { decideProposal, listVisibleProposals, readProposalDetail, recordDiscove
 import type { Proposal } from "../../../src/kernel/proposals/types.ts";
 import { memoryPromotionProposalKind as kind } from "../../../src/context/memory/proposals/provider.ts";
 import { checkMemory } from "../../../src/context/memory/quality.ts";
-import { getMemory, remember, retract, supersede, updateMemoryText } from "../../../src/context/memory/store.ts";
+import { moveMemories } from "../../../src/context/memory/folders.ts";
+import { addMemoryAsks, getMemory, remember, retract, supersede, updateMemoryText } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
@@ -162,6 +163,32 @@ it.each(["更正", "撤回", "原地编辑", "新建同主题"])("目标记忆%s
   await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
   expect(memories(app)).toEqual(before);
   expect(readProposal(app.db, p.ref)?.state).toBe("pending");
+});
+
+it.each(["补提问", "改标签", "挪目录"])("pending 期间源和目标只%s，管理者仍可采纳", async action => {
+  const { app, source, offer } = setup();
+  const old = remember(app, { ...shared, spaceId: "project-a", content: "团队评审答复直接列完整依据。", createdBy: "user" });
+  const p = await offer();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 60_000);
+  try {
+    for (const m of [source, old]) {
+      if (action === "补提问") expect(addMemoryAsks(app, m.id, ["评审答复应该先写什么？"]).asks).toContain("评审答复应该先写什么？");
+      else if (action === "改标签") expect(updateMemoryText(app, m.id, { tags: ["答复规范"] }).tags).toEqual(["答复规范"]);
+      else {
+        expect(moveMemories(app, m.spaceId, [m.id], "答复规范", "user")).toBe(1);
+        expect(getMemory(app, m.id).folder).toBe("答复规范");
+      }
+      expect(getMemory(app, m.id).updatedAt).not.toBe(m.updatedAt);
+      expect(getMemory(app, m.id).content).toBe(m.content);
+    }
+  } finally { vi.useRealTimers(); }
+  const before = getMemory(app, source.id);
+  const result = await adopt(app, p), id = result.resultRefs[0].slice(4);
+  expect(result.state).toBe("applied");
+  expect(getMemory(app, source.id)).toEqual(before);
+  expect(getMemory(app, old.id)).toMatchObject({ status: "superseded", supersededBy: id });
+  expect(getMemory(app, id)).toMatchObject({ content: shared.content, supersedes: old.id, sourceRefs: [`mem:${source.id}`] });
 });
 
 it("目标同主题采纳在目标内 supersede，撤销只撤新成果并保留全部旧版本", async () => {

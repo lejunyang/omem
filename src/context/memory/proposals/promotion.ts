@@ -23,7 +23,7 @@ export const memoryPromotionChange = z.object({ body, sourceId: text, sourceVers
 /** Content and lifecycle form the version; review bookkeeping does not change the agreed text. */
 export function memoryVersion(m: Memory) {
   return sha256(stableJson({ id: m.id, spaceId: m.spaceId, kind: m.kind, subject: m.subject, content: m.content,
-    status: m.status, validFrom: m.validFrom, validTo: m.validTo, supersededBy: m.supersededBy, updatedAt: m.updatedAt }));
+    status: m.status, validFrom: m.validFrom, validTo: m.validTo, supersededBy: m.supersededBy }));
 }
 
 export function promotionSource(app: App, id: string, userId: string) {
