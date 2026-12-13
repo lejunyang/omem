@@ -2,12 +2,12 @@ import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
-import { sourceReadable, sourcesVisibleViaEntries, sourceVisibleViaEntry, viaEntryVisibleSql, type EntryOf } from "../../../kernel/identity/visibility.ts";
+import { sourceReadable, sourceVisibleViaEntry, viaEntryVisibleSql, type EntryOf } from "../../../kernel/identity/visibility.ts";
 import { readProposal } from "../../../kernel/proposals/repository.ts";
 import type { Level, SqlValue } from "../../../kernel/proposals/types.ts";
-import { aliasTargets, canonicalSourceId } from "../links/duplicates.ts";
+import { canonicalSourceId } from "../links/duplicates.ts";
 import { getSource, readSource, type Source } from "../store.ts";
-import { entriesByIds, getEntry, liveEntriesIn, revokeLive, type SourceEntry } from "./entries.ts";
+import { getEntry, liveEntriesIn, revokeLive, type SourceEntry } from "./entries.ts";
 
 /**
  * Reading through a share entry, always for a named caller. The entry only stands in for the
@@ -94,37 +94,35 @@ export function listEntries(app: App, userId: string, spaceId: string, limit: nu
 }
 
 /**
- * Of these entries, the ones this person may see in full now (the share proposal's `visibleTo`): live,
- * the original not deleted, and the original's limits answering true through the entry. "check" (Feishu
- * not asked yet) counts as not shown, and nothing asks Feishu here. Entries, merge targets, originals
- * and the reader's permissions on them are each read once for the batch.
+ * An entry `e` this person may read in full now: live, the original it resolves to not deleted, and
+ * readable through the entry (kernel/identity/visibility.ts `viaEntryVisibleSql`, the original's
+ * restricted and Feishu rules as SQL; "check" counts as not readable and nothing asks Feishu). A merge
+ * points the dropped copy's alias straight at the kept one (links/duplicates.ts), so one alias step
+ * finds the original. Every lookup is by key from the entry.
  */
+function shownEntry(app: App, userId: string) {
+  const readable = viaEntryVisibleSql(app, userId, "e.space_id");
+  return { from: `source_entries e
+      join sources on sources.id=coalesce((select a.source_id from source_aliases a where a.alias_id=e.source_id),e.source_id)
+      join spaces on spaces.id=sources.space_id`,
+  where: `e.revoked_at is null and sources.deleted_at is null and ${readable.sql}`, params: readable.params };
+}
+
+/** Of these entries, the ones this person may see in full now (the share proposal's `visibleTo`), in one query. */
 export function entriesShownTo(app: App, userId: string, entryIds: string[]): Set<string> {
-  const entries = entriesByIds(app, entryIds).filter(e => !e.revokedAt);
-  const merged = aliasTargets(app, entries.map(e => e.sourceId));
-  const originalId = (e: SourceEntry) => merged.get(e.sourceId) ?? e.sourceId;
-  const ids = [...new Set(entries.map(originalId))];
-  const kept = new Set(ids.length ? all<{ id: string }>(app.db,
-    `select id from sources where id in (${ids.map(() => "?").join(",")}) and deleted_at is null`, ...ids).map(r => r.id) : []);
-  const live = entries.filter(e => kept.has(originalId(e)));
-  const shown = sourcesVisibleViaEntries(app, userId, live.map(e => ({ originalId: originalId(e), entrySpaceId: e.spaceId })));
-  return new Set(live.filter((_, i) => shown[i] === true).map(e => e.id));
+  if (!entryIds.length) return new Set();
+  const q = shownEntry(app, userId);
+  return new Set(all<{ id: string }>(app.db, `select e.id from ${q.from} where e.id in (${entryIds.map(() => "?").join(",")}) and ${q.where}`,
+    ...entryIds, ...q.params).map(r => r.id));
 }
 
 /**
- * `entriesShownTo` as an SQL condition on an adopted share record (`proposals` row `p`, whose first
- * result is the entry), for leaving hidden records out before a LIMIT: the entry live, the original it
- * resolves to not deleted, and readable through the entry (kernel/identity/visibility.ts
- * `viaEntryVisibleSql`). Every lookup is by key from the record. A merge points the dropped copy's
- * alias straight at the kept one (links/duplicates.ts), so one alias step finds the original.
+ * The same as an SQL condition on an adopted share record (`proposals` row `p`, whose first result is
+ * the entry), for leaving hidden records out before a LIMIT.
  */
 export function shownEntryWhere(app: App, userId: string): { sql: string; params: SqlValue[] } {
-  const readable = viaEntryVisibleSql(app, userId, "e.space_id");
-  return { sql: `exists(select 1 from source_entries e
-      join sources on sources.id=coalesce((select a.source_id from source_aliases a where a.alias_id=e.source_id),e.source_id)
-      join spaces on spaces.id=sources.space_id
-      where e.id=substr(json_extract(p.result_refs,'$[0]'),5) and e.revoked_at is null and sources.deleted_at is null and ${readable.sql})`,
-  params: readable.params };
+  const q = shownEntry(app, userId);
+  return { sql: `exists(select 1 from ${q.from} where e.id=substr(json_extract(p.result_refs,'$[0]'),5) and ${q.where})`, params: q.params };
 }
 
 /**
