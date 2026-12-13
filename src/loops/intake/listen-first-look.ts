@@ -147,8 +147,13 @@ export function answeredMeanwhile(app: App, input: FirstLookInput, messages: Loo
   if (!chat || !l) return null;
   const said = chatAnsweredSince(app, chat, messages, since);
   if (said) return said;
+  const draftSince = new Date(Date.now() - DRAFT_WAITS_MS).toISOString();
+  // A draft card rebound to a question (lark cards/legacy-cards.ts) is found from its pending question.
   if (one(app.db, `select 1 from card_interactions where status = 'open' and purpose = 'watch-draft' and conversation_id = ?
-    and json_extract(payload, '$.chatId') = ? and created_at >= ? limit 1`, l.conversationId, chat, new Date(Date.now() - DRAFT_WAITS_MS).toISOString())) return "这个群还有一条等本人确认的草稿";
+    and json_extract(payload, '$.chatId') = ? and created_at >= ?
+    union all select 1 from asks a join card_interactions c on c.purpose = 'ask' and json_extract(c.payload, '$.askId') = a.id
+    where a.status = 'pending' and json_extract(a.context, '$.handler') = 'watch-draft' and c.status = 'open' and c.conversation_id = ?
+    and json_extract(c.payload, '$.chatId') = ? and c.created_at >= ? limit 1`, l.conversationId, chat, draftSince, l.conversationId, chat, draftSince)) return "这个群还有一条等本人确认的草稿";
   return null;
 }
 
