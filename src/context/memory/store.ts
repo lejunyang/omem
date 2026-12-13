@@ -129,40 +129,44 @@ export type RememberInput = {
 };
 
 export function remember(app: App, input: RememberInput): Memory {
+  const m = tx(app.db, () => rememberInTransaction(app, input));
+  app.emit({ type: "changed", entity: "memory", id: m.id, spaceId: input.spaceId });
+  return m;
+}
+
+/** Synchronous write boundary; the caller owns the transaction and its completion. */
+export function rememberInTransaction(app: App, input: RememberInput): Memory {
   const id = newId("m");
   const at = now();
-  tx(app.db, () => {
-    run(
-      app.db,
-      "insert into memories(id,space_id,kind,subject,content,status,valid_from,source_refs,created_by,created_at,updated_at,user_id,agent_profile,model,effort,run_id,agent,tags,folder,reviewed_at,review_verdict,reviewed_by,asks) values(?,?,?,?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      id,
-      input.spaceId,
-      input.kind,
-      input.subject ?? "",
-      input.content,
-      input.validFrom ?? at,
-      JSON.stringify(input.sourceRefs ?? []),
-      input.createdBy ?? "agent",
-      at,
-      at,
-      input.userId ?? null,
-      input.agentProfile ?? null,
-      input.model ?? null,
-      input.effort ?? null,
-      input.runId ?? null,
-      input.agent ?? null,
-      JSON.stringify(cleanTags(input.tags)),
-      input.folder ?? "",
-      // What the owner writes needs no review.
-      input.createdBy === "user" ? at : null,
-      input.createdBy === "user" ? "keep" : null,
-      input.createdBy === "user" ? "user" : null,
-      JSON.stringify(cleanAsks(input.asks, input.subject ?? "", 5)),
-    );
-    reindexMemory(app, id);
-    anchorHolder(app, `mem:${id}`);
-  });
-  app.emit({ type: "changed", entity: "memory", id, spaceId: input.spaceId });
+  run(
+    app.db,
+    "insert into memories(id,space_id,kind,subject,content,status,valid_from,source_refs,created_by,created_at,updated_at,user_id,agent_profile,model,effort,run_id,agent,tags,folder,reviewed_at,review_verdict,reviewed_by,asks) values(?,?,?,?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    id,
+    input.spaceId,
+    input.kind,
+    input.subject ?? "",
+    input.content,
+    input.validFrom ?? at,
+    JSON.stringify(input.sourceRefs ?? []),
+    input.createdBy ?? "agent",
+    at,
+    at,
+    input.userId ?? null,
+    input.agentProfile ?? null,
+    input.model ?? null,
+    input.effort ?? null,
+    input.runId ?? null,
+    input.agent ?? null,
+    JSON.stringify(cleanTags(input.tags)),
+    input.folder ?? "",
+    // What the owner writes needs no review.
+    input.createdBy === "user" ? at : null,
+    input.createdBy === "user" ? "keep" : null,
+    input.createdBy === "user" ? "user" : null,
+    JSON.stringify(cleanAsks(input.asks, input.subject ?? "", 5)),
+  );
+  reindexMemory(app, id);
+  anchorHolder(app, `mem:${id}`);
   return getMemory(app, id);
 }
 
@@ -172,46 +176,56 @@ export function remember(app: App, input: RememberInput): Memory {
  * and "what holds now" are both answerable.
  */
 export function supersede(app: App, oldId: string, input: Omit<RememberInput, "spaceId" | "kind"> & { kind?: MemoryKind; reason?: string }): Memory {
+  const m = tx(app.db, () => supersedeInTransaction(app, oldId, input));
+  app.emit({ type: "changed", entity: "memory", id: m.id, spaceId: m.spaceId });
+  return m;
+}
+
+/** Same-space correction in the caller's transaction, preserving the original inheritance rules. */
+export function supersedeInTransaction(app: App, oldId: string, input: Omit<RememberInput, "spaceId" | "kind"> & { kind?: MemoryKind; reason?: string }): Memory {
   const old = getMemory(app, oldId);
   if (old.status !== "active") throw new HttpError(409, `记忆 ${oldId} 已不是当前有效状态（${old.status}），请先读取最新版本：${old.supersededBy ?? ""}`);
   const id = newId("m");
   const at = now();
-  tx(app.db, () => {
-    run(
-      app.db,
-      "insert into memories(id,space_id,kind,subject,content,status,valid_from,supersedes,source_refs,created_by,created_at,updated_at,agent_profile,model,effort,run_id) values(?,?,?,?,?,'active',?,?,?,?,?,?,?,?,?,?)",
-      id,
-      old.spaceId,
-      input.kind ?? old.kind,
-      input.subject ?? old.subject,
-      input.content,
-      input.validFrom ?? at,
-      oldId,
-      JSON.stringify(input.sourceRefs ?? []),
-      input.createdBy ?? "agent",
-      at,
-      at,
-      input.agentProfile ?? null,
-      input.model ?? null,
-      input.effort ?? null,
-      input.runId ?? null,
-    );
-    // A correction keeps whose memory it was, its agent scope, tags and folder; the owner's own edits need no review.
-    run(app.db, "update memories set user_id = o.user_id, agent = o.agent, tags = o.tags, folder = o.folder from (select user_id, agent, tags, folder from memories where id = ?) o where memories.id = ?", oldId, id);
-    if (input.createdBy === "user") run(app.db, "update memories set reviewed_at = ?, review_verdict = 'keep', reviewed_by = 'user' where id = ?", at, id);
-    run(app.db, "update memories set status='superseded', valid_to=?, superseded_by=?, updated_at=? where id=?", input.validFrom ?? at, id, at, oldId);
-    run(app.db, "update memories set asks=? where id=?", JSON.stringify(cleanAsks(input.asks ?? old.asks, input.subject ?? old.subject, 5)), id);
-    reindexMemory(app, id);
-    anchorHolder(app, `mem:${id}`);
-  });
-  app.emit({ type: "changed", entity: "memory", id, spaceId: old.spaceId });
+  run(
+    app.db,
+    "insert into memories(id,space_id,kind,subject,content,status,valid_from,supersedes,source_refs,created_by,created_at,updated_at,agent_profile,model,effort,run_id) values(?,?,?,?,?,'active',?,?,?,?,?,?,?,?,?,?)",
+    id,
+    old.spaceId,
+    input.kind ?? old.kind,
+    input.subject ?? old.subject,
+    input.content,
+    input.validFrom ?? at,
+    oldId,
+    JSON.stringify(input.sourceRefs ?? []),
+    input.createdBy ?? "agent",
+    at,
+    at,
+    input.agentProfile ?? null,
+    input.model ?? null,
+    input.effort ?? null,
+    input.runId ?? null,
+  );
+  // A correction keeps whose memory it was, its agent scope, tags and folder; the owner's own edits need no review.
+  run(app.db, "update memories set user_id = o.user_id, agent = o.agent, tags = o.tags, folder = o.folder from (select user_id, agent, tags, folder from memories where id = ?) o where memories.id = ?", oldId, id);
+  if (input.createdBy === "user") run(app.db, "update memories set reviewed_at = ?, review_verdict = 'keep', reviewed_by = 'user' where id = ?", at, id);
+  run(app.db, "update memories set status='superseded', valid_to=?, superseded_by=?, updated_at=? where id=?", input.validFrom ?? at, id, at, oldId);
+  run(app.db, "update memories set asks=? where id=?", JSON.stringify(cleanAsks(input.asks ?? old.asks, input.subject ?? old.subject, 5)), id);
+  reindexMemory(app, id);
+  anchorHolder(app, `mem:${id}`);
   return getMemory(app, id);
 }
 
 export function retract(app: App, id: string, reason = "") {
-  const m = getMemory(app, id);
-  run(app.db, "update memories set status='retracted', valid_to=?, updated_at=?, content = content || ? where id=?", now(), now(), reason ? `\n（撤回原因：${reason}）` : "", id);
+  const m = retractInTransaction(app, id, reason);
   app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
+  return m;
+}
+
+/** Retraction without dispatching an event before the caller's transaction finishes. */
+export function retractInTransaction(app: App, id: string, reason = "") {
+  getMemory(app, id);
+  run(app.db, "update memories set status='retracted', valid_to=?, updated_at=?, content = content || ? where id=?", now(), now(), reason ? `\n（撤回原因：${reason}）` : "", id);
   return getMemory(app, id);
 }
 
