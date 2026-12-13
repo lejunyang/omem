@@ -523,8 +523,12 @@ function kick(app: App) {
         app.emit({ type: "run", runId: r.id, status });
       })
       .catch(async (error: Error) => {
+        // The data directory was closed under this run (shutdown, a test's teardown): there is nowhere
+        // left to record how it ended, and the next start takes the run back from its row.
+        if (!app.db.isOpen) return;
         flushRunText(app, r.id);
         await graceForInterrupt(error, controller.signal);
+        if (!app.db.isOpen) return;
         if (stopping && !controller.signal.aborted) return;
         if (error instanceof ResumeRunAt && !controller.signal.aborted) {
           // A dependency may have finished before this run became visible as queued.
