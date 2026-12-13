@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { __testHandlers as handlers, createRun, getRun, startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers as handlers, createRun, getRun, queueReason, startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { run } from "../../../src/core/db.ts";
 import { backupOnly, scheduleHeld } from "../../../src/kernel/base/node-mode.ts";
 import { catchUpSchedules, nextRuns, registerScheduleKind, upsertSchedule } from "../../../src/kernel/runs/scheduler.ts";
@@ -32,27 +32,32 @@ describe("backup-only instance", () => {
     expect(nextRuns(app).nightly).toEqual(expect.any(String));
   });
 
-  const saved = new Map([...handlers].filter(([k]) => k === "ask" || k === "skill-organize"));
+  const saved = new Map([...handlers].filter(([k]) => k === "ask" || k === "skill-organize" || k === "peer-trial" || k === "peer-work"));
   afterAll(() => {
     stopWorker();
-    for (const k of ["ask", "skill-organize"] as const) {
+    for (const k of ["ask", "skill-organize", "peer-trial", "peer-work"] as const) {
       const h = saved.get(k);
       if (h) handlers.set(k, h); else handlers.delete(k);
     }
   });
 
-  it("runs what someone starts and leaves background runs queued until the mode is full again", async () => {
+  it("runs what someone starts and a trial another device sent, and leaves the other background runs queued until the mode is full again", async () => {
     const app = testApp();
     app.config.node.mode = "backup";
-    handlers.set("ask", async () => {});
-    handlers.set("skill-organize", async () => {});
+    for (const k of ["ask", "skill-organize", "peer-trial", "peer-work"] as const) handlers.set(k, async () => {});
     const background = createRun(app, { userId: "owner", kind: "skill-organize", spaceId: "personal", title: "整理技能分组" });
+    // Work from another device's task board waits like this instance's own; a trial sent to run on this machine starts.
+    const work = createRun(app, { userId: "owner", kind: "peer-work", spaceId: "personal", title: "从 desk 设备派来的：改一处" });
+    const trial = createRun(app, { userId: "owner", kind: "peer-trial", spaceId: "personal", title: "desk 派来的试验" });
     const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问一句", input: { answer: true } });
     startWorker(app);
-    await vi.waitFor(() => expect(getRun(app, asked.id)?.status).toBe("done"), { timeout: 10_000 });
-    expect(getRun(app, background.id)?.status).toBe("queued");
+    await vi.waitFor(() => expect([asked, trial].map((r) => getRun(app, r.id)?.status)).toEqual(["done", "done"]), { timeout: 10_000 });
+    for (const held of [background, work]) {
+      expect(getRun(app, held.id)?.status).toBe("queued");
+      expect(queueReason(app, getRun(app, held.id)!)).toContain("这台只做备份");
+    }
 
     app.config.node.mode = "full";
-    await vi.waitFor(() => expect(getRun(app, background.id)?.status).toBe("done"), { timeout: 10_000 });
+    await vi.waitFor(() => expect([background, work].map((r) => getRun(app, r.id)?.status)).toEqual(["done", "done"]), { timeout: 10_000 });
   });
 });
