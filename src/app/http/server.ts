@@ -82,6 +82,7 @@ import { registerInsightRoutes } from "./insights.ts";
 import { registerSearchProviderRoutes } from "../../context/search/http/providers.ts";
 import { registerSettingsRoutes } from "./settings.ts";
 import { authOf, who } from "../../kernel/http/request.ts";
+import { registerProposalRoutes } from "../../kernel/proposals/http.ts";
 
 /** GET /api/share/<token>: exactly this, no query, no other path under it. */
 const SHARE_ROUTE = /^\/api\/share\/[A-Za-z0-9_-]{43}$/;
@@ -207,6 +208,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     await checkRoute(app, req, r.userId);
   });
   registerAuthRoutes(server, app, who, authOf);
+  registerProposalRoutes(server, app);
   server.get("/api/modules", async () => enabledModules().map(({ id, label, description }) => ({ id, label, description })));
   server.post("/api/auth/whoami", async (req, reply) => {
     reply.header("cache-control", "no-store");
