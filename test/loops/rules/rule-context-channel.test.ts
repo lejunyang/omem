@@ -100,7 +100,7 @@ function fastRule() {
 
 it("快速搜索仍在规则层去重并只分派该批规则", async () => {
   const rule = fastRule();
-  const dispatch = vi.spyOn(engine, "dispatchRuleEvent").mockResolvedValue([]);
+  const dispatch = vi.spyOn(engine, "dispatchRuleEvent").mockResolvedValue(undefined);
   setLarkCliForTests(async args => args[0] === "auth" ? { data: { identities: { user: { openId: "ou_owner" } } } }
     : { data: { messages: args.includes("p2p") ? [message("om_request", "请查看"), message("om_request", "请查看")] : [], has_more: false } });
   expect(await pollFastRules(app)).toBe(1);
