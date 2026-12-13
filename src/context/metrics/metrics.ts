@@ -768,4 +768,3 @@ async function collectScheduled(app: App, at: number) {
 export function metricRunScope(app: App, job: Run) {
   return collectionScope(app, job, getMetric);
 }
-export { METRICS_FOCUS_BUDGET, renderMetricsFocus } from "./focus-injection.ts";
