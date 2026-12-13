@@ -10,7 +10,7 @@ import { lentByOthers, localOnly } from "../../peers/mesh.ts";
 import { ACCOUNT_USE_LABEL } from "../../identity/member-assist.ts";
 import type { App } from "../../../core/app.ts";
 import { peerProfile, allProfiles, type AgentProfile, type RoleName } from "../../../core/config.ts";
-import { passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
+import { citedHits, passiveRecall } from "../../../context/memory/passive.ts";
 import { recallPurpose, recordRecalls } from "../../../context/memory/recall-stats.ts";
 import { one, run } from "../../../core/db.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
@@ -44,7 +44,8 @@ import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts
 import { accountOf } from "../sandbox/sandbox.ts";
 import { type LessonSet, ABOUT_CHARS, lessonsOfTask, type ReplayArm } from "./lessons.ts";
 import { type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
-import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, taskWithHints, reportAiUsage } from "./prepare.ts";
+import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage } from "./prepare.ts";
+import { injectionBase, taskBlocks } from "./context-inputs.ts";
 
 export { loadRole, roleFromText, type Role } from "../load-role.ts";
 export { toolSections } from "../prompt/instruction-sections.ts";
@@ -614,7 +615,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         if (input.requireSandbox && input.userId !== OWNER && !prep.isolation.box && !accountOf(prep.profile))
           throw new HttpError(403, `${userName(app, input.userId)}的这次运行没进沙箱（${unisolatedReason(app, input.userId, prep.profile) ?? "这台机器或这个后端不能隔离成员的运行"}），不能在工作区里改文件`);
         if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
-        const task = taskWithHints(input.task, passiveBlock(hits, "这次任务", prep.tools.has("recall"), app), skillHits, prep.tools);
+        const task = [input.task, ...taskBlocks(injectionBase(app, prep), { task: input.task, hits: citedHits(app, hits), canRecall: prep.tools.has("recall"),
+          suggest: !!base.skillSuggest, replay: !!input.replay, skillHits })].filter(Boolean).join("\n\n");
         const workspace = prep.workspace;
         let resumeSessionId = retry ? retry.sessionId : primaryKept && i === 0 ? input.resumeSessionId ?? (!coding && restarted?.sessionId && restarted.profileId === prep.profile.id && restarted.cwd === prep.cwd ? restarted.sessionId : undefined) : undefined;
         if (member && resumeSessionId && prep.profile.transport === "acp") {
