@@ -1,3 +1,4 @@
+import { onModuleSync } from "../../modules/sync.ts";
 import type { App } from "../../../core/app.ts";
 
 /**
@@ -103,10 +104,30 @@ export type LoginProvider = {
 
 const registry = new Map<string, LoginProvider>();
 
-export function registerLoginProvider(p: LoginProvider) {
-  registry.set(p.id, p);
+const moduleProviders = new Map<string, { module: string; provider: LoginProvider }>();
+let providerModules: readonly string[] = [];
+function syncLoginProviders() {
+  const others = [...registry].filter(([id, provider]) => moduleProviders.get(id)?.provider !== provider);
+  registry.clear();
+  for (const module of providerModules) for (const { module: owner, provider } of moduleProviders.values()) {
+    if (owner === module) registry.set(provider.id, provider);
+  }
+  for (const [id, provider] of others) if (!registry.has(id)) registry.set(id, provider);
+}
+onModuleSync(enabled => {
+  providerModules = enabled.map(m => m.id);
+  syncLoginProviders();
+});
+
+/** A module may own its provider; module sync removes and restores it without changing plugin registrations. */
+export function registerLoginProvider(p: LoginProvider, module?: string) {
+  if (module) {
+    moduleProviders.set(p.id, { module, provider: p });
+    syncLoginProviders();
+  } else registry.set(p.id, p);
   return () => {
     if (registry.get(p.id) === p) registry.delete(p.id);
+    if (moduleProviders.get(p.id)?.provider === p) moduleProviders.delete(p.id);
   };
 }
 export const loginProvider = (id: string) => registry.get(id) ?? null;
@@ -124,9 +145,9 @@ export function enabledProviders(app: App): string[] {
   });
 }
 
-/** Platforms people may connect: Feishu, the ones the owner offers (`auth.connectors`) and the login ones. */
+/** Platforms people may connect: the first registered provider, the ones the owner offers (`auth.connectors`) and the login ones. */
 export function offeredConnectors(app: App): string[] {
-  return [...new Set(["lark", ...app.config.auth.connectors, ...enabledProviders(app)])].filter((id) => registry.has(id));
+  return [...new Set([...loginProviders().slice(0, 1).map(p => p.id), ...app.config.auth.connectors, ...enabledProviders(app)])].filter((id) => registry.has(id));
 }
 
 export const apiBaseOf = (app: App, p: LoginProvider) => (typeof p.apiBase === "function" ? p.apiBase(app) : (p.apiBase ?? null));
