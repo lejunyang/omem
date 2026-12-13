@@ -38,7 +38,7 @@ import {
   registerRequestCommandApprovalTool, registerLarkFileAndWatchTools, registerLarkInviteTool,
   registerLarkChatCreateTool, registerLarkKnowledgeTools, registerLarkDocumentTools, registerLarkChatHistoryTool,
   registerLarkCommandTools, registerRetryCodeProgressTool, registerLarkAdministrationTools,
-} from "./tools/lark.ts";
+} from "../adapters/channels/lark/tools/index.ts";
 import { registerProposeItemUpdateTool, registerItemProposalTools } from "../context/items/tools/proposals.ts";
 import { registerFindingTools } from "../loops/flows/tools/findings.ts";
 import { registerImageTools } from "../kernel/tools/images.ts";
@@ -78,7 +78,7 @@ import { registerDesignDraftTools } from "./tools/coding/design.ts";
 import { registerDesignReviewTools } from "../loops/designs/tools/read.ts";
 import { registerPluginTools } from "../kernel/tools/plugins.ts";
 
-export { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity, LARK_TOOL_IDENTITIES } from "./tools/lark.ts";
+export { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity, LARK_TOOL_IDENTITIES } from "../adapters/channels/lark/tools/index.ts";
 
 /** 工具按原顺序交给 Agent。可关闭的模块由 module-code.ts 加载。 */
 function registerBuiltInTools() {
