@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
 import { testApp } from "../../../../helpers.ts";
 import { one, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
@@ -12,6 +12,7 @@ import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts"
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   setLarkClient(null);
   setLarkCliForTests(null);
   setDisabledModules([]);
@@ -19,6 +20,8 @@ afterEach(() => {
 });
 
 export function setup() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-13T11:04:45.232Z"));
   const app = testApp();
   apps.push(app);
   app.config.timezone = "Asia/Shanghai";
