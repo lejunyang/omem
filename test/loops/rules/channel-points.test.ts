@@ -61,16 +61,29 @@ it("已有的三个飞书规则动作随模块关闭消失，重新打开恢复�
   for (const handler of handlers) expect(ruleAction("lark", handler.type)).toBe(handler);
 });
 
-it("B1 的转发建群和权限检查、B3 的规则上下文保持未登记", () => {
+it("B1 的转发建群和权限检查保持未登记", () => {
   for (const disabled of [[], ["lark"], []]) {
     syncModules({ modules: { disabled } });
     expect(ruleAction("lark", "forward")).toBeNull();
-    expect(ruleContexts()).toEqual([]);
-    expect(ruleContext("lark")).toBeNull();
     expect(permissionChecks()).toEqual([]);
     expect(permissionCheck("lark")).toBeNull();
   }
   expect(ruleAction("unknown", "invite-bot")).toBeNull();
+});
+
+it("B3 的飞书规则上下文登记三个方法，随模块关闭消失，重开恢复同一处理者", () => {
+  const channel = ruleContext("lark");
+  expect(ruleContexts()).toEqual([channel]);
+  expect(channel).toMatchObject({
+    id: "lark", label: "飞书",
+    discussion: expect.any(Function), search: expect.any(Function), waitMessages: expect.any(Function),
+  });
+  syncModules({ modules: { disabled: ["lark"] } });
+  expect(ruleContexts()).toEqual([]);
+  expect(ruleContext("lark")).toBeNull();
+  syncModules({ modules: { disabled: [] } });
+  expect(ruleContexts()).toEqual([channel]);
+  expect(ruleContext("lark")).toBe(channel);
 });
 
 it("invite-bot 调用 inviteOwnBot，假 CLI 只收到配置的机器人和指定群", async () => {
