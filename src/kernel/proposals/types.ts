@@ -2,6 +2,9 @@ import type { ZodType } from "zod";
 import type { App } from "../../core/app.ts";
 import type { Decision } from "../identity/decisions.ts";
 
+/** A bound SQL parameter. */
+export type SqlValue = string | number | null;
+
 export type Level =
   | { level: "personal"; userId: string; spaceId: string }
   | { level: "space"; spaceId: string }
@@ -71,6 +74,14 @@ export type ProposalKind = {
    * requests. Absent: the generic rule alone.
    */
   visibleTo?(app: App, userId: string, proposals: Proposal[]): boolean[];
+  /**
+   * With `visibleTo`: the same rule as an SQL condition on the record's `proposals` row (alias `p`), with
+   * bound parameters, so lists leave hidden records out before the LIMIT instead of reading past them.
+   * It only narrows: the kernel ANDs it to the results branch of the generic rule for this kind's records
+   * (never to the proposer's or decider's), and `visibleTo` still checks every record it lets through.
+   * Local reads only.
+   */
+  visibleWhere?(app: App, userId: string): { sql: string; params: SqlValue[] };
   schema?: ZodType;
   promotions?: readonly { from: Level["level"]; to: Level["level"] }[];
   create?(app: App, input: unknown, caller: ProposalCaller): Promise<Proposal>;
