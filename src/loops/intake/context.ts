@@ -10,26 +10,12 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
   read: {
     tools: ["read_page", "read_source"],
     search: true,
-    injections: [
-      {
-        id: "cases.near", slot: "task", order: 10,
-        condition: { predicate: "cases.near" }, budgets: [{ unit: "items", max: 6 }],
-      },
-      // 默认 4000 字；分诊、处理、情境等入口各自的预算和 context/角色限制由提供方保留。
-      {
-        id: "cases.playbook", slot: "task", order: 20,
-        condition: { predicate: "cases.playbook" }, budgets: [{ unit: "chars", max: 4000 }],
-      },
-      // task 先案例后经验；关注续轮和直接 @ 的 turn 先经验后案例。
-      {
-        id: "cases.playbook", slot: "turn", order: 10,
-        condition: { predicate: "cases.playbook" }, budgets: [{ unit: "chars", max: 4000 }],
-      },
-      {
-        id: "cases.near", slot: "turn", order: 20,
-        condition: { predicate: "cases.near" }, budgets: [{ unit: "items", max: 6 }],
-      },
-    ],
+    // 关注文字和经验路径保持同一块，只供 items.focus 的原组合入口调用。
+    injections: [{
+      id: "cases.focus", slots: ["turn"], inputs: { turn: "CasesFocusTurnInput" }, order: 20,
+      condition: { when: [["chat"]], predicate: "cases.focus" }, group: "focus",
+      budgets: [{ unit: "chars", max: 200 }],
+    }],
   },
   // 通用回复改判和回扫写 reply_outcomes / reply_tasks，不属于排查与回复案例。
   write: { tools: ["write_page", "write_file", "submit_playbook"], check: "submitPlaybook" },

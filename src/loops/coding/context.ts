@@ -9,11 +9,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
   read: {
     tools: [],
     search: false,
-    injections: [{
-      id: "repo.lessons", slot: "task", order: 30,
-      condition: { when: [["code"], ["review"]] },
-      budgets: [{ unit: "items", max: 30, setting: "review.lessons.max" }],
-    }],
+    injections: [],
   },
   write: { tools: ["propose_repo_lesson"], check: "lessonInput / validate" },
   origin: { refs: ["lesson:<id>"], reader: "previousLessonMaterial" },

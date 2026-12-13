@@ -13,19 +13,15 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     tools: ["list_skills", "read_skill", "read_change"],
     search: false,
     injections: [
-      { id: "skills.mounted", slot: "environment", order: 10, condition: { tools: [["read_skill"]] } },
+      { id: "skills.mounted", slots: ["environment"], inputs: { environment: "SkillsMountedEnvironmentInput" }, order: 10, condition: { tools: [["read_skill"]] } },
       // 目录的完整/压缩模式、档案范围和 replay 的排除集由提供方保留，不新增截断。
-      { id: "skills.index", slot: "environment", order: 20, condition: { tools: [["read_skill"]], predicate: "skills.index" } },
+      { id: "skills.index", slots: ["environment"], inputs: { environment: "SkillsIndexEnvironmentInput" }, order: 20, condition: { tools: [["read_skill"]], predicate: "skills.index" } },
       // 排除 guest、boardAccess、shadow、replay，按运行受益人读取个人目录。
-      { id: "skills.personal", slot: "environment", order: 30, condition: { tools: [["read_skill"]], predicate: "skills.personal" } },
+      { id: "skills.personal", slots: ["environment"], inputs: { environment: "SkillsPersonalEnvironmentInput" }, order: 30, condition: { tools: [["read_skill"]], predicate: "skills.personal" } },
       // task/turn 共用建议段；每轮去重仍由原会话入口管理。predicate 对应 skillSuggestReady 并排除 replay。
       {
-        id: "skills.suggest", slot: "task", order: 20,
-        condition: { tools: [["read_skill"]], predicate: "skills.suggest" },
-        budgets: [{ unit: "items", max: 4, setting: "agents.skillSuggest.limit" }, { unit: "chars", max: 120 }],
-      },
-      {
-        id: "skills.suggest", slot: "turn", order: 20,
+        id: "skills.suggest", slots: ["task", "turn"],
+        inputs: { task: "SkillsSuggestTaskInput", turn: "SkillsSuggestTurnInput" }, order: 20,
         condition: { tools: [["read_skill"]], predicate: "skills.suggest" },
         budgets: [{ unit: "items", max: 4, setting: "agents.skillSuggest.limit" }, { unit: "chars", max: 120 }],
       },
