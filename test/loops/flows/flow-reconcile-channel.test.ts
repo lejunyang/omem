@@ -15,7 +15,7 @@ import { appendToSource } from "../../../src/context/sources/store.ts";
 import { reportStage, startFlow } from "../../../src/loops/flows/engine.ts";
 import { queueReconcile } from "../../../src/loops/flows/reconcile.ts";
 import { getStage } from "../../../src/loops/flows/store.ts";
-import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { onLarkSent, setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp, testHome } from "../../helpers.ts";
 
 const apps: App[] = [], undo: (() => void)[] = [];
@@ -25,6 +25,7 @@ const owner = { actor: "owner", userId: "owner" };
 afterEach(async () => {
   for (const stop of undo.splice(0)) stop();
   setLarkClient(null);
+  onLarkSent(null);
   vi.restoreAllMocks();
   await new Promise(setImmediate);
   for (const app of apps.splice(0)) {
@@ -38,13 +39,14 @@ async function setup(disabled = false, member: boolean | null = true) {
   const app = disabled ? testApp(testHome({ modules: { disabled: ["lark"] } })) : testApp();
   apps.push(app);
   const membership = vi.fn(async () => ({ code: 0, data: member === null ? {} : { is_in_chat: member } }));
-  if (!disabled) setLarkClient({ im: { chatMembers: { isInChat: membership } } });
+  const sent = vi.fn(async (_request: { data: { receive_id: string; msg_type: string; content: string } }) => ({ code: 0, data: { message_id: "om_example" } }));
+  if (!disabled) setLarkClient({ im: { chatMembers: { isInChat: membership }, message: { create: sent } } });
   const item = upsertItem(app, undefined, { title: "项目 A 缺陷" }, "user");
   await startFlow(app, item.id, { stages: [{ id: "verify", name: "复测", by: "wait", fixed: false }] }, owner);
   const source = appendToSource(app, { spaceId: "personal", kind: "chat", uri: `lark:${chatId}`, title: "示例群", lines: ["[小王] 待补复测"] });
   await addMaterials(app, item.id, [{ kind: "source", ref: source.id }], "owner");
   await reportStage(app, item.id, "verify", { state: "blocked", waitingOn: "小王", note: "没有复测结果" }, owner);
-  return { app, item, membership };
+  return { app, item, membership, sent };
 }
 
 function instance() {
@@ -85,17 +87,23 @@ it.each([true, false, null] as const)("对账保留成员查询三态，机器�
   expect(getStage(app, item.id, "verify").state).toBe("blocked");
 });
 
-it("批准群草稿经渠道实例发送，保留运行来源且只发送一次", async () => {
-  const { app, item } = await setup();
+it("批准群草稿保留纯文本消息，绕过实例且只发送一次", async () => {
+  const { app, item, sent } = await setup();
+  const delivered = vi.fn();
+  onLarkSent(delivered);
   const { inst, send } = instance();
   undo.push(registerChannel(app, inst));
   const { queued, card } = await reconcile(app, item.id);
   const choice = card.options.findIndex(option => option.label === "把草稿发到群里");
   expect(choice).toBeGreaterThanOrEqual(0);
   await answerAsk(app, card.id, { by: "owner", choice });
-  expect(send).toHaveBeenCalledExactlyOnceWith({ channel: "lark", chatId, kind: "group" }, draft, { runId: queued.id });
+  expect(sent).toHaveBeenCalledExactlyOnceWith({ params: { receive_id_type: "chat_id" },
+    data: { receive_id: chatId, msg_type: "text", content: JSON.stringify({ text: draft }) } });
+  expect(send).not.toHaveBeenCalled();
+  expect(delivered).toHaveBeenCalledExactlyOnceWith({ messageId: "om_example", chatId, runId: queued.id,
+    conversationId: null, purpose: "answer", bot: "main" });
   await expect(answerAsk(app, card.id, { by: "owner", choice })).rejects.toThrow();
-  expect(send).toHaveBeenCalledTimes(1);
+  expect(sent).toHaveBeenCalledTimes(1);
   expect(getStage(app, item.id, "verify").state).toBe("blocked");
 });
 
@@ -120,15 +128,17 @@ it("关闭飞书后对账继续，草稿留在原阶段卡片供本人处理", a
   expect(getStage(app, item.id, "verify").state).toBe("blocked");
 });
 
-it("批准前渠道已注销时报告发送失败，不记录草稿已发送", async () => {
-  const { app, item } = await setup();
+it("批准前机器人已断开时报告发送失败，不记录草稿已发送", async () => {
+  const { app, item, sent } = await setup();
   const { inst, send } = instance();
   const stop = registerChannel(app, inst);
   undo.push(stop);
   const { card } = await reconcile(app, item.id);
   stop();
+  setLarkClient(null);
   const choice = card.options.findIndex(option => option.label === "把草稿发到群里");
-  await expect(answerAsk(app, card.id, { by: "owner", choice })).rejects.toThrow("草稿未发送");
+  await expect(answerAsk(app, card.id, { by: "owner", choice })).rejects.toThrow("飞书机器人未连接");
   expect(send).not.toHaveBeenCalled();
+  expect(sent).not.toHaveBeenCalled();
   expect(one(app.db, "select 1 from item_changes where item_id=? and summary='本人已发送解除阻塞的草稿'", item.id)).toBeUndefined();
 });

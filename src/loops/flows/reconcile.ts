@@ -4,7 +4,6 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { HttpError, json, now, truncate, webLink } from "../../core/util.ts";
 import { notify } from "../../kernel/asks/notify.ts";
-import { sendTo } from "../../kernel/channels/registry.ts";
 import { canWrite, OWNER, personalSpaceId } from "../../core/users.ts";
 import { toolAllowed } from "../../kernel/identity/tools.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
@@ -323,8 +322,8 @@ registerAskHandler(HANDLER, async (app, ask, ctx) => {
   }
   if (choice !== "把草稿发到群里" && choice !== "我已处理") return;
   if (choice === "把草稿发到群里" && typeof ctx.chat === "string" && typeof ctx.draft === "string") {
-    const sent = await sendTo(app, { channel: "lark", chatId: ctx.chat, kind: "group" }, ctx.draft, { runId: ask.runId });
-    if (!sent) throw new HttpError(503, "飞书渠道未连接，草稿未发送");
+    const { deliverLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
+    await deliverLark({ chatId: ctx.chat, runId: ask.runId, bot: "main" }, { text: ctx.draft });
   }
   addChange(app, { itemId: id, type: "info", origin: "flow", summary: choice === "把草稿发到群里" ? "本人已发送解除阻塞的草稿" : "本人说已处理对账提出的这一步，等下次核对", stages: [String(ctx.stageId)] });
 }, (app, ask, ctx, by, answer) => {
