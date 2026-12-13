@@ -6,7 +6,7 @@
   "owner": {
     "total": 1183,
     "outsideIdentity": 1132,
-    "files": 296
+    "files": 297
   },
   "channelImports": [
     "src/adapters/backends/doubao/doubao-send.ts",
@@ -65,7 +65,6 @@
     "src/context/work/work-state-job.ts",
     "src/context/work/work-state.ts",
     "src/kernel/agent/command-gate/policy.ts",
-    "src/kernel/agent/commands/command-gate.ts",
     "src/kernel/agent/host/home.ts",
     "src/kernel/agent/jobs.ts",
     "src/kernel/agent/run/run-scope.ts",
@@ -133,7 +132,6 @@
     "src/context/sources/people-work.ts",
     "src/context/sources/profiles.ts",
     "src/core/users.ts",
-    "src/kernel/agent/commands/command-gate.ts",
     "src/kernel/agent/run/own-run.ts",
     "src/kernel/agent/session/sessions.ts",
     "src/kernel/asks/asks.ts",
