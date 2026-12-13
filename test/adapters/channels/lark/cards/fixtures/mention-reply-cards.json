@@ -1,0 +1,1573 @@
+{
+ "draft-group": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_team",
+   "chatName": "项目 A 讨论群",
+   "chatKind": "group",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "text": "周四可以上线。",
+  "head": null,
+  "cfg": {},
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "回复 小王 吗？"
+    },
+    "template": "orange"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "群「项目 A 讨论群」：问上线时间\n发送方式：机器人在对方那条消息的话题里回复"
+     },
+     {
+      "tag": "form",
+      "name": "mention_reply",
+      "vertical_spacing": "4px",
+      "elements": [
+       {
+        "tag": "markdown",
+        "content": "**回复内容（可以直接改）**"
+       },
+       {
+        "tag": "input",
+        "name": "reply",
+        "width": "fill",
+        "input_type": "multiline_text",
+        "rows": 3,
+        "default_value": "周四可以上线。"
+       },
+       {
+        "tag": "select_static",
+        "name": "reason",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "不发的话选个原因（不选就是不用回）"
+        },
+        "width": "fill",
+        "options": [
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "不用回"
+          },
+          "value": "no-need"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "我自己回"
+          },
+          "value": "self"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "结论不对"
+          },
+          "value": "wrong"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "内容不合适"
+          },
+          "value": "unfit"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "没有结论"
+          },
+          "value": "no-conclusion"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "其他"
+          },
+          "value": "other"
+         }
+        ]
+       },
+       {
+        "tag": "input",
+        "name": "why",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "结论不对、内容不合适时可以写一句哪里不对"
+        },
+        "width": "fill"
+       },
+       {
+        "tag": "column_set",
+        "flex_mode": "flow",
+        "margin": "12px 0px 0px 0px",
+        "columns": [
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "submit",
+            "text": {
+             "tag": "plain_text",
+             "content": "发送"
+            },
+            "type": "primary",
+            "form_action_type": "submit"
+           }
+          ]
+         },
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "drop",
+            "text": {
+             "tag": "plain_text",
+             "content": "不发"
+            },
+            "type": "default",
+            "form_action_type": "submit"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "tag": "markdown",
+      "content": "[看助手查到的 →](https://omem.example.com/#/runs/r0mxh6gi8082a0fb5cc7)",
+      "text_size": "notation"
+     }
+    ]
+   }
+  }
+ },
+ "draft-group-head": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_team",
+   "chatName": "项目 A 讨论群",
+   "chatKind": "group",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "text": "周四可以上线。",
+  "head": {
+   "title": "小王问上线时间：周四可以",
+   "markdown": "查了排期，周四下午能上。"
+  },
+  "cfg": {},
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "小王问上线时间：周四可以"
+    },
+    "template": "orange"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "查了排期，周四下午能上。"
+     },
+     {
+      "tag": "markdown",
+      "content": "**拟好的回复**（机器人在对方那条消息的话题里回复；发之前可以改）"
+     },
+     {
+      "tag": "form",
+      "name": "mention_reply",
+      "vertical_spacing": "4px",
+      "elements": [
+       {
+        "tag": "markdown",
+        "content": "**回复内容（可以直接改）**"
+       },
+       {
+        "tag": "input",
+        "name": "reply",
+        "width": "fill",
+        "input_type": "multiline_text",
+        "rows": 3,
+        "default_value": "周四可以上线。"
+       },
+       {
+        "tag": "select_static",
+        "name": "reason",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "不发的话选个原因（不选就是不用回）"
+        },
+        "width": "fill",
+        "options": [
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "不用回"
+          },
+          "value": "no-need"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "我自己回"
+          },
+          "value": "self"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "结论不对"
+          },
+          "value": "wrong"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "内容不合适"
+          },
+          "value": "unfit"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "没有结论"
+          },
+          "value": "no-conclusion"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "其他"
+          },
+          "value": "other"
+         }
+        ]
+       },
+       {
+        "tag": "input",
+        "name": "why",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "结论不对、内容不合适时可以写一句哪里不对"
+        },
+        "width": "fill"
+       },
+       {
+        "tag": "column_set",
+        "flex_mode": "flow",
+        "margin": "12px 0px 0px 0px",
+        "columns": [
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "submit",
+            "text": {
+             "tag": "plain_text",
+             "content": "发送"
+            },
+            "type": "primary",
+            "form_action_type": "submit"
+           }
+          ]
+         },
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "drop",
+            "text": {
+             "tag": "plain_text",
+             "content": "不发"
+            },
+            "type": "default",
+            "form_action_type": "submit"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "tag": "markdown",
+      "content": "[看助手查到的 →](https://omem.example.com/#/runs/r0mxh6gi80c57a1176f9)",
+      "text_size": "notation"
+     }
+    ]
+   }
+  }
+ },
+ "draft-group-long": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_team",
+   "chatName": "项目 A 讨论群",
+   "chatKind": "group",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "text": "很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。",
+  "head": null,
+  "cfg": {},
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "回复 小王 吗？"
+    },
+    "template": "orange"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "群「项目 A 讨论群」：问上线时间\n发送方式：机器人在对方那条消息的话题里回复"
+     },
+     {
+      "tag": "form",
+      "name": "mention_reply",
+      "vertical_spacing": "4px",
+      "elements": [
+       {
+        "tag": "markdown",
+        "content": "**回复内容（可以直接改）**"
+       },
+       {
+        "tag": "input",
+        "name": "reply",
+        "width": "fill",
+        "input_type": "multiline_text",
+        "rows": 3,
+        "default_value": "很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长的回复。很长"
+       },
+       {
+        "tag": "select_static",
+        "name": "reason",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "不发的话选个原因（不选就是不用回）"
+        },
+        "width": "fill",
+        "options": [
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "不用回"
+          },
+          "value": "no-need"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "我自己回"
+          },
+          "value": "self"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "结论不对"
+          },
+          "value": "wrong"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "内容不合适"
+          },
+          "value": "unfit"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "没有结论"
+          },
+          "value": "no-conclusion"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "其他"
+          },
+          "value": "other"
+         }
+        ]
+       },
+       {
+        "tag": "input",
+        "name": "why",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "结论不对、内容不合适时可以写一句哪里不对"
+        },
+        "width": "fill"
+       },
+       {
+        "tag": "column_set",
+        "flex_mode": "flow",
+        "margin": "12px 0px 0px 0px",
+        "columns": [
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "submit",
+            "text": {
+             "tag": "plain_text",
+             "content": "发送"
+            },
+            "type": "primary",
+            "form_action_type": "submit"
+           }
+          ]
+         },
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "drop",
+            "text": {
+             "tag": "plain_text",
+             "content": "不发"
+            },
+            "type": "default",
+            "form_action_type": "submit"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "tag": "markdown",
+      "content": "[看助手查到的 →](https://omem.example.com/#/runs/r0mxh6gi8083dc4b8ae3)",
+      "text_size": "notation"
+     }
+    ]
+   }
+  }
+ },
+ "draft-p2p-group": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_p2p",
+   "chatName": "小王",
+   "chatKind": "p2p",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "text": "我看一下",
+  "head": null,
+  "cfg": {
+   "p2pVia": "group"
+  },
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "回复 小王 吗？"
+    },
+    "template": "orange"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "和 小王 的私聊：问上线时间\n发送方式：拉一个你、小王 和机器人的群（只建一次），机器人在群里回复"
+     },
+     {
+      "tag": "form",
+      "name": "mention_reply",
+      "vertical_spacing": "4px",
+      "elements": [
+       {
+        "tag": "markdown",
+        "content": "**回复内容（可以直接改）**"
+       },
+       {
+        "tag": "input",
+        "name": "reply",
+        "width": "fill",
+        "input_type": "multiline_text",
+        "rows": 3,
+        "default_value": "我看一下"
+       },
+       {
+        "tag": "select_static",
+        "name": "reason",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "不发的话选个原因（不选就是不用回）"
+        },
+        "width": "fill",
+        "options": [
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "不用回"
+          },
+          "value": "no-need"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "我自己回"
+          },
+          "value": "self"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "结论不对"
+          },
+          "value": "wrong"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "内容不合适"
+          },
+          "value": "unfit"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "没有结论"
+          },
+          "value": "no-conclusion"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "其他"
+          },
+          "value": "other"
+         }
+        ]
+       },
+       {
+        "tag": "input",
+        "name": "why",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "结论不对、内容不合适时可以写一句哪里不对"
+        },
+        "width": "fill"
+       },
+       {
+        "tag": "column_set",
+        "flex_mode": "flow",
+        "margin": "12px 0px 0px 0px",
+        "columns": [
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "submit",
+            "text": {
+             "tag": "plain_text",
+             "content": "发送"
+            },
+            "type": "primary",
+            "form_action_type": "submit"
+           }
+          ]
+         },
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "drop",
+            "text": {
+             "tag": "plain_text",
+             "content": "不发"
+            },
+            "type": "default",
+            "form_action_type": "submit"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "tag": "markdown",
+      "content": "[看助手查到的 →](https://omem.example.com/#/runs/r0mxh6gi803b05632ff6)",
+      "text_size": "notation"
+     }
+    ]
+   }
+  }
+ },
+ "draft-p2p-signed": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_p2p",
+   "chatName": "小王",
+   "chatKind": "p2p",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "text": "我看一下",
+  "head": null,
+  "cfg": {
+   "p2pVia": "signed",
+   "signedVia": "lark-cli"
+  },
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "回复 小王 吗？"
+    },
+    "template": "orange"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "和 小王 的私聊：问上线时间\n发送方式：以你的身份在私聊里发，结尾带“（此消息由 AI 代发）”"
+     },
+     {
+      "tag": "form",
+      "name": "mention_reply",
+      "vertical_spacing": "4px",
+      "elements": [
+       {
+        "tag": "markdown",
+        "content": "**回复内容（可以直接改）**"
+       },
+       {
+        "tag": "input",
+        "name": "reply",
+        "width": "fill",
+        "input_type": "multiline_text",
+        "rows": 3,
+        "default_value": "我看一下"
+       },
+       {
+        "tag": "select_static",
+        "name": "reason",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "不发的话选个原因（不选就是不用回）"
+        },
+        "width": "fill",
+        "options": [
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "不用回"
+          },
+          "value": "no-need"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "我自己回"
+          },
+          "value": "self"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "结论不对"
+          },
+          "value": "wrong"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "内容不合适"
+          },
+          "value": "unfit"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "没有结论"
+          },
+          "value": "no-conclusion"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "其他"
+          },
+          "value": "other"
+         }
+        ]
+       },
+       {
+        "tag": "input",
+        "name": "why",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "结论不对、内容不合适时可以写一句哪里不对"
+        },
+        "width": "fill"
+       },
+       {
+        "tag": "column_set",
+        "flex_mode": "flow",
+        "margin": "12px 0px 0px 0px",
+        "columns": [
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "submit",
+            "text": {
+             "tag": "plain_text",
+             "content": "发送"
+            },
+            "type": "primary",
+            "form_action_type": "submit"
+           }
+          ]
+         },
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "drop",
+            "text": {
+             "tag": "plain_text",
+             "content": "不发"
+            },
+            "type": "default",
+            "form_action_type": "submit"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "tag": "markdown",
+      "content": "[看助手查到的 →](https://omem.example.com/#/runs/r0mxh6gi80616c1a9eaa)",
+      "text_size": "notation"
+     }
+    ]
+   }
+  }
+ },
+ "draft-p2p-doubao-head": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_p2p",
+   "chatName": "小王",
+   "chatKind": "p2p",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "text": "我看一下",
+  "head": {
+   "title": "小王问上线时间：周四可以",
+   "markdown": "查了排期，周四下午能上。"
+  },
+  "cfg": {
+   "p2pVia": "signed",
+   "signedVia": "doubao"
+  },
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "小王问上线时间：周四可以"
+    },
+    "template": "orange"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "查了排期，周四下午能上。"
+     },
+     {
+      "tag": "markdown",
+      "content": "**拟好的回复**（经豆包以你的身份在私聊里发，结尾带“（此消息由 AI 代发）”，发完读私聊核对；发之前可以改）"
+     },
+     {
+      "tag": "form",
+      "name": "mention_reply",
+      "vertical_spacing": "4px",
+      "elements": [
+       {
+        "tag": "markdown",
+        "content": "**回复内容（可以直接改）**"
+       },
+       {
+        "tag": "input",
+        "name": "reply",
+        "width": "fill",
+        "input_type": "multiline_text",
+        "rows": 3,
+        "default_value": "我看一下"
+       },
+       {
+        "tag": "select_static",
+        "name": "reason",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "不发的话选个原因（不选就是不用回）"
+        },
+        "width": "fill",
+        "options": [
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "不用回"
+          },
+          "value": "no-need"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "我自己回"
+          },
+          "value": "self"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "结论不对"
+          },
+          "value": "wrong"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "内容不合适"
+          },
+          "value": "unfit"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "没有结论"
+          },
+          "value": "no-conclusion"
+         },
+         {
+          "text": {
+           "tag": "plain_text",
+           "content": "其他"
+          },
+          "value": "other"
+         }
+        ]
+       },
+       {
+        "tag": "input",
+        "name": "why",
+        "placeholder": {
+         "tag": "plain_text",
+         "content": "结论不对、内容不合适时可以写一句哪里不对"
+        },
+        "width": "fill"
+       },
+       {
+        "tag": "column_set",
+        "flex_mode": "flow",
+        "margin": "12px 0px 0px 0px",
+        "columns": [
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "submit",
+            "text": {
+             "tag": "plain_text",
+             "content": "发送"
+            },
+            "type": "primary",
+            "form_action_type": "submit"
+           }
+          ]
+         },
+         {
+          "tag": "column",
+          "width": "auto",
+          "elements": [
+           {
+            "tag": "button",
+            "name": "drop",
+            "text": {
+             "tag": "plain_text",
+             "content": "不发"
+            },
+            "type": "default",
+            "form_action_type": "submit"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "tag": "markdown",
+      "content": "[看助手查到的 →](https://omem.example.com/#/runs/r0mxh6gi80b5c1f869bc)",
+      "text_size": "notation"
+     }
+    ]
+   }
+  }
+ },
+ "drop-wrong-head": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_team",
+   "chatName": "项目 A 讨论群",
+   "chatKind": "group",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "head": {
+   "title": "小王问上线时间：周四可以",
+   "markdown": "查了排期，周四下午能上。"
+  },
+  "reason": "wrong",
+  "note": "排期改到下周了",
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "小王问上线时间：周四可以"
+    },
+    "template": "grey"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "查了排期，周四下午能上。"
+     },
+     {
+      "tag": "markdown",
+      "content": "**没有回复**"
+     },
+     {
+      "tag": "markdown",
+      "content": "群「项目 A 讨论群」：周四可以上线。"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>本人 · 12-10 14&#58;30　决定不发（结论不对）：排期改到下周了</font>",
+      "text_size": "notation"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>记下了：之后处理群里找你的消息时先核对“排期改到下周了”再下结论，这条放在材料最前面当反例。</font>"
+     }
+    ]
+   }
+  }
+ },
+ "drop-none": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_team",
+   "chatName": "项目 A 讨论群",
+   "chatKind": "group",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "head": null,
+  "reason": "no-need",
+  "note": null,
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "没有回复"
+    },
+    "template": "grey"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "群「项目 A 讨论群」：周四可以上线。"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>本人 · 12-10 14&#58;30　决定不发（不用回）</font>",
+      "text_size": "notation"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>记下了：给群里找你的消息拟的回复这次没用上，再有 5 次就先停 7 天不拟，只提醒你。</font>"
+     }
+    ]
+   }
+  }
+ },
+ "drop-verbose": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_p2p",
+   "chatName": "小王",
+   "chatKind": "p2p",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "head": null,
+  "reason": "verbose",
+  "note": null,
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "没有回复"
+    },
+    "template": "grey"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "和 小王 的私聊：周四可以上线。"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>本人 · 12-10 14&#58;30　决定不发（太啰嗦）</font>",
+      "text_size": "notation"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>记下了：这条作为例子，之后拟回复时参照。</font>"
+     }
+    ]
+   }
+  }
+ },
+ "drop-unfit": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_team",
+   "chatName": "项目 A 讨论群",
+   "chatKind": "group",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "head": null,
+  "reason": "unfit",
+  "note": "太生硬",
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "没有回复"
+    },
+    "template": "grey"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "群「项目 A 讨论群」：周四可以上线。"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>本人 · 12-10 14&#58;30　决定不发（内容不合适）：太生硬</font>",
+      "text_size": "notation"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>记下了：这条作为写法的反例，之后拟回复时照着改（太生硬）。</font>"
+     }
+    ]
+   }
+  }
+ },
+ "drop-other-head": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_p2p",
+   "chatName": "小王",
+   "chatKind": "p2p",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "head": {
+   "title": "小王问上线时间：周四可以",
+   "markdown": "查了排期，周四下午能上。"
+  },
+  "reason": "other",
+  "note": null,
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "小王问上线时间：周四可以"
+    },
+    "template": "grey"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "查了排期，周四下午能上。"
+     },
+     {
+      "tag": "markdown",
+      "content": "**没有回复**"
+     },
+     {
+      "tag": "markdown",
+      "content": "和 小王 的私聊：周四可以上线。"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>本人 · 12-10 14&#58;30　决定不发（其他）</font>",
+      "text_size": "notation"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>记下了：这条作为例子，之后拟回复时参照。</font>"
+     }
+    ]
+   }
+  }
+ },
+ "drop-noreason": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_team",
+   "chatName": "项目 A 讨论群",
+   "chatKind": "group",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "head": null,
+  "reason": null,
+  "note": null,
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "没有回复"
+    },
+    "template": "grey"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "群「项目 A 讨论群」：周四可以上线。"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>本人 · 12-10 14&#58;30　决定不发</font>",
+      "text_size": "notation"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>记下了：给群里找你的消息拟的回复这次没用上，再有 5 次就先停 7 天不拟，只提醒你。</font>"
+     }
+    ]
+   }
+  }
+ },
+ "self-group": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_team",
+   "chatName": "项目 A 讨论群",
+   "chatKind": "group",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "head": null,
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "你已经自己回了"
+    },
+    "template": "grey"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "你在群「项目 A 讨论群」回了：「周四吧，我 确认过了」"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>拟好的回复没有发：周四可以上线。</font>",
+      "text_size": "notation"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>记下了：这条作为例子。</font>"
+     },
+     {
+      "tag": "markdown",
+      "content": "[看助手查到的 →](https://omem.example.com/#/runs/r0mxh6gi804377c7f08f)",
+      "text_size": "notation"
+     }
+    ]
+   }
+  }
+ },
+ "self-head": {
+  "mention": {
+   "channel": "lark",
+   "from": "r_t",
+   "chatId": "oc_p2p",
+   "chatName": "小王",
+   "chatKind": "p2p",
+   "topicId": null,
+   "messageIds": [
+    "om_q"
+   ],
+   "lastMessageId": "om_q",
+   "senderId": "ou_wang",
+   "senderName": "小王",
+   "refs": [],
+   "reply": "draft",
+   "urgency": "normal",
+   "what": "问上线时间"
+  },
+  "head": {
+   "title": "小王问上线时间：周四可以",
+   "markdown": "查了排期，周四下午能上。"
+  },
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "小王问上线时间：周四可以"
+    },
+    "text_tag_list": [
+     {
+      "tag": "text_tag",
+      "text": {
+       "tag": "plain_text",
+       "content": "你已经自己回了"
+      },
+      "color": "neutral"
+     }
+    ],
+    "template": "grey"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "你在和 小王 的私聊回了：「周四吧，我 确认过了」"
+     },
+     {
+      "tag": "collapsible_panel",
+      "expanded": false,
+      "header": {
+       "title": {
+        "tag": "markdown",
+        "content": "助手查到的"
+       },
+       "icon": {
+        "tag": "standard_icon",
+        "token": "down-small-ccm_outlined",
+        "size": "16px 16px"
+       },
+       "icon_position": "right",
+       "icon_expanded_angle": -180
+      },
+      "border": {
+       "color": "grey",
+       "corner_radius": "5px"
+      },
+      "elements": [
+       {
+        "tag": "markdown",
+        "content": "查了排期，周四下午能上。"
+       }
+      ]
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>拟好的回复没有发：周四可以上线。</font>",
+      "text_size": "notation"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>记下了：这条作为例子。</font>"
+     },
+     {
+      "tag": "markdown",
+      "content": "[看助手查到的 →](https://omem.example.com/#/runs/r0mxh6gi80cd948e5fec)",
+      "text_size": "notation"
+     }
+    ]
+   }
+  }
+ },
+ "keep-drafting": {
+  "card": {
+   "schema": "2.0",
+   "config": {
+    "update_multi": true,
+    "width_mode": "default"
+   },
+   "header": {
+    "title": {
+     "tag": "plain_text",
+     "content": "没有回复"
+    },
+    "template": "grey"
+   },
+   "body": {
+    "elements": [
+     {
+      "tag": "markdown",
+      "content": "x"
+     },
+     {
+      "tag": "markdown",
+      "content": "<font color='grey'>已经在照常拟回复</font>",
+      "text_size": "notation"
+     }
+    ]
+   }
+  }
+ }
+}

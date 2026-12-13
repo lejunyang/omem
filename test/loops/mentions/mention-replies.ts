@@ -176,7 +176,7 @@ export function registerReplyCases(fixture: MentionFixture) {
     // The fifth in a row: drafts rest for group chats, said once on that card with a way back.
     expect(sent[sent.length - 1].content).toContain("还是继续拟");
     expect(replyRest(app, "lark", "group")).toBeTruthy();
-    const undo = one<{ message_id: string }>(app.db, "select message_id from card_interactions where purpose = 'mention-reply-rest' and status = 'open' and run_id = ?", last!.id)!;
+    const undo = one<{ message_id: string }>(app.db, "select message_id from card_interactions where json_extract(payload, '$.legacyPurpose') = 'mention-reply-rest' and status = 'open' and run_id = ?", last!.id)!;
     const back = JSON.stringify(await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: undo.message_id }, action: { tag: "button", value: { action: "keep-drafting" } } }));
     expect(back).toContain("照常拟回复");
     expect(back).not.toContain("keep-drafting");

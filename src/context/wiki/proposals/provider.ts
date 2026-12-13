@@ -1,0 +1,65 @@
+import { checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
+import { mermaidIssues } from "../checks.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
+import type { ProposalKind } from "../../../kernel/proposals/types.ts";
+import { HttpError, newId, now } from "../../../core/util.ts";
+import { deletePage, readPage, resolveSlug, writePage } from "../pages/storage.ts";
+import { checkedPromotion, destinationBody, promotionSource, promotionTarget, publishedExcerpt,
+  wikiBodyVersion, wikiPromotionChange, wikiPromotionSchema } from "./promotion.ts";
+
+/** File-backed kind: write through the Wiki entry, then let the service settle the kernel record. */
+export const wikiPromotionProposalKind: ProposalKind = {
+  id: "wiki.promote", label: "Wiki 页晋升", store: "proposals", schema: wikiPromotionSchema,
+  promotions: [{ from: "personal", to: "space" }],
+  async create(app, input, caller) {
+    const { source: ref, to, content } = wikiPromotionSchema.parse(input);
+    const [, spaceId, slug] = /^page:([^/]+)\/(.+)$/.exec(ref)!;
+    const source = promotionSource(app, spaceId, slug, caller.userId);
+    if (!can(app, caller.userId, "wiki.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+    const { excerpt, draft, ...inputBody } = content;
+    const body = destinationBody(app, source.spaceId, to.spaceId, inputBody);
+    const target = promotionTarget(app, to.spaceId, body.slug);
+    body.meta = { ...body.meta, kind: body.meta.kind ?? target?.meta.kind ?? "page",
+      summary: body.meta.summary ?? target?.meta.summary };
+    return { ref: { kind: this.id, id: newId("p") }, from: { level: "personal", userId: caller.userId, spaceId }, to,
+      title: `将「${body.meta.title}」${target ? "合入" : "晋升到"}团队空间`,
+      change: { body, sourceSlug: source.slug, sourceVersion: wikiBodyVersion(source), targetSpaceId: to.spaceId, excerpt,
+        target: target ? { slug: target.slug, version: wikiBodyVersion(target), meta: target.meta, body: target.body } : null },
+      origin: { type: caller.runId ? "agent" : "human", userId: caller.userId, runId: caller.runId },
+      evidence: { refs: [], published: [publishedExcerpt(source, excerpt)] }, state: draft ? "draft" : "pending",
+      nativeState: draft ? "draft" : "pending", version: "", decision: null, decided: null,
+      expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now() };
+  },
+  list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: "wiki.promote" }),
+  read: (app, id, caller) => readProposalDetail(app, caller, { kind: "wiki.promote", id }),
+  decision: (_app, p) => p.to?.level === "space" ? { action: "space.manage", spaceId: p.to.spaceId } : null,
+  async validate(app, p, caller) {
+    const { change } = checkedPromotion(app, p);
+    const { slug, meta, body } = change.body;
+    const issues = [...await mermaidIssues(body), ...await checkKind(app, change.targetSpaceId, caller.userId, meta.kind,
+      { slug, title: meta.title, body })];
+    if (issues.length) throw new HttpError(422, issues.map(i => i.text).join("\n"));
+  },
+  async preview(_app, p) {
+    const change = wikiPromotionChange.parse(p.change);
+    return [{ label: "团队 Wiki 页", before: change.target?.body ?? null, after: change.body.body }];
+  },
+  async adopt(app, p) {
+    // Recheck immediately before the synchronous file write, after the service's async validation.
+    const { change } = checkedPromotion(app, p);
+    const result = writePage(app, change.targetSpaceId, change.body.slug, change.body,
+      { actor: "user", runId: null, replaceAsks: true, message: `user: 晋升 Wiki 页 ${change.targetSpaceId}/${change.body.slug}` });
+    return { ...p, resultRefs: [`page:${result.id}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
+  },
+  async undo(app, p) {
+    const { body, target, targetSpaceId } = wikiPromotionChange.parse(p.change);
+    if (resolveSlug(app, targetSpaceId, body.slug) !== body.slug || readPage(app, targetSpaceId, body.slug).body !== body.body)
+      throw new HttpError(409, "晋升成果已被修改、移动或删除，不能撤销；请在目标空间处理最新版本");
+    if (target) writePage(app, targetSpaceId, target.slug, target, { actor: "user", runId: null, replaceAsks: true,
+      message: `user: 撤销 Wiki 页合入 ${targetSpaceId}/${target.slug}` });
+    else deletePage(app, targetSpaceId, body.slug);
+    return { ...p, state: "withdrawn", resultRefs: p.resultRefs, undoUntil: null };
+  },
+  summary: p => ({ text: p.title, link: "#/evolution" }),
+};

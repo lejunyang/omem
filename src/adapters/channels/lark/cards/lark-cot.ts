@@ -2,6 +2,7 @@ import { currentBot } from "../bot-context.ts";
 import { larkClientFor } from "../messages/lark-send.ts";
 import type { App } from "../../../../core/app.ts";
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
+import type { EventEmitter } from "node:events";
 import { one, run } from "../../../../core/db.ts";
 
 /**
@@ -70,6 +71,14 @@ type State = {
   queuedAt?: number;
   queuePos?: number;
   timers: ReturnType<typeof setTimeout>[];
+  /** Reasoning nodes are numbered from here: a bubble taken over after a restart goes on past the old process's nodes. */
+  base: number;
+  /** Taken over after a restart and not claimed by a turn's own progress yet: run events reach it through `follow`. */
+  adopted?: boolean;
+  /** Sent before anything else: the reasoning node the previous process left open is closed. */
+  pre?: ReturnType<typeof ev>[];
+  /** The bookkeeping last written to the open record (written again only when it changes). */
+  saved?: string;
 };
 
 const states = new Map<string, State>();
@@ -218,10 +227,14 @@ async function createBubble(st: State) {
 function reasoningId(turnId: string, i: number) {
   return `reasoning-${turnId}-${i}`;
 }
+/** The reasoning node of entry `idx` (`reasoningId(turnId, 0)` is also the container all nodes and tools hang under). */
+function nodeId(st: State, idx: number) {
+  return reasoningId(st.turnId, st.base + idx);
+}
 
 /** AG-UI events for entries from `from` (the prologue is included on the first push). */
 function eventsFor(st: State): any[] {
-  const out: any[] = [];
+  const out: any[] = st.pre?.splice(0) ?? [];
   if (!st.prologueSent) {
     out.push(ev("RUN_STARTED", { threadId: st.turnId, runId: st.turnId }));
     out.push(ev("REASONING_START", { messageId: reasoningId(st.turnId, 0) }));
@@ -239,7 +252,7 @@ function eventsFor(st: State): any[] {
     if (e.kind === "reasoning") {
       // Text keeps streaming into the last node: push what is new, close it once something
       // follows it (or the turn ends).
-      const mid = reasoningId(st.turnId, idx);
+      const mid = nodeId(st, idx);
       if (st.reasoningClosed.has(mid)) return;
       const sent = st.reasoningSent.get(mid);
       if (sent === undefined) out.push(ev("REASONING_MESSAGE_START", { messageId: mid, role: "reasoning" }));
@@ -370,9 +383,10 @@ async function pump(app: App, runId: string, st: State) {
       if (evs.length) {
         await tolerant(st, append(st, evs));
         st.proven = true;
+        rememberOpen(app, runId, st);
       }
     } while (st.dirty && st.finish && !st.discard);
-    const allSettled = st.entries.every((e, i) => e.kind === "reasoning" ? st.reasoningClosed.has(reasoningId(st.turnId, i)) : st.toolSettled.has(e.id));
+    const allSettled = st.entries.every((e, i) => e.kind === "reasoning" ? st.reasoningClosed.has(nodeId(st, i)) : st.toolSettled.has(e.id));
     if (st.finish && allSettled && !st.discard) {
       st.closing = true;
       const tail = [ev("REASONING_END", { messageId: reasoningId(st.turnId, 0) })];
@@ -412,7 +426,11 @@ async function pump(app: App, runId: string, st: State) {
  * bubble nobody finishes spins as “working” in the chat for good. The next start ends them.
  */
 const OPEN_KEY = "lark_cot_open";
-type OpenBubble = { cotId: string; messageId: string; bot: string; chatId: string };
+/**
+ * `next`, `tools`, `node`: what a later process needs to go on in the same bubble: the next free reasoning node
+ * number, the tool rows still spinning, the reasoning node still open.
+ */
+type OpenBubble = { cotId: string; messageId: string; bot: string; chatId: string; next?: number; tools?: string[]; node?: string };
 function openBubbles(app: App): Record<string, OpenBubble> {
   try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", OPEN_KEY)?.value ?? "{}"); } catch { return {}; }
 }
@@ -423,8 +441,16 @@ function saveOpen(app: App, list: Record<string, OpenBubble>) {
   } catch { /* The record only helps a later start; it must not break the bubble. */ }
 }
 function rememberOpen(app: App, runId: string, st: State) {
-  if (!st.cotId || !st.messageId) return;
-  saveOpen(app, { ...openBubbles(app), [runId]: { cotId: st.cotId, messageId: st.messageId, bot: st.bot, chatId: st.chatId } });
+  if (!st.cotId || !st.messageId || st.settled || st.closing) return;
+  const open = st.entries.findIndex((e, i) => e.kind === "reasoning" && st.reasoningSent.has(nodeId(st, i)) && !st.reasoningClosed.has(nodeId(st, i)));
+  const rec: OpenBubble = {
+    cotId: st.cotId, messageId: st.messageId, bot: st.bot, chatId: st.chatId, next: st.base + st.entries.length,
+    tools: [...st.toolStarted].filter((id) => !st.toolSettled.has(id)), ...(open >= 0 ? { node: nodeId(st, open) } : {}),
+  };
+  const text = JSON.stringify(rec);
+  if (text === st.saved) return;
+  st.saved = text;
+  saveOpen(app, { ...openBubbles(app), [runId]: rec });
 }
 function forgetOpen(app: App, runId: string) {
   const list = openBubbles(app);
@@ -433,12 +459,76 @@ function forgetOpen(app: App, runId: string) {
   saveOpen(app, list);
 }
 
-/** At start: end the bubbles a previous process left open (marked as interrupted). */
+function newState(fields: Pick<State, "bot" | "chatId" | "turnId"> & Partial<State>): State {
+  return { inThread: false, locate: false, entries: [], toolStarted: new Set(), toolSettled: new Set(), reasoningSent: new Map(), reasoningClosed: new Set(), disabled: false, pumping: false, queued: false, dirty: false, closing: false, requestSeq: 0, settled: false, prologueSent: false, proven: false, timeouts: 0, deferred: false, discard: false, waiters: [], timers: [], base: 0, ...fields };
+}
+
+function runState(app: App, runId: string): { status: string; quiet: boolean } | null {
+  try {
+    const r = one<{ status: string; quiet: number | null; output: string | null }>(app.db, "select status, quiet, output from runs where id = ?", runId);
+    if (!r) return null;
+    let quiet = !!r.quiet;
+    try { quiet ||= (JSON.parse(r.output || "{}") as { quiet?: unknown }).quiet === true; } catch {}
+    return { status: r.status, quiet };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Go on in a bubble the previous process left open: its run survived the restart (an agent host kept the turn,
+ * or the run was queued again), and closing the bubble showed “任务失败” on a task still at work (seen 2026-12-13).
+ * Tool rows still spinning get their result when it comes; new reasoning nodes are numbered past the old ones.
+ */
+function adopt(app: App, runId: string, b: OpenBubble, goesOn: boolean): State {
+  const tools = b.tools ?? [];
+  const st = newState({
+    bot: b.bot, chatId: b.chatId, turnId: runId, cotId: b.cotId, messageId: b.messageId, base: b.next ?? 1000, prologueSent: true, proven: true, adopted: true,
+    entries: [
+      ...tools.map((id): Entry => ({ kind: "tool", id, name: id, title: id, status: "running" })),
+      ...(goesOn ? [{ kind: "reasoning", text: "（omem 重启了，接着处理）\n\n" } as Entry] : []),
+    ],
+    toolStarted: new Set(tools), pre: b.node ? [ev("REASONING_MESSAGE_END", { messageId: b.node })] : [],
+  });
+  states.set(runId, st);
+  cotLog(st, "adopted", { goesOn, tools: tools.length });
+  follow(app);
+  return st;
+}
+
+/** Run events for bubbles taken over after a restart that no turn's own progress has claimed. */
+const followed = new WeakSet<object>();
+function follow(app: App) {
+  const events = (app as { events?: EventEmitter }).events;
+  if (!events || followed.has(events)) return;
+  followed.add(events);
+  events.on("event", (e: { type: string; runId?: string; status?: string; event?: { type: string; data: unknown } }) => {
+    if (!e.runId || !states.get(e.runId)?.adopted) return;
+    if (e.type === "run-event" && e.event) cotEvent(app, e.runId, e.event);
+    else if (e.type === "run" && (e.status === "done" || e.status === "failed" || e.status === "cancelled")) finishCot(app, e.runId, e.status === "done", e.status === "done" && !!runState(app, e.runId)?.quiet);
+  });
+}
+
+/**
+ * At start: the bubbles a previous process left open. A run still queued or running goes on in its bubble; one
+ * that ended meanwhile gets its bubble finished the way it ended; one that cannot be found is ended as interrupted.
+ */
 export async function closeStaleBubbles(app: App) {
-  const list = openBubbles(app);
-  for (const [runId, b] of Object.entries(list)) {
+  for (const [runId, b] of Object.entries(openBubbles(app))) {
     if (states.has(runId)) continue;
-    const st = { turnId: runId, cotId: b.cotId, messageId: b.messageId, requestSeq: 0, bot: b.bot } as State;
+    const r = runState(app, runId);
+    if (r && (r.status === "queued" || r.status === "running")) {
+      schedule(app, runId, adopt(app, runId, b, true), 0);
+      continue;
+    }
+    if (r) {
+      const st = adopt(app, runId, b, false);
+      // Nothing more will come for the old tool rows.
+      st.settleExpired = true;
+      finishCot(app, runId, r.status === "done", r.status === "done" && r.quiet);
+      continue;
+    }
+    const st = newState({ turnId: runId, cotId: b.cotId, messageId: b.messageId, bot: b.bot, chatId: b.chatId });
     try {
       await api(st, "complete", "POST", `/open-apis/im/v1/message_cot/complete/${encodeURIComponent(b.cotId)}`, {}, { message_id: b.messageId, reason: "error" });
       cotLog(st, "closed-stale");
@@ -473,14 +563,27 @@ function schedule(app: App, runId: string, st: State, delay = 700) {
 export function startCot(app: App, runId: string, at: { chatId: string; originMessageId?: string; inThread?: boolean; title?: string; defer?: boolean; bot?: string; locate?: boolean }) {
   // The bubble belongs to the bot of the conversation it shows (lark.bots), the current one by default.
   const bot = at.bot ?? currentBot();
+  // A bubble taken over after a restart: the turn's own progress claims it and routes its events from now on.
+  const held = states.get(runId);
+  if (held?.adopted && !held.settled && !held.disabled) {
+    held.adopted = false;
+    return true;
+  }
   if (!sdkFor(bot) || states.has(runId)) return false;
+  const left = openBubbles(app)[runId];
+  if (left) {
+    const st = adopt(app, runId, left, true);
+    st.adopted = false;
+    schedule(app, runId, st, 300);
+    return true;
+  }
   const disabledUntil = disabledChats.get(at.chatId) ?? 0;
   if (Date.now() < disabledUntil) {
     cotLog({ turnId: runId }, "skipped", { reason: "cooldown", remainingMs: disabledUntil - Date.now() });
     return false;
   }
   disabledChats.delete(at.chatId);
-  const st: State = { bot, locate: !!at.locate, chatId: at.chatId, originMessageId: at.originMessageId, inThread: !!at.inThread, turnId: runId, entries: at.title ? [{ kind: "reasoning", text: `${at.title}\n\n` }] : [], toolStarted: new Set(), toolSettled: new Set(), reasoningSent: new Map(), reasoningClosed: new Set(), disabled: false, pumping: false, queued: false, dirty: false, closing: false, requestSeq: 0, settled: false, prologueSent: false, proven: false, timeouts: 0, deferred: !!at.defer, discard: false, waiters: [], timers: [] };
+  const st = newState({ bot, locate: !!at.locate, chatId: at.chatId, originMessageId: at.originMessageId, inThread: !!at.inThread, turnId: runId, entries: at.title ? [{ kind: "reasoning", text: `${at.title}\n\n` }] : [], deferred: !!at.defer });
   states.set(runId, st);
   schedule(app, runId, st, 300);
   return true;
@@ -498,7 +601,7 @@ export function cotEvent(app: App, runId: string, e: { type: string; data: any }
   if (type === "thought-delta" || type === "text-delta") {
     const kind = "reasoning" as const;
     const last = st.entries.at(-1);
-    if (last && last.kind === kind && !st.reasoningClosed.has(reasoningId(st.turnId, st.entries.length - 1))) last.text += String(data?.text ?? "");
+    if (last && last.kind === kind && !st.reasoningClosed.has(nodeId(st, st.entries.length - 1))) last.text += String(data?.text ?? "");
     else st.entries.push({ kind, text: String(data?.text ?? "") });
     schedule(app, runId, st);
   } else if (type === "queue") {
@@ -506,7 +609,7 @@ export function cotEvent(app: App, runId: string, e: { type: string; data: any }
     // the wait starts, the position as it moves, and how long it took when the model starts.
     const add = (text: string) => {
       const last = st.entries.at(-1);
-      if (last && last.kind === "reasoning" && !st.reasoningClosed.has(reasoningId(st.turnId, st.entries.length - 1))) last.text += text;
+      if (last && last.kind === "reasoning" && !st.reasoningClosed.has(nodeId(st, st.entries.length - 1))) last.text += text;
       else st.entries.push({ kind: "reasoning", text });
     };
     const pos = typeof data?.position === "number" ? data.position : undefined;
