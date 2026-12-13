@@ -1789,6 +1789,9 @@ CREATE INDEX source_cites_ref on source_cites(ref);
 -- index: source_entries_space
 CREATE INDEX source_entries_space on source_entries(space_id,created_at);
 
+-- index: source_entries_live
+CREATE UNIQUE INDEX source_entries_live on source_entries(source_id,space_id) where revoked_at is null;
+
 -- index: source_entries_source
 CREATE INDEX source_entries_source on source_entries(source_id,space_id);
 
