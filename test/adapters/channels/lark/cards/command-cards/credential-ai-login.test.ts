@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../../../helpers.ts";
+import { one } from "../../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../../src/core/users.ts";
 import { answerAsk, listAsks } from "../../../../../../src/kernel/asks/asks.ts";
 import { confirmCredential } from "../../../../../../src/kernel/agent/credentials/credential-confirm.ts";
@@ -75,7 +76,7 @@ it.each([
   if (group) await vi.waitFor(() => expect(calls.some((c) => c.api === "request")).toBe(true));
   await answerAsk(app, ask.id, { by: "holder", approved: true, choice: 0 });
   expect(await waiting).toBe(true);
-  const { expiresAt: _, ...context } = ask.context ?? {};
+  const { expiresAt: _, sentAt: __, ...context } = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context) as Record<string, unknown>;
   same(name, stable({ question: ask.question, options: ask.options, ui: ask.ui, context, calls: calls.filter((c) => c.api !== "patch"), members: members.mock.calls.length }, [ask.id, r.id, thread.id]));
 });
 
