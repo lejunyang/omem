@@ -1,7 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { extensions, extend } from "../../kernel/modules/extension-points.ts";
 import type { Ask } from "../../kernel/asks/asks.ts";
-import type { RuleAction } from "../rules/types.ts";
 import type { ListenContext } from "./listen.ts";
 
 export type WatchOptions = { spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: "none" | "draft" | "auto"; note?: string };
@@ -40,7 +39,7 @@ export function watchChannel(id: string): WatchChannel | null {
   return watchChannels().find(channel => channel.id === id) ?? null;
 }
 
-export type MeetingPlan = Omit<Extract<RuleAction, { type: "meeting-bot" }>, "confirm"> & { confirm: boolean; ruleId: string; ruleName: string; ruleDescription: string; contextId?: string };
+export type MeetingPlan = import("./listen-meetings.ts").MeetingPlan;
 export type MeetingRow = { meeting_id: string; meeting_no: string | null; topic: string; status: string; plan: string | null; chat_id: string | null; chat_name: string | null; started_by: string | null; owner_in: number; ended_at: string | null; context_id?: string | null; space_id: string | null; source_id?: string | null; answers?: string | null; bots: string };
 export type MeetingChannel = {
   wanted(app: App): boolean;

@@ -6,7 +6,7 @@ import type { RuleAction } from "../rules/types.ts";
 import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { userName } from "../../core/users.ts";
-import { watchChannels, type MeetingPlan, type MeetingRow } from "./channel-points.ts";
+import { watchChannels, type MeetingRow } from "./channel-points.ts";
 import { playbookOf } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, noteInContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
@@ -22,6 +22,7 @@ import { briefText } from "./watch-trial.ts";
  * One 关注 per meeting (lark_meetings.context_id); a topic the owner said not to ask about is left alone.
  */
 
+export type MeetingPlan = Omit<Extract<RuleAction, { type: "meeting-bot" }>, "confirm"> & { confirm: boolean; ruleId: string; ruleName: string; ruleDescription: string; contextId?: string };
 export type ListenMeetingCard = { meetingId: string; contextId: string };
 /** On a listening run's input: the 关注 whose conversation gets what it noted (agents/jobs.ts). */
 export type ListenMeetingRun = { contextId: string; meetingId: string; topic: string; final?: boolean };
