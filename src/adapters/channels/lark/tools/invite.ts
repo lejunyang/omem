@@ -2,13 +2,15 @@ import { z } from "zod";
 import { HttpError } from "../../../../core/util.ts";
 import { one } from "../../../../core/db.ts";
 import { OWNER } from "../../../../core/users.ts";
-import { def } from "../../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { ownerAskedThisTurn } from "../../../../kernel/tools/turn.ts";
 import { situationOfRun, allowSituationInvite } from "../../../../loops/situations/chat.ts";
 import { digest } from "../../../../kernel/agent/commands/operation-policy.ts";
 import { INVITE_MAX_CHATS, INVITE_MAX_MEMBERS, memberInvite, inviteHere, normalizedInvites } from "./invites.ts";
 import { ownerOnly } from "./documents.ts";
 import { held } from "../../../../kernel/tools/approval.ts";
+
+const def = moduleDef("lark");
 
 export function registerLarkInviteTool() {
   def({

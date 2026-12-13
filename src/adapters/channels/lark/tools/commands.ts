@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../../../core/util.ts";
-import { def } from "../../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../../kernel/tools/registry.ts";
 import { canRead } from "../../../../kernel/tools/scope.ts";
 import { readerOf } from "../../../../kernel/tools/turn.ts";
 import { runVisibleFile } from "../../../../kernel/tools/files.ts";
@@ -14,6 +14,8 @@ import { getSource } from "../../../../context/sources/store.ts";
 import { requireReadable } from "../../../../kernel/identity/visibility.ts";
 import { storedPath } from "../../../../kernel/db/stored-files.ts";
 import { noteRuleWrite, recordIdsIn } from "../../../../loops/rules/own-writes.ts";
+
+const def = moduleDef("lark");
 
 /** A message's attachment as omem keeps it (channels/lark-message-files.ts), in words the agent acts on. */
 async function messageFileText(ctx: ToolContext, messageId: string, key?: string) {
