@@ -5,6 +5,7 @@ import { markReadIds, notifyRecurring } from "../../../../kernel/asks/notify.ts"
 import { currentBot } from "../bot-context.ts";
 import { larkUser } from "./lark-bots.ts";
 import { bindInteraction, type Interaction, getInteraction, interactionForMessage, updateEphemeralCard, updateLarkCard, withPersonAt } from "../messages/lark-send.ts";
+import { isConversationModelCard } from "./actions/chat.ts";
 import { purposeHandlers, fallbackAction } from "./actions/index.ts";
 import { quickName, safeJson, type CardActionResult } from "./actions/shared.ts";
 
@@ -150,6 +151,10 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   const notificationId = (inter.payload as { notificationId?: unknown } | null)?.notificationId;
   if (typeof notificationId === "string") markReadIds(app, [notificationId]);
   const opName = operatorUser() === OWNER ? "本人" : await quickName(nameOf, operator);
-  const handler = purposeHandlers.get(inter.purpose) ?? fallbackAction;
-  return handler({ app, inter, operator, operatorUser, messageId, action, value, named, notificationId, opName, nameOf });
+  const context = { app, inter, operator, operatorUser, messageId, action, value, named, notificationId, opName, nameOf };
+  let handler = purposeHandlers.get(inter.purpose) ?? fallbackAction;
+  if (handler === fallbackAction || inter.purpose === "model") {
+    handler = isConversationModelCard(context) ? purposeHandlers.get("model")! : fallbackAction;
+  }
+  return handler(context);
 }

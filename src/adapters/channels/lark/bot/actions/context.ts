@@ -11,7 +11,7 @@ import { bundledNotifications } from "../../../../../kernel/asks/notify.ts";
 import { buildCard, describeAction, interactionForMessage, type Interaction } from "../../messages/lark-send.ts";
 import { rawCard, safeJson, quickName, loadLongTaskCard, type CardActionContext, type CardActionResult, type CardActionHandlers } from "./shared.ts";
 
-export const actionHandlers = { agent: handleContextAction, model: handleContextAction } satisfies CardActionHandlers;
+export const actionHandlers = { agent: handleContextAction } satisfies CardActionHandlers;
 
 export async function handleContextAction(context: CardActionContext): Promise<CardActionResult> {
   const { app, inter, operator, operatorUser, messageId, action, value, notificationId, opName, nameOf } = context;
@@ -139,26 +139,7 @@ export async function handleContextAction(context: CardActionContext): Promise<C
     if (resumed) return resumed;
     return { toast: { type: "warning", content: "找不到对应的会话" } };
   }
-  // The /model card changes the thread's model settings directly; no agent turn.
-  const buttonAction = value as { action?: string } | undefined;
   const formValue = typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value;
-  const isModelCard = inter.purpose === "model" || buttonAction?.action?.startsWith("model:") || (typeof formValue === "object" && formValue !== null && "modelText" in formValue);
-  if (isModelCard) {
-    const userId = operatorUser();
-    if (userId !== OWNER) return { toast: { type: "warning", content: "用 /agent 或 /model 更改你在本会话的 AI" } };
-    const { applyModelCard } = await import(".././lark-model-card.ts");
-    const r = applyModelCard(app, inter.conversationId, { value, formValue });
-    if (r.probe) {
-      const { allProfiles } = await import("../../../../../core/config.ts");
-      const { probeProfile, saveProbe } = await import("../../../../../loops/improve/probe.ts");
-      const t = findThread(app, inter.conversationId)!;
-      const id = t.settings.profile ?? app.config.agents.default ?? allProfiles(app.config)[0]?.id;
-      const p = allProfiles(app.config).find((x) => x.id === id);
-      if (p) void probeProfile(p, app, userId).then((probe) => { if (!probe.error) saveProbe(app, id, probe); });
-    }
-    run(app.db, "update card_interactions set status = 'done', handled_at = datetime('now'), handled_by = ? where id = ?", operator, inter.id);
-    return { card: rawCard(r.card), toast: { type: "success", content: r.toast } };
-  }
   const desc = describeAction({ tag: action.tag, name: action.name, value, formValue, option: action.option, options: action.options, input: action.input_value, checked: action.checked });
   const clicker = operatorUser();
   const origin = conversationCardUser(app, inter);
