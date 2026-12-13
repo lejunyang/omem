@@ -1,0 +1,165 @@
+{
+  "reply": "已在群里发出审批卡片（om_card1），列了 2 条命令，等 小王、主人 批准，24 小时内有效。小王 批准后执行时还要 主人 再批一次；主人 批准后直接执行。有人批准或拒绝后宿主会唤醒你：批准了就原样执行卡片上的命令（直接执行或由脚本执行都行，程序名和参数一字不差；写了目录的要在那个目录执行），每条只放行一次；拒绝了就按理由处理。不要再自己发审批卡片。",
+  "sent": [
+    {
+      "params": {
+        "receive_id_type": "chat_id"
+      },
+      "data": {
+        "receive_id": "oc_duty",
+        "msg_type": "interactive",
+        "content": {
+          "schema": "2.0",
+          "config": {
+            "update_multi": true,
+            "width_mode": "default"
+          },
+          "header": {
+            "title": {
+              "tag": "plain_text",
+              "content": "示例商城发布"
+            },
+            "template": "orange"
+          },
+          "body": {
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "<at id=ou_wang></at> <at id=ou_owner></at>"
+              },
+              {
+                "tag": "markdown",
+                "content": "发布退款改造的示例版本"
+              },
+              {
+                "tag": "markdown",
+                "content": "```\nacmectl deploy --env test\nacmectl restart\n```"
+              },
+              {
+                "tag": "column_set",
+                "flex_mode": "bisect",
+                "background_style": "grey-50",
+                "horizontal_spacing": "12px",
+                "columns": [
+                  {
+                    "tag": "column",
+                    "width": "weighted",
+                    "weight": 1,
+                    "padding": "8px 12px 8px 12px",
+                    "elements": [
+                      {
+                        "tag": "markdown",
+                        "content": "<font color='grey'>目录</font>\n**/srv/project-a、不限**"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "column",
+                    "width": "weighted",
+                    "weight": 1,
+                    "padding": "8px 12px 8px 12px",
+                    "elements": [
+                      {
+                        "tag": "markdown",
+                        "content": "<font color='grey'>规则</font>\n**第 1 条（acmectl）**"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "markdown",
+                "content": "<font color='grey'>可以批准：小王、主人</font>",
+                "text_size": "notation"
+              },
+              {
+                "tag": "markdown",
+                "content": "<font color='grey'>2026/12/14 19:00:00 前有效，每条命令只放行一次</font>",
+                "text_size": "notation"
+              },
+              {
+                "tag": "column_set",
+                "flex_mode": "flow",
+                "columns": [
+                  {
+                    "tag": "column",
+                    "width": "auto",
+                    "elements": [
+                      {
+                        "tag": "button",
+                        "name": "btn_0",
+                        "text": {
+                          "tag": "plain_text",
+                          "content": "批准这 2 条"
+                        },
+                        "type": "primary",
+                        "behaviors": [
+                          {
+                            "type": "callback",
+                            "value": {
+                              "action": "approve"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "column",
+                    "width": "auto",
+                    "elements": [
+                      {
+                        "tag": "button",
+                        "name": "btn_1",
+                        "text": {
+                          "tag": "plain_text",
+                          "content": "拒绝"
+                        },
+                        "type": "danger",
+                        "behaviors": [
+                          {
+                            "type": "callback",
+                            "value": {
+                              "action": "decline"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "row": {
+    "message_id": "om_card1",
+    "chat_id": "oc_duty",
+    "purpose": "command-gate",
+    "allowed": [
+      "ou_wang",
+      "ou_owner"
+    ],
+    "payload": {
+      "askId": "<id2>"
+    },
+    "bot": "main",
+    "status": "open"
+  },
+  "ask": {
+    "userId": "owner",
+    "kind": "approval",
+    "question": "示例商城发布\n\n发布退款改造的示例版本\n\n```\nacmectl deploy --env test\nacmectl restart\n```\n\n目录：/srv/project-a、不限\n\n可以批准：小王、主人（卡片发在群里，一次批准这 2 条命令，每条只放行一次）",
+    "options": [
+      {
+        "label": "批准"
+      }
+    ],
+    "status": "pending",
+    "approved": null,
+    "answeredBy": null
+  }
+}
