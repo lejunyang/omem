@@ -190,10 +190,9 @@ it("事务内重验阻止校验后目标变化，两个管理者并发采纳只�
   await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
   expect(memories(app)).toHaveLength(2);
   expect(readProposal(app.db, p.ref)?.state).toBe("pending");
-  const next = await offer();
   addMember(app, "project-a", "reader", "manager");
-  // This proposal's saved deciders are authoritative: use the same original manager twice.
-  const results = await Promise.allSettled([adopt(app, next), adopt(app, next)]);
+  const next = await offer();
+  const results = await Promise.allSettled([adopt(app, next), adopt(app, next, "reader")]);
   expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
   expect(results.filter(r => r.status === "rejected")).toHaveLength(1);
   expect(memories(app)).toHaveLength(3);
@@ -201,6 +200,8 @@ it("事务内重验阻止校验后目标变化，两个管理者并发采纳只�
 
 it("成员端到端：个人空间工具提议、统一列表、管理者采纳、目标召回和另一成员的源隔离", async () => {
   const { app, input, source } = setup(), writer = context(app, "writer"), lead = context(app, "lead"), reader = context(app, "reader");
+  writer.spaceId = source.spaceId;
+  expect((await callTool(writer, "recall", { space: "project-a", query: "评审答复" })).text).toBe("没有相关记忆。");
   const offered = await callTool(writer, "propose_promotion", { kind: kind.id, ...input });
   expect(offered.isError).toBe(false);
   const p = JSON.parse(offered.text) as Proposal;
@@ -220,7 +221,67 @@ it("成员端到端：个人空间工具提议、统一列表、管理者采纳�
   const denied = await callTool(reader, "read_source", { source: `mem:${source.id}` });
   expect(denied.isError).toBe(true);
   expect(denied.text).not.toContain("私稿");
+  const publicDetail = await callTool(reader, "read_proposal", p.ref);
+  expect(publicDetail.isError).toBe(false);
+  expect(JSON.parse(publicDetail.text).proposal.resultRefs).toEqual(result.resultRefs);
+  expect(publicDetail.text).not.toContain("私稿");
   const own = await callTool(writer, "read_source", { source: `mem:${source.id}` });
   expect(own.isError).toBe(false);
   expect(own.text).toContain("私稿");
+});
+
+it("提议不能借用他人或团队源，目标必须可读且不是个人空间或全库", async () => {
+  const { app, input, source } = setup();
+  await expect(submitProposal(app, caller("other"), { kind: kind.id, input })).rejects.toMatchObject({ status: 403 });
+  const teamSource = remember(app, { ...shared, spaceId: "project-a", createdBy: "user" });
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, source: `mem:${teamSource.id}` } })).rejects.toMatchObject({ status: 403 });
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, to: { level: "space", spaceId: "project-b" } } })).rejects.toMatchObject({ status: 403 });
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, to: { level: "space", spaceId: source.spaceId } } })).rejects.toMatchObject({ status: 400 });
+  await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, to: { level: "library" } } })).rejects.toThrow();
+  expect(all(app.db, "select * from proposals")).toEqual([]);
+});
+
+it("同主题多条共享目标先整理，个人和档案专属目标不被晋升更正", async () => {
+  const { app, offer } = setup();
+  const personal = remember(app, { ...shared, content: "我习惯晚上读消息。", spaceId: "project-a", userId: "writer", createdBy: "user" });
+  const procedural = remember(app, { ...shared, content: "助手输出使用短句。", spaceId: "project-a", agent: "assistant", createdBy: "user" });
+  const result = await adopt(app, await offer());
+  expect(getMemory(app, personal.id)).toEqual(personal);
+  expect(getMemory(app, procedural.id)).toEqual(procedural);
+  expect(getMemory(app, result.resultRefs[0].slice(4))).toMatchObject({ agent: null, supersedes: null });
+  remember(app, { ...shared, spaceId: "project-a", content: "另一份同主题共享记忆。", createdBy: "user" });
+  await expect(offer()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("多条同主题") });
+});
+
+it("新成果原地更正拒绝撤销，源在采纳后更正仍只撤这次的新条", async () => {
+  const { app, source, offer } = setup(), first = await adopt(app, await offer());
+  updateMemoryText(app, first.resultRefs[0].slice(4), { content: "团队的新答复约定。" });
+  await expect(undo(app, first)).rejects.toMatchObject({ status: 409 });
+  const next = await adopt(app, await offer());
+  supersede(app, source.id, { content: "个人的新习惯。", createdBy: "user" });
+  const before = getMemory(app, source.id);
+  expect((await undo(app, next)).state).toBe("withdrawn");
+  expect(getMemory(app, source.id)).toEqual(before);
+  expect(getMemory(app, next.resultRefs[0].slice(4)).status).toBe("retracted");
+});
+
+it("提议旧版本或存储摘录被改时返回 409，保留源、目标和 pending", async () => {
+  const { app, offer } = setup(), p = await offer(), before = memories(app);
+  await expect(adopt(app, { ...p, version: "old-version" })).rejects.toMatchObject({ statusCode: 409 });
+  run(app.db, "update proposals set evidence=? where id=?", JSON.stringify({ ...p.evidence, published: [{ ...p.evidence.published![0], text: "伪造摘录" }] }), p.ref.id);
+  await expect(adopt(app, p)).rejects.toMatchObject({ status: 409 });
+  expect(memories(app)).toEqual(before);
+  expect(readProposal(app.db, p.ref)?.state).toBe("pending");
+});
+
+it("正文中的消息与 Wiki 私人链接也被拒绝，公开历史记忆可作为目标依据", async () => {
+  const { app, input } = setup();
+  for (const link of ["msg:private", "[[private:notes]]"]) {
+    await expect(submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: { ...input.content, content: `团队答复参考 ${link}` } } })).rejects.toMatchObject({ status: 422 });
+  }
+  const old = remember(app, { spaceId: "project-a", kind: "fact", subject: "历史依据", content: "团队原先按日期排序。", createdBy: "user" });
+  supersede(app, old.id, { content: "团队现在按优先级排序。", createdBy: "user" });
+  const p = await submitProposal(app, caller("writer"), { kind: kind.id, input: { ...input, content: { ...input.content, sourceRefs: [`mem:${old.id}`] } } });
+  const result = await adopt(app, p);
+  expect(getMemory(app, result.resultRefs[0].slice(4)).sourceRefs).toContain(`mem:${old.id}`);
 });
