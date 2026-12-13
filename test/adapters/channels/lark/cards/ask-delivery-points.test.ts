@@ -82,11 +82,12 @@ describe("建议回退声明", () => {
     }));
     await expectFallback(app, "example-legacy", ms);
   });
-  it("不同 app 不串用飞书旧出口声明", async () => {
+  it.each(["main", "example-extra"])("另一个 app 的飞书 %s 沿用旧出口的 60 秒回退", async bot => {
     const other = testApp();
     try {
-      undo.push(registerChannel(other, larkChannelInstance(other, "main")));
-      await expectFallback(other, "lark", 4000);
+      const inst = larkChannelInstance(other, bot);
+      undo.push(registerChannel(other, inst));
+      await expectFallback(other, inst.id, LARK_SUGGESTION_FALLBACK_MS);
     } finally { other.db.close(); }
   });
   it("回复已投递时立即展示，回退计时不重复展示", async () => {
