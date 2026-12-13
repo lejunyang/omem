@@ -36,13 +36,12 @@ function setup() {
 }
 const state = (app: ReturnType<typeof testApp>, id: string) => one<{ status: string }>(app.db, "select status from profile_proposals where id=?", id)!.status;
 
-it("provider 只导出，由调用方登记", () => {
-  expect(findProposalKind("skill.share")).toBeUndefined();
-  registerProposalKind(null, sharing);
+it("provider 只导出，常驻种类由组装处登记一次", () => {
+  // src/app/proposal-code.ts names the permanent kinds; a second registration of the same kind is refused.
   expect(findProposalKind("skill.share")).toBe(sharing);
-  expect(findProposalKind("skill.publish")).toBeUndefined();
-  registerProposalKind(null, publishing);
   expect(findProposalKind("skill.publish")).toBe(publishing);
+  expect(() => registerProposalKind(null, sharing)).toThrow(/登记了两次/);
+  expect(() => registerProposalKind(null, publishing)).toThrow(/登记了两次/);
 });
 
 async function publishingSetup() {
