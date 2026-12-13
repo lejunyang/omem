@@ -123,6 +123,41 @@ export function writeWorkFile(
   return { ...r, uri, created: !alive, expiresAt, lines: text.split("\n").length, process };
 }
 
+export type WorkGuard = { id: string; hash: string; writes: number };
+
+/** A content revision of a live work file; writes also catches a rewrite back to the same text. */
+export function workGuard(app: App, id: string): WorkGuard {
+  const s = getSource(app, id);
+  if (s.kind !== "work" || s.deletedAt) throw new HttpError(409, "工作文件已删除或不再是工作文件");
+  return { id: s.id, hash: s.hash, writes: (s.meta as WorkMeta).writes ?? 0 };
+}
+
+/** Replace a confirmed version, or create only when the path has no live file. Existing writers are unchanged. */
+export function replaceWorkFile(app: App, input: {
+  spaceId: string; path: string; title?: string; text: string; expected: WorkGuard | null;
+}) {
+  const uri = workUri(input.path);
+  const there = one<{ id: string }>(app.db, "select id from sources where space_id=? and uri=? and deleted_at is null", input.spaceId, uri);
+  if (there?.id !== input.expected?.id) throw new HttpError(409, "目标工作文件已变化，请重新确认完整正文");
+  if (there) {
+    const guard = workGuard(app, there.id);
+    if (guard.hash !== input.expected!.hash || guard.writes !== input.expected!.writes)
+      throw new HttpError(409, "目标工作文件正文已变化，请重新确认完整正文");
+  }
+  return writeWorkFile(app, { spaceId: input.spaceId, path: input.path, title: input.title, text: input.text, mode: "replace" });
+}
+
+/** Undo only the adopted revision in its target; null before means a newly created file. */
+export function undoWorkFile(app: App, input: {
+  spaceId: string; path: string; expected: WorkGuard; before: { title: string; text: string } | null;
+}) {
+  const s = getSource(app, input.expected.id), guard = workGuard(app, s.id);
+  if (s.spaceId !== input.spaceId || s.uri !== workUri(input.path) || guard.hash !== input.expected.hash || guard.writes !== input.expected.writes)
+    throw new HttpError(409, "晋升成果已被修改，不能撤销；请处理目标空间的最新版本");
+  if (input.before) return replaceWorkFile(app, { ...input.before, spaceId: input.spaceId, path: input.path, expected: input.expected });
+  deleteSource(app, s.id);
+}
+
 export type WorkFile = { id: string; spaceId: string; uri: string; title: string; updatedAt: string; expiresAt: string | null; links: WorkLinks; lines: number };
 
 /** Live working files tied to an item or a rule (or all of them in some spaces). */
