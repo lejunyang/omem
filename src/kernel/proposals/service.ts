@@ -9,7 +9,7 @@ import { decisionMakers } from "../identity/decisions.ts";
 import { findProposalKind, listProposalKinds } from "./registry.ts";
 import { compareProposals, decodeProposalCursor, encodeProposalCursor, insertProposal, listProposals,
   ProposalConflictError, readProposal, updateProposalState } from "./repository.ts";
-import { answerAction, answerChoice, askDeciders, canDecide, decidableRefs, eligibleDeciders, HANDLED,
+import { answerAction, answerChoice, askDeciders, canDecide, decidableRefs, decidedProposalAsk, eligibleDeciders, HANDLED,
   notifyDeciders, openProposalAsk, type ProposalAsk } from "./asks.ts";
 import type { Level, Proposal, ProposalAction, ProposalCaller, ProposalDetail, ProposalEffect, ProposalKind, ProposalPage,
   ProposalQuery, ProposalRef, ProposalState } from "./types.ts";
@@ -134,9 +134,18 @@ function actionsFor(app: App, kind: ProposalKind, p: Proposal, userId: string, a
     if (provides(kind, "reject")) actions.push("reject");
   }
   if ((p.state === "pending" || p.state === "draft") && p.origin.userId === userId && provides(kind, "withdraw")) actions.push("withdraw");
-  if (p.state === "applied" && provides(kind, "undo") && p.undoUntil && Date.parse(p.undoUntil) > Date.now()
-    && (!p.decision || decisionMakers(app, p.decision).includes(userId))) actions.push("undo");
+  if (undoable(kind, p) && undoer(app, kind, p, userId)) actions.push("undo");
   return actions;
+}
+
+const undoable = (kind: ProposalKind, p: Proposal) =>
+  p.state === "applied" && provides(kind, "undo") && !!p.undoUntil && Date.parse(p.undoUntil) > Date.now();
+
+/** Undoing is a decision too: on kernel-table records only the recipients of the answered question who still hold the decision. */
+function undoer(app: App, kind: ProposalKind, p: Proposal, userId: string): boolean {
+  if (!native(kind)) return !p.decision || decisionMakers(app, p.decision).includes(userId);
+  const asked = decidedProposalAsk(app, p.ref);
+  return !!asked && canDecide(app, asked, userId);
 }
 
 export async function readProposalDetail(app: App, caller: ProposalCaller, ref: ProposalRef): Promise<ProposalDetail> {
@@ -310,8 +319,11 @@ export async function decideProposal(app: App, caller: ProposalCaller, ref: Prop
     return current(app, kind, ref, caller);
   }
   const allowed = actionsFor(app, kind, p, caller.userId, ask).includes(input.action);
-  if (!allowed && (native(kind) || p.decision || ask)) throw new HttpError(input.action === "undo" && p.state === "applied" ? 409 : 403,
-    input.action === "undo" ? "这条提议不能撤销，或已过撤销期限" : "只有提议人能撤回待决定的提议");
+  if (!allowed && (native(kind) || p.decision || ask)) {
+    if (input.action === "withdraw") throw new HttpError(403, "只有提议人能撤回待决定的提议");
+    throw undoable(kind, p) ? new HttpError(403, "你不在决定这条提议的名单里，或已经没有权限，不能撤销")
+      : new HttpError(409, "这条提议不能撤销，或已过撤销期限");
+  }
   const result = await execute(app, kind, p, caller, input.action, input.note ?? "");
   if (ask) lapseAsk(app, ask.id, input.action === "withdraw" ? "提议人撤回了提议" : "提议已撤销");
   return result;

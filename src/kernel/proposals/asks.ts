@@ -20,16 +20,21 @@ type Context = { proposalKind: string; proposalId: string; proposalVersion: stri
 /** The open question for one record: the version it was asked about and the recipients saved then. */
 export type ProposalAsk = { id: string; version: string; policy: AnswerPolicy };
 
-function toProposalAsk(row: Row): ProposalAsk {
+export function toProposalAsk(row: Row): ProposalAsk {
   const context = JSON.parse(row.context) as Context;
   return { id: row.id, version: context.proposalVersion, policy: context.answerPolicy };
 }
 
-export function openProposalAsk(app: App, ref: ProposalRef): ProposalAsk | undefined {
-  const row = one<Row>(app.db, `select id,context from asks where status='pending' and json_extract(context,'$.handler')=?
-    and json_extract(context,'$.proposalKind')=? and json_extract(context,'$.proposalId')=?`, PROPOSAL_ASK, ref.kind, ref.id);
+function latestAsk(app: App, ref: ProposalRef, status: "pending" | "answered"): ProposalAsk | undefined {
+  const row = one<Row>(app.db, `select id,context from asks where status=? and json_extract(context,'$.handler')=?
+    and json_extract(context,'$.proposalKind')=? and json_extract(context,'$.proposalId')=? order by created_at desc limit 1`,
+  status, PROPOSAL_ASK, ref.kind, ref.id);
   return row && toProposalAsk(row);
 }
+
+export const openProposalAsk = (app: App, ref: ProposalRef) => latestAsk(app, ref, "pending");
+/** The question a record was decided on: its saved recipients still bound who may undo the result. */
+export const decidedProposalAsk = (app: App, ref: ProposalRef) => latestAsk(app, ref, "answered");
 
 /** Answers count only from the saved recipients who still hold the decision; nobody is added to an old card. */
 export function eligibleDeciders(app: App, ask: ProposalAsk): string[] {

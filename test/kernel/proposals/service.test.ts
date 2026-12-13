@@ -291,3 +291,29 @@ it("DB 型撤销：成果和状态在同一事务里，撤销中途失败或记�
   expect(results(app, p)).toBe(0);
   expect(notices(app, "alice").map(n => n.title)).toContain("你的提议已撤销：把笔记提到 proj-a");
 });
+
+it("撤销也按原名单：采纳后新加的管理者看不到撤销、调用被拒，原名单里仍有权的人可以在期限内撤销", async () => {
+  const app = setup();
+  const p = await submitProposal(app, human("alice"), { kind: KIND, input: { text: "可撤销的口径", to: "proj-a" } });
+  const adopted = await decideProposal(app, human("bob"), p.ref, { action: "adopt", version: p.version });
+  createUser(app, { id: "erin", name: "小吴" });
+  addMember(app, "proj-a", "erin", "manager");
+  expect((await readProposalDetail(app, human("erin"), p.ref)).actions).toEqual([]);
+  await expect(decideProposal(app, human("erin"), p.ref, { action: "undo", version: adopted.version })).rejects.toMatchObject({ status: 403 });
+  // 原名单里已经失权的人也不行。
+  removeMember(app, "proj-a", "bob");
+  expect((await readProposalDetail(app, human("bob"), p.ref)).actions).toEqual([]);
+  await expect(decideProposal(app, human("bob"), p.ref, { action: "undo", version: adopted.version })).rejects.toMatchObject({ status: 403 });
+  expect(results(app, p)).toBe(1);
+
+  expect((await readProposalDetail(app, human("carol"), p.ref)).actions).toEqual(["undo"]);
+  const undone = await decideProposal(app, human("carol"), p.ref, { action: "undo", version: adopted.version });
+  expect(undone).toMatchObject({ state: "withdrawn", decided: { by: "carol" } });
+  expect(results(app, p)).toBe(0);
+  // 过了期限谁都不能撤销：409。
+  const late = await submitProposal(app, human("alice"), { kind: KIND, input: { text: "可撤销的另一条", to: "proj-a" } });
+  const lateAdopted = await decideProposal(app, human("carol"), late.ref, { action: "adopt", version: late.version });
+  updateProposalState(app.db, late.ref, lateAdopted.version, { state: "applied", undoUntil: new Date(Date.now() - 1000).toISOString() });
+  const expired = readProposal(app.db, late.ref)!;
+  await expect(decideProposal(app, human("carol"), late.ref, { action: "undo", version: expired.version })).rejects.toMatchObject({ status: 409 });
+});
