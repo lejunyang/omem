@@ -4,7 +4,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
 import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy, type AskAddress } from "./recipients.ts";
-import { fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
+import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
 import { noteChoices } from "../../context/items/choices.ts";
 import { stageCardUi } from "../../loops/flows/stages/card.ts";
 import { askActions, askHandlers, disabledAskModule } from "./handlers.ts";
@@ -23,7 +23,6 @@ export const forOwner = (text: string) => text.split("\n").filter((l) => !l.star
 export type AskKind = "question" | "suggestion" | "approval";
 /** `style: "default"`: a quiet button even when it is the first (an action for when something is wrong, like 撤回); otherwise the first option is the highlighted one. */
 export type AskOption = { label: string; message?: string; style?: "default" };
-export const OPTION_LABEL_MAX = 40; // What a card keeps of an option. The cut never ends in a space, so text written back still matches.
 export type Ask = {
   stageCard?: import("../../loops/flows/stages/card.ts").StageCard;
   id: string;
