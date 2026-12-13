@@ -255,6 +255,33 @@ describe("旧卡换绑成提问", () => {
   });
 });
 
+describe("空 allowed（群里谁都能点）的旧卡不换绑", () => {
+  it.each([
+    ["本机新建单收件人提问", (_app: ReturnType<typeof testApp>, _card: string) => {}],
+    ["拉回已有单收件人提问", (app: ReturnType<typeof testApp>, card: string) => pulledAsk(app, card, { id: "ask_single", at: new Date().toISOString() })],
+  ] as const)("%s：kept、记录原样，收件人之外的群成员点击仍走旧分支", async (_name, arrange) => {
+    const app = setup();
+    const card = oldCard(app, []);
+    arrange(app, card.id);
+    const asksBefore = all(app.db, "select id, status, context from asks order by id");
+    const before = getInteraction(app, card.id);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(migrateLegacyCards(app)).toEqual({ moved: 0, kept: 1, failed: 0 });
+      expect(migrateLegacyCards(app)).toEqual({ moved: 0, kept: 1, failed: 0 });
+      expect(log.mock.calls.flat().join("\n")).toContain("allowed 为空");
+    } finally { log.mockRestore(); }
+    expect(getInteraction(app, card.id)).toEqual(before);
+    expect(all(app.db, "select id, status, context from asks order by id")).toEqual(asksBefore);
+    const r = await click(app, card.messageId, "ou_li");
+    expect(r.toast.content).toBe("旧分支处理了");
+    expect(oldBranch).toEqual([card.id]);
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(handled).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+});
+
 describe("同一张旧卡的重复提问", () => {
   /** Rebound here to A; B, for the same card, came in from another device. */
   function twoDevices(bAt: string) {
@@ -324,7 +351,8 @@ describe("按 purpose 查草稿的两处", () => {
       click: (_row, action) => action,
     });
     try {
-      const card = recordInteraction(app, { messageId: "om_watch", chatId: "oc_group", conversationId: "conv_watch", runId: null, purpose: "watch-draft", allowed: [], payload: { chatId: "oc_group" } });
+      linkIdentity(app, "owner", "lark", "ou_owner", { kind: "alias" });
+      const card = recordInteraction(app, { messageId: "om_watch", chatId: "oc_group", conversationId: "conv_watch", runId: null, purpose: "watch-draft", allowed: ["ou_owner"], payload: { chatId: "oc_group" } });
       const input = { chat: { id: "oc_group", name: "项目 A", kind: "group" }, listen: { contextId: "ctx", conversationId: "conv_watch", name: "项目 A" } } as unknown as FirstLookInput;
       const since = new Date(Date.now() - 60_000).toISOString();
       const before = { drafts: (await workOverview(app, "owner")).waiting.drafts, meanwhile: answeredMeanwhile(app, input, [], since) };
