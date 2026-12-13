@@ -11,6 +11,10 @@ type Row = {
   undo_until: string | null; result_refs: string; created_at: string;
 };
 
+/** A full `proposals` row (select *) and its mapping, for callers that read many records in one query. */
+export type { Row as ProposalRow };
+export { proposal as proposalFromRow };
+
 function proposal(row: Row): Proposal {
   return { ref: { kind: row.kind, id: row.id }, from: JSON.parse(row.from_scope),
     to: row.to_scope === null ? null : JSON.parse(row.to_scope), title: row.title,

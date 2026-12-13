@@ -42,9 +42,27 @@ export type ProposalDetail = {
   review?: { askId: string; version: string };
 };
 
+export type ProposalAction = ProposalDetail["actions"][number];
+/** What a database step left behind: the results to cite, and until when adopting may be undone. */
+export type ProposalEffect = { resultRefs: string[]; undoUntil: string | null };
+
 export type ProposalKind = {
   id: string;
   label: string;
+  /**
+   * "proposals": records live in the kernel table; the service lists, reads and settles them, and the
+   * provider only supplies the domain parts. Absent: an original-table adapter that owns its records.
+   */
+  store?: "proposals";
+  /**
+   * Kernel-table kinds whose results are database writes. Called synchronously for every decision
+   * (adopt, reject, withdraw, undo) inside the transaction that updates the record, so a throw — or a
+   * record changed meanwhile — rolls the domain write back too; the async methods are then not used.
+   * Return the results for adopt (an `undoUntil` offers undo until then) and what is left for undo;
+   * reject and withdraw return nothing unless they have a domain step. Kinds writing files leave this
+   * out and use the async methods: the record follows the write and is reconciled by hand on conflict.
+   */
+  commit?(app: App, proposal: Proposal, caller: ProposalCaller, action: ProposalAction, note: string): ProposalEffect | void;
   schema?: ZodType;
   promotions?: readonly { from: Level["level"]; to: Level["level"] }[];
   create?(app: App, input: unknown, caller: ProposalCaller): Promise<Proposal>;

@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 702,
+      "count": 704,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -271,6 +271,7 @@
         "src/kernel/peers/pull-snapshot.ts": 8,
         "src/kernel/peers/pull.ts": 23,
         "src/kernel/proposals/repository.ts": 2,
+        "src/kernel/proposals/service.ts": 2,
         "src/kernel/runs/handling.ts": 3,
         "src/kernel/runs/holidays.ts": 2,
         "src/kernel/runs/run-setup.ts": 1,
@@ -401,7 +402,7 @@
       }
     },
     "json_extract": {
-      "count": 703,
+      "count": 709,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -578,7 +579,9 @@
         "src/kernel/modules/plugins/telemetry/telemetry-runs.ts": 1,
         "src/kernel/peers/mesh.ts": 1,
         "src/kernel/peers/tool-latency.ts": 1,
+        "src/kernel/proposals/asks.ts": 1,
         "src/kernel/proposals/repository.ts": 1,
+        "src/kernel/proposals/service.ts": 5,
         "src/kernel/runs/run-trigger.ts": 2,
         "src/kernel/tools/display.ts": 1,
         "src/kernel/tools/turn.ts": 4,
