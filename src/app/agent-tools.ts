@@ -33,12 +33,6 @@ import { registerMeetingOutcomesTool } from "../loops/improve/tools/meetings.ts"
 import { registerWorkLineTools } from "../context/items/tools/lines.ts";
 import { registerItemSyncTool, registerSettleItemsTool, registerItemRepairTools } from "../context/items/tools/manage.ts";
 import { registerItemUpdateTool, registerReadItemTool } from "./tools/items.ts";
-import {
-  registerRefreshItemNotificationTool, registerLarkSendTool, registerLarkReactTool, registerLarkCardTool,
-  registerRequestCommandApprovalTool, registerLarkFileAndWatchTools, registerLarkInviteTool,
-  registerLarkChatCreateTool, registerLarkKnowledgeTools, registerLarkDocumentTools, registerLarkChatHistoryTool,
-  registerLarkCommandTools, registerRetryCodeProgressTool, registerLarkAdministrationTools,
-} from "./tools/lark.ts";
 import { registerProposeItemUpdateTool, registerItemProposalTools } from "../context/items/tools/proposals.ts";
 import { registerFindingTools } from "../loops/flows/tools/findings.ts";
 import { registerImageTools } from "../kernel/tools/images.ts";
@@ -78,7 +72,7 @@ import { registerDesignDraftTools } from "./tools/coding/design.ts";
 import { registerDesignReviewTools } from "../loops/designs/tools/read.ts";
 import { registerPluginTools } from "../kernel/tools/plugins.ts";
 
-export { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity, LARK_TOOL_IDENTITIES } from "./tools/lark.ts";
+export { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity, LARK_TOOL_IDENTITIES } from "../adapters/channels/lark/tools/identity.ts";
 
 /** 工具按原顺序交给 Agent。可关闭的模块由 module-code.ts 加载。 */
 function registerBuiltInTools() {
@@ -137,7 +131,6 @@ function registerBuiltInTools() {
   registerSettleItemsTool();
   registerReadItemTool();
   registerItemRepairTools();
-  registerRefreshItemNotificationTool();
   registerProposeItemUpdateTool();
   registerFindingTools();
   registerItemProposalTools();
@@ -146,17 +139,10 @@ function registerBuiltInTools() {
   registerLearningTools();
   registerImageTools();
   registerLearningProgress();
-  registerLarkSendTool();
   registerMentionTools();
-  registerLarkReactTool();
   registerMeetingSuggestTool();
-  registerLarkCardTool();
-  registerRequestCommandApprovalTool();
-  registerLarkFileAndWatchTools();
   registerMetricTools();
   registerSubmitPlaybookTool();
-  registerLarkInviteTool();
-  registerLarkChatCreateTool();
   registerAskMemberProgressTool();
 
   // 归档、规则与提醒
@@ -179,11 +165,7 @@ function registerBuiltInTools() {
   registerSourceNoteTools();
   registerWriteFileTool();
   registerSourceImportTools();
-  registerLarkKnowledgeTools();
   registerRuleExecutionTools();
-  registerLarkDocumentTools();
-  registerLarkChatHistoryTool();
-  registerLarkCommandTools();
 
   // 代码交办、外部检索与跟进
   registerSyncBranchTool();
@@ -195,8 +177,6 @@ function registerBuiltInTools() {
   registerLongTaskTools();
   registerImprovementTools();
   registerCodeSteeringTools();
-  registerRetryCodeProgressTool();
-  registerLarkAdministrationTools();
 
   // Wiki 规划、仓库操作与任务评审
   registerGenerateWikiTool();
