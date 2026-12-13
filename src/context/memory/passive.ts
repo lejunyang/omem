@@ -102,7 +102,12 @@ export async function passiveRecall(
  * citations read as they are now (sources/cite-anchors.ts); a replay arm leaves it out and reads them as they stood.
  */
 export function passiveBlock(hits: PassiveHit[], about: "这条消息" | "这次任务" = "这条消息", withTools = true, app?: App): string {
-  return formatPassiveBlock(app ? hits.map((h) => ({ ...h, memory: { ...h.memory, content: citeText(app, `mem:${h.memory.id}`, h.memory.content, { footer: false }) } })) : hits, about, withTools);
+  return formatPassiveBlock(app ? citedHits(app, hits) : hits, about, withTools);
+}
+
+/** The hits with their memories' citations read as they are now (passiveBlock with an app; the run entries before memory.passive). */
+export function citedHits(app: App, hits: PassiveHit[]): PassiveHit[] {
+  return hits.map((h) => ({ ...h, memory: { ...h.memory, content: citeText(app, `mem:${h.memory.id}`, h.memory.content, { footer: false }) } }));
 }
 
 /** Format hits whose citations have already been resolved by the caller. */

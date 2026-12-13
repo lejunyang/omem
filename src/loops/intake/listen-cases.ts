@@ -2,7 +2,6 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
 import type { ListenContext } from "./listen.ts";
-export { CASES_FOCUS_BUDGET, renderCasesFocus } from "./focus-injection.ts";
 
 /**
  * The cases of 「关注」(reply_samples): someone asked something somewhere, the assistant did something
