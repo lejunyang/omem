@@ -1,3 +1,4 @@
+import { knowledgeReadHandlers, withinChannel } from "../channels/points.ts";
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { can } from "../identity/permissions.ts";
 // Side-effect imports and the registrations below keep their startup order.
@@ -108,12 +109,14 @@ registerHandler("ask", async ctx => {
   const thread = getThread(ctx.app, String(ctx.run.input.conversationId));
   const [chatId, topic] = (thread.key ?? "").split("#");
   if (!chatId || !topic || !thread.settings.lastMessageId) return runAsk(ctx);
+  const own = runUser(ctx.app, ctx.run.id) === "owner" && !messagesById(ctx.app, thread.id, ctx.run.input.messageIds).some(m => m.meta.asker);
+  // Still the Feishu calls themselves: through the instance's progress the thinking bubble of a moved topic did
+  // not show (front-desk.test.ts), so this call site waits for the instance to be made equal first.
   const { startReplyProgress } = await import("../../adapters/channels/lark/cards/lark-progress.ts");
-  const { botOfChannel, withBot } = await import("../../adapters/channels/lark/bot-context.ts");
   const { finishCot } = await import("../../adapters/channels/lark/cards/lark-cot.ts");
   const { showThinking } = await import("../../adapters/channels/lark/cards/lark-agent-cot.ts");
-  const own = runUser(ctx.app, ctx.run.id) === "owner" && !messagesById(ctx.app, thread.id, ctx.run.input.messageIds).some(m => m.meta.asker);
-  return withBot(botOfChannel(thread.channel), async () => {
+  // The whole turn speaks as the bot this topic belongs to, not only its progress.
+  return withinChannel(thread.channel, async () => {
     const progress = startReplyProgress(ctx.app, { chatId, messageId: thread.settings.lastMessageId!, inThread: true }, ctx.run.id,
       { bubble: showThinking(ctx.app, own), fallbackCard: false });
     let ok = false;
@@ -511,6 +514,8 @@ async function runAgentTask(ctx: RunContext) {
     if (ctx.run.input.firstLook) await (await import("../../loops/rules/listen/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt) {
+      // Still sendLark itself: it fails the run when the bot is not connected, where sending through the
+      // registry would drop the answer (rule-merge.test.ts).
       const { sendLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
       const { resolveCitations } = await import("../channels/common.ts");
       await sendLark({ replyTo: replyAt.messageId, inThread: replyAt.inThread !== false, bot: lark?.bot, runId: ctx.run.id }, { markdown: await resolveCitations(ctx.app, answer, { runId: ctx.run.id, chatId: replyAt.chatId }) });
@@ -580,7 +585,7 @@ registerHandler("heartbeat", ctx => heartbeat(ctx, {
   deferredAsks: () => import("../../adapters/channels/lark/cards/lark-asks.ts"),
 }));
 registerHandler("dream", dream);
-registerHandler("brief", async ctx => brief(ctx, (await import("../../adapters/channels/lark/docs/lark-knowledge.ts")).readsSince));
+registerHandler("brief", ctx => brief(ctx, (app, since) => knowledgeReadHandlers().map(h => h?.readsSince(app, since) ?? "").filter(Boolean).join("；")));
 
 registerHandler("tutor", tutor);
 registerHandler("learn-feed", feedGoal);
