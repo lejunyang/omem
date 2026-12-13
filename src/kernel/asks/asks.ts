@@ -23,7 +23,6 @@ export const forOwner = (text: string) => text.split("\n").filter((l) => !l.star
 export type AskKind = "question" | "suggestion" | "approval";
 /** `style: "default"`: a quiet button even when it is the first (an action for when something is wrong, like 撤回); otherwise the first option is the highlighted one. */
 export type AskOption = { label: string; message?: string; style?: "default" };
-export const OPTION_LABEL_MAX = 40; // What a card keeps of an option. The cut never ends in a space, so text written back still matches.
 export type Ask = {
   stageCard?: import("../../loops/flows/stages/card.ts").StageCard;
   id: string;
