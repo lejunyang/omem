@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
-import { askModel } from "../../../../src/kernel/agent/backends/oneshot.ts";
+import * as oneshot from "../../../../src/kernel/agent/backends/oneshot.ts";
 import { approvalStreak, reportDone, rungOf, setRung } from "../../../../src/kernel/asks/approval-ladder.ts";
 import { onLarkReaction, recordLarkSent } from "../../../../src/adapters/channels/lark/cards/lark-feedback.ts";
 import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
@@ -12,7 +12,9 @@ import { handleNegativeNotification } from "../../../../src/kernel/asks/notify-r
 import { listIgnoreRules } from "../../../../src/kernel/asks/notify-lessons.ts";
 import { testApp } from "../../../helpers.ts";
 
-vi.mock("../../../../src/kernel/agent/backends/oneshot.ts", async (original) => ({ ...await original<typeof import("../../../../src/kernel/agent/backends/oneshot.ts")>(), askModel: vi.fn() }));
+// A spy on the loaded module, not a vi.mock factory: the factory loads the original module first, and what that
+// load reaches (the channel modules' code, and through it the lesson path) would keep the unreplaced askModel.
+const askModel = vi.spyOn(oneshot, "askModel");
 
 let app: ReturnType<typeof testApp>;
 const rule = "项目 A 群里没有点名本人、也没有期限的日常进度播报不再提醒";
