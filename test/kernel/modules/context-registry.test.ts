@@ -128,6 +128,100 @@ describe("context 登记与查询", () => {
   });
 });
 
+describe("context 模块消费者同步（独立进程）", () => {
+  function native(code: string): string {
+    return execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8", windowsHide: true, timeout: 30000,
+    }).trim();
+  }
+
+  const core = consumer("sample.core");
+  const modules: readonly ModuleManifest[] = [
+    { id: "sample-design", label: "示例设计", consumers: [consumer("sample.design")] },
+    { id: "sample-mock", label: "示例 Mock", consumers: [consumer("sample.mock")] },
+  ];
+  const setup = `
+    import assert from 'node:assert/strict';
+    const sync = await import('./src/kernel/modules/sync.ts');
+    const modules = ${JSON.stringify(modules)};
+    const core = ${JSON.stringify(core)};
+  `;
+
+  it.each([false, true])("登记表在宿主就绪之前/之后加载都立即同步（先就绪 %s）", readyFirst => {
+    const injection: Injection = {
+      id: "sample.block", slots: ["environment"], inputs: { environment: "SampleInput" },
+      condition: { predicate: "sample.condition" }, order: 10,
+    };
+    const declaration = kind("sample.shared", { read: { search: false, injections: [injection] } });
+    expect(native(`${setup}
+      ${readyFirst ? "sync.hostReady(modules, () => modules);" : ""}
+      const registry = await import('./src/kernel/modules/context-registry.ts');
+      ${readyFirst ? "" : "sync.hostReady(modules, () => modules);"}
+      const contributed = modules.map(module => ({ owner: module.id, consumer: module.consumers[0] }));
+      assert.deepEqual(registry.contextConsumers(), contributed);
+      registry.registerConsumers('sample-core', [core]);
+      registry.registerContext('sample-core', [${JSON.stringify(declaration)}]);
+      registry.registerContextInjection('sample-core', 'sample.block', 'environment', 'SampleInput', {
+        mode: 'sync', render: () => '示例内容',
+      });
+      registry.registerContextPredicate('sample-core', 'sample.condition', 'environment', 'SampleInput', () => true);
+      const declarations = registry.contextDeclarations();
+      const renderer = registry.contextInjection('sample.block', 'environment');
+      const predicate = registry.contextPredicate('sample.condition', 'environment');
+      const resident = { owner: 'sample-core', consumer: core };
+      for (let i = 0; i < 2; i++) {
+        for (const enabled of [modules, [modules[1]], [], modules]) {
+          sync.runModuleSync(modules, enabled);
+          const expected = [resident, ...contributed.filter(entry => enabled.some(module => module.id === entry.owner))];
+          assert.deepEqual(registry.contextConsumers(), expected);
+          for (const entry of [resident, ...contributed]) {
+            assert.deepEqual(registry.contextConsumer(entry.consumer.id), expected.find(value => value.consumer.id === entry.consumer.id));
+          }
+          assert.deepEqual(registry.contextDeclarations(), declarations);
+          assert.strictEqual(registry.contextInjection('sample.block', 'environment'), renderer);
+          assert.strictEqual(registry.contextPredicate('sample.condition', 'environment'), predicate);
+          registry.sealContextBindings();
+        }
+      }
+      console.log('loaded');
+    `)).toBe("loaded");
+  });
+
+  it.each([
+    ["与常驻消费者重复", [{ ...modules[0], consumers: [consumer("sample.new"), core] }]],
+    ["同模块内重复", [{ ...modules[0], consumers: [consumer("sample.new"), consumer("sample.new")] }]],
+    ["模块间重复", modules.map(module => ({ ...module, consumers: [consumer("sample.new")] }))],
+  ] as const)("%s 拒绝整批同步并保留上次消费者", (_label, conflicting) => {
+    expect(native(`${setup}
+      const registry = await import('./src/kernel/modules/context-registry.ts');
+      registry.registerConsumers('sample-core', [core]);
+      sync.runModuleSync(modules, modules);
+      const previous = registry.contextConsumers();
+      const conflicting = ${JSON.stringify(conflicting)};
+      assert.throws(() => sync.runModuleSync(conflicting, conflicting), /context 消费者.*两次.*提供方/);
+      assert.deepEqual(registry.contextConsumers(), previous);
+      assert.equal(registry.contextConsumer('sample.new'), undefined);
+      sync.runModuleSync(modules, modules);
+      assert.deepEqual(registry.contextConsumers(), previous);
+      console.log('loaded');
+    `)).toBe("loaded");
+  });
+
+  it("常驻登记晚于模块同步时仍拒绝重复消费者且整批不写入", () => {
+    expect(native(`${setup}
+      const registry = await import('./src/kernel/modules/context-registry.ts');
+      sync.hostReady(modules, () => modules);
+      const previous = registry.contextConsumers();
+      assert.throws(() => registry.registerConsumers('sample-core', [core, modules[0].consumers[0]]), /sample.design.*两次/);
+      assert.deepEqual(registry.contextConsumers(), previous);
+      assert.equal(registry.contextConsumer(core.id), undefined);
+      registry.registerConsumers('sample-core', [core]);
+      assert.deepEqual(registry.contextConsumer(core.id), { owner: 'sample-core', consumer: core });
+      console.log('loaded');
+    `)).toBe("loaded");
+  });
+});
+
 describe("context 依赖校验", () => {
   it("空表可校验，硬依赖允许晚于使用方登记", () => {
     expect(validateContextRegistry).not.toThrow();
