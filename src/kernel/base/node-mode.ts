@@ -5,11 +5,19 @@ import type { App } from "../../core/app.ts";
  * other devices' data and to lend them its agents, with nothing of its own running.
  *
  * What stays: the HTTP API, the paired devices' connections (mesh cards, the connection kept open for a
- * device to call back, its agents used from there), the backup schedule, and runs someone starts by hand
- * (the interactive class). What stops: every other schedule, background and bulk runs (they stay queued),
- * the channels and the minute-by-minute loops started at boot (those only after a restart: main.ts).
+ * device to call back, its agents used from there), the backup schedule, runs someone starts by hand
+ * (the interactive class), and a study trial the owner's other device sent here to run on this machine
+ * (`BACKUP_RUNS`). What stops: every other schedule, the other background and bulk runs (they stay
+ * queued), the channels and the minute-by-minute loops started at boot (those only after a restart: main.ts).
  */
 export const backupOnly = (app: App) => app.config.node.mode === "backup";
+
+/**
+ * Background runs a backup-only instance still starts. A trial is the owner's own device asking for
+ * this machine (its system, its desktop): nothing of this instance's own. Work from another device's
+ * task board (`peer-work`) stays held: taking that on is what a full instance is for.
+ */
+export const BACKUP_RUNS: ReadonlySet<string> = new Set(["peer-trial"]);
 
 /** Schedules a backup-only instance still runs. */
 export const BACKUP_SCHEDULES: ReadonlySet<string> = new Set(["peer-backup"]);
