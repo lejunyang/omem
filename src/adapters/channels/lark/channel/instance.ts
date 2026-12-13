@@ -12,7 +12,7 @@ import { answerOnCard, setTurnCard, startProgress, turnCard } from "../cards/lar
 import { larkActor } from "../lark-cli.ts";
 import { readMessageIds } from "../lark-read.ts";
 import { buildCard, larkClientFor, larkOwnerOpenId, larkPrivateChat, openLarkTopic, reactLark, sendLark, updateLarkCard, uploadLark, type Target } from "../messages/lark-send.ts";
-import { groupReplyNote, larkScope } from "../session.ts";
+import { larkThread } from "../hooks/sessions.ts";
 
 /** The contract has reaction caps; its callable react entry is still missing. */
 export type LarkChannelInstance = ChannelInstance & { react(ref: SentRef, emoji: string): Promise<void> };
@@ -119,9 +119,6 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
         }),
       };
     },
-    thread: {
-      scope: larkScope,
-      notes: (t, group) => t.settings.spec ? "" : groupReplyNote(t, threadMessages(app, t.id, { limit: 200 }), { role: "assistant" }, group),
-    },
+    thread: larkThread(app),
   };
 }
