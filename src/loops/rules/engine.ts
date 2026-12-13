@@ -9,9 +9,10 @@ import { recordBrowserWatchResult } from "../../adapters/remote/watch/watch-resu
 import { runActions } from "./actions.ts";
 import { ruleAccount } from "./account.ts";
 import { aiJudge, eventSummary } from "./compile.ts";
-import { describe, evaluate, eventReader, type ChatBot } from "./conditions.ts";
+import { describe, evaluate, eventReader } from "./conditions.ts";
 import { meetingConfirmation } from "./listen/meeting.ts";
 import { linkIsDoc } from "../../adapters/channels/lark/docs/lark-doc-events.ts";
+import { chatBots, forgetChatBots } from "../../adapters/channels/lark/identity/forward-group.ts";
 import { createRun, type Run } from "../../kernel/agent/run/runs.ts";
 import { discussion, discussionText, engagement, followedTopic, unfollowTopic, type Followed } from "./context.ts";
 import { addressed, claimEvent, deleteRule, endJudging, listRules, recordFiring, startJudging } from "./store.ts";
@@ -295,31 +296,10 @@ function omemReason(e: RuleEvent) {
 
 // ---- chat facts read on demand -----------------------------------------------------------
 
-const botsCache = new Map<string, { at: number; bots: ChatBot[] | null }>();
-/**
- * The bots in a chat (app id and name), read with the owner's lark-cli once a day per chat.
- * Inviting omem's bot forgets the chat's entry so the next check sees it.
- */
-export async function chatBots(app: App, chatId: string): Promise<ChatBot[] | null> {
-  const c = botsCache.get(chatId);
-  if (c && Date.now() - c.at < 24 * 3600_000) return c.bots;
-  let out: ChatBot[] | null = null;
-  try {
-    const { larkCli } = await import("../../adapters/channels/lark/lark-cli.ts");
-    const v = await larkCli(["im", "+chat-members-list", "--chat-id", chatId, "--member-types", "bot", "--page-all", "--as", "user", "--format", "json"], 60_000);
-    const bots: { app_id?: string; name?: string; bot_name?: string }[] = v?.data?.bots ?? v?.bots ?? [];
-    out = bots.map((b) => ({ appId: b.app_id ? String(b.app_id) : undefined, name: String(b.name ?? b.bot_name ?? "") })).filter((b) => b.name || b.appId);
-    // Names of bots seen in the owner's groups: `lark_invite` takes a bot by name from these.
-    (await import("../../adapters/channels/lark/identity/lark-invite.ts")).rememberBots(app, out);
-  } catch {
-    out = null;
-  }
-  botsCache.set(chatId, { at: Date.now(), bots: out });
-  return out;
-}
-export function forgetChatBots(chatId: string) {
-  botsCache.delete(chatId);
-}
+// The bots in a chat, read with the owner's lark-cli once a day per chat. Read as the owner, so the
+// instance's `chat` (the bot's view, no app ids) is not the same thing: kept a direct call until the
+// channel contract can say this.
+export { chatBots, forgetChatBots };
 
 // ---- trying a rule on what was captured -------------------------------------------------------
 
