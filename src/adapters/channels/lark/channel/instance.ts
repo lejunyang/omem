@@ -1,0 +1,115 @@
+import type { App } from "../../../../core/app.ts";
+import { all, one } from "../../../../core/db.ts";
+import { identitiesOf } from "../../../../core/users.ts";
+import { threadMessages } from "../../../../kernel/agent/session/threads.ts";
+import type { ChannelInstance, ChatAddress, SendMeta, SentRef } from "../../../../kernel/channels/contract.ts";
+import { withBot } from "../bot-context.ts";
+import type { BotRef } from "../bot/lark-bots.ts";
+import { markLarkSent, ownerReactionsSeen, type SentPurpose } from "../cards/lark-feedback.ts";
+import { answerOnCard, setTurnCard, startProgress, turnCard } from "../cards/lark-progress.ts";
+import { larkActor } from "../lark-cli.ts";
+import { readMessageIds } from "../lark-read.ts";
+import { buildCard, larkClientFor, larkOwnerOpenId, larkPrivateChat, openLarkTopic, reactLark, sendLark, updateLarkCard, uploadLark, type Target } from "../messages/lark-send.ts";
+import { groupReplyNote, larkScope } from "../session.ts";
+
+/** The contract has reaction caps; its callable react entry is still missing. */
+export type LarkChannelInstance = ChannelInstance & { react(ref: SentRef, emoji: string): Promise<void> };
+
+/** One application's bot identity. Asks, views and notices stay with the old outlets until F2. */
+export function larkChannelInstance(app: App, bot: BotRef): LarkChannelInstance {
+  const id = bot === "main" ? "lark" : `lark:${bot}`;
+  const extra = app.config.lark.bots.find(b => b.id === bot);
+  const ownerUserId = extra?.userId ?? "owner";
+  const externalId = (userId: string) => userId === ownerUserId ? larkOwnerOpenId(app, bot)
+    : identitiesOf(app, userId).find(i => i.channel === id && i.kind === "alias" && (!i.app_id || i.app_id === (extra?.appId ?? app.config.lark.appId)))?.external_id;
+  const target = (to: ChatAddress, meta: SendMeta = {}): Target => {
+    const replyTo = to.replyTo ?? (to.topicId ? one<{ message_id: string }>(app.db,
+      "select message_id from lark_messages where chat_id=? and thread_id=? order by create_ms desc limit 1", to.chatId, to.topicId)?.message_id : undefined);
+    if (to.topicId && !replyTo) throw new Error("飞书话题需要一条可回复的消息");
+    return { ...(to.chatId.startsWith("ou_") ? { userId: to.chatId } : { chatId: to.chatId }),
+      ...(replyTo ? { replyTo, inThread: !!to.topicId } : {}), bot,
+      runId: meta.runId, conversationId: meta.conversationId, purpose: meta.purpose as SentPurpose | undefined };
+  };
+  const refOf = (to: ChatAddress, sent: { messageId: string; chatId?: string; threadId?: string }): SentRef => ({
+    channel: id, chatId: sent.chatId ?? to.chatId, messageId: sent.messageId,
+    ...(sent.threadId || to.topicId ? { topicId: sent.threadId ?? to.topicId } : {}),
+  });
+  return {
+    id, provider: "lark", label: extra?.id ?? "飞书", maxLength: 18000,
+    caps: { edit: true, topics: true, files: { image: true, file: true }, reactions: { send: true, read: true }, readState: true, members: true },
+    owner: () => ownerUserId === "owner" ? larkOwnerOpenId(app, bot) : undefined,
+    notice: false,
+    send: (to, markdown, meta) => withBot(bot, async () => refOf(to, await sendLark(target(to, meta), { markdown }))),
+    direct: (userId) => {
+      const person = externalId(userId);
+      if (!person) return null;
+      const chatId = userId === ownerUserId ? one<{ value: string }>(app.db,
+        "select value from kv where key=?", bot === "main" ? "lark_owner_chat" : `lark_owner_chat:${bot}`)?.value ?? person : person;
+      return { channel: id, chatId, kind: "p2p" };
+    },
+    edit: (ref, markdown) => withBot(bot, () => updateLarkCard(ref.messageId, buildCard({ blocks: [{ markdown }] }), bot)),
+    openTopic: (at, title) => withBot(bot, async (): Promise<ChatAddress> => {
+      const topic = await openLarkTopic(at.messageId, title);
+      return { channel: id, chatId: at.chatId, kind: larkPrivateChat(app, at.chatId) ? "p2p" : "group", topicId: topic.topicId, replyTo: topic.messageId };
+    }),
+    upload: (to, file, meta) => withBot(bot, async () => refOf(to, await sendLark(target(to, meta), await uploadLark(file.path, bot)))),
+    react: async (ref, emoji) => { await reactLark(ref.messageId, emoji, bot); },
+    readState: async (refs, userId) => {
+      // The existing reader knows only the installation owner's read state, and returns true or unknown.
+      const read = userId === "owner" ? await larkActor.run({ app, userId }, () => readMessageIds(app, refs.map(r => r.messageId))) : new Set<string>();
+      return Object.fromEntries(refs.map(r => [r.messageId, read.has(r.messageId) ? true : null]));
+    },
+    reactionsBy: async (ref, userId) => {
+      if (userId === "owner") return ownerReactionsSeen(app, ref.messageId);
+      const person = externalId(userId);
+      if (!person) return null;
+      const rows = all<{ emoji: string }>(app.db,
+        `select emoji from feedback where message_id=? and bot=? and removed_at is null
+          and (actor_id=? or actor_id in (select user_id from lark_people where bot_open_id=?)) limit 100`, ref.messageId, bot, person, person);
+      return rows.length ? rows.map(r => r.emoji) : null;
+    },
+    chat: async (chatId) => {
+      const client = larkClientFor(bot);
+      const r = await client.im.chat.get({ path: { chat_id: chatId } });
+      if (r.code || !r.data) return null;
+      const kind = r.data.chat_mode === "p2p" ? "p2p" as const : "group" as const;
+      if (kind === "p2p") return { name: r.data.name ?? "", kind };
+      const members = await client.im.chatMembers.get({ path: { chat_id: chatId }, params: { member_id_type: "open_id", page_size: 100 } });
+      const basic = { name: r.data.name ?? "", kind };
+      if (members.code || members.data?.has_more !== false || members.data.trigger_security_conf_limit) return basic;
+      const people = (members.data.items ?? []) as { member_id: string; name?: string }[];
+      const users = new Map(people.length ? all<{ external_id: string; user_id: string }>(app.db,
+        `select i.external_id,i.user_id from identities i join users u on u.id=i.user_id
+          where i.channel=? and i.external_id in (${people.map(() => "?").join(",")}) and u.disabled_at is null and u.status='active'`,
+        id, ...people.map(m => m.member_id)).map(i => [i.external_id, i.user_id]) : []);
+      const owner = larkOwnerOpenId(app, bot);
+      if (owner) users.set(owner, ownerUserId);
+      return { ...basic, members: people.map(m => ({ externalId: m.member_id, name: m.name ?? "", userId: users.get(m.member_id) ?? null, bot: false })) };
+    },
+    progress: (to, runId) => {
+      const at = target(to, { runId, purpose: "progress" });
+      let markdown = "";
+      const pending = withBot(bot, async () => {
+        if (at.replyTo) return startProgress(app, { messageId: at.replyTo, inThread: !!to.topicId }, runId);
+        const messageId = turnCard(app, runId) ?? (await sendLark(at, { card: buildCard({ title: "处理中", blocks: [{ markdown: "正在处理" }] }) })).messageId;
+        setTurnCard(app, runId, messageId);
+        return { messageId,
+          finish: async (answer: string) => { await answerOnCard(messageId, { messageId, inThread: false }, runId, answer); setTurnCard(app, runId, null); },
+          fail: (message: string) => updateLarkCard(messageId, buildCard({ title: "没有完成", color: "red", blocks: [{ markdown: message }] }), bot),
+        };
+      });
+      return {
+        update: (text) => withBot(bot, async () => { markdown = text; await updateLarkCard((await pending).messageId, buildCard({ title: "处理中", blocks: [{ markdown: text }] }), bot); }),
+        close: (ok) => withBot(bot, async () => {
+          const p = await pending;
+          if (ok) { await p.finish(markdown); markLarkSent(app, p.messageId, { purpose: "answer", runId, chatId: to.chatId, bot }); }
+          else { await p.fail(markdown); setTurnCard(app, runId, null); }
+        }),
+      };
+    },
+    thread: {
+      scope: larkScope,
+      notes: (t, group) => t.settings.spec ? "" : groupReplyNote(t, threadMessages(app, t.id, { limit: 200 }), { role: "assistant" }, group),
+    },
+  };
+}
