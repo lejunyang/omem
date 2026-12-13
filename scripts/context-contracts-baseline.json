@@ -308,7 +308,7 @@
     "implementation | intake.metrics | read | memory | src/loops/intake/tools/metrics.ts | - | 封装 read src/context/items/access.ts:requireItem": 1,
     "implementation | intake.metrics | read | requirements | src/loops/intake/tools/metrics.ts | - | 封装 read src/context/items/access.ts:requireItem": 1,
     "implementation | intake.watch-trial | read | definitions | src/loops/intake/watch-trial.ts | - | SQL read sources": 1,
-    "implementation | intake.watch-trial | read | skills | src/loops/intake/watch-trial.ts | - | SQL read kv": 2,
+    "implementation | intake.watch-trial | read | skills | src/loops/intake/watch-trial.ts | - | SQL read kv": 1,
     "implementation | intake.watch-trial | write | skills | src/loops/intake/watch-trial.ts | - | SQL write kv": 1,
     "implementation | item-deadline-check | read | asks | src/context/items/changes/deadline-check.ts | - | SQL read asks": 2,
     "implementation | item-deadline-check | read | flows | src/context/items/changes/deadline-check.ts | - | SQL read item_flows": 1,
@@ -949,5 +949,5 @@
     "implementation | work.agent-work | write | work | src/context/work/work-board.ts | - | 封装 write src/context/work/agent-work.ts:enqueueCoordination": 1,
     "implementation | work.agent-work | write | work | src/context/work/work-board.ts | - | 封装 write src/context/work/agent-work.ts:queueAgentRound": 1
   },
-  "ambiguities": 4873
+  "ambiguities": 4842
 }

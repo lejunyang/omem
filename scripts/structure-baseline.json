@@ -4,9 +4,9 @@
   "dirs": {},
   "files": {},
   "owner": {
-    "total": 1190,
-    "outsideIdentity": 1139,
-    "files": 297
+    "total": 1183,
+    "outsideIdentity": 1132,
+    "files": 296
   },
   "channelImports": [
     "src/adapters/backends/doubao/doubao-send.ts",
@@ -41,10 +41,7 @@
     "src/loops/chat/front-separate.ts",
     "src/loops/flows/reconcile.ts",
     "src/loops/intake/listen-first-look.ts",
-    "src/loops/intake/listen-meetings.ts",
     "src/loops/intake/listen-triage.ts",
-    "src/loops/intake/meeting-answers.ts",
-    "src/loops/intake/watch-trial.ts",
     "src/loops/rules/engine.ts",
     "src/loops/rules/forward.ts",
     "src/loops/rules/listen/first-look.ts",
@@ -158,7 +155,6 @@
     "src/loops/chat/assistants.ts",
     "src/loops/chat/front-desk.ts",
     "src/loops/flows/blocker-facts.ts",
-    "src/loops/intake/listen-meetings.ts",
     "src/loops/intake/listen-problems.ts",
     "src/loops/intake/listen-triage.ts",
     "src/loops/rules/engine.ts",
