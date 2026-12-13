@@ -58,7 +58,8 @@ it("records immediate backend acknowledgement once, and excludes already read or
   expect(await injectSteering(app, work.id, deliver)).toBe(true);
   expect(deliver).toHaveBeenCalledTimes(1);
   expect(takeSteering(app, work.id)).toBeNull();
-  expect(pairNotes(app, work.id).map(n => n.state)).toEqual(["seen", "seen", "delivered"]);
+  // Listed by time written, to the millisecond: three notes written in the same one come back in any order.
+  expect(pairNotes(app, work.id).map(n => n.state).sort()).toEqual(["delivered", "seen", "seen"]);
 });
 it("rejects over-budget notes, keeps late notes, and does not call a model for progress", async () => {
   const { app, work, rec, source, note, ctx } = fixture("owner", 1);
