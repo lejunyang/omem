@@ -8,10 +8,12 @@ import { audit } from "../../../../kernel/identity/permissions.ts";
 import { runUser } from "../../../../kernel/identity/run-subjects.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { markAskSent, type Ask } from "../../../../kernel/asks/asks.ts";
 import {
-  atAsker, draftMentionReply, DROP_REASONS, mentionLinkList, mentionLinks, mentionOf, whereOf,
-  type Decided, type DraftPayload, type DropEffect, type MentionChannel, type MentionInfo, type MentionLinks, type OpenDraft, type Replied,
+  atAsker, draftAsk, draftMentionReply, DRAFT_HANDLER, DROP, DROP_REASONS, mentionLinkList, mentionLinks, mentionOf, reasonChoice, SEND, whereOf,
+  type Decided, type DraftHead, type DraftPayload, type DropEffect, type MentionChannel, type MentionInfo, type MentionLinks, type OpenDraft, type Replied,
 } from "../../../../loops/mentions/mention-reply.ts";
+import type { LegacyCard, LegacyClick, LegacyRow } from "../cards/legacy-cards.ts";
 import { asLarkUser } from "../auth/lark-user.ts";
 import { forwardGroup, type ForwardTarget } from "../identity/forward-group.ts";
 import { larkMarkdown } from "../cards/lark-markdown.ts";
@@ -30,8 +32,14 @@ import { buildCard, cardText, decidedBlocks, larkOwnerOpenId, recordInteraction,
  * permission in settings → 渠道 → 有人找你 (`mentions.reply.lark`), and only when the triage found it can
  * move on alone (the handling's `reply` is auto). Every reply goes to audit_events.
  *
- * Only `larkReply` leaves this file, and only lark-mentions.ts registers it (MentionChannel.reply): the
- * sending below is reached through the registered channel, nowhere else.
+ * The draft card is the draft's question (mention-reply.ts draftAsk), drawn as it always was: its record
+ * is `purpose = 'ask'` with `legacyPurpose: 'mention-reply'`, so a click on its form (the same names as
+ * on cards from before) is put as the question's answer by `draftCardClick`, for new and rebound cards
+ * alike (bot/actions/ask.ts, cards/legacy-cards.ts).
+ *
+ * Only `larkReply` sends, and only lark-mentions.ts registers it (MentionChannel.reply): the sending
+ * below is reached through the registered channel, nowhere else. What else leaves this file draws
+ * cards or reads.
  */
 
 export { settleAnsweredDrafts } from "../../../../loops/mentions/mention-reply.ts";
@@ -112,7 +120,7 @@ export function draftCard(app: App, m: MentionInfo, draft: DraftPayload) {
  * `to`: where the reminder goes (the notification sink's target); else the owner's private chat.
  * Returns the interaction's id and the card's message id.
  */
-async function present(app: App, m: MentionInfo, draft: DraftPayload, to?: Record<string, unknown>) {
+async function present(app: App, askId: string, m: MentionInfo, draft: DraftPayload, to?: Record<string, unknown>) {
   if (!moduleEnabled("lark")) throw new HttpError(400, "没有配置飞书机器人，没法回复");
   const owner = larkOwnerOpenId(app, "main");
   const dm = one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value;
@@ -121,8 +129,51 @@ async function present(app: App, m: MentionInfo, draft: DraftPayload, to?: Recor
   const target = (to ?? (dm ? { chatId: dm, bot: "main" } : { userId: owner!, bot: "main" })) as Parameters<typeof sendLark>[0];
   const sent = await sendLark({ ...target, runId: draft.runId, purpose: "card" } as Parameters<typeof sendLark>[0], { card });
   const chatId = (target as { chatId?: string }).chatId ?? dm ?? null;
-  const id = recordInteraction(app, { messageId: sent.messageId, chatId, conversationId: null, runId: draft.runId, purpose: "mention-reply", allowed: owner ? [owner] : [], payload: { runId: draft.runId, text: draft.text, ...(draft.head ? { head: draft.head } : {}) }, bot: "main" });
+  // Only the owner clicks it, as before; the old card's fields stay on the record beside the question.
+  const id = recordInteraction(app, { messageId: sent.messageId, chatId, conversationId: null, runId: draft.runId, purpose: "ask", allowed: owner ? [owner] : [], payload: { askId, legacyPurpose: DRAFT_HANDLER, runId: draft.runId, text: draft.text, ...(draft.head ? { head: draft.head } : {}) }, bot: "main" });
+  setContext(app, askId, { card: id });
+  markAskSent(app, askId);
   return { id, messageId: sent.messageId };
+}
+
+type DraftContext = { runId?: unknown; text?: unknown; head?: DraftHead; card?: string; legacyCard?: string; shown?: Record<string, unknown> };
+const contextOf = (app: App, askId: string) => JSON.parse(one<{ context: string | null }>(app.db, "select context from asks where id = ?", askId)?.context ?? "{}") as DraftContext;
+function setContext(app: App, askId: string, more: Partial<DraftContext>) {
+  run(app.db, "update asks set context = ? where id = ?", JSON.stringify({ ...contextOf(app, askId), ...more }), askId);
+}
+
+/** The draft question's card record: the one it was posted with, or the old card it was rebound to. */
+function cardOf(app: App, askId: string) {
+  const ctx = contextOf(app, askId);
+  const id = ctx.card ?? ctx.legacyCard;
+  return id ? one<{ id: string; message_id: string; bot: string | null; status: string; handled_at: string | null }>(app.db,
+    "select id, message_id, bot, status, handled_at from card_interactions where id = ? and purpose = 'ask' and message_id is not null", id) : undefined;
+}
+
+/** Answering the draft's question: its card stops taking clicks, as a click on the old card closed it first. */
+function take(app: App, askId: string, by: string) {
+  const c = cardOf(app, askId);
+  if (!c) return { clicked: false };
+  // The click just recorded on it (lark-asks.ts handleAskAction), or the web.
+  const clicked = c.status === "open" && !!c.handled_at;
+  if (!run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = ? where id = ? and status = 'open'", now(), by, c.id).changes) throw new HttpError(409, "已经处理过了");
+  return { shown: { messageId: c.message_id, bot: c.bot }, clicked };
+}
+
+/** Not sent: the card stays usable for another try. */
+function giveBack(app: App, askId: string) {
+  const c = cardOf(app, askId);
+  if (c) run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", c.id);
+}
+
+/** Kept with the question for when its card is drawn again (draftAskCard). */
+const keepCard = (app: App, askId: string, card: Record<string, unknown>) => setContext(app, askId, { shown: card });
+
+/** What the decision left on the card; answered on the web, the card turns into it now. */
+async function keep(app: App, askId: string, card: Record<string, unknown>, clicked: boolean) {
+  keepCard(app, askId, card);
+  const c = clicked ? undefined : cardOf(app, askId);
+  if (c) await updateLarkCard(c.message_id, card, c.bot).catch((e) => console.warn(`[omem] 回复草稿卡片没能改：${(e as Error).message}`));
 }
 
 type Shown = { messageId: string; bot?: string | null };
@@ -199,11 +250,23 @@ async function sent(app: App, payload: DraftPayload, m: MentionInfo, text: strin
   return card({ title: "已回复", color: "green", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: `确认发送：${r.where}${r.note}` })] });
 }
 
-/** Draft cards still waiting since `since` (oldest first, at most 50). */
+/**
+ * Draft cards still waiting since `since` (oldest first, at most 50): the questions not answered yet with
+ * their cards (new ones, and old cards rebound to one), and old cards left on their own callback.
+ */
 function waiting(app: App, since: string): OpenDraft[] {
-  return all<{ id: string; message_id: string | null; run_id: string; payload: string }>(app.db,
-    "select id, message_id, run_id, payload from card_interactions where purpose = 'mention-reply' and status = 'open' and created_at > ? and run_id is not null order by created_at limit 50", since)
-    .map((c) => ({ id: c.id, runId: c.run_id, payload: JSON.parse(c.payload) as DraftPayload, shown: !!c.message_id }));
+  type Row = { id: string; message_id: string | null; run_id: string; payload: string; ask_id: string | null; at: string };
+  // Waiting questions of the last days (asks_pending), the drafts among them by their handler.
+  const asked = all<{ id: string; created_at: string }>(app.db, "select id, created_at from asks where status = 'pending' and created_at > ? and context like ? order by created_at limit 50", since, `%"handler":"${DRAFT_HANDLER}"%`)
+    .flatMap((a) => {
+      const c = cardOf(app, a.id);
+      const row = c?.status === "open" ? one<Omit<Row, "ask_id" | "at">>(app.db, "select id, message_id, run_id, payload from card_interactions where id = ? and run_id is not null", c.id) : undefined;
+      return row ? [{ ...row, ask_id: a.id, at: a.created_at }] : [];
+    });
+  const old = all<Row>(app.db,
+    "select id, message_id, run_id, payload, null ask_id, created_at at from card_interactions where purpose = 'mention-reply' and status = 'open' and created_at > ? and run_id is not null order by created_at limit 50", since);
+  return [...asked, ...old].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).slice(0, 50)
+    .map((c) => ({ id: c.id, runId: c.run_id, payload: JSON.parse(c.payload) as DraftPayload, shown: !!c.message_id, ...(c.ask_id ? { askId: c.ask_id } : {}) }));
 }
 
 /** Closes the draft's card before anyone clicks it; false when a click (or another pass) closed it first. */
@@ -237,11 +300,62 @@ async function answered(app: App, d: OpenDraft, m: MentionInfo, said: { text: st
   const row = one<{ message_id: string; bot: string | null }>(app.db, "select message_id, bot from card_interactions where id = ?", d.id);
   if (!row?.message_id) return;
   const card = buildCard(withUndo(app, d.payload, m, { messageId: row.message_id, bot: row.bot }, effect.rested, answeredSpec(app, m, d.payload, said, effect)));
+  if (d.askId) keepCard(app, d.askId, card);
   try {
     await updateLarkCard(row.message_id, card, row.bot);
   } catch (e) {
     console.warn(`[omem] 你已经自己回了，但草稿卡片没能改：${(e as Error).message}`);
   }
+}
+
+/**
+ * The draft question's card (cards/renderers/mentions.ts): waiting, the draft card; decided, what the
+ * decision left on it; closed some other way (lapsed), the draft in grey with why.
+ */
+export function draftAskCard(app: App, ask: Ask): Record<string, unknown> {
+  const ctx = contextOf(app, ask.id);
+  const draft: DraftPayload = { runId: String(ctx.runId ?? ""), text: String(ctx.text ?? ""), ...(ctx.head ? { head: ctx.head } : {}) };
+  if (ask.status !== "pending" && ctx.shown) return ctx.shown;
+  const m = mentionOf(app, draft.runId);
+  if (ask.status === "pending" && m) return draftCard(app, m, draft);
+  const where = m ? `${whereOf(m)}：` : "";
+  const verdict = ask.status === "pending" ? "找不到这次处理" : `${ask.lapsedAs || "已失效"}${ask.lapsed ? `：${ask.lapsed}` : ""}`;
+  return buildCard(withHead(draft, { title: "没有回复", color: "grey", blocks: [{ markdown: `${where}${truncate(draft.text, 600)}` }, ...decidedBlocks({ verdict, at: ask.answeredAt, timeZone: app.config.timezone })] }));
+}
+
+/**
+ * A click on the draft card's form or buttons (the names cards always had) as the question's answer:
+ * 发送 with the text as edited; 不发 with the reason picked (none: 不用回) and the sentence; older cards'
+ * `drop:<reason>` and `send` buttons. 发送 with the text emptied is 不发 without a reason, as before.
+ */
+export function draftCardClick(action: LegacyClick): LegacyClick {
+  const form = (action.formValue && typeof action.formValue === "object" ? action.formValue : {}) as { reply?: unknown; reason?: unknown; why?: unknown };
+  const edited = typeof form.reply === "string" ? form.reply : null;
+  const act = String((action.value as { action?: unknown } | undefined)?.action ?? "");
+  const oldDrop = act === "drop" || act.startsWith("drop:");
+  const dropped = oldDrop || action.name === "drop";
+  const reason = !dropped ? null : oldDrop ? act.slice(5) || null : typeof form.reason === "string" && form.reason ? form.reason : "no-need";
+  const words = dropped && typeof form.why === "string" ? form.why : null;
+  const send = !dropped && (edited !== null || act === "send");
+  // The words go as the answer's text: the reply as edited, or what was wrong.
+  if (send && edited?.trim() !== "") return { formValue: { f_send: SEND, ...(edited !== null ? { text: edited } : {}) } };
+  const choice = reasonChoice(reason);
+  return { formValue: { f_send: DROP, ...(choice ? { f_reason: choice } : {}), ...(words ? { text: words } : {}) } };
+}
+
+/**
+ * An old draft card (purpose `mention-reply`, from before drafts were questions) as the question a new
+ * one would have (hooks/mentions.ts): the same message and face, still only the owner. Null leaves it on
+ * its own callback: its record lacks what the decision needs, or the handling is gone.
+ */
+export function legacyDraftAsk(app: App, row: LegacyRow): ReturnType<LegacyCard["convert"]> {
+  const p = row.payload as { runId?: unknown; text?: unknown; head?: { title?: unknown; markdown?: unknown } };
+  if (typeof p.runId !== "string" || typeof p.text !== "string" || row.runId !== p.runId) return null;
+  if (p.head !== undefined && (typeof p.head?.title !== "string" || typeof p.head?.markdown !== "string")) return null;
+  if (row.allowedUsers?.length !== 1) return null;
+  const m = mentionOf(app, p.runId);
+  if (!m) return null;
+  return { create: draftAsk(m, { runId: p.runId, text: p.text, ...(p.head ? { head: p.head as DraftHead } : {}) }, row.allowedUsers[0]) };
 }
 
 /**
@@ -358,5 +472,5 @@ export const larkReply: NonNullable<MentionChannel["reply"]> = {
   how: replyHow,
   send: (app, runId, text, by) => sendMentionReply(app, runId, text, by),
   draft: async (app, runId, m, text) => (await draftMentionReply(app, runId, m, text)).id,
-  drafts: { present, sent, dropped, restEnded, waiting, close, answered },
+  drafts: { present, take, giveBack, keep, sent, dropped, restEnded, waiting, close, answered },
 };

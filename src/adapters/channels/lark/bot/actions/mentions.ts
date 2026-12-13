@@ -9,7 +9,8 @@ export const actionHandlers = {
 
 async function handleMentionReply(context: CardActionContext) {
   const { app, inter, operator, messageId, action, value, opName } = context;
-  // A reply to someone who looked for the owner (mention-reply.ts): the owner sends it (maybe edited) or not.
+  // A draft card from before drafts were questions that could not be rebound (cards/legacy-cards.ts):
+  // decided as the question is (mention-reply.ts decideMentionReply); the owner sends it (maybe edited) or not.
   const { decideMentionReply } = await import("../../../../../loops/mentions/mention-reply.ts");
   const formValue = typeof action.form_value === "string" ? safeJson(action.form_value) : action.form_value;
   const form = (formValue && typeof formValue === "object" ? formValue : {}) as { reply?: unknown; reason?: unknown; why?: unknown };

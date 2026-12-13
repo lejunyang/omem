@@ -1,4 +1,6 @@
 import type { App } from "../../core/app.ts";
+import { cancelAsk, createAsk, lapseAsk, registerAskAction, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
+import { summarizeAnswers, type UiField } from "../../kernel/asks/ui-blocks.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 import { runUser } from "../../kernel/identity/run-subjects.ts";
@@ -16,7 +18,7 @@ export type { MentionChannel, MentionInfo, Replied } from "./channel.ts";
 /**
  * Answering the person who looked for the owner (docs/v2/loops/mentions.md “回复对方”; the tool and its
  * checks are mentions.ts replyToAsker): what does not depend on the channel. A draft is put before the
- * owner, who sends it or not; what they decide is what later drafts learn from (reply-learn.ts) and moves
+ * owner as a question only they can answer (handler `mention-reply`, kept off the web's list), who sends it or not; what they decide is what later drafts learn from (reply-learn.ts) and moves
  * the ladder (reply-ladder.ts); a draft turned down is audited here. How a reply goes out and what the
  * draft card looks like are the channel's (MentionChannel.reply; Feishu's is
  * src/adapters/channels/lark/messages/mention-reply.ts), and so is the audit of each reply sent.
@@ -31,8 +33,62 @@ export type DraftPayload = { runId: string; text: string; head?: DraftHead };
 export type Decided = { by: string; at: string; timeZone: string };
 /** What a draft turned down does from now on, in a sentence (“记下了：…”), and whether it began a rest from drafts. */
 export type DropEffect = { line: string; rested: boolean };
-/** A draft card still waiting (MentionChannel.reply.drafts.waiting); `shown`: it reached the chat. */
-export type OpenDraft = { id: string; runId: string; payload: DraftPayload; shown: boolean };
+/** A draft card still waiting (MentionChannel.reply.drafts.waiting); `shown`: it reached the chat; `askId`: the question it answers (cards from before drafts were questions have none). */
+export type OpenDraft = { id: string; runId: string; payload: DraftPayload; shown: boolean; askId?: string };
+
+/** The handler of a draft's question; a card from before kept this as its purpose. */
+export const DRAFT_HANDLER = "mention-reply";
+/** The draft question's first field: 发送, or 不发 with why. */
+export const SEND = "发送";
+export const DROP = "不发";
+/** Reasons as the question's choice says them: the card's dropdown, and 太啰嗦 that older cards carry. */
+const REASON_CHOICES = [...Object.keys(DROP_REASONS), "verbose"];
+/** A reason as the question's choice, or null when it is none the question knows. */
+export const reasonChoice = (reason: string | null) => (reason && REASON_CHOICES.includes(reason) ? reasonLabel(reason) : null);
+const reasonOf = (label: unknown) => REASON_CHOICES.find((r) => reasonLabel(r) === label) ?? null;
+
+/**
+ * The draft question's form (the channel's card says the same in its own way): 发送 or 不发, and why not.
+ * The words go with it as the answer's text: the reply as edited (none: as drafted), or what was wrong.
+ */
+const DRAFT_FIELDS: UiField[] = [
+  { id: "send", type: "choice", label: "发不发", options: [SEND, DROP], default: SEND, required: true, help: "发送：补充里写的话代替拟好的回复，不写就发拟好的；不发：补充里可以写一句哪里不对" },
+  { id: "reason", type: "choice", label: "不发的原因", options: REASON_CHOICES.map(reasonLabel), required: false, show_if: { field: "send", equals: DROP } },
+];
+const ANSWERS = [{ send: SEND }, { send: DROP }, ...REASON_CHOICES.map((r) => ({ send: DROP, reason: reasonLabel(r) }))];
+const WORDS = "\n补充：";
+
+/**
+ * The answer read back as the host wrote it (asks.ts recordAnswer: summarizeAnswers, then the text after
+ * 补充：): 发送 or not, the reason, and the words. Null when it is none of the answers the form allows.
+ */
+function readDraftAnswer(answer: string | null) {
+  for (const v of ANSWERS) {
+    const said = summarizeAnswers(DRAFT_FIELDS, v);
+    const words = answer === said ? null : answer?.startsWith(said + WORDS) ? answer.slice(said.length + WORDS.length) : undefined;
+    if (words !== undefined) return { send: v.send === SEND, reason: "reason" in v ? reasonOf(v.reason) : null, words };
+  }
+  return null;
+}
+
+/**
+ * The draft as a question: asked of `userId` alone (the person the handling works for, the one its card
+ * lets click), not listed on the web (its card is where it is answered), carrying what the decision
+ * needs. Also what an old draft card is rebound to (the channel's legacy converter).
+ */
+export function draftAsk(m: Pick<MentionInfo, "chatKind" | "senderName" | "chatName" | "what">, draft: DraftPayload, userId: string): Parameters<typeof createAsk>[1] {
+  const about = draft.head ? `${draft.head.title}\n\n${draft.head.markdown}` : `回复 ${m.senderName} 吗？\n\n${whereOf(m)}${m.what ? `：${m.what}` : ""}`;
+  return {
+    userId,
+    runId: draft.runId,
+    conversationId: null,
+    kind: "question",
+    allowText: false,
+    question: `${about}\n\n拟好的回复：\n${draft.text}`,
+    ui: { fields: DRAFT_FIELDS, submitLabel: "提交" },
+    context: { handler: DRAFT_HANDLER, notificationOnly: true, runId: draft.runId, text: draft.text, ...(draft.head ? { head: draft.head } : {}) },
+  };
+}
 
 function draftsOf(m: Pick<MentionInfo, "channel">) {
   const c = mentionChannel(m.channel);
@@ -69,8 +125,45 @@ export function dropEffect(app: App, m: MentionInfo, reason: string | null, note
  * Returns the draft card's id and message id.
  */
 export async function draftMentionReply(app: App, runId: string, m: MentionInfo, text: string, head?: DraftHead, to?: Record<string, unknown>) {
-  return draftsOf(m).present(app, m, { runId, text, ...(head ? { head } : {}) }, to);
+  const drafts = draftsOf(m);
+  const draft = { runId, text, ...(head ? { head } : {}) };
+  const ask = createAsk(app, draftAsk(m, draft, runUser(app, runId)));
+  try {
+    return await drafts.present(app, ask.id, m, draft, to);
+  } catch (e) {
+    // Not shown: nobody can answer it.
+    cancelAsk(app, ask.id);
+    throw e;
+  }
 }
+
+/**
+ * The owner answered the draft's question (its card, or the web): sent or not, decided as a click on the
+ * old card was (decideMentionReply), before the answer is kept. A send that fails leaves the question
+ * open and its card usable for another try; the card shows what came of it.
+ */
+async function answerDraft(app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) {
+  const draft = { runId: String(context.runId), text: String(context.text ?? ""), ...(context.head ? { head: context.head as DraftHead } : {}) };
+  const m = mentionOf(app, draft.runId);
+  if (!m) throw new HttpError(404, "找不到这次处理");
+  const drafts = draftsOf(m);
+  const a = readDraftAnswer(answer.answer);
+  if (!a) throw new HttpError(400, "选发送或不发");
+  // Whoever its card and the web let answer: the one it was asked of, by name on the card as before.
+  const who = by === ask.userId ? "本人" : by;
+  const taken = drafts.take(app, ask.id, by);
+  let card: Record<string, unknown>;
+  try {
+    card = await decideMentionReply(app, draft, a.send, a.send ? a.words : null, who, a.reason, taken.shown, a.send ? null : a.words);
+  } catch (e) {
+    drafts.giveBack(app, ask.id);
+    throw new HttpError(e instanceof HttpError ? e.status : 500, `没有发出去：${(e as Error).message}`);
+  }
+  await drafts.keep(app, ask.id, card, taken.clicked);
+}
+// The work is done before the answer is kept (a failed send keeps the question open); the action only words the outcome.
+registerAskHandler(DRAFT_HANDLER, async () => {}, undefined, undefined, undefined, answerDraft);
+registerAskAction(DRAFT_HANDLER, (_app, ask) => (ask.value?.send === SEND ? "已回复" : "不回复"));
 
 /** 还是继续拟 on the card that said drafting rests: drafts again for that kind of chat. Returns the card to show. */
 export async function keepDrafting(app: App, payload: { channel?: string; kind?: string; card?: unknown }) {
@@ -142,8 +235,9 @@ export async function settleAnsweredDrafts(app: App, chatId?: string) {
       settled++;
       noteOwnerAnswered(app, d.runId, said, false);
       (await import("../intake/listen-problems.ts")).dropProblemOf(app, d.runId, "本人在那里自己回了，不再跟");
-      if (!d.shown) continue;
-      await drafts.answered(app, d, m, said, dropEffect(app, m, "self", null));
+      if (d.shown) await drafts.answered(app, d, m, said, dropEffect(app, m, "self", null));
+      // Its question closes too: no answer from the web afterwards. The card shows what it says above.
+      if (d.askId) lapseAsk(app, d.askId, "本人在那里自己回了", "你已经自己回了");
     }
   }
   return settled;
