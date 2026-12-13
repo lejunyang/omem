@@ -7,6 +7,7 @@ import { HttpError, json, now } from "../../../../core/util.ts";
 import { findAgentSpec } from "../../../../kernel/agent/prompt/specs.ts";
 import { meetingConfirmation } from "../../../../loops/rules/listen/meeting.ts";
 import type { RuleAction, RuleEvent } from "../../../../loops/rules/types.ts";
+import { emitChannelEvents, type ChannelEvent } from "../../../../kernel/channels/events.ts";
 import { larkCli } from "../lark-cli.ts";
 import { decidedBlocks, larkBotInfo } from "../messages/lark-send.ts";
 import { type Person, type Row, str, resolveMeetingId, botCall, type NormEvent, fetchEvents, person, sample, log, findKey } from "./api.ts";
@@ -143,7 +144,7 @@ export function foldPeople(start: Person[], events: NormEvent[]) {
 }
 
 /** The rule event for a meeting as it stands. */
-function eventOf(row: Row): RuleEvent {
+function eventOf(row: Row): ChannelEvent {
   const people = peopleOf(row);
   return {
     key: `meeting:${row.meeting_id}`,
@@ -166,12 +167,11 @@ function eventOf(row: Row): RuleEvent {
 }
 
 export async function dispatchMeeting(app: App, id: string) {
-  const { dispatchRuleEvent } = await import("../../../../loops/rules/engine.ts");
-  await dispatchRuleEvent(app, eventOf(getRow(app, id)!));
+  await emitChannelEvents(app, [eventOf(getRow(app, id)!)]);
 }
 
 /** Meetings omem saw (the owner joined, or started in a bot's group), newest first (for trying a rule). */
-export function recentMeetingEvents(app: App, limit = 30): RuleEvent[] {
+export function recentMeetingEvents(app: App, limit = 30): ChannelEvent[] {
   return all<Row>(app.db, "select * from lark_meetings order by started_at desc limit ?", limit).map(eventOf);
 }
 
