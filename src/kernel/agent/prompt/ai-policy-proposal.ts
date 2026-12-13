@@ -305,3 +305,11 @@ registerAskAction("ai-policy-revise", (app, ask) => {
   startPolicyDraft(app, policyText.parse(ask.value?.text ?? ask.answer), userId, ask.runId);
   return "已提交修改后的原话，等强组生成新预览。";
 });
+
+/** Read the original confirmation receipt without duplicating its save path. */
+export function policyDraftResult(ask: Ask) {
+  if (ask.status === "pending") return "pending";
+  if (ask.status === "cancelled") return "withdrawn";
+  if (ask.result === "已保存 AI 规则和你的原话。") return "applied";
+  return ask.options[ask.choice ?? -1]?.label === "改一下" ? "withdrawn" : "rejected";
+}

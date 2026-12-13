@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 696,
+      "count": 701,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -229,6 +229,7 @@
         "src/kernel/agent/credentials/credentials.ts": 2,
         "src/kernel/agent/host/peer-agent.ts": 2,
         "src/kernel/agent/jobs/periodic.ts": 1,
+        "src/kernel/agent/prompt/policy-proposal-provider.ts": 4,
         "src/kernel/agent/run/artifacts.ts": 4,
         "src/kernel/agent/run/lessons.ts": 1,
         "src/kernel/agent/run/run-scope.ts": 4,
@@ -313,6 +314,7 @@
         "src/loops/flows/reconcile.ts": 5,
         "src/loops/flows/review.ts": 2,
         "src/loops/improve/behavior-changes.ts": 2,
+        "src/loops/improve/command-learning.ts": 1,
         "src/loops/improve/evals/cases.ts": 2,
         "src/loops/improve/evolution.ts": 8,
         "src/loops/improve/proposals/expiry.ts": 2,
@@ -398,7 +400,7 @@
       }
     },
     "json_extract": {
-      "count": 701,
+      "count": 703,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -522,6 +524,7 @@
         "src/kernel/agent/host/peer-agent.ts": 1,
         "src/kernel/agent/jobs/periodic.ts": 1,
         "src/kernel/agent/prompt/ai-policy.ts": 1,
+        "src/kernel/agent/prompt/policy-proposal-provider.ts": 2,
         "src/kernel/agent/prompt/specs.ts": 1,
         "src/kernel/agent/run/profiles.ts": 2,
         "src/kernel/agent/run/run-scope.ts": 1,
