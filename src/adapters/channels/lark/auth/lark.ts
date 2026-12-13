@@ -1,6 +1,6 @@
 import type { App } from "../../../../core/app.ts";
 import { larkAppScopes, larkAppSecret, readLarkSecrets } from "../lark-setup.ts";
-import { authFetch, GrantRejected, registerLoginProvider, type ProviderIdentity, type ProviderTokens } from "../../../../kernel/identity/connections/providers.ts";
+import { authFetch, GrantRejected, type ProviderIdentity, type ProviderTokens } from "../../../../kernel/identity/connections/providers.ts";
 
 /**
  * Logging in with Feishu through the main bot's app (`lark.appId`): the authorization page, the v2
@@ -113,5 +113,3 @@ export const larkProvider = {
     return !!owner && (identity.externalId === owner || !!identity.aliases?.some((a) => a.externalId === owner));
   },
 };
-
-registerLoginProvider(larkProvider);
