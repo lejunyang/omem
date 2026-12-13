@@ -24,7 +24,6 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   "POST /api/sources/level-audit/review": "owner",
   "PUT /api/sources/node-level": "owner",
   "GET /api/sources/:id": cap("sources.view", "src:p.id"),
-  "GET /api/sources/:id/messages": cap("sources.view", "src:p.id"),
   "GET /api/sources/:id/relations": cap("sources.view", "src:p.id"),
   "GET /api/sources/:id/archive": cap("sources.view", "src:p.id"),
   // 整理结果与画像 (sources/findings.ts, sources/profiles.ts): the handlers give each reader only what cites sources they may see.
@@ -41,7 +40,6 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   "POST /api/sources/upload": cap("sources.edit", "q.space"),
   // The extension's clips: screenshots become originals in the space either way (sources/clips.ts).
   "POST /api/clips": cap("sources.edit", "b.space"),
-  "GET /api/lark/messages/:mid/resources/:key": SETTINGS,
   "GET /api/messages/:id": cap("conversations.view", "global"),
   // Stored originals are named by their content hash: knowing the name is having the file.
   "GET /api/files/:name": "self",
@@ -53,9 +51,6 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
 
   // asking and conversations (one's own)
   "POST /api/ask": cap("ask.send", "global"),
-  "POST /api/lark/jsapi-sign": "self",
-  "POST /api/lark/message-action": cap("ask.send", "global"),
-  "POST /api/lark/message-action/source": cap("ask.send", "global"),
   "POST /api/ask/attachments": cap("ask.send", "global"),
   // voice (core/voice.ts): one's own conversations; tools run in the spaces the user can read
   "GET /api/voice": "self",
