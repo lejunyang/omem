@@ -29,11 +29,6 @@ const corePullTables: Table[] = [
   { name: "item_flow_rounds", key: ["item_id", "started_at", "round"], newer: "updated_at" },
   { name: "item_flow_reviews", key: ["item_id", "started_at"], newer: "updated_at" },
   { name: "item_stage_log", key: ["id"], integer: true, natural: ["sync_key"], newer: "at" },
-  { name: "study_scopes", key: ["item_id"], newer: "updated_at" },
-  { name: "study_directions", key: ["id"], newer: "updated_at", local: ["workspace_run_id"] },
-  { name: "study_trials", key: ["id"], newer: "updated_at", local: ["peer_seen"] },
-  { name: "study_findings", key: ["id"], newer: "updated_at" },
-  { name: "study_pushes", key: ["id"], newer: "at" },
   { name: "item_changes", key: ["id"], newer: "updated_at" },
   // A line's suggested next steps (items/lines.ts): travel with the item, the owner's latest answer wins.
   { name: "item_next", key: ["id"], newer: "updated_at" },

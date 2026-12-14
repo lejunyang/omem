@@ -1,4 +1,4 @@
-import { def } from "../../kernel/tools/registry.ts";
+import { moduleDef } from "../../kernel/tools/registry.ts";
 import {
   proposalSchema, trialReportSchema, studyPushSchema, ledgerSchema, recordFindingSchema, followTrialSchema,
   reviseStudyFindingSchema, queueStudyFixesSchema, closeDirectionSchema,
@@ -11,7 +11,10 @@ import { attachText, deleteArtifacts } from "../../kernel/agent/run/artifacts.ts
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { one } from "../../core/db.ts";
 
-export function registerStudyTools() {
+// The studies module's tools (src/loops/studies/module.ts): in the registry only while it is on.
+const def = moduleDef("studies");
+
+function registerStudyTools() {
   def({
     name: "propose_directions", description: "定方向阶段交零到三个方向，宿主对账去重后请本人选；空数组是正常结果，note 写原因。每个试验的 features 填它覆盖的功能清单二级标题原文，覆盖情况按它统计。", write: true, schema: proposalSchema,
     handler: async (ctx, a) => {
@@ -148,3 +151,5 @@ async function followedStudy(ctx: ToolContext, item: string, startsWork: boolean
   if (stop) throw new HttpError(409, `${stop}。要本人加预算的写进 askOwner`);
   return task;
 }
+
+registerStudyTools();

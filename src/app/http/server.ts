@@ -22,7 +22,6 @@ import { registerDesignRoutes } from "../../loops/designs/http.ts";
 import { registerAgentAccountRoutes } from "../../kernel/agent/agent-accounts-http.ts";
 import { registerFlowRoutes } from "../../loops/flows/http.ts";
 import { registerLongTaskRoutes } from "../../loops/supervise/long-tasks-http.ts";
-import { registerStudyRoutes } from "../../loops/studies/http.ts";
 import type { App } from "../../core/app.ts";
 import { useRelayBase } from "../../kernel/agent/ai/ai-relay-addr.ts";
 import { HttpError } from "../../core/util.ts";
@@ -286,7 +285,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // Metrics (src/data/): an item's numbers, omem's own use.
   (await import("../../context/metrics/http.ts")).registerMetricRoutes(server, app, who);
   registerLongTaskRoutes(server, app, who);
-  registerStudyRoutes(server, app, who);
   attachPluginStreams(app, server.server);
   await attachPeerStreams(server, app);
   // serve-web outlives omem (ide-process.ts): windows open on it reconnect after a restart. `omem service stop` stops it.

@@ -12,7 +12,7 @@ import { gitAsync } from "../../core/git.ts";
 import { remoteKey } from "../../kernel/base/repositories.ts";
 import { getSpace, listSpaces, type Space } from "../../core/spaces.ts";
 import { roleNames, type RoleName } from "../../core/config.ts";
-import { cancelRun, createRun, getRun, registerHandler, runUser, setRunOutput, type RunContext, type RunStatus } from "../../kernel/agent/run/runs.ts";
+import { cancelRun, createRun, getRun, runUser, setRunOutput, type RunContext, type RunStatus } from "../../kernel/agent/run/runs.ts";
 import { artifactInbox, artifactPath, artifactsByIds, attachPath, attachText } from "../../kernel/agent/run/artifacts.ts";
 import { validateExecution } from "../../kernel/agent/execution.ts";
 import { findAgentSpec, readSkill, skillUsable } from "../../kernel/agent/prompt/specs.ts";
@@ -177,7 +177,8 @@ async function prepare(app: App, owner: string, repos: Input["repos"]) {
   return out;
 }
 
-async function runPeerTrial(ctx: RunContext) {
+/** The run of a trial sent here (run kind `peer-trial`, registered by the studies module: module/data.ts). */
+export async function runPeerTrial(ctx: RunContext) {
   const { app } = ctx, r = ctx.run, input = r.input as Input, req = input.request;
   const userId = requireOwnDevice(runUser(app, r.id));
   const blocked = (summary: string) => {
@@ -234,7 +235,6 @@ async function runPeerTrial(ctx: RunContext) {
     await releaseManaged(app, r.id).catch((e: Error) => console.warn(`[omem] 派来的试验工作区清理失败：${e.message}`));
   }
 }
-registerHandler("peer-trial", runPeerTrial);
 
 export function registerPeerTrialRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   server.post("/api/peer/trial", async (req, reply) => {

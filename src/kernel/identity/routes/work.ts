@@ -1,4 +1,4 @@
-import { type RouteRule, g, s, cap, STAGE_HOLDER, AGENTS, CODE } from "./rule.ts";
+import { type RouteRule, g, s, cap, STAGE_HOLDER, AGENTS } from "./rule.ts";
 
 export const workRoutes: Record<string, RouteRule> = {
   // items and requirements (the handlers check whose item it is)
@@ -30,16 +30,7 @@ export const workRoutes: Record<string, RouteRule> = {
   "GET /api/long-tasks/:id": "self",
   "POST /api/long-tasks": "self",
   "PATCH /api/long-tasks/:id": "self",
-  "GET /api/items/:id/study": "self",
-  "GET /api/items/:id/study/scope": "self",
-  "PUT /api/items/:id/study/scope": "self",
-  "POST /api/items/:id/study/findings/:finding/fix": CODE,
-  "POST /api/items/:id/study/fix-queue": CODE,
-  "DELETE /api/items/:id/study/fix-queue/:finding": CODE,
   "POST /api/items/:id/flow/changes/:change": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/study/choose": "self",
-  "POST /api/items/:id/study/findings/:finding": "self",
-  "POST /api/items/:id/study/directions/:direction/close": "self",
   "POST /api/items/:id/flow": cap("flows.operate", "item:p.id"),
   "DELETE /api/items/:id/flow": cap("flows.operate", "item:p.id"),
   "POST /api/items/:id/flow/stages/:stage/confirm": STAGE_HOLDER,
