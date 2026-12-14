@@ -31,7 +31,6 @@ import { consumers as rulesConsumers } from "../loops/rules/consumers.ts";
 import { consumers as situationsConsumers } from "../loops/situations/consumers.ts";
 import { consumers as mentionsConsumers } from "../loops/mentions/consumers.ts";
 import { consumers as superviseConsumers } from "../loops/supervise/consumers.ts";
-import { consumers as designsConsumers } from "../loops/designs/consumers.ts";
 import { consumers as improveConsumers } from "../loops/improve/consumers.ts";
 import { improveModule } from "../loops/improve/module.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "../kernel/modules/context-types.ts";
@@ -72,7 +71,6 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   { owner: "situations", consumers: situationsConsumers },
   { owner: "mentions", consumers: mentionsConsumers },
   { owner: "supervise", consumers: superviseConsumers },
-  { owner: "designs", consumers: designsConsumers },
   // 评测和夜间复盘的消费者由 improve 模块的清单提供，这里只留 coach、回扫回答、AI 规则草稿和助手改动的撤回。
   { owner: "improve", consumers: improveConsumers.filter(c => !improveModule.consumers?.includes(c)) },
 ];

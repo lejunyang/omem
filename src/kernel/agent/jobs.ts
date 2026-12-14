@@ -35,10 +35,6 @@ import { aiLoginWait } from "./credentials/credential-wait.ts";
 import { expireTemporaryRules } from "../../loops/supervise/wakes.ts";
 import "../../context/profiles/profile-jobs.ts";
 import "../../loops/coding/tasks/req-split.ts";
-// Assessing someone else's technical design (designs/assess.ts).
-import "../../loops/designs/assess.ts";
-// A delegation's design: confirming it (the card's answer) and going on to code once it is (designs/work.ts).
-import "../../loops/designs/work.ts";
 // Wiki: investigating open questions (wiki-resolve) and the one-time move of old “还没查清” sections (wiki-migrate).
 import "../../context/wiki/verify.ts";
 import "../../context/wiki/migrate.ts";

@@ -67,8 +67,6 @@ import { registerSplitRequirementsTool } from "../loops/coding/tools/requirement
 import { registerCodeReviewTools } from "./tools/coding/review.ts";
 import { registerTaskPlanTools, registerReportTestsTool, registerTaskReportTools, registerRuleDisputeTool } from "./tools/coding/tasks.ts";
 import { registerAttachArtifactTool, registerSubmitBriefTool, registerTaskDispatchTools, registerReviewPlanTools } from "../loops/coding/tools/tasks.ts";
-import { registerDesignDraftTools } from "./tools/coding/design.ts";
-import { registerDesignReviewTools } from "../loops/designs/tools/read.ts";
 import { registerPluginTools } from "../kernel/tools/plugins.ts";
 
 /** 工具按原顺序交给 Agent。可关闭的模块由 module-code.ts 加载。 */
@@ -186,8 +184,6 @@ function registerBuiltInTools() {
   registerAttachArtifactTool();
   registerReportTestsTool();
   registerSubmitBriefTool();
-  registerDesignDraftTools();
-  registerDesignReviewTools();
   registerTaskReportTools();
   registerTaskDispatchTools();
   registerRuleDisputeTool();

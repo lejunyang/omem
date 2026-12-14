@@ -18,7 +18,6 @@ import { registerArtifactRoutes } from "../../kernel/http/artifact-http.ts";
 import { registerBrowserBridge } from "../../adapters/remote/bridge/browser-bridge-http.ts";
 import { registerTabPlanRoutes } from "../../adapters/remote/browser/browser-tabs-plan.ts";
 import { registerBrowserWatchRoutes } from "../../adapters/remote/watch/http.ts";
-import { registerDesignRoutes } from "../../loops/designs/http.ts";
 import { registerAgentAccountRoutes } from "../../kernel/agent/agent-accounts-http.ts";
 import { registerFlowRoutes } from "../../loops/flows/http.ts";
 import { registerLongTaskRoutes } from "../../loops/supervise/long-tasks-http.ts";
@@ -268,7 +267,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerPreviewRoutes(server, app, who);
   attachPreviewUpgrade(app, server.server);
   registerArtifactRoutes(server, app, who);
-  registerDesignRoutes(server, app, who);
   registerBrowserBridge(server, app);
   registerBrowserWatchRoutes(server, app, who);
   registerTabPlanRoutes(server, app, who);
