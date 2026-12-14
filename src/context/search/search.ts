@@ -479,9 +479,8 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const poolHits = [...fused.values()];
   const visibleHits = opts.shared ? poolHits.filter(opts.shared.filter(poolHits)) : poolHits;
   const weighed = weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces).sort((a, b) => b.score - a.score);
-  // An original read in its own right here stays itself; otherwise its hits are shown as the entry, checked through it.
-  const ordinary = (h: Hit) => (opts.spaces ? opts.spaces.includes(h.spaceId) : !excluded.has(h.spaceId)) && (!opts.visible || opts.visible(h.sourceId!));
-  const { hits, projected } = entry ? projectEntryHits(app, opts.userId, weighed, entry, ordinary) : { hits: weighed, projected: null };
+  // A chunk of an original with an entry here is shown as the entry, checked through it, whoever else may read the original.
+  const { hits, projected } = entry ? projectEntryHits(app, opts.userId, weighed, entry) : { hits: weighed, projected: null };
   // A symbol hit and a chunk covering the same lines are the same evidence.
   const out: Hit[] = [];
   const perSource = new Map<string, number>();
