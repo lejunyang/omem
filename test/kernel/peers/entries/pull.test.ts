@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { all, one, openDb, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
-import { markRevoked } from "../../../../src/context/sources/shared/entries.ts";
+import { insertEntry, markRevoked } from "../../../../src/context/sources/shared/entries.ts";
+import { readEntry } from "../../../../src/context/sources/shared/access.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
 import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../../src/kernel/peers/pull.ts";
 import { sqliteOnly } from "../../../helpers.ts";
@@ -54,6 +55,35 @@ describe.skipIf(sqliteOnly("设备拉取使用 SQLite 快照"))("材料条目真
       expect(mergeLibrary(local, fetched).source_entries).toMatchObject({ added: 0, updated: 0 });
       expect(readFileSync(join(local.libraryDir, "shop", "wiki", "more.md"), "utf8")).toContain(`[依据](src:${keep})`);
       expect(all(local.db, "select id from source_entries")).toHaveLength(2);
+    } finally { if (fetched) cleanupFetched(fetched.dbDir); local.db.close(); remote.db.close(); }
+  }, 60_000);
+
+  it.each([false, true])("本机赢家撤销后重新分享，重复拉取更新别名并读到正文；增量=%s", async incremental => {
+    const { local, remote } = pair();
+    const input = { spaceId: "personal", kind: "doc" as const, uri: "note.md", title: "计划", text: "一\n二\n三\n四\n五" };
+    const mine = upsertSource(local, input), theirs = upsertSource(remote, input);
+    entry(local, "entry-local", mine.id, -20_000);
+    entry(remote, "entry-remote", theirs.id, -10_000);
+    writePage(remote, "shop", "notes", { meta: { title: "材料笔记" }, body: "[依据](src:entry-remote#L3-L5)" });
+    let fetched: Fetched | undefined;
+    try {
+      fetched = await fetchSnapshot(remote, incremental);
+      mergeLibrary(local, fetched);
+      expect(one(local.db, "select local_key from pull_aliases where table_name='source_entries' and remote_key='entry-remote'"))
+        .toEqual({ local_key: "entry-local" });
+      cleanupFetched(fetched.dbDir);
+      expect(markRevoked(local, "entry-local", "owner", "撤回分享")).toBe(true);
+      const shared = insertEntry(local, { spaceId: "shop", sourceId: mine.id, proposalId: null, createdBy: "owner" });
+      expect(shared.id).not.toBe("entry-local");
+      writePage(remote, "shop", "more", { meta: { title: "补充笔记" }, body: "[依据](src:entry-remote#L3-L5)" });
+      fetched = await fetchSnapshot(remote, incremental);
+      mergeLibrary(local, fetched);
+      expect(readFileSync(join(local.libraryDir, "shop", "wiki", "more.md"), "utf8")).toContain(`[依据](src:${shared.id}#L3-L5)`);
+      expect(one(local.db, "select local_key from pull_aliases where table_name='source_entries' and remote_key='entry-remote'"))
+        .toEqual({ local_key: shared.id });
+      expect(all(local.db, "select id,source_id from source_entries where revoked_at is null")).toEqual([{ id: shared.id, source_id: mine.id }]);
+      expect(await readEntry(local, "owner", shared.id, { from: 3, to: 5 })).toMatchObject({ state: "active", text: "三\n四\n五" });
+      expect(await readEntry(local, "owner", "entry-local")).toMatchObject({ state: "revoked", text: null });
     } finally { if (fetched) cleanupFetched(fetched.dbDir); local.db.close(); remote.db.close(); }
   }, 60_000);
 

@@ -269,11 +269,16 @@ function prepareEntries(local: DatabaseSync, remote: DatabaseSync, prepared: Pre
         update.run(...values, row.id, row.revoked_at ?? row.created_at);
         insert.run(row.id, ...values, row.id);
       }
+      // A local winner may have been revoked and shared again since this alias was recorded.
+      // Resolve its current live entry by the same original and target space, within this batch.
       const aliases = all<{ remote_key: string; local_key: string }>(local, `with recursive incoming as (
         select id from entry_pull.pull_entry_keys where id>? order by id limit 2000), mapped(remote_key,local_key) as (
         select a.remote_key,a.local_key from incoming i join pull_aliases a on a.table_name='source_entries' and a.remote_key=i.id
         union select m.remote_key,a.local_key from mapped m join pull_aliases a on a.table_name='source_entries' and a.remote_key=m.local_key)
-        select m.remote_key,m.local_key from mapped m where not exists
+        select m.remote_key,coalesce((select live.id from source_entries live
+          where live.source_id=e.source_id and live.space_id=e.space_id and live.revoked_at is null
+          order by live.created_at,live.id limit 1),m.local_key) as local_key
+        from mapped m left join source_entries e on e.id=m.local_key and e.revoked_at is not null where not exists
           (select 1 from pull_aliases a where a.table_name='source_entries' and a.remote_key=m.local_key)`, last);
       for (const alias of aliases) prepared.entryIds.set(alias.remote_key, alias.local_key);
       last = keys.at(-1)!.id;

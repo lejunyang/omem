@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { all, one, openDb } from "../../../../src/core/db.ts";
 import { appendToSource, upsertSource } from "../../../../src/context/sources/store.ts";
-import { cleanupFetched } from "../../../../src/kernel/peers/pull.ts";
+import { insertEntry, markRevoked } from "../../../../src/context/sources/shared/entries.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { cleanupFetched, mergeLibrary } from "../../../../src/kernel/peers/pull.ts";
 import { prepareData, pullTables, rewriteLibrary, rewriteRefs } from "../../../../src/kernel/peers/pull-data.ts";
 import { entry, pair, snapshot } from "./fixtures.ts";
 
@@ -38,6 +40,25 @@ describe("材料条目准备副本", () => {
       expect(readFileSync(join(fetched.libraryDir, "evidence.md"), "utf8")).toBe(`[依据](src:${keep})`);
       expect(one(local.db, "select revoked_at from source_entries where id='entry-local'")).toEqual({ revoked_at: null });
       expect(one(remote.db, "select source_id,revoked_at from source_entries where id='entry-remote'")).toEqual({ source_id: theirs.id, revoked_at: null });
+    } finally { cleanupFetched(fetched.dbDir); local.db.close(); remote.db.close(); }
+  });
+
+  it("别名目标撤销且原目标空间没有活条目时保留映射，不借用其他空间的条目", () => {
+    const { local, remote } = pair();
+    const input = { spaceId: "personal", kind: "doc" as const, uri: "note.md", title: "计划", text: "正文" };
+    const mine = upsertSource(local, input), theirs = upsertSource(remote, input);
+    entry(local, "entry-local", mine.id, -20_000);
+    entry(remote, "entry-remote", theirs.id, -10_000);
+    const fetched = snapshot(remote);
+    try {
+      mergeLibrary(local, fetched);
+      expect(markRevoked(local, "entry-local", "owner", "撤回分享")).toBe(true);
+      createSpace(local, { id: "shop-b", name: "示例项目 B", kind: "project" });
+      insertEntry(local, { spaceId: "shop-b", sourceId: mine.id, proposalId: null, createdBy: "owner" });
+      const prepared = prepareData(local.db, fetched.dbDir, new Map());
+      expect(prepared.entryIds.get("entry-remote")).toBe("entry-local");
+      expect(prepared.aliases).toContainEqual(["source_entries", "entry-remote", "entry-local"]);
+      expect(rewriteRefs("src:entry-remote#L1", prepared)).toBe("src:entry-local#L1");
     } finally { cleanupFetched(fetched.dbDir); local.db.close(); remote.db.close(); }
   });
 
