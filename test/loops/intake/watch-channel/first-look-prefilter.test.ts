@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { routeWatchedMessages } from "../../../../src/adapters/channels/lark/messages/lark-watch.ts";
 import type { App } from "../../../../src/core/app.ts";
@@ -19,7 +20,7 @@ const limitReason = "今天已经处理了 1 批，到了这个关注每天的�
 beforeEach(() => {
   app = testApp();
   app.config.agents.roles["first-look"] = "fake";
-  app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath })];
+  app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] })];
   app.config.lark.ownerOpenId = "ou_demo";
   vi.stubEnv("TZ", "Asia/Tokyo");
   const time = new Date();
@@ -37,7 +38,7 @@ afterEach(() => {
 });
 
 async function queuedLook({ addressed = false, capped = false } = {}) {
-  const context = saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: [chat], knobs: { firstLook: true, firstTo: "none", listen: "relevant", perDay: 1, reply: "none" } });
+  const context = saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: [chat], knobs: { firstLook: true, listen: "relevant", perDay: 1, reply: "none" } });
   const conversationId = context.conversationId!;
   if (capped) {
     const previous = createRun(app, { userId: "owner", kind: "ask", title: "处理过的一批", lane: conversationId });
