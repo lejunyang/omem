@@ -2,6 +2,10 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, stmt, exec } from "../../core/db.ts";
 import { levelSql } from "../sources/intake/attention.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "./text-index.ts";
+import { textScope } from "./text-scope.ts";
+
+/** A set of ids read from one JSON array parameter (source ids, ids left out, the originals a share entry opens). */
+const ID_SET = "(select value from json_each(?))";
 
 type Database = App["db"];
 const definitions = {
@@ -83,12 +87,11 @@ export class SQLiteTextIndex implements TextIndexBackend {
       .map(r => ({ id: r.id, spaceId: r.space_id, title: r.subject, body: r.content, asks: r.asks, tags: r.tags, indexable: true }));
   }
   query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] {
-    if (!args.terms.length || args.spaces?.length === 0) return [];
     const d = definitions[kind], v = args.visibility ?? {}, a = d.alias;
-    const params: (string | number)[] = [args.terms.map(t => `"${t.replace(/"/g, '""')}"`).join(" OR ")];
-    let scope = "";
-    if (args.spaces?.length) { scope = ` and ${a}.space_id in (${args.spaces.map(() => "?").join(",")})`; params.push(...args.spaces); }
-    else if (v.excludeSpaces?.length) { scope = ` and ${a}.space_id not in (${v.excludeSpaces.map(() => "?").join(",")})`; params.push(...v.excludeSpaces); }
+    const space = textScope(kind, a, args, ID_SET);
+    if (!args.terms.length || !space) return [];
+    const params: (string | number)[] = [args.terms.map(t => `"${t.replace(/"/g, '""')}"`).join(" OR "), ...space.params];
+    const scope = space.sql;
     let filter = "";
     let columns: string;
     let join: string;
@@ -96,7 +99,7 @@ export class SQLiteTextIndex implements TextIndexBackend {
       columns = `c.id,c.space_id,c.title,c.path,c.source_id,s.uri,s.kind,s.title stitle,c.line_start,c.line_end,c.text,${levelSql()} attention,s.hash`;
       join = "join chunks c on c.id = f.rowid join sources s on s.id = c.source_id";
       if (v.sourceKinds?.length) { filter += ` and s.kind in (${v.sourceKinds.map(() => "?").join(",")})`; params.push(...v.sourceKinds); }
-      if (v.sourceIds) { filter += " and c.source_id in (select value from json_each(?))"; params.push(JSON.stringify(v.sourceIds)); }
+      if (v.sourceIds) { filter += ` and c.source_id in ${ID_SET}`; params.push(JSON.stringify(v.sourceIds)); }
       filter += ` and s.deleted_at is null ${v.includeIgnored ? "" : `and coalesce(${levelSql()}, '') != 'ignore'`}`;
     } else {
       join = `join ${d.map} r on r.rowid = f.rowid join ${d.main} ${a} on ${a}.id = r.${d.key}`;
@@ -112,7 +115,7 @@ export class SQLiteTextIndex implements TextIndexBackend {
         if (v.ignoreRunId !== undefined) { filter += " and coalesce(m.run_id, '') != ?"; params.push(v.ignoreRunId); }
       }
       if (kind === "page" && v.asOf) { filter += " and p.updated_at <= ?"; params.push(v.asOf); }
-      if (v.excludeIds) { filter += ` and ${a}.id not in (select value from json_each(?))`; params.push(JSON.stringify(v.excludeIds)); }
+      if (v.excludeIds) { filter += ` and ${a}.id not in ${ID_SET}`; params.push(JSON.stringify(v.excludeIds)); }
     }
     const weights = args.weights ?? [d.weight, 1];
     const rank = `bm25(${d.table}, ${weights[0]}, ${weights[1]})`;

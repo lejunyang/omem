@@ -12,6 +12,7 @@ import { modelSource, onnxThreads, osdkModelDir, prepareLocalModel } from "../lo
 import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { notifyHost } from "../../../kernel/asks/notify.ts";
 import type { Config } from "../../../core/config.ts";
+import type { EntrySource } from "../text-index.ts";
 import { untilAbort } from "../../../core/util.ts";
 
 /**
@@ -287,8 +288,9 @@ export function embeddingStatus(app: App) {
   const indexed = plugin && storedModel(app);
   const changed = indexed && indexed !== embeddingId(app.config);
   const health = embeddingHealth(app);
-  const excludedSpaces = scoped ? all<{id: string}>(app.db,
-    `select id from spaces where id not like 'wt-%'${scoped.length ? ` and id not in (${scoped.map(() => "?").join(",")})` : ""} order by id limit 1000`, ...scoped).map(s => s.id) : [];
+  // Static SQL, the grant filtered here: the same first 1000 by id.
+  const excludedSpaces = scoped ? all<{id: string}>(app.db, "select id from spaces where id not like 'wt-%' order by id")
+    .map(s => s.id).filter(id => !scoped.includes(id)).slice(0, 1000) : [];
   return { provider: cfg.provider, kind: isPlugin ? "plugin" : cfg.provider,
     model: isPlugin ? plugin?.def.model ?? null : cfg.model, dimensions: isPlugin ? plugin?.def.dimensions ?? null : cfg.dimensions ??
       (Number(one<{value: string}>(app.db, "select value from kv where key='embedding_dimensions'")?.value) || null),
@@ -346,23 +348,39 @@ export async function embedLocally(app: App, texts: string[], kind: "query" | "p
   return encodeBatch(e, texts, kind, 120_000);
 }
 
-export async function vectorSearch(app: App, query: string, spaces: string[] | undefined, limit: number, sourceSpaces?: readonly string[] | null) {
+/**
+ * Chunk vectors nearest the query in `spaces` (all when omitted). `entrySources` (search.ts only):
+ * originals a share entry lets this search read; their chunks join the same top `limit`, the rest of
+ * their space does not.
+ */
+export async function vectorSearch(app: App, query: string, spaces: string[] | undefined, limit: number, sourceSpaces?: readonly string[] | null,
+  entrySources?: readonly (EntrySource & { originalSpaceId: string })[]) {
   if (app.config.embeddings.provider === "none") return [];
+  let originals = entrySources?.length ? [...new Set(entrySources.map(s => s.originalId))] : [];
+  const opened = () => (originals.length ? { entryOriginals: originals } : {});
   if (app.config.embeddings.provider !== "local" && !testEmbedder) {
     const e = await getEmbedder(app);
     if (!e) return [];
     spaces = e.spaces ? e.spaces.filter(s => !spaces || spaces.includes(s)) : spaces;
-    if (spaces && !spaces.length) return [];
-    const vector = await embedQuery(app, query, "query", spaces, sourceSpaces);
+    // A plugin sees only the spaces it was granted: an original elsewhere is left out, one inside counts as searched.
+    let checked = spaces;
+    if (e.spaces && entrySources?.length) {
+      // An original outside the grant has no vectors from this plugin to search.
+      const granted = entrySources.filter(s => e.spaces!.includes(s.originalSpaceId));
+      originals = [...new Set(granted.map(s => s.originalId))];
+      if (spaces && originals.length) checked = [...spaces, ...new Set(granted.map(s => s.originalSpaceId))];
+    }
+    if (spaces && !spaces.length && !originals.length) return [];
+    const vector = await embedQuery(app, query, "query", checked, sourceSpaces);
     if (!vector) return [];
-    return searchStage("vector", () => readProcess(app, "vector").request<{ chunkId: number; score: number }[]>({ op: "vector", query, spaces, limit, vector, config: { embeddings: app.config.embeddings } }, 30_000));
+    return searchStage("vector", () => readProcess(app, "vector").request<{ chunkId: number; score: number }[]>({ op: "vector", query, spaces, limit, vector, config: { embeddings: app.config.embeddings }, ...opened() }, 30_000));
   }
   if (!testEmbedder && storedModel(app) && storedModel(app) !== embeddingId(app.config)) return [];
-  if (!testEmbedder) return searchStage("vector", () => readProcess(app, "vector").request<{ chunkId: number; score: number }[]>({ op: "vector", query, spaces, limit, config: { embeddings: app.config.embeddings } }, 30_000));
+  if (!testEmbedder) return searchStage("vector", () => readProcess(app, "vector").request<{ chunkId: number; score: number }[]>({ op: "vector", query, spaces, limit, config: { embeddings: app.config.embeddings }, ...opened() }, 30_000));
   const e = await getEmbedder(app);
   if (!e) return [];
   const q = await embedQuery(app, query, "query", spaces, sourceSpaces);
   if (!q) return [];
   await vectorIndex().prepare(app, spaces);
-  return vectorIndex().search(app, q, spaces, limit);
+  return vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined);
 }

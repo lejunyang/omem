@@ -171,7 +171,7 @@ export function presentHits(app: App, hits: Hit[], query: string): PresentedHit[
     let place = "";
     let title = h.title;
     if (h.type === "chunk") {
-      raw = chunkText.get(h.id) ?? h.snippet;
+      raw = h.access === "check" ? h.snippet : chunkText.get(h.id) ?? h.snippet;
       const meta = h.sourceId ? sourceMeta.get(h.sourceId) : undefined;
       const wiki = [meta?.wikiSpaceName, meta?.wikiPath].filter((x): x is string => typeof x === "string" && !!x).join(" / ");
       const heading = h.path && h.path !== h.title ? h.path : "";
