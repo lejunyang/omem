@@ -9,6 +9,7 @@ import { HttpError } from "../../core/util.ts";
 import { hitFilter, visibleHits } from "../../kernel/identity/visibility.ts";
 import { browserContext, browserContextSchema } from "../../context/search/browser/browser-context.ts";
 import { search } from "../../context/search/search.ts";
+import { entryResolver } from "../../context/sources/shared/access.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerSearchRoutes(server: FastifyInstance, app: App) {
@@ -34,7 +35,10 @@ export function registerSearchRoutes(server: FastifyInstance, app: App) {
       branch = await indexBranch(app, spaces[0], o.branch);
       spaces = [spaces[0], branch.space];
     }
-    const found = visibleHits(app, who(req), await search(app, o.q, { userId: who(req), spaces, types: o.types ? (o.types.split(",") as never) : undefined, limit: o.limit ?? 30, perSource: 2, visible: hitFilter(app, who(req)) }));
+    // Share entries the signed-in person may read (docs/v2/restructure/proposals.md §2.5): search works them out for them,
+    // nothing in the request turns them on or names them; their hits are checked through the entry's space.
+    const entryOf = entryResolver(app);
+    const found = visibleHits(app, who(req), await search(app, o.q, { userId: who(req), spaces, types: o.types ? (o.types.split(",") as never) : undefined, limit: o.limit ?? 30, perSource: 2, visible: hitFilter(app, who(req), entryOf), entries: true }), entryOf);
     return { hits: presentHits(app, found, o.q), branch };
   });
 }
