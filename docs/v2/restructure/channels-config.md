@@ -1,6 +1,6 @@
 # 渠道配置：逐处清点、契约和 L1 拆分计划
 
-这份清点以 `scripts/structure-inventory.ts` 的 `channelConfig` 判定为准：渠道适配目录之外，只要成员访问名为 `lark`，接收者是 `config` 或某对象的 `.config`，文件就进清单。基线是 33 个文件；源码有 58 个直接命中行，另有 3 个同文件内的别名读写位置。
+这份清点以 `scripts/structure-inventory.ts` 的 `channelConfig` 判定为准：渠道适配目录之外，只要成员访问名为 `lark`，接收者是 `config` 或某对象的 `.config`，文件就进清单。当前基线是 30 个文件；源码有 55 个直接命中行，另有 3 个同文件内的别名读写位置。
 
 目标是把渠道外读取降到 0，再把飞书 schema 移进模块。`config.lark` 在飞书适配内部会改成 `moduleConfig(app, "lark", larkConfigSchema)`；适配内部读取不属于这条守卫，但属于最后移 schema 的前置工作。
 
@@ -46,22 +46,20 @@
 | 21 | `src/kernel/channels/citations.ts` `prefetchLarkPositions` 约 172–200 行 | `capture.mode`：为 `off` 时不调个人登录补消息位置；缺省 `subscribed` 会尝试 | B | B13b 让 `CitationPositions.fetch` 自己决定是否可读；模块关闭没有处理者，不补位置，**变化** |
 | 22 | `src/kernel/identity/capture-space.ts` `ownerCaptureSpaces` 约 26–42 行 | `capture.space`：批量采集没有绑定时的落点；缺省或空间不存在时 `personal` | B | 新的 `CaptureRouting.defaultSpace(app,userId)`；无处理者回个人空间。显式其它空间后关模块会**变化** |
 | 23 | 同文件 `captureSpace` 约 51–60 行 | `capture.space`：单个会话同样取默认落点；成员始终进自己的个人空间 | B | 同上；关闭后的变化同第 22 项 |
-| 24 | `src/kernel/identity/http.ts` `registerIdentityRoutes` 的 `/api/auth/session` 约 202–220 行 | `webApp`、`appId`：给飞书网页应用返回登录应用 id；缺省 `null` | B/D | B15 返回通用 `appLogin` 映射；关闭后没有 `lark` 项，**变化** |
-| 25 | `src/kernel/identity/login/login.ts` `larkAppLogin` 约 129–147 行 | `webApp`：拒绝未开启的侧栏免跳转登录；缺省拒绝 | B | B15 改成 `LoginProvider.appLogin`；模块关闭时没有该登录方式，与缺省同为拒绝 |
-| 26 | `src/kernel/identity/visibility.ts` `feishuBase` 约 31–32 行 | `appId`：从主应用密钥记录判断国际版或国内版 API 域名；缺省用国内版 | D | B13b 把品牌和文档权限判断一起搬进飞书平台实现；模块关闭时不做平台权限请求 |
-| 27 | `src/kernel/modules/plugins/services/notifier.ts` `larkReachable` 约 96–99 行 | `ownerOpenId`：主人有配置主体或旧私聊记录即认为可达；成员走 `larkOpenIdOf` | C | B13a 用通知可达性扩展点或 `reach(app,userId,"lark")`；关闭后不可达，**变化** |
-| 28 | `src/loops/chat/assistants.ts` 全文件，约 39、66–179 行 | 66–68 行读 `appId/enabled/bots` 列目录；76、83、98、109、119 行按 `bots` 找归属、额度、占用；`save` 在 90 行写 `next.lark.bots`，146、169、179 行只是调用点；147、170 行按 `enabled` 决定立即启动 | A/C/D | 扩充 `AssistantChannel` 的目录和保存能力；对话环节保留归属、额度和决策。关闭后目录接口不再列飞书助手，**变化** |
-| 29 | `src/loops/chat/front-desk.ts` 前台运行约 290–322 行 | `guests.fullAccess`：前台替访客回应时的执行权限；缺省 `false` | B | 同第 15 项；关闭后固定 `false`，显式开启时会**变化** |
-| 30 | `src/loops/flows/blocker-facts.ts` `chatFacts` 约 101–116 行 | `ownerOpenId`、每个 `bots[].ownerOpenId/userId`：识别事项所属用户在关联群里的发言 | C | 合并 `identitiesOf(app, item.userId)` 与 `StoredChannelSemantics.ownerIds(app, item.userId)` 的 `primary`、`extra`；额外机器人主体继续按事项用户归属，模块关闭后仍可读 |
-| 31 | `src/loops/intake/listen-problems.ts` `followProblemMessages` 约 224–236 行 | `appId`：把主应用机器人发言排除在新消息之外；缺省只能排除调用方传入的 `botOpenId` | D | `ChannelInstance.isOwnApp(senderId)`，或由飞书在入站时把 `sender.kind` 标成 bot；关闭后处理存量时仍按事件标记排除 |
-| 32 | `src/loops/intake/listen-triage.ts` `screened` 约 108–110 行 | `watchPrefilter`：关注没有自己的 `knobs.prefilter` 时取全局缺省；缺省 `true` | B | 分诊时经 `WatchChannel.defaultPrefilter(app)` 读取；飞书批处理从同一模块配置取值。没有处理者回 `true`，显式 `false` 后关模块会**变化** |
-| 33 | `src/loops/rules/engine.ts` `judge` 约 271–283 行 | `appId`：条件读取器把主机器人应用识别成“自己的机器人”；缺省不认 | D | 给 `RuleContextChannel` 新增 `isOwnApp?(app, externalId)`，飞书在 `hooks/rules-context.ts` 实现；关闭后没有处理者，只用事件的 `via === "bot"` |
-| 34 | `src/loops/rules/store.ts` `checkMeetingRule` 约 140–155 行 | `bots[].id`：校验入会机器人名；缺省只允许 `main` | D | 助手目录提供可选机器人 id；关闭后保存规则时仍可校验存量目录，执行时再报渠道不可用 |
-| 35 | `src/loops/situations/chat.ts` `allowSituationInvite` 约 67–75 行 | `appId`：只允许邀请 `self` 或主应用 id；缺省只允许 `self` | D | `ChannelInstance.isOwnApp`；模块关闭时没有可邀请实例，只保留语法校验，执行时报未连接 |
-| 36 | `src/loops/situations/instances.ts` `endSituationSignal` 约 290–304 行 | `appId`：结束条件读取器识别自己的机器人；缺省不认 | D | 共用 `RuleContextChannel.isOwnApp` 和飞书 `hooks/rules-context.ts`；关闭后没有处理者，只用事件的 `via === "bot"` |
-| 37 | `src/main.ts` `boot` 约 124–133 行 | `enabled`：不开飞书时立即退役旧 Wiki 卡；开着时等机器人启动结果 | A | 只看 `moduleEnabled` 和实例启动事件；模块关闭仍立即退役 |
+| 24 | `src/kernel/identity/visibility.ts` `feishuBase` 约 31–32 行 | `appId`：从主应用密钥记录判断国际版或国内版 API 域名；缺省用国内版 | D | B13b 把品牌和文档权限判断一起搬进飞书平台实现；模块关闭时不做平台权限请求 |
+| 25 | `src/kernel/modules/plugins/services/notifier.ts` `larkReachable` 约 96–99 行 | `ownerOpenId`：主人有配置主体或旧私聊记录即认为可达；成员走 `larkOpenIdOf` | C | B13a 用通知可达性扩展点或 `reach(app,userId,"lark")`；关闭后不可达，**变化** |
+| 26 | `src/loops/chat/assistants.ts` 全文件，约 39、66–179 行 | 66–68 行读 `appId/enabled/bots` 列目录；76、83、98、109、119 行按 `bots` 找归属、额度、占用；`save` 在 90 行写 `next.lark.bots`，146、169、179 行只是调用点；147、170 行按 `enabled` 决定立即启动 | A/C/D | 扩充 `AssistantChannel` 的目录和保存能力；对话环节保留归属、额度和决策。关闭后目录接口不再列飞书助手，**变化** |
+| 27 | `src/loops/chat/front-desk.ts` 前台运行约 290–322 行 | `guests.fullAccess`：前台替访客回应时的执行权限；缺省 `false` | B | 同第 15 项；关闭后固定 `false`，显式开启时会**变化** |
+| 28 | `src/loops/flows/blocker-facts.ts` `chatFacts` 约 101–116 行 | `ownerOpenId`、每个 `bots[].ownerOpenId/userId`：识别事项所属用户在关联群里的发言 | C | 合并 `identitiesOf(app, item.userId)` 与 `StoredChannelSemantics.ownerIds(app, item.userId)` 的 `primary`、`extra`；额外机器人主体继续按事项用户归属，模块关闭后仍可读 |
+| 29 | `src/loops/intake/listen-problems.ts` `followProblemMessages` 约 224–236 行 | `appId`：把主应用机器人发言排除在新消息之外；缺省只能排除调用方传入的 `botOpenId` | D | `ChannelInstance.isOwnApp(senderId)`，或由飞书在入站时把 `sender.kind` 标成 bot；关闭后处理存量时仍按事件标记排除 |
+| 30 | `src/loops/intake/listen-triage.ts` `screened` 约 108–110 行 | `watchPrefilter`：关注没有自己的 `knobs.prefilter` 时取全局缺省；缺省 `true` | B | 分诊时经 `WatchChannel.defaultPrefilter(app)` 读取；飞书批处理从同一模块配置取值。没有处理者回 `true`，显式 `false` 后关模块会**变化** |
+| 31 | `src/loops/rules/engine.ts` `judge` 约 271–283 行 | `appId`：条件读取器把主机器人应用识别成“自己的机器人”；缺省不认 | D | 给 `RuleContextChannel` 新增 `isOwnApp?(app, externalId)`，飞书在 `hooks/rules-context.ts` 实现；关闭后没有处理者，只用事件的 `via === "bot"` |
+| 32 | `src/loops/rules/store.ts` `checkMeetingRule` 约 140–155 行 | `bots[].id`：校验入会机器人名；缺省只允许 `main` | D | 助手目录提供可选机器人 id；关闭后保存规则时仍可校验存量目录，执行时再报渠道不可用 |
+| 33 | `src/loops/situations/chat.ts` `allowSituationInvite` 约 67–75 行 | `appId`：只允许邀请 `self` 或主应用 id；缺省只允许 `self` | D | `ChannelInstance.isOwnApp`；模块关闭时没有可邀请实例，只保留语法校验，执行时报未连接 |
+| 34 | `src/loops/situations/instances.ts` `endSituationSignal` 约 290–304 行 | `appId`：结束条件读取器识别自己的机器人；缺省不认 | D | 共用 `RuleContextChannel.isOwnApp` 和飞书 `hooks/rules-context.ts`；关闭后没有处理者，只用事件的 `via === "bot"` |
+| 35 | `src/main.ts` `boot` 约 124–133 行 | `enabled`：不开飞书时立即退役旧 Wiki 卡；开着时等机器人启动结果 | A | 只看 `moduleEnabled` 和实例启动事件；模块关闭仍立即退役 |
 
-表里有 37 行，是因为 `src/app/setup/channels.ts`、`src/kernel/identity/capture-space.ts` 各按函数拆开。按文件去重是 33 个，和 `scripts/structure-baseline.json` 的 `channelConfig` 逐项相同；守卫形式直接命中 58 行，别名读写另有 `settings.ts:109`、`users.ts:204`、`assistants.ts:90` 三处。守卫脚本需要项目依赖，本次工作区没有安装 `typescript`，直接运行得到 `ERR_MODULE_NOT_FOUND`；上面的数量由基线和同义源码检索复核。
+表里有 35 行。`src/app/setup/channels.ts` 和 `src/kernel/identity/capture-space.ts` 按函数拆开，第 2 项已经位于飞书适配内。排除这一项后按文件去重是 30 个，与 `scripts/structure-baseline.json` 的 `channelConfig` 逐项相同；源码直接命中 55 行，别名读写另有 `settings.ts:109`、`users.ts:204`、`assistants.ts:90` 三处。当前工作区缺少 `typescript`，运行守卫得到 `ERR_MODULE_NOT_FOUND`；这些数字由当前基线和源码检索复核，正式拆 L1 前仍要在依赖完整的环境重跑守卫。
 
 ### 1.3 已有能力覆盖
 
@@ -325,7 +323,7 @@ L1b-5 先把 `ModuleManifest.config` 现有的内联 `{ schema; section }` 形�
 
 除 1.4 节明确列出的变化外，每件默认要求全开部署行为不变，现有测试不改就过。新测试同时覆盖模块关闭；明确变化的旧断言随交办修改。下面的“只动”是排他归属；确需分阶段改同一热点的，只能按 3.6 节登记的先后串行。
 
-### 3.2 渠道外 33 个文件
+### 3.2 渠道外 30 个文件
 
 | 交办 | 目标与估算 | 只动 | 不要动 | 验收和依赖 |
 | --- | --- | --- | --- | --- |
@@ -420,7 +418,7 @@ export function testLarkConfig(app: App): TestLarkConfig; // 直接 parse 原始
 | `src/adapters/channels/lark/module.ts` | L1b-5、随后 L1d | L1b-5 先挂配置声明，L1d 再换成模块内 schema 和字段元数据 |
 | `test/helpers.ts` 和 `grep -rl "config\.lark" test` 列出的测试文件 | L1d-0、随后 L1d | 当前是 116 个，包含 `test/loops/rules/channel-context/engine.test.ts`；L1d-0 等 L1b 全部合并后重跑命令并迁移全部访问，L1d 只更新 helper 的 schema 与类型来源，不再批量改测试 |
 
-B12、B2b、B4c、B5b、S2 当前没有和 33 个清单文件完全相同的稳定业务文件，重叠集中在 hooks、契约或 `larkOpenIdOf` 的调用方。B13a、B13b、B14、B15、B1b、B6b、L2 的直接重叠已在表中点名。B9b 与 L1b-6 共用持续跟进契约热点，业务文件按上表分开。
+B12、B2b、B4c、B5b、S2 当前没有和 30 个清单文件完全相同的稳定业务文件，重叠集中在 hooks、契约或 `larkOpenIdOf` 的调用方。B13a、B13b、B14、B15、B1b、B6b、L2 的直接重叠已在表中点名。B9b 与 L1b-6 共用持续跟进契约热点，业务文件按上表分开。
 
 ## 四、没确认的地方
 
@@ -434,7 +432,7 @@ B12、B2b、B4c、B5b、S2 当前没有和 33 个清单文件完全相同的稳�
 
 5. **B4c 的精确文件表没在当前分支或设计文档中查到。** 当前能确认 B4 主批覆盖命令和凭据，可能与 `own-run.ts` 的安全处理或 `larkOpenIdOf` 调用方相邻。拆 L1b-5、L1b-10 前要以 B4c 最终提交再做一次 `git diff --name-only`；推荐让 B4c 先合。
 
-6. **`restructure.md` 和 `channels.md` 的数字已失效。** 2.8 节写 43 个渠道外文件，当前守卫基线是 33。原 L1 只列 7 个文件也不成立：这 33 个文件清零后，还有 49 个飞书适配文件和若干“传整个 Config”的间接调用方。推荐评审本稿后再改总设计数字，不在本交办顺手更新旧文档。
+6. **`restructure.md` 和 `channels.md` 的数字已失效。** 2.8 节写 43 个渠道外文件，当前守卫基线是 30。原 L1 只列 7 个文件也不成立：这 30 个文件清零后，还有 49 个飞书适配文件和若干“传整个 Config”的间接调用方。推荐评审本稿后再改总设计数字，不在本交办顺手更新旧文档。
 
 7. **原方案把 schema 搬迁估成一件约 600 行。** 只有在 L1b、L1c 和 L1d-0 先完成后，最后一批才能收在约 800 行。这个估算包含 schema、字段级设置元数据和直接断言配置形状的测试；不要把 49 个适配文件塞进最后一批。
 
