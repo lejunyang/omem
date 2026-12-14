@@ -6,6 +6,7 @@ import { can } from "../identity/permissions.ts";
 import { pairAnswered, pairForRun, finishPairAnswer, pairMeta } from "../../loops/chat/pair/pair-scout.ts";
 import "../../context/search/asks/asks-backfill.ts";
 import "../runs/holidays.ts";
+import "../peers/deploy-reset.ts";
 import { mergeOrigins, summaryOrigins, watchSourceSpaces } from "../base/message-origins.ts";
 import { labelReplies, replyLine } from "../../loops/chat/reply-outcomes.ts";
 import { executionArgs, type Execution } from "./execution.ts";
