@@ -37,6 +37,7 @@ import { takeBranchSyncSteering } from "../loops/coding/branch/code-round-sync.t
 import { sayAllowed, takeSayNudge } from "../loops/chat/say.ts";
 import { takeCodeSteering } from "../loops/coding/code-steer.ts";
 import { setApprovalExecutor } from "../kernel/asks/asks.ts";
+import { identityOwnerOf } from "../kernel/asks/recipients.ts";
 
 export { calledThrough } from "../kernel/tools/history.ts";
 export { LARK_TOOL_IDENTITIES } from "../app/agent-tools.ts";
@@ -402,16 +403,17 @@ async function steering(ctx: ToolContext) {
 }
 
 setApprovalExecutor(async (app, ask, snapshot) => {
-  const { operationApproval, askedBy: _asker, toName: _recipient, larkApprover, ...s } = snapshot as Omit<ToolContext, "app" | "tools"> & { tools: string[] | null; operationApproval?: OperationRule; askedBy?: string; toName?: string; larkApprover?: string };
+  const { ownerId: identityOwner, rest } = identityOwnerOf(snapshot);
+  const { operationApproval, askedBy: _asker, toName: _recipient, ...s } = rest as Omit<ToolContext, "app" | "tools"> & { tools: string[] | null; operationApproval?: OperationRule; askedBy?: string; toName?: string };
   // Only a stored approval may predate the explicit caller. Recover it from the original run.
   const member = s.userId ?? (ask.runId ? runUser(app, ask.runId) : null);
-  const approver = operationApproval ? s.operationGrant?.approver : larkApprover ?? member;
+  const approver = operationApproval ? s.operationGrant?.approver : identityOwner ?? member;
   if (!ask.tool || !member || !approver || ask.userId !== approver || ask.answeredBy !== approver ||
       !activeUser(findUser(app, approver)) || !activeUser(findUser(app, member)) || ask.runId !== s.runId ||
       (ask.runId && runUser(app, ask.runId) !== member && activeAssignment(ask.runId)?.beneficiaryId !== member))
     return { text: "审批人或运行成员已变化，工具审批已失效。", isError: true };
   const ctx: ToolContext = { ...s, app, userId: member, spaces: scopeFor(app, member, s.spaces), tools: s.tools ? new Set(s.tools) : null,
-    approved: !operationApproval || s.approved, approvedBy: approver, larkApproved: s.larkApproved || (!!larkApprover && larkApprover === s.larkUserId) };
+    approved: !operationApproval || s.approved, approvedBy: approver, larkApproved: s.larkApproved || (!!identityOwner && identityOwner === s.larkUserId) };
   // Approvals saved before Feishu identity was snapshotted belong to the original run user.
   if (larkToolIdentity(ask.tool, ask.args ?? {}) === "user") ctx.larkUserId ??= member;
   if (!ask.approved) {
@@ -421,7 +423,7 @@ setApprovalExecutor(async (app, ask, snapshot) => {
   const out = await callTool(ctx, ask.tool, ask.args ?? {});
   if (ctx.runId && ctx.itemStepOperation && !ctx.itemStepOperation.recheck)
     (await import("../loops/flows/takeover.ts")).noteStepOperationResult(app, ctx.runId, ctx.itemStepOperation.id, out);
-  if (operationApproval || larkApprover || out.isError) return out;
+  if (operationApproval || identityOwner || out.isError) return out;
   // The owner keeps approving this tool: ask once whether it may run and be reported instead (approval-ladder.ts).
   void import("../kernel/asks/approval-ladder.ts").then((m) => m.suggestPromotion(app, ask, (t) => !alwaysApprove.has(t))).catch((e) => console.warn(`[omem] 审批阶梯：${(e as Error).message}`));
   return out;
