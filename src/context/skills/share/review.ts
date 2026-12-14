@@ -130,8 +130,9 @@ export function shareAskProposal(app: App, askId: string, userId: string) {
     throw new HttpError(409, "这张技能提问已经失效，请打开最新的提议");
   if (context.shareVersion !== sha256(stableJson(share))) throw new HttpError(409, "技能提议内容已变，请重新提交");
   // Adoption replaces the person's own copy at the offered version; once that copy changed, the card can't be adopted.
+  // A team skill named like the source doesn't block it: adoption checks the published name, not the source's.
   const original = findPersonalSkill(app, share.from, share.source);
-  if (original?.status !== "active" || original.shadowed || personalSkillVersion(app, original) !== share.sourceVersion)
+  if (original?.status !== "active" || personalSkillVersion(app, original) !== share.sourceVersion)
     throw new HttpError(409, "个人技能已更改，请提议人重新提交");
   return { ref: { kind: "skill.share", id: context.shareProposal as string }, askId, version: offeredVersion(share) };
 }
