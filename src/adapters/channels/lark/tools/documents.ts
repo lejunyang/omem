@@ -301,7 +301,7 @@ async function botForRequester<T>(ctx: ToolContext, doc: string, fn: () => Promi
     if (!(e instanceof HttpError && e.status === 403 && e.message.startsWith("机器人「"))) throw e;
     const who = requesterOf(ctx);
     if (!who) throw e;
-    const g = await import("../../../../kernel/identity/connections/grants.ts");
+    const g = await import("../identity/grants.ts");
     if (!g.hasGrant(ctx.app, who.openId)) {
       const link = g.grantLink(ctx.app, who);
       throw new HttpError(403, `机器人还没有这篇文档的权限。把这个授权链接写进你的回复发给${who.name || "对方"}（@他）：${link}\n他在飞书里打开点同意就行（只有他本人能完成，半小时内有效；授权会保存，以后他的文档不用再授权）。同意后 omem 用它把机器人加为这篇的可编辑协作者；他说好了以后再用 identity=bot 重试，这一轮不要换本人的身份去改。`);
