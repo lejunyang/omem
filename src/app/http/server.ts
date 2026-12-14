@@ -69,7 +69,6 @@ import { registerRunRoutes } from "./runs.ts";
 import { registerIdeRoutes } from "./ide.ts";
 import { attachPeerStreams } from "../../kernel/peers/http/streams.ts";
 import { registerCodeRoutes } from "../../loops/coding/http/delegations.ts";
-import { registerLearningRoutes } from "../../loops/learn/http/cards.ts";
 import { registerAskRoutes } from "./asks.ts";
 import { registerNotificationRoutes } from "../../kernel/asks/http/notifications.ts";
 import { registerArchiveRuleRoutes, registerArchiveRoutes } from "../../context/sources/http/archive.ts";
@@ -295,7 +294,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.addHook("onClose", async () => closeAcpServing());
 
   registerCodeRoutes(server, app);
-  registerLearningRoutes(server, app);
   registerAskRoutes(server, app);
   registerNotificationRoutes(server, app);
   registerArchiveRuleRoutes(server, app);
