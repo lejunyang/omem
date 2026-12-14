@@ -3,6 +3,7 @@ import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { createSpace, findSpace } from "./spaces.ts";
 import { can, findRole, spacesWith } from "../kernel/identity/permissions.ts";
+import { grantLibraryReaders } from "../kernel/proposals/library-target.ts";
 import { HttpError, json, now, sameSecret, sha256, slugify } from "./util.ts";
 
 /**
@@ -120,6 +121,7 @@ export function createUser(app: App, input: { name: string; id?: string; role?: 
   if (!findSpace(app, sp)) createSpace(app, { id: sp, name: `${input.name} 的个人空间`, kind: "personal" });
   run(app.db, "update spaces set owner_id = ? where id = ?", id, sp);
   addMember(app, sp, id, "manager");
+  grantLibraryReaders(app, [id]);
   return getUser(app, id);
 }
 
