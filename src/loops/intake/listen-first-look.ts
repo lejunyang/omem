@@ -10,7 +10,7 @@ import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLoo
 import { getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
 import { listenRunInput } from "./listen-member.ts";
-import { pullFromTriage } from "./listen-triage.ts";
+import { pullFromTriage, watchBatchLimit } from "./listen-triage.ts";
 
 /**
  * A 「关注」 with the fast path on (knob `firstLook`, docs/v2/loops/first-look.md). Its messages still join the
@@ -244,7 +244,6 @@ export async function escalate(app: App, r: Run, input: FirstLookInput, messages
   const requested = "requested" in material ? material.requested : null;
   const { receive } = await import("../../kernel/agent/session/inbox.ts");
   if (requested) {
-    const { watchBatchLimit } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
     const context = getContext(app, l.contextId);
     // The 关注 is still the one this look was started for: its person, its state, its conversation and its
     // groups (帮你回复 runs as the person whose 关注 it is).
