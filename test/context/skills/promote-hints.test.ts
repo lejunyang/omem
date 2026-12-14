@@ -43,6 +43,9 @@ function used(app: TestApp, name = "weekly", userId = "author") {
   for (let i = 0; i < 5; i++) notePersonalSkillRead(app, userId, name, `run-${name}-${i}`);
 }
 
+// The file is synchronous database work start to finish: without a turn of the event loop between cases the
+// worker cannot send or receive its reports, and after a minute vitest counts that as an error.
+afterEach(() => new Promise<void>(resolve => setImmediate(resolve)));
 afterEach(() => {
   vi.useRealTimers();
   setEmbedderForTests(null);
