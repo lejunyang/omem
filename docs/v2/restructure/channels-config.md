@@ -54,7 +54,7 @@
 | 29 | `src/loops/chat/front-desk.ts` 前台运行约 290–322 行 | `guests.fullAccess`：前台替访客回应时的执行权限；缺省 `false` | B | 同第 15 项；关闭后固定 `false`，显式开启时会**变化** |
 | 30 | `src/loops/flows/blocker-facts.ts` `chatFacts` 约 101–116 行 | `ownerOpenId`、每个 `bots[].ownerOpenId/userId`：识别事项所属用户在关联群里的发言 | C | 已配置主体同步进通用身份，查询 `identitiesOf` 即可；关闭后仍能读历史主体 |
 | 31 | `src/loops/intake/listen-problems.ts` `followProblemMessages` 约 224–236 行 | `appId`：把主应用机器人发言排除在新消息之外；缺省只能排除调用方传入的 `botOpenId` | D | `ChannelInstance.isOwnApp(senderId)`，或由飞书在入站时把 `sender.kind` 标成 bot；关闭后处理存量时仍按事件标记排除 |
-| 32 | `src/loops/intake/listen-triage.ts` `screened` 约 108–110 行 | `watchPrefilter`：关注没有自己的 `knobs.prefilter` 时取全局缺省；缺省 `true` | B | `WatchChannel.defaultPrefilter(app)`，建关注时写进 `knobs`；没有处理者回 `true`，显式 `false` 后关模块会**变化** |
+| 32 | `src/loops/intake/listen-triage.ts` `screened` 约 108–110 行 | `watchPrefilter`：关注没有自己的 `knobs.prefilter` 时取全局缺省；缺省 `true` | B | 分诊时经 `WatchChannel.defaultPrefilter(app)` 读取；飞书批处理从同一模块配置取值。没有处理者回 `true`，显式 `false` 后关模块会**变化** |
 | 33 | `src/loops/rules/engine.ts` `judge` 约 271–283 行 | `appId`：条件读取器把主机器人应用识别成“自己的机器人”；缺省不认 | D | B1b 在 `RuleContextChannel` 上提供 `chatBots`/自有机器人判断；关闭后只用事件已带的 bot 身份 |
 | 34 | `src/loops/rules/store.ts` `checkMeetingRule` 约 140–155 行 | `bots[].id`：校验入会机器人名；缺省只允许 `main` | D | 助手目录提供可选机器人 id；关闭后保存规则时仍可校验存量目录，执行时再报渠道不可用 |
 | 35 | `src/loops/situations/chat.ts` `allowSituationInvite` 约 67–75 行 | `appId`：只允许邀请 `self` 或主应用 id；缺省只允许 `self` | D | `ChannelInstance.isOwnApp`；模块关闭时没有可邀请实例，只保留语法校验，执行时报未连接 |
@@ -84,7 +84,7 @@
 | --- | --- | --- | --- |
 | 设置和安装 | 仍解析并展示 `lark` 缺省段；显式设置也可读 | 模块设置路由不可用，安装向导不进入飞书段 | 接受变化；这是模块关闭的产品语义 |
 | 访客 `fullAccess=true` | 已排队的访客轮仍拿完全访问 | 没有 `GuestPolicy` 时固定 `false` | 接受收紧；新增关闭模块回归，由 Claude Opus 复核 |
-| `watchPrefilter=false` | 存量关注继续不过预筛 | 无处理者时回 `true` | 创建或更新关注时把缺省写进 `knobs.prefilter`，存量在迁移时补一次；之后关模块不变 |
+| `watchPrefilter=false` | 没有单独设置的存量关注，每次分诊和批处理都跟随全局开关 | 模块开着时仍逐次读取；模块关闭且没有处理者时回 `true` | 保持全开部署行为，不把缺省固化进 `knobs.prefilter`。只接受关闭模块后的回退变化 |
 | `capture.space` 指向项目空间 | 历史飞书会话仍以它作无绑定落点 | 没有处理者时回用户个人空间 | 接受变化；模块关着不产生新采集。已有绑定和已有副本仍优先，历史材料位置不变 |
 | `capture.mode` 不是 `off` | 引用补位置仍可能调个人登录 | 没有 `citationPositions` 处理者，不补 | 接受变化；关闭模块不得发平台请求 |
 | 飞书可达性 | `enabled`、主体配置和旧私聊记录仍可能让核心判断为可达 | `reach`/通知扩展点返回不可达 | 接受变化；保留待发通知，不误记已送达 |
@@ -128,7 +128,7 @@ export type WatchChannel = {
 };
 ```
 
-`GuestPolicy.fullAccess` 没有处理者时固定 `false`。`defaultPrefilter` 只在建关注或兼容旧记录时调用；处理批次读 `ListenContext.knobs.prefilter`，避免模块开关改变已存在的关注。
+`GuestPolicy.fullAccess` 没有处理者时固定 `false`。关注显式设置了 `knobs.prefilter` 就直接使用；没有设置时，分诊和批处理每次经 `WatchChannel.defaultPrefilter(app)` 取当前全局值。飞书模块关闭且没有处理者时回 `true`。这里不迁移存量，也不把缺省写进记录，保证全开部署修改全局开关仍立即影响存量关注。
 
 助手目录继续由对话环节决定归属、额度和绑定权限。飞书模块只提供配置存取和连接状态：
 
@@ -221,7 +221,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 | 交办 | 目标与估算 | 只动 | 不要动 | 验收和依赖 |
 | --- | --- | --- | --- | --- |
 | **L1b-1 活跃状态和页面入口** | A 类改成实例状态；待处理页使用渠道入口。约 320 行 | `src/context/items/pending.ts`、`src/main.ts`、`src/kernel/channels/contract.ts`、飞书 `channel/instance.ts`；对应测试 | `app/http/runs.ts`、`asks.ts`、身份登录、设置、schema | `pending.test.ts`、`lark-instance.test.ts`；新增模块关闭时网页回退。`contract.ts` 先等 B5b/S2 |
-| **L1b-2 访客和关注缺省** | 增加 `GuestPolicy.fullAccess`、`WatchChannel.defaultPrefilter`，把关注缺省固化进记录。约 500 行 | `src/kernel/agent/session/sessions.ts`、`src/loops/chat/front-desk.ts`、`src/loops/intake/listen-triage.ts`、`src/kernel/channels/points.ts`、`src/loops/intake/channel-points.ts`、飞书对应 hooks；相关测试 | `capture-space.ts`、助手目录、schema | `front-desk.test.ts`、`lark-guest.test.ts`、`watch-prefilter.test.ts`；新增模块关闭权限收紧和存量关注不变。`listen-triage.ts` 与 **B6b** 重叠，等 B6b；`kernel/channels/points.ts` 与 B5b 可能重叠 |
+| **L1b-2 访客和关注缺省** | 增加 `GuestPolicy.fullAccess`、`WatchChannel.defaultPrefilter`；未单独设置的关注在每次分诊和批处理读取全局缺省。约 500 行 | `src/kernel/agent/session/sessions.ts`、`src/loops/chat/front-desk.ts`、`src/loops/intake/listen-triage.ts`、`src/kernel/channels/points.ts`、`src/loops/intake/channel-points.ts`、飞书对应 hooks；相关测试 | `capture-space.ts`、助手目录、schema | `front-desk.test.ts`、`lark-guest.test.ts`、`watch-prefilter.test.ts`；新增全开时修改全局开关立即影响存量关注、模块关闭回 `true`。`listen-triage.ts` 与 **B6b** 重叠，等 B6b；`kernel/channels/points.ts` 与 B5b 可能重叠 |
 | **L1b-3 主体和历史消息语义（Opus）** | 配置主体落通用身份；代发判断封装成关闭模块也可用的历史语义。约 750 行 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/decision-log.ts`、`notify-outcome.ts`、`owner-notification-knowledge.ts`、新建 `src/kernel/channels/stored-semantics.ts`、飞书新 hook；相关测试 | `kernel/channels/points.ts`、`own-run.ts`、`notifier.ts`、`core/users.ts`、schema | `profiles.test.ts`、`flow-blocker-review.test.ts`、三组 asks 测试；新增模块关闭仍排除旧代发。新 hook 的登记等 B13a/B13b 合并后再接入 |
 | **L1b-4 采集缺省和引用位置** | 引用处理者封装 `capture.mode`；采集路由无处理者回个人空间。约 450 行 | `src/kernel/channels/citations.ts`、`src/kernel/identity/capture-space.ts`、飞书 `hooks/kernel.ts` 及采集 hook；相关测试 | `visibility.ts`、设置、schema | citations 全目录、`archive.test.ts`、连接测试；新增模块关闭不发平台请求、已有绑定仍优先。等 **B13b**；`capture-space.ts` 也与第 3 期身份收尾重叠，排在其后 |
 | **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`、`src/kernel/modules/config.ts`、飞书配置声明；相关测试 | 助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；新增关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
@@ -284,7 +284,7 @@ B12、B2b、B4c、B5b、S2 当前没有和 33 个清单文件完全相同的稳�
 
 2. **助手目录关闭模块后是否还展示。** 推荐不展示飞书助手，并禁止增删改；已有规则仍显示自己保存的机器人 id，重新启用模块后恢复目录。若要在关闭时继续展示，就需要一个能读取关闭模块原始设置的通用只读契约，当前 `moduleConfig` 不提供这种语义。
 
-3. **关注预筛的缺省归属。** 推荐在创建和更新关注时把渠道缺省固化进 `knobs.prefilter`。直接每批经 `WatchChannel` 读取更省代码，但模块开关会改变已经存在的关注。
+3. **预筛缺省不固化。** 未设置 `knobs.prefilter` 时，每次经 `WatchChannel.defaultPrefilter(app)` 读取；不做存量迁移。这样保留全开部署修改全局开关立即影响存量关注的行为，模块关闭时才回 `true`。
 
 4. **自定义密钥变量名的关闭语义。** 推荐给 `ModuleConfig` 加 `secretEnvKeys`，从原始模块设置做浅层读取。只依赖 `moduleConfig` 不成立：它按设计在模块关闭时抛错，且 Z1 要求畸形的关闭模块配置不被 schema 解析。
 
