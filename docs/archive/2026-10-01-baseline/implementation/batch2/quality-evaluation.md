@@ -33,8 +33,6 @@ needs_edit/skipped 样本可通过 `POST /api/quality/samples/:id/revise` 提交
 ## 当前 dev 集
 
 - 来源：《示例商城业务分享》
-- 飞书 revision：3709
-- source digest：`<digest>`
 - 目标：40 条 dev 样本
 - 初始草稿：从互不重复的正文块生成 claim 建议；它们只是待确认草稿，不是人工真值
 - 当前状态：已生成 40 条改进版 dev 草稿；按 owner 要求停止 live 标注，所有 annotation session 已取消，尚无冻结数据集
