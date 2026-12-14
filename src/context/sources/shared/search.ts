@@ -1,11 +1,12 @@
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
+import { json } from "../../../core/util.ts";
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import { hasAllSpaces, isOwner } from "../../../kernel/identity/permissions.ts";
 import { restrictedSourceFilter } from "../../../kernel/identity/visibility.ts";
 
-/** One original a search may read through a live entry, and the entry it is shown as. */
-export type EntrySource = { originalId: string; entryId: string; spaceId: string };
+/** One original a search may read through a live entry, and the entry it is shown as (`spaceId`: the entry's target). */
+export type EntrySource = { originalId: string; entryId: string; spaceId: string; originalSpaceId: string };
 
 /** Entries read per search at most; past this the oldest-targeted ones are left out, never widened. */
 const MAX_ENTRIES = 2000;
@@ -24,7 +25,7 @@ export function entrySourcesFor(app: App, userId: string, spaces?: readonly stri
   const readers = hasAllSpaces(app, userId) ? null : spacesWithCapability(app, userId, "sources.view");
   const targets = readers === null ? (spaces ? [...spaces] : null) : spaces ? readers.filter(s => spaces.includes(s)) : readers;
   if (targets?.length === 0) return [];
-  const where = ["e.revoked_at is null", "sources.deleted_at is null", "coalesce(json_extract(sources.meta,'$.perReader'),0)=0"];
+  const where = ["e.revoked_at is null", "sources.deleted_at is null"];
   const params: (string | number)[] = [];
   if (targets) { where.push(`e.space_id in (${targets.map(() => "?").join(",")})`); params.push(...targets); }
   if (!hasAllSpaces(app, userId) && !isOwner(app, userId)) {
@@ -32,8 +33,10 @@ export function entrySourcesFor(app: App, userId: string, spaces?: readonly stri
     where.push(restricted.sql);
     params.push(...restricted.params);
   }
-  return all<{ original_id: string; id: string; space_id: string }>(app.db, `select sources.id original_id, e.id, e.space_id from source_entries e
+  // A per-reader copy (meta.perReader) is left out here, whoever asks: nothing later checks it for someone who sees every space.
+  return all<{ original_id: string; id: string; space_id: string; original_space: string; meta: string }>(app.db, `select sources.id original_id, e.id, e.space_id, sources.space_id original_space, sources.meta from source_entries e
     join sources on sources.id=coalesce((select a.source_id from source_aliases a where a.alias_id=e.source_id),e.source_id)
     where ${where.join(" and ")} order by e.space_id, e.id limit ?`, ...params, MAX_ENTRIES)
-    .map(r => ({ originalId: r.original_id, entryId: r.id, spaceId: r.space_id }));
+    .filter(r => !json<{ perReader?: unknown }>(r.meta, {}).perReader)
+    .map(r => ({ originalId: r.original_id, entryId: r.id, spaceId: r.space_id, originalSpaceId: r.original_space }));
 }
