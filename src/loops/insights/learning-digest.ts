@@ -1,5 +1,6 @@
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
 import { normalizeFilters } from "./insights.ts";
+import { appendDigestParts } from "./slots.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notifyHost } from "../../kernel/asks/notify.ts";
@@ -35,7 +36,8 @@ export type LearningDigest = { title: string; body: string; counts: Record<strin
 
 export function learningDigest(app: App, since: string, until = now()): LearningDigest {
   const between = [since, until] as const;
-  const sections: string[] = [];
+  const builtin: { id: string; text: string }[] = [];
+  const add = (id: string, text: string) => builtin.push({ id, text });
   const counts: Record<string, number> = {};
 
   // The sweep: answers read again a day later, and earlier tasks read for nominations.
@@ -73,7 +75,7 @@ export function learningDigest(app: App, since: string, until = now()): Learning
       return `- ${KIND_LABELS[r.kind]}：${line(r.conclusion)}${out ? ` → [${line(out.replace(/^(page|mem|src|skill):/, ""), 40)}](${resultLink(out)})` : ""}`;
     });
     if (data) shown.push(`- 数据口径写成或并入 ${data} 条，[看全部](#/insights?tab=omem)`);
-    sections.push(`**回扫学到的**：${head}。${shown.length ? `\n${shown.join("\n")}${more(listed.length, Math.min(listed.length, SHOW), "#/insights?tab=omem")}` : ""}`);
+    add("sweep", `**回扫学到的**：${head}。${shown.length ? `\n${shown.join("\n")}${more(listed.length, Math.min(listed.length, SHOW), "#/insights?tab=omem")}` : ""}`);
   }
 
   // Skills, rules, profiles, roles, watches: each change has its notice and can be taken back on 进化.
@@ -86,7 +88,7 @@ export function learningDigest(app: App, since: string, until = now()): Learning
       const effect = s.notes?.at(-1)?.effect;
       return `- [${line(s.title ?? s.name ?? "改动", 40)}](#/ui/${c.id})${effect ? `：${line(effect, 80)}` : ""}${s.undone ? "（已撤回）" : ""}`;
     });
-    sections.push(`**技能、规则和档案改了 ${changes.length} 处**（7 天内可以在进化页撤回）：\n${shown.join("\n")}${more(changes.length, shown.length, "#/evolution")}`);
+    add("changes", `**技能、规则和档案改了 ${changes.length} 处**（7 天内可以在进化页撤回）：\n${shown.join("\n")}${more(changes.length, shown.length, "#/evolution")}`);
   }
 
   // Memories the agents wrote, and the ones they replaced or took back.
@@ -102,7 +104,7 @@ export function learningDigest(app: App, since: string, until = now()): Learning
     // Experience outside the personal space: what the next investigation in that area starts from.
     const lessons = memories.filter((m) => m.kind === "experience" && !m.space_id.startsWith("personal")).slice(0, 3)
       .map((m) => `- ${m.space_id}：${line(m.subject || m.content, 80)}`);
-    sections.push(`**记忆**：新写 ${memories.length} 条${byKind.size ? `（${[...byKind].map(([k, n]) => `${kindName[k] ?? k} ${n}`).join("、")}）` : ""}${replaced.superseded ? `，${replaced.superseded} 条被新版本替换（合并重复或更正）` : ""}${replaced.retracted ? `，撤回 ${replaced.retracted} 条` : ""}。${lessons.length ? `\n${lessons.join("\n")}` : ""}`);
+    add("memories", `**记忆**：新写 ${memories.length} 条${byKind.size ? `（${[...byKind].map(([k, n]) => `${kindName[k] ?? k} ${n}`).join("、")}）` : ""}${replaced.superseded ? `，${replaced.superseded} 条被新版本替换（合并重复或更正）` : ""}${replaced.retracted ? `，撤回 ${replaced.retracted} 条` : ""}。${lessons.length ? `\n${lessons.join("\n")}` : ""}`);
   }
 
   // Wiki pages the agents wrote: new ones by name, rewrites counted.
@@ -114,14 +116,14 @@ export function learningDigest(app: App, since: string, until = now()): Learning
   if (pages.length) {
     const fresh = pages.filter((p) => p.first);
     const shown = fresh.slice(0, 4).map((p) => `- [${line(p.title ?? p.slug, 50)}](#/wiki/${encodeURIComponent(p.space_id)}/${enc(p.slug)})`);
-    sections.push(`**Wiki**：新写 ${fresh.length} 页，改了 ${pages.length - fresh.length} 页。${shown.length ? `\n${shown.join("\n")}${more(fresh.length, shown.length, "#/wiki")}` : ""}`);
+    add("wiki", `**Wiki**：新写 ${fresh.length} 页，改了 ${pages.length - fresh.length} 页。${shown.length ? `\n${shown.join("\n")}${more(fresh.length, shown.length, "#/wiki")}` : ""}`);
   }
 
   // Cases for the evaluation set.
   const cases = one<{ mine: number; picked: number }>(app.db,
     "select coalesce(sum(added_by = 'owner'), 0) mine, coalesce(sum(added_by = 'assistant'), 0) picked from eval_cases where created_at >= ? and created_at < ? and status != 'deleted'", ...between)!;
   counts.cases = cases.mine + cases.picked;
-  if (counts.cases) sections.push(`**评测集**：新收 ${counts.cases} 道题${cases.picked ? `（助手挑的 ${cases.picked} 道，没有参考答案的可以在[评测集](#/evolution?tab=evals)里补）` : ""}。`);
+  if (counts.cases) add("cases", `**评测集**：新收 ${counts.cases} 道题${cases.picked ? `（助手挑的 ${cases.picked} 道，没有参考答案的可以在[评测集](#/evolution?tab=evals)里补）` : ""}。`);
 
   // Calendar yesterday in the configured timezone, independent of when the previous digest ran.
   const today = localStamp(until, app.config.timezone).slice(0, 10);
@@ -138,7 +140,7 @@ export function learningDigest(app: App, since: string, until = now()): Learning
     counts.missAsksAdded = checked.asks;
     counts.missNominated = checked.nominated;
     counts.knowledgeGaps = checked.gaps;
-    sections.push(`昨天（${yesterday}）核查没搜到的线索 ${checked.n} 条，补问法 ${checked.asks} 条、提名 ${checked.nominated} 条、确认缺 ${checked.gaps} 条。`);
+    add("miss-leads", `昨天（${yesterday}）核查没搜到的线索 ${checked.n} 条，补问法 ${checked.asks} 条、提名 ${checked.nominated} 条、确认缺 ${checked.gaps} 条。`);
   }
   const retrieval: string[] = [];
   if (misses.searches) {
@@ -150,8 +152,9 @@ export function learningDigest(app: App, since: string, until = now()): Learning
     counts.neverFoundPages = funnel.byKind.page.neverFound;
     retrieval.push(`写成超过14天、自启用记录后从没被搜到过的页面 ${counts.neverFoundPages} 页`);
   }
-  if (retrieval.length) sections.push(`**知识检索**\n\n${retrieval.map(text => `- ${text}。`).join("\n")}\n[看数据](#/insights?tab=omem)`);
+  if (retrieval.length) add("retrieval", `**知识检索**\n\n${retrieval.map(text => `- ${text}。`).join("\n")}\n[看数据](#/insights?tab=omem)`);
 
+  const sections = appendDigestParts(app, since, until, builtin, counts);
   if (!sections.length) return null;
   // What only the owner can settle, whenever it came.
   const waiting = one<{ n: number }>(app.db, "select count(*) n from distill_nominations where status = 'owner'")?.n ?? 0;

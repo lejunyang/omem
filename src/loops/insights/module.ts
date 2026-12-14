@@ -3,6 +3,7 @@ import { consumers } from "./consumers.ts";
 import { data } from "./module/data.ts";
 import { http } from "./module/http.ts";
 import { hooks } from "./module/hooks.ts";
+export { INSIGHT_SECTION_IDS, LEARNING_DIGEST_PART_IDS } from "./slots.ts";
 
 export const insightsModule: ModuleManifest = {
   id: "insights",

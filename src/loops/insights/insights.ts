@@ -1,5 +1,5 @@
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
-import type { z } from "zod";
+import { insightBuilders, insightCacheKey, type NormalFilters as Normal, type RunRow } from "./slots.ts";
 import { insightFilters, type Filters } from "./filters.ts";
 export { insightFilters, type Filters } from "./filters.ts";
 import type { App } from "../../core/app.ts";
@@ -16,13 +16,6 @@ import { askerOf, CLEAR_LABELS, replyOutcomes, USEFUL_LABELS } from "../chat/rep
 import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import type { Breakdown, Metric, RecordRef, Section, Report } from "./types.ts";
 
-type Normal = z.output<typeof insightFilters> & { from: string; to: string; start: string; end: string; days: number };
-type RunRow = {
-  id: string; created_at: string; kind: string; status: string; space_id: string | null; user_id: string | null; trigger_by: string | null;
-  profile_id: string | null; ai: string | null; started_at: string | null; finished_at: string | null; roles: string | null;
-  spec: string | null; via: string | null; place: string | null; bot: string | null; root: string | null; applied: string | null; discarded: string | null;
-  verdict: string | null; triage: string | null; handled: string | null; joined: string | null; quiet: number; waited: number | null;
-};
 // Each expression below is also in runs_insights. SQLite reads its value from the index, never the JSON blobs.
 export const RUN_COLUMNS = `id, created_at, kind, status, space_id, user_id, trigger_by, profile_id, ai, started_at, finished_at, roles, quiet,
  json_extract(input, '$.spec') spec, json_extract(trigger, '$.via') via, json_extract(trigger, '$.where') place,
@@ -611,12 +604,12 @@ const judgesText = (s: Section) => s.judges?.length ? `由 ${s.judges.join("、"
 function compute(app: App, viewer: string, input: Filters): Cached {
   const f = normalizeFilters(app, input);
   // Permission state is part of the key: revoked access cannot reuse an older answer.
-  const key = JSON.stringify([viewer, f, accessibleSpaces(app, viewer), runReadableSpaces(app, viewer)]);
+  const key = JSON.stringify([viewer, f, accessibleSpaces(app, viewer), runReadableSpaces(app, viewer), insightCacheKey()]);
   let entries = cache.get(app); if (!entries) { entries = new Map(); cache.set(app, entries); }
   const hit = entries.get(key); if (hit && Date.now() - hit.at < 180_000) return hit;
   const c = context(app, viewer, f);
   const prev = f.compare ? context(app, viewer, normalizeFilters(app, { ...input, from: dayAdd(f.from, -f.days), to: dayAdd(f.from, -1), compare: false })) : null;
-  const sections = builders.map(build => {
+  const sections = insightBuilders(builders, metric, refs).map(build => {
     try {
       const s = build(c);
       if (prev) {
@@ -634,7 +627,7 @@ function compute(app: App, viewer: string, input: Filters): Cached {
       // No SQL, paths or stored material in public errors.
       return { ...section(build.name.replace("Section", ""), ({ usageSection: "用量与覆盖", coverageSection: "用在哪", shieldSection: "替本人挡了多少", othersSection: "给别人带来什么", qualitySection: "质量", deliverySection: "交付", flowsSection: "流程", studySection: "研究", knowledgeSection: "知识", costSection: "成本" } as Record<string, string>)[build.name], "这部分暂时无法读取。"), error: "这部分暂时无法读取，请稍后重试。" };
     }
-  }).filter(s => !s.empty || s.id !== "study" && (s.id !== "flows" || s.notes.length > 0));
+  }).filter(s => s.off || !s.empty || s.id !== "study" && (s.id !== "flows" || s.notes.length > 0));
   const unique = (xs: (string | null | undefined)[]) => [...new Set(xs.filter((s): s is string => !!s))].sort();
   const result: Cached = { at: Date.now(), records: c.records, runs: new Map(c.runs.map(r => [r.id, r])), visible: c.visible, f, report: { from: f.from, to: f.to, timezone: app.config.timezone, owner: viewer === OWNER, scenes, sceneTable, generatedAt: new Date().toISOString(), sections,
     options: { spaces: unique(c.runs.map(r => r.space_id)), people: unique(c.runs.map(r => r.trigger_by)), peopleNames: Object.fromEntries(unique(c.runs.map(r => r.trigger_by)).map(k => [k, personName(app, k)])), profiles: unique(c.runs.flatMap(r => [r.spec, ...(r.roles ?? "").split("|")])), models: unique(c.runs.map(r => parseAi(r.ai).model)), bots: unique(c.runs.map(r => r.bot)), chats: unique(c.runs.map(r => r.place)) } } };

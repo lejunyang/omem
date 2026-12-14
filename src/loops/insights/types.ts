@@ -6,7 +6,7 @@ export type Metric = { key: string; label: string; value: number | null; previou
   cell?: { table: string; row: string; col: string } };
 export type Chart = { title: string; kind: "area" | "line" | "hbar"; labels: string[]; series: { name: string; values: number[] }[]; stack?: boolean; unit?: string; points?: Metric[] };
 export type Section = {
-  id: string; title: string; description: string; empty?: string; error?: string; metrics: Metric[]; charts: Chart[]; notes: string[];
+  id: string; title: string; description: string; empty?: string; error?: string; off?: string; metrics: Metric[]; charts: Chart[]; notes: string[];
   /** The models that swept this period's answers (most answers first): reply outcomes of two periods compare only under the same ones. */
   judges?: string[];
 };
