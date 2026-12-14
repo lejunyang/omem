@@ -9,6 +9,7 @@ import { chatSpace } from "../lark-personal.ts";
 import * as lark from "@larksuiteoapi/node-sdk";
 import { scheduleIngest } from "../../../../kernel/agent/jobs.ts";
 import { isFollowOptOut, retryChannelReply } from "../../../../kernel/agent/session/inbox.ts";
+import { chatSettings } from "../../../../kernel/agent/session/threads.ts";
 import { addRunEvent, getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { one, run } from "../../../../core/db.ts";
@@ -30,7 +31,7 @@ import { handleCardAction } from "./lark-actions.ts";
 import { larkBotInfo, larkOwnerOpenId, onLarkSent, openLarkTopic, postedByOmem, reactLark, sendLark, setLarkBotClient, unreactLark } from "../messages/lark-send.ts";
 import {
   bindAnswerer, botChannel, botRoster, chatContext, contextLines, keepsRecords, larkUser, learnPeerIds, personSpoke, registerRelay, relayMentions, renderBotMentions,
-  rosterNote, topicIsolated, type BotRef,
+  rosterNote, topicIsolated, topicKeepsToItself, type BotRef,
 } from "./lark-bots.ts";
 import { chatRecordSpace, readChatHistory } from "./lark-bot-history.ts";
 import { larkAppSecret } from "../lark-setup.ts";
@@ -211,9 +212,9 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const sourceId = lastCapture.get(m.messageId);
     lastCapture.delete(m.messageId);
     // Captured by the main bot (or the owner's lark-cli), not by this one.
-    if (!sourceId) return chatContext(app, m.chatId, m.topicId);
+    if (!sourceId) return chatContext(app, m.chatId, m.topicId, channel);
     const lines = sourceText(app, sourceId).split("\n").filter(Boolean).filter((l) => !l.endsWith(`(${m.messageId})`)); // not the mention itself
-    return contextLines(lines, m.topicId, topicIsolated(app, m.chatId, m.topicId)).join("\n");
+    return contextLines(lines, m.topicId, topicKeepsToItself(app, m.chatId, m.topicId, channel)).join("\n");
   };
   /** Read the topic's messages once when only the mention itself is on record. */
   const filledTopics = new Set<string>();
@@ -490,7 +491,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     let answered = false;
     let delivered = false;
     let replyMessageId = m.messageId;
-    let replyInThread = !!m.topicId;
+    // /mode 话题: an answer to a message in the chat itself opens a topic from it (a command's receipt stays in the chat).
+    let replyInThread = !!m.topicId || (!text.trimStart().startsWith("/") && chatSettings(app, channel, m.chatId).reply === "topic");
     try {
       const answer = await answerFromChannel(
         app,

@@ -1,0 +1,85 @@
+import type { App } from "../../../core/app.ts";
+import { one } from "../../../core/db.ts";
+import { chatContextOf, chatSettings, findThread, setChatSettings, type ChatContext, type Thread } from "../../../kernel/agent/session/threads.ts";
+import { chatKey, refuse, type Command } from "./types.ts";
+
+const CONTEXT_WORDS: Record<string, ChatContext> = {
+  群共用: "chat", chat: "chat",
+  按话题: "topic", topic: "topic", 默认: "topic",
+  话题独立: "isolated", isolated: "isolated",
+};
+export const CONTEXT_LABEL: Record<ChatContext, string> = {
+  chat: "群共用：群里和各个话题共用一个会话",
+  topic: "按话题（默认）：每个话题一个会话，仍带上群里最近的消息",
+  isolated: "话题独立：每个话题一个会话，只看话题里的消息",
+};
+const REPLY_WORDS: Record<string, "flat" | "topic"> = { 平铺: "flat", flat: "flat", 默认: "flat", 话题: "topic", topic: "topic" };
+export const REPLY_LABEL = { flat: "平铺（默认）：在群里引用原消息回复", topic: "话题：以原消息为根开话题，回复在话题里" } as const;
+
+/** Feishu's topic groups (chat_mode topic): every message is a topic, so every answer is in one. */
+const topicGroup = (app: App, chatId: string) => !!one(app.db, "select 1 from lark_cursors where chat_id = ? and chat_mode = 'topic'", chatId);
+
+/** What this turn of the conversation reads besides itself: the chat's recent lines, the topic's, or none. */
+function contextLine(t: Thread, ctx: ChatContext, group: boolean) {
+  if (!group) return "";
+  const inTopic = (t.key ?? "").includes("#");
+  if (t.settings.isolatedTopic) return "每轮带上：只有本会话自己的消息（/topic 开的独立话题）";
+  if (!inTopic) return ctx === "chat" ? "每轮带上：群里最近的消息（各话题里的也在内）" : "每轮带上：群里最近的消息";
+  return ctx === "isolated" ? "每轮带上：这个话题里的消息" : "每轮带上：这个话题里的消息，和群里最近的消息";
+}
+
+export const chatContextCommands: Record<string, Command> = {
+  context: {
+    chain: "sets",
+    usage: "/context [群共用|按话题|话题独立]",
+    help: "查看这里的上下文怎么分：话题和群共用一个会话、每个话题一个会话，或话题只看自己的消息",
+    run: ({ app, thread, args, inb }) => {
+      if (!thread.key) return refuse("网页会话没有群和话题之分。");
+      const chatId = chatKey(thread);
+      const v = args.trim();
+      if (v) {
+        const next = CONTEXT_WORDS[v];
+        if (!next) return refuse(`用法：/context 群共用、/context 按话题 或 /context 话题独立`);
+        // The default is stored as nothing; an older /mode value goes with the new choice.
+        setChatSettings(app, thread.channel, chatId, { context: next === "topic" ? undefined : next, mode: undefined });
+        return `已改为${CONTEXT_LABEL[next]}。下一条消息起生效。`;
+      }
+      const t = findThread(app, thread.id)!;
+      const cs = chatSettings(app, t.channel, chatId);
+      const ctx = chatContextOf(cs);
+      const idle = cs.idleHours ?? app.config.sessions.idleHours;
+      return [
+        `会话 ${t.id}「${t.title || "(无标题)"}」${(t.key ?? "").includes("#") ? " · 在话题里" : ""}`,
+        `规则：${CONTEXT_LABEL[ctx]}`,
+        contextLine(t, ctx, inb.isGroup ?? !!t.settings.group),
+        t.settings.links?.length ? `关联会话（/link）：${t.settings.links.join(", ")}` : "",
+        t.summary ? `摘要：${t.summary.length} 字（/summary 查看）` : "摘要：还没有",
+        `空闲换新会话：${idle ? `${idle} 小时（/idle 修改）` : "不自动换（/idle 修改）"}`,
+        `回复方式：${REPLY_LABEL[cs.reply ?? "flat"]}（/mode 修改）`,
+        "改规则：/context 群共用、/context 按话题 或 /context 话题独立",
+      ].filter(Boolean).join("\n");
+    },
+  },
+  mode: {
+    chain: "sets",
+    usage: "/mode [平铺|话题]",
+    help: "飞书里怎么回复：在群里引用原消息（平铺），还是以原消息开话题回复在话题里",
+    run: ({ app, thread, args }) => {
+      if (!thread.key || !thread.channel.startsWith("lark")) return refuse("只有飞书群聊和机器人私聊可以设置回复方式。");
+      const chatId = chatKey(thread);
+      const cs = chatSettings(app, thread.channel, chatId);
+      if (topicGroup(app, chatId)) return refuse("这是话题群：每条消息本身就是话题，回复总在话题里，不用设置。");
+      const v = args.trim();
+      if (!v) return `回复方式：${REPLY_LABEL[cs.reply ?? "flat"]}。用法：/mode 平铺 或 /mode 话题；上下文怎么分用 /context。`;
+      const next = REPLY_WORDS[v];
+      if (!next) {
+        const hint = v === "chat" ? "；话题和群共用会话改用 /context 群共用" : v === "isolated" ? "；话题只看自己的消息改用 /context 话题独立" : "";
+        return refuse(`用法：/mode 平铺 或 /mode 话题${hint}`);
+      }
+      setChatSettings(app, thread.channel, chatId, { reply: next === "flat" ? undefined : next });
+      return next === "topic"
+        ? "之后在这里直接发的消息，回复都开话题回在话题里；话题里接着说，上下文按 /context 的规则。命令的回执仍直接回。"
+        : "之后在这里直接发的消息，回复都在群里引用原消息；在话题里发的仍回在话题里。";
+    },
+  },
+};

@@ -6,7 +6,7 @@ import { deliverToThread, receive, registerThreadSender } from "../src/kernel/ag
 import { getRun, runEvents, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { releaseAll, releaseThreadSession } from "../src/kernel/agent/session/sessions.ts";
 import { saveAgentSpec, saveSkill, skillIndex } from "../src/kernel/agent/prompt/specs.ts";
-import { createThread, getThread, resolveThread, setChatSettings, threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
+import { chatSettings, createThread, getThread, resolveThread, setChatSettings, threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
 import { createUser, personalSpaceId } from "../src/core/users.ts";
 import { openLarkTopic, setLarkClient } from "../src/adapters/channels/lark/messages/lark-send.ts";
 import { one, run } from "../src/core/db.ts";
@@ -181,14 +181,14 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     }
   }, 60000);
 
-  it("separates topics, honours /mode, renews idle chats and passes group context", async () => {
+  it("separates topics, honours /context, renews idle chats and passes group context", async () => {
     const t1 = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", topicId: "omt_1", isGroup: true, text: "话题一", context: "[10:00 · 话题 omt_1] 小王: 接口改了" });
     const t2 = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", topicId: "omt_2", isGroup: true, text: "话题二" });
     expect(t1.thread.id).not.toBe(t2.thread.id);
     expect((await answer(t1.runId)).context).toBe(true);
     await answer(t2.runId);
 
-    const set = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", topicId: "omt_1", isGroup: true, text: "/mode chat" });
+    const set = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", topicId: "omt_1", isGroup: true, text: "/context 群共用" });
     expect(set.reply).toMatch(/共用一个会话/);
     const t3 = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", topicId: "omt_3", isGroup: true, text: "合并后" });
     const t4 = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_g", text: "群里直接说" });
@@ -203,6 +203,37 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     expect(later.thread.parentId).toBe(t4.thread.id);
     expect(getThread(app, t4.thread.id).status).toBe("archived");
     await answer(later.runId);
+  }, 60000);
+
+  it("/context shows and sets how topics share context; /mode sets where answers go", async () => {
+    const at = { userId: "owner", channel: "lark", chatId: "oc_ctx", isGroup: true } as const;
+    const shown = await receive(app, { ...at, text: "/context" });
+    expect(shown.reply).toMatch(/按话题（默认）/);
+    expect(shown.reply).toMatch(/回复方式：平铺/);
+    expect((await receive(app, { ...at, text: "/context 乱写" })).reply).toMatch(/用法/);
+    expect((await receive(app, { ...at, text: "/context 话题独立" })).reply).toMatch(/话题独立/);
+    expect(chatSettings(app, "lark", "oc_ctx").context).toBe("isolated");
+    // An isolated topic still has its own thread, like the default.
+    const a = await receive(app, { ...at, topicId: "omt_a", text: "/context" });
+    expect(a.thread.key).toBe("oc_ctx#omt_a");
+    expect(a.reply).toMatch(/每轮带上：这个话题里的消息$/m);
+    // The default is stored as nothing, and an older /mode value goes with it.
+    setChatSettings(app, "lark", "oc_ctx", { mode: "chat" });
+    await receive(app, { ...at, text: "/context 按话题" });
+    expect(chatSettings(app, "lark", "oc_ctx")).toEqual({});
+
+    expect((await receive(app, { ...at, text: "/mode" })).reply).toMatch(/平铺（默认）/);
+    expect((await receive(app, { ...at, text: "/mode chat" })).reply).toMatch(/\/context 群共用/);
+    expect((await receive(app, { ...at, text: "/mode 话题" })).reply).toMatch(/开话题/);
+    expect(chatSettings(app, "lark", "oc_ctx").reply).toBe("topic");
+    await receive(app, { ...at, text: "/mode 平铺" });
+    expect(chatSettings(app, "lark", "oc_ctx").reply).toBeUndefined();
+    // Feishu topic groups always answer in the topic: nothing to set.
+    run(app.db, "insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at) values(?,?,?,?,?,?)", "oc_tg", "话题群", "topic", 0, "[]", new Date().toISOString());
+    expect((await receive(app, { ...at, chatId: "oc_tg", topicId: "omt_t", text: "/mode 话题" })).reply).toMatch(/话题群/);
+    expect(chatSettings(app, "lark", "oc_tg").reply).toBeUndefined();
+    // Only Feishu chats have topics to answer in.
+    expect((await receive(app, { userId: "owner", text: "/mode 话题" })).reply).toMatch(/只有飞书/);
   }, 60000);
 
   it("puts memories close to the owner's new message in front of the agent, once per session", async () => {
@@ -310,7 +341,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
 
   it("keeps the last delivery topic even when the group shares one conversation", async () => {
     const address = { channel: "lark", chatId: "oc_shared", isGroup: true };
-    setChatSettings(app, "lark", address.chatId, { mode: "chat" });
+    setChatSettings(app, "lark", address.chatId, { context: "chat" });
     const outside = await receive(app, { userId: "owner", ...address, externalMessageId: "om_out", text: "/status" });
     const inside = await receive(app, { userId: "owner", ...address, topicId: "omt_follow", externalMessageId: "om_in", text: "/status" });
     expect(inside.thread.id).toBe(outside.thread.id);
@@ -326,7 +357,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     const old = await receive(app, { userId: "owner", channel: "lark", chatId, isGroup, text: "原来的任务" });
     const before = await answer(old.runId);
     updateThread(app, old.thread.id, { settings: { lark: { chats: [chatId], draft: true } } });
-    setChatSettings(app, "lark", chatId, { mode: "chat" });
+    setChatSettings(app, "lark", chatId, { context: "chat" });
     const replies: any[] = [];
     setLarkClient({ im: { message: { reply: async (args: any) => {
       replies.push(args);
@@ -378,7 +409,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     const web = await receive(app, { userId: "owner", channel: "web", text: "/topic 测试" });
     expect(web.reply).toContain("飞书");
     expect(web.runId).toBeNull();
-    // Even an ordinary topic merged into the main conversation by /mode chat must reject /topic.
+    // Even an ordinary topic merged into the main conversation (here by the /mode chat stored before /context) must reject /topic.
     setChatSettings(app, "lark", base.chatId, { mode: "chat" });
     const existingTopic = await receive(app, { userId: "owner", ...base, topicId: "omt_existing", text: "/topic", openTopic: async () => { throw new Error("不应调用"); } });
     expect(existingTopic.reply).toContain("已经在话题中");

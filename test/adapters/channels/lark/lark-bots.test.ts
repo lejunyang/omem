@@ -204,4 +204,26 @@ describe("several Feishu bots, the same abilities, each its own profile", async 
       setLarkBotClient("main", fakeClient("小助手", "ou_main", mainSent, mainChats), "ou_main", "小助手");
     }
   });
+
+  it("answers in a topic opened from the message when the chat is set to /mode 话题, and keeps command receipts in the chat", async () => {
+    const previous = app.config.agents.progress.thinking;
+    app.config.agents.progress.thinking = "off";
+    const delivery = { fail: false, patches: [] as string[], attempts: [] as any[] };
+    const sent: Sent[] = [];
+    setLarkBotClient("main", fakeClient("小助手", "ou_main", sent, mainChats, delivery), "ou_main", "小助手");
+    const at = [{ key: "@_user_1", name: "小助手", open_id: "ou_main" }];
+    try {
+      await send(main, event({ id: "om_mode_set", sender: "ou_owner", text: "@_user_1 /mode 话题", mentions: at }));
+      expect(delivery.attempts.at(-1)).toMatchObject({ path: { message_id: "om_mode_set" }, data: { reply_in_thread: false } });
+      await send(main, event({ id: "om_mode_ask", sender: "ou_owner", text: "@_user_1 核对项目 C", mentions: at }));
+      const answer = delivery.attempts.find((a) => a.path.message_id === "om_mode_ask");
+      expect(answer?.data.reply_in_thread).toBe(true);
+      await send(main, event({ id: "om_mode_back", sender: "ou_owner", text: "@_user_1 /mode 平铺", mentions: at }));
+      await send(main, event({ id: "om_mode_flat", sender: "ou_owner", text: "@_user_1 核对项目 D", mentions: at }));
+      expect(delivery.attempts.find((a) => a.path.message_id === "om_mode_flat")?.data.reply_in_thread).toBe(false);
+    } finally {
+      app.config.agents.progress.thinking = previous;
+      setLarkBotClient("main", fakeClient("小助手", "ou_main", mainSent, mainChats), "ou_main", "小助手");
+    }
+  });
 });

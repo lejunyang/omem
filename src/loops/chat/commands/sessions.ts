@@ -11,7 +11,7 @@ import type { Run } from "../../../kernel/agent/runs/read.ts";
 import { one } from "../../../core/db.ts";
 import { liveSessionInfo, maybeSummarize, releaseThreadSession } from "../../../kernel/agent/session/sessions.ts";
 import { personSessions } from "../../../kernel/agent/session/person-sessions.ts";
-import { archiveThread, canReadThread, chatSettings, createThread, describeThread, findThread, listThreads, reattachThread, resetAgentSession, setChatSettings, updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
+import { archiveThread, canReadThread, chatContextOf, chatSettings, createThread, describeThread, findThread, listThreads, reattachThread, resetAgentSession, setChatSettings, updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
 import { refuse, type Command, chatKey } from "./types.ts";
 
 /** /stop stops the whole lane; a front reply may stop only the turn it was asked about. */
@@ -88,7 +88,7 @@ export const sessionCommands: Record<string, Command> = {
         `空间：${turnSpaceFor(app, userId, t.spaceId)} · 回答者：${t.settings.spec ? `Agent 档案 ${t.settings.spec}` : "助理"}${t.settings.profile ? ` · 后端 ${t.settings.profile}` : ""}${t.settings.model || t.settings.effort ? ` · 本会话模型 ${t.settings.model ?? "默认"}/${t.settings.effort ?? "默认"}` : ""}`,
         `Agent 会话：${liveInfo ? `在线（${liveInfo.agent}，空闲 ${liveInfo.idleSeconds} 秒）` : t.agentSession ? `可恢复（${profileId ?? ""}${actor ? " / " + actor : ""}）` : "无（下一条消息新建）"} · 已进行 ${t.agentTurns} 轮${people.length > 1 ? `（会话里 ${people.length} 人各有自己的 Agent 会话）` : ""}`,
         lane.length ? `进行中：${lane.map((r) => `${r.id} ${r.status === "running" ? "运行中" : "排队"}「${truncate(r.title, 30)}」`).join("；")}` : "没有进行中的任务",
-        t.key ? `群设置：${cs.mode === "topic" ? "每个话题独立会话" : cs.mode === "chat" ? "整个群一个会话" : "默认（有话题时按话题）"}${cs.spaceId && can(app, userId, "space.read", cs.spaceId) ? ` · 空间 ${cs.spaceId}` : ""}` : "",
+        t.key ? `群设置：上下文${{ chat: "群共用", topic: "按话题", isolated: "话题独立" }[chatContextOf(cs)]}（/context）${cs.reply === "topic" ? " · 回复开话题（/mode）" : ""}${cs.spaceId && can(app, userId, "space.read", cs.spaceId) ? ` · 空间 ${cs.spaceId}` : ""}` : "",
         t.parentId && visible(t.parentId) ? `上一段会话：${t.parentId}` : "",
         links?.length ? `关联会话：${links.join(", ")}` : "",
         t.summary ? `摘要：${truncate(t.summary.replace(/\s+/g, " "), 200)}` : "",

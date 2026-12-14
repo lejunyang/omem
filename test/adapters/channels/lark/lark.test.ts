@@ -465,6 +465,11 @@ describe("feishu capture policies by kind of chat", () => {
     setChatSpace(app, "oc_passive", "team");
     list = Object.fromEntries(capturedChats(app).map((c) => [c.chatId, c]));
     expect([list.oc_notify.spaceId, list.oc_passive.spaceId]).toEqual(["team", "team"]);
+    // The bot's own settings for a chat (/context, /mode, /idle) ride along; its space is the row's space.
+    expect(list.oc_notify.answering).toBeNull();
+    runSql(app.db, "insert into chat_settings(channel,chat_id,settings) values('lark','oc_mine','{\"mode\":\"chat\",\"reply\":\"topic\",\"idleHours\":0}')");
+    runSql(app.db, "insert into chat_settings(channel,chat_id,settings) values('lark:other','oc_mine','{\"context\":\"isolated\"}')");
+    expect(Object.fromEntries(capturedChats(app).map((c) => [c.chatId, c])).oc_mine.answering).toEqual({ context: "chat", reply: "topic", idleHours: 0 });
     expect(getSubscriptions(app).find((s) => s.chatId === "oc_notify")).toEqual({ chatId: "oc_notify", name: "工单助手", spaceId: "team" });
     setSubscribed(app, { chatId: "oc_later", name: "还没读的群" }, false);
     expect(capturedChats(app).some((c) => c.chatId === "oc_later")).toBe(false);

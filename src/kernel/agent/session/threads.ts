@@ -156,9 +156,15 @@ export function backgroundThreads(app: App, t: Thread, userId: string | null) {
   return { parent, links };
 }
 
+/** How a chat's topics share context (/context): one thread for the chat, one per topic, or one per topic without the chat's lines. */
+export type ChatContext = "chat" | "topic" | "isolated";
 export type ChatSettings = {
-  /** chat: the whole chat is one thread. topic: each topic/thread is its own. */
+  /** /context. Left out: one thread per topic (topic). */
+  context?: ChatContext;
+  /** Before /context existed, /mode stored the same choice here; read through chatContextOf. */
   mode?: "chat" | "topic";
+  /** /mode: where answers to messages in the chat itself go. flat (default): quoted in the chat; topic: in a topic opened from the message. */
+  reply?: "flat" | "topic";
   spaceId?: string;
   /** Hours of silence after which a chat-mode thread starts afresh (remembering the old one). */
   idleHours?: number;
@@ -217,6 +223,10 @@ export type WatchDecision = {
 export function chatSettings(app: App, channel: string, chatId: string): ChatSettings {
   return json(one<{ settings: string }>(app.db, "select settings from chat_settings where channel = ? and chat_id = ?", channel, chatId)?.settings ?? "{}", {});
 }
+/** The chat's /context choice, the default included (an older /mode chat counts). */
+export function chatContextOf(cs: ChatSettings): ChatContext {
+  return cs.context ?? (cs.mode === "chat" ? "chat" : "topic");
+}
 export function setChatSettings(app: App, channel: string, chatId: string, patch: ChatSettings) {
   const next = { ...chatSettings(app, channel, chatId), ...patch };
   for (const [k, v] of Object.entries(next)) if (v === undefined || v === null || v === "") delete (next as Record<string, unknown>)[k];
@@ -271,8 +281,7 @@ export function resolveThread(app: App, addr: ThreadAddress): { thread: Thread; 
       order by updated_at desc limit 1`, addr.channel, `${addr.chatId}#${addr.topicId}`);
     if (own) return { thread: toThread(own), started: null };
   }
-  const mode = cs.mode ?? (addr.topicId ? "topic" : "chat");
-  const key = mode === "topic" && addr.topicId ? `${addr.chatId}#${addr.topicId}` : addr.chatId;
+  const key = chatContextOf(cs) !== "chat" && addr.topicId ? `${addr.chatId}#${addr.topicId}` : addr.chatId;
   // An isolated work topic waiting for its first reply has the chat's delivery key, but does not own the chat.
   const chatOnly = key === addr.chatId ? " and json_extract(settings, '$.isolatedTopic') is not 1" : "";
   const row = one<Row>(app.db, `select * from conversations where channel = ? and external_id = ? and status = 'active'${chatOnly} order by updated_at desc limit 1`, addr.channel, key);
