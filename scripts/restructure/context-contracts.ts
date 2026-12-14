@@ -124,21 +124,64 @@ export function sqlAccesses(sql: string): { direction: Direction; table: string 
 /** 小写、去掉别名前缀和运算符两侧空白，让 `s.kind = 'chat'` 和 `kind='chat'` 写法一致。 */
 const normalizeSql = (text: string) => text.toLowerCase().replace(/\b[a-z_]\w*\.(?=[a-z_])/g, "").replace(/\s*(=|<>|!=|>=|<=|\(|\)|,)\s*/g, "$1").replace(/\s+/g, " ").trim();
 const likeRegex = (pattern: string) => new RegExp("^" + pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".") + "$");
+/** 匹配的右括号；没有时到结尾。open 为 -1 时是整段。 */
+function closing(masked: string, open: number): number {
+  for (let i = open + 1, depth = 1; i < masked.length; i++) {
+    if (masked[i] === "(") depth++;
+    else if (masked[i] === ")" && !--depth) return i;
+  }
+  return masked.length;
+}
+/** 只留这一层的字符，里层括号的内容换成空格。 */
+function sameLevel(masked: string, start: number, end: number): string {
+  let depth = 0, out = "";
+  for (let i = start; i < end; i++) {
+    if (masked[i] === ")") depth--;
+    out += depth > 0 ? " " : masked[i];
+    if (masked[i] === "(") depth++;
+  }
+  return out;
+}
 /**
- * 子类的 where：每一项是一种取法（项之间“或”），一项里用 and 连接的条件都要在 SQL 里出现。
+ * 规整后 SQL 里 index 处的条件是不是正向限制：在最外层的 where 里，一路只用 and 连着，
+ * 不在 not、or、union、子查询或函数参数里。算不准的都当不是，父种类留着。
+ */
+function restricts(masked: string, index: number): boolean {
+  const stack: number[] = [];
+  for (let i = 0; i < index; i++) {
+    if (masked[i] === "(") stack.push(i);
+    else if (masked[i] === ")") stack.pop();
+  }
+  for (const open of [-1, ...stack]) {
+    if (/\b(?:or|union|except|intersect)\b/.test(sameLevel(masked, open + 1, closing(masked, open)))) return false;
+    if (open < 0) continue;
+    if (/^(?:select|with|values)\b/.test(masked.slice(open + 1))) return false;
+    // 括号前是 not、exists、in 或函数名的，都不是单纯的分组。
+    const before = /([a-z_]\w*)\s*$/.exec(masked.slice(0, open))?.[1];
+    if (before && before !== "and" && before !== "where") return false;
+  }
+  if (/\bnot\s*$/.test(masked.slice(0, index))) return false;
+  const clauses = [...sameLevel(masked, 0, stack[0] ?? index).matchAll(/\b(where|select|from|join|on|set|group|order|having|limit|values|returning|case|when|then|else|end)\b/g)];
+  return clauses.at(-1)?.[1] === "where";
+}
+/**
+ * 子类的 where：每一项是一种取法（项之间“或”），一项里用 and 连接的条件都要在 SQL 里作为正向限制出现（见 restricts）。
  * `列 = '值'` 认 SQL 里同列的 `=` / `in (…)`；`列 like '模式'` 另外认同列的 like 和范围下界（`>=`）落在模式里。
  * 别的写法按规整后的原文找。
  */
 export function whereMatches(sql: string, where: readonly string[]): boolean {
-  const text = normalizeSql(sql);
+  const text = normalizeSql(sql), masked = text.replace(/'(?:''|[^'])*'/g, m => "'" + "_".repeat(m.length - 2) + "'");
   const condition = (raw: string) => {
     const cond = normalizeSql(raw), parsed = /^([a-z_]\w*)(=| like )'((?:''|[^'])*)'$/.exec(cond);
-    if (!parsed) return text.includes(cond);
+    if (!parsed) {
+      for (let at = text.indexOf(cond); at >= 0; at = text.indexOf(cond, at + 1)) if (restricts(masked, at)) return true;
+      return false;
+    }
     const [, column, op, value] = parsed, like = op === " like ";
     const accepts = (candidate: string) => like ? likeRegex(value).test(candidate) : candidate === value;
     const scalar = new RegExp(`\\b${column}(=| like |>=)'((?:''|[^'])*)'`, "g"), list = new RegExp(`\\b${column} in\\(([^)]*)\\)`, "g");
-    for (const m of text.matchAll(scalar)) if ((like || m[1] === "=") && accepts(m[2])) return true;
-    for (const m of text.matchAll(list)) if ([...m[1].matchAll(/'((?:''|[^'])*)'/g)].some(v => accepts(v[1]))) return true;
+    for (const m of text.matchAll(scalar)) if ((like || m[1] === "=") && accepts(m[2]) && restricts(masked, m.index)) return true;
+    for (const m of text.matchAll(list)) if ([...m[1].matchAll(/'((?:''|[^'])*)'/g)].some(v => accepts(v[1])) && restricts(masked, m.index)) return true;
     return false;
   };
   return where.some(alternative => alternative.split(/\s+and\s+/i).every(condition));

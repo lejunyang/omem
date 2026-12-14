@@ -68,6 +68,31 @@ describe("子类按 where 判定", () => {
     expect(whereMatches("select 1 from items where chat_kind = 'line'", ["kind = 'line'"])).toBe(false);
     expect(whereMatches("select 1 from items where kind like 'line%'", ["kind = 'line'"])).toBe(false);
   });
+
+  it("whereMatches：只认最外层 where 里用 and 连着的正向条件，not、or、子查询、case、set 里的不算", () => {
+    const line = ["kind = 'line'"];
+    expect(whereMatches("select 1 from items i where i.status = 'open' and (i.kind = 'line' and i.done = 0)", line)).toBe(true);
+    expect(whereMatches("select 1 from items where not (kind = 'line' and done = 0)", line)).toBe(false);
+    expect(whereMatches("select 1 from items where not kind = 'line'", line)).toBe(false);
+    expect(whereMatches("select 1 from items where status = 'open' and (kind = 'line' or phase is not null)", line)).toBe(false);
+    expect(whereMatches("select 1 from items where kind = 'line' or phase is not null", line)).toBe(false);
+    expect(whereMatches("select 1 from item_events where item_id in (select id from items where kind = 'line')", line)).toBe(false);
+    expect(whereMatches("select case when kind = 'line' then 1 end from items", line)).toBe(false);
+    expect(whereMatches("update items set kind = 'line' where id = ?", line)).toBe(false);
+    expect(whereMatches("select 1 from items where kind = 'line' union all select 1 from items", line)).toBe(false);
+    expect(whereMatches("select 1 from items where title = 'a or (b)' and kind = 'line'", line)).toBe(true);
+  });
+
+  it("档案建议过期的真实 SQL：not 里的 kind = 'skill' 不会让父种类 agents 消失，正向的 kind = 'share' 仍只算技能", () => {
+    const input = loop("proposal-expiry");
+    input.kinds = [kind("agents", ["profile_proposals"]), kind("skills", [], { storage: { subsetOf: [{ kind: "agents", tables: ["profile_proposals"], where: ["kind = 'skill'", "kind = 'share'"] }] } })];
+    input.consumers = [consumer("demo", "src/loops/demo", ["agents", "skills"], ["agents", "skills"])];
+    const report = collectContracts(input);
+    expect(report.accesses.filter(a => a.detail.includes("profile_proposals")).map(a => [a.line, a.direction, a.kinds.join(","), !!a.undetermined])).toEqual([
+      [5, "write", "agents", true], [6, "read", "skills", false], [7, "read", "agents", true],
+    ]);
+    expect(report.subsetUndetermined.map(e => e.line)).toEqual([5, 7]);
+  });
 });
 
 describe("宿主通用表", () => {
