@@ -42,8 +42,14 @@ export function doubaoCommands(program: Command, open: () => App) {
     .description("经豆包以本人身份给自己发一条测试私聊，再读私聊核对（只给自己发；“有人找你”和 /ai 选“经豆包发送”前先试）")
     .action(async () => {
       const app = open();
-      const { doubaoSelfTest } = await import("../doubao-send.ts");
-      const r = await doubaoSelfTest(app);
+      const { doubaoSender } = await import("../send-points.ts");
+      const sender = doubaoSender();
+      if (!sender) {
+        console.log("经豆包发送需要飞书模块：飞书模块关着（设置 modules.disabled 里有 lark），没法试发");
+        process.exitCode = 1;
+        return;
+      }
+      const r = await sender.selfTest(app);
       console.log(`${r.ok ? "✓" : "✗"} ${r.line}`);
       if (r.raw) console.log(`豆包的回答：${r.raw}`);
       console.log(`豆包会话 ${r.sessionId ?? "（没有建起来）"}${r.sessionId ? "：已删除，或记进待清理（失败会稍后重试）" : ""}`);
