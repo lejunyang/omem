@@ -2,6 +2,10 @@ import type { Db } from "../../../core/db.ts";
 import { all } from "../../../core/db.ts";
 import { levelSql } from "../../sources/intake/attention.ts";
 import type { TextKind, TextQuery, TextData, TextMatch, TextOwner } from "../text-index.ts";
+import { textScope } from "../text-scope.ts";
+
+/** A set of ids read from one JSON array parameter (source ids, ids left out, the originals a share entry opens). */
+const ID_SET = "(select value from json_array_elements_text(cast(? as json)) as ids(value))";
 
 export const postgresTextDefinitions = {
   chunk: { main: "chunks", alias: "c", weight: 4 },
@@ -42,13 +46,15 @@ export function postgresTextOwners(db: Db, table: string, kind: TextKind, after:
 
 }
 
-/** All PostgreSQL rankings filter before LIMIT and return the same business payload. */
+/** Nothing can match: no terms, or no space and no original a share entry opens. */
+export const postgresTextEmpty = (kind: TextKind, args: TextQuery) => !args.terms.length || !textScope(kind, postgresTextDefinitions[kind].alias, args, ID_SET);
+
+/** All PostgreSQL rankings filter before LIMIT and return the same business payload. Call after `postgresTextEmpty`. */
 export function postgresTextRead(kind: TextKind, args: TextQuery) {
   const d = postgresTextDefinitions[kind], v = args.visibility ?? {}, a = d.alias;
-  const params: (string | number)[] = [];
-  let scope = "";
-  if (args.spaces?.length) { scope = ` and ${a}.space_id in (${args.spaces.map(() => "?").join(",")})`; params.push(...args.spaces); }
-  else if (v.excludeSpaces?.length) { scope = ` and ${a}.space_id not in (${v.excludeSpaces.map(() => "?").join(",")})`; params.push(...v.excludeSpaces); }
+  const space = textScope(kind, a, args, ID_SET) ?? { sql: " and 1=0", params: [] };
+  const params: (string | number)[] = [...space.params];
+  const scope = space.sql;
   let filter = "";
   let columns: string;
   let join: string;
@@ -56,7 +62,7 @@ export function postgresTextRead(kind: TextKind, args: TextQuery) {
     columns = `c.id,c.space_id,c.title,c.path,c.source_id,s.uri,s.kind,s.title stitle,c.line_start,c.line_end,c.text,${levelSql()} attention,s.hash`;
     join = "join chunks c on c.id = f.id join sources s on s.id = c.source_id";
     if (v.sourceKinds?.length) { filter += ` and s.kind in (${v.sourceKinds.map(() => "?").join(",")})`; params.push(...v.sourceKinds); }
-    if (v.sourceIds) { filter += " and c.source_id in (select value from json_array_elements_text(cast(? as json)) as ids(value))"; params.push(JSON.stringify(v.sourceIds)); }
+    if (v.sourceIds) { filter += ` and c.source_id in ${ID_SET}`; params.push(JSON.stringify(v.sourceIds)); }
     filter += ` and s.deleted_at is null ${v.includeIgnored ? "" : `and coalesce(${levelSql()}, '') != 'ignore'`}`;
   } else {
     join = `join ${d.main} ${a} on ${a}.id = f.id`;
@@ -72,7 +78,7 @@ export function postgresTextRead(kind: TextKind, args: TextQuery) {
       if (v.ignoreRunId !== undefined) { filter += " and coalesce(m.run_id, '') != ?"; params.push(v.ignoreRunId); }
     }
     if (kind === "page" && v.asOf) { filter += " and p.updated_at <= ?"; params.push(v.asOf); }
-    if (v.excludeIds) { filter += ` and ${a}.id not in (select value from json_array_elements_text(cast(? as json)) as ids(value))`; params.push(JSON.stringify(v.excludeIds)); }
+    if (v.excludeIds) { filter += ` and ${a}.id not in ${ID_SET}`; params.push(JSON.stringify(v.excludeIds)); }
   }
   return { columns, join, filter: scope + filter, params, weights: args.weights ?? [d.weight, 1] };
 }

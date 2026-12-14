@@ -4,7 +4,7 @@ import { now, truncate } from "../../core/util.ts";
 import { hostAccount, requireHostJob } from "../../kernel/identity/space-jobs.ts";
 import { personalContextSpaces } from "../../kernel/identity/context-ownership.ts";
 import { listItems } from "../items/store.ts";
-import { messageText } from "../../adapters/channels/lark/messages/lark-messages.ts";
+import { chatText } from "./chat-texts.ts";
 import { pageExists, readPage } from "../wiki/store.ts";
 import { listCodeWorks } from "../../loops/coding/tasks/code-works.ts";
 import { chatName } from "../../loops/chat/owner-now.ts";
@@ -90,8 +90,9 @@ export function workFacts(app: App, opts: { since: string }): WorkFacts {
     if (s && !docs.has(s.id)) docs.set(s.id, { id: s.id, title: s.title, space: s.space_id, how: "打开过", at: o.value });
   }
   const written = all<{ content: string; msg_type: string; create_ms: number }>(app.db, "select content, msg_type, create_ms from lark_messages where sender_kind = 'owner' and create_ms > ? and content like '%http%' order by create_ms desc limit 300", sinceMs);
+  const text = chatText("lark");
   for (const m of written)
-    for (const u of messageText({ content: m.content, msg_type: m.msg_type }).match(/https?:\/\/[^\s)"'<>）]+/g) ?? []) {
+    for (const u of text({ content: m.content, msg_type: m.msg_type }).match(/https?:\/\/[^\s)"'<>）]+/g) ?? []) {
       const s = personalSource(app, userId, u.replace(/[，。,.;；]+$/, ""));
       if (s && !docs.has(s.id)) docs.set(s.id, { id: s.id, title: s.title, space: s.space_id, how: "发过链接", at: new Date(m.create_ms).toISOString() });
     }
@@ -189,6 +190,7 @@ export function peopleDue(app: App, opts: { since: string; limit: number }): Per
   const sinceMs = Date.parse(opts.since);
   const me = ownerSenderId(app);
   const out: PersonFacts[] = [];
+  const text = chatText("lark");
   for (const s of peopleScores(app, sinceMs)) {
     if (out.length >= opts.limit) break;
     const seen = Number(one<{ value: string }>(app.db, "select value from kv where key = ?", seenKey(s.id))?.value ?? 0);
@@ -214,7 +216,7 @@ export function peopleDue(app: App, opts: { since: string; limit: number }): Per
     out.push({
       id: s.id, name, email: who?.email ?? null, slug, score: s.score, p2p: s.p2p, mentions: s.mentions, near: s.near, last: s.last,
       hasCard: pageExists(app, WORK_STATE_SPACE, slug),
-      lines: rows.map((r) => `  - ${localDay(app, r.create_ms)}「${truncate(chatName(app, r.chat_id), 24)}」${r.sender_kind === "owner" ? "本人" : r.sender_name || name}：${truncate(messageText({ content: r.content, msg_type: r.msg_type }).replace(/\s+/g, " "), 160)}${ref(r) ? ` ${ref(r)}` : ""}`),
+      lines: rows.map((r) => `  - ${localDay(app, r.create_ms)}「${truncate(chatName(app, r.chat_id), 24)}」${r.sender_kind === "owner" ? "本人" : r.sender_name || name}：${truncate(text({ content: r.content, msg_type: r.msg_type }).replace(/\s+/g, " "), 160)}${ref(r) ? ` ${ref(r)}` : ""}`),
     });
   }
   return out;

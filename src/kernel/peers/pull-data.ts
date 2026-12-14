@@ -116,9 +116,6 @@ const corePullTables: Table[] = [
   // Compressed media: the variant file travels with files/, this row says which reference it answers.
   { name: "stored_file_uploads", key: ["name", "user_id"] },
   { name: "file_variants", key: ["original"], newer: "created_at" },
-  // Nightly replays and what they changed (agents/replay.ts).
-  { name: "replays", key: ["id"], newer: "coalesce(finished_at, at)" },
-  { name: "replay_effects", key: ["id"], newer: "coalesce(resolved_at, at)" },
   // Requirement trees (items/requirements.ts): the node's last change wins; versions, links and states only add.
   { name: "req_nodes", key: ["id"], newer: "updated_at" },
   { name: "req_versions", key: ["id"] },

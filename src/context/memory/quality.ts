@@ -4,6 +4,7 @@ import { json, newId, now } from "../../core/util.ts";
 import { queryTerms } from "../search/tokenize.ts";
 import { textIndex } from "../search/text-index.ts";
 import { getMemory, type Memory, type MemoryKind } from "./store.ts";
+import { entryCite, entryCiteClosed } from "../sources/shared/cites.ts";
 
 /**
  * Keeping memories useful without a human reviewing each one.
@@ -122,10 +123,19 @@ export function checkMemory(app: App, m: CheckInput): MemoryProblem[] {
     problems.push({ code: "self-report", message: "这是助理自己的汇报，不是事实来源。本人确认过的结论直接写结论本身（例如“omem 仓库在 /home/…”），助理做了什么不需要记。" });
   const refs = m.sourceRefs ?? [];
   if (m.requireSource && !refs.length) problems.push({ code: "no-source", message: "需要 source_refs：写明支撑这条记忆的材料行（src:<材料id>#L起-L止）、消息或记忆。找不到来源说明这条不该记。" });
-  const missing = refs
+  const ids = refs
     .map((r) => /^src:([\w-]+)/.exec(r)?.[1])
     .filter((id): id is string => !!id && !one(app.db, "select 1 from sources where id = ?", id));
+  // A share entry (sources/shared/cites.ts) stands for its original; one that no longer stands says why.
+  const missing: string[] = [], closed: string[] = [];
+  for (const id of ids) {
+    const entry = entryCite(app, id);
+    const why = entry && entryCiteClosed(entry);
+    if (!entry) missing.push(id);
+    else if (why) closed.push(`${id}（${why}）`);
+  }
   if (missing.length) problems.push({ code: "bad-source", message: `这些材料不存在：${missing.join(", ")}。引用要用 read_source 给出的材料 id。` });
+  if (closed.length) problems.push({ code: "bad-source", message: `这些引用读不到了：${closed.join(", ")}。换成现有的依据。` });
   const dup = nearDuplicate(app, [m.spaceId], text, m.subject, m.replacing, duplicate, m.ignoreRunId ?? null)[0];
   if (dup)
     problems.push({

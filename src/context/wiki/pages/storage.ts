@@ -6,6 +6,7 @@ import { all, one, run, tx } from "../../../core/db.ts";
 import { canonicalSourceId } from "../../sources/links/duplicates.ts";
 import { APPEND_ONLY } from "../../sources/links/anchor.ts";
 import { anchorHolder, dropHolder, refreshAnchors } from "../../sources/links/cite-anchors.ts";
+import { entryCite, entryCiteView, type EntryCiteView } from "../../sources/shared/cites.ts";
 import { commitLibrary, fileAt, fileDiff, fileHistory } from "../../../core/git.ts";
 import { spaceDir } from "../../../core/spaces.ts";
 import { HttpError, now, sha256 } from "../../../core/util.ts";
@@ -48,8 +49,12 @@ export const citeStale = (grew: boolean) => `(s.deleted_at is not null
   or exists(${ANCHOR_OF} and a.state in ('changed','gone'))
   or (s.hash != c.hash${grew ? "" : ` and s.kind not in (${APPEND_ONLY_SQL})`} and not exists(${ANCHOR_OF})))`;
 
-/** `stale`: changed since the page was written (an original that only grew is `grew` instead). */
-export type PageCite = { sourceId: string; uri: string; title: string; lineStart: number | null; lineEnd: number | null; stale: boolean; grew?: boolean; deleted: boolean };
+/**
+ * `stale`: changed since the page was written (an original that only grew is `grew` instead). A share
+ * entry's citation (sources/shared/cites.ts) has the entry's id as `sourceId` and `entry`: its state for
+ * this viewer (`hidden`: shown by id only), `note` why it no longer stands.
+ */
+export type PageCite = { sourceId: string; uri: string; title: string; lineStart: number | null; lineEnd: number | null; stale: boolean; grew?: boolean; deleted: boolean; entry?: EntryCiteView["state"]; note?: string };
 
 const SLUG = /^[\p{L}\p{N}][\p{L}\p{N}._\-/]*$/u;
 
@@ -100,9 +105,15 @@ export function extractCites(body: string): { ref: string; lineStart: number | n
   return out;
 }
 
-export function resolveSourceRef(app: App, spaceId: string, ref: string): { id: string; hash: string } | null {
+/**
+ * A citation's original: an id (a merged copy's gives the one kept), a share entry (`entryId` kept: the
+ * original's hash and lines, the entry's id for who may read it), or a path in this space, then anywhere.
+ */
+export function resolveSourceRef(app: App, spaceId: string, ref: string): { id: string; hash: string; entryId?: string } | null {
   const byId = one<{ id: string; hash: string }>(app.db, "select id, hash from sources where id = ?", canonicalSourceId(app, ref));
   if (byId) return byId;
+  const entry = entryCite(app, ref);
+  if (entry) return entry.original ? { id: entry.original.id, hash: entry.original.hash, entryId: entry.entry.id } : null;
   return (
     one<{ id: string; hash: string }>(app.db, "select id, hash from sources where space_id = ? and uri = ?", spaceId, ref) ??
     one<{ id: string; hash: string }>(app.db, "select id, hash from sources where uri = ? order by updated_at desc", ref) ??
@@ -123,14 +134,21 @@ function indexPageText(app: App, id: string, slug: string, meta: PageMeta, body:
   textIndex(app).put("page", [{ id, spaceId: id.slice(0, id.indexOf("/")), titleTerms: terms(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), bodyTerms: terms(body) }]);
 }
 
-/** `keep`: a re-save that is not a re-check (a move, a rewritten link) keeps the original's recorded state of what each citation was when written. */
+/** One citation's key: an original cited through two entries, or directly and through an entry, is two. */
+export const citeKey = (sourceId: string, entryId: string | null | undefined) => `${sourceId}\n${entryId ?? ""}`;
+
+/**
+ * `keep`: a re-save that is not a re-check (a move, a rewritten link) keeps the original's recorded state
+ * of what each citation was when written. A share entry's citation keeps the original's id and hash and
+ * the entry's id beside it (`entry_id`; null for an original cited directly).
+ */
 export function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body: string, mtime: string, keep?: { fromId: string }, createdAt?: string) {
   const id = `${spaceId}/${slug}`;
   const hash = sha256(serializePage(meta, body));
   const existing = one<{ hash: string }>(app.db, "select hash from pages where id = ?", id);
   if (existing?.hash === hash) return false;
   tx(app.db, () => {
-    const was = new Map(keep ? all<{ source_id: string; hash: string }>(app.db, "select source_id, hash from page_cites where page_id = ?", keep.fromId).map((r) => [r.source_id, r.hash]) : []);
+    const was = new Map(keep ? all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", keep.fromId).map((r) => [citeKey(r.source_id, r.entry_id), r.hash]) : []);
     run(
       app.db,
       `insert into pages(id,space_id,slug,title,summary,kind,body,hash,updated_at,asks,created_at) values(?,?,?,?,?,?,?,?,?,?,?)
@@ -155,7 +173,7 @@ export function indexPage(app: App, spaceId: string, slug: string, meta: PageMet
     run(app.db, "delete from page_cites where page_id = ?", id);
     for (const c of extractCites(body)) {
       const s = resolveSourceRef(app, spaceId, c.ref);
-      if (s) run(app.db, "insert into page_cites(page_id,source_id,line_start,line_end,hash) values(?,?,?,?,?)", id, s.id, c.lineStart, c.lineEnd, was.get(s.id) ?? s.hash);
+      if (s) run(app.db, "insert into page_cites(page_id,source_id,line_start,line_end,hash,entry_id) values(?,?,?,?,?,?)", id, s.id, c.lineStart, c.lineEnd, was.get(citeKey(s.id, s.entryId)) ?? s.hash, s.entryId ?? null);
     }
     // A save that is a re-check (written, edited) counts what it cites as it is now, as page_cites does above.
     if (keep) anchorHolder(app, `page:${id}`);
@@ -260,9 +278,10 @@ export function pageExists(app: App, spaceId: string, slug: string) {
 /**
  * What a page links to and stands on. `history` (the page's versions) is a synchronous `git log` on the
  * library, a second or so on a large one: only the page view asks for it, not the tools that read and
- * write pages all day.
+ * write pages all day. A share entry's citation is shown as `viewer` may see the entry (none: by id only),
+ * within `scope` when a run's spaces are given.
  */
-export function pageContext(app: App, spaceId: string, slugInput: string, opts: { history?: boolean } = {}) {
+export function pageContext(app: App, spaceId: string, slugInput: string, opts: { history?: boolean; viewer?: string; scope?: string[] | null } = {}) {
   const slug = resolveSlug(app, spaceId, slugInput) ?? slugInput;
   const id = `${spaceId}/${slug}`;
   const backlinks = all<{ id: string; title: string; space_id: string; slug: string }>(
@@ -270,22 +289,25 @@ export function pageContext(app: App, spaceId: string, slugInput: string, opts: 
     "select p.id, p.title, p.space_id, p.slug from page_links l join pages p on p.id = l.from_id where l.to_id = ? order by p.title",
     id,
   );
-  const cites = all<{ source_id: string; uri: string; title: string; kind: string; line_start: number | null; line_end: number | null; hash: string; cur: string; deleted_at: string | null; stale: number }>(
+  const cites = all<{ source_id: string; entry_id: string | null; uri: string; title: string; kind: string; line_start: number | null; line_end: number | null; hash: string; cur: string; deleted_at: string | null; stale: number }>(
     app.db,
-    `select c.source_id, s.uri, s.title, s.kind, c.line_start, c.line_end, c.hash, s.hash cur, s.deleted_at, case when ${citeStale(true)} then 1 else 0 end stale
+    `select c.source_id, c.entry_id, s.uri, s.title, s.kind, c.line_start, c.line_end, c.hash, s.hash cur, s.deleted_at, case when ${citeStale(true)} then 1 else 0 end stale
      from page_cites c join sources s on s.id = c.source_id where c.page_id = ?`,
     id,
   );
   const sources = new Map<string, PageCite>();
   for (const c of cites) {
-    const had = sources.get(c.source_id);
+    // A share entry's citations are listed by the entry, apart from the original's own and other entries'.
+    const key = c.entry_id ?? c.source_id;
+    const had = sources.get(key);
     // A source is stale for the page when any of its citations is (see citeStale); a chat that only grew is `grew`.
     const grew = !!c.stale && !c.deleted_at && APPEND_ONLY.has(c.kind), stale = !!c.stale && !grew;
     if (had) {
-      had.stale ||= stale;
+      if (had.entry === undefined || had.entry === "active") had.stale ||= stale;
       continue;
     }
-    sources.set(c.source_id, { sourceId: c.source_id, uri: c.uri, title: c.title, lineStart: c.line_start, lineEnd: c.line_end, stale, ...(grew ? { grew } : {}), deleted: !!c.deleted_at });
+    if (c.entry_id) sources.set(key, entryCited(app, c.entry_id, opts, { lineStart: c.line_start, lineEnd: c.line_end, stale, grew }));
+    else sources.set(key, { sourceId: c.source_id, uri: c.uri, title: c.title, lineStart: c.line_start, lineEnd: c.line_end, stale, ...(grew ? { grew } : {}), deleted: !!c.deleted_at });
   }
   const missing = all<{ to_id: string }>(app.db, "select l.to_id from page_links l left join pages p on p.id=l.to_id where l.from_id=? and p.id is null", id).map((r) => r.to_id);
   return {
@@ -294,6 +316,19 @@ export function pageContext(app: App, spaceId: string, slugInput: string, opts: 
     missingLinks: missing,
     history: opts.history ? fileHistory(app.libraryDir, relative(app.libraryDir, pageFile(app, spaceId, slug)).split(sep).join("/"), 30) : [],
   };
+}
+
+/**
+ * One share entry's citation as the viewer may see it (sources/shared/cites.ts): its title, path and
+ * whether its original changed only while it stands and they may read it; revoked or the original
+ * deleted, said so; anything else by its id only.
+ */
+function entryCited(app: App, entryId: string, who: { viewer?: string; scope?: string[] | null }, at: { lineStart: number | null; lineEnd: number | null; stale: boolean; grew: boolean }): PageCite {
+  const c = entryCite(app, entryId);
+  const v = c && (!who.scope || who.scope.includes(c.entry.spaceId)) ? entryCiteView(app, who.viewer, c) : { state: "hidden" as const, title: "", uri: "" };
+  const shown = { sourceId: entryId, uri: v.uri, title: v.title, lineStart: at.lineStart, lineEnd: at.lineEnd, entry: v.state, ...(v.note ? { note: v.note } : {}) };
+  if (v.state === "active") return { ...shown, stale: at.stale, ...(at.grew ? { grew: true } : {}), deleted: false };
+  return { ...shown, stale: v.state === "gone", deleted: v.state === "gone" };
 }
 
 /**
@@ -324,7 +359,7 @@ export function listPages(app: App, spaceId: string): PageSummary[] {
   const rows = all<{ slug: string; title: string; summary: string; kind: string; updated_at: string; stale: number }>(
     app.db,
     `select p.slug, p.title, p.summary, p.kind, p.updated_at,
-      (select count(distinct c.source_id) from page_cites c join sources s on s.id = c.source_id where c.page_id = p.id and ${citeStale(false)}) stale
+      (select count(distinct coalesce(c.entry_id, c.source_id)) from page_cites c join sources s on s.id = c.source_id where c.page_id = p.id and ${citeStale(false)}) stale
      from pages p where p.space_id = ? order by p.slug`,
     spaceId,
   );

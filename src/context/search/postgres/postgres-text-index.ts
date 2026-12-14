@@ -1,7 +1,7 @@
 import type { Db } from "../../../core/db.ts";
 import { postgresTextDdl, postgresTextTables } from "./postgres-text-schema.ts";
 import { all, stmt, exec } from "../../../core/db.ts";
-import { postgresTextOwners, postgresTextRead, postgresTextMatches, postgresOrQuery } from "./postgres-text-read.ts";
+import { postgresTextOwners, postgresTextRead, postgresTextEmpty, postgresTextMatches, postgresOrQuery } from "./postgres-text-read.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "../text-index.ts";
 
 /** PostgreSQL owns business-id keys and weighted vectors on the caller's connection. */
@@ -25,7 +25,7 @@ export class PostgresTextIndex implements TextIndexBackend {
     return postgresTextOwners(this.db, postgresTextTables[kind], kind, after, limit, mapped);
   }
   query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] {
-    if (!args.terms.length || args.spaces?.length === 0) return [];
+    if (postgresTextEmpty(kind, args)) return [];
     const { columns, join, filter, params, weights } = postgresTextRead(kind, args);
     const scale = Math.max(...weights) || 1;
     // ts_rank arrays are D,C,B,A; unused B/C stay zero. Keep the requested ratio.

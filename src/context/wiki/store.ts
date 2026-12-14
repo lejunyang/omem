@@ -4,6 +4,7 @@ import YAML from "yaml";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { holderAnchors, inheritAnchors, refreshAnchors } from "../sources/links/cite-anchors.ts";
+import { entryCite, entryCiteView, ORIGINAL_GONE, type EntryCiteView } from "../sources/shared/cites.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { getSpace, spaceDir } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
@@ -228,7 +229,7 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
   // 1. Read everything first (a target may be another move's source).
   const read = moves.map((m) => {
     const { meta, body } = parsePage(readFileSync(pageFile(app, spaceId, m.from), "utf8"));
-    const was = all<{ source_id: string; hash: string }>(app.db, "select source_id, hash from page_cites where page_id = ?", `${spaceId}/${m.from}`);
+    const was = all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", `${spaceId}/${m.from}`);
     const stored = one<{ created_at: string; first_at: string | null }>(app.db,
       "select p.created_at, s.first_at from pages p left join search_seen s on s.ref = 'page:' || p.id where p.id = ?", `${spaceId}/${m.from}`);
     return { ...m, meta, body, was, anchors: holderAnchors(app, `page:${spaceId}/${m.from}`), createdAt: stored?.created_at, firstAt: stored?.first_at };
@@ -253,7 +254,7 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
     indexPage(app, spaceId, r.to, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), undefined, r.createdAt);
     if (r.firstAt) run(app.db, "insert into search_seen(ref,space_id,first_at) values(?,?,?)", `page:${spaceId}/${r.to}`, spaceId, r.firstAt);
     // The page did not change, so what it cited was checked as long ago as before the move.
-    for (const c of r.was) run(app.db, "update page_cites set hash = ? where page_id = ? and source_id = ?", c.hash, `${spaceId}/${r.to}`, c.source_id);
+    for (const c of r.was) run(app.db, "update page_cites set hash = ? where page_id = ? and source_id = ? and coalesce(entry_id, '') = ?", c.hash, `${spaceId}/${r.to}`, c.source_id, c.entry_id ?? "");
     inheritAnchors(app, `page:${spaceId}/${r.to}`, r.anchors);
   }
   for (const r of read) pruneEmptyDirs(dirname(pageFile(app, spaceId, r.from)), root);
@@ -365,7 +366,9 @@ export function confirmPage(app: App, spaceId: string, slugInput: string) {
   run(app.db, "update page_cites set hash = (select s.hash from sources s where s.id = page_cites.source_id) where page_id = ? and source_id in (select id from sources)", id);
   // Its anchors too: a passage that had changed is now the one the page vouches for.
   refreshAnchors(app, `page:${id}`);
-  const gone = all<{ uri: string }>(app.db, "select distinct s.uri from page_cites c join sources s on s.id = c.source_id where c.page_id = ? and s.deleted_at is not null", id).map((r) => r.uri);
+  // A share entry's original is named by the entry (sources/shared/cites.ts), not by its path.
+  const gone = [...new Set(all<{ uri: string; entry_id: string | null }>(app.db, "select distinct s.uri, c.entry_id from page_cites c join sources s on s.id = c.source_id where c.page_id = ? and s.deleted_at is not null", id)
+    .map((r) => (r.entry_id ? `src:${r.entry_id}（${ORIGINAL_GONE}）` : r.uri)))];
   app.emit({ type: "changed", entity: "page", id, spaceId });
   return { id, deleted: gone };
 }
@@ -374,22 +377,51 @@ export function confirmPage(app: App, spaceId: string, slugInput: string) {
  * Pages whose cited originals changed since they were written, with what changed: a cited passage
  * changed or its source went (citation anchors), or, for citations without an anchor, the source's
  * hash differs. A passage that only moved does not count. Chats that only grew are included (callers
- * leave them out by `kind`).
+ * leave them out by `kind`). A share entry's citation is listed by the entry's id, the change judged on its
+ * original, with neither title nor path (`entry: "hidden"`): who may see them is `staleDetailFor`'s.
  */
 export function staleDetail(app: App, spaceId: string) {
-  const rows = all<{ page_id: string; source_id: string; uri: string; title: string; kind: string; updated_at: string; deleted_at: string | null }>(
+  const rows = all<{ page_id: string; source_id: string; entry_id: string | null; uri: string; title: string; kind: string; updated_at: string; deleted_at: string | null }>(
     app.db,
-    `select distinct c.page_id, c.source_id, s.uri, s.title, s.kind, s.updated_at, s.deleted_at from page_cites c join sources s on s.id = c.source_id
+    `select distinct c.page_id, c.source_id, c.entry_id, s.uri, s.title, s.kind, s.updated_at, s.deleted_at from page_cites c join sources s on s.id = c.source_id
      join pages p on p.id = c.page_id where p.space_id = ? and ${citeStale(true)}`,
     spaceId,
   );
-  const by = new Map<string, { slug: string; sources: { id: string; uri: string; title: string; kind: string; updatedAt: string; deleted: boolean }[] }>();
+  type Changed = { id: string; uri: string; title: string; kind: string; updatedAt: string; deleted: boolean; entry?: EntryCiteView["state"]; note?: string };
+  const by = new Map<string, { slug: string; sources: Changed[] }>();
   for (const r of rows) {
+    const s: Changed = r.entry_id
+      ? { id: r.entry_id, uri: "", title: "", kind: r.kind, updatedAt: r.updated_at, deleted: !!r.deleted_at, entry: "hidden" }
+      : { id: r.source_id, uri: r.uri, title: r.title, kind: r.kind, updatedAt: r.updated_at, deleted: !!r.deleted_at };
     const e = by.get(r.page_id) ?? { slug: r.page_id.slice(spaceId.length + 1), sources: [] };
-    e.sources.push({ id: r.source_id, uri: r.uri, title: r.title, kind: r.kind, updatedAt: r.updated_at, deleted: !!r.deleted_at });
+    e.sources.push(s);
     by.set(r.page_id, e);
   }
   return [...by.values()].sort((a, b) => (a.slug < b.slug ? -1 : 1));
+}
+
+/**
+ * `staleDetail` as this person is shown it: a share entry's citation with its title and path, or its state
+ * and why, when they may read it through the entry (sources/shared/cites.ts); left out when they may not.
+ */
+export function staleDetailFor(app: App, spaceId: string, viewer: string) {
+  const views = new Map<string, EntryCiteView>();
+  const view = (id: string) => {
+    let v = views.get(id);
+    if (!v) {
+      const c = entryCite(app, id);
+      v = c ? entryCiteView(app, viewer, c) : { state: "hidden", title: "", uri: "" };
+      views.set(id, v);
+    }
+    return v;
+  };
+  return staleDetail(app, spaceId)
+    .map((p) => ({ ...p, sources: p.sources.flatMap((s) => {
+      if (!s.entry) return [s];
+      const v = view(s.id);
+      return v.state === "hidden" ? [] : [{ ...s, uri: v.uri, title: v.title, entry: v.state, ...(v.note ? { note: v.note } : {}) }];
+    }) }))
+    .filter((p) => p.sources.length);
 }
 
 export function spaceGuide(app: App, spaceId: string) {

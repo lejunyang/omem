@@ -129,7 +129,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
           else {
             const { vectorIndex } = await vectorEngine();
             await measure("vector.load", () => vectorIndex().prepare(app, job.spaces));
-            result = await measure("vector.scan", async () => vectorIndex().search(app, q, job.spaces, job.limit));
+            result = await measure("vector.scan", async () => vectorIndex().search(app, q, job.spaces, job.limit, job.entryOriginals));
           }
         }
       }

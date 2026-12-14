@@ -25,7 +25,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
-import { notificationCard } from "../../../src/context/items/item-notification.ts";
+import { notificationCard } from "../../../src/adapters/channels/lark/cards/notification-cards.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { askCard, handleAskAction } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { setItemListening } from "../../../src/loops/intake/listen-items.ts";
