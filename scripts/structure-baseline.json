@@ -31,8 +31,6 @@
     "src/kernel/identity/visibility.ts",
     "src/kernel/modules/plugins/services/notifier.ts",
     "src/loops/chat/front-separate.ts",
-    "src/loops/intake/listen-first-look.ts",
-    "src/loops/intake/listen-triage.ts",
     "src/loops/rules/forward.ts"
   ],
   "channelSql": [
