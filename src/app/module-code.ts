@@ -7,6 +7,8 @@ import "./proposal-code.ts";
 import "../loops/mocks/tools/index.ts";
 import "../loops/uidesign/tools/index.ts";
 import "../loops/rules/channel-events.ts";
+import "../loops/designs/hooks/flows.ts";
+import "../loops/studies/hooks/flows.ts";
 import "../context/profiles/proposals/apply.ts";
 import "../adapters/channels/lark/tools/index.ts";
 import "../adapters/channels/lark/hooks/index.ts";
