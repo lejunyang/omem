@@ -19,6 +19,7 @@
 | P13b | 技能以外的种类提到全库：设置 `members.librarySpace` 指向一个共享空间，活跃成员自动成为它的读者，采纳人是能管理设置的人；没指定时提到全库返回 409 | `src/kernel/proposals/library-target.ts`、`src/core/{users,spaces}.ts`、`src/app/http/settings.ts` |
 | P14b-1 | `page_cites.entry_id` 列（迁移第 284 版）；材料分享条目参加拉取，原件和条目两套 id 分别映射 | `src/kernel/db/migrations/0284.ts`、`src/kernel/peers/pull-data.ts` |
 | P14a-1 | 检索内部接条目：内部选项 `entries`（默认关，没有入口打开），打开时条目映射在检索里按调用人现算，全文、向量、读进程放行原件的片段，命中投射成条目；联邦检索不走 | `src/context/search/{entry-hits,text-scope}.ts`、`src/context/sources/shared/search.ts` |
+| P14a-2 | 网页、Agent、聊天三个检索入口打开条目（入口写死，请求不能指定），`read_source` 认条目 id、只经条目读；聊天 `/search` 补上材料自己的可见性过滤；CLI、联邦、召回、回放等其余调用方不接条目 | `src/app/{http,tools}/search.ts`、`src/loops/chat/commands/knowledge.ts`、`src/context/sources/tools/resolve.ts` |
 | P14b-2 | 页面、记忆、事项和共享线的引用认条目 id：写的人要能经条目读到，条目被收回和原件被删分开提示 | `src/context/sources/shared/cites.ts`、`src/context/wiki/checks.ts` |
 
 - **现在有六种提议的适配**：技能分享、档案改动、Mock 改动、设计规范、事项更新、沉淀提名。前四种里 Mock 和设计规范已经登记；其余四种只导出，等组装那一件（P3b）统一接上。
@@ -27,7 +28,7 @@
   - 通知里的链接没有改：统一详情的网页还没有，改了会指向不存在的页面。
   - P7 验收里“扩大读者必须经材料主人确认”依赖通用流程，这一期没测。
 - **P13b 留给本人看的一点**：全库从空间 A 换成 B 后，成员在 A 的读者身份不自动收回（它们是普通的空间成员，空间管理者可以去掉）。
-- **在做**：P14a-2 网页、Agent、聊天三个检索入口打开条目，`read_source` 认条目 id。
+- **没接好的**：网页搜索结果按材料 id 链接，点条目命中打不开（P15）；`read_source` 带 `as_cited` 读条目引用时仍按原件空间判断（跟引用锚点一起改）。
 - **还没做**：P13c 四种接全库、P5b 档案提议通知的路由（等本人定）；P15 网页；P16 端到端验收。
 
 ## 2. 第 5 期：渠道
