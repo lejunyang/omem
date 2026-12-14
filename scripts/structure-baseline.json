@@ -4,9 +4,9 @@
   "dirs": {},
   "files": {},
   "owner": {
-    "total": 1183,
-    "outsideIdentity": 1132,
-    "files": 297
+    "total": 1182,
+    "outsideIdentity": 1131,
+    "files": 298
   },
   "channelImports": [
     "src/adapters/backends/doubao/doubao-send.ts",
@@ -29,8 +29,6 @@
     "src/kernel/agent/commands/command-gate.ts",
     "src/kernel/agent/credentials/credential-confirm.ts",
     "src/kernel/agent/jobs.ts",
-    "src/kernel/asks/notify-gate.ts",
-    "src/kernel/asks/notify-read.ts",
     "src/kernel/channels/citations.ts",
     "src/kernel/identity/http.ts",
     "src/kernel/identity/visibility.ts",
@@ -38,8 +36,7 @@
     "src/loops/chat/front-separate.ts",
     "src/loops/intake/listen-first-look.ts",
     "src/loops/intake/listen-triage.ts",
-    "src/loops/rules/forward.ts",
-    "src/loops/rules/listen/first-look.ts"
+    "src/loops/rules/forward.ts"
   ],
   "channelSql": [
     "src/adapters/backends/doubao/doubao-send.ts",
