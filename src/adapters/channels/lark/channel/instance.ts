@@ -7,7 +7,7 @@ import type { ChannelInstance, ChatAddress, SendMeta, SentRef } from "../../../.
 import { withBot } from "../bot-context.ts";
 import type { BotRef } from "../bot/lark-bots.ts";
 import { markLarkSent, ownerReactionsSeen, type SentPurpose } from "../cards/lark-feedback.ts";
-import type { larkAskParts } from "../cards/lark-asks.ts";
+import { releaseDeferredAsks, type larkAskParts } from "../cards/lark-asks.ts";
 import { answerOnCard, setTurnCard, startProgress, turnCard } from "../cards/lark-progress.ts";
 import { larkActor } from "../lark-cli.ts";
 import { readMessageIds } from "../lark-read.ts";
@@ -47,6 +47,7 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
         show: (ask) => parts.asks.show(app, ask),
         revised: (ask) => parts.asks.revised(app, ask),
         closed: (ask) => parts.asks.closed(app, ask),
+        releaseDeferred: () => releaseDeferredAsks(app),
       },
       view: (view) => parts.view(app, view),
       notice: parts.notice,

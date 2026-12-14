@@ -2,10 +2,13 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { getGoal, upsertGoal, listGoals, goalSummary } from "../goals.ts";
 import { canRead, writeSpace } from "../../../kernel/tools/scope.ts";
 import { HttpError } from "../../../core/util.ts";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
+import "../module/bind.ts";
 import { z } from "zod";
 import { refs } from "../../../kernel/tools/refs.ts";
 import { createCard } from "../cards.ts";
+
+const def = moduleDef("learn");
 
 function learningGoal(ctx: ToolContext, id: string) {
   const goal = getGoal(ctx.app, id);
@@ -13,7 +16,7 @@ function learningGoal(ctx: ToolContext, id: string) {
   return goal;
 }
 
-export function registerLearningTools() {
+function registerLearningTools() {
   def({
     name: "create_card",
     description: "创建一张复习卡片（间隔重复）。正面是问题/提示，背面是答案/解释；一卡一知识点。属于某个学习目标时带上 goal。",
@@ -57,7 +60,7 @@ export function registerLearningTools() {
   });
 }
 
-export function registerLearningProgress() {
+function registerLearningProgress() {
   def({
     name: "learning_progress",
     description: "查看学习目标的进度：卡片数、已掌握、到期、近 30 天复习次数与记住率、连续天数、反复忘记的卡。",
@@ -69,3 +72,6 @@ export function registerLearningProgress() {
     },
   });
 }
+
+registerLearningTools();
+registerLearningProgress();

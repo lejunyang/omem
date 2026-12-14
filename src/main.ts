@@ -5,7 +5,7 @@ import "./kernel/agent/jobs.ts";
 import "./loops/improve/outcome-review.ts";
 import "./context/wiki/distill.ts";
 import "./loops/improve/evals/run.ts";
-import { learningTick, scheduleMemoryOrganize, scheduleMemoryReview, scheduleNoteReview, itemDigestDue, sweepItems } from "./kernel/agent/jobs.ts";
+import { scheduleMemoryOrganize, scheduleMemoryReview, scheduleNoteReview, itemDigestDue, sweepItems } from "./kernel/agent/jobs.ts";
 import { addRunEvent, createRun, listRuns, startWorker } from "./kernel/agent/run/runs.ts";
 import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
 import { sweepWorktreeSpaces } from "./loops/coding/branch/worktree-index.ts";
@@ -73,7 +73,6 @@ registerScheduleKind("eval-collect", (app) => void import("./loops/improve/evals
 // The nightly second reading of reply outcomes (agents/outcome-review.ts).
 registerScheduleKind("outcome-review", (app) => void import("./loops/improve/outcome-review.ts").then((m) => m.scheduleOutcomeReview(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`); }));
 registerScheduleKind("rule", (app, s) => import("./loops/rules/engine.ts").then((m) => m.fireScheduledRule(app, String((s.config as { ruleId?: string }).ruleId))));
-registerScheduleKind("learn", (app) => learningTick(app));
 registerScheduleKind("activity", (app) => {
   import("./context/sources/activity.ts").then((m) => m.recordCodeActivity(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 记录代码活动失败：", e.message); });
 });

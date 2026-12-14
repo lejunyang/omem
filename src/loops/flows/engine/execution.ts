@@ -14,10 +14,9 @@ import { findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { getItem, type Item } from "../../../context/items/store.ts";
 import { addLocalMaterials, materialsBrief } from "../../../context/items/work/materials.ts";
 import { itemPlaces } from "../../../context/items/members/places.ts";
-import { createDesign } from "../../designs/store.ts";
 import { runnerApproved, type FlowStage, describeStage, ordinaryOwnerTurn } from "../definitions.ts";
 import { stageTiming, nextRoundAt, timeLabel } from "../timing.ts";
-import { findObject, latestCodeWork, objectKind } from "../objects.ts";
+import { findObject, latestCodeWork, objectKind, objectStage } from "../objects.ts";
 import { checkGitSignals, inspectGitSignal, recordGitSignal } from "../signals.ts";
 import { gateGranted } from "../gates.ts";
 import { continuing, isTrials, tickTrials, trial, isFixes, tickFixes, fixModelStage } from "./studies.ts";
@@ -30,8 +29,6 @@ import { itemFlowSpaces } from "../spaces.ts";
 import { ownerTaskLine, ownerTimingAt, ownerTurnNote, pendingPushConfirmation } from "../owner-turn.ts";
 import { host, serial, definition, withdraw, codeHandoffNote, stageObject } from "./state.ts";
 import { askNote, question, ownerSaidBrief, ownerAlreadySaid, ownerTurn, askOwnerNow } from "./questions.ts";
-
-export const loadDesignStore = () => import("../../designs/store.ts");
 
 // The few most recent places; read_item lists them all with their latest lines.
 function placesBrief(app: App, item: Item) {
@@ -248,20 +245,21 @@ export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: 
   }
   let carrier: string | null = null;
   const control: StageControl = { ...s.control, question: undefined, confirmed: undefined, reported: false, waitUntil: undefined, ownerPlanAt: undefined, ownerCheckAt: undefined, admitted: undefined, execution: ai.execution, budgetStartedAt: typeof d.by === "object" && "run" in d.by ? at : undefined };
+  const produce = typeof d.by === "object" && "object" in d.by && !d.by.object.includes(":") ? objectStage(d.by.object) : null;
   withdraw(app, s);
   if (typeof d.by === "object") {
     const obj = "object" in d.by ? stageObject(app, item, s, d.by.object) : null;
     if ("object" in d.by && d.by.object.includes(":")) { carrier = obj?.ref ?? null; }
     else if (obj && (!s.control.feedback || "object" in d.by && d.by.object === "code-work" && s.control.objectAfter)) { carrier = obj.ref; control.runId = undefined; }
     else {
-      let designId: string | undefined;
-      if ("object" in d.by && d.by.object === "design") designId = obj?.ref.slice("design:".length) ?? createDesign(app, { spaceId: item.spaceId, title: item.title, origin: "own", itemId: item.id, userId: item.userId }).id;
+      // A stage that produces its object (a design) makes it unless there is one, and its run writes it.
+      const made = produce ? { [produce.inputKey]: obj?.ref.slice(`${produce.kind}:`.length) ?? produce.create(app, item) } : {};
       const name = "run" in d.by ? d.by.run.agent ?? "assistant" : "assistant";
       const task = await stageTask(app, item, f, d, s.control.feedback);
       const batch = "run" in d.by && d.together === "push" ? pushKey(app, item) : null;
       const entry: StageItem = { itemId: item.id, title: item.title, spaceId: item.spaceId, flowStartedAt: f.startedAt, round: f.round, task };
       const r = (batch ? joinBatch(app, f, d, item.userId, batch, entry) : null) ?? createRun(app, { kind: "flow-stage", spaceId: item.spaceId, title: `${item.title} · ${d.name}`, userId: item.userId,
-        input: { itemId: item.id, flowId: f.id, flowStartedAt: f.startedAt, round: f.round, stageId: d.id, stageTools: d.tools ?? [], execution: ai.execution, ownAI: !!d.ai && !ai.execution, agent: name, skill: "run" in d.by ? d.by.run.skill : undefined, designId, task, spaces: itemFlowSpaces(app, item), ...(batch ? { batchKey: batch, items: [entry] } : {}) },
+        input: { itemId: item.id, flowId: f.id, flowStartedAt: f.startedAt, round: f.round, stageId: d.id, stageTools: d.tools ?? [], execution: ai.execution, ownAI: !!d.ai && !ai.execution, agent: name, skill: "run" in d.by ? d.by.run.skill : undefined, ...made, task, spaces: itemFlowSpaces(app, item), ...(batch ? { batchKey: batch, items: [entry] } : {}) },
         // Items pushed together reach this stage within moments of each other: wait a little for the rest.
         ...(batch ? { notBefore: new Date(current.getTime() + BATCH_WAIT_MS).toISOString() } : {}),
         trigger: { via: "flow", source: { kind: "flow", id: f.id, name: f.definition.name }, by: userBy(app, item.userId), where: d.name } });

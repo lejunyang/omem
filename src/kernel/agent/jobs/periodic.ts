@@ -16,7 +16,7 @@ import { deliverDueReminders } from "../../../context/items/reminders.ts";
 import { ITEM_ROLE, itemRunContext } from "../../../context/items/item-role.ts";
 import { listItems, UTC } from "../../../context/items/store.ts";
 import { replyOf } from "../types.ts";
-import { studyStats } from "../../../loops/learn/cards.ts";
+import { extensions } from "../../modules/extension-points.ts";
 import { createRun, runUser, type RunContext } from "../run/runs.ts";
 import { relationCandidates } from "../../identity/space-candidates.ts";
 import { sameTopicPairs } from "../../../context/memory/passive.ts";
@@ -31,12 +31,19 @@ import { helpedCounts, replayDreamText } from "../../../loops/improve/replay.ts"
 import { agent, quietOf } from "./role.ts";
 import { reviewMemories as reviewWithReplay } from "../../../context/memory/jobs/review.ts";
 
+export type StudySummary = { total: number; due: number; reviewedToday: number };
+declare module "../../modules/extension-points.ts" {
+  interface ExtensionPoints {
+    studySummary: (app: App, userId: string) => StudySummary;
+  }
+}
+
 type HeartbeatHooks = {
   offerDeadlineChecks: (app: App, at: Date) => void;
   queueDeadlineCheck: (app: App, at: Date) => void;
   expireTemporaryRules: (app: App) => Promise<unknown>;
   labelReplies: (app: App) => Promise<number>;
-  deferredAsks: () => Promise<{ releaseDeferredAsks(app: App): Promise<unknown> }>;
+  deferredAsks: typeof import("../../channels/registry.ts").channelList;
 };
 
 // Replay is available to the reviewer without making memory depend on the replay loop.
@@ -234,7 +241,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   (await import("../../asks/ask-expiry.ts")).sweepStaleAsks(app);
   await (await import("../../asks/notify-read.ts")).syncNotificationReads(app).catch((e: Error) => console.warn("[omem] 同步通知已读失败：", e.message));
   releaseLater(app);
-  await (await deferredAsks()).releaseDeferredAsks(app);
+  for (const instance of deferredAsks(app)) await instance.asks?.releaseDeferred?.();
   await (await import("../../../loops/flows/engine.ts")).flowReminders(app);
   labelOutcomes(app);
   labelDecisions(app, { limit: 200 });
@@ -494,8 +501,8 @@ export async function brief(ctx: RunContext, readsSince: (app: App, since: strin
       return kb ? `飞书知识库：上次简报以来${kb}，已交给整理。简报里用一句话提到。` : "";
     })(),
     (() => {
-      const s = studyStats(app, { userId });
-      return s.due ? `学习：${s.due} 张卡片到期待复习（共 ${s.total} 张，今天已复习 ${s.reviewedToday} 张），简报里提一句并给出“学习”页入口。` : "";
+      const s = extensions("studySummary")[0]?.(app, userId);
+      return s?.due ? `学习：${s.due} 张卡片到期待复习（共 ${s.total} 张，今天已复习 ${s.reviewedToday} 张），简报里提一句并给出“学习”页入口。` : "";
     })(),
     itemLessons(app, "brief"),
   ]

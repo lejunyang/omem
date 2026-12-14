@@ -1,15 +1,17 @@
-import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run as sql } from "../../../core/db.ts";
 import { noteHandling } from "../../../kernel/runs/handling.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
-import { larkOpenIdOf, OWNER } from "../../../core/users.ts";
+import { OWNER } from "../../../core/users.ts";
 import { requireHostRun } from "../../../kernel/identity/space-jobs.ts";
 import { ruleAccount } from "../account.ts";
 import { HttpError, now, sameJson, truncate } from "../../../core/util.ts";
 import { addRunEvent, getRun, setRunOutput, stopRun, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { eventSummary } from "../compile.ts";
+import { firstLookChannel, type FirstLookChannel, type CardBody, type Buttons, type CardPayload, type CardDecision } from "./first-look-channel.ts";
+export { registerFirstLookChannel, DIRECTION_FIELD } from "./first-look-channel.ts";
+export type { CardBody, Buttons, CardPayload, CardDecision, FirstLookChannel } from "./first-look-channel.ts";
 import { continuedMaterial, evidenceLines, OWNER_CONTINUED, splitFirstLookText } from "./first-look-material.ts";
 import { fenced, probesText, runProbes, type ProbeResult } from "../probes/probes.ts";
 import type { Rule, RuleAction, RuleEvent } from "../types.ts";
@@ -375,38 +377,6 @@ export function resolveDest(input: Pick<FirstLookInput, "to" | "direct" | "chat"
   return { to, why };
 }
 
-/** The user's id for this bot (open_ids are per app); the owner's is known per bot, a member's for the main bot. */
-function larkIdOf(app: App, userId: string, bot: string | undefined) {
-  return import("../../../adapters/channels/lark/messages/lark-send.ts").then((s) => (userId === OWNER ? s.larkOwnerOpenId(app, bot ?? "main") : !bot || bot === "main" ? larkOpenIdOf(app, userId) : undefined) ?? null);
-}
-
-type CardBody = { title: string; subtitle?: string; color: string; blocks: Record<string, unknown>[] };
-type Buttons = { share?: boolean; continueDeep?: boolean; stop?: boolean; dismiss?: boolean };
-/** What a first-look card carries for its buttons (lark-actions.ts → decideCard). */
-export type CardPayload = { lookRunId: string; stage: "first" | "deep"; body: CardBody; buttons: Buttons; share: string; chatId: string; replyTo: string; bot?: string; ephemeral?: boolean; note?: string; source: FirstLookInput["source"] };
-
-/** The field on a first-look card where the user writes which way to look further (DIRECTION_FIELD in the form's value). */
-export const DIRECTION_FIELD = "direction";
-/**
- * The card's buttons, then (when it can be continued) a box to say which way to look and 接着查: with
- * the deep run going, what is written there reaches it; otherwise a deep run starts with it.
- */
-function cardOf(body: CardBody, b: Buttons, note?: string) {
-  const buttons = [
-    ...(b.share ? [{ text: "发给大家", value: "share", style: "primary" }] : []),
-    ...(b.stop ? [{ text: "不用查了", value: "stop", style: "danger" }] : []),
-    ...(b.dismiss ? [{ text: "不用了", value: "dismiss" }] : []),
-  ];
-  const form = b.continueDeep ? [{ form: { name: "continue", fields: [{ type: "input", name: DIRECTION_FIELD, placeholder: b.stop ? "正在接着查；要它换个方向或补查什么，写在这里" : "往哪个方向查、要查什么（可以不写）", multiline: true }], submit: b.stop ? "补充给它" : "接着查" } }] : [];
-  return { ...body, blocks: [...body.blocks, ...(note ? [{ note }] : []), ...(buttons.length ? [{ buttons }] : []), ...form] };
-}
-
-async function quoteBlock(input: FirstLookInput, messages: LookMessage[]) {
-  const { cardText } = await import("../../../adapters/channels/lark/messages/lark-send.ts");
-  const last = messages.at(-1)!;
-  return { markdown: `**${cardText(last.sender)}**：${cardText(truncate(last.text.replace(/\s+/g, " "), 300))}${messages.length > 1 ? `\n<font color='grey'>（连同前面 ${messages.length - 1} 条）</font>` : ""}` };
-}
-
 /**
  * What goes to everyone when 发给大家 is pressed, or straight to the chat: the reply alone. The grounds
  * (evidence) name case pages, source ids and how the look reasoned: they stay on the user's card and in the run.
@@ -415,11 +385,11 @@ function shareText(o: Outcome) {
   return o.text.trim();
 }
 
-async function firstBody(app: App, input: FirstLookInput, messages: LookMessage[], o: Outcome): Promise<CardBody> {
+async function firstBody(app: App, input: FirstLookInput, messages: LookMessage[], o: Outcome, channel: FirstLookChannel): Promise<CardBody> {
   const { resolveCitationsSync } = await import("../../../kernel/channels/common.ts");
   const where = input.situation ? `持续跟进「${input.situation.name}」` : `${input.chat!.kind === "p2p" ? "私聊" : "群"}「${input.chat!.name}」${input.listen ? ` · 关注「${input.listen.name}」` : input.rule ? ` · 规则「${input.rule.name}」` : ""}`;
   // The message, its background right under it (folded), then the reply: what 发给大家 sends is the part below the line.
-  const blocks: Record<string, unknown>[] = messages.length ? [await quoteBlock(input, messages)] : [];
+  const blocks: Record<string, unknown>[] = messages.length ? [channel.quote(messages)] : [];
   if (o.evidence) blocks.push({ fold: { title: "背景和依据", markdown: resolveCitationsSync(app, truncate(evidenceLines(o.evidence), 2000)) } });
   if (blocks.length && (o.text || o.reason)) blocks.push({ hr: true });
   if (o.text) {
@@ -434,28 +404,26 @@ async function firstBody(app: App, input: FirstLookInput, messages: LookMessage[
 }
 
 /** Send a card to the user: in the group only they see, else their private chat with the bot. */
-async function sendTo(app: App, run: Run, input: FirstLookInput, to: Dest, body: CardBody, buttons: Buttons, payload: Omit<CardPayload, "body" | "buttons" | "ephemeral">, why: string[]) {
-  if (!moduleEnabled("lark")) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
-  const send = await import("../../../adapters/channels/lark/messages/lark-send.ts");
-  const userLark = await larkIdOf(app, input.userId, input.bot);
+async function sendTo(app: App, run: Run, input: FirstLookInput, to: Dest, body: CardBody, buttons: Buttons, payload: Omit<CardPayload, "body" | "buttons" | "ephemeral">, why: string[], channel: FirstLookChannel) {
+  const userLark = channel.userId(app, input.userId, input.bot ?? "main");
   const allowed = userLark ? [userLark] : [];
   if (to === "chat") {
     const msg = payload.share;
-    const res = buttons.stop
-      ? await send.sendLark({ replyTo: payload.replyTo, inThread: true, bot: input.bot, runId: run.id, purpose: "answer" }, { card: send.buildCard(cardOf({ title: "", color: "blue", blocks: [{ markdown: msg }] }, { stop: true }) as never) })
-      : await send.sendLark({ replyTo: payload.replyTo, inThread: true, bot: input.bot, runId: run.id, purpose: "answer" }, { markdown: msg });
-    const interactionId = buttons.stop ? send.recordInteraction(app, { messageId: res.messageId, chatId: input.chat!.id, conversationId: input.listen?.conversationId ?? null, runId: run.id, purpose: "first-look", allowed, payload: { ...payload, body: { title: "", color: "blue", blocks: [{ markdown: msg }] }, buttons: { stop: true } }, bot: input.bot ?? "main" }) : null;
+    const chatBody = { title: "", color: "blue", blocks: [{ markdown: msg }] };
+    const chatButtons = { stop: true };
+    const res = await channel.send(app, { kind: "reply", replyTo: payload.replyTo, bot: input.bot, runId: run.id }, buttons.stop ? { body: chatBody, buttons: chatButtons } : { text: msg }, buttons.stop ? { chatId: input.chat!.id, conversationId: input.listen?.conversationId ?? null, runId: run.id, allowed, payload: { ...payload, body: chatBody, buttons: chatButtons }, bot: input.bot ?? "main" } : undefined);
+    const interactionId = res.interactionId;
     return { to, messageId: res.messageId, interactionId };
   }
   if (to === "ephemeral") {
     if (!userLark) why.push("不知道本人在这个机器人里的 id，改私聊");
     else {
-      const known = input.userId === OWNER ? await import("../../../adapters/channels/lark/bot/lark-guest.ts").then((g) => g.ownerInChatKnown(app, input.chat!.id)).catch(() => null) : null;
+      const known = input.userId === OWNER ? await channel.ownerInChat(app, input.chat!.id) : null;
       if (known === false) why.push("本人不在这个群里，改私聊");
       else {
         try {
-          const res = await send.sendEphemeral(input.chat!.id, userLark, send.buildCard(cardOf(body, buttons) as never), input.bot);
-          const interactionId = send.recordInteraction(app, { messageId: res.messageId, chatId: input.chat!.id, conversationId: input.listen?.conversationId ?? null, runId: run.id, purpose: "first-look", allowed, payload: { ...payload, body, buttons, ephemeral: true }, bot: input.bot ?? "main" });
+          const res = await channel.send(app, { kind: "ephemeral", chatId: input.chat!.id, userId: userLark, bot: input.bot, runId: run.id }, { body, buttons }, { chatId: input.chat!.id, conversationId: input.listen?.conversationId ?? null, runId: run.id, allowed, payload: { ...payload, body, buttons, ephemeral: true }, bot: input.bot ?? "main" });
+          const interactionId = res.interactionId;
           return { to, messageId: res.messageId, interactionId };
         } catch (e) {
           why.push(`群里只有本人看得到的卡片发不出（${truncate((e as Error).message, 80)}），改私聊`);
@@ -465,15 +433,15 @@ async function sendTo(app: App, run: Run, input: FirstLookInput, to: Dest, body:
   }
   // dm: the owner's private chat with the main bot (as other owner-only cards), a member by their open_id.
   const ownerChat = input.userId === OWNER ? one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value : undefined;
-  const dmId = input.userId === OWNER ? send.larkOwnerOpenId(app, "main") : larkOpenIdOf(app, input.userId);
+  const dmId = channel.userId(app, input.userId, "main");
   const dmButtons = { stop: buttons.stop, continueDeep: !!dmId && buttons.continueDeep };
   if (!ownerChat && !dmId) {
     why.push("机器人还不知道怎么私聊本人");
     if (input.userId === OWNER) notify(app, { userId: input.userId, title: body.title + (body.subtitle ? `：${body.subtitle}` : ""), body: payload.share || "（没有结论）", link: `#/runs/${run.id}` });
     return { to: "none" as const, messageId: null, interactionId: null };
   }
-  const res = await send.sendLark(ownerChat ? { chatId: ownerChat, bot: "main", runId: run.id, purpose: "card" } : { userId: dmId!, bot: "main", runId: run.id, purpose: "card" }, { card: send.buildCard(cardOf(body, dmButtons) as never) });
-  const interactionId = send.recordInteraction(app, { messageId: res.messageId, chatId: null, conversationId: input.listen?.conversationId ?? null, runId: run.id, purpose: "first-look", allowed: dmId ? [dmId] : allowed, payload: { ...payload, body, buttons: dmButtons }, bot: "main" });
+  const res = await channel.send(app, { kind: "dm", ...(ownerChat ? { chatId: ownerChat } : { userId: dmId! }), bot: "main", runId: run.id }, { body, buttons: dmButtons }, { chatId: null, conversationId: input.listen?.conversationId ?? null, runId: run.id, allowed: dmId ? [dmId] : allowed, payload: { ...payload, body, buttons: dmButtons }, bot: "main" });
+  const interactionId = res.interactionId;
   return { to: "dm" as const, messageId: res.messageId, interactionId };
 }
 
@@ -512,13 +480,18 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
     to = "ephemeral";
     why.push("快模型没给出结论，只告诉本人");
   }
-  const body = await firstBody(app, input, messages, o);
+  const channel = firstLookChannel();
+  if (!channel) {
+    why.push("没有发出去：飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
+    return { to: "none", why, messageId: null, interactionId: null, chatId: input.chat?.id ?? "", replyTo, at: now() };
+  }
+  const body = await firstBody(app, input, messages, o, channel);
   const share = o.text ? shareText(o) : "";
   const continueDeep = to !== "chat" && canContinue(input);
   const buttons: Buttons = { share: to === "ephemeral" && o.outcome !== "owner" && !!share && input.chat?.kind === "group", continueDeep, stop: !input.situation && o.outcome === "escalate", dismiss: to === "ephemeral" };
   const payload = { lookRunId: r.id, stage: "first" as const, share, chatId: input.chat?.id ?? "", replyTo, bot: input.bot, source: input.source };
   try {
-    const sent = await sendTo(app, r, input, to, body, buttons, payload, why);
+    const sent = await sendTo(app, r, input, to, body, buttons, payload, why, channel);
     if (sent.to === "chat" && input.situation) {
       const i = (await import("../../situations/instances.ts")).requireInstance(app, input.userId, input.situation.instanceId);
       (await import("../../situations/marks.ts")).recordSituationMark(app, i, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(i.startedAt) }, r.id);
@@ -571,40 +544,40 @@ async function deepRule(app: App, r: Run, input: FirstLookInput, d: Delivered, m
  * first message's 不用查了 is put away. `answer` null: it had nothing more to say.
  */
 export async function deliverDeep(app: App, deep: Run, answer: string | null, lookId = (deep.input.firstLook as { runId?: string } | undefined)?.runId) {
-  if (!lookId || !moduleEnabled("lark")) return;
+  const channel = firstLookChannel();
+  if (!lookId || !channel) return;
   const look = getRun(app, lookId);
   const input = look.input as unknown as FirstLookInput;
   const d = look.output.delivered as Delivered | undefined;
   const to: Dest = !d || d.to === "none" ? resolveDest(input, "escalate").to : d.to;
   // A 关注's batch answering in the chat does so itself; to the user only, it comes here (also when the first was held back).
   if (input.listen && ((look.output.deep as { runId?: string } | undefined)?.runId !== deep.id || look.output.deepDelivered || !d || (d.to === "none" && !d.withheld) || to === "chat")) return;
-  const send = await import("../../../adapters/channels/lark/messages/lark-send.ts");
   const replyTo = d?.replyTo ?? input.messages.at(-1)!.id;
   let sent: { to: Dest | "none"; messageId: string | null } = { to: "none", messageId: null };
   if (answer) {
     if (to === "chat") {
       const { resolveCitations } = await import("../../../kernel/channels/common.ts");
-      const res = await send.sendLark({ replyTo, inThread: true, bot: input.bot, runId: deep.id, purpose: "answer" }, { markdown: await resolveCitations(app, answer, { runId: deep.id, chatId: input.chat!.id }) });
+      const res = await channel.reply(app, { replyTo, bot: input.bot, runId: deep.id }, await resolveCitations(app, answer, { runId: deep.id, chatId: input.chat!.id }));
       sent = { to: "chat", messageId: res.messageId };
     } else {
       const { resolveCitationsSync } = await import("../../../kernel/channels/common.ts");
-      const body: CardBody = { title: "深查结论", subtitle: `${input.chat!.kind === "p2p" ? "私聊" : "群"}「${input.chat!.name}」`, color: "green", blocks: [await quoteBlock(input, input.messages), { markdown: resolveCitationsSync(app, truncate(answer, 6000)) }] };
+      const body: CardBody = { title: "深查结论", subtitle: `${input.chat!.kind === "p2p" ? "私聊" : "群"}「${input.chat!.name}」`, color: "green", blocks: [channel.quote(input.messages), { markdown: resolveCitationsSync(app, truncate(answer, 6000)) }] };
       const why: string[] = [];
-      const res = await sendTo(app, deep, input, to, body, { share: !input.listen && to === "ephemeral" && input.chat?.kind === "group", dismiss: to === "ephemeral", continueDeep: canContinue(input) }, { lookRunId: look.id, stage: "deep", share: truncate(answer, 6000), chatId: input.chat!.id, replyTo, bot: input.bot, source: input.source }, why);
+      const res = await sendTo(app, deep, input, to, body, { share: !input.listen && to === "ephemeral" && input.chat?.kind === "group", dismiss: to === "ephemeral", continueDeep: canContinue(input) }, { lookRunId: look.id, stage: "deep", share: truncate(answer, 6000), chatId: input.chat!.id, replyTo, bot: input.bot, source: input.source }, why, channel);
       sent = { to: res.to, messageId: res.messageId };
       if (why.length) addRunEvent(app, deep.id, "status", { text: why.join("；") });
     }
   }
   // The first message's 不用查了 is done with: closed, and the card shows the deep run finished where it can be patched.
   if (d?.interactionId) {
-    const inter = send.getInteraction(app, d.interactionId);
+    const inter = channel.interaction(app, d.interactionId);
     if (inter && inter.status === "open") {
       const p = inter.payload as unknown as CardPayload;
       const buttons = { ...p.buttons, stop: false };
       const left = buttons.share || buttons.dismiss;
       sql(app.db, "update card_interactions set payload = ? where id = ?", JSON.stringify({ ...p, buttons }), inter.id);
-      if (!left) send.closeInteraction(app, inter.id, "host");
-      if (!p.ephemeral && d.messageId) await send.updateLarkCard(d.messageId, send.buildCard(cardOf(p.body, buttons, [p.note, answer ? "深查已经交了结论" : "深查看完了，没有更多要说的"].filter(Boolean).join("\n")) as never), inter.bot).catch(() => {});
+      if (!left) channel.close(app, inter.id, "host");
+      if (!p.ephemeral && d.messageId) await channel.edit(d.messageId, p.body, buttons, [p.note, answer ? "深查已经交了结论" : "深查看完了，没有更多要说的"].filter(Boolean).join("\n"), inter.bot).catch(() => {});
     }
   }
   setRunOutput(app, look.id, { deepDelivered: { runId: deep.id, to: sent.to, messageId: sent.messageId, at: now(), quiet: !answer } });
@@ -618,7 +591,7 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
 }
 
 /** A first-look card as it is drawn (scripts/card-preview.ts). */
-export const firstLookCardSpec = (body: CardBody, buttons: Buttons, note?: string) => cardOf(body, buttons, note);
+export const firstLookCardSpec = (body: CardBody, buttons: Buttons, note?: string) => firstLookChannel()?.spec(body, buttons, note);
 
 // ------------------------------------------------------------------ the buttons
 
@@ -674,8 +647,7 @@ async function continueFirstLook(app: App, look: Run, input: FirstLookInput, by:
  * the conclusion goes to the chat under the message; 不用查了: the deep run (a rule's agent, a 关注's
  * batch) is stopped; 不用了: the card is put away. Returns the card to show, and whether the card stays usable.
  */
-export async function decideCard(app: App, interactionId: string, payload: CardPayload, act: string, by: string, direction = ""): Promise<{ card: Record<string, unknown>; toast: string; keepOpen: boolean }> {
-  const send = await import("../../../adapters/channels/lark/messages/lark-send.ts");
+export async function decideCard(app: App, interactionId: string, payload: CardPayload, act: string, by: string, direction = ""): Promise<CardDecision> {
   const look = getRun(app, payload.lookRunId);
   const input = look.input as unknown as FirstLookInput;
   const at = new Date().toLocaleString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", timeZone: app.config.timezone });
@@ -690,7 +662,9 @@ export async function decideCard(app: App, interactionId: string, payload: CardP
     note = how === "steered" ? `${by} ${at} 补充了方向${said}` : `${by} ${at} 让接着查${said}`;
     toast = how === "steered" ? "已补充给正在查的这一轮" : "已交给深查";
   } else if (act === "share" && buttons.share) {
-    await send.sendLark({ replyTo: payload.replyTo, inThread: true, bot: payload.bot, runId: look.id, purpose: "answer" }, { markdown: payload.share });
+    const channel = firstLookChannel();
+    if (!channel) throw new HttpError(400, "需要 chatId、userId 或 replyTo");
+    await channel.reply(app, { replyTo: payload.replyTo, bot: payload.bot, runId: look.id }, payload.share);
     const { noteHandling } = await import("../../../kernel/runs/handling.ts");
     noteHandling(app, { event: payload.replyTo, actor: payload.source === "rule" ? "rule" : "watch", decision: "replied", by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId ?? null, runId: look.id, reason: `${by}按了“发给大家”` });
     buttons = { ...buttons, share: false, dismiss: false };
@@ -711,7 +685,7 @@ export async function decideCard(app: App, interactionId: string, payload: CardP
   const keepOpen = !!(buttons.share || buttons.continueDeep || buttons.stop || buttons.dismiss);
   const fullNote = [payload.note, note].filter(Boolean).join("\n");
   sql(app.db, "update card_interactions set payload = ? where id = ?", JSON.stringify({ ...payload, buttons, note: act === "continue" ? note : payload.note }), interactionId);
-  return { card: send.buildCard(cardOf(payload.body, buttons, fullNote) as never), toast, keepOpen };
+  return { body: payload.body, buttons, note: fullNote, toast, keepOpen };
 }
 
 /** The deep run a 不用查了 stops: the rule's agent run, or the 关注's batch the first look handed on. Null when it already ended. */
