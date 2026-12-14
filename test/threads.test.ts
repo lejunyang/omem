@@ -228,6 +228,15 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     expect(chatSettings(app, "lark", "oc_ctx").reply).toBe("topic");
     await receive(app, { ...at, text: "/mode 平铺" });
     expect(chatSettings(app, "lark", "oc_ctx").reply).toBeUndefined();
+    // The English words work as well.
+    await receive(app, { ...at, text: "/mode topic" });
+    expect(chatSettings(app, "lark", "oc_ctx").reply).toBe("topic");
+    await receive(app, { ...at, text: "/mode flat" });
+    expect(chatSettings(app, "lark", "oc_ctx").reply).toBeUndefined();
+    await receive(app, { ...at, text: "/context isolated" });
+    expect(chatSettings(app, "lark", "oc_ctx").context).toBe("isolated");
+    await receive(app, { ...at, text: "/context topic" });
+    expect(chatSettings(app, "lark", "oc_ctx").context).toBeUndefined();
     // Feishu topic groups always answer in the topic: nothing to set.
     run(app.db, "insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at) values(?,?,?,?,?,?)", "oc_tg", "话题群", "topic", 0, "[]", new Date().toISOString());
     expect((await receive(app, { ...at, chatId: "oc_tg", topicId: "omt_t", text: "/mode 话题" })).reply).toMatch(/话题群/);
