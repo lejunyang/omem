@@ -77,7 +77,7 @@ import { registerHomeRoutes } from "./home.ts";
 import { registerEvaluationRoutes } from "../../loops/improve/http/evaluations.ts";
 import { registerSystemRoutes } from "../../kernel/http/system.ts";
 import { registerPeerRoutes } from "../../kernel/peers/http/routes.ts";
-import { registerInsightRoutes } from "./insights.ts";
+import { registerQualityRoutes } from "./quality.ts";
 import { registerSearchProviderRoutes } from "../../context/search/http/providers.ts";
 import { registerSettingsRoutes } from "./settings.ts";
 import { authOf, who } from "../../kernel/http/request.ts";
@@ -304,7 +304,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerAgentCatalogRoutes(server, app);
   registerSystemRoutes(server, app);
   await registerPeerRoutes(server, app);
-  registerInsightRoutes(server, app);
+  registerQualityRoutes(server, app);
   registerSearchProviderRoutes(server, app);
   await registerSettingsRoutes(server, app);
 
