@@ -204,7 +204,7 @@
 
 ---
 
-## 7. 横向对比总表
+## 6. 横向对比总表
 
 | 维度 | DeepWiki/SaaS | deepwiki-open | OpenDeepWiki | SCIP | Tree-sitter | CodeQL | Joern | Cody | Continue | Aider repo-map | Docusaurus/VitePress/MkDocs | GraphRAG |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -220,7 +220,7 @@
 
 ---
 
-## 8. PoC 门与风险（按执行顺序）
+## 7. PoC 门与风险（按执行顺序）
 
 所有 PoC 都在本机 node/python 进程内跑，不起 Docker、不连外部 LLM 做证据写入。
 
@@ -243,7 +243,7 @@
 
 ---
 
-## 9. 来源清单（访问日期均为 2026-09-28）
+## 8. 来源清单（访问日期均为 2026-09-28）
 
 - DeepWiki SaaS：https://deepwiki.com/
 - deepwiki-open 概述：https://deepwiki.com/AsyncFuncAI/deepwiki-open/1-deepwiki-open-overview ；Quick Start：https://deepwiki.com/AsyncFuncAI/deepwiki-open/1.3-quick-start-guide
@@ -259,4 +259,4 @@
 - Aider repo-map 博客：https://aider.chat/2023/10/22/repomap.html ；文档：https://aider.chat/docs/repomap.html ；实现剖析：https://deepwiki.com/Aider-AI/aider/4.1-repository-mapping
 - Docusaurus：https://docusaurus.io/ ；VitePress/MkDocs 对比：https://docsio.co/blog/vitepress 、https://okidoki.dev/documentation-generator-comparison
 - GraphRAG 仓库：https://github.com/microsoft/graphrag ；论文：https://arxiv.org/pdf/2404.16130 ；配置：https://github.com/microsoft/graphrag/blob/main/docs/config/yaml.md
-- BGE-M3：https://arxiv.org/html/2402.03216v3/ ；官网 https://bge.baai.ac.cn/ ；nomic-embed-text：https://www.nomic.ai/news/nomic-embed-text-v1
+- BGE-M3：https://arxiv.org/html/2402.03216v3/ ；官网 https://bge.baai.ac.cn/ ；nomic-embed-text：https://www.nomic.ai/news/nomic-embed-text-v1 
