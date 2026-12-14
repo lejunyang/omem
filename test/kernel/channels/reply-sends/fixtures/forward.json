@@ -1,0 +1,768 @@
+{
+  "main:originGroup": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已回复在「项目 A 群」的这条消息下"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=main_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "reply_in_thread": false,
+            "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_1",
+        "chatId": "oc_demo",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "replyTo": "om_ask"
+        }
+      }
+    ],
+    "located": [],
+    "cli": [
+      [
+        "+chat-members-list",
+        "--as",
+        "user"
+      ]
+    ]
+  },
+  "main:originTopic": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已回复在「项目 A 群」的这条消息下"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=main_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "reply_in_thread": true,
+            "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_2",
+        "chatId": "oc_demo",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main",
+        "topicRoot": {
+          "root": "om_ask",
+          "topicId": "omt_new_2"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "replyTo": "om_ask"
+        }
+      }
+    ],
+    "located": [],
+    "cli": []
+  },
+  "main:originGroupAgain": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已回复在「项目 A 群」的这条消息下"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=main_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "reply_in_thread": false,
+            "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_3",
+        "chatId": "oc_demo",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "replyTo": "om_ask"
+        }
+      }
+    ],
+    "located": [],
+    "cli": []
+  },
+  "main:originRecalled": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已回复在「项目 A 群」的这条消息下"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_recalled"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=main_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "reply_in_thread": false,
+            "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+          }
+        }
+      },
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_fallback",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=main_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_4",
+        "chatId": "oc_fallback",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "replyTo": "om_recalled"
+        }
+      }
+    ],
+    "located": [
+      {
+        "bot": "main",
+        "replyTo": "om_recalled",
+        "to": {
+          "replyTo": "om_recalled",
+          "inThread": false,
+          "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+        }
+      }
+    ],
+    "cli": []
+  },
+  "main:originP2p": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已发到和 小王 的群，已用你的身份建群「转发演示：小王」（你、小王 和机器人）"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_made",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=main_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "uuid": "07fdc00a5cce5936bfb4a0535d2c4a67"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_5",
+        "chatId": "oc_made",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_made"
+        }
+      }
+    ],
+    "located": [],
+    "cli": [
+      [
+        "+chat-create",
+        "--as",
+        "user"
+      ]
+    ]
+  },
+  "main:toGroup": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已转发到「值班群」"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_duty",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自群「项目 A 群」**（小王，11/09 17:00）\\n\\n请值班同学看下 <at id=main_wang></at>\\n\\n要验证码\"}]}}",
+            "uuid": "0c26f5ed9264a8b2d1ec746e0369dbe4"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_6",
+        "chatId": "oc_duty",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_duty"
+        }
+      }
+    ],
+    "located": [],
+    "cli": [
+      [
+        "+chat-members-list",
+        "--as",
+        "user"
+      ]
+    ]
+  },
+  "main:toGroupAwaited": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已转发到「值班群」"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_duty",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n请值班同学看下 <at id=main_wang></at>\\n\\n验证码 4006\"}]}}",
+            "uuid": "763d172265b60847c5fd90bd2c712dad"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_7",
+        "chatId": "oc_duty",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_duty"
+        }
+      }
+    ],
+    "located": [],
+    "cli": []
+  },
+  "main:toPerson": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已转发到「小王」"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_made",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自群「项目 A 群」**（小王，11/09 17:00）\\n\\n请看\\n\\n要验证码\"}]}}",
+            "uuid": "55161ff858aa5c707f37dcff2fcf881a"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_8",
+        "chatId": "oc_made",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [],
+    "located": [],
+    "cli": []
+  },
+  "helper:originGroup": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已回复在「项目 A 群」的这条消息下"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=helper_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "reply_in_thread": false,
+            "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_9",
+        "chatId": "oc_demo",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "replyTo": "om_ask"
+        }
+      }
+    ],
+    "located": [],
+    "cli": []
+  },
+  "helper:originTopic": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已回复在「项目 A 群」的这条消息下"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=helper_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "reply_in_thread": true,
+            "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_10",
+        "chatId": "oc_demo",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper",
+        "topicRoot": {
+          "root": "om_ask",
+          "topicId": "omt_new_10"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "replyTo": "om_ask"
+        }
+      }
+    ],
+    "located": [],
+    "cli": []
+  },
+  "helper:originGroupAgain": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已回复在「项目 A 群」的这条消息下"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_ask"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=helper_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "reply_in_thread": false,
+            "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_11",
+        "chatId": "oc_demo",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "replyTo": "om_ask"
+        }
+      }
+    ],
+    "located": [],
+    "cli": []
+  },
+  "helper:originRecalled": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已回复在「项目 A 群」的这条消息下"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_recalled"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=helper_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "reply_in_thread": false,
+            "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+          }
+        }
+      },
+      {
+        "bot": "helper",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_fallback",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=helper_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_12",
+        "chatId": "oc_fallback",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "replyTo": "om_recalled"
+        }
+      }
+    ],
+    "located": [
+      {
+        "bot": "helper",
+        "replyTo": "om_recalled",
+        "to": {
+          "replyTo": "om_recalled",
+          "inThread": false,
+          "uuid": "8b6bc5e0eb351db6b21d494f9d263880"
+        }
+      }
+    ],
+    "cli": []
+  },
+  "helper:originP2p": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已发到和 小王 的群"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_made",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n<at id=helper_wang></at> 验证码到了\\n\\n验证码 4006\"}]}}",
+            "uuid": "07fdc00a5cce5936bfb4a0535d2c4a67"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_13",
+        "chatId": "oc_made",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "chatId": "oc_made"
+        }
+      }
+    ],
+    "located": [],
+    "cli": []
+  },
+  "helper:toGroup": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已转发到「值班群」"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_duty",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自群「项目 A 群」**（小王，11/09 17:00）\\n\\n请值班同学看下 <at id=helper_wang></at>\\n\\n要验证码\"}]}}",
+            "uuid": "0c26f5ed9264a8b2d1ec746e0369dbe4"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_14",
+        "chatId": "oc_duty",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "chatId": "oc_duty"
+        }
+      }
+    ],
+    "located": [],
+    "cli": []
+  },
+  "helper:toGroupAwaited": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已转发到「值班群」"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_duty",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自「虚拟号通知」**（虚拟号通知，11/09 17:01）\\n\\n请值班同学看下 <at id=helper_wang></at>\\n\\n验证码 4006\"}]}}",
+            "uuid": "763d172265b60847c5fd90bd2c712dad"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_15",
+        "chatId": "oc_duty",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "chatId": "oc_duty"
+        }
+      }
+    ],
+    "located": [],
+    "cli": []
+  },
+  "helper:toPerson": {
+    "result": {
+      "action": "forward",
+      "ok": true,
+      "detail": "已转发到「小王」"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_made",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"**转发自群「项目 A 群」**（小王，11/09 17:00）\\n\\n请看\\n\\n要验证码\"}]}}",
+            "uuid": "55161ff858aa5c707f37dcff2fcf881a"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_16",
+        "chatId": "oc_made",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper"
+      }
+    ],
+    "lookups": [],
+    "located": [],
+    "cli": []
+  }
+}

@@ -1,0 +1,326 @@
+{
+  "mainInTopic": {
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_trigger"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_1",
+        "chatId": "oc_demo",
+        "runId": "RUN",
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main",
+        "topicRoot": {
+          "root": "om_trigger",
+          "topicId": "omt_new_1"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "replyTo": "om_trigger"
+        }
+      }
+    ],
+    "located": []
+  },
+  "mainExplicitTopic": {
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_trigger"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_2",
+        "chatId": "oc_demo",
+        "runId": "RUN",
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main",
+        "topicRoot": {
+          "root": "om_trigger",
+          "topicId": "omt_new_2"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "replyTo": "om_trigger"
+        }
+      }
+    ],
+    "located": []
+  },
+  "mainNotInTopic": {
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_trigger"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}",
+            "reply_in_thread": false
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_3",
+        "chatId": "oc_demo",
+        "runId": "RUN",
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "replyTo": "om_trigger"
+        }
+      }
+    ],
+    "located": []
+  },
+  "helperBot": {
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_trigger"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_4",
+        "chatId": "oc_demo",
+        "runId": "RUN",
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper",
+        "topicRoot": {
+          "root": "om_trigger",
+          "topicId": "omt_new_4"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "replyTo": "om_trigger"
+        }
+      }
+    ],
+    "located": []
+  },
+  "recalled": {
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_gone"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      },
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_fallback",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_5",
+        "chatId": "oc_fallback",
+        "runId": "RUN",
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "replyTo": "om_gone"
+        }
+      }
+    ],
+    "located": [
+      {
+        "bot": "main",
+        "replyTo": "om_gone",
+        "to": {
+          "replyTo": "om_gone",
+          "inThread": true,
+          "runId": "RUN"
+        }
+      }
+    ]
+  },
+  "recalledHelper": {
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_gone"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}",
+            "reply_in_thread": false
+          }
+        }
+      },
+      {
+        "bot": "helper",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_fallback",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_6",
+        "chatId": "oc_fallback",
+        "runId": "RUN",
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "replyTo": "om_gone"
+        }
+      }
+    ],
+    "located": [
+      {
+        "bot": "main",
+        "replyTo": "om_gone",
+        "to": {
+          "replyTo": "om_gone",
+          "inThread": false,
+          "bot": "helper",
+          "runId": "RUN"
+        }
+      }
+    ]
+  },
+  "callerHelper": {
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_trigger"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=helper_wang></at> 请确认。\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_7",
+        "chatId": "oc_demo",
+        "runId": "RUN",
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "helper",
+        "topicRoot": {
+          "root": "om_trigger",
+          "topicId": "omt_new_7"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "replyTo": "om_trigger"
+        }
+      }
+    ],
+    "located": []
+  }
+}
