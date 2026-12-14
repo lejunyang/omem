@@ -9,6 +9,7 @@ import { supervisorHours, wakeSupervisor } from "../supervise/supervisor.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
 import { CLOSED_STATUSES, getItem } from "../../context/items/store.ts";
 import { changeStage, getStage, itemFlow, itemStages, type ItemFlow } from "../flows/store.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { idleRounds, isStudy } from "./store.ts";
 
 /** `owner`: the owner asked for a follow-up on this study, also after an earlier "不用跟进" or with the switch off. */
@@ -118,8 +119,9 @@ export function resumeStudyWithoutFollow(app: App, studyId: string) {
   }
 }
 
+/** At service start (supervise/auto-follow.ts): running studies get their follow-up, while the studies module is on. */
 export async function backfillStudyFollow(app: App) {
-  if (!app.config.longTasks.auto.studies) return;
+  if (!moduleEnabled("studies") || !app.config.longTasks.auto.studies) return;
   let after = "";
   for (;;) {
     const rows = all<{ item_id: string; definition: string }>(app.db, `select f.item_id,f.definition from item_flows f join items i on i.id=f.item_id
