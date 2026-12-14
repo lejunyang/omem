@@ -94,6 +94,27 @@ describe("the comparison base of a reused branch", { timeout: 60000 }, () => {
     expect(changeBase(path, wt, mine)).toBe(ahead);
   });
 
+  it("moves the base past what a sync merges in from another branch before the work starts, not after", async () => {
+    const { wt } = await delegate();
+    // The release branch elsewhere: main moved on with others' work the sync is asked to bring in.
+    sh(root, "checkout", "-q", "main");
+    commit(root, "upstream.ts", "export const u = 1;\n", "upstream");
+    sh(root, "push", "-q", "origin", "main");
+    expect((await syncWorktree(root, wt, { onto: "main" }, noConflicts, () => {})).stopped).toBeNull();
+    settleDiffBase(wt);
+    expect(wt.diffBase).toBe(sh(path, "rev-parse", "HEAD"));
+    commit(path, "app.ts", "export const a = 2;\n", "mine");
+    expect(sh(path, "diff", "--name-only", changeBase(path, wt), "HEAD")).toBe("app.ts");
+    // A later sync once the work has commits keeps the base: the work's own commits stay in the comparison.
+    const before = wt.diffBase;
+    commit(root, "upstream2.ts", "export const v = 1;\n", "upstream 2");
+    sh(root, "push", "-q", "origin", "main");
+    expect((await syncWorktree(root, wt, { onto: "main" }, noConflicts, () => {})).stopped).toBeNull();
+    settleDiffBase(wt);
+    expect(wt.diffBase).toBe(before);
+    expect(sh(path, "diff", "--name-only", changeBase(path, wt), "HEAD").split("\n")).toContain("app.ts");
+  });
+
   it("keeps the base when origin already has the work (it was pushed)", async () => {
     const { wt } = await delegate();
     const mine = commit(path, "app.ts", "export const a = 2;\n", "mine");
