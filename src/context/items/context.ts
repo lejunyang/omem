@@ -9,7 +9,15 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     scopes: ["personal", "space"],
     storage: { tables: ["items", "item_events", "item_changes", "item_materials", "item_checks", "item_update_proposals"] },
     read: {
-      tools: ["list_items", "read_item", "list_item_proposals"],
+      tools: [
+        "list_items", "read_item", "list_item_proposals", "assess_design", "close_direction", "continue_code_run",
+        "delegate_code", "message_supervisor", "notify", "propose_directions", "propose_situation", "queue_study_fixes",
+        "read_design", "read_ledger", "read_run", "record_finding", "record_follow_trial", "refresh_item_notification",
+        "repair_item_association", "review_branch", "revise_study_finding", "set_chat_watch", "start_long_task",
+        "start_situation", "study_push", "supervise_report", "take_over_run", "trial_report", "uidesign_brief", "uidesign_fix",
+        "uidesign_proto_promote", "uidesign_proto_snapshot", "uidesign_proto_start", "uidesign_proto_status", "update_situation",
+        "work_status",
+      ],
       search: false,
       injections: [{
         id: "items.focus",
@@ -27,7 +35,9 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       tools: [
         "upsert_item", "note_item_change", "settle_items", "propose_item_update", "resolve_item_proposal", "sync_assigned_item",
         "propose_lines", "submit_line_state", "attach_object", "claim_commits", "submit_item_step", "split_requirements",
-        "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile", "meeting_outcomes",
+        "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile", "meeting_outcomes", "message_supervisor",
+        "repair_item_association", "start_long_task", "start_situation", "supervise_report", "uidesign_proto_promote",
+        "uidesign_proto_status", "update_situation",
       ],
       check: "validateItemRefs",
     },
@@ -42,7 +52,11 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     label: "工作线",
     switchable: true,
     scopes: ["personal", "space"],
-    storage: { tables: ["items", "item_events", "item_changes", "item_next", "item_materials", "item_people"] },
+    // 工作线是 items 里 kind=line 的行（work/lines.ts 375）；下一步和跟进的人只属于线（迁移 0111-0147 的 item_next、0223-0279 的 item_people）。
+    storage: {
+      tables: ["item_next", "item_people"],
+      subsetOf: [{ kind: "items", tables: ["items", "item_events", "item_changes", "item_materials"], where: ["kind = 'line'"] }],
+    },
     read: { tools: ["list_items", "read_item", "list_item_proposals", "line_people"], search: false, injections: [] },
     write: {
       // 通用事项工具同样能写 line；propose_lines 还会把普通事项挂在线下，submit_line_state 也接受顶层事项。
@@ -65,9 +79,12 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     label: "需求",
     switchable: true,
     scopes: ["personal", "space"],
-    storage: { tables: ["req_nodes", "req_versions", "req_links", "req_status", "req_tests", "req_rowids", "reqs_fts"] },
-    read: { tools: ["req_tree", "req_read"], search: true, injections: [] },
-    write: { tools: ["save_requirements", "split_requirements", "report_tests"], check: "reqOpSchema" },
+    // 检索索引 reqs_fts / req_rowids 归检索支撑。
+    storage: { tables: ["req_nodes", "req_versions", "req_links", "req_status", "req_tests"] },
+    read: { tools: [
+      "req_tree", "req_read", "assess_design", "start_situation", "submit_change_points", "update_situation",
+    ], search: true, injections: [] },
+    write: { tools: ["save_requirements", "split_requirements", "report_tests", "submit_change_points"], check: "reqOpSchema" },
     origin: { refs: ["refs", "source_refs"], reader: "reqDetail" },
     version: ["latest", "append"],
     maintenance: ["req-split", "code", "review"],

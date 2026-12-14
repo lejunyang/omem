@@ -70,9 +70,12 @@ describe("状态类种类声明", () => {
     const app = sqliteTestApp();
     try {
       const tables = new Set(all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'").map(t => t.name));
-      for (const d of declarations) for (const table of d.storage.tables ?? []) expect(tables.has(table), `${d.id} 的表 ${table}`).toBe(true);
+      for (const d of declarations) for (const table of [...d.storage.tables ?? [], ...(d.storage.subsetOf ?? []).flatMap(s => s.tables)]) expect(tables.has(table), `${d.id} 的表 ${table}`).toBe(true);
       expect(items.find(d => d.id === "items")?.storage.tables).toContain("items");
-      expect(items.find(d => d.id === "lines")?.storage.tables).toContain("items");
+      // 工作线是 items 的子类：共用表写在 subsetOf，独占的只有下一步和跟进的人。
+      expect(items.find(d => d.id === "lines")?.storage.subsetOf?.[0]).toMatchObject({ kind: "items", where: ["kind = 'line'"] });
+      expect(items.find(d => d.id === "lines")?.storage.subsetOf?.[0].tables).toContain("items");
+      expect(items.find(d => d.id === "lines")?.storage.tables).toEqual(["item_next", "item_people"]);
       expect(items.find(d => d.id === "requirements")?.storage.tables).toContain("req_nodes");
       expect(items.find(d => d.id === "requirements")?.storage.tables).not.toContain("items");
     } finally { app.db.close(); }

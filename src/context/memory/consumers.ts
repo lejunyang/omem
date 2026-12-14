@@ -63,5 +63,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "memory", required: true }, { kind: "sources", required: false }],
     writes: [{ kind: "memory", required: true }],
+    files: ["digest-merge.ts", "dream-consolidate.ts"],
   },
 ];

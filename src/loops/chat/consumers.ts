@@ -22,8 +22,9 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "memory", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "asks", required: false }, { kind: "flows", required: false }, { kind: "requirements", required: false },
       { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "cases", required: false },
-      { kind: "repo-lessons", required: false }, { kind: "metrics", required: false }, { kind: "chats", required: false },
+      { kind: "repo-lessons", required: false }, { kind: "metrics", required: false }, { kind: "chats", required: false }, { kind: "search", required: false },
     ],
+    files: ["say.ts"],
   },
   // researcher.md：write_page / write_file / remember / ask_user；角色的 writes 管工作区，jobs.ts 可把 agent 结果写回会话。
   {
@@ -55,6 +56,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false },
     ],
     writes: [{ kind: "chats", required: false }],
+    files: ["front-desk.ts", "front-separate.ts"],
   },
   // guest.md 的受限阅读工具；不补技能。search/read_source 仍可返回记忆，访问范围另由权限裁剪。
   {
@@ -129,6 +131,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false },
     ],
     writes: [],
+    files: ["pair/pair-watch.ts"],
   },
   // pair-double.ts：第二份回答只读并交给主回答合并。
   {
@@ -142,6 +145,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
     ],
     writes: [],
+    files: ["pair/pair-double.ts"],
   },
   // pair-scout.ts：补充回答由宿主交回原会话。
   {
@@ -166,5 +170,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "chats", required: true }, { kind: "cases", required: false }],
     writes: [{ kind: "cases", required: true }],
+    files: ["reply-outcomes.ts"],
   },
 ];

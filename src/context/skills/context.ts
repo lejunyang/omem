@@ -6,7 +6,8 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
   switchable: true,
   scopes: ["personal", "space", "library"],
   storage: {
-    tables: ["profile_proposals"],
+    // 档案的变更提议里 kind=skill / share 的行（improve/replay-skills.ts 29、skills/http/personal.ts 52）。
+    subsetOf: [{ kind: "agents", tables: ["profile_proposals"], where: ["kind = 'skill'", "kind = 'share'"] }],
     files: ["library/_skills/**", "library/_users/<user>/skills/**", "library/skill-groups.json"],
   },
   read: {

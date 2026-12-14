@@ -102,7 +102,7 @@ describe("事实种类声明", () => {
     try {
       const tables = new Set(all<{ name: string }>(db, "select name from sqlite_master where type = 'table'").map(table => table.name));
       for (const fact of facts)
-        for (const table of fact.storage.tables ?? []) expect(tables.has(table), `${fact.id}: ${table}`).toBe(true);
+        for (const table of [...fact.storage.tables ?? [], ...(fact.storage.subsetOf ?? []).flatMap(s => s.tables)]) expect(tables.has(table), `${fact.id}: ${table}`).toBe(true);
     } finally {
       db.close();
       rmSync(dir, { recursive: true, force: true });
@@ -110,7 +110,7 @@ describe("事实种类声明", () => {
   });
 
   it("口径共用 sources 存储，画像的页面输入不成为硬依赖", () => {
-    expect(metrics.find(fact => fact.id === "definitions")).toMatchObject({ storage: { tables: ["sources"] }, version: ["latest"], requires: ["sources"] });
+    expect(metrics.find(fact => fact.id === "definitions")).toMatchObject({ storage: { subsetOf: [{ kind: "sources", tables: ["sources"], where: ["uri like 'work/数据/口径/%'"] }] }, version: ["latest"], requires: ["sources"] });
     expect(metrics.find(fact => fact.id === "definitions")?.storage.files).toBeUndefined();
     expect(sources.find(fact => fact.id === "people")?.scopes).toEqual(["space"]);
     expect(sources.find(fact => fact.id === "people")?.requires).toEqual(["sources"]);

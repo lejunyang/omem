@@ -10,6 +10,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: ["ask"],
     reads: [{ kind: "sources", required: false }, { kind: "chats", required: false }],
     writes: [{ kind: "sources", required: true }, { kind: "chats", required: false }],
+    files: ["assist.ts", "conversation.ts"],
   },
   // sites.ts：站点和集属于模块数据；link_site 的确认写待决。
   {
@@ -18,6 +19,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "asks", required: false }],
     writes: [{ kind: "asks", required: false }],
+    files: ["sites.ts"],
   },
   // store.ts / preview-mock.ts：Mock 集、修订与预览只用模块数据，不冒充材料。
   {
@@ -26,5 +28,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [],
     writes: [],
+    files: ["preview-mock.ts", "store.ts"],
   },
 ];

@@ -13,7 +13,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: true }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
-      { kind: "skills", required: false },
+      { kind: "skills", required: false }, { kind: "flows", required: false },
     ],
     writes: [
       { kind: "sources", required: false }, { kind: "pages", required: true }, { kind: "people", required: false },
@@ -90,7 +90,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
-      { kind: "skills", required: false },
+      { kind: "skills", required: false }, { kind: "flows", required: false },
     ],
     writes: [
       { kind: "pages", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
@@ -125,7 +125,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: true }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
-      { kind: "skills", required: false },
+      { kind: "skills", required: false }, { kind: "flows", required: false },
     ],
     writes: [{ kind: "search", required: false }],
   },
@@ -139,7 +139,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: true }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
-      { kind: "skills", required: false },
+      { kind: "skills", required: false }, { kind: "flows", required: false },
     ],
     writes: [{ kind: "search", required: false }],
   },
@@ -153,9 +153,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: true }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
-      { kind: "skills", required: false },
+      { kind: "skills", required: false }, { kind: "flows", required: false },
     ],
     writes: [{ kind: "search", required: false }],
+    files: ["miss-leads.ts", "miss-scout.ts"],
   },
   // verify.ts：Wiki 未决调查，宿主保存页面问题处理。
   {
@@ -184,6 +185,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false },
     ],
     writes: [{ kind: "pages", required: true }],
+    files: ["migrate.ts"],
   },
   // corrections.ts：页面更正回扫。
   {
@@ -195,6 +197,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "people", required: false }, { kind: "work", required: false }, { kind: "cases", required: false },
     ],
     writes: [{ kind: "pages", required: true }],
+    files: ["corrections.ts"],
   },
   // jobs/pages.ts syncSpace：同步目录材料，页面可选读取，只排 wiki-lint。
   {
@@ -217,5 +220,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "people", required: false }, { kind: "work", required: false }, { kind: "cases", required: false },
     ],
     writes: [],
+    files: ["coverage.ts", "upkeep.ts"],
   },
 ];
