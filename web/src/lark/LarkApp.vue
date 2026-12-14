@@ -72,12 +72,13 @@ function recentlyRedirected() {
 
 onMounted(async () => {
   try {
-    const s = await get<{ user: unknown; larkApp: string | null }>("/api/auth/session");
+    const s = await get<{ user: unknown; appLogin?: Record<string, string> }>("/api/auth/session");
+    const larkApp = s.appLogin?.lark ?? null;
     if (!s.user) {
-      if (!s.larkApp) throw new Error("omem 没有打开飞书网页应用（设置 → 渠道）。");
+      if (!larkApp) throw new Error("omem 没有打开飞书网页应用（设置 → 渠道）。");
       let code: string;
       try {
-        code = await feishuCode(s.larkApp);
+        code = await feishuCode(larkApp);
       } catch (e) {
         if ((e as Error).message === "outside") {
           location.replace(mainSite());

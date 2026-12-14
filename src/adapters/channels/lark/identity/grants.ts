@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
-import type { App } from "../../../core/app.ts";
-import { one, run } from "../../../core/db.ts";
-import { HttpError } from "../../../core/util.ts";
-import { scopesFor } from "../features.ts";
-import { findConnection } from "../vault.ts";
+import type { App } from "../../../../core/app.ts";
+import { one, run } from "../../../../core/db.ts";
+import { HttpError } from "../../../../core/util.ts";
+import { scopesFor } from "../../../../kernel/identity/features.ts";
+import { externalHolderId } from "../../../../kernel/identity/connections/holders.ts";
+import { findConnection } from "../../../../kernel/identity/vault.ts";
 
 /**
  * A colleague who is not an omem user asks the assistant (in a group the owner is in) to change a
@@ -11,13 +12,13 @@ import { findConnection } from "../vault.ts";
  * collaborator by hand, they get a link: Feishu's own authorization page for omem's app, which only
  * they can complete, asking for one thing, adding collaborators. Their token is kept like a member's
  * connection (src/kernel/identity/connections/connections.ts: the refresh token renewed in the background) under
- * `lark:<open_id>`; when the bot cannot open a doc they asked about, it adds omem's bot as an editor
- * of that doc (`drive +member-add --member-type appid`), and the bot does the edit.
+ * `lark:<open_id>` (an external holder, src/kernel/identity/connections/holders.ts); when the bot cannot open a doc
+ * they asked about, it adds omem's bot as an editor of that doc (`drive +member-add --member-type appid`), and the
+ * bot does the edit. The link is opened through the Feishu login provider's `grant` (auth/lark.ts).
  */
 
 /** Where a colleague's grant is kept: not an omem user, so the Feishu id stands in for one. */
-export const guestUserId = (openId: string) => `lark:${openId}`;
-export const isGuestUserId = (userId: string) => userId.startsWith("lark:");
+export const guestUserId = (openId: string) => externalHolderId("lark", openId);
 
 const ADD_MEMBER = "docs:permission.member:create";
 /** What the colleague is asked for: adding a collaborator to their docs (the bot), kept with a refresh token. */
