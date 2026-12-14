@@ -6,7 +6,8 @@ import { accessibleSpaces, addMember, createUser, personalSpaceId, setUserRole, 
 import { HttpError } from "../../../../src/core/util.ts";
 import { saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { decisionMakers } from "../../../../src/kernel/identity/decisions.ts";
-import { checkLibrarySpace, grantLibraryReaders, libraryDecision, libraryTarget, requireLibraryTarget, watchLibraryReaders } from "../../../../src/kernel/proposals/library-target.ts";
+import { checkLibrarySpace, grantLibraryReaders, libraryDecision, libraryTarget, requireLibraryTarget } from "../../../../src/kernel/proposals/library-target.ts";
+import { approveUser } from "../../../../src/kernel/identity/login/login.ts";
 import { decideProposal, submitProposal } from "../../../../src/kernel/proposals/service.ts";
 import type { Proposal } from "../../../../src/kernel/proposals/types.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
@@ -67,7 +68,6 @@ it("配置指向不存在、个人空间或交办工作区时当作未配置；�
 
 it("配置后补读者：活跃成员成为读者、原管理者不降级、停用和待批准的不补；新成员与恢复的成员补上", () => {
   const app = setup();
-  watchLibraryReaders(app);
   addMember(app, "library", "lin", "manager");
   createUser(app, { id: "chen", name: "小陈" });
   updateUser(app, "chen", { disabled: true });
@@ -100,6 +100,13 @@ it("配置后补读者：活跃成员成为读者、原管理者不降级、停�
   expect(accessibleSpaces(app, "chen")).toContain("library");
   updateUser(app, "zhou", { status: "active" });
   expect(roleIn(app, "library", "zhou")).toBe("reader");
+
+  // A capability change is not a status change: someone taken out of the library space by hand stays out.
+  run(app.db, "delete from space_members where space_id='library' and user_id='zhao'");
+  app.events.emit("member-access", "zhao");
+  expect(roleIn(app, "library", "zhao")).toBeNull();
+  updateUser(app, "zhao", { disabled: false });
+  expect(roleIn(app, "library", "zhao")).toBeNull();
 
   // Pointing to another space grants that one and leaves the old rows in place.
   point(app, "other");
@@ -143,4 +150,14 @@ it("原主人只授权到空间的材料条目不能再分享到全库，授权�
   expect(status(() => checkReshare(app, "lin", narrow, { level: "library" }))).toBe(403);
   const wide = await share("library");
   expect(checkReshare(app, "lin", wide, { level: "library" })).toMatchObject({ entry: { id: wide } });
+});
+
+it("命令行批准待审账号（approveUser，不起服务）后它是全库空间的读者", () => {
+  const app = setup();
+  point(app, "library");
+  createUser(app, { id: "zhou", name: "小周", status: "pending" });
+  expect(roleIn(app, "library", "zhou")).toBeNull();
+  approveUser(app, "zhou");
+  expect(roleIn(app, "library", "zhou")).toBe("reader");
+  expect(accessibleSpaces(app, "zhou")).toContain("library");
 });

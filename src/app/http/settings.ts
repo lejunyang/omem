@@ -19,7 +19,7 @@ import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerMod
 import { rezoneScheduler } from "../../kernel/runs/scheduler.ts";
 import { HttpError, useProcessZone, validZone } from "../../core/util.ts";
 import { audit, can } from "../../kernel/identity/permissions.ts";
-import { checkLibrarySpace, grantLibraryReaders, watchLibraryReaders } from "../../kernel/proposals/library-target.ts";
+import { checkLibrarySpace, grantLibraryReaders } from "../../kernel/proposals/library-target.ts";
 import { OWNER } from "../../core/users.ts";
 import { rerankStatus } from "../../context/search/rerank.ts";
 import { modelSource } from "../../context/search/local-models.ts";
@@ -27,7 +27,6 @@ import { CATEGORY_KINDS, categoryStatus, decisionStatus, decisionStatuses, findA
 import { q, authOf, who } from "../../kernel/http/request.ts";
 
 export async function registerSettingsRoutes(server: FastifyInstance, app: App) {
-  watchLibraryReaders(app);
   const settingsAccess = (req: FastifyRequest) => {
     const access = capabilityAccess(app, who(req), null);
     return {
