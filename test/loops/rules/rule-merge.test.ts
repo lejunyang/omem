@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { __testHandlers, addRunEvent, flushRunText, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -13,6 +13,11 @@ import { listFirings, saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { testApp } from "../../helpers.ts";
 import { recoverSessionCleanup } from "../../../src/kernel/agent/session/session-cleanup.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
+
+const lark: (() => void)[] = [];
+afterEach(() => { for (const stop of lark.splice(0)) stop(); });
 
 const alert = (id: string, text: string, chat = "oc_alerts"): RuleEvent => ({
   key: `lark:${id}`,
@@ -28,6 +33,8 @@ function setup(merge?: boolean, mergeReply?: "combined" | "separate") {
   const app = testApp();
   saveAgentSpec(app, { name: "alert-analyst", description: "分析报警", prompt: "分析报警。" }, "user");
   setLarkClient({ im: { message: { reply: async () => ({ code: 0, data: { message_id: "om_r" } }) } } });
+  // The main bot's channel instance, as startLarkBot registers it: a rule's answer replies through it.
+  lark.push(registerChannel(app, larkChannelInstance(app, "main")));
   const rule = saveRule(app, {
     name: "报警分析",
     description: "报警卡片开话题分析，直接回复",

@@ -17,9 +17,12 @@ import { permissionCheck, ruleAction } from "../../../src/loops/rules/channel-po
 import { permissionText, rulePermissions } from "../../../src/loops/rules/permissions.ts";
 import { larkRulePermissions } from "../../../src/adapters/channels/lark/identity/rule-permissions.ts";
 import { actionSchema, type Rule, type RuleAction, type RuleEvent } from "../../../src/loops/rules/types.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { testApp } from "../../helpers.ts";
 
 let app: App;
+const lark: (() => void)[] = [];
 
 const message: RuleEvent = {
   key: "lark:om_a", kind: "message", at: "2026-12-13T02:00:00Z", via: "test",
@@ -44,6 +47,7 @@ beforeEach(() => {
   writeFileSync(join(app.libraryDir, "_agents", "qa.md"), "---\ndescription: 回答项目 A 的问题\n---\n回答问题。\n");
 });
 afterEach(() => {
+  for (const stop of lark.splice(0)) stop();
   setLarkCliForTests(null);
   setLarkClient(null);
   vi.restoreAllMocks();
@@ -115,6 +119,8 @@ function fakeLark() {
     if (args.includes("+chat-create")) return { data: { chat_id: "oc_made" } };
     return { data: {} };
   });
+  // The main bot's channel instance, as startLarkBot registers it: forwards post through it.
+  lark.push(registerChannel(app, larkChannelInstance(app, "main")));
   return { sent, cli };
 }
 const audits = () => one<{ n: number }>(app.db, "select count(*) n from audit_events")!.n;

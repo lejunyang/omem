@@ -237,9 +237,9 @@ async function demoChats(app: App, s: DemoSettings): Promise<string[] | null> {
 async function collectLark(app: App, t: Thread, s: DemoSettings, toMs: number) {
   const rows = ownerLarkMessages(app, await demoChats(app, s), Date.parse(s.startedAt), toMs);
   if (!rows.length) return 0;
-  const { groupName } = await import("../channels/lark/messages/lark-watch.ts");
+  const { demoChatName } = await import("./demo-points.ts");
   const names = new Map<string, string>();
-  const nameOf = (id: string) => names.get(id) ?? (names.set(id, groupName(app, id)), names.get(id)!);
+  const nameOf = (id: string) => names.get(id) ?? (names.set(id, demoChatName(app, "lark", id)), names.get(id)!);
   const tz = app.config.timezone;
   const runs: LarkRow[][] = [];
   for (const m of rows) {

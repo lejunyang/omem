@@ -430,11 +430,12 @@
         "src/adapters/channels/lark/docs/links.ts": 1,
         "src/adapters/channels/lark/hooks/command-cards.ts": 1,
         "src/adapters/channels/lark/hooks/supervise.ts": 1,
+        "src/adapters/channels/lark/identity/grants.ts": 1,
         "src/adapters/channels/lark/knowledge/reading.ts": 1,
         "src/adapters/channels/lark/lark-meetings.ts": 3,
         "src/adapters/channels/lark/lark-personal.ts": 2,
         "src/adapters/channels/lark/messages/lark-send.ts": 1,
-        "src/adapters/channels/lark/messages/lark-watch.ts": 2,
+        "src/adapters/channels/lark/messages/lark-watch.ts": 1,
         "src/adapters/channels/lark/messages/mention-reply.ts": 1,
         "src/adapters/channels/lark/tools/administration.ts": 1,
         "src/adapters/channels/lark/tools/documents.ts": 2,
@@ -574,7 +575,6 @@
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 4,
         "src/kernel/identity/connections/connect-wait.ts": 1,
-        "src/kernel/identity/connections/grants.ts": 1,
         "src/kernel/identity/context-ownership.ts": 1,
         "src/kernel/identity/permissions.ts": 1,
         "src/kernel/identity/routes.ts": 1,
@@ -685,6 +685,7 @@
         "src/loops/intake/listen-assist.ts": 2,
         "src/loops/intake/listen-coach.ts": 1,
         "src/loops/intake/listen-first-look.ts": 4,
+        "src/loops/intake/listen-triage.ts": 1,
         "src/loops/intake/listen.ts": 1,
         "src/loops/intake/watch-trial.ts": 3,
         "src/loops/mentions/handling.ts": 2,
@@ -1588,6 +1589,7 @@
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 2,
         "src/adapters/channels/lark/docs/import.ts": 1,
+        "src/adapters/channels/lark/identity/grants.ts": 1,
         "src/adapters/channels/lark/messages/lark-messages.ts": 1,
         "src/context/items/members/assigned-sweep.ts": 2,
         "src/context/items/work/chat-follow-state.ts": 2,
@@ -1600,7 +1602,6 @@
         "src/kernel/db/migrations/0223-0279.ts": 1,
         "src/kernel/db/sql-dialect/lexer.ts": 1,
         "src/kernel/db/sql-dialect/rules.ts": 1,
-        "src/kernel/identity/connections/grants.ts": 1,
         "src/kernel/identity/login/cloud-probe-ticket.ts": 1,
         "src/kernel/identity/stored-files.ts": 1,
         "src/kernel/peers/pull-data.ts": 1,
@@ -1670,8 +1671,9 @@
       }
     },
     "attach": {
-      "count": 2,
+      "count": 3,
       "files": {
+        "src/kernel/peers/pull-data.ts": 1,
         "src/kernel/peers/pull-snapshot.ts": 1,
         "src/kernel/peers/pull.ts": 1
       }
@@ -1746,7 +1748,7 @@
       }
     },
     "other-sqlite": {
-      "count": 106,
+      "count": 107,
       "files": {
         "src/app/migrate-v1.ts": 1,
         "src/context/items/provider-schema.ts": 1,
@@ -1787,7 +1789,7 @@
         "src/kernel/modules/plugins/catalog/blocks.ts": 1,
         "src/kernel/modules/plugins/hooks/process-hooks.ts": 1,
         "src/kernel/peers/mesh.ts": 1,
-        "src/kernel/peers/pull-data.ts": 4,
+        "src/kernel/peers/pull-data.ts": 5,
         "src/kernel/peers/pull-snapshot.ts": 7,
         "src/kernel/peers/pull.ts": 2,
         "src/loops/chat/reply-outcomes.ts": 1,

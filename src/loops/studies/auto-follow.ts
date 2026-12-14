@@ -9,6 +9,7 @@ import { supervisorHours, wakeSupervisor } from "../supervise/supervisor.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
 import { CLOSED_STATUSES, getItem } from "../../context/items/store.ts";
 import { changeStage, getStage, itemFlow, itemStages, type ItemFlow } from "../flows/store.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { idleRounds, isStudy } from "./store.ts";
 
 /** `owner`: the owner asked for a follow-up on this study, also after an earlier "不用跟进" or with the switch off. */
@@ -56,6 +57,9 @@ export function followStudy(app: App, itemId: string, userId: string) {
   if (!f || f.endedAt || !isStudy(f) || CLOSED_STATUSES.includes(item.status)) throw new HttpError(409, "这件事项没有进行中的研究");
   return autoFollowFor(app, "study", itemId) ?? withinTx(app.db, () => adoptStudy(app, f, "owner"))!;
 }
+
+/** The follow-up of a study now, if one is open (src/loops/studies/hooks/flows.ts). */
+export const studyFollower = (app: App, itemId: string) => autoFollowFor(app, "study", itemId);
 
 /** Who follows a study now, for its flow view. */
 export function studyFollowView(app: App, itemId: string) {
@@ -115,8 +119,9 @@ export function resumeStudyWithoutFollow(app: App, studyId: string) {
   }
 }
 
+/** At service start (supervise/auto-follow.ts): running studies get their follow-up, while the studies module is on. */
 export async function backfillStudyFollow(app: App) {
-  if (!app.config.longTasks.auto.studies) return;
+  if (!moduleEnabled("studies") || !app.config.longTasks.auto.studies) return;
   let after = "";
   for (;;) {
     const rows = all<{ item_id: string; definition: string }>(app.db, `select f.item_id,f.definition from item_flows f join items i on i.id=f.item_id

@@ -10,7 +10,9 @@ import { OWNER, userName, wordingForOthers, scopeFor, canWrite, activeUser, find
 import { addWatch, syncWatches, removeWatch, listWatches } from "../kernel/modules/plugins/catalog/platforms.ts";
 import { type OperationWho, type Operation, digest, fingerprint, decide, auditOperation, operationWho } from "../kernel/agent/commands/operation-policy.ts";
 import type { OperationRule } from "../core/config.ts";
-import { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity } from "../app/agent-tools.ts";
+// Every built-in tool is registered by the assembly (and the channels' tool hooks with it) wherever tool calls are made.
+import "../app/agent-tools.ts";
+import { toolRuleApprover, toolChannelIdentity, runWithChannelIdentity } from "../kernel/tools/channel-points.ts";
 import { held } from "../kernel/tools/approval.ts";
 import type { App } from "../core/app.ts";
 import type { StepOperation } from "../context/items/changes/change-step-store.ts";
@@ -24,7 +26,7 @@ import { plainAgentMarkupDeep } from "../kernel/base/agent-markup.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
 import { memberToolAccess, toolCapability } from "../kernel/identity/tools.ts";
 import { mark } from "../kernel/base/diagnostics/loop-monitor.ts";
-import { actingFor } from "../loops/rules/acting.ts";
+import { actingFor, actingMember } from "../loops/rules/acting.ts";
 import { recordShadow } from "../context/memory/tools/validation.ts";
 import { one } from "../core/db.ts";
 import { ownerAskedThisTurn } from "../kernel/tools/turn.ts";
@@ -37,9 +39,9 @@ import { takeBranchSyncSteering } from "../loops/coding/branch/code-round-sync.t
 import { sayAllowed, takeSayNudge } from "../loops/chat/say.ts";
 import { takeCodeSteering } from "../loops/coding/code-steer.ts";
 import { setApprovalExecutor } from "../kernel/asks/asks.ts";
+import { identityOwnerOf } from "../kernel/asks/recipients.ts";
 
 export { calledThrough } from "../kernel/tools/history.ts";
-export { LARK_TOOL_IDENTITIES } from "../app/agent-tools.ts";
 export { runSendFile } from "../kernel/tools/files.ts";
 export {
   type HostTool, registerTool, unregisterTools, toolAlwaysApproves, toolList, dropUnavailable, contextToolNames,
@@ -272,8 +274,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
       ctx = { ...ctx, larkChats: c.knobs.reply === "none" ? [] : c.chats, larkDraft: c.knobs.reply !== "auto" };
     } catch (e) { return { text: (e as Error).message, isError: true }; }
   }
-  const larkIdentity = larkToolIdentity(name, parsed.data);
-  const acting = ruleLarkMember(ctx);
+  const larkIdentity = toolChannelIdentity(name, parsed.data);
+  const acting = actingMember(ctx);
   if (acting && larkIdentity === "owner") return { text: "这项操作需要本人身份，请先 act_as(null) 换回本人。", isError: true };
   if (larkIdentity === "user") ctx.larkUserId ??= acting ?? ctx.userId;
   if ((ctx.shadow && (tool.write || SHADOW_BLOCKED.has(name))) || (ctx.view && name === "say"))
@@ -369,7 +371,7 @@ async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown
         ctx = { ...ctx, larkChats: scope.chats, larkDraft: scope.draft, larkBot: "main", larkPowers: undefined };
       }
     }
-    const output = await runWithLarkIdentity(ctx, tool, parsed.data as Record<string, unknown>);
+    const output = await runWithChannelIdentity(ctx, tool, parsed.data as Record<string, unknown>);
     const text = typeof output === "string" ? output : output.text;
     if (ctx.runId && tool.write && one(ctx.app.db, "select id from runs where id=?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "tool-write", { name, args: parsed.data, result: String(text).slice(0, 400) });
     const moved = STEERS_CODE.has(name) ? await followFrom(ctx, (parsed.data as { run_id?: string }).run_id) : tool.write ? followWork(ctx, parsed.data as Record<string, unknown>) : "";
@@ -402,18 +404,19 @@ async function steering(ctx: ToolContext) {
 }
 
 setApprovalExecutor(async (app, ask, snapshot) => {
-  const { operationApproval, askedBy: _asker, toName: _recipient, larkApprover, ...s } = snapshot as Omit<ToolContext, "app" | "tools"> & { tools: string[] | null; operationApproval?: OperationRule; askedBy?: string; toName?: string; larkApprover?: string };
+  const { ownerId: identityOwner, rest } = identityOwnerOf(snapshot);
+  const { operationApproval, askedBy: _asker, toName: _recipient, ...s } = rest as Omit<ToolContext, "app" | "tools"> & { tools: string[] | null; operationApproval?: OperationRule; askedBy?: string; toName?: string };
   // Only a stored approval may predate the explicit caller. Recover it from the original run.
   const member = s.userId ?? (ask.runId ? runUser(app, ask.runId) : null);
-  const approver = operationApproval ? s.operationGrant?.approver : larkApprover ?? member;
+  const approver = operationApproval ? s.operationGrant?.approver : identityOwner ?? member;
   if (!ask.tool || !member || !approver || ask.userId !== approver || ask.answeredBy !== approver ||
       !activeUser(findUser(app, approver)) || !activeUser(findUser(app, member)) || ask.runId !== s.runId ||
       (ask.runId && runUser(app, ask.runId) !== member && activeAssignment(ask.runId)?.beneficiaryId !== member))
     return { text: "审批人或运行成员已变化，工具审批已失效。", isError: true };
   const ctx: ToolContext = { ...s, app, userId: member, spaces: scopeFor(app, member, s.spaces), tools: s.tools ? new Set(s.tools) : null,
-    approved: !operationApproval || s.approved, approvedBy: approver, larkApproved: s.larkApproved || (!!larkApprover && larkApprover === s.larkUserId) };
+    approved: !operationApproval || s.approved, approvedBy: approver, larkApproved: s.larkApproved || (!!identityOwner && identityOwner === s.larkUserId) };
   // Approvals saved before Feishu identity was snapshotted belong to the original run user.
-  if (larkToolIdentity(ask.tool, ask.args ?? {}) === "user") ctx.larkUserId ??= member;
+  if (toolChannelIdentity(ask.tool, ask.args ?? {}) === "user") ctx.larkUserId ??= member;
   if (!ask.approved) {
     auditOperation(app, { kind: "tool", name: ask.tool, args: ask.args }, operationWho(ctx), operationApproval, "approve", "refused", approver);
     return { text: "已拒绝", isError: false };
@@ -421,7 +424,7 @@ setApprovalExecutor(async (app, ask, snapshot) => {
   const out = await callTool(ctx, ask.tool, ask.args ?? {});
   if (ctx.runId && ctx.itemStepOperation && !ctx.itemStepOperation.recheck)
     (await import("../loops/flows/takeover.ts")).noteStepOperationResult(app, ctx.runId, ctx.itemStepOperation.id, out);
-  if (operationApproval || larkApprover || out.isError) return out;
+  if (operationApproval || identityOwner || out.isError) return out;
   // The owner keeps approving this tool: ask once whether it may run and be reported instead (approval-ladder.ts).
   void import("../kernel/asks/approval-ladder.ts").then((m) => m.suggestPromotion(app, ask, (t) => !alwaysApprove.has(t))).catch((e) => console.warn(`[omem] 审批阶梯：${(e as Error).message}`));
   return out;

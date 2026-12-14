@@ -3,6 +3,7 @@ import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { createSpace, findSpace } from "./spaces.ts";
 import { can, findRole, spacesWith } from "../kernel/identity/permissions.ts";
+import { grantLibraryReaders } from "../kernel/proposals/library-target.ts";
 import { HttpError, json, now, sameSecret, sha256, slugify } from "./util.ts";
 
 /**
@@ -120,6 +121,7 @@ export function createUser(app: App, input: { name: string; id?: string; role?: 
   if (!findSpace(app, sp)) createSpace(app, { id: sp, name: `${input.name} 的个人空间`, kind: "personal" });
   run(app.db, "update spaces set owner_id = ? where id = ?", id, sp);
   addMember(app, sp, id, "manager");
+  grantLibraryReaders(app, id);
   return getUser(app, id);
 }
 
@@ -270,7 +272,11 @@ export function updateUser(app: App, id: string, patch: { name?: string; status?
     patch.disabled === undefined ? u.disabledAt : patch.disabled ? (u.disabledAt ?? now()) : null,
     id,
   );
-  if (patch.disabled !== undefined || patch.status) app.events.emit("member-access", id);
+  if (patch.disabled !== undefined || patch.status) {
+    // Becoming active by any entry (approved, enabled again) makes them a reader of the library space.
+    if (!activeUser(u)) grantLibraryReaders(app, id);
+    app.events.emit("member-access", id);
+  }
   return getUser(app, id);
 }
 

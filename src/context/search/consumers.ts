@@ -14,6 +14,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "skills", required: false },
     ],
     writes: [{ kind: "search", required: true }],
+    files: ["asks/asks-backfill.ts"],
   },
   // text-index.ts / vectors/* / asks/*：派生索引重建、问法打包与补齐。
   {
@@ -26,5 +27,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false },
     ],
     writes: [{ kind: "search", required: true }],
+    files: [
+      "asks/ask-vectors.ts", "asks/asks-index.ts", "postgres/postgres-text-read.ts", "sqlite-text-index.ts", "text-index.ts", "text-reindex.ts",
+      "vectors/embedding-index.ts", "vectors/embedding-provider.ts", "vectors/embeddings.ts", "vectors/vector-codec.ts", "vectors/vector-graph-build.ts",
+      "vectors/vector-graph-worker.ts", "vectors/vector-graph.ts", "vectors/vectors.ts",
+    ],
   },
 ];

@@ -31,9 +31,7 @@ import { consumers as rulesConsumers } from "../loops/rules/consumers.ts";
 import { consumers as situationsConsumers } from "../loops/situations/consumers.ts";
 import { consumers as mentionsConsumers } from "../loops/mentions/consumers.ts";
 import { consumers as superviseConsumers } from "../loops/supervise/consumers.ts";
-import { consumers as studiesConsumers } from "../loops/studies/consumers.ts";
 import { consumers as designsConsumers } from "../loops/designs/consumers.ts";
-import { consumers as insightsConsumers } from "../loops/insights/consumers.ts";
 import { consumers as improveConsumers } from "../loops/improve/consumers.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "../kernel/modules/context-types.ts";
 
@@ -73,9 +71,7 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   { owner: "situations", consumers: situationsConsumers },
   { owner: "mentions", consumers: mentionsConsumers },
   { owner: "supervise", consumers: superviseConsumers },
-  { owner: "studies", consumers: studiesConsumers },
   { owner: "designs", consumers: designsConsumers },
-  { owner: "insights", consumers: insightsConsumers },
   { owner: "improve", consumers: improveConsumers },
 ];
 

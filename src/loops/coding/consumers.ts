@@ -16,6 +16,11 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false }, { kind: "repo-lessons", required: false },
     ],
     writes: [{ kind: "requirements", required: false }, { kind: "asks", required: false }],
+    files: [
+      "branch/code-branch.ts", "branch/code-git.ts", "checks/code-ci.ts", "checks/pre-check.ts", "code-confirm-hold.ts",
+      "code-delivery.ts", "code-questions.ts", "code-stops.ts", "code.ts", "loop/advance.ts", "peer-code.ts", "run/apply.ts",
+      "run/sync.ts", "tasks/code-tasks.ts",
+    ],
   },
   // tasks/req-split.ts：save_requirements 写需求，scopeItem 将顶层节点挂到事项材料。
   {
@@ -27,9 +32,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "items", required: true }, { kind: "lines", required: false },
-      { kind: "skills", required: false },
+      { kind: "skills", required: false }, { kind: "flows", required: false },
     ],
     writes: [{ kind: "requirements", required: true }, { kind: "items", required: false }],
+    files: ["tasks/req-split.ts", "tools/requirements.ts"],
   },
   // 评审角色 frontmatter + prepareRun：同一 review 运行的角色并集，负责人可显式补仓库经验提议。
   {
@@ -44,6 +50,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "items", required: false }, { kind: "lines", required: false },
     ],
     writes: [{ kind: "repo-lessons", required: false }],
+    files: [
+      "review/context.ts", "review/decisions.ts", "review/rereview.ts", "review/review-chain.ts", "review/review-fix.ts",
+      "review/review-sync.ts", "review/review.ts", "run/request.ts",
+    ],
   },
   // tasks/stage-results.ts / code-chain.ts：宿主把交办结果接回事项和阶段，记录需求验证。
   {
@@ -58,6 +68,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "items", required: false }, { kind: "requirements", required: false }, { kind: "flows", required: false },
       { kind: "asks", required: false },
     ],
+    files: ["tasks/code-chain.ts", "tasks/stage-results.ts"],
   },
   // code-lessons.ts：采纳评审经验，更新命中和证据。
   {
@@ -66,5 +77,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "sources", required: false }, { kind: "repo-lessons", required: true }],
     writes: [{ kind: "repo-lessons", required: true }],
+    files: ["code-lessons.ts"],
   },
 ];

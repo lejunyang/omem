@@ -4,7 +4,7 @@ import { cloneRepository, initRepository } from "../../kernel/base/repositories.
 import { scheduleSpaceSync } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
-import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
+import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, repositoryParent, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { HttpError, slugify } from "../../core/util.ts";
 import { spaceSettings } from "../../kernel/config/setting-levels.ts";
 import { can, requirePerm } from "../../kernel/identity/permissions.ts";
@@ -47,6 +47,8 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     // Both local directories and remote clones grant filesystem access on this machine.
     if ((b.rootPath || b.init) && !can(app, who(req), "code.delegate")) throw new HttpError(403, "关联仓库或本机目录要有交办编码的权限");
     if (b.kind === "personal" && who(req) !== OWNER) throw new HttpError(403, "个人空间由 omem 建");
+    // Before init or clone, so a refused parent leaves no directory behind.
+    if (b.parent) repositoryParent(app, b.parent);
     if (b.init) {
       // A new empty repository: rootPath is where (absolute) or its name; by default the space's id under repos/.
       if (b.kind && b.kind !== "repo") throw new HttpError(400, "新建仓库只用于代码仓库空间");

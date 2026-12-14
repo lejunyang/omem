@@ -4,8 +4,8 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
   {
     id: "definitions", label: "口径", switchable: true,
     scopes: ["personal", "space"],
-    // 与 sources 共用存储：sources.kind='work' 的口径工作文件，由提供方按路径分类区分。
-    storage: { tables: ["sources"] },
+    // 与 sources 共用存储：数据/口径/ 下的工作文件（sources/work.ts 52、insights/search-funnel.ts 16），由提供方按路径分类区分。
+    storage: { subsetOf: [{ kind: "sources", tables: ["sources"], where: ["uri like 'work/数据/口径/%'"] }] },
     read: { tools: ["search", "scan", "read_source"], search: true, injections: [] },
     write: { tools: ["write_file"], check: "checkDefinitionWrite" },
     origin: { refs: ["src:<id>#Lx-Ly"], reader: "readSource" },

@@ -1,7 +1,6 @@
 import { can, requirePerm } from "../../identity/permissions.ts";
 import { logCleanupError, pruneSandboxTmp } from "../sandbox/sandbox-tmp.ts";
 import { labelDecisions } from "../../asks/decision-log.ts";
-import { studyBrief } from "../../../loops/studies/study-brief.ts";
 import { labelOutcomes, outcomeLine, outcomeStats } from "../../asks/notify-outcome.ts";
 import { activeUser, listUsers, nameForOthers, OWNER, personalSpaceId } from "../../../core/users.ts";
 import { hostAccount, requireHostJob } from "../../identity/space-jobs.ts";
@@ -35,6 +34,8 @@ export type StudySummary = { total: number; due: number; reviewedToday: number }
 declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints {
     studySummary: (app: App, userId: string) => StudySummary;
+    /** A module's section of the brief's task for the period since the last brief (studies: the rounds that ended); "" when it has none. */
+    briefSections: (app: App, since: string, until: string) => string | Promise<string>;
   }
 }
 
@@ -479,7 +480,7 @@ export async function brief(ctx: RunContext, readsSince: (app: App, since: strin
     since,
   );
   const runs = all<{ id: string; kind: string; title: string; status: string }>(app.db, "select id, kind, title, status from runs where finished_at > ? and coalesce(beneficiary_id,user_id,?)=? and kind in ('code','wiki-plan','wiki-write','ingest') order by finished_at desc limit 30", since, userId, userId);
-  const exploration = studyBrief(app, since, until);
+  const exploration = (await Promise.all(extensions("briefSections").map((section) => section(app, since, until)))).filter(Boolean).join("\n\n");
   // What the owner is working on these weeks (work-state.ts): the brief prepares the next step of each line where it can.
   const { workStateBrief } = await import("../../../context/work/work-state.ts");
   const lines = workStateBrief(app, 4000);

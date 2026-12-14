@@ -19,6 +19,7 @@ import { v202To221 } from "../kernel/db/migrations/0202-0221.ts";
 import { v223To279 } from "../kernel/db/migrations/0223-0279.ts";
 import { v282 } from "../kernel/db/migrations/0282.ts";
 import { v283 } from "../kernel/db/migrations/0283.ts";
+import { v284 } from "../kernel/db/migrations/0284.ts";
 
 export { FILL_WIKI_NODES, METRIC_ORIGIN_MIGRATION };
 
@@ -65,6 +66,7 @@ export const migrations: readonly string[] = [
    create index ask_other_by_ask on ask_other_recipients(ask_id);`,
   ...v282,
   ...v283,
+  ...v284,
 ];
 
 /**

@@ -1,5 +1,4 @@
 import { mark } from "../../kernel/base/diagnostics/loop-monitor.ts";
-import { checkStudyGate, followStudyRound, isTrials, isFixes, pushAuthorized } from "./engine/studies.ts";
 import { decisionMakers } from "../../kernel/identity/decisions.ts";
 import { continuedUpstream, overrideStageGate } from "./plugins/gates.ts";
 import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
@@ -17,9 +16,9 @@ import { getItem, isClosed } from "../../context/items/store.ts";
 import { hasRunner, runnerApproved, flowAppliesTo, readFlow, saveFlow } from "./definitions.ts";
 import { pollObjects } from "./plugins/objects.ts";
 import { stageOfRun } from "./objects.ts";
+import { attachLedgers, ledgerOf, requireLedger, stageDriver } from "./ports/ledger-ports.ts";
 import { checkGitSignals } from "./signals.ts";
 import { resetGateStreak, revokeGate } from "./gates.ts";
-import { attachFixQueue } from "../studies/fix-queue.ts";
 import { initFollow, followContexts } from "./follow/index.ts";
 import { checkPeopleForItem, displayName } from "./people.ts";
 import { atomic, changeStage, held, getStage, itemFlow, itemStages, ownerWait, type FlowActor } from "./store.ts";
@@ -53,7 +52,7 @@ registerAskHandler("study-next-round", async (app, ask, ctx) => {
   run(app.db, "update item_stages set ask_id=null where item_id=? and stage_id=?", f.itemId, s.id);
   if (ask.choice === 0) roundNow(app, f, by, new Date());
 }, (app, ask, ctx, by, answer) => {
-  const f = checkStudyGate(app, ask, ctx, by, answer.choice, answer.choice === 0);
+  const f = requireLedger().checkGate(app, ask, ctx, by, answer.choice, answer.choice === 0);
   if (answer.choice === null || !f.roundClosedAt || !roundComplete(app, f)) throw new HttpError(409, "请在本轮完成后选择是否开始下一轮");
 }, (app, ctx, answer) => studyOperation(app, String(ctx.itemId), answer));
 
@@ -82,7 +81,8 @@ export async function startFlow(app: App, itemId: string, flowId: string | Inlin
     for (const d of f.stages) changeStage(app, itemId, d.id, "pending", {}, by, "加入流程");
     // The matter gets its 「关注」 (only reading) if it has none: its groups, one context, later replies.
     try { (await loadItemListeners()).flowStarted(app, itemId); } catch (e) { console.warn(`[omem] 没能给事项建关注：${(e as Error).message}`); }
-    followStudyRound(app, itemFlow(app, itemId)!, "start", by.runId);
+    const started = itemFlow(app, itemId)!;
+    ledgerOf(started)?.followRound(app, started, by.runId);
     initFollow(app, itemId, true);
     await advanceNow(app, item.id, "开始流程");
     return flowView(app, itemId);
@@ -137,7 +137,7 @@ registerAskHandler("flow-stage", async (app, ask, ctx) => {
   else if (ctx.kind === "gate" && ask.choice === 1) await actionNow(app, itemId, stageId, "hold", text, by);
 }, (app, ask, ctx, by, answer) => {
   if (by === "supervisor" && ask.userId !== by) {
-    const f = checkStudyGate(app, ask, ctx, by, answer.choice, true);
+    const f = requireLedger().checkGate(app, ask, ctx, by, answer.choice, true);
     const stage = String(ctx.stageId);
     if (ctx.kind !== "done" || definition(f, stage).confirm !== "supervisor" || getStage(app, f.itemId, stage).control.question !== "done")
       throw new HttpError(403, "这一关需要事项本人确认");
@@ -225,7 +225,7 @@ const attached = new WeakSet<App>();
 export function attachFlows(app: App) {
   if (attached.has(app)) return;
   attached.add(app);
-  attachFixQueue(app);
+  attachLedgers(app);
   attachBlockerReviews(app);
   const listener = (e: AppEvent) => {
     if (e.type === "changed" && e.entity === "item") {
@@ -318,7 +318,7 @@ async function runStageAgent(ctx: Parameters<Parameters<typeof registerHandler>[
     task += `\n\n## 这一轮的技能：${skill.name}\n${skill.body}`;
   }
   const d = definition(itemFlow(ctx.app, itemId)!, stageId), planner = d.tools?.includes("propose_directions");
-  const canPush = ctx.run.kind === "study-trial" && (isTrials(d) || isFixes(d)) && pushAuthorized(ctx.app, itemId);
+  const canPush = ctx.run.kind === "study-trial" && !!stageDriver(d)?.canPush(ctx.app, itemId);
   const addTools = ctx.run.kind === "study-trial" ? ["trial_report", "attach_artifact", ...d.tools ?? [], ...(canPush ? ["study_push"] : [])] : planner ? ["propose_directions", "attach_artifact"] : ["stage_report", "report_tests", "attach_artifact", ...d.tools ?? []];
   // What the stage cannot finish without: the one tool it hands its result in with. The rest (files, tests,
   // the role's own tools) are welcome but optional, so a backend that reaches only a few tools (a cloud one

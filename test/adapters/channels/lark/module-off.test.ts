@@ -138,7 +138,7 @@ it("关闭时飞书和旧地址返回 404，开启和重开后路由与规则恢
   const { ROUTE_RULES } = await import("../../../../src/kernel/identity/routes.ts");
   const { http } = await import("../../../../src/adapters/channels/lark/module/http.ts");
   const migrated = Object.keys(http.routes.rules);
-  expect(migrated).toHaveLength(39);
+  expect(migrated).toHaveLength(41);
   expect(http.routes.legacy).toHaveLength(7);
   for (const disabled of [[], ["lark"], []]) {
     const app = testApp(testHome({ modules: { disabled } }));

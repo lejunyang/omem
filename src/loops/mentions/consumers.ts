@@ -15,6 +15,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "agents", required: false },
     ],
     writes: [],
+    files: ["triage.ts"],
   },
   // handling.ts / mentionTools：按实际助手工具调查，宿主保存回复样本和待决；mention-reply.ts 记录发出的回复。
   {
@@ -36,5 +37,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "cases", required: false },
       { kind: "repo-lessons", required: false }, { kind: "metrics", required: false }, { kind: "chats", required: false },
     ],
+    files: ["decide.ts", "first-look.ts", "flow.ts", "handling.ts", "mention-reply.ts", "reply-ladder.ts", "reply-learn.ts", "wording.ts"],
   },
 ];

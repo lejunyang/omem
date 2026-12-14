@@ -67,8 +67,6 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       "command_trouble_reports", "learned_command_troubles", "command_trouble_proposals", "operation_facts",
       // Card-approved sandbox mounts name paths on this machine's filesystem (agents/sandbox-grants.ts).
       "sandbox_grants",
-      // Material share entries (sources/shared/entries.ts): mapping both ids across devices comes with the citation pull.
-      "source_entries",
       // Who agreed to a rule using their identity (rules/run-as.ts): tied to this machine's members and their logins; a pulled copy asks again.
       "rule_run_as",
       // Each person's backend session in a conversation (agents/person-sessions.ts): this device's backends.

@@ -1,8 +1,8 @@
-# 第 4、5、6 期的进展（2026-12-13）
+# 第 4、5、6 期的进展（2026-12-15）
 
 三期的设计在同目录的 `proposals.md`（提议与晋升）、`channels.md`（渠道）、`context.md`（context 契约）。这一页只记：哪些交办已经在 main 上、各自落在哪、合并时偏离设计的地方、接下来卡在什么上。总方案和各期的进度表在 `../restructure.md` 第 14 节。
 
-三期到现在都只做了“契约、登记、适配、守卫”这一层。全开状态下对用户可见的变化只有 Telegram 的提问（见第 2 节）；其余都是行为不变的搬迁和新增的登记点。
+三期大部分是“契约、登记、适配、守卫”这一层的搬迁。全开状态下对用户可见的变化：Telegram 的提问（第 2 节）；全库落点的设置和候选技能给决定人看正文（第 1 节）；学习、洞察可以在模块设置里关掉（第 3 节）。
 
 ## 1. 第 4 期：提议与晋升
 
@@ -14,14 +14,19 @@
 | P4 | 技能分享接到统一契约；空间里的技能可以提到全库 | `src/context/skills/proposals/{provider,promotion}.ts` |
 | P6 | Mock 改动、设计规范两种提议接到统一契约，由各自的模块登记，模块关着时不列 | `src/loops/mocks/proposal-provider.ts`、`src/loops/uidesign/module/proposal-provider.ts` |
 | P7 | 事项更新提议、沉淀提名接到统一契约 | `src/context/items/changes/proposal-provider.ts`、`src/context/wiki/distill/proposal-provider.ts` |
+| P3a–P12、P13a | 通用决定、接口和组装、AI 规则与历史来源、记忆 / Wiki / 口径 / 材料的晋升、材料分享条目（`source_entries`）、技能的全库落点（12-14 前合入，逐件见变更记录） | `src/kernel/proposals/`、`src/app/proposal-code.ts`、`src/context/sources/shared/` |
+| P4b | 技能分享旧卡映射到统一提议（`GET /api/skills/share-asks/:askId/proposal`，只回引用和版本）；候选技能提交后，决定人在详情里看到提议人确认的那一版描述、正文和附件 | `src/context/skills/share/review.ts`、`src/context/skills/proposals/hints.ts` |
+| P13b | 技能以外的种类提到全库：设置 `members.librarySpace` 指向一个共享空间，活跃成员自动成为它的读者，采纳人是能管理设置的人；没指定时提到全库返回 409 | `src/kernel/proposals/library-target.ts`、`src/core/{users,spaces}.ts`、`src/app/http/settings.ts` |
+| P14b-1 | `page_cites.entry_id` 列（迁移第 284 版）；材料分享条目参加拉取，原件和条目两套 id 分别映射 | `src/kernel/db/migrations/0284.ts`、`src/kernel/peers/pull-data.ts` |
 
 - **现在有六种提议的适配**：技能分享、档案改动、Mock 改动、设计规范、事项更新、沉淀提名。前四种里 Mock 和设计规范已经登记；其余四种只导出，等组装那一件（P3b）统一接上。
 - **和设计不同的地方**：
   - 各适配的 `decision` 现在都返回 `null`，谁能采纳仍由原来的能力检查拦。统一的“按能力找决定人”“资源主人决定”在通用决定那一件（P3a）里加。
   - 通知里的链接没有改：统一详情的网页还没有，改了会指向不存在的页面。
   - P7 验收里“扩大读者必须经材料主人确认”依赖通用流程，这一期没测。
-- **在做**（主体那一期合进 main 后派出）：P3a 通用决定（`Decision` 加“按能力找决定人”和“资源主人决定”两种，统一的读、写、决定服务和公共提问处理）；P8 AI 规则与历史来源的适配。
-- **还没做**：P3b 接口、工具和组装（等 P3a）；P9 起（记忆晋升、Wiki、口径、材料入口、宿主候选、全库落点、检索与引用、网页、端到端验收）依赖 P3。
+- **P13b 留给本人看的一点**：全库从空间 A 换成 B 后，成员在 A 的读者身份不自动收回（它们是普通的空间成员，空间管理者可以去掉）。
+- **在做**：P14a-1 检索内部接条目（默认关的内部选项）；P14b-2 页面、记忆、事项和共享线的引用认条目。
+- **还没做**：P14a-2 打开检索入口（等 P14a-1）；P13c 四种接全库、P5b 档案提议通知的路由（等本人定）；P15 网页；P16 端到端验收。
 
 ## 2. 第 5 期：渠道
 
@@ -32,6 +37,14 @@
 | C2 | 插件渠道和 OneBot 改成渠道实例，收发、通知、认人、未绑主人的提示不变 | `src/kernel/modules/plugins/catalog/channels.ts`、`src/adapters/channels/onebot/onebot.ts` |
 | C3 | Telegram 改成渠道实例，补上提问卡、改卡、话题 | `src/adapters/channels/telegram/{api,bot,asks,refs,telegram}.ts` |
 | E0 | 模块接管核心的旧角色名、运行种类名、定时名（清单的 `adopts`）；和第 6 期共用，代替设计里的 N1（`legacyNames`） | `src/kernel/agent/role-catalog.ts`、`src/kernel/runs/{handlers,scheduler}.ts` |
+| 第二、三波（12-14 前） | 飞书模块清单和工具、渠道事件、飞书实例、卡片回调拆分；B1–B11、B4a、B4b、S1 各环节改经实例和扩展点（逐件见变更记录） | `src/adapters/channels/lark/{module.ts,channel,hooks,cards,bot}/` |
+| B1b、B2b | 规则引擎的文档匹配、群机器人、采集账号、最近会议经 `ruleContext`；先看一眼的卡片经 `firstLookCards`，`decideCard` 返回结构化结果 | `src/loops/rules/{engine.ts,channel-points.ts,listen/first-look-channel.ts}` |
+| B5b、B6b、B9b | 运行收尾的批量截图、气泡、访客策略、延后的提问经渠道；关注的每天批数上限搬回关注环节、预筛经关注的渠道扩展点；持续跟进的认人和拉人经 `situationChats` | `src/kernel/agent/jobs.ts`、`src/loops/intake/listen-triage.ts`、`src/loops/situations/` |
+| B13a | 提问通知的已读和表情经 `ownerReads` | `src/kernel/asks/channel-points.ts`、`src/adapters/channels/lark/cards/owner-reads.ts` |
+| B14、B15 | 经豆包发飞书私聊搬进飞书模块、演示群名经扩展点；平台客户端里登录（`POST /api/auth/:provider/app`）、同事授权链接（`GET /api/auth/:provider/grant/:ticket`）按登录方式登记，文档采集设置接口搬进飞书模块 | `src/kernel/identity/{http.ts,connections/holders.ts}`、`src/adapters/channels/lark/{auth,identity}/` |
+| L2 | 委托审批统一按“身份主人”判断：`larkApprover` 改名 `identityOwner`（旧提问照读），只有那个成员能答，判断收在 `requireAnswerer` | `src/kernel/asks/recipients.ts`、`src/kernel/tools/approval.ts` |
+| S2 | 契约加 `underMessage`（回在某条消息下）、`dedupeKey`、`asCaller`；规则答案、转发、前台另开话题改经 `deliverTo`，发给飞书的请求逐字段不变 | `src/kernel/channels/{contract,registry}.ts`、`src/loops/rules/forward.ts`、`src/loops/chat/front-separate.ts` |
+| A1 | 工具调用用谁的渠道身份、规则的 `lark:` 审批人、以那个人身份执行、对账草稿、整理引用的群是否本人的，都经 `kernel/tools/channel-points.ts` | `src/kernel/tools/channel-points.ts`、`src/adapters/channels/lark/hooks/tools.ts` |
 
 - **对用户可见的变化（Telegram）**：
   - 会话在 Telegram 上的提问从“带编号的文本”变成按钮卡，回答或失效后卡片跟着改；回编号作答的旧办法仍然有效。
@@ -40,10 +53,13 @@
 - **和设计不同的地方**：
   - 同一进程里两个 App 登记同名的渠道 id 时不隔离（底层两张按渠道 id 全局登记的表没动），注册表的注释里写明了；生产上一个进程只有一个 App。
   - 契约比草案多四个可选项：`emptyAnswer`、`onTurnError`、`onSendError`、`allowEmptyText`，是把插件渠道和 OneBot 搬过来时为保住旧行为补的，不声明的实例行为不变。
-- **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 64 个，直接查飞书表的 83 个，读飞书配置的 43 个；本人身份的写命令字面量 2 处，都在飞书目录里。
-- **没验的**：Telegram 没连过真实的机器人；它把消息引用记在通知和提问的 `context` 里，用的 `json_set` 没在 PostgreSQL 上跑过。
-- **在做**（第二波前段）：M1 飞书模块清单和工具（`src/app/tools/lark.ts` 搬进飞书目录，工具改成随模块开关）；E1 渠道事件（飞书不再直接调规则引擎）；F1 飞书实现渠道实例（提问、展示块和通知仍走原出口）；K2 卡片回调按 purpose 拆文件。
-- **还没做**：第二波其余的（接口和命令行进清单、提问的投递地址和渲染表、内核和环节用的扩展点等 M1；旧卡换绑、运行种类和启动进清单、实例接上提问和通知在后段）；第三波按引入方模块改业务层；第四波收尾。
+  - 工具身份（A1）在飞书模块关着时仍按飞书原规则判断，不退化成“不用渠道身份”：退化会让成员运行落到本人的登录，几处“需要本人身份”的拒绝也会消失。整理引用的群是否本人的，关着时同样照查。
+  - S2 的三种边界情况和原来不同：主机器人实例没登记而另一个机器人在线时转发报“未连接”；正文超过 18000 字分条发；发送中途实例被撤下时前台另开话题报“未连接”。
+- **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 16 个（12-13 时 64 个），直接查飞书表的 75 个（83 个），读飞书配置的 30 个（43 个）；本人身份的写命令字面量都在飞书目录里。
+- **没验的**：Telegram 没连过真实的机器人；它把消息引用记在通知和提问的 `context` 里，用的 `json_set` 没在 PostgreSQL 上跑过。真实飞书上没人工走过：命令审批卡、有人找你的提醒和草稿、会议卡、规则在话题里的回复和转发重试只发一条。
+- **在做**：B12 context 的通知卡和运行反馈经渠道；L1a `config.lark` 逐处清点和 L1 的拆分计划（只写文档）。
+- **还没做**：L1 配置段移出核心（按 L1a 的计划分件）；B13b 引用位置和文档按人权限（等本人定关着飞书时是否对非本人收紧）；B4c 凭据确认、AI 登录卡、审批人认人（等本人定）；Z1 关飞书、开 Telegram 的端到端。
+- **等本人定的**：设了 `lark.bot` 时，规则答案的 @ 名字照旧按主机器人查，和 `lark_send` 按那个机器人查不一致。
 
 ## 3. 第 6 期：context 契约
 
@@ -57,18 +73,23 @@
 | Jm | 已有声明迁到按槽声明的新形状，定下首批 20 个（ID，槽）的输入名，旧形状删掉 | 九个声明文件；输入名表在 `context.md` 2.2 |
 | V0 | context 读写的静态扫描和只减不增的守卫 | `scripts/restructure/context-contracts.ts`、`scripts/context-contracts-baseline.json`、`test/structure/context-contracts.test.ts` |
 | E0 | 见第 2 节 | |
+| M0、K0、W0、J0、P0 | 记忆、技能与档案目录、工作近况与人物的逐槽绑定；装载和统一校验；运行和会话入口切到声明（12-14 前合入） | 各目录的 `context.ts`、`src/app/context-{list,code}.ts` |
+| V1 | 读写守卫收精度：子类按 `storage.subsetOf` 的 where 判定、提供方自有存储不归消费者、封装不传递、桶文件转出和字面量动态 import 能解析；消费者可写 `files` 定位 | `scripts/restructure/context-contracts.ts`、`src/kernel/modules/context-types.ts` |
+| X0a、X0c | 流程不再直接引入方案和研究：流程对象、阶段驱动（`flowStageDrivers`）和研究台账（`flowLedgers`）经扩展点登记；研究关掉时试验、修复、定方向几段 blocked（“研究功能不可用”） | `src/loops/flows/ports/{object-ports,ledger-ports}.ts`、`src/loops/{studies,designs}/hooks/flows.ts` |
+| N1、N2 | 学习、洞察做成可关模块：接口规则、定时（`adopts` 旧设置）、远程命令、拉取都由模块清单声明 | `src/loops/{learn,insights}/module.ts` 和 `module/` |
 
 - **18 个种类**：材料、聊天、页面、口径、人物、记忆、指标、检索；事项、工作线、工作近况、待决、流程、需求；技能、Agent 档案、案例、仓库经验。材料、检索、待决不可关。
 - **和设计不同的地方**：
   - 两个目录到了 25 个文件的上限，声明文件放进了子目录（流程、设计模块），装载那一件要按这两个例外路径找。
   - 读写守卫的基线只按“消费者、方向、种类、文件、读写对象”计数，判断不了的只记条数；明细用 `node scripts/restructure/context-contracts.ts --report` 看。
-- **全开状态下没有行为变化**：声明和登记表现在没有读取方，提示词仍由原来的入口拼，字节对照没有变过。
-- **读写守卫现在的清单精度不高**：296 个工具里 195 个被算成知识工具、其中 108 个没映射到种类；实现比声明多读写的 1,065 处里大部分是经封装函数、归不到具体消费者，共用的 `kv` 表被算到了技能头上。按目录做成可关的模块之前要先收一轮（`kv` 按键前缀区分归属、收紧知识工具的判定、给封装函数标归属）。
-- **在做**（主体那一期合进 main 后派出）：M0 记忆两段注入、K0 技能目录与建议和档案目录、W0 工作近况与人物背景与焦点块，三组各自的逐槽绑定；都不接进入口，做完后生产路径不变。
-- **还没做**：J0 装载和统一校验；P0 运行和会话入口切到声明（先在当前 main 上重采字节基准）；之后才是按目录做成可关的模块、网页、预设和验收。
+- **全开状态下提示词不变**：字节对照没有变过。
+- **读写守卫的精度（V1 之后）**：299 个工具里 144 个算知识工具，8 个没映射到种类；实现比声明多读写的 305 处，判断不了的 1,213 条（多数是消费者归属）。`kv` 不再算在技能头上。
+- **和设计不同的地方（第二波）**：N1、N2 自己撤掉了核心里的旧登记（设计里统一交 R1）；X0c 之后流程里还剩研究专用的字样（运行种类 `study-trial`、提问处理 `study-next-round`），留给 N3。
+- **在做**：X0b 编码不再直接引入方案；N3 研究、N5 评测 / 回放 / 复盘做成可关模块。
+- **还没做**：N4 方案模块（等 X0b）；R1 第二波 2a 的集成回归（等 N3–N5）；2b 的 N6–N12、A0、B0、R2 按设计 3.1 等 2a 稳定再开；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
 
 ## 4. 合并时固定跑的检查
 
-每件合进 main 前在合并用的检出里跑：类型检查；`test/structure/`、`test/esm.test.ts` 和这一件点名的测试；带 SQL 的再加 `test/kernel/db/dialect/sql-inventory.test.ts`；两个结构基线重新生成。全量测试、构建和 PostgreSQL 上的用例没有在本机跑（PostgreSQL 的由交办在它的环境里跑）。
+每件合进 main 前在合并用的检出里跑：类型检查；`test/structure/`、`test/esm.test.ts` 和这一件点名的测试；带 SQL 的再加 `test/kernel/db/dialect/sql-inventory.test.ts` 和 `test/kernel/db/postgres/sql-pg-check.test.ts`；五份生成物重新生成（分层、结构清单、context 守卫、SQL 清点的 `--update-baseline`，加 `scripts/sql-pg-schema.ts`）。基线确实要涨的写进提交说明。全量测试、构建和 PostgreSQL 上的用例没有在本机跑（PostgreSQL 的由交办在它的环境里跑）。
 
 主体那一期（第 3 期）在 2026-12-13 合进 main。合并时冲突三处：事项进展提案的工具沿用共享的处理函数；三个基线重新生成。它要求通知指定收件人，Telegram、OneBot 和渠道注册表三个测试里的通知调用补了收件人。合并前主线流水线上失败的五条用例（借用登录、单次交办的归属、规则转发、表格行事件）在合并后的检出里通过。

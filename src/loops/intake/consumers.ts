@@ -29,6 +29,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: true }, { kind: "skills", required: false },
     ],
     writes: [{ kind: "sources", required: false }, { kind: "cases", required: true }],
+    files: ["listen-coach.ts"],
   },
   // listen-triage.ts：批量消息作输入，listen_triage 交分诊到运行；宿主把跳过结果写回会话。
   {
@@ -40,6 +41,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false },
     ],
     writes: [{ kind: "chats", required: false }],
+    files: ["listen-triage.ts"],
   },
   // 渠道 kb-scout.md：目录输入、recall 和归属提议；平台提议存运行，不把它当材料正文。
   {
@@ -62,6 +64,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "items", required: false }, { kind: "lines", required: false }, { kind: "cases", required: false },
     ],
     writes: [{ kind: "cases", required: true }],
+    files: ["listen-cases.ts"],
   },
   // listen-items.ts：关注处理和事项关联。
   {
@@ -73,6 +76,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "lines", required: false },
     ],
     writes: [{ kind: "items", required: true }, { kind: "lines", required: false }],
+    files: ["listen-items.ts"],
   },
   // listen-problems.ts：问题回查与处理交接；没有独立知识种类。
   {
@@ -85,6 +89,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "work", required: false },
     ],
     writes: [{ kind: "asks", required: false }, { kind: "cases", required: false }],
+    files: ["listen-problems.ts"],
   },
   // tools/metrics.ts：指标读写，超阈值经 metrics.ts tellChange 记录事项和会话。
   {
@@ -99,6 +104,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "metrics", required: true }, { kind: "items", required: false }, { kind: "lines", required: false },
       { kind: "chats", required: false },
     ],
+    files: ["tools/metrics.ts"],
   },
   // watch-trial.ts：关注说明和草稿决定写回会话，回复样本记录发送结果。
   {
@@ -107,6 +113,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "chats", required: false }, { kind: "sources", required: false }, { kind: "cases", required: false }],
     writes: [{ kind: "chats", required: false }, { kind: "cases", required: false }],
+    files: ["watch-trial.ts"],
   },
   // listen-meetings.ts / listen.ts noteInContext：入会决定和旁听结果写回关注会话，同时记录案例。
   {
@@ -115,5 +122,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: ["agent"],
     reads: [{ kind: "chats", required: false }, { kind: "cases", required: false }],
     writes: [{ kind: "chats", required: false }, { kind: "cases", required: false }, { kind: "asks", required: false }],
+    files: ["listen-meetings.ts"],
   },
 ];

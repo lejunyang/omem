@@ -27,7 +27,6 @@ import {
   registerAttachObjectTool, registerFlowTools, registerSubmitItemStepTool, registerFlowStartTool,
   registerReadFlowObjectTool, registerReadFlowReviewsTool, registerAskMemberProgressTool,
 } from "../loops/flows/tools/objects.ts";
-import { registerStudyTools } from "./tools/studies.ts";
 import { registerNoteItemChangeTool, registerFlowStageTools, registerSubmitFlowReconcileTool } from "./tools/flows.ts";
 import { registerMeetingOutcomesTool } from "../loops/improve/tools/meetings.ts";
 import { registerWorkLineTools } from "../context/items/tools/lines.ts";
@@ -72,8 +71,6 @@ import { registerDesignDraftTools } from "./tools/coding/design.ts";
 import { registerDesignReviewTools } from "../loops/designs/tools/read.ts";
 import { registerPluginTools } from "../kernel/tools/plugins.ts";
 
-export { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity, LARK_TOOL_IDENTITIES } from "../adapters/channels/lark/tools/identity.ts";
-
 /** 工具按原顺序交给 Agent。可关闭的模块由 module-code.ts 加载。 */
 function registerBuiltInTools() {
   // 长任务、空间与材料
@@ -115,7 +112,6 @@ function registerBuiltInTools() {
 
   // 流程、研究与事项
   registerAttachObjectTool();
-  registerStudyTools();
   registerFlowTools();
   registerNoteItemChangeTool();
   registerSubmitItemStepTool();

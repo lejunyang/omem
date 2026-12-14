@@ -1,0 +1,7 @@
+export async function inspect(db: unknown, target: string) {
+  const { all } = await import("../../core/db.ts");
+  all(db, "select * from memories");
+  (await import("../../core/db.ts")).run(db, "delete from memories");
+  const { one } = await import(target);
+  one(db, "select * from memories");
+}

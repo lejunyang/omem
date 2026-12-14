@@ -5,12 +5,12 @@ import { userName } from "../../core/users.ts";
 import { truncate } from "../../core/util.ts";
 
 /** Ordinary approvals keep the call's scope. A temporary delegation also requires a live assignment. */
-export async function held(ctx: ToolContext, name: string, args: Record<string, unknown>, question?: string, extraContext?: Record<string, unknown>, rule?: OperationRule, larkApprover?: string): Promise<{ text: string; isError: boolean }> {
+export async function held(ctx: ToolContext, name: string, args: Record<string, unknown>, question?: string, extraContext?: Record<string, unknown>, rule?: OperationRule, identityOwner?: string): Promise<{ text: string; isError: boolean }> {
   const { createAsk, describeAnswer, waitForAnswer } = await import("../asks/asks.ts");
   const { app, tools: allowed, ...rest } = ctx;
   const requester = ctx.userId;
-  const delegated = larkApprover !== undefined && larkApprover !== requester;
-  const ownerId = rule ? ctx.operationGrant!.approver : larkApprover ?? requester;
+  const delegated = identityOwner !== undefined && identityOwner !== requester;
+  const ownerId = rule ? ctx.operationGrant!.approver : identityOwner ?? requester;
   const grantId = activeAssignment(ctx.runId)?.grantId;
   const ask = createAsk(app, {
     runId: ctx.runId, ...(delegated || grantId ? { conversationId: null } : {}),
@@ -20,7 +20,7 @@ export async function held(ctx: ToolContext, name: string, args: Record<string, 
     tool: name,
     args,
     context: { ...rest, tools: allowed ? [...allowed] : null, ...extraContext,
-      ...(delegated && { larkApprover, askedBy: requester, toName: userName(app, larkApprover) }) },
+      ...(delegated && { identityOwner, askedBy: requester, toName: userName(app, identityOwner) }) },
   });
   const got = await waitForAnswer(app, ask.id, (rule?.approval?.waitSeconds ?? app.config.approvals.waitSeconds) * 1000, requester);
   if (got.status === "pending")

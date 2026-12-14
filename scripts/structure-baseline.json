@@ -9,16 +9,10 @@
     "files": 298
   },
   "channelImports": [
-    "src/adapters/backends/doubao/doubao-send.ts",
     "src/adapters/backends/doubao/doubao.ts",
-    "src/adapters/remote/demos.ts",
-    "src/app/agent-tools.ts",
     "src/app/module-code.ts",
     "src/app/module-list.ts",
     "src/app/setup/channels.ts",
-    "src/app/tools/flows.ts",
-    "src/app/tools/items.ts",
-    "src/app/tools/notify.ts",
     "src/context/items/item-notification.ts",
     "src/context/memory/gaps.ts",
     "src/context/profiles/profile-jobs.ts",
@@ -28,18 +22,11 @@
     "src/kernel/agent/accounts/member-run-ai.ts",
     "src/kernel/agent/commands/command-gate.ts",
     "src/kernel/agent/credentials/credential-confirm.ts",
-    "src/kernel/agent/jobs.ts",
     "src/kernel/channels/citations.ts",
-    "src/kernel/identity/http.ts",
     "src/kernel/identity/visibility.ts",
-    "src/kernel/modules/plugins/services/notifier.ts",
-    "src/loops/chat/front-separate.ts",
-    "src/loops/intake/listen-first-look.ts",
-    "src/loops/intake/listen-triage.ts",
-    "src/loops/rules/forward.ts"
+    "src/kernel/modules/plugins/services/notifier.ts"
   ],
   "channelSql": [
-    "src/adapters/backends/doubao/doubao-send.ts",
     "src/adapters/remote/demos.ts",
     "src/app/tools/reminders.ts",
     "src/app/tools/rules.ts",
@@ -118,7 +105,6 @@
   ],
   "channelConfig": [
     "src/adapters/backends/doubao/doubao-auth.ts",
-    "src/adapters/backends/doubao/doubao-send.ts",
     "src/adapters/backends/doubao/doubao.ts",
     "src/app/http/runs.ts",
     "src/app/http/settings.ts",
@@ -136,8 +122,6 @@
     "src/kernel/asks/owner-notification-knowledge.ts",
     "src/kernel/channels/citations.ts",
     "src/kernel/identity/capture-space.ts",
-    "src/kernel/identity/http.ts",
-    "src/kernel/identity/login/login.ts",
     "src/kernel/identity/visibility.ts",
     "src/kernel/modules/plugins/services/notifier.ts",
     "src/loops/chat/assistants.ts",
