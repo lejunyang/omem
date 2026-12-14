@@ -118,6 +118,7 @@ const corePullTables: Table[] = [
   { name: "source_node_levels", key: ["space_id", "node_key"], newer: "updated_at" },
   { name: "source_cites", key: ["source_id", "ref"] },
   { name: "source_aliases", key: ["alias_id"] },
+  { name: "source_entries", key: ["id"], newer: "coalesce(revoked_at, created_at)" },
   // Citation anchors (sources/cite-anchors.ts): the passages records cited cannot be read again once their source is gone.
   { name: "cite_anchors", key: ["holder", "source_id", "line_start", "line_end"], newer: "checked_at" },
   // Compressed media: the variant file travels with files/, this row says which reference it answers.
@@ -165,6 +166,8 @@ export function columns(db: DatabaseSync, table: string, schema = "main") {
 type Source = Row & { id: string; space_id: string; uri: string; kind: string; text: string; updated_at: string; deleted_at: string | null };
 export type Prepared = {
   databasePath: string; sources: Source[]; ids: Map<string, string>; lines: Map<string, number[]>; aliases: [string, string, string][];
+  /** Entry identities remain separate from original source identities. Revoked rows are retained. */
+  entryIds: Map<string, string>;
   /** Sources that are in another space on the other side than here (local id, the other side's space). */
   moves: { id: string; to: string }[];
 };
@@ -198,9 +201,10 @@ function mapRange(map: number[] | undefined, start: number, end: number) {
   return range.length ? [low, high] : [start, end];
 }
 
-export function rewriteRefs(text: string, prepared: Pick<Prepared, "ids" | "lines">) {
+type RefMaps = Pick<Prepared, "ids" | "lines"> & Partial<Pick<Prepared, "entryIds">>;
+export function rewriteRefs(text: string, prepared: RefMaps) {
   return text.replace(/src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/g, (m: string, id: string, a: string, b: string) => {
-    const target = prepared.ids.get(id) ?? id;
+    const target = prepared.entryIds?.get(id) ?? prepared.ids.get(id) ?? id;
     // Nothing of it changes here: left as written. Writing `#L8-L8` as `#L8` anyway made every pull
     // rewrite hundreds of pages, and the library here drift from the one it is a copy of.
     if (target === id && !prepared.lines.has(id)) return m;
@@ -233,6 +237,70 @@ function* paged(db: DatabaseSync, table: string, fields: string, size = 2000): G
   }
 }
 
+/** Converge the snapshot's entries with indexed, bounded batches of local candidates. */
+function prepareEntries(local: DatabaseSync, remote: DatabaseSync, prepared: Prepared) {
+  const fields = "id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason";
+  exec(remote, "drop index source_entries_live");
+  // Map originals before comparing pairs; two remote originals can map to the same local original.
+  for (const row of paged(remote, "source_entries", "id,source_id")) {
+    const id = String(row.id), sourceId = String(row.source_id);
+    const lines = prepared.lines.get(sourceId);
+    if (lines) prepared.lines.set(id, lines);
+    run(remote, "update source_entries set source_id=? where id=?", prepared.ids.get(sourceId) ?? sourceId, id);
+  }
+  const put = stmt(remote, `insert into source_entries(${fields}) values(?,?,?,?,?,?,?,?,?) on conflict(id) do update set
+    space_id=excluded.space_id,source_id=excluded.source_id,proposal_id=excluded.proposal_id,created_by=excluded.created_by,
+    created_at=excluded.created_at,revoked_at=excluded.revoked_at,revoked_by=excluded.revoked_by,revoke_reason=excluded.revoke_reason
+    where coalesce(excluded.revoked_at,excluded.created_at)>coalesce(source_entries.revoked_at,source_entries.created_at)`);
+  // Freeze the incoming keys: adding local candidates must not extend the input walk.
+  exec(remote, "create temporary table pull_entry_keys as select rowid as seq,id,source_id,space_id from source_entries");
+  exec(remote, "create unique index pull_entry_keys_seq on pull_entry_keys(seq)");
+  const page = stmt(remote, "select seq,id,source_id,space_id from pull_entry_keys where seq>? order by seq limit 2000");
+  for (let last = Number.MIN_SAFE_INTEGER; ; ) {
+    const rows = page.all(last) as Row[];
+    if (!rows.length) break;
+    const incoming = `with incoming(id,source_id,space_id) as (values ${rows.map(() => "(?,?,?)").join(",")})`;
+    const candidates = all<Row>(local, `${incoming}
+      select e.* from incoming i join source_entries e on e.id=i.id
+      union select e.* from incoming i join source_entries e on e.source_id=i.source_id and e.space_id=i.space_id where e.revoked_at is null`,
+      ...rows.flatMap(row => [row.id, row.source_id, row.space_id]));
+    for (const row of candidates) put.run(...fields.split(",").map(field => row[field]));
+    // Repeated pulls keep the same peer identities. Follow only mappings recorded by earlier pulls.
+    const aliases = all<{ remote_key: string; local_key: string }>(local, `with recursive incoming(id) as (values ${rows.map(() => "(?)").join(",")}),
+      mapped(remote_key,local_key) as (
+        select a.remote_key,a.local_key from incoming i join pull_aliases a on a.table_name='source_entries' and a.remote_key=i.id
+        union select m.remote_key,a.local_key from mapped m join pull_aliases a on a.table_name='source_entries' and a.remote_key=m.local_key)
+      select m.remote_key,m.local_key from mapped m where not exists
+        (select 1 from pull_aliases a where a.table_name='source_entries' and a.remote_key=m.local_key)`, ...rows.map(row => row.id));
+    for (const alias of aliases) prepared.entryIds.set(alias.remote_key, alias.local_key);
+    last = Number(rows.at(-1)!.seq);
+  }
+  // The same rule as source merging: oldest (then id) stays; never delete a losing entry.
+  exec(remote, `create temporary table pull_entry_merges(id text primary key,into_id text not null);
+    insert into pull_entry_merges select id,first_value(id) over (partition by source_id,space_id order by created_at,id)
+    from source_entries where revoked_at is null;`);
+  for (const row of all<{ id: string; into_id: string }>(remote, "select id,into_id from pull_entry_merges where id!=into_id"))
+    prepared.entryIds.set(row.id, row.into_id);
+  run(remote, `update source_entries set revoked_at=?,revoked_by=null,
+    revoke_reason='拉取合并：并到条目 '||(select into_id from pull_entry_merges m where m.id=source_entries.id)
+    where id in (select id from pull_entry_merges where id!=into_id)`, now());
+  for (const [id, into] of prepared.entryIds) {
+    let target = into;
+    while (prepared.entryIds.has(target)) target = prepared.entryIds.get(target)!;
+    prepared.entryIds.set(id, target);
+    prepared.aliases.push(["source_entries", id, target]);
+  }
+  exec(remote, "create unique index source_entries_live on source_entries(source_id,space_id) where revoked_at is null");
+}
+
+/** Inside the pull transaction, release live pairs before the generic insert pass takes their winner. */
+export function mergeEntryRevocations(db: DatabaseSync) {
+  return Number(run(db, `update main.source_entries as l set space_id=x.space_id,source_id=x.source_id,proposal_id=x.proposal_id,
+    created_by=x.created_by,created_at=x.created_at,revoked_at=x.revoked_at,revoked_by=x.revoked_by,revoke_reason=x.revoke_reason
+    from r.source_entries x where l.id=x.id and x.revoked_at is not null
+    and x.revoked_at>coalesce(l.revoked_at,l.created_at) and x.source_id in (select id from main.sources)`).changes);
+}
+
 export function prepareData(local: DatabaseSync, dir: string, paths: Map<string, string>): Prepared {
   const original = openDb(join(dir, "omem.db"));
   const databasePath = join(mkdtempSync(join(dir, "merge-")), "omem.db");
@@ -241,7 +309,7 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
   const remote = openDb(databasePath);
   sqliteExec(remote, "pragma foreign_keys = off");
   for (const t of all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) exec(remote, `drop trigger ${t.name}`);
-  const prepared: Prepared = { databasePath, sources: [], ids: new Map(), lines: new Map(), aliases: [], moves: [] };
+  const prepared: Prepared = { databasePath, sources: [], ids: new Map(), entryIds: new Map(), lines: new Map(), aliases: [], moves: [] };
   try {
     pauseImportedLongTasks(remote);
     run(remote, "delete from situation_instances where status='active'");
@@ -306,6 +374,8 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
         prepared.ids.set(k.id, have?.id ?? k.id);
       }
 
+    prepareEntries(local, remote, prepared);
+
     // Line-bearing structured records need the mapping from the remote chat before its id changes.
     for (const name of ["lark_messages", "source_notes"])
       for (const row of all<Row>(remote, `select rowid as _rowid, * from ${name} where source_id is not null`)) {
@@ -320,14 +390,14 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
       }
 
     function rewrite(value: unknown): unknown {
-      if (typeof value === "string") return relocate(prepared.ids.get(value) ?? rewriteRefs(value, prepared), paths);
+      if (typeof value === "string") return relocate(prepared.entryIds.get(value) ?? prepared.ids.get(value) ?? rewriteRefs(value, prepared), paths);
       if (Array.isArray(value)) return value.map(rewrite);
       if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, rewrite(v)]));
       return value;
     }
     for (const s of prepared.sources) s.meta = JSON.stringify(rewrite(JSON.parse(String(s.meta))));
     for (const t of pullTables) {
-      const fields = columns(remote, t.name).filter((c) => !["id", "sync_key", "sync_updated_at"].includes(c));
+      const fields = columns(remote, t.name).filter((c) => !["id", "sync_key", "sync_updated_at"].includes(c) && !(t.name === "source_entries" && c === "source_id"));
       if (!fields.length) continue;
       for (const row of paged(remote, t.name, fields.map((c) => `"${c.replaceAll('"', '""')}"`).join(","))) {
         const changes: [string, SQLInputValue][] = [];
@@ -420,7 +490,7 @@ export function prepareData(local: DatabaseSync, dir: string, paths: Map<string,
   return prepared;
 }
 
-export function rewriteLibrary(dir: string, prepared: Pick<Prepared, "ids" | "lines">, paths: Map<string, string>) {
+export function rewriteLibrary(dir: string, prepared: RefMaps, paths: Map<string, string>) {
   if (!existsSync(dir)) return;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.name === ".git" || e.isSymbolicLink()) continue;
