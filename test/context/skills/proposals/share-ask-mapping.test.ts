@@ -187,6 +187,47 @@ it("改名分享后团队里出现和个人源同名的技能：映射照旧给�
   expect(results[1]).toEqual(results[0]);
 });
 
+it("先停用再提给团队：映射照旧给凭据，统一决定和旧卡一样能采纳；提交后再改状态则 409", async () => {
+  const results = [];
+  for (const via of ["mapping", "card"] as const) {
+    const { app, card, tables } = setup();
+    const { server, get, post, mapping } = await serve(app);
+    try {
+      const put = (status: string) => server.inject({ method: "PUT", url: "/api/my/skills/weekly/status", headers: { authorization: "Bearer " + createApiToken(app, "wang") }, payload: { status } });
+      expect((await put("draft")).statusCode).toBe(200);
+      const offered = await post("wang", "/api/my/skills/weekly/share", { to: "project-a" });
+      expect(offered.statusCode, offered.body).toBe(200);
+      const id = offered.json().id as string, ask = card();
+      if (via === "mapping") {
+        // Re-enabling after the offer changes the entry, so the version no longer matches; back to draft it does again.
+        expect((await put("active")).statusCode).toBe(200);
+        expect((await mapping("lin", ask.id)).statusCode).toBe(409);
+        expect((await put("draft")).statusCode).toBe(200);
+        const before = tables();
+        const mapped = await mapping("lin", ask.id);
+        expect(mapped.statusCode, mapped.body).toBe(200);
+        const { ref, askId, version } = mapped.json();
+        expect(tables()).toEqual(before);
+        const detail = await get("lin", `/api/proposals/${ref.kind}/${ref.id}?ask=${encodeURIComponent(askId)}&version=${encodeURIComponent(version)}`);
+        expect(detail.statusCode, detail.body).toBe(200);
+        expect(detail.json()).toMatchObject({ proposal: { ref: { kind: "skill.share", id }, version }, review: { askId: ask.id } });
+        const decided = await post("lin", `/api/proposals/${ref.kind}/${ref.id}/decide`, { version, askId, action: "adopt", note: "" });
+        expect(decided.statusCode, decided.body).toBe(200);
+      } else {
+        await answerAsk(app, ask.id, { by: "lin", choice: 0 });
+      }
+      results.push({
+        records: all(app.db, "select id from profile_proposals where kind='share'").length,
+        state: one(app.db, "select status,resolved_by from profile_proposals where id=?", id),
+        team: findSkill(app, "weekly")?.description,
+        notices: all(app.db, "select user_id from notifications where title like '%被采纳了%'"),
+      });
+    } finally { await server.close(); }
+  }
+  expect(results[0]).toEqual({ records: 1, state: { status: "applied", resolved_by: "lin" }, team: "整理周报", notices: [{ user_id: "wang" }] });
+  expect(results[1]).toEqual(results[0]);
+});
+
 it("统一详情链接的每个参数分别编码", () => {
   const link = proposalDetailLink({ kind: "skill.share", id: "p:1&x" }, "ask:周报&2", "v=1&中文");
   expect(link).toBe(`#/evolution?proposal=${encodeURIComponent("skill.share:p:1&x")}&ask=${encodeURIComponent("ask:周报&2")}&version=${encodeURIComponent("v=1&中文")}`);
