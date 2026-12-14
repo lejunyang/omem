@@ -64,12 +64,13 @@ const HTTP = /^https?:\/\//i;
 /**
  * A title or chunk path with the original's folder taken off when it names the original's file (a
  * code or config chunk's path is its uri, `uri#symbol` for a symbol; an imported file's title may be
- * a path too): the file name and the symbol stay. Headings and other text are left as they are.
+ * the uri or its tail): the file name and the symbol stay. Matched on the whole uri, so a `#` in a file
+ * name stays part of the name. Headings and other text are left as they are.
  */
 function withoutFolder(s: string, uri: string | undefined): string {
   if (!s || !uri || HTTP.test(uri)) return s;
-  const at = s.indexOf("#");
-  const file = at < 0 ? s : s.slice(0, at);
-  if (!/[\\/]/.test(file) || !(uri === file || uri.endsWith(`/${file}`) || uri.endsWith(`\\${file}`))) return s;
-  return file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1) + s.slice(file.length);
+  const name = uri.slice(Math.max(uri.lastIndexOf("/"), uri.lastIndexOf("\\")) + 1);
+  if (name === uri) return s;
+  if (s === uri || s.startsWith(`${uri}#`)) return name + s.slice(uri.length);
+  return /[\\/]/.test(s) && (uri.endsWith(`/${s}`) || uri.endsWith(`\\${s}`)) ? name : s;
 }
