@@ -320,7 +320,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const inUnder = underIds ? new Set(underIds) : null;
   const underParams = underIds ? [JSON.stringify(underIds)] : [];
   // Originals outside a source list would only be dropped after the queries: leave them out of the queries.
-  const opened = entry && inUnder ? entry.sources.filter(s => inUnder.has(s.originalId)) : entry?.sources;
+  const opened = entry ? [...entry.values()].filter(s => !inUnder || inUnder.has(s.originalId)) : undefined;
   if (match && types.has("chunk") && route.fts) {
     const rows = (await queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}) } })).map(r => r.data);
     lists.push(
@@ -422,7 +422,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       lists.push(
         vec
           .map((v) => byId.get(v.chunkId))
-          .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.originals.has(r.source_id)) && (!kinds || kinds.has(r.kind)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
+          .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.has(r.source_id)) && (!kinds || kinds.has(r.kind)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
           .map((r, i) => ({
             key: `chunk:${r.id}`,
             rank: i,
