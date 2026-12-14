@@ -88,7 +88,7 @@
 - **截图生成与更新**：`site/public/screens/*.png` 按功能命名，文档站和 README 共用。只有对应 UI 变化时才更新相应截图：`pnpm run build && node scripts/doc-screens.ts --only=<截图名,截图名>`，不要因提交而刷新未改界面的截图。脚本使用虚构的演示数据（示例商城 · 退款改造），严禁换成本机或常驻服务器的真实数据截图。
 - **公开仓库脱敏红线**：文档、角色说明、技能、测试、代码注释和提交信息里**严禁包含本人和他人的真实信息**（姓名、同事名、公司、群名、主机名、真实聊天或记忆内容、Agent 档案名）。举例一律用虚构名称（项目 A、小王、小林、《差旅报销制度》）。
   - 同样严禁带入：本机绝对路径（`/Users/<名>/…`、`C:\Users\<名>\…`，一律写相对路径或 `~`）、公司内网地址（内部 npm 源、内部文档和 Wiki 链接，锁文件里的 `resolved` 也算；飞书示例链接用 `tenant.larkoffice.com`）、公司工具自动加的 `Co-authored-by`、运行记录或 Agent 日志的原样导出。
-  - 提交前必须用 `git diff --cached` 检查一遍上面这些。
+  - 提交前必须用 `git diff --cached` 检查一遍上面这些。`.githooks/` 的 pre-commit 和 commit-msg（`git config core.hooksPath .githooks`）用 `scripts/redact-check.ts` 自动查新增的行和提交说明：本机家目录、主机名，和仓库外私有词表 `~/.config/omem/redact-terms.txt` 里的词（公司、同事、内部工具，一行一个正则；词表本身不进仓库）。被拦下时改成虚构名称；确认不是泄露才用 `--no-verify`，并在提交说明里写原因。
 
 ## 界面
 

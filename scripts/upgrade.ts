@@ -49,6 +49,16 @@ if (!has("--no-pull") && existsSync(join(root, ".git")) && !step("拉取最新�
   const git = (...a: string[]) => spawnSync("git", a, { cwd: root, encoding: "utf8" }).stdout?.trim() ?? "";
   const https = httpsOf(git("remote", "get-url", "origin"));
   const branch = git("symbolic-ref", "--quiet", "--short", "HEAD");
+  // The pull did fetch, but origin's history was rewritten (a force push): no retry can fast-forward.
+  // Run from the service (`omem peer exec <device> update`) the owner gets a card for this instead.
+  const upstream = git("rev-parse", "--verify", "--quiet", "@{u}");
+  const ancestor = (a: string, b: string) => spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: root }).status === 0;
+  if (upstream && !ancestor("HEAD", upstream) && !ancestor(upstream, "HEAD")) {
+    console.error(`\n✗ 本地 ${branch} 和 origin 分叉了，多半是 origin 的历史被改写过（强推）。确认本地没有要留的提交后：`);
+    console.error(`  git update-ref refs/omem/before-reset/manual HEAD && git reset --hard @{u}`);
+    console.error("  然后重新运行本脚本。");
+    process.exit(1);
+  }
   if (!https || !branch) {
     console.error("\n✗ 拉取最新代码 失败");
     process.exit(1);

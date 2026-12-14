@@ -12,6 +12,13 @@ updated: 2026-12-14
 - **改动**：PATH 上的程序是链接、目标经过某个链接目录时，执行器里补上同样的链接（只建链接，不多挂内容）。输出里有沙箱报错（`bwrap:`、只读文件系统）时，本人重跑成功不学例子、不记“没有访问权”、不让成员重新登录，Agent 的报告也不留；学过的例子不拿来认沙箱报错。运行问题从状态里摘报错时截到右引号。
 - **核对**：在真实机器上用同样的挂载跑 `acme-cli --help`：没有 HOME 链接时复现同样的 `execvp` 报错，补上后正常输出。
 - **位置**：`src/kernel/agent/commands/command-executor.ts` 的 `executorMounts`、`programLinks`，`src/kernel/agent/credentials/credential-execution.ts` 的 `unknownOwnerRun`，`src/loops/improve/command-learning.ts`，`src/kernel/agent/run/run-trouble.ts` 的 `sandboxFailure`、`sandboxTrouble`；测试 `test/kernel/agent/commands/channel/command-mounts.test.ts`、`test/loops/improve/command-learning.test.ts`、`test/kernel/runs/run-trouble.test.ts` 末尾各一条。
+## 2026-12-14　origin 的历史被改写后，配对设备为什么更新不了？
+
+- **现象**：清理仓库历史并强推后，各台设备的 `omem peer call <它> update` 和远程 `git pull` 都卡在 `git pull --ff-only`：本地 HEAD 不再是 origin 的祖先，每次都失败，只能登上那台手动 reset。
+- **改动**：两条命令先拉一次 origin。HEAD 和 origin 分叉、且本地至少有一个提交在 origin 上有同作者、同时间、同标题的副本时，判定为历史被改写，发卡片请本人确认：卡上写有多少个提交有副本，列出只在本地的提交和未提交的改动。点“重置”时宿主重新核对（HEAD 没变、检出干净），把原 HEAD 存到 `refs/omem/before-reset/<时间>` 再 `reset --hard`，是 `update` 发起的就接着更新、重启；点“先不动”什么都不做。只有本地提交的普通分叉照旧报 ff 失败。手动跑 `scripts/upgrade.ts` 时遇到同样的分叉，打印原因和重置命令后退出，不再去试 https。
+- **提交前的脱敏检查**：新增 `scripts/redact-check.ts` 和 `.githooks/`（`git config core.hooksPath .githooks` 后生效），提交前查新增的行和提交说明：本机家目录、主机名，以及仓库外私有词表（`~/.config/omem/redact-terms.txt`，一行一个正则）里的词。
+- **位置**：`src/kernel/peers/deploy-reset.ts`、`peer-exec.ts` 的 `git` 和 `update`、`scripts/upgrade.ts`、`scripts/redact-check.ts`、`.githooks/`；测试 `test/kernel/peers/deploy-reset.test.ts`、`test/structure/redact-check.test.ts`。
+
 ## 2026-12-14　成员登录时勾了豆包，为什么整次授权都失败？
 
 - **现象**：成员在浏览器登录页勾「豆包云端 AI」后点登录，直接回到登录页，提示“当前飞书应用未开通 doubao:model:read、…”。飞书应用只开通了豆包的 8 项用户权限。

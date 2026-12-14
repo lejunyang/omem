@@ -23,6 +23,7 @@ import { spawnerStats } from "../runs/spawner.ts";
 import { insights, insightFilters } from "../../loops/insights/insights.ts";
 import { toolLatencyCached } from "./tool-latency.ts";
 import { tail, sh, restartSoon } from "./maintenance.ts";
+import { askDeployReset, rewrittenUpstream, runUpgrade, type Rewritten } from "./deploy-reset.ts";
 
 export { SLOW_TOOL_MS, toolLatency } from "./tool-latency.ts";
 export { sh, publicNpmRegistry } from "./maintenance.ts";
@@ -36,6 +37,12 @@ export { sh, publicNpmRegistry } from "./maintenance.ts";
  */
 
 const packageRoot = async () => (await import("../../setup.ts")).packageRoot();
+
+/** origin's history was rewritten under the checkout: the owner decides on a card whether to reset (deploy-reset.ts). */
+function waitForReset(app: App, root: string, d: Rewritten, upgrade?: { restart: boolean; global: boolean }) {
+  const ask = askDeployReset(app, root, d, upgrade);
+  return { ok: false, askId: ask.id, output: `origin/${d.branch} 的历史被改写过，这台的检出没法快进。已发卡片请本人确认是否重置到 origin/${d.branch}${upgrade ? "，确认后接着更新" : ""}。` };
+}
 
 /** What diag says for a part it could not get: the part's name and why, never the whole answer lost. */
 export type Missing = { 没拿到: string };
@@ -365,8 +372,12 @@ export const peerCommands: Record<string, Command> = {
   git: {
     description: "代码仓库：status / log / pull（只快进）",
     schema: z.object({ action: z.enum(["status", "log", "pull", "fetch"]), n: z.number().int().min(1).max(50).default(10) }),
-    run: async (_app, a) => {
+    run: async (app, a) => {
       const root = await packageRoot();
+      if (a.action === "pull") {
+        const d = await rewrittenUpstream(root);
+        if (d) return waitForReset(app, root, d);
+      }
       const args = a.action === "status" ? ["status", "-sb"] : a.action === "log" ? ["log", `-${a.n}`, "--format=%h %an %cI %s"] : a.action === "fetch" ? ["fetch", "--quiet"] : ["pull", "--ff-only"];
       return sh("git", ["-C", root, ...args], root);
     },
@@ -412,17 +423,14 @@ export const peerCommands: Record<string, Command> = {
     },
   },
   update: {
-    description: "部署：scripts/upgrade.ts（git pull --ff-only、pnpm install、构建），然后重启服务",
+    description: "部署：scripts/upgrade.ts（git pull --ff-only、pnpm install、构建），然后重启服务；origin 的历史被改写过时先发卡片请本人确认是否重置检出",
     schema: z.object({ restart: z.boolean().default(true), global: z.boolean().default(false) }),
     run: async (app, a) => {
       const root = await packageRoot();
-      const script = join(root, "scripts", "upgrade.ts");
-      if (!existsSync(script)) throw new HttpError(400, "这台机器上的 omem 不是源码仓库（没有 scripts/upgrade.ts），不能远程更新");
-      const r = await sh(process.execPath, [script, ...(a.global ? [] : ["--no-global"])], root, 900_000);
-      const tail = (r.stdout + r.stderr).split("\n").slice(-40).join("\n");
-      if (r.code !== 0) return { ok: false, code: r.code, output: tail };
-      if (a.restart) restartSoon(app);
-      return { ok: true, output: tail, restarting: a.restart };
+      if (!existsSync(join(root, "scripts", "upgrade.ts"))) throw new HttpError(400, "这台机器上的 omem 不是源码仓库（没有 scripts/upgrade.ts），不能远程更新");
+      const d = await rewrittenUpstream(root);
+      if (d) return waitForReset(app, root, d, a);
+      return runUpgrade(app, root, a);
     },
   },
   syncSpace: {
