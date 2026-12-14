@@ -15,3 +15,15 @@ extend("lark", "citationPositions", {
     });
   }),
 });
+
+import type {} from "../../../../kernel/asks/channel-points.ts";
+import { readMessageIds } from "../lark-read.ts";
+import { ownerReactionsSeen } from "../cards/lark-feedback.ts";
+import { ownerReactions } from "../cards/owner-reads.ts";
+
+extend("lark", "ownerReads", {
+  channel: "lark",
+  readIds: readMessageIds,
+  reactionsSeen: ownerReactionsSeen,
+  reactions: ownerReactions,
+});
