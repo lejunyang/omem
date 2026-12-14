@@ -54,3 +54,25 @@ it("a file from someone's own folders: the file name and symbol, never the folde
   const mine = await find(app, "wang", { spaces: [own], entries: false });
   expect(mine.find(h => h.sourceId === code.id)).toMatchObject({ title: "private-notes/refund-rules.ts", path: "private-notes/refund-rules.ts#refundLimit" });
 });
+
+it("a # in a file name stays part of the name: the folders go, the whole name and symbol stay", async () => {
+  const { app, own, share } = setup();
+  const config = upsertSource(app, { spaceId: own, kind: "code", uri: "private-notes/refund#draft.json", title: "private-notes/refund#draft.json",
+    text: '{\n  "说明": "退款审核由客服发起"\n}' });
+  const code = upsertSource(app, { spaceId: own, kind: "code", uri: "private-notes/refund#draft.ts", title: "private-notes/refund#draft.ts",
+    text: "/** 退款审核的金额上限 */\nexport function refundLimit() {\n  return 100;\n}\n" });
+  // A title that is the tail of the kept path.
+  const tail = upsertSource(app, { spaceId: own, kind: "code", uri: "archive/private-notes/plan#v2.json", title: "private-notes/plan#v2.json",
+    text: '{\n  "退款审核": "二次确认"\n}' });
+  const [configEntry, codeEntry, tailEntry] = [config, code, tail].map(s => share("shop", s.id));
+  const { hits, passages, presented } = await findRead(app, "lin");
+  expect(hits.find(h => h.sourceId === configEntry.id)).toMatchObject({ title: "refund#draft.json", path: "refund#draft.json" });
+  expect(hits.find(h => h.sourceId === codeEntry.id)).toMatchObject({ title: "refund#draft.ts", path: "refund#draft.ts#refundLimit" });
+  expect(hits.find(h => h.sourceId === tailEntry.id)).toMatchObject({ title: "plan#v2.json", path: "plan#v2.json" });
+  expect(presented.find(h => h.sourceId === codeEntry.id)!.display.place).toBe("refund#draft.ts#refundLimit");
+  expect(passages.some(p => p.startsWith("refund#draft.ts#refundLimit\n"))).toBe(true);
+  for (const shown of [hits, presented, passages]) {
+    expect(JSON.stringify(shown)).not.toContain("private-notes");
+    expect(JSON.stringify(shown)).not.toContain("archive/");
+  }
+});
