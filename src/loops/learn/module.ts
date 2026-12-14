@@ -2,6 +2,7 @@ import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 import { consumers } from "./consumers.ts";
 import { data } from "./module/data.ts";
 import { http } from "./module/http.ts";
+import { hooks } from "./module/hooks.ts";
 
 declare module "../../kernel/agent/role-catalog.ts" {
   interface ModuleRoles { tutor: true }
@@ -20,5 +21,5 @@ export const learnModule: ModuleManifest = {
     { id: "learning", capability: "owner", label: "学习", doc: "learning", tools: ["create_card", "set_learning_goal", "learning_progress"] },
   ],
   consumers,
-  ...data, ...http,
+  ...data, ...http, ...hooks,
 };

@@ -16,7 +16,7 @@ import { deliverDueReminders } from "../../../context/items/reminders.ts";
 import { ITEM_ROLE, itemRunContext } from "../../../context/items/item-role.ts";
 import { listItems, UTC } from "../../../context/items/store.ts";
 import { replyOf } from "../types.ts";
-import { studyStats } from "../../../loops/learn/cards.ts";
+import { extensions } from "../../modules/extension-points.ts";
 import { createRun, runUser, type RunContext } from "../run/runs.ts";
 import { relationCandidates } from "../../identity/space-candidates.ts";
 import { sameTopicPairs } from "../../../context/memory/passive.ts";
@@ -30,6 +30,13 @@ import "../../../loops/intake/listen-problems.ts";
 import { helpedCounts, replayDreamText } from "../../../loops/improve/replay.ts";
 import { agent, quietOf } from "./role.ts";
 import { reviewMemories as reviewWithReplay } from "../../../context/memory/jobs/review.ts";
+
+export type StudySummary = { total: number; due: number; reviewedToday: number };
+declare module "../../modules/extension-points.ts" {
+  interface ExtensionPoints {
+    studySummary: (app: App, userId: string) => StudySummary;
+  }
+}
 
 type HeartbeatHooks = {
   offerDeadlineChecks: (app: App, at: Date) => void;
@@ -494,8 +501,8 @@ export async function brief(ctx: RunContext, readsSince: (app: App, since: strin
       return kb ? `飞书知识库：上次简报以来${kb}，已交给整理。简报里用一句话提到。` : "";
     })(),
     (() => {
-      const s = studyStats(app, { userId });
-      return s.due ? `学习：${s.due} 张卡片到期待复习（共 ${s.total} 张，今天已复习 ${s.reviewedToday} 张），简报里提一句并给出“学习”页入口。` : "";
+      const s = extensions("studySummary")[0]?.(app, userId);
+      return s?.due ? `学习：${s.due} 张卡片到期待复习（共 ${s.total} 张，今天已复习 ${s.reviewedToday} 张），简报里提一句并给出“学习”页入口。` : "";
     })(),
     itemLessons(app, "brief"),
   ]
