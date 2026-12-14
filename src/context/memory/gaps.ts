@@ -3,13 +3,13 @@ import { all, one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { OWNER_WORDS, recentUserMessages } from "../../kernel/identity/context-ownership.ts";
-import { negativeReactions, positiveReactionCount } from "../../adapters/channels/lark/cards/lark-feedback.ts";
+import { runFeedbackHandlers, type NegativeReaction } from "../../kernel/channels/points.ts";
 
 /**
  * Shortcomings visible in daily use, collected without a model: runs that failed, answers that
  * found nothing, the owner correcting an answer, memory writes the checks or the reviewer threw
  * out, memories passive recall offered but nobody used, and negative emoji reactions on what the
- * bots sent in Feishu (src/adapters/channels/lark/cards/lark-feedback.ts). The dreamer reads them each night and
+ * bots sent. The dreamer reads them each night and
  * fills what it can (a missing fact, an experience, a case page); the Memory page lists them.
  * Signals are hints, not verdicts: "没找到" can be a correct answer.
  */
@@ -22,7 +22,7 @@ export type Shortcomings = {
   retracted: { id: string; content: string; note: string }[];
   passive: { shown: number; used: number };
   /** Negative reactions on bot messages (the owner's first), and how many positive ones there were. */
-  reactions: { negative: ReturnType<typeof negativeReactions>; positive: number };
+  reactions: { negative: NegativeReaction[]; positive: number };
 };
 
 /** An answer saying it could not find what was asked. */
@@ -92,6 +92,7 @@ export function shortcomings(app: App, opts: { since?: string; limit?: number } 
   const passive = one<{ shown: number; used: number }>(app.db,
     `select count(*) shown, coalesce(sum(m.used), 0) used from memory_recalls m left join runs r on r.id=m.run_id
        where m.via='passive' and m.at>? and coalesce(r.beneficiary_id,r.user_id,?)=?`, since, userId, userId)!;
+  const feedback = runFeedbackHandlers();
   return {
     since,
     failedRuns,
@@ -100,7 +101,10 @@ export function shortcomings(app: App, opts: { since?: string; limit?: number } 
     rejectedWrites: { n: rejected.length, codes, examples: rejected.slice(0, 3).map((r) => truncate(r.content, 100)) },
     retracted,
     passive,
-    reactions: { negative: negativeReactions(app, since, limit), positive: positiveReactionCount(app, since) },
+    reactions: {
+      negative: feedback.flatMap((handler) => handler.negative(app, userId, since, limit)),
+      positive: feedback.reduce((count, handler) => count + handler.positiveCount(app, userId, since), 0),
+    },
   };
 }
 
