@@ -215,7 +215,7 @@
     "loops:supervise>loops:rules": 2,
     "loops:supervise>loops:studies": 2,
     "loops:uidesign>adapters:remote": 3,
-    "loops:uidesign>loops:coding": 23,
+    "loops:uidesign>loops:coding": 22,
     "loops:uidesign>loops:intake": 1,
     "loops:uidesign>loops:mocks": 2,
     "loops:uidesign>loops:rules": 1,
