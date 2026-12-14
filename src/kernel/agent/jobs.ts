@@ -1,5 +1,5 @@
 import { batchScreenHandlers, guestPolicyHandlers, knowledgeReadHandlers, runBubbleHandlers, withinChannel } from "../channels/points.ts";
-import { channelOf } from "../channels/registry.ts";
+import { channelList, channelOf } from "../channels/registry.ts";
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { can } from "../identity/permissions.ts";
 // Side-effect imports and the registrations below keep their startup order.
@@ -592,7 +592,7 @@ registerHandler("wiki-organize", organizeWiki);
 registerHandler("sync", syncSpace);
 registerHandler("heartbeat", ctx => heartbeat(ctx, {
   offerDeadlineChecks, queueDeadlineCheck, expireTemporaryRules, labelReplies,
-  deferredAsks: () => import("../../adapters/channels/lark/cards/lark-asks.ts"),
+  deferredAsks: channelList,
 }));
 registerHandler("dream", dream);
 registerHandler("brief", ctx => brief(ctx, (app, since) => knowledgeReadHandlers().map(h => h?.readsSince(app, since) ?? "").filter(Boolean).join("；")));
