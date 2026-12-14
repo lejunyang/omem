@@ -14,7 +14,7 @@ import { codeQuestionAnswers } from "./code-questions.ts";
 import { findSpace, type Space } from "../../core/spaces.ts";
 import { localStamp, truncate } from "../../core/util.ts";
 import { resolveRunProfile, runRole } from "../../kernel/agent/run/runner.ts";
-import type { ReviewEstimate, ReviewPlan } from "./review/review.ts";
+import type { ReviewPlan } from "./review/review.ts";
 import { getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { indexWorktree, type WorktreeRef } from "./branch/worktree-index.ts";
 import { setupCommandFor, setupDone, setupKey, workDirOf } from "./branch/workspaces.ts";
@@ -117,21 +117,6 @@ export async function runCodeTask(ctx: RunContext) {
   }
   ctx.output({ worktrees });
 
-  const askForReview = async (prompt: string, timeoutMs: number) => {
-    const { askModel } = await import("../../kernel/agent/backends/oneshot.ts");
-    return askModel(app, prompt, { userId: owner, signal: ctx.signal, timeoutMs, codeReview: true });
-  };
-
-  // Triage before coding: review-lead guesses the tier from the task (shown with the progress, and
-  // a heavier option the post-coding triage weighs). Only when a tier has a lead to do it.
-  if (!continueFrom && !input.taskMode && !input.reviewTier && !input.peerReviewer && !input.peerCoder && app.config.review.tiers.some((t) => t.lead)) {
-    const { estimateReview } = await import("./review/review.ts");
-    const estimate = await estimateReview(app, input.task, (p) => askForReview(p, 60_000));
-    if (estimate) {
-      ctx.output({ reviewEstimate: estimate });
-      ctx.event("status", { text: `评审负责人预估需要「${estimate.tierName}」档：${estimate.reason}` });
-    }
-  }
   const commandFor = (repo: Space) => input.checks?.[repo.id] ?? input.checkCommand ?? (repo.settings.checkCommand as string | undefined);
   const branchText = (i: number) => {
     const wt = worktrees[i];
@@ -752,45 +737,43 @@ ${input.task}
     const { taskReview } = await import("./code-loop.ts");
     return taskReview(app, run.id, { runId: run.id, signal: ctx.signal, event: ctx.event });
   }
-  const { planReview, refineReviewPlan } = await import("./review/review.ts");
+  const { fixedReviewPlan } = await import("./review/review.ts");
   const previousPlan = chain?.rounds.filter((id) => id !== run.id).map((id) => getRun(app, id).output.reviewPlan as ReviewPlan | undefined).filter(Boolean).at(-1);
   // The owner's choice for this round on (read now: it may have been set while the round coded).
   const owned = (getRun(app, run.id).input as { roundReview?: RoundReview }).roundReview;
-  const ownerSays = !!(owned?.tier || owned?.checks?.length);
-  let plan = planReview(app, reviewMetrics(worktrees, results, input.task, app), ownerSays
-    ? { tier: owned!.tier ?? input.reviewTier, extraChecks: owned!.checks?.length ? [] : input.reviewChecks, only: owned!.checks }
-    : { tier: input.reviewTier, extraChecks: input.reviewChecks, previous: previousPlan });
-  if (ownerSays) {
-    plan = { ...plan, confirmPlan: false, reasons: [...plan.reasons, `本人指定这一轮起的评审：${owned!.checks?.length ? `只做 ${plan.checks.join("、")}` : `「${plan.tierName}」档`}${owned!.split === false ? "，不拆需求" : ""}`] };
+  const metrics = reviewMetrics(worktrees, results, input.task, app);
+  const named = input.reviewChecks ?? [];
+  // A module's delegation reviewed once (a style-only one): the functional check, once for the whole batch.
+  const once = guards.flatMap((g) => g.reviewOnce ?? []);
+  const maxRounds = once.length ? 1 : app.config.agents.autoAdvance.codeRounds;
+  let plan: ReviewPlan;
+  if (owned?.checks?.length) {
+    plan = fixedReviewPlan(app, metrics, owned.checks, { maxRounds, reasons: [`本人指定这一轮起只做 ${owned.checks.join("、")}${owned.split === false ? "，不拆需求" : ""}`] });
   } else if (input.peerReviewer) {
-    // The outside Agent reviews and nobody here rules: no triage, no lead, no plan to confirm.
-    plan = { ...plan, lead: false, confirmPlan: false, rotateModels: false, reasons: [...plan.reasons, `由设备 ${input.peerReviewer.caller} 的外部 Agent 评审`] };
-  } else if (!previousPlan && !guards.some((g) => g.reviewOnce)) {
-    // Triage after coding: the owner's words on tiers and checks, review-lead's estimate, and with a
-    // lead one step lighter when the change turned out small. Weighed once, on the first round.
-    const estimate = getRun(app, run.id).output.reviewEstimate as ReviewEstimate | undefined;
-    plan = await refineReviewPlan(app, plan, { task: input.task, diff: diffs.join("\n\n"), tierNamed: !!input.reviewTier, estimate }, (p) => askForReview(p, 90_000));
-  } else if (input.reviewOnly?.length) {
-    // Named by review-lead, or the checks whose findings the owner chose to fix (review-fix.ts).
-    const only = plan.checks.filter((c) => input.reviewOnly!.includes(c));
-    if (only.length) plan = { ...plan, checks: only, reasons: [...plan.reasons, `这一轮只复审要改的问题所在的评审项：${only.join("、")}（每 ${app.config.review.rereviewAllEvery} 轮全部重审）`] };
+    // The outside Agent reviews and nobody here rules: the functional check and the owner's.
+    plan = fixedReviewPlan(app, metrics, ["reviewer", ...named], { maxRounds, reasons: [`由设备 ${input.peerReviewer.caller} 的外部 Agent 评审`] });
+  } else if (previousPlan) {
+    // Later rounds keep the checks the first one chose, with what the owner named since.
+    plan = fixedReviewPlan(app, metrics, [...previousPlan.checks, ...named], { maxRounds, reasons: ["沿用上一轮的评审项"] });
+    if (input.reviewOnly?.length) {
+      // Named by review-lead, or the checks whose findings the owner chose to fix (review-fix.ts).
+      const only = plan.checks.filter((c) => input.reviewOnly!.includes(c));
+      if (only.length) plan = { ...plan, checks: only, reasons: [...plan.reasons, `这一轮只复审要改的问题所在的评审项：${only.join("、")}（每 ${app.config.review.rereviewAllEvery} 轮全部重审）`] };
+    }
+  } else if (once.length) {
+    plan = fixedReviewPlan(app, metrics, ["reviewer", ...named], { maxRounds, reasons: once });
+  } else {
+    const { leadReviewPlan } = await import("./code-loop.ts");
+    plan = await leadReviewPlan(app, getRun(app, run.id), { runId: run.id, signal: ctx.signal, event: ctx.event }, { facts: truncate(statText || "（没有统计）", 8000), metrics, must: named, maxRounds });
   }
-  // A module's delegation reviewed once (a style-only one): the tier it was given, gone through once for the whole batch (no automatic second round).
-  if (guards.some((g) => g.reviewOnce)) plan = { ...plan, maxRounds: 1, confirmPlan: false, reasons: [...plan.reasons, ...guards.flatMap((g) => g.reviewOnce ?? [])] };
   ctx.output({ reviewPlan: plan });
-  const { askPlan, reviewRound } = await import("./review/review-chain.ts");
+  const { reviewRound } = await import("./review/review-chain.ts");
   if (input.peerReviewer) {
     // The run ends here so it holds no slot while the other device reviews; its last submission
     // queues the `review` run that rules (review-chain.ts, peerSubmitted).
     ctx.event("status", { text: `评审项「${plan.checks.join("、")}」等设备 ${input.peerReviewer.caller} 的外部 Agent 提交（review_task 取材料）` });
     ctx.output({ verdict: "awaiting-peer", reviewStage: "peer", reviewHeads: Object.fromEntries(worktrees.map(w => [w.space,w.tip])) });
     return { verdict: "awaiting-peer" };
-  }
-  if (plan.confirmPlan && !previousPlan) {
-    const ask = askPlan(app, getRun(app, run.id), chain, plan);
-    ctx.event("status", { text: `评审计划「${plan.tierName}」档等本人确认后开始` });
-    ctx.output({ verdict: "awaiting-plan", reviewStage: "plan", reviewAskId: ask.id });
-    return { verdict: "awaiting-plan" };
   }
   return reviewRound(app, run.id, { runId: run.id, signal: ctx.signal, event: ctx.event });
 }

@@ -8,7 +8,7 @@ import { truncate } from "../../../core/util.ts";
 import { createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import { type CodeChain, reportConversation } from "../tasks/code-chain.ts";
 import { isBranchReview } from "../code.ts";
-import { reviewChecks, reviewTiers, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
+import { reviewChecks, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
 import { roundText, workTitle } from "../tasks/code-tasks.ts";
 import { createRun, getRun, runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { reviewCardLinks } from "./review-card.ts";
@@ -17,34 +17,6 @@ import { type Out, roundOf, currentPoints, designDigestOf } from "./context.ts";
 export const guardReviewAnswer = reviewAnswerGuard(longTaskForRun);
 
 // ---- asking the owner ---------------------------------------------------------------------------
-
-/** Plan confirmation before reviews start (tiers with confirmPlan). */
-export function askPlan(app: App, run: Run, chain: CodeChain | null, plan: ReviewPlan) {
-  const tiers = reviewTiers(app).filter((t) => t.id !== plan.tier);
-  const labels = new Map(reviewChecks(app).map((c) => [c.name, c.label]));
-  const options = [{ label: "按计划开始评审" }, ...tiers.slice(0, 4).map((t) => ({ label: `改用「${t.name}」档` }))];
-  const out = run.output as Out;
-  // How big the change is weighs on the tier to pick; a check is only named when it failed.
-  const repos = (out.repos ?? []).filter((r) => r.diffStat);
-  const change = repos.map((r) => `${repos.length > 1 ? `${r.space} ` : ""}${changeSize(r.diffStat)}`).join("；");
-  const failed = failedChecks(run);
-  const coded = isBranchReview(run) ? "" : [change && `**改动**：${change}`, failed && `**检查没通过**：${failed}`, out.coderSummary && `**编码 Agent 的说明**：${truncate(out.coderSummary.trim(), 600)}`].filter(Boolean).join("\n");
-  const blocks = new Map(reviewChecks(app).map((c) => [c.name, c.blocks]));
-  const view: ViewComponent[] = [
-    ...(coded ? [{ type: "markdown" as const, text: coded }] : []),
-    { type: "metric", items: [{ label: "评审档", value: plan.tierName }, { label: "最多轮数", value: plan.maxRounds }, { label: "评审项", value: plan.checks.length }] },
-    { type: "table", title: "评审计划", columns: ["评审项", "多严重算阻塞"], rows: plan.checks.map((c) => [labels.get(c) ?? c, `${SEVERITY_LABEL[(blocks.get(c) ?? "major") as Severity]}及以上`]) },
-    ...(plan.reasons.length ? [{ type: "markdown" as const, text: `**理由**：${plan.reasons.join("；")}` }] : []),
-  ];
-  return createAsk(app, {
-    ...reviewAddress(app, run),
-    conversationId: chain ? reportConversation(app, chain) : null,
-    question: `「${truncate(run.title, 40)}」${isBranchReview(run) ? "分支已检出" : "第 1 轮编码完成"}，按下面的计划评审。开始评审吗？也可以直接回一句补充要求。\n\n${reviewCardLinks(app, run)}`,
-    options,
-    context: { handler: "review-plan", codeRunId: run.id, tiers: [plan.tier, ...tiers.slice(0, 4).map((t) => t.id)] },
-    ui: { view },
-  });
-}
 
 /** How long a failed review check waits before its automatic second try. */
 export let REVIEW_RETRY_DELAY_MS = 30_000;

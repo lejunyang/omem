@@ -43,7 +43,7 @@ it.each(["plan", "checks", "summary", "summary-submitted"])("resumes after %s wi
   const heads = reviewHeadsOf([wt]);
   setRunOutput(app, r.id, {
     reviewCheckpoint: 1, reviewPlanHeads: heads, reviewHeads: heads,
-    reviewPlan: { tier: "ai", tierName: "按改动定", checks: names, maxRounds: 6, metrics: {}, lead: true, reasons: [] },
+    reviewPlan: { checks: names, maxRounds: 6, metrics: {}, reasons: [] },
     changePoints: { round: 1, points: [] }, reviewStage: phase.startsWith("summary") ? "lead" : "checks",
     ...(phase === "summary-submitted" ? { reviewLeadDraft: { round: 1, verdict: "approve", summary: "之前提交的汇总", rulings: [] } } : {}),
   });
@@ -72,7 +72,7 @@ it("plans and reviews again when the repository commit changes", async () => {
   const { app, dir, r, wt } = setup();
   const heads = reviewHeadsOf([wt]);
   setRunOutput(app, r.id, { reviewCheckpoint: 1, reviewPlanHeads: heads, reviewHeads: heads,
-    reviewPlan: { tier: "ai", tierName: "按改动定", checks: ["reviewer"], maxRounds: 6, metrics: {}, lead: true, reasons: [] },
+    reviewPlan: { checks: ["reviewer"], maxRounds: 6, metrics: {}, reasons: [] },
     changePoints: { round: 1, points: [] } });
   recordReview(app, { codeRunId: r.id, round: 1, check: "reviewer", verdict: "approved", summary: "旧提交通过", findings: [] });
   writeFileSync(join(dir, "app.ts"), "export const value = 2;\n");

@@ -9,16 +9,16 @@ import { changeBase } from "./branch/code-branch.ts";
 import { addTask, headsAt, listCheckpoints, listTasks, setWorkState, tasksFromRuling, isLater, deliverableStage, toDecide, taskList, workRootOf, workState } from "./tasks/code-tasks.ts";
 import { joinRound, keepSession, lookRunning, planLook, sessionOf, startLook } from "./branch/code-overlap.ts";
 import { reviewRound, type RoundContext } from "./review/review-chain.ts";
-import { matchesReview, namedReviewAI, planReview, reviewChecks, roundFindings, type ReviewPlan } from "./review/review.ts";
+import { fixedReviewPlan, matchesReview, namedReviewAI, reviewChecks, roundFindings, type ReviewMetrics, type ReviewPlan } from "./review/review.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
 import { getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import { reviewWorkspace, workDirOf } from "./branch/workspaces.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review/review-resume.ts";
-import { roundOf, brokenChecks, hostFindings, verifyTasks, changeFacts, checkHistory, simplifyDue } from "./loop/checks.ts";
+import { roundOf, brokenChecks, hostFindings, verifyTasks, changeFacts, checkHistory, patchedAgain } from "./loop/checks.ts";
 import { nextStep, askDeliver } from "./loop/advance.ts";
 import { arbitrate } from "./loop/disputes.ts";
 
-export { type VerifyVerdict, recordVerification, checkHistory, simplifyDue } from "./loop/checks.ts";
+export { type VerifyVerdict, recordVerification, checkHistory, patchedAgain } from "./loop/checks.ts";
 export {
   confirmAfterSync, deliverWork, advanceWork, settleTask, ASSISTANT_ADDS, addAssistantTask, answerTask, reconcileWaiting, reviewAgain, closeTaskAsk, ownerNote,
   setWorkAI, workNote,
@@ -87,41 +87,35 @@ function untilDone(p: Promise<void>, signal: AbortSignal) {
   });
 }
 
-const PLAN_BRIEF = [
-  "# 决定这次评审看什么",
-  "这次交办按修改项推进，现在待做的项都做完了。你来决定这一段改动要哪些评审项看、各看什么。不按改动行数套档位：看改的是什么——业务逻辑、接口、数据、样式、测试、搬动的资源各需要不同的眼光；之前看过且没再动的地方不用再看；本人在任务里说了要怎么评审的照做。",
-  "调用一次 `plan_review`：`checks` 列出参加的评审项和各自的重点（具体到哪些文件、哪类问题，一两句话），`skipped` 写没选的评审项各一句理由，`summary` 一句话说明这样安排的理由。至少选一项。",
-].join("\n");
-const SECOND_LOOK_BRIEF = "这次还可以请另一个模型复看（`second_look`）：编码 Agent 修这次评审提的问题时，另一个模型同时重新看同一段改动，找第一次没发现的问题。值得复看的是业务逻辑复杂、风险大、第一次可能看不透的部分；改动小、样式、文档、搬资源的不用。复看也花 token，拿不准就不选。";
-
-async function planStage(app: App, run: Run, rc: RoundContext, since: Record<string, string> | undefined): Promise<ReviewPlan> {
+/**
+ * review-lead decides which checks review a stretch of the change and what each looks at (`plan_review`),
+ * in both kinds of delegation: a stage of one driven by tasks, and the first review of one that goes by
+ * rounds (code.ts). The task gives it only facts; how to choose is in its role (review-lead.md). The
+ * checks the owner named are always in. Without a plan from it, only the functional check runs, with
+ * the owner's.
+ */
+export async function leadReviewPlan(app: App, run: Run, rc: RoundContext, change: { facts: string; metrics: ReviewMetrics; must: string[]; maxRounds: number; since?: boolean }): Promise<ReviewPlan> {
   const rootId = workRootOf(app, run.id);
   const root = getRun(app, rootId);
+  const taskWork = !!root.input.taskMode;
   const worktrees = worktreesOf(app, rootId);
   const checks = reviewChecks(app).filter((c) => !c.missing);
   const history = checkHistory(app, rootId);
   const recent = checkHistory(app, rootId, [...new Set(worktrees.map((w) => w.space))]);
-  const facts = worktrees.map((wt) => `${worktrees.length > 1 ? `### ${wt.space}\n\n` : ""}${changeFacts(workDirOf(wt), since?.[wt.space] ?? (wt.commits ? changeBase(workDirOf(wt), wt) : wt.start ?? wt.base))}`).join("\n\n");
-  const input = root.input as { task?: string; reviewTier?: string; reviewChecks?: string[] };
-  // Checks the owner named when delegating, or picked for the rounds since (运行页“之后的评审”).
-  const must = [...new Set([...(input.reviewChecks ?? []), ...((run.input as { roundReview?: { checks?: string[] } }).roundReview?.checks ?? [])])];
-  const metrics = reviewMetrics(worktrees, (getRun(app, run.id).output.repos ?? []) as never, String(input.task ?? ""), app);
-  const simplify = checks.some((c) => c.name === "review-simplify") && !must.includes("review-simplify") ? simplifyDue(app, rootId, Number(metrics["change.codeLines"] ?? 0)) : null;
+  const must = change.must.filter((n) => checks.some((c) => c.name === n));
   // Checks whose own condition this change meets (the owner's, or what a profile offers: the interface check on a spec'd repository).
-  const joining = checks.filter((c) => c.when && !must.includes(c.name) && matchesReview(c.when, metrics)).map((c) => `${c.name}（${c.label}）`);
-  const ownerSaid = [input.reviewTier ? `本人点名的评审档位：${input.reviewTier}` : "", must.length ? `本人要求加上的评审项：${must.join("、")}（必须选上）` : "", simplify ? `这次必须选上 review-simplify：${simplify}` : "", joining.length ? `改动满足加入条件的评审项：${joining.join("、")}（和这段改动明显无关时才不选，并在 skipped 里写理由）` : ""].filter(Boolean).join("\n");
-  if (simplify) must.push("review-simplify");
+  const joining = checks.filter((c) => c.when && !must.includes(c.name) && matchesReview(c.when, change.metrics)).map((c) => `${c.name}（${c.label}）`);
+  const patched = taskWork ? patchedAgain(app, rootId) : null;
   // The owner said either way (每轮换模型 / 不换模型), or there is no other model: not review-lead's call.
-  const lookable = (app.config.review.rotation ?? []).length > 0 && (run.input as { roundReview?: { rotate?: boolean } }).roundReview?.rotate === undefined;
+  const lookable = taskWork && (app.config.review.rotation ?? []).length > 0 && (run.input as { roundReview?: { rotate?: boolean } }).roundReview?.rotate === undefined;
   const task = [
-    PLAN_BRIEF,
-    lookable ? SECOND_LOOK_BRIEF : "",
-    `## 这一段改动（${since ? "上次评审以后" : "从开始到现在"}）\n\n${facts}`,
-    `## 修改项\n\n${taskList(app, rootId) || "（没有）"}`,
+    `# 决定这次评审看什么\n\n${taskWork ? "这次交办按修改项推进，待做的修改项都做完了。" : root.input.branches ? "要评审的分支已检出。" : "这一轮编码做完了。"}按角色说明里“决定评审看什么”定评审项，调用一次 \`plan_review\`。${lookable ? "这次可以用 `second_look` 请另一个模型复看。" : ""}`,
+    `## 这一段改动（${change.since ? "上次评审以后" : "从开始到现在"}）\n\n${change.facts}`,
+    taskWork ? `## 修改项\n\n${taskList(app, rootId) || "（没有）"}` : "",
     `## 可用的评审项\n\n${checks.map((c) => { const h = history.get(c.name) ?? { raised: 0, accepted: 0, rejected: 0 }; const r = recent.get(c.name) ?? { raised: 0, accepted: 0, rejected: 0 }; return `- ${c.name}（${c.label}）：${c.about}${c.guide ? `；本人说：${c.guide}` : ""}；这次交办里提过 ${h.raised} 条，采纳 ${h.accepted}，驳回 ${h.rejected}；这个仓库近 30 天提过 ${r.raised} 条，采纳 ${r.accepted}，驳回 ${r.rejected}`; }).join("\n")}`,
-    ownerSaid,
-    reviewCheckFacts(app, run),
-    `## 交办任务（本人的原话）\n\n${truncate(String(input.task ?? ""), 6000)}`,
+    [must.length ? `本人要求加上的评审项：${must.join("、")}（必须选上）` : "", joining.length ? `满足本人设的加入条件的评审项：${joining.join("、")}` : "", patched ?? ""].filter(Boolean).join("\n"),
+    taskWork ? reviewCheckFacts(app, run) : "",
+    `## 交办任务（本人的原话）\n\n${truncate(String(root.input.task ?? ""), 6000)}`,
   ].filter(Boolean).join("\n\n");
   const previous = getRun(app, run.id).output;
   setRunOutput(app, run.id, { reviewPlanDraft: previous.reviewStage === "plan" ? previous.reviewPlanDraft ?? null : null, reviewStage: "plan" });
@@ -144,21 +138,30 @@ async function planStage(app: App, run: Run, rc: RoundContext, since: Record<str
     });
   } catch (e) {
     if (rc.signal.aborted) throw e;
-    rc.event("status", { text: `评审负责人没有完成计划（${(e as Error).message}），按改动大小选评审项` });
+    rc.event("status", { text: `评审负责人没有完成计划（${(e as Error).message}），只做功能评审${must.length ? "和本人点名的评审项" : ""}` });
   }
   const draft = getRun(app, run.id).output.reviewPlanDraft as { checks: { name: string; focus: string }[]; skipped?: { name: string; reason: string }[]; secondLook?: { name: string; focus: string }[]; summary: string } | null | undefined;
-  const w = workState(app, rootId);
   if (draft?.checks.length) {
     const names = [...new Set([...draft.checks.map((c) => c.name), ...must])].filter((n) => checks.some((c) => c.name === n));
     return {
-      tier: "ai", tierName: "按改动定", checks: names, maxRounds: w.until, metrics, lead: true,
+      checks: names, maxRounds: change.maxRounds, metrics: change.metrics,
       reasons: [draft.summary, ...(draft.skipped ?? []).map((s) => `没选 ${s.name}：${s.reason}`)],
       focus: Object.fromEntries(draft.checks.map((c) => [c.name, c.focus])),
       ...(lookable && draft.secondLook?.length ? { second: draft.secondLook.filter((c) => names.includes(c.name)) } : {}),
     };
   }
-  const fallback = planReview(app, metrics, { tier: input.reviewTier, extraChecks: must });
-  return { ...fallback, maxRounds: w.until, lead: true, confirmPlan: false };
+  return fixedReviewPlan(app, change.metrics, ["reviewer", ...must], { maxRounds: change.maxRounds, reasons: [`评审负责人没有定评审项，只做功能评审${must.length ? "和本人点名的评审项" : ""}`] });
+}
+
+async function planStage(app: App, run: Run, rc: RoundContext, since: Record<string, string> | undefined): Promise<ReviewPlan> {
+  const rootId = workRootOf(app, run.id);
+  const root = getRun(app, rootId);
+  const worktrees = worktreesOf(app, rootId);
+  const facts = worktrees.map((wt) => `${worktrees.length > 1 ? `### ${wt.space}\n\n` : ""}${changeFacts(workDirOf(wt), since?.[wt.space] ?? (wt.commits ? changeBase(workDirOf(wt), wt) : wt.start ?? wt.base))}`).join("\n\n");
+  // Checks the owner named when delegating, or picked for the rounds since (运行页“之后的评审”).
+  const must = [...new Set([...((root.input.reviewChecks as string[] | undefined) ?? []), ...((run.input as { roundReview?: { checks?: string[] } }).roundReview?.checks ?? [])])];
+  const metrics = reviewMetrics(worktrees, (getRun(app, run.id).output.repos ?? []) as never, String(root.input.task ?? ""), app);
+  return leadReviewPlan(app, run, rc, { facts, metrics, must, maxRounds: workState(app, rootId).until, since: !!since });
 }
 
 async function stageReview(app: App, run: Run, rc: RoundContext) {

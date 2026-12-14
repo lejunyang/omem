@@ -444,7 +444,7 @@ const ctx = computed(() => detail.value?.context ?? null);
       </dl>
 
       <!-- A round coding now: the owner's words for the coding Agent, and the review from now on. -->
-      <CodeSteer v-if="canEdit && !branchReview && latest && busy" :run-id="run.id" :coding="typeof out.coderSummary !== 'string'" :notes="out.notes ?? []" :space="run.spaceId ?? undefined" :review="(run.input as { roundReview?: { tier?: string; split?: boolean } }).roundReview" :tasks="work.taskMode" @changed="load" />
+      <CodeSteer v-if="canEdit && !branchReview && latest && busy" :run-id="run.id" :coding="typeof out.coderSummary !== 'string'" :notes="out.notes ?? []" :space="run.spaceId ?? undefined" :review="(run.input as { roundReview?: { split?: boolean; rotate?: boolean } }).roundReview" :tasks="work.taskMode" @changed="load" />
 
       <!-- This round ran in the cloud (Doubao L3): commands not approved here, the Git exchange and its import, what it made. -->
       <RunCloudInfo class="cloud-here" :output="out as Record<string, unknown>" :artifacts="detail?.cloudArtifacts" />

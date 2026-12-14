@@ -338,7 +338,6 @@ export async function fixWatch(app: App, id: string, opts: { by: string }): Prom
           ...(ws.execution ?? i.execution ? { execution: ws.execution ?? i.execution } : {}),
           ...(ws.reviewExecution ?? i.reviewExecution ? { reviewExecution: ws.reviewExecution ?? i.reviewExecution } : {}),
           ...(i.reviewExecutions ? { reviewExecutions: i.reviewExecutions } : {}),
-          ...(i.reviewTier ? { reviewTier: i.reviewTier } : {}),
           ...(i.reviewChecks ? { reviewChecks: i.reviewChecks } : {}),
           ...(typeof i.checkCommand === "string" ? { checkCommand: i.checkCommand } : {}),
           ...(checks[w.spaceId] ? { checks: { [w.spaceId]: checks[w.spaceId] } } : {}),

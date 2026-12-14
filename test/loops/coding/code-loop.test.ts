@@ -64,7 +64,7 @@ describe("a delegation driven by tasks", () => {
       // The assistant finds it is the owner's call and passes it on: now the card.
       settleTask(app, r1.id, naming.seq, { action: "owner", text: "命名口径需求没写", ownerWords: false, question: "退款函数要不要统一改名成 refundable？", options: ["改名", "保持现状"] }, "assistant");
       expect(task(naming.seq)).toMatchObject({ state: "owner", question: "退款函数要不要统一改名成 refundable？" });
-      expect(getRun(app, r1.id).output.reviewPlan).toMatchObject({ tier: "ai", checks: ["reviewer", "review-business"], focus: { reviewer: "退款金额的边界" } });
+      expect(getRun(app, r1.id).output.reviewPlan).toMatchObject({ checks: ["reviewer", "review-business"], focus: { reviewer: "退款金额的边界" } });
       expect(workState(app, r1.id)).toMatchObject({ budget: 6, budgetBy: "coder" });
       // Nothing asked of the owner but the business choice: no plan to confirm, no “按评审修改” card.
       const pending = listAsks(app, { status: "pending" });

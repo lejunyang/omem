@@ -72,24 +72,22 @@ export async function reviewAIsOf(ctx: ToolContext, raw: Record<string, Executio
 }
 
 export const roundReviewSchema = {
-  review_tier: z.string().optional().describe("这一轮起用的评审档位（id 或名字，如“轻”）；可以比上一轮轻，本人说“从简 / 只做最简评审”时用最轻的那档"),
-  review_checks: z.array(z.string()).optional().describe("这一轮起只做这些评审项（档案名，如 reviewer 是功能评审）；不传按档位"),
+  review_checks: z.array(z.string()).optional().describe("这一轮起要做的评审项（档案名，如 reviewer 是功能评审）：按轮推进的交办只做这些；按修改项推进的交办里评审负责人必须选上它们，别的由它按改动定。本人说“从简 / 只做功能评审”时传 [\"reviewer\"]"),
   split: z.boolean().optional().describe("false：这一轮起不再拆需求（变更点沿用之前的）"),
-  rotate_models: z.boolean().optional().describe("true：之后每轮各评审项换用评审设置里轮换列表中的下一个模型（多轮看到不同的意见）；false：一直用各自档案的模型。不传按档位设置"),
+  rotate_models: z.boolean().optional().describe("true：之后每轮各评审项换用评审设置里轮换列表中的下一个模型（多轮看到不同的意见）；false：一直用各自档案的模型。不传：评审设置里有轮换列表就从第 2 轮起换"),
   review_executions: reviewAIsSchema,
 };
 
-export async function roundReviewOf(ctx: ToolContext, a: { review_tier?: string; review_checks?: string[]; split?: boolean; rotate_models?: boolean; review_executions?: Record<string, Execution> }) {
-  if (a.review_tier === undefined && a.review_checks === undefined && a.split === undefined && a.rotate_models === undefined && !a.review_executions) return undefined;
+export async function roundReviewOf(ctx: ToolContext, a: { review_checks?: string[]; split?: boolean; rotate_models?: boolean; review_executions?: Record<string, Execution> }) {
+  if (a.review_checks === undefined && a.split === undefined && a.rotate_models === undefined && !a.review_executions) return undefined;
   const ais = await reviewAIsOf(ctx, a.review_executions);
-  if (a.rotate_models && !ctx.app.config.review.rotation?.length) throw new HttpError(400, "评审设置里还没有轮换用的模型列表（Agent 页 → 评审 → 档位 → 多轮换模型）");
-  await validateReviewChoice(ctx, a.review_tier, a.review_checks);
-  return { ...(a.review_tier ? { tier: a.review_tier } : {}), ...(a.review_checks ? { checks: a.review_checks } : {}), ...(a.split !== undefined ? { split: a.split } : {}), ...(a.rotate_models !== undefined ? { rotate: a.rotate_models } : {}), ...(ais ? { ais } : {}) };
+  if (a.rotate_models && !ctx.app.config.review.rotation?.length) throw new HttpError(400, "评审设置里还没有轮换用的模型列表（Agent 页 → 评审 → 换模型复审）");
+  await validateReviewChecks(ctx, a.review_checks);
+  return { ...(a.review_checks ? { checks: a.review_checks } : {}), ...(a.split !== undefined ? { split: a.split } : {}), ...(a.rotate_models !== undefined ? { rotate: a.rotate_models } : {}), ...(ais ? { ais } : {}) };
 }
 
-export async function validateReviewChoice(ctx: ToolContext, tier?: string, checks?: string[]) {
-  const { reviewTiers, reviewChecks } = await import("../review/review.ts");
-  if (tier && !reviewTiers(ctx.app).some((t) => t.id === tier || t.name === tier)) throw new HttpError(400, `没有评审档位 ${tier}；可选：${reviewTiers(ctx.app).map((t) => t.name).join("、")}`);
+export async function validateReviewChecks(ctx: ToolContext, checks?: string[]) {
+  const { reviewChecks } = await import("../review/review.ts");
   const unknown = (checks ?? []).filter((c) => !reviewChecks(ctx.app).some((x) => x.name === c));
   if (unknown.length) throw new HttpError(400, `没有评审项 ${unknown.join("、")}；可选：${reviewChecks(ctx.app).map((x) => `${x.name}（${x.label}）`).join("、")}`);
 }

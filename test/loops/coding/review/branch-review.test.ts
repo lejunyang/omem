@@ -160,14 +160,12 @@ describe("branches of a repository space", () => {
 const sourceAt = (space: string, uri: string) => one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ?", space, uri);
 
 describe("reviewing an existing branch", () => {
-  const fake = () => {
-    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review" }, idleTimeoutMs: 60000 });
+  // review-lead (the fake) picks `plan` for the review and leaves the findings to the host's merge.
+  const fake = (plan = "reviewer,review-business") => {
+    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_PLAN: plan, FAKE_NO_RULING: "1" }, idleTimeoutMs: 60000 });
     app.config.agents.default = "fake";
-    app.config.review = {
-      tiers: [{ id: "standard", name: "标准", guide: "", when: null, checks: ["reviewer", "review-business"], maxRounds: 2, lead: false, confirmPlan: false }],
-      rereviewAllEvery: 2,
-      checks: {},
-    };
+    app.config.agents.autoAdvance.codeRounds = 2;
+    app.config.review = { rereviewAllEvery: 2, checks: {} };
   };
   const exec = (r: Run) => {
     run(app.db, "update runs set status = 'running' where id = ?", r.id);
@@ -406,9 +404,8 @@ describe("reviewing an existing branch", () => {
   }, 120000);
 
   it("splits the requirement into change points next to the checks, or on request for an earlier review", async () => {
-    fake();
-    // A tier without the business check: the split runs on its own.
-    app.config.review.tiers[0].checks = ["reviewer"];
+    // A plan without the business check: the split runs on its own.
+    fake("reviewer");
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "评审退款分支", fetch: false }, undefined, "owner");
@@ -419,7 +416,8 @@ describe("reviewing an existing branch", () => {
       // The made-up source id was refused, the corrected submission kept.
       expect(runEvents(app, r.id).some((e) => JSON.stringify(e.data).includes("拆分完成 true"))).toBe(true);
       // The split and the check ran side by side; their text stays apart, each tagged with its check.
-      const texts = runEvents(app, r.id).filter((e) => e.type === "text") as unknown as { data: { check?: string; text: string } }[];
+      // (review-lead's planning and ruling are tagged as the lead's phase, not a check.)
+      const texts = (runEvents(app, r.id).filter((e) => e.type === "text") as unknown as { data: { check?: string; phase?: string; text: string } }[]).filter((e) => e.data.phase !== "lead");
       expect(new Set(texts.map((e) => e.data.check))).toEqual(new Set(["split", "reviewer"]));
       expect(texts.filter((e) => e.data.check === "reviewer").some((e) => e.data.text.includes("拆分完成"))).toBe(false);
 
@@ -647,15 +645,11 @@ describe("a branch review an outside Agent on another device does itself", () =>
   it("prepares the branch here, waits for the Agent's submissions without asking a model here, then rules", async () => {
     // No backend at all: anything that asked a model here would fail.
     app.config.agents.default = "no-such-backend";
-    app.config.review = {
-      tiers: [{ id: "full", name: "完整", guide: "", when: null, checks: ["reviewer", "review-style"], maxRounds: 2, lead: true, confirmPlan: true }],
-      rereviewAllEvery: 2,
-      checks: {},
-    };
+    app.config.review = { rereviewAllEvery: 2, checks: {} };
     const peerCtx = (caller: string): ToolContext => ({ userId: "owner", app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", agentProfile: `peer:${caller}`, model: "claude-test", peer: { caller, session: "评审" } });
     const ctx = peerCtx("laptop");
     expect((await callTool(ctx, "review_branch", { repo_spaces: ["shop-api"], branch: "feature/refund", fetch: false, review_execution: { profile: "x", reason: "y" } })).text).toMatch(/它自己做/);
-    const started = await callTool(ctx, "review_branch", { repo_spaces: ["shop-api"], branch: "feature/refund", task: "退款只按未发货的行计算", fetch: false });
+    const started = await callTool(ctx, "review_branch", { repo_spaces: ["shop-api"], branch: "feature/refund", task: "退款只按未发货的行计算", fetch: false, review_checks: ["review-style"] });
     expect(started.isError).toBeFalsy();
     const runId = started.text.match(/运行 (r\w+)/)![1];
     expect((await callTool(ctx, "review_task", { run_id: runId })).text).toMatch(/还在准备/);
@@ -668,8 +662,9 @@ describe("a branch review an outside Agent on another device does itself", () =>
     })) as { verdict: string };
     run(app.db, "update runs set status = 'done' where id = ?", runId);
     expect(out.verdict).toBe("awaiting-peer");
-    const plan = getRun(app, runId).output.reviewPlan as { checks: string[]; lead: boolean; confirmPlan: boolean };
-    expect(plan).toMatchObject({ checks: ["reviewer", "review-style"], lead: false, confirmPlan: false });
+    // Nobody here picks the checks: the functional one and the one the owner named.
+    const plan = getRun(app, runId).output.reviewPlan as { checks: string[] };
+    expect(plan.checks).toEqual(["reviewer", "review-style"]);
 
     // The brief: the materials, each check's own guide, how to hand in; the diff by pages.
     const brief = (await callTool(ctx, "review_task", { run_id: runId })).text;

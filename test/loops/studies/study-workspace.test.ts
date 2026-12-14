@@ -294,7 +294,7 @@ describe("从发现发起编码交办", () => {
     expect(work.input.task).toContain("预期 1，实际 0"); expect(work.input.task).toContain("保留原有帮助输出"); expect(work.input.task).toContain("不合并、不推送");
     expect((await server.inject({ method: "POST", url })).statusCode).toBe(409);
     writeFileSync(join(f.root, "entry.txt"), "newer"); await git(f.root, "add", "entry.txt"); await git(f.root, "commit", "-qm", "newer");
-    run(f.app.db, "update runs set input=? where id=?", JSON.stringify({ ...work.input, taskMode: false, design: "never", reviewTier: f.app.config.review.tiers[0].id }), work.id);
+    run(f.app.db, "update runs set input=? where id=?", JSON.stringify({ ...work.input, taskMode: false, design: "never" }), work.id);
     const fake = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
       expect(input.role).toBe("coder"); expect(readFileSync(join(input.cwd!, "entry.txt"), "utf8")).toBe("before");
       expect(await git(input.cwd!, "rev-parse", "HEAD")).toBe(f.base);

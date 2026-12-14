@@ -40,7 +40,7 @@ afterEach(() => {
   followMe(() => null);
 });
 
-it.each([false, true])("opens review settings from the member's sidebar and tier deep link (edit=%s)", async edit => {
+it.each([false, true])("opens review settings from the member's sidebar and an old tier deep link (edit=%s)", async edit => {
   const me: Me = { role: "member", perms: [], spaces: ["project"], caps: ["settings.assistant.view", ...(edit ? ["settings.assistant.edit"] : [])], spaceCaps: {} };
   Object.assign(state, { me });
   followMe(() => me);
@@ -48,7 +48,7 @@ it.each([false, true])("opens review settings from the member's sidebar and tier
   vi.stubGlobal("window", { addEventListener: vi.fn() });
   const responses: Record<string, unknown> = {
     "/api/me": me, "/api/plugins": [],
-    "/api/review-settings": { tiers: [{ id: "basic", name: "基础档", checks: [], maxRounds: 1 }], checks: [], recent: {} },
+    "/api/review-settings": { rereviewAllEvery: 2, codeRounds: 3, checks: [], specs: [] },
     "/api/review-options": { fields: {}, descriptions: {}, ops: [] },
     "/api/settings?section=assistant": { agents: [] },
     "/api/my/skills": mySkills,
@@ -69,18 +69,20 @@ it.each([false, true])("opens review settings from the member's sidebar and tier
   const entry = sidebar.match(/href="([^"]+)"[^>]*>(?:(?!<\/a>).)*评审设置<\/a>/s)?.[1];
   expect(entry).toBe("/agents?tab=review");
   expect(sidebar).not.toContain('href="/agents"');
-  expect(await render(entry!)).toContain("基础档");
-  const tier = await render(entry + "&tier=basic");
-  expect(tier).toContain('aria-label="档位名称"');
-  expect(tier.includes(">保存</button>")).toBe(edit);
-  expect(tier.includes("<fieldset disabled")).toBe(!edit);
-  expect(tier.includes("新建档位</button>")).toBe(edit);
+  expect(await render(entry!)).toContain("评审负责人按改动定");
+  // A link saved before the tiers went away opens the same page.
+  const page = await render(entry + "&tier=basic");
+  expect(page).toContain('aria-label="全部重审的间隔"');
+  expect(page).not.toContain("档位");
+  expect(page.includes(">保存</button>")).toBe(edit);
+  expect(page.includes("<fieldset disabled")).toBe(!edit);
+  expect(page.includes("加专项评审</button>")).toBe(edit);
   expect(await render("/agents?tab=skills")).not.toContain("新建技能");
   expect(get.mock.calls.map(([url]) => url).every(url => url in responses)).toBe(true);
   me.caps = [];
   me.perms = ["agents.manage", "code.delegate"];
   get.mockClear();
-  expect(await render("/agents?tab=review&tier=basic")).not.toContain('aria-label="档位名称"');
+  expect(await render("/agents?tab=review&tier=basic")).not.toContain('aria-label="全部重审的间隔"');
   expect(get).not.toHaveBeenCalledWith("/api/review-settings");
 });
 

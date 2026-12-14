@@ -71,7 +71,7 @@ export function registerCodeReviewTools() {
       if (dead.length) throw new HttpError(400, `这些引用找不到对应的材料或记忆：${dead.join("、")}。id 多半抄错了，用 search / read_source 核对后改正再提交（找不到就去掉这条依据）。`);
       // A re-review's verdicts on the earlier findings first: a wrong number refuses the whole submission.
       const priorN = a.prior?.length ? (await import("../../../loops/coding/review/rereview.ts")).recordPrior(ctx.app, r.id, a.prior) : 0;
-      recordReview(ctx.app, { codeRunId: r.id, round: (r.input as { round?: number }).round ?? 1, check, tier: plan.tier, verdict: a.verdict, summary: a.summary, findings, changePoints, ai: { profile: ctx.agentProfile, model: ctx.model ?? undefined, effort: ctx.effort ?? undefined } });
+      recordReview(ctx.app, { codeRunId: r.id, round: (r.input as { round?: number }).round ?? 1, check, verdict: a.verdict, summary: a.summary, findings, changePoints, ai: { profile: ctx.agentProfile, model: ctx.model ?? undefined, effort: ctx.effort ?? undefined } });
       const what = `已记录${ctx.peer ? `「${check}」的` : ""}评审结论（${a.verdict === "approved" ? "通过" : "需要修改"}，${findings.length} 条问题${changePoints.length ? `，${changePoints.length} 个变更点` : ""}${priorN ? `，${priorN} 条旧问题的结论` : ""}）。`;
       return ctx.peer ? `${what}${chain.peerSubmitted(ctx.app, r.id)}` : `${what}接着用文字写结论。`;
     },

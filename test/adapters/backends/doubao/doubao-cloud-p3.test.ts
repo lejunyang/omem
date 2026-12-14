@@ -275,7 +275,7 @@ it.skipIf(!hasGit)("rejects other branches, trailers and temporary files with an
 
 it.skipIf(!hasGit)("gives reviewers a read-only Git ticket and accepts their result through the existing tool", async () => {
   const f = await fixture(); await promote(f);
-  setRunOutput(f.app, f.id, { reviewPlan: { tier: "light", tierName: "轻量", checks: ["reviewer"], maxRounds: 3, reasons: [], metrics: {} } });
+  setRunOutput(f.app, f.id, { reviewPlan: { checks: ["reviewer"], maxRounds: 3, reasons: [], metrics: {} } });
   await cloudTurn(f.app, profile, context(f, "reviewer"), { cwd: f.workspace, runId: f.id, hostSlot: "reviewer", cloudGit: "read", prompt: "评审功能" }, () => {}, async req => {
     expect(req.prompt).toContain("只读票");
     const sent = await cloudClone(f, req.prompt);

@@ -47,7 +47,7 @@ describe("synchronizing a coding round in progress", { timeout: 60_000 }, () => 
   function setup(task = "编码期间同步") {
     const thread = createThread(app, { channel: "web", spaceId: "shop", userId: "owner" });
     const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: task, input: { conversationId: thread.id } });
-    const round = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop", title: task, input: { repos: ["shop"], task, design: "never", reviewTier: "test" }, parentId: ask.id });
+    const round = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop", title: task, input: { repos: ["shop"], task, design: "never" }, parentId: ask.id });
     const chain = codeChainFor(app, round)!;
     const caller: ToolContext = { userId: "owner", app, runId: ask.id, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     return { round, caller, chain };
@@ -219,7 +219,7 @@ describe("synchronizing a coding round in progress", { timeout: 60_000 }, () => 
     const gate = join(app.home, "coder-gate");
     app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "round-sync", FAKE_SYNC_GATE: gate }, idleTimeoutMs: 15_000 });
     app.config.agents.default = "fake";
-    app.config.review.tiers = [{ id: "test", name: "验证", when: null, guide: "", checks: ["reviewer"], maxRounds: 1, lead: false, confirmPlan: true }];
+    app.config.agents.autoAdvance.codeRounds = 1;
     return gate;
   }
 

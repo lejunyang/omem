@@ -41,7 +41,7 @@ export type CodeChain = {
   lastCodeRunId: string | null;
   /** Set when the owner is asked what to do; no further automatic rounds while pending. */
   awaitingUser: boolean;
-  /** Automatic round limit of the review tier the change fell into; the config default otherwise. */
+  /** Automatic round limit the review plan set (a task budget, a delegation reviewed once); the config default otherwise. */
   maxRounds?: number;
 };
 
@@ -145,7 +145,7 @@ export function queueNextCodeRound(
     if (!opts.manual && current.status !== "running" && current.status !== "done") return null;
     const last = one<{ space_id: string | null; input: string }>(app.db, "select space_id, input from runs where id = ?", chain.lastCodeRunId!);
     if (!last) return null;
-    const input = JSON.parse(last.input) as { execution?: Execution; reviewExecution?: Execution; reviewExecutions?: Record<string, Execution>; task: string; checkCommand?: string; repos?: string[]; checks?: Record<string, string>; reviewTier?: string; reviewChecks?: string[]; roundReview?: RoundReview; readSpaces?: string[]; itemId?: string; contextItemId?: string; fromReview?: string; taskMode?: boolean };
+    const input = JSON.parse(last.input) as { execution?: Execution; reviewExecution?: Execution; reviewExecutions?: Record<string, Execution>; task: string; checkCommand?: string; repos?: string[]; checks?: Record<string, string>; reviewChecks?: string[]; roundReview?: RoundReview; readSpaces?: string[]; itemId?: string; contextItemId?: string; fromReview?: string; taskMode?: boolean };
     const supervisor = !opts.manual && longTaskForRun(app, current.id);
     if (supervisor) {
       const stop = workBudgetStop(app, supervisor, root);
@@ -174,7 +174,6 @@ export function queueNextCodeRound(
         checkCommand: input.checkCommand,
         repos: input.repos,
         checks: input.checks,
-        reviewTier: input.reviewTier,
         reviewChecks: input.reviewChecks,
         // The owner's choice for the review (“从简”) holds for the rounds after it until changed.
         roundReview: opts.roundReview ?? input.roundReview,

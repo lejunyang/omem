@@ -51,12 +51,12 @@ describe("steering a delegation while it runs", () => {
 
   it("the review the owner sets holds for the round still coding and the rounds after it; a stop ends the chain", () => {
     const { app, ask, code } = delegation();
-    expect(setRoundReview(app, code.id, { tier: "light", split: false })).toMatchObject({ runId: code.id, current: true });
-    expect(getRun(app, code.id).input.roundReview).toEqual({ tier: "light", split: false });
+    expect(setRoundReview(app, code.id, { checks: ["reviewer"], split: false })).toMatchObject({ runId: code.id, current: true });
+    expect(getRun(app, code.id).input.roundReview).toEqual({ checks: ["reviewer"], split: false });
     run(app.db, "update runs set status='done' where id=?", code.id);
     const chain = getRun(app, ask.id).output.codeChain as Parameters<typeof queueNextCodeRound>[1];
     const next = queueNextCodeRound(app, chain, "再改一处", { manual: true })!;
-    expect(next.run.input.roundReview).toEqual({ tier: "light", split: false });
+    expect(next.run.input.roundReview).toEqual({ checks: ["reviewer"], split: false });
     expect(stopCodeWork(app, ask.id, "先停").stopped).toEqual([next.run.id]);
     expect(getRun(app, next.run.id).status).toBe("cancelled");
     expect((getRun(app, ask.id).output.codeChain as { waitReason?: string; awaitingUser: boolean })).toMatchObject({ awaitingUser: true, waitReason: "stopped" });
@@ -74,8 +74,8 @@ describe("one delegation per branch", () => {
     const major = finding(app, review.id, "major", "已发货行不能退");
     const minor = finding(app, review.id, "minor", "可以补一条测试");
     const nit = finding(app, review.id, "nit", "命名可以更具体");
-    const next = await startFix(app, review.id, { findingIds: [major], review: { tier: "light", split: false } }, "owner");
-    expect(next.input).toMatchObject({ continueFrom: code.id, resumeSessionId: "coder-1", fromReview: review.id, roundReview: { tier: "light", split: false }, round: 2 });
+    const next = await startFix(app, review.id, { findingIds: [major], review: { split: false, rotate: false } }, "owner");
+    expect(next.input).toMatchObject({ continueFrom: code.id, resumeSessionId: "coder-1", fromReview: review.id, roundReview: { split: false, rotate: false }, round: 2 });
     const decisions = Object.fromEntries(all<{ id: number; decision: string | null }>(app.db, "select id, decision from review_findings").map((f) => [f.id, f.decision]));
     expect(decisions).toEqual({ [major]: "fix", [minor]: "later", [nit]: null });
     // While that round works, another fix on the branch waits for it instead of opening a second worktree.
@@ -117,6 +117,5 @@ describe("another model each review round", () => {
     expect([0, 1, 2].map((i) => rotatedExecution(app, 3, i, true)?.model)).toEqual(["m-b", "m-c", "m-a"]);
     const s = validateReviewSettings(app, { ...defaultReviewSettings(), rotation: app.config.review.rotation });
     expect(s.rotation).toHaveLength(3);
-    expect(s.tiers.every((t) => t.rotateModels === false)).toBe(true);
   });
 });

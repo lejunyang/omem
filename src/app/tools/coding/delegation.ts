@@ -9,7 +9,7 @@ import { resolveRef } from "../../../core/git.ts";
 import { longTaskForRun } from "../../../loops/supervise/supervisor-code.ts";
 import { queueCodeWork } from "../../../loops/coding/code-delegate.ts";
 import { normalizeBranchSync } from "../../../loops/coding/branch/code-round-sync.ts";
-import { reviewAIsSchema, syncSchema, validateReviewChoice, checkedBranchSync, reviewAIsOf } from "../../../loops/coding/tools/reviews.ts";
+import { reviewAIsSchema, syncSchema, validateReviewChecks, checkedBranchSync, reviewAIsOf } from "../../../loops/coding/tools/reviews.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";
 import { readableDesign } from "../../../loops/designs/tools/read.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
@@ -18,7 +18,7 @@ export function registerDelegateCodeTool() {
   def({
     name: "delegate_code",
     description:
-      "交办编码任务：每个涉及的代码仓库空间各有一条工作分支（新建的从仓库目录当前的提交切出，或接着已有分支），在 omem 自动管理的工作区里由同一个编码 Agent 一起实现并按功能提交，分别运行检查，再按评审档位由一个或几个评审项（功能、业务、架构、规范、历史，或本人建的专项）各自独立审查。之后的轮次在同一条分支上接着提交；分支在仓库目录检出时每轮结束会快进过去。最后本人确认时推送（apply_code_run）。返回运行 id，可用 read_run 查看进度。仅在用户明确要求实现/修改代码时使用。",
+      "交办编码任务：每个涉及的代码仓库空间各有一条工作分支（新建的从仓库目录当前的提交切出，或接着已有分支），在 omem 自动管理的工作区里由同一个编码 Agent 一起实现并按功能提交，分别运行检查，再由评审负责人按改动定评审项（默认只有功能评审，改动落在别的角度上才加业务、架构、规范、历史、精简或本人建的专项），各自独立审查。之后的轮次在同一条分支上接着提交；分支在仓库目录检出时每轮结束会快进过去。最后本人确认时推送（apply_code_run）。返回运行 id，可用 read_run 查看进度。仅在用户明确要求实现/修改代码时使用。",
     write: true,
     schema: z.object({
       goal: z.string().trim().min(1).max(2000).optional().describe("助手派活时，写任务书的目标或完成条件原文，供修改项沿用"),
@@ -31,9 +31,8 @@ export function registerDelegateCodeTool() {
       check_command: z.string().optional().describe("验证命令，如 npm test；对所有仓库生效，除非 check_commands 单独指定"),
       check_commands: z.record(z.string(), z.string()).optional().describe("按仓库空间 id 指定的验证命令"),
       space: z.string().optional().describe("任务所属的空间（如项目空间），默认第一个仓库"),
-      review_tier: z.string().optional().describe("本人点名的评审档位（id 或名字，如“完整”）；不传按改动大小自动选。按修改项推进的交办（默认）里它只作为本人的要求交给评审负责人参考"),
       max_rounds: z.number().int().min(1).max(50).optional().describe("本人给的预算：最多自动推进几轮（编码一批修改项 + 验证 / 评审算一轮）。本人没说就不传，由编码 Agent 按任务大小估；都不超过设置里的上限"),
-      review_checks: z.array(z.string()).optional().describe("本人要求额外加上的评审项（档案名，如 security-review）"),
+      review_checks: z.array(z.string()).optional().describe("本人点名要的评审项（档案名，如 review-business、security-review），评审负责人必须选上；本人没点名就不传"),
       from_branch: z.string().optional().describe("在已有分支上继续开发：提交接着加在这条分支上（本地没有、origin 上有的先建本地分支）；不带未提交修改"),
       branch: z.string().max(200).optional().describe("新工作分支的名字（本人指定了才传，如 feat/refund-shipped）；不传时用临时名，编码 Agent 按功能改名。本地已有同名分支就当作 from_branch"),
       item_id: z.string().optional().describe("这次交办所属的事项：做的是这件事要的改动时传，编码 Agent 和评审者会读到它的材料（文档、群聊、要对照的仓库）和需求点，交办本身也记到事项上、跟着它的流程走；不传而在已有分支上接着改时，沿用这条分支上之前交办的事项。做这件事时发现、要在别的仓库改的问题（工具的缺陷、另一个服务的修复）一般不传，背景写进 task；传了而改的仓库不在这件事以前的交办和仓库材料里时，宿主只把它当背景（读得到材料，不带需求点、不挂到事项和流程上）"),
@@ -48,7 +47,7 @@ export function registerDelegateCodeTool() {
       const userId = beneficiaryFor(ctx);
       if (ctx.peer && (a.execution || a.sync)) throw new HttpError(400, "设备的外部 Agent 交办的编码由它自己做：不能指定这台机器的编码 AI，Git 同步也用不上");
       const execution = validateExecution(ctx.app, a.execution, userId, false, policyScope(ctx.app, "code"));
-      await validateReviewChoice(ctx, a.review_tier, a.review_checks);
+      await validateReviewChecks(ctx, a.review_checks);
       if (a.sync_only && !a.sync) throw new HttpError(400, "sync_only 需要同时给出 sync（拉取或合并 / 变基到哪个分支）");
       const reviewExecution = validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review"));
       // A business space stands for its repository when it has just one (codeRepos).
@@ -85,7 +84,7 @@ export function registerDelegateCodeTool() {
       const r = queueCodeWork(ctx.app, {
         spaceId: home,
         title: truncate(a.title?.trim() || a.task.split("\n")[0], 80),
-        input: { task: a.task, ...(supervised ? { goal } : {}), execution, reviewExecution, reviewExecutions: await reviewAIsOf(ctx, a.review_executions), ...(a.design && a.design !== "auto" ? { design: a.design } : {}), ...(ctx.peer ? { peerCoder: { caller: ctx.peer.caller, session: ctx.peer.session, model: ctx.model ?? undefined } } : {}), ...(!ctx.peer && !a.sync_only && ctx.app.config.agents.autoAdvance.taskLoop ? { taskMode: true, ...(a.max_rounds ? { maxRounds: a.max_rounds } : {}) } : {}), ...(a.pre_check === false ? { preCheck: false } : {}), checkCommand: a.check_command, repos: ids, checks: a.check_commands, reviewTier: a.review_tier, reviewChecks: a.review_checks, itemId, contextItemId: scoped.contextItemId, ...(a.from_branch ? { fromBranches: Object.fromEntries(ids.map((id) => [id, a.from_branch!])) } : {}), ...(a.branch ? { branchNames: Object.fromEntries(ids.map((id) => [id, a.branch!])) } : {}), ...(a.sync ? { sync: { ...a.sync, ...normalizeBranchSync(a.sync) }, syncOnly: !!a.sync_only } : {}) },
+        input: { task: a.task, ...(supervised ? { goal } : {}), execution, reviewExecution, reviewExecutions: await reviewAIsOf(ctx, a.review_executions), ...(a.design && a.design !== "auto" ? { design: a.design } : {}), ...(ctx.peer ? { peerCoder: { caller: ctx.peer.caller, session: ctx.peer.session, model: ctx.model ?? undefined } } : {}), ...(!ctx.peer && !a.sync_only && ctx.app.config.agents.autoAdvance.taskLoop ? { taskMode: true, ...(a.max_rounds ? { maxRounds: a.max_rounds } : {}) } : {}), ...(a.pre_check === false ? { preCheck: false } : {}), checkCommand: a.check_command, repos: ids, checks: a.check_commands, reviewChecks: a.review_checks, itemId, contextItemId: scoped.contextItemId, ...(a.from_branch ? { fromBranches: Object.fromEntries(ids.map((id) => [id, a.from_branch!])) } : {}), ...(a.branch ? { branchNames: Object.fromEntries(ids.map((id) => [id, a.branch!])) } : {}), ...(a.sync ? { sync: { ...a.sync, ...normalizeBranchSync(a.sync) }, syncOnly: !!a.sync_only } : {}) },
         parentId: ctx.runId,
         userId,
       });
@@ -114,7 +113,7 @@ export function registerReviewBranchTool() {
   def({
     name: "review_branch",
     description:
-      "评审已有的分支（本人或同事写的需求分支，不是 omem 交办产生的）：每个仓库把分支检出到独立工作区，取它从基线分叉以来的全部改动，按评审档位交给各评审项独立审查（功能、业务、架构、规范、历史等），有评审负责人的档位由负责人汇总。只出评审意见，不改代码、不能应用；要按意见修改再用 delegate_code 传 from_branch。分支改过的文件在工作区存在期间可检索。返回运行 id，用 read_run 看进度和结论。\n\n复审：分支有了新提交、作者回复了意见、本人有补充时，传 rereview_of=上一次评审的运行 id（仓库、分支、事项、方案、评审项和指定的 AI 都沿用，不用再写；写了的覆盖）。评审项拿到上次以后的增量 diff 和上次没结的问题，逐条判已修 / 仍在 / 不再适用，新问题照常提；结论里列出已修且登记过评论的，可以去评审平台 resolve。",
+      "评审已有的分支（本人或同事写的需求分支，不是 omem 交办产生的）：每个仓库把分支检出到独立工作区，取它从基线分叉以来的全部改动，由评审负责人按改动定评审项（默认只有功能评审，改动落在别的角度上才加业务、架构、规范、历史等），各评审项独立审查，负责人汇总。只出评审意见，不改代码、不能应用；要按意见修改再用 delegate_code 传 from_branch。分支改过的文件在工作区存在期间可检索。返回运行 id，用 read_run 看进度和结论。\n\n复审：分支有了新提交、作者回复了意见、本人有补充时，传 rereview_of=上一次评审的运行 id（仓库、分支、事项、方案、评审项和指定的 AI 都沿用，不用再写；写了的覆盖）。评审项拿到上次以后的增量 diff 和上次没结的问题，逐条判已修 / 仍在 / 不再适用，新问题照常提；结论里列出已修且登记过评论的，可以去评审平台 resolve。",
     write: true,
     schema: z.object({
       rereview_of: z.string().optional().describe("复审时：上一次分支评审（或复审）的运行 id"),
@@ -129,8 +128,7 @@ export function registerReviewBranchTool() {
       author: z.enum(["me", "others"]).optional().describe("分支是谁写的。others：别人请本人评审的改动——评审只出结论，不问本人要不要按评审修改，也不会在这条分支上改代码；me：本人自己的分支，评审完会问要不要改。不传时按分支上提交的作者判断。复审沿用上一次的"),
       space: z.string().optional().describe("评审所属的空间（如项目空间），默认第一个仓库"),
       fetch: z.boolean().optional().describe("先从 origin 拉取分支和基线（默认是）"),
-      review_tier: z.string().optional().describe("本人点名的评审档位（id 或名字，如“完整”）；不传按改动大小自动选"),
-      review_checks: z.array(z.string()).optional().describe("本人要求额外加上的评审项（档案名）"),
+      review_checks: z.array(z.string()).optional().describe("本人点名要的评审项（档案名），评审负责人必须选上；本人没点名就不传"),
       review_execution: executionSchema.optional().describe("功能评审 AI 的临时选择（设备的外部 Agent 发起时不用填：评审由它自己做）"),
       review_executions: reviewAIsSchema,
       read_spaces: z.array(z.string()).optional().describe("评审者还要读的空间：需求文档所在的空间、迁移需求的源仓库、相关案例所在的项目空间"),
@@ -138,7 +136,7 @@ export function registerReviewBranchTool() {
       design_id: z.string().optional().describe("对照的方案（别人的技术方案评估后的、或自己的）：拆分把分支改到的文件归到各个决定上，评审按决定看。不传时取事项上最新的方案；都没有就由拆分写一份变更说明"),
     }),
     handler: async (ctx, a) => {
-      await validateReviewChoice(ctx, a.review_tier, a.review_checks);
+      await validateReviewChecks(ctx, a.review_checks);
       const userId = beneficiaryFor(ctx);
       if (ctx.peer && a.review_execution) throw new HttpError(400, "设备的外部 Agent 发起的评审由它自己做，不能指定这台机器的评审 AI");
       const peerReviewer = ctx.peer ? { caller: ctx.peer.caller, session: ctx.peer.session, model: ctx.model ?? undefined } : undefined;
@@ -149,7 +147,7 @@ export function registerReviewBranchTool() {
         const { startRereview } = await import("../../../loops/coding/review/rereview.ts");
         const r = await startRereview(ctx.app, a.rereview_of, {
           note: a.note, inputs: a.inputs, fetch: a.fetch, spaces: (id) => space(ctx, id), itemFor: (id) => itemFor(ctx, id), peerReviewer,
-          reviewTier: a.review_tier, reviewExecution: validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review")), reviewExecutions,
+          reviewExecution: validateExecution(ctx.app, a.review_execution, userId, false, policyScope(ctx.app, "review")), reviewExecutions,
         }, userId, ctx.runId);
         if (peerReviewer) return `已开始准备复审，运行 ${r.id}：用 review_task（run_id=${r.id}）取材料（里面有上次以后的改动和要逐条判断的旧问题），评审后用 submit_review 逐项提交，旧问题的结论放在 prior 里。`;
         return `已开始复审，运行 ${r.id}（复审 ${a.rereview_of}）。完成后会通知；进度用 read_run 查看。`;
@@ -169,7 +167,7 @@ export function registerReviewBranchTool() {
       const { createBranchReview } = await import("../../../loops/coding/code.ts");
       const r = createBranchReview(ctx.app, {
         space: a.space ? space(ctx, a.space) : undefined, repos: ids, branch, branches: a.branches, base: a.base, task: a.task, title: a.title, fetch: a.fetch,
-        reviewTier: a.review_tier, reviewChecks: a.review_checks, reviewExecution, reviewExecutions, readSpaces, itemId, peerReviewer, designId: against?.id,
+        reviewChecks: a.review_checks, reviewExecution, reviewExecutions, readSpaces, itemId, peerReviewer, designId: against?.id,
         ...(a.author ? { othersWork: a.author === "others" } : {}),
       }, ctx.runId, userId);
       // Someone else's design may be reviewed against several branches in turn: the latest review is its work.

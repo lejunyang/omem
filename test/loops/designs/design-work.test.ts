@@ -290,13 +290,10 @@ describe("a branch review against a design", () => {
   commit({ "refund.ts": "export function refundAmount(lines: Line[]) {\n  return shippedOnly(lines).length;\n}\n", "lines.ts": "export function shippedOnly(lines: Line[]) {\n  return lines.filter((l) => !l.shipped);\n}\n", "legacy.ts": null }, "只退未发货的行");
   git("checkout", "-q", "main");
   createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-  app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review" }, idleTimeoutMs: 60000 });
+  app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_PLAN: "review-business" }, idleTimeoutMs: 60000 });
   app.config.agents.default = "fake";
-  app.config.review = {
-    tiers: [{ id: "standard", name: "标准", guide: "", when: null, checks: ["review-business"], maxRounds: 2, lead: true, confirmPlan: false }],
-    rereviewAllEvery: 2,
-    checks: {},
-  };
+  app.config.agents.autoAdvance.codeRounds = 2;
+  app.config.review = { rereviewAllEvery: 2, checks: {} };
   const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
   const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "评审", input: { conversationId: t.id } });
   const ctx: ToolContext = { app, runId: ask.id, spaceId: "shop-api", spaces: ["shop-api", "personal"], tools: null, actor: "agent", userId: OWNER };

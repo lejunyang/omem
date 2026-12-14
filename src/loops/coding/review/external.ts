@@ -52,7 +52,7 @@ export async function peerReviewTask(app: App, codeRunId: string, caller: string
   return [
     `# 分支评审 ${run.id}：${run.title}`,
     [
-      `这次评审交给你（第 ${round} 轮，「${plan!.tierName}」档）。${stageLine}；需求拆分${points ? `已提交 ${points} 个变更点` : "还没提交"}。`,
+      `这次评审交给你（第 ${round} 轮）。${stageLine}；需求拆分${points ? `已提交 ${points} 个变更点` : "还没提交"}。`,
       "工作区在评审所在的机器上，不在你这台机器上：",
       `- 改过的文件已建索引，空间 ${indexed.length ? indexed.join("、") : "（没有）"}：用 read_source / search / find_symbol 读，space 填这些 id；`,
       `- 没改过的文件在仓库空间 ${results.map((r) => r.space).join("、")}（检出的是它平时的分支，和这次的基线可能有出入）；`,

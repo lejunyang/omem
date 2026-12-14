@@ -56,7 +56,8 @@ beforeAll(async () => {
   app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review" }, idleTimeoutMs: 60000 } as never);
   app.config.agents.default = "fake";
   app.config.agents.autoAdvance.taskLoop = false;
-  app.config.review = { tiers: [{ id: "light", name: "轻", guide: "", when: null, checks: ["reviewer"], maxRounds: 1, lead: false, confirmPlan: false }], rereviewAllEvery: 2, checks: {} } as never;
+  app.config.agents.autoAdvance.codeRounds = 1;
+  app.config.review = { rereviewAllEvery: 2, checks: {} } as never;
   repoDir = mkdtempSync(join(tmpdir(), "omem-promote-"));
   writeFileSync(join(repoDir, "check.mjs"), "process.exit(0);\n");
   // The repository's promote check: no mock left in what ships (here: no file named mock in src).

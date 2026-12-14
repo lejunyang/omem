@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { reviewProfileAllowed } from "../../../kernel/agent/backends/models.ts";
 import { excluded } from "../../../kernel/agent/backends/capacity.ts";
-import { allProfiles, defaultReviewTiers, excludedReviewModelsSchema } from "../../../core/config.ts";
+import { allProfiles, excludedReviewModelsSchema } from "../../../core/config.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { anchorHolder, dropReviewAnchors, findingHolder } from "../../../context/sources/links/cite-anchors.ts";
@@ -14,9 +14,9 @@ import { independence, type AI, type Independence } from "../../../kernel/agent/
 import { modules, onModuleSync } from "../../../kernel/modules/sync.ts";
 
 /**
- * Code review after a delegation (docs/v2/loops/coding/review.md, phase 1): ordered tiers pick which review
- * checks run for a change; each check is a built-in review role or an agent spec, runs in its own
- * session with read-only tools, and reports structured findings with submit_review.
+ * Code review after a delegation (docs/v2/loops/coding/review.md): review-lead picks which review checks
+ * run for a change (code-loop.ts leadReviewPlan); each check is a built-in review role or an agent spec,
+ * runs in its own session with read-only tools, and reports structured findings with submit_review.
  */
 
 /** What a check may use, whatever its profile allows elsewhere: reading, plus submit_review. */
@@ -97,13 +97,8 @@ export function matchesReview(c: ReviewCondition | null | undefined, m: ReviewMe
 
 // ---- settings ----------------------------------------------------------------------------------
 
-export type Tier = { id: string; name: string; when: ReviewCondition | null; guide?: string; checks: string[]; maxRounds: number; lead?: boolean; confirmPlan?: boolean; rotateModels?: boolean };
 export type CheckSetting = { label: string; blocks: "blocker" | "major" | "minor"; when: ReviewCondition | null; guide?: string };
 export type CheckInfo = CheckSetting & { name: string; builtin: boolean; about: string; missing: boolean };
-
-export function reviewTiers(app: App): Tier[] {
-  return app.config.review.tiers as Tier[];
-}
 
 /**
  * Profiles that offer themselves as a review check (`review:` in their frontmatter, e.g. a plugin's
@@ -133,18 +128,6 @@ export function reviewChecks(app: App): CheckInfo[] {
   return [...builtin, ...custom, ...offeredChecks(app, own)];
 }
 
-export const tierSchema = z.object({
-  id: z.string().regex(/^[a-z0-9-]{1,32}$/, "档位 id 只能用小写字母、数字和连字符"),
-  name: z.string().trim().min(1).max(20),
-  when: reviewCondition.nullable(),
-  guide: z.string().trim().max(2000).default(""),
-  checks: z.array(z.string()).min(1, "每个档位至少要有一项评审").max(12),
-  maxRounds: z.number().int().min(1).max(10),
-  lead: z.boolean().default(false),
-  confirmPlan: z.boolean().default(false),
-  /** From the second round each check runs on the next model of `rotation`, for a different take. */
-  rotateModels: z.boolean().default(false),
-});
 /**
  * The AI the owner (or the assistant on their word) named for one part of a review: a check by its
  * name, `review-lead`, or `split` (the requirement split). The functional check also takes the older
@@ -155,12 +138,12 @@ export function namedReviewAI(input: { studyFindingId?: string; reviewExecutions
   return input.roundReview?.ais?.[part] ?? input.reviewExecutions?.[part] ?? (input.studyFindingId || part === "reviewer" || part === "split" ? input.reviewExecution : undefined);
 }
 
-/** The models review rounds rotate through (tiers with `rotateModels`). */
+/** The models review rounds rotate through from the second round, unless the owner said not to for a delegation. */
 export const rotationSchema = z.array(z.object({ profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional() })).max(12).default([]);
 export const checkSettingSchema = z.object({ label: z.string().trim().min(1).max(12), blocks: z.enum(["blocker", "major", "minor"]), when: reviewCondition.nullable(), guide: z.string().trim().max(2000).default("") });
-export const reviewSettingsSchema = z.object({ tiers: z.array(tierSchema).min(1).max(12), checks: z.record(z.string(), checkSettingSchema), rereviewAllEvery: z.number().int().min(1).max(10).default(2), rotation: rotationSchema, excludedModels: excludedReviewModelsSchema, crossFamily: z.enum(["off", "prefer", "require"]).default("prefer") });
+export const reviewSettingsSchema = z.object({ checks: z.record(z.string(), checkSettingSchema), rereviewAllEvery: z.number().int().min(1).max(10).default(2), rotation: rotationSchema, excludedModels: excludedReviewModelsSchema, crossFamily: z.enum(["off", "prefer", "require"]).default("prefer") });
 
-/** Check names must exist; the last tier is the catch-all (no condition), so every change has one. */
+/** Check names must be review checks: a built-in one or an agent spec that is not a built-in role. */
 export function validateReviewSettings(app: App, input: unknown) {
   const s = reviewSettingsSchema.parse(input);
   for (const name of Object.keys(s.checks)) {
@@ -168,27 +151,18 @@ export function validateReviewSettings(app: App, input: unknown) {
     if (isBuiltinRole(name)) throw new HttpError(400, `${name} 是内置角色，不能用作评审项`);
     if (!findAgentSpec(app, name)) throw new HttpError(400, `没有 Agent 档案 ${name}`);
   }
-  const known = new Set([...Object.keys(BUILTIN_CHECKS), ...Object.keys(s.checks), ...offeredChecks(app, s.checks as Record<string, CheckSetting>).map((c) => c.name)]);
-  const ids = new Set<string>();
-  for (const t of s.tiers) {
-    if (ids.has(t.id)) throw new HttpError(400, `档位 id 重复：${t.id}`);
-    ids.add(t.id);
-    const unknown = t.checks.filter((c) => !known.has(c));
-    if (unknown.length) throw new HttpError(400, `档位「${t.name}」引用了不存在的评审项：${unknown.join("、")}`);
-  }
-  if (s.tiers.at(-1)!.when || s.tiers.at(-1)!.guide) throw new HttpError(400, "最后一个档位是兜底档，不能设条件或说明");
   return s;
 }
 
 export function defaultReviewSettings() {
-  return { tiers: defaultReviewTiers(), checks: {}, rereviewAllEvery: 2, rotation: [], crossFamily: "prefer" as const };
+  return { checks: {}, rereviewAllEvery: 2, rotation: [], crossFamily: "prefer" as const };
 }
 
 // ---- planning ----------------------------------------------------------------------------------
 
 /** `focus`: what review-lead asked each check to look at this time (a delegation driven by tasks, code-loop.ts). */
 export type ReviewPlan = {
-  tier: string; tierName: string; checks: string[]; maxRounds: number; reasons: string[]; metrics: ReviewMetrics; lead?: boolean; confirmPlan?: boolean; rotateModels?: boolean; focus?: Record<string, string>;
+  checks: string[]; maxRounds: number; reasons: string[]; metrics: ReviewMetrics; focus?: Record<string, string>;
   /** Checks review-lead wants another model to look at again, beside the fixes (code-overlap.ts). */
   second?: { name: string; focus: string }[];
   /** The second looks that ran on this stage (`<check>@复看`): they may submit a review too. */
@@ -219,7 +193,7 @@ export function reviewPickAllowed(app: App, pick: { profile: string; model?: str
 }
 
 /**
- * The AI a check uses in a round when its tier (or the owner, `roundReview.rotate`) rotates models:
+ * The AI a check uses in a round when review rounds rotate models (unless the owner turned it off, `roundReview.rotate`):
  * round 1 keeps the check's own; from round 2 the checks walk `review.rotation`, each offset by its
  * place so the checks of one round also differ. Null keeps the check's own AI.
  */
@@ -229,129 +203,20 @@ export function rotatedExecution(app: App, round: number, checkIndex: number, ro
   const pick = list[(round - 2 + checkIndex) % list.length];
   return { ...pick, source: "auto" as const, reason: `多轮评审换模型：第 ${round} 轮` };
 }
-/** review-lead's guess before any code is written: which tier the task will likely need. */
-export type ReviewEstimate = { tier: string; tierName: string; reason: string };
-
 /**
- * First tier whose condition matches, unless the task named one; checks whose own condition
- * matches are added. A later round never goes to a lighter tier than an earlier one chose.
+ * A plan of fixed checks, where review-lead does not choose: its fallback when it did not decide (the
+ * functional check and the checks the owner named), the exact checks the owner picked for the rounds
+ * on, an earlier round's checks kept, an outside Agent's review. A check that is missing (no profile,
+ * or a draft) is left out and said so; with none left the functional check runs.
  */
-/** `only`: the owner named the exact checks (a round “只做功能评审”); the tier then only sets rounds and the lead. */
-export function planReview(app: App, metrics: ReviewMetrics, opts: { tier?: string; extraChecks?: string[]; previous?: ReviewPlan; only?: string[] } = {}): ReviewPlan {
-  const tiers = reviewTiers(app);
-  const reasons: string[] = [];
-  // A tier with only words ("guide") and no condition is reached through refineReviewPlan, never by
-  // the conditions; only a tier with neither is a catch-all here.
-  let index = tiers.findIndex((t) => (t.when ? matchesReview(t.when, metrics) : !t.guide?.trim()));
-  if (index < 0) index = tiers.length - 1;
-  reasons.push(`按改动指标落在「${tiers[index].name}」档（${metrics["change.lines"]} 行（有效代码 ${metrics["change.codeLines"]} 行）、${metrics["change.files"]} 个文件、${metrics["change.repos"]} 个仓库）`);
-  if (opts.tier) {
-    const named = tiers.findIndex((t) => t.id === opts.tier || t.name === opts.tier);
-    if (named < 0) throw new HttpError(400, `没有评审档位 ${opts.tier}`);
-    reasons.push(named === index ? `任务指定用「${tiers[named].name}」档，改动指标也落在这一档` : `任务指定用「${tiers[named].name}」档`);
-    index = named;
-  }
-  const before = opts.previous ? tiers.findIndex((t) => t.id === opts.previous!.tier) : -1;
-  if (before >= 0 && before < index) {
-    reasons.push(`上一轮已是「${tiers[before].name}」档，不降档`);
-    index = before;
-  }
-  const tier = tiers[index];
+export function fixedReviewPlan(app: App, metrics: ReviewMetrics, checks: string[], opts: { maxRounds: number; reasons: string[] }): ReviewPlan {
   const usable = new Map(reviewChecks(app).map((c) => [c.name, c]));
-  if (opts.only?.length) {
-    const unknown = opts.only.filter((n) => !usable.has(n));
-    if (unknown.length) throw new HttpError(400, `没有评审项 ${unknown.join("、")}`);
-  }
-  const checks = opts.only?.length ? [...opts.only] : [...tier.checks];
-  for (const c of opts.only?.length ? [] : usable.values()) {
-    if (c.when && !checks.includes(c.name) && matchesReview(c.when, metrics)) {
-      checks.push(c.name);
-      reasons.push(`改动满足「${c.label}」评审的加入条件`);
-    }
-  }
-  for (const name of opts.extraChecks ?? []) {
-    if (!usable.has(name)) throw new HttpError(400, `没有评审项 ${name}`);
-    if (!checks.includes(name)) { checks.push(name); reasons.push(`任务要求加上「${usable.get(name)!.label}」评审`); }
-  }
-  for (const name of opts.previous?.checks ?? []) if (!checks.includes(name) && usable.has(name)) checks.push(name);
-  const runnable = checks.filter((n) => usable.has(n) && !usable.get(n)!.missing);
-  const dropped = checks.filter((n) => !runnable.includes(n));
-  if (dropped.length) reasons.push(`缺少评审项：${dropped.join("、")}（档案不存在或是草稿），已跳过`);
+  const wanted = [...new Set(checks)];
+  const runnable = wanted.filter((n) => usable.has(n) && !usable.get(n)!.missing);
+  const dropped = wanted.filter((n) => !runnable.includes(n));
+  const reasons = [...opts.reasons, ...(dropped.length ? [`缺少评审项：${dropped.join("、")}（档案不存在或是草稿），已跳过`] : [])];
   if (!runnable.length) runnable.push("reviewer");
-  return { tier: tier.id, tierName: tier.name, checks: runnable, maxRounds: tier.maxRounds, reasons, metrics, lead: !!tier.lead, confirmPlan: !!tier.confirmPlan, rotateModels: !!tier.rotateModels };
-}
-
-/**
- * What conditions cannot say: tiers above the matched one and checks not yet in the plan whose
- * owner wrote "when to use" in words. One model call weighs them against the change; it may only
- * move to a heavier tier and add checks, never drop what the conditions chose. Without an answer
- * the plan stays as it is.
- */
-export async function refineReviewPlan(app: App, plan: ReviewPlan, change: { task: string; diff: string; tierNamed?: boolean; estimate?: ReviewEstimate }, ask: (prompt: string) => Promise<string | null>): Promise<ReviewPlan> {
-  const tiers = reviewTiers(app);
-  const at = tiers.findIndex((t) => t.id === plan.tier);
-  // Heavier: tiers with words that may fit, and what review-lead guessed before coding.
-  const tierCandidates = change.tierNamed ? [] : tiers.slice(0, Math.max(0, at)).filter((t) => t.guide?.trim() || t.id === change.estimate?.tier);
-  // A tier with a lead may also be judged one step too heavy for what was actually written.
-  const lighter = !change.tierNamed && tiers[at]?.lead && at < tiers.length - 1 ? tiers[at + 1] : null;
-  const checkCandidates = reviewChecks(app).filter((c) => c.guide?.trim() && !c.missing && !plan.checks.includes(c.name));
-  if (!tierCandidates.length && !checkCandidates.length && !lighter) return plan;
-  const m = plan.metrics;
-  const prompt = [
-    `你是评审负责人，给一次已经写好的代码改动定评审方式。按改动本身和本人写的说明判断，拿不准就维持现在的选择。只输出一个 JSON：{"tier": 档位 id 或 null（维持）, "checks": [额外加上的评审项名], "reason": "一句话理由"}`,
-    `## 改动\n\n任务：${change.task.slice(0, 3000)}\n\n${m["change.lines"]} 行（有效代码 ${m["change.codeLines"]} 行）、${m["change.files"]} 个文件、${m["change.repos"]} 个仓库；检查${m["change.checksPassed"] ? "通过" : "没通过"}。\n文件：${m["change.paths"].slice(0, 80).join("、")}\n\n${change.diff.slice(0, 12000)}`,
-    `## 现在的选择\n\n按条件落在「${plan.tierName}」档，评审项：${plan.checks.join("、")}。${change.estimate ? `编码前预估是「${change.estimate.tierName}」档：${change.estimate.reason}` : ""}`,
-    tierCandidates.length ? `## 可以换成的更重档位（符合说明或预估确实成立才选）\n\n${tierCandidates.map((t) => `- ${t.id}（${t.name}）：${t.guide || "编码前预估的档位"}`).join("\n")}` : "",
-    lighter ? `## 可以降一档\n\n- ${lighter.id}（${lighter.name}）：只有改动明显比条件估计的小而简单（例如大多是生成文件、重命名、测试数据）时才选，并写清理由。` : "",
-    checkCandidates.length ? `## 可以额外加上的评审项（符合说明才加）\n\n${checkCandidates.map((c) => `- ${c.name}（${c.label}）：${c.guide}`).join("\n")}` : "",
-  ].filter(Boolean).join("\n\n");
-  let answer: { tier?: string | null; checks?: string[]; reason?: string } | null = null;
-  try {
-    const { jsonIn } = await import("../../../kernel/agent/backends/oneshot.ts");
-    answer = jsonIn(await ask(prompt));
-  } catch {
-    answer = null;
-  }
-  if (!answer) return { ...plan, reasons: [...plan.reasons, "没能请模型按说明判断，只按条件选择"] };
-  const next = { ...plan, checks: [...plan.checks], reasons: [...plan.reasons] };
-  const tier = tierCandidates.find((t) => t.id === answer!.tier);
-  const usable = (c: string) => reviewChecks(app).some((x) => x.name === c && !x.missing);
-  if (tier) {
-    Object.assign(next, { tier: tier.id, tierName: tier.name, maxRounds: tier.maxRounds, lead: !!tier.lead, confirmPlan: !!tier.confirmPlan });
-    for (const c of tier.checks) if (!next.checks.includes(c) && usable(c)) next.checks.push(c);
-    next.reasons.push(`评审负责人改用「${tier.name}」档${answer.reason ? `：${answer.reason}` : ""}`);
-  } else if (lighter && answer.tier === lighter.id) {
-    // Keep what conditions or the owner added on top of the tier.
-    const extra = next.checks.filter((c) => !tiers[at].checks.includes(c));
-    Object.assign(next, { tier: lighter.id, tierName: lighter.name, maxRounds: lighter.maxRounds, lead: !!lighter.lead, confirmPlan: !!lighter.confirmPlan, checks: [...lighter.checks.filter(usable), ...extra.filter((c) => !lighter.checks.includes(c))] });
-    next.reasons.push(`评审负责人降到「${lighter.name}」档${answer.reason ? `：${answer.reason}` : ""}`);
-  }
-  const added = checkCandidates.filter((c) => answer!.checks?.includes(c.name));
-  for (const c of added) next.checks.push(c.name);
-  if (added.length) next.reasons.push(`按说明加上${added.map((c) => `「${c.label}」`).join("")}评审${!tier && answer.reason ? `：${answer.reason}` : ""}`);
-  return next;
-}
-
-/**
- * Before any code is written, review-lead guesses the tier from the task alone (shown with the
- * progress, and offered to the post-coding triage as a heavier option). Null without an answer.
- */
-export async function estimateReview(app: App, task: string, ask: (prompt: string) => Promise<string | null>): Promise<ReviewEstimate | null> {
-  const tiers = reviewTiers(app);
-  if (tiers.length < 2) return null;
-  const prompt = [
-    `你是评审负责人。下面的编码任务还没开始写，先按任务本身估计它大概需要哪一档评审（改动会有多大、碰不碰关键逻辑）。只输出一个 JSON：{"tier": 档位 id, "reason": "一句话理由"}`,
-    `## 任务\n\n${task.slice(0, 6000)}`,
-    `## 档位（从重到轻）\n\n${tiers.map((t) => `- ${t.id}（${t.name}）：${t.checks.length} 项评审${t.guide ? `；本人说明：${t.guide}` : ""}${t.when ? "；有按改动大小的条件" : t.guide?.trim() ? "；只按说明判断" : "；兜底档"}`).join("\n")}`,
-  ].join("\n\n");
-  try {
-    const { jsonIn } = await import("../../../kernel/agent/backends/oneshot.ts");
-    const a = jsonIn<{ tier?: string; reason?: string }>(await ask(prompt));
-    const t = tiers.find((x) => x.id === a?.tier);
-    return t ? { tier: t.id, tierName: t.name, reason: (a?.reason ?? "").slice(0, 300) } : null;
-  } catch {
-    return null;
-  }
+  return { checks: runnable, maxRounds: opts.maxRounds, reasons, metrics };
 }
 
 /**
@@ -377,7 +242,7 @@ export function checkBrief(check: CheckInfo, plan: ReviewPlan) {
   const others = plan.checks.filter((c) => c !== check.name);
   return [
     `## 你负责的评审项：${check.label}`,
-    others.length ? `这次是「${plan.tierName}」档，另有 ${others.length} 个评审项各自独立评审，你只看自己负责的角度，不必重复别的角度。` : "",
+    others.length ? `这次另有 ${others.length} 个评审项各自独立评审，你只看自己负责的角度，不必重复别的角度。` : "",
     `${SEVERITY_LABEL[check.blocks]}及以上的问题会要求编码 Agent 再改一轮；低于这一级的只列出来。`,
     "评审完先调用一次 `submit_review` 提交结论和问题清单，再用文字写结论：第一行 `结论：通过` 或 `结论：需要修改`。没有问题时 findings 传空数组，并在 summary 里说明你查了什么。",
     FINDING_FORMAT,
@@ -454,7 +319,7 @@ export function deadRefs(app: App, refs: string[]) {
 export const inlineRefs = (...texts: (string | null | undefined)[]) =>
   texts.flatMap((t) => [...(t ?? "").matchAll(/(?<![\w/])(src|mem):([A-Za-z0-9_-]+)/g)].map((m) => `${m[1]}:${m[2]}`));
 
-export type ReviewRow = { id: string; code_run_id: string; round: number; check_name: string; tier: string | null; profile_id: string | null; model: string | null; effort: string | null; independence: Independence | null; verdict: string; summary: string; status: string; created_at: string; change_points: string | null };
+export type ReviewRow = { id: string; code_run_id: string; round: number; check_name: string; profile_id: string | null; model: string | null; effort: string | null; independence: Independence | null; verdict: string; summary: string; status: string; created_at: string; change_points: string | null };
 export type FindingRow = { id: number; review_id: string; reviewed_head?: string | null; start_line?: number | null; diff_side?: "LEFT" | "RIGHT" | null; severity: Severity; file_path: string | null; line: number | null; title: string; detail: string; suggestion: string; evidence: string; confidence: string; state: string; merged_into: number | null; triage_note: string; decision?: "fix" | "later" | "wontfix" | null; design_decision?: string | null; decision_note?: string; owner_suggestion?: string | null; fixed_by?: string | null; revised?: string | null; resolution?: "fixed" | "still" | "moot" | "unchecked" | null; resolution_note?: string | null; checked_run?: string | null; resolved_run?: string | null; external?: string | null };
 /** The suggestion to act on: the owner's rewrite when there is one (review-fix.ts setFindingSuggestion). */
 export const suggestionOf = (f: Pick<FindingRow, "suggestion" | "owner_suggestion">) => f.owner_suggestion?.trim() || f.suggestion;
@@ -485,14 +350,14 @@ export function independenceWarnings(app: App, codeRunId: string, round: number)
 }
 
 /** One check's result for one round; a resubmission in the same round replaces the earlier one. */
-export function recordReview(app: App, r: { codeRunId: string; round: number; check: string; tier?: string; verdict: "approved" | "changes_requested" | "failed"; summary: string; findings: Finding[]; changePoints?: ChangePoint[]; ai?: { profile?: string; model?: string; effort?: string } }) {
+export function recordReview(app: App, r: { codeRunId: string; round: number; check: string; verdict: "approved" | "changes_requested" | "failed"; summary: string; findings: Finding[]; changePoints?: ChangePoint[]; ai?: { profile?: string; model?: string; effort?: string } }) {
   const id = newId("rv");
   tx(app.db, () => {
     dropReviewAnchors(app, r.codeRunId, r.round, r.check);
     run(app.db, "delete from reviews where code_run_id = ? and round = ? and check_name = ?", r.codeRunId, r.round, r.check);
     const relation = r.ai && !r.ai.profile?.startsWith("peer:") ? independence(coderAI(app, r.codeRunId), r.ai) : null;
-    run(app.db, "insert into reviews(id, code_run_id, round, check_name, tier, profile_id, model, effort, verdict, summary, change_points, created_at, independence) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      id, r.codeRunId, r.round, r.check, r.tier ?? null, r.ai?.profile ?? null, r.ai?.model ?? null, r.ai?.effort ?? null, r.verdict, r.summary, r.changePoints?.length ? JSON.stringify(r.changePoints) : null, now(), relation);
+    run(app.db, "insert into reviews(id, code_run_id, round, check_name, profile_id, model, effort, verdict, summary, change_points, created_at, independence) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+      id, r.codeRunId, r.round, r.check, r.ai?.profile ?? null, r.ai?.model ?? null, r.ai?.effort ?? null, r.verdict, r.summary, r.changePoints?.length ? JSON.stringify(r.changePoints) : null, now(), relation);
     const sourceRun = one<{ input: string; space_id: string }>(app.db, "select input, space_id from runs where id=?", r.codeRunId)!;
     const repoSpaces = (JSON.parse(sourceRun.input).repos ?? [sourceRun.space_id]) as string[];
     const headsColumn = r.check.endsWith(LOOK_MARK) ? "$.lookReviewHeads" : "$.reviewHeads";

@@ -15,9 +15,9 @@ import { OWNER } from "../../core/users.ts";
  * comes after the coding goes with the next round's task.
  */
 
-/** The owner's choice for a round's review and the rounds after it: a tier (lighter than before is fine), the exact checks, no requirement split, another model each round. */
+/** The owner's choice for a round's review and the rounds after it: the exact checks (added to review-lead's choice when tasks drive the work), no requirement split, another model each round or not. */
 /** `ais`: the AI per review check, `review-lead` or `split` from this round on (review.ts namedReviewAI). */
-export type RoundReview = { tier?: string; checks?: string[]; split?: boolean; rotate?: boolean; ais?: Record<string, import("../../kernel/agent/execution.ts").Execution> };
+export type RoundReview = { checks?: string[]; split?: boolean; rotate?: boolean; ais?: Record<string, import("../../kernel/agent/execution.ts").Execution> };
 export type CodeNote = { id: string; text: string; at: string; by: string; deliveredAt?: string; acceptedInRound?: boolean; item?: string };
 
 const notesOf = (r: Run) => ((r.output.notes ?? []) as CodeNote[]);
@@ -136,8 +136,6 @@ export function setRoundReview(app: App, runId: string, review: RoundReview) {
   const r = latestRound(app, runId);
   const current = r.status === "queued" || (r.status === "running" && !r.output.reviewPlan);
   const next = { ...((r.input.roundReview ?? {}) as RoundReview), ...review };
-  // An empty tier is “back to choosing by the change”.
-  if (!next.tier) delete next.tier;
   run(app.db, "update runs set input = json_set(input, '$.roundReview', json(?)) where id = ?", JSON.stringify(next), r.id);
   return { runId: r.id, current, review: next };
 }

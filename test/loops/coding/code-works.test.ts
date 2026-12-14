@@ -94,7 +94,7 @@ describe("coding work for the run page", () => {
       addRunEvent(app, w.id, "check", { command: "npm test", code: 0, output: "ok" });
       expect(codeWork(app, w.id)!.phase).toBe("coding");
       // The stage review: three checks, one handed in.
-      setRunOutput(app, w.id, { reviewStage: "checks", reviewPlan: { tier: "ai", tierName: "按改动定", checks: ["reviewer", "review-business", "review-arch"], reasons: [], metrics: {} } });
+      setRunOutput(app, w.id, { reviewStage: "checks", reviewPlan: { checks: ["reviewer", "review-business", "review-arch"], reasons: [], metrics: {} } });
       recordReview(app, { codeRunId: w.id, round: 1, check: "reviewer", verdict: "approved", summary: "没有问题", findings: [] });
       const reviewing = codeWork(app, w.id)!;
       expect(reviewing).toMatchObject({ phase: "review", stage: { text: "阶段评审中" }, review: { checks: 3, done: 1 } });

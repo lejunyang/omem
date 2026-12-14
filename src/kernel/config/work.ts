@@ -26,17 +26,6 @@ const replayPlanSchema = z.object(Object.fromEntries(REPLAY_SIGNALS.map((s) => [
 
 export const excludedReviewModelsSchema = z.array(z.string().trim().min(1).max(128)).max(32).optional();
 
-/** Light = today's single reviewer; heavier tiers add independent checks for larger changes. */
-export function defaultReviewTiers() {
-  return [
-    { id: "full", name: "完整", guide: "", checks: ["reviewer", "review-simplify", "review-arch", "review-business", "review-history", "review-style"], maxRounds: 3, lead: true, confirmPlan: true, rotateModels: false,
-      when: { any: [{ field: "change.repos", op: "gte", value: 2 }, { field: "change.lines", op: "gte", value: 600 }, { field: "change.paths", op: "contains", value: "migration" }] } },
-    { id: "standard", name: "标准", guide: "", checks: ["reviewer", "review-simplify", "review-business"], maxRounds: 3, lead: true, confirmPlan: false, rotateModels: false,
-      when: { any: [{ field: "change.lines", op: "gte", value: 80 }, { field: "change.files", op: "gte", value: 3 }] } },
-    { id: "light", name: "轻", guide: "", checks: ["reviewer"], maxRounds: 3, lead: false, confirmPlan: false, rotateModels: false, when: null },
-  ];
-}
-
 export const supervisorAiSchema = z.object({
   profile: z.string().min(1), model: z.string().min(1).optional(), effort: z.string().min(1).optional(),
 });
@@ -80,27 +69,13 @@ export type MemberAssistOverride = z.infer<typeof memberAssistOverride>;
 
 export const workFields = {
   /**
-   * Code review after a delegation (docs/v2/loops/coding/review.md): ordered tiers, the first whose condition
-   * matches the change decides which review checks run; checks are built-in review roles or agent
-   * specs. Conditions use the rule condition shape and are validated in src/loops/coding/review/review.ts.
+   * Code review after a delegation (docs/v2/loops/coding/review.md): review-lead decides which review checks
+   * run for a change; checks are built-in review roles or agent specs, a check's `when` is a hint it gets.
+   * Conditions use the rule condition shape and are validated in src/loops/coding/review/review.ts.
+   * A file from before 2026-12-14 may still have `tiers`: the schema leaves it out when it loads.
    */
   review: z
     .object({
-      tiers: z.array(z.object({
-        id: z.string().regex(/^[a-z0-9-]{1,32}$/),
-        name: z.string().trim().min(1).max(20),
-        when: z.any().nullable().default(null),
-        /** The owner's words on when this tier fits; a model weighs them against the change. */
-        guide: z.string().max(2000).default(""),
-        checks: z.array(z.string()).min(1).max(12),
-        maxRounds: z.number().int().min(1).max(10).default(3),
-        /** review-lead rules on the findings each round (merge, accept / reject, what to re-review, when to stop). */
-        lead: z.boolean().default(false),
-        /** The plan (tier, checks, reasons) waits for the owner's OK before reviews start. */
-        confirmPlan: z.boolean().default(false),
-        /** From the second round each check runs on the next model of `rotation`. */
-        rotateModels: z.boolean().optional(),
-      })).min(1).max(12).default(() => defaultReviewTiers()),
       checks: z.record(z.string(), z.object({
         label: z.string().trim().min(1).max(12),
         blocks: z.enum(["blocker", "major", "minor"]).default("major"),
@@ -114,10 +89,10 @@ export const workFields = {
       excludedModels: excludedReviewModelsSchema,
       /** Prefer a different maker than the coder; require only adds a warning when unavailable. */
       crossFamily: z.enum(["off", "prefer", "require"]).optional(),
-      /** The models review rounds rotate through (tiers with `rotateModels`, or the owner's choice for a delegation). */
+      /** The models review rounds rotate through from the second round (unless the owner turned it off for a delegation), and second looks use. */
       rotation: z.array(z.object({ profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional() })).max(12).optional(),
     })
-    .default(() => ({ tiers: defaultReviewTiers(), checks: {}, lessons: { auto: true, max: 30 }, rereviewAllEvery: 2, rotation: [], crossFamily: "prefer" as const })),
+    .default(() => ({ checks: {}, lessons: { auto: true, max: 30 }, rereviewAllEvery: 2, rotation: [], crossFamily: "prefer" as const })),
   /**
    * What the owner turns on for the members' assistants (docs/v2/context/team-work.md 第 1、2 节, core/member-assist.ts):
    * a default for every member and an override per member (`people`, by user id; a key left out follows the

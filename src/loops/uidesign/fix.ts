@@ -1,8 +1,8 @@
 /**
  * The style-only delegation (docs/v2/loops/ui-design.md §7, §10): after a walkthrough, the styles and
  * component props on a development branch are fixed without the full coding loop. It is an ordinary
- * delegation (agents/code.ts) with its switches set: no check before coding, no design, the lightest
- * review tier gone through once for the whole batch; its task says only styles and props change, and
+ * delegation (agents/code.ts) with its switches set: no check before coding, no design, only the
+ * functional review, gone through once for the whole batch; its task says only styles and props change, and
  * carries the request and the findings (file, line, value, what is expected and suggested).
  *
  * The host keeps it to the repository's `uidesign.fixPaths`: when the coder's turn ends, the files the
@@ -143,8 +143,6 @@ export async function startFix(app: App, a: FixInput): Promise<{ runId: string; 
   const made = git(root, ["branch", branch, start.commit]);
   if (!made.ok) throw new HttpError(409, `没能建分支 ${branch}：${made.stderr.trim().slice(0, 300)}`);
   const task = fixTask({ repo: repo.name, from, branch, startCommit: start.commit, paths, request, findings: rows, by: a.userId === OWNER ? "本人" : userName(app, a.userId) });
-  const { reviewTiers } = await import("../coding/review/review.ts");
-  const lightest = reviewTiers(app).at(-1);
   const { homeSpace } = await import("../coding/code.ts");
   const { queueCodeWork } = await import("../coding/code-delegate.ts");
   const mark: FixMark = { repo: repo.id, from, branch, paths, findings: rows.map((r) => r.id), by: a.userId };
@@ -155,8 +153,8 @@ export async function startFix(app: App, a: FixInput): Promise<{ runId: string; 
       title: truncate(`只改样式：${request.split("\n")[0] || `${rows.length} 个界面问题`}`, 80),
       input: {
         task, repos: [repo.id], fromBranches: { [repo.id]: branch },
-        // Its own switches: no check before coding, no design, one pass of the lightest review, no task loop.
-        taskMode: false, preCheck: false, design: "never", ...(lightest ? { reviewTier: lightest.id } : {}),
+        // Its own switches: no check before coding, no design, one pass of the functional review (its guard's reviewOnce), no task loop.
+        taskMode: false, preCheck: false, design: "never",
         ...(itemId ? { itemId } : {}), ...(contextItemId ? { contextItemId } : {}),
         uidesignFix: mark,
       },

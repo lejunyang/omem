@@ -122,7 +122,7 @@ describe("repository lessons", () => {
     const l = saveLesson(app, "demo", { text: convention, state: "proposed" });
     expect(previousLessonMaterial(app, "demo", current.id, Array(100).fill(currentFinding[0])).split("\n").length).toBeLessThan(40);
     expect(previousLessonMaterial(app, "demo", current.id, [])).toContain(`lesson:${l.id}`);
-    const plan = { tier: "light", tierName: "轻", checks: ["reviewer"], maxRounds: 2 } as Parameters<typeof leadTask>[2];
+    const plan = { checks: ["reviewer"], maxRounds: 2, reasons: [], metrics: {} } as unknown as Parameters<typeof leadTask>[2];
     setRunOutput(app, current.id, { worktrees: [{ space: "demo", path: app.home, base: "", branch: "main" }] });
     expect(leadTask(app, getRun(app, current.id), plan, "材料", [])).toContain("这个仓库以往采纳过的同类问题");
   });
@@ -245,7 +245,7 @@ describe("repository lessons", () => {
     app.config.agents.profiles.push({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_CODER_LOG: log }, idleTimeoutMs: 60000 });
     app.config.agents.default = "fake";
     app.config.agents.design.mode = "never";
-    app.config.review.tiers = [{ id: "one", name: "轻", guide: "", when: null, checks: ["reviewer"], maxRounds: 1, lead: false, confirmPlan: false }];
+    app.config.agents.autoAdvance.codeRounds = 1;
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "demo", userId: "owner" });

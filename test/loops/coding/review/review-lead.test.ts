@@ -1,4 +1,3 @@
-import { viewText } from "../../../../src/kernel/asks/ui-blocks.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,9 +49,10 @@ describe("review-lead", () => {
     app.db.close();
   });
 
-  it("confirms the plan, rules on findings, re-reviews only what is affected and escalates when fixes do not converge", async () => {
+  it("plans the review, rules on findings, re-reviews only what is affected and escalates when fixes do not converge", async () => {
     const app = testApp();
-    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review" }, idleTimeoutMs: 60000 });
+    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_PLAN: "reviewer,review-business,review-style" }, idleTimeoutMs: 60000 });
+    app.config.agents.autoAdvance.codeRounds = 4;
     app.config.agents.default = "fake";
     const dir = mkdtempSync(join(tmpdir(), "omem-lead-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
@@ -61,14 +61,7 @@ describe("review-lead", () => {
     git("add", "-A");
     git("commit", "-q", "-m", "init");
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-    app.config.review = {
-      tiers: [
-        { id: "standard", name: "标准", guide: "", when: { field: "change.lines", op: "gte", value: 1 }, checks: ["reviewer", "review-business", "review-style"], maxRounds: 4, lead: true, confirmPlan: true },
-        { id: "light", name: "轻", guide: "", when: null, checks: ["reviewer"], maxRounds: 3, lead: false, confirmPlan: false },
-      ],
-      checks: {},
-      rereviewAllEvery: 3,
-    };
+    app.config.review = { checks: {}, rereviewAllEvery: 3 };
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: "owner" });
@@ -76,24 +69,14 @@ describe("review-lead", () => {
       const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] }, parentId: ask.id });
       codeChainFor(app, r1);
 
-      // Round 1 codes, plans the review and waits for the owner.
-      expect((await work(app, r1.id)).verdict).toBe("awaiting-plan");
-      const planAsk = getAsk(app, String(getRun(app, r1.id).output.reviewAskId));
-      // The plan is a table and metrics under the question (component blocks); text channels read it as text.
-      expect(viewText(planAsk.ui!.view!)).toContain("评审档：标准");
-      expect(planAsk.ui!.view!.find((c) => c.type === "table")).toMatchObject({ title: "评审计划", columns: ["评审项", "多严重算阻塞"] });
-      expect((getRun(app, ask.id).output.codeChain as CodeChain)).toMatchObject({ awaitingUser: true, waitReason: "plan" });
-      expect(getRun(app, r1.id).output.codeResultMessageId).toBeUndefined();
-      expect(JSON.stringify(snapshot(app, getRun(app, ask.id).output.codeChain as CodeChain))).toContain("评审计划等你确认");
-
-      // Confirming starts a review run on the same worktree.
-      await answerAsk(app, planAsk.id, { choice: 0, by: "owner" });
-      const review = listRuns(app, { kind: "review" })[0];
-      expect(review.input).toMatchObject({ codeRunId: r1.id });
+      // Round 1 codes; review-lead picks the checks and the review runs on the same worktree, nobody asked.
       const texts: Record<string, string> = {};
-      const reviewed = await work(app, review.id, texts);
+      const reviewed = await work(app, r1.id, texts);
+      expect(getRun(app, r1.id).output.reviewPlan).toMatchObject({ checks: ["reviewer", "review-business", "review-style"], maxRounds: 4 });
+      expect(listRuns(app, { kind: "review" })).toHaveLength(0);
       expect(reviewed.verdict).toBe("changes-requested");
-      const leadTools = JSON.parse(texts.lead.split("\n")[1]).tools as string[];
+      // The ruling session's tools (the planning session before it says its own lines).
+      const leadTools = JSON.parse(texts.lead.split("\n").filter((l) => l.includes('"tools"')).at(-1)!).tools as string[];
       expect(leadTools).toContain("rule_review");
       expect(leadTools).not.toContain("submit_review");
       const out1 = getRun(app, r1.id).output as { reviewLead: LeadResult; codeChain: CodeChain };

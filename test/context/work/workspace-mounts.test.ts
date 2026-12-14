@@ -149,15 +149,17 @@ describe("delegation sandbox mounts", () => {
     b.git("worktree", "add", "-q", "--detach", direct.path);
     const trees = [pool, direct].map(t => ({ ...t, branch: "", base: "HEAD" }));
     setRunOutput(app, code.id, { worktrees: trees, repos: trees.map(t => ({ space: t.space, diffStat: "", diffBytes: 0, check: null })),
-      reviewPlan: { tier: "light", tierName: "轻量", checks: ["reviewer"], reasons: [], maxRounds: 1 } });
+      reviewPlan: { checks: ["reviewer"], reasons: [], maxRounds: 1, metrics: {} } });
     const review = createRun(app, { kind: "review", parentId: code.id, userId: member.id, spaceId: a.id, title: "评审", input: { codeRunId: code.id } });
     const rc = { runId: review.id, signal: new AbortController().signal, event() {} };
     const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "结论：通过", agent: "fixture", stopReason: "end_turn" });
     const baseUrl = app.baseUrl;
     app.baseUrl = "http://127.0.0.1:1";
     const snap = await snapshot(trees, join(app.runsDir, review.id, "snap"));
+    // The member's own sessions (review-lead's ruling after the checks runs on its own profile).
+    const memberCall = () => backend.mock.calls.filter((c) => accountOf(c[1])?.userId === member.id).at(-1)!;
     const probe = (cwd: string, script: string) => {
-      const [, selected, req] = backend.mock.calls.at(-1)!;
+      const [, selected, req] = memberCall();
       expect(req.cwd).toBe(cwd);
       expect(accountOf(selected)?.userId).toBe(member.id);
       const cmd = sandboxCommand({ file: "/bin/sh", prefix: [] }, ["-ec", script, "sh", pool.path, direct.path],
@@ -167,7 +169,7 @@ describe("delegation sandbox mounts", () => {
     try {
       await reviewRound(app, code.id, rc, { task: { split: false, tasks: () => "", session: () => undefined, onSession() {} } });
       probe(parent, 'for tree in "$1" "$2"; do git -C "$tree" rev-parse HEAD; if touch "$tree/probe"; then exit 1; fi; done');
-      expect(backend.mock.calls.at(-1)![2].workspace!.rw).not.toContain(parent);
+      expect(memberCall()[2].workspace!.rw).not.toContain(parent);
       await runCheck(app, code.id, "reviewer", { ...rc, run: code, task: "在快照里测试", cwd: snap.cwd,
         spaces: [a.id, b.id], indexed: [], onEvent() {} });
       probe(snap.cwd, 'touch web/probe api/probe && test ! -e "$1/probe" && test ! -e "$2/probe"');

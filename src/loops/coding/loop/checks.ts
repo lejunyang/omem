@@ -3,7 +3,7 @@ import { all, one, run } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { ignoredText, worktreesOf, type IgnoredFiles } from "../code.ts";
-import { addTask, followDepth, getTask, listTasks, SIMPLIFY_LINES, retryTask, revertsCleanly, scheduleRevert, taskLabel, updateTask, workRootOf, TASK_STATE_LABEL, type CodeTask } from "../tasks/code-tasks.ts";
+import { addTask, followDepth, getTask, listTasks, retryTask, revertsCleanly, scheduleRevert, taskLabel, updateTask, workRootOf, TASK_STATE_LABEL, type CodeTask } from "../tasks/code-tasks.ts";
 import { checkScope, verifyGroup } from "../branch/code-overlap.ts";
 import type { RoundContext } from "../review/review-chain.ts";
 import { checkLabel } from "../review/review.ts";
@@ -114,13 +114,11 @@ export function checkHistory(app: App, rootId: string, repositorySpaces?: string
 }
 
 /**
- * Why the simplify check has to look at this stage, or null. Patching piles up where nobody asks
- * "can this be less": it looks once when the change has grown large, and again whenever a fix of a
- * fix was made since it last looked (the next patch on that spot is better not written at all).
+ * Fix tasks made on a fix since the simplify check last looked at this work: a fact review-lead weighs
+ * when it decides what a stage needs (a spot patched over and over may want a simpler shape), or null.
  */
-export function simplifyDue(app: App, rootId: string, codeLines: number): string | null {
+export function patchedAgain(app: App, rootId: string): string | null {
   const last = one(app.db, "select max(r.created_at) as at from reviews r join runs x on x.id = r.code_run_id where (x.id = ? or json_extract(x.input, '$.continueFrom') = ?) and r.check_name = 'review-simplify'", rootId, rootId) as { at: string | null } | undefined;
-  if (!last?.at && codeLines >= SIMPLIFY_LINES) return `改动已有 ${codeLines} 行代码，还没有看过能不能写得更少`;
   const deep = listTasks(app, rootId).filter((t) => t.kind === "fix" && (!last?.at || t.createdAt > last.at) && followDepth(app, rootId, t.seq) >= 2);
-  return deep.length ? `${deep.map((t) => taskLabel(t.seq)).join("、")} 是在修过的地方又修：先看这一处能不能收敛成更简单的写法` : null;
+  return deep.length ? `${deep.map((t) => taskLabel(t.seq)).join("、")} 是在修过的地方又修${last?.at ? "（精简评审项上次看过以后）" : "（精简评审项还没看过这次交办）"}` : null;
 }

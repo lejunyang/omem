@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
-import { get, post, put } from "../../../api";
+import { computed, ref, watch } from "vue";
+import { post, put } from "../../../api";
 import Markdown from "../../../ui/Markdown.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
@@ -13,7 +13,7 @@ import { fmtTime, toast } from "../../../store";
  * as telling the assistant (continue_code_run).
  */
 type Note = { id: string; text: string; at: string; deliveredAt?: string };
-type RoundReview = { tier?: string; checks?: string[]; split?: boolean; rotate?: boolean };
+type RoundReview = { checks?: string[]; split?: boolean; rotate?: boolean };
 /** `tasks`: a delegation driven by tasks, where another model takes a second look instead of each round switching. */
 const props = defineProps<{ runId: string; coding: boolean; notes: Note[]; review: RoundReview | undefined; tasks?: boolean; space?: string }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -45,32 +45,21 @@ async function send() {
   }
 }
 
-const tiers = ref<{ id: string; name: string }[]>([]);
-onMounted(async () => {
-  try {
-    tiers.value = (await get<{ tiers: { id: string; name: string }[] }>("/api/review-tiers")).tiers;
-  } catch {
-    /* the review choice is optional */
-  }
-});
-const tier = ref(props.review?.tier ?? "");
 const split = ref(props.review?.split !== false);
 const rotateOf = (r?: RoundReview) => (r?.rotate === undefined ? "" : r.rotate ? "on" : "off");
 const rotate = ref<"" | "on" | "off">(rotateOf(props.review));
-watch(() => props.review, (r) => { tier.value = r?.tier ?? ""; split.value = r?.split !== false; rotate.value = rotateOf(r); });
+watch(() => props.review, (r) => { split.value = r?.split !== false; rotate.value = rotateOf(r); });
 const reviewOpen = ref(false);
 const reviewSummary = computed(() => [
-  tier.value ? `「${tiers.value.find((t) => t.id === tier.value)?.name ?? tier.value}」档` : "",
   split.value ? "" : "不拆需求",
   rotate.value === "on" ? (props.tasks ? "每次换模型复看" : "每轮换模型") : rotate.value === "off" ? (props.tasks ? "不复看" : "不换模型") : "",
-].filter(Boolean).join("，") || "按改动自动选");
+].filter(Boolean).join("，") || "评审负责人按改动定");
 const ROTATE = computed(() => props.tasks
   ? [{ value: "" as const, label: "复看由评审负责人定" }, { value: "on" as const, label: "每次换模型复看" }, { value: "off" as const, label: "不复看" }]
-  : [{ value: "" as const, label: "模型按档位设置" }, { value: "on" as const, label: "每轮换模型" }, { value: "off" as const, label: "不换模型" }]);
-const tierOptions = computed(() => [{ value: "", label: "按改动自动选" }, ...tiers.value.map((t) => ({ value: t.id, label: `「${t.name}」档` }))]);
+  : [{ value: "" as const, label: "模型按评审设置" }, { value: "on" as const, label: "每轮换模型" }, { value: "off" as const, label: "不换模型" }]);
 async function saveReview() {
   try {
-    const r = await put<{ current: boolean }>(`/api/runs/${props.runId}/round-review`, { tier: tier.value, split: split.value, ...(rotate.value ? { rotate: rotate.value === "on" } : {}) });
+    const r = await put<{ current: boolean }>(`/api/runs/${props.runId}/round-review`, { split: split.value, ...(rotate.value ? { rotate: rotate.value === "on" } : {}) });
     toast(r.current ? "这一轮就按这个评审" : "这一轮已在评审，从下一轮开始", "ok");
     emit("changed");
   } catch (e) {
@@ -103,7 +92,6 @@ async function saveReview() {
     </ul>
     <button class="lnk small review-toggle" :aria-expanded="reviewOpen" @click="reviewOpen = !reviewOpen">之后的评审：{{ reviewSummary }} {{ reviewOpen ? "▴" : "▾" }}</button>
     <div v-if="reviewOpen" class="row wrap small choices">
-      <UiSelect v-model="tier" :options="tierOptions" size="sm" width="170px" aria-label="之后各轮的评审档位" @change="saveReview" />
       <UiSelect v-model="rotate" :options="ROTATE" size="sm" width="170px" :aria-label="tasks ? '要不要换模型复看' : '之后各轮评审换不换模型'" @change="saveReview" />
       <UiCheckbox v-model="split" size="sm" @update:model-value="saveReview">拆需求</UiCheckbox>
     </div>

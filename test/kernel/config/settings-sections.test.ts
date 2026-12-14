@@ -73,7 +73,7 @@ it("projects sections, rejects mixed writes atomically and audits changed keys w
   } finally { await server.close(); app.db.close(); }
 });
 
-it("separates review form access and delegation tier selection", async () => {
+it("guards the review settings form; the old tier list is gone", async () => {
   const app = testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   try {
@@ -86,25 +86,23 @@ it("separates review form access and delegation tier selection", async () => {
       const reader = effect === "allow";
       expect((await get("/api/review-settings")).statusCode).toBe(reader ? 200 : 403);
       expect((await get("/api/review-options")).statusCode).toBe(reader ? 200 : 403);
-      const tiers = await get("/api/review-tiers");
-      expect(tiers.statusCode).toBe(reader ? 403 : 200);
+      expect((await get("/api/review-tiers")).statusCode).toBe(404);
       if (reader) {
-        const review = (await get("/api/review-settings")).json();
-        const payload = { tiers: review.tiers, checks: {}, rereviewAllEvery: 4 };
+        // A page opened before the tiers went away may still send them: they are dropped, the rest saves.
+        const payload = { tiers: [{ id: "light", name: "轻", when: null, checks: ["reviewer"], maxRounds: 1 }], checks: {}, rereviewAllEvery: 4 };
         const save = () => server.inject({ method: "PUT", url: "/api/review-settings", headers, payload });
         expect((await save()).statusCode).toBe(403);
         app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'settings.assistant.edit','global','','allow','0','owner')").run(id);
         app.config.review.excludedModels = ["example-model"];
         expect((await save()).statusCode).toBe(200);
         expect((await get("/api/review-settings")).json()).toMatchObject({ rereviewAllEvery: 4, excludedModels: ["example-model"] });
+        expect(app.config.review).not.toHaveProperty("tiers");
         await server.inject({ method: "PUT", url: "/api/review-settings", headers, payload: { ...payload, excludedModels: [] } });
         expect((await get("/api/review-settings")).json().excludedModels).toEqual([]);
         const agents = (await get("/api/settings?section=assistant")).json().agents;
         expect(agents.length).toBeGreaterThan(0);
         for (const backend of agents)
           expect(Object.keys(backend).every(k => ["id", "name", "installed", "transport", "model", "effort", "probe", "canProbe", "pluginBackend"].includes(k))).toBe(true);
-      } else {
-        for (const tier of tiers.json().tiers) expect(Object.keys(tier).sort()).toEqual(["checkCount", "id", "name"]);
       }
     }
   } finally { await server.close(); app.db.close(); }

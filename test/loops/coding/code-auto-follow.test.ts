@@ -9,9 +9,7 @@ import { stopFlow } from "../../../src/loops/flows/engine.ts";
 import { studyFixture } from "../studies/study-fixture.ts";
 import { codeChainFor, queueNextCodeRound, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { queueCodeWork } from "../../../src/loops/coding/code-delegate.ts";
-import { reviewMetrics } from "../../../src/loops/coding/code.ts";
-import { planReview } from "../../../src/loops/coding/review/review.ts";
-import { askPlan } from "../../../src/loops/coding/review/review-chain.ts";
+import { reviewAddress } from "../../../src/loops/coding/review-decisions.ts";
 import { addTask, getTask, setWorkState, toAssistant } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { createAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { followStudy } from "../../../src/loops/studies/auto-follow.ts";
@@ -110,12 +108,13 @@ it("接管前的编码轮计入预算，退出后继续原交办，重复补挂�
   expect(longTaskForRun(app, resumed.run.id)).toBeNull();
 });
 
-it("达标交办停在评审计划确认卡时，连续启动两次只补挂一个跟进", () => {
+it("达标交办停在旧的评审计划确认卡时，连续启动两次只补挂一个跟进", () => {
   const { app, ask, delegate } = setup();
   app.config.longTasks.auto.code = false;
   const root = delegate(3);
-  const plan = planReview(app, reviewMetrics([], [], root.title), { tier: "full" });
-  const card = askPlan(app, root, codeChainFor(app, root), plan);
+  codeChainFor(app, root);
+  // Cards like this were sent before review tiers were removed; runs may still wait on one.
+  const card = createAsk(app, { ...reviewAddress(app, root), question: "按计划开始评审吗？", options: [{ label: "按计划开始评审" }], context: { handler: "review-plan", codeRunId: root.id } });
   expect(card.status).toBe("pending");
   setRunOutput(app, root.id, { verdict: "awaiting-plan", reviewAskId: card.id });
   run(app.db, "update runs set status='done' where id in (?,?)", ask.id, root.id);

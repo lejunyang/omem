@@ -12,7 +12,7 @@ import { AgentSideConnection, ndJsonStream, RequestError, type McpServer } from 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { FixScript } from "./kernel/agent/fake-acp/scenario.ts";
-import { runTasks, syncRound, reviewCode } from "./kernel/agent/fake-acp/coding.ts";
+import { runTasks, syncRound, reviewCode, planReviewTurn } from "./kernel/agent/fake-acp/coding.ts";
 import { designUI, prototypeUI, design, fixUI } from "./kernel/agent/fake-acp/design.ts";
 import { evaluate, judgeReplay, writeWiki, archive, dream } from "./kernel/agent/fake-acp/knowledge.ts";
 import { startSituation, workOnDevice, updateBoard, planTabs, reportWorkState } from "./kernel/agent/fake-acp/work.ts";
@@ -285,6 +285,8 @@ new AgentSideConnection(
         if (Number.isFinite(used)) await conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "usage_update", used, size: 1000 } });
         if (process.env.FAKE_OTHER_USAGE) await conn.sessionUpdate({ sessionId: "unrelated-session", update: { sessionUpdate: "usage_update", used: 950, size: 1000 } });
       }
+      // review-lead picking the checks of a delegation that goes by rounds (the tasks mode plans its own stages).
+      if (prompt.includes("# 决定这次评审看什么") && process.env.FAKE_MODE !== "tasks") return planReviewTurn(scenario);
       if (process.env.FAKE_MODE === "device-work" || process.env.FAKE_MODE === "device-platform" || process.env.FAKE_MODE === "device-lark") return workOnDevice(scenario);
       if (process.env.FAKE_MODE === "board") return updateBoard(scenario);
       if (process.env.FAKE_MODE === "wiki") return writeWiki(scenario);

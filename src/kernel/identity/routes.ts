@@ -208,7 +208,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/code-works/:id": cap("code.work.view", "run:p.id"),
   "POST /api/delegate": CODE,
   "POST /api/review-branch": CODE,
-  "GET /api/review-tiers": CODE,
   "GET /api/review-settings": cap("settings.assistant.view"),
   "PUT /api/review-settings": cap("settings.assistant.edit"),
   "GET /api/review-options": cap("settings.assistant.view"),

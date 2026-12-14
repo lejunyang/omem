@@ -19,7 +19,7 @@ export function registerCodeSteeringTools() {
   def({
     name: "continue_code_run",
     description:
-      "接着一次编码交办或分支评审往下做，一个工具几种用法（run_id 都是交办或评审的任一运行 id，也可以是最初发起交办的 ask 运行 id）：\n- 开下一轮（默认）：评审要求修改，或本人看了结果要调整。复用同一次交办的工作区和编码 Agent 会话，不要重新 delegate_code。task 写这一轮要做的事。\n- 按评审结论改：fix 写要改的问题编号（read_run 的评审问题 #编号），later / wontfix 同时把问题标成暂不改或不改（不改要写业务理由，之后的评审不再提），task 写本人补充的要求。交办编码续在原工作区；分支评审基于该分支交办编码（只出意见的评审本身不能续轮）。只在本人明确要改时用。\n- 交给正在跑的这一轮（when=now）：本人在交办进行中说了新要求、纠正或补充，原话为主；编码 Agent 下一次调用 omem 工具时收到，已经在评审时随下一轮交给它。\n- 只改之后的评审（不写 task，只写 review_tier / review_checks / split / rotate_models / review_executions）：本人说“后面从简 / 别再拆需求 / 这轮只要功能评审 / 业务评审换个模型”时用，不开新的一轮，还没开始评审的这一轮就按新的来，之后沿用。",
+      "接着一次编码交办或分支评审往下做，一个工具几种用法（run_id 都是交办或评审的任一运行 id，也可以是最初发起交办的 ask 运行 id）：\n- 开下一轮（默认）：评审要求修改，或本人看了结果要调整。复用同一次交办的工作区和编码 Agent 会话，不要重新 delegate_code。task 写这一轮要做的事。\n- 按评审结论改：fix 写要改的问题编号（read_run 的评审问题 #编号），later / wontfix 同时把问题标成暂不改或不改（不改要写业务理由，之后的评审不再提），task 写本人补充的要求。交办编码续在原工作区；分支评审基于该分支交办编码（只出意见的评审本身不能续轮）。只在本人明确要改时用。\n- 交给正在跑的这一轮（when=now）：本人在交办进行中说了新要求、纠正或补充，原话为主；编码 Agent 下一次调用 omem 工具时收到，已经在评审时随下一轮交给它。\n- 只改之后的评审（不写 task，只写 review_checks / split / rotate_models / review_executions）：本人说“后面从简 / 别再拆需求 / 这轮只要功能评审 / 业务评审换个模型”时用，不开新的一轮，还没开始评审的这一轮就按新的来，之后沿用。",
     write: true,
     schema: z.object({
       basis: z.string().trim().min(1).max(3000).optional().describe("跟进的依据：引用任务书条目、本人补充的原文或本长任务运行 ID"),
@@ -227,7 +227,7 @@ export function registerCodeSteeringTools() {
   });
 }
 
-type ContinueArgs = { run_id: string; task?: string; fix?: number[]; later?: number[]; wontfix?: { id: number; reason: string }[]; new_item?: boolean; this_round?: boolean; item_id?: string; apply_first?: boolean; review_tier?: string; review_checks?: string[]; split?: boolean; rotate_models?: boolean; review_executions?: Record<string, Execution>; sync?: unknown };
+type ContinueArgs = { run_id: string; task?: string; fix?: number[]; later?: number[]; wontfix?: { id: number; reason: string }[]; new_item?: boolean; this_round?: boolean; item_id?: string; apply_first?: boolean; review_checks?: string[]; split?: boolean; rotate_models?: boolean; review_executions?: Record<string, Execution>; sync?: unknown };
 
 /** continue_code_run with findings: their decisions, then the fix (review-fix.ts startFix). */
 async function fixFindings(ctx: ToolContext, a: ContinueArgs, execution: Execution | undefined, reviewExecution: Execution | undefined) {
@@ -304,9 +304,9 @@ async function messageRound(ctx: ToolContext, a: ContinueArgs) {
 async function setLaterReview(ctx: ToolContext, a: ContinueArgs) {
     steerable(ctx, a.run_id);
     const review = await roundReviewOf(ctx, a);
-    if (!review) throw new HttpError(400, "review_tier、review_checks、split、rotate_models、review_executions 至少给一个（或者写 task 开下一轮）");
+    if (!review) throw new HttpError(400, "review_checks、split、rotate_models、review_executions 至少给一个（或者写 task 开下一轮）");
     const { setRoundReview } = await import("../../../loops/coding/code-steer.ts");
     const r = setRoundReview(ctx.app, a.run_id, review);
-    const what = [r.review.tier ? `「${r.review.tier}」档` : "", r.review.checks?.length ? `只做 ${r.review.checks.join("、")}` : "", r.review.split === false ? "不拆需求" : r.review.split ? "照常拆需求" : "", r.review.rotate ? "每轮换模型" : r.review.rotate === false ? "不换模型" : "", r.review.ais ? `指定了 ${Object.keys(r.review.ais).join("、")} 的 AI` : ""].filter(Boolean).join("，");
+    const what = [r.review.checks?.length ? `只做 ${r.review.checks.join("、")}` : "", r.review.split === false ? "不拆需求" : r.review.split ? "照常拆需求" : "", r.review.rotate ? "每轮换模型" : r.review.rotate === false ? "不换模型" : "", r.review.ais ? `指定了 ${Object.keys(r.review.ais).join("、")} 的 AI` : ""].filter(Boolean).join("，");
     return `已设好评审：${what}。${r.current ? `${r.runId} 这一轮还没开始评审，就按这个来` : `${r.runId} 这一轮已经在评审，从下一轮开始`}；之后的轮次沿用。`;
 }

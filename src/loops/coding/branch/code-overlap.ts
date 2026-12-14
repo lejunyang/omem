@@ -511,7 +511,7 @@ async function runLook(app: App, rootId: string, look: LookState) {
       });
       if (!reviewFor(app, reviewed.id, round, name)) {
         const text = replyOf(res).trim();
-        recordReview(app, { codeRunId: reviewed.id, round, check: name, tier: plan.tier, verdict: /结论[：:]\s*通过/.test(text) ? "approved" : "changes_requested", summary: truncate(text, 4000), findings: [], ai: res.ai });
+        recordReview(app, { codeRunId: reviewed.id, round, check: name, verdict: /结论[：:]\s*通过/.test(text) ? "approved" : "changes_requested", summary: truncate(text, 4000), findings: [], ai: res.ai });
       }
     }));
     flushRunText(app, child.id);

@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import "../../../../src/kernel/agent/jobs.ts";
-import { matchesReview, planReview, refineReviewPlan, reviewsOf, validateReviewSettings, type ReviewMetrics } from "../../../../src/loops/coding/review/review.ts";
+import { fixedReviewPlan, matchesReview, reviewsOf, validateReviewSettings, type ReviewMetrics } from "../../../../src/loops/coding/review/review.ts";
 import { __testHandlers, addRunEvent, createRun, runUser, getRun, reviveReviewedRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
@@ -19,7 +19,7 @@ import { testApp } from "../../../helpers.ts";
 
 const metrics = (m: Partial<ReviewMetrics> = {}): ReviewMetrics => ({ "change.lines": 10, "change.codeLines": 10, "change.files": 1, "change.repos": 1, "change.paths": ["src/a.ts"], "change.checksPassed": true, "task.text": "改一下", ...m });
 
-describe("review tiers and checks", () => {
+describe("review plans and checks", () => {
   it("续轮评审分别拿到原始验收要求和本轮任务，首轮不重复", async () => {
     const app = testApp();
     try {
@@ -29,58 +29,19 @@ describe("review tiers and checks", () => {
       expect((await reviewContext(app, next.id)).brief).toContain("## 原始需求\n\n缺参数应返回非零退出码\n\n## 本轮任务\n\n修改项 T2");
     } finally { app.db.close(); }
   });
-  it("picks the first matching tier, honours a named tier, never goes lighter, and adds checks by their own condition", () => {
+  it("falls back to the functional check and the checks the owner named, skipping missing ones", () => {
     const app = testApp();
-    saveAgentSpec(app, { name: "security-review", description: "只看鉴权和越权", prompt: "评审", tools: ["search"] }, "user");
-    app.config.review.checks = { "security-review": { label: "安全", blocks: "major", guide: "", when: { field: "change.paths", op: "contains", value: "auth" } } };
-    expect(planReview(app, metrics()).tier).toBe("light");
-    expect(planReview(app, metrics({ "change.lines": 120 }))).toMatchObject({ tier: "standard", checks: ["reviewer", "review-simplify", "review-business"] });
-    expect(planReview(app, metrics({ "change.repos": 2 })).tier).toBe("full");
-    expect(planReview(app, metrics(), { tier: "完整" }).tier).toBe("full");
-    const standard = planReview(app, metrics({ "change.lines": 120 }));
-    expect(planReview(app, metrics(), { previous: standard }).tier).toBe("standard");
-    const auth = planReview(app, metrics({ "change.paths": ["src/auth/login.ts"] }));
-    expect(auth.checks).toEqual(["reviewer", "security-review"]);
-    expect(auth.reasons.join()).toContain("安全");
-    expect(() => planReview(app, metrics(), { tier: "没有这档" })).toThrow();
-    app.db.close();
-  });
-
-  it("leaves a tier with only words and no condition to the model instead of matching every change", async () => {
-    const app = testApp();
-    app.config.review.tiers[0].when = null;
-    app.config.review.tiers[0].guide = "大型需求、改动范围广时用";
-    const small = planReview(app, metrics({ "change.lines": 10, "change.files": 4, "change.repos": 2 }));
-    expect(small.tier).toBe("standard");
-    expect(planReview(app, metrics()).tier).toBe("light");
-    const refined = await refineReviewPlan(app, small, { task: "改一个参数", diff: "- 2\n+ 3" }, async () => '{"tier":"full","reason":"范围广"}');
-    expect(refined.tier).toBe("full");
-    app.config.review.tiers[0].guide = "";
-    expect(planReview(app, metrics()).tier).toBe("full");
-    app.db.close();
-  });
-
-  it("lets a model weigh the owner's words: only heavier tiers and extra checks, nothing when it cannot answer", async () => {
-    const app = testApp();
-    saveAgentSpec(app, { name: "perf-review", description: "只看性能", prompt: "评审", tools: ["search"] }, "user");
-    app.config.review.tiers[0].guide = "改到计费、对账这类钱的逻辑";
-    app.config.review.checks = { "perf-review": { label: "性能", blocks: "major", when: null, guide: "改了查询或循环里的 IO" } };
-    const base = planReview(app, metrics());
-    const prompts: string[] = [];
-    const refined = await refineReviewPlan(app, base, { task: "退款金额按已发货行计算", diff: "+ for (const l of lines) await db.get(l)" }, async (p) => { prompts.push(p); return '{"tier":"full","checks":["perf-review","nobody"],"reason":"涉及退款金额"}'; });
-    expect(prompts[0]).toContain("改到计费、对账这类钱的逻辑");
-    expect(prompts[0]).not.toContain("standard（标准）");
-    expect(refined).toMatchObject({ tier: "full", maxRounds: 3 });
-    expect(refined.checks).toEqual(expect.arrayContaining(["reviewer", "review-business", "review-arch", "perf-review"]));
-    expect(refined.checks).not.toContain("nobody");
-    expect((await refineReviewPlan(app, base, { task: "改", diff: "", tierNamed: true }, async () => '{"tier":"full","checks":[]}')).tier).toBe("light");
-    expect(await refineReviewPlan(app, base, { task: "改", diff: "" }, async () => null)).toMatchObject({ tier: "light", checks: ["reviewer"] });
-    app.config.review.tiers[0].guide = "";
-    app.config.review.checks = {};
-    let asked = false;
-    await refineReviewPlan(app, base, { task: "改", diff: "" }, async () => { asked = true; return null; });
-    expect(asked).toBe(false);
-    app.db.close();
+    try {
+      saveAgentSpec(app, { name: "security-review", description: "只看鉴权和越权", prompt: "评审", tools: ["search"] }, "user");
+      app.config.review.checks = { "security-review": { label: "安全", blocks: "major", guide: "", when: { field: "change.paths", op: "contains", value: "auth" } } };
+      // A check's own condition is a hint for review-lead, not a rule the fallback follows.
+      const plan = fixedReviewPlan(app, metrics({ "change.paths": ["src/auth/login.ts"] }), ["reviewer", "review-business"], { maxRounds: 3, reasons: ["评审负责人没有定评审项"] });
+      expect(plan).toMatchObject({ checks: ["reviewer", "review-business"], maxRounds: 3 });
+      const missing = fixedReviewPlan(app, metrics(), ["reviewer", "reviewer", "nobody"], { maxRounds: 2, reasons: [] });
+      expect(missing.checks).toEqual(["reviewer"]);
+      expect(missing.reasons.join()).toContain("nobody");
+      expect(fixedReviewPlan(app, metrics(), ["nobody"], { maxRounds: 1, reasons: [] }).checks).toEqual(["reviewer"]);
+    } finally { app.db.close(); }
   });
 
   it("compares numbers only on numeric fields and validates settings before saving", () => {
@@ -93,19 +54,22 @@ describe("review tiers and checks", () => {
     expect(matchesReview({ field: "change.lines", op: "gte", value: 600 }, lockHeavy)).toBe(true);
     for (const f of ["src/a.ts", "web/App.vue", "svc/main.go", "app/x.py", "src/admin.js"]) expect(isSourceFile(f)).toBe(true);
     for (const f of ["pnpm-lock.yaml", "package.json", "README.md", "mock/list.normal.json", "a.scss", "dist/app.min.js"]) expect(isSourceFile(f)).toBe(false);
-    const tiers = [{ id: "big", name: "大", when: { field: "change.lines", op: "gte", value: 100 }, checks: ["reviewer"], maxRounds: 2 }, { id: "rest", name: "其余", when: null, checks: ["reviewer"], maxRounds: 3 }];
-    expect(validateReviewSettings(app, { tiers, checks: {} }).tiers).toHaveLength(2);
-    expect(() => validateReviewSettings(app, { tiers: [tiers[0]], checks: {} })).toThrow(/兜底/);
-    expect(() => validateReviewSettings(app, { tiers: [{ ...tiers[1], checks: ["nobody"] }], checks: {} })).toThrow(/不存在的评审项/);
-    expect(() => validateReviewSettings(app, { tiers, checks: { coder: { label: "编码", blocks: "major", when: null } } })).toThrow(/内置角色/);
-    expect(() => validateReviewSettings(app, { tiers: [{ ...tiers[0], when: { field: "change.paths", op: "gte", value: 3 } }, tiers[1]], checks: {} })).toThrow();
+    // A page from before the tiers went away may still send them: they are left out.
+    const tiers = [{ id: "rest", name: "其余", when: null, checks: ["reviewer"], maxRounds: 3 }];
+    expect(validateReviewSettings(app, { tiers, checks: {} })).not.toHaveProperty("tiers");
+    expect(() => validateReviewSettings(app, { checks: { coder: { label: "编码", blocks: "major", when: null } } })).toThrow(/内置角色/);
+    expect(() => validateReviewSettings(app, { checks: { nobody: { label: "无", blocks: "major", when: null } } })).toThrow(/没有 Agent 档案/);
+    expect(() => validateReviewSettings(app, { checks: { "review-business": { label: "业务", blocks: "major", when: { field: "change.paths", op: "gte", value: 3 } } } })).toThrow();
     app.db.close();
   });
 
   it("runs each check in its own read-only session, records structured findings and asks the coder only for blocking ones", async () => {
     const app = testApp();
-    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review" }, idleTimeoutMs: 60000 });
+    // review-lead picks three checks; the security one is also what its condition hints at.
+    const planLog = join(mkdtempSync(join(tmpdir(), "omem-review-plan-")), "plan.jsonl");
+    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_PLAN: "reviewer,review-business,security-review", FAKE_PLAN_LOG: planLog }, idleTimeoutMs: 60000 });
     app.config.agents.default = "fake";
+    app.config.agents.autoAdvance.codeRounds = 2;
     const dir = mkdtempSync(join(tmpdir(), "omem-review-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
     git("init", "-q");
@@ -116,7 +80,6 @@ describe("review tiers and checks", () => {
     // A spec that may write and use other tools elsewhere still only reads when it reviews.
     saveAgentSpec(app, { name: "security-review", description: "只看鉴权和越权", prompt: "评审", tools: ["search", "remember"], writes: true, agent: "fake" }, "user");
     app.config.review = {
-      tiers: [{ id: "standard", name: "标准", guide: "", when: { field: "change.lines", op: "gte", value: 1 }, checks: ["reviewer", "review-business"], maxRounds: 2, lead: false, confirmPlan: false }, { id: "light", name: "轻", guide: "", when: null, checks: ["reviewer"], maxRounds: 3, lead: false, confirmPlan: false }],
       rereviewAllEvery: 2,
       checks: { "security-review": { label: "安全", blocks: "major", guide: "", when: { field: "change.paths", op: "contains", value: "refund" } } },
     };
@@ -134,8 +97,13 @@ describe("review tiers and checks", () => {
         output: (data) => setRunOutput(app, r.id, data),
       }) as { verdict: string; continuedRunId?: string };
 
-      const done = getRun(app, r.id).output as { reviewPlan: { tier: string; checks: string[] }; verdict: string; review: string; codeChain: CodeChain };
-      expect(done.reviewPlan).toMatchObject({ tier: "standard", checks: ["reviewer", "review-business", "security-review"] });
+      const done = getRun(app, r.id).output as { reviewPlan: { checks: string[]; maxRounds: number }; verdict: string; review: string; codeChain: CodeChain };
+      expect(done.reviewPlan).toMatchObject({ checks: ["reviewer", "review-business", "security-review"], maxRounds: 2 });
+      // The delegation goes by rounds, and review-lead still decides; the check's condition reaches it as a hint.
+      const planned = readFileSync(planLog, "utf8").trim().split("\n").map((l) => JSON.parse(l).prompt as string);
+      expect(planned).toHaveLength(1);
+      expect(planned[0]).toContain("这一轮编码做完了");
+      expect(planned[0]).toContain("满足本人设的加入条件的评审项：security-review（安全）");
       const reviews = reviewsOf(app, [r.id]);
       expect(reviews.map((x) => [x.check_name, x.verdict]).sort()).toEqual([["review-business", "changes_requested"], ["reviewer", "approved"], ["security-review", "approved"]]);
       expect(reviews.find((x) => x.check_name === "review-business")!.findings.map((f) => f.severity)).toEqual(["major", "nit"]);
@@ -174,7 +142,8 @@ describe("review tiers and checks", () => {
   it("retries a failed check once, then asks the owner whether to review again", async () => {
     setReviewRetryDelayForTests(0);
     const app = testApp();
-    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review" }, idleTimeoutMs: 60000 });
+    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_PLAN: "reviewer,flaky-review" }, idleTimeoutMs: 60000 });
+    app.config.agents.autoAdvance.codeRounds = 1;
     app.config.agents.profiles.push({ id: "broken", name: "broken", transport: "acp", command: "omem-no-such-agent", args: [], env: {}, idleTimeoutMs: 60000 });
     app.config.agents.default = "fake";
     const dir = mkdtempSync(join(tmpdir(), "omem-review-retry-"));
@@ -186,7 +155,6 @@ describe("review tiers and checks", () => {
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
     saveAgentSpec(app, { name: "flaky-review", description: "总是连不上", prompt: "评审", tools: ["search"], writes: false, agent: "broken" }, "user");
     app.config.review = {
-      tiers: [{ id: "light", name: "轻", guide: "", when: null, checks: ["reviewer", "flaky-review"], maxRounds: 1, lead: false, confirmPlan: false }],
       rereviewAllEvery: 2,
       checks: { "flaky-review": { label: "不稳定", blocks: "major", guide: "", when: null } },
     };

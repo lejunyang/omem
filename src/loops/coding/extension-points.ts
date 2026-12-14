@@ -12,9 +12,9 @@ declare module "../../kernel/modules/extension-points.ts" {
      * notes what `after` compares with once the turn is over. `after` returns null when the turn may
      * stand; otherwise it has undone the turn, `status` is the line shown, and either `retry` goes back
      * to the coding Agent in the same session or `stop` ends the round with that error.
-     * `memberSandbox`: a member's turns edit files only inside a sandbox. `reviewOnce`: the review is
-     * the tier the delegation was given, without triage, once for the whole batch; the text is the reason
-     * the plan shows.
+     * `memberSandbox`: a member's turns edit files only inside a sandbox. `reviewOnce`: only the
+     * functional check (and the checks the owner named) reviews, without review-lead choosing, once for
+     * the whole batch; the text is the reason the plan shows.
      */
     codeTurnGuards: {
       inputKey: string;
@@ -27,7 +27,7 @@ declare module "../../kernel/modules/extension-points.ts" {
       after(app: App, rootRunId: string, start: unknown): Promise<{ status: string; retry: string } | { status: string; stop: string } | null>;
     };
     /**
-     * A fact review tiers and checks may be chosen by (`when` conditions): `key` is the condition's
+     * A fact a check's `when` condition may name (a hint review-lead gets when it picks the checks): `key` is the condition's
      * field, `label` and `help` what the review settings show, `compute` its value for the spaces of the
      * repositories this change touched.
      */

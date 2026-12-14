@@ -217,10 +217,35 @@ export async function runTasks({ p, prompt, say, sessions, cwds }: Scenario): Pr
   return { stopReason: "end_turn" as const };
 }
 
+/**
+ * review-lead deciding what a review of a delegation that goes by rounds looks at (code-loop.ts
+ * leadReviewPlan), in every mode but tasks: FAKE_PLAN names the checks it picks (comma separated);
+ * without it no plan is submitted and the host's fallback (the functional check and the owner's) runs.
+ * FAKE_PLAN_LOG gets each planning prompt.
+ */
+export async function planReviewTurn({ p, prompt, say, sessions }: Scenario): Promise<PromptResponse> {
+  if (process.env.FAKE_PLAN_LOG) appendFileSync(process.env.FAKE_PLAN_LOG, JSON.stringify({ prompt }) + "\n");
+  const picks = (process.env.FAKE_PLAN ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!picks.length) {
+    await say("没有提交计划");
+    return { stopReason: "end_turn" as const };
+  }
+  const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
+  const client = new Client({ name: "fake-plan", version: "1" });
+  await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string> }));
+  try {
+    const direct = new Set((await client.listTools()).tools.map((t) => t.name));
+    const args = { checks: picks.map((name) => ({ name, focus: "退款金额" })), summary: `请 ${picks.join("、")} 看` };
+    const r = await client.callTool(direct.has("plan_review") ? { name: "plan_review", arguments: args } : { name: "omem_call", arguments: { tool: "plan_review", args } });
+    await say(r.isError ? `计划没交上：${JSON.stringify(r.content)}` : "计划好了");
+  } finally { await client.close(); }
+  return { stopReason: "end_turn" as const };
+}
+
 export async function syncRound({ p, prompt, say, sessions, cwds }: Scenario): Promise<PromptResponse> {
   const cwd = cwds.get(p.sessionId)!;
   const gate = process.env.FAKE_SYNC_GATE!;
-  if (prompt.includes("只输出一个 JSON") || prompt.includes("你负责的评审项：")) {
+  if (prompt.includes("只输出一个 JSON") || prompt.includes("你负责的评审项：") || prompt.includes("你在裁决第")) {
     await say("{}");
     return { stopReason: "end_turn" as const };
   }
@@ -257,6 +282,11 @@ export async function reviewCode({ p, prompt, say, sessions, cwds }: Scenario): 
   }
   // review-lead: accept the business finding, reject the rest, ask for one more round of business only.
   const leadRound = /你在裁决第 (\d+) 轮/.exec(prompt)?.[1];
+  // FAKE_NO_RULING: review-lead ends without ruling, so the host merges the checks' findings itself.
+  if (leadRound && process.env.FAKE_NO_RULING) {
+    await say("没有裁决");
+    return { stopReason: "end_turn" as const };
+  }
   if (leadRound) {
     const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
     const client = new Client({ name: "fake-lead", version: "1" });
