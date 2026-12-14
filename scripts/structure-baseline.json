@@ -39,8 +39,7 @@
     "src/loops/intake/listen-first-look.ts",
     "src/loops/intake/listen-triage.ts",
     "src/loops/rules/forward.ts",
-    "src/loops/rules/listen/first-look.ts",
-    "src/loops/situations/escalations.ts"
+    "src/loops/rules/listen/first-look.ts"
   ],
   "channelSql": [
     "src/adapters/backends/doubao/doubao-send.ts",
