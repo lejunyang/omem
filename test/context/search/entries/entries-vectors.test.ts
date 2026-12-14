@@ -1,4 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { testApp } from "../../../helpers.ts";
 import { run, tx } from "../../../../src/core/db.ts";
 import { configSchema } from "../../../../src/core/config.ts";
@@ -118,11 +121,30 @@ it("in process, past 2000 originals: one query for all of them, and the last one
   expect(reads).toBe(1);
 });
 
-it("in the vector worker, past 2000 originals: the last one reaches the top, as in process", async () => {
+it("in the vector worker, past 2000 originals: one query for all of them, and the last one reaches the top, as in process", async () => {
   const f = manyOriginals(2500);
+  // The worker is forked with this environment and records every statement it executes; this process
+  // decided at load time not to record, so only the worker writes the file.
+  const dir = mkdtempSync(join(tmpdir(), "omem-vector-sql-"));
+  const record = join(dir, "calls.jsonl");
+  const before = process.env.OMEM_SQL_RECORD_RESULTS;
+  process.env.OMEM_SQL_RECORD_RESULTS = record;
+  cleanup.push(() => {
+    if (before === undefined) delete process.env.OMEM_SQL_RECORD_RESULTS; else process.env.OMEM_SQL_RECORD_RESULTS = before;
+    rmSync(dir, { recursive: true, force: true });
+  });
   const job = { op: "vector" as const, query: "退款", spaces: ["team-shop"], limit: 2, config: { embeddings: f.app.config.embeddings }, vector: q };
-  const opened = await readProcess(f.app, "vector").request<{ chunkId: number; score: number }[]>({ ...job, entryOriginals: f.entries.map(e => e.originalId) });
+  const reader = readProcess(f.app, "vector");
+  await reader.request(job);
+  const reads = () => readFileSync(record, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l) as { kind: string; sql?: string; params?: unknown[] })
+    .filter(c => c.kind === "call" && /from chunks where source_id/.test(c.sql ?? ""));
+  expect(reads()).toEqual([]);
+  const opened = await reader.request<{ chunkId: number; score: number }[]>({ ...job, entryOriginals: f.entries.map(e => e.originalId) });
   expect(opened.map(h => h.chunkId)).toEqual([f.last, f.team]);
+  // All 2500 originals in one statement, as one parameter.
+  const calls = reads();
+  expect(calls).toHaveLength(1);
+  expect((JSON.parse(String(calls[0].params?.[0])) as string[]).length).toBe(2500);
   f.app.config.embeddings.provider = "local";
   setEmbedderForTests({ id: "test", embed: async texts => texts.map(() => q) });
   expect(await vectorSearch(f.app, "退款", ["team-shop"], 2, undefined, f.entries)).toEqual(opened);
