@@ -24,7 +24,7 @@ import { autoConfirms } from "../checks/code-ci.ts";
 import { queueStandaloneFix } from "../review/review-fix.ts";
 import { independenceWarnings } from "../review/review.ts";
 import { addRunEvent, getRun, runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
-import { designDigest } from "../../designs/work.ts";
+import { codeDesigns } from "../extension-points.ts";
 import { roundOf, hostFindings } from "./checks.ts";
 
 // ---- what next ------------------------------------------------------------------------------------
@@ -119,7 +119,7 @@ function completed(app: App, rootId: string, run: Run, opts: { asked?: boolean }
   const count = (s: CodeTask["state"]) => tasks.filter((t) => t.state === s).length;
   const fixes = tasks.filter((t) => t.kind === "fix" && t.state === "done").length;
   // With a design (designs/work.ts) the owner reads the work by its decisions; the tasks follow.
-  const design = designDigest(app, rootId);
+  const design = codeDesigns().designDigest(app, rootId);
   const digest = [
     design,
     checkEvidenceText(app, run),

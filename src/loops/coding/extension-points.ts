@@ -4,9 +4,48 @@
 import type { App } from "../../core/app.ts";
 import type { Capability } from "../../kernel/identity/capabilities.ts";
 import type { WorktreeRef } from "./branch/worktree-index.ts";
+import type { Run } from "../../kernel/agent/run/runs.ts";
+import type { PreCheck } from "./checks/pre-check.ts";
+import { extensions, type ExtensionPoints } from "../../kernel/modules/extension-points.ts";
+
+export type CodeDesignSummary = {
+  id: string; origin: "own" | "external" | "derived";
+  status: "drafting" | "review" | "approved" | "assessed" | "recorded"; revision: number;
+  counts: { decisions: number; questions: number; concerns: Record<"problem" | "risk" | "improve" | "question", number> };
+};
+export type CodeDesign = { id: string; text(): string };
+
+const withoutDesigns: ExtensionPoints["codeDesigns"] = {
+  designStage: async () => ({ wait: false }),
+  goesBy: () => null,
+  designCoderText: () => "",
+  ensureDerived: () => ({ origin: "derived" }),
+  designDigest: () => "",
+  designReviewText: () => "",
+  splitText: () => null,
+  detail: () => null,
+};
+
+/** One provider; absent providers leave coding on the path without a design. */
+export function codeDesigns() {
+  const handlers = extensions("codeDesigns");
+  if (handlers.length > 1) throw new Error("codeDesigns 重复登记：只能有一个方案处理者");
+  return handlers[0] ?? withoutDesigns;
+}
 
 declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
+    /** No provider: skip the stage/text/digest, show null detail, split requirements and describe changes. */
+    codeDesigns: {
+      designStage(app: App, input: { run: Run; task: string; spaces: string[]; cwd: string; signal: AbortSignal; event(type: string, data: unknown): void; pre: PreCheck | null }): Promise<{ wait: boolean }>;
+      goesBy(app: App, rootId: string): CodeDesign | null;
+      designCoderText(app: App, design: CodeDesign): string;
+      ensureDerived(app: App, root: Run): { origin: "own" | "external" | "derived" };
+      designDigest(app: App, rootId: string): string;
+      designReviewText(app: App, rootId: string): string;
+      splitText(app: App, rootId: string): string | null;
+      detail(app: App, rootId: string): CodeDesignSummary | null;
+    };
     /**
      * A coding turn of a delegation whose root run's input has `inputKey`: `start` before each turn
      * notes what `after` compares with once the turn is over. `after` returns null when the turn may
