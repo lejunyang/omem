@@ -1,0 +1,24 @@
+import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { consumers } from "./consumers.ts";
+import { data } from "./module/data.ts";
+import { http } from "./module/http.ts";
+
+declare module "../../kernel/agent/role-catalog.ts" {
+  interface ModuleRoles { tutor: true }
+}
+
+declare module "../../kernel/agent/run/run-kinds.ts" {
+  interface ModuleRunKinds { tutor: true; "learn-feed": true }
+}
+
+export const learnModule: ModuleManifest = {
+  id: "learn",
+  label: "学习",
+  adopts: { roles: ["tutor"], runKinds: ["tutor", "learn-feed"], schedules: ["learn"] },
+  roles: [{ name: "tutor", file: new URL("./roles/tutor.md", import.meta.url), group: "wiki", upkeep: true }],
+  toolGroups: [
+    { id: "learning", capability: "owner", label: "学习", doc: "learning", tools: ["create_card", "set_learning_goal", "learning_progress"] },
+  ],
+  consumers,
+  ...data, ...http,
+};
