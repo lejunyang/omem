@@ -5,7 +5,11 @@ import type { Ask } from "./asks.ts";
 
 export function askUrgency(app: App, ask: Ask) {
   if (ask.kind === "approval" || ask.handler === "flow-stage") return "urgent";
-  const deadline = one<{ deadline: string | null }>(app.db, `select coalesce(json_extract(context,'$.deadline'),json_extract(context,'$.expiresAt')) deadline from asks where id = ?`, ask.id)?.deadline;
+  const row = one<{ deadline: string | null; live: number | null }>(app.db, `select coalesce(json_extract(context,'$.deadline'),json_extract(context,'$.expiresAt')) deadline,
+    json_extract(context,'$.answersCommand') live from asks where id = ?`, ask.id);
+  // The person is there: the question answers the command they just typed (a model to pick for /neon).
+  if (row?.live) return "urgent";
+  const deadline = row?.deadline;
   if (deadline) {
     const next = deliveryPlan(app, { outlet: "lark" });
     const latest = Math.max(Date.now() + 3600_000, next.when === "later" && next.at ? Date.parse(next.at) : 0);

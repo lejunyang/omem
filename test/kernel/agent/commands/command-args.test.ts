@@ -26,3 +26,11 @@ it("adds a remembered entry on its own line, once", () => {
   expect(withEntry("a.Read b.Write\n", "sample.Update")).toBe("a.Read b.Write\nsample.Update");
   expect(withEntry("a.Read，sample.Update", "sample.Update")).toBeNull();
 });
+
+it("keeps a JSON argument's long ids as written (JSON.parse would round them past 2^53)", () => {
+  const body = '{"BindInfo":{"VideoAwemeId":7667509165255091962,"LinkType":7}}';
+  expect(shownArgv(["--body", body])).toEqual(["--body", body]);
+  // With a secret field hidden the rest is printed again, and the long id still keeps its digits.
+  expect(shownArgv(["--body", '{ "id": 7667509165255091962, "token": "t", "n": -9007199254740993, "f": 1.5 }'])).toEqual(
+    ["--body", '{"id":7667509165255091962,"token":"[REDACTED]","n":-9007199254740993,"f":1.5}']);
+});

@@ -143,6 +143,8 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
     let reply = await runCommand(app, thread, text, inb);
     if (reply !== null && typeof reply !== "string") {
       addMessage(app, thread.id, "user", text, null, { ...ownerOrigin, command: true });
+      // Nothing to say: the channel only reacts to the command (channels/common.ts, no run and no reply).
+      if (reply.quiet && !reply.task) return { thread: reply.thread, messageId: null, runId: null, merged: false, reply: null, started };
       turnAi = reply.turnAi;
       pairDouble = reply.pairDouble ?? false;
       commandNotes = reply.notes;

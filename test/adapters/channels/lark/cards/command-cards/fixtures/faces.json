@@ -1642,7 +1642,7 @@
         "elements": [
           {
             "tag": "markdown",
-            "content": "**命令**\nacmectl deploy --env test"
+            "content": "```\nacmectl deploy --env test\n```"
           },
           {
             "tag": "column_set",
@@ -1897,7 +1897,7 @@
         "elements": [
           {
             "tag": "markdown",
-            "content": "**命令**\nacmectl deploy --env test"
+            "content": "```\nacmectl deploy --env test\n```"
           },
           {
             "tag": "column_set",
@@ -1978,7 +1978,7 @@
         "elements": [
           {
             "tag": "markdown",
-            "content": "**命令**\nacmectl deploy --env test"
+            "content": "```\nacmectl deploy --env test\n```"
           },
           {
             "tag": "column_set",
@@ -2059,7 +2059,7 @@
         "elements": [
           {
             "tag": "markdown",
-            "content": "**命令**\nacmectl deploy --env test"
+            "content": "```\nacmectl deploy --env test\n```"
           },
           {
             "tag": "column_set",
@@ -2142,7 +2142,7 @@
         "elements": [
           {
             "tag": "markdown",
-            "content": "**命令**\nacmectl deploy --env test"
+            "content": "```\nacmectl deploy --env test\n```"
           },
           {
             "tag": "column_set",
@@ -2364,7 +2364,7 @@
         "elements": [
           {
             "tag": "markdown",
-            "content": "**命令**\nacmectl deploy --env test"
+            "content": "```\nacmectl deploy --env test\n```"
           },
           {
             "tag": "column_set",
@@ -2441,7 +2441,7 @@
         "elements": [
           {
             "tag": "markdown",
-            "content": "**命令**\nacmectl deploy --env test"
+            "content": "```\nacmectl deploy --env test\n```"
           },
           {
             "tag": "column_set",
@@ -2518,7 +2518,7 @@
         "elements": [
           {
             "tag": "markdown",
-            "content": "**命令**\nacmectl deploy --env test"
+            "content": "```\nacmectl deploy --env test\n```"
           },
           {
             "tag": "column_set",

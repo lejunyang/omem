@@ -64,6 +64,26 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     expect(JSON.parse(sent[1]).msgs).toEqual(["另外补充说明", "按原要求继续"]);
   }, 60000);
 
+  it("/stop on a chat turn leaves one reply: the stopped turn's own “已停止”", async () => {
+    const input = { userId: "owner", channel: "stop-test", chatId: "room-stop", mergeMs: 0 };
+    const reply = answerFromChannel(app, { ...input, text: "慢慢查一下", externalMessageId: "om_ask" });
+    let lane: { id: string } | undefined;
+    for (let i = 0; i < 50 && !lane; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      lane = one<{ id: string }>(app.db, "select r.id from runs r join conversations c on c.id = r.lane where c.channel = 'stop-test' and r.status in ('queued','running')");
+    }
+    expect(lane).toBeDefined();
+    const stop = await receive(app, { ...input, text: "/stop", externalMessageId: "om_stop" });
+    expect(stop).toMatchObject({ reply: null, runId: null, merged: false });
+    expect(await reply).toBe("已停止");
+    expect(getRun(app, lane!.id).status).toBe("cancelled");
+    // A turn some other way started (no channel message waiting on it) still gets the count.
+    const web = await receive(app, { userId: "owner", channel: "stop-test", chatId: "room-stop", text: "再查一个", mergeMs: 0 });
+    expect((await receive(app, { ...input, text: "/stop" })).reply).toBe("已停止 1 个任务。");
+    expect((await waitForRun(app, web.runId!)).status).toBe("cancelled");
+    expect((await receive(app, { ...input, text: "/stop" })).reply).toBe("没有正在运行的任务。");
+  }, 30000);
+
   it("keeps the agent session across turns, resumes it after release, cold-starts with the summary", async () => {
     const a = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_dm", text: "第一句" });
     const first = await answer(a.runId);

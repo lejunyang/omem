@@ -7,6 +7,8 @@ import { truncate } from "../../../core/util.ts";
 import { accessibleSpaces, nameForOthers, OWNER, turnSpaceFor } from "../../../core/users.ts";
 import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
 import { cancelRun, runsInLane } from "../../../kernel/agent/run/runs.ts";
+import type { Run } from "../../../kernel/agent/runs/read.ts";
+import { one } from "../../../core/db.ts";
 import { liveSessionInfo, maybeSummarize, releaseThreadSession } from "../../../kernel/agent/session/sessions.ts";
 import { personSessions } from "../../../kernel/agent/session/person-sessions.ts";
 import { archiveThread, canReadThread, chatSettings, createThread, describeThread, findThread, listThreads, reattachThread, resetAgentSession, setChatSettings, updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
@@ -18,6 +20,13 @@ export function stopConversationRuns(app: App, threadId: string, runId?: string)
   for (const r of runs) cancelRun(app, r.id);
   const paired = stopPair(app, threadId);
   return runs.length + (paired ? 1 : 0);
+}
+
+/** A chat turn a channel message started: that message's channel call is waiting to post its end (kernel/channels/common.ts). */
+function answersInChannel(app: App, r: Run) {
+  if (r.kind !== "ask" && r.kind !== "front") return false;
+  const first = (r.input.messageIds as string[] | undefined)?.[0] ?? (typeof r.input.messageId === "string" ? r.input.messageId : undefined);
+  return !!first && !!one(app.db, "select 1 from messages where id = ? and json_extract(meta, '$.externalId') is not null", first);
 }
 
 /** Keep routing and posting permissions, but leave history and temporary model/review state behind. */
@@ -96,9 +105,12 @@ export const sessionCommands: Record<string, Command> = {
       const person = inb.asker ? (inb.larkSenderId || inb.askerId ? `guest:${inb.larkSenderId ?? inb.askerId}` : "guest:") : inb.userId;
       const lane = runsInLane(app, thread.id);
       const paired = !inb.asker && !inb.speaker && person !== OWNER && stopPair(app, thread.id, person);
-      const count = person === OWNER && !inb.speaker ? stopConversationRuns(app, thread.id) : lane.filter(r => r.kind === "ask" && !inb.speaker && isTurnAuthor(person, turnPerson(app, r)))
-        .map(r => cancelRun(app, r.id)).length + (paired ? 1 : 0);
+      const whole = person === OWNER && !inb.speaker;
+      const stopped = whole ? lane : lane.filter(r => r.kind === "ask" && !inb.speaker && isTurnAuthor(person, turnPerson(app, r)));
+      const count = whole ? stopConversationRuns(app, thread.id) : stopped.map(r => cancelRun(app, r.id)).length + (paired ? 1 : 0);
       if (!count && lane.length) return `只有这轮的发起人或${nameForOthers(app, OWNER)}可以停止它。`;
+      // Each stopped turn says “已停止” under its own question, with its run id: a second line here would only repeat it.
+      if (count && count === stopped.length && stopped.every(r => answersInChannel(app, r))) return { thread, task: "", quiet: true };
       return count ? `已停止 ${count} 个任务。` : "没有正在运行的任务。";
     },
   },

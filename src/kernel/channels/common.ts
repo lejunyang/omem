@@ -50,7 +50,7 @@ export async function answerFromChannel(
     await hooks.onMerged?.();
     return null;
   }
-  const answer = done.status === "done" ? String(done.output.answer ?? "") : done.status === "cancelled" ? "（已停止）"
+  const answer = done.status === "done" ? String(done.output.answer ?? "") : done.status === "cancelled" ? "已停止"
     : failureReply(app, done.id, done.error ?? done.status, input);
   const note = r.started === "renewed" ? "（距上次对话较久，已开始新会话并带上之前的摘要；/resume 可回到原会话）\n\n" : "";
   return note + (await resolveCitations(app, answer, { runId: done.id, chatId: input.chatId }));
