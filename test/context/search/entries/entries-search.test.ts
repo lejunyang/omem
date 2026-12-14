@@ -60,6 +60,21 @@ it("explicit empty spaces, a federated search and no user give no entry and no t
   expect(anonymous.every(h => h.uri !== undefined && !h.uri.startsWith("src:"))).toBe(true);
 });
 
+it("past two thousand shares the last one is still found, by its words and by its id", async () => {
+  const { app, own, share } = setup();
+  run(app.db, "begin");
+  for (let i = 0; i < 2000; i++) share("shop", upsertSource(app, { spaceId: own, kind: "note", uri: `notes/batch-${i}.md`, title: `批量笔记 ${i}`, text: `示例商城的第 ${i} 份笔记` }).id);
+  run(app.db, "commit");
+  const last = upsertSource(app, { spaceId: own, kind: "note", uri: "notes/last.md", title: "最后一份", text: "独有的蓝莓券核销规则" });
+  // Entry ids start with the time: wait for the next millisecond so this one sorts after the others.
+  for (const t = Date.now(); Date.now() === t;) { /* next millisecond */ }
+  const entry = share("shop", last.id);
+  const order = (app.db.prepare("select id from source_entries where space_id='shop' and revoked_at is null order by id").all() as { id: string }[]).map(r => r.id);
+  expect(order.indexOf(entry.id)).toBe(2000);
+  expect((await find(app, "lin", {}, "蓝莓券")).map(h => h.sourceId)).toEqual([entry.id]);
+  expect((await find(app, "lin", { sourceIds: [last.id] }, "蓝莓券")).map(h => h.sourceId)).toEqual([entry.id]);
+});
+
 it("source ids still limit the results", async () => {
   const { app, team, share } = setup();
   share();

@@ -8,9 +8,6 @@ import { restrictedSourceFilter } from "../../../kernel/identity/visibility.ts";
 /** One original a search may read through a live entry, and the entry it is shown as (`spaceId`: the entry's target). */
 export type EntrySource = { originalId: string; entryId: string; spaceId: string; originalSpaceId: string };
 
-/** Entries read per search at most (by target space, then entry id); past this some are left out, nothing is widened. */
-const MAX_ENTRIES = 2000;
-
 /**
  * The share entries this person may search through now, computed inside search only (callers never
  * pass it): a live entry whose original (one alias step, as links/duplicates.ts leaves it) is not
@@ -18,7 +15,8 @@ const MAX_ENTRIES = 2000;
  * `spaces` when given (spaces only narrow), and whose original's restricted list lets them in. The
  * Feishu check is left for after the hit (kernel/identity/visibility.ts `sourceVisibleViaEntry`):
  * a "check" one stays here and is shown by title. Ordered by target space and entry id, so the first
- * entry of an original is the stable pick.
+ * entry of an original is the stable pick. Every such entry, with no cap: the text LIMIT and the vector
+ * top-k bound the results, and a cap here would leave the later shares out of every search.
  */
 export function entrySourcesFor(app: App, userId: string, spaces?: readonly string[]): EntrySource[] {
   if (!userId || spaces?.length === 0) return [];
@@ -37,7 +35,7 @@ export function entrySourcesFor(app: App, userId: string, spaces?: readonly stri
   // everything through for someone who sees every space.
   return all<{ original_id: string; id: string; space_id: string; original_space: string; meta: string }>(app.db, `select sources.id original_id, e.id, e.space_id, sources.space_id original_space, sources.meta from source_entries e
     join sources on sources.id=coalesce((select a.source_id from source_aliases a where a.alias_id=e.source_id),e.source_id)
-    where ${where.join(" and ")} order by e.space_id, e.id limit ?`, ...params, MAX_ENTRIES)
+    where ${where.join(" and ")} order by e.space_id, e.id`, ...params)
     .filter(r => !json<{ perReader?: unknown }>(r.meta, {}).perReader)
     .map(r => ({ originalId: r.original_id, entryId: r.id, spaceId: r.space_id, originalSpaceId: r.original_space }));
 }
