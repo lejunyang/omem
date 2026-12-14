@@ -85,7 +85,6 @@
     "kernel:agent>loops:mentions": 2,
     "kernel:agent>loops:rules": 15,
     "kernel:agent>loops:situations": 5,
-    "kernel:agent>loops:studies": 1,
     "kernel:agent>loops:supervise": 13,
     "kernel:asks>context:items": 5,
     "kernel:asks>context:sources": 1,
