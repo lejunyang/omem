@@ -10,7 +10,7 @@ import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-a
 import { mentionChannel } from "../../../src/loops/mentions/channel.ts";
 import { noteAsk, noteDraft, noteHandling, wrongDrafts } from "../../../src/loops/mentions/reply-learn.ts";
 import { replyRest } from "../../../src/loops/mentions/reply-ladder.ts";
-import { forgetChatBots } from "../../../src/loops/rules/engine.ts";
+import { forgetChatBots } from "../../../src/adapters/channels/lark/identity/forward-group.ts";
 import type { MentionFixture } from "./mention-fixture.ts";
 
 export function registerReplyCases(fixture: MentionFixture) {
