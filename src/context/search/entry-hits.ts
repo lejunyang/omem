@@ -1,0 +1,57 @@
+import type { App } from "../../core/app.ts";
+import { sourceVisibleViaEntry } from "../../kernel/identity/visibility.ts";
+import { entrySourcesFor, type EntrySource } from "../sources/shared/search.ts";
+import type { Hit } from "./search.ts";
+
+/**
+ * Share entries inside search (docs/v2/restructure/proposals.md §2.5, P14a): the originals this
+ * person may read through a live entry are searched besides the requested spaces, and a hit on one
+ * is shown as the entry. Only search() builds this; callers ask for it with `SearchOptions.entries`.
+ */
+export type EntryScope = {
+  /** Distinct originals, for the text and vector queries (the original's space only for a plugin embedder's grant). */
+  sources: { originalId: string; entryId: string; originalSpaceId: string }[];
+  originals: Set<string>;
+  /** The entry each original is shown as: the first by target space and entry id. */
+  pick: Map<string, EntrySource>;
+};
+
+/** What a hit on an original that is not readable on its own shows instead of its text. */
+const CHECK_HINT = "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）";
+
+/** Null when entries are not asked for, for a federated search (`shared`), or when there is none. */
+export function entryScope(app: App, opts: { userId: string; entries?: boolean; shared?: unknown }, spaces: string[] | undefined): EntryScope | null {
+  if (!opts.entries || opts.shared) return null;
+  const pick = new Map<string, EntrySource>();
+  for (const e of entrySourcesFor(app, opts.userId, spaces)) if (!pick.has(e.originalId)) pick.set(e.originalId, e);
+  if (!pick.size) return null;
+  return { sources: [...pick.values()].map(e => ({ originalId: e.originalId, entryId: e.entryId, originalSpaceId: e.originalSpaceId })), originals: new Set(pick.keys()), pick };
+}
+
+/**
+ * Hits on an original shown as its entry, unless the person reads the original in its own right
+ * here (`ordinary`: its space searched and the usual check passing), when it stays as it is. The
+ * entry's hit carries the entry id and target space only, keeps the original's lines, and is checked
+ * through the entry (`sourceVisibleViaEntry`, not the original's space): not readable, dropped;
+ * Feishu not asked yet, the title with a hint and no text (`access: "check"`). Nothing of the
+ * original's place is kept: a link outside http(s) becomes `src:<entry>`, and the owner's notes and
+ * level go. Returns the hits, and the projected ones, which the caller no longer checks by source id.
+ */
+export function projectEntryHits(app: App, userId: string, hits: Hit[], scope: EntryScope, ordinary: (h: Hit) => boolean): { hits: Hit[]; projected: Set<Hit> } {
+  const projected = new Set<Hit>();
+  const access = new Map<string, boolean | "check">();
+  const out: Hit[] = [];
+  for (const h of hits) {
+    const entry = h.type === "chunk" && h.sourceId ? scope.pick.get(h.sourceId) : undefined;
+    if (!entry || ordinary(h)) { out.push(h); continue; }
+    if (!access.has(entry.originalId)) access.set(entry.originalId, sourceVisibleViaEntry(app, userId, entry.originalId, entry.spaceId));
+    const v = access.get(entry.originalId)!;
+    if (v === false) continue;
+    const { notes: _notes, attention: _attention, ...rest } = h;
+    const p: Hit = { ...rest, sourceId: entry.entryId, spaceId: entry.spaceId, uri: h.uri && /^https?:\/\//i.test(h.uri) ? h.uri : `src:${entry.entryId}`,
+      ...(v === "check" ? { snippet: CHECK_HINT, access: "check" as const } : {}) };
+    projected.add(p);
+    out.push(p);
+  }
+  return { hits: out, projected };
+}
