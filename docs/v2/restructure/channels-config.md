@@ -90,6 +90,7 @@
 | 飞书可达性 | `enabled`、主体配置和旧私聊记录仍可能让核心判断为可达 | `reach`/通知扩展点返回不可达 | 接受变化；保留待发通知，不误记已送达 |
 | 网页应用入口 | 会话接口仍返回应用 id | `appLogin` 没有 `lark` 项，普通网页链接继续可用 | 接受变化；与 B15 的模块关闭验收一致 |
 | 助手目录 | 仍从 `lark.bots` 列出保存过的助手 | 没有 `AssistantChannel` 时不列飞书助手，CRUD 不可用 | 接受变化；规则保留已存的机器人 id，重新启用模块后恢复目录 |
+| 配置主体识别 | `configuredOwner` 每次直接比较 `ownerOpenId` | 首次解析相关外部 id 时补进 `identities`，以后只查通用身份；模块关闭仍读原始段做这次无网络补录 | 行为不变；补录函数显式接收身份层给出的主人用户 id，不新增 `OWNER` |
 | 代发署名过滤 | 核心直接读署名，关模块仍能解释历史消息 | 若只用启用模块扩展点，会把旧代发误认成本人回复 | 不接受。历史语义处理者用“已登记但可关闭”的只读入口，且不得启动渠道或访问网络 |
 | 敏感环境变量 | 关模块仍按 `appSecretEnv` 从沙箱删除 | 若只看启用模块，会遗漏自定义变量名 | 不接受。模块配置声明敏感字段路径；宿主从原始设置做浅层字符串读取，不解析已关闭模块 schema |
 
@@ -184,11 +185,19 @@ export function rawModuleSection(
   app: Pick<App, "config">,
   id: string,
 ): unknown;
+
+// src/core/users.ts
+export function ensureConfiguredIdentity(
+  app: App,
+  input: { channel: string; externalId: string; ownerUserId: string },
+): void;
 ```
 
 这个读取器从 `registeredExtensions` 取处理者，不按 `moduleEnabled` 过滤。`rawModuleSection` 只返回原始对象，不解析 schema、不启动模块、不访问网络。飞书实现先看 `lark_sent` 和消息元数据；兼容旧消息时，从原始段手工校验 `commands.signature` 是字符串，否则用飞书模块导出的缺省署名。
 
-配置主体归 L1b-10 做一次幂等同步。每次启动在数据库迁移完成后、接收消息前，从原始飞书段读取主应用和额外机器人：主应用的 `ownerOpenId` 关联 `OWNER`，每个机器人的 `ownerOpenId` 关联它的 `userId ?? OWNER`，同时保存各自 `appId`。保存助手配置后再同步一次；配置删除不删历史身份。存量部署在升级后的第一次启动完成补录，模块关闭也执行这个无网络步骤。随后 `configuredOwner` 删除飞书特判，`resolveIdentity` 只凭 `identities` 认主体。
+配置主体归 L1b-10 懒补录，不新增启动或助手保存调用点。`resolveIdentity` 收到飞书外部 id 后、查询 `identities` 前，调用 `ensureConfiguredIdentity(app, { channel, externalId, ownerUserId })`。`ownerUserId` 由通用身份层查询当前主人用户后显式传入，不在新代码里写 `OWNER`。
+
+`ensureConfiguredIdentity` 经 `rawModuleSection` 手工校验主应用和额外机器人的最小字段。外部 id 命中主应用 `ownerOpenId` 时关联 `ownerUserId`；命中机器人 `ownerOpenId` 时关联它明确配置的 `userId`，缺省才用传入的 `ownerUserId`，并保存对应 `appId`。它只补当前命中的一条，重复调用幂等；配置删除不删历史身份。存量部署在升级后第一次收到相关消息时补录，模块关闭仍能完成。随后 `configuredOwner` 删除飞书分支，统一身份查询返回补录结果。
 
 C 类实现和回归交给 Claude Opus。这里不复用 `approvalOwnerId`：它只服务命令审批，拿它判断材料作者会把审批约定变成通用身份来源。
 
@@ -255,7 +264,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 | **L1b-7 助手目录和规则机器人校验** | 扩充 `AssistantChannel`，配置 CRUD 留在飞书，归属和额度留在对话环节。约 750 行 | `src/loops/chat/assistants.ts`、`src/loops/rules/store.ts`、`src/app/http/runs.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts`；相关测试 | `app/setup/channels.ts`、设置、身份登录、schema | `assistants.test.ts`、助手 channel-points 测试、`meeting-rules.test.ts`；新增模块关闭目录为空、CRUD 503。现在可开；开工前再用 `git diff --name-only origin/main...refactor/first-look-cards` 复核，若 B2b 后续新增对话 hook 或 `assistants.ts` 改动则改为等 B2b |
 | **L1b-8 网页应用和通知可达性** | 身份接口复用 B15 的字符串 `appLogin`；内核 asks 只产普通网页链接，飞书卡片经 `workLink` 转 AppLink；通知出口不读配置。约 400 行 | `src/kernel/asks/asks.ts`、`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书 hook/renderer；相关测试 | `visibility.ts`、设置、schema | `lark-webapp.test.ts`、asks、plugin services 测试；模块关闭回普通链接、通知保留待发。等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
 | **L1b-9 设置和安装组装** | 设置接口移入飞书模块；安装向导只在模块启用时调用模块配置。约 600 行 | `src/app/http/settings.ts`、`src/app/setup/channels.ts`、飞书 `module/http.ts`、`module/cli.ts` 和配置入口；相关测试 | 其它业务消费者、schema 实体搬迁 | `app/setup.test.ts`、settings sections/web settings 测试；新增关闭模块不显示、不解析。等 **B15** 的 `module/http.ts`；设置文件也等第 3 期设置层级收尾 |
-| **L1b-10 配置主体补录和核心用户去飞书化（Opus）** | 启动及助手保存后幂等补录配置主体；`configuredOwner` 改为查通用身份；删除或收窄 `larkOpenIdOf`。约 800 行 | `src/core/users.ts`、飞书身份同步 hook；L1b-8 完成后剩余的 `larkOpenIdOf` 渠道外调用方；飞书内部新 helper 和调用方；相关测试 | `src/kernel/modules/plugins/services/notifier.ts`、schema、助手配置 CRUD | `test/kernel/identity/users.test.ts` 新增存量首次启动、模块关闭、额外机器人、重复同步和删配置不删历史身份；`test/loops/rules/rule-run-as*.test.ts`、`test/kernel/identity/member-assist.test.ts`、`test/context/items/lines/member-lines.test.ts`、`test/loops/supervise/today.test.ts`、命令审批和飞书卡片测试不改就过。等 **L1b-8**、B4c、B2b、B13a；合并后用 `git diff --name-only` 和 `rg larkOpenIdOf` 复核剩余调用方。此批与第 3 期身份收尾重叠，排后 |
+| **L1b-10 配置主体懒补录和核心用户去飞书化（Opus）** | `resolveIdentity` 查表前按当前外部 id 幂等补录配置主体；`configuredOwner` 删除飞书分支；删除或收窄 `larkOpenIdOf`。约 800 行 | `src/core/users.ts`、通用身份层的主人用户查询；L1b-8 完成后剩余的 `larkOpenIdOf` 渠道外调用方；飞书内部新 helper 和调用方；相关测试 | `src/main.ts`、`src/loops/chat/assistants.ts`、`src/kernel/modules/plugins/services/notifier.ts`、schema、助手配置 CRUD | `test/kernel/identity/users.test.ts` 新增首次解析时补录、模块关闭、额外机器人、重复解析和删配置不删历史身份，并断言补录函数收到显式 `ownerUserId`；`test/loops/rules/rule-run-as*.test.ts`、`test/kernel/identity/member-assist.test.ts`、`test/context/items/lines/member-lines.test.ts`、`test/loops/supervise/today.test.ts`、命令审批和飞书卡片测试不改就过。依赖 L1b-5 的 `rawModuleSection`，再等 **L1b-8**、B4c、B2b、B13a；合并后用 `git diff --name-only` 和 `rg larkOpenIdOf` 复核剩余调用方。此批与第 3 期身份收尾重叠，排后 |
 
 `/api/assistants` 只归 L1b-7。L1b-1 只处理启动和待处理页，助手目录的返回结构一次改完。
 
