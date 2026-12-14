@@ -18,6 +18,8 @@ export type ChatWatch = {
   unwatch(app: App, chatId: string): Promise<number>;
   /** A group where every message is its own topic, so how replies are placed is not a setting. */
   topicGroup?(app: App, chatId: string): boolean;
+  /** What was said in the chat lately as the channel keeps it (with the topic's own lines when one is given); "" when it keeps none. */
+  chatContext?(app: App, chatId: string, topicId?: string): string;
 };
 export type ChatModelCard = {
   channel: string;
