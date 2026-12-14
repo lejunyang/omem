@@ -18,7 +18,8 @@ it.each([500, 80])("cold/turn 独立沿用旧 brief 的 %i 字预算、工具提
   app.config.workState.briefChars = chars;
   for (const withTools of [true, false]) {
     const brief = workStateBrief(app, undefined, withTools);
-    expect(brief).toContain("整理于 2026-12-13");
+    // Saving the page stamps the day it was saved, so the date here is whatever today is.
+    expect(brief).toMatch(/整理于 \d{4}-\d{2}-\d{2}/);
     expect(brief.includes("全文 read_page")).toBe(withTools);
     expect(brief.split("\n")[0].length).toBe(chars);
     const cold: WorkSummaryColdInput = { ...common, slot: "cold", ownerTurn: true, hasItem: false, inject: true, brief };
