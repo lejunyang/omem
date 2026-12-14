@@ -220,6 +220,13 @@ describe("动态 import", () => {
     expect(report.ambiguities.map(a => a.line)).toEqual([5, 6]);
     expect(report.ambiguities.map(a => a.detail)).toEqual(["动态 import：target", "别名/动态绑定调用：one"]);
   });
+
+  it("import(常量).then 回调的成员和解构按静态解析，回调不是函数的记 then 链歧义；Promise.all 解构仍是歧义", () => {
+    const report = collectContracts(loop("dynamic-import-then"));
+    expect(report.gaps.map(g => [g.line, g.direction, g.kind])).toEqual([[2, "read", "memory"], [3, "write", "memory"]]);
+    expect(report.ambiguities.map(a => [a.line, a.detail])).toEqual([[4, '动态 import（then 链）：import("../../core/db.ts")'], [6, "别名/动态绑定调用：one"]]);
+    expect(summary(report).ambiguityTypes).toEqual({ "动态 import": 1, 别名: 1 });
+  });
 });
 
 describe("文件路径", () => {

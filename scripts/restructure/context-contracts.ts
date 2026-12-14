@@ -326,10 +326,24 @@ function rootDeclaration(node: ts.Node): ts.Node {
   while (ts.isBindingElement(node)) node = node.parent.parent;
   return node;
 }
+/** `import("<字符串常量>").then(m => …)` / `.then(({ f }) => …)` 的回调参数：返回模块目标。 */
+function thenModule(info: FileInfo, parameter: ts.Node): string | undefined {
+  if (!ts.isParameter(parameter)) return;
+  const callback = parameter.parent;
+  if (!(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) || callback.parameters[0] !== parameter) return;
+  const call = callback.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== callback || !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== "then") return;
+  return importTarget(info, call.expression.expression);
+}
 function binding(info: FileInfo, node: ts.Expression): Binding | undefined {
   node = unwrap(node);
   if (ts.isIdentifier(node)) {
     const declaration = local(info, node, node.text);
+    // import("…").then(({ f }) => f())：解构的回调参数按静态 import 处理。
+    if (declaration && ts.isBindingElement(declaration) && ts.isObjectBindingPattern(declaration.parent) && ts.isParameter(declaration.parent.parent)) {
+      const target = thenModule(info, declaration.parent.parent), name = declaration.propertyName ?? declaration.name;
+      if (target && ts.isIdentifier(name)) return { target, name: name.text, alias: name.text !== node.text };
+    }
     // const { f } = await import("…")：按静态 import 处理，改名的仍算别名。
     if (declaration && ts.isBindingElement(declaration) && ts.isObjectBindingPattern(declaration.parent) && ts.isVariableDeclaration(declaration.parent.parent)) {
       const target = importTarget(info, declaration.parent.parent.initializer), name = declaration.propertyName ?? declaration.name;
@@ -344,7 +358,8 @@ function binding(info: FileInfo, node: ts.Expression): Binding | undefined {
     if (!ts.isIdentifier(node.expression)) return;
     const declaration = local(info, node, node.expression.text);
     if (declaration) {
-      const target = ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) ? importTarget(info, declaration.initializer) : undefined;
+      // const m = await import("…"); m.f 和 import("…").then(m => m.f())
+      const target = ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) ? importTarget(info, declaration.initializer) : thenModule(info, declaration);
       return target ? { target, name: node.name.text, alias: false } : undefined;
     }
     const imported = info.imports.get(node.expression.text);
@@ -518,6 +533,11 @@ function analyze(input: Input): Inventory {
       } else if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
         // 目标是字符串常量的按静态 import 处理（绑定在 binding 里解析），只有目标算不出的留歧义。
         if (!importTarget(info, node)) ambiguous(node, info, `动态 import：${node.arguments[0]?.getText(info.ast) ?? "未知目标"}`);
+      } else if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "then" && importTarget(info, node.expression.expression)) {
+        // import("…").then(回调)：回调参数上的成员和解构在 binding 里解析；回调不是这种形态的留歧义。
+        const callback = node.arguments[0] && unwrap(node.arguments[0]);
+        const parameter = callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) ? callback.parameters[0] : undefined;
+        if (!parameter || !thenModule(info, parameter)) ambiguous(node, info, `动态 import（then 链）：${node.expression.expression.getText(info.ast)}`);
       } else {
         const declaration = b?.node ?? (b?.target && exportedDeclaration(infos, b.target, b.name));
         const body = declaration && functionBody(declaration);
