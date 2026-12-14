@@ -1,7 +1,8 @@
 import { extend } from "../../../../kernel/modules/extension-points.ts";
 import type {} from "../../../../kernel/channels/points.ts";
 import { requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
-import { importLarkDocument, readAs } from "../docs/import.ts";
+import { readAs } from "../docs/import.ts";
+import { importLarkDocument } from "../docs/lark-docs.ts";
 import { larkActor } from "../lark-cli.ts";
 import { messageText } from "../messages/lark-messages.ts";
 import { feedbackStats, negativeReactions, positiveReactionCount, runReactions, runReactionsText } from "../cards/lark-feedback.ts";
