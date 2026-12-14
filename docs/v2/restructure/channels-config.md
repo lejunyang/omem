@@ -323,12 +323,17 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 **L1d-0 测试配置入口**，约 750 行，只动 `test/helpers.ts` 和上述 109 个测试文件。先在 helper 提供一个读写原始模块段的入口：
 
 ```ts
-type TestLarkConfig = Config["lark"];
-export function testLarkConfig(app: App): TestLarkConfig;
-export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
+type TestLarkConfig = z.infer<typeof channelsFields.lark>;
+const testLarkConfigs = new WeakMap<App, TestLarkConfig>();
+export function testLarkConfig(app: App): TestLarkConfig; // 直接 parse 原始段，写回并缓存同一对象
+export function setTestLarkConfig(app: App, next: TestLarkConfig): void; // parse、写回并更新缓存
 ```
 
-测试里读取或修改 `app.config.lark` 的代码改用这两个入口；故意验证守卫的源码字符串不改。此批不要改 `src/**`、schema、模块开关或测试行为。等 B12–B15、B1b、B2b、B4c、B5b、B6b、B9b、S2、L2 以及 **L1b-1 至 L1b-10** 全部合并，先让各 L1b 批次完成自己的测试改动，再统一迁移 helper 和 109 个文件。验收：`Config` 仍有 `lark` 时 `pnpm run check` 通过；109 个文件里不再有会参与类型检查的 `config.lark` 成员访问；现有断言不变。
+`testLarkConfig` 用 schema 直接解析 `(app.config as Record<string, unknown>).lark ?? {}`，不调用关闭模块时会抛错的 `moduleConfig`。第一次解析后把结果写回原始模块段并按 `app` 缓存；后续返回同一个可写对象，所以测试原有的就地赋值仍会进入配置。`setTestLarkConfig` 用于整段替换，同样解析、写回并更新缓存。
+
+测试里读取或修改 `app.config.lark` 的代码改用这两个入口；故意验证守卫的源码字符串不改。此批不要改 `src/**`、schema、模块开关或测试行为。等 B12–B15、B1b、B2b、B4c、B5b、B6b、B9b、S2、L2 以及 **L1b-1 至 L1b-10** 全部合并，先让各 L1b 批次完成自己的测试改动，再统一迁移 helper 和 109 个文件。
+
+验收：`Config` 仍有 `lark` 时 `pnpm run check` 通过；109 个文件里不再有会参与类型检查的 `config.lark` 成员访问；现有断言不变。新增关闭飞书模块的 helper 测试，断言 schema 缺省仍补齐、两次读取返回同一对象、就地修改和 `setTestLarkConfig` 整段替换都能从原始段再次读到。
 
 ### 3.5 最后一批：schema 移入模块
 
@@ -338,7 +343,7 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
 - `src/kernel/modules/manifest.ts`、`src/kernel/identity/settings-sections.ts`；
 - `src/adapters/channels/lark/module/config.ts`、`module.ts`，包括 `fields` 元数据；
 - Telegram、OneBot 的模块配置声明；
-- `test/helpers.ts` 只把 `TestLarkConfig` 的类型来源改成模块的 `LarkConfig`；`test/kernel/module-config.test.ts`、`test/kernel/config/` 下直接断言顶层渠道 schema 的测试；
+- `test/helpers.ts` 把 schema 与类型来源换成模块的 `larkConfigSchema`/`LarkConfig`，保持直接解析原始段、写回和按 `app` 缓存的实现；`test/kernel/module-config.test.ts`、`test/kernel/config/` 下直接断言顶层渠道 schema 的测试；
 - `scripts/structure-baseline.json` 只在守卫实跑确认 0 后更新。
 
 这批不要再批量修改其它测试、业务文件、设置路由、安装向导、飞书 hooks 或身份逻辑。验收：`Config` 类型没有 `lark`；关闭模块时畸形的 `lark` 原值不解析，保存别的设置后仍原样保留，但旧字段 `lark.mentions` 仍按既有迁移移到顶层 `mentions`；启用模块时由 `moduleConfig` 校验；`channelConfig` 为 0；飞书适配内没有 `app.config.lark` 或 `config.lark`；`pnpm run check` 通过。
