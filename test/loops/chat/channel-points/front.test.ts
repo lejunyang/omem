@@ -13,6 +13,8 @@ import { runFrontDesk } from "../../../../src/loops/chat/front-desk.ts";
 import { startSeparate } from "../../../../src/loops/chat/front-separate.ts";
 import { guestSpaces, emptyGuestSpace } from "../../../../src/adapters/channels/lark/bot/lark-guest.ts";
 import { setLarkBotClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import "../../../../src/adapters/channels/lark/hooks/sessions.ts";
 
 let app: ReturnType<typeof testApp>;
@@ -22,7 +24,8 @@ beforeEach(() => {
   vi.spyOn(runner, "runRole").mockResolvedValue({ text: "已记录" } as never);
   vi.spyOn(inbox, "deliverToThread").mockResolvedValue(undefined as never);
 });
-afterEach(() => { vi.restoreAllMocks(); setLarkBotClient("project", null); syncModules({}); app.db.close(); });
+const lark: (() => void)[] = [];
+afterEach(() => { for (const stop of lark.splice(0)) stop(); vi.restoreAllMocks(); setLarkBotClient("project", null); syncModules({}); app.db.close(); });
 
 function front(spaceId = "personal", channel = "lark", key = "oc_project", guest = true) {
   const t = createThread(app, { userId: "owner", spaceId, channel, key });
@@ -67,6 +70,8 @@ it("另开话题经渠道上下文仍由会话所属机器人发送相同 text �
   const create = vi.fn(async () => ({ code: 0, data: { message_id: "om_root" } }));
   const reply = vi.fn(async () => ({ code: 0, data: { message_id: "om_new", thread_id: "omt_new" } }));
   setLarkBotClient("project", { im: { message: { create, reply } } }, "ou_bot", "项目 A 助手");
+  // The bot's channel instance, as startLarkBot registers it: the new topic is opened through it.
+  lark.push(registerChannel(app, larkChannelInstance(app, "project")));
   vi.spyOn(inbox, "queueTurn").mockReturnValue({ runId: "queued-test" } as never);
   const r = front("personal", "lark:project", "oc_project#omt_old", false);
   expect(await startSeparate(app, r, "新任务")).toBe("已转到新话题，指路消息已留在原会话。");
