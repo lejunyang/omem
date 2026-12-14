@@ -1,4 +1,4 @@
-import { knowledgeReadHandlers, withinChannel } from "../channels/points.ts";
+import { batchScreenHandlers, knowledgeReadHandlers, withinChannel } from "../channels/points.ts";
 import { channelOf } from "../channels/registry.ts";
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { can } from "../identity/permissions.ts";
@@ -166,8 +166,11 @@ async function answerTurn(ctx: RunContext) {
   }
   // A watched group's batch: the decision model screens it first (channels/lark-watch.ts prefilterBatch).
   if (msgs.every((m) => typeof m.meta.speaker === "string")) {
-    const { prefilterBatch } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
-    const skipped = await prefilterBatch(ctx.app, input.conversationId, msgs, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) });
+    let skipped: string | null = null;
+    for (const handler of batchScreenHandlers()) {
+      skipped = await handler?.screen(ctx.app, input.conversationId, msgs, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) }) ?? null;
+      if (skipped) break;
+    }
     if (skipped) {
       ctx.event("status", { text: `预筛：这一批不用看（${skipped}）` });
       // Kept in the conversation, so the next batch's handler knows these were seen.

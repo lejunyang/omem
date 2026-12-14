@@ -5,6 +5,9 @@ import { readsSince } from "../docs/lark-knowledge.ts";
 import { answersHumanGroupAsk, emptyGuestSpace, guestSpaces, takeSituationGuestAsk } from "../bot/lark-guest.ts";
 import { larkThread } from "../channel/thread.ts";
 import { botOfChannel, withBot } from "../bot-context.ts";
+import { prefilterBatch } from "../messages/lark-watch.ts";
+
+extend("lark", "batchScreens", { channel: "lark", screen: (app, conversationId, batch, signal, log) => prefilterBatch(app, conversationId, batch, signal, log) });
 
 extend("lark", "guestPolicy", {
   channel: "lark",
