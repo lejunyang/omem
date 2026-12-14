@@ -19,9 +19,7 @@ import { stageTiming, nextRoundAt, timeLabel } from "../timing.ts";
 import { findObject, latestCodeWork, objectKind, objectStage } from "../objects.ts";
 import { checkGitSignals, inspectGitSignal, recordGitSignal } from "../signals.ts";
 import { gateGranted } from "../gates.ts";
-import { continuing, isTrials, tickTrials, trial, isFixes, tickFixes, fixModelStage } from "./studies.ts";
-import { capabilitiesPath, planningMaterials } from "../../studies/materials.ts";
-import { envMaterials, trialStage } from "../../studies/envs.ts";
+import { drivenStage, ledger, requireDriver, requireLedger } from "../ports/ledger-ports.ts";
 import { changesBrief } from "../follow/index.ts";
 import { assigneeFor, byPerson, displayName } from "../people.ts";
 import { atomic, changeStage, markProgress, getStage, itemFlow, itemStages, type ItemFlow, type StageRow, type StageControl } from "../store.ts";
@@ -40,6 +38,7 @@ function placesBrief(app: App, item: Item) {
 async function stageTask(app: App, item: Item, f: ItemFlow, d: FlowStage, feedback?: string) {
   const rows = itemStages(app, item.id);
   const planner = d.tools?.includes("propose_directions");
+  const study = planner ? requireLedger() : null;
   // A stage following a review of someone's branch: redoing it means reviewing again, never coding.
   const latest = typeof d.by === "object" && "object" in d.by && d.by.object === "code-work" ? latestCodeWork(app, item) : null;
   const review = latest?.branchReview ? latest : null;
@@ -48,7 +47,7 @@ async function stageTask(app: App, item: Item, f: ItemFlow, d: FlowStage, feedba
   // A stage that hands in its own result (not a planner's proposal, not one that follows a delegation or a review).
   const reports = !planner && !codeWork;
   const redoInstructions = redoWork ? "返工不能拿重开前已结束的交办交差。已有编码轮次在做时，用 continue_code_run 带 when: now、new_item: true 把这次修改交给它；沿用另一事项的交办时也带本事项的 item_id。工具说已交给第 N 轮，就说一句‘已交给第 N 轮，跟着它’，不报 blocked，也不要再起一轮。" : "事项上已有一个在做的交办、要改的已经在里面：不用再发，交代一句是哪个交办就结束。";
-  return [planner ? `## 所属事项：${item.title}（${item.id}）\n${item.detail}\n\n${await planningMaterials(app, item)}` : await materialsBrief(app, item.id, item.userId, { compact: true }), `截止时间：${item.dueAt ?? "未定"}`,
+  return [planner ? `## 所属事项：${item.title}（${item.id}）\n${item.detail}\n\n${await study!.planning(app, item)}` : await materialsBrief(app, item.id, item.userId, { compact: true }), `截止时间：${item.dueAt ?? "未定"}`,
     changesBrief(app, item.id),
     ownerSaidBrief(app, f),
     placesBrief(app, item),
@@ -57,10 +56,10 @@ async function stageTask(app: App, item: Item, f: ItemFlow, d: FlowStage, feedba
     `完成要求：${typeof d.done === "string" ? d.done : d.done ? JSON.stringify(d.done) : "做完这一段并附上依据"}`,
     typeof d.by === "object" && "object" in d.by ? d.by.object === "code-work" && review ? `这一段跟着分支评审「${review.title}」（${review.rootId}）：它只出评审意见，不是编码。要按本人的意见补查，用 review_branch 带 rereview_of=${review.latestId}，把意见写进 note（群聊、作者回复这类外面来的写进 inputs）；不要发起 delegate_code、不要改作者的代码。复审开始以后就结束，不用 stage_report，流程跟着复审出结论；本人的意见不需要复审（只是告知、或该作者自己改）时，用 stage_report 报 blocked 写清楚，交给本人定。` : d.by.object === "code-work" ? `按这件事的需求点发起交办，delegate_code 带上 item_id=${item.id}；同一分支上已有交办时，用 continue_code_run 补充或续一轮（并入别的事项的交办时传 when: now、new_item: true、item_id=${item.id}）。${redoInstructions}交办开始或并进去以后，流程跟着交办走；不要报 blocked 去等交办。只有发不出交办、要本人拍板时才报 blocked。` : `为这件事写方案，交给本人确认。` : "",
     feedback ? rows.find((s) => s.id === d.id)?.control.escalated ? `上一次的结论或错误：${feedback}。这一轮重新核对并交结果。` : `${rows.find(s => s.id === d.id)?.control.rework ? "返工原因" : "本人说还不行，原因"}：${feedback}。这一轮按这个意见重做。` : "",
-    typeof d.by === "object" && "run" in d.by && d.by.run.skill === "study-map" ? `功能清单用 write_file(path="${capabilitiesPath(item.id)}", space="${item.spaceId}", item="${item.id}", content=...) 写成工作文件；stage_report 的 evidence 填返回的 src: 引用。不要写 Wiki 页。` : "",
+    typeof d.by === "object" && "run" in d.by && d.by.run.skill === "study-map" && ledger() ? `功能清单用 write_file(path="${ledger()!.featureList(item.id)}", space="${item.spaceId}", item="${item.id}", content=...) 写成工作文件；stage_report 的 evidence 填返回的 src: 引用。不要写 Wiki 页。` : "",
     planner ? `结束前用 propose_directions(item="${item.id}", directions=[...], note?) 交提案，允许空数组。这一段不能读取研究记录，不用 stage_report 完成，等本人选定以后宿主会推进。` : typeof d.by === "object" && "object" in d.by && d.by.object === "code-work" && review ? "" : typeof d.by === "object" && "object" in d.by && d.by.object === "code-work" ? `发起或并进交办后就结束，不用 stage_report；发不出交办时用 stage_report(item="${item.id}", stage="${d.id}") 报 blocked 写清等谁或等什么，不要替本人确认。` : `结束前必须用 stage_report(item="${item.id}", stage="${d.id}") 交代：done 附依据；blocked 写等谁或等什么；skip 写原因。不要以运行结束代替交结果；不要替本人确认。`,
     reports ? ownerResultNote(!!feedback && !rows.find((s) => s.id === d.id)?.control.escalated) : "",
-    planner ? envMaterials(app, item.id) : "",
+    planner ? study!.environments(app, item.id) : "",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -170,21 +169,18 @@ export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: 
   const at = current.toISOString();
   s = { ...s, control: { ...s.control, grantedGate: !confirmed && !s.control.rework && gateGranted(app, f.id, d, item.userId) } };
   if (d.tools?.includes("propose_directions")) {
-    const previous = continuing(app, item.id);
+    const previous = requireLedger().continuing(app, item.id);
     if (previous) {
-      changeStage(app, item.id, d.id, "skipped", {}, host, `继续「${previous.direction.goal}」：还剩 ${previous.remaining} 个试验`);
+      changeStage(app, item.id, d.id, "skipped", {}, host, `继续「${previous.goal}」：还剩 ${previous.remaining} 个试验`);
       return true;
     }
   }
-  if (isFixes(d)) {
-    const next = changeStage(app, item.id, d.id, "doing", { attempt: s.attempt + 1, enteredAt: at }, host, "逐条改缺陷，评审通过后重跑");
-    await tickFixes(app, item, f, d, next, current, stageAI);
-    return true;
-  }
-  if (isTrials(d)) {
-    run(app.db, "update item_flows set auto_streak=?,updated_at=? where item_id=?", confirmed ? 0 : f.autoStreak + (s.control.rework ? 0 : 1), at, item.id);
-    const next = changeStage(app, item.id, d.id, "doing", { attempt: s.attempt + 1, enteredAt: at, control: { ...s.control, confirmed: undefined } }, host, "按确认的方向逐个去试");
-    await tickTrials(app, item, f, d, next, current, stageAI);
+  // A stage its module drives (trials, fixes) starts and goes on there; it cannot start while that module is off.
+  if (drivenStage(d)) {
+    const driver = requireDriver(d), round = driver.start.round;
+    if (round) run(app.db, "update item_flows set auto_streak=?,updated_at=? where item_id=?", confirmed ? 0 : f.autoStreak + (s.control.rework ? 0 : 1), at, item.id);
+    const next = changeStage(app, item.id, d.id, "doing", { attempt: s.attempt + 1, enteredAt: at, ...(round ? { control: { ...s.control, confirmed: undefined } } : {}) }, host, driver.start.note);
+    await driver.tick(app, item, f, d, next, current, stageAI);
     return true;
   }
   if (ordinaryOwnerTurn(d) || d.by === "owner" && d.done === "confirm") {
@@ -321,12 +317,14 @@ export async function prepareStage(ctx: Parameters<Parameters<typeof registerHan
     const d = definition(flow, stageId), at = new Date();
     try {
       const timing = stageTiming(at, ctx.app.config.timezone, d, new Date(flow.roundStartedAt));
-      const effective = ctx.run.kind === "study-trial" && isFixes(d) ? { ...fixModelStage(flow, d), id: d.id, escalate: undefined } : ctx.run.kind === "study-trial" ? trialStage(ctx.app, itemId, trial(ctx.app, String(input.trialId)).env, d) : d;
+      // A run a driven stage made (a trial) goes by the model its driver gives it.
+      const driver = ctx.run.kind === "study-trial" ? requireDriver(d) : null;
+      const effective = driver ? driver.runStage(ctx.app, flow, d, input) : d;
       const ai = await stageAI(ctx.app, flow, effective, current, at);
       const wait = timing.nextAt && ai.waitUntil ? (timing.nextAt > ai.waitUntil ? timing.nextAt : ai.waitUntil) : timing.nextAt ?? ai.waitUntil;
       if (wait) {
-        if (ctx.run.kind === "study-trial") {
-          run(ctx.app.db, "update study_trials set state='queued',attempts=max(0,attempts-1),updated_at=? where id=? and run_id=?", now(), String(input.trialId), ctx.run.id);
+        if (driver) {
+          driver.requeue(ctx.app, input, ctx.run.id);
           changeStage(ctx.app, itemId, stageId, "doing", { by: null, waitingOn: "time", control: { ...ai.s.control, runId: undefined, budgetStartedAt: undefined, waitUntil: wait } }, host, "排队后重新检查试验的开始条件");
           return false;
         }
