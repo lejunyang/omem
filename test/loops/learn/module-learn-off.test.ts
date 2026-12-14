@@ -9,7 +9,9 @@ import { peerToolContext } from "../../../src/kernel/agent/host/peer-agent.ts";
 import { listRoleStates } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { loadRole, prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
-import { __testHandlers, createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { receive } from "../../../src/kernel/agent/session/inbox.ts";
+import { findThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import "../../../src/kernel/agent/jobs.ts";
 import { declaredRole, roleFile, roleGroupOf, upkeepRoles } from "../../../src/kernel/agent/role-catalog.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
@@ -177,6 +179,90 @@ it("重启关闭后所有学习入口撤下，旧队列取消并写原因，再�
     expect(all(app.db, "select id from runs where kind='learn-feed' and status='queued'")).toHaveLength(1);
     expect(all(app.db, "select id from notifications")).toHaveLength(1);
   } finally { await server.close(); app.db.close(); }
+}, 120000);
+
+it("关闭后网页、CLI 和飞书聊天拒绝 /review，卡片和复习记录保持原样", async () => {
+  let app = testApp();
+  const home = app.home;
+  try {
+    const ctx = peerToolContext(app, { userId: "owner", caller: "test", session: "chat-review" }, null);
+    expect((await callTool(ctx, "create_card", { front: "测试问题", back: "测试答案" })).isError).toBe(false);
+    run(app.db, "update cards set due_at=?", new Date(Date.now() - 60_000).toISOString());
+    const cards = all(app.db, "select * from cards");
+    const reviews = all(app.db, "select * from card_reviews");
+    app.db.close();
+    writeHomeConfig(home, closed);
+    app = testApp(home);
+    for (const channel of ["web", "cli", "lark"]) {
+      const reply = await receive(app, { userId: "owner", channel, chatId: `review-${channel}`, text: "/review" });
+      expect(reply).toMatchObject({ reply: "学习模块已关闭", runId: null });
+      expect(findThread(app, reply.thread.id)!.settings.review).toBeUndefined();
+    }
+    expect(all(app.db, "select * from cards")).toEqual(cards);
+    expect(all(app.db, "select * from card_reviews")).toEqual(reviews);
+    expect(all(app.db, "select id from runs")).toEqual([]);
+    app.db.close();
+    writeHomeConfig(home, {});
+    app = testApp(home);
+    const resumed = await receive(app, { userId: "owner", channel: "web", chatId: "review-web", text: "/review" });
+    expect(resumed.reply).toContain("**测试问题**");
+    expect(resumed.thread.settings.review?.stage).toBe("front");
+  } finally { app.db.close(); }
+}, 120000);
+
+it.each(["front", "rate"] as const)("关闭前残留的 %s 复习会话回数字进入普通助手队列，再开才恢复打分", async stage => {
+  let app = testApp();
+  const home = app.home;
+  try {
+    const ctx = peerToolContext(app, { userId: "owner", caller: "test", session: "old-chat-review" }, null);
+    expect((await callTool(ctx, "create_card", { front: "测试问题", back: "测试答案" })).isError).toBe(false);
+    run(app.db, "update cards set due_at=?", new Date(Date.now() - 60_000).toISOString());
+    const threads = [];
+    for (const channel of ["web", "cli", "lark"]) {
+      const started = await receive(app, { userId: "owner", channel, chatId: `old-review-${channel}`, text: "/review" });
+      expect(started.reply).toContain("**测试问题**");
+      if (stage === "rate") {
+        const answer = await receive(app, { userId: "owner", conversationId: started.thread.id, text: "看答案" });
+        expect(answer.reply).toContain("测试答案");
+      }
+      const thread = findThread(app, started.thread.id)!;
+      expect(thread.settings.review?.stage).toBe(stage);
+      threads.push(thread);
+    }
+    const cards = all(app.db, "select * from cards");
+    const reviews = all(app.db, "select * from card_reviews");
+    app.db.close();
+    writeHomeConfig(home, closed);
+    app = testApp(home);
+    for (const thread of threads) {
+      const reply = await receive(app, { userId: "owner", conversationId: thread.id, text: "3" });
+      expect(reply.reply).toBeNull();
+      expect(reply.runId).not.toBeNull();
+      expect(getRun(app, reply.runId!)).toMatchObject({ kind: "ask", status: "queued", input: { conversationId: thread.id, messageIds: [reply.messageId] } });
+      expect(threadMessages(app, thread.id).at(-1)).toMatchObject({ id: reply.messageId, role: "user", text: "3" });
+      expect(threadMessages(app, thread.id).at(-1)!.meta.command).toBeUndefined();
+      expect(findThread(app, thread.id)!.settings.review).toEqual(thread.settings.review);
+    }
+    // Exercise real intake and queueing without starting a worker or an installed agent.
+    await new Promise<void>(r => setImmediate(r));
+    expect(all(app.db, "select * from cards")).toEqual(cards);
+    expect(all(app.db, "select * from card_reviews")).toEqual(reviews);
+    app.db.close();
+    writeHomeConfig(home, {});
+    app = testApp(home);
+    const thread = threads[0];
+    if (stage === "front") {
+      const answer = await receive(app, { userId: "owner", conversationId: thread.id, text: "看答案" });
+      expect(answer.reply).toContain("测试答案");
+    }
+    const scored = await receive(app, { userId: "owner", conversationId: thread.id, text: "3" });
+    expect(scored.runId).toBeNull();
+    expect(scored.reply).toBe("复习完了，本次 1 张，暂时没有到期的卡。");
+    expect(all(app.db, "select card_id, rating, user_id from card_reviews")).toEqual([
+      { card_id: thread.settings.review!.cardId, rating: 3, user_id: "owner" },
+    ]);
+    expect(all(app.db, "select * from cards")).not.toEqual(cards);
+  } finally { app.db.close(); }
 }, 120000);
 
 it.skipIf(sqliteOnly("设备拉取使用 SQLite 文件"))("关闭后真实拉取不合入学习新数据，再开恢复合并", async () => {
