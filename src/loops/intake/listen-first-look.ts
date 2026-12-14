@@ -138,7 +138,7 @@ export async function prepareListen(ctx: RunContext, input: FirstLookInput): Pro
     if (r?.status !== "queued") continue;
     if (updateQueuedRun(app, id, { notBefore: new Date(Date.now() + HOLD_MS).toISOString() })) held.push({ id, notBefore: r.not_before });
   }
-  return { messages: left.map((x) => x.m), held, ...(channel?.prefilter ? { prefilter: "看过，要看" } : {}) };
+  return { messages: left.map((x) => x.m), held, ...(batch.length ? { prefilter: "看过，要看" } : {}) };
 }
 
 const DRAFT_WAITS_MS = 24 * 3600_000;
