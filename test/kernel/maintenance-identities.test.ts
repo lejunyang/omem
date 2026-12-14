@@ -121,6 +121,8 @@ it("记忆复核只带入队和开工时都可读的关联空间，撤权后不�
   const src = doc("before", "规则.md", "原文需要复核");
   const m = memory(personal, src);
   markReviewed(app, m.id, "keep", "有来源", { agentProfile: "test" });
+  // Only a change checked after the review sends the memory back (a strict comparison of millisecond stamps).
+  await new Promise(resolve => setTimeout(resolve, 5));
   doc("before", "规则.md", "修订后的原文");
   const [job] = scheduleMemoryReview(app);
   expect(job.input.cited).toContain(m.id);

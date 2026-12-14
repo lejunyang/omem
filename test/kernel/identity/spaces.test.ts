@@ -3,7 +3,7 @@ import { createReadStream, mkdtempSync, mkdirSync, realpathSync, rmSync, symlink
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, afterEach, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { repositoryUrl } from "../../../src/kernel/base/repositories.ts";
 import { getSpace, listSpaces } from "../../../src/core/spaces.ts";
@@ -12,6 +12,10 @@ import { importText, syncDirectorySpace } from "../../../src/context/sources/imp
 import { testApp } from "../../helpers.ts";
 import { pageContext, writePage } from "../../../src/context/wiki/store.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
+
+// The file is synchronous database work start to finish: without a turn of the event loop between cases the
+// worker cannot send or receive its reports, and after a minute vitest counts that as an error.
+afterEach(() => new Promise<void>(resolve => setImmediate(resolve)));
 
 const app = testApp();
 const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };

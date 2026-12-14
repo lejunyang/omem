@@ -1,4 +1,5 @@
 import { registerAssistantChannel, registerChatWatch, registerChatModelCard } from "../../../../loops/chat/channel-points.ts";
+import { one } from "../../../../core/db.ts";
 import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import { larkBotInfo } from "../messages/lark-send.ts";
 import { checkLarkApp, saveLarkSecret, registerLarkBot } from "../lark-setup.ts";
@@ -19,7 +20,8 @@ registerAssistantChannel("lark", {
   registerBot: options => registerLarkBot(options),
 });
 
-registerChatWatch("lark", { channel: "lark", watch: watchChat, unwatch: unwatchChat });
+registerChatWatch("lark", { channel: "lark", watch: watchChat, unwatch: unwatchChat,
+  topicGroup: (app, chatId) => !!one(app.db, "select 1 from lark_cursors where chat_id = ? and chat_mode = 'topic'", chatId) });
 registerChatModelCard("lark", { channel: "lark", modelCard });
 
 // Backend, model and effort can be changed repeatedly, repainting this same card each time.
