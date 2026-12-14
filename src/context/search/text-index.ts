@@ -7,6 +7,8 @@ import { readProcess, SearchTimeout } from "./read-process.ts";
 import { searchStage } from "./trace.ts";
 
 export type TextKind = "chunk" | "page" | "memory" | "requirement";
+/** An original a search may read through a share entry (sources/shared/search.ts); set by search() only. */
+export type EntrySource = { originalId: string; entryId: string };
 export type TextRecord = { id: string; spaceId: string; titleTerms: string[]; bodyTerms: string[] };
 /** Structured filters only; callers keep their existing post-candidate permission checks. */
 export type TextVisibility = {
@@ -18,6 +20,8 @@ export type TextVisibility = {
   excludeIds?: string[];
   ignoreRunId?: string;
   asOf?: string;
+  /** Chunks only: originals readable through a share entry, searched besides `spaces` (none of the rest of their space). */
+  entrySources?: EntrySource[];
 };
 export type TextQuery = { terms: string[]; spaces?: string[]; limit: number; visibility?: TextVisibility; weights?: [number, number] };
 export type TextData = {
