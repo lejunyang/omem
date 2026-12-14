@@ -24,6 +24,8 @@ import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { can, requirePerm } from "../../kernel/identity/permissions.ts";
 import { refsVisible } from "../sources/findings.ts";
+import { entryCite } from "../sources/shared/cites.ts";
+import { entryExcerpt, entryLines, quoted } from "./entry-lines.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { prepareWikiReading, wikiWriter } from "./reader.ts";
@@ -156,15 +158,19 @@ export function citedExcerpts(app: App, body: string, userId: string, readSpaces
   const visible = new Map<string, boolean>();
   for (const c of extractCites(body)) {
     const key = `${c.ref}#${c.lineStart}-${c.lineEnd}`;
-    if (seen.has(key) || !refsVisible(app, userId, [`src:${c.ref}`], readSpaces, visible)) continue;
+    if (seen.has(key)) continue;
+    // A share entry: its original's lines, only through the entry.
+    const e = entryCite(app, c.ref);
+    const entry = e ? entryExcerpt(app, e, c, userId, readSpaces) : undefined;
+    if (entry === null || (entry === undefined && !refsVisible(app, userId, [`src:${c.ref}`], readSpaces, visible))) continue;
     seen.add(key);
-    const s = one<{ id: string; title: string; text: string }>(app.db, "select id, title, text from sources where id = ? and deleted_at is null", c.ref);
-    if (!s) continue;
-    const lines = s.text.split("\n");
-    const a = Math.max(1, c.lineStart ?? 1);
-    const b = Math.min(lines.length, c.lineEnd ?? (c.lineStart ? c.lineStart : Math.min(lines.length, 40)));
-    const quote = lines.slice(a - 1, b).map((l, i) => `${a + i}: ${truncate(l, 300)}`).join("\n");
-    const part = `### src:${s.id}#L${a}-L${b}（${s.title}）\n${quote}`;
+    let part = entry;
+    if (part === undefined) {
+      const s = one<{ id: string; title: string; text: string }>(app.db, "select id, title, text from sources where id = ? and deleted_at is null", c.ref);
+      if (!s) continue;
+      const { a, b, quote } = quoted(s.text, c);
+      part = `### src:${s.id}#L${a}-L${b}（${s.title}）\n${quote}`;
+    }
     if (used + part.length > budget) {
       parts.push(`（还有引用没有列出，用 read_source 读）`);
       break;
@@ -290,6 +296,7 @@ export async function writeAndVerify(ctx: RunContext) {
   const cited = exists ? all<{ source_id: string }>(app.db, "select distinct c.source_id from page_cites c join pages p on p.id = c.page_id where p.space_id = ? and p.slug = ?", spaceId, brief.slug).map((r) => r.source_id) : [];
   const { chatBrief, sourceIdsIn } = await import("../sources/intake/chat-brief.ts");
   const chats = chatBrief(app, [...sourceIdsIn(...(brief.entry_points ?? []), instructions), ...cited], { userId, scope: readSpaces });
+  const entryRefs = entryLines(app, spaceId, exists ? brief.slug : null, [...(brief.entry_points ?? []), instructions], userId, readSpaces);
   const task = [
     `页面：${brief.slug}「${brief.title}」（类型：${brief.kind}）`,
     kindBrief(spaceId, brief.kind),
@@ -302,6 +309,7 @@ export async function writeAndVerify(ctx: RunContext) {
     same.length && !brief.overlap ? `相关空间已有标题相近的页面：${same.map((p) => `[[${p.space}:${p.slug}|${p.title}]]`).join("、")}：先读，同一件事就链接过去，只写本空间特有的。` : "",
     instructions ? `本人的补充要求：${instructions}` : "",
     chats,
+    entryRefs,
     pageQuestions.length ? `这页挂着的未决问题（不在页面里）：先自己查（代码、材料；标着“上次查过”的重点看那之后新进来或改过的材料），查清了就写进页面并用 settle_wiki_question 标成 resolved；材料里查不到的标成 needs-owner，给出 importance，note 写查过哪里、该问谁（它留在这页上，以后有人用到时再确认，不会为它去问本人）；已有回答的照回答写：\n${questionsText(pageQuestions)}` : "",
     verify ? "提交后页面先作为草稿，由核对角色逐条对照材料和代码核对；核对提出的问题会交回给你改，改完才发布。" : "",
     "其他已有/计划中的页面（需要时链接它们，不要重复讲）：\n" +
