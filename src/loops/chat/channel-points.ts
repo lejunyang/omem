@@ -16,6 +16,8 @@ export type ChatWatch = {
   channel: string;
   watch(app: App, chatId: string, options: { spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: "none" | "draft" | "auto" }): Promise<unknown>;
   unwatch(app: App, chatId: string): Promise<number>;
+  /** A group where every message is its own topic, so how replies are placed is not a setting. */
+  topicGroup?(app: App, chatId: string): boolean;
 };
 export type ChatModelCard = {
   channel: string;
