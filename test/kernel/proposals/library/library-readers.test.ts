@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { testApp } from "../../../helpers.ts";
@@ -98,6 +98,35 @@ describe("全库空间经设置接口指定", async () => {
     expect(setSpaceParent(app, "library-repo", null).parentId).toBeNull();
     expect((await put(null)).statusCode).toBe(200);
     expect(setSpaceParent(app, "library-repo", "library").parentId).toBe("library");
+  });
+
+  it("在全库空间里添加仓库先被拒绝，不留空间和目录；换掉全库后同名照常能建", async () => {
+    // The previous case left a repository under "library"; a fresh team space without one.
+    createSpace(app, { id: "shop", name: "示例商城运营" });
+    mkdirSync(join(home, "shop-web"), { recursive: true });
+    expect((await put("shop")).statusCode).toBe(200);
+    const add = (payload: Record<string, unknown>) => server.inject({ method: "POST", url: "/api/spaces", payload });
+
+    // The space page's 添加仓库: a local directory, and a new empty repository.
+    const local = await add({ id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: join(home, "shop-web"), parent: "shop" });
+    expect(local.statusCode).toBe(400);
+    expect(local.body).toMatch(/全库对应的共享空间/);
+    const created = await add({ id: "shop-app", name: "示例商城小程序", init: true, parent: "shop" });
+    expect(created.statusCode).toBe(400);
+    expect(findSpace(app, "shop-web")).toBeNull();
+    expect(findSpace(app, "shop-app")).toBeNull();
+    expect(existsSync(join(home, "repos", "shop-app"))).toBe(false);
+    expect(() => createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: join(home, "shop-web"), parentId: "shop" })).toThrow(/全库对应的共享空间/);
+    expect(findSpace(app, "shop-web")).toBeNull();
+
+    expect((await put("mall")).statusCode).toBe(200);
+    const again = await add({ id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: join(home, "shop-web"), parent: "shop" });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(findSpace(app, "shop-web")!.parentId).toBe("shop");
+    const init = await add({ id: "shop-app", name: "示例商城小程序", init: true, parent: "shop" });
+    expect(init.statusCode, init.body).toBe(200);
+    expect(findSpace(app, "shop-app")!.parentId).toBe("shop");
+    expect((await put(null)).statusCode).toBe(200);
   });
 
   it("只有 settings.manage、没有成员设置权的人能指定全库，但改其他成员设置仍 403", async () => {
