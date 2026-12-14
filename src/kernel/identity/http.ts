@@ -18,7 +18,7 @@ import { connectionsOf, connectWithCredentials, disconnect, scopesToKeep, setCha
 import { docCaptureOf, setDocCapture } from "../../adapters/channels/lark/docs/lark-doc-filter.ts";
 import { appView, setAppConfig } from "./login/apps.ts";
 import { listWatches, removeWatch, syncWatches } from "../modules/plugins/catalog/platforms.ts";
-import { featuresOf, scopesFor } from "./features.ts";
+import { featuresOf, scopesFor, type Feature } from "./features.ts";
 import { previewSibling, sameOrigin, trustedLocal } from "../http/origin.ts";
 import { approveUser, beginLogin, captureChoice, completeLogin, consumeLoginLink, pendingCapture, createLoginLink, larkAppLogin, createInvite, hasPrimary, listInvites, peekLoginLink, revokeInvite, safeReturn, validInvite } from "./login/login.ts";
 import { knownBearer } from "./login/authenticators.ts";
@@ -94,10 +94,26 @@ const providerView = (app: App, id: string) => {
   const p = loginProvider(id);
   return p ? { id: p.id, label: p.label, unavailable: p.unavailable(app) } : null;
 };
+type Lacks = (f: Feature) => string[];
+/**
+ * The scopes each feature cannot run without that the provider's app has not enabled (Feishu: the app's
+ * enabled scopes, cached for minutes): the page shows such a feature as not available instead of letting
+ * the authorization fail. Nothing is marked when the app's scopes cannot be read in a few seconds.
+ */
+async function appLacks(app: App, id: string): Promise<Lacks> {
+  const p = loginProvider(id);
+  const late = new Promise<null>((r) => setTimeout(() => r(null), 3000).unref());
+  const enabled = p?.grantedScopes ? await Promise.race([p.grantedScopes(app).catch(() => null), late]) : null;
+  return (f) => (enabled ? (f.requiredScopes ?? f.scopes).filter((s) => s !== "offline_access" && !enabled.has(s)) : []);
+}
+const featureView = (f: Feature, lacks?: Lacks) => {
+  const lacking = lacks?.(f) ?? [];
+  return { id: f.id, label: f.label, description: f.description, ...(lacking.length ? { lacking } : {}) };
+};
 /** A provider on the login page, with what can be turned on in the same authorization (background access comes with any). */
-const loginView = (app: App, id: string) => {
+const loginView = (app: App, id: string, lacks?: Lacks) => {
   const p = providerView(app, id);
-  return p ? { ...p, features: featuresOf(id).filter((f) => f.id !== "offline").map((f) => ({ id: f.id, label: f.label, description: f.description })) } : null;
+  return p ? { ...p, features: featuresOf(id).filter((f) => f.id !== "offline").map((f) => featureView(f, lacks)) } : null;
 };
 const identityView = (i: ReturnType<typeof identitiesOf>[number]) => ({
   channel: i.channel,
@@ -186,8 +202,11 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
   server.get("/api/auth/session", async (req) => {
     const a = resolveAuth(app, req);
     const u = a ? findUser(app, a.userId) : null;
-    const { invite } = parse(z.object({ invite: z.string().max(80).optional() }), req.query);
+    // `lacking`: the login page asks which features the app cannot offer (a read of the app's scopes, so not on every page load).
+    const { invite, lacking } = parse(z.object({ invite: z.string().max(80).optional(), lacking: z.string().max(4).optional() }), req.query);
     const inv = invite ? validInvite(app, invite) : null;
+    const ids = [...new Set([...(app.config.auth.primary ? [app.config.auth.primary] : []), ...enabledProviders(app)])];
+    const lacks = lacking ? new Map(await Promise.all(ids.map(async (id) => [id, await appLacks(app, id)] as const))) : null;
     return {
       user: u && !u.disabledAt ? userView(app, u.id) : null,
       via: u ? a!.via : null,
@@ -196,8 +215,8 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       larkApp: app.config.lark.webApp && app.config.lark.appId ? app.config.lark.appId : null,
       login: {
         enabled: app.config.auth.enabled,
-        primary: app.config.auth.primary ? loginView(app, app.config.auth.primary) : null,
-        providers: enabledProviders(app).map((id) => loginView(app, id)).filter((p) => !!p),
+        primary: app.config.auth.primary ? loginView(app, app.config.auth.primary, lacks?.get(app.config.auth.primary)) : null,
+        providers: enabledProviders(app).map((id) => loginView(app, id, lacks?.get(id))).filter((p) => !!p),
         invite: invite ? (inv ? { note: inv.note, allowAny: inv.allowAny } : { invalid: true }) : null,
       },
     };
@@ -343,15 +362,17 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     };
   });
   // Connected platforms (src/kernel/identity/connections/connections.ts): what is on, whether it works in the background; disconnecting.
-  server.get("/api/auth/connections", async (req) => ({
+  server.get("/api/auth/connections", async (req) => {
+    const offered = offeredConnectors(app).map((id) => loginProvider(id)!).filter((p) => p.credentials || featuresOf(p.id).length);
+    // What the app cannot offer is marked on `available` (the page shows it only for features not granted yet).
+    const lacks = new Map(await Promise.all(offered.filter((p) => p.grantedScopes).map(async (p) => [p.id, await appLacks(app, p.id)] as const)));
+    return {
     connections: connectionsOf(app, who(req)),
     // Every provider with something to turn on, logging in with it or not (a plugin's may be for connecting only).
     // The platforms offered here (Feishu, the login ones, those the owner turned on): each with what can be
     // turned on, or for a key connection the fields to fill in.
-    available: offeredConnectors(app)
-      .map((id) => loginProvider(id)!)
-      .filter((p) => p.credentials || featuresOf(p.id).length)
-      .map((p) => ({ ...providerView(app, p.id)!, group: p.group ?? "", docs: p.docs ?? "", identity: canLogIn(p), credentials: p.credentials?.fields.map((f) => ({ key: f.key, label: f.label, secret: !!f.secret, optional: !!f.optional, hint: f.hint ?? "" })) ?? null, features: featuresOf(p.id).map((f) => ({ id: f.id, label: f.label, description: f.description })) })),
+    available: offered
+      .map((p) => ({ ...providerView(app, p.id)!, group: p.group ?? "", docs: p.docs ?? "", identity: canLogIn(p), credentials: p.credentials?.fields.map((f) => ({ key: f.key, label: f.label, secret: !!f.secret, optional: !!f.optional, hint: f.hint ?? "" })) ?? null, features: featuresOf(p.id).map((f) => featureView(f, lacks.get(p.id))) })),
     may: can(app, who(req), "connector.use"),
     ...(await (async () => {
       // Sharing a connection with members (auth/connection-sharing.ts): whom it can go to, and what others share with them.
@@ -359,7 +380,8 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       const mine = connectionsOf(app, who(req));
       return { shareWith: mine.some((c) => c.sharing) ? shareCandidates(app, who(req)) : [], sharedWithMe: sharedWithMe(app, who(req)) };
     })()),
-  }));
+    };
+  });
   // Connect a platform by filling in a key (an API key, a user name and password).
   server.post("/api/auth/connections/:provider/credentials", async (req) => {
     const { provider } = req.params as { provider: string };

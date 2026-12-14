@@ -126,10 +126,13 @@ export async function doubaoAccessToken(home: string, app: DoubaoApp, signal?: A
  */
 export async function authorizeDoubao(home: string, app: DoubaoApp, onCode: (url: string, userCode: string, expiresIn: number) => void, signal?: AbortSignal): Promise<DoubaoToken> {
   const basic = "Basic " + Buffer.from(`${app.appId}:${app.secret}`).toString("base64");
+  // Feishu refuses the whole authorization over one scope the app lacks: ask for what it has when a turn runs with that.
+  const { granted } = await checkDoubaoApp(home, app);
+  const asked = REQUIRED.every((s) => granted.includes(s)) ? DOUBAO_SCOPES.filter((s) => granted.includes(s)) : DOUBAO_SCOPES;
   const r = await fetchImpl(`${ACCOUNTS}/oauth/v1/device_authorization`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", authorization: basic },
-    body: new URLSearchParams({ client_id: app.appId, scope: [...DOUBAO_SCOPES, "offline_access"].join(" ") }),
+    body: new URLSearchParams({ client_id: app.appId, scope: [...asked, "offline_access"].join(" ") }),
     signal: AbortSignal.timeout(20_000),
   });
   const d = (await r.json()) as { device_code?: string; user_code?: string; verification_uri_complete?: string; verification_uri?: string; expires_in?: number; interval?: number; error?: string; error_description?: string };
@@ -197,7 +200,7 @@ export async function checkDoubaoApp(home: string, app: DoubaoApp): Promise<Doub
       if (token) {
         if (!saved.scope?.split(/\s+/).includes("doubao:session:list")) {
           out.authorized = true;
-          out.error = "重新授权豆包可读取会话列表、模型和项目；现有授权仍可运行";
+          if (out.granted.includes("doubao:session:list")) out.error = "重新授权豆包可读取会话列表、模型和项目；现有授权仍可运行";
           return out;
         }
         const r = await fetchImpl(`${DOUBAO_BASE}/v1/sessions?page_size=1`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });

@@ -11,7 +11,10 @@ import { promptDialog } from "../../../lib/dialog";
  * and the two states between logging in and using omem — waiting for approval, and an account that
  * has to bind the primary provider first. Shown without the app frame.
  */
-type Provider = { id: string; label: string; unavailable: string | null; features?: { id: string; label: string; description: string }[] };
+// `lacking`: what the platform app has not enabled for this feature (the owner has to); it cannot be ticked.
+type Feat = { id: string; label: string; description: string; lacking?: string[] };
+type Provider = { id: string; label: string; unavailable: string | null; features?: Feat[] };
+const lackNote = (f: Feat) => `omem 的应用还没开通这项要用的权限（${f.lacking!.join("、")}），请 omem 的主人开通后再勾`;
 type Session = {
   user: { id: string; name: string; status: "active" | "pending"; avatar: string | null } | null;
   via: string | null;
@@ -95,9 +98,9 @@ async function useToken() {
 }
 onMounted(async () => {
   try {
-    s.value = await get<Session>(`/api/auth/session${invite.value ? `?invite=${encodeURIComponent(invite.value)}` : ""}`);
+    s.value = await get<Session>(`/api/auth/session?lacking=1${invite.value ? `&invite=${encodeURIComponent(invite.value)}` : ""}`);
     for (const p of [...s.value.login.providers, ...(s.value.login.primary ? [s.value.login.primary] : [])]) {
-      const known = new Set((p.features ?? []).map((f) => f.id));
+      const known = new Set((p.features ?? []).filter((f) => !f.lacking).map((f) => f.id));
       picked.value[p.id] ??= p.id === askedProvider.value ? askedFeatures.value.filter((f) => known.has(f)) : [];
     }
     if (asking.value && s.value.user?.status === "active" && !picked.value[askedProvider.value]) {
@@ -105,7 +108,7 @@ onMounted(async () => {
       const p = c?.available.find((x) => x.id === askedProvider.value) ?? null;
       if (p) {
         connectable.value = p;
-        const known = new Set((p.features ?? []).map((f) => f.id));
+        const known = new Set((p.features ?? []).filter((f) => !f.lacking).map((f) => f.id));
         picked.value[p.id] = askedFeatures.value.filter((f) => known.has(f));
       }
     }
@@ -153,8 +156,8 @@ onMounted(async () => {
         <h2>给 omem 授权{{ askedProviderOf(s)!.label }}</h2>
         <p class="muted">{{ s.user.name }}，助手刚才要以你的身份用{{ askedProviderOf(s)!.label }}，缺少下面勾选的功能。在{{ askedProviderOf(s)!.label }}里确认后，它会接着做刚才的事。</p>
         <div class="stack tight features">
-          <UiCheckbox v-for="f in askedProviderOf(s)!.features ?? []" :key="f.id" v-model="picked[askedProvider]" :value="f.id" size="sm">
-            <span class="feat"><span>{{ f.label }}</span><span class="muted small">{{ f.description }}</span></span>
+          <UiCheckbox v-for="f in askedProviderOf(s)!.features ?? []" :key="f.id" v-model="picked[askedProvider]" :value="f.id" size="sm" :disabled="!!f.lacking">
+            <span class="feat"><span>{{ f.label }}</span><span class="muted small">{{ f.description }}</span><span v-if="f.lacking" class="warn-text small">{{ lackNote(f) }}</span></span>
           </UiCheckbox>
         </div>
         <div v-if="capturesFor(askedProviderOf(s)!).length" class="stack tight features save">
@@ -198,8 +201,8 @@ onMounted(async () => {
           <strong class="small">登录时一并授权{{ p.label }}的功能（可选）</strong>
           <p class="muted small">还可以勾选下面的功能，在{{ p.label }}授权页一起确认，之后也能在账号页打开或关掉。</p>
           <div class="stack tight features">
-            <UiCheckbox v-for="f in p.features" :key="f.id" v-model="picked[p.id]" :value="f.id" size="sm">
-              <span class="feat"><span>{{ f.label }}</span><span class="muted small">{{ f.description }}</span></span>
+            <UiCheckbox v-for="f in p.features" :key="f.id" v-model="picked[p.id]" :value="f.id" size="sm" :disabled="!!f.lacking">
+              <span class="feat"><span>{{ f.label }}</span><span class="muted small">{{ f.description }}</span><span v-if="f.lacking" class="warn-text small">{{ lackNote(f) }}</span></span>
             </UiCheckbox>
           </div>
           <div v-if="capturesFor(p).length" class="stack tight features save">

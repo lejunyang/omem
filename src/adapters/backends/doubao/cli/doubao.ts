@@ -31,7 +31,7 @@ export function doubaoCommands(program: Command, open: () => App) {
       if (!target) return console.log(o.app ? `omem 没有应用 ${o.app} 的 App Secret` : "omem 还没有绑定带 App Secret 的飞书应用：omem setup → 渠道 → 飞书机器人");
       const before = await checkDoubaoApp(app.home, target);
       if (before.missing.length) console.log(`提醒：应用 ${target.name ?? target.appId} 在开发者后台还没开通 ${before.missing.join("、")}，授权后也可能用不了`);
-      else if (before.optional.length) console.log(`提醒：应用 ${target.name ?? target.appId} 还没开通 ${before.optional.join("、")}，选模型、项目或读会话列表会用不了`);
+      else if (before.optional.length) console.log(`提醒：应用 ${target.name ?? target.appId} 还没开通 ${before.optional.join("、")}，这次授权不申请它们，选模型、项目或读会话列表会用不了`);
       if (before.applyLink) console.log(`在开发者后台一次申请：${before.applyLink}（开通并发布新版本后再授权）`);
       await authorizeDoubao(app.home, target, (url, code) => console.log(`在飞书里打开并确认（授权码 ${code}）：\n${url}`));
       const after = await checkDoubaoApp(app.home, target);

@@ -557,6 +557,19 @@ describe("connections", async () => {
     const refused = decodeURIComponent(new URL((await remote("/api/auth/lark/start?features=doubao")).headers.get("location")!).hash);
     expect(refused).toContain("“豆包云端 AI”要用的权限（doubao:session:write）");
     expect(refused).toContain("也可以先不勾它登录");
+    // The login page (asking for it) and the account page mark the feature as not available, with what is missing.
+    const lark = (await (await remote("/api/auth/session?lacking=1")).json()).login.providers.find((p: { id: string }) => p.id === "lark");
+    const doubao = lark.features.find((f: { id: string }) => f.id === "doubao");
+    expect(doubao.lacking).toEqual(["doubao:session:write"]);
+    expect(lark.features.find((f: { id: string }) => f.id === "calendar").lacking).toEqual(expect.arrayContaining(["calendar:calendar:read"]));
+    const plain = (await (await remote("/api/auth/session")).json()).login.providers.find((p: { id: string }) => p.id === "lark");
+    expect(plain.features.some((f: { lacking?: string[] }) => f.lacking)).toBe(false);
+    const start = await remote("/api/auth/lark/start");
+    const cb = await remote(`/api/auth/lark/callback?code=c&state=${new URL(start.headers.get("location")!).searchParams.get("state")}`);
+    const cookie = /omem_sid=([^;]+)/.exec(cb.headers.get("set-cookie") ?? "")![1];
+    const list = await (await remote("/api/auth/connections", { cookie: `omem_sid=${cookie}` })).json();
+    const available = list.available.find((p: { id: string }) => p.id === "lark");
+    expect(available.features.find((f: { id: string }) => f.id === "doubao").lacking).toEqual(["doubao:session:write"]);
   });
 
   it("does not offer scopes the Feishu app has not enabled or bundles containing them", async () => {

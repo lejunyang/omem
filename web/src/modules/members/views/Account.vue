@@ -88,7 +88,7 @@ const notice = computed(() =>
   typeof route.query.error === "string" ? { kind: "err", text: route.query.error } : typeof route.query.connected === "string" ? { kind: "ok", text: "已连接，新授权的权限已生效" } : typeof route.query.bound === "string" ? { kind: "ok", text: "已绑定" } : null,
 );
 // Connected platforms (src/kernel/identity/connections/connections.ts): features turned on one at a time (an incremental authorization each).
-type Feature = { id: string; label: string; description: string; on?: boolean; paused?: boolean };
+type Feature = { id: string; label: string; description: string; on?: boolean; paused?: boolean; lacking?: string[] };
 type ShareScope = "self" | "members" | "all";
 type Conn = { id: string; provider: string; label: string; accountName: string; status: "active" | "expired" | "error"; scopes: string[]; features: Feature[]; background: boolean; lastError: string | null; updatedAt: string; capture?: { group: boolean; p2p: boolean; docs: boolean }; sharing?: { scope: ShareScope; members: string[] } };
 type KeyField = { key: string; label: string; secret: boolean; optional: boolean; hint: string };
@@ -197,7 +197,9 @@ function connect(provider: string, features: string[], scopes = "") {
   location.href = `/api/auth/${provider}/start?${q}`;
 }
 /** A platform's features that are not granted yet, and the ones of them ticked to authorize together. */
-const pendingOf = (p: Available) => (connOf(p.id)?.features ?? p.features).filter((f) => !f.on).map((f) => f.id);
+// What the platform app has not enabled for a feature (marked on `available`): it cannot be authorized until the owner enables it.
+const lackingOf = (p: Available, id: string) => p.features.find((f) => f.id === id)?.lacking ?? null;
+const pendingOf = (p: Available) => (connOf(p.id)?.features ?? p.features).filter((f) => !f.on && !lackingOf(p, f.id)).map((f) => f.id);
 const chosenOf = (p: Available) => (picked.value[p.id] ?? []).filter((id) => pendingOf(p).includes(id));
 function pickAll(p: Available) {
   const all = pendingOf(p);
@@ -437,6 +439,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             <div class="stack tight">
               <span>{{ f.label }}</span>
               <span class="muted small">{{ f.description }}</span>
+              <span v-if="!f.on && lackingOf(p, f.id)" class="warn-text small">omem 的应用还没开通这项要用的权限（{{ lackingOf(p, f.id)!.join("、") }}），请 omem 的主人开通</span>
             </div>
             <span class="spacer" />
             <template v-if="f.on && f.id !== 'offline'">
@@ -444,6 +447,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
               <UiCheckbox :model-value="!f.paused" switch size="sm" :aria-label="`omem 使用${f.label}`" @change="(v) => useFeature(p.id, f, v)" />
             </template>
             <span v-else-if="f.on" class="badge accent">已打开</span>
+            <span v-else-if="lackingOf(p, f.id)" class="badge">暂不可用</span>
             <UiCheckbox v-else v-model="picked[p.id]" :value="f.id" size="sm" :disabled="!conns?.may || !!p.unavailable" :aria-label="f.label" />
           </div>
           <!-- What is not granted yet is ticked and authorized in one go, connected or not: one trip to the platform. -->
