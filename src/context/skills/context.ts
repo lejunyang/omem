@@ -6,7 +6,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
   switchable: true,
   scopes: ["personal", "space", "library"],
   storage: {
-    tables: ["profile_proposals", "kv"],
+    tables: ["profile_proposals"],
     files: ["library/_skills/**", "library/_users/<user>/skills/**", "library/skill-groups.json"],
   },
   read: {
