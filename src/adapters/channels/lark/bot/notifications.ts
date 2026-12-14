@@ -1,6 +1,6 @@
 import { replyAnchor } from "../../../../kernel/agent/host/home.ts";
 import { isMentionRun, mentionOf } from "../../../../loops/mentions/mentions.ts";
-import { cardImages, notificationCard } from "../../../../context/items/item-notification.ts";
+import { cardImages, notificationCard } from "../cards/notification-cards.ts";
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
@@ -116,7 +116,7 @@ export function larkNotificationOutlet(app: App) {
       }
     }
     // 有人找你: its card opens the message itself; where that message sits in its chat is read now if it was not kept.
-    if (n.runId && !n.entityId && !n.digest) await (await import("../../../../loops/mentions/mention-card.ts")).prepareMentionOrigin(app, n.runId);
+    if (n.runId && !n.entityId && !n.digest) await (await import("../cards/notification-cards.ts")).prepareMentionOrigin(app, n.runId);
     // A handling's reminder with the reply it drafted: one card, the reminder on top and the draft to send under it.
     if (n.replyDraft && n.runId) {
       const m = mentionOf(app, n.runId);

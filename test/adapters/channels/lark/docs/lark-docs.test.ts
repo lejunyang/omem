@@ -5,7 +5,7 @@ import { asLarkUser } from "../../../../../src/adapters/channels/lark/auth/lark-
 import { scopesFor } from "../../../../../src/kernel/identity/features.ts";
 import { deleteConnection, storeConnection } from "../../../../../src/kernel/identity/vault.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
-import { notificationCard } from "../../../../../src/context/items/item-notification.ts";
+import { notificationCard } from "../../../../../src/adapters/channels/lark/cards/notification-cards.ts";
 import { checkLarkDocs, continueRefresh, csvToTable, docDue, ignoreMissingDocs, importLarkDocument, missingDocs, refreshLarkDocs, retryMissingDocs, startRefresh } from "../../../../../src/adapters/channels/lark/docs/lark-docs.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import { listNotifications } from "../../../../../src/kernel/asks/notify.ts";
