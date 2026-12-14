@@ -13,8 +13,8 @@ const schedules: LearnSchedule[] = [{
 
 export const data: Partial<ModuleManifest> = {
   runKinds: {
-    tutor: async ctx => (await import("../jobs/cards.ts")).tutor(ctx),
-    "learn-feed": async ctx => (await import("../jobs/cards.ts")).feedGoal(ctx),
+    tutor: ctx => bound.tutor!(ctx),
+    "learn-feed": ctx => bound.feedGoal!(ctx),
   },
   schedules,
   pull: {

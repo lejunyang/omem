@@ -1,4 +1,5 @@
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
+import { bound } from "./bound.ts";
 
 export const http: Partial<ModuleManifest> = {
   routes: {
@@ -17,8 +18,8 @@ export const http: Partial<ModuleManifest> = {
       "POST /api/learn/goals": "owner",
       "POST /api/learn/generate": "owner",
     },
-    async register(server, app) {
-      (await import("../http/cards.ts")).registerLearningRoutes(server, app);
+    register(server, app) {
+      bound.registerLearningRoutes!(server, app);
     },
   },
 };
