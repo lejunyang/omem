@@ -1,4 +1,4 @@
-import { followStudy, isStudy, cancelTrials, isTrials, isFixes, cancelFixReruns, pushSummary } from "./studies.ts";
+import { ledgerOf, requireLedger, stageDriver } from "../ports/ledger-ports.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { finishStage } from "../plugins/gates.ts";
 import { itemAccess } from "../../../context/items/access.ts";
@@ -101,7 +101,7 @@ export function startRound(app: App, itemId: string, by: FlowActor, at = new Dat
 /** The owner hands a running study to a follow-up: also after "不用跟进", and with the auto switch off. */
 export function followStudyNow(app: App, itemId: string, userId: string) {
   return serial(app, itemId, async () => {
-    followStudy(app, itemId, userId);
+    requireLedger().followNow(app, itemId, userId);
     return flowView(app, itemId);
   });
 }
@@ -254,10 +254,11 @@ export async function actionNow(app: App, itemId: string, stageId: string, actio
     s = { ...s, control: { ...finishUsage(app, s, new Date()), grantedGate: undefined, runId: undefined, question: "gate", confirmed: undefined, reported: false } };
   }
   resetStreak(app, itemId);
-  if (isTrials(d) && ["done", "skip"].includes(action)) await cancelTrials(app, itemId);
+  // A driven stage the owner settles stops what its module runs for it (before its card is withdrawn: they touch different rows).
+  if (["done", "skip"].includes(action)) await stageDriver(d)?.cancel(app, itemId);
   withdraw(app, s);
-  if (isFixes(d) && ["skip", "done"].includes(action)) await cancelFixReruns(app, itemId);
-  if (isStudy(f) && (isFixes(d) || d.tools?.includes("record_finding")) && (["done", "skip"].includes(action) || action === "confirm" && s.control.question === "done")) note = [note || "本人确认完成", pushSummary(app, f)].filter(Boolean).join("\n");
+  const kept = ledgerOf(f);
+  if (kept?.wrapsUp(d) && (["done", "skip"].includes(action) || action === "confirm" && s.control.question === "done")) note = [note || "本人确认完成", kept.roundSummary(app, f)].filter(Boolean).join("\n");
   if (action === "done" || action === "skip" || action === "confirm" && s.control.question === "done") {
     s = { ...s, control: finishUsage(app, s, new Date()) };
     if (s.control.runId) await stopStageRun(app, s.itemId, s.control.runId);

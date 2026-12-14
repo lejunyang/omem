@@ -1,5 +1,4 @@
-import { autoFollowFor } from "../../supervise/auto-follow.ts";
-import { askStudyNextRound, followStudyRound, continuing, idleRounds, isStudy, cancelTrials, isTrials, tickTrials, isFixes, tickFixes, cancelFixReruns, pushSummary } from "./studies.ts";
+import { drivenStage, ledger, ledgerOf, requireDriver, stageDriver, stageDrivers, wrapsUp } from "../ports/ledger-ports.ts";
 import { finishStage } from "../plugins/gates.ts";
 import { pollFlowSignal } from "../plugins/signals.ts";
 import type { App } from "../../../core/app.ts";
@@ -35,9 +34,10 @@ export const loadItemListeners = () => import("../../intake/listen-items.ts");
 function closeRound(app: App, f: ItemFlow, at: Date) {
   if (f.roundClosedAt) return;
   const ended = at.toISOString();
-  const idle = idleRounds(app, f.itemId, true, ended);
+  const kept = ledgerOf(f);
+  const idle = kept?.idleRounds(app, f.itemId, true, ended) ?? 0;
   const pause = idle >= app.config.flows.idleRounds && f.definition.repeat?.every !== "manual";
-  const follow = f.definition.repeat && (pause || f.definition.repeat.every === "manual") && isStudy(f) && autoFollowFor(app, "study", f.itemId);
+  const follow = f.definition.repeat && (pause || f.definition.repeat.every === "manual") && kept?.follower(app, f.itemId);
   atomic(app, () => {
     run(app.db, `insert into item_flow_rounds(item_id,started_at,round,ended_at,stages,updated_at) values(?,?,?,?,?,?)
       on conflict(item_id,started_at,round) do update set ended_at=excluded.ended_at,stages=excluded.stages,updated_at=excluded.updated_at`, f.itemId, f.startedAt, f.round, ended, JSON.stringify(itemStages(app, f.itemId)), now());
@@ -47,7 +47,7 @@ function closeRound(app: App, f: ItemFlow, at: Date) {
     changeStage(app, f.itemId, last.id, s.state, {}, host, `第 ${f.round} 轮已完成${f.definition.repeat?.every === "manual" ? "，等本人开始下一轮" : ""}`);
     // The line above is for the history and the item's timeline; the stage keeps its own conclusion.
     run(app.db, "update item_stages set note=? where item_id=? and stage_id=?", s.note, f.itemId, last.id);
-    if (follow) askStudyNextRound(app, f, follow, idle);
+    if (follow) kept!.askNextRound(app, f, follow, idle);
   });
   if (!follow && pause && f.definition.repeat) notify(app, { userId: getItem(app, f.itemId).userId, title: `连着 ${idle} 轮没有新发现`, body: `「${getItem(app, f.itemId).title}」连着 ${idle} 轮没有新发现，要换方向、暂停还是结束由你定。`, urgency: "later", link: `#/items/${f.itemId}` });
 }
@@ -68,7 +68,7 @@ export function roundNow(app: App, f: ItemFlow, by: FlowActor, at: Date, note = 
     }
     if (by.actor === "host" && noStarts) run(app.db, "update item_flows set auto_streak=auto_streak+1 where item_id=?", f.itemId);
     const next = itemFlow(app, f.itemId)!;
-    followStudyRound(app, next, "start", by.runId, note);
+    ledgerOf(next)?.followRound(app, next, by.runId, note);
     if (by.actor === "host" && next.autoStreak >= app.config.flows.autoAdvance) {
       const d = f.definition.stages[from];
       gate(app, next, d, getStage(app, f.itemId, d.id), "gate", true);
@@ -116,7 +116,7 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
         changeStage(app,itemId,d.id,"blocked",{waitingOn:"owner",control:{...finishUsage(app,s,at),reported:true,budgetExceeded:true}},host,note,[s.control.runId]);
         changed = true; continue;
       }
-      if (!(typeof d.by === "object" && "runner" in d.by) && !isTrials(d) && !isFixes(d) && s.state === "doing" && s.control.runId && d.budget?.minutes !== undefined && !s.control.reported && usedMinutes(app, s, at) >= d.budget.minutes) {
+      if (!(typeof d.by === "object" && "runner" in d.by) && !drivenStage(d) && s.state === "doing" && s.control.runId && d.budget?.minutes !== undefined && !s.control.reported && usedMinutes(app, s, at) >= d.budget.minutes) {
         const control = finishUsage(app, s, at);
         stopStageRun(app, s.itemId, s.control.runId);
         changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner", control: { ...control, reported: true, budgetExceeded: true } }, host, `到了这一段的时间预算（${d.budget.minutes} 分钟）`);
@@ -141,18 +141,19 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
         const rows = itemStages(app, itemId);
         // A stage still asked about after an upstream reopen is not settled yet, even once it got done.
         if (missing(rows)) continue;
-        const previous = d.tools?.includes("propose_directions") ? continuing(app, itemId) : null;
+        const previous = d.tools?.includes("propose_directions") ? ledgerOf(f)?.continuing(app, itemId) : null;
         if (previous) {
-          changeStage(app, itemId, d.id, "skipped", {}, host, `继续「${previous.direction.goal}」：还剩 ${previous.remaining} 个试验`);
+          changeStage(app, itemId, d.id, "skipped", {}, host, `继续「${previous.goal}」：还剩 ${previous.remaining} 个试验`);
           changed = true; continue;
         }
-        if (isTrials(d) && !continuing(app, itemId)) {
-          await finishStage(app, itemId, d.id, "done", { control: { ...s.control, reported: true } }, host, "没有要做的试验");
+        const idle = stageDriver(d)?.idle?.(app, itemId);
+        if (idle) {
+          await finishStage(app, itemId, d.id, "done", { control: { ...s.control, reported: true } }, host, idle);
           changed = true; continue;
         }
         const timing = stageTiming(at, app.config.timezone, d, new Date(f.roundStartedAt));
         if (!timing.ready) { waitStage(app, f, d, s, timing.nextAt!); continue; }
-        if (!isTrials(d) && !isFixes(d) && d.budget?.minutes !== undefined && (s.control.usedMinutes ?? 0) >= d.budget.minutes) {
+        if (!drivenStage(d) && d.budget?.minutes !== undefined && (s.control.usedMinutes ?? 0) >= d.budget.minutes) {
           changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner", control: { ...s.control, budgetExceeded: true } }, host, `到了这一段的时间预算（${d.budget.minutes} 分钟）`); changed = true; continue;
         }
         if (s.state === "stale" && typeof d.by === "object" && "object" in d.by) {
@@ -201,14 +202,10 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
           markProgress(app, itemId, { head: `「${d.name}」等你` });
         }
       }
-      if (isFixes(d)) {
-        try { changed = await tickFixes(app, item, f, d, s, at, stageAI) || changed; }
-        catch (e) { changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner" }, host, `无法改：${(e as Error).message}`); }
-        continue;
-      }
-      if (isTrials(d)) {
-        try { changed = await tickTrials(app, item, f, d, s, at, stageAI) || changed; }
-        catch (e) { changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner" }, host, `无法开始试验：${(e as Error).message}`); }
+      // A stage its module drives goes on there; while that module is off it cannot.
+      if (drivenStage(d)) {
+        try { changed = await requireDriver(d).tick(app, item, f, d, s, at, stageAI) || changed; }
+        catch (e) { changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner" }, host, `${stageDriver(d)?.failed ?? "无法开始"}：${(e as Error).message}`); }
         continue;
       }
       if (typeof d.done === "object" && "signal" in d.done && d.done.signal.includes(":")) void pollFlowSignal(app, f, d, s).catch(err => console.warn("流程信号检查失败", err));
@@ -321,7 +318,7 @@ export type StageReport = { state: "done" | "blocked" | "skip"; evidence?: strin
 export function reportStage(app: App, itemId: string, stageId: string, report: StageReport, by: FlowActor) {
   return serial(app, itemId, async () => {
     const f = running(app, itemId), d = definition(f, stageId);
-    if (d.tools?.includes("propose_directions") || isTrials(d) || isFixes(d)) throw new HttpError(403, "研究方向和试验由专门的工具交结果，不能用 stage_report 绕过本人选择或试验队列");
+    if (d.tools?.includes("propose_directions") || drivenStage(d)) throw new HttpError(403, "研究方向和试验由专门的工具交结果，不能用 stage_report 绕过本人选择或试验队列");
     if (report.choices?.length) report = { ...report, ...checkChoices(report) };
     let s = getStage(app, itemId, stageId);
     const fromReconcile = assertReconcileStage(app, f, s, by, report.evidence ?? []);
@@ -360,7 +357,8 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     }
     if (s.control.budgetExceeded && by.actor !== "owner") throw new HttpError(409, "到了这一段的时间预算，等本人处理");
     if (!report.note.trim()) throw new HttpError(400, "交结果需要说明");
-    if (["done", "skip"].includes(report.state) && isStudy(f) && d.tools?.includes("record_finding")) report = { ...report, note: [report.note, pushSummary(app, f)].filter(Boolean).join("\n") };
+    const kept = ["done", "skip"].includes(report.state) && d.tools?.includes("record_finding") ? ledgerOf(f) : undefined;
+    if (kept) report = { ...report, note: [report.note, kept.roundSummary(app, f)].filter(Boolean).join("\n") };
     if (report.state === "skip" ? s.state === "done" : !["doing", "blocked"].includes(s.state)) throw new HttpError(409, "已完成阶段不能跳过；交结果需要阶段进行中或卡住");
     if (report.state === "skip" && s.state === "skipped") return flowView(app, itemId);
     // An old carrier cannot finish the replacement's attempt.
@@ -403,7 +401,7 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
       const pending = s.control.question === "done" && s.askId && getAsk(app, s.askId).status === "pending";
       const refs = pending ? [...new Set([...s.evidence, ...evidence])] : evidence;
       const parts = { ask: d.by === "owner" || asksPerson ? "这一段是你来做的，助手说已经做完了。是这样吗？" : hisWord ? `${displayName(app, holder!)}说这一段做完了，确认吗？不对就点“还不行”写意见。` : "助手说这一段做完了，确认吗？不对就点“还不行”写意见。", result: report.note, evidence: refs, after: true };
-      const follow = d.confirm === "supervisor" && !asksPerson ? autoFollowFor(app, "study", itemId) : null;
+      const follow = d.confirm === "supervisor" && !asksPerson ? ledger()?.follower(app, itemId) ?? null : null;
       const askId = question(app, f, d, s, "done", parts, ["确认", "还不行"], follow, asksPerson ? holder! : undefined);
       if (pending) await reviseCompletionAsk(app, askId, questionCard(app, f, d, s, "done", parts));
       changeStage(app, itemId, stageId, "doing", { askId, evidence: refs, waitingOn: asksPerson ? s.waitingOn : follow ? "跟进助手" : "owner", assignee: asksPerson ? holder : null, control: { ...s.control, question: "done", reported: true } }, by, report.note, evidence);
@@ -452,8 +450,7 @@ async function enrichReconcileAsk(app: App, s: StageRow, report: StageReport, st
 
 async function end(app: App, id: string, note: string, how: FlowEnd, reconcile?: { runId: string; evidence: string[] }) {
   if (!itemFlow(app, id) || itemFlow(app, id)!.endedAt) return;
-  await cancelFixReruns(app, id);
-  await cancelTrials(app, id);
+  for (const driver of stageDrivers()) await driver.cancel(app, id);
   withdrawReconcileAsks(app, id);
   for (const row of itemStages(app, id)) {
     withdraw(app, row);
@@ -466,7 +463,7 @@ async function end(app: App, id: string, note: string, how: FlowEnd, reconcile?:
   const last = itemStages(app, id).at(-1);
   if (last) {
     const lastDef = itemFlow(app, id)!.definition.stages.find((d) => d.id === last.id);
-    const keepSummary = lastDef && (isFixes(lastDef) || lastDef.tools?.includes("record_finding"));
+    const keepSummary = lastDef && wrapsUp(lastDef);
     changeStage(app, id, last.id, last.state, {}, reconcile ? { actor: "flow-reconcile", runId: reconcile.runId } : host, keepSummary && last.note ? `${last.note}\n${note}` : note, reconcile?.evidence);
     // Stopping or closing is the owner's own doing; only a flow that ran to its end is news.
     if (how === "completed") markProgress(app, id, { head: "流程走完了" });
