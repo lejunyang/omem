@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { prefilterBatch } from "../../../../src/adapters/channels/lark/messages/lark-watch.ts";
 import { run } from "../../../../src/core/db.ts";
-import { createRun, type Run } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, type Run, type RunKind } from "../../../../src/kernel/agent/run/runs.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -20,7 +20,7 @@ it("counts only handled ask batches from local midnight in the same conversation
     vi.setSystemTime(midnight.getTime() + 3_600_000);
     const context = saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: ["oc_project"], knobs: { listen: "all", perDay: 2 } });
     const conversationId = context.conversationId!;
-    function batch(status: Run["status"], options: { kind?: string; lane?: string; time?: number; output?: Record<string, unknown> } = {}) {
+    function batch(status: Run["status"], options: { kind?: RunKind; lane?: string; time?: number; output?: Record<string, unknown> } = {}) {
       const { kind = "ask", lane = conversationId, time = midnight.getTime(), output = {} } = options;
       const r = createRun(app, { userId: "owner", kind, lane, title: "配额用例" });
       run(app.db, "update runs set status = ?, created_at = ?, output = ? where id = ?", status, new Date(time).toISOString(), JSON.stringify(output), r.id);
