@@ -24,6 +24,8 @@ export type RunFeedback = {
   ofRun(app: App, runId: string): RunReaction[];
   textOfRun(app: App, runId: string): string;
   stats(app: App, days: number, viewer: RunAudience): FeedbackStats;
+  /** For an authorized reader whose audience has no space restriction. */
+  unrestrictedStats?(app: App, days: number): FeedbackStats;
   negative(app: App, userId: string, since: string, limit: number): NegativeReaction[];
   positiveCount(app: App, userId: string, since: string): number;
 };

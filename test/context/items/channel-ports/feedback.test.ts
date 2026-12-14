@@ -78,10 +78,13 @@ it("多个处理者按登记顺序拼接反馈并相加计数", () => {
   const negative = vi.fn(() => [otherReaction]);
   const positiveCount = vi.fn(() => 2);
   const ofRun = vi.fn(() => [] as points.RunReaction[]);
+  const stats = { ...old, byProfile: [{ ...larkRow, owner: { ...larkRow.owner, negative: 2 } }] };
+  const scopedStats = vi.fn(() => stats);
+  const unrestrictedStats = vi.fn(() => stats);
   vi.spyOn(points, "runFeedbackHandlers").mockReturnValue([{
     ...lark, channel: "other", negative, positiveCount, ofRun,
     textOfRun: (_app, id) => id === "r_first" ? "另一渠道的反馈" : "",
-    stats: () => ({ ...old, byProfile: [{ ...larkRow, owner: { ...larkRow.owner, negative: 2 } }] }),
+    stats: scopedStats, unrestrictedStats,
   }, lark]);
 
   expect(shortcomings(app, { since, limit: 5 }).reactions).toEqual({ negative: [otherReaction, ...negativeReactions(app, since)], positive: 3 });
@@ -90,6 +93,10 @@ it("多个处理者按登记顺序拼接反馈并相加计数", () => {
   expect(profileUsage(app, profile).feedback30d).toMatchObject({
     owner: { negative: 3 }, others: { positive: 2 }, guests: { ack: 2 },
   });
+  expect(unrestrictedStats).toHaveBeenCalledWith(app, 30);
+  const audience = { userId: "owner", spaces: ["personal"], empty: true, ownUnscoped: false };
+  profileUsage(app, profile, { userId: audience.userId, spaces: audience.spaces, audience });
+  expect(scopedStats).toHaveBeenCalledWith(app, 30, audience);
   expect(reviewTask(app, profile, since).task).toContain(`另一渠道的反馈、${runReactionsText(app, "r_first")}`);
   expect(nightlyProfileReviews(app)).toBe(1);
   expect(ofRun).toHaveBeenCalledWith(app, "r_first");

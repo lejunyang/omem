@@ -12,6 +12,7 @@ extend("lark", "runFeedback", {
   ofRun: (app, runId) => runReactions(app, runId),
   textOfRun: (app, runId) => runReactionsText(app, runId),
   stats: (app, days, viewer) => feedbackStats(app, days, viewer),
+  unrestrictedStats: (app, days) => feedbackStats(app, days),
   negative(app, userId, since, limit) {
     requireHostAccount(app, userId);
     return negativeReactions(app, since, limit);
