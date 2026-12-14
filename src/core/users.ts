@@ -121,7 +121,7 @@ export function createUser(app: App, input: { name: string; id?: string; role?: 
   if (!findSpace(app, sp)) createSpace(app, { id: sp, name: `${input.name} 的个人空间`, kind: "personal" });
   run(app.db, "update spaces set owner_id = ? where id = ?", id, sp);
   addMember(app, sp, id, "manager");
-  grantLibraryReaders(app, [id]);
+  grantLibraryReaders(app, id);
   return getUser(app, id);
 }
 

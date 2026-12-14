@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { one, run } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
 import type { Decision } from "../identity/decisions.ts";
 
@@ -52,25 +52,22 @@ export function checkLibrarySpace(app: App, spaceId: string) {
 }
 
 /**
- * Make active members readers of the library space: all of them, or the ones listed. A member already
+ * Make active members readers of the library space: all of them, or the one given. A member already
  * in the space keeps their role. Disabled and pending accounts are left as they are: `activeUser`
  * keeps them out, and they get the grant when they become active again. Returns how many were added.
  */
-export function grantLibraryReaders(app: App, userIds?: string[]): number {
+export function grantLibraryReaders(app: App, userId?: string): number {
   const target = libraryTarget(app);
-  if (!target || userIds?.length === 0) return 0;
-  const ids = all<{ id: string }>(app.db,
-    `select id from users where kind='person' and status='active' and disabled_at is null${userIds ? ` and id in (${userIds.map(() => "?").join(",")})` : ""}`,
-    ...(userIds ?? []));
-  let added = 0;
-  for (const { id } of ids)
-    added += Number(run(app.db, "insert into space_members(space_id,user_id,role) values(?,?,'reader') on conflict(space_id,user_id) do nothing", target.spaceId, id).changes);
-  return added;
+  if (!target) return 0;
+  const added = userId === undefined
+    ? run(app.db, "insert into space_members(space_id,user_id,role) select ?, u.id, 'reader' from users u where u.kind='person' and u.status='active' and u.disabled_at is null and not exists (select 1 from space_members m where m.space_id=? and m.user_id=u.id)", target.spaceId, target.spaceId)
+    : run(app.db, "insert into space_members(space_id,user_id,role) select ?, u.id, 'reader' from users u where u.id=? and u.kind='person' and u.status='active' and u.disabled_at is null and not exists (select 1 from space_members m where m.space_id=? and m.user_id=u.id)", target.spaceId, userId, target.spaceId);
+  return Number(added.changes);
 }
 
 /** A member enabled again or approved (`member-access`) reads the library space. Once per app. */
 export function watchLibraryReaders(app: App) {
   if (watched.has(app)) return;
   watched.add(app);
-  app.events.on("member-access", (userId: string) => { grantLibraryReaders(app, [userId]); });
+  app.events.on("member-access", (userId: string) => { grantLibraryReaders(app, userId); });
 }
