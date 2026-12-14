@@ -56,9 +56,11 @@ it.each(["single", "multiple", "disconnected", "disabled"])("%s：心跳补发�
       patch: async () => ({ code: 0 }),
     } },
   });
-  const parts = mode === "disconnected" || mode === "disabled" ? undefined : larkAskParts(app, () => app.config.lark.ownerOpenId);
-  if (parts) {
-    registerChannel(app, larkChannelInstance(app, "main", { ...parts, notice: false })); stops.push(parts.unregister);
+  const parts = mode === "disabled" ? undefined : larkAskParts(app, () => app.config.lark.ownerOpenId);
+  if (parts) stops.push(parts.unregister);
+  const connected = mode === "single" || mode === "multiple";
+  if (connected) {
+    registerChannel(app, larkChannelInstance(app, "main", { ...parts!, notice: false }));
     const main = await setupLarkBot(app, "main", client("main")); stops.push(main.stop);
     if (mode === "multiple") {
       registerChannel(app, larkChannelInstance(app, "helper"));
@@ -72,8 +74,9 @@ it.each(["single", "multiple", "disconnected", "disabled"])("%s：心跳补发�
   const ask = createAsk(app, { userId: "owner", runId: background.id, conversationId: thread.id, question: "采用哪个方案？", options: [{ label: "方案 A" }, { label: "方案 B" }] });
   await new Promise<void>(resolve => setImmediate(resolve));
   const deferred = () => one<{ later: string | null }>(app.db, "select json_extract(context,'$.deferredUntil') later from asks where id=?", ask.id)?.later;
-  if (parts) expect(deferred()).toBe("2026-04-01T01:00:00.000Z");
-  else run(app.db, "update asks set context=json_set(context,'$.deferredUntil',?) where id=?", "2026-04-01T01:00:00.000Z", ask.id);
+  if (connected) expect(deferred()).toBe("2026-04-01T01:00:00.000Z");
+  else run(app.db, "update asks set context=json_set(coalesce(context,'{}'),'$.deferredUntil',?) where id=?", "2026-04-01T01:00:00.000Z", ask.id);
+  expect(deferred()).toBe("2026-04-01T01:00:00.000Z");
   expect(requests).toEqual([]);
   vi.setSystemTime(new Date("2026-04-01T09:00:00+08:00"));
   await Promise.all([patrol(app), patrol(app)]);
@@ -81,7 +84,7 @@ it.each(["single", "multiple", "disconnected", "disabled"])("%s：心跳补发�
   const actual = { requests, later: deferred(), sent: one<{ sent: string | null }>(app.db, "select json_extract(context,'$.sentAt') sent from asks where id=?", ask.id)?.sent ?? null,
     interactions: all(app.db, "select bot,allowed,status,message_id from card_interactions where purpose='ask' order by id") };
   expect(actual).toEqual(JSON.parse(readFileSync(fixture, "utf8")).cases[mode]);
-  expect(requests).toHaveLength(parts ? 1 : 0);
+  expect(requests).toHaveLength(connected ? 1 : 0);
   if (mode === "multiple") expect(channelList(app).find(inst => inst.id === "lark:helper")?.asks).toBeUndefined();
 });
 
