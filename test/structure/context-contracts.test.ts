@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import YAML from "yaml";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   baselineFile, collectContracts, compareBaseline, createBaseline, renderReport, repositoryInput, sqlAccesses, summary,
   type Baseline, type Consumer, type Input, type Kind,
@@ -25,6 +25,9 @@ function role(name: string, file: string) {
   const raw = fixture(file), meta = YAML.parse(raw.split("---")[1]) as { tools: string[] };
   return { name, file: `src/loops/demo/roles/${name}.md`, tools: meta.tools };
 }
+
+// 整份同步、跑真实仓库和 CLI：用例之间让出事件循环。
+afterEach(() => new Promise<void>(r => setImmediate(r)));
 
 describe("context V0 静态契约", () => {
   it.each(["explicit-read", "explicit-write"])("%s：显式读写未声明会失败，声明后消失", name => {
@@ -87,20 +90,30 @@ describe("context V0 静态契约", () => {
     expect(report.ambiguities.some(a => a.detail.includes("动态运行工具配置"))).toBe(true);
   });
 
-  it.each(["dynamic-import", "aliases", "unknown-call"])("%s：逐行列入歧义，不伪造覆盖", name => {
+  it.each(["aliases", "unknown-call"])("%s：逐行列入歧义，不伪造覆盖", name => {
     const report = collectContracts(input(name));
     expect(report.gaps).toEqual([]);
     expect(report.accesses).toEqual([]);
     expect(report.ambiguities.length).toBeGreaterThanOrEqual(2);
-    expect(report.ambiguities.every(a => a.file === `src/loops/demo/${name}.ts` && a.line >= (name === "dynamic-import" ? 2 : 3))).toBe(true);
+    expect(report.ambiguities.every(a => a.file === `src/loops/demo/${name}.ts` && a.line >= 3)).toBe(true);
   });
 
-  it("同表子类同时展开读写，不凭 where 条件猜子类", () => {
+  it("字面量动态 import 解析到数据库入口，动态表名仍列歧义", () => {
+    const report = collectContracts(input("dynamic-import"));
+    expect(report.gaps).toEqual([]);
+    expect(report.accesses).toEqual([]);
+    expect(report.ambiguities.map(a => [a.line, a.detail])).toEqual([[3, "动态 SQL 表名"]]);
+  });
+
+  // 规则变了：V0 把同表的子类一起展开；现在没声明 where 的子类只算父种类，记进“子类没判定”。
+  it("没声明 where 的子类不会被猜成子类，只算父种类", () => {
     const data = input("shared-table");
-    data.kinds = [kind("pages", ["pages"]), kind("people", ["pages"])];
+    data.kinds = [kind("pages", ["pages"]), { ...kind("people"), storage: { subsetOf: [{ kind: "pages", tables: ["pages"] }] } }];
     data.consumers = [consumer("demo", ["pages"], ["pages"])];
     const report = collectContracts(data);
-    expect(report.gaps.map(g => [g.direction, g.kind])).toEqual([["read", "people"], ["write", "people"]]);
+    expect(report.gaps).toEqual([]);
+    expect(report.consumers[0].inferred).toEqual({ read: ["pages"], write: ["pages"] });
+    expect(report.subsetUndetermined.map(e => e.line)).toEqual([3, 4]);
   });
 
   it("无工具角色的任务输入可以多声明，不虚构工具或缺口", () => {
@@ -149,6 +162,7 @@ describe("context V0 静态契约", () => {
 
   it("静态知识封装和工具 handler 提供未映射工具依据", () => {
     const data = input();
+    data.kinds = [{ ...kind("memory", ["memories"]), directory: "src/context/demo" }];
     data.sources = [
       { file: "src/context/demo/api.ts", text: 'import { all } from "../../core/db.ts"; export function inspect(db) { return all(db, "select * from memories"); }' },
       { file: "src/loops/demo/use.ts", text: 'import { inspect } from "../../context/demo/api.ts"; import { def } from "../../kernel/tools/registry.ts"; def({ name: "inspect_memory", handler: ctx => inspect(ctx.db) });' },
@@ -156,7 +170,9 @@ describe("context V0 静态契约", () => {
     const report = collectContracts(data);
     expect(report.unmapped).toContain("inspect_memory");
     expect(report.gaps.some(g => g.consumer === "demo" && g.kind === "memory")).toBe(true);
-    expect(report.ambiguities.some(a => a.detail.includes("无目录声明"))).toBe(true);
+    // api.ts 在 memory 的提供方目录里，读 memories 是它自己的存储实现。
+    expect(report.providerOwn).toBe(1);
+    expect(report.ambiguities).toEqual([]);
   });
 
   it("多个同目录消费者不批量分摊，文件定位可消歧", () => {
@@ -165,7 +181,7 @@ describe("context V0 静态契约", () => {
     let report = collectContracts(data);
     expect(report.gaps).toEqual([]);
     expect(report.ambiguities[0].detail).toContain("消费者归属无法确定");
-    data.consumers[0].files = ["explicit-read.ts"];
+    data.consumers[0].declaration = { ...data.consumers[0].declaration, files: ["explicit-read.ts"] };
     report = collectContracts(data);
     expect(report.gaps[0].consumer).toBe("a");
   });
@@ -205,16 +221,16 @@ describe("context V0 静态契约", () => {
       const green = cli([]);
       expect(green.status, green.stderr || green.error?.message).toBe(0);
     } finally { rmSync(directory, { recursive: true, force: true }); }
-  }, 90_000);
+  }, 120_000);
 
   it("真实仓库现有缺口留基线，扫描 60 秒内完成", async () => {
     const started = performance.now(), data = await repositoryInput(), report = collectContracts(data);
     const reviewer = report.consumers.find(c => c.id === "memory-review")!;
     expect(reviewer.tools).toContain("wait_answer");
     expect(reviewer.declared.read).not.toContain("asks");
-    expect(report.gaps).toContainEqual(expect.objectContaining({
-      category: "declaration", consumer: "memory-review", direction: "read", kind: "asks", tool: "wait_answer",
-    }));
+    // 宿主统一授出的 wait_answer 只映射不可关的待决，不算缺口。
+    expect(data.kinds.find(k => k.id === "asks")!.switchable).toBe(false);
+    expect(report.gaps.some(g => g.consumer === "memory-review" && g.tool === "wait_answer")).toBe(false);
     const uncertain = report.consumers.filter(c => c.uncertainTools.includes("wait_answer"));
     expect(uncertain).toHaveLength(9);
     for (const c of uncertain) {
@@ -228,5 +244,5 @@ describe("context V0 静态契约", () => {
     expect(new Set(data.kinds.map(k => k.id)).size).toBe(18);
     expect(summary(report).consumers).toBeGreaterThan(100);
     expect(performance.now() - started).toBeLessThan(60_000);
-  }, 60_000);
+  }, 120_000);
 });

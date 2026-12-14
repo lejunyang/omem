@@ -15,6 +15,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "skills", required: false },
     ],
     writes: [],
+    files: ["jobs/cards.ts"],
   },
   // jobs/cards.ts：按目标和新材料排出卡运行。
   {

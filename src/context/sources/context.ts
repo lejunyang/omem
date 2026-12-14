@@ -12,7 +12,11 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       injections: [],
     },
     write: {
-      tools: ["import_url", "save_note", "write_file", "move_file", "describe_source", "classify_source", "set_source_attention", "annotate_source", "review_notes", "record_findings", "revise_source_finding", "lark_wiki_crawl", "peer_read"],
+      tools: [
+        "import_url", "save_note", "write_file", "move_file", "describe_source", "classify_source", "set_source_attention",
+        "annotate_source", "review_notes", "record_findings", "revise_source_finding", "lark_wiki_crawl", "peer_read",
+        "save_rule", "save_situation", "wake",
+      ],
     },
     origin: { refs: ["src:<id>#Lx-Ly"], reader: "readSource" },
     version: ["latest", "append"],
@@ -23,10 +27,16 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
   {
     id: "chats", label: "聊天", switchable: true,
     scopes: ["personal", "space"],
-    // 聊天材料与 sources 共用存储；原始消息和滚动摘要各有记录。
-    storage: { tables: ["sources", "conversations", "messages", "lark_messages"] },
+    // 聊天材料是 sources 里 kind=chat 的行（profiles.ts 195、chat-brief.ts 126）；原始消息和滚动摘要各有记录。
+    storage: {
+      tables: ["conversations", "messages", "lark_messages"],
+      subsetOf: [{ kind: "sources", tables: ["sources"], where: ["kind = 'chat'"] }],
+    },
     read: {
-      tools: ["search", "scan", "read_source", "list_conversations", "read_conversation", "lark_chat_history"],
+      tools: [
+        "search", "scan", "read_source", "list_conversations", "read_conversation", "lark_chat_history", "collect_eval_case",
+        "lark_message_file", "lark_read", "read_situation_review", "set_lark_backfill", "trial_report", "update_situation",
+      ],
       search: true, injections: [],
     },
     // 采集器和会话入口追加原话，通用 Agent 没有改原话工具。
@@ -39,7 +49,11 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     id: "people", label: "人物与群画像", switchable: true,
     // 共享事实按设计暂声明 space，没有 space_id；可见性由引用限定，个人卡另存 Wiki。
     scopes: ["space"],
-    storage: { tables: ["profile_facts", "pages"], files: ["library/<空间>/wiki/people/*.md"] },
+    // 人物卡是 pages 里 people/ 下的页（work-state.ts 65），或 frontmatter kind: person 的页（pages/storage.ts 143 把它写进 pages.kind）。
+    storage: {
+      tables: ["profile_facts"], files: ["library/<空间>/wiki/people/*.md"],
+      subsetOf: [{ kind: "pages", tables: ["pages"], where: ["slug like 'people/%'", "kind = 'person'"] }],
+    },
     read: {
       tools: ["read_profile", "read_page"], search: false,
       // 原入口可把 2400 字总预算改为 1800/1500/1200；条数依次为群、人、线，顺序和余量仍归提供方。

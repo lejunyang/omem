@@ -9,8 +9,15 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     tables: ["item_flows", "item_stages", "item_stage_log", "item_flow_rounds", "flow_objects", "flow_signals", "flow_gate_grants", "item_flow_reviews"],
     files: ["library/_flows/*.yaml"],
   },
-  read: { tools: ["list_flows", "read_item", "read_flow_object", "read_flow_reviews"], search: false, injections: [] },
-  write: { tools: ["save_flow", "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile", "attach_object", "read_flow_object"], check: "parseFlowForSave" },
+  read: { tools: [
+    "list_flows", "read_item", "read_flow_object", "read_flow_reviews", "close_direction", "message_supervisor", "notify",
+    "propose_directions", "read_ledger", "read_run", "record_finding", "record_follow_trial", "study_push", "supervise_report",
+    "trial_report", "work_status",
+  ], search: false, injections: [] },
+  write: { tools: [
+    "save_flow", "flow_start", "stage_report", "stage_reopen", "submit_flow_reconcile", "attach_object", "read_flow_object",
+    "message_supervisor", "notify", "propose_directions",
+  ], check: "parseFlowForSave" },
   origin: { refs: ["evidence", "refs", "item_id"], reader: "itemFlow" },
   version: ["latest", "append", "git"],
   maintenance: ["flow-stage", "flow-runner", "flow-reconcile", "flow-blocker-check", "flow-review"],
