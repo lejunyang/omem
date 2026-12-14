@@ -2,6 +2,7 @@ import type { Db } from "../../../core/db.ts";
 import { all } from "../../../core/db.ts";
 import { levelSql } from "../../sources/intake/attention.ts";
 import type { TextKind, TextQuery, TextData, TextMatch, TextOwner } from "../text-index.ts";
+import { textScope } from "../text-scope.ts";
 
 export const postgresTextDefinitions = {
   chunk: { main: "chunks", alias: "c", weight: 4 },
@@ -42,13 +43,15 @@ export function postgresTextOwners(db: Db, table: string, kind: TextKind, after:
 
 }
 
-/** All PostgreSQL rankings filter before LIMIT and return the same business payload. */
+/** Nothing can match: no terms, or no space and no original a share entry opens. */
+export const postgresTextEmpty = (kind: TextKind, args: TextQuery) => !args.terms.length || !textScope(kind, postgresTextDefinitions[kind].alias, args);
+
+/** All PostgreSQL rankings filter before LIMIT and return the same business payload. Call after `postgresTextEmpty`. */
 export function postgresTextRead(kind: TextKind, args: TextQuery) {
   const d = postgresTextDefinitions[kind], v = args.visibility ?? {}, a = d.alias;
-  const params: (string | number)[] = [];
-  let scope = "";
-  if (args.spaces?.length) { scope = ` and ${a}.space_id in (${args.spaces.map(() => "?").join(",")})`; params.push(...args.spaces); }
-  else if (v.excludeSpaces?.length) { scope = ` and ${a}.space_id not in (${v.excludeSpaces.map(() => "?").join(",")})`; params.push(...v.excludeSpaces); }
+  const space = textScope(kind, a, args) ?? { sql: " and 1=0", params: [] };
+  const params: (string | number)[] = [...space.params];
+  const scope = space.sql;
   let filter = "";
   let columns: string;
   let join: string;

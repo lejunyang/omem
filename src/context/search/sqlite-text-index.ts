@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, stmt, exec } from "../../core/db.ts";
 import { levelSql } from "../sources/intake/attention.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "./text-index.ts";
+import { textScope } from "./text-scope.ts";
 
 type Database = App["db"];
 const definitions = {
@@ -83,12 +84,11 @@ export class SQLiteTextIndex implements TextIndexBackend {
       .map(r => ({ id: r.id, spaceId: r.space_id, title: r.subject, body: r.content, asks: r.asks, tags: r.tags, indexable: true }));
   }
   query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] {
-    if (!args.terms.length || args.spaces?.length === 0) return [];
     const d = definitions[kind], v = args.visibility ?? {}, a = d.alias;
-    const params: (string | number)[] = [args.terms.map(t => `"${t.replace(/"/g, '""')}"`).join(" OR ")];
-    let scope = "";
-    if (args.spaces?.length) { scope = ` and ${a}.space_id in (${args.spaces.map(() => "?").join(",")})`; params.push(...args.spaces); }
-    else if (v.excludeSpaces?.length) { scope = ` and ${a}.space_id not in (${v.excludeSpaces.map(() => "?").join(",")})`; params.push(...v.excludeSpaces); }
+    const space = textScope(kind, a, args);
+    if (!args.terms.length || !space) return [];
+    const params: (string | number)[] = [args.terms.map(t => `"${t.replace(/"/g, '""')}"`).join(" OR "), ...space.params];
+    const scope = space.sql;
     let filter = "";
     let columns: string;
     let join: string;
