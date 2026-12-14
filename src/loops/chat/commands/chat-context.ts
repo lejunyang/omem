@@ -31,7 +31,7 @@ function contextLine(t: Thread, ctx: ChatContext, group: boolean) {
 export const chatContextCommands: Record<string, Command> = {
   context: {
     chain: "sets",
-    usage: "/context [群共用|按话题|话题独立]",
+    usage: "/context [群共用|按话题|话题独立]（也可写 chat|topic|isolated）",
     help: "查看这里的上下文怎么分：话题和群共用一个会话、每个话题一个会话，或话题只看自己的消息",
     run: ({ app, thread, args, inb }) => {
       if (!thread.key) return refuse("网页会话没有群和话题之分。");
@@ -39,7 +39,7 @@ export const chatContextCommands: Record<string, Command> = {
       const v = args.trim();
       if (v) {
         const next = CONTEXT_WORDS[v];
-        if (!next) return refuse(`用法：/context 群共用、/context 按话题 或 /context 话题独立`);
+        if (!next) return refuse(`用法：/context 群共用（chat）、/context 按话题（topic）或 /context 话题独立（isolated）`);
         // The default is stored as nothing; an older /mode value goes with the new choice.
         setChatSettings(app, thread.channel, chatId, { context: next === "topic" ? undefined : next, mode: undefined });
         return `已改为${CONTEXT_LABEL[next]}。下一条消息起生效。`;
@@ -56,13 +56,13 @@ export const chatContextCommands: Record<string, Command> = {
         t.summary ? `摘要：${t.summary.length} 字（/summary 查看）` : "摘要：还没有",
         `空闲换新会话：${idle ? `${idle} 小时（/idle 修改）` : "不自动换（/idle 修改）"}`,
         `回复方式：${REPLY_LABEL[cs.reply ?? "flat"]}（/mode 修改）`,
-        "改规则：/context 群共用、/context 按话题 或 /context 话题独立",
+        "改规则：/context 群共用（chat）、/context 按话题（topic）或 /context 话题独立（isolated）",
       ].filter(Boolean).join("\n");
     },
   },
   mode: {
     chain: "sets",
-    usage: "/mode [平铺|话题]",
+    usage: "/mode [平铺|话题]（也可写 flat|topic）",
     help: "飞书里怎么回复：在群里引用原消息（平铺），还是以原消息开话题回复在话题里",
     run: ({ app, thread, args }) => {
       if (!thread.key || !thread.channel.startsWith("lark")) return refuse("只有飞书群聊和机器人私聊可以设置回复方式。");
@@ -70,11 +70,11 @@ export const chatContextCommands: Record<string, Command> = {
       const cs = chatSettings(app, thread.channel, chatId);
       if (topicGroup(app, chatId)) return refuse("这是话题群：每条消息本身就是话题，回复总在话题里，不用设置。");
       const v = args.trim();
-      if (!v) return `回复方式：${REPLY_LABEL[cs.reply ?? "flat"]}。用法：/mode 平铺 或 /mode 话题；上下文怎么分用 /context。`;
+      if (!v) return `回复方式：${REPLY_LABEL[cs.reply ?? "flat"]}。用法：/mode 平铺（flat）或 /mode 话题（topic）；上下文怎么分用 /context。`;
       const next = REPLY_WORDS[v];
       if (!next) {
         const hint = v === "chat" ? "；话题和群共用会话改用 /context 群共用" : v === "isolated" ? "；话题只看自己的消息改用 /context 话题独立" : "";
-        return refuse(`用法：/mode 平铺 或 /mode 话题${hint}`);
+        return refuse(`用法：/mode 平铺（flat）或 /mode 话题（topic）${hint}`);
       }
       setChatSettings(app, thread.channel, chatId, { reply: next === "flat" ? undefined : next });
       return next === "topic"
