@@ -15,7 +15,7 @@ import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../../../../core/users.ts";
 import { queuedInLane } from "../../../../kernel/agent/run/runs.ts";
 import { listenRunInput, memberRunBlock, noteSkip, personOf, stillReads, type Person } from "../../../../loops/intake/listen-member.ts";
-import { needsTriage, queueTriage } from "../../../../loops/intake/listen-triage.ts";
+import { needsTriage, queueTriage, watchBatchLimit } from "../../../../loops/intake/listen-triage.ts";
 
 /**
  * Feishu messages of the groups 「关注」 read (channels/listen.ts). Messages arrive from the bot (real
@@ -228,18 +228,6 @@ export function listWatches(app: App) {
     expiresAt: c.expiresAt ?? undefined,
     conversationId: c.conversationId,
   }));
-}
-
-/** Batches a 关注's handler already looked at today (screened-out ones not counted). */
-function handledToday(app: App, conversationId: string) {
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  return one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'ask' and lane = ? and created_at >= ? and status in ('done','running') and json_extract(output, '$.prefiltered') is null", conversationId, start.toISOString())?.n ?? 0;
-}
-
-export function watchBatchLimit(app: App, context: ListenContext, conversationId: string) {
-  const done = handledToday(app, conversationId);
-  return done >= context.knobs.perDay ? `今天已经处理了 ${done} 批，到了这个关注每天的上限（${context.knobs.perDay}）` : null;
 }
 
 /**
