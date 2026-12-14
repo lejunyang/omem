@@ -51,6 +51,17 @@ function nextDiffBase(wt: WorktreeRef, remote: string) {
   const shared = git(wt.path, ["merge-base", at, remote]).stdout.trim();
   if (shared && git(wt.path, ["merge-base", "--is-ancestor", shared, base]).ok) wt.diffBaseNext = remote;
 }
+/**
+ * A reused branch with no commits of this work yet since its comparison start (`diffBase`, and the
+ * origin copy a pull just brought in): what a sync merges or rebases in from another branch (the
+ * release branch, say) is not this work's change either, so the comparison moves on to the result.
+ * Once the work has commits, the base stays (the merged commits then show; not separable here).
+ */
+function noWorkYet(wt: WorktreeRef) {
+  if (!wt.commits || !wt.diffBase || wt.cutFrom) return false;
+  const r = git(wt.path, ["rev-list", "--count", "--no-merges", "HEAD", `^${wt.diffBase}`, ...(wt.diffBaseNext ? [`^${wt.diffBaseNext}`] : [])]);
+  return r.ok && r.stdout.trim() === "0";
+}
 export function settleDiffBase(wt: WorktreeRef) {
   if (!wt.diffBaseNext || syncInProgress(wt.path)) return;
   if (git(wt.path, ["merge-base", "--is-ancestor", wt.diffBaseNext, "HEAD"]).ok) wt.diffBase = wt.diffBaseNext;
@@ -324,8 +335,10 @@ async function syncSteps(root: string, wt: WorktreeRef, req: SyncRequest, resolv
     if (!onto) throw new HttpError(404, `找不到分支 ${req.onto}`);
     if (git(path, ["merge-base", "--is-ancestor", onto.commit, head(path)]).ok) status(`已经包含 ${req.onto} 的最新提交，不用${mode === "merge" ? "合并" : "变基"}`);
     else {
+      const unworked = noWorkYet(wt);
       const left = await step(path, mode, onto, `${mode === "merge" ? "合并" : "变基到"} ${req.onto}`, resolver, steps);
       if (left) return { steps, stopped: left };
+      if (unworked) wt.diffBaseNext = head(path);
     }
   }
   return { steps, stopped: null as SyncState | null };
