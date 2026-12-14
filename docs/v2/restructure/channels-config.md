@@ -192,15 +192,22 @@ export const larkConfig = (app: Pick<App, "config">): LarkConfig =>
 export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
   schema: S;
   section: Section;
+  fields?: Record<string, {
+    section?: Section;
+    owner?: boolean;
+    public?: boolean;
+  }>;
   secretEnvKeys?: readonly string[];
 };
 ```
 
-飞书声明 `secretEnvKeys: ["appSecretEnv"]`。这不会解析关闭模块的 schema，也不会让模块代码启动；`own-run.ts` 只消费宿主汇总后的敏感变量名。默认的 `OMEM_*` 全局过滤继续保留。
+`fields` 的键是模块段内的相对路径。飞书为 `capture`、`knowledge` 声明“知识”，为 `commands`、`guests`、`invite` 声明“助手”；`appId`、`appSecretEnv`、`ownerOpenId`、`bots` 等现有 owner 字段标 `owner: true`，`defaultSpace`、`commands`、`guests`、`invite` 同时标 `public: true`，保持今天的可见范围。飞书另声明 `secretEnvKeys: ["appSecretEnv"]`。
+
+`onModuleSync` 每次按启用集合清掉上轮模块贡献，再把 `fields` 展开成 `<module>.<field>`，重算 `sectionByPath`、`ownerSettings`、`publicOwnerFields` 和 `splitRoots`。关闭模块不会留下旧权限路径。这些元数据不会解析关闭模块的 schema，也不会让模块代码启动；`own-run.ts` 只消费宿主汇总后的敏感变量名。默认的 `OMEM_*` 全局过滤继续保留。
 
 ### 2.5 宿主流程
 
-1. `syncModules` 先算启用集合。活跃扩展点仍由 `extensions()` 按集合重算。
+1. `syncModules` 先算启用集合。活跃扩展点仍由 `extensions()` 按集合重算；设置分区、owner 字段、公开 owner 字段和拆分根也由 `onModuleSync` 按同一集合重算。
 2. 设置和安装只在模块启用时调用 `moduleConfig`。关闭模块时保留 `config.json` 原值，不解析该 schema。
 3. 渠道模块实现加载时绑定同步能力，照 `loops/uidesign/module/{hooks,bound,bind}.ts`；清单只引入类型、schema 和常量。
 4. 历史语义使用 `registeredExtensions`，仅限无网络、无写入的确定性解释器。安全字段路径由模块清单提供，模块关闭也生效。
@@ -261,16 +268,18 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
 
 ### 3.5 最后一批：schema 移入模块
 
-**L1d schema 归模块**，约 650 行。它最后开工，只动：
+**L1d schema 归模块**，约 800 行。它最后开工，只动：
 
 - `src/kernel/config/channels.ts`、`src/core/config.ts`；`moveOldSettings` 暂时保留 `lark.mentions` 到顶层 `mentions` 的旧配置迁移；
-- `src/adapters/channels/lark/module/config.ts`、`module.ts`；
+- `src/kernel/modules/manifest.ts`、`src/kernel/identity/settings-sections.ts`；
+- `src/adapters/channels/lark/module/config.ts`、`module.ts`，包括 `fields` 元数据；
 - Telegram、OneBot 的模块配置声明；
-- `src/kernel/identity/settings-sections.ts` 中仍写死的 `lark.*` 分区；
 - `test/helpers.ts` 只把 `TestLarkConfig` 的类型来源改成模块的 `LarkConfig`；`test/kernel/module-config.test.ts`、`test/kernel/config/` 下直接断言顶层渠道 schema 的测试；
 - `scripts/structure-baseline.json` 只在守卫实跑确认 0 后更新。
 
 这批不要再批量修改其它测试、业务文件、设置路由、安装向导、飞书 hooks 或身份逻辑。验收：`Config` 类型没有 `lark`；关闭模块时畸形的 `lark` 原值不解析，保存别的设置后仍原样保留，但旧字段 `lark.mentions` 仍按既有迁移移到顶层 `mentions`；启用模块时由 `moduleConfig` 校验；`channelConfig` 为 0；飞书适配内没有 `app.config.lark` 或 `config.lark`；`pnpm run check` 通过。
+
+设置权限另做回归：非 owner 即使有 `settings.channels.edit`，修改 `lark.ownerOpenId` 仍返回 403；设置视图不出现 `ownerOpenId`、`appSecretEnv`、`bots`，`lark.commands` 仍显示在“助手”。模块关闭再同步后，飞书贡献的分区和权限路径全部移除。
 
 ### 3.6 热点文件归属
 
