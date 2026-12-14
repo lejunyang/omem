@@ -16,6 +16,7 @@ import { findAgentSpec, readSkill, skillUsable } from "../../kernel/agent/prompt
 import { getItem, isClosed } from "../../context/items/store.ts";
 import { hasRunner, runnerApproved, flowAppliesTo, readFlow, saveFlow } from "./definitions.ts";
 import { pollObjects } from "./plugins/objects.ts";
+import { stageOfRun } from "./objects.ts";
 import { checkGitSignals } from "./signals.ts";
 import { resetGateStreak, revokeGate } from "./gates.ts";
 import { attachFixQueue } from "../studies/fix-queue.ts";
@@ -33,7 +34,7 @@ import { stageCardText } from "./stages/card.ts";
 import { host, serial, running, definition, resetStreak, withdraw, dropUpstream, roundComplete } from "./engine/state.ts";
 import { studyOperation, answerUpstream, answerBlockerNow, type Caller, ownerFeedback, actionNow, personAnswer, answerText } from "./engine/actions.ts";
 import { question, blockerCard } from "./engine/questions.ts";
-import { localStage, type StageItem, batchTask, prepareStage, loadDesignStore } from "./engine/execution.ts";
+import { localStage, type StageItem, batchTask, prepareStage } from "./engine/execution.ts";
 import { roundNow, advance, advanceNow, reportStage, RECONCILED_DONE, loadItemListeners } from "./engine/advance.ts";
 import { flowView } from "./engine/view.ts";
 
@@ -298,13 +299,10 @@ const runFlowStage: Parameters<typeof registerHandler>[1] = async (ctx) => {
 
 async function runStageAgent(ctx: Parameters<Parameters<typeof registerHandler>[1]>[0], input: Record<string, unknown>, itemId: string, stageId: string, stageSpaces: string[]) {
   const item = getItem(ctx.app, itemId);
-  if (typeof input.designId === "string") {
-    const { getDesign } = await loadDesignStore();
-    const { runDesigner } = await import("../designs/designer.ts");
-    const result = await runDesigner(ctx.app, { design: getDesign(ctx.app, input.designId), run: ctx.run, task: String(input.task), spaces: stageSpaces, signal: ctx.signal, event: ctx.event });
-    await reportStage(ctx.app, itemId, stageId, result.design
-      ? { state: "done", note: "方案已交，等本人确认", evidence: [`design:${result.design.id}`] }
-      : { state: "blocked", note: "这一段的运行结束了，没有交代结果：没有提交方案", waitingOn: "owner" }, { actor: "tech-designer", runId: ctx.run.id, userId: item.userId });
+  const produced = stageOfRun(input);
+  if (produced) {
+    const { result, report } = await produced.stage.run(ctx, { id: produced.id, task: String(input.task), spaces: stageSpaces });
+    await reportStage(ctx.app, itemId, stageId, report, { actor: produced.stage.actor, runId: ctx.run.id, userId: item.userId });
     return result;
   }
   const { runRole } = await import("../../kernel/agent/run/runner.ts");

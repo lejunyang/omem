@@ -10,6 +10,11 @@ import { extensions } from "../../kernel/modules/extension-points.ts";
 export type SituationChats = {
   channel: string;
   readChat(app: App, userId: string, chatId: string): Promise<string>;
+  resolvePeople?(app: App, people: string[], chatId?: string): Promise<{ id: string; name: string; ids: string[] }[]>;
+  /** Each result is consumed before requesting the next batch, so the loop can audit and stop on rejection. */
+  invitePeople?(chatId: string, people: { id: string; name: string; ids: string[] }[]): AsyncIterable<{
+    code?: number; msg?: string; invalidIds?: string[]; notExistedIds?: string[];
+  }>;
 };
 
 declare module "../../kernel/modules/extension-points.ts" {
