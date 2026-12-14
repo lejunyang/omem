@@ -99,6 +99,23 @@ export function validateContextRegistry(): void {
     state.set(declaration.id, "done");
   };
   for (const { declaration } of registry.contexts.values()) visit(declaration, []);
+  // 子类链：父种类要已登记，沿 subsetOf 走不能回到自己。
+  const parents = (declaration: ContextDeclaration) => (declaration.storage.subsetOf ?? []).map(entry => {
+    const parent = registry.contexts.get(entry.kind);
+    if (!parent) throw new Error(`context 种类 ${declaration.id} 的 subsetOf 指向的 ${entry.kind} 不存在`);
+    return parent.declaration;
+  });
+  const subsets = new Map<ContextId, "visiting" | "done">();
+  const climb = (declaration: ContextDeclaration, path: readonly ContextId[]) => {
+    if (subsets.get(declaration.id) === "done") return;
+    if (subsets.get(declaration.id) === "visiting") {
+      throw new Error(`context 种类子类关系成环：${[...path, declaration.id].join(" → ")}`);
+    }
+    subsets.set(declaration.id, "visiting");
+    for (const parent of parents(declaration)) climb(parent, [...path, declaration.id]);
+    subsets.set(declaration.id, "done");
+  };
+  for (const { declaration } of registry.contexts.values()) climb(declaration, []);
 }
 
 function registerBinding<T>(table: Map<string, Map<Slot, Binding<T>>>, label: string,
