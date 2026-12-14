@@ -100,6 +100,17 @@ export type LoginProvider = {
   sign?(app: App, req: { url: URL; headers: Headers }, secret: string): void;
   /** The owner, known from configuration before any login (Feishu: lark.ownerOpenId among the aliases). */
   isOwner?(app: App, identity: ProviderIdentity): boolean;
+  /**
+   * Signing in from inside the platform's own client, without an authorization page (`POST /api/auth/<id>/app`,
+   * login.ts appLogin): the app id the page asks the client for a code with; null while that is not turned on.
+   */
+  appLogin?(app: App): string | null;
+  /**
+   * Someone who is not an omem user authorizing omem for a request of their own (`GET /api/auth/<id>/grant/<ticket>`):
+   * whom a ticket was made for (null: unknown or expired) and the scopes asked for. Their connection is kept
+   * under `<id>:<externalId>` (holders.ts), and only that person can complete it.
+   */
+  grant?: { read(app: App, ticket: string): { externalId: string } | null; scopes(): string[] };
 };
 
 const registry = new Map<string, LoginProvider>();

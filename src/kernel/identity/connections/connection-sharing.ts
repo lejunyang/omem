@@ -2,7 +2,7 @@ import type { App } from "../../../core/app.ts";
 import { activeUser, findUser, OWNER, updateUser } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { all } from "../../../core/db.ts";
-import { isGuestUserId } from "./grants.ts";
+import { isExternalHolder } from "./holders.ts";
 import { pluginConnection } from "./connections.ts";
 import { listConnections } from "../vault.ts";
 import { audit } from "../permissions.ts";
@@ -28,7 +28,7 @@ export function connectionSharing(app: App, userId: string, provider: string): C
 
 const isMember = (app: App, id: string) => {
   const u = findUser(app, id);
-  return !isGuestUserId(id) && activeUser(u) && u.kind === "person";
+  return !isExternalHolder(id) && activeUser(u) && u.kind === "person";
 };
 
 export function setConnectionSharing(app: App, userId: string, provider: string, body: unknown): ConnectionSharing {
@@ -53,7 +53,7 @@ export function setConnectionSharing(app: App, userId: string, provider: string,
 /** Whom a connection can be shared with: the other active people (at most 200), for the account page. */
 export function shareCandidates(app: App, userId: string): { id: string; name: string }[] {
   return all<{ id: string; name: string }>(app.db, "select id, name from users where status = 'active' and disabled_at is null and kind = 'person' and id <> ? order by id limit 200", userId)
-    .filter((u) => !isGuestUserId(u.id));
+    .filter((u) => !isExternalHolder(u.id));
 }
 
 /**
@@ -62,7 +62,7 @@ export function shareCandidates(app: App, userId: string): { id: string; name: s
  * and when nobody shared one with them.
  */
 export function sharedConnectionOwner(app: App, userId: string, provider: string): string | null {
-  if (isGuestUserId(userId) || !isShareable(provider)) return null;
+  if (isExternalHolder(userId) || !isShareable(provider)) return null;
   if (!activeUser(findUser(app, userId))) return null;
   const candidates = listConnections(app).filter((c) => c.provider === provider && c.status === "active" && c.userId !== userId);
   candidates.sort((a, b) => (a.userId === OWNER ? -1 : b.userId === OWNER ? 1 : a.createdAt.localeCompare(b.createdAt)));

@@ -1,6 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { larkAppScopes, larkAppSecret, readLarkSecrets } from "../lark-setup.ts";
 import { authFetch, GrantRejected, type ProviderIdentity, type ProviderTokens } from "../../../../kernel/identity/connections/providers.ts";
+import { grantScopes, readGrant } from "../identity/grants.ts";
 
 /**
  * Logging in with Feishu through the main bot's app (`lark.appId`): the authorization page, the v2
@@ -111,5 +112,17 @@ export const larkProvider = {
   isOwner(app: App, identity: ProviderIdentity) {
     const owner = app.config.lark.ownerOpenId;
     return !!owner && (identity.externalId === owner || !!identity.aliases?.some((a) => a.externalId === owner));
+  },
+  /** The Feishu web app (`/lark/`, `lark.webApp`) asks Feishu for a sign-in code with the main bot's app id. */
+  appLogin(app: App) {
+    return app.config.lark.webApp && app.config.lark.appId ? app.config.lark.appId : null;
+  },
+  /** A colleague's own grant for an edit they asked for (identity/grants.ts): the link the assistant sent them. */
+  grant: {
+    read(app: App, ticket: string) {
+      const t = readGrant(app, ticket);
+      return t ? { externalId: t.openId } : null;
+    },
+    scopes: grantScopes,
   },
 };
