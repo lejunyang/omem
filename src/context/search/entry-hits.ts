@@ -3,29 +3,21 @@ import { sourceVisibleViaEntry } from "../../kernel/identity/visibility.ts";
 import { entrySourcesFor, type EntrySource } from "../sources/shared/search.ts";
 import type { Hit } from "./search.ts";
 
+/** What a hit on an original that is not readable on its own shows instead of its text. */
+const CHECK_HINT = "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）";
+
 /**
  * Share entries inside search (docs/v2/restructure/proposals.md §2.5, P14a): the originals this
  * person may read through a live entry are searched besides the requested spaces, and a hit on one
  * is shown as the entry. Only search() builds this; callers ask for it with `SearchOptions.entries`.
+ * Each original maps to the entry it is shown as: the first by target space and entry id. Null when
+ * entries are not asked for, for a federated search (`shared`), or when there is none.
  */
-export type EntryScope = {
-  /** Distinct originals, for the text and vector queries (the original's space only for a plugin embedder's grant). */
-  sources: { originalId: string; entryId: string; originalSpaceId: string }[];
-  originals: Set<string>;
-  /** The entry each original is shown as: the first by target space and entry id. */
-  pick: Map<string, EntrySource>;
-};
-
-/** What a hit on an original that is not readable on its own shows instead of its text. */
-const CHECK_HINT = "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）";
-
-/** Null when entries are not asked for, for a federated search (`shared`), or when there is none. */
-export function entryScope(app: App, opts: { userId: string; entries?: boolean; shared?: unknown }, spaces: string[] | undefined): EntryScope | null {
+export function entryScope(app: App, opts: { userId: string; entries?: boolean; shared?: unknown }, spaces: string[] | undefined): Map<string, EntrySource> | null {
   if (!opts.entries || opts.shared) return null;
   const pick = new Map<string, EntrySource>();
   for (const e of entrySourcesFor(app, opts.userId, spaces)) if (!pick.has(e.originalId)) pick.set(e.originalId, e);
-  if (!pick.size) return null;
-  return { sources: [...pick.values()].map(e => ({ originalId: e.originalId, entryId: e.entryId, originalSpaceId: e.originalSpaceId })), originals: new Set(pick.keys()), pick };
+  return pick.size ? pick : null;
 }
 
 /**
@@ -39,12 +31,12 @@ export function entryScope(app: App, opts: { userId: string; entries?: boolean; 
  * the owner's notes and level go. Returns the hits, and the projected ones with their original's id:
  * the caller no longer checks them by source id, and folds the same chat or document by the original.
  */
-export function projectEntryHits(app: App, userId: string, hits: Hit[], scope: EntryScope): { hits: Hit[]; projected: Map<Hit, string> } {
+export function projectEntryHits(app: App, userId: string, hits: Hit[], pick: Map<string, EntrySource>): { hits: Hit[]; projected: Map<Hit, string> } {
   const projected = new Map<Hit, string>();
   const access = new Map<string, boolean | "check">();
   const out: Hit[] = [];
   for (const h of hits) {
-    const entry = h.type === "chunk" && h.sourceId ? scope.pick.get(h.sourceId) : undefined;
+    const entry = h.type === "chunk" && h.sourceId ? pick.get(h.sourceId) : undefined;
     if (!entry) { out.push(h); continue; }
     if (!access.has(entry.originalId)) access.set(entry.originalId, sourceVisibleViaEntry(app, userId, entry.originalId, entry.spaceId));
     const v = access.get(entry.originalId)!;
