@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import type { Db } from "../../../core/db.ts";
-import { all, iterate, one, run, stmt, tx } from "../../../core/db.ts";
+import { all, dbBackend, iterate, one, run, stmt, tx } from "../../../core/db.ts";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
@@ -480,16 +480,21 @@ function scan(m: SpaceMatrix, q: Float32Array, top: Top) {
   }
 }
 
+type OriginalChunk = { id: number; space_id: string; embedding: Uint8Array };
+
 /**
  * The chunks of these sources outside the spaces already scanned, scored like a matrix row: a share
  * entry's original joins the ranking without its space being loaded or searched. One query however
  * many originals: the ids go in as one JSON array, each looked up by source (`chunks_source`), and the
- * rows are streamed, not held.
+ * rows are streamed, not held. PostgreSQL reads the array with json_array_elements_text, as the text
+ * path does: through the translated json_each its planner scans all chunks instead.
  */
 function scanOriginals(db: Db, originals: readonly string[], scanned: Set<string>, q: Float32Array, top: Top) {
   const codes = new Int8Array(q.length);
-  const rows = iterate<{ id: number; space_id: string; embedding: Uint8Array }>(db,
-    "select id, space_id, embedding from chunks where source_id in (select value from json_each(?)) and embedding is not null", JSON.stringify(originals));
+  const ids = JSON.stringify(originals);
+  const rows = dbBackend(db) === "postgres"
+    ? iterate<OriginalChunk>(db, "select id, space_id, embedding from chunks where source_id in (select value from json_array_elements_text(cast(? as json)) as ids(value)) and embedding is not null", ids)
+    : iterate<OriginalChunk>(db, "select id, space_id, embedding from chunks where source_id in (select value from json_each(?)) and embedding is not null", ids);
   for (const r of rows) {
     if (scanned.has(r.space_id) || dimsOf(r.embedding) !== q.length) continue;
     const scale = unpackInto(r.embedding, codes, 0);
