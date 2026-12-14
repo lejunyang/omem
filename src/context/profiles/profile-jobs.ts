@@ -16,7 +16,7 @@ import { loadRole, runRole } from "../../kernel/agent/run/runner.ts";
 import { createRun, registerHandler, runsInLane, runUser } from "../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { listAgentSpecs, readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
-import { runReactions, runReactionsText } from "../../adapters/channels/lark/cards/lark-feedback.ts";
+import { runFeedbackHandlers } from "../../kernel/channels/points.ts";
 import { replayCoachText } from "../../loops/improve/replay.ts";
 import { casesText, playbookOf, type CaseLite } from "../../loops/intake/listen-cases.ts";
 import { contextOfConversation, DEFAULT_CONTEXT_ID, getContext } from "../../loops/intake/listen.ts";
@@ -163,6 +163,7 @@ export function reviewTask(app: App, name: string, since: string, reviewId?: str
   const runs = recentRuns(app, name, since, reader);
   // The 关注 the assistant's runs worked for: their lessons go along once, to check the runs against.
   const contexts = new Set<string>();
+  const feedback = runFeedbackHandlers();
   const evidence = runs.map((r) => {
     const work = name === "assistant" ? workOf(app, r) : null;
     if (work?.contextId) contexts.add(work.contextId);
@@ -178,8 +179,8 @@ export function reviewTask(app: App, name: string, since: string, reviewId?: str
       ...(work ? [cases.length ? `它处理的案例（本人的取舍、自己回的话、在网页上的纠正）：\n${casesText(cases)}` : "它处理的消息还没有记成案例"] : []),
       said.length ? `之后本人说：\n${said.map((m) => `- msg:${m.id}（${localStamp(m.created_at, app.config.timezone)}）${truncate(m.text.replace(/\s+/g, " "), 400)}`).join("\n")}` : inGroup ? "" : "之后本人没有说什么",
       (() => {
-        const r_ = runReactionsText(app, r.id);
-        return r_ ? `飞书里对它的回复加的表情：${r_}（确认收到类表情只表示看到了，不算好坏）` : "";
+        const reactions = feedback.map((handler) => handler.textOfRun(app, r.id)).filter(Boolean).join("、");
+        return reactions ? `飞书里对它的回复加的表情：${reactions}（确认收到类表情只表示看到了，不算好坏）` : "";
       })(),
     ].filter(Boolean).join("\n");
   });
@@ -254,13 +255,15 @@ export function scheduleProfileReview(app: App, target: string) {
 export function nightlyProfileReviews(app: App) {
   const names = [...listAgentSpecs(app).map((s) => s.name), ...listRoleStates(app).map((r) => r.name).filter((n) => ROLE_RUNS[n])];
   const reader = profileReader(app);
+  const feedback = runFeedbackHandlers();
   let queued = 0;
   for (const name of names) {
     if (queued >= 3) break;
     const since = one<{ value: string }>(app.db, "select value from kv where key = ?", `profile_review_at:${name}`)?.value ?? new Date(Date.now() - 14 * 86400_000).toISOString();
     const runs = recentRuns(app, name, since, reader, 30);
     if (runs.length < 3) continue;
-    if (!runs.some((r) => r.status === "failed" || ownerAfter(app, r, reader).length || r.corrected || runReactions(app, r.id).some((x) => x.actor_kind === "owner" && (x.polarity === "negative" || x.polarity === "positive")))) continue;
+    if (!runs.some((r) => r.status === "failed" || ownerAfter(app, r, reader).length || r.corrected ||
+      feedback.some((handler) => handler.ofRun(app, r.id).some((x) => x.actor_kind === "owner" && (x.polarity === "negative" || x.polarity === "positive"))))) continue;
     scheduleProfileReview(app, name);
     queued++;
   }

@@ -52,7 +52,7 @@ export function registerRefreshItemNotificationTool() {
       manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
       const { getInteraction, updateLarkCard } = await import("../messages/lark-send.ts");
-      const { itemNotificationCard } = await import("../../../../context/items/item-notification.ts");
+      const { itemNotificationCard } = await import("../cards/notification-cards.ts");
       const inter = getInteraction(ctx.app, a.interaction_id);
       if (!inter?.messageId || inter.conversationId || inter.status === "done") throw new HttpError(400, "需要未处理的独立事项通知卡片");
       if (ctx.larkChats !== null && (!inter.chatId || !ctx.larkChats?.includes(inter.chatId))) throw new HttpError(403, "本次任务不能更新此飞书会话的卡片");

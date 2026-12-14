@@ -10,7 +10,7 @@ import { listMemories } from "../memory/store.ts";
 import { isBuiltinRole, roleHistory, roleOverrideText, roleSourceText, roleState } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { skillTally, skillDisplayTally } from "../../loops/improve/replay-skills.ts";
 import { loadRole } from "../../kernel/agent/run/runner.ts";
-import { feedbackStats } from "../../adapters/channels/lark/cards/lark-feedback.ts";
+import { runFeedbackHandlers, type FeedbackCounts } from "../../kernel/channels/points.ts";
 import { agentSpecHistory, listSkills, readAgentSpec, readSkill } from "../../kernel/agent/prompt/specs.ts";
 
 export { canReadProfileDetails } from "./proposals/store.ts";
@@ -24,6 +24,10 @@ export function profileReader(app: App, reviewId?: string) {
   return { userId, spaces, audience };
 }
 export type ProfileReader = ReturnType<typeof profileReader>;
+
+function addCounts(a: FeedbackCounts, b: FeedbackCounts): FeedbackCounts {
+  return { positive: a.positive + b.positive, negative: a.negative + b.negative, ack: a.ack + b.ack, neutral: a.neutral + b.neutral };
+}
 
 /**
  * One view of a profile, whether an agent spec the owner made or a built-in role: what it is,
@@ -83,14 +87,20 @@ export function profileUsage(app: App, name: string, reader = profileReader(app)
     name, since, ...memories.params, ...allowed.params,
   );
   const lastReview = one<{ value: string }>(app.db, "select value from kv where key = ?", `profile_review_at:${name}`)?.value ?? null;
-  // Reactions on what its runs sent in Feishu: the owner's, other users' and guests' apart.
-  const feedback = feedbackStats(app, 30, reader.audience).byProfile.find((r) => r.key === name) ?? null;
+  // Reactions on what its runs sent: the owner's, other users' and guests' apart.
+  const [first, ...feedback] = runFeedbackHandlers().flatMap((handler) => {
+    const stats = reader.audience ? handler.stats(app, 30, reader.audience) : handler.unrestrictedStats?.(app, 30);
+    return stats?.byProfile.filter((r) => r.key === name) ?? [];
+  });
+  const feedback30d = first ? feedback.reduce((a, b) => ({
+    owner: addCounts(a.owner, b.owner), others: addCounts(a.others, b.others), guests: addCounts(a.guests, b.guests),
+  }), { owner: first.owner, others: first.others, guests: first.guests }) : null;
   return {
     runs30d: Object.fromEntries(runs.map((r) => [r.status, r.n])) as Record<string, number>,
     lastRun: last ? { id: last.id, at: last.created_at, status: last.status } : null,
     recalls30d: recall?.recalls ?? 0,
     recallHits30d: recall?.used ?? 0,
     lastReviewAt: lastReview,
-    feedback30d: feedback ? { owner: feedback.owner, others: feedback.others, guests: feedback.guests } : null,
+    feedback30d,
   };
 }
