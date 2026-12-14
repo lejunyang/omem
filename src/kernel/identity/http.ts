@@ -15,7 +15,6 @@ import { accessibleSpaces, addMember, createUser, emailHolder, findUser, getUser
 import { AUDIT_GROUPS, auditRows } from "./audit-view.ts";
 import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, requirePerm, saveRole, SPACE_PERMS } from "./permissions.ts";
 import { connectionsOf, connectWithCredentials, disconnect, scopesToKeep, setChatCapture, setFeatureOff } from "./connections/connections.ts";
-import { docCaptureOf, setDocCapture } from "../../adapters/channels/lark/docs/lark-doc-filter.ts";
 import { appView, setAppConfig } from "./login/apps.ts";
 import { listWatches, removeWatch, syncWatches } from "../modules/plugins/catalog/platforms.ts";
 import { featuresOf, scopesFor, type Feature } from "./features.ts";
@@ -444,14 +443,6 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     setChatCapture(app, who(req), patch);
     audit(app, who(req), "connection.capture", who(req), patch);
     return { connections: connectionsOf(app, who(req)) };
-  });
-  // Which Feishu documents omem leaves out when it keeps them on its own (channels/lark-doc-filter.ts); everyone their own.
-  server.get("/api/lark/doc-capture", async (req) => ({ capture: docCaptureOf(app, who(req)) }));
-  server.put("/api/lark/doc-capture", async (req) => {
-    const patch = parse(z.object({ on: z.boolean().optional(), skipLibrary: z.boolean().optional(), teamHoming: z.boolean().optional(), teamHomingByAccess: z.boolean().optional(), add: z.string().max(500).optional(), remove: z.string().max(100).optional() }), req.body);
-    const capture = await setDocCapture(app, who(req), patch);
-    audit(app, who(req), "connection.doc-capture", who(req), { ...patch });
-    return { capture };
   });
   server.delete("/api/auth/connections/:provider", async (req) => {
     const { provider } = req.params as { provider: string };
