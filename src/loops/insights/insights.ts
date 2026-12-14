@@ -1,5 +1,7 @@
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
-import { z } from "zod";
+import type { z } from "zod";
+import { insightFilters, type Filters } from "./filters.ts";
+export { insightFilters, type Filters } from "./filters.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import type { Direction, Trial, Finding } from "../studies/store.ts";
@@ -14,13 +16,6 @@ import { askerOf, CLEAR_LABELS, replyOutcomes, USEFUL_LABELS } from "../chat/rep
 import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import type { Breakdown, Metric, RecordRef, Section, Report } from "./types.ts";
 
-const flag = z.preprocess(v => v === "true" || v === "1" ? true : v === "false" || v === "0" ? false : v, z.boolean().default(false));
-export const insightFilters = z.object({
-  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), space: z.string().max(200).optional(), by: z.string().max(200).optional(),
-  bot: z.string().max(100).optional(), scene: z.enum(scenes).optional(), profile: z.string().max(200).optional(), model: z.string().max(200).optional(),
-  chat: z.string().max(300).optional(), compare: flag, housekeeping: flag,
-});
-export type Filters = Partial<z.input<typeof insightFilters>>;
 type Normal = z.output<typeof insightFilters> & { from: string; to: string; start: string; end: string; days: number };
 type RunRow = {
   id: string; created_at: string; kind: string; status: string; space_id: string | null; user_id: string | null; trigger_by: string | null;
