@@ -239,18 +239,24 @@ C 类实现和回归交给 Claude Opus。这里不复用 `approvalOwnerId`：它
 
 ### 2.4 配置和安全
 
-模块配置已经有 `moduleConfig`。飞书 schema 移入模块后，适配内部统一经一个薄入口读取：
+模块配置已经有 `moduleConfig`。L1b-5 先让核心 schema 的三处缺省共用一个常量，飞书配置入口从核心导入。L1d 再把 schema 和常量一起移进模块：
 
 ```ts
-// src/adapters/channels/lark/module/config.ts
+// src/kernel/config/channels.ts；仅 L1b-5 过渡期
 export const DEFAULT_SIGNATURE = "（此消息由 AI 代发）";
+
+// src/adapters/channels/lark/module/config.ts
+import { DEFAULT_SIGNATURE } from "../../../../kernel/config/channels.ts";
+export { DEFAULT_SIGNATURE };
 export const larkConfigSchema = z.object({ /* 从 channelsFields.lark 原样搬来 */ });
 export type LarkConfig = z.infer<typeof larkConfigSchema>;
 export const larkConfig = (app: Pick<App, "config">): LarkConfig =>
   moduleConfig(app, "lark", larkConfigSchema);
 ```
 
-L1b-5 新建这个入口时先导出 `DEFAULT_SIGNATURE`，并用测试断言它等于 `channelsFields.lark.parse({}).commands.signature`。L1b-3 的历史语义 hook 直接引用该常量。L1d 搬 schema 时让 `larkConfigSchema` 的 `commands.signature` 和整个 `commands` 缺省共用它，不再复制字符串。
+L1b-5 在 `src/kernel/config/channels.ts` 定义并导出 `DEFAULT_SIGNATURE`。`commands.signature` 字段缺省、整个 `commands` 缺省和整个 `lark` 缺省三处都引用它；飞书 `module/config.ts` 只导入并重导出，L1b-3 的历史语义 hook 从模块入口消费。不再用 `channelsFields.lark.parse({})` 做等价断言，因为该路径不会经过整个 `lark` 的第三处缺省。
+
+L1d 搬 schema 时把 `DEFAULT_SIGNATURE` 的定义和三处引用一起移进 `module/config.ts`，删除核心导出和过渡导入。常量只保留一个定义。
 
 敏感环境变量不能依赖模块启用。给通用 `ModuleConfig` 加字段名元数据，宿主只从原始对象读取字符串：
 
@@ -314,7 +320,7 @@ L1b-5 先把 `ModuleManifest.config` 现有的内联 `{ schema; section }` 形�
 | **L1b-2 访客、关注缺省和采集落点契约** | 增加 `GuestPolicy.fullAccess`、`WatchChannel.defaultPrefilter`、`CaptureRouting`；未单独设置的关注在每次分诊和批处理读取全局缺省。约 550 行 | `src/kernel/agent/session/sessions.ts`、`src/loops/chat/front-desk.ts`、`src/loops/intake/listen-triage.ts`、`src/kernel/channels/points.ts`、`src/loops/intake/channel-points.ts`、飞书访客和关注 hooks；相关测试 | `capture-space.ts`、飞书采集 hook、助手目录、schema | `front-desk.test.ts`、`lark-guest.test.ts`、`watch-prefilter.test.ts`；用测试内假处理者验证 `captureRoutingOf` 的查找和无处理者回退，真实飞书登记留给 L1b-4；另测全开时修改全局预筛立即影响存量关注、模块关闭回 `true`。`listen-triage.ts` 与 **B6b** 重叠，等 B6b；`kernel/channels/points.ts` 与 B5b 可能重叠 |
 | **L1b-3 主体和历史消息语义（Opus）** | 配置主体落通用身份；代发判断封装成关闭模块也可用的历史语义。约 750 行 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/decision-log.ts`、`notify-outcome.ts`、`owner-notification-knowledge.ts`、新建 `src/kernel/channels/stored-semantics.ts`、飞书新 hook；相关测试 | `kernel/channels/points.ts`、`own-run.ts`、`notifier.ts`、`core/users.ts`、schema | `profiles.test.ts`、`flow-blocker-review.test.ts`、三组 asks 测试；飞书 hook 直接引用 L1b-5 的 `DEFAULT_SIGNATURE`。新增模块关闭后 `storedChannelSemantics` 仍从 `registeredExtensions` 找到处理者，并覆盖原始段缺少、写错和配置非默认署名三种旧消息过滤。等 L1b-5 提供 `rawModuleSection` 和缺省常量，新 hook 的登记再等 B13a/B13b 合并 |
 | **L1b-4 采集缺省和引用位置** | 引用处理者封装 `capture.mode`；飞书登记 `CaptureRouting`，只替换 `capture.space` 默认落点。约 450 行 | `src/kernel/channels/citations.ts`、`src/kernel/identity/capture-space.ts`、飞书 `hooks/kernel.ts` 及采集 hook；相关测试 | `src/kernel/channels/points.ts`、`visibility.ts`、设置、schema、`captureSpace`/`chatBinding` 的签名和调用方 | citations 全目录、`archive.test.ts`、连接测试；新增模块关闭不发平台请求、没有路由处理者回个人空间、已有绑定仍优先。按会话绑定继续走现有飞书路径，不把本批验收写成“内核不认识渠道”。依赖 L1b-2 的契约；等 **B13b**，`capture-space.ts` 也与第 3 期身份收尾重叠，排在其后 |
-| **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`（提取 `ModuleConfig`、替换内联成员并加 `secretEnvKeys`）、`src/kernel/modules/config.ts`、飞书 `module/config.ts` 和配置声明；相关测试 | `ModuleConfig.fields`、助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；`module/config.ts` 导出 `DEFAULT_SIGNATURE`，新增断言它与核心 schema 缺省相等；另测关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
+| **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`（提取 `ModuleConfig`、替换内联成员并加 `secretEnvKeys`）、`src/kernel/modules/config.ts`、`src/kernel/config/channels.ts`（只提取 `DEFAULT_SIGNATURE` 并替换三处字面量）、飞书 `module/config.ts` 和配置声明；相关测试 | `ModuleConfig.fields`、助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；确认核心 schema 的字段、`commands` 和 `lark` 三层缺省都引用同一个 `DEFAULT_SIGNATURE`，飞书 `module/config.ts` 从核心导入并重导出，不增加 `parse({})` 等价测试；另测关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
 | **L1b-6 自有机器人语义** | 规则、关注和持续跟进不读主应用 id。约 500 行 | `src/loops/intake/listen-problems.ts`、`src/loops/rules/channel-points.ts`、`src/loops/rules/conditions.ts`、`src/loops/rules/engine.ts`、`src/loops/situations/chat.ts`、`src/loops/situations/instances.ts`、`src/adapters/channels/lark/hooks/rules-context.ts`；相关测试 | 助手目录、`src/loops/rules/store.ts`、schema、`src/kernel/channels/stored-semantics.ts` | `listen-problems.test.ts`、规则 channel tests、situations 全目录；新增额外机器人和模块关闭。B1b 已合并，L1b-6 在它之后补 `isOwnApp`；关闭模块时断言 `via === "bot"` 仍为真，只有群机器人列表命中主应用时不再为真。**B9b** 不改这两个消费者，但会改 `situations/channel-points.ts`，契约落点合并后再定 |
 | **L1b-7 助手目录和规则机器人校验** | 扩充 `AssistantChannel`，配置 CRUD 留在飞书，归属和额度留在对话环节。约 750 行 | `src/loops/chat/assistants.ts`、`src/loops/rules/store.ts`、`src/app/http/runs.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts`；相关测试 | `app/setup/channels.ts`、设置、身份登录、schema | `assistants.test.ts`、助手 channel-points 测试、`meeting-rules.test.ts`；新增模块关闭目录为空、CRUD 503。现在可开；开工前再用 `git diff --name-only origin/main...refactor/first-look-cards` 复核，若 B2b 后续新增对话 hook 或 `assistants.ts` 改动则改为等 B2b |
 | **L1b-8 网页应用和通知可达性** | 身份接口复用 B15 的字符串 `appLogin`；内核 asks 只产普通网页链接，飞书出口经 `workLink` 转 AppLink；通知出口不读配置。约 550 行 | `src/kernel/asks/asks.ts` 中 `uiLink`、`askText` 和 `deliverViews` 的 `viewText` 文本回退，`src/loops/improve/behavior-changes.ts`，`src/adapters/channels/lark/cards/lark-asks.ts`，`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书发送 hook；相关测试 | `src/kernel/channels/contract.ts`、飞书 `channel/instance.ts`、`visibility.ts`、设置、schema | 修改 `lark-webapp.test.ts`：`uiLink` 断言普通网页链接；新增飞书卡片、飞书文本和行为变更卡仍为 AppLink，Telegram 等非飞书文本为普通链接的测试。模块关闭回普通链接、通知保留待发。先等 **L1b-1** 提供 `ChannelInstance.workLink`，再等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
@@ -357,14 +363,14 @@ export function testLarkConfig(app: App): TestLarkConfig; // 直接 parse 原始
 
 **L1d schema 归模块**，约 800 行。它最后开工，只动：
 
-- `src/kernel/config/channels.ts`、`src/core/config.ts`；`moveOldSettings` 暂时保留 `lark.mentions` 到顶层 `mentions` 的旧配置迁移；
+- `src/kernel/config/channels.ts`、`src/core/config.ts`；把 `DEFAULT_SIGNATURE` 定义随飞书 schema 移走并删掉核心导出，`moveOldSettings` 暂时保留 `lark.mentions` 到顶层 `mentions` 的旧配置迁移；
 - `src/kernel/modules/manifest.ts`、`src/kernel/identity/settings-sections.ts`；
 - `src/adapters/channels/lark/module/config.ts`、`module.ts`，包括 `fields` 元数据；
 - Telegram、OneBot 的模块配置声明；
 - `test/helpers.ts` 把 schema 与类型来源换成模块的 `larkConfigSchema`/`LarkConfig`，保持直接解析原始段、写回和按 `app` 缓存的实现；`test/kernel/module-config.test.ts`、`test/kernel/config/` 下直接断言顶层渠道 schema 的测试；
 - `scripts/structure-baseline.json` 只在守卫实跑确认 0 后更新。
 
-这批不要再批量修改其它测试、业务文件、设置路由、安装向导、飞书 hooks 或身份逻辑。验收：`Config` 类型没有 `lark`；关闭模块时畸形的 `lark` 原值不解析，保存别的设置后仍原样保留，但旧字段 `lark.mentions` 仍按既有迁移移到顶层 `mentions`；启用模块时由 `moduleConfig` 校验；`channelConfig` 为 0；飞书适配内没有 `app.config.lark` 或 `config.lark`；`pnpm run check` 通过。
+这批不要再批量修改其它测试、业务文件、设置路由、安装向导、飞书 hooks 或身份逻辑。验收：`Config` 类型没有 `lark`；`DEFAULT_SIGNATURE` 只在飞书模块定义，字段、`commands` 和 `lark` 三层缺省继续引用它；关闭模块时畸形的 `lark` 原值不解析，保存别的设置后仍原样保留，但旧字段 `lark.mentions` 仍按既有迁移移到顶层 `mentions`；启用模块时由 `moduleConfig` 校验；`channelConfig` 为 0；飞书适配内没有 `app.config.lark` 或 `config.lark`；`pnpm run check` 通过。
 
 设置权限另做回归：非 owner 即使有 `settings.channels.edit`，修改 `lark.ownerOpenId`、`lark.capture` 或 `lark.knowledge` 仍返回 403；设置视图不出现 `ownerOpenId`、`appSecretEnv`、`bots`、`capture`、`knowledge`，`lark.commands` 仍显示在“助手”。模块关闭再同步后，飞书贡献的分区和权限路径全部移除。
 
@@ -374,6 +380,7 @@ export function testLarkConfig(app: App): TestLarkConfig; // 直接 parse 原始
 | --- | --- | --- |
 | `src/kernel/channels/contract.ts` | L1b-1 | 等 B5b、S2 对契约的修改合并；同批新增 `workLink`，L1b-8 只消费，不再改契约 |
 | `src/kernel/channels/points.ts` | L1b-2 | 同批补 `CaptureRouting`；L1b-4 只消费并登记实现。等 B5b；历史语义另建 `stored-semantics.ts` |
+| `src/kernel/config/channels.ts` | L1b-5、随后 L1d | L1b-5 只提取 `DEFAULT_SIGNATURE` 并让三处缺省引用它，不搬 schema；L1d 把定义和 schema 一起移进飞书模块，删除核心导出 |
 | `src/kernel/modules/manifest.ts` | L1b-5、随后 L1d | L1b-5 提取 `ModuleConfig`、让 `ModuleManifest.config` 使用它并加 `secretEnvKeys`；L1d 在同一类型上加 `fields`，严格串行 |
 | `src/kernel/modules/config.ts` | L1b-5 | 同批提供 `rawModuleSection`；L1b-3 只调用，不再修改这个热点 |
 | `src/loops/chat/channel-points.ts` | L1b-7 | 当前 B2b 不改该文件，L1b-7 现在可开；开工前按上表命令复核一次 |
