@@ -4,14 +4,44 @@ import { HttpError } from "../../../../core/util.ts";
 import { registerProbeProposalChannel, decideProposal, type Proposal } from "../../../../loops/rules/probes/probes.ts";
 import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import { registerRuleScriptChannel, scriptTrigger, decideScript, type ScriptInput, type ScriptDecision } from "../../../../loops/rules/script.ts";
-import { decideCard } from "../../../../loops/rules/listen/first-look.ts";
+import { decideCard, registerFirstLookChannel, DIRECTION_FIELD } from "../../../../loops/rules/listen/first-look.ts";
+import { larkOpenIdOf, OWNER } from "../../../../core/users.ts";
 import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
-import { scriptCard, proposalCard } from "../cards/renderers/rules-cards.ts";
+import { scriptCard, proposalCard, firstLookCard, firstLookQuote } from "../cards/renderers/rules-cards.ts";
 import { resolveMention } from "../identity/lark-people.ts";
-import { buildCard, larkOwnerOpenId, recordInteraction, sendLark } from "../messages/lark-send.ts";
+import { buildCard, larkOwnerOpenId, recordInteraction, sendLark, sendEphemeral, getInteraction, updateLarkCard, closeInteraction } from "../messages/lark-send.ts";
+import { ownerInChatKnown } from "../bot/lark-guest.ts";
 
 export { decideScript, decideProposal, decideCard };
 export type { ScriptInput, ScriptDecision, Proposal };
+export { DIRECTION_FIELD };
+export type { CardBody, Buttons, CardDecision, LookMessage } from "../../../../loops/rules/listen/first-look.ts";
+
+registerFirstLookChannel("lark", {
+  userId(app, userId, bot) {
+    return (userId === OWNER ? larkOwnerOpenId(app, bot) : bot === "main" ? larkOpenIdOf(app, userId) : undefined) ?? null;
+  },
+  ownerInChat: (app, chatId) => ownerInChatKnown(app, chatId).catch(() => null),
+  quote: firstLookQuote,
+  spec: (body, buttons, note) => firstLookCard(body, buttons, DIRECTION_FIELD, note),
+  async send(app, target, content, interaction) {
+    const message = "text" in content ? { markdown: content.text } : { card: buildCard(firstLookCard(content.body, content.buttons, DIRECTION_FIELD, content.note) as never) };
+    const res = target.kind === "ephemeral"
+      ? await sendEphemeral(target.chatId, target.userId, (message as { card: Record<string, unknown> }).card, target.bot)
+      : await sendLark(target.kind === "reply"
+        ? { replyTo: target.replyTo, inThread: true, bot: target.bot, runId: target.runId, purpose: "answer" }
+        : target.chatId ? { chatId: target.chatId, bot: target.bot, runId: target.runId, purpose: "card" }
+          : { userId: target.userId!, bot: target.bot, runId: target.runId, purpose: "card" }, message);
+    const interactionId = interaction ? recordInteraction(app, { messageId: res.messageId, ...interaction, purpose: "first-look" }) : null;
+    return { messageId: res.messageId, interactionId };
+  },
+  reply: (_app, target, text) => sendLark({ ...target, inThread: true, purpose: "answer" }, { markdown: text }),
+  interaction: (app, id) => getInteraction(app, id) as ReturnType<import("../../../../loops/rules/listen/first-look.ts").FirstLookChannel["interaction"]>,
+  async edit(messageId, body, buttons, note, bot) {
+    await updateLarkCard(messageId, buildCard(firstLookCard(body, buttons, DIRECTION_FIELD, note) as never), bot);
+  },
+  close: closeInteraction,
+});
 
 registerRuleScriptChannel("lark", {
   owner(app, why) {

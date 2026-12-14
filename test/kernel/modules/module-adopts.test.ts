@@ -108,8 +108,8 @@ it("模块关闭后重开同一数据目录，原排队和延期运行取消且�
 
 it.each([false, true])("运行接管在模块关闭 %s 时也校验核心冲突、重复归属和缺少声明", disabled => {
   const config = disabled ? { modules: { disabled: ["sample", "second"] } } : {};
-  setModulesForTests([{ ...runModule(), adopts: { runKinds: ["tutor"] }, runKinds: { tutor: vi.fn() } }]);
-  expect(() => syncModules(config)).toThrow(/sample.*tutor/);
+  setModulesForTests([{ ...runModule(), adopts: { runKinds: ["ask"] }, runKinds: { ask: vi.fn() } }]);
+  expect(() => syncModules(config)).toThrow(/sample.*ask/);
   const m = runModule();
   setModulesForTests([m, { ...m, id: "second" }]);
   expect(() => syncModules(config)).toThrow(/second.*sample.*old-check/);
@@ -152,9 +152,9 @@ it("接管的角色沿用原名、组末位置和 upkeep，关闭仍能保存设
 
 it.each([false, true])("角色接管在模块关闭 %s 时也校验核心冲突、重复归属和缺少声明", disabled => {
   const config = disabled ? { modules: { disabled: ["sample", "second"] } } : {};
-  const core = { ...roleModule(), adopts: { roles: ["tutor"] }, roles: [roleDeclaration("tutor")] };
+  const core = { ...roleModule(), adopts: { roles: ["wiki-writer"] }, roles: [roleDeclaration("wiki-writer")] };
   setModulesForTests([core]);
-  expect(() => syncModules(config)).toThrow(/sample.*tutor/);
+  expect(() => syncModules(config)).toThrow(/sample.*wiki-writer/);
   const m = roleModule();
   setModulesForTests([m, { ...m, id: "second" }]);
   expect(() => syncModules(config)).toThrow(/second.*sample.*old-editor/);
