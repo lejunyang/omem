@@ -1,7 +1,7 @@
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { getRun, addRunEvent } from "../../../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../../../core/util.ts";
-import { OWNER, userName, identityOwner, activeUser, findUser } from "../../../../core/users.ts";
+import { userName, identityOwner } from "../../../../core/users.ts";
 import { type Tool } from "../../../../kernel/tools/registry.ts";
 import { situationOfRun } from "../../../../loops/situations/chat.ts";
 import { actingMember } from "../../../../loops/rules/acting.ts";
@@ -41,17 +41,11 @@ export function larkToolIdentity(name: string, args: Record<string, unknown>) {
   return LARK_TOOL_IDENTITIES[name];
 }
 
-export async function toolRuleApprover(app: App, entry = "owner") {
-  // Tools have no trusted nomination channel. Like commands, "run" defaults to the owner.
-  if (entry === "owner" || entry === "run") return OWNER;
-  let id: string | null = entry.slice(5);
-  if (entry.startsWith("lark:")) {
-    const { resolveMention } = await import("../identity/lark-people.ts");
-    const person = await resolveMention(app, id);
-    id = "all" in person ? null : identityOwner(app, "lark", person.userId);
-  }
-  if (!id || !activeUser(findUser(app, id))) throw new Error("规则指定的审批人没有可用的 omem 账号");
-  return id;
+/** A tool rule's `lark:<name>` approver (kernel/tools/channel-points.ts toolRuleApprover): the omem user with that Feishu identity, or null. */
+export async function larkRuleApprover(app: App, id: string) {
+  const { resolveMention } = await import("../identity/lark-people.ts");
+  const person = await resolveMention(app, id);
+  return "all" in person ? null : identityOwner(app, "lark", person.userId);
 }
 
 export function runWithLarkIdentity(ctx: ToolContext, tool: Tool, args: Record<string, unknown>) {

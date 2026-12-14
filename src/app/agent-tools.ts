@@ -72,8 +72,6 @@ import { registerDesignDraftTools } from "./tools/coding/design.ts";
 import { registerDesignReviewTools } from "../loops/designs/tools/read.ts";
 import { registerPluginTools } from "../kernel/tools/plugins.ts";
 
-export { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity, LARK_TOOL_IDENTITIES } from "../adapters/channels/lark/tools/identity.ts";
-
 /** 工具按原顺序交给 Agent。可关闭的模块由 module-code.ts 加载。 */
 function registerBuiltInTools() {
   // 长任务、空间与材料

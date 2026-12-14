@@ -12,7 +12,7 @@ import { evidenceTextSchema } from "../../kernel/agent/run/artifacts.ts";
 import { checkBrief } from "../../loops/supervise/brief.ts";
 import { checkEvidencePaths } from "../../context/sources/tools/resolve.ts";
 import { reconcileResultSchema } from "../../loops/flows/reconcile-schema.ts";
-import { larkPost } from "../../adapters/channels/lark/tools/sending.ts";
+import { channelPost } from "../../kernel/tools/channel-points.ts";
 
 /**
  * A stage handed to the caller on someone else's item (loops/flows/people.ts): they may report on that stage
@@ -85,7 +85,7 @@ export function registerSubmitFlowReconcileTool() {
       if (a.finish) await flowRefs(ctx, a.finish.evidence, a.item);
       for (const step of a.steps ?? []) if (step.evidence?.length) await flowRefs(ctx, step.evidence, a.item);
       const next = await (await import("../../loops/flows/reconcile.ts")).submitReconcile(ctx.app, getRun(ctx.app, ctx.runId), a, item.userId,
-        (chat, draft) => larkPost({ ...ctx, larkChats: [chat], larkDraft: false }, { chat_id: chat }, { text: draft }));
+        (chat, draft) => channelPost(ctx, chat, draft));
       return JSON.stringify({ ok: true, next });
     },
   });
