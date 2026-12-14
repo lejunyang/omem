@@ -153,6 +153,18 @@ function markTriaged(app: App, rows: Row[], runId: string) {
   for (const r of rows) run(app.db, "update messages set meta = ? where id = ?", JSON.stringify({ ...r.meta, triaged: runId }), r.id);
 }
 
+/** Batches a 关注's handler already looked at today (screened-out ones not counted). */
+function handledToday(app: App, conversationId: string) {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  return one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'ask' and lane = ? and created_at >= ? and status in ('done','running') and json_extract(output, '$.prefiltered') is null", conversationId, start.toISOString())?.n ?? 0;
+}
+
+export function watchBatchLimit(app: App, context: ListenContext, conversationId: string) {
+  const done = handledToday(app, conversationId);
+  return done >= context.knobs.perDay ? `今天已经处理了 ${done} 批，到了这个关注每天的上限（${context.knobs.perDay}）` : null;
+}
+
 export async function runListenTriage(ctx: RunContext) {
   const { app, run: r } = ctx;
   const input = r.input as TriageInput;
@@ -165,7 +177,6 @@ export async function runListenTriage(ctx: RunContext) {
     groups.set(c.id, g);
   }
   if (!groups.size) return { skipped: "这些消息已经由别处处理，或关注都停了" };
-  const { watchBatchLimit } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
   const decided: (TriageVerdict & { g: Group; by: "host" | "triage" })[] = [];
   const ask: Group[] = [];
   for (const g of groups.values()) {
