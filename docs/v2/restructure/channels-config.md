@@ -249,14 +249,14 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 
 **L1d schema 归模块**，约 650 行。它最后开工，只动：
 
-- `src/kernel/config/channels.ts`、`src/core/config.ts`；
+- `src/kernel/config/channels.ts`、`src/core/config.ts`；`moveOldSettings` 暂时保留 `lark.mentions` 到顶层 `mentions` 的旧配置迁移；
 - `src/adapters/channels/lark/module/config.ts`、`module.ts`；
 - Telegram、OneBot 的模块配置声明；
 - `src/kernel/identity/settings-sections.ts` 中仍写死的 `lark.*` 分区；
 - `test/kernel/module-config.test.ts`、`test/kernel/config/` 下直接断言顶层渠道 schema 的测试；
 - `scripts/structure-baseline.json` 只在守卫实跑确认 0 后更新。
 
-这批不要再改业务文件、设置路由、安装向导、飞书 hooks 或身份逻辑。验收：`Config` 类型没有 `lark`；关闭模块时畸形的 `lark` 原值不解析，保存别的设置后仍原样保留；启用模块时由 `moduleConfig` 校验；`channelConfig` 为 0；飞书适配内没有 `app.config.lark` 或 `config.lark`。
+这批不要再改业务文件、设置路由、安装向导、飞书 hooks 或身份逻辑。验收：`Config` 类型没有 `lark`；关闭模块时畸形的 `lark` 原值不解析，保存别的设置后仍原样保留，但旧字段 `lark.mentions` 仍按既有迁移移到顶层 `mentions`；启用模块时由 `moduleConfig` 校验；`channelConfig` 为 0；飞书适配内没有 `app.config.lark` 或 `config.lark`。
 
 ### 3.5 热点文件归属
 
@@ -295,5 +295,7 @@ B12、B2b、B4c、B5b、S2 当前没有和 33 个清单文件完全相同的稳�
 7. **原方案把 schema 搬迁估成一件约 600 行。** 只有在 L1b、L1c 先完成后，这个估算才成立。推荐保留最后一批 650 行的纯 schema 迁移；不要把 48 个适配文件塞进最后一批。
 
 8. **设置页和安装向导不应作为永久例外。** 它们位于组装层，可以知道模块 id，但只能在模块启用时经 `moduleConfig` 读写。`core/users.ts` 也不是例外：核心最终不保留 `larkOpenIdOf` 这种渠道专用名字。
+
+9. **`lark.mentions` 是原值保留的临时例外。** `core/config.ts` 的 `moveOldSettings` 已把它迁到顶层 `mentions`，L1d 保留这条兼容逻辑。因此“关闭模块时原样保留”不包含这个旧字段；过完兼容窗口后再单独删除迁移。
 
 第 5 期可以保留的例外只有两类：飞书适配内部经 `larkConfig` 读取本模块配置；组装层按模块 id 决定是否显示设置和向导。两类都不允许再出现 `app.config.lark`，也不计入渠道外业务读取。
