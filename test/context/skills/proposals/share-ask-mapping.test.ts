@@ -98,6 +98,13 @@ it("重提、已采纳、已拒绝和内容版本变化后旧卡 409，不换新
     expect((await http.mapping("lin", old.id)).statusCode).toBe(409);
     expect((await http.mapping("lin", latest.id)).statusCode).toBe(200);
     expect(first.tables()).toEqual(before);
+    // The person edits an attachment of their own copy without offering again: adoption would fail, so the card does too.
+    savePersonalSkill(first.app, "wang", { ...skill, files: { "references/steps.md": "新版附件" } }, "user");
+    const edited = first.tables();
+    expect((await http.mapping("lin", latest.id)).statusCode).toBe(409);
+    expect(first.tables()).toEqual(edited);
+    savePersonalSkill(first.app, "wang", skill, "user");
+    expect((await http.mapping("lin", latest.id)).statusCode).toBe(200);
     // The offered text changes under the open question: its saved version no longer matches.
     const row = one<{ body: string }>(first.app.db, "select body from profile_proposals where id=?", id)!;
     run(first.app.db, "update profile_proposals set body=? where id=?",
