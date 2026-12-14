@@ -187,6 +187,32 @@ describe("封装不传递", () => {
   });
 });
 
+describe("桶文件转出", () => {
+  const deep = 'import { all } from "../../../core/db.ts";';
+  const storage = { file: "src/context/demo/notes/storage.ts", text: `${deep}\nexport function recentNotes(db) { return all(db, "select * from memories"); }\nexport function notesOf(db) { return all(db, "select * from memories"); }` };
+  const more = { file: "src/context/demo/notes/more.ts", text: `${deep}\nexport function oldNotes(db) { return all(db, "select * from memories"); }` };
+  const barrel = { file: "src/context/demo/store.ts", text: fixture("barrel.ts.txt") };
+  const tool = (name: string, call: string) => ({ file: `src/context/demo/tools/${name}.ts`, text: `import { ${call} } from "../store.ts";\nimport { def } from "../../../kernel/tools/registry.ts";\ndef({ name: "${name}", handler: ctx => ${call}(ctx.db) });` });
+
+  it("工具 handler 经具名转出、export *、本地 export { a as b } 调到读知识表的函数，仍判成知识工具", () => {
+    const report = collectContracts({ kinds: [kind("memory", ["memories"], { directory: "src/context/demo" })], consumers: [], roles: [],
+      sources: [storage, more, barrel, tool("peek_recent", "recentNotes"), tool("peek_old", "oldNotes"), tool("peek_all", "allNotes")] });
+    for (const name of ["peek_recent", "peek_old", "peek_all"]) expect(report.tools.find(t => t.name === name), name).toMatchObject({ knowledge: true, observed: { read: ["memory"] } });
+    expect(report.unmapped).toEqual(["peek_all", "peek_old", "peek_recent"]);
+  });
+
+  it("调用别的提供方的桶文件按转出的函数算封装；目标在 loops 里却找不到函数体的进未知调用", () => {
+    const report = collectContracts({
+      kinds: [kind("memory", ["memories"], { directory: "src/context/demo" })], consumers: [consumer("demo", "src/loops/demo")], roles: [],
+      sources: [storage, more, barrel,
+        { file: "src/loops/other/state.ts", text: "export const handlers = { run() {} };\nexport const runner = handlers.run;" },
+        { file: "src/loops/demo/use.ts", text: 'import { recentNotes } from "../../context/demo/store.ts";\nimport { runner } from "../other/state.ts";\nexport const go = db => { recentNotes(db); runner(); };' }],
+    });
+    expect(report.gaps.map(g => [g.consumer, g.kind, g.line, g.detail])).toEqual([["demo", "memory", 3, "封装 read src/context/demo/store.ts:recentNotes"]]);
+    expect(report.ambiguities.map(a => [a.file, a.line, a.detail])).toEqual([["src/loops/demo/use.ts", 3, "未知调用：runner"]]);
+  });
+});
+
 describe("动态 import", () => {
   it("字符串常量目标按静态 import 解析，变量目标仍是歧义", () => {
     const report = collectContracts(loop("dynamic-import-literal"));

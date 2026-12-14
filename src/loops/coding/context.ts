@@ -7,7 +7,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
   scopes: ["space"],
   storage: { tables: ["repo_lessons"] },
   read: {
-    tools: [],
+    tools: ["review_task"],
     search: false,
     injections: [],
   },
