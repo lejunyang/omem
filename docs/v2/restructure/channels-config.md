@@ -332,9 +332,9 @@ L1b-5 先把 `ModuleManifest.config` 现有的内联 `{ schema; section }` 形�
 
 ### 3.4 schema 前的测试迁移
 
-`test/` 当前有 109 个文件、274 处 `config.lark` 文本命中。结构守卫用的字符串夹具可以保留，其余类型访问必须在删除 `Config.lark` 前收口。
+`test/` 当前有 116 个文件、288 处 `config.lark` 文本命中。数字会随在途交办合并变化；L1d-0 开工时以 `grep -rl "config\.lark" test` 的文件清单为准。结构守卫用的字符串夹具可以保留，其余类型访问必须在删除 `Config.lark` 前收口。B1b 新增的 `test/loops/rules/channel-context/engine.test.ts` 也在迁移范围内。
 
-**L1d-0 测试配置入口**，约 750 行，只动 `test/helpers.ts` 和上述 109 个测试文件。先在 helper 提供一个读写原始模块段的入口：
+**L1d-0 测试配置入口**，约 750 行，只动 `test/helpers.ts` 和开工时上述命令列出的测试文件。先在 helper 提供一个读写原始模块段的入口：
 
 ```ts
 type TestLarkConfig = z.infer<typeof channelsFields.lark>;
@@ -345,9 +345,9 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void; // pars
 
 `testLarkConfig` 用 schema 直接解析 `(app.config as Record<string, unknown>).lark ?? {}`，不调用关闭模块时会抛错的 `moduleConfig`。第一次解析后把结果写回原始模块段并按 `app` 缓存；后续返回同一个可写对象，所以测试原有的就地赋值仍会进入配置。`setTestLarkConfig` 用于整段替换，同样解析、写回并更新缓存。
 
-测试里读取或修改 `app.config.lark` 的代码改用这两个入口；故意验证守卫的源码字符串不改。此批不要改 `src/**`、schema、模块开关或测试行为。等 B12–B15、B1b、B2b、B4c、B5b、B6b、B9b、S2、L2 以及 **L1b-1 至 L1b-10** 全部合并，先让各 L1b 批次完成自己的测试改动，再统一迁移 helper 和 109 个文件。
+测试里读取或修改 `app.config.lark` 的代码改用这两个入口；故意验证守卫的源码字符串不改。此批不要改 `src/**`、schema、模块开关或测试行为。等 B12–B15、B1b、B2b、B4c、B5b、B6b、B9b、S2、L2 以及 **L1b-1 至 L1b-10** 全部合并，先让各 L1b 批次完成自己的测试改动，再统一迁移 helper 和命令列出的全部文件。
 
-验收：`Config` 仍有 `lark` 时 `pnpm run check` 通过；109 个文件里不再有会参与类型检查的 `config.lark` 成员访问；现有断言不变。新增关闭飞书模块的 helper 测试，断言 schema 缺省仍补齐、两次读取返回同一对象、就地修改和 `setTestLarkConfig` 整段替换都能从原始段再次读到。
+验收：`Config` 仍有 `lark` 时 `pnpm run check` 通过；命令列出的文件里不再有会参与类型检查的 `config.lark` 成员访问；现有断言不变。新增关闭飞书模块的 helper 测试，断言 schema 缺省仍补齐、两次读取返回同一对象、就地修改和 `setTestLarkConfig` 整段替换都能从原始段再次读到。
 
 ### 3.5 最后一批：schema 移入模块
 
@@ -386,7 +386,7 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void; // pars
 | `src/adapters/channels/lark/module/config.ts` | L1b-5 先建入口，L1d 搬 schema | 两批改同一文件，明确串行；L1c 只调用入口 |
 | `src/adapters/channels/lark/hooks/index.ts` | L1b-3、随后 L1b-4、最后 L1b-10 | 三批各自只加本批 hook 的 import，严格串行 |
 | `src/adapters/channels/lark/module.ts` | L1b-5、随后 L1d | L1b-5 先挂配置声明，L1d 再换成模块内 schema 和字段元数据 |
-| `test/helpers.ts` 和 109 个测试文件 | L1d-0、随后 L1d | L1d-0 等 L1b 全部合并后迁移访问；L1d 只更新 helper 的 schema 与类型来源，不再批量改测试 |
+| `test/helpers.ts` 和 `grep -rl "config\.lark" test` 列出的测试文件 | L1d-0、随后 L1d | 当前是 116 个，包含 `test/loops/rules/channel-context/engine.test.ts`；L1d-0 等 L1b 全部合并后重跑命令并迁移全部访问，L1d 只更新 helper 的 schema 与类型来源，不再批量改测试 |
 
 B12、B2b、B4c、B5b、S2 当前没有和 33 个清单文件完全相同的稳定业务文件，重叠集中在 hooks、契约或 `larkOpenIdOf` 的调用方。B13a、B13b、B14、B15、B1b、B6b、L2 的直接重叠已在表中点名。B9b 与 L1b-6 共用持续跟进契约热点，业务文件按上表分开。
 
