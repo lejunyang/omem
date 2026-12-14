@@ -5,10 +5,17 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
   label: "排查与回复案例",
   switchable: true,
   scopes: ["space"],
-  // 工作文件在 sources 中保存，Wiki cases/ 另有页面索引；回复样本继续保留各自的归属。
-  storage: { tables: ["sources", "pages", "reply_samples"], files: ["library/<space>/wiki/cases/**/*.md"] },
+  // 关注的经验是 关注/ 下的工作文件（listen-cases.ts 14–19 的 playbookPath、27 的演示目录），Wiki 的案例页在 cases/ 下或
+  // kind 为 case（wiki/distill/tasks.ts 83）；回复样本独占。
+  storage: {
+    tables: ["reply_samples"], files: ["library/<space>/wiki/cases/**/*.md"],
+    subsetOf: [
+      { kind: "sources", tables: ["sources"], where: ["uri like 'work/关注/%'"] },
+      { kind: "pages", tables: ["pages"], where: ["slug like 'cases/%'", "kind = 'case'"] },
+    ],
+  },
   read: {
-    tools: ["read_page", "read_source"],
+    tools: ["read_page", "read_source", "reply_to_asker"],
     search: true,
     // 关注文字和经验路径保持同一块，只供 items.focus 的原组合入口调用。
     injections: [{
@@ -18,7 +25,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     }],
   },
   // 通用回复改判和回扫写 reply_outcomes / reply_tasks，不属于排查与回复案例。
-  write: { tools: ["write_page", "write_file", "submit_playbook"], check: "submitPlaybook" },
+  write: { tools: ["write_page", "write_file", "submit_playbook", "reply_to_asker"], check: "submitPlaybook" },
   origin: { refs: ["src:<id>#L起-L止", "[[slug]]", "reply_samples"], reader: "readSource / readPage / nearCases" },
   // 案例页有 Git 版本，工作文件覆盖正文，回复样本追加后仍会更新决定和结果。
   version: ["git", "latest", "append"],

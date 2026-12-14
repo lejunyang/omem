@@ -1,0 +1,4 @@
+import { all } from "../../core/db.ts";
+import { itemsOf } from "../../context/items/store.ts";
+export function own(db: unknown) { return all(db, "select * from asks"); }
+export function label(db: unknown) { itemsOf(db); all(db, "select * from asks where id = ?", "a"); return all(db, "select * from item_events"); }

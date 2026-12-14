@@ -1,0 +1,9 @@
+import { all, run } from "../../core/db.ts";
+export function expire(db: unknown, stamp: string, cutoff: string, told: string, keepBelow: number, soon: string) {
+  const keepSkill = `and not (kind = 'skill' and
+    (select count(*) from replay_effects e where e.target_kind = 'skill' and e.target_id = 'proposal:' || profile_proposals.id and e.effect = 'helped' and e.status = 'applied') between 1 and ?)`;
+  run(db, `update profile_proposals set status = 'expired', resolved_at = ?, resolved_by = 'system' where status = 'pending' and created_at < ? and expiry_notice_at <= ? ${keepSkill}`, stamp, cutoff, told, keepBelow);
+  all(db, "select id from profile_proposals where kind='share' and status='expired' and resolved_at=?", stamp);
+  all(db, `select id, target, kind, title, created_at from profile_proposals where status = 'pending' and created_at < ? and expiry_notice_at is null ${keepSkill}
+      and (kind = 'share' or space_id = ?) order by target, created_at`, soon, keepBelow, "s");
+}

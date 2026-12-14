@@ -16,6 +16,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "flows", required: false }, { kind: "metrics", required: false }, { kind: "skills", required: false },
     ],
     writes: [{ kind: "items", required: false }, { kind: "lines", required: false }],
+    files: ["heartbeat-gate.ts", "heartbeat-material.ts"],
   },
   // brief.md / periodic.ts：日常简报可写事项和工作文件。
   {
@@ -47,6 +48,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "flows", required: false }, { kind: "metrics", required: false }, { kind: "skills", required: false },
     ],
     writes: [{ kind: "sources", required: true }, { kind: "definitions", required: false }, { kind: "cases", required: false }],
+    files: ["weekly-report.ts"],
   },
   // supervisor.ts / long-tasks.ts：派活与报告，宿主写事项和研究阶段关联。
   {
@@ -61,6 +63,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "flows", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
     ],
     writes: [{ kind: "items", required: false }, { kind: "flows", required: false }, { kind: "asks", required: false }, { kind: "chats", required: false }],
+    files: ["supervisor-code.ts", "supervisor-report.ts", "supervisor.ts"],
   },
   // long-tasks.ts：upsertItem / addItemEvent 保存长任务进展；auto-follow.ts 把跟进提示写回会话。
   {
@@ -72,6 +75,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "sources", required: false },
     ],
     writes: [{ kind: "items", required: true }, { kind: "chats", required: false }],
+    files: ["auto-follow.ts", "long-tasks-http.ts", "long-tasks.ts"],
   },
   // wakes.ts：唤醒交回会话；运行进展是支撑记录。
   {
@@ -80,5 +84,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: ["wake"],
     reads: [{ kind: "chats", required: false }, { kind: "asks", required: false }],
     writes: [{ kind: "chats", required: false }],
+    files: ["wakes.ts"],
   },
 ];
