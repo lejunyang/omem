@@ -38,7 +38,6 @@
     "src/loops/chat/front-separate.ts",
     "src/loops/intake/listen-first-look.ts",
     "src/loops/intake/listen-triage.ts",
-    "src/loops/rules/engine.ts",
     "src/loops/rules/forward.ts",
     "src/loops/rules/listen/first-look.ts",
     "src/loops/situations/escalations.ts"
