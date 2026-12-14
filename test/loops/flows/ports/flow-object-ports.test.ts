@@ -1,15 +1,17 @@
 import { appFor, owner, stage, setup, yaml } from "../flow-fixture.ts";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { all } from "../../../../src/core/db.ts";
+import { callTool } from "../../../../src/agents/tools.ts";
 import { getRun, __testHandlers } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { extend, type ExtensionPoints } from "../../../../src/kernel/modules/extension-points.ts";
 import { setDisabledModules } from "../../../../src/kernel/modules/switch.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
-import { getDesign } from "../../../../src/loops/designs/store.ts";
+import { decideDesign, getDesign } from "../../../../src/loops/designs/store.ts";
 import { saveFlow } from "../../../../src/loops/flows/definitions.ts";
 import { startFlow } from "../../../../src/loops/flows/engine.ts";
-import { getStage } from "../../../../src/loops/flows/store.ts";
+import { advanceNow } from "../../../../src/loops/flows/engine/advance.ts";
+import { getStage, stageLog } from "../../../../src/loops/flows/store.ts";
 import { flowObjects, objectKind } from "../../../../src/loops/flows/objects.ts";
 import "../../../../src/app/module-code.ts";
 
@@ -79,5 +81,29 @@ describe("流程对象经扩展点登记", () => {
     expect(runner.runRole).toHaveBeenCalledOnce();
     expect(result).toMatchObject({ design: null, text: "查完了" });
     expect(s("a")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "这一段的运行结束了，没有交代结果：没有提交方案" });
+  });
+
+  it("方案设计者用 submit_design 交了方案时阶段 done，报告文字和依据照旧，记在方案设计者名下", async () => {
+    const { app, item, s } = await setup([stage("a", { by: { object: "design" } })]);
+    const runId = s("a").control.runId!;
+    const designId = getRun(app, runId).input.designId as string;
+    vi.spyOn(runner, "runRole").mockImplementationOnce(async (_app, request) => {
+      // What tech-designer does in its run: hand the design in through the tool, as the role bound to this run.
+      const r = await callTool({ app, runId, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", role: request.role, userId: item.userId! }, "submit_design", {
+        facts: [{ text: "退款金额在两个页面各算一遍", refs: ["refund.ts:40"] }],
+        decisions: [{ kind: "change", title: "退款金额在订单行上算", reqs: ["退款只算已发货行"],
+          fields: { behavior: { brief: "页面合计 → 订单行计算", table: { head: ["情况", "现在", "改后"], rows: [["部分发货", "全退", "只退已发货行"]] } }, where: { brief: "order/refund.ts 一处" }, callers: { brief: "导出任务" }, migration: { brief: "不涉及" } } }],
+      });
+      expect(r.isError, r.text).toBe(false);
+      return { text: "方案交了", agent: "fake", stopReason: "end_turn", profileId: "fake", ai: { profile: "fake" } };
+    });
+    const result = await runStage(app, runId) as { design: { id: string; revision: number } | null };
+    expect(result.design).toMatchObject({ id: designId, revision: 1 });
+    // The handler reports done; a stage that goes by an object stays doing (reported) until the object is done.
+    expect(s("a")).toMatchObject({ state: "doing", note: "方案已交，等本人确认", evidence: [`design:${designId}`], control: { reported: true } });
+    expect(stageLog(app, item.id)[0]).toMatchObject({ stageId: "a", toState: "doing", actor: "tech-designer", runId, note: "方案已交，等本人确认", refs: [`design:${designId}`] });
+    decideDesign(app, designId, { action: "approve", by: item.userId! });
+    await advanceNow(app, item.id, "方案已确认");
+    expect(s("a")).toMatchObject({ state: "done", evidence: expect.arrayContaining([`design:${designId}`]) });
   });
 });
