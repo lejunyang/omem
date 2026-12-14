@@ -143,6 +143,10 @@ export type WatchChannel = {
 
 `captureRoutingOf` 从 `extensions("captureRouting")` 按 `channel` 查找，飞书在现有 `hooks/kernel.ts` 登记。`capture-space.ts` 找不到处理者时回用户个人空间。
 
+这份契约在 L1b-4 只搬 `capture.space` 的默认落点，不覆盖按会话绑定。`capture-space.ts` 仍会读 `chat_settings` 的 `lark`/`lark-watch`、`lark_subscriptions`、`larkGroups` 和 `lark:<chatId>`；`captureSpace(app, chatId, userId)` 也没有 `channel` 参数。因此 L1b-4 只完成配置读取清零，不宣称采集路由已经去飞书化。
+
+完整迁移另开结构交办：给 `captureSpace`、`hostCaptureSpace`、`ownerCaptureSpaces` 和 `chatBinding` 显式增加 `channel`，把会话绑定与批量查询加入 `CaptureRouting`，再修改规则、关注、会话和飞书采集的全部调用方。飞书 hook 拥有现有表和设置名；`capture-space.ts` 最终只做通用的空间存在性、`capture.route` 权限、已有副本和个人空间回退。
+
 `GuestPolicy.fullAccess` 没有处理者时固定 `false`。关注显式设置了 `knobs.prefilter` 就直接使用；没有设置时，分诊和批处理每次经 `WatchChannel.defaultPrefilter(app)` 取当前全局值。飞书模块关闭且没有处理者时回 `true`。这里不迁移存量，也不把缺省写进记录，保证全开部署修改全局开关仍立即影响存量关注。
 
 助手目录继续由对话环节决定归属、额度和绑定权限。飞书模块只提供配置存取和连接状态：
@@ -301,7 +305,7 @@ L1b-5 先把 `ModuleManifest.config` 现有的内联 `{ schema; section }` 形�
 | **L1b-1 活跃状态和页面入口** | A 类改成实例状态；待处理页使用渠道入口。约 320 行 | `src/context/items/pending.ts`、`src/main.ts`、`src/kernel/channels/contract.ts`、飞书 `channel/instance.ts`；对应测试 | `app/http/runs.ts`、`asks.ts`、身份登录、设置、schema | `pending.test.ts`、`lark-instance.test.ts`；新增模块关闭时网页回退。`contract.ts` 先等 B5b/S2 |
 | **L1b-2 访客、关注缺省和采集落点契约** | 增加 `GuestPolicy.fullAccess`、`WatchChannel.defaultPrefilter`、`CaptureRouting`；未单独设置的关注在每次分诊和批处理读取全局缺省。约 550 行 | `src/kernel/agent/session/sessions.ts`、`src/loops/chat/front-desk.ts`、`src/loops/intake/listen-triage.ts`、`src/kernel/channels/points.ts`、`src/loops/intake/channel-points.ts`、飞书访客和关注 hooks；相关测试 | `capture-space.ts`、飞书采集 hook、助手目录、schema | `front-desk.test.ts`、`lark-guest.test.ts`、`watch-prefilter.test.ts`；用测试内假处理者验证 `captureRoutingOf` 的查找和无处理者回退，真实飞书登记留给 L1b-4；另测全开时修改全局预筛立即影响存量关注、模块关闭回 `true`。`listen-triage.ts` 与 **B6b** 重叠，等 B6b；`kernel/channels/points.ts` 与 B5b 可能重叠 |
 | **L1b-3 主体和历史消息语义（Opus）** | 配置主体落通用身份；代发判断封装成关闭模块也可用的历史语义。约 750 行 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/decision-log.ts`、`notify-outcome.ts`、`owner-notification-knowledge.ts`、新建 `src/kernel/channels/stored-semantics.ts`、飞书新 hook；相关测试 | `kernel/channels/points.ts`、`own-run.ts`、`notifier.ts`、`core/users.ts`、schema | `profiles.test.ts`、`flow-blocker-review.test.ts`、三组 asks 测试；新增模块关闭后 `storedChannelSemantics` 仍从 `registeredExtensions` 找到处理者，并验证配置非默认署名时旧代发消息仍被排除。等 L1b-5 提供 `rawModuleSection`，新 hook 的登记再等 B13a/B13b 合并 |
-| **L1b-4 采集缺省和引用位置** | 引用处理者封装 `capture.mode`；飞书登记 `CaptureRouting`，采集路由无处理者回个人空间。约 450 行 | `src/kernel/channels/citations.ts`、`src/kernel/identity/capture-space.ts`、飞书 `hooks/kernel.ts` 及采集 hook；相关测试 | `src/kernel/channels/points.ts`、`visibility.ts`、设置、schema | citations 全目录、`archive.test.ts`、连接测试；新增模块关闭不发平台请求、没有路由处理者回个人空间、已有绑定仍优先。依赖 L1b-2 的契约；等 **B13b**，`capture-space.ts` 也与第 3 期身份收尾重叠，排在其后 |
+| **L1b-4 采集缺省和引用位置** | 引用处理者封装 `capture.mode`；飞书登记 `CaptureRouting`，只替换 `capture.space` 默认落点。约 450 行 | `src/kernel/channels/citations.ts`、`src/kernel/identity/capture-space.ts`、飞书 `hooks/kernel.ts` 及采集 hook；相关测试 | `src/kernel/channels/points.ts`、`visibility.ts`、设置、schema、`captureSpace`/`chatBinding` 的签名和调用方 | citations 全目录、`archive.test.ts`、连接测试；新增模块关闭不发平台请求、没有路由处理者回个人空间、已有绑定仍优先。按会话绑定继续走现有飞书路径，不把本批验收写成“内核不认识渠道”。依赖 L1b-2 的契约；等 **B13b**，`capture-space.ts` 也与第 3 期身份收尾重叠，排在其后 |
 | **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`（提取 `ModuleConfig`、替换内联成员并加 `secretEnvKeys`）、`src/kernel/modules/config.ts`、飞书配置声明；相关测试 | `ModuleConfig.fields`、助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；新增关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
 | **L1b-6 自有机器人语义** | 规则、关注和持续跟进不读主应用 id。约 500 行 | `src/loops/intake/listen-problems.ts`、`src/loops/rules/engine.ts`、`src/loops/situations/chat.ts`、`instances.ts`，以及 B1b 已有的规则上下文接口和飞书 hook；相关测试 | 助手目录、`rules/store.ts`、schema | `listen-problems.test.ts`、规则 channel tests、situations 全目录；新增额外机器人和模块关闭。等 **B1b**；其中 `engine.ts`、`instances.ts` 与 B1b 重叠。**B9b** 不改这两个消费者，但会改 `situations/channel-points.ts`，契约落点合并后再定 |
 | **L1b-7 助手目录和规则机器人校验** | 扩充 `AssistantChannel`，配置 CRUD 留在飞书，归属和额度留在对话环节。约 750 行 | `src/loops/chat/assistants.ts`、`src/loops/rules/store.ts`、`src/app/http/runs.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts`；相关测试 | `app/setup/channels.ts`、设置、身份登录、schema | `assistants.test.ts`、助手 channel-points 测试、`meeting-rules.test.ts`；新增模块关闭目录为空、CRUD 503。现在可开；开工前再用 `git diff --name-only origin/main...refactor/first-look-cards` 复核，若 B2b 后续新增对话 hook 或 `assistants.ts` 改动则改为等 B2b |
@@ -407,4 +411,6 @@ B12、B2b、B4c、B5b、S2 当前没有和 33 个清单文件完全相同的稳�
 
 11. **B15 的 `appLogin` 保持字符串形状。** 它只承载客户端免跳转登录用的应用 id，不扩成带 `link` 的对象。L1b-1 先在渠道契约和飞书实例提供 `workLink(path)`；L1b-8 随后让飞书卡片消费它，内核 `asks.ts` 只保留普通网页链接。因此不用修改 `channels.md` 的 B15 和会话字段设计。
 
-第 5 期可以保留的例外只有两类：飞书适配内部经 `larkConfig` 读取本模块配置；组装层按模块 id 决定是否显示设置和向导。两类都不允许再出现 `app.config.lark`，也不计入渠道外业务读取。
+12. **采集按会话绑定仍是飞书专用内核代码。** L1b-4 不改 `captureSpace` 的签名，也不搬 `chatBinding`、批量绑定和 `lark:` 材料 URI，所以本稿只能验收“渠道配置读取为 0”。推荐随后单独拆一件采集路由结构交办，改完全部调用方后再验收“内核不认识渠道”。
+
+第 5 期最终可以保留的例外只有两类：飞书适配内部经 `larkConfig` 读取本模块配置；组装层按模块 id 决定是否显示设置和向导。两类都不允许再出现 `app.config.lark`，也不计入渠道外业务读取。第 12 项是待清理的结构债，不是永久例外。
