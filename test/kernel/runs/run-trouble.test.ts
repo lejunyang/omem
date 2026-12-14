@@ -29,6 +29,11 @@ it("tells omem's own sandbox from the backend's, and reads an error quoted insid
     expect(sandboxTrouble("r1", "tool", failed('  args: ["--bind"], bwrap: "/bin/echo" });'))).toBeNull();
     expect(sandboxTrouble("r1", "status", { text: "HOME 只读：本轮使用受限身份。在 omem 沙箱里。" })).toBeNull();
     expect(sandboxTrouble("r1", "tool", failed("npm error code EROFS"))?.line).toBe("npm error code EROFS");
+    // omem's own words after a quoted error belong to the notice, not to the error: one problem, one signature.
+    const error = "bwrap: execvp /data/home/me/.local/bin/tool: No such file or directory";
+    const quoted = sandboxTrouble("r1", "status", { text: `omem 记下了一个例子：tool 输出“${error}”是没有权限，以后直接认出` });
+    expect(quoted?.line).toBe(error);
+    expect(quoted?.signature).toBe(sandboxTrouble("r1", "tool", failed(error))?.signature);
   } finally { unmarkSandboxedRun("r1"); }
 });
 
