@@ -4,6 +4,7 @@ import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { embedPending, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import { hitFilter } from "../../../../src/kernel/identity/visibility.ts";
+import { personalSpaceId } from "../../../../src/core/users.ts";
 import { entriesFixture, find, done, type App } from "./entries-fixture.ts";
 
 /**
@@ -66,6 +67,22 @@ it("identical copies folded together name the entry, never the original", async 
   expect(folded.every(s => s.sourceId === entry.id || s.sourceId === twin.id)).toBe(true);
   expect(folded.filter(s => s.sourceId === entry.id).every(s => s.spaceId === "shop" && !JSON.stringify(s).includes("notes/"))).toBe(true);
   expect(JSON.stringify(hits)).not.toContain(original.id);
+});
+
+it("a shared chat and the reader's own capture of it fold into one hit, the other named on it without the original", async () => {
+  const { app, own, share } = setup();
+  const chat = "[10:00] 小王: 退款审核今天谁值班\n[10:01] 小林: 我来";
+  const wangCopy = upsertSource(app, { spaceId: own, kind: "chat", uri: "lark:oc_shopgroup", title: "示例商城群", text: chat });
+  // 小林's capture went on a little longer: another text, the same chat.
+  const linOwn = personalSpaceId("lin");
+  const linCopy = upsertSource(app, { spaceId: linOwn, kind: "chat", uri: "lark:oc_shopgroup", title: "示例商城群", text: `${chat}\n[10:05] 小陈: 好的` });
+  const entry = share("shop", wangCopy.id);
+  const hits = await find(app, "lin", { spaces: [linOwn, "shop"] });
+  const ofChat = hits.filter(h => h.sourceId === entry.id || h.sourceId === linCopy.id);
+  expect(ofChat).toHaveLength(1);
+  const other = ofChat[0].sourceId === entry.id ? { sourceId: linCopy.id, spaceId: linOwn } : { sourceId: entry.id, spaceId: "shop" };
+  expect(ofChat[0].elsewhere).toEqual([expect.objectContaining(other)]);
+  expect(JSON.stringify(hits)).not.toContain(wangCopy.id);
 });
 
 it("with entries off the results are what search returned before, hit for hit", async () => {

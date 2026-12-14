@@ -499,7 +499,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const sameThing = new Map<string, Hit>();
   for (const h of hits) {
     if (opts.visible && h.sourceId && !projected?.has(h) && !opts.visible(h.sourceId)) continue;
-    const origin = h.type === "chunk" && h.sourceId ? originOf(h.sourceId) : null;
+    const origin = h.type === "chunk" && h.sourceId ? originOf(projected?.get(h) ?? h.sourceId) : null;
     const shown = origin ? sameThing.get(origin) : undefined;
     if (shown && shown.sourceId !== h.sourceId) {
       if (!shown.elsewhere?.some((s) => s.sourceId === h.sourceId)) (shown.elsewhere ??= []).push({ sourceId: h.sourceId!, title: h.title, spaceId: h.spaceId });

@@ -36,11 +36,11 @@ export function entryScope(app: App, opts: { userId: string; entries?: boolean; 
  * original's space): not readable, dropped; Feishu not asked yet, the title with a hint and no text
  * (`access: "check"`), and no path either (a heading is body text). Nothing of the original's place is
  * kept: a link outside http(s) becomes `src:<entry>`, a file's folders leave its title and path, and
- * the owner's notes and level go. Returns the hits, and the projected ones, which the caller no longer
- * checks by source id.
+ * the owner's notes and level go. Returns the hits, and the projected ones with their original's id:
+ * the caller no longer checks them by source id, and folds the same chat or document by the original.
  */
-export function projectEntryHits(app: App, userId: string, hits: Hit[], scope: EntryScope): { hits: Hit[]; projected: Set<Hit> } {
-  const projected = new Set<Hit>();
+export function projectEntryHits(app: App, userId: string, hits: Hit[], scope: EntryScope): { hits: Hit[]; projected: Map<Hit, string> } {
+  const projected = new Map<Hit, string>();
   const access = new Map<string, boolean | "check">();
   const out: Hit[] = [];
   for (const h of hits) {
@@ -53,7 +53,7 @@ export function projectEntryHits(app: App, userId: string, hits: Hit[], scope: E
     const p: Hit = { ...rest, sourceId: entry.entryId, spaceId: entry.spaceId, uri: h.uri && HTTP.test(h.uri) ? h.uri : `src:${entry.entryId}`,
       title: withoutFolder(h.title, h.uri), path: v === "check" ? "" : withoutFolder(h.path, h.uri),
       ...(v === "check" ? { snippet: CHECK_HINT, access: "check" as const } : {}) };
-    projected.add(p);
+    projected.set(p, entry.originalId);
     out.push(p);
   }
   return { hits: out, projected };
