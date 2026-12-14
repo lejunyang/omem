@@ -12,6 +12,7 @@ import { catalog, sourcesUnder } from "../sources/catalog.ts";
 import { queryText } from "./text-index.ts";
 import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
+import { entryScope, projectEntryHits } from "./entry-hits.ts";
 
 export type HitType = "chunk" | "page" | "memory" | "symbol" | "requirement";
 export type Hit = {
@@ -49,6 +50,8 @@ export type Hit = {
   rerank?: number;
   /** The retrieval question that contributed this hit. */
   matchedAsk?: string;
+  /** A share entry's hit whose Feishu access is not known yet: title and hint only, no text (entry-hits.ts). */
+  access?: "check";
 };
 
 export type SearchOptions = {
@@ -90,6 +93,13 @@ export type SearchOptions = {
    * the repositories' baselines only, not every branch anyone indexed (docs/v2/context/code-index.md).
    */
   overlays?: string[];
+  /**
+   * Also search the originals this person (`userId`) may read through a share entry targeted inside
+   * `spaces` (sources/shared/search.ts), shown as the entry: `sourceId` the entry id, `spaceId` its
+   * target, the original's lines (entry-hits.ts). Never with `shared`. Off by default; set by the entry
+   * points that show entries, never from a request.
+   */
+  entries?: boolean;
 };
 
 const RRF_K = 60;
@@ -293,6 +303,8 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const ov = withOverlays(app, input.spaces, input.overlays);
   const opts: SearchOptions = { ...input, spaces: ov.spaces };
   const excluded = new Set(ov.exclude);
+  // Share entries: the originals they open, worked out here for this person, never taken from the caller.
+  const entry = entryScope(app, opts, opts.spaces);
   const limit = opts.limit ?? 20;
   const pool = Math.max(60, limit * 4);
   const types = new Set<HitType>(opts.types ?? ["chunk", "page", "memory", "symbol", "requirement"]);
@@ -308,7 +320,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const inUnder = underIds ? new Set(underIds) : null;
   const underParams = underIds ? [JSON.stringify(underIds)] : [];
   if (match && types.has("chunk") && route.fts) {
-    const rows = (await queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored } })).map(r => r.data);
+    const rows = (await queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(entry ? { entrySources: entry.sources.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}) } })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
         key: `chunk:${r.id}`,
@@ -394,7 +406,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   }
 
   if (types.has("chunk") && route.vector) {
-    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces).catch(() => []);
+    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, entry?.sources).catch(() => []);
     if (vec.length) {
       const ids = vec.map((v) => v.chunkId);
       const rows = await searchRows<ChunkRow & { deleted_at: string | null }>(
@@ -408,7 +420,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       lists.push(
         vec
           .map((v) => byId.get(v.chunkId))
-          .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && !excluded.has(r.space_id) && (!kinds || kinds.has(r.kind)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
+          .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.originals.has(r.source_id)) && (!kinds || kinds.has(r.kind)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
           .map((r, i) => ({
             key: `chunk:${r.id}`,
             rank: i,
@@ -466,7 +478,10 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const shadow = shadowedFiles(app, opts.spaces, ov.overlays);
   const poolHits = [...fused.values()];
   const visibleHits = opts.shared ? poolHits.filter(opts.shared.filter(poolHits)) : poolHits;
-  const hits = weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces).sort((a, b) => b.score - a.score);
+  const weighed = weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces).sort((a, b) => b.score - a.score);
+  // An original read in its own right here stays itself; otherwise its hits are shown as the entry, checked through it.
+  const ordinary = (h: Hit) => (opts.spaces ? opts.spaces.includes(h.spaceId) : !excluded.has(h.spaceId)) && (!opts.visible || opts.visible(h.sourceId!));
+  const { hits, projected } = entry ? projectEntryHits(app, opts.userId, weighed, entry, ordinary) : { hits: weighed, projected: null };
   // A symbol hit and a chunk covering the same lines are the same evidence.
   const out: Hit[] = [];
   const perSource = new Map<string, number>();
@@ -484,7 +499,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   };
   const sameThing = new Map<string, Hit>();
   for (const h of hits) {
-    if (opts.visible && h.sourceId && !opts.visible(h.sourceId)) continue;
+    if (opts.visible && h.sourceId && !projected?.has(h) && !opts.visible(h.sourceId)) continue;
     const origin = h.type === "chunk" && h.sourceId ? originOf(h.sourceId) : null;
     const shown = origin ? sameThing.get(origin) : undefined;
     if (shown && shown.sourceId !== h.sourceId) {
@@ -543,7 +558,7 @@ async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOpti
   );
   const candidates = head.map(h => ({
     type: h.type, id: h.id, spaceId: h.spaceId, sourceId: h.sourceId, sourceKind: h.sourceKind,
-    text: `${h.path || h.title}\n${(h.type === "chunk" && chunks.get(h.id)) || h.snippet}`.slice(0, 4000),
+    text: `${h.path || h.title}\n${(h.type === "chunk" && h.access !== "check" && chunks.get(h.id)) || h.snippet}`.slice(0, 4000),
   }));
   const { scores, provider } = await rerankScores(app, query, candidates, opts);
   if (!scores) return;
