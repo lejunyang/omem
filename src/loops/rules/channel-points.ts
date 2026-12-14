@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { extensions, extend } from "../../kernel/modules/extension-points.ts";
 import type { Said } from "./context.ts";
+import type { ChatBot } from "./conditions.ts";
 import type { PermissionReport } from "./permissions.ts";
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";
 
@@ -31,6 +32,14 @@ export type RuleActionHandler = {
 export type RuleContextChannel = {
   id: string;
   label: string;
+  /** 文档规则里的链接是否指向这篇文档；同步匹配。 */
+  matchesDoc?(app: App, link: string, token: string): boolean;
+  /** 本机采集账号看到的群机器人；读不到时返回 null。 */
+  chatBots?(app: App, chatId: string): Promise<ChatBot[] | null>;
+  /** 本机采集账号在采集消息里的发送人 id。 */
+  capturedOwnerId?(): Promise<string | undefined>;
+  /** 最近记录的会议，按原采集顺序和条数返回。 */
+  recentMeetings?(app: App, limit: number): RuleEvent[] | Promise<RuleEvent[]>;
   /** fromCli 的只读讨论列表；存储合并和参与判断仍由规则环节负责。 */
   discussion(app: App, identity: RuleChannelIdentity, chatId: string, topicId: string | null, sinceMs: number): Promise<Said[]>;
   /** 没有个人登录时不推进快速规则的时间窗。 */
