@@ -19,7 +19,7 @@ function shownValue(arg: string): string {
   if (assign && secretName(assign[1])) return `${assign[1]}=${REDACTED}`;
   const t = arg.trim();
   if (/^[[{]/.test(t)) {
-    try { return JSON.stringify(redactJson(JSON.parse(t))); } catch { /* not JSON */ }
+    try { return shownJson(t, arg); } catch { /* not JSON */ }
   }
   if (/^https?:\/\/\S+$/.test(t)) {
     try {
@@ -30,6 +30,21 @@ function shownValue(arg: string): string {
   if (KEYLIKE.test(t) && /[a-z]/.test(t) && /[A-Z]/.test(t) && /\d/.test(t)) return REDACTED;
   return arg.replace(JWT, REDACTED);
 }
+
+/**
+ * A JSON argument with its secret fields hidden. Without one it stays as written; with one, numbers past
+ * 2^53 keep their digits (ids such as 7667509165255091962, which JSON.parse would round).
+ */
+function shownJson(t: string, arg: string) {
+  const keep = (_key: string, value: unknown, context?: { source?: string }) =>
+    typeof value === "number" && !Number.isSafeInteger(value) && context?.source && /^-?\d+$/.test(context.source) ? `${BIG}${context.source}${BIG}` : value;
+  const parsed = JSON.parse(t, keep as (key: string, value: unknown) => unknown) as unknown;
+  const before = JSON.stringify(parsed);
+  const after = JSON.stringify(redactJson(parsed));
+  if (after === before) return arg;
+  return after.replace(new RegExp(`"${BIG}(-?\\d+)${BIG}"`, "g"), "$1");
+}
+const BIG = "⁣big⁣";
 
 export function shownArgv(argv: readonly string[], max = 600): string[] {
   const out: string[] = [];

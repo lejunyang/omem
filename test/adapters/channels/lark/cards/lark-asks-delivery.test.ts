@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { answerAsk, createAsk, lapseAsk } from "../../../../../src/kernel/asks/asks.ts";
 import { addMessage, createThread } from "../../../../../src/kernel/agent/session/threads.ts";
+import { applyAiSpec } from "../../../../../src/kernel/agent/backends/ai-command.ts";
 import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { registerLarkAsks, releaseDeferredAsks } from "../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -35,13 +36,15 @@ it("holds background cards until morning, sends live questions and approvals, sk
     const thread = createThread(app, { userId: "owner", channel: "lark", key: "oc_example", spaceId: "personal" });
     addMessage(app, thread.id, "user", "接着说");
     createAsk(app, { userId: "owner", runId: null, conversationId: thread.id, question: "接着选哪一项？" });
-    await expect.poll(() => post.mock.calls.length).toBe(5);
+    // The model to pick for the command just typed (several models match its name).
+    expect(applyAiSpec(app, thread, "owner", { ambiguous: [{ profile: "sample", model: "m-mini" }, { profile: "sample", model: "m-max" }], rest: "", notes: [] }, "chat")).toBe("请选择要用的模型。");
+    await expect.poll(() => post.mock.calls.length).toBe(6);
     await answerAsk(app, answered.id, { text: "不用", by: "owner" });
     lapseAsk(app, lapsed.id, "已结束");
     vi.setSystemTime(new Date("2026-04-01T09:00:00+08:00"));
     await Promise.all([releaseDeferredAsks(app), releaseDeferredAsks(app)]);
     await releaseDeferredAsks(app);
-    expect(post).toHaveBeenCalledTimes(7);
+    expect(post).toHaveBeenCalledTimes(8);
     expect(state()).toEqual({ later: null, sent: "2026-04-01T01:00:00.000Z" });
   } finally {
     vi.useRealTimers();

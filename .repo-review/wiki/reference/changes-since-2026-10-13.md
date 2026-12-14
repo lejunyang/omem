@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-14
 ---
 
+## 2026-12-14　/stop 之后为什么有两条回复，审批卡上的长 id 为什么变了，选模型卡为什么第二天早上才到？
+
+- **/stop 两条回复**：停下的那一轮自己会在原问题下回“（已停止）”（卡片尾部带运行 id），`/stop` 又回一条“已停止 1 个任务。”。现在停下的都是飞书等渠道消息发起、正等着回复的对话轮时，`/stop` 不再回话（渠道只给这条命令点个表情），停下的那一轮回“已停止”，不带括号；还有别的任务（后台、帮查）一起停时仍回“已停止 N 个任务。”。
+- **审批卡上的长 id**：卡片为遮住密钥把 JSON 参数解析后重新输出，超过 2^53 的整数（视频 id 之类）被舍入，卡上显示 `…092000`，实际执行的命令不受影响。现在 JSON 参数里没有要遮的字段时原样显示；有要遮的字段时，长整数按原文输出。
+- **审批卡的命令**：插件认出操作的那类卡（12-11 起）把命令当普通文字显示；现在都放在代码块里，这类卡不截断。
+- **选模型卡**：`/模型名` 对上几个模型时发的选择卡按普通提问处理，夜间免打扰时段延到早上才发，当时只看到一句“请选择要用的模型。”，话题删了以后卡片第二天早上出现在群里。现在这张卡标了 `answersCommand`，算作当场要答的提问，免打扰时段也立即发。
+- **位置**：`src/loops/chat/commands/sessions.ts` 的 `stop`、`answersInChannel`，`src/kernel/agent/session/inbox.ts`（`CommandTask.quiet`），`src/kernel/channels/common.ts`；`src/kernel/agent/commands/command-args.ts` 的 `shownJson`；`src/adapters/channels/lark/cards/renderers/command-cards.ts`；`src/kernel/agent/backends/ai-command.ts`、`src/kernel/asks/ask-urgency.ts`。测试在 `test/threads.test.ts`、`test/kernel/agent/commands/command-args.test.ts`、`test/adapters/channels/lark/cards/lark-asks-delivery.test.ts`。
+
 ## 2026-12-14　编码评审为什么不再分“轻 / 标准 / 完整”档？
 
 - **现象**：档位按改动行数套评审项，套出来的常和改了什么对不上：搬一万多行 mock 落在“完整”档五项全跑，几行鉴权改动落在“轻”档只有功能评审；按轮推进的交办和分支评审还要先估档、再判档，“完整”档默认停下等本人确认计划。

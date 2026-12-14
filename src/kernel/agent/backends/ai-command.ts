@@ -14,7 +14,8 @@ import { saveAgentSpec } from "../prompt/specs.ts";
 import { getThread, updateThread, type Thread } from "../session/threads.ts";
 import type { Inbound } from "../session/inbox.ts";
 
-export type CommandTask = { thread: Thread; task: string; reply?: string; turnAi?: AiPick; notes?: string[]; pairDouble?: boolean };
+/** `quiet`: the command did its work and has nothing to add in the chat (a reaction marks it there). */
+export type CommandTask = { thread: Thread; task: string; reply?: string; quiet?: boolean; turnAi?: AiPick; notes?: string[]; pairDouble?: boolean };
 type Mode = "chat" | "topic" | "save";
 
 export function checkCommandPick(app: App, thread: Thread, userId: string, pick: AiPick, save: boolean) {
@@ -87,7 +88,7 @@ export function applyAiSpec(app: App, thread: Thread, userId: string, spec: AiSp
 
     createAsk(app, { runId: null, userId, conversationId: thread.id, question: "有几个模型符合，请选择要用的模型。", allowText: false,
       options: options.length <= 6 ? options.map(p => ({ label: names?.[p.model] ?? p.model }))
-        : [...options.slice(0, 5).map(p => ({ label: names?.[p.model] ?? p.model })), { label: "更多型号" }], context: { handler: "ai-command", picks: options, mode, rest: spec.rest, notes: spec.notes } });
+        : [...options.slice(0, 5).map(p => ({ label: names?.[p.model] ?? p.model })), { label: "更多型号" }], context: { handler: "ai-command", answersCommand: true, picks: options, mode, rest: spec.rest, notes: spec.notes } });
     return "请选择要用的模型。";
   }
   return applyPick(app, thread, userId, spec.ai!, mode, spec.rest, spec.notes);

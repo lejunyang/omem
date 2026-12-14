@@ -44,7 +44,7 @@ export function commandCard(app: App, c: GateContext, runId: string | null, stat
   const line = commandLine(c.command, c.shown ?? c.args);
   const guest = c.ruleId?.startsWith("guest/");
   const blocks: Record<string, unknown>[] = [
-    { markdown: c.operation ? `**命令**\n${cardText(line)}` : `\`\`\`\n${fence(truncate(line, 1500))}\n\`\`\`` },
+    { markdown: `\`\`\`\n${fence(c.operation ? line : truncate(line, 1500))}\n\`\`\`` },
     { fields: [{ label: c.kind === "http" ? "页面" : "目录", value: truncate(c.cwd || "（未知）", 200) }, { label: "规则", value: c.browser?.rule ?? c.judge ?? (guest ? "替群里的同事运行" : c.lendChoice ? "借出的浏览器资料：写请求逐条批准" : c.kind === "http" ? `第 ${c.rule + 1} 条` : `第 ${c.rule + 1} 条（${c.command}）`) }] },
   ];
   if (c.operation) blocks.push({ note: cardText(operationFactText(c.operation)) });
