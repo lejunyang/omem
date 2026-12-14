@@ -4,7 +4,6 @@ import "./kernel/agent/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./loops/improve/outcome-review.ts";
 import "./context/wiki/distill.ts";
-import "./loops/improve/evals/run.ts";
 import { scheduleMemoryOrganize, scheduleMemoryReview, scheduleNoteReview, itemDigestDue, sweepItems } from "./kernel/agent/jobs.ts";
 import { addRunEvent, createRun, listRuns, startWorker } from "./kernel/agent/run/runs.ts";
 import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
@@ -64,10 +63,6 @@ registerScheduleKind("profile-review", (app) => {
   void import("./context/skills/skill-promote.ts").then((m) => m.promoteTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 个人技能的晋升提示失败：${(e as Error).message}`); });
   return reviews;
 });
-// Nightly replay, after the profile reviews (agents/replay.ts); nothing runs until replay-judge has an AI.
-registerScheduleKind("replay", (app) => void import("./loops/improve/replay.ts").then((m) => m.scheduleReplays(app, {}, hostAccount(app).userId)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间复盘排队失败：${(e as Error).message}`); }));
-// The evaluation set's nightly collection (evals/cases.ts): no model, the questions the owner corrected or reacted badly to.
-registerScheduleKind("eval-collect", (app) => void import("./loops/improve/evals/cases.ts").then((m) => m.collectNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 评测集收题失败：${(e as Error).message}`); }));
 // The nightly second reading of reply outcomes (agents/outcome-review.ts).
 registerScheduleKind("outcome-review", (app) => void import("./loops/improve/outcome-review.ts").then((m) => m.scheduleOutcomeReview(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`); }));
 registerScheduleKind("rule", (app, s) => import("./loops/rules/engine.ts").then((m) => m.fireScheduledRule(app, String((s.config as { ruleId?: string }).ruleId))));

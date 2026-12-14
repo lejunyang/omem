@@ -1,0 +1,36 @@
+import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { consumers } from "./consumers.ts";
+import { data } from "./module/data.ts";
+import { http } from "./module/http.ts";
+import { hooks } from "./module/hooks.ts";
+
+declare module "../../kernel/agent/role-catalog.ts" {
+  interface ModuleRoles { "replay-judge": true; "eval-judge": true }
+}
+
+declare module "../../kernel/agent/run/run-kinds.ts" {
+  interface ModuleRunKinds { replay: true; "replay-arm": true; "replay-judge": true; eval: true; "eval-arm": true; "eval-judge": true }
+}
+
+// 评测和夜间复盘的消费者跟着模块；coach、回扫回答、AI 规则草稿和助手改动的撤回留在核心（src/app/context-list.ts）。
+const own = new Set(["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect"]);
+
+export const improveModule: ModuleManifest = {
+  id: "improve",
+  label: "评测与复盘",
+  description: "评测集（收题、冻结证据、几套配置并排重答）和夜间复盘（回到提问时重答、盲评，把结论用到记忆、材料级别和技能上）",
+  adopts: {
+    roles: ["replay-judge", "eval-judge"],
+    runKinds: ["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"],
+    schedules: ["replay", "eval-collect"],
+  },
+  roles: [
+    { name: "replay-judge", file: new URL("./roles/replay-judge.md", import.meta.url), group: "improve", upkeep: true },
+    { name: "eval-judge", file: new URL("./roles/eval-judge.md", import.meta.url), group: "improve", upkeep: true },
+  ],
+  toolGroups: [
+    { id: "evals", capability: "owner", label: "评测集：收录原问答和评分要点", doc: "agents", tools: ["collect_eval_case"] },
+  ],
+  consumers: consumers.filter(c => own.has(c.id)),
+  ...data, ...http, ...hooks,
+};

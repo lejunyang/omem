@@ -4,8 +4,19 @@ import { waitForRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { boot } from "../../main.ts";
 import type { CliRuntime } from "./runtime.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
-export function evaluationCommands(program: Command, { home, open, runningServer }: CliRuntime) {
+export function evaluationCommands(program: Command, { home, open: openLibrary, runningServer }: CliRuntime) {
+  // The improve module's commands (src/loops/improve/module.ts): refused while it is off, as cli-main.ts does for a module's own.
+  const open = () => {
+    const app = openLibrary();
+    if (!moduleEnabled("improve")) {
+      console.error("模块 improve 已关闭");
+      app.db.close();
+      process.exit(1);
+    }
+    return app;
+  };
   const replay = program.command("replay").description("夜间复盘：回到提问时重答过去的问题，基线和只改一处的变体对比（docs/v2/loops/replay.md）");
   replay
     .command("list", { isDefault: true })
