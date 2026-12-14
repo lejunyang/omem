@@ -101,13 +101,20 @@ function manyOriginals(n: number) {
   return { app, entries, last: chunkOf(`src-${n - 1}`), team: chunkOf(team.id) };
 }
 
-/** Statements this database prepared that read chunks by source, while `fn` runs. */
-async function chunkReads(app: ReturnType<typeof testApp>, fn: () => Promise<unknown>) {
-  const prepare = vi.spyOn(app.db, "prepare");
-  try {
-    await fn();
-    return prepare.mock.calls.filter(([sql]) => /from chunks where source_id/.test(String(sql))).length;
-  } finally { prepare.mockRestore(); }
+/** From now on, statements this database prepares that read chunks by source, and the originals each run asks for. */
+function chunkReads(app: ReturnType<typeof testApp>) {
+  const reads = { count: 0, params: [] as string[][] };
+  const prepare = app.db.prepare.bind(app.db);
+  const spy = vi.spyOn(app.db, "prepare").mockImplementation((sql: string) => {
+    const st = prepare(sql);
+    if (!/from chunks where source_id/.test(sql)) return st;
+    reads.count++;
+    const rows = st.iterate.bind(st);
+    st.iterate = ((...p: Parameters<typeof rows>) => { reads.params.push(JSON.parse(String(p[0])) as string[]); return rows(...p); }) as typeof st.iterate;
+    return st;
+  });
+  cleanup.push(() => spy.mockRestore());
+  return reads;
 }
 
 it("in process, past 2000 originals: one query for all of them, and the last one still reaches the top", async () => {
@@ -115,10 +122,10 @@ it("in process, past 2000 originals: one query for all of them, and the last one
   f.app.config.embeddings.provider = "local";
   setEmbedderForTests({ id: "test", embed: async texts => texts.map(() => q) });
   await vectorSearch(f.app, "退款", ["team-shop"], 1);
-  let top: { chunkId: number }[] = [];
-  const reads = await chunkReads(f.app, async () => { top = await vectorSearch(f.app, "退款", ["team-shop"], 2, undefined, f.entries); });
+  const reads = chunkReads(f.app);
+  const top = await vectorSearch(f.app, "退款", ["team-shop"], 2, undefined, f.entries);
   expect(top.map(h => h.chunkId)).toEqual([f.last, f.team]);
-  expect(reads).toBe(1);
+  expect(reads.count).toBe(1);
 });
 
 it("in the vector worker, past 2000 originals: one query for all of them, and the last one reaches the top, as in process", async () => {
@@ -157,18 +164,9 @@ it("a source list narrows the originals before the vector query", async () => {
   share("shop", sibling.id);
   app.config.embeddings.provider = "local";
   setEmbedderForTests({ id: "test", embed: async texts => texts.map(() => q) });
-  const asked: unknown[] = [];
-  const prepare = app.db.prepare.bind(app.db);
-  vi.spyOn(app.db, "prepare").mockImplementation((sql: string) => {
-    const st = prepare(sql);
-    if (/from chunks where source_id in/.test(sql)) {
-      const rows = st.iterate.bind(st);
-      st.iterate = ((...p: Parameters<typeof rows>) => { asked.push(JSON.parse(String(p[0]))); return rows(...p); }) as typeof st.iterate;
-    }
-    return st;
-  });
+  const { params: asked } = chunkReads(app);
   await find(app, "lin");
-  expect(asked.map(a => new Set(a as string[]))).toEqual([new Set([original.id, sibling.id])]);
+  expect(asked.map(a => new Set(a))).toEqual([new Set([original.id, sibling.id])]);
   asked.length = 0;
   await find(app, "lin", { sourceIds: [original.id] });
   expect(asked).toEqual([[original.id]]);
