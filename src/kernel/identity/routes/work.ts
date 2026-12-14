@@ -102,11 +102,4 @@ export const workRoutes: Record<string, RouteRule> = {
   "GET /api/requirements": cap("requirements.view", "q.space"),
   "GET /api/requirements/:id": cap("requirements.view", "req:p.id"),
   "POST /api/requirements": s("memory.write", "b.space"),
-  // designs (src/designs): the handlers keep to the spaces the person may read, and writers confirm
-  "GET /api/designs": cap("designs.view", "list"),
-  "GET /api/designs/:id": cap("designs.view", "design:p.id"),
-  "GET /api/designs/:id/diff": cap("designs.view", "design:p.id"),
-  "POST /api/designs": "self",
-  "POST /api/designs/:id/decide": "self",
-  "POST /api/designs/:id/concerns/:cid": "self",
 };
