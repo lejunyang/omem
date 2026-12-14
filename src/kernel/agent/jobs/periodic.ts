@@ -36,7 +36,7 @@ type HeartbeatHooks = {
   queueDeadlineCheck: (app: App, at: Date) => void;
   expireTemporaryRules: (app: App) => Promise<unknown>;
   labelReplies: (app: App) => Promise<number>;
-  deferredAsks: () => Promise<{ releaseDeferredAsks(app: App): Promise<unknown> }>;
+  deferredAsks: typeof import("../../channels/registry.ts").channelList;
 };
 
 // Replay is available to the reviewer without making memory depend on the replay loop.
@@ -234,7 +234,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   (await import("../../asks/ask-expiry.ts")).sweepStaleAsks(app);
   await (await import("../../asks/notify-read.ts")).syncNotificationReads(app).catch((e: Error) => console.warn("[omem] 同步通知已读失败：", e.message));
   releaseLater(app);
-  await (await deferredAsks()).releaseDeferredAsks(app);
+  for (const instance of deferredAsks(app)) await instance.asks?.releaseDeferred?.();
   await (await import("../../../loops/flows/engine.ts")).flowReminders(app);
   labelOutcomes(app);
   labelDecisions(app, { limit: 200 });
