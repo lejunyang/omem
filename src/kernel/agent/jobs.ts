@@ -1,4 +1,4 @@
-import { batchScreenHandlers, knowledgeReadHandlers, withinChannel } from "../channels/points.ts";
+import { batchScreenHandlers, guestPolicyHandlers, knowledgeReadHandlers, runBubbleHandlers, withinChannel } from "../channels/points.ts";
 import { channelOf } from "../channels/registry.ts";
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { can } from "../identity/permissions.ts";
@@ -498,7 +498,7 @@ async function runAgentTask(ctx: RunContext) {
     // A wake-up's process bubble is held until now: drop it when there is nothing to say, else
     // show it before the reply below.
     const quiet = !!quietReason(ctx.app, ctx.run.id);
-    await (await import("../../adapters/channels/lark/cards/lark-cot.ts")).endCot(ctx.app, ctx.run.id, { ok: true, quiet });
+    for (const handler of runBubbleHandlers()) await handler?.end(ctx.app, ctx.run.id, { ok: true, quiet });
     if (quiet) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   }
   if (silent || meeting || getRun(ctx.app, ctx.run.id).output.ruleFailure) {
@@ -566,7 +566,16 @@ registerHandler("ai-policy-draft", async ctx => (await import("./prompt/ai-polic
 registerHandler("archive-rule-draft", draftArchiveRule);
 registerHandler("ingest", ctx => runIngest(ctx, {
   handedToMentions, replyLine,
-  guests: () => import("../../adapters/channels/lark/bot/lark-guest.ts"),
+  guests: async () => ({
+    ownerInChatKnown: async (app, chatId) => {
+      for (const handler of guestPolicyHandlers()) {
+        if (!handler.ownerInChat) continue;
+        const known = await handler.ownerInChat(app, chatId);
+        if (known !== null) return known;
+      }
+      return null;
+    },
+  }),
   findings: () => import("../../loops/flows/follow/findings.ts"),
   places: () => import("../../loops/flows/follow/places.ts"),
 }));

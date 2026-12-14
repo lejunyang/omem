@@ -2,12 +2,14 @@ import { HttpError } from "../../../../core/util.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
 import type {} from "../../../../kernel/channels/points.ts";
 import { readsSince } from "../docs/lark-knowledge.ts";
-import { answersHumanGroupAsk, emptyGuestSpace, guestSpaces, takeSituationGuestAsk } from "../bot/lark-guest.ts";
+import { answersHumanGroupAsk, emptyGuestSpace, guestSpaces, ownerInChatKnown, takeSituationGuestAsk } from "../bot/lark-guest.ts";
 import { larkThread } from "../channel/thread.ts";
 import { botOfChannel, withBot } from "../bot-context.ts";
 import { prefilterBatch } from "../messages/lark-watch.ts";
+import { endCot } from "../cards/lark-cot.ts";
 
 extend("lark", "batchScreens", { channel: "lark", screen: (app, conversationId, batch, signal, log) => prefilterBatch(app, conversationId, batch, signal, log) });
+extend("lark", "runBubbles", { channel: "lark", end: (app, runId, opts) => endCot(app, runId, opts) });
 
 extend("lark", "guestPolicy", {
   channel: "lark",
@@ -15,6 +17,7 @@ extend("lark", "guestPolicy", {
   emptySpace: (app) => emptyGuestSpace(app),
   takeAsk: (app, senderId, messageId) => takeSituationGuestAsk(app, senderId, messageId),
   answersGroupAsk: (app, userId) => answersHumanGroupAsk(app, userId),
+  ownerInChat: (app, chatId) => ownerInChatKnown(app, chatId),
 });
 
 extend("lark", "knowledgeReads", { channel: "lark", readsSince });
