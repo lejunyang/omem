@@ -208,6 +208,7 @@ export function rawModuleSection(
   id: string,
 ): unknown;
 
+// src/core/users.ts
 export function ensureConfiguredIdentity(
   app: App,
   input: { channel: string; externalId: string; ownerUserId: string },
