@@ -1,6 +1,6 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
-import { run } from "../../../../src/core/db.ts";
+import { run, tx } from "../../../../src/core/db.ts";
 import { configSchema } from "../../../../src/core/config.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
@@ -9,6 +9,7 @@ import { pack } from "../../../../src/context/search/vectors/vector-codec.ts";
 import { resetEmbedder, setEmbedderForTests, vectorSearch } from "../../../../src/context/search/vectors/embeddings.ts";
 import { registerProcessHooks } from "../../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { manifestSchema } from "../../../../src/kernel/modules/plugins/registry.ts";
+import { done, entriesFixture, find } from "./entries-fixture.ts";
 
 /**
  * Share-entry originals in vector search: their chunks compete for the same top-k as the searched
@@ -75,4 +76,81 @@ it("through a plugin embedder and the worker: an original outside the plugin's g
   resetEmbedder();
   f.app.config.embeddings = configSchema.shape.embeddings.parse({ provider: "plugin:narrow:small" });
   expect((await vectorSearch(f.app, "退款", ["team-shop"], 5, undefined, f.entries)).map(h => h.chunkId)).toEqual([f.team.chunk]);
+});
+
+/** Many originals in a space nobody searches, the last one closest to the query; the team space has one chunk. */
+function manyOriginals(n: number) {
+  const app = testApp();
+  cleanup.push(() => { closeReadProcess(app); app.db.close(); });
+  createSpace(app, { id: "team-shop", name: "示例商城", kind: "project" });
+  createSpace(app, { id: "private-a", name: "小王的资料", kind: "project" });
+  const at = new Date().toISOString();
+  const chunkOf = (source: string) => (app.db.prepare("select id from chunks where source_id=?").get(source) as { id: number }).id;
+  tx(app.db, () => {
+    for (let i = 0; i < n; i++) {
+      run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,?,?,?,?,?,?,?)", `src-${i}`, "private-a", "note", `notes/${i}.md`, `笔记 ${i}`, `h${i}`, `第 ${i} 份笔记`, at, at);
+      run(app.db, "insert into chunks(source_id,space_id,ord,kind,line_start,line_end,text,embedding) values(?,?,?,?,?,?,?,?)", `src-${i}`, "private-a", 0, "section", 1, 1, `第 ${i} 份笔记`, pack(new Float32Array(i === n - 1 ? [1, 0] : [0.1, 1])));
+    }
+  });
+  const team = upsertSource(app, { spaceId: "team-shop", kind: "note", uri: "orders", title: "orders", text: "订单说明" });
+  run(app.db, "update chunks set embedding=? where source_id=?", pack(new Float32Array([0.5, 1])), team.id);
+  const entries = Array.from({ length: n }, (_, i) => ({ originalId: `src-${i}`, entryId: `se-${i}`, originalSpaceId: "private-a" }));
+  return { app, entries, last: chunkOf(`src-${n - 1}`), team: chunkOf(team.id) };
+}
+
+/** Statements this database prepared that read chunks by source, while `fn` runs. */
+async function chunkReads(app: ReturnType<typeof testApp>, fn: () => Promise<unknown>) {
+  const prepare = vi.spyOn(app.db, "prepare");
+  try {
+    await fn();
+    return prepare.mock.calls.filter(([sql]) => /from chunks where source_id/.test(String(sql))).length;
+  } finally { prepare.mockRestore(); }
+}
+
+it("in process, past 2000 originals: one query for all of them, and the last one still reaches the top", async () => {
+  const f = manyOriginals(2500);
+  f.app.config.embeddings.provider = "local";
+  setEmbedderForTests({ id: "test", embed: async texts => texts.map(() => q) });
+  await vectorSearch(f.app, "退款", ["team-shop"], 1);
+  let top: { chunkId: number }[] = [];
+  const reads = await chunkReads(f.app, async () => { top = await vectorSearch(f.app, "退款", ["team-shop"], 2, undefined, f.entries); });
+  expect(top.map(h => h.chunkId)).toEqual([f.last, f.team]);
+  expect(reads).toBe(1);
+});
+
+it("in the vector worker, past 2000 originals: the last one reaches the top, as in process", async () => {
+  const f = manyOriginals(2500);
+  const job = { op: "vector" as const, query: "退款", spaces: ["team-shop"], limit: 2, config: { embeddings: f.app.config.embeddings }, vector: q };
+  const opened = await readProcess(f.app, "vector").request<{ chunkId: number; score: number }[]>({ ...job, entryOriginals: f.entries.map(e => e.originalId) });
+  expect(opened.map(h => h.chunkId)).toEqual([f.last, f.team]);
+  f.app.config.embeddings.provider = "local";
+  setEmbedderForTests({ id: "test", embed: async texts => texts.map(() => q) });
+  expect(await vectorSearch(f.app, "退款", ["team-shop"], 2, undefined, f.entries)).toEqual(opened);
+});
+
+it("a source list narrows the originals before the vector query", async () => {
+  const { app, original, sibling, team, share } = entriesFixture();
+  cleanup.push(() => done(app));
+  share();
+  share("shop", sibling.id);
+  app.config.embeddings.provider = "local";
+  setEmbedderForTests({ id: "test", embed: async texts => texts.map(() => q) });
+  const asked: unknown[] = [];
+  const prepare = app.db.prepare.bind(app.db);
+  vi.spyOn(app.db, "prepare").mockImplementation((sql: string) => {
+    const st = prepare(sql);
+    if (/from chunks where source_id in/.test(sql)) {
+      const rows = st.iterate.bind(st);
+      st.iterate = ((...p: Parameters<typeof rows>) => { asked.push(JSON.parse(String(p[0]))); return rows(...p); }) as typeof st.iterate;
+    }
+    return st;
+  });
+  await find(app, "lin");
+  expect(asked.map(a => new Set(a as string[]))).toEqual([new Set([original.id, sibling.id])]);
+  asked.length = 0;
+  await find(app, "lin", { sourceIds: [original.id] });
+  expect(asked).toEqual([[original.id]]);
+  asked.length = 0;
+  await find(app, "lin", { sourceIds: [team.id] });
+  expect(asked).toEqual([]);
 });

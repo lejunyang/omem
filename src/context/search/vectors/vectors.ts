@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import type { Db } from "../../../core/db.ts";
-import { all, one, run, stmt, tx } from "../../../core/db.ts";
+import { all, iterate, one, run, stmt, tx } from "../../../core/db.ts";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
@@ -481,21 +481,22 @@ function scan(m: SpaceMatrix, q: Float32Array, top: Top) {
 }
 
 /**
- * The chunks of these sources outside the spaces already scanned, read by source (`chunks_source`)
- * and scored like a matrix row: a share entry's original joins the ranking without its space being
- * loaded or searched.
+ * The chunks of these sources outside the spaces already scanned, scored like a matrix row: a share
+ * entry's original joins the ranking without its space being loaded or searched. One query however
+ * many originals: the ids go in as one JSON array, each looked up by source (`chunks_source`), and the
+ * rows are streamed, not held.
  */
 function scanOriginals(db: Db, originals: readonly string[], scanned: Set<string>, q: Float32Array, top: Top) {
   const codes = new Int8Array(q.length);
-  for (const source of originals) {
-    for (const r of all<{ id: number; space_id: string; embedding: Uint8Array }>(db, "select id, space_id, embedding from chunks where source_id = ? and embedding is not null", source)) {
-      if (scanned.has(r.space_id) || dimsOf(r.embedding) !== q.length) continue;
-      const scale = unpackInto(r.embedding, codes, 0);
-      let s = 0;
-      for (let k = 0; k < q.length; k++) s += codes[k] * q[k];
-      s *= scale;
-      if (s > top.floor) top.push(r.id, s);
-    }
+  const rows = iterate<{ id: number; space_id: string; embedding: Uint8Array }>(db,
+    "select id, space_id, embedding from chunks where source_id in (select value from json_each(?)) and embedding is not null", JSON.stringify(originals));
+  for (const r of rows) {
+    if (scanned.has(r.space_id) || dimsOf(r.embedding) !== q.length) continue;
+    const scale = unpackInto(r.embedding, codes, 0);
+    let s = 0;
+    for (let k = 0; k < q.length; k++) s += codes[k] * q[k];
+    s *= scale;
+    if (s > top.floor) top.push(r.id, s);
   }
 }
 

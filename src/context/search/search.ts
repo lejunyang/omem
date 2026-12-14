@@ -319,8 +319,10 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const plugins = opts.routes?.plugins !== false && app.config.search.retrievers.length ? retrieve(app, query, opts, types, excluded) : null;
   const inUnder = underIds ? new Set(underIds) : null;
   const underParams = underIds ? [JSON.stringify(underIds)] : [];
+  // Originals outside a source list would only be dropped after the queries: leave them out of the queries.
+  const opened = entry && inUnder ? entry.sources.filter(s => inUnder.has(s.originalId)) : entry?.sources;
   if (match && types.has("chunk") && route.fts) {
-    const rows = (await queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(entry ? { entrySources: entry.sources.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}) } })).map(r => r.data);
+    const rows = (await queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}) } })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
         key: `chunk:${r.id}`,
@@ -406,7 +408,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   }
 
   if (types.has("chunk") && route.vector) {
-    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, entry?.sources).catch(() => []);
+    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened).catch(() => []);
     if (vec.length) {
       const ids = vec.map((v) => v.chunkId);
       const rows = await searchRows<ChunkRow & { deleted_at: string | null }>(
