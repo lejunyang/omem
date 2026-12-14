@@ -189,11 +189,11 @@ export async function registerLarkRoutes(server: FastifyInstance, app: App, owne
   // Sending one-to-one messages as the owner through Doubao (doubao-send.ts): whether it can, and the owner's test message to themselves.
   server.get("/api/lark/doubao-send", async (req) => {
     if (who(req) !== owner) throw new HttpError(403, "只有本人能看豆包发送的状态");
-    return (await import("../../../../adapters/backends/doubao/doubao-send.ts")).doubaoSendStatus(app);
+    return (await import("../messages/doubao-send.ts")).doubaoSendStatus(app);
   });
   server.post("/api/lark/doubao-send/test", async (req) => {
     if (who(req) !== owner) throw new HttpError(403, "只有本人能试发");
-    return (await import("../../../../adapters/backends/doubao/doubao-send.ts")).doubaoSelfTest(app);
+    return (await import("../messages/doubao-send.ts")).doubaoSelfTest(app);
   });
   // Reactions on what the bots sent, by profile and model (lark-feedback.ts).
   server.get("/api/feedback/stats", async (req) => {
