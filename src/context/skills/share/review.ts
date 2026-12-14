@@ -11,6 +11,7 @@ import { addressedTo, requireAnswerer, type AnswerPolicy } from "../../../kernel
 import { spaceContext } from "../../../kernel/identity/context-ownership.ts";
 import { resourceSpace } from "../../../kernel/identity/permissions.ts";
 import { decisionMakers, type Decision } from "../../../kernel/identity/decisions.ts";
+import { findPersonalSkill, personalSkillVersion } from "../personal-skills.ts";
 
 export const SHARE_ALL = "*";
 export const shareWhere = (app: App, to: string) => to === SHARE_ALL ? "全库" : `空间「${findSpace(app, to)?.name ?? to}」`;
@@ -128,6 +129,10 @@ export function shareAskProposal(app: App, askId: string, userId: string) {
   if (!share || row!.status !== "pending" || pendingReview(app, context.shareProposal)?.id !== askId)
     throw new HttpError(409, "这张技能提问已经失效，请打开最新的提议");
   if (context.shareVersion !== sha256(stableJson(share))) throw new HttpError(409, "技能提议内容已变，请重新提交");
+  // Adoption replaces the person's own copy at the offered version; once that copy changed, the card can't be adopted.
+  const original = findPersonalSkill(app, share.from, share.source);
+  if (original?.status !== "active" || original.shadowed || personalSkillVersion(app, original) !== share.sourceVersion)
+    throw new HttpError(409, "个人技能已更改，请提议人重新提交");
   return { ref: { kind: "skill.share", id: context.shareProposal as string }, askId, version: offeredVersion(share) };
 }
 
