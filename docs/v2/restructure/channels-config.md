@@ -274,7 +274,7 @@ L1d 搬 schema 时把 `DEFAULT_SIGNATURE` 的定义和三处引用一起移进 `
 
 | 来源 | 承接方式 | 是否受模块开关影响 |
 | --- | --- | --- |
-| 模块密钥 | `ModuleConfig.secretEnvKeys` 从原始模块段取变量名，`secretEnvLiterals` 声明固定变量名 | 否；从 `moduleList` 全量汇总 |
+| 模块密钥 | `ModuleConfig.secretEnvKeys` 从原始模块段取变量名，`secretEnvLiterals` 声明固定变量名 | 否；从 `src/kernel/modules/sync.ts` 的 `modules()` 全量汇总 |
 | 核心保留密钥 | `own-run.ts` 显式读取核心顶层配置；当前只有 `embeddings.apiKeyEnv` | 否；不挂到模块 manifest |
 
 模块密钥给通用 `ModuleConfig` 分别声明“从配置字段取环境变量名”和“固定环境变量名”；前者只从原始对象读取字符串，后者不读配置：
@@ -314,7 +314,7 @@ L1b-5 先把 `ModuleManifest.config` 现有的内联 `{ schema; section }` 形�
 
 `onModuleSync` 每次按启用集合清掉上轮模块贡献，再把 `fields` 展开成 `<module>.<field>`，重算 `sectionByPath`、`ownerSettings`、`publicOwnerFields` 和 `splitRoots`。关闭模块不会留下旧权限路径。
 
-模块密钥从 `moduleList` 的全部已知清单汇总，不按启用集合裁剪。宿主从原始模块段读取 `secretEnvKeys` 指向的字符串，再并入 `secretEnvLiterals`；不解析关闭模块的 schema，也不启动模块代码。飞书、Telegram、OneBot 开关不影响各自密钥进入过滤清单。
+模块密钥从 `src/kernel/modules/sync.ts` 的 `modules()` 返回值汇总。这个入口在宿主加载后返回全部已知模块，不受启用集合裁剪。`own-run.ts` 复用现有入口，不改 `sync.ts`，也不引入 `src/app/module-list.ts`。宿主从原始模块段读取 `secretEnvKeys` 指向的字符串，再并入 `secretEnvLiterals`；不解析关闭模块的 schema，也不启动模块代码。飞书、Telegram、OneBot 开关不影响各自密钥进入过滤清单。
 
 `embeddings` 是核心顶层配置，没有模块 id 或 manifest。L1b-5 保留 `own-run.ts` 的显式核心入口：配置输入 `openai` 经 schema 归一为 `api` 后，直接读取 `config.embeddings.apiKeyEnv`。这项不放进 `ModuleConfig`，也不要求新增 embeddings 模块。
 
