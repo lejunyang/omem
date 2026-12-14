@@ -345,14 +345,13 @@ L1b-5 先把 `ModuleManifest.config` 现有的内联 `{ schema; section }` 形�
 type TestLarkConfig = z.infer<typeof channelsFields.lark>;
 const testLarkConfigs = new WeakMap<App, TestLarkConfig>();
 export function testLarkConfig(app: App): TestLarkConfig; // 直接 parse 原始段，写回并缓存同一对象
-export function setTestLarkConfig(app: App, next: TestLarkConfig): void; // parse、写回并更新缓存
 ```
 
-`testLarkConfig` 用 schema 直接解析 `(app.config as Record<string, unknown>).lark ?? {}`，不调用关闭模块时会抛错的 `moduleConfig`。第一次解析后把结果写回原始模块段并按 `app` 缓存；后续返回同一个可写对象，所以测试原有的就地赋值仍会进入配置。`setTestLarkConfig` 用于整段替换，同样解析、写回并更新缓存。
+`testLarkConfig` 用 schema 直接解析 `(app.config as Record<string, unknown>).lark ?? {}`，不调用关闭模块时会抛错的 `moduleConfig`。第一次解析后把结果写回原始模块段并按 `app` 缓存；后续返回同一个可写对象，所以测试原有的字段赋值仍会进入配置。当前没有整段替换 `app.config.lark` 的测试，不增加第二个入口；将来出现真实调用点时再补。
 
-测试里读取或修改 `app.config.lark` 的代码改用这两个入口；故意验证守卫的源码字符串不改。此批不要改 `src/**`、schema、模块开关或测试行为。等 B12–B15、B1b、B2b、B4c、B5b、B6b、B9b、S2、L2 以及 **L1b-1 至 L1b-10** 全部合并，先让各 L1b 批次完成自己的测试改动，再统一迁移 helper 和命令列出的全部文件。
+测试里读取或修改 `app.config.lark` 的代码统一改用 `testLarkConfig(app)`；故意验证守卫的源码字符串不改。此批不要改 `src/**`、schema、模块开关或测试行为。等 B12–B15、B1b、B2b、B4c、B5b、B6b、B9b、S2、L2 以及 **L1b-1 至 L1b-10** 全部合并，先让各 L1b 批次完成自己的测试改动，再统一迁移 helper 和命令列出的全部文件。
 
-验收：`Config` 仍有 `lark` 时 `pnpm run check` 通过；命令列出的文件里不再有会参与类型检查的 `config.lark` 成员访问；现有断言不变。新增关闭飞书模块的 helper 测试，断言 schema 缺省仍补齐、两次读取返回同一对象、就地修改和 `setTestLarkConfig` 整段替换都能从原始段再次读到。
+验收：`Config` 仍有 `lark` 时 `pnpm run check` 通过；命令列出的文件里不再有会参与类型检查的 `config.lark` 成员访问；现有断言不变。新增关闭飞书模块的 helper 测试，断言 schema 缺省仍补齐、两次读取返回同一对象，字段就地修改后再次读取仍可见。
 
 ### 3.5 最后一批：schema 移入模块
 
