@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { all, run } from "../../../src/core/db.ts";
@@ -26,7 +26,11 @@ import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { dispatchBoard, readBoard, settleBoardRun } from "../../../src/context/work/work-board.ts";
 
 const apps: App[] = [];
-afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
+async function close(app: App) {
+  await vi.waitFor(() => expect(all(app.db, "select a.id from asks a where a.conversation_id is null and a.shown_at is not null and a.kind <> 'suggestion' and not exists (select 1 from notifications n where json_extract(n.context, '$.askId') = a.id)")).toEqual([]));
+  app.db.close();
+}
+afterEach(async () => { for (const app of apps.splice(0)) await close(app); });
 function setup() {
   const app = testApp();
   apps.push(app);
@@ -266,6 +270,6 @@ it("研究里改缺陷的交办归研究的跟进，不另起一件；本人不�
     f.app.events.emit("close");
     if (!itemFlow(f.app, f.item.id)?.endedAt) await stopFlow(f.app, f.item.id, "owner");
     await new Promise((r) => setImmediate(r));
-    f.app.db.close();
+    await close(f.app);
   }
 });
