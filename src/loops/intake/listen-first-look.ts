@@ -7,7 +7,8 @@ import { addRunEvent, cancelRun, createRun, queuedInLane, updateQueuedRun, type 
 import { addMessage } from "../../kernel/agent/session/threads.ts";
 import { probesText, type ProbeResult } from "../rules/probes/probes.ts";
 import { DEST_TEXT, firstSentText, unfinishedText, type Delivered, type FirstLookInput, type LookMessage, type Outcome } from "../rules/listen/first-look.ts";
-import { getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
+import { watchChannel } from "./channel-points.ts";
+import { contextOfConversation, getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
 import { listenRunInput } from "./listen-member.ts";
 import { pullFromTriage, watchBatchLimit } from "./listen-triage.ts";
@@ -117,10 +118,15 @@ export async function prepareListen(ctx: RunContext, input: FirstLookInput): Pro
     yieldAnswered(app, ctx.run.id, left.map((x) => x.m), answered);
     return { done: { skipped: `${answered}：交回这一批` } };
   }
-  // Screened like a batch (lark-watch.ts prefilterBatch: only with a decision model, the day's limit always).
-  const { prefilterBatch } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
   const batch = left.filter((x) => x.row).map((x) => ({ id: x.row!.id, text: x.row!.text, meta: JSON.parse(x.row!.meta) as Record<string, unknown> }));
-  const skipped = batch.length ? await prefilterBatch(app, l.conversationId, batch, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) }) : null;
+  const channel = batch.length ? watchChannel("lark") : null;
+  let skipped: string | null = null;
+  if (channel?.prefilter) {
+    skipped = await channel.prefilter(app, l.conversationId, batch, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) });
+  } else if (batch.length && !batch.some((m) => m.meta.addressed)) {
+    const context = contextOfConversation(app, l.conversationId);
+    if (context) skipped = watchBatchLimit(app, context, l.conversationId);
+  }
   if (skipped) {
     ctx.event("status", { text: `预筛：不用看（${skipped}），这一批照常` });
     return { done: { prefiltered: skipped, skipped: `预筛：${skipped}` } };
@@ -132,7 +138,7 @@ export async function prepareListen(ctx: RunContext, input: FirstLookInput): Pro
     if (r?.status !== "queued") continue;
     if (updateQueuedRun(app, id, { notBefore: new Date(Date.now() + HOLD_MS).toISOString() })) held.push({ id, notBefore: r.not_before });
   }
-  return { messages: left.map((x) => x.m), held, ...(batch.length ? { prefilter: "看过，要看" } : {}) };
+  return { messages: left.map((x) => x.m), held, ...(channel?.prefilter ? { prefilter: "看过，要看" } : {}) };
 }
 
 const DRAFT_WAITS_MS = 24 * 3600_000;
