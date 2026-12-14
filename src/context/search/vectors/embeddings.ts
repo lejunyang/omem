@@ -12,6 +12,7 @@ import { modelSource, onnxThreads, osdkModelDir, prepareLocalModel } from "../lo
 import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { notifyHost } from "../../../kernel/asks/notify.ts";
 import type { Config } from "../../../core/config.ts";
+import type { EntrySource } from "../text-index.ts";
 import { untilAbort } from "../../../core/util.ts";
 
 /**
@@ -346,23 +347,47 @@ export async function embedLocally(app: App, texts: string[], kind: "query" | "p
   return encodeBatch(e, texts, kind, 120_000);
 }
 
-export async function vectorSearch(app: App, query: string, spaces: string[] | undefined, limit: number, sourceSpaces?: readonly string[] | null) {
+/**
+ * Of a share entry's originals, those a plugin embedder was granted (their space is in `grant`), and
+ * their spaces: an original elsewhere has no vectors from it to search.
+ */
+function grantedOriginals(app: App, originals: string[], grant: readonly string[]) {
+  const rows = all<{ id: string; space_id: string }>(app.db, `select id, space_id from sources where id in (${originals.map(() => "?").join(",")})`, ...originals)
+    .filter(r => grant.includes(r.space_id));
+  return { ids: rows.map(r => r.id), spaces: [...new Set(rows.map(r => r.space_id))] };
+}
+
+/**
+ * Chunk vectors nearest the query in `spaces` (all when omitted). `entrySources` (search.ts only):
+ * originals a share entry lets this search read; their chunks join the same top `limit`, the rest of
+ * their space does not.
+ */
+export async function vectorSearch(app: App, query: string, spaces: string[] | undefined, limit: number, sourceSpaces?: readonly string[] | null, entrySources?: readonly EntrySource[]) {
   if (app.config.embeddings.provider === "none") return [];
+  let originals = entrySources?.length ? [...new Set(entrySources.map(s => s.originalId))] : [];
+  const opened = () => (originals.length ? { entryOriginals: originals } : {});
   if (app.config.embeddings.provider !== "local" && !testEmbedder) {
     const e = await getEmbedder(app);
     if (!e) return [];
     spaces = e.spaces ? e.spaces.filter(s => !spaces || spaces.includes(s)) : spaces;
-    if (spaces && !spaces.length) return [];
-    const vector = await embedQuery(app, query, "query", spaces, sourceSpaces);
+    // A plugin sees only the spaces it was granted: an original elsewhere is left out, one inside counts as searched.
+    let checked = spaces;
+    if (e.spaces && originals.length) {
+      const granted = grantedOriginals(app, originals, e.spaces);
+      originals = granted.ids;
+      if (spaces && originals.length) checked = [...spaces, ...granted.spaces];
+    }
+    if (spaces && !spaces.length && !originals.length) return [];
+    const vector = await embedQuery(app, query, "query", checked, sourceSpaces);
     if (!vector) return [];
-    return searchStage("vector", () => readProcess(app, "vector").request<{ chunkId: number; score: number }[]>({ op: "vector", query, spaces, limit, vector, config: { embeddings: app.config.embeddings } }, 30_000));
+    return searchStage("vector", () => readProcess(app, "vector").request<{ chunkId: number; score: number }[]>({ op: "vector", query, spaces, limit, vector, config: { embeddings: app.config.embeddings }, ...opened() }, 30_000));
   }
   if (!testEmbedder && storedModel(app) && storedModel(app) !== embeddingId(app.config)) return [];
-  if (!testEmbedder) return searchStage("vector", () => readProcess(app, "vector").request<{ chunkId: number; score: number }[]>({ op: "vector", query, spaces, limit, config: { embeddings: app.config.embeddings } }, 30_000));
+  if (!testEmbedder) return searchStage("vector", () => readProcess(app, "vector").request<{ chunkId: number; score: number }[]>({ op: "vector", query, spaces, limit, config: { embeddings: app.config.embeddings }, ...opened() }, 30_000));
   const e = await getEmbedder(app);
   if (!e) return [];
   const q = await embedQuery(app, query, "query", spaces, sourceSpaces);
   if (!q) return [];
   await vectorIndex().prepare(app, spaces);
-  return vectorIndex().search(app, q, spaces, limit);
+  return vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined);
 }
