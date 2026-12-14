@@ -1,0 +1,7 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+export function inspect(app: { dataDir: string; libraryDir: string }, name: string) {
+  readFileSync(join(app.dataDir, "models", name));
+  writeFileSync(join(app.libraryDir, name), "demo");
+  readFileSync(join(app.dataDir, "_skills", name));
+}
