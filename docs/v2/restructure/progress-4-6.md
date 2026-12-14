@@ -82,7 +82,7 @@
 | X0a、X0c | 流程不再直接引入方案和研究：流程对象、阶段驱动（`flowStageDrivers`）和研究台账（`flowLedgers`）经扩展点登记；研究关掉时试验、修复、定方向几段 blocked（“研究功能不可用”） | `src/loops/flows/ports/{object-ports,ledger-ports}.ts`、`src/loops/{studies,designs}/hooks/flows.ts` |
 | N1、N2 | 学习、洞察做成可关模块：接口规则、定时（`adopts` 旧设置）、远程命令、拉取都由模块清单声明 | `src/loops/{learn,insights}/module.ts` 和 `module/` |
 | X0b | 编码经扩展点 `codeDesigns` 用方案，方案关着时走“没有方案”的路径 | `src/loops/coding/ports/`、`src/loops/designs/hooks/coding.ts` |
-| N3、N5 | 研究（`studies`）、评测与夜间复盘（`improve`）做成可关模块：运行种类、角色、定时、接口规则、远程命令由模块声明，名字不变；评测关着时不再录工具录像 | `src/loops/{studies,improve}/module.ts` 和 `module/` |
+| N3、N4、N5 | 研究（`studies`）、方案（`designs`）、评测与夜间复盘（`improve`）做成可关模块：运行种类、角色、定时、接口规则、远程命令由模块声明，名字不变；评测关着时不再录工具录像；方案关着时新交办直接编码 | `src/loops/{studies,designs,improve}/module.ts` 和 `module/` |
 
 - **18 个种类**：材料、聊天、页面、口径、人物、记忆、指标、检索；事项、工作线、工作近况、待决、流程、需求；技能、Agent 档案、案例、仓库经验。材料、检索、待决不可关。
 - **和设计不同的地方**：
@@ -91,7 +91,7 @@
 - **全开状态下提示词不变**：字节对照没有变过。
 - **读写守卫的精度（V1 之后）**：299 个工具里 144 个算知识工具，8 个没映射到种类；实现比声明多读写的 305 处，判断不了的 1,230 条（多数是消费者归属）。`kv` 不再算在技能头上。
 - **和设计不同的地方（第二波）**：N1、N2 自己撤掉了核心里的旧登记（设计里统一交 R1）；X0c 之后流程里还剩研究专用的字样（运行种类 `study-trial`、提问处理 `study-next-round`），留给 N3。
-- **在做**：N4 方案做成可关模块。
+- **N4 没清的**（留给 R1）：方案关着时 `delegate_code` 的 `design_id`、`review_branch` 仍直接读写方案表，`plan_tasks` / `finish_task` 直接调方案的判断，事项工作链仍列方案。
 - **还没做**：R1 第二波 2a 的集成回归（等 N3–N5）；2b 的 N6–N12、A0、B0、R2 按设计 3.1 等 2a 稳定再开；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
 
 ## 4. 合并时固定跑的检查
