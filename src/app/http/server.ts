@@ -53,6 +53,7 @@ import { registerSourceAttentionRoutes } from "../../context/sources/http/attent
 import { registerDigestJobRoutes } from "../../context/memory/http/digest.ts";
 import { registerAgentLoadRoutes } from "../../kernel/agent/http/load.ts";
 import { registerSourceReadRoutes } from "../../context/sources/http/read.ts";
+import { registerSharedEntryRoutes } from "../../context/sources/http/shared-entries.ts";
 import { registerSourceImportRoutes } from "../../context/sources/http/import.ts";
 import { registerStoredFileRoutes } from "../../kernel/http/files.ts";
 import { registerSearchRoutes } from "./search.ts";
@@ -246,6 +247,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerDigestJobRoutes(server, app);
   registerAgentLoadRoutes(server, app);
   registerSourceReadRoutes(server, app);
+  registerSharedEntryRoutes(server, app);
   registerSourceImportRoutes(server, app);
   registerStoredFileRoutes(server, app);
   registerSearchRoutes(server, app);

@@ -1,0 +1,55 @@
+import { z } from "zod";
+import type { App } from "../../../core/app.ts";
+import { one } from "../../../core/db.ts";
+import { HttpError } from "../../../core/util.ts";
+import { spaceHome } from "../../../kernel/identity/context-ownership.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
+import type { Proposal } from "../../../kernel/proposals/types.ts";
+import { canonicalSourceId } from "../links/duplicates.ts";
+import { getSource, type Source } from "../store.ts";
+import { perReaderCopy } from "./access.ts";
+
+/** What sharing a material means, said when the confirmation is missing. */
+export const CONTINUOUS_REQUIRED = "分享材料要明确确认“持续共享整份原件”（content.continuous: true）：" +
+  "条目指向同一份原件，不复制正文；原件之后追加或改动的内容也会跟着对目标空间可见，直到你收回分享。" +
+  "只想分享其中一段，请改写成团队版的 Wiki 页或记忆再提。";
+
+const text = z.string().trim().min(1);
+export const sourceShareSchema = z.object({ source: z.string().regex(/^src:[\w-]+$/),
+  to: z.object({ level: z.literal("space"), spaceId: text }).strict(),
+  // A missing content still gets the confirmation's explanation.
+  content: z.preprocess(v => v ?? {}, z.object({ continuous: z.literal(true, { error: CONTINUOUS_REQUIRED }),
+    reshare: z.enum(["space", "library"]).default("space"), draft: z.boolean().default(false) }).strict()),
+  note: z.string().optional() }).strict();
+/** The confirmed share: the whole original, kept current; `reshare` is how far the owner lets it go on. */
+export const sourceShareChange = z.object({ sourceId: text, targetSpaceId: text, continuous: z.literal(true),
+  reshare: z.enum(["space", "library"]), title: z.string(), kind: z.string() }).strict();
+
+/** Only the original's owner shares it: it is in their own personal space, and not a per-reader copy. */
+export function shareSource(app: App, id: string, userId: string): Source {
+  let s: Source;
+  try { s = getSource(app, canonicalSourceId(app, id)); } catch { throw new HttpError(403, "只能分享自己个人空间里的材料"); }
+  const home = spaceHome(app, s.spaceId);
+  if (home?.level !== "personal" || home.userId !== userId || !can(app, userId, "sources.view", s.spaceId))
+    throw new HttpError(403, "只能分享自己个人空间里的材料");
+  if (s.deletedAt) throw new HttpError(409, "原件已删除，不能分享");
+  if (perReaderCopy(s)) throw new HttpError(422, "这份材料带着你在飞书里看到的其他文件内容（按读者采集），不能分享给团队");
+  return s;
+}
+
+export function shareTarget(app: App, userId: string, spaceId: string) {
+  if (spaceHome(app, spaceId)?.level !== "space") throw new HttpError(400, "材料分享的目标须为团队空间");
+  if (!can(app, userId, "sources.view", spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+}
+
+/** The record still describes a share its owner may make: same original, still in their personal space. */
+export function checkedShare(app: App, p: Proposal) {
+  const change = sourceShareChange.parse(p.change);
+  if (p.from.level !== "personal" || p.to?.level !== "space" || p.to.spaceId !== change.targetSpaceId)
+    throw new HttpError(400, "材料只支持从个人空间分享到团队空间");
+  const at = one<{ space_id: string }>(app.db, "select space_id from sources where id=?", canonicalSourceId(app, change.sourceId))?.space_id;
+  if (at !== p.from.spaceId) throw new HttpError(409, "原件已挪出个人空间或已清除，请重新提出分享");
+  const source = shareSource(app, change.sourceId, p.from.userId);
+  if (spaceHome(app, p.to.spaceId)?.level !== "space") throw new HttpError(409, "目标已不是团队空间，请重新提出分享");
+  return { change, source, ownerId: p.from.userId };
+}

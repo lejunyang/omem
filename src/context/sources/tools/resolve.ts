@@ -14,6 +14,8 @@ import { canonicalSourceId } from "../links/duplicates.ts";
 import { readProcess } from "../../search/read-process.ts";
 import { type ReadRange, noteLocalRead } from "../findings.ts";
 import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
+import { getEntry } from "../shared/entries.ts";
+import { resolveEntry, type EntryView } from "../shared/access.ts";
 
 export function renderMessageSource(ctx: ToolContext, id: string): string {
   const m = one<{ id: string; conversation_id: string; role: string; text: string; created_at: string; meta: string; space_id: string }>(ctx.app.db,
@@ -141,6 +143,19 @@ export async function resolveSource(ctx: ToolContext, ref: string, spaceId?: str
   if (rows.length === 1 || (rows.length && rows[0].uri === clean)) return rows[0].id;
   if (rows.length > 1) throw new HttpError(400, `“${ref}”对应多个材料：${rows.map((r) => `${r.id} (${r.space_id}:${r.uri})`).join("; ")}`);
   throw new HttpError(404, `找不到材料 ${ref}`);
+}
+
+/**
+ * A share entry id (`src:<entryId>`, sources/shared/): the entry as this run's caller may see it, or
+ * null when the id is not an entry. The run's space scope must include the entry's target space; the
+ * original's own space is never consulted. read_source does not call it yet (P14a).
+ */
+export function resolveEntryRef(ctx: ToolContext, ref: string): EntryView | null {
+  const id = ref.replace(/^src:/, "").replace(/#.*$/, "");
+  const entry = getEntry(ctx.app, id);
+  if (!entry) return null;
+  if (!canRead(ctx, entry.spaceId)) throw new HttpError(403, `本次运行不能访问条目所在空间 ${entry.spaceId}`);
+  return resolveEntry(ctx.app, ctx.userId, id);
 }
 
 export const fmtLines = (text: string, start: number) =>
