@@ -4,6 +4,7 @@
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import "./context-code.ts";
 import "./proposal-code.ts";
+import "../loops/learn/tools/index.ts";
 import "../loops/mocks/tools/index.ts";
 import "../loops/uidesign/tools/index.ts";
 import "../loops/rules/channel-events.ts";

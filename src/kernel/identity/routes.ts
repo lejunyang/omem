@@ -245,15 +245,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   ),
 
   // the owner's own learning, and the start page that gathers everything
-  "GET /api/cards": "owner",
-  "POST /api/cards": "owner",
-  "POST /api/cards/:id/review": "owner",
-  "PATCH /api/cards/:id": "owner",
-  "GET /api/cards/export.txt": "owner",
-  "POST /api/cards/import": "owner",
-  "GET /api/learn/goals": "owner",
-  "POST /api/learn/goals": "owner",
-  "POST /api/learn/generate": "owner",
   "GET /api/home": "owner",
   // 预查库 (rules/probes.ts, docs/v2/loops/first-look.md): names and what each finds for whoever reads rules; the code, changes and trial runs are the owner's.
   "GET /api/probes": cap("rules.view"), "GET /api/probes/:name": "owner", "PUT /api/probes/:name": "owner", "DELETE /api/probes/:name": "owner",

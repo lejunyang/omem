@@ -58,7 +58,14 @@ export type ModuleManifest = {
   /** The module's own migrations, from version 1, append only. */
   migrations?: readonly string[];
   /** Its tables in a pull between devices; `device`: tables that stay on this device. */
-  pull?: { tables?: Table[]; device?: string[] };
+  pull?: {
+    tables?: Table[];
+    device?: string[];
+    /** Leave existing rows in place and stop syncing new data while the module is disabled. */
+    enabledOnly?: boolean;
+    /** Place a moved table after its existing predecessor; unanchored tables remain appended. */
+    after?: Record<string, string>;
+  };
   /** Handlers for the extension points of the core paths. */
   extends?: { [K in keyof ExtensionPoints]?: ExtensionPoints[K][] };
   /** Called once after start-up, before runs begin; awaited when asynchronous; the returned function runs at shutdown. */

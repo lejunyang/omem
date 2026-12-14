@@ -83,7 +83,6 @@
     "kernel:agent>loops:flows": 6,
     "kernel:agent>loops:improve": 24,
     "kernel:agent>loops:intake": 10,
-    "kernel:agent>loops:learn": 2,
     "kernel:agent>loops:mentions": 2,
     "kernel:agent>loops:rules": 15,
     "kernel:agent>loops:situations": 5,
