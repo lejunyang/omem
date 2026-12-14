@@ -21,7 +21,11 @@ import { fakeLark, matchesFixture } from "./lark-fake.ts";
 let app: App;
 const undo: (() => void)[] = [];
 const cli: string[][] = [];
+// The forwarded text carries the message's local time; the fixture was made at UTC+9.
+const zone = process.env.TZ;
 beforeEach(() => {
+  process.env.TZ = "Etc/GMT-9";
+  undo.push(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
   app = testApp();
   rules = 0;
   syncModules({});
