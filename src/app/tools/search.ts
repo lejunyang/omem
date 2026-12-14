@@ -26,8 +26,9 @@ import { one, all } from "../../core/db.ts";
 import { storedPath } from "../../kernel/db/stored-files.ts";
 import {
   asCitedText, studyIdLabel, larkMessageSource, resolveSource, evidencePath, renderMessageSource,
-  renderMemorySource, noteRead, fmtLines,
+  renderMemorySource, noteRead, fmtLines, resolveEntryRef, renderEntrySource,
 } from "../../context/sources/tools/resolve.ts";
+import { entryResolver } from "../../context/sources/shared/access.ts";
 import { runVisibleFile } from "../../kernel/tools/files.ts";
 import { type Capability, spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import { catalogListing } from "../../context/sources/tools/catalog.ts";
@@ -61,11 +62,14 @@ async function querySourceSpaces(ctx: ToolContext) {
  * Search as this run sees the library. A replay arm (ctx.view) searches wide (every level, the memory
  * history) through the cache it shares with the other arm, then keeps what its view lets through.
  */
-async function viewSearch(ctx: ToolContext, query: string, opts: Omit<SearchOptions, "userId">) {
+async function viewSearch(ctx: ToolContext, query: string, opts: Omit<SearchOptions, "userId" | "entries">, entries = false) {
   const view = ctx.view;
+  // Share entries (docs/v2/restructure/proposals.md §2.5): search works out which this person may read and shows their
+  // hits as the entry, checked through its space (sources/shared/access.ts). Not for a replay arm: its view knows sources by id.
+  const entryOf = entries && !view ? entryResolver(ctx.app) : undefined;
   // Sources the person this run works for may not see (restricted, Feishu access) are left out (src/kernel/identity/visibility.ts).
-  const visible = hitFilter(ctx.app, ctx.userId);
-  if (!view) return visibleHits(ctx.app, ctx.userId, await search(ctx.app, query, { ...opts, userId: ctx.userId, visible }));
+  const visible = hitFilter(ctx.app, ctx.userId, entryOf);
+  if (!view) return visibleHits(ctx.app, ctx.userId, await search(ctx.app, query, { ...opts, userId: ctx.userId, visible, ...(entryOf ? { entries: true } : {}) }), entryOf);
   const limit = opts.limit ?? 20;
   const wide: SearchOptions = { ...opts, userId: ctx.userId, visible, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
   const hits = await cached(view, ["search", query, wide, view.asOf ?? null], () => search(ctx.app, query, wide));
@@ -98,7 +102,7 @@ export function registerSourceSearchTools() {
         sourceKinds: a.source_kind ? [a.source_kind] : undefined,
         ...(underSpace ? { under: { space: underSpace, node: a.under! } } : {}),
         ...(onBranch ? {} : { overlays: runOverlays(ctx) }),
-      });
+      }, true);
       // Their groups' chats and the documents linked there, filed in spaces they cannot read (auth/chat-readers.ts).
       const reader = !a.branch && !a.under && (!a.space || a.space === "*") && (a.scope ?? "all") !== "pages" && (a.scope ?? "all") !== "memories" && (a.scope ?? "all") !== "requirements" ? readerOf(ctx) : null;
       if (reader) {
@@ -143,6 +147,10 @@ export function registerSourceSearchTools() {
         marked ||= t.flagged && t.kept;
         return t.text;
       };
+      // A share entry's hit: the entry id (read and cite it as src:<id>) in its target space, the original's lines; one whose
+      // Feishu access is not known yet, its title and the hint only.
+      const entryOf = ctx.view ? null : entryResolver(ctx.app);
+      const entryHit = (h: (typeof hits)[number]) => !!entryOf && h.type === "chunk" && !!h.sourceId && !!entryOf(h.sourceId);
       return head + codeVersionHead(ctx, hits) + hits
         .map((h, i) => {
           const where =
@@ -152,7 +160,9 @@ export function registerSourceSearchTools() {
                 ? `记忆 ${h.id}（${h.path}${h.status && h.status !== "active" ? "，" + h.status : ""}）${h.title ? "主题：" + h.title : ""}`
                 : h.type === "requirement"
                   ? `需求点 ${h.id}「${h.title}」`
-                  : `材料 ${h.sourceId} ${h.uri} L${h.lineStart}-${h.lineEnd}${h.path && h.path !== h.uri ? " · " + h.path : ""}`;
+                  : entryHit(h)
+                    ? `分享条目 ${h.sourceId}「${h.title}」${h.access === "check" ? "" : ` L${h.lineStart}-${h.lineEnd}${h.path && h.path !== h.title ? " · " + h.path : ""}`}`
+                    : `材料 ${h.sourceId} ${h.uri} L${h.lineStart}-${h.lineEnd}${h.path && h.path !== h.uri ? " · " + h.path : ""}`;
           const elsewhere = h.spaceId !== ctx.spaceId && h.type !== "page" ? `〔空间 ${h.spaceId}〕` : "";
           const level = h.attention ? `〔${LEVEL_LABELS[h.attention as Level] ?? h.attention}〕` : "";
           const notes = h.notes?.length ? `\n   ${h.notes.join(" ")}` : "";
@@ -167,7 +177,7 @@ export function registerSourceSearchTools() {
 
   def({
     name: "read_source",
-    description: "读取一个来源的内容：材料 id/路径（可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“材料已改 / 材料已删”的引用，带 as_cited 读引用时的内容。",
+    description: "读取一个来源的内容：材料 id/路径（search 给的分享条目 id 也行，行号是原件的；可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“材料已改 / 材料已删”的引用，带 as_cited 读引用时的内容。",
     schema: z.object({
       source: z.string({ error: "source 必填，填 search 返回的材料 id 或 msg:<消息 id>" }),
       from: z.number().int().min(1).optional(),
@@ -185,6 +195,14 @@ export function registerSourceSearchTools() {
       // An evaluation arm: a source that is gone or was rewritten since the question is read from the case's frozen copy.
       const given = ctx.view?.frozen?.read(ctx.app, a.source, a.from, a.to, (spaceId) => canRead(ctx, spaceId), ctx.view.cutFrozen ? ctx.view.asOf : undefined);
       if (given) return given;
+      // A share entry (sources/shared/): read through it, never through the original's space. Not in a replay arm, whose search leaves entries out.
+      const entry = !ctx.view && !messageId ? resolveEntryRef(ctx, a.source) : null;
+      if (entry) {
+        const start = a.from ?? 1;
+        const text = await renderEntrySource(ctx, entry, start, Math.min(a.to ?? start + 399, start + 399));
+        if (entry.state === "active" && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `src:${entry.id}`);
+        return text;
+      }
       const location = messageId ? await larkMessageSource(ctx, messageId, a.space) : null;
       let id: string;
       try { id = location?.id ?? await resolveSource(ctx, a.source, a.space); }
