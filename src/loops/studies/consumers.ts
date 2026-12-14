@@ -13,6 +13,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "requirements", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
     ],
     writes: [{ kind: "flows", required: true }, { kind: "asks", required: false }],
+    files: ["push.ts", "trials.ts"],
   },
   // service.ts：方向、试验、发现接阶段，待决和事项关联。
   {
@@ -24,6 +25,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "requirements", required: false },
     ],
     writes: [{ kind: "flows", required: true }, { kind: "items", required: false }, { kind: "asks", required: false }],
+    files: ["service.ts"],
   },
   // auto-follow.ts：研究下一轮与自动跟进关卡。
   {
@@ -32,5 +34,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "items", required: true }, { kind: "flows", required: true }],
     writes: [{ kind: "flows", required: false }, { kind: "asks", required: false }],
+    files: ["auto-follow.ts"],
   },
 ];

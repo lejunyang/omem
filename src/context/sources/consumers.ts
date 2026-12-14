@@ -13,13 +13,14 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
-      { kind: "skills", required: false },
+      { kind: "skills", required: false }, { kind: "flows", required: false },
     ],
     writes: [
       { kind: "sources", required: true }, { kind: "pages", required: false }, { kind: "people", required: false },
       { kind: "work", required: false }, { kind: "cases", required: false }, { kind: "memory", required: false },
       { kind: "items", required: false }, { kind: "lines", required: false },
     ],
+    files: ["jobs/ingest.ts"],
   },
   // jobs/ingest.ts / archivist.md：classify_source 改归属。
   {
@@ -49,7 +50,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: ["triage"],
     reads: [
       { kind: "sources", required: true }, { kind: "chats", required: false }, { kind: "definitions", required: false },
-      { kind: "cases", required: false }, { kind: "skills", required: false },
+      { kind: "cases", required: false }, { kind: "skills", required: false }, { kind: "memory", required: false },
     ],
     writes: [{ kind: "sources", required: true }],
   },
@@ -65,6 +66,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "skills", required: false },
     ],
     writes: [{ kind: "sources", required: false }, { kind: "pages", required: false }],
+    files: ["quality/audit.ts"],
   },
   // activity.ts recordCodeActivity：读代码活动并以 appendToSource 写每日材料。
   {
@@ -73,6 +75,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "sources", required: false }],
     writes: [{ kind: "sources", required: true }],
+    files: ["activity.ts"],
   },
   // code/code-baseline.ts / code-index.ts：仓库基线与代码材料刷新。
   {
@@ -81,6 +84,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "sources", required: true }],
     writes: [{ kind: "sources", required: true }],
+    files: ["code/code-baseline.ts", "code/code-index.ts"],
   },
   // intake/homing.ts / member-homing.ts：夜间归位维护。
   {
@@ -89,6 +93,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "sources", required: true }, { kind: "chats", required: false }],
     writes: [{ kind: "sources", required: true }, { kind: "chats", required: false }],
+    files: ["intake/member-homing.ts"],
   },
   // links/cite-backfill.ts / cite-anchors.ts：补引用支撑记录，过期画像另写 stale_at。
   {
@@ -101,5 +106,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "people", required: false }, { kind: "work", required: false }, { kind: "cases", required: false },
     ],
     writes: [{ kind: "people", required: false }],
+    files: ["links/cite-backfill.ts"],
   },
 ];

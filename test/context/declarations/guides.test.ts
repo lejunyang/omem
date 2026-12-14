@@ -45,7 +45,8 @@ let restore: () => void;
 beforeEach(() => {
   restore = clearContextRegistryForTests();
   for (const p of providers) registerContext(p.owner, p.declarations);
-  registerContext("sources", [source]);
+  // 案例是材料和页面的子类（subsetOf），页面由 F0 声明，这里同样只补最小声明。
+  registerContext("sources", [source, { ...source, id: "pages", label: "页面" }]);
 });
 afterEach(() => { restore(); });
 
@@ -54,7 +55,7 @@ describe("H0 指南声明", () => {
     expect(guides.map(d => d.id).sort()).toEqual(["agents", "cases", "repo-lessons", "skills"]);
     expect(new Set(guides.map(d => d.id)).size).toBe(guides.length);
     expect(profiles).toEqual([]);
-    expect(contextDeclarations().map(r => r.declaration.id).sort()).toEqual(["agents", "cases", "repo-lessons", "skills", "sources"]);
+    expect(contextDeclarations().map(r => r.declaration.id).sort()).toEqual(["agents", "cases", "pages", "repo-lessons", "skills", "sources"]);
     expect(validateContextRegistry).not.toThrow();
     expect(guides.every(d => d.switchable)).toBe(true);
   });
@@ -125,7 +126,7 @@ describe("H0 指南声明", () => {
     const db = openDb(":memory:");
     try {
       const tables = new Set(all<{ name: string }>(db, "select name from sqlite_master where type = 'table'").map(r => r.name));
-      for (const d of guides) for (const table of d.storage.tables ?? []) expect(tables.has(table), `${d.id}: ${table}`).toBe(true);
+      for (const d of guides) for (const table of [...d.storage.tables ?? [], ...(d.storage.subsetOf ?? []).flatMap(s => s.tables)]) expect(tables.has(table), `${d.id}: ${table}`).toBe(true);
     } finally { db.close(); }
   });
 

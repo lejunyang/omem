@@ -13,9 +13,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "items", required: true }, { kind: "lines", required: false },
-      { kind: "skills", required: false },
+      { kind: "skills", required: false }, { kind: "flows", required: false },
     ],
     writes: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "sources", required: false }],
+    files: ["item-role.ts"],
   },
   // changes/deadline-check.ts：assistant 的 investigationTools 白名单只读；宿主提供到期卡。
   {
@@ -30,6 +31,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false },
     ],
     writes: [{ kind: "asks", required: false }],
+    files: ["changes/deadline-check.ts"],
   },
   // changes/expiry.ts / periodic.ts sweepItems：事项到期与推断收尾。
   {
@@ -41,6 +43,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "chats", required: false },
     ],
     writes: [{ kind: "items", required: true }, { kind: "lines", required: false }],
+    files: ["changes/expiry.ts"],
   },
   // periodic.ts sendItemDigests：事项摘要通知及发送状态。
   {
@@ -60,6 +63,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "items", required: true }, { kind: "sources", required: false }],
     writes: [{ kind: "items", required: true }],
+    files: ["providers.ts"],
   },
   // work/lines.ts / members/shared-lines.ts / changes/lifecycle.ts：现状、下一步与观察期维护。
   {
@@ -71,5 +75,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "chats", required: false }, { kind: "metrics", required: false }, { kind: "asks", required: false },
     ],
     writes: [{ kind: "items", required: false }, { kind: "lines", required: true }, { kind: "asks", required: false }, { kind: "chats", required: false }],
+    files: ["changes/lifecycle.ts", "members/shared-lines.ts", "notice-actions.ts", "work/lines.ts"],
   },
 ];

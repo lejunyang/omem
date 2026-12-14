@@ -5,7 +5,14 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
   label: "工作近况",
   switchable: true,
   scopes: ["personal"],
-  storage: { tables: ["pages", "page_links", "page_cites", "page_writes"], files: ["library/personal/wiki/state/work.md"] },
+  // 个人空间的 state/work 一页（work-state.ts 17 的 WORK_STATE_PAGE）；链接、引用、写入记录的 where 只能按 page_id 认，没写。
+  storage: {
+    files: ["library/personal/wiki/state/work.md"],
+    subsetOf: [
+      { kind: "pages", tables: ["pages"], where: ["slug = 'state/work'"] },
+      { kind: "pages", tables: ["page_links", "page_cites", "page_writes"] },
+    ],
+  },
   read: {
     tools: ["read_page"],
     search: true,

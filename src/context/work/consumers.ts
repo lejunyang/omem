@@ -13,12 +13,13 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
       { kind: "cases", required: false }, { kind: "items", required: false }, { kind: "lines", required: false },
-      { kind: "skills", required: false }, { kind: "metrics", required: false },
+      { kind: "skills", required: false }, { kind: "metrics", required: false }, { kind: "flows", required: false },
     ],
     writes: [
       { kind: "pages", required: true }, { kind: "people", required: false }, { kind: "work", required: true },
-      { kind: "cases", required: false }, { kind: "lines", required: false },
+      { kind: "cases", required: false }, { kind: "lines", required: false }, { kind: "items", required: false },
     ],
+    files: ["work-state-job.ts", "work-state.ts"],
   },
   // agent-work.ts / work-board.ts：创建工作会话、记录各轮报告和派活进展；工作表本身不另起知识种类。
   {
@@ -27,5 +28,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "chats", required: false }, { kind: "asks", required: false }],
     writes: [{ kind: "chats", required: false }],
+    files: ["agent-work.ts", "work-board.ts"],
   },
 ];
