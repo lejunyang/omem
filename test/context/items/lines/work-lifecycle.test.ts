@@ -10,7 +10,7 @@ import { weeklyTask } from "../../../../src/loops/supervise/weekly-report.ts";
 import { createRun, getRun, runsInLane } from "../../../../src/kernel/agent/run/runs.ts";
 import { getContext, itemContext, saveContext } from "../../../../src/loops/intake/listen.ts";
 import { lineStateTask } from "../../../../src/loops/intake/listen-assist.ts";
-import { itemDigestCard } from "../../../../src/context/items/item-notification.ts";
+import { itemDigestCard } from "../../../../src/adapters/channels/lark/cards/notification-cards.ts";
 import { defineMetric, getMetric } from "../../../../src/context/metrics/metrics.ts";
 import { saveFlow } from "../../../../src/loops/flows/definitions.ts";
 import { ownerAction, startFlow } from "../../../../src/loops/flows/engine.ts";

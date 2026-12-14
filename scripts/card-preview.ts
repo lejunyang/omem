@@ -173,7 +173,7 @@ async function samples(): Promise<Record<string, Card>> {
       const { persistChatMessages } = await import("../src/adapters/channels/lark/messages/lark-messages.ts");
       const { createRun } = await import("../src/kernel/agent/run/runs.ts");
       const { notify } = await import("../src/kernel/asks/notify.ts");
-      const { notificationCard } = await import("../src/context/items/item-notification.ts");
+      const { notificationCard } = await import("../src/adapters/channels/lark/cards/notification-cards.ts");
       const { decideMentionReply } = await import("../src/loops/mentions/mention-reply.ts");
       const { answeredSpec, draftCard } = await import("../src/adapters/channels/lark/messages/mention-reply.ts");
       const { askDecision } = await import("../src/loops/mentions/decide.ts");
@@ -214,7 +214,7 @@ async function samples(): Promise<Record<string, Card>> {
       }), { title: decideTitle });
 
       // 事项通知 (docs/v2/context/item-maintenance.md “事项通知”): one of each need, and a notice from before (numbered citation, 原话：).
-      const { itemNotificationCard } = await import("../src/context/items/item-notification.ts");
+      const { itemNotificationCard } = await import("../src/adapters/channels/lark/cards/notification-cards.ts");
       const item = upsertItem(app, undefined, { title: "退款改造：测试账号加回白名单", sourceRefs: [ref("om_demo1"), ref("om_demo2")] });
       const looked = createRun(app, { userId: "owner", kind: "heartbeat", title: "巡检", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString() }).id;
       const said = `小王说修复周一已经上线、两端都复测过，请你把测试账号加回白名单 [小王在项目 A 讨论群说的](${ref("om_demo2")})。`;
