@@ -3,12 +3,15 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { canReadRun } from "../../../kernel/identity/permissions.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { designBodySchema } from "../../../loops/designs/types.ts";
 import { requireItem } from "../../../context/items/access.ts";
 import { canRead } from "../../../kernel/tools/scope.ts";
 import { citeText } from "../../../context/sources/links/cite-anchors.ts";
 import { readableDesign } from "../../../loops/designs/tools/read.ts";
+
+// The designs module's tools (src/loops/designs/module.ts): in the registry only while it is on.
+const def = moduleDef("designs");
 
 /** The design a run is about: one bound to it, else the one its delegation or branch review is based on. */
 async function designOfRunId(ctx: ToolContext, runId: string) {
@@ -25,7 +28,7 @@ async function designOfRunId(ctx: ToolContext, runId: string) {
   throw new HttpError(404, `运行 ${runId} 没有对应的方案`);
 }
 
-export function registerDesignDraftTools() {
+function registerDesignDraftTools() {
   def({
     name: "submit_design",
     description:
@@ -84,3 +87,5 @@ export function registerDesignDraftTools() {
     },
   });
 }
+
+registerDesignDraftTools();

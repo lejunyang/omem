@@ -4,6 +4,8 @@ import { type MediaCost, downloadMedia } from "./media.ts";
 
 const SHEET_ROWS = 200;
 const DOC_PATH = /^\/(docx|wiki|docs)\/([A-Za-z0-9]+)/;
+/** A Feishu or Lark address, whatever the path: what this module imports and judges by its own rules. */
+export const isLarkDocUrl = (url: string) => /feishu\.cn|larksuite\.com|larkoffice\.com/.test(url);
 export const DOC_URL = /https?:\/\/[\w.-]*(?:feishu\.cn|larksuite\.com|larkoffice\.com)\/(?:docx|docs|wiki)\/[A-Za-z0-9]+[^\s)"'<>\]]*/g;
 
 export type LarkDocMeta = {

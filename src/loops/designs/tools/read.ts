@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { canRead, writeSpace, space, inScope } from "../../../kernel/tools/scope.ts";
 import { HttpError } from "../../../core/util.ts";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { getItem } from "../../../context/items/store.ts";
@@ -12,6 +12,9 @@ import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";
 
 // ---- designs (src/designs, docs/v2/loops/coding/coding-plan.md) ------------------------------------------------
 
+// The designs module's tools (src/loops/designs/module.ts): in the registry only while it is on.
+const def = moduleDef("designs");
+
 /** A design this run may read (its space in the read scope). */
 export async function readableDesign(ctx: ToolContext, id: string) {
   const { getDesign } = await import("../store.ts");
@@ -20,7 +23,7 @@ export async function readableDesign(ctx: ToolContext, id: string) {
   return d;
 }
 
-export function registerDesignReviewTools() {
+function registerDesignReviewTools() {
   def({
     name: "assess_design",
     description: "跟进别人写的技术方案：让写方案的角色（tech-designer）读文档和要改的仓库，如实提取作者决定了什么、回到代码核对事实，再逐个写意见（问题、风险、改进、要问作者的），交成一份“别人的方案”。后台运行，完成后通知本人，结果也回到这个会话。文档要先是材料（飞书文档或网页先 import_url）；有事项就挂上。文档更新后对同一份方案再调用（传 design_id），上一版的意见会逐条给出现在的状态。返回运行 id 和方案 id。",
@@ -97,3 +100,5 @@ export function registerDesignReviewTools() {
     },
   });
 }
+
+registerDesignReviewTools();
