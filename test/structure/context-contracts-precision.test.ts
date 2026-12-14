@@ -95,6 +95,26 @@ describe("提供方自己的存储", () => {
     expect(report.ambiguities).toEqual([]);
     expect(report.gaps.map(g => [g.consumer, g.kind])).toEqual([["a", "pages"]]);
   });
+
+  it("内核里有声明的提供方同样扫描：自有表免归属，跨种类的访问留在提供方行上、只算一次", () => {
+    const input: Input = {
+      kinds: [kind("asks", ["asks"], { switchable: false, directory: "src/kernel/asks" }), kind("items", ["items", "item_events"], { directory: "src/context/items" })],
+      consumers: [consumer("demo", "src/loops/demo")], roles: [],
+      sources: [
+        { file: "src/context/items/store.ts", text: `${db}\nexport function itemsOf(db) { return all(db, "select * from items"); }` },
+        { file: "src/kernel/asks/outcome.ts", text: fixture("kernel-provider.ts.txt") },
+        { file: "src/loops/demo/use.ts", text: 'import { label } from "../../kernel/asks/outcome.ts";\nexport const go = db => label(db);' },
+      ],
+    };
+    const report = collectContracts(input);
+    expect(report.providerOwn).toBe(3);
+    expect(report.ambiguities.map(a => [a.file, a.line, a.detail.split("；")[0]])).toEqual([
+      ["src/kernel/asks/outcome.ts", 4, "消费者归属无法确定：SQL read item_events"],
+      ["src/kernel/asks/outcome.ts", 4, "消费者归属无法确定：封装 read src/context/items/store.ts:itemsOf"],
+    ]);
+    // 调用方只算待决：事项在提供方的行上已经算过，不再传给调用方。
+    expect(report.gaps.map(g => [g.consumer, g.kind, g.file, g.line])).toEqual([["demo", "asks", "src/loops/demo/use.ts", 2]]);
+  });
 });
 
 describe("封装不传递", () => {

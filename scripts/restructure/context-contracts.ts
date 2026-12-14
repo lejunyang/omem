@@ -341,7 +341,6 @@ export function collectContracts(input: Input): Inventory {
   } finally { restore(); }
 }
 const push = <T>(map: Map<string, T[]>, key: string, value: T) => map.set(key, [...(map.get(key) ?? []), value]);
-const inScope = (file: string) => /^src\/(?:loops|context)\//.test(file);
 function analyze(input: Input): Inventory {
   const infos = new Map(input.sources.map(source => [normalized(source.file), indexFile(normalized(source.file), source.text)]));
   const excluded = input.excluded ?? NOT_KNOWLEDGE_TOOLS;
@@ -365,6 +364,8 @@ function analyze(input: Input): Inventory {
   for (const kind of input.kinds) if (kind.directory) providers.set(kind.directory, new Set([...(providers.get(kind.directory) ?? []), kind.id]));
   const providerOf = (file: string) => [...providers.keys()].filter(dir => file.startsWith(dir + "/")).sort((a, b) => b.length - a.length)[0];
   const ownKinds = (file: string) => providers.get(providerOf(file) ?? "") ?? new Set<string>();
+  // 扫描范围：context / loops 的消费者目录，加上声明所在的提供方目录（含内核里的待决、档案）。
+  const inScope = (file: string) => /^src\/(?:loops|context)\//.test(file) || providerOf(file) !== undefined;
   // 算不出的文件路径：只有本目录有种类声明了 storage.files，或者路径里出现 library / 已声明的文件目录名时才进歧义。
   const fileProviders = new Set(input.kinds.filter(kind => kind.directory && kind.storage.files?.length).map(kind => kind.directory!));
   const fileWords = new Set(["library", ...input.kinds.flatMap(kind => (kind.storage.files ?? []).flatMap(p => p.split("/").filter(s => s && !/[*<]/.test(s))))]);
