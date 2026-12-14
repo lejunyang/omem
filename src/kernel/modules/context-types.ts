@@ -35,7 +35,16 @@ export type ContextDeclaration = {
   switchable: boolean;
   /** 支持的存储归属，不授予访问权限。 */
   scopes: readonly ContextScope[];
-  storage: { tables?: readonly string[]; files?: readonly string[] };
+  storage: {
+    /** 本种类独占的表；和父种类共用的表写进 subsetOf。 */
+    tables?: readonly string[];
+    files?: readonly string[];
+    /**
+     * 子类：本种类是父种类共用表里的一部分行。where 是区分子类的 SQL 片段（列名和取值，对着代码核实过）；
+     * 核不实的不写 where，访问共用表时只算父种类。只供静态守卫和之后的分类端口参考，不授予访问权限。
+     */
+    subsetOf?: readonly { kind: ContextId; tables: readonly string[]; where?: readonly string[] }[];
+  };
   read: { tools?: readonly string[]; search: boolean; injections: readonly Injection[] };
   write: { tools: readonly string[]; check?: string; review?: string };
   /** 实现的定位名，登记表不按名字调用实现。 */
@@ -53,6 +62,8 @@ export type ConsumerDeclaration = {
   runs: readonly string[];
   reads: readonly { kind: ContextId; required: boolean }[];
   writes: readonly { kind: ContextId; required: boolean }[];
+  /** 这个消费者的实现文件，相对它所在的模块目录（`src/<层>/<目录>/`，声明放在子目录里也一样）；同目录有几个消费者时用来定位读写归谁。 */
+  files?: readonly string[];
 };
 
 export type ContextContribution = {
