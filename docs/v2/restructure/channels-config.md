@@ -203,9 +203,6 @@ export function rawModuleSection(
   id: string,
 ): unknown;
 
-// src/core/users.ts
-function activeOwnerUserId(app: App): string | null;
-
 export function ensureConfiguredIdentity(
   app: App,
   input: { channel: string; externalId: string; ownerUserId: string },
@@ -232,7 +229,7 @@ export const configuredChannelIdentityOf = (
 
 `storedChannelSemantics` 和 `configuredChannelIdentityOf` 都从 `registeredExtensions` 取处理者，再按 `channel` 查找；不能用会按模块开关过滤的 `extensions`。`rawModuleSection` 只返回原始对象，不解析 schema、不启动模块、不访问网络。飞书实现先看 `lark_sent` 和消息元数据；兼容旧消息时，从原始段手工校验 `commands.signature` 是字符串，否则用 `module/config.ts` 导出的 `DEFAULT_SIGNATURE`。
 
-配置主体归 L1b-10 懒补录，不新增启动或助手保存调用点。`resolveIdentity` 收到渠道外部 id 后，先在同文件用已有的 `OWNER` 常量查询 `users` 表；只接受 `status='active'` 且 `disabled_at is null` 的 id，不从 `space-jobs.ts` 反向引入 `hostAccount`。查到后先调用 `ensureConfiguredIdentity(app, { channel, externalId, ownerUserId })`，再走 `configuredOwner` 快速返回和 `identities` 查询。主人停用时直接返回 `null`，不抛 403。
+配置主体归 L1b-10 懒补录，不新增启动或助手保存调用点。`resolveIdentity` 收到渠道外部 id 后，直接用同文件已有的 `findUser` 和 `activeUser` 取得主体：`const owner = findUser(app, OWNER); const ownerUserId = activeUser(owner) ? owner.id : null;`。有 id 时先调用 `ensureConfiguredIdentity(app, { channel, externalId, ownerUserId })`，再走 `configuredOwner` 快速返回和 `identities` 查询。主人未激活或已停用时返回 `null`，不调用 `hostAccount`，也不增加只包两行查询的 helper。
 
 `registerChannelOwner` 和 `channelOwners` 保留为活跃渠道实例的快速识别路径，飞书实例继续登记；它不再代替身份落库。`configuredOwner` 删除直接读取 `app.config.lark` 的分支，并且只在上述补录完成后执行，所以主机器人命中快速路径前已有对应的 `identities` 行。`ensureConfiguredIdentity` 只问 `configuredChannelIdentityOf(channel)`，不认识飞书字段。
 
@@ -322,7 +319,7 @@ L1b-5 先把 `ModuleManifest.config` 现有的内联 `{ schema; section }` 形�
 | **L1b-7 助手目录和规则机器人校验** | 扩充 `AssistantChannel`，配置 CRUD 留在飞书，归属和额度留在对话环节。约 750 行 | `src/loops/chat/assistants.ts`、`src/loops/rules/store.ts`、`src/app/http/runs.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts`；相关测试 | `app/setup/channels.ts`、设置、身份登录、schema | `assistants.test.ts`、助手 channel-points 测试、`meeting-rules.test.ts`；新增模块关闭目录为空、CRUD 503。现在可开；开工前再用 `git diff --name-only origin/main...refactor/first-look-cards` 复核，若 B2b 后续新增对话 hook 或 `assistants.ts` 改动则改为等 B2b |
 | **L1b-8 网页应用和通知可达性** | 身份接口复用 B15 的字符串 `appLogin`；内核 asks 只产普通网页链接，飞书出口经 `workLink` 转 AppLink；通知出口不读配置。约 550 行 | `src/kernel/asks/asks.ts` 中 `uiLink`、`askText` 和 `deliverViews` 的 `viewText` 文本回退，`src/loops/improve/behavior-changes.ts`，`src/adapters/channels/lark/cards/lark-asks.ts`，`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书发送 hook；相关测试 | `src/kernel/channels/contract.ts`、飞书 `channel/instance.ts`、`visibility.ts`、设置、schema | 修改 `lark-webapp.test.ts`：`uiLink` 断言普通网页链接；新增飞书卡片、飞书文本和行为变更卡仍为 AppLink，Telegram 等非飞书文本为普通链接的测试。模块关闭回普通链接、通知保留待发。先等 **L1b-1** 提供 `ChannelInstance.workLink`，再等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
 | **L1b-9 设置和安装组装** | 设置接口移入飞书模块；安装向导只在模块启用时调用模块配置。约 600 行 | `src/app/http/settings.ts`、`src/app/setup/channels.ts`、飞书 `module/http.ts`、`module/cli.ts` 和配置入口；相关测试 | 其它业务消费者、schema 实体搬迁 | `app/setup.test.ts`、settings sections/web settings 测试；新增关闭模块不显示、不解析。等 **B15** 的 `module/http.ts`；设置文件也等第 3 期设置层级收尾 |
-| **L1b-10 配置主体懒补录和核心用户去飞书化（Opus）** | `resolveIdentity` 在 `configuredOwner` 前按当前外部 id 幂等补录配置主体；`configuredOwner` 删除飞书配置分支但保留 `channelOwners` 快速路径；删除或收窄 `larkOpenIdOf`。约 800 行 | `src/core/users.ts`、新建 `src/kernel/identity/channel-points.ts`、飞书身份 hook；L1b-8 完成后剩余的 `larkOpenIdOf` 渠道外调用方；飞书内部新 helper 和调用方；相关测试 | `src/main.ts`、`src/loops/chat/assistants.ts`、`src/kernel/modules/plugins/services/notifier.ts`、`space-jobs.ts`、schema、助手配置 CRUD | `test/kernel/identity/users.test.ts` 新增模块开着和关着各解析一次主人 `ownerOpenId`，两次都先写入对应 `identities` 行；另测主人停用时返回 `null` 且不抛错、额外机器人、重复解析和删配置不删历史身份。断言补录函数收到 `core/users.ts` 查询出的显式 `ownerUserId`；新增配置身份处理者的登记、关闭模块经 `registeredExtensions` 查找和最小字段校验测试。`test/loops/rules/rule-run-as*.test.ts`、`test/kernel/identity/member-assist.test.ts`、`test/context/items/lines/member-lines.test.ts`、`test/loops/supervise/today.test.ts`、命令审批和飞书卡片测试不改就过。依赖 L1b-5 的 `rawModuleSection`，再等 **L1b-8**、B4c、B2b、B13a；合并后用 `git diff --name-only` 和 `rg larkOpenIdOf` 复核剩余调用方。此批与第 3 期身份收尾重叠，排后 |
+| **L1b-10 配置主体懒补录和核心用户去飞书化（Opus）** | `resolveIdentity` 在 `configuredOwner` 前按当前外部 id 幂等补录配置主体；`configuredOwner` 删除飞书配置分支但保留 `channelOwners` 快速路径；删除或收窄 `larkOpenIdOf`。约 800 行 | `src/core/users.ts`、新建 `src/kernel/identity/channel-points.ts`、飞书身份 hook；L1b-8 完成后剩余的 `larkOpenIdOf` 渠道外调用方；飞书内部新 helper 和调用方；相关测试 | `src/main.ts`、`src/loops/chat/assistants.ts`、`src/kernel/modules/plugins/services/notifier.ts`、`space-jobs.ts`、schema、助手配置 CRUD | `test/kernel/identity/users.test.ts` 新增模块开着和关着各解析一次主人 `ownerOpenId`，两次都先写入对应 `identities` 行；另测主人停用时返回 `null` 且不抛错、额外机器人、重复解析和删配置不删历史身份。测试直接断言 `resolveIdentity` 的返回行为，以及传给配置主体补录处理者的 `ownerUserId` 等于 `findUser(app, OWNER)` 找到的活跃用户 id；不为这两行组合新增 helper 单测。新增配置身份处理者的登记、关闭模块经 `registeredExtensions` 查找和最小字段校验测试。`test/loops/rules/rule-run-as*.test.ts`、`test/kernel/identity/member-assist.test.ts`、`test/context/items/lines/member-lines.test.ts`、`test/loops/supervise/today.test.ts`、命令审批和飞书卡片测试不改就过。依赖 L1b-5 的 `rawModuleSection`，再等 **L1b-8**、B4c、B2b、B13a；合并后用 `git diff --name-only` 和 `rg larkOpenIdOf` 复核剩余调用方。此批与第 3 期身份收尾重叠，排后 |
 
 `/api/assistants` 只归 L1b-7。L1b-1 只处理启动和待处理页，助手目录的返回结构一次改完。
 
