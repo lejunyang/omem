@@ -10,7 +10,8 @@ import { asksBackfillConfig, pendingAsks } from "../../context/search/asks/asks-
 import { HttpError } from "../../core/util.ts";
 import { can, runAudience, spacePredicate } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
-import { studyStats } from "../../loops/learn/cards.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
+import type {} from "../../kernel/agent/jobs/periodic.ts";
 import { listItems } from "../../context/items/store.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -31,7 +32,7 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
       dueSoon: items.filter((i) => (i.dueAt || i.remindAt) && new Date(i.dueAt ?? i.remindAt!).getTime() < Date.now() + 3 * 86400_000),
       waiting: items.filter((i) => i.kind === "waiting" || i.status === "waiting"),
       runs: listRuns(app, { limit: 8, visibleTo: runAudience(app, userId) }),
-      study: studyStats(app, { userId }),
+      study: extensions("studySummary")[0]?.(app, userId) ?? { total: 0, due: 0, reviewedToday: 0 },
       notifications: listNotifications(app, who(req), 8),
       recentSources: all(app.db, `select id, space_id spaceId, kind, uri, title, updated_at updatedAt from sources where deleted_at is null and kind not in ('code', 'conversation') and ${within.sql} order by updated_at desc limit 8`, ...within.params),
     };

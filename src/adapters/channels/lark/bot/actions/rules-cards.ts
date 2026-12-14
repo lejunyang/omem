@@ -1,7 +1,7 @@
 import { run } from "../../../../../core/db.ts";
 import { rawCard, safeJson, type CardActionContext, type CardActionHandlers } from "./shared.ts";
-import { decideScript, decideProposal, decideCard } from "../../hooks/rules-cards.ts";
-import { proposalCard, scriptDecisionCard } from "../../cards/renderers/rules-cards.ts";
+import { decideScript, decideProposal, decideCard, DIRECTION_FIELD } from "../../hooks/rules-cards.ts";
+import { proposalCard, scriptDecisionCard, firstLookDecisionCard } from "../../cards/renderers/rules-cards.ts";
 import { buildCard, closeInteraction, getInteraction } from "../../messages/lark-send.ts";
 
 export const actionHandlers = {
@@ -43,7 +43,7 @@ async function handleFirstLook(context: CardActionContext) {
     }
     const r = await decideCard(app, inter.id, inter.payload as never, act, opName, direction);
     if (r.keepOpen) run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
-    return { toast: { type: "success", content: r.toast }, card: rawCard(r.card) };
+    return { toast: { type: "success", content: r.toast }, card: rawCard(firstLookDecisionCard(r, DIRECTION_FIELD)) };
   } catch (e) {
     // Not done: the card stays usable for another try.
     run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
