@@ -32,12 +32,16 @@ function threadAddress(inst: ChannelInstance, t: Thread): ChatAddress | null {
   return { channel: inst.id, chatId, kind: t.settings.group ? "group" : "p2p", ...(topicId ? { topicId } : {}) };
 }
 
-/** Post text as it is, split to the instance's length; stops when the instance is taken out meanwhile. The last part's ref. */
+/**
+ * Post text as it is, split to the instance's length; stops when the instance is taken out meanwhile. The last
+ * part's ref. A dedupe key goes with the first part as given and with each later part apart (`key:2`…), so the
+ * channel does not take the later parts for retries of the first.
+ */
 async function post(app: App, inst: ChannelInstance, to: ChatAddress, text: string, meta: SendMeta) {
   let ref: SentRef | null = null;
-  for (const part of chunkMessage(text, inst.maxLength)) {
+  for (const [i, part] of chunkMessage(text, inst.maxLength).entries()) {
     if (!live(app, inst)) return null;
-    try { ref = await inst.send(to, part, meta); }
+    try { ref = await inst.send(to, part, i && meta.dedupeKey ? { ...meta, dedupeKey: `${meta.dedupeKey}:${i + 1}` } : meta); }
     catch (e) {
       if (!inst.onSendError) throw e;
       inst.onSendError(e);
@@ -130,7 +134,10 @@ export async function sendTo(app: App, to: ChatAddress, markdown: string, meta: 
   return post(app, inst, to, text, meta);
 }
 
-/** A send that must arrive: the text goes as written (the caller resolves citations), split to the instance's length; throws the channel's own error when it is not registered. */
+/**
+ * A send that must arrive: the text goes as written (the caller resolves citations; without `plain` it is still
+ * Markdown, a card on Feishu), split to the instance's length; throws the channel's own error when it is not registered.
+ */
 export async function deliverTo(app: App, to: ChatAddress, text: string, meta: SendMeta = {}): Promise<SentRef | null> {
   const inst = channelOf(app, to.channel);
   if (!inst) throw unreachableChannel(to.channel);

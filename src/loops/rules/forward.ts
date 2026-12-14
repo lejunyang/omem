@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
+import type { ChatAddress } from "../../kernel/channels/contract.ts";
+import { deliverTo } from "../../kernel/channels/registry.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { RULE_CHANNEL, ruleIdentity } from "./actions.ts";
 import { ruleAction, type RuleChannelIdentity, type RuleForwardTarget } from "./channel-points.ts";
@@ -42,26 +44,27 @@ export async function forwardAction(app: App, rule: Rule, a: ForwardAction, e: R
   const text = () => forwardText(e, a.note) + (got ? `\n\n**前面的步骤拿到的**\n${got}` : "");
   if (!e.message) throw new HttpError(400, "这次触发没有消息可转发");
   const identity = ruleIdentity(app, rule);
-  const { sendLark } = await import("../../adapters/channels/lark/messages/lark-send.ts");
   // The same message forwarded twice (a retry, a second capture) is posted once.
   const what = e.awaited?.id ?? e.message.id;
   const uuidFor = (chatId: string) => createHash("sha256").update(`${rule.id}:${what}:${chatId}`).digest("hex").slice(0, 32);
+  // As the bot the rule fired as (the caller's), without switching bots; not connected throws.
+  const post = (to: ChatAddress, dedupeKey: string) => deliverTo(app, to, text(), { dedupeKey, asCaller: true });
   if (a.to.kind === "origin") {
     // Back to whoever asked: under their message in a group, or a group with them for a private chat.
     if (!e.awaited) throw new HttpError(400, "“回到触发的会话”要放在“等某个会话的新消息”后面：转回去的是等到的那条");
     if (!e.chat) throw new HttpError(400, "这次触发没有会话");
     if (e.chat.kind === "group") {
       const { note } = await forwardTarget(app, identity, rule.name, { chatId: e.chat.id, name: e.chat.name, kind: "group" });
-      await sendLark({ replyTo: e.message.id, inThread: !!e.message.topicId, uuid: uuidFor(e.chat.id) }, { markdown: text() });
+      await post({ channel: RULE_CHANNEL, chatId: e.chat.id, kind: "group", replyTo: e.message.id, underMessage: { inThread: !!e.message.topicId } }, uuidFor(e.chat.id));
       return { action: "forward", ok: true, detail: `已回复在「${e.chat.name}」的这条消息下${note}` };
     }
     if (e.sender?.kind !== "user" || !e.sender.id) throw new HttpError(400, "私聊的对方不是人（或不知道是谁），没法拉群");
     const { chatId, note } = await forwardTarget(app, identity, rule.name, { chatId: e.chat.id, name: e.chat.name, kind: "p2p" }, { id: e.sender.id, name: e.sender.name });
-    await sendLark({ chatId, uuid: uuidFor(chatId) }, { markdown: text() });
+    await post({ channel: RULE_CHANNEL, chatId, kind: "group" }, uuidFor(chatId));
     return { action: "forward", ok: true, detail: `已发到和 ${e.sender.name} 的群${note}` };
   }
   if (e.chat?.id === a.to.chatId && !e.awaited) return { action: "forward", ok: true, detail: "目标就是消息所在的会话，没有转发" };
   const { chatId, note } = await forwardTarget(app, identity, rule.name, a.to as RuleForwardTarget);
-  await sendLark({ chatId, uuid: uuidFor(chatId) }, { markdown: text() });
+  await post({ channel: RULE_CHANNEL, chatId, kind: "group" }, uuidFor(chatId));
   return { action: "forward", ok: true, detail: `已转发到「${a.to.name || a.to.chatId}」${note}` };
 }

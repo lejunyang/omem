@@ -6,9 +6,12 @@ import { pollFastRules, textWords, waitMatches, waitThenAct } from "../../../src
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import { runActions, WAIT_LOOKBACK_MS } from "../../../src/loops/rules/actions.ts";
 import { OWNER } from "../../../src/core/users.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { testApp } from "../../helpers.ts";
 
-afterEach(() => { setLarkClient(null); setLarkCliForTests(null); });
+const lark: (() => void)[] = [];
+afterEach(() => { for (const stop of lark.splice(0)) stop(); setLarkClient(null); setLarkCliForTests(null); });
 
 const at = (ms: number) => new Date(ms).toISOString();
 
@@ -40,6 +43,8 @@ it("asked for a code in a private chat, waits for the code bot and sends the new
   });
   const sent: { chat?: string; text: string }[] = [];
   setLarkClient({ im: { message: { create: async ({ data }: any) => (sent.push({ chat: data.receive_id, text: data.content }), { code: 0, data: { message_id: "om_sent" } }) } } });
+  // The main bot's channel instance, as startLarkBot registers it: the forward posts through it.
+  lark.push(registerChannel(app, larkChannelInstance(app, "main")));
   try {
     const rule = saveRule(app, {
       name: "验证码", description: "有人私聊或 @ 我要验证码，等虚拟号通知的新验证码发给他", enabled: true,
