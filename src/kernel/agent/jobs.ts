@@ -61,13 +61,11 @@ import { agent, quietReason } from "./jobs/role.ts";
 import { reviewNotes, organizeMemories } from "../../context/memory/jobs/review.ts";
 import { planWiki, writeWiki, lintWiki, organizeWiki, syncSpace } from "../../context/wiki/jobs/pages.ts";
 import { organizeSkills } from "../../context/skills/jobs/organize.ts";
-import { tutor, feedGoal } from "../../loops/learn/jobs/cards.ts";
 
 export { scheduleIngest, INGEST_BATCH, foldQueuedIngest } from "../../context/sources/jobs/ingest.ts";
 export { scheduleMemoryReview, scheduleMemoryOrganize, scheduleNoteReview } from "../../context/memory/jobs/review.ts";
 export { sweepItems, itemDigestDue, sendItemDigests, dreamSince, DREAM_STOCK_BATCH, dreamStockBatch } from "./jobs/periodic.ts";
 export { stalePages, staleBrief, syncSubmodules, scheduleSpaceSync, type PageBrief } from "../../context/wiki/jobs/pages.ts";
-export { learningTick } from "../../loops/learn/jobs/cards.ts";
 
 registerHandler("tab-plan", async ctx => (await import("../../adapters/remote/browser/browser-tabs-plan.ts")).runTabPlan(ctx));
 
@@ -585,8 +583,6 @@ registerHandler("heartbeat", ctx => heartbeat(ctx, {
 registerHandler("dream", dream);
 registerHandler("brief", ctx => brief(ctx, (app, since) => knowledgeReadHandlers().map(h => h?.readsSince(app, since) ?? "").filter(Boolean).join("；")));
 
-registerHandler("tutor", tutor);
-registerHandler("learn-feed", feedGoal);
 
 registerHandler("code", runCodeTask);
 

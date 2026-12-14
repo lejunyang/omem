@@ -45,13 +45,10 @@ const corePullTables: Table[] = [
   { name: "conversations", key: ["id"], newer: "updated_at", local: ["agent_session", "agent_cwd"] },
   { name: "long_tasks", key: ["id"], newer: "updated_at", local: ["state"] },
   { name: "runs", key: ["id"], newer: "coalesce(finished_at, started_at, created_at)", local: ["profile_id", "lane", "not_before"] },
-  { name: "cards", key: ["id"], newer: "due_at" },
-  { name: "learn_goals", key: ["id"], newer: "updated_at" },
   { name: "card_interactions", key: ["id"], newer: "coalesce(handled_at, created_at)" },
   { name: "messages", key: ["id"] },
   { name: "run_events", key: ["run_id", "seq"] },
   { name: "run_scope", key: ["run_id", "kind", "key", "topic"] },
-  { name: "card_reviews", key: ["card_id", "at", "user_id"] },
   { name: "notifications", key: ["id"] },
   { name: "handled_messages", key: ["channel", "message_id"] },
   { name: "chat_settings", key: ["channel", "chat_id"], newer: "sync_updated_at" },
@@ -152,10 +149,21 @@ const corePullTables: Table[] = [
   { name: "code_task_run_history", key: ["work_id", "seq", "run_id"] },
 ];
 
-/** Pulls carry module data regardless of the switch; the same exported list is rebuilt on every sync. */
+/** Modules can pause data sync when disabled; by default their data still travels with pulls. */
 export const pullTables: Table[] = [];
-onModuleSync(() => {
-  pullTables.splice(0, pullTables.length, ...corePullTables, ...modules().flatMap(m => m.pull?.tables ?? []));
+onModuleSync(enabled => {
+  const tables = [...corePullTables];
+  for (const m of modules()) {
+    if (m.pull?.enabledOnly && !enabled.includes(m)) continue;
+    for (const t of m.pull?.tables ?? []) {
+      const after = m.pull?.after?.[t.name];
+      if (!after) { tables.push(t); continue; }
+      const at = tables.findIndex(t => t.name === after);
+      if (at < 0) throw new Error(`模块 ${m.id} 的拉取表 ${t.name} 找不到前置表 ${after}`);
+      tables.splice(at + 1, 0, t);
+    }
+  }
+  pullTables.splice(0, pullTables.length, ...tables);
 });
 
 export function columns(db: DatabaseSync, table: string, schema = "main") {
