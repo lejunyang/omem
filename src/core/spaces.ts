@@ -223,6 +223,8 @@ export function setSpaceParent(app: App, id: string, parent: string | null) {
     if (!s.rootPath || s.kind !== "repo") throw new HttpError(400, `${s.name} 不是代码仓库，不能挂到业务空间下`);
     if (p.id === s.id) throw new HttpError(400, "不能挂到自己下面");
     if (p.kind === "repo" || p.kind === "worktree" || p.parentId) throw new HttpError(400, `${p.name} 不是业务空间，仓库只能挂到业务空间下`);
+    // Every active member reads the library space, and with it any repository under it.
+    if (p.id === app.config.members.librarySpace) throw new HttpError(400, `${p.name} 是全库对应的共享空间，全体成员都能读，仓库不能挂到它下面；要挂先在设置里把全库换成别的空间`);
     const [x, y] = pair(s.id, p.id);
     run(app.db, "delete from space_relations where space_a = ? and space_b = ?", x, y);
   }

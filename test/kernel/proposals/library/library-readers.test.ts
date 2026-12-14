@@ -1,9 +1,11 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { boot } from "../../../../src/main.ts";
 import { stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
 import { all, run } from "../../../../src/core/db.ts";
-import { createSpace } from "../../../../src/core/spaces.ts";
+import { createSpace, findSpace, setSpaceParent } from "../../../../src/core/spaces.ts";
 import { accessibleSpaces, addMember, createApiToken, createUser, personalSpaceId, setUserRole } from "../../../../src/core/users.ts";
 import { saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { libraryTarget } from "../../../../src/kernel/proposals/library-target.ts";
@@ -77,5 +79,24 @@ describe("全库空间经设置接口指定", async () => {
     expect((await put(null)).statusCode).toBe(200);
     expect(libraryTarget(app)).toBeNull();
     expect(roleIn("mall", "wang")).toBe("reader");
+  });
+
+  it("配置全库后再把仓库挂到全库空间下被拒绝，普通成员读不到仓库；换掉全库后照常能挂", async () => {
+    mkdirSync(join(home, "library-repo"), { recursive: true });
+    createSpace(app, { id: "library-repo", name: "团队知识前端", kind: "repo", rootPath: join(home, "library-repo") });
+    expect((await put("library")).statusCode).toBe(200);
+    const before = accessibleSpaces(app, "wang")!;
+    expect(before).toContain("library");
+
+    expect(() => setSpaceParent(app, "library-repo", "library")).toThrow(/全库对应的共享空间/);
+    expect(findSpace(app, "library-repo")!.parentId).toBeNull();
+    expect(accessibleSpaces(app, "wang")!.sort()).toEqual([...before].sort());
+    expect(accessibleSpaces(app, "wang")).not.toContain("library-repo");
+
+    // Other business spaces take repositories as before; with no library space the old one does too.
+    expect(setSpaceParent(app, "library-repo", "mall").parentId).toBe("mall");
+    expect(setSpaceParent(app, "library-repo", null).parentId).toBeNull();
+    expect((await put(null)).statusCode).toBe(200);
+    expect(setSpaceParent(app, "library-repo", "library").parentId).toBe("library");
   });
 });
