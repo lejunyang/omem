@@ -10,7 +10,7 @@ import { readProcess } from "../../context/search/read-process.ts";
 import { materialSpaces, materialsBrief } from "../../context/items/work/materials.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { homeOf } from "../../kernel/agent/host/home.ts";
-import { createRun, registerHandler, runUser, type Run } from "../../kernel/agent/run/runs.ts";
+import { createRun, runUser, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { designLine, designMarkdown } from "./render.ts";
 import { createDesign, getDesign, setDesignStatus, updateDesign, type Design } from "./store.ts";
 
@@ -114,7 +114,8 @@ async function assessTask(app: App, design: Design, o: { note?: string; userId: 
   ].filter(Boolean).join("\n\n");
 }
 
-registerHandler("design", async (ctx) => {
+/** The run of an assessment (run kind `design`, registered by the designs module: module/data.ts). */
+export async function runAssessment(ctx: RunContext) {
   const { designId, mode, note, readSpaces } = ctx.run.input as { designId: string; mode: string; note?: string; readSpaces?: string[] };
   if (mode !== "assess") throw new Error(`不认识的方案运行：${mode}`);
   const user = runUser(ctx.app, ctx.run.id);
@@ -157,4 +158,4 @@ registerHandler("design", async (ctx) => {
     await deliverToThread(ctx.app, home.conversationId, `${title}（方案 ${after.id}，第 ${after.revision} 版）\n\n${line}\n\n全文用 read_design 看；要问作者的和问题可以整理给本人，发不发由本人决定。`, { runId: ctx.run.id, design: after.id });
   }
   return { summary: r.text.trim(), designId: after.id, revision: after.revision, line };
-});
+}
