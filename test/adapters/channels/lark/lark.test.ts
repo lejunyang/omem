@@ -21,6 +21,8 @@ import { expireContexts } from "../../../../src/loops/intake/listen.ts";
 import { recordCodeActivity } from "../../../../src/context/sources/activity.ts";
 import { appendToSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp } from "../../../helpers.ts";
+import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 
 /** A stand-in for the Feishu SDK client that records what the bot would do. */
 function fakeClient() {
@@ -41,7 +43,9 @@ function fakeClient() {
   };
 }
 
+const lark: (() => void)[] = [];
 afterEach(() => {
+  for (const stop of lark.splice(0)) stop();
   setLarkClient(null);
   setLarkCliForTests(null);
 });
@@ -103,6 +107,8 @@ describe("feishu bot messaging", () => {
     app.baseUrl = "http://127.0.0.1:1"; // The fixed ACP reply does not call tools.
     const client = fakeClient();
     setLarkClient(client);
+    // The main bot's channel instance, as startLarkBot registers it: the rule's answer replies through it.
+    lark.push(registerChannel(app, larkChannelInstance(app, "main")));
     const uri = "https://tenant.larkoffice.com/docx/Guide";
     const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri, title: "操作说明", text: "申请后需确认\n完成后可删除" });
     const answer = `先确认，见[流程说明](src:${doc.id}#L1-L1)。完成后可删除。[删除规则](src:${doc.id}#L1-L2)`;
