@@ -11,8 +11,7 @@ import { ruleAccount } from "./account.ts";
 import { aiJudge, eventSummary } from "./compile.ts";
 import { describe, evaluate, eventReader } from "./conditions.ts";
 import { meetingConfirmation } from "./listen/meeting.ts";
-import { linkIsDoc } from "../../adapters/channels/lark/docs/lark-doc-events.ts";
-import { chatBots, forgetChatBots } from "../../adapters/channels/lark/identity/forward-group.ts";
+import { ruleContext } from "./channel-points.ts";
 import { createRun, type Run } from "../../kernel/agent/run/runs.ts";
 import { discussion, discussionText, engagement, followedTopic, unfollowTopic, type Followed } from "./context.ts";
 import { addressed, claimEvent, deleteRule, endJudging, listRules, recordFiring, startJudging } from "./store.ts";
@@ -80,7 +79,7 @@ function inScope(app: App, r: Rule, e: RuleEvent) {
     if (e.omem.ruleId === r.id) return false;
     if (r.spaceId && e.omem.space && r.spaceId !== e.omem.space) return false;
   }
-  if (e.doc && r.trigger.docs?.length) return r.trigger.docs.some((link) => linkIsDoc(app, link, e.doc!.token));
+  if (e.doc && r.trigger.docs?.length) return r.trigger.docs.some((link) => ruleContext("lark")?.matchesDoc?.(app, link, e.doc!.token) ?? false);
   return true;
 }
 
@@ -272,7 +271,7 @@ export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "c
   // A schedule tick has nothing to look at: it fires (the agent it starts does the looking).
   if (e.kind === "schedule") return { match: true, by: "code", reason: "定时" };
   const useHost = !opts.previewUser || opts.previewUser === hostAccount(app).userId;
-  const read = eventReader(e, { chatBots: (id) => useHost ? chatBots(app, id) : Promise.resolve(null), ownAppId: app.config.lark.appId || undefined });
+  const read = eventReader(e, { chatBots: async (id) => useHost ? await ruleContext("lark")?.chatBots?.(app, id) ?? null : null, ownAppId: app.config.lark.appId || undefined });
   if (rule.judge !== "ai") {
     // A meeting rule without conditions is about every meeting the owner joins; a document rule without
     // them, about every change of the documents it lists; an object rule, about every change of the
@@ -293,13 +292,6 @@ export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "c
 function omemReason(e: RuleEvent) {
   return `${OMEM_TYPE_LABEL[e.omem!.type]}：${e.omem!.title}${e.omem!.status ? `（${e.omem!.status}）` : ""}`;
 }
-
-// ---- chat facts read on demand -----------------------------------------------------------
-
-// The bots in a chat, read with the owner's lark-cli once a day per chat. Read as the owner, so the
-// instance's `chat` (the bot's view, no app ids) is not the same thing: kept a direct call until the
-// channel contract can say this.
-export { chatBots, forgetChatBots };
 
 // ---- trying a rule on what was captured -------------------------------------------------------
 
@@ -364,8 +356,7 @@ export async function testRule(app: App, userId: string, input: RuleInput, opts:
     homes.set(r.chat_id, home);
     return (!allowed || allowed.has(home)) && (!rule.spaceId || home === rule.spaceId);
   });
-  const { ownerOpenId } = await import("../../adapters/channels/lark/lark-personal.ts");
-  const owner = host && samples.length ? await ownerOpenId().catch(() => undefined) : undefined;
+  const owner = host && samples.length ? await ruleContext("lark")?.capturedOwnerId?.().catch(() => undefined) : undefined;
   const matches: { messageId: string; chat: string; sender: string; text: string; at: string; reason: string; by: string }[] = [];
   let aiTried = 0;
   for (const r of samples) {
@@ -387,8 +378,7 @@ export async function testRule(app: App, userId: string, input: RuleInput, opts:
 
 /** A meeting rule tried on the meetings omem saw recently (the owner joined, or started in a bot's group; no model, nothing fired). */
 async function testMeetingRule(app: App, rule: Rule | ReturnType<typeof ruleInputSchema.parse>) {
-  const { recentMeetingEvents } = await import("../../adapters/channels/lark/lark-meetings.ts");
-  const events = recentMeetingEvents(app, 30);
+  const events = await ruleContext("lark")?.recentMeetings?.(app, 30) ?? [];
   const matches: { messageId: string; chat: string; sender: string; text: string; at: string; reason: string; by: string; action?: string }[] = [];
   const action = rule.actions.find((a) => a.type === "meeting-bot");
   for (const e of events) {
