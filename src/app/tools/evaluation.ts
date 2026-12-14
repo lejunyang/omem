@@ -1,11 +1,14 @@
 import { z } from "zod";
-import { def } from "../../kernel/tools/registry.ts";
+import { moduleDef } from "../../kernel/tools/registry.ts";
 import { OWNER } from "../../core/users.ts";
 import { actingMember } from "../../loops/rules/acting.ts";
 import { runUser, getRun } from "../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../core/util.ts";
 import { space, runThread } from "../../kernel/tools/scope.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
+
+// The evaluation set's tool goes with the improve module (src/loops/improve/module.ts).
+const def = moduleDef("improve");
 
 export function registerCollectEvalCaseTool() {
   def({

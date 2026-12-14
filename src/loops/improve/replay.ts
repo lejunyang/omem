@@ -1,4 +1,5 @@
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { exampleRun, replayEvidence, ownsExample, privateStudyUser, studyRunUser, type HistoryRow } from "./study-user.ts";
 import { recordRunAI } from "../../kernel/agent/accounts/run-account.ts";
 import { runAccess } from "../../kernel/agent/sandbox/own-sandbox.ts";
@@ -26,7 +27,7 @@ import { jsonIn } from "../../kernel/agent/backends/oneshot.ts";
 import { cachedProbe, effortsFor } from "./probe.ts";
 import { filterHits, type RunView } from "./replay-view.ts";
 import { lessonIdsForTask, loadRole, resolveRunProfile } from "../../kernel/agent/run/runner.ts";
-import { addRunEvent, createRun, registerHandler, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { findAgentSpec, listAgentSpecs, type AgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { decideSkill, fittingSkills, skillCandidates, skillTried, type SkillCandidate } from "./replay-skills.ts";
 import { replyOf } from "../../kernel/agent/types.ts";
@@ -438,6 +439,7 @@ export function applyEffects(app: App, replayId: string) {
 
 /** The owner adopts or ignores a suggestion (card button or the Agent page). */
 export function resolveEffect(app: App, id: string, action: "adopt" | "ignore", actor: string) {
+  if (!moduleEnabled("improve")) throw new HttpError(404, "模块 improve 已关闭，不能处理复盘建议");
   const userId = privateStudyUser(actor);
   const e = one<{ id: string; replay_id: string; target_kind: string; target_id: string | null; effect: string; note: string; status: string }>(app.db, "select * from replay_effects where id = ?", id);
   if (!e) throw new HttpError(404, `没有这条复盘建议：${id}`);
@@ -470,7 +472,8 @@ export function resolveEffect(app: App, id: string, action: "adopt" | "ignore", 
 /** Is the bulk digest busy? Replays wait for it (they share the models and the tool server). */
 const digestBusy = (app: App) => !!one(app.db, "select 1 from runs where kind in ('digest', 'triage') and status in ('queued', 'running') limit 1");
 
-registerHandler("replay", async (ctx) => {
+/** One replay (run kind `replay`, registered by the module: module/data.ts). */
+export async function runReplay(ctx: RunContext) {
   const app = ctx.app;
   const input = ctx.run.input as { baseRunId: string; signal: ReplaySignal | "manual"; axis?: ReplayAxis; candidateId?: string; tries?: number };
   const userId = studyRunUser(app, ctx.run.id), base = exampleRun(app, input.baseRunId, userId);
@@ -565,11 +568,7 @@ registerHandler("replay", async (ctx) => {
     run(app.db, "update replays set status = 'failed', verdict = 'failed', finished_at = ? where id = ?", now(), replayId);
     throw e;
   }
-});
-
-// Arms and judge calls run inside their replay; one the worker picks up after a restart lost it.
-registerHandler("replay-arm", async () => { throw new Error("复盘在服务重启时中断"); });
-registerHandler("replay-judge", async () => { throw new Error("复盘在服务重启时中断"); });
+}
 
 function noteLast(app: App, value: Record<string, unknown>) {
   run(app.db, "insert into kv(key, value) values('replay_last', ?) on conflict(key) do update set value = excluded.value", JSON.stringify({ at: now(), ...value }));
