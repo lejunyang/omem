@@ -254,7 +254,14 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
   }>;
   secretEnvKeys?: readonly string[];
 };
+
+export type ModuleManifest = {
+  // 已有成员略
+  config?: ModuleConfig;
+};
 ```
+
+L1b-5 先把 `ModuleManifest.config` 现有的内联 `{ schema; section }` 形状提成 `ModuleConfig`，把成员改为 `config?: ModuleConfig`，再在同一类型上增加 `secretEnvKeys`。L1d 随后只给这个类型增加 `fields`，不保留第二份内联形状。
 
 `fields` 的键是模块段内的相对路径。飞书逐项声明现有分区和权限：
 
@@ -295,7 +302,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 | **L1b-2 访客、关注缺省和采集落点契约** | 增加 `GuestPolicy.fullAccess`、`WatchChannel.defaultPrefilter`、`CaptureRouting`；未单独设置的关注在每次分诊和批处理读取全局缺省。约 550 行 | `src/kernel/agent/session/sessions.ts`、`src/loops/chat/front-desk.ts`、`src/loops/intake/listen-triage.ts`、`src/kernel/channels/points.ts`、`src/loops/intake/channel-points.ts`、飞书访客和关注 hooks；相关测试 | `capture-space.ts`、飞书采集 hook、助手目录、schema | `front-desk.test.ts`、`lark-guest.test.ts`、`watch-prefilter.test.ts`；用测试内假处理者验证 `captureRoutingOf` 的查找和无处理者回退，真实飞书登记留给 L1b-4；另测全开时修改全局预筛立即影响存量关注、模块关闭回 `true`。`listen-triage.ts` 与 **B6b** 重叠，等 B6b；`kernel/channels/points.ts` 与 B5b 可能重叠 |
 | **L1b-3 主体和历史消息语义（Opus）** | 配置主体落通用身份；代发判断封装成关闭模块也可用的历史语义。约 750 行 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/decision-log.ts`、`notify-outcome.ts`、`owner-notification-knowledge.ts`、新建 `src/kernel/channels/stored-semantics.ts`、飞书新 hook；相关测试 | `kernel/channels/points.ts`、`own-run.ts`、`notifier.ts`、`core/users.ts`、schema | `profiles.test.ts`、`flow-blocker-review.test.ts`、三组 asks 测试；新增模块关闭后 `storedChannelSemantics` 仍从 `registeredExtensions` 找到处理者，并验证配置非默认署名时旧代发消息仍被排除。等 L1b-5 提供 `rawModuleSection`，新 hook 的登记再等 B13a/B13b 合并 |
 | **L1b-4 采集缺省和引用位置** | 引用处理者封装 `capture.mode`；飞书登记 `CaptureRouting`，采集路由无处理者回个人空间。约 450 行 | `src/kernel/channels/citations.ts`、`src/kernel/identity/capture-space.ts`、飞书 `hooks/kernel.ts` 及采集 hook；相关测试 | `src/kernel/channels/points.ts`、`visibility.ts`、设置、schema | citations 全目录、`archive.test.ts`、连接测试；新增模块关闭不发平台请求、没有路由处理者回个人空间、已有绑定仍优先。依赖 L1b-2 的契约；等 **B13b**，`capture-space.ts` 也与第 3 期身份收尾重叠，排在其后 |
-| **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`（只加 `secretEnvKeys`）、`src/kernel/modules/config.ts`、飞书配置声明；相关测试 | `ModuleConfig.fields`、助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；新增关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
+| **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`（提取 `ModuleConfig`、替换内联成员并加 `secretEnvKeys`）、`src/kernel/modules/config.ts`、飞书配置声明；相关测试 | `ModuleConfig.fields`、助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；新增关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
 | **L1b-6 自有机器人语义** | 规则、关注和持续跟进不读主应用 id。约 500 行 | `src/loops/intake/listen-problems.ts`、`src/loops/rules/engine.ts`、`src/loops/situations/chat.ts`、`instances.ts`，以及 B1b 已有的规则上下文接口和飞书 hook；相关测试 | 助手目录、`rules/store.ts`、schema | `listen-problems.test.ts`、规则 channel tests、situations 全目录；新增额外机器人和模块关闭。等 **B1b**；其中 `engine.ts`、`instances.ts` 与 B1b 重叠。**B9b** 不改这两个消费者，但会改 `situations/channel-points.ts`，契约落点合并后再定 |
 | **L1b-7 助手目录和规则机器人校验** | 扩充 `AssistantChannel`，配置 CRUD 留在飞书，归属和额度留在对话环节。约 750 行 | `src/loops/chat/assistants.ts`、`src/loops/rules/store.ts`、`src/app/http/runs.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts`；相关测试 | `app/setup/channels.ts`、设置、身份登录、schema | `assistants.test.ts`、助手 channel-points 测试、`meeting-rules.test.ts`；新增模块关闭目录为空、CRUD 503。现在可开；开工前再用 `git diff --name-only origin/main...refactor/first-look-cards` 复核，若 B2b 后续新增对话 hook 或 `assistants.ts` 改动则改为等 B2b |
 | **L1b-8 网页应用和通知可达性** | 身份接口复用 B15 的字符串 `appLogin`；内核 asks 只产普通网页链接，飞书出口经 `workLink` 转 AppLink；通知出口不读配置。约 550 行 | `src/kernel/asks/asks.ts` 中 `uiLink`、`askText` 和 `deliverViews` 的 `viewText` 文本回退，`src/loops/improve/behavior-changes.ts`，`src/adapters/channels/lark/cards/lark-asks.ts`，`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书发送 hook；相关测试 | `src/kernel/channels/contract.ts`、飞书 `channel/instance.ts`、`visibility.ts`、设置、schema | 修改 `lark-webapp.test.ts`：`uiLink` 断言普通网页链接；新增飞书卡片、飞书文本和行为变更卡仍为 AppLink，Telegram 等非飞书文本为普通链接的测试。模块关闭回普通链接、通知保留待发。先等 **L1b-1** 提供 `ChannelInstance.workLink`，再等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
@@ -356,7 +363,7 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void; // pars
 | --- | --- | --- |
 | `src/kernel/channels/contract.ts` | L1b-1 | 等 B5b、S2 对契约的修改合并；同批新增 `workLink`，L1b-8 只消费，不再改契约 |
 | `src/kernel/channels/points.ts` | L1b-2 | 同批补 `CaptureRouting`；L1b-4 只消费并登记实现。等 B5b；历史语义另建 `stored-semantics.ts` |
-| `src/kernel/modules/manifest.ts` | L1b-5、随后 L1d | L1b-5 只加 `secretEnvKeys`；L1d 在此基础上加 `fields`，严格串行 |
+| `src/kernel/modules/manifest.ts` | L1b-5、随后 L1d | L1b-5 提取 `ModuleConfig`、让 `ModuleManifest.config` 使用它并加 `secretEnvKeys`；L1d 在同一类型上加 `fields`，严格串行 |
 | `src/kernel/modules/config.ts` | L1b-5 | 同批提供 `rawModuleSection`；L1b-3 只调用，不再修改这个热点 |
 | `src/loops/chat/channel-points.ts` | L1b-7 | 当前 B2b 不改该文件，L1b-7 现在可开；开工前按上表命令复核一次 |
 | `src/loops/intake/channel-points.ts` | L1b-2 | 等 B6b；B6b 若已经加同名能力，本批只复用 |
