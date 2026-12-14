@@ -7,6 +7,8 @@ import { dueCards, getCard, reviewCard, studyStats } from "../../learn/cards.ts"
 import { canWrite, OWNER, personalSpaceId, scopeFor, turnSpaceFor } from "../../../core/users.ts";
 import { remember } from "../../../context/memory/store.ts";
 import { search } from "../../../context/search/search.ts";
+import { entryResolver } from "../../../context/sources/shared/access.ts";
+import { hitFilter, visibleHits } from "../../../kernel/identity/visibility.ts";
 import { updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { Command } from "./types.ts";
@@ -71,9 +73,16 @@ export const knowledgeCommands: Record<string, Command> = {
       if (!args.trim()) return "用法：/search 关键词";
       const space = turnSpaceFor(app, inb.userId, thread.spaceId);
       const spaces = scopeFor(app, inb.userId, [...new Set([space, ...relatedIds(app, space), personalSpaceId(inb.userId)])]) ?? [];
-      const hits = await search(app, args.trim(), { userId: inb.userId, spaces, limit: 8 });
+      // Sources this person may not see are left out; share entries they may read are searched for them (search works
+      // them out) and checked through the entry's space (docs/v2/restructure/proposals.md §2.5).
+      const entryOf = entryResolver(app);
+      const hits = visibleHits(app, inb.userId, await search(app, args.trim(), { userId: inb.userId, spaces, limit: 8, visible: hitFilter(app, inb.userId, entryOf), entries: true }), entryOf);
+      // A share entry: its target space and src:<entry id>; one whose Feishu access is not known yet, its title and the hint only.
+      const where = (h: (typeof hits)[number]) => h.type === "chunk" && h.sourceId && entryOf(h.sourceId)
+        ? `[${h.spaceId}] src:${h.sourceId}${h.access !== "check" && h.lineStart ? `:${h.lineStart}` : ""}「${h.title}」`
+        : `${h.spaceId !== space && h.type !== "page" ? `[${h.spaceId}] ` : ""}${h.type === "page" ? `页面 ${h.path}` : h.type === "memory" ? `记忆 ${h.id}` : `${h.uri ?? h.title}${h.lineStart ? `:${h.lineStart}` : ""}`}`;
       return hits.length
-        ? hits.map((h, i) => `${i + 1}. ${h.spaceId !== space && h.type !== "page" ? `[${h.spaceId}] ` : ""}${h.type === "page" ? `页面 ${h.path}` : h.type === "memory" ? `记忆 ${h.id}` : `${h.uri ?? h.title}${h.lineStart ? `:${h.lineStart}` : ""}`}\n   ${truncate(h.snippet.replace(/\s+/g, " "), 120)}`).join("\n")
+        ? hits.map((h, i) => `${i + 1}. ${where(h)}\n   ${truncate(h.snippet.replace(/\s+/g, " "), 120)}`).join("\n")
         : "没有命中。";
     },
   },
