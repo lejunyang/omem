@@ -18,7 +18,8 @@ import { aiRateLimitStats } from "../../kernel/agent/ai/ai-rate-limit.ts";
 import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerModels, configSchema, prepareConfigSave } from "../../core/config.ts";
 import { rezoneScheduler } from "../../kernel/runs/scheduler.ts";
 import { HttpError, useProcessZone, validZone } from "../../core/util.ts";
-import { audit } from "../../kernel/identity/permissions.ts";
+import { audit, can } from "../../kernel/identity/permissions.ts";
+import { checkLibrarySpace, grantLibraryReaders, watchLibraryReaders } from "../../kernel/proposals/library-target.ts";
 import { OWNER } from "../../core/users.ts";
 import { rerankStatus } from "../../context/search/rerank.ts";
 import { modelSource } from "../../context/search/local-models.ts";
@@ -26,6 +27,7 @@ import { CATEGORY_KINDS, categoryStatus, decisionStatus, decisionStatuses, findA
 import { q, authOf, who } from "../../kernel/http/request.ts";
 
 export async function registerSettingsRoutes(server: FastifyInstance, app: App) {
+  watchLibraryReaders(app);
   const settingsAccess = (req: FastifyRequest) => {
     const access = capabilityAccess(app, who(req), null);
     return {
@@ -84,6 +86,12 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       access = settingsAccess(req);
       changedSettings(app.config, next, access.edit, access.owner);
     }
+    // The library space decides what every member reads; it is set by whoever manages the instance's settings.
+    const library = proposed.members?.includes("members.librarySpace") ? next.members.librarySpace : undefined;
+    if (library !== undefined) {
+      if (!can(app, who(req), "settings.manage")) throw new HttpError(403, "只有能管理设置的人可以指定全库对应的空间");
+      if (library) checkLibrarySpace(app, library);
+    }
     if (proposed.security?.includes("approvals")) next.approvals.report = (next.approvals.report ?? []).filter((t) => !next.approvals.tools.includes(t) && !toolAlwaysApproves(t));
     // Outlet preferences and delegated approval grants change through the per-member outlet route.
     // Telemetry content grants require confirmation through the dedicated plugin route.
@@ -133,6 +141,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     for (const id of Object.keys(readKeys(app.home))) if (!id.startsWith("mcp:") && !next.ai.providers.some((p) => p.id === id)) setKey(app.home, id, null);
     const zoneChanged = next.timezone !== app.config.timezone;
     Object.assign(app.config, next);
+    if (library) grantLibraryReaders(app);
     await pollNetworkPolicies(app);
     if (zoneChanged) {
       useProcessZone(app.config.timezone);
