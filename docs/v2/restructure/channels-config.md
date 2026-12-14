@@ -245,7 +245,21 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 
 `doubaoApps(app.home, app.config)` 这一类调用不会被 `channelConfig` 守卫识别，因为成员读取发生在被调用函数里。L1b-5 要同时改 `src/adapters/backends/doubao/cli/doubao.ts`、`src/kernel/peers/peer-exec.ts`、`src/kernel/agent/session/session-cleanup.ts`、`run/dispatch.ts` 等调用方的参数；这些文件只做签名跟随，不再归其它 L1 批次。
 
-### 3.4 最后一批：schema 移入模块
+### 3.4 schema 前的测试迁移
+
+`test/` 当前有 109 个文件、274 处 `config.lark` 文本命中。结构守卫用的字符串夹具可以保留，其余类型访问必须在删除 `Config.lark` 前收口。
+
+**L1d-0 测试配置入口**，约 750 行，只动 `test/helpers.ts` 和上述 109 个测试文件。先在 helper 提供一个读写原始模块段的入口：
+
+```ts
+type TestLarkConfig = Config["lark"];
+export function testLarkConfig(app: App): TestLarkConfig;
+export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
+```
+
+测试里读取或修改 `app.config.lark` 的代码改用这两个入口；故意验证守卫的源码字符串不改。此批不要改 `src/**`、schema、模块开关或测试行为。等 B12–B15、B1b、B2b、B4c、B5b、B6b、B9b、S2 和 L2 合并，避免同时改它们的测试。验收：`Config` 仍有 `lark` 时 `pnpm run check` 通过；109 个文件里不再有会参与类型检查的 `config.lark` 成员访问；现有断言不变。
+
+### 3.5 最后一批：schema 移入模块
 
 **L1d schema 归模块**，约 650 行。它最后开工，只动：
 
@@ -253,12 +267,12 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 - `src/adapters/channels/lark/module/config.ts`、`module.ts`；
 - Telegram、OneBot 的模块配置声明；
 - `src/kernel/identity/settings-sections.ts` 中仍写死的 `lark.*` 分区；
-- `test/kernel/module-config.test.ts`、`test/kernel/config/` 下直接断言顶层渠道 schema 的测试；
+- `test/helpers.ts` 只把 `TestLarkConfig` 的类型来源改成模块的 `LarkConfig`；`test/kernel/module-config.test.ts`、`test/kernel/config/` 下直接断言顶层渠道 schema 的测试；
 - `scripts/structure-baseline.json` 只在守卫实跑确认 0 后更新。
 
-这批不要再改业务文件、设置路由、安装向导、飞书 hooks 或身份逻辑。验收：`Config` 类型没有 `lark`；关闭模块时畸形的 `lark` 原值不解析，保存别的设置后仍原样保留，但旧字段 `lark.mentions` 仍按既有迁移移到顶层 `mentions`；启用模块时由 `moduleConfig` 校验；`channelConfig` 为 0；飞书适配内没有 `app.config.lark` 或 `config.lark`。
+这批不要再批量修改其它测试、业务文件、设置路由、安装向导、飞书 hooks 或身份逻辑。验收：`Config` 类型没有 `lark`；关闭模块时畸形的 `lark` 原值不解析，保存别的设置后仍原样保留，但旧字段 `lark.mentions` 仍按既有迁移移到顶层 `mentions`；启用模块时由 `moduleConfig` 校验；`channelConfig` 为 0；飞书适配内没有 `app.config.lark` 或 `config.lark`；`pnpm run check` 通过。
 
-### 3.5 热点文件归属
+### 3.6 热点文件归属
 
 | 热点 | 唯一归属 | 先后和在途重叠 |
 | --- | --- | --- |
