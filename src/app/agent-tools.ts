@@ -1,7 +1,6 @@
 import "./module-code.ts";
 import "../kernel/proposals/tools.ts";
 import { registerProfileChangeTools } from "../loops/improve/tools/proposals.ts";
-import { registerLearningTools, registerLearningProgress } from "../loops/learn/tools/index.ts";
 import { registerSuperviseReportTool, registerLongTaskTools } from "../loops/supervise/tools/long-tasks.ts";
 import { registerRepositoryTools } from "../loops/coding/tools/spaces.ts";
 import { registerAccessTools } from "../kernel/tools/access.ts";
@@ -137,9 +136,7 @@ function registerBuiltInTools() {
   registerItemProposalTools();
 
   // 学习、消息与指标
-  registerLearningTools();
   registerImageTools();
-  registerLearningProgress();
   registerMentionTools();
   registerMeetingSuggestTool();
   registerMetricTools();

@@ -1,0 +1,285 @@
+{
+  "success": {
+    "requests": [
+      {
+        "path": {
+          "chat_id": "oc_demo"
+        },
+        "params": {
+          "member_id_type": "open_id",
+          "succeed_type": 1
+        },
+        "data": {
+          "id_list": [
+            "ou_wang"
+          ]
+        }
+      },
+      {
+        "path": {
+          "chat_id": "oc_demo"
+        },
+        "params": {
+          "member_id_type": "user_id",
+          "succeed_type": 1
+        },
+        "data": {
+          "id_list": [
+            "user_lin"
+          ]
+        }
+      }
+    ],
+    "auditCounts": [
+      0,
+      1
+    ],
+    "targets": [
+      {
+        "id": "user_lin",
+        "name": "小林",
+        "ids": [
+          "user_lin",
+          "ou_lin",
+          "ou_capture_lin"
+        ]
+      },
+      {
+        "id": "ou_wang",
+        "name": "小王",
+        "ids": [
+          "ou_wang"
+        ]
+      }
+    ],
+    "audits": [
+      {
+        "actor": "owner",
+        "action": "situation.invite",
+        "target": "oc_demo",
+        "detail": {
+          "runId": "run_invite",
+          "people": [
+            {
+              "id": "user_lin",
+              "name": "小林",
+              "ids": [
+                "user_lin",
+                "ou_lin",
+                "ou_capture_lin"
+              ]
+            },
+            {
+              "id": "ou_wang",
+              "name": "小王",
+              "ids": [
+                "ou_wang"
+              ]
+            }
+          ],
+          "code": 0
+        }
+      },
+      {
+        "actor": "owner",
+        "action": "situation.invite",
+        "target": "oc_demo",
+        "detail": {
+          "runId": "run_invite",
+          "people": [
+            {
+              "id": "user_lin",
+              "name": "小林",
+              "ids": [
+                "user_lin",
+                "ou_lin",
+                "ou_capture_lin"
+              ]
+            },
+            {
+              "id": "ou_wang",
+              "name": "小王",
+              "ids": [
+                "ou_wang"
+              ]
+            }
+          ],
+          "code": 0
+        }
+      }
+    ]
+  },
+  "code": {
+    "error": "群已拒绝",
+    "requests": [
+      {
+        "path": {
+          "chat_id": "oc_demo"
+        },
+        "params": {
+          "member_id_type": "open_id",
+          "succeed_type": 1
+        },
+        "data": {
+          "id_list": [
+            "ou_wang"
+          ]
+        }
+      }
+    ],
+    "audits": [
+      {
+        "actor": "owner",
+        "action": "situation.invite",
+        "target": "oc_demo",
+        "detail": {
+          "runId": "run_invite",
+          "people": [
+            {
+              "id": "user_lin",
+              "name": "小林",
+              "ids": [
+                "user_lin",
+                "ou_lin",
+                "ou_capture_lin"
+              ]
+            },
+            {
+              "id": "ou_wang",
+              "name": "小王",
+              "ids": [
+                "ou_wang"
+              ]
+            }
+          ],
+          "code": 230001
+        }
+      }
+    ]
+  },
+  "invalid": {
+    "error": "无效成员",
+    "requests": [
+      {
+        "path": {
+          "chat_id": "oc_demo"
+        },
+        "params": {
+          "member_id_type": "open_id",
+          "succeed_type": 1
+        },
+        "data": {
+          "id_list": [
+            "ou_wang"
+          ]
+        }
+      }
+    ],
+    "audits": [
+      {
+        "actor": "owner",
+        "action": "situation.invite",
+        "target": "oc_demo",
+        "detail": {
+          "runId": "run_invite",
+          "people": [
+            {
+              "id": "user_lin",
+              "name": "小林",
+              "ids": [
+                "user_lin",
+                "ou_lin",
+                "ou_capture_lin"
+              ]
+            },
+            {
+              "id": "ou_wang",
+              "name": "小王",
+              "ids": [
+                "ou_wang"
+              ]
+            }
+          ],
+          "code": 0
+        }
+      }
+    ]
+  },
+  "missing": {
+    "error": "群拒绝加入",
+    "requests": [
+      {
+        "path": {
+          "chat_id": "oc_demo"
+        },
+        "params": {
+          "member_id_type": "open_id",
+          "succeed_type": 1
+        },
+        "data": {
+          "id_list": [
+            "ou_wang"
+          ]
+        }
+      }
+    ],
+    "audits": [
+      {
+        "actor": "owner",
+        "action": "situation.invite",
+        "target": "oc_demo",
+        "detail": {
+          "runId": "run_invite",
+          "people": [
+            {
+              "id": "user_lin",
+              "name": "小林",
+              "ids": [
+                "user_lin",
+                "ou_lin",
+                "ou_capture_lin"
+              ]
+            },
+            {
+              "id": "ou_wang",
+              "name": "小王",
+              "ids": [
+                "ou_wang"
+              ]
+            }
+          ],
+          "code": 0
+        }
+      }
+    ]
+  },
+  "permission": {
+    "error": "omem 的机器人缺“往群里加人”的权限（im:chat.members:write_only），请在飞书开放平台给应用开通并发布新版本",
+    "audits": []
+  },
+  "transport": {
+    "error": "飞书拒绝了（连接断开）",
+    "audits": []
+  },
+  "rejections": {
+    "outside": {
+      "status": 403,
+      "message": "只能用机器人邀请升级场景名单中的人"
+    },
+    "everyone": {
+      "status": 400,
+      "message": "升级场景需要具体的真人"
+    },
+    "audits": []
+  },
+  "disabled": {
+    "invite": {
+      "status": 503,
+      "message": "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务"
+    },
+    "status": "waiting",
+    "targets": [],
+    "error": "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务",
+    "audits": []
+  }
+}

@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
-import { one } from "../../../core/db.ts";
 import { chatContextOf, chatSettings, findThread, setChatSettings, type ChatContext, type Thread } from "../../../kernel/agent/session/threads.ts";
+import { chatWatch } from "../channel-points.ts";
 import { chatKey, refuse, type Command } from "./types.ts";
 
 const CONTEXT_WORDS: Record<string, ChatContext> = {
@@ -17,7 +17,8 @@ const REPLY_WORDS: Record<string, "flat" | "topic"> = { 平铺: "flat", flat: "f
 export const REPLY_LABEL = { flat: "平铺（默认）：在群里引用原消息回复", topic: "话题：以原消息为根开话题，回复在话题里" } as const;
 
 /** Feishu's topic groups (chat_mode topic): every message is a topic, so every answer is in one. */
-const topicGroup = (app: App, chatId: string) => !!one(app.db, "select 1 from lark_cursors where chat_id = ? and chat_mode = 'topic'", chatId);
+// Whether a group is a topic group is the channel's to say; with its module off nothing is one.
+const topicGroup = (app: App, chatId: string) => !!chatWatch("lark")?.topicGroup?.(app, chatId);
 
 /** What this turn of the conversation reads besides itself: the chat's recent lines, the topic's, or none. */
 function contextLine(t: Thread, ctx: ChatContext, group: boolean) {
