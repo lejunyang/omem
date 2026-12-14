@@ -45,3 +45,33 @@ it("the hook refuses a commit that adds a listed word", () => {
   expect(r.status).toBe(1);
   expect(r.stderr).toContain("a.md:1");
 });
+
+it("the pre-push check refuses commits the remote lacks that carry a listed word", () => {
+  const d = tmp();
+  writeFileSync(join(d, "terms.txt"), "示例公司\n");
+  const remote = join(d, "remote.git"), repo = join(d, "r");
+  const env = { ...process.env, OMEM_REDACT_TERMS: join(d, "terms.txt") };
+  const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=小王", "-c", "user.email=w@example.com", ...a], { cwd: repo, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  execFileSync("git", ["init", "-q", "--bare", remote]);
+  execFileSync("git", ["init", "-q", repo]);
+  git("remote", "add", "origin", remote);
+  writeFileSync(join(repo, "a.md"), "一\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "init");
+  git("push", "-q", "origin", "HEAD:refs/heads/main");
+  git("fetch", "-q", "origin");
+  const check = () => {
+    const sha = git("rev-parse", "HEAD");
+    return spawnSync(process.execPath, [join(import.meta.dirname, "../../scripts/redact-check.ts"), "push", "origin"], { cwd: repo, env, encoding: "utf8", input: `refs/heads/main ${sha} refs/heads/main ${"0".repeat(40)}\n` });
+  };
+  writeFileSync(join(repo, "b.md"), "干净的改动\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "clean");
+  expect(check().status).toBe(0);
+  writeFileSync(join(repo, "c.md"), "小王在示例公司\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "leak");
+  const r = check();
+  expect(r.status).toBe(1);
+  expect(r.stderr).toContain("示例公司");
+});

@@ -4,6 +4,7 @@
  *   node scripts/redact-check.ts staged          # the lines a commit adds (the pre-commit hook)
  *   node scripts/redact-check.ts message <file>  # a commit message (the commit-msg hook)
  *   node scripts/redact-check.ts files [paths…]  # whole tracked files (default: all of them)
+ *   node scripts/redact-check.ts push <remote>   # the commits a push sends (the pre-push hook, refs on stdin)
  *
  * Two kinds of patterns:
  * - this machine's own home directory and host name (machinePatterns);
@@ -68,6 +69,22 @@ export function stagedAdditions(cwd = process.cwd()) {
   return out;
 }
 
+/** More commits the remote does not have than one push of ordinary work carries. */
+const PUSH_MAX = 300;
+
+/** The commits a push sends that the remote has none of (pre-push stdin: `<local ref> <sha> <remote ref> <sha>`). */
+export function pushedCommits(remote: string, stdin: string, cwd = process.cwd()): string[] {
+  const out = new Set<string>();
+  for (const line of stdin.split("\n").filter(Boolean)) {
+    const [, local, , theirs] = line.split(" ");
+    if (!local || /^0+$/.test(local)) continue;
+    const not = theirs && !/^0+$/.test(theirs) && spawnSync("git", ["cat-file", "-e", `${theirs}^{commit}`], { cwd }).status === 0 ? [`^${theirs}`] : [];
+    const r = spawnSync("git", ["rev-list", local, ...not, "--not", `--remotes=${remote}`], { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    for (const sha of (r.stdout ?? "").split("\n").filter(Boolean)) out.add(sha);
+  }
+  return [...out];
+}
+
 function main(argv: string[]) {
   const terms = privateTerms();
   const patterns = [...machinePatterns(), ...(terms ?? [])];
@@ -77,6 +94,25 @@ function main(argv: string[]) {
     for (const a of stagedAdditions()) hits.push(...scan(a.text, () => `${a.file}:${a.line}`, patterns));
   } else if (mode === "message") {
     hits = scan(readFileSync(rest[0]!, "utf8").replace(/^#.*$/gm, ""), (n) => `提交说明第 ${n} 行`, patterns);
+  } else if (mode === "push") {
+    const sending = pushedCommits(rest[0] ?? "origin", readFileSync(0, "utf8"));
+    if (sending.length > PUSH_MAX) {
+      console.error(`\n✗ 这次推送带着 ${sending.length} 个 ${rest[0] ?? "origin"} 上没有的提交，多半是把改写前的旧历史合了回来。先把分支变基到新的 origin 上再推。`);
+      process.exit(1);
+    }
+    if (sending.length) {
+      // What each commit adds, and its message: lines it removes are what a clean-up takes out.
+      const git = (format: string, patch: boolean) => spawnSync("git", ["log", ...(patch ? ["-p", "--no-color"] : []), "--no-walk=unsorted", `--format=${format}`, ...sending], { encoding: "utf8", maxBuffer: 512 * 1024 * 1024 }).stdout ?? "";
+      let at = "";
+      for (const line of git("%x00%h%n%B", false).split("\n")) {
+        if (line.startsWith("\0")) at = line.slice(1);
+        else hits.push(...scan(line, () => `提交 ${at} 的说明`, patterns));
+      }
+      for (const line of git("%x00%h", true).split("\n")) {
+        if (line.startsWith("\0")) at = line.slice(1);
+        else if (line.startsWith("+") && !line.startsWith("+++")) hits.push(...scan(line.slice(1), () => `提交 ${at}`, patterns));
+      }
+    }
   } else if (mode === "files") {
     const files = rest.length ? rest : (spawnSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).stdout ?? "").split("\0").filter(Boolean);
     for (const f of files) {
@@ -86,7 +122,7 @@ function main(argv: string[]) {
       hits.push(...scan(text.toString("utf8"), (n) => `${f}:${n}`, patterns));
     }
   } else {
-    console.error("用法：node scripts/redact-check.ts staged | message <文件> | files [路径…]");
+    console.error("用法：node scripts/redact-check.ts staged | message <文件> | push <远程> | files [路径…]");
     process.exit(2);
   }
   if (!terms) console.error("redact-check：没有找到私有词表（~/.config/omem/redact-terms.txt），只查了通用规则。");
