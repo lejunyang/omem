@@ -1,4 +1,4 @@
-import { studyFollowView, idleRounds, isStudy, isFixes, fixMinutes } from "./studies.ts";
+import { ledgerOf, stageDriver } from "../ports/ledger-ports.ts";
 import type { App } from "../../../core/app.ts";
 import { latestEach, testsOfRuns } from "../../../context/items/work/req-tests.ts";
 import { artifactsByIds, runImages } from "../../../kernel/agent/run/artifacts.ts";
@@ -85,6 +85,7 @@ function people(app: App, d: FlowStage, s: StageRow) {
 const WAITING_NOTE = /^等到 .+ 再开始$/;
 export function flowView(app: App, id: string) {
   const item = getItem(app, id), f = itemFlow(app, id), rows = itemStages(app, id);
+  const kept = f ? ledgerOf(f) : undefined;
   const askIds = rows.flatMap(s => s.control.gateReview && s.askId ? [s.askId] : s.control.gateReviewResult ? [s.control.gateReviewResult.askId] : []);
   // One primary-key query for at most twenty stage cards; no private question or context leaves this projection.
   const gateAsks = new Map(askIds.length ? all<{ id: string; status: "pending" | "answered" | "cancelled"; choice: number | null; answered_at: string | null }>(app.db,
@@ -92,7 +93,7 @@ export function flowView(app: App, id: string) {
       id: a.id, status: a.status, choice: a.choice === 0 ? "override" as const : a.choice === 1 ? "hold" as const : null, answeredAt: a.answered_at,
     }]) : []);
   return {
-    flow: f ? { id: f.id, name: f.definition.name, startedAt: f.startedAt, endedAt: f.endedAt, autoStreak: f.autoStreak, followCapped: followLimit(app, id).capped, study: isStudy(f), idleRounds: idleRounds(app, id), round: f.round, repeat: f.definition.repeat ?? null, roundStartedAt: f.roundStartedAt, roundClosedAt: f.roundClosedAt, nextRoundAt: f.nextRoundAt, canStartRound: !f.endedAt && !!f.definition.repeat && roundComplete(app, f), repeatDescription: describeFlow(f.definition) } : null,
+    flow: f ? { id: f.id, name: f.definition.name, startedAt: f.startedAt, endedAt: f.endedAt, autoStreak: f.autoStreak, followCapped: followLimit(app, id).capped, study: !!kept, idleRounds: kept?.idleRounds(app, id) ?? 0, round: f.round, repeat: f.definition.repeat ?? null, roundStartedAt: f.roundStartedAt, roundClosedAt: f.roundClosedAt, nextRoundAt: f.nextRoundAt, canStartRound: !f.endedAt && !!f.definition.repeat && roundComplete(app, f), repeatDescription: describeFlow(f.definition) } : null,
     stages: f?.definition.stages.map((d) => {
       const s = rows.find((r) => r.id === d.id)!;
       const kind = typeof d.by === "object" ? "object" in d.by ? d.by.object : "person" in d.by ? "person" : "run" : d.by;
@@ -105,13 +106,13 @@ export function flowView(app: App, id: string) {
         : s.control.pluginEvidence ?? [];
       return { id: d.id, name: d.name, instruction: d.note ?? "", state: s.state, recorded: !!s.control.recorded, autoStarted: !!s.control.grantedGate, attempt: s.attempt, since: s.since, enteredAt: s.enteredAt, doneAt: s.doneAt, by: s.by, waitingOn: s.waitingOn, evidence: s.evidence, links: s.control.links ?? [], pluginEvidence, gateReview: review ? { ...review, ask: reviewAskId ? gateAsks.get(reviewAskId) ?? null : null } : undefined, note: ROUTINE.has(s.note) || WAITING_NOTE.test(s.note) ? "" : s.note, result: stageResult(app, id, s), gate: typeof d.gate === "object" ? "person" as const : d.gate, fixed: d.fixed,
         ...people(app, d, s),
-        round: s.round, ai: d.ai ?? null, execution: s.control.execution ?? null, actualAI: actualStageAI(app, s), waitUntil: s.control.waitUntil ?? null, at: d.at ?? null, window: d.window ?? null, budget: d.budget ?? null, usedMinutes: isFixes(d) ? fixMinutes(app, s, new Date()) : usedMinutes(app, s, new Date()), escalate: d.escalate ?? null, escalations: s.control.escalations ?? 0, descriptions: describeStage(d, personLabel(app)),
+        round: s.round, ai: d.ai ?? null, execution: s.control.execution ?? null, actualAI: actualStageAI(app, s), waitUntil: s.control.waitUntil ?? null, at: d.at ?? null, window: d.window ?? null, budget: d.budget ?? null, usedMinutes: stageDriver(d)?.usedMinutes?.(app, s, new Date()) ?? usedMinutes(app, s, new Date()), escalate: d.escalate ?? null, escalations: s.control.escalations ?? 0, descriptions: describeStage(d, personLabel(app)),
         carrier: { kind, ...(typeof d.by === "object" && "runner" in d.by ? { runner: runnerIdentity(d.by.runner) } : {}), label: typeof d.by === "object" && "runner" in d.by ? describeStage(d).carrier : kind === "trials" ? "助手，一个一个去试" : kind === "fixes" ? "助手，一条一条去改" : kind === "person" ? personLabel(app)(byPerson(d)!) : objectKind(kind)?.label ?? (kind === "owner" ? "你" : kind === "wait" ? "只等进展" : typeof d.by === "object" && "run" in d.by && d.by.run.agent && d.by.run.agent !== "assistant" ? d.by.run.agent : "助手"), ...(object ? { link: object.link } : (s.by === s.control.runId && !!s.by) ? { link: `#/runs/${s.by}` } : {}) },
         ...(object ? { object: { title: object.title, status: object.status, link: object.link, ...(object.statusLabel !== undefined ? { statusLabel: object.statusLabel, fields: object.fields ?? [], disabled: !!object.disabled } : {}) } } : {}), ...(s.askId ? { askId: s.askId } : {}), ...(s.askId && s.state === "doing" && d.tools?.includes("propose_directions") ? { asking: "direction" } : {}), ...(signal ? { waitingSignal: signal } : {}), upstream: s.control.upstream ? { askId: s.control.upstream.askId, stage: s.control.upstream.stage, name: stageName(f!, s.control.upstream.stage), reason: s.control.upstream.reason } : null, tests: stageTests(app, id, d.id, f!.startedAt, s.round, s.control.runId), shots: stageShots(app, id, d.id, f!.startedAt, s.round, s.control.runId) };
     }) ?? [], log: stageLog(app, id), suits: f ? [] : flowsFor(app, item), rounds: f ? roundHistory(app, f) : [],
     changes: shownChanges(app, id), follow: followView(app, id),
     // A study's long-task follow-up (the AI that decides its gates), not the context follow-up above.
-    supervisor: f && !f.endedAt && isStudy(f) ? studyFollowView(app, id) : null,
+    supervisor: f && !f.endedAt && kept ? kept.followView(app, id) : null,
     // How it went, once it ended: figures from its records (review.ts).
     review: f?.endedAt ? storedReview(app, id, f.startedAt) : null,
   };
