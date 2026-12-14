@@ -165,9 +165,15 @@ export type StoredChannelSemantics = {
 };
 
 export const storedChannelSemantics = (channel: string): StoredChannelSemantics | null;
+
+// src/kernel/modules/config.ts
+export function rawModuleSection(
+  app: Pick<App, "config">,
+  id: string,
+): unknown;
 ```
 
-这个读取器从 `registeredExtensions` 取处理者，不按 `moduleEnabled` 过滤。飞书实现先看 `lark_sent` 和消息元数据，再兼容旧署名。扩展点只负责旧数据兼容。
+这个读取器从 `registeredExtensions` 取处理者，不按 `moduleEnabled` 过滤。`rawModuleSection` 只返回原始对象，不解析 schema、不启动模块、不访问网络。飞书实现先看 `lark_sent` 和消息元数据；兼容旧消息时，从原始段手工校验 `commands.signature` 是字符串，否则用飞书模块导出的缺省署名。
 
 配置主体归 L1b-10 做一次幂等同步。每次启动在数据库迁移完成后、接收消息前，从原始飞书段读取主应用和额外机器人：主应用的 `ownerOpenId` 关联 `OWNER`，每个机器人的 `ownerOpenId` 关联它的 `userId ?? OWNER`，同时保存各自 `appId`。保存助手配置后再同步一次；配置删除不删历史身份。存量部署在升级后的第一次启动完成补录，模块关闭也执行这个无网络步骤。随后 `configuredOwner` 删除飞书特判，`resolveIdentity` 只凭 `identities` 认主体。
 
@@ -210,7 +216,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 1. `syncModules` 先算启用集合。活跃扩展点仍由 `extensions()` 按集合重算；设置分区、owner 字段、公开 owner 字段和拆分根也由 `onModuleSync` 按同一集合重算。
 2. 设置和安装只在模块启用时调用 `moduleConfig`。关闭模块时保留 `config.json` 原值，不解析该 schema。
 3. 渠道模块实现加载时绑定同步能力，照 `loops/uidesign/module/{hooks,bound,bind}.ts`；清单只引入类型、schema 和常量。
-4. 历史语义使用 `registeredExtensions`，仅限无网络、无写入的确定性解释器。安全字段路径由模块清单提供，模块关闭也生效。
+4. 历史语义使用 `registeredExtensions`，仅限无网络、无写入的确定性解释器；它经 `rawModuleSection` 读取旧配置并自行校验需要的字段。安全字段路径也从原始段读取，模块关闭仍生效。
 5. 最后才从核心 `configSchema` 删除 `lark`。此前所有飞书适配调用都已改走 `larkConfig`，渠道外守卫已为 0。
 
 插件的 `PluginChannel` 不需要新增字段。上面的能力是内置渠道和核心路径之间的契约；插件若以后需要同类能力，再按真实消费者扩展，当前不预留字段。
@@ -229,7 +235,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 | --- | --- | --- | --- | --- |
 | **L1b-1 活跃状态和页面入口** | A 类改成实例状态；待处理页使用渠道入口。约 320 行 | `src/context/items/pending.ts`、`src/main.ts`、`src/kernel/channels/contract.ts`、飞书 `channel/instance.ts`；对应测试 | `app/http/runs.ts`、`asks.ts`、身份登录、设置、schema | `pending.test.ts`、`lark-instance.test.ts`；新增模块关闭时网页回退。`contract.ts` 先等 B5b/S2 |
 | **L1b-2 访客和关注缺省** | 增加 `GuestPolicy.fullAccess`、`WatchChannel.defaultPrefilter`；未单独设置的关注在每次分诊和批处理读取全局缺省。约 500 行 | `src/kernel/agent/session/sessions.ts`、`src/loops/chat/front-desk.ts`、`src/loops/intake/listen-triage.ts`、`src/kernel/channels/points.ts`、`src/loops/intake/channel-points.ts`、飞书对应 hooks；相关测试 | `capture-space.ts`、助手目录、schema | `front-desk.test.ts`、`lark-guest.test.ts`、`watch-prefilter.test.ts`；新增全开时修改全局开关立即影响存量关注、模块关闭回 `true`。`listen-triage.ts` 与 **B6b** 重叠，等 B6b；`kernel/channels/points.ts` 与 B5b 可能重叠 |
-| **L1b-3 主体和历史消息语义（Opus）** | 配置主体落通用身份；代发判断封装成关闭模块也可用的历史语义。约 750 行 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/decision-log.ts`、`notify-outcome.ts`、`owner-notification-knowledge.ts`、新建 `src/kernel/channels/stored-semantics.ts`、飞书新 hook；相关测试 | `kernel/channels/points.ts`、`own-run.ts`、`notifier.ts`、`core/users.ts`、schema | `profiles.test.ts`、`flow-blocker-review.test.ts`、三组 asks 测试；新增模块关闭仍排除旧代发。新 hook 的登记等 B13a/B13b 合并后再接入 |
+| **L1b-3 主体和历史消息语义（Opus）** | 配置主体落通用身份；代发判断封装成关闭模块也可用的历史语义。约 750 行 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/decision-log.ts`、`notify-outcome.ts`、`owner-notification-knowledge.ts`、新建 `src/kernel/channels/stored-semantics.ts`、飞书新 hook；相关测试 | `kernel/channels/points.ts`、`own-run.ts`、`notifier.ts`、`core/users.ts`、schema | `profiles.test.ts`、`flow-blocker-review.test.ts`、三组 asks 测试；新增模块关闭且配置非默认署名时，旧代发消息仍被排除。等 L1b-5 提供 `rawModuleSection`，新 hook 的登记再等 B13a/B13b 合并 |
 | **L1b-4 采集缺省和引用位置** | 引用处理者封装 `capture.mode`；采集路由无处理者回个人空间。约 450 行 | `src/kernel/channels/citations.ts`、`src/kernel/identity/capture-space.ts`、飞书 `hooks/kernel.ts` 及采集 hook；相关测试 | `visibility.ts`、设置、schema | citations 全目录、`archive.test.ts`、连接测试；新增模块关闭不发平台请求、已有绑定仍优先。等 **B13b**；`capture-space.ts` 也与第 3 期身份收尾重叠，排在其后 |
 | **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`、`src/kernel/modules/config.ts`、飞书配置声明；相关测试 | 助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；新增关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
 | **L1b-6 自有机器人语义** | 规则、关注和持续跟进不读主应用 id。约 500 行 | `src/loops/intake/listen-problems.ts`、`src/loops/rules/engine.ts`、`src/loops/situations/chat.ts`、`instances.ts`，以及 B1b 已有的规则上下文接口和飞书 hook；相关测试 | 助手目录、`rules/store.ts`、schema | `listen-problems.test.ts`、规则 channel tests、situations 全目录；新增额外机器人和模块关闭。等 **B1b**；其中 `engine.ts`、`instances.ts` 与 B1b 重叠。**B9b** 不改这两个消费者，但会改 `situations/channel-points.ts`，契约落点合并后再定 |
@@ -287,6 +293,7 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
 | --- | --- | --- |
 | `src/kernel/channels/contract.ts` | L1b-1 | 等 B5b、S2 对契约的修改合并 |
 | `src/kernel/channels/points.ts` | L1b-2 | 等 B5b；历史语义另建 `stored-semantics.ts`，不再二次改这个热点 |
+| `src/kernel/modules/config.ts` | L1b-5 | 同批提供 `rawModuleSection`；L1b-3 只调用，不再修改这个热点 |
 | `src/loops/chat/channel-points.ts` | L1b-7 | 等 B2b 和对话 hook 热点稳定 |
 | `src/loops/intake/channel-points.ts` | L1b-2 | 等 B6b；B6b 若已经加同名能力，本批只复用 |
 | `src/loops/rules/channel-points.ts` | B1b | L1b-6 不再改契约，只消费 B1b 结果 |
