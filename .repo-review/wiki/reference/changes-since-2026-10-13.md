@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-14
 ---
 
+## 2026-12-14　成员的内部命令行为什么在沙箱里“找不到”，还被记成没有权限、发了两张卡？
+
+- **现象**：成员的后台运行里，`acme-cli` 用他自己的登录一跑就报 `bwrap: execvp ~/.local/bin/acme-cli: No such file or directory`。omem 用本人的登录原样重跑成功，于是把这行输出记成“没有权限”的例子，之后同样的报错都告诉 Agent“让成员去申请权限”；本人还在两秒内收到两张“omem 沙箱里的命令出错”，其中一张的报错后面多了“是没有权限，以后直接认出”。
+- **原因**：`~/.local/bin/acme-cli` 是链接，指向 `/home/<名>/…`，而 `/home/<名>` 本身又是到真实 HOME 的链接。执行器按 PATH 上的路径运行程序，只在本人的执行器里补了 HOME 这条链接，成员的执行器里链接解析不到。本人重跑成功是两边沙箱不同，不能说明成员的登录有问题；omem 自己那条“记下了一个例子：…输出“bwrap: …”…”的状态又被当成一条新报错，引号后面的字带进了去重签名。
+- **改动**：PATH 上的程序是链接、目标经过某个链接目录时，执行器里补上同样的链接（只建链接，不多挂内容）。输出里有沙箱报错（`bwrap:`、只读文件系统）时，本人重跑成功不学例子、不记“没有访问权”、不让成员重新登录，Agent 的报告也不留；学过的例子不拿来认沙箱报错。运行问题从状态里摘报错时截到右引号。
+- **核对**：在真实机器上用同样的挂载跑 `acme-cli --help`：没有 HOME 链接时复现同样的 `execvp` 报错，补上后正常输出。
+- **位置**：`src/kernel/agent/commands/command-executor.ts` 的 `executorMounts`、`programLinks`，`src/kernel/agent/credentials/credential-execution.ts` 的 `unknownOwnerRun`，`src/loops/improve/command-learning.ts`，`src/kernel/agent/run/run-trouble.ts` 的 `sandboxFailure`、`sandboxTrouble`；测试 `test/kernel/agent/commands/channel/command-mounts.test.ts`、`test/loops/improve/command-learning.test.ts`、`test/kernel/runs/run-trouble.test.ts` 末尾各一条。
 ## 2026-12-14　成员登录时勾了豆包，为什么整次授权都失败？
 
 - **现象**：成员在浏览器登录页勾「豆包云端 AI」后点登录，直接回到登录页，提示“当前飞书应用未开通 doubao:model:read、…”。飞书应用只开通了豆包的 8 项用户权限。

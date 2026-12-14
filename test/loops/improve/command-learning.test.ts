@@ -6,7 +6,7 @@ import type { CredentialDef } from "../../../packages/plugin-sdk/credential.ts";
 import { createAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { accountHome } from "../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGateDir } from "../../../src/kernel/agent/commands/command-gate.ts";
-import { cancelPluginChangeAsks, decisiveExcerpt, deleteExample, learn, learnOwnerFallback, learnedExamples, linkPrefix, normalizeOutput, rememberReport } from "../../../src/loops/improve/command-learning.ts";
+import { cancelPluginChangeAsks, decisiveExcerpt, deleteExample, learn, learnOwnerFallback, learnedExamples, learnedTrouble, linkPrefix, normalizeOutput, rememberReport } from "../../../src/loops/improve/command-learning.ts";
 import { knownAccess } from "../../../src/kernel/agent/credentials/credential-access.ts";
 import { credentialOutcome } from "../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { registerCredential, stopCredentialLogins } from "../../../src/kernel/agent/credentials/credentials.ts";
@@ -209,4 +209,17 @@ it("本人重跑的证据沿用抽取和规范化，重复证据不重复插入�
   expect(learned()).toMatchObject([{ disabled: 1 }]);
   learnOwnerFallback(app, { ...r, output: "failed\n", stderr: "failed\n" });
   expect(learned()).toHaveLength(1);
+});
+
+it("沙箱启动不了命令时本人的登录重跑成功，不当成发起人没权限：不学例子，学过的也不拿来认", () => {
+  const boxed = "bwrap: execvp /data/home/me/.local/bin/tool: No such file or directory\n";
+  const r = { plugin: kind, program: name, words: "show", kind: "denied" as const, holder: "reader", argsHash: "same", runId,
+    why: "", output: boxed, stderr: boxed };
+  expect(learnOwnerFallback(app, r)).toBeNull();
+  rememberReport(app, r);
+  expect(learned()).toHaveLength(0);
+  expect(all(app.db, "select * from command_trouble_reports")).toHaveLength(0);
+  learn(app, { plugin: kind, program: name, words: "", kind: "denied", pattern: normalizeOutput(boxed.trim()), excerpt: boxed.trim(),
+    apply_prefix: null, run_id: runId, created_at: new Date().toISOString() }, "旧版本学到的");
+  expect(learnedTrouble(app, { plugin: kind, program: name, argsHash: "same", holder: "reader", runId, code: 1, output: boxed })).toBeNull();
 });

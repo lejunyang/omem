@@ -26,6 +26,7 @@ import { launchRun } from "../egress/egress-run.ts";
 import { decide, digest, operationWho } from "../commands/operation-policy.ts";
 import { ownRun } from "../run/own-run.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
+import { sandboxFailure } from "../run/run-trouble.ts";
 import { sandboxSupport } from "../sandbox/sandbox.ts";
 import { launch } from "../host/spawn.ts";
 import type { ToolContext } from "../../tools/context.ts";
@@ -212,8 +213,10 @@ async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], displa
     return { execution: own.execution, original: true,
       ...(normalizeOutput(withoutNotices(ran.output)) !== normalizeOutput(withoutNotices(own.output)) && { notice: `${nameForOthers(app, OWNER)}的登录也没查到。` }) };
   }
-  // The successful owner result is already available before checks or login reminders run.
-  if (method.check) {
+  // The successful owner result is already available before checks or login reminders run. A sandbox that
+  // could not start or run his command says nothing about his login: no example, no access record, no relogin.
+  const boxed = sandboxFailure(Buffer.from(own.execution.stderr, "base64").toString() + "\n" + own.output);
+  if (method.check && !boxed) {
     let checked: "missing" | "expired" | "logged-in" | undefined;
     try { await checkCredential(app, requester, method.kind, { remind: false, timeoutMs: 3000, onChecked: state => { checked = state; } }); }
     catch { checked = undefined; } // An unavailable check must not hide the owner's successful result.

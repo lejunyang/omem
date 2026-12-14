@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -95,4 +95,19 @@ it.skipIf(process.platform === "win32")("模块关闭时执行器保留未安装
   expect(cliPath.larkCliInstallation).not.toHaveBeenCalled();
   syncModules({ modules: { disabled: [] } });
   expect(executorMounts(app, "owner", scope, call, undefined, false, false)).toEqual(expected);
+});
+
+it.skipIf(process.platform === "win32")("PATH 上的程序是链接、目标经过链接的目录（HOME 经链接到达）：执行器里补同样的链接", () => {
+  // bin/tool -> <root>/linked/py/bin/tool, with <root>/linked -> <root>/data (a HOME such as /home/me -> /data/home/me).
+  const bin = join(root, "bin/local"), real = join(root, "data/py/bin");
+  mkdirSync(bin, { recursive: true }); mkdirSync(real, { recursive: true });
+  writeFileSync(join(real, "tool"), "#!/bin/sh\n", { mode: 0o755 });
+  symlinkSync(join(root, "data"), join(root, "linked"));
+  symlinkSync(join(root, "linked/py/bin/tool"), join(bin, "tool"));
+  vi.stubEnv("PATH", bin);
+  const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+  const plan = executorMounts(app, "owner", { profile, workspace: { ro: [bin, join(root, "data/py")], rw: [] } },
+    { command: "tool", args: [], cwd: home }, undefined, false, false);
+  expect(plan.file).toBe(join(bin, "tool"));
+  expect(plan.links).toEqual([{ path: join(root, "linked"), target: join(root, "data") }]);
 });

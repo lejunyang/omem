@@ -30,6 +30,9 @@ const DENIAL = /\b(?:HTTP|status(?:_code)?|errno|code)\W{0,3}(?:401|403)\b|unaut
 
 const OMEM_NOTICE = /\[omem\](?:(?!\\n).)*/g;
 
+/** Output a sandbox printed while starting or running the command: about the box, never about a login. */
+export const sandboxFailure = (text: string) => text.split("\n").some(l => SANDBOX_LINE.test(l.trim()));
+
 export { troubleSignature } from "../../base/diagnostics/incident-text.ts";
 
 function textOf(type: string, data: unknown): { text: string; command?: string } | null {
@@ -52,7 +55,8 @@ export function sandboxTrouble(runId: string, type: string, data: unknown): Trou
   // A status that quotes the error after its own words (an AI switch “不可用（后端报错：bwrap: …”) keeps the error.
   const at = found.indexOf("bwrap: ");
   // …and drops what the status says after it (which AI it switched to), so the same error reads the same.
-  const line = at >= 0 ? found.slice(at).split(/）[，,]|）$/)[0]! : found;
+  // A quote ends at its closing mark (“…输出“bwrap: …”是没有权限”), or the words after it make a second signature.
+  const line = at >= 0 ? found.slice(at).split(/”|）[，,]|）$/)[0]! : found;
   const area: TroubleArea = boxed.has(runId) ? "sandbox" : "backend-sandbox";
   return { area, signature: `${area}:${troubleSignature(line)}`, line: truncate(line, 300), command: got.command && truncate(got.command, 160) };
 }

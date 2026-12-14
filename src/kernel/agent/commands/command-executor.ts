@@ -3,7 +3,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -197,9 +197,33 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
   const links = [...(scope.workspace.links ?? [])];
   if (user === OWNER && home !== homedir() && !links.some(link => link.path === homedir()))
     links.push({ path: homedir(), target: home });
-  if (executable.path !== file && ![...ro, "/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"].some(root => under(executable.path, root)))
+  const system = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"];
+  if (executable.path !== file && ![...ro, ...system].some(root => under(executable.path, root)))
     links.push({ path: executable.path, target: file });
+  else if (executable.path !== file)
+    for (const link of programLinks(executable.path))
+      if (!links.some(l => under(link.path, l.path)) && ![...ro, ...rw, home, ...system].some(root => under(link.path, root) || under(root, link.path)))
+        links.push(link);
   return { home, ro, rw, file: executable.path, env, masked, links };
+}
+
+/**
+ * A program on PATH that is a link (`~/.local/bin/x -> /home/me/.local/share/…/x`) runs by its own path, so
+ * the link must resolve inside the executor too: a linked directory its target passes through (a HOME
+ * reached as `/home/me -> /data/home/me`) is recreated there as the same link. Links carry no content.
+ */
+function programLinks(path: string) {
+  const out: { path: string; target: string }[] = [];
+  let at = path;
+  for (let hop = 0; hop < 40 && lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink(); hop++) {
+    const raw = readlinkSync(at), next = isAbsolute(raw) ? posix.normalize(raw) : join(dirname(at), raw);
+    const dirs: string[] = [];
+    for (let dir = dirname(next); dir !== dirname(dir); dir = dirname(dir)) dirs.unshift(dir);
+    const linked = dirs.find(dir => lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink());
+    if (linked && !out.some(l => l.path === linked)) out.push({ path: linked, target: canonical(linked) });
+    at = next;
+  }
+  return out;
 }
 
 /** The executor's own scratch (its TMPDIR): a private folder below the shared /tmp, hidden from the agent. */

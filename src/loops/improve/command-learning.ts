@@ -5,6 +5,7 @@ import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { cancelAsk } from "../../kernel/asks/asks.ts";
 import { applicationUrl } from "../../kernel/agent/credentials/credential-access.ts";
 import { addRunEvent } from "../../kernel/agent/run/runs.ts";
+import { sandboxFailure } from "../../kernel/agent/run/run-trouble.ts";
 import { visibleRuns, type RunAudience } from "../../kernel/identity/run-scope.ts";
 
 /**
@@ -148,7 +149,7 @@ export type Report = {
 
 /** An agent's report the plugin had no opinion on: kept for a day, until what happens next proves or refutes it. */
 export function rememberReport(app: App, r: Report) {
-  if (guestRun(app, r.runId)) return;
+  if (guestRun(app, r.runId) || sandboxFailure(r.output)) return;
   const found = decisiveExcerpt(r.output, r.why, r.kind);
   if (!found) return;
   purge(app);
@@ -162,7 +163,7 @@ export function rememberReport(app: App, r: Report) {
 
 /** The owner reran the exact read successfully; the caller has checked which kind of trouble it proves. */
 export function learnOwnerFallback(app: App, r: Report & { stderr: string }) {
-  if (guestRun(app, r.runId)) return null;
+  if (guestRun(app, r.runId) || sandboxFailure(r.stderr + "\n" + r.output)) return null;
   const line = r.stderr.split("\n").map(l => l.trim()).filter(Boolean).at(-1) ?? "";
   const relevant = r.output.slice(-8000).split("\n").map(l => l.trim()).filter(Boolean).reverse()
     .find(l => Object.values(KEYWORDS).some(re => re.test(l))) ?? "";
@@ -246,7 +247,7 @@ const USE_MS = 30 * 60_000;
  * logins put a "no permission" away.
  */
 export function learnedTrouble(app: App, s: Seen & { code: number; output: string }) {
-  if (s.code === 0 || !s.output) return null;
+  if (s.code === 0 || !s.output || sandboxFailure(s.output)) return null;
   const examples = all<Example>(app.db, "select * from learned_command_troubles where plugin=? and program=? and disabled=0 order by hits desc, confirmed_at desc", s.plugin, s.program);
   if (!examples.length) return null;
   const text = normalizeOutput(s.output.slice(-20_000));
