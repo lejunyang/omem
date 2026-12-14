@@ -72,7 +72,10 @@ export function channelPost(ctx: ToolContext, chat: string, text: string): Promi
   return channel.text(ctx, chat, text);
 }
 
-/** The chats an ingest cites, judged by each channel that is on; with none on there are no channel messages to cite. */
+/**
+ * The chats an ingest cites, judged by each registered channel, its module off included: the messages it captured
+ * stay citable after it is switched off, and the check reads only what omem keeps.
+ */
 export async function checkOwnersChats(ctx: ToolContext, refs: string[]) {
-  for (const check of extensions("ownersChats")) await check(ctx, refs);
+  for (const { handler } of registeredExtensions("ownersChats")) await handler(ctx, refs);
 }

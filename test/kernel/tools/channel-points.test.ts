@@ -142,11 +142,11 @@ it("对账草稿由机器人发到关联群；飞书模块关着时报错，不�
   expect(posted).toHaveLength(1);
 });
 
-it("成员的整理引用他不在的群时不建事项；飞书模块关着时不检查", async () => {
+it("成员的整理引用他不在的群时不建事项；飞书模块关着时采集过的群照样查", async () => {
   const source = upsertSource(app, { spaceId: "personal", kind: "chat", uri: `lark:${group}`, title: "项目 A", text: "示例消息" });
   const ingest = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", userId: member });
   const ctx: ToolContext = { app, userId: member, actor: "agent", runId: ingest.id, spaceId: "personal", spaces: null, tools: null };
   await expect(notOwnersBusiness(ctx, [`src:${source.id}`])).rejects.toThrow("这些消息所在的群");
   setDisabledModules(["lark"]);
-  await expect(notOwnersBusiness(ctx, [`src:${source.id}`])).resolves.toBeUndefined();
+  await expect(notOwnersBusiness(ctx, [`src:${source.id}`])).rejects.toThrow("这些消息所在的群");
 });
