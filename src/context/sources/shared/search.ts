@@ -32,7 +32,8 @@ export function entrySourcesFor(app: App, userId: string, spaces?: readonly stri
     where.push(restricted.sql);
     params.push(...restricted.params);
   }
-  return all<EntrySource>(app.db, `select sources.id originalId, e.id entryId, e.space_id spaceId from source_entries e
+  return all<{ original_id: string; id: string; space_id: string }>(app.db, `select sources.id original_id, e.id, e.space_id from source_entries e
     join sources on sources.id=coalesce((select a.source_id from source_aliases a where a.alias_id=e.source_id),e.source_id)
-    where ${where.join(" and ")} order by e.space_id, e.id limit ?`, ...params, MAX_ENTRIES);
+    where ${where.join(" and ")} order by e.space_id, e.id limit ?`, ...params, MAX_ENTRIES)
+    .map(r => ({ originalId: r.original_id, entryId: r.id, spaceId: r.space_id }));
 }
