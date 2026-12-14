@@ -949,5 +949,5 @@
     "implementation | work.agent-work | write | work | src/context/work/work-board.ts | - | 封装 write src/context/work/agent-work.ts:enqueueCoordination": 1,
     "implementation | work.agent-work | write | work | src/context/work/work-board.ts | - | 封装 write src/context/work/agent-work.ts:queueAgentRound": 1
   },
-  "ambiguities": 4832
+  "ambiguities": 4830
 }
