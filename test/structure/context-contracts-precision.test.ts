@@ -84,6 +84,11 @@ describe("子类按 where 判定", () => {
     expect(whereMatches("select 1 from items where kind = 'line' = 0", line)).toBe(false);
     expect(whereMatches("select 1 from items where coalesce(kind = 'line', 0)", line)).toBe(false);
     expect(whereMatches("select 1 from items where (status = 'open' and kind in ('line')) order by id", line)).toBe(true);
+    expect(whereMatches("select 1 from items where 0 between 0 and (kind = 'line')", line)).toBe(false);
+    expect(whereMatches("select 1 from items where 0 between 0 and kind = 'line'", line)).toBe(false);
+    expect(whereMatches("select 1 from items where n between 1 and 3 and kind = 'line'", line)).toBe(true);
+    expect(whereMatches("select 1 from items where a = 1 or b = 2 and kind = 'line'", line)).toBe(false);
+    expect(whereMatches("select 1 from items where kind = 'line' on conflict(id) do update set n = 1 where kind = 'x'", line)).toBe(false);
     expect(whereMatches("update items set kind = 'line' where id = ?", line)).toBe(false);
     expect(whereMatches("select 1 from items where kind = 'line' union all select 1 from items", line)).toBe(false);
     expect(whereMatches("select 1 from items where title = 'a or (b)' and kind = 'line'", line)).toBe(true);
@@ -100,9 +105,13 @@ describe("子类按 where 判定", () => {
     expect(report.subsetUndetermined.map(e => e.line)).toEqual([5, 7]);
   });
 
-  it("where 里括号中的 case 选的是非技能的提议：保留 agents、记子类没判定，只声明写技能时有写档案的缺口", () => {
+  it.each([
+    ["括号中的 case", "(case when kind = 'skill' then 0 else 1 end) = 1"],
+    ["between 的上界（带括号）", "0 between 0 and (kind = 'skill')"],
+    ["between 的上界（不带括号）", "0 between 0 and kind = 'skill'"],
+  ])("where 里%s选的不只是技能提议：保留 agents、记子类没判定，只声明写技能时有写档案的缺口", (_, where) => {
     const input = loop("explicit-read");
-    input.sources = [{ file: "src/loops/demo/case.ts", text: `${db}\nexport function expire(db) { run(db, "update profile_proposals set status = 'expired' where (case when kind = 'skill' then 0 else 1 end) = 1"); }` }];
+    input.sources = [{ file: "src/loops/demo/expire.ts", text: `${db}\nexport function expire(db) { run(db, "update profile_proposals set status = 'expired' where ${where}"); }` }];
     input.kinds = [kind("agents", ["profile_proposals"]), kind("skills", [], { storage: { subsetOf: [{ kind: "agents", tables: ["profile_proposals"], where: ["kind = 'skill'", "kind = 'share'"] }] } })];
     input.consumers = [consumer("demo", "src/loops/demo", [], ["skills"])];
     const report = collectContracts(input);

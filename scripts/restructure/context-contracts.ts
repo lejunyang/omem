@@ -143,48 +143,56 @@ function sameLevel(masked: string, start: number, end: number): string {
   return out;
 }
 /**
- * 规整后 SQL 里 [index, end) 处的条件是不是正向限制：在最外层的 where 里，从那一层到条件本身，
- * 每一层都只是用 and 连着的谓词或单纯的分组（前面是 where、and 或左括号，后面是 and、右括号或子句结尾），
- * 所在的层里没有 or、union、case。not、子查询、函数参数、比较的一侧、case 都不算；算不准的都当不是，父种类留着。
+ * 规整后 SQL 里能确定在限制行的谓词（起止位置）：只看唯一的最外层 where，按布尔 and 拆开（between 里的 and 不算），
+ * 整段是括号分组的往里接着拆。哪一层出现 or、case，整层都不认；有 union 或几个最外层 where 的整句不认。
+ * 拆出来的每一段原样返回，调用方要整段精确匹配才算，not、比较的一侧、函数参数、子查询自然都对不上。
  */
-function restricts(masked: string, index: number, end: number): boolean {
-  const stack: number[] = [];
-  for (let i = 0; i < index; i++) {
-    if (masked[i] === "(") stack.push(i);
-    else if (masked[i] === ")") stack.pop();
-  }
-  // 从外到里每一层的元素：包住条件的各层括号，最后是条件本身。
-  const elements = [...stack.map(open => [open, closing(masked, open) + 1]), [index, end]];
-  for (const [level, [start, stop]] of elements.entries()) {
-    const parent = level ? stack[level - 1] : -1;
-    if (/\b(?:or|union|except|intersect|case|when|then|else|end)\b/.test(sameLevel(masked, parent + 1, closing(masked, parent)))) return false;
-    if (level < stack.length && /^\((?:select|with|values)\b/.test(masked.slice(start))) return false;
-    const before = masked.slice(parent + 1, start).trimEnd();
-    if (!(level && before === "") && !/\b(?:and|where)$/.test(before)) return false;
-    if (!/^(?:$|\)|;|(?:and|order|group|limit|having|window|returning)\b)/.test(masked.slice(stop).trimStart())) return false;
-  }
-  const clauses = [...sameLevel(masked, 0, elements[0][0]).matchAll(/\b(where|select|from|join|on|set|group|order|having|limit|values|returning)\b/g)];
-  return clauses.at(-1)?.[1] === "where";
+function conjuncts(masked: string): [number, number][] {
+  const top = sameLevel(masked, 0, masked.length);
+  const wheres = [...top.matchAll(/\bwhere\b/g)];
+  if (wheres.length !== 1 || /\b(?:union|except|intersect)\b/.test(top)) return [];
+  const start = wheres[0].index + "where".length, tail = /\b(?:group|order|limit|having|window|returning)\b|;/g;
+  tail.lastIndex = start;
+  const result: [number, number][] = [];
+  const split = (from: number, to: number) => {
+    const level = sameLevel(masked, from, to);
+    if (/\b(?:or|case|when|then|else|end)\b|<dynamic>/.test(level)) return;
+    const parts: [number, number][] = [];
+    let at = from, between = 0;
+    for (const m of level.matchAll(/\b(between|and)\b/g)) {
+      if (m[1] === "between") between++;
+      else if (between) between--;
+      else { parts.push([at, from + m.index]); at = from + m.index + "and".length; }
+    }
+    parts.push([at, to]);
+    for (let [s, e] of parts) {
+      while (masked[s] === " ") s++;
+      while (e > s && masked[e - 1] === " ") e--;
+      if (masked[s] !== "(" || closing(masked, s) !== e - 1) result.push([s, e]);
+      else if (!/^\((?:select|with|values)\b/.test(masked.slice(s))) split(s + 1, e - 1);
+    }
+  };
+  split(start, tail.exec(top)?.index ?? masked.length);
+  return result;
 }
 /**
- * 子类的 where：每一项是一种取法（项之间“或”），一项里用 and 连接的条件都要在 SQL 里作为正向限制出现（见 restricts）。
- * `列 = '值'` 认 SQL 里同列的 `=` / `in (…)`；`列 like '模式'` 另外认同列的 like 和范围下界（`>=`）落在模式里。
- * 别的写法按规整后的原文找。
+ * 子类的 where：每一项是一种取法（项之间“或”），一项里用 and 连接的条件都要在 SQL 里作为一个完整的正向谓词出现（见 conjuncts）。
+ * `列 = '值'` 认同列的 `=` / `in (…)`；`列 like '模式'` 另外认同列的 like 和范围下界（`>=`）落在模式里。
+ * 别的写法按规整后的原文整段比。
  */
 export function whereMatches(sql: string, where: readonly string[]): boolean {
   const text = normalizeSql(sql), masked = text.replace(/'(?:''|[^'])*'/g, m => "'" + "_".repeat(m.length - 2) + "'");
+  const predicates = conjuncts(masked).map(([s, e]) => text.slice(s, e));
   const condition = (raw: string) => {
     const cond = normalizeSql(raw), parsed = /^([a-z_]\w*)(=| like )'((?:''|[^'])*)'$/.exec(cond);
-    if (!parsed) {
-      for (let at = text.indexOf(cond); at >= 0; at = text.indexOf(cond, at + 1)) if (restricts(masked, at, at + cond.length)) return true;
-      return false;
-    }
+    if (!parsed) return predicates.includes(cond);
     const [, column, op, value] = parsed, like = op === " like ";
     const accepts = (candidate: string) => like ? likeRegex(value).test(candidate) : candidate === value;
-    const scalar = new RegExp(`\\b${column}(=| like |>=)'((?:''|[^'])*)'`, "g"), list = new RegExp(`\\b${column} in\\(([^)]*)\\)`, "g");
-    for (const m of text.matchAll(scalar)) if ((like || m[1] === "=") && accepts(m[2]) && restricts(masked, m.index, m.index + m[0].length)) return true;
-    for (const m of text.matchAll(list)) if ([...m[1].matchAll(/'((?:''|[^'])*)'/g)].some(v => accepts(v[1])) && restricts(masked, m.index, m.index + m[0].length)) return true;
-    return false;
+    const scalar = new RegExp(`^${column}(=| like |>=)'((?:''|[^'])*)'$`), list = new RegExp(`^${column} in\\(('(?:''|[^'])*'(?:,'(?:''|[^'])*')*)\\)$`);
+    return predicates.some(p => {
+      const s = scalar.exec(p), l = list.exec(p);
+      return s ? (like || s[1] === "=") && accepts(s[2]) : !!l && [...l[1].matchAll(/'((?:''|[^'])*)'/g)].some(v => accepts(v[1]));
+    });
   };
   return where.some(alternative => alternative.split(/\s+and\s+/i).every(condition));
 }
