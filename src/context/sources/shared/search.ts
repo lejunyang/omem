@@ -8,7 +8,7 @@ import { restrictedSourceFilter } from "../../../kernel/identity/visibility.ts";
 /** One original a search may read through a live entry, and the entry it is shown as (`spaceId`: the entry's target). */
 export type EntrySource = { originalId: string; entryId: string; spaceId: string; originalSpaceId: string };
 
-/** Entries read per search at most; past this the oldest-targeted ones are left out, never widened. */
+/** Entries read per search at most (by target space, then entry id); past this some are left out, nothing is widened. */
 const MAX_ENTRIES = 2000;
 
 /**
@@ -33,7 +33,8 @@ export function entrySourcesFor(app: App, userId: string, spaces?: readonly stri
     where.push(restricted.sql);
     params.push(...restricted.params);
   }
-  // A per-reader copy (meta.perReader) is left out here, whoever asks: nothing later checks it for someone who sees every space.
+  // A per-reader copy (meta.perReader) is left out here, whoever asks: the outer hitFilter / visibleHits let
+  // everything through for someone who sees every space.
   return all<{ original_id: string; id: string; space_id: string; original_space: string; meta: string }>(app.db, `select sources.id original_id, e.id, e.space_id, sources.space_id original_space, sources.meta from source_entries e
     join sources on sources.id=coalesce((select a.source_id from source_aliases a where a.alias_id=e.source_id),e.source_id)
     where ${where.join(" and ")} order by e.space_id, e.id limit ?`, ...params, MAX_ENTRIES)
