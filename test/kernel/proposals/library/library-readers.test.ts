@@ -99,4 +99,26 @@ describe("全库空间经设置接口指定", async () => {
     expect((await put(null)).statusCode).toBe(200);
     expect(setSpaceParent(app, "library-repo", "library").parentId).toBe("library");
   });
+
+  it("只有 settings.manage、没有成员设置权的人能指定全库，但改其他成员设置仍 403", async () => {
+    const role = saveRole(app, { id: "settings-only", name: "设置管理", scope: "global", permissions: ["settings.manage"] });
+    createUser(app, { id: "zhou", name: "小周" });
+    setUserRole(app, "zhou", role.id);
+    const token = createApiToken(app, "zhou", "test");
+    const as = (members: Record<string, unknown>) => server.inject({ method: "PUT", url: "/api/settings", payload: { members }, headers: { authorization: `Bearer ${token}` } });
+
+    const saved = await as({ librarySpace: "mall" });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(libraryTarget(app)).toEqual({ spaceId: "mall" });
+    expect(roleIn("mall", "zhou")).toBe("reader");
+
+    const other = await as({ ownerSeesPersonal: !app.config.members.ownerSeesPersonal });
+    expect(other.statusCode).toBe(403);
+    const both = await as({ librarySpace: null, ownerSeesPersonal: !app.config.members.ownerSeesPersonal });
+    expect(both.statusCode).toBe(403);
+    expect(libraryTarget(app)).toEqual({ spaceId: "mall" });
+
+    expect((await as({ librarySpace: null })).statusCode).toBe(200);
+    expect(libraryTarget(app)).toBeNull();
+  });
 });
