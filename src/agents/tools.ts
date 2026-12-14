@@ -10,7 +10,9 @@ import { OWNER, userName, wordingForOthers, scopeFor, canWrite, activeUser, find
 import { addWatch, syncWatches, removeWatch, listWatches } from "../kernel/modules/plugins/catalog/platforms.ts";
 import { type OperationWho, type Operation, digest, fingerprint, decide, auditOperation, operationWho } from "../kernel/agent/commands/operation-policy.ts";
 import type { OperationRule } from "../core/config.ts";
-import { toolRuleApprover, larkToolIdentity, ruleLarkMember, runWithLarkIdentity } from "../app/agent-tools.ts";
+// Every built-in tool is registered by the assembly (and the channels' tool hooks with it) wherever tool calls are made.
+import "../app/agent-tools.ts";
+import { toolRuleApprover, toolChannelIdentity, runWithChannelIdentity } from "../kernel/tools/channel-points.ts";
 import { held } from "../kernel/tools/approval.ts";
 import type { App } from "../core/app.ts";
 import type { StepOperation } from "../context/items/changes/change-step-store.ts";
@@ -24,7 +26,7 @@ import { plainAgentMarkupDeep } from "../kernel/base/agent-markup.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
 import { memberToolAccess, toolCapability } from "../kernel/identity/tools.ts";
 import { mark } from "../kernel/base/diagnostics/loop-monitor.ts";
-import { actingFor } from "../loops/rules/acting.ts";
+import { actingFor, actingMember } from "../loops/rules/acting.ts";
 import { recordShadow } from "../context/memory/tools/validation.ts";
 import { one } from "../core/db.ts";
 import { ownerAskedThisTurn } from "../kernel/tools/turn.ts";
@@ -40,7 +42,6 @@ import { setApprovalExecutor } from "../kernel/asks/asks.ts";
 import { identityOwnerOf } from "../kernel/asks/recipients.ts";
 
 export { calledThrough } from "../kernel/tools/history.ts";
-export { LARK_TOOL_IDENTITIES } from "../app/agent-tools.ts";
 export { runSendFile } from "../kernel/tools/files.ts";
 export {
   type HostTool, registerTool, unregisterTools, toolAlwaysApproves, toolList, dropUnavailable, contextToolNames,
@@ -273,8 +274,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
       ctx = { ...ctx, larkChats: c.knobs.reply === "none" ? [] : c.chats, larkDraft: c.knobs.reply !== "auto" };
     } catch (e) { return { text: (e as Error).message, isError: true }; }
   }
-  const larkIdentity = larkToolIdentity(name, parsed.data);
-  const acting = ruleLarkMember(ctx);
+  const larkIdentity = toolChannelIdentity(name, parsed.data);
+  const acting = actingMember(ctx);
   if (acting && larkIdentity === "owner") return { text: "这项操作需要本人身份，请先 act_as(null) 换回本人。", isError: true };
   if (larkIdentity === "user") ctx.larkUserId ??= acting ?? ctx.userId;
   if ((ctx.shadow && (tool.write || SHADOW_BLOCKED.has(name))) || (ctx.view && name === "say"))
@@ -370,7 +371,7 @@ async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown
         ctx = { ...ctx, larkChats: scope.chats, larkDraft: scope.draft, larkBot: "main", larkPowers: undefined };
       }
     }
-    const output = await runWithLarkIdentity(ctx, tool, parsed.data as Record<string, unknown>);
+    const output = await runWithChannelIdentity(ctx, tool, parsed.data as Record<string, unknown>);
     const text = typeof output === "string" ? output : output.text;
     if (ctx.runId && tool.write && one(ctx.app.db, "select id from runs where id=?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "tool-write", { name, args: parsed.data, result: String(text).slice(0, 400) });
     const moved = STEERS_CODE.has(name) ? await followFrom(ctx, (parsed.data as { run_id?: string }).run_id) : tool.write ? followWork(ctx, parsed.data as Record<string, unknown>) : "";
@@ -415,7 +416,7 @@ setApprovalExecutor(async (app, ask, snapshot) => {
   const ctx: ToolContext = { ...s, app, userId: member, spaces: scopeFor(app, member, s.spaces), tools: s.tools ? new Set(s.tools) : null,
     approved: !operationApproval || s.approved, approvedBy: approver, larkApproved: s.larkApproved || (!!identityOwner && identityOwner === s.larkUserId) };
   // Approvals saved before Feishu identity was snapshotted belong to the original run user.
-  if (larkToolIdentity(ask.tool, ask.args ?? {}) === "user") ctx.larkUserId ??= member;
+  if (toolChannelIdentity(ask.tool, ask.args ?? {}) === "user") ctx.larkUserId ??= member;
   if (!ask.approved) {
     auditOperation(app, { kind: "tool", name: ask.tool, args: ask.args }, operationWho(ctx), operationApproval, "approve", "refused", approver);
     return { text: "已拒绝", isError: false };
