@@ -7,6 +7,8 @@ import { writeSpace, space, runThread } from "./scope.ts";
 import { relatedIds, findSpace, spaceFamily } from "../../core/spaces.ts";
 import { one } from "../../core/db.ts";
 import { can } from "../identity/permissions.ts";
+import { getRun } from "../agent/runs/read.ts";
+import { checkOwnersChats } from "./channel-points.ts";
 
 /**
  * The profile a run learns as: its agent spec, or its built-in role (the reviewer, the coder…).
@@ -101,4 +103,20 @@ export function ownTurn(ctx: ToolContext) {
   const input = JSON.parse(r.input) as { messageIds?: string[]; userId?: string; coordinate?: unknown; handoff?: unknown };
   if (input.coordinate || input.handoff || input.userId !== user) return false;
   return (input.messageIds ?? []).some((id) => !!one(ctx.app.db, "select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null", id));
+}
+
+/**
+ * A new item is the owner's own business. Two kinds of runs kept turning other people's into it:
+ * the turn answering a colleague who asked the assistant (or the bot in a group) to do something for
+ * them — the assistant's job, followed with a work file and a wake, not a to-do of the owner's — and
+ * the ingest of a group the owner is not in, which the chat's channel judges (channel-points.ts ownersChats).
+ */
+export async function notOwnersBusiness(ctx: ToolContext, refs: string[]) {
+  const run = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+  if (!run) return;
+  const by = run.trigger?.by;
+  if (run.kind === "ask" && by && by.key !== "user:owner" && (run.trigger?.via === "chat" || run.trigger?.via === "guest"))
+    throw new HttpError(403, `这是${by.name}请助手做的事，不是本人的事项，不要建：要接着跟进就用 omem 的 write_file 工具写工作文件（不是后端自带的改文件工具），用 wake 回来看`);
+  if (run.kind !== "ingest" || !refs.length) return;
+  await checkOwnersChats(ctx, refs);
 }

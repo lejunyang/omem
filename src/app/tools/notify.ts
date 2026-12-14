@@ -13,7 +13,7 @@ import { isBackgroundNotification } from "../../loops/chat/awareness.ts";
 import { stageNotice, withoutBareIds, keepFlowCard } from "../../loops/flows/stages/notice.ts";
 import { nameIds, notify } from "../../kernel/asks/notify.ts";
 import { one } from "../../core/db.ts";
-import { notOwnersBusiness } from "../../adapters/channels/lark/tools/maintenance.ts";
+import { notOwnersBusiness } from "../../kernel/tools/turn.ts";
 
 export function registerNotifyTool() {
   def({
