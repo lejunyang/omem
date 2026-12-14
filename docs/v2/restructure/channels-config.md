@@ -38,7 +38,7 @@
 | 13 | `src/core/users.ts` `configuredOwner` 约 198–208 行、`larkOpenIdOf` 约 243–250 行 | `ownerOpenId`：`resolveIdentity` 在查身份表前把配置主体认成本人；`appId`：只取能在主机器人应用下使用的别名，缺省接受 `app_id is null` 的旧别名 | C | L1b-10 先把配置主体补进 `identities`，删除 `configuredOwner` 的飞书分支；再删除或收窄 `larkOpenIdOf`。业务用 `reach`，飞书内部用自己的身份解析 |
 | 14 | `src/kernel/agent/run/own-run.ts` `planRun` 约 145–149 行 | `appSecretEnv`：从 Agent 沙箱环境删除机器人密钥；缺省删除 `OMEM_LARK_APP_SECRET` | C | 模块配置声明敏感环境变量字段，宿主即使关闭模块也按原始字符串屏蔽；关闭后安全语义不变 |
 | 15 | `src/kernel/agent/session/sessions.ts` `runConversationSession` 约 139–152 行 | `guests.fullAccess`：访客轮是否跳过命令审批和沙箱；缺省 `false` | B | `GuestPolicy.fullAccess(app)`；没处理者固定 `false`。显式为 `true` 后关模块会**变化** |
-| 16 | `src/kernel/asks/asks.ts` `larkAppLink` 约 299–313 行 | `appId`、`webApp`：把网页表单改成飞书侧栏 AppLink；任一缺失就用普通网页链接 | B/D | 内核 `uiLink` 只生成普通网页链接；飞书卡片或通知经 `ChannelInstance.workLink(path)` 转成 AppLink。B15 的 `appLogin` 只提供登录应用 id；关闭后普通网页链接 |
+| 16 | `src/kernel/asks/asks.ts` `larkAppLink` 约 299–313 行 | `appId`、`webApp`：把网页表单改成飞书侧栏 AppLink；任一缺失就用普通网页链接 | B/D | 内核 `uiLink` 只生成普通网页链接；飞书卡片和文本出口在渲染或发送时经 `ChannelInstance.workLink(path)` 转成 AppLink。B15 的 `appLogin` 只提供登录应用 id；关闭后普通网页链接 |
 | 17 | `src/kernel/asks/decision-log.ts` `labelTriageIgnore` 约 165–175 行 | `commands.signature`：排除 AI 代发，判断主人是否自己回复；缺省过滤缺省署名 | C | 经“历史消息是否为本人手写”的渠道语义判断；关闭后仍解释历史数据，不能用空署名 |
 | 18 | `src/kernel/asks/notify-outcome.ts` `labelOutcomes` 约 26–51 行 | `commands.signature`：同上，用于通知后是否行动 | C | 同上；关闭后语义不变 |
 | 19 | `src/kernel/asks/notify-read.ts` `syncNotificationReads` 约 39–50 行 | `enabled`：开着才用个人登录补查卡片已读；缺省只认表情和引用回复 | A | B13a 的通知读取扩展点自己判断可用；没有处理者不补查，结果与缺省相同 |
@@ -78,7 +78,7 @@
 | 持续跟进 | `SituationChats` | 只有读群；机器人身份复用实例或规则上下文，不再加飞书字段 |
 | 网页应用登录 | `LoginProvider` | B15 正在补通用 `appLogin`，复用它，不新建飞书内核接口 |
 
-### 1.4 模块关闭时会变的行为
+### 1.4 模块开关和全开部署下会变的行为
 
 | 场景 | 今天 | 改后 | 推荐 |
 | --- | --- | --- | --- |
@@ -89,6 +89,7 @@
 | `capture.mode` 不是 `off` | 引用补位置仍可能调个人登录 | 没有 `citationPositions` 处理者，不补 | 接受变化；关闭模块不得发平台请求 |
 | 飞书可达性 | `enabled`、主体配置和旧私聊记录仍可能让核心判断为可达 | `reach`/通知扩展点返回不可达 | 接受变化；保留待发通知，不误记已送达 |
 | 网页应用入口 | 会话接口仍返回应用 id | `appLogin` 没有 `lark` 项，普通网页链接继续可用 | 接受变化；与 B15 的模块关闭验收一致 |
+| 全开部署的通用网页链接 | `uiLink` 会返回飞书 AppLink；Telegram 等共享 `askText` 的文本出口也拿到该链接 | `uiLink`、`askText` 和 `viewText` 后的文本回退先生成普通网页链接；只有飞书发送或卡片渲染经 `workLink` 转成 AppLink | 接受渠道外出口改用普通网页链接。飞书卡片、飞书文本和行为变更卡仍保持 AppLink；修改 `lark-webapp.test.ts` 的 `uiLink` 断言 |
 | 助手目录 | 仍从 `lark.bots` 列出保存过的助手 | 没有 `AssistantChannel` 时不列飞书助手，CRUD 不可用 | 接受变化；规则保留已存的机器人 id，重新启用模块后恢复目录 |
 | 配置主体识别 | `configuredOwner` 每次直接比较 `ownerOpenId` | 首次解析相关外部 id 时补进 `identities`，以后只查通用身份；模块关闭仍读原始段做这次无网络补录 | 行为不变；补录函数显式接收身份层给出的主人用户 id，不新增 `OWNER` |
 | 代发署名过滤 | 核心直接读署名，关模块仍能解释历史消息 | 若只用启用模块扩展点，会把旧代发误认成本人回复 | 不接受。历史语义处理者用“已登记但可关闭”的只读入口，且不得启动渠道或访问网络 |
@@ -111,7 +112,7 @@ export type ChannelInstance = {
 };
 ```
 
-`isOwnApp` 覆盖 `listen-problems.ts` 和 `situations/chat.ts`。规则条件优先用 B1b 的 `RuleContextChannel`，不跨环节调用实例细节。`workLink` 覆盖待处理草稿和飞书卡片里的网页 AppLink。B15 仍按既有设计提供 `appLogin?(app): string | null`，只返回网页登录应用 id。
+`isOwnApp` 覆盖 `listen-problems.ts` 和 `situations/chat.ts`。规则条件优先用 B1b 的 `RuleContextChannel`，不跨环节调用实例细节。`workLink` 覆盖待处理草稿，以及飞书卡片和文本出口里的网页 AppLink；通用内容只保留普通网页链接。B15 仍按既有设计提供 `appLogin?(app): string | null`，只返回网页登录应用 id。
 
 ### 2.2 环节行为
 
@@ -272,7 +273,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 
 当前能直接开工的第一波只有 **L1b-7**。当前 B2b 分支只改规则卡、`loops/rules/listen/` 和对应测试，没有改 `loops/chat/channel-points.ts`、`assistants.ts` 或 L1b-7 的其它文件。其余批次先等表中点名的在途交办合并。C 类批次 **L1b-3**、**L1b-5**、**L1b-10** 使用 Claude Opus。
 
-每件默认要求全开部署行为不变，现有测试不改就过。新测试同时覆盖模块关闭。下面的“只动”是排他归属；确需分阶段改同一热点的，只能按 3.6 节登记的先后串行。
+除 1.4 节明确列出的变化外，每件默认要求全开部署行为不变，现有测试不改就过。新测试同时覆盖模块关闭；明确变化的旧断言随交办修改。下面的“只动”是排他归属；确需分阶段改同一热点的，只能按 3.6 节登记的先后串行。
 
 ### 3.2 渠道外 33 个文件
 
@@ -285,7 +286,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 | **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`（只加 `secretEnvKeys`）、`src/kernel/modules/config.ts`、飞书配置声明；相关测试 | `ModuleConfig.fields`、助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；新增关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
 | **L1b-6 自有机器人语义** | 规则、关注和持续跟进不读主应用 id。约 500 行 | `src/loops/intake/listen-problems.ts`、`src/loops/rules/engine.ts`、`src/loops/situations/chat.ts`、`instances.ts`，以及 B1b 已有的规则上下文接口和飞书 hook；相关测试 | 助手目录、`rules/store.ts`、schema | `listen-problems.test.ts`、规则 channel tests、situations 全目录；新增额外机器人和模块关闭。等 **B1b**；其中 `engine.ts`、`instances.ts` 与 B1b 重叠。**B9b** 不改这两个消费者，但会改 `situations/channel-points.ts`，契约落点合并后再定 |
 | **L1b-7 助手目录和规则机器人校验** | 扩充 `AssistantChannel`，配置 CRUD 留在飞书，归属和额度留在对话环节。约 750 行 | `src/loops/chat/assistants.ts`、`src/loops/rules/store.ts`、`src/app/http/runs.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts`；相关测试 | `app/setup/channels.ts`、设置、身份登录、schema | `assistants.test.ts`、助手 channel-points 测试、`meeting-rules.test.ts`；新增模块关闭目录为空、CRUD 503。现在可开；开工前再用 `git diff --name-only origin/main...refactor/first-look-cards` 复核，若 B2b 后续新增对话 hook 或 `assistants.ts` 改动则改为等 B2b |
-| **L1b-8 网页应用和通知可达性** | 身份接口复用 B15 的字符串 `appLogin`；内核 asks 只产普通网页链接，飞书卡片经 `workLink` 转 AppLink；通知出口不读配置。约 400 行 | `src/kernel/asks/asks.ts`、`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书 hook/renderer；相关测试 | `src/kernel/channels/contract.ts`、飞书 `channel/instance.ts`、`visibility.ts`、设置、schema | `lark-webapp.test.ts`、asks、plugin services 测试；模块关闭回普通链接、通知保留待发。先等 **L1b-1** 提供 `ChannelInstance.workLink`，再等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
+| **L1b-8 网页应用和通知可达性** | 身份接口复用 B15 的字符串 `appLogin`；内核 asks 只产普通网页链接，飞书出口经 `workLink` 转 AppLink；通知出口不读配置。约 550 行 | `src/kernel/asks/asks.ts` 中 `uiLink`、`askText` 和 `deliverViews` 的 `viewText` 文本回退，`src/loops/improve/behavior-changes.ts`，`src/adapters/channels/lark/cards/lark-asks.ts`，`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书发送 hook；相关测试 | `src/kernel/channels/contract.ts`、飞书 `channel/instance.ts`、`visibility.ts`、设置、schema | 修改 `lark-webapp.test.ts`：`uiLink` 断言普通网页链接；新增飞书卡片、飞书文本和行为变更卡仍为 AppLink，Telegram 等非飞书文本为普通链接的测试。模块关闭回普通链接、通知保留待发。先等 **L1b-1** 提供 `ChannelInstance.workLink`，再等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
 | **L1b-9 设置和安装组装** | 设置接口移入飞书模块；安装向导只在模块启用时调用模块配置。约 600 行 | `src/app/http/settings.ts`、`src/app/setup/channels.ts`、飞书 `module/http.ts`、`module/cli.ts` 和配置入口；相关测试 | 其它业务消费者、schema 实体搬迁 | `app/setup.test.ts`、settings sections/web settings 测试；新增关闭模块不显示、不解析。等 **B15** 的 `module/http.ts`；设置文件也等第 3 期设置层级收尾 |
 | **L1b-10 配置主体懒补录和核心用户去飞书化（Opus）** | `resolveIdentity` 查表前按当前外部 id 幂等补录配置主体；`configuredOwner` 删除飞书分支；删除或收窄 `larkOpenIdOf`。约 800 行 | `src/core/users.ts`、新建 `src/kernel/identity/channel-points.ts`、通用身份层的主人用户查询、飞书身份 hook；L1b-8 完成后剩余的 `larkOpenIdOf` 渠道外调用方；飞书内部新 helper 和调用方；相关测试 | `src/main.ts`、`src/loops/chat/assistants.ts`、`src/kernel/modules/plugins/services/notifier.ts`、schema、助手配置 CRUD | `test/kernel/identity/users.test.ts` 新增首次解析时补录、模块关闭、额外机器人、重复解析和删配置不删历史身份，并断言补录函数收到显式 `ownerUserId`；新增配置身份处理者的登记、关闭模块查找和最小字段校验测试。`test/loops/rules/rule-run-as*.test.ts`、`test/kernel/identity/member-assist.test.ts`、`test/context/items/lines/member-lines.test.ts`、`test/loops/supervise/today.test.ts`、命令审批和飞书卡片测试不改就过。依赖 L1b-5 的 `rawModuleSection`，再等 **L1b-8**、B4c、B2b、B13a；合并后用 `git diff --name-only` 和 `rg larkOpenIdOf` 复核剩余调用方。此批与第 3 期身份收尾重叠，排后 |
 
