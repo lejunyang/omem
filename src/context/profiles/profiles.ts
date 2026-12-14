@@ -88,7 +88,10 @@ export function profileUsage(app: App, name: string, reader = profileReader(app)
   );
   const lastReview = one<{ value: string }>(app.db, "select value from kv where key = ?", `profile_review_at:${name}`)?.value ?? null;
   // Reactions on what its runs sent: the owner's, other users' and guests' apart.
-  const [first, ...feedback] = runFeedbackHandlers().flatMap((handler) => handler.stats(app, 30, reader.audience).byProfile.filter((r) => r.key === name));
+  const [first, ...feedback] = runFeedbackHandlers().flatMap((handler) => {
+    const stats = reader.audience ? handler.stats(app, 30, reader.audience) : handler.unrestrictedStats?.(app, 30);
+    return stats?.byProfile.filter((r) => r.key === name) ?? [];
+  });
   const feedback30d = first ? feedback.reduce((a, b) => ({
     owner: addCounts(a.owner, b.owner), others: addCounts(a.others, b.others), guests: addCounts(a.guests, b.guests),
   }), { owner: first.owner, others: first.others, guests: first.guests }) : null;
