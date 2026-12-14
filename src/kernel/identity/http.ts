@@ -3,7 +3,7 @@ import { ownerOnlyMemberGrants, requireDelegableChanges, requireMemberSpaceGrant
 import { capabilityAccess, capabilityCatalog, ASSIST_CAPABILITIES, assistKey, capabilityLabel, declaredCapability, isCapability, memberCapabilities, type Capability, type Override } from "./capabilities.ts";
 import { setAssist } from "./member-assist.ts";
 import { consumeProbeTicket } from "./login/cloud-probe-ticket.ts";
-import { grantScopes, guestUserId, readGrant } from "./connections/grants.ts";
+import { externalHolderId } from "./connections/holders.ts";
 import type { TLSSocket } from "node:tls";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -20,7 +20,7 @@ import { appView, setAppConfig } from "./login/apps.ts";
 import { listWatches, removeWatch, syncWatches } from "../modules/plugins/catalog/platforms.ts";
 import { featuresOf, scopesFor, type Feature } from "./features.ts";
 import { previewSibling, sameOrigin, trustedLocal } from "../http/origin.ts";
-import { approveUser, beginLogin, captureChoice, completeLogin, consumeLoginLink, pendingCapture, createLoginLink, larkAppLogin, createInvite, hasPrimary, listInvites, peekLoginLink, revokeInvite, safeReturn, validInvite } from "./login/login.ts";
+import { approveUser, beginLogin, captureChoice, completeLogin, consumeLoginLink, pendingCapture, createLoginLink, appLogin, providerWith, createInvite, hasPrimary, listInvites, peekLoginLink, revokeInvite, safeReturn, validInvite } from "./login/login.ts";
 import { knownBearer } from "./login/authenticators.ts";
 import { approveCliLogin, cliLoginInfo, denyCliLogin, normalizeCode, pollCliLogin, startCliLogin } from "./login/cli-login.ts";
 import { canLogIn, enabledProviders, loginProvider, loginProviders, offeredConnectors } from "./connections/providers.ts";
@@ -71,8 +71,20 @@ export function resolveAuth(app: App, req: FastifyRequest): RequestAuth | null {
   return null;
 }
 
+const AUTH_OPEN = /^\/api\/auth\/(session|logout|cli\/(start|poll)|[a-z][a-z0-9-]*\/(start|callback)|link\/[A-Za-z0-9_-]{20,64})(\?.*)?$/;
+/** Signing in from a platform's client and opening a grant link: public only for a provider that offers it. */
+const AUTH_APP = /^\/api\/auth\/([a-z][a-z0-9-]*)\/app(\?.*)?$/;
+const AUTH_GRANT = /^\/api\/auth\/([a-z][a-z0-9-]*)\/grant\/[A-Za-z0-9_-]{1,64}(\?.*)?$/;
 /** Routes that find out who is asking themselves (logging in has to work before there is anyone). */
-export const AUTH_PUBLIC = /^\/api\/auth\/(session|logout|lark\/app|cli\/(start|poll)|[a-z][a-z0-9-]*\/(start|callback)|link\/[A-Za-z0-9_-]{20,64}|lark\/grant\/[A-Za-z0-9_-]{1,64})(\?.*)?$/;
+export const AUTH_PUBLIC = {
+  test(url: string) {
+    if (AUTH_OPEN.test(url)) return true;
+    const app = AUTH_APP.exec(url)?.[1];
+    if (app) return !!loginProvider(app)?.appLogin;
+    const grant = AUTH_GRANT.exec(url)?.[1];
+    return !!grant && !!loginProvider(grant)?.grant;
+  },
+};
 /** What a pending user or a restricted session may still reach: who am I, my account, binding, signing out. */
 export const AUTH_LIMITED = /^\/api\/(me|auth\/[^?]*)(\?.*)?$/;
 
@@ -211,8 +223,11 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       user: u && !u.disabledAt ? userView(app, u.id) : null,
       via: u ? a!.via : null,
       restricted: !!a?.restricted,
-      // The Feishu web app (/lark/) asks Feishu for a sign-in code with this app id.
-      larkApp: app.config.lark.webApp && app.config.lark.appId ? app.config.lark.appId : null,
+      // A platform's own client (the Feishu web app, /lark/) asks it for a sign-in code with this app id: only those turned on.
+      appLogin: Object.fromEntries(loginProviders().flatMap((p) => {
+        const id = p.appLogin?.(app);
+        return id ? [[p.id, id] as const] : [];
+      })),
       login: {
         enabled: app.config.auth.enabled,
         primary: app.config.auth.primary ? loginView(app, app.config.auth.primary, lacks?.get(app.config.auth.primary)) : null,
@@ -273,12 +288,14 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     }
   });
 
-  // A colleague's own grant for an edit they asked for (src/kernel/identity/connections/grants.ts): the link the assistant sent them.
-  server.get("/api/auth/lark/grant/:ticket", async (req, reply) => {
-    const { ticket } = req.params as { ticket: string };
-    const t = readGrant(app, ticket);
-    if (!t) return reply.type("text/html; charset=utf-8").header("cache-control", "no-store").send(page("链接已失效", "<h2>链接已失效</h2><p>授权链接半小时内有效。回到飞书，请助手再发一个。</p>"));
-    const url = beginLogin(app, { provider: "lark", purpose: "grant", redirectUri: callbackUrl(baseUrl(app, req), "lark"), userId: guestUserId(t.openId), scopes: grantScopes() });
+  // Someone who is not a user authorizing omem for a request of theirs (a provider's `grant`, e.g. a colleague's
+  // Feishu doc edit): the link the assistant sent them. Only a provider that opens such links answers here.
+  server.get("/api/auth/:provider/grant/:ticket", async (req, reply) => {
+    const { provider, ticket } = req.params as { provider: string; ticket: string };
+    const p = providerWith(provider, "grant");
+    const t = p.grant!.read(app, ticket);
+    if (!t) return reply.type("text/html; charset=utf-8").header("cache-control", "no-store").send(page("链接已失效", `<h2>链接已失效</h2><p>授权链接半小时内有效。回到${esc(p.label)}，请助手再发一个。</p>`));
+    const url = beginLogin(app, { provider: p.id, purpose: "grant", redirectUri: callbackUrl(baseUrl(app, req), p.id), userId: externalHolderId(p.id, t.externalId), scopes: p.grant!.scopes() });
     return reply.header("cache-control", "no-store").redirect(url);
   });
 
@@ -308,11 +325,13 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     }
   });
 
-  // The Feishu web app (`/lark/`): a code from tt.requestAccess signs this browser in, without a login page.
-  server.post("/api/auth/lark/app", async (req, reply) => {
+  // A platform's own client (the Feishu web app, `/lark/`): a code from it (tt.requestAccess) signs this browser in, without a login page.
+  server.post("/api/auth/:provider/app", async (req, reply) => {
+    const { provider } = req.params as { provider: string };
+    providerWith(provider, "appLogin");
     const { code } = parse(z.object({ code: z.string().min(1).max(512) }), req.body);
     const base = baseUrl(app, req);
-    const r = await larkAppLogin(app, code);
+    const r = await appLogin(app, provider, code);
     if (r.kind === "session") startSession(req, reply, base, r.userId, r.via, r.restricted);
     reply.header("cache-control", "no-store");
     return { ok: true, userId: r.userId, restricted: r.kind === "session" ? r.restricted : false };

@@ -7,6 +7,7 @@ import { HttpError, json, newId, now, sha256 } from "../../../core/util.ts";
 import { addMember, requireMembershipSpace, createUser, emailHolder, getUser, identitiesOf, identityOwner, linkIdentity, normalEmail, OWNER, setUserRole, updateUser, userName, type User } from "../../../core/users.ts";
 import { findRole, requirePerm } from "../permissions.ts";
 import { saveConnection } from "../connections/connections.ts";
+import { externalIdOf } from "../connections/holders.ts";
 import { findConnection } from "../vault.ts";
 import { canLogIn, enabledProviders, loginProvider, type LoginProvider, type ProviderIdentity } from "../connections/providers.ts";
 
@@ -25,8 +26,9 @@ const b64 = (n: number) => randomBytes(n).toString("base64url");
 
 /**
  * connect: like bind, asking for a feature's scopes and keeping the tokens (src/kernel/identity/connections/connections.ts).
- * grant: someone who is not an omem user authorizes their own Feishu for an edit they asked for
- * (src/kernel/identity/connections/grants.ts); `userId` is `lark:<open_id>` and only that person can complete it.
+ * grant: someone who is not an omem user authorizes their own account for a request of theirs (the
+ * provider's `grant`, e.g. a colleague's Feishu doc edit); `userId` is `<provider>:<external id>`
+ * (connections/holders.ts) and only that person can complete it.
  */
 export type Purpose = "login" | "bind" | "connect" | "grant";
 
@@ -105,8 +107,8 @@ export async function completeLogin(app: App, input: { provider: string; state: 
   if (!tokens.scope?.trim() && st.scopes) tokens.scope = st.scopes;
   const who = await p.whoami(app, tokens);
   if (st.purpose === "grant") {
-    const openId = (st.user_id ?? "").replace(/^lark:/, "");
-    if (!openId || (who.externalId !== openId && !who.aliases?.some((a) => a.externalId === openId))) throw new HttpError(403, "这个授权链接是发给别人的：请让助手给你单独发一个");
+    const externalId = externalIdOf(st.user_id ?? "", p.id);
+    if (!externalId || (who.externalId !== externalId && !who.aliases?.some((a) => a.externalId === externalId))) throw new HttpError(403, "这个授权链接是发给别人的：请让助手给你单独发一个");
     saveConnection(app, st.user_id!, p.id, who, tokens);
     return { kind: "granted", userId: st.user_id!, name: who.name };
   }
@@ -127,19 +129,30 @@ export async function completeLogin(app: App, input: { provider: string; state: 
 }
 
 /**
- * Signing in from the Feishu web app (`/lark/`): the page got a one-time code from `tt.requestAccess`
- * inside Feishu, with no authorization page in between. The same identities as a Feishu login; with
- * multi-user login off, only the owner.
+ * A provider that signs people in from inside its own client (`appLogin`, the Feishu web app) or opens
+ * grant links (`grant`): any other id, registered or not, is no such login.
  */
-export async function larkAppLogin(app: App, code: string): Promise<LoginResult> {
-  const p = requireProvider(app, "lark");
-  if (!app.config.lark.webApp) throw new HttpError(403, "没有打开飞书网页应用（设置 → 渠道）");
-  if (!p.exchange || !p.whoami) throw new HttpError(400, "飞书登录不可用");
+export function providerWith(id: string, what: "appLogin" | "grant"): LoginProvider {
+  const p = loginProvider(id);
+  if (!p?.[what]) throw new HttpError(404, `没有这个登录方式：${id}`);
+  return p;
+}
+
+/**
+ * Signing in from a platform's own client (the Feishu web app, `/lark/`): the page got a one-time code
+ * from the client (`tt.requestAccess` inside Feishu), with no authorization page in between. The same
+ * identities as a login with that provider; with multi-user login off, only the owner.
+ */
+export async function appLogin(app: App, provider: string, code: string): Promise<LoginResult> {
+  providerWith(provider, "appLogin");
+  const p = requireProvider(app, provider);
+  if (!p.appLogin?.(app)) throw new HttpError(403, `没有打开${p.label}网页应用（设置 → 渠道）`);
+  if (!p.exchange || !p.whoami) throw new HttpError(400, `${p.label}登录不可用`);
   const tokens = await p.exchange(app, { code, verifier: "", redirectUri: "" });
   const who = await p.whoami(app, tokens);
   if (!app.config.auth.enabled) {
-    if (!p.isOwner?.(app, who)) throw new HttpError(403, "omem 没有打开多人登录，只有它的主人能在飞书里打开");
-    return { kind: "session", userId: OWNER, restricted: false, via: "lark-app", returnTo: "", created: false };
+    if (!p.isOwner?.(app, who)) throw new HttpError(403, `omem 没有打开多人登录，只有它的主人能在${p.label}里打开`);
+    return { kind: "session", userId: OWNER, restricted: false, via: `${p.id}-app`, returnTo: "", created: false };
   }
   const r = login(app, p, who, null, "");
   if (r.kind !== "session") throw new HttpError(400, "登录没有完成");
