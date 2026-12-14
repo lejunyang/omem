@@ -102,6 +102,11 @@ export const workFields = {
   members: z.object({
     /** Installed instances keep the original owner access. Team setups can limit the owner to their own personal space. */
     ownerSeesPersonal: z.boolean().default(true),
+    /**
+     * The team space that stands for "全库" for the kinds other than skills (kernel/proposals/library-target.ts):
+     * every active member reads it. Left out or null: there is no library target for those kinds.
+     */
+    librarySpace: z.string().trim().min(1).max(100).nullable().optional(),
     assist: z.object({
       defaults: memberAssistValues.default(() => memberAssistValues.parse({})),
       people: z.record(z.string().min(1).max(100), memberAssistOverride).default(() => ({})),

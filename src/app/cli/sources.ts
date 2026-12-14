@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import type { Command } from "commander";
 import { ask, scheduleIngest } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
-import { createSpace, findSpace, getSpace, kindLabel, listSpaces, relatedSpaces, relateSpaces, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
+import { createSpace, findSpace, getSpace, kindLabel, listSpaces, relatedSpaces, relateSpaces, repositoryParent, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { initRepository } from "../../kernel/base/repositories.ts";
 import { search } from "../../context/search/search.ts";
 import { importDirectory, importFile, importText, importUrl, syncDirectorySpace } from "../../context/sources/import.ts";
@@ -55,6 +55,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
     .action(async (name, o) => {
       const app = open();
       let rootPath = o.path;
+      if (o.parent) repositoryParent(app, o.parent);
       if (o.init) {
         const id = slugify(o.id || name);
         if (findSpace(app, id)) throw new Error(`空间已存在：${id}`);

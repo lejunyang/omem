@@ -9,6 +9,7 @@ import { pollNetworkPolicies } from "../../kernel/agent/egress/network-policy.ts
 import { toolAlwaysApproves } from "../../agents/tools.ts";
 import { cachedProbeViews } from "../../loops/improve/probe.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import { toolList } from "../../agents/tools.ts";
@@ -18,7 +19,8 @@ import { aiRateLimitStats } from "../../kernel/agent/ai/ai-rate-limit.ts";
 import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerModels, configSchema, prepareConfigSave } from "../../core/config.ts";
 import { rezoneScheduler } from "../../kernel/runs/scheduler.ts";
 import { HttpError, useProcessZone, validZone } from "../../core/util.ts";
-import { audit } from "../../kernel/identity/permissions.ts";
+import { audit, can } from "../../kernel/identity/permissions.ts";
+import { checkLibrarySpace, grantLibraryReaders } from "../../kernel/proposals/library-target.ts";
 import { OWNER } from "../../core/users.ts";
 import { rerankStatus } from "../../context/search/rerank.ts";
 import { modelSource } from "../../context/search/local-models.ts";
@@ -77,13 +79,26 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     };
     let next = parseNext();
     let access = settingsAccess(req);
-    const proposed = changedSettings(app.config, next, access.edit, access.owner);
+    // The library space decides what every member reads: it is set by whoever manages the instance's settings
+    // (`settings.manage`), not by the members section's editors; the other members.* paths keep the section rule.
+    const changesOf = (to: typeof app.config) => {
+      const kept = app.config.members.librarySpace;
+      const changes = changedSettings(app.config, { ...to, members: { ...to.members, librarySpace: kept } }, access.edit, access.owner);
+      if (!isDeepStrictEqual(kept, to.members.librarySpace)) {
+        if (!can(app, who(req), "settings.manage")) throw new HttpError(403, "只有能管理设置的人可以指定全库对应的空间");
+        (changes.members ??= []).push("members.librarySpace");
+      }
+      return changes;
+    };
+    const proposed = changesOf(next);
     if (proposed.assistant?.includes("studies.envs")) {
       await (await import("../../loops/studies/envs.ts")).checkEnvPeers(app, next.studies.envs);
       next = parseNext();
       access = settingsAccess(req);
-      changedSettings(app.config, next, access.edit, access.owner);
+      changesOf(next);
     }
+    const library = proposed.members?.includes("members.librarySpace") ? next.members.librarySpace : undefined;
+    if (library) checkLibrarySpace(app, library);
     if (proposed.security?.includes("approvals")) next.approvals.report = (next.approvals.report ?? []).filter((t) => !next.approvals.tools.includes(t) && !toolAlwaysApproves(t));
     // Outlet preferences and delegated approval grants change through the per-member outlet route.
     // Telemetry content grants require confirmation through the dedicated plugin route.
@@ -114,7 +129,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       ["预览端口和直通端口", (c) => [c.preview?.port, c.preview?.ports, c.preview?.url]],
     ];
     const restart = atStartup.filter(([, pick]) => JSON.stringify(pick(app.config)) !== JSON.stringify(pick(candidate))).map(([label]) => label);
-    const changes = changedSettings(app.config, candidate, access.edit, access.owner);
+    const changes = changesOf(candidate);
     const checkModel = access.owner && (Object.hasOwn(req.body as object, "embeddings") || embeddingId(app.config) !== embeddingId(candidate));
     const change = checkModel ? modelChange(app, candidate) : null;
     const preview = change ?? (access.owner ? retainedIndexPreview(app, next, candidate) : null);
@@ -133,6 +148,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     for (const id of Object.keys(readKeys(app.home))) if (!id.startsWith("mcp:") && !next.ai.providers.some((p) => p.id === id)) setKey(app.home, id, null);
     const zoneChanged = next.timezone !== app.config.timezone;
     Object.assign(app.config, next);
+    if (library) grantLibraryReaders(app);
     await pollNetworkPolicies(app);
     if (zoneChanged) {
       useProcessZone(app.config.timezone);

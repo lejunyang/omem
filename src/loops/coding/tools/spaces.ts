@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { findSpace, createSpace, listSpaces, setSpaceParent, updateSpace } from "../../../core/spaces.ts";
+import { findSpace, createSpace, listSpaces, repositoryParent, setSpaceParent, updateSpace } from "../../../core/spaces.ts";
 import { HttpError, slugify } from "../../../core/util.ts";
 import { syncDirectorySpace, repoFiles } from "../../../context/sources/import.ts";
 import { def } from "../../../kernel/tools/registry.ts";
@@ -55,6 +55,9 @@ export function registerRepositoryTools() {
         const id = slugify(a.id || a.name || a.repository.split(/[\\/]/).filter(Boolean).pop() || "");
         if (!target && findSpace(ctx.app, id)) throw new HttpError(409, `空间 ${id} 已存在；换一个 id，或用 space 关联到它`);
       }
+      const under = a.parent === undefined ? undefined : a.parent ? space(ctx, a.parent) : null;
+      // Before init or clone, so a refused parent leaves no directory behind.
+      if (under) repositoryParent(ctx.app, under);
       const root = a.create ? initRepository(ctx.app, a.repository) : isAbsolute(a.repository) ? repositoryRoot(a.repository) : await cloneRepository(ctx.app, a.repository);
       const rootOf = (p: string) => { try { return repositoryRoot(p); } catch { return null; } };
       const same = listSpaces(ctx.app).find((s) => !!s.rootPath && rootOf(s.rootPath) === root);
@@ -72,7 +75,6 @@ export function registerRepositoryTools() {
         return relinkSpace(ctx, twin.id, root);
       }
       let s = target ?? same;
-      const under = a.parent === undefined ? undefined : a.parent ? space(ctx, a.parent) : null;
       // Already connected: only where it belongs changes.
       if (s?.rootPath && under !== undefined && rootOf(s.rootPath) === root) {
         const moved = setSpaceParent(ctx.app, s.id, under);
