@@ -229,7 +229,16 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 };
 ```
 
-`fields` 的键是模块段内的相对路径。飞书为 `capture`、`knowledge` 声明“知识”，为 `commands`、`guests`、`invite` 声明“助手”；`appId`、`appSecretEnv`、`ownerOpenId`、`bots` 等现有 owner 字段标 `owner: true`，`defaultSpace`、`commands`、`guests`、`invite` 同时标 `public: true`，保持今天的可见范围。飞书另声明 `secretEnvKeys: ["appSecretEnv"]`。
+`fields` 的键是模块段内的相对路径。飞书逐项声明现有分区和权限：
+
+| 相对路径 | 分区 | owner | 非 owner 可见 |
+| --- | --- | :---: | :---: |
+| `appId`、`appSecretEnv`、`ownerOpenId`、`bots` | 渠道与协作 | 是 | 否 |
+| `capture`、`knowledge` | 知识 | 是 | 否 |
+| `commands`、`guests`、`invite` | 助手 | 是 | 是 |
+| `defaultSpace` | 渠道与协作 | 是 | 是 |
+
+飞书另声明 `secretEnvKeys: ["appSecretEnv"]`。`bots` 整段 owner-only，因此其中的 `ownerOpenId` 和 `userId` 不会单独暴露。
 
 `onModuleSync` 每次按启用集合清掉上轮模块贡献，再把 `fields` 展开成 `<module>.<field>`，重算 `sectionByPath`、`ownerSettings`、`publicOwnerFields` 和 `splitRoots`。关闭模块不会留下旧权限路径。这些元数据不会解析关闭模块的 schema，也不会让模块代码启动；`own-run.ts` 只消费宿主汇总后的敏感变量名。默认的 `OMEM_*` 全局过滤继续保留。
 
@@ -249,7 +258,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 
 当前能直接开工的第一波只有 **L1b-7**。当前 B2b 分支只改规则卡、`loops/rules/listen/` 和对应测试，没有改 `loops/chat/channel-points.ts`、`assistants.ts` 或 L1b-7 的其它文件。其余批次先等表中点名的在途交办合并。C 类批次 **L1b-3**、**L1b-5**、**L1b-10** 使用 Claude Opus。
 
-每件默认要求全开部署行为不变，现有测试不改就过。新测试同时覆盖模块关闭。下面的“只动”是排他归属；同一文件只出现一次。
+每件默认要求全开部署行为不变，现有测试不改就过。新测试同时覆盖模块关闭。下面的“只动”是排他归属；确需分阶段改同一热点的，只能按 3.6 节登记的先后串行。
 
 ### 3.2 渠道外 33 个文件
 
@@ -259,7 +268,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 | **L1b-2 访客、关注缺省和采集落点契约** | 增加 `GuestPolicy.fullAccess`、`WatchChannel.defaultPrefilter`、`CaptureRouting`；未单独设置的关注在每次分诊和批处理读取全局缺省。约 550 行 | `src/kernel/agent/session/sessions.ts`、`src/loops/chat/front-desk.ts`、`src/loops/intake/listen-triage.ts`、`src/kernel/channels/points.ts`、`src/loops/intake/channel-points.ts`、飞书访客和关注 hooks；相关测试 | `capture-space.ts`、飞书采集 hook、助手目录、schema | `front-desk.test.ts`、`lark-guest.test.ts`、`watch-prefilter.test.ts`；新增 `captureRoutingOf` 的登记、查找和无处理者测试，以及全开时修改全局预筛立即影响存量关注、模块关闭回 `true`。`listen-triage.ts` 与 **B6b** 重叠，等 B6b；`kernel/channels/points.ts` 与 B5b 可能重叠 |
 | **L1b-3 主体和历史消息语义（Opus）** | 配置主体落通用身份；代发判断封装成关闭模块也可用的历史语义。约 750 行 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/decision-log.ts`、`notify-outcome.ts`、`owner-notification-knowledge.ts`、新建 `src/kernel/channels/stored-semantics.ts`、飞书新 hook；相关测试 | `kernel/channels/points.ts`、`own-run.ts`、`notifier.ts`、`core/users.ts`、schema | `profiles.test.ts`、`flow-blocker-review.test.ts`、三组 asks 测试；新增模块关闭且配置非默认署名时，旧代发消息仍被排除。等 L1b-5 提供 `rawModuleSection`，新 hook 的登记再等 B13a/B13b 合并 |
 | **L1b-4 采集缺省和引用位置** | 引用处理者封装 `capture.mode`；飞书登记 `CaptureRouting`，采集路由无处理者回个人空间。约 450 行 | `src/kernel/channels/citations.ts`、`src/kernel/identity/capture-space.ts`、飞书 `hooks/kernel.ts` 及采集 hook；相关测试 | `src/kernel/channels/points.ts`、`visibility.ts`、设置、schema | citations 全目录、`archive.test.ts`、连接测试；新增模块关闭不发平台请求、没有路由处理者回个人空间、已有绑定仍优先。依赖 L1b-2 的契约；等 **B13b**，`capture-space.ts` 也与第 3 期身份收尾重叠，排在其后 |
-| **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`、`src/kernel/modules/config.ts`、飞书配置声明；相关测试 | 助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；新增关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
+| **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`（只加 `secretEnvKeys`）、`src/kernel/modules/config.ts`、飞书配置声明；相关测试 | `ModuleConfig.fields`、助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；新增关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
 | **L1b-6 自有机器人语义** | 规则、关注和持续跟进不读主应用 id。约 500 行 | `src/loops/intake/listen-problems.ts`、`src/loops/rules/engine.ts`、`src/loops/situations/chat.ts`、`instances.ts`，以及 B1b 已有的规则上下文接口和飞书 hook；相关测试 | 助手目录、`rules/store.ts`、schema | `listen-problems.test.ts`、规则 channel tests、situations 全目录；新增额外机器人和模块关闭。等 **B1b**；其中 `engine.ts`、`instances.ts` 与 B1b 重叠。**B9b** 不改这两个消费者，但会改 `situations/channel-points.ts`，契约落点合并后再定 |
 | **L1b-7 助手目录和规则机器人校验** | 扩充 `AssistantChannel`，配置 CRUD 留在飞书，归属和额度留在对话环节。约 750 行 | `src/loops/chat/assistants.ts`、`src/loops/rules/store.ts`、`src/app/http/runs.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts`；相关测试 | `app/setup/channels.ts`、设置、身份登录、schema | `assistants.test.ts`、助手 channel-points 测试、`meeting-rules.test.ts`；新增模块关闭目录为空、CRUD 503。现在可开；开工前再用 `git diff --name-only origin/main...refactor/first-look-cards` 复核，若 B2b 后续新增对话 hook 或 `assistants.ts` 改动则改为等 B2b |
 | **L1b-8 网页应用和通知可达性** | 身份接口复用 B15 的字符串 `appLogin`；内核 asks 只产普通网页链接，飞书卡片经 `workLink` 转 AppLink；通知出口不读配置。约 400 行 | `src/kernel/asks/asks.ts`、`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书 hook/renderer；相关测试 | `visibility.ts`、设置、schema | `lark-webapp.test.ts`、asks、plugin services 测试；模块关闭回普通链接、通知保留待发。等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
@@ -307,7 +316,7 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
 
 这批不要再批量修改其它测试、业务文件、设置路由、安装向导、飞书 hooks 或身份逻辑。验收：`Config` 类型没有 `lark`；关闭模块时畸形的 `lark` 原值不解析，保存别的设置后仍原样保留，但旧字段 `lark.mentions` 仍按既有迁移移到顶层 `mentions`；启用模块时由 `moduleConfig` 校验；`channelConfig` 为 0；飞书适配内没有 `app.config.lark` 或 `config.lark`；`pnpm run check` 通过。
 
-设置权限另做回归：非 owner 即使有 `settings.channels.edit`，修改 `lark.ownerOpenId` 仍返回 403；设置视图不出现 `ownerOpenId`、`appSecretEnv`、`bots`，`lark.commands` 仍显示在“助手”。模块关闭再同步后，飞书贡献的分区和权限路径全部移除。
+设置权限另做回归：非 owner 即使有 `settings.channels.edit`，修改 `lark.ownerOpenId`、`lark.capture` 或 `lark.knowledge` 仍返回 403；设置视图不出现 `ownerOpenId`、`appSecretEnv`、`bots`、`capture`、`knowledge`，`lark.commands` 仍显示在“助手”。模块关闭再同步后，飞书贡献的分区和权限路径全部移除。
 
 ### 3.6 热点文件归属
 
@@ -315,6 +324,7 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
 | --- | --- | --- |
 | `src/kernel/channels/contract.ts` | L1b-1 | 等 B5b、S2 对契约的修改合并 |
 | `src/kernel/channels/points.ts` | L1b-2 | 同批补 `CaptureRouting`；L1b-4 只消费并登记实现。等 B5b；历史语义另建 `stored-semantics.ts` |
+| `src/kernel/modules/manifest.ts` | L1b-5、随后 L1d | L1b-5 只加 `secretEnvKeys`；L1d 在此基础上加 `fields`，严格串行 |
 | `src/kernel/modules/config.ts` | L1b-5 | 同批提供 `rawModuleSection`；L1b-3 只调用，不再修改这个热点 |
 | `src/loops/chat/channel-points.ts` | L1b-7 | 当前 B2b 不改该文件，L1b-7 现在可开；开工前按上表命令复核一次 |
 | `src/loops/intake/channel-points.ts` | L1b-2 | 等 B6b；B6b 若已经加同名能力，本批只复用 |
@@ -345,7 +355,7 @@ B12、B2b、B4c、B5b、S2 当前没有和 33 个清单文件完全相同的稳�
 
 6. **`restructure.md` 和 `channels.md` 的数字已失效。** 2.8 节写 43 个渠道外文件，当前守卫基线是 33。原 L1 只列 7 个文件也不成立：这 33 个文件清零后，还有 48 个飞书适配文件和若干“传整个 Config”的间接调用方。推荐评审本稿后再改总设计数字，不在本交办顺手更新旧文档。
 
-7. **原方案把 schema 搬迁估成一件约 600 行。** 只有在 L1b、L1c 先完成后，这个估算才成立。推荐保留最后一批 650 行的纯 schema 迁移；不要把 48 个适配文件塞进最后一批。
+7. **原方案把 schema 搬迁估成一件约 600 行。** 只有在 L1b、L1c 和 L1d-0 先完成后，最后一批才能收在约 800 行。这个估算包含 schema、字段级设置元数据和直接断言配置形状的测试；不要把 48 个适配文件塞进最后一批。
 
 8. **设置页和安装向导不应作为永久例外。** 它们位于组装层，可以知道模块 id，但只能在模块启用时经 `moduleConfig` 读写。`core/users.ts` 也不是例外：核心最终不保留 `larkOpenIdOf` 这种渠道专用名字。
 
