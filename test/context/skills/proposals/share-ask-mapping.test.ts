@@ -10,6 +10,7 @@ import { applyProposal, rejectProposal } from "../../../../src/context/profiles/
 import { savePersonalSkill } from "../../../../src/context/skills/personal-skills.ts";
 import { proposeShare } from "../../../../src/context/skills/skill-share.ts";
 import { proposalDetailLink } from "../../../../src/context/skills/share/review.ts";
+import { findSkill, saveSkill } from "../../../../src/kernel/agent/prompt/specs.ts";
 
 type TestApp = ReturnType<typeof testApp>;
 const apps: TestApp[] = [];
@@ -148,6 +149,41 @@ it("用映射拿到的 ask 和 version 走统一决定接口采纳，结果和�
     } finally { await server.close(); }
   }
   expect(results[0]).toEqual({ records: 1, state: { status: "applied", resolved_by: "lin" }, notices: [{ user_id: "wang" }] });
+  expect(results[1]).toEqual(results[0]);
+});
+
+it("改名分享后团队里出现和个人源同名的技能：映射照旧给凭据，统一决定和旧卡一样能采纳", async () => {
+  const results = [];
+  for (const via of ["mapping", "card"] as const) {
+    const { app, card, tables } = setup();
+    const { server, get, post, mapping } = await serve(app);
+    try {
+      const id = proposeShare(app, "wang", { source: "weekly", name: "weekly-team", to: "project-a" }, null).id!;
+      const ask = card();
+      // While the card waits, the team gains a skill under the source's name; the offered name stays free.
+      saveSkill(app, { name: "weekly", description: "团队周报", body: "团队的周报做法" }, "user");
+      if (via === "mapping") {
+        const before = tables();
+        const mapped = await mapping("lin", ask.id);
+        expect(mapped.statusCode, mapped.body).toBe(200);
+        const { ref, askId, version } = mapped.json();
+        expect(tables()).toEqual(before);
+        const detail = await get("lin", `/api/proposals/${ref.kind}/${ref.id}?ask=${encodeURIComponent(askId)}&version=${encodeURIComponent(version)}`);
+        expect(detail.statusCode, detail.body).toBe(200);
+        expect(detail.json()).toMatchObject({ proposal: { ref: { kind: "skill.share", id }, version }, review: { askId: ask.id } });
+        const decided = await post("lin", `/api/proposals/${ref.kind}/${ref.id}/decide`, { version, askId, action: "adopt", note: "" });
+        expect(decided.statusCode, decided.body).toBe(200);
+      } else {
+        await answerAsk(app, ask.id, { by: "lin", choice: 0 });
+      }
+      results.push({
+        state: one(app.db, "select status,resolved_by from profile_proposals where id=?", id),
+        team: findSkill(app, "weekly-team")?.description,
+        notices: all(app.db, "select user_id from notifications where title like '%被采纳了%'"),
+      });
+    } finally { await server.close(); }
+  }
+  expect(results[0]).toEqual({ state: { status: "applied", resolved_by: "lin" }, team: "整理周报", notices: [{ user_id: "wang" }] });
   expect(results[1]).toEqual(results[0]);
 });
 
