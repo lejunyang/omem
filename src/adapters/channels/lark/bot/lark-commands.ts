@@ -172,7 +172,7 @@ async function aiReply(ctx: RunContext, c: Command, transcript: string, other: {
  */
 async function doubaoAnswer(ctx: RunContext, c: Command, body: string, other: { id: string; name: string } | null, name: string, answer: string) {
   const app = ctx.app;
-  const { sendViaDoubao, recipientOf, doubaoOutcomeLine } = await import("../../../backends/doubao/doubao-send.ts");
+  const { sendViaDoubao, recipientOf, doubaoOutcomeLine } = await import("../messages/doubao-send.ts");
   const { userId } = await commandAccount(ctx, c);
   const d = await sendViaDoubao(app, { body, to: recipientOf(app, other?.id ?? null, name, c.chatId), runId: ctx.run.id, signal: ctx.signal });
   const line = doubaoOutcomeLine(d);
