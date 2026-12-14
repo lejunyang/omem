@@ -85,7 +85,7 @@ export async function handleContextAction(context: CardActionContext): Promise<C
         run(app.db, "update card_interactions set status='done', handled_at=datetime('now'), handled_by=? where id=?", operator, inter.id);
         const [n] = bundledNotifications(app, [notificationId], by);
         if (!n) return { toast: { type: "success", content: r.toast } };
-        const { itemNotificationCard } = await import("../../../../../context/items/item-notification.ts");
+        const { itemNotificationCard } = await import("../../cards/notification-cards.ts");
         return { toast: { type: "success", content: r.toast }, card: rawCard(itemNotificationCard(app, n, [], { said: r.said })) };
       } catch (e) {
         return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };

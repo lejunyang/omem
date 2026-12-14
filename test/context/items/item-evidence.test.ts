@@ -11,7 +11,7 @@ import { deliverDueReminders } from "../../../src/context/items/reminders.ts";
 import { getItem, itemEvents, upsertItem, reminderSourceRefs } from "../../../src/context/items/store.ts";
 import { upsertSource, deleteSource } from "../../../src/context/sources/store.ts";
 import { notificationOrigins } from "../../../src/kernel/channels/common.ts";
-import { itemDigestCard, itemNotificationCard } from "../../../src/context/items/item-notification.ts";
+import { itemDigestCard, itemNotificationCard } from "../../../src/adapters/channels/lark/cards/notification-cards.ts";
 import { getInteraction, recordInteraction, setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { testApp } from "../../helpers.ts";

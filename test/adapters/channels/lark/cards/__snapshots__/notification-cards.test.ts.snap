@@ -1,0 +1,1031 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`事项卡保留选项及已回答时的替换文案 > 已经回答 1`] = `
+{
+  "body": {
+    "elements": [
+      {
+        "background_style": "grey-50",
+        "behaviors": [],
+        "corner_radius": "8px",
+        "elements": [
+          {
+            "content": "**要你定**",
+            "icon": {
+              "color": "orange",
+              "tag": "standard_icon",
+              "token": "warning_filled",
+            },
+            "tag": "markdown",
+          },
+          {
+            "content": "要先核对哪一端？",
+            "tag": "markdown",
+          },
+        ],
+        "has_border": false,
+        "height": "auto",
+        "margin": "4px 0px 0px 0px",
+        "padding": "10px 12px 10px 12px",
+        "tag": "interactive_container",
+        "vertical_spacing": "4px",
+        "width": "fill",
+      },
+      {
+        "content": "接口已经核对。",
+        "tag": "markdown",
+      },
+      {
+        "content": "**助手已经做了**　已经对照导出记录。",
+        "tag": "markdown",
+      },
+      {
+        "alt": {
+          "content": "导出结果",
+          "tag": "plain_text",
+        },
+        "img_key": "img_example",
+        "tag": "img",
+      },
+      {
+        "content": "<font color='grey'>导出结果</font>",
+        "tag": "markdown",
+        "text_size": "notation",
+      },
+      {
+        "content": "[打开链接 →](https://example.com/plan)　　[打开事项 →](https://omem.example.com/#/items/i_example)",
+        "tag": "markdown",
+        "text_size": "notation",
+      },
+      {
+        "content": "<font color='grey'>小王　先看网页</font>",
+        "tag": "markdown",
+        "text_size": "notation",
+      },
+    ],
+  },
+  "config": {
+    "summary": {
+      "content": "要你定：要先核对哪一端？",
+    },
+    "update_multi": true,
+    "width_mode": "default",
+  },
+  "header": {
+    "template": "default",
+    "text_tag_list": [
+      {
+        "color": "neutral",
+        "tag": "text_tag",
+        "text": {
+          "content": "已处理",
+          "tag": "plain_text",
+        },
+      },
+    ],
+    "title": {
+      "content": "项目 A 进展",
+      "tag": "plain_text",
+    },
+  },
+  "schema": "2.0",
+}
+`;
+
+exports[`事项卡保留选项及已回答时的替换文案 > 待回答 1`] = `
+{
+  "body": {
+    "elements": [
+      {
+        "background_style": "grey-50",
+        "behaviors": [],
+        "corner_radius": "8px",
+        "elements": [
+          {
+            "content": "**要你定**",
+            "icon": {
+              "color": "orange",
+              "tag": "standard_icon",
+              "token": "warning_filled",
+            },
+            "tag": "markdown",
+          },
+          {
+            "content": "要先核对哪一端？",
+            "tag": "markdown",
+          },
+        ],
+        "has_border": false,
+        "height": "auto",
+        "margin": "4px 0px 0px 0px",
+        "padding": "10px 12px 10px 12px",
+        "tag": "interactive_container",
+        "vertical_spacing": "4px",
+        "width": "fill",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "item:opt:0",
+                    },
+                  },
+                ],
+                "name": "btn_0",
+                "tag": "button",
+                "text": {
+                  "content": "先看网页",
+                  "tag": "plain_text",
+                },
+                "type": "primary",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "item:opt:1",
+                    },
+                  },
+                ],
+                "name": "btn_1",
+                "tag": "button",
+                "text": {
+                  "content": "先看接口",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+      {
+        "content": "接口已经核对。",
+        "tag": "markdown",
+      },
+      {
+        "content": "**助手已经做了**　已经对照导出记录。",
+        "tag": "markdown",
+      },
+      {
+        "alt": {
+          "content": "导出结果",
+          "tag": "plain_text",
+        },
+        "img_key": "img_example",
+        "tag": "img",
+      },
+      {
+        "content": "<font color='grey'>导出结果</font>",
+        "tag": "markdown",
+        "text_size": "notation",
+      },
+      {
+        "content": "[打开链接 →](https://example.com/plan)　　[打开事项 →](https://omem.example.com/#/items/i_example)",
+        "tag": "markdown",
+        "text_size": "notation",
+      },
+      {
+        "elements": [
+          {
+            "name": "feedback",
+            "options": [
+              {
+                "text": {
+                  "content": "有用",
+                  "tag": "plain_text",
+                },
+                "value": "useful",
+              },
+              {
+                "text": {
+                  "content": "我已经知道了",
+                  "tag": "plain_text",
+                },
+                "value": "known",
+              },
+              {
+                "text": {
+                  "content": "这类不用提醒",
+                  "tag": "plain_text",
+                },
+                "value": "mute",
+              },
+              {
+                "text": {
+                  "content": "结论不对",
+                  "tag": "plain_text",
+                },
+                "value": "wrong",
+              },
+              {
+                "text": {
+                  "content": "这件事办完了",
+                  "tag": "plain_text",
+                },
+                "value": "done",
+              },
+              {
+                "text": {
+                  "content": "不用再跟这件事",
+                  "tag": "plain_text",
+                },
+                "value": "drop",
+              },
+            ],
+            "placeholder": {
+              "content": "这条提醒怎么样",
+              "tag": "plain_text",
+            },
+            "tag": "select_static",
+            "width": "fill",
+          },
+          {
+            "name": "text",
+            "placeholder": {
+              "content": "也可以写你要助手接着做的",
+              "tag": "plain_text",
+            },
+            "tag": "input",
+            "width": "fill",
+          },
+          {
+            "columns": [
+              {
+                "elements": [
+                  {
+                    "form_action_type": "submit",
+                    "name": "submit",
+                    "tag": "button",
+                    "text": {
+                      "content": "提交",
+                      "tag": "plain_text",
+                    },
+                    "type": "primary",
+                  },
+                ],
+                "tag": "column",
+                "width": "auto",
+              },
+            ],
+            "flex_mode": "flow",
+            "margin": "12px 0px 0px 0px",
+            "tag": "column_set",
+          },
+        ],
+        "name": "notice",
+        "tag": "form",
+        "vertical_spacing": "8px",
+      },
+    ],
+  },
+  "config": {
+    "summary": {
+      "content": "要你定：要先核对哪一端？",
+    },
+    "update_multi": true,
+    "width_mode": "default",
+  },
+  "header": {
+    "template": "default",
+    "text_tag_list": [
+      {
+        "color": "orange",
+        "tag": "text_tag",
+        "text": {
+          "content": "要你定",
+          "tag": "plain_text",
+        },
+      },
+    ],
+    "title": {
+      "content": "项目 A 进展",
+      "tag": "plain_text",
+    },
+  },
+  "schema": "2.0",
+}
+`;
+
+exports[`已暂停的长任务保留继续、结束及完整进度按钮 1`] = `
+{
+  "body": {
+    "elements": [
+      {
+        "content": "接口已经核对。",
+        "tag": "markdown",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "long-task:resume:lt_example",
+                    },
+                  },
+                ],
+                "name": "btn_0",
+                "tag": "button",
+                "text": {
+                  "content": "继续",
+                  "tag": "plain_text",
+                },
+                "type": "primary",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "long-task:end:lt_example",
+                    },
+                  },
+                ],
+                "confirm": {
+                  "text": {
+                    "content": "确认结束这件长任务？之前的报告和工作都保留。",
+                    "tag": "plain_text",
+                  },
+                  "title": {
+                    "content": "确认",
+                    "tag": "plain_text",
+                  },
+                },
+                "name": "btn_1",
+                "tag": "button",
+                "text": {
+                  "content": "结束",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "default_url": "https://omem.example.com/#/items/i_example",
+                    "type": "open_url",
+                  },
+                ],
+                "name": "btn_2",
+                "tag": "button",
+                "text": {
+                  "content": "看完整进度",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+    ],
+  },
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+  },
+  "header": {
+    "template": "grey",
+    "title": {
+      "content": "项目 A 进展",
+      "tag": "plain_text",
+    },
+  },
+  "schema": "2.0",
+}
+`;
+
+exports[`日报保留恢复、保留、候选和复盘建议的完整卡面 1`] = `
+{
+  "body": {
+    "elements": [
+      {
+        "content": "接口已经核对。",
+        "tag": "markdown",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "item:reopen:i_closed",
+                    },
+                  },
+                ],
+                "name": "btn_0",
+                "tag": "button",
+                "text": {
+                  "content": "恢复 · 恢复示例事项",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "item:keep:i_soon",
+                    },
+                  },
+                ],
+                "name": "btn_1",
+                "tag": "button",
+                "text": {
+                  "content": "保留 · 保留示例事项",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "item:take:i_candidate",
+                    },
+                  },
+                ],
+                "name": "btn_2",
+                "tag": "button",
+                "text": {
+                  "content": "留下 · 候选示例事项",
+                  "tag": "plain_text",
+                },
+                "type": "primary",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "item:drop:i_candidate",
+                    },
+                  },
+                ],
+                "name": "btn_3",
+                "tag": "button",
+                "text": {
+                  "content": "不要",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "replay:adopt:effect_example",
+                    },
+                  },
+                ],
+                "name": "btn_4",
+                "tag": "button",
+                "text": {
+                  "content": "采纳 · 降为仅检索 example-t…",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "replay:ignore:effect_example",
+                    },
+                  },
+                ],
+                "name": "btn_5",
+                "tag": "button",
+                "text": {
+                  "content": "忽略",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+    ],
+  },
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+  },
+  "header": {
+    "template": "grey",
+    "title": {
+      "content": "事项清点",
+      "tag": "plain_text",
+    },
+  },
+  "schema": "2.0",
+}
+`;
+
+exports[`普通通知保留链接、截图、色彩和顺序 > 带截图 1`] = `
+{
+  "body": {
+    "elements": [
+      {
+        "content": "接口已经核对。",
+        "tag": "markdown",
+      },
+      {
+        "alt": {
+          "content": "导出结果",
+          "tag": "plain_text",
+        },
+        "img_key": "img_example",
+        "tag": "img",
+      },
+      {
+        "content": "<font color='grey'>导出结果</font>",
+        "tag": "markdown",
+        "text_size": "notation",
+      },
+      {
+        "alt": {
+          "content": "",
+          "tag": "plain_text",
+        },
+        "img_key": "img_detail",
+        "tag": "img",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "default_url": "https://example.com/project",
+                    "type": "open_url",
+                  },
+                ],
+                "name": "btn_0",
+                "tag": "button",
+                "text": {
+                  "content": "打开链接",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+    ],
+  },
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+  },
+  "header": {
+    "template": "orange",
+    "title": {
+      "content": "项目 A 进展",
+      "tag": "plain_text",
+    },
+  },
+  "schema": "2.0",
+}
+`;
+
+exports[`普通通知保留链接、截图、色彩和顺序 > 带链接 1`] = `
+{
+  "body": {
+    "elements": [
+      {
+        "content": "接口已经核对。",
+        "tag": "markdown",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "default_url": "https://example.com/project",
+                    "type": "open_url",
+                  },
+                ],
+                "name": "btn_0",
+                "tag": "button",
+                "text": {
+                  "content": "打开链接",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+    ],
+  },
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+  },
+  "header": {
+    "template": "orange",
+    "title": {
+      "content": "项目 A 进展",
+      "tag": "plain_text",
+    },
+  },
+  "schema": "2.0",
+}
+`;
+
+exports[`有人找你保留原消息与助手查到的入口 1`] = `
+{
+  "body": {
+    "elements": [
+      {
+        "content": "接口已经核对。",
+        "tag": "markdown",
+      },
+      {
+        "alt": {
+          "content": "导出结果",
+          "tag": "plain_text",
+        },
+        "img_key": "img_example",
+        "tag": "img",
+      },
+      {
+        "content": "<font color='grey'>导出结果</font>",
+        "tag": "markdown",
+        "text_size": "notation",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "default_url": "https://example.com/message",
+                    "type": "open_url",
+                  },
+                ],
+                "name": "btn_0",
+                "tag": "button",
+                "text": {
+                  "content": "打开原消息",
+                  "tag": "plain_text",
+                },
+                "type": "primary",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "default_url": "https://omem.example.com/#/runs/r_example",
+                    "type": "open_url",
+                  },
+                ],
+                "name": "btn_1",
+                "tag": "button",
+                "text": {
+                  "content": "看助手查到的",
+                  "tag": "plain_text",
+                },
+                "type": "default",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+    ],
+  },
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+  },
+  "header": {
+    "template": "blue",
+    "title": {
+      "content": "小王在项目 A 找你",
+      "tag": "plain_text",
+    },
+  },
+  "schema": "2.0",
+}
+`;
+
+exports[`流程进度保留正文折叠、截图和流程结尾 > 部分展开 1`] = `
+{
+  "body": {
+    "elements": [
+      {
+        "content": "**接口核对**
+
+\`\`\`text
+第一段
+
+第二段
+\`\`\`",
+        "tag": "markdown",
+      },
+      {
+        "border": {
+          "color": "grey",
+          "corner_radius": "5px",
+        },
+        "elements": [
+          {
+            "content": "查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。",
+            "tag": "markdown",
+          },
+        ],
+        "expanded": false,
+        "header": {
+          "icon": {
+            "size": "16px 16px",
+            "tag": "standard_icon",
+            "token": "down-small-ccm_outlined",
+          },
+          "icon_expanded_angle": -180,
+          "icon_position": "right",
+          "title": {
+            "content": "更多情况",
+            "tag": "markdown",
+          },
+        },
+        "tag": "collapsible_panel",
+      },
+      {
+        "alt": {
+          "content": "导出结果",
+          "tag": "plain_text",
+        },
+        "img_key": "img_example",
+        "tag": "img",
+      },
+      {
+        "content": "<font color='grey'>导出结果</font>",
+        "tag": "markdown",
+        "text_size": "notation",
+      },
+      {
+        "content": "**流程**
+1. 核对接口：已完成
+
+**接下来**
+- 核对网页",
+        "tag": "markdown",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "default_url": "https://omem.example.com/#/items/i_example/flow",
+                    "type": "open_url",
+                  },
+                ],
+                "name": "btn_0",
+                "tag": "button",
+                "text": {
+                  "content": "打开流程页",
+                  "tag": "plain_text",
+                },
+                "type": "primary",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+    ],
+  },
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+  },
+  "header": {
+    "template": "blue",
+    "title": {
+      "content": "项目 A 进展",
+      "tag": "plain_text",
+    },
+  },
+  "schema": "2.0",
+}
+`;
+
+exports[`流程进度保留正文折叠、截图和流程结尾 > 首段超长 1`] = `
+{
+  "body": {
+    "elements": [
+      {
+        "content": "**接口核对**
+
+查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出…",
+        "tag": "markdown",
+      },
+      {
+        "border": {
+          "color": "grey",
+          "corner_radius": "5px",
+        },
+        "elements": [
+          {
+            "content": "查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。查了导出记录。",
+            "tag": "markdown",
+          },
+        ],
+        "expanded": false,
+        "header": {
+          "icon": {
+            "size": "16px 16px",
+            "tag": "standard_icon",
+            "token": "down-small-ccm_outlined",
+          },
+          "icon_expanded_angle": -180,
+          "icon_position": "right",
+          "title": {
+            "content": "展开全文",
+            "tag": "markdown",
+          },
+        },
+        "tag": "collapsible_panel",
+      },
+      {
+        "content": "**流程**
+1. 核对接口：已完成
+
+**接下来**
+- 核对网页",
+        "tag": "markdown",
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "default_url": "https://omem.example.com/#/items/i_example/flow",
+                    "type": "open_url",
+                  },
+                ],
+                "name": "btn_0",
+                "tag": "button",
+                "text": {
+                  "content": "打开流程页",
+                  "tag": "plain_text",
+                },
+                "type": "primary",
+              },
+            ],
+            "tag": "column",
+            "width": "auto",
+          },
+        ],
+        "flex_mode": "flow",
+        "tag": "column_set",
+      },
+    ],
+  },
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+  },
+  "header": {
+    "template": "blue",
+    "title": {
+      "content": "项目 A 进展",
+      "tag": "plain_text",
+    },
+  },
+  "schema": "2.0",
+}
+`;
