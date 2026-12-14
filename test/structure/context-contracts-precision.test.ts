@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  HOST_GRANTED_TOOLS, NOT_KNOWLEDGE_TOOLS, checkExclusions, collectContracts, summary, whereMatches, type Consumer, type Input, type Kind,
+  HOST_GRANTED_TOOLS, NOT_KNOWLEDGE_TOOLS, checkExclusions, collectContracts, repositoryInput, summary, whereMatches, type Consumer, type Input, type Kind,
 } from "../../scripts/restructure/context-contracts.ts";
 import type { ContextDeclaration } from "../../src/kernel/modules/context-types.ts";
 import { clearContextRegistryForTests, registerContext, validateContextRegistry } from "../../src/kernel/modules/context-registry.ts";
@@ -179,4 +179,18 @@ describe("知识工具判定", () => {
     expect(() => checkExclusions(Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`t${i}`, "示例"])))).toThrow(/超过 30 项/);
     expect(() => checkExclusions(NOT_KNOWLEDGE_TOOLS)).not.toThrow();
   });
+});
+
+describe("真实仓库的声明", () => {
+  it("没有种类把 kv 列进存储；消费者的 files 都是模块目录里真实存在的源文件，同一文件只归一个消费者", async () => {
+    const data = await repositoryInput();
+    for (const k of data.kinds) expect([...k.storage.tables ?? [], ...(k.storage.subsetOf ?? []).flatMap(s => s.tables)], k.id).not.toContain("kv");
+    const files = new Set(data.sources.map(s => s.file)), owners = new Map<string, string>();
+    for (const { directory, declaration } of data.consumers) for (const file of declaration.files ?? []) {
+      const path = `${directory}/${file}`;
+      expect(files.has(path), `${declaration.id}：${path}`).toBe(true);
+      expect(owners.get(path), path).toBeUndefined();
+      owners.set(path, declaration.id);
+    }
+  }, 120_000);
 });
