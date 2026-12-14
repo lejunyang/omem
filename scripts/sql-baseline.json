@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 705,
+      "count": 706,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -207,6 +207,7 @@
         "src/context/sources/links/duplicates.ts": 4,
         "src/context/sources/links/reach.ts": 1,
         "src/context/sources/profile-coverage.ts": 1,
+        "src/context/sources/shared/access.ts": 1,
         "src/context/sources/store.ts": 5,
         "src/context/sources/tools/resolve.ts": 2,
         "src/context/sources/work.ts": 1,
@@ -403,7 +404,7 @@
       }
     },
     "json_extract": {
-      "count": 719,
+      "count": 721,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -503,6 +504,7 @@
         "src/context/sources/links/duplicates.ts": 1,
         "src/context/sources/profiles.ts": 1,
         "src/context/sources/quality/levels.ts": 1,
+        "src/context/sources/shared/access.ts": 1,
         "src/context/sources/store.ts": 1,
         "src/context/sources/work.ts": 3,
         "src/context/wiki/coverage.ts": 2,
@@ -579,7 +581,7 @@
         "src/kernel/identity/run-subjects.ts": 1,
         "src/kernel/identity/shares.ts": 1,
         "src/kernel/identity/space-repos.ts": 1,
-        "src/kernel/identity/visibility.ts": 2,
+        "src/kernel/identity/visibility.ts": 3,
         "src/kernel/modules/plugins/services/notifier.ts": 3,
         "src/kernel/modules/plugins/telemetry/telemetry-context.ts": 1,
         "src/kernel/modules/plugins/telemetry/telemetry-runs.ts": 1,
@@ -1725,7 +1727,7 @@
       }
     },
     "partial-index": {
-      "count": 83,
+      "count": 84,
       "files": {
         "src/core/db.ts": 1,
         "src/kernel/db/file-refs.ts": 1,
@@ -1737,6 +1739,7 @@
         "src/kernel/db/migrations/0191-0200.ts": 6,
         "src/kernel/db/migrations/0202-0221.ts": 11,
         "src/kernel/db/migrations/0223-0279.ts": 12,
+        "src/kernel/db/migrations/0283.ts": 1,
         "src/kernel/modules/plugins/hooks/hook-schema.ts": 1,
         "src/loops/situations/schema.ts": 1
       }
