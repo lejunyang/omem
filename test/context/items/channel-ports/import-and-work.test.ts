@@ -1,13 +1,16 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { testApp, testHome } from "../../../helpers.ts";
+import { callTool } from "../../../../src/agents/tools.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
+import { registerProcessHooks } from "../../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
+import { manifestSchema } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { storeConnection } from "../../../../src/kernel/identity/vault.ts";
 import { scopesFor } from "../../../../src/kernel/identity/features.ts";
 import { importUrl, isLarkImportUrl } from "../../../../src/context/sources/import.ts";
-import { getSource, upsertSource } from "../../../../src/context/sources/store.ts";
+import { findSourceByUri, getSource, sourceText, upsertSource } from "../../../../src/context/sources/store.ts";
 import { sourceRoute } from "../../../../src/context/sources/intake/archive.ts";
 import { peopleDue, workFacts } from "../../../../src/context/work/work-state-job.ts";
 import { larkActor, setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
@@ -86,6 +89,34 @@ it("关闭飞书后，文档地址回 400，普通网页仍走网页导入", asy
   const imported = await importUrl(app, "personal", "https://example.com/project", { user: "owner" });
   expect(getSource(app, imported.id)).toMatchObject({ kind: "web", title: "项目 A" });
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("关闭飞书后，匹配该地址的插件解析器仍能导入文档", async () => {
+  const app = setup(["lark"]);
+  const url = doc("Export");
+  const undo: (() => void)[] = [];
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("<p>导出正文</p>", {
+    headers: { "content-type": "text/html" },
+  }));
+  const plugin = manifestSchema.parse({ id: "sample", name: "示例导入", permissions: { sourceParser: true } });
+  try {
+    registerProcessHooks(plugin, undo).sourceParser({
+      id: "document", label: "示例文档", match: { urlPatterns: [`${origin}/docx/*`] },
+      async parse(_ctx, { bytes }) {
+        return { title: "项目 A 文档", text: `解析结果：${new TextDecoder().decode(bytes)}` };
+      },
+    });
+    app.config.documents.parserOrder = ["sample:document"];
+
+    const result = await callTool({ app, userId: "owner", spaceId: "personal", spaces: null, actor: "agent", runId: null, tools: null }, "import_url", { url });
+    expect(result).toMatchObject({ isError: false, text: expect.stringContaining("已保存材料") });
+    expect(fetch).toHaveBeenCalledWith(url, expect.anything());
+    const source = findSourceByUri(app, "personal", url)!;
+    expect(source).toMatchObject({ kind: "web", title: "项目 A 文档", meta: { parser: { id: "sample:document" } } });
+    expect(sourceText(app, source.id)).toBe("解析结果：<p>导出正文</p>");
+  } finally {
+    for (const stop of undo) stop();
+  }
 });
 
 it("近况的文档链接和人物卡正文等同原解析，关模块后正文为空", () => {

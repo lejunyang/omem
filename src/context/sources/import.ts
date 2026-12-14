@@ -346,17 +346,15 @@ export const isLarkImportUrl = (url: string) => sourceImporters().some((importer
 /** Import a web page or channel document, including any linked documents the importer reads. */
 export async function importUrl(app: App, spaceId: string, url: string, opts: { depth?: number; archive?: boolean; user: string; skip?: (url: string) => Promise<string | null> }): Promise<SourceImportResult> {
   const importer = sourceImporters().find((entry) => entry.match(url));
-  if (!importer) {
-    // A document link needs the module's authenticated reader. A plain fetch can return a sign-in page.
-    const disabled = registeredExtensions("sourceImporters").find(({ handler }) => handler.match(url));
-    if (disabled) throw new HttpError(400, `这个地址需要启用 ${disabled.module} 模块`);
-  }
   const parsers = fileParsers(app, spaceId, opts.user);
   const order = app.config.documents.parserOrder ?? [];
   const name = basename(new URL(url).pathname);
   const parser = pickParser(parsers.list, order, name, !!importer || builtinFile(name), undefined, url);
-  if (importer && !parser) {
-    return importer.import(app, spaceId, url, { userId: opts.user, depth: opts.depth, archive: opts.archive, skip: opts.skip });
+  if (!parser) {
+    if (importer) return importer.import(app, spaceId, url, { userId: opts.user, depth: opts.depth, archive: opts.archive, skip: opts.skip });
+    // A document link needs the module's authenticated reader. A plain fetch can return a sign-in page.
+    const disabled = registeredExtensions("sourceImporters").find(({ handler }) => handler.match(url));
+    if (disabled) throw new HttpError(400, `这个地址需要启用 ${disabled.module} 模块`);
   }
   const res = await fetch(url, { headers: { "user-agent": "omem/0.2 (+personal knowledge capture)" }, signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new HttpError(502, `抓取失败：HTTP ${res.status}`);
