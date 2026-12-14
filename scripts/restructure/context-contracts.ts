@@ -158,7 +158,21 @@ const GUEST_ROLES = ["guest", "gatekeeper"];
  * 被判成知识工具、其实不读写任何知识的工具。每项写一句原因；不超过 30 项，不许整组兜底。
  * 判定只看工具 handler 静态能走到的读写；这里列的是走到了知识表、但只为取数校验或附带记录的。
  */
-export const NOT_KNOWLEDGE_TOOLS: Readonly<Record<string, string>> = {};
+export const NOT_KNOWLEDGE_TOOLS: Readonly<Record<string, string>> = {
+  add_users: "只读本轮消息的提问人和会话渠道，判断谁能加人（lark/tools/administration.ts 122、134）",
+  dispatch_work: "只查会话渠道和触发消息 id，把结果发回原处（app/tools/delegation.ts 150、155）",
+  run_agent: "同 dispatch_work：只查会话渠道和触发消息 id 做回投（app/tools/delegation.ts 150、155）",
+  lark_react: "按消息 id 查它所在的群再加表情（lark/tools/delivery.ts 45）",
+  request_command_approval: "按回复的消息 id 查群，审批卡发回原处（lark/tools/delivery.ts 45）",
+  retry_code_progress: "只查会话渠道重发编码进度卡（lark/cards/lark-code-progress.ts 261）",
+  pass_to_turn: "只看消息上前台已接手的标记（chat/front-desk.ts 212）",
+  propose_mock_change: "沿会话父链找提议归属的会话（mocks/proposals.ts 97）",
+  say: "读本会话里还没答的提问消息，决定回到哪一条（chat/say.ts 44）",
+  start_separate: "查话题会话、给移走的消息打标记，是会话本身的投递（lark/bot/lark-bots.ts 201、chat/front-separate.ts 53）",
+  lark_doc_fetch: "只按本轮消息查提问人做授权（lark/tools/documents.ts 283）；另读材料（不可关）",
+  lark_doc_update: "只按本轮消息查提问人做授权（lark/tools/documents.ts 283）；另读审批待决（不可关）",
+  lark_invite: "只查会话设置决定拉人方式（lark/tools/invites.ts 48）；另读拉人审批的待决（不可关）",
+};
 export function checkExclusions(table: Readonly<Record<string, string>>): void {
   const entries = Object.entries(table);
   if (entries.length > 30) throw new Error(`排除表 ${entries.length} 项，超过 30 项`);
@@ -454,11 +468,33 @@ function analyze(input: Input): Inventory {
     }
     return result;
   };
-  // 宿主的取数（身份、空间、运行、渠道）不穿：它们读知识表由分层基线管着。
-  const hostCode = (node: ts.Node) => !(fileOf(node).startsWith("src/kernel/") && !providerOf(fileOf(node)));
+  /**
+   * 工具 handler 能走到的读写。内核里没有种类声明的目录（身份、空间、运行、渠道）不进：它们读知识表由分层基线管着。
+   * 和封装一样不传递：进了某个提供方目录就只算它本目录的种类，不再从那里走出去。
+   */
+  const toolReach = (start: ts.Node): Access[] => {
+    const seen = new Map<ts.Node, Set<string>>(), result: Access[] = [];
+    const queue: [ts.Node, string][] = [[start, providerOf(fileOf(start)) ?? ""]];
+    while (queue.length) {
+      const [node, scope] = queue.pop()!;
+      if (seen.get(node)?.has(scope)) continue;
+      seen.set(node, new Set([...(seen.get(node) ?? []), scope]));
+      const own = scope ? providers.get(scope)! : undefined;
+      for (const access of effects.get(node) ?? []) {
+        const kinds = own ? access.kinds.filter(kind => own.has(kind)) : access.kinds;
+        if (kinds.length) result.push({ ...access, kinds });
+      }
+      for (const to of edges.get(node) ?? []) {
+        const file = fileOf(to), target = providerOf(file) ?? "";
+        if (file.startsWith("src/kernel/") && !target) continue;
+        if (!scope || target === scope) queue.push([to, scope || target]);
+      }
+    }
+    return result;
+  };
   const declaredTools = new Set(input.kinds.flatMap(k => [...(k.read.tools ?? []), ...k.write.tools]));
   const knowledge = new Set(declaredTools), coreOnlyTools: string[] = [], excludedTools: string[] = [];
-  const toolAccesses = new Map([...toolNodes].map(([name, node]) => [name, reachable(node, hostCode)]));
+  const toolAccesses = new Map([...toolNodes].map(([name, node]) => [name, toolReach(node)]));
   for (const [name, list] of toolAccesses) {
     if (!list.length || declaredTools.has(name)) continue;
     if (Object.hasOwn(excluded, name)) excludedTools.push(name);
