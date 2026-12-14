@@ -8,11 +8,9 @@ import type { Decision } from "../identity/decisions.ts";
  * named in `members.librarySpace`. Its readers are every active member, kept by `grantLibraryReaders`;
  * the kinds store and search there as in any space. Skills keep their own `_skills` library.
  *
- * Kept off `core/users.ts` on purpose: it calls in here when an account is made, and this file must load
+ * Kept off `core/users.ts` on purpose: it calls in here when an account is made or becomes active, and this file must load
  * on its own without that cycle.
  */
-
-const watched = new WeakSet<App>();
 
 function unusable(app: App, spaceId: string): string | null {
   const space = one<{ kind: string }>(app.db, "select kind from spaces where id=?", spaceId);
@@ -54,7 +52,8 @@ export function checkLibrarySpace(app: App, spaceId: string) {
 /**
  * Make active members readers of the library space: all of them, or the one given. A member already
  * in the space keeps their role. Disabled and pending accounts are left as they are: `activeUser`
- * keeps them out, and they get the grant when they become active again. Returns how many were added.
+ * keeps them out, and `updateUser` grants it when they become active again (approved, or enabled),
+ * whichever entry did it. Returns how many were added.
  */
 export function grantLibraryReaders(app: App, userId?: string): number {
   const target = libraryTarget(app);
@@ -65,9 +64,3 @@ export function grantLibraryReaders(app: App, userId?: string): number {
   return Number(added.changes);
 }
 
-/** A member enabled again or approved (`member-access`) reads the library space. Once per app. */
-export function watchLibraryReaders(app: App) {
-  if (watched.has(app)) return;
-  watched.add(app);
-  app.events.on("member-access", (userId: string) => { grantLibraryReaders(app, userId); });
-}
