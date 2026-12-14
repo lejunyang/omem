@@ -16,6 +16,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false },
     ],
     writes: [{ kind: "chats", required: false }],
+    files: ["listen/first-look.ts"],
   },
   // engine.ts / actions.ts：条件与延时动作；动态 Agent 的工具范围由实际档案另行限定，jobs.ts 可写回规则的目标会话。
   {
@@ -35,6 +36,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "asks", required: false },
       { kind: "chats", required: false },
     ],
+    files: ["actions.ts", "context.ts", "engine.ts", "omem-events.ts"],
   },
   // script.ts：执行输入与审批；脚本记录和规则定义不是新增知识种类。
   {
@@ -43,6 +45,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: ["rule-script"],
     reads: [{ kind: "sources", required: false }, { kind: "chats", required: false }, { kind: "asks", required: false }],
     writes: [{ kind: "asks", required: false }],
+    files: ["script.ts"],
   },
   // probes/probes.ts：探查材料，结果存预查运行。
   {
@@ -55,5 +58,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "items", required: false }, { kind: "lines", required: false }, { kind: "work", required: false },
     ],
     writes: [],
+    files: ["probes/probes.ts"],
   },
 ];

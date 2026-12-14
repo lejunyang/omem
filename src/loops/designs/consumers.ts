@@ -16,6 +16,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false }, { kind: "agents", required: false },
     ],
     writes: [{ kind: "asks", required: false }, { kind: "flows", required: false }, { kind: "chats", required: false }],
+    files: ["assess.ts", "designer.ts", "work.ts"],
   },
   // store.ts / tools/objects.ts：方案出处和工作/事项关联，不把方案版本当页面。
   {
@@ -27,5 +28,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "requirements", required: false },
     ],
     writes: [{ kind: "items", required: false }, { kind: "flows", required: false }, { kind: "asks", required: false }],
+    files: ["http.ts", "store.ts", "tools/objects.ts", "tools/read.ts"],
   },
 ];

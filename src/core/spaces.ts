@@ -83,6 +83,7 @@ export function createSpace(
   const kind = input.kind ?? (input.rootPath ? "repo" : "topic");
   const rootPath = input.rootPath ? resolve(input.rootPath) : null;
   if (rootPath && !existsSync(rootPath)) throw new HttpError(400, `目录不存在：${rootPath}`);
+  if (input.parentId) checkSpaceParent(app, { id, name: input.name, kind, rootPath }, input.parentId);
   const at = now();
   run(
     app.db,
@@ -212,6 +213,26 @@ export function spaceFamily(app: App, id: string): string[] {
 export const businessOf = (app: App, id: string) => findSpace(app, id)?.parentId ?? id;
 
 /**
+ * The business space a repository may go under. Entry points that clone or init a repository call
+ * it before touching the disk; createSpace and setSpaceParent call it (via checkSpaceParent) before
+ * writing anything.
+ */
+export function repositoryParent(app: App, parent: string): Space {
+  const p = getSpace(app, parent);
+  if (p.kind === "repo" || p.kind === "worktree" || p.parentId) throw new HttpError(400, `${p.name} 不是业务空间，仓库只能挂到业务空间下`);
+  // Every active member reads the library space, and with it any repository under it.
+  if (p.id === app.config.members.librarySpace) throw new HttpError(400, `${p.name} 是全库对应的共享空间，全体成员都能读，仓库不能挂到它下面；要挂先在设置里把全库换成别的空间`);
+  return p;
+}
+
+/** Whether `child` (an existing space, or one about to be created) may go under `parent`. */
+function checkSpaceParent(app: App, child: Pick<Space, "id" | "name" | "kind" | "rootPath">, parent: string): Space {
+  if (!child.rootPath || child.kind !== "repo") throw new HttpError(400, `${child.name} 不是代码仓库，不能挂到业务空间下`);
+  if (parent === child.id) throw new HttpError(400, "不能挂到自己下面");
+  return repositoryParent(app, parent);
+}
+
+/**
  * Put a repository under a business space (`parent`), or take it out (null). Only a space with a
  * repository directory goes under one, never under another repository; the relation the two had is
  * dropped, the parent stands in for it.
@@ -219,10 +240,7 @@ export const businessOf = (app: App, id: string) => findSpace(app, id)?.parentId
 export function setSpaceParent(app: App, id: string, parent: string | null) {
   const s = getSpace(app, id);
   if (parent) {
-    const p = getSpace(app, parent);
-    if (!s.rootPath || s.kind !== "repo") throw new HttpError(400, `${s.name} 不是代码仓库，不能挂到业务空间下`);
-    if (p.id === s.id) throw new HttpError(400, "不能挂到自己下面");
-    if (p.kind === "repo" || p.kind === "worktree" || p.parentId) throw new HttpError(400, `${p.name} 不是业务空间，仓库只能挂到业务空间下`);
+    const p = checkSpaceParent(app, s, parent);
     const [x, y] = pair(s.id, p.id);
     run(app.db, "delete from space_relations where space_a = ? and space_b = ?", x, y);
   }

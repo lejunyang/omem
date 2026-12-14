@@ -6103,6 +6103,17 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 配套包 | `pnpm --filter omem-figma-plugin run test`，`pnpm --filter omem-chrome run check` 和 `pnpm --filter omem-chrome run test:e2e` | Figma 命中构建、执行器和任务通道三份测试。扩展能收起再恢复标签页、保留分组，撤销不重复打开 |
 | 全量验收 | `pnpm run check` | 类型检查、测试、主站和插件构建通过。Linux 上按 CI 安装沙箱依赖，飞书调用继续用假客户端 |
 
+### 全库落点和学习、洞察的开关（重构第 4、6 期，2026-12-15）
+
+| 场景 | 预期 | 怎么验 |
+| --- | --- | --- |
+| 没指定全库 | 记忆、Wiki、口径、材料提到全库返回 409，提示管理员先指定 | `test/kernel/proposals/library/library-target.test.ts` |
+| 指定全库 | 只有 `settings.manage` 能改 `members.librarySpace`；个人空间、交办工作区、挂着仓库的空间被拒；保存后活跃成员成为读者，待批准和停用的不补，批准或恢复时补上 | 同上、`library-readers.test.ts` |
+| 全库下挂仓库 | 经网页、命令行、编码工具把仓库挂到全库空间下都被拒，不留半建成的空间和目录 | 同上 |
+| 候选技能给决定人看 | 提交后详情里有描述、正文、附件，是提议人确认的那一版；之后改过只显示“需提议人重新确认” | `test/context/skills/proposals/hint-preview.test.ts` |
+| 旧技能分享卡 | 映射接口只对卡上名单里、现在有决定权的人返回引用和版本；已答、过期、被替换的卡和改过的个人技能返回 409 | `test/context/skills/proposals/share-ask-mapping.test.ts` |
+| 关掉学习、洞察 | `modules.disabled` 含 `learn` 或 `insights`：接口、定时（“学到了什么”）、远程命令不在，数据保留，再开恢复 | `test/loops/learn/module-learn-off.test.ts`、`test/loops/insights/module-insights-off.test.ts` |
+
 ### 内置模块的开关（重构第 1 期，2026-12-12）
 
 | 场景 | 预期 | 怎么验 |

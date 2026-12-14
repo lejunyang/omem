@@ -1,0 +1,7 @@
+import { all, run } from "../../core/db.ts";
+export function inspect(db: unknown) {
+  all(db, "select * from pages where slug = ?", "people/demo");
+  run(db, "update pages set title = ? where s.slug like 'people/%'", "demo");
+  all(db, "select * from pages where slug = ?", "guides/demo");
+  all(db, "select * from pages where kind in ('page', 'person')");
+}

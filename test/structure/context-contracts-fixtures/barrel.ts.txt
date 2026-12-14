@@ -1,0 +1,4 @@
+import { notesOf } from "./notes/storage.ts";
+export { recentNotes, type Note } from "./notes/storage.ts";
+export * from "./notes/more.ts";
+export { notesOf as allNotes };

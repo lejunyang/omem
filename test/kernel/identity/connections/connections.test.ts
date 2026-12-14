@@ -761,7 +761,7 @@ describe("connections", async () => {
   });
 
   it("lets a colleague who is not a user grant their own Feishu from a link only they can complete", async () => {
-    const { grantLink, guestUserId } = await import("../../../../src/kernel/identity/connections/grants.ts");
+    const { grantLink, guestUserId } = await import("../../../../src/adapters/channels/lark/identity/grants.ts");
     // The fake Feishu says the authorizing person is ou_ann: a link made for someone else is refused.
     const other = new URL(grantLink(app, { openId: "ou_someone", name: "小周" }));
     expect(other.origin).toBe("http://omem.test");

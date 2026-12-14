@@ -16,6 +16,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "flows", required: false },
     ],
     writes: [{ kind: "items", required: true }, { kind: "lines", required: false }, { kind: "flows", required: false }],
+    files: ["commits.ts"],
   },
   // follow/index.ts + itemRoleTools：排除 settle_items/list_items，note_item_change 交变化。
   {
@@ -27,9 +28,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "items", required: true }, { kind: "lines", required: false },
       { kind: "people", required: false }, { kind: "work", required: false }, { kind: "skills", required: false },
-      { kind: "cases", required: false },
+      { kind: "cases", required: false }, { kind: "flows", required: false },
     ],
-    writes: [{ kind: "items", required: true }, { kind: "sources", required: false }],
+    writes: [{ kind: "items", required: true }, { kind: "sources", required: false }, { kind: "lines", required: false }],
+    files: ["follow/evidence.ts", "follow/findings.ts", "follow/index.ts", "follow/places.ts", "follow/sources.ts"],
   },
   // reconcile.ts：只读工具加 submit_flow_reconcile；原角色的 stage_report/stage_reopen 被过滤。
   {
@@ -44,6 +46,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "skills", required: false }, { kind: "cases", required: false },
     ],
     writes: [{ kind: "flows", required: true }],
+    files: ["reconcile.ts"],
   },
   // review.ts：coach 禁记忆、档案、经验和回复写；save_flow 保留。
   {
@@ -57,7 +60,8 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "flows", required: true }, { kind: "skills", required: false }, { kind: "agents", required: false },
       { kind: "people", required: false }, { kind: "work", required: false }, { kind: "cases", required: false },
     ],
-    writes: [{ kind: "flows", required: true }],
+    writes: [{ kind: "flows", required: true }, { kind: "asks", required: false }],
+    files: ["review.ts"],
   },
   // blocker-review.ts：阻塞与新事实输入，宿主记信号并可能补事项变化。
   {
@@ -69,6 +73,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "asks", required: false }, { kind: "sources", required: false }, { kind: "chats", required: false },
     ],
     writes: [{ kind: "flows", required: false }, { kind: "items", required: false }],
+    files: ["blocker-facts.ts", "blocker-review.ts"],
   },
   // takeover.ts：只读调查后宿主应用承接结果，确认的步骤经 addMessage 写入执行会话。
   {
@@ -83,6 +88,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "flows", required: false }, { kind: "skills", required: false },
     ],
     writes: [{ kind: "items", required: false }, { kind: "flows", required: false }, { kind: "asks", required: false }, { kind: "chats", required: false }],
+    files: ["takeover.ts"],
   },
   // engine.ts：动态角色/档案的额外读写仍由对应消费者声明，stage_report 为阶段交结果。
   {
@@ -105,6 +111,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: ["flow-runner"],
     reads: [{ kind: "items", required: true }, { kind: "flows", required: true }, { kind: "skills", required: false }],
     writes: [{ kind: "items", required: false }, { kind: "flows", required: true }, { kind: "asks", required: false }],
+    files: ["plugins/runner.ts"],
   },
   // engine.ts / store.ts：启动、关联与 changeStage。
   {
@@ -116,5 +123,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "flows", required: true }, { kind: "skills", required: false },
     ],
     writes: [{ kind: "flows", required: true }, { kind: "items", required: false }, { kind: "asks", required: false }],
+    files: [
+      "engine.ts", "engine/actions.ts", "engine/advance.ts", "engine/execution.ts", "engine/questions.ts", "engine/retry.ts",
+      "engine/state.ts", "engine/view.ts", "gates.ts", "objects.ts", "plugins/gates.ts", "plugins/objects.ts", "signals.ts",
+      "store.ts",
+    ],
   },
 ];

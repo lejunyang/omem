@@ -4,7 +4,7 @@ import { HttpError, now } from "../../../core/util.ts";
 import { getItem } from "../../../context/items/store.ts";
 import type { FlowStage } from "../definitions.ts";
 import { revokeGate } from "../gates.ts";
-import { cancelTrials, isTrials, isFixes, cancelFixReruns } from "./studies.ts";
+import { drivenStage, stageDriver } from "../ports/ledger-ports.ts";
 import { asksBeforeStart, humanStage } from "../people.ts";
 import { changeStage, markProgress, getStage, itemFlow, ownerWait, type FlowActor, type ItemFlow, type StageRow, type StageControl } from "../store.ts";
 import { stopCodeWork } from "../../coding/code-steer.ts";
@@ -16,8 +16,7 @@ import { stopStageRun } from "./execution.ts";
 
 export async function pauseDownstream(app: App, f: ItemFlow, d: FlowStage, s: StageRow, up: string, reason: string, refs: string[], by: FlowActor) {
   s = dropUpstream(app, s, "上游重开了");
-  if (isTrials(d)) await cancelTrials(app, f.itemId);
-  if (isFixes(d)) await cancelFixReruns(app, f.itemId);
+  await stageDriver(d)?.cancel(app, f.itemId);
   if (s.control.runId) await stopStageRun(app, s.itemId, s.control.runId);
   // A delegation is stopped where it stands, never discarded: its workspace and branch stay for the redo.
   let kept = "";
@@ -37,7 +36,7 @@ export async function pauseDownstream(app: App, f: ItemFlow, d: FlowStage, s: St
 }
 
 export function scheduleStageRetry(app: App, f: ItemFlow, d: FlowStage, s: StageRow, at: string, action: string, refs: string[], by: FlowActor) {
-  if (!canResumeStage(d, s) || isTrials(d) || isFixes(d)) throw new HttpError(409, "这一段不能自动重试");
+  if (!canResumeStage(d, s) || drivenStage(d)) throw new HttpError(409, "这一段不能自动重试");
   const current = new Date();
   const { waitUntil, retry } = externalRetry(s, at, action, current);
   const note = waitUntil ? s.note : `自动重试 ${retry.attempts} 次仍未恢复。最后一次：${s.note}`;
@@ -51,7 +50,7 @@ export function scheduleStageRetry(app: App, f: ItemFlow, d: FlowStage, s: Stage
 }
 
 export async function resumeBlockedNow(app: App, f: ItemFlow, d: FlowStage, s: StageRow, action: string, refs: string[], by: FlowActor, retry?: StageControl["externalRetry"]) {
-  if (s.state !== "blocked" || !canResumeStage(d, s) || isTrials(d) || isFixes(d)) throw new HttpError(409, "这一段不能交回助手自动处理");
+  if (s.state !== "blocked" || !canResumeStage(d, s) || drivenStage(d)) throw new HttpError(409, "这一段不能交回助手自动处理");
   if (stageRunActive(app, s) && by.actor !== "owner") throw new HttpError(409, "阶段自己的运行还在处理");
   const feedback = [action, `上次做到或卡在：${s.note}`, s.waitingOn && s.waitingOn !== "owner" ? `等：${s.waitingOn}` : "", refs.length ? `已有依据：${refs.join("、")}` : ""].filter(Boolean).join("\n\n");
   await reopenNow(app, f.itemId, s.id, action, refs, by, feedback, { retry });
@@ -69,8 +68,7 @@ export async function reopenNow(app: App, itemId: string, stageId: string, reaso
   const f = itemFlow(app, itemId);
   if (!f) throw new HttpError(409, "事项没有流程");
   const stage = definition(f, stageId);
-  if (isFixes(stage)) await cancelFixReruns(app, itemId);
-  if (isTrials(stage)) await cancelTrials(app, itemId);
+  await stageDriver(stage)?.cancel(app, itemId);
   const s = dropUpstream(app, getStage(app, itemId, stageId), "这一段自己重开了");
   const rework = by.actor !== "owner" && refs.length > 0 && !humanStage(stage) && (asksBeforeStart(stage) || s.state === "done" || !!one(app.db, `select 1 from item_stage_log
     where item_id=? and stage_id=? and at>=? and (to_state='done' or event in ('gate-agree','gate-agree-note','limit-agree')) limit 1`, itemId, stageId, f.startedAt));

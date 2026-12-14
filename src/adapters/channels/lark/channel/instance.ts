@@ -4,7 +4,7 @@ import { identitiesOf } from "../../../../core/users.ts";
 import { threadMessages } from "../../../../kernel/agent/session/threads.ts";
 import { LARK_SUGGESTION_FALLBACK_MS } from "../../../../kernel/asks/asks.ts";
 import type { ChannelInstance, ChatAddress, SendMeta, SentRef } from "../../../../kernel/channels/contract.ts";
-import { withBot } from "../bot-context.ts";
+import { currentBot, withBot } from "../bot-context.ts";
 import type { BotRef } from "../bot/lark-bots.ts";
 import { markLarkSent, ownerReactionsSeen, type SentPurpose } from "../cards/lark-feedback.ts";
 import { releaseDeferredAsks, type larkAskParts } from "../cards/lark-asks.ts";
@@ -24,18 +24,28 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
   const ownerUserId = extra?.userId ?? "owner";
   const externalId = (userId: string) => userId === ownerUserId ? larkOwnerOpenId(app, bot)
     : identitiesOf(app, userId).find(i => i.channel === id && i.kind === "alias" && (!i.app_id || i.app_id === (extra?.appId ?? app.config.lark.appId)))?.external_id;
+  // `asCaller` on the main instance names no bot: sendLark posts as the bot in the async context.
+  const botFor = (meta: SendMeta) => meta.asCaller && bot === "main" ? undefined : bot;
   const target = (to: ChatAddress, meta: SendMeta = {}): Target => {
+    const own = { bot: botFor(meta), runId: meta.runId, conversationId: meta.conversationId, purpose: meta.purpose as SentPurpose | undefined,
+      ...(meta.dedupeKey ? { uuid: meta.dedupeKey } : {}) };
+    // A reply to the message itself: no chat id, so the message places it, its @names and a recalled one's fallback.
+    if (to.underMessage && to.replyTo) return { replyTo: to.replyTo, inThread: to.underMessage.inThread !== false, ...own };
     const replyTo = to.replyTo ?? (to.topicId ? one<{ message_id: string }>(app.db,
       "select message_id from lark_messages where chat_id=? and thread_id=? order by create_ms desc limit 1", to.chatId, to.topicId)?.message_id : undefined);
     if (to.topicId && !replyTo) throw new Error("飞书话题需要一条可回复的消息");
     return { ...(to.chatId.startsWith("ou_") ? { userId: to.chatId } : { chatId: to.chatId }),
-      ...(replyTo ? { replyTo, inThread: !!to.topicId } : {}), bot,
-      runId: meta.runId, conversationId: meta.conversationId, purpose: meta.purpose as SentPurpose | undefined };
+      ...(replyTo ? { replyTo, inThread: !!to.topicId } : {}), ...own };
   };
-  const refOf = (to: ChatAddress, sent: { messageId: string; chatId?: string; threadId?: string }): SentRef => ({
-    channel: id, chatId: sent.chatId ?? to.chatId, messageId: sent.messageId,
+  const refOf = (to: ChatAddress, sent: { messageId: string; chatId?: string; threadId?: string }, channel = id): SentRef => ({
+    channel, chatId: sent.chatId ?? to.chatId, messageId: sent.messageId,
     ...(sent.threadId || to.topicId ? { topicId: sent.threadId ?? to.topicId } : {}),
   });
+  const send = async (to: ChatAddress, markdown: string, meta: SendMeta) => {
+    // Posted as the caller's bot: the ref names that bot's channel.
+    const speaker = botFor(meta) ?? currentBot();
+    return refOf(to, await sendLark(target(to, meta), meta.plain ? { text: markdown } : { markdown }), speaker === "main" ? "lark" : `lark:${speaker}`);
+  };
   return {
     id, provider: "lark", label: extra?.id ?? "飞书", maxLength: 18000,
     caps: { edit: true, topics: true, files: { image: true, file: true }, reactions: { send: true, read: true }, readState: true, members: true },
@@ -52,7 +62,8 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       view: (view) => parts.view(app, view),
       notice: parts.notice,
     } satisfies Pick<ChannelInstance, "asks" | "view" | "notice"> : {}),
-    send: (to, markdown, meta) => withBot(bot, async () => refOf(to, await sendLark(target(to, meta), meta.plain ? { text: markdown } : { markdown }))),
+    // asCaller keeps the caller's bot context: lookups while posting (who an @name is) stay as the caller made them.
+    send: (to, markdown, meta) => meta.asCaller ? send(to, markdown, meta) : withBot(bot, () => send(to, markdown, meta)),
     direct: (userId) => {
       const person = externalId(userId);
       if (!person) return null;

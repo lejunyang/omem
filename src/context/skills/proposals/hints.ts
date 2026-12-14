@@ -4,6 +4,7 @@ import { personalSpaceId } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
 import type { ProposalKind } from "../../../kernel/proposals/types.ts";
+import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { findPersonalSkill, mayOwnSkills, personalSkillVersion, readPersonalSkillFile } from "../personal-skills.ts";
 import { applyShare } from "../share/apply.ts";
 import { checkShare } from "../share/review.ts";
@@ -60,9 +61,20 @@ export const skillHintProposalKind: ProposalKind = {
       }));
     }
   },
-  async preview(_app, p) {
-    const { name } = changeSchema.parse(p.change);
-    return [{ label: "候选技能", before: null, after: name }];
+  // Once submitted, whoever decides reads the version the owner confirmed, never a later private edit.
+  async preview(app, p) {
+    const { name, sourceVersion } = changeSchema.parse(p.change);
+    const named = [{ label: "候选技能", before: null, after: name }];
+    if (p.state === "draft" || p.to?.level !== "space" || p.from.level !== "personal") return named;
+    const skill = findPersonalSkill(app, p.from.userId, name);
+    if (skill?.status !== "active" || skill.shadowed || personalSkillVersion(app, skill) !== sourceVersion)
+      return [...named, { label: "提示", before: null, after: "内容已变化，需提议人重新确认" }];
+    const team = findSkill(app, name);
+    return [
+      { label: "描述", before: team?.description ?? null, after: skill.description },
+      { label: "技能正文", before: team?.body ?? null, after: skill.body },
+      ...skill.files.map(path => ({ label: path, before: null, after: readPersonalSkillFile(app, skill.userId, name, path) })),
+    ];
   },
   async adopt(app, p, caller) {
     if (p.from.level !== "personal" || p.to?.level !== "space")

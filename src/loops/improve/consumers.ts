@@ -18,7 +18,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
     ],
     writes: [
       { kind: "memory", required: false }, { kind: "agents", required: false }, { kind: "skills", required: false },
-      { kind: "flows", required: false }, { kind: "cases", required: false }, { kind: "repo-lessons", required: false },
+      { kind: "flows", required: false }, { kind: "cases", required: false }, { kind: "repo-lessons", required: false }, { kind: "asks", required: false },
     ],
   },
   // outcome-review.ts / wiki/distill.ts afterSweep：保存回复结果，并将已更正的记忆、页面送回复核。
@@ -30,9 +30,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "sources", required: false }, { kind: "chats", required: true }, { kind: "pages", required: false },
       { kind: "definitions", required: false }, { kind: "memory", required: false }, { kind: "requirements", required: false },
       { kind: "search", required: false }, { kind: "skills", required: false }, { kind: "cases", required: false },
-      { kind: "people", required: false }, { kind: "work", required: false },
+      { kind: "people", required: false }, { kind: "work", required: false }, { kind: "flows", required: false }, { kind: "items", required: false },
     ],
     writes: [{ kind: "cases", required: true }, { kind: "memory", required: false }, { kind: "pages", required: false }],
+    files: ["outcome-review.ts"],
   },
   // replay.ts judgeCall：无工具、输入冻结证据，评分写运行/回放记录。
   {
@@ -57,6 +58,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "work", required: false },
     ],
     writes: [],
+    files: ["evals/scoring.ts"],
   },
   // replay.ts applyEffects：调整记忆、事项和材料；关页的作用是排巡检而非直接改页。
   {
@@ -69,6 +71,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
     ],
     writes: [{ kind: "memory", required: false }, { kind: "items", required: false }, { kind: "sources", required: false }],
+    files: ["replay-skills.ts", "replay.ts"],
   },
   // replay/arms.ts：独立冻结视图，只读；某 arm 所需种类按该 arm 的变量再判。
   {
@@ -82,6 +85,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "skills", required: false }, { kind: "agents", required: false },
     ],
     writes: [],
+    files: ["replay/arms.ts"],
   },
   // evals/run.ts：评测数据和运行结果不另造知识种类。
   {
@@ -94,6 +98,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "cases", required: false }, { kind: "people", required: false }, { kind: "work", required: false },
     ],
     writes: [],
+    files: ["evals/run.ts"],
   },
   // evals/run.ts：按冻结上下文运行回答，生产知识只读。
   {
@@ -119,6 +124,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "work", required: false },
     ],
     writes: [{ kind: "cases", required: false }],
+    files: ["evals/cases.ts"],
   },
   // prompt/ai-policy-proposal.ts：propose_ai_policy 起确认卡；AI 配置本身不另起知识种类。
   {
@@ -141,5 +147,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "chats", required: false }, { kind: "asks", required: false }, { kind: "sources", required: false },
       { kind: "skills", required: false }, { kind: "agents", required: false }, { kind: "cases", required: false },
     ],
+    files: ["behavior-changes.ts"],
   },
 ];

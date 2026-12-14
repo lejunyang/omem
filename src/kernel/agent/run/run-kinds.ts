@@ -1,5 +1,5 @@
 export const runKinds = [
-  "commit-claim", "item-follow", "item-takeover", "flow-reconcile", "flow-blocker-check", "flow-review", "study-trial", "peer-work", "peer-trial", "flow-stage", "flow-runner", "archive",
+  "commit-claim", "item-follow", "item-takeover", "flow-reconcile", "flow-blocker-check", "flow-review", "study-trial", "peer-work", "flow-stage", "flow-runner", "archive",
   "archive-rule-draft", "ai-policy-draft", "ask", "front", "pair-scout", "pair-check", "pair-watch", "pair-second", "pair-followup", "agent", "agent-followup", "thread-summary", "ingest",
   "wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-migrate", "heartbeat",
   "dream", "code", "review", "sync", "brief",

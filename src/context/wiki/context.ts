@@ -8,7 +8,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
       tables: ["pages", "page_links", "page_cites", "page_writes", "page_aliases"],
       files: ["library/<空间>/wiki/*.md"],
     },
-    read: { tools: ["search", "list_pages", "read_page"], search: true, injections: [] },
+    read: { tools: ["search", "list_pages", "read_page", "collect_eval_case", "answer_wiki_question", "generate_wiki", "submit_plan", "nominate_distill", "pair_note"], search: true, injections: [] },
     write: { tools: ["write_page", "correct_page", "move_page", "confirm_page"], check: "checkPageWrite", review: "submit_page_check" },
     origin: { refs: ["[[slug]]", "src:<id>#Lx-Ly"], reader: "pageAsOf" },
     version: ["git"],

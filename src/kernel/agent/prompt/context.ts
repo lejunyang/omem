@@ -11,7 +11,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     files: ["library/_agents/*.md", "library/_roles/*.md", "library/_roles/.base/*.md", "library/_roles/*.overlay.yaml"],
   },
   read: {
-    tools: ["list_agents", "read_change"],
+    tools: ["list_agents", "read_change", "save_rule", "set_chat_watch"],
     search: false,
     injections: [{
       id: "agents.index", slots: ["environment"], inputs: { environment: "AgentsIndexEnvironmentInput" }, order: 40,
@@ -19,7 +19,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
       condition: { tools: [["run_agent", "ask_agent"]], predicate: "agents.index" },
     }],
   },
-  write: { tools: ["save_agent", "save_skill", "propose_profile_change", "revise_proposal"], check: "agentSpecSchema / parseRoleText" },
+  write: { tools: ["save_agent", "save_skill", "propose_profile_change", "revise_proposal", "save_rule", "set_chat_watch"], check: "agentSpecSchema / parseRoleText" },
   origin: { refs: ["Git 历史", "profile_proposals.run_id"], reader: "agentSpecHistory / roleHistory" },
   version: ["git"],
   maintenance: ["profile-review", "role-merge"],

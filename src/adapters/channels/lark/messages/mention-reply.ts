@@ -451,7 +451,7 @@ async function sendMentionReply(app: App, runId: string, text: string, by: "auto
  * about directly; the error carries `told` so callers do not tell them twice.
  */
 async function doubaoReply(app: App, runId: string, m: MentionInfo, text: string, by: "auto" | "owner"): Promise<Replied & { note: string }> {
-  const { sendViaDoubao, recipientOf, doubaoOutcomeLine } = await import("../../../backends/doubao/doubao-send.ts");
+  const { sendViaDoubao, recipientOf, doubaoOutcomeLine } = await import("./doubao-send.ts");
   const body = `${text}\n\n${app.config.lark.commands.signature}`.trim();
   const d = await sendViaDoubao(app, { body, to: recipientOf(app, m.senderId, m.senderName, m.chatId), runId });
   const line = doubaoOutcomeLine(d);

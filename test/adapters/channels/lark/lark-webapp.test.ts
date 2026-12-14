@@ -52,7 +52,7 @@ describe("the Feishu web app", async () => {
 
   it("a requestAccess code signs in with the Feishu identity; the session says which app to ask", async () => {
     const base = multi.app.baseUrl!;
-    expect((await (await fetch(`${base}/api/auth/session`)).json()).larkApp).toBe("cli_test");
+    expect((await (await fetch(`${base}/api/auth/session`)).json()).appLogin.lark).toBe("cli_test");
     const bad = await post(base, "nope");
     expect(bad.status).toBeGreaterThanOrEqual(400);
     const r = await post(base, "a_wang");
@@ -74,6 +74,6 @@ describe("the Feishu web app", async () => {
     expect(await ok.json()).toMatchObject({ ok: true, userId: "owner" });
     single.app.config.lark.webApp = false;
     expect((await post(base, "a_owner")).status).toBe(403);
-    expect((await (await fetch(`${base}/api/auth/session`)).json()).larkApp).toBeNull();
+    expect((await (await fetch(`${base}/api/auth/session`)).json()).appLogin).toEqual({});
   });
 });

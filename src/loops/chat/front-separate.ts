@@ -1,10 +1,11 @@
 import type { App } from "../../core/app.ts";
-import { withinChannel } from "../../kernel/channels/points.ts";
+import type { ChatAddress } from "../../kernel/channels/contract.ts";
+import { unreachableChannel } from "../../kernel/channels/points.ts";
+import { channelOf, deliverTo } from "../../kernel/channels/registry.ts";
 import { run } from "../../core/db.ts";
 import { turnSpaceFor } from "../../core/users.ts";
 import { truncate, webLink } from "../../core/util.ts";
-import { chatContext } from "../../adapters/channels/lark/bot/lark-bots.ts";
-import { openLarkTopic, sendLark } from "../../adapters/channels/lark/messages/lark-send.ts";
+import { chatWatch } from "./channel-points.ts";
 import { carried, frontInput, openingSeparate } from "./front-desk.ts";
 import { deliverToThread, queueTurn, replyAddress } from "../../kernel/agent/session/inbox.ts";
 import { getRun, setRunOutput, stopRequested, type Run } from "../../kernel/agent/run/runs.ts";
@@ -21,7 +22,9 @@ export async function startSeparate(app: App, front: Run, rawTitle: string) {
   if (lark && (!chatId || !address.larkReplyTo)) return "找不到飞书原消息，不能从这里开话题。";
   openingSeparate.add(front.id);
   try {
-    const opened = lark ? await withinChannel(thread.channel, async () => {
+    // Through the conversation's own instance, as the bot it belongs to; not connected throws the channel's own error.
+    const opened = lark ? await (async () => {
+      const at: ChatAddress = { channel: thread.channel, chatId, kind: thread.settings.group ? "group" : "p2p" };
       let anchor = address.larkReplyTo!;
       if (oldTopic || address.larkInThread) {
         const sender = messages[0].meta.larkSenderId;
@@ -29,17 +32,22 @@ export async function startSeparate(app: App, front: Run, rawTitle: string) {
         const mention = typeof sender === "string" && /^ou_[\w-]+$/.test(sender) ? `<at user_id="${sender}"></at> ` : "";
         // The text of the request is a quotation, never a mention or other Feishu markup.
         const plain = (s: string) => s.replace(/[<>]/g, c => c === "<" ? "＜" : "＞");
-        const root = await sendLark({ chatId, uuid: `front-root-${front.id}`, purpose: "progress" }, { text: `${mention}${plain(title)}\n\n${plain(quote).split("\n").map(line => `> ${line}`).join("\n")}` });
+        const root = await deliverTo(app, at, `${mention}${plain(title)}\n\n${plain(quote).split("\n").map(line => `> ${line}`).join("\n")}`,
+          { plain: true, dedupeKey: `front-root-${front.id}`, purpose: "progress" });
+        if (!root) throw unreachableChannel(thread.channel);
         anchor = root.messageId;
       }
-      return { ...await openLarkTopic(anchor, title.replace(/[<>]/g, "")), anchor };
-    }) : undefined;
+      const inst = channelOf(app, thread.channel);
+      if (!inst?.openTopic) throw unreachableChannel(thread.channel);
+      const topic = await inst.openTopic({ channel: thread.channel, chatId, messageId: anchor }, title.replace(/[<>]/g, ""));
+      return { topicId: topic.topicId!, messageId: topic.replyTo!, anchor };
+    })() : undefined;
     if (stopRequested(front.id)) return "这次前台轮已停止。";
     const next = createThread(app, { userId, spaceId: turnSpaceFor(app, userId, thread.spaceId), title,
       channel: opened ? thread.channel : thread.channel === "cli" ? "cli" : "web",
       key: opened ? `${chatId}#${opened.topicId}` : null,
       settings: { links: [thread.id], separatedFrom: thread.id, ...(opened ? { lastMessageId: opened.messageId, lastTopicId: opened.topicId, group: thread.settings.group } : {}) } });
-    const context = opened && thread.settings.group ? chatContext(app, chatId, opened.topicId) : "";
+    const context = opened && thread.settings.group ? chatWatch("lark")?.chatContext?.(app, chatId, opened.topicId) ?? "" : "";
     const copied = messages.map(m => {
       const meta = { ...m.meta, separatedFrom: { conversationId: thread.id, messageId: m.id } };
       if (opened && context) Object.assign(meta, { context, contextLabel: "群里" });
