@@ -1,7 +1,7 @@
 import type { Db } from "../../../core/db.ts";
 import { all, exec, stmt, withinTx } from "../../../core/db.ts";
 import { pgTextsearchDdl, pgTextsearchTables } from "./postgres-pg-textsearch-schema.ts";
-import { postgresTextOwners, postgresTextRead, postgresTextMatches, postgresOrQuery } from "./postgres-text-read.ts";
+import { postgresTextOwners, postgresTextRead, postgresTextEmpty, postgresTextMatches, postgresOrQuery } from "./postgres-text-read.ts";
 import type { TextIndexBackend, TextKind, TextRecord, TextOwner, TextQuery, TextMatch, TextData } from "../text-index.ts";
 
 /** Enabled for auto only after the public slow-query comparison has passed. */
@@ -34,7 +34,7 @@ export class PostgresPgTextsearchIndex implements TextIndexBackend {
     return postgresTextOwners(this.db, pgTextsearchTables[kind], kind, after, limit, mapped);
   }
   query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] {
-    if (!args.terms.length || args.spaces?.length === 0) return [];
+    if (postgresTextEmpty(kind, args)) return [];
     const { sql, params } = this.queryPlan(kind, args);
     return withinTx(this.db, () => {
       // The extension's text @@ operator rechecks with the connection's text configuration.

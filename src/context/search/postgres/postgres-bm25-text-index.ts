@@ -1,7 +1,7 @@
 import type { Db } from "../../../core/db.ts";
 import { bm25Ddl, bm25Tables, bm25Shard, bm25Term } from "./postgres-bm25-schema.ts";
 import { all, one, run, exec, withinTx } from "../../../core/db.ts";
-import { postgresTextOwners, postgresTextRead, postgresTextMatches } from "./postgres-text-read.ts";
+import { postgresTextOwners, postgresTextRead, postgresTextEmpty, postgresTextMatches } from "./postgres-text-read.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "../text-index.ts";
 
 /** Pure SQL BM25; each shard commits postings and statistics in the same transaction. */
@@ -66,7 +66,7 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
     return postgresTextOwners(this.db, bm25Tables[kind], kind, after, limit, mapped);
   }
   query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] {
-    if (!args.terms.length || args.spaces?.length === 0) return [];
+    if (postgresTextEmpty(kind, args)) return [];
     const { columns, join, filter, params, weights } = postgresTextRead(kind, args);
     const t = bm25Tables[kind];
     const terms = [...new Set(args.terms.map(bm25Term))];
