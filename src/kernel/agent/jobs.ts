@@ -1,5 +1,5 @@
-import { knowledgeReadHandlers, withinChannel } from "../channels/points.ts";
-import { channelOf } from "../channels/registry.ts";
+import { batchScreenHandlers, guestPolicyHandlers, knowledgeReadHandlers, runBubbleHandlers, withinChannel } from "../channels/points.ts";
+import { channelList, channelOf } from "../channels/registry.ts";
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { can } from "../identity/permissions.ts";
 // Side-effect imports and the registrations below keep their startup order.
@@ -164,8 +164,11 @@ async function answerTurn(ctx: RunContext) {
   }
   // A watched group's batch: the decision model screens it first (channels/lark-watch.ts prefilterBatch).
   if (msgs.every((m) => typeof m.meta.speaker === "string")) {
-    const { prefilterBatch } = await import("../../adapters/channels/lark/messages/lark-watch.ts");
-    const skipped = await prefilterBatch(ctx.app, input.conversationId, msgs, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) });
+    let skipped: string | null = null;
+    for (const handler of batchScreenHandlers()) {
+      skipped = await handler?.screen(ctx.app, input.conversationId, msgs, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) }) ?? null;
+      if (skipped) break;
+    }
     if (skipped) {
       ctx.event("status", { text: `预筛：这一批不用看（${skipped}）` });
       // Kept in the conversation, so the next batch's handler knows these were seen.
@@ -493,7 +496,7 @@ async function runAgentTask(ctx: RunContext) {
     // A wake-up's process bubble is held until now: drop it when there is nothing to say, else
     // show it before the reply below.
     const quiet = !!quietReason(ctx.app, ctx.run.id);
-    await (await import("../../adapters/channels/lark/cards/lark-cot.ts")).endCot(ctx.app, ctx.run.id, { ok: true, quiet });
+    for (const handler of runBubbleHandlers()) await handler?.end(ctx.app, ctx.run.id, { ok: true, quiet });
     if (quiet) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   }
   if (silent || meeting || getRun(ctx.app, ctx.run.id).output.ruleFailure) {
@@ -561,7 +564,16 @@ registerHandler("ai-policy-draft", async ctx => (await import("./prompt/ai-polic
 registerHandler("archive-rule-draft", draftArchiveRule);
 registerHandler("ingest", ctx => runIngest(ctx, {
   handedToMentions, replyLine,
-  guests: () => import("../../adapters/channels/lark/bot/lark-guest.ts"),
+  guests: async () => ({
+    ownerInChatKnown: async (app, chatId) => {
+      for (const handler of guestPolicyHandlers()) {
+        if (!handler.ownerInChat) continue;
+        const known = await handler.ownerInChat(app, chatId);
+        if (known !== null) return known;
+      }
+      return null;
+    },
+  }),
   findings: () => import("../../loops/flows/follow/findings.ts"),
   places: () => import("../../loops/flows/follow/places.ts"),
 }));
@@ -578,7 +590,7 @@ registerHandler("wiki-organize", organizeWiki);
 registerHandler("sync", syncSpace);
 registerHandler("heartbeat", ctx => heartbeat(ctx, {
   offerDeadlineChecks, queueDeadlineCheck, expireTemporaryRules, labelReplies,
-  deferredAsks: () => import("../../adapters/channels/lark/cards/lark-asks.ts"),
+  deferredAsks: channelList,
 }));
 registerHandler("dream", dream);
 registerHandler("brief", ctx => brief(ctx, (app, since) => knowledgeReadHandlers().map(h => h?.readsSince(app, since) ?? "").filter(Boolean).join("；")));
