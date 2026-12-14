@@ -69,12 +69,12 @@
 | --- | --- | --- |
 | 模块和实例是否可用 | `moduleEnabled`、`channelOf` | A 类直接复用；不要再把 `enabled` 当运行时连接状态 |
 | 私聊可达、主人外部 id | `reach`、`ChannelInstance.direct`、`ChannelInstance.owner` | 活跃实例直接复用；历史数据和模块关闭语义另见契约草案 |
-| 已读、表情、群信息 | `ChannelInstance.readState`、`reactionsBy`、`chat` | 当前 B13a 已决定通知读取另用小扩展点；其它消费者可直接复用 |
-| 引用位置 | `citationPositions` | B13b 让飞书处理者连同 `capture.mode` 一起判断 |
+| 已读、表情、群信息 | `ChannelInstance.readState`、`reactionsBy`、`chat` | L1b 暂按 B13a 会提供通知读取小扩展点规划；合并后复核实际接口 |
+| 引用位置 | `citationPositions` | L1b 暂按 B13b 会让飞书处理者连同 `capture.mode` 判断来规划；合并后复核 |
 | 访客空间和问答策略 | `GuestPolicy` | 缺 `fullAccess`，需要一个只返回布尔值的方法 |
 | 助手应用 | `AssistantChannel` | 已有校验、存密钥、启动和扫码注册；缺目录读取、配置保存和可用状态 |
 | 关注 | `WatchChannel` | 已有群和采集能力；缺关注全局预筛缺省 |
-| 规则 | `RuleContextChannel` | B1b 正在补 `chatBots` 和自有机器人判断，完成后复用 |
+| 规则 | `RuleContextChannel` | L1b 暂按 B1b 会补 `chatBots` 或等价的自有机器人判断来规划；合并后复核 |
 | 持续跟进 | `SituationChats` | 只有读群；机器人身份复用实例或规则上下文，不再加飞书字段 |
 | 网页应用登录 | `LoginProvider` | B15 正在补通用 `appLogin`，复用它，不新建飞书内核接口 |
 
@@ -297,5 +297,7 @@ B12、B2b、B4c、B5b、S2 当前没有和 33 个清单文件完全相同的稳�
 8. **设置页和安装向导不应作为永久例外。** 它们位于组装层，可以知道模块 id，但只能在模块启用时经 `moduleConfig` 读写。`core/users.ts` 也不是例外：核心最终不保留 `larkOpenIdOf` 这种渠道专用名字。
 
 9. **`lark.mentions` 是原值保留的临时例外。** `core/config.ts` 的 `moveOldSettings` 已把它迁到顶层 `mentions`，L1d 保留这条兼容逻辑。因此“关闭模块时原样保留”不包含这个旧字段；过完兼容窗口后再单独删除迁移。
+
+10. **在途交办的接口形状还没确认。** 当前分支查不到 B13a 的通知读取扩展点、B13b 的引用读取判断和 B1b 的 `chatBots`。L1b-4、L1b-6、L1b-8 开工前要对合并提交运行 `git diff --name-only` 并读实际接口；能力没有按本文假设提供时，相应批次顺延，先改契约和热点归属再编码。
 
 第 5 期可以保留的例外只有两类：飞书适配内部经 `larkConfig` 读取本模块配置；组装层按模块 id 决定是否显示设置和向导。两类都不允许再出现 `app.config.lark`，也不计入渠道外业务读取。
