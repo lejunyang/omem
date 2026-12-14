@@ -20,7 +20,6 @@ import { vectorIndex } from "../../context/search/vectors/vectors.ts";
 import { searchLatency } from "../../context/search/trace.ts";
 import { readProcessStats } from "../../context/search/read-process.ts";
 import { spawnerStats } from "../runs/spawner.ts";
-import { insights, insightFilters } from "../../loops/insights/insights.ts";
 import { toolLatencyCached } from "./tool-latency.ts";
 import { tail, sh, restartSoon } from "./maintenance.ts";
 import { askDeployReset, rewrittenUpstream, runUpgrade, type Rewritten } from "./deploy-reset.ts";
@@ -145,11 +144,6 @@ export const peerCommands: Record<string, Command> = {
     description: "决策场景的门槛和结果统计（不含材料正文）",
     schema: z.object({ days: z.number().int().min(1).max(90).default(30) }).strict(),
     run: async (app, args) => (await import("../asks/decision-log.ts")).decisionReport(app, args),
-  },
-  insights: {
-    description: "数据页的统计：用了多少、用在哪、质量、交付、知识和时间（只读；不含消息正文）",
-    schema: insightFilters.strict(),
-    run: (app, args) => insights(app, "owner", args),
   },
   quality: {
     description: "每晚抽检：各类运行的统计、加严名单、待检页数和最近 20 条结果（不含问题正文）",
