@@ -44,6 +44,8 @@ export const http = {
       "POST /api/lark/user-permissions": "owner",
       "GET /api/lark/bot-check": { cap: "settings.channels.view", at: "global" },
       "POST /api/lark/bot-check/:ref/scan": "self",
+      "GET /api/lark/doc-capture": "self",
+      "PUT /api/lark/doc-capture": "self",
     },
     legacy: [
       "GET /api/sources/:id/messages",
@@ -62,6 +64,7 @@ export const http = {
       await registerLarkKnowledgeRoutes(server, app, OWNER);
       await registerLarkWatchRoutes(server, app, OWNER);
       await registerRuleOptionsRoutes(server, app, OWNER);
+      await registerLarkDocCaptureRoutes(server, app);
     },
   },
 } satisfies Partial<ModuleManifest>;
@@ -112,6 +115,21 @@ export async function registerLarkFolderRoutes(server: FastifyInstance, app: App
     const b = q(z.object({ space: z.string() }), req.body);
     getSpace(app, b.space);
     return (await import("../docs/lark-docs.ts")).refreshInBackground(app, { space: b.space, metadataOnly: true });
+  });
+}
+
+// Which Feishu documents omem leaves out when it keeps them on its own (docs/lark-doc-filter.ts); everyone their own.
+export async function registerLarkDocCaptureRoutes(server: FastifyInstance, app: App) {
+  const { z } = await import("zod");
+  const { q, who } = await import("../../../../kernel/http/request.ts");
+  const { audit } = await import("../../../../kernel/identity/permissions.ts");
+  const { docCaptureOf, setDocCapture } = await import("../docs/lark-doc-filter.ts");
+  server.get("/api/lark/doc-capture", async (req) => ({ capture: docCaptureOf(app, who(req)) }));
+  server.put("/api/lark/doc-capture", async (req) => {
+    const patch = q(z.object({ on: z.boolean().optional(), skipLibrary: z.boolean().optional(), teamHoming: z.boolean().optional(), teamHomingByAccess: z.boolean().optional(), add: z.string().max(500).optional(), remove: z.string().max(100).optional() }), req.body);
+    const capture = await setDocCapture(app, who(req), patch);
+    audit(app, who(req), "connection.doc-capture", who(req), { ...patch });
+    return { capture };
   });
 }
 
