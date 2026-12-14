@@ -507,8 +507,6 @@ export async function answerAsk(app: App, id: string, input: AnswerInput): Promi
   const context = JSON.parse(row.context ?? "{}") as Record<string, unknown>;
   if (context.codeQuestionWorkId && input.by !== "code-assistant" && input.by !== "code-owner")
     throw new HttpError(403, "这个提问交给了发起编码交办的助手");
-  if (context.larkApprover && (input.by !== before.userId || input.by !== context.larkApprover))
-    throw new HttpError(403, "只有这次使用飞书身份的成员能批准");
   const off = disabledAskModule(before.handler);
   if (off && (before.status === "pending" || before.lapsedAs === "模块已关闭")) {
     lapseAsk(app, id, `模块 ${off} 已关闭`, "模块已关闭");
