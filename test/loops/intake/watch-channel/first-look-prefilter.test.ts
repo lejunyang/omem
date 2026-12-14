@@ -111,9 +111,7 @@ it.each([
   const fast = fastModel();
   const { execute } = await queuedLook(batch);
   disableLark();
-  const output = await execute();
-  expect(output).toMatchObject({ outcome: "quiet" });
-  expect(output).not.toHaveProperty("stages.prefilter");
+  expect(await execute()).toMatchObject({ outcome: "quiet", stages: { prefilter: "看过，要看" } });
   expect(model).not.toHaveBeenCalled();
   expect(fast).toHaveBeenCalledOnce();
 });
