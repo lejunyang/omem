@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { all, one, openDb, run } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { markRevoked } from "../../../../src/context/sources/shared/entries.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
@@ -77,5 +78,41 @@ describe.skipIf(sqliteOnly("设备拉取使用 SQLite 快照"))("材料条目真
       expect(all(local.db, "select * from source_access")).toEqual([]);
       expect(all(local.db, "select * from asks")).toEqual([]);
     } finally { cleanupFetched(old.dbDir); cleanupFetched(fetched.dbDir); local.db.close(); remote.db.close(); }
+  });
+
+  it("创建时间相同时按条目 id 收敛，重复拉取沿用已记录的映射", () => {
+    const { local, remote } = pair();
+    const input = { spaceId: "personal", kind: "doc" as const, uri: "note.md", title: "计划", text: "正文" };
+    const mine = upsertSource(local, input), theirs = upsertSource(remote, input);
+    entry(local, "entry-b", mine.id, -20_000);
+    entry(remote, "entry-a", theirs.id, -20_000);
+    const created = new Date(Date.now() - 20_000).toISOString();
+    for (const app of [local, remote]) run(app.db, "update source_entries set created_at=?", created);
+    const fetched = snapshot(remote);
+    try {
+      mergeLibrary(local, fetched);
+      expect(all(local.db, "select id from source_entries where revoked_at is null")).toEqual([{ id: "entry-a" }]);
+      expect(one(local.db, "select local_key from pull_aliases where table_name='source_entries' and remote_key='entry-b'")).toEqual({ local_key: "entry-a" });
+    } finally { cleanupFetched(fetched.dbDir); local.db.close(); remote.db.close(); }
+  });
+
+  it("不同目标空间保留各自条目，手写撤销理由不会成为引用映射", () => {
+    const { local, remote } = pair();
+    const input = { spaceId: "personal", kind: "doc" as const, uri: "note.md", title: "计划", text: "正文" };
+    const mine = upsertSource(local, input), theirs = upsertSource(remote, input);
+    createSpace(remote, { id: "shop-b", name: "示例项目 B", kind: "project" });
+    entry(local, "entry-local", mine.id, -20_000);
+    entry(remote, "entry-remote", theirs.id, -10_000, "shop-b");
+    entry(remote, "entry-revoked", theirs.id, -30_000);
+    markRevoked(remote, "entry-revoked", "owner", "拉取合并：并到条目 entry-revoked");
+    writePage(remote, "shop-b", "notes", { meta: { title: "材料笔记" }, body: "[依据](src:entry-remote) [撤销](src:entry-revoked)" });
+    const fetched = snapshot(remote);
+    try {
+      mergeLibrary(local, fetched);
+      expect(all(local.db, "select id,space_id,source_id from source_entries where revoked_at is null order by id"))
+        .toEqual([{ id: "entry-local", space_id: "shop", source_id: mine.id }, { id: "entry-remote", space_id: "shop-b", source_id: mine.id }]);
+      expect(readFileSync(join(local.libraryDir, "shop-b", "wiki", "notes.md"), "utf8")).toContain("[依据](src:entry-remote) [撤销](src:entry-revoked)");
+      expect(all(local.db, "select * from pull_aliases where table_name='source_entries'")).toEqual([]);
+    } finally { cleanupFetched(fetched.dbDir); local.db.close(); remote.db.close(); }
   });
 });
