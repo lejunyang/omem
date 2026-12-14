@@ -242,7 +242,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 | **L1b-7 助手目录和规则机器人校验** | 扩充 `AssistantChannel`，配置 CRUD 留在飞书，归属和额度留在对话环节。约 750 行 | `src/loops/chat/assistants.ts`、`src/loops/rules/store.ts`、`src/app/http/runs.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts`；相关测试 | `app/setup/channels.ts`、设置、身份登录、schema | `assistants.test.ts`、助手 channel-points 测试、`meeting-rules.test.ts`；新增模块关闭目录为空、CRUD 503。现在可开；B2b 改规则卡 hook，不碰这些文件 |
 | **L1b-8 网页应用和通知可达性** | 身份接口复用 B15 的字符串 `appLogin`；内核 asks 只产普通网页链接，飞书卡片经 `workLink` 转 AppLink；通知出口不读配置。约 400 行 | `src/kernel/asks/asks.ts`、`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书 hook/renderer；相关测试 | `visibility.ts`、设置、schema | `lark-webapp.test.ts`、asks、plugin services 测试；模块关闭回普通链接、通知保留待发。等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
 | **L1b-9 设置和安装组装** | 设置接口移入飞书模块；安装向导只在模块启用时调用模块配置。约 600 行 | `src/app/http/settings.ts`、`src/app/setup/channels.ts`、飞书 `module/http.ts`、`module/cli.ts` 和配置入口；相关测试 | 其它业务消费者、schema 实体搬迁 | `app/setup.test.ts`、settings sections/web settings 测试；新增关闭模块不显示、不解析。等 **B15** 的 `module/http.ts`；设置文件也等第 3 期设置层级收尾 |
-| **L1b-10 配置主体补录和核心用户去飞书化（Opus）** | 启动及助手保存后幂等补录配置主体；`configuredOwner` 改为查通用身份；删除或收窄 `larkOpenIdOf`。约 800 行 | `src/core/users.ts`、飞书身份同步 hook；当前 `larkOpenIdOf` 的渠道外调用方；飞书内部新 helper 和调用方；相关测试 | schema、助手配置 CRUD | `test/kernel/identity/users.test.ts` 新增存量首次启动、模块关闭、额外机器人、重复同步和删配置不删历史身份；`test/loops/rules/rule-run-as*.test.ts`、`test/kernel/identity/member-assist.test.ts`、`test/context/items/lines/member-lines.test.ts`、`test/loops/supervise/today.test.ts`、命令审批和飞书卡片测试不改就过。等 **B4c**、B2b、B13a 把各自调用方先清掉；与第 3 期身份收尾重叠，排后 |
+| **L1b-10 配置主体补录和核心用户去飞书化（Opus）** | 启动及助手保存后幂等补录配置主体；`configuredOwner` 改为查通用身份；删除或收窄 `larkOpenIdOf`。约 800 行 | `src/core/users.ts`、飞书身份同步 hook；L1b-8 完成后剩余的 `larkOpenIdOf` 渠道外调用方；飞书内部新 helper 和调用方；相关测试 | `src/kernel/modules/plugins/services/notifier.ts`、schema、助手配置 CRUD | `test/kernel/identity/users.test.ts` 新增存量首次启动、模块关闭、额外机器人、重复同步和删配置不删历史身份；`test/loops/rules/rule-run-as*.test.ts`、`test/kernel/identity/member-assist.test.ts`、`test/context/items/lines/member-lines.test.ts`、`test/loops/supervise/today.test.ts`、命令审批和飞书卡片测试不改就过。等 **L1b-8**、B4c、B2b、B13a；合并后用 `git diff --name-only` 和 `rg larkOpenIdOf` 复核剩余调用方。此批与第 3 期身份收尾重叠，排后 |
 
 `/api/assistants` 只归 L1b-7。L1b-1 只处理启动和待处理页，助手目录的返回结构一次改完。
 
@@ -301,6 +301,7 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
 | `src/adapters/channels/lark/hooks/kernel.ts` | B13a、随后 B13b，最后 L1b-4 | 严格串行；L1b-4 只补配置语义，不重写前两批登记 |
 | `src/adapters/channels/lark/module/http.ts` | B15、随后 L1b-9 | 串行 |
 | `src/kernel/asks/asks.ts` | L2、随后 L1b-8 | L2 只删旧审批守卫，L1b-8 只改链接函数 |
+| `src/kernel/modules/plugins/services/notifier.ts` | L1b-8 | 等 B13a；L1b-10 只处理它合并后剩余的调用方，不再改此文件 |
 | `src/core/users.ts` | L1b-10 | 等第 3 期身份收尾和 B4c/B13a 调用方迁移 |
 | `src/app/http/runs.ts` | L1b-7 | L1b-1 不碰该路由 |
 | `src/app/http/settings.ts`、`src/app/setup/channels.ts` | L1b-9 | 等第 3 期设置收尾；L1d 不再碰功能逻辑 |
