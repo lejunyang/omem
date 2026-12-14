@@ -36,9 +36,9 @@ export function registerProposalRoutes(server: FastifyInstance, app: App) {
   server.get("/api/proposals/:kind/:id", async req => {
     const expected = q(z.object({ ask: text.optional(), version: text.optional() }), req.query);
     const detail = await readProposalDetail(app, { userId: who(req), runId: null }, q(ref, req.params));
+    // The link carries the proposal's version; the question's own version is checked by its provider through `ask`.
     if ((expected.ask !== undefined && expected.ask !== detail.review?.askId) ||
-      (expected.version !== undefined && (expected.version !== detail.proposal.version ||
-        (detail.review !== undefined && expected.version !== detail.review.version)))) {
+      (expected.version !== undefined && expected.version !== detail.proposal.version)) {
       throw new HttpError(409, "这张提问或提议版本已经失效，请重新打开提议");
     }
     return detail;
