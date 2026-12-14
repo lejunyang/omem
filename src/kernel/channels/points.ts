@@ -40,12 +40,18 @@ export type GuestPolicy = {
   emptySpace(app: App): string;
   takeAsk(app: App, senderId: string, messageId: string): boolean;
   answersGroupAsk(app: App, userId: string | null): boolean;
+  ownerInChat?(app: App, chatId: string): Promise<boolean | null>;
 };
 
 export type BatchScreen = {
   channel: string;
   screen(app: App, conversationId: string, batch: { id?: string; text: string; meta: Record<string, unknown> }[],
     signal?: AbortSignal, log?: { ref: string; reason(text: string): void }): Promise<string | null>;
+};
+
+export type RunBubble = {
+  channel: string;
+  end(app: App, runId: string, opts: { ok: boolean; quiet?: boolean }): Promise<void>;
 };
 
 export type ThreadContext = {
@@ -85,6 +91,7 @@ declare module "../modules/extension-points.ts" {
     threadContext?: ThreadContext;
     channelScope?: ChannelScope;
     batchScreens?: BatchScreen;
+    runBubbles?: RunBubble;
   }
 }
 
@@ -92,6 +99,7 @@ export const runFeedbackHandlers = (): RunFeedback[] => extensions("runFeedback"
 export const citationPositionHandlers = (): CitationPositions[] => extensions("citationPositions");
 export const guestPolicyHandlers = (): GuestPolicy[] => extensions("guestPolicy");
 export const batchScreenHandlers = () => extensions("batchScreens");
+export const runBubbleHandlers = () => extensions("runBubbles");
 export const guestIdentityOf = (channel: string) => extensions("guestIdentity").find(handler => handler?.channel === channel);
 
 export const knowledgeReadHandlers = () => extensions("knowledgeReads");
