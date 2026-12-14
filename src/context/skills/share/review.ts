@@ -1,6 +1,6 @@
 import { createAsk, lapseAsk } from "../../../kernel/asks/asks.ts";
 import type { SkillShare } from "./schema.ts";
-import { shareChange, shareSchema } from "./schema.ts";
+import { offeredVersion, shareChange, shareSchema } from "./schema.ts";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
@@ -11,6 +11,7 @@ import { addressedTo, requireAnswerer, type AnswerPolicy } from "../../../kernel
 import { spaceContext } from "../../../kernel/identity/context-ownership.ts";
 import { resourceSpace } from "../../../kernel/identity/permissions.ts";
 import { decisionMakers, type Decision } from "../../../kernel/identity/decisions.ts";
+import { findPersonalSkill, personalSkillVersion } from "../personal-skills.ts";
 
 export const SHARE_ALL = "*";
 export const shareWhere = (app: App, to: string) => to === SHARE_ALL ? "全库" : `空间「${findSpace(app, to)?.name ?? to}」`;
@@ -109,3 +110,33 @@ export function prepareShare(app: App, proposal: string, content: unknown, by: s
   const edits = shareChange.parse(change ?? {});
   return shareSchema.parse({ ...content as SkillShare, ...Object.fromEntries(Object.entries(edits).filter(([, v]) => v !== undefined)) });
 }
+
+/**
+ * The proposal an old share card (`#/ui/<askId>`) stands for, without a new question or any write: the
+ * caller must still be on its list and hold the decision, and the card must be the open one for the
+ * pending offer at the version it showed. `version` is the proposal's version, which the unified
+ * detail and decide routes compare; the card's own version stays with the question and is checked there.
+ */
+export function shareAskProposal(app: App, askId: string, userId: string) {
+  const ask = one<{ status: string; context: string | null }>(app.db, "select status,context from asks where id=?", askId);
+  const context = JSON.parse(ask?.context ?? "{}");
+  if (!ask || context.handler !== "skill-share" || typeof context.shareProposal !== "string") throw new HttpError(404, "没有这张技能分享提问");
+  const row = one<{ body: string; status: string }>(app.db, "select body,status from profile_proposals where kind='share' and id=?", context.shareProposal);
+  const share = row ? shareSchema.parse(JSON.parse(row.body)) : null;
+  requireAnswerer(app, context, userId);
+  if (share && !decisionMakers(app, shareDecision(share.to)).includes(userId)) throw new HttpError(403, "你不能决定这份技能提议");
+  // Only the offer's open question passes: answered, lapsed and superseded cards all fail here.
+  if (!share || row!.status !== "pending" || pendingReview(app, context.shareProposal)?.id !== askId)
+    throw new HttpError(409, "这张技能提问已经失效，请打开最新的提议");
+  if (context.shareVersion !== sha256(stableJson(share))) throw new HttpError(409, "技能提议内容已变，请重新提交");
+  // Adoption replaces the person's own copy at the offered version; once that copy changed, the card can't be adopted.
+  // The same check adoption makes: the version covers the whole entry (status included) and every attachment.
+  const original = findPersonalSkill(app, share.from, share.source);
+  if (!original || personalSkillVersion(app, original) !== share.sourceVersion)
+    throw new HttpError(409, "个人技能已更改，请提议人重新提交");
+  return { ref: { kind: "skill.share", id: context.shareProposal as string }, askId, version: offeredVersion(share) };
+}
+
+/** The unified detail route with a card's credentials; each parameter is encoded on its own. */
+export const proposalDetailLink = (ref: { kind: string; id: string }, askId: string, version: string) =>
+  `#/evolution?proposal=${encodeURIComponent(`${ref.kind}:${ref.id}`)}&ask=${encodeURIComponent(askId)}&version=${encodeURIComponent(version)}`;

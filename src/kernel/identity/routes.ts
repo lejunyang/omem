@@ -29,6 +29,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/proposals/:kind/:id/submit": "self",
   "POST /api/proposals/:kind/:id/withdraw": "self",
   "POST /api/proposals/:kind/:id/undo": "self",
+  // An old share card's proposal: the handler checks the card's saved list and the current decision.
+  "GET /api/skills/share-asks/:askId/proposal": "self",
   "GET /api/modules": "self",
   "GET /api/runs/:id/git/*": "public",
   "POST /api/runs/:id/git/*": "public",
