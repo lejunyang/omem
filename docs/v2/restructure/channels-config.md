@@ -156,7 +156,7 @@ export type RuleContextChannel = {
 
 `GuestPolicy.fullAccess` 没有处理者时固定 `false`。关注显式设置了 `knobs.prefilter` 就直接使用；没有设置时，分诊和批处理每次经 `WatchChannel.defaultPrefilter(app)` 取当前全局值。飞书模块关闭且没有处理者时回 `true`。这里不迁移存量，也不把缺省写进记录，保证全开部署修改全局开关仍立即影响存量关注。
 
-B1b 已合并 `chatBots`，但没有自有应用判断。L1b-6 在同一个规则上下文补 `isOwnApp`，飞书 `hooks/rules-context.ts` 负责实现；`engine.ts` 和 `instances.ts` 把它交给条件读取器。`ruleContext` 只从启用模块的 `extensions` 查找，模块关闭时没有处理者，`chat.hasOwnBot` 仍先认事件自带的 `via === "bot"`。本批不复用走 `registeredExtensions` 的 `StoredChannelSemantics.isOwnApp`，避免关闭模块后继续识别配置里的应用。
+B1b 已合并 `chatBots`，但没有自有应用判断。L1b-6 在同一个规则上下文补 `isOwnApp`，飞书 `hooks/rules-context.ts` 负责实现；`engine.ts` 和 `instances.ts` 把它交给条件读取器。`ruleContext` 只从启用模块的 `extensions` 查找，模块关闭时没有处理者，`chat.hasOwnBot` 仍先认事件自带的 `via === "bot"`。自有机器人判断只由活跃的 `ChannelInstance` 或 `RuleContextChannel` 提供；历史语义契约不重复声明。
 
 助手目录继续由对话环节决定归属、额度和绑定权限。飞书模块只提供配置存取和连接状态：
 
@@ -188,7 +188,6 @@ export type AssistantChannel = {
 export type StoredChannelSemantics = {
   channel: string;
   ownerIds(app: App, userId: string): string[];
-  isOwnApp(app: App, externalId: string): boolean;
   isSyntheticOwnerMessage(app: App, input: { messageId?: string; text: string }): boolean;
 };
 
