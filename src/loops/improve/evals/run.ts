@@ -11,7 +11,7 @@ import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts"
 import { armTask, checkArm, childRun, finishChild, removeLater, sameFamily, type ArmCheck, type Question } from "../replay.ts";
 import type { RunView } from "../replay-view.ts";
 import { runRole } from "../../../kernel/agent/run/runner.ts";
-import { addRunEvent, createRun, registerHandler, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { PAIR_TOOLS } from "../../chat/pair/pair-scout.ts";
 import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
 import { EvalPair, EvalSlots, costEvent, latestUsage, emptyUsage, sumUsage, type PairCost, type EvalUsage } from "./pairing.ts";
@@ -299,7 +299,8 @@ async function evalCase(app: App, ctx: RunContext, evalId: string, c: EvalCase, 
   noteHealth(app, c, health.health);
 }
 
-registerHandler("eval", async (ctx) => {
+/** One evaluation (run kind `eval`, registered by the module: ../module/data.ts). */
+export async function runEval(ctx: RunContext) {
   const app = ctx.app;
   const evalId = String((ctx.run.input as { evalId?: string }).evalId ?? "");
   const row = one<EvalRow>(app.db, "select * from eval_runs where id = ?", evalId);
@@ -335,11 +336,7 @@ registerHandler("eval", async (ctx) => {
     run(app.db, "update eval_runs set status = 'failed', summary = ?, finished_at = ? where id = ?", JSON.stringify({ ...summarize(app, evalId, configs), error: (e as Error).message }), now(), evalId);
     throw e;
   }
-});
-
-// Arms and judge calls run inside their evaluation; one the worker picks up after a restart lost it.
-registerHandler("eval-arm", async () => { throw new Error("评测在服务重启时中断"); });
-registerHandler("eval-judge", async () => { throw new Error("评测在服务重启时中断"); });
+}
 
 export type StartInput = { set?: string; caseIds?: string[]; configs: Omit<EvalConfig, "key">[]; title?: string; userId: string };
 

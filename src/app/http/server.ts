@@ -74,7 +74,6 @@ import { registerNotificationRoutes } from "../../kernel/asks/http/notifications
 import { registerArchiveRuleRoutes, registerArchiveRoutes } from "../../context/sources/http/archive.ts";
 import { registerRuleRoutes } from "./rules.ts";
 import { registerHomeRoutes } from "./home.ts";
-import { registerEvaluationRoutes } from "../../loops/improve/http/evaluations.ts";
 import { registerSystemRoutes } from "../../kernel/http/system.ts";
 import { registerPeerRoutes } from "../../kernel/peers/http/routes.ts";
 import { registerQualityRoutes } from "./quality.ts";
@@ -300,7 +299,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerArchiveRoutes(server, app);
   registerRuleRoutes(server, app);
   registerHomeRoutes(server, app);
-  await registerEvaluationRoutes(server, app);
   registerAgentCatalogRoutes(server, app);
   registerSystemRoutes(server, app);
   await registerPeerRoutes(server, app);

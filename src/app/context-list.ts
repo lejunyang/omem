@@ -34,6 +34,7 @@ import { consumers as superviseConsumers } from "../loops/supervise/consumers.ts
 import { consumers as studiesConsumers } from "../loops/studies/consumers.ts";
 import { consumers as designsConsumers } from "../loops/designs/consumers.ts";
 import { consumers as improveConsumers } from "../loops/improve/consumers.ts";
+import { improveModule } from "../loops/improve/module.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "../kernel/modules/context-types.ts";
 
 const coreContexts: readonly { owner: string; declarations: readonly ContextDeclaration[] }[] = [
@@ -74,7 +75,8 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   { owner: "supervise", consumers: superviseConsumers },
   { owner: "studies", consumers: studiesConsumers },
   { owner: "designs", consumers: designsConsumers },
-  { owner: "improve", consumers: improveConsumers },
+  // 评测和夜间复盘的消费者由 improve 模块的清单提供，这里只留 coach、回扫回答、AI 规则草稿和助手改动的撤回。
+  { owner: "improve", consumers: improveConsumers.filter(c => !improveModule.consumers?.includes(c)) },
 ];
 
 for (const { owner, declarations } of coreContexts) registerContext(owner, declarations);
