@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { one } from "../../../../src/core/db.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
-import { DOUBAO_SCOPES, checkDoubaoApp, doubaoAccessToken, doubaoModels, readDoubaoTokens, runDoubao, saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
+import { DOUBAO_SCOPES, authorizeDoubao, checkDoubaoApp, doubaoAccessToken, doubaoModels, readDoubaoTokens, runDoubao, saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
 import type { AgentEvent } from "../../../../src/kernel/agent/types.ts";
 import { runBackend } from "../../../../src/kernel/agent/run/dispatch.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -670,6 +670,28 @@ describe("doubao backend", () => {
     expect(link.searchParams.get("q")!.split(",").sort()).toEqual([...before.missing, ...before.optional].sort());
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u", expiresAt: future(), savedAt: "" });
     expect((await checkDoubaoApp(app.home, botApp)).authorized).toBe(true);
+  });
+
+  it("asks the device authorization for the doubao scopes the app has, all of them when a required one is missing", async () => {
+    const app = testApp();
+    const has = ["doubao:session:write", "doubao:session.event:write", "doubao:session.message.stream:read", "doubao:session:read", "doubao:file:write"];
+    let enabled = has;
+    const asked: string[][] = [];
+    setDoubaoFetchForTests(async (input, init) => {
+      const url = String(input);
+      if (url.includes("tenant_access_token")) return new Response(JSON.stringify({ code: 0, tenant_access_token: "t" }));
+      if (url.includes("/application/v6/applications/")) return new Response(JSON.stringify({ code: 0, data: { app: { scopes: enabled.map((scope) => ({ scope, token_types: ["user"] })) } } }));
+      if (url.includes("device_authorization")) {
+        asked.push(new URLSearchParams(String(init?.body)).get("scope")!.split(" "));
+        return new Response(JSON.stringify({ error: "invalid_scope" }));
+      }
+      throw new Error(url);
+    });
+    await expect(authorizeDoubao(app.home, botApp, () => {})).rejects.toThrow(/invalid_scope/);
+    expect(asked[0].sort()).toEqual([...has, "offline_access"].sort());
+    enabled = has.slice(1);
+    await expect(authorizeDoubao(app.home, botApp, () => {})).rejects.toThrow(/invalid_scope/);
+    expect(asked[1].sort()).toEqual([...DOUBAO_SCOPES, "offline_access"].sort());
   });
 
   it("says how to authorize when there is no token, and classifies rate limits as retryable", async () => {

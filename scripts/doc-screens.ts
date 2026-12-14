@@ -1472,7 +1472,7 @@ run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, fi
 
 // ---- a 持续跟进 rule: a weekly drill, with one follow-up going on and two ended ----------------------
 const drill = saveContext(app, {
-  id: DRILL, kind: "situation", name: "项目 A 例行演练", spaceId: "shop", spec: "assistant", status: "active",
+  id: DRILL, userId: "owner", kind: "situation", name: "项目 A 例行演练", spaceId: "shop", spec: "assistant", status: "active",
   note: "演练开始后我在意的是：退款链路有没有被切走、回切后数据对不对得上。每一步卡住超过 15 分钟告诉我；结束时给我一份三行小结，写进演练记录表。",
   recognize: "项目 A 的演练群里有人发“演练开始”，或演练记录表新增了一行",
   knobs: { firstLook: true, probes: ["release-window"], firstTo: "dm" },

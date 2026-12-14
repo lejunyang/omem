@@ -9,8 +9,8 @@ updated: 2026-12-14
 
 - **现象**：成员在浏览器登录页勾「豆包云端 AI」后点登录，直接回到登录页，提示“当前飞书应用未开通 doubao:model:read、…”。飞书应用只开通了豆包的 8 项用户权限。
 - **原因**：登录前会读应用开通了哪些权限，功能的权限只要有一项没开就整次拒绝（飞书授权页遇到未开通的权限也会整次拒绝）。豆包功能把模型、项目、会话列表这些附加权限也算成必需，而跑豆包本身用不到它们；同样的原因，只授权了 8 项的人账号页也不算授权了豆包。
-- **改动**：功能的附加权限应用没开通时不申请，缺了功能必需的权限（`requiredScopes`，豆包是 `DOUBAO_REQUIRED` 三项）才拒绝，提示写明哪项功能缺哪些权限、请主人开通、登录时也可以先不勾它。飞书网页应用免登失败改走授权页时，把飞书给的原因带给服务端写进日志（以前用户只看到飞书一闪而过的“授权失败”，日志里什么都没有）。
-- **位置**：`src/kernel/identity/http.ts` 的 `/api/auth/:provider/start`、`src/kernel/identity/features.ts`、`web/src/lark/LarkApp.vue`；测试 `test/kernel/identity/connections/connections.test.ts`。
+- **改动**：功能的附加权限应用没开通时不申请，缺了功能必需的权限（`requiredScopes`，豆包是 `DOUBAO_REQUIRED` 三项）才拒绝，提示写明哪项功能缺哪些权限、请主人开通、登录时也可以先不勾它。登录页和账号页提前标出应用开不了的功能（接口给功能带 `lacking`，登录页要加 `?lacking=1` 才读应用权限，免得每次打开页面都去问飞书），不能勾，写明缺哪些权限。本人的 `omem doubao auth` 设备码授权也只申请应用开通了的豆包权限，应用没有会话列表权限时不再提示重新授权。飞书网页应用免登失败改走授权页时，把飞书给的原因带给服务端写进日志（以前用户只看到飞书一闪而过的“授权失败”，日志里什么都没有）。顺手修了演示数据脚本：持续跟进的关注没写用户，`--serve` 起不来。
+- **位置**：`src/kernel/identity/http.ts` 的 `/api/auth/:provider/start` 和 `appLacks`、`src/kernel/identity/features.ts`、`src/adapters/backends/doubao/doubao.ts` 的 `authorizeDoubao`、`web/src/modules/members/views/Login.vue`、`Account.vue`、`web/src/lark/LarkApp.vue`、`scripts/doc-screens.ts`；测试 `test/kernel/identity/connections/connections.test.ts`、`test/adapters/backends/doubao/doubao.test.ts`。
 ## 2026-12-14　HOME 下有挂载点时，沙箱里的 HOME 为什么整块只读？
 
 - **现象**：远程桌面的驱动器目录（`~/thinclient_drives`）一直挂着，前一天 209 轮运行的 HOME 都是只读：`osdk --yes trust` 写 `~/.config/osdk/trusted-configs.lock` 报 EROFS，npm 写缓存报 EROFS，写 `~/.cache`、`~/.config`、`~/.local` 的工具都失败。浏览器测试临时挂的文档门户（`…/doc`）也会这样。
