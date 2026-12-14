@@ -20,7 +20,7 @@ import { App } from "../../core/app.ts";
 import { all, one, openDb, run, tx, sqliteRun, sqliteExec, requireSqlite } from "../../core/db.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { listSpaces } from "../../core/spaces.ts";
-import { columns, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, type Row } from "./pull-data.ts";
+import { columns, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, type Row } from "./pull-data.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
@@ -359,6 +359,7 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
       }
       if (!opts.dryRun) copyArtifacts(db, join(dir, "runs"), app.runsDir);
       for (const t of pullTables) {
+        const entryUpdates = t.name === "source_entries" ? mergeEntryRevocations(db) : 0;
         const cols = columns(db, t.name).filter((c) => columns(db, t.name, "r").includes(c) && !t.local?.includes(c));
         const quoted = (c: string) => `"${c.replaceAll('"', '""')}"`;
         const match = t.key.map((k) => `l.${quoted(k)} is x.${quoted(k)}`).join(" and ");
@@ -369,11 +370,11 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
         // A row this side already has under another key (the same `sync_key`) is not taken a second time.
         const known = cols.includes("sync_key") ? knownBySyncKey(t.name) : "";
         const added = run(db, `insert into main.${t.name}(${cols.map(quoted).join(",")}) select ${values.join(",")} from r.${t.name} x where not exists(select 1 from main.${t.name} l where ${match})${sourceCheck}${known}`).changes;
-        let updated = 0;
+        let updated = entryUpdates;
         if (t.newer) {
-          const stamp = (a: string) => t.newer!.replace(/\b(finished_at|started_at|ended_at|created_at|updated_at|due_at|handled_at|sync_updated_at|checked_at|removed_at|resolved_at|decided_at|settled_at|labelled_at|revised_at|swept_at|at)\b/g, `${a}.$1`);
+          const stamp = (a: string) => t.newer!.replace(/\b(finished_at|started_at|ended_at|created_at|updated_at|due_at|handled_at|sync_updated_at|checked_at|removed_at|revoked_at|resolved_at|decided_at|settled_at|labelled_at|revised_at|swept_at|at)\b/g, `${a}.$1`);
           const update = cols.filter((c) => !t.key.includes(c));
-          updated = Number(run(db, `update main.${t.name} as l set ${update.map((c) => `${quoted(c)} = ${t.name === "digest_jobs" && c === "status" ? "case when x.status = 'active' then 'paused' else x.status end" : `x.${quoted(c)}`}`).join(",")} from r.${t.name} x where ${match} and ${stamp("x")} > ${stamp("l")}${sourceCheck}${t.name === "runs" ? " and l.status not in ('queued','running')" : ""}`).changes);
+          updated += Number(run(db, `update main.${t.name} as l set ${update.map((c) => `${quoted(c)} = ${t.name === "digest_jobs" && c === "status" ? "case when x.status = 'active' then 'paused' else x.status end" : `x.${quoted(c)}`}`).join(",")} from r.${t.name} x where ${match} and ${stamp("x")} > ${stamp("l")}${sourceCheck}${t.name === "runs" ? " and l.status not in ('queued','running')" : ""}`).changes);
         }
         const total = Number((one(db, `select count(*) n from r.${t.name}`) as { n: number }).n);
         Object.assign(tally(t.name), { added: Number(added), updated, kept: total - Number(added) - updated });
