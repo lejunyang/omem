@@ -1,0 +1,1054 @@
+{
+  "main:group": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_1"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_1",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo"
+        }
+      }
+    ],
+    "located": []
+  },
+  "main:groupNoMeta": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_2"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_2",
+        "chatId": "oc_demo",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo"
+        }
+      }
+    ],
+    "located": []
+  },
+  "main:plain": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_3"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "text",
+            "content": "{\"text\":\"结论：@小王 请确认 [记录](src:s_demo#L1-L2)\"}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_3",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [],
+    "located": []
+  },
+  "main:person": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "ou_person",
+      "messageId": "om_sent_4"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "open_id"
+          },
+          "data": {
+            "receive_id": "ou_person",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：@小王 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_4",
+        "chatId": "ou_person",
+        "runId": "run_demo",
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [],
+    "located": []
+  },
+  "main:quoted": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_5"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_q"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": false
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_5",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_q"
+        }
+      }
+    ],
+    "located": []
+  },
+  "main:topicWithReply": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_6",
+      "topicId": "omt_new_6"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_q"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_6",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main",
+        "topicRoot": {
+          "root": "om_q",
+          "topicId": "omt_new_6"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_q"
+        }
+      }
+    ],
+    "located": []
+  },
+  "main:topicLookup": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_7",
+      "topicId": "omt_new_7"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_topic_new"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_7",
+        "chatId": "oc_demo",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "progress",
+        "bot": "main",
+        "topicRoot": {
+          "root": "om_topic_new",
+          "topicId": "omt_new_7"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_topic_new"
+        }
+      }
+    ],
+    "located": []
+  },
+  "main:recalledQuoted": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_8"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_gone"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": false
+          }
+        }
+      },
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_8",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_gone"
+        }
+      }
+    ],
+    "located": [
+      {
+        "bot": "main",
+        "replyTo": "om_gone",
+        "to": {
+          "chatId": "oc_demo",
+          "replyTo": "om_gone",
+          "inThread": false,
+          "bot": "main",
+          "runId": "run_demo",
+          "conversationId": "c_demo",
+          "purpose": "answer"
+        }
+      }
+    ]
+  },
+  "main:recalledTopic": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_9",
+      "topicId": "omt_t"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_gone"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      },
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_9",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_gone"
+        }
+      }
+    ],
+    "located": [
+      {
+        "bot": "main",
+        "replyTo": "om_gone",
+        "to": {
+          "chatId": "oc_demo",
+          "replyTo": "om_gone",
+          "inThread": true,
+          "bot": "main",
+          "runId": "run_demo",
+          "conversationId": "c_demo",
+          "purpose": "answer"
+        }
+      }
+    ]
+  },
+  "main:helperGroup": {
+    "ref": {
+      "channel": "lark:helper",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_10"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=helper_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_10",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "helper"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "chatId": "oc_demo"
+        }
+      }
+    ],
+    "located": []
+  },
+  "main:helperTopic": {
+    "ref": {
+      "channel": "lark:helper",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_11",
+      "topicId": "omt_new_11"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_q"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=helper_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_11",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "helper",
+        "topicRoot": {
+          "root": "om_q",
+          "topicId": "omt_new_11"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_q"
+        }
+      }
+    ],
+    "located": []
+  },
+  "helper:group": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_12"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_12",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo"
+        }
+      }
+    ],
+    "located": []
+  },
+  "helper:groupNoMeta": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_13"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_13",
+        "chatId": "oc_demo",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo"
+        }
+      }
+    ],
+    "located": []
+  },
+  "helper:plain": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_14"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "text",
+            "content": "{\"text\":\"结论：@小王 请确认 [记录](src:s_demo#L1-L2)\"}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_14",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [],
+    "located": []
+  },
+  "helper:person": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "ou_person",
+      "messageId": "om_sent_15"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "open_id"
+          },
+          "data": {
+            "receive_id": "ou_person",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：@小王 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_15",
+        "chatId": "ou_person",
+        "runId": "run_demo",
+        "conversationId": null,
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [],
+    "located": []
+  },
+  "helper:quoted": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_16"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_q"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": false
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_16",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_q"
+        }
+      }
+    ],
+    "located": []
+  },
+  "helper:topicWithReply": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_17",
+      "topicId": "omt_new_17"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_q"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_17",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main",
+        "topicRoot": {
+          "root": "om_q",
+          "topicId": "omt_new_17"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_q"
+        }
+      }
+    ],
+    "located": []
+  },
+  "helper:topicLookup": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_18",
+      "topicId": "omt_new_18"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_topic_new"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_18",
+        "chatId": "oc_demo",
+        "runId": null,
+        "conversationId": null,
+        "purpose": "progress",
+        "bot": "main",
+        "topicRoot": {
+          "root": "om_topic_new",
+          "topicId": "omt_new_18"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_topic_new"
+        }
+      }
+    ],
+    "located": []
+  },
+  "helper:recalledQuoted": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_19"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_gone"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": false
+          }
+        }
+      },
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_19",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_gone"
+        }
+      }
+    ],
+    "located": [
+      {
+        "bot": "main",
+        "replyTo": "om_gone",
+        "to": {
+          "chatId": "oc_demo",
+          "replyTo": "om_gone",
+          "inThread": false,
+          "bot": "main",
+          "runId": "run_demo",
+          "conversationId": "c_demo",
+          "purpose": "answer"
+        }
+      }
+    ]
+  },
+  "helper:recalledTopic": {
+    "ref": {
+      "channel": "lark",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_20",
+      "topicId": "omt_t"
+    },
+    "requests": [
+      {
+        "bot": "main",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_gone"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      },
+      {
+        "bot": "main",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=main_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_20",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "main"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "main",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_gone"
+        }
+      }
+    ],
+    "located": [
+      {
+        "bot": "main",
+        "replyTo": "om_gone",
+        "to": {
+          "chatId": "oc_demo",
+          "replyTo": "om_gone",
+          "inThread": true,
+          "bot": "main",
+          "runId": "run_demo",
+          "conversationId": "c_demo",
+          "purpose": "answer"
+        }
+      }
+    ]
+  },
+  "helper:helperGroup": {
+    "ref": {
+      "channel": "lark:helper",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_21"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "create",
+        "args": {
+          "params": {
+            "receive_id_type": "chat_id"
+          },
+          "data": {
+            "receive_id": "oc_demo",
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=helper_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}"
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_21",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "helper"
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "chatId": "oc_demo"
+        }
+      }
+    ],
+    "located": []
+  },
+  "helper:helperTopic": {
+    "ref": {
+      "channel": "lark:helper",
+      "chatId": "oc_demo",
+      "messageId": "om_sent_22",
+      "topicId": "omt_new_22"
+    },
+    "requests": [
+      {
+        "bot": "helper",
+        "op": "reply",
+        "args": {
+          "path": {
+            "message_id": "om_q"
+          },
+          "data": {
+            "msg_type": "interactive",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论：<at id=helper_wang></at> 请确认 [记录](src:s_demo#L1-L2)\"}]}}",
+            "reply_in_thread": true
+          }
+        }
+      }
+    ],
+    "receipts": [
+      {
+        "messageId": "om_sent_22",
+        "chatId": "oc_demo",
+        "runId": "run_demo",
+        "conversationId": "c_demo",
+        "purpose": "answer",
+        "bot": "helper",
+        "topicRoot": {
+          "root": "om_q",
+          "topicId": "omt_new_22"
+        }
+      }
+    ],
+    "lookups": [
+      {
+        "bot": "helper",
+        "where": {
+          "chatId": "oc_demo",
+          "replyTo": "om_q"
+        }
+      }
+    ],
+    "located": []
+  }
+}
