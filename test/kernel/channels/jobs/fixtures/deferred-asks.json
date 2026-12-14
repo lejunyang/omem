@@ -1,0 +1,73 @@
+{
+  "commit": "c13919ae3c04032cfb161eaca8b0f265cf22336c",
+  "cases": {
+    "single": {
+      "requests": [
+        {
+          "bot": "main",
+          "method": "create",
+          "request": {
+            "params": {
+              "receive_id_type": "chat_id"
+            },
+            "data": {
+              "receive_id": "oc_example",
+              "msg_type": "interactive",
+              "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"header\":{\"title\":{\"tag\":\"plain_text\",\"content\":\"需要你回答\"},\"template\":\"blue\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"<at id=ou_primary></at> 采用哪个方案？\"},{\"tag\":\"form\",\"name\":\"ask\",\"vertical_spacing\":\"8px\",\"elements\":[{\"tag\":\"column_set\",\"flex_mode\":\"flow\",\"columns\":[{\"tag\":\"column\",\"width\":\"auto\",\"elements\":[{\"tag\":\"button\",\"name\":\"opt_0__ciexample1\",\"text\":{\"tag\":\"plain_text\",\"content\":\"方案 A\"},\"type\":\"primary\",\"form_action_type\":\"submit\"}]},{\"tag\":\"column\",\"width\":\"auto\",\"elements\":[{\"tag\":\"button\",\"name\":\"opt_1__ciexample1\",\"text\":{\"tag\":\"plain_text\",\"content\":\"方案 B\"},\"type\":\"default\",\"form_action_type\":\"submit\"}]}]},{\"tag\":\"input\",\"name\":\"text\",\"width\":\"fill\",\"placeholder\":{\"tag\":\"plain_text\",\"content\":\"也可以写别的回答\"}},{\"tag\":\"column_set\",\"flex_mode\":\"flow\",\"columns\":[{\"tag\":\"column\",\"width\":\"auto\",\"elements\":[{\"tag\":\"button\",\"name\":\"answer__ciexample1\",\"text\":{\"tag\":\"plain_text\",\"content\":\"用文字回答\"},\"type\":\"default\",\"form_action_type\":\"submit\"}]}]}]}]}}"
+            }
+          }
+        }
+      ],
+      "later": null,
+      "sent": "2026-04-01T01:00:00.000Z",
+      "interactions": [
+        {
+          "bot": "main",
+          "allowed": "[\"ou_primary\"]",
+          "status": "open",
+          "message_id": "om_1"
+        }
+      ]
+    },
+    "multiple": {
+      "requests": [
+        {
+          "bot": "helper",
+          "method": "create",
+          "request": {
+            "params": {
+              "receive_id_type": "chat_id"
+            },
+            "data": {
+              "receive_id": "oc_example",
+              "msg_type": "interactive",
+              "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"header\":{\"title\":{\"tag\":\"plain_text\",\"content\":\"需要你回答\"},\"template\":\"blue\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"<at id=ou_helper></at> 采用哪个方案？\"},{\"tag\":\"form\",\"name\":\"ask\",\"vertical_spacing\":\"8px\",\"elements\":[{\"tag\":\"column_set\",\"flex_mode\":\"flow\",\"columns\":[{\"tag\":\"column\",\"width\":\"auto\",\"elements\":[{\"tag\":\"button\",\"name\":\"opt_0__ciexample1\",\"text\":{\"tag\":\"plain_text\",\"content\":\"方案 A\"},\"type\":\"primary\",\"form_action_type\":\"submit\"}]},{\"tag\":\"column\",\"width\":\"auto\",\"elements\":[{\"tag\":\"button\",\"name\":\"opt_1__ciexample1\",\"text\":{\"tag\":\"plain_text\",\"content\":\"方案 B\"},\"type\":\"default\",\"form_action_type\":\"submit\"}]}]},{\"tag\":\"input\",\"name\":\"text\",\"width\":\"fill\",\"placeholder\":{\"tag\":\"plain_text\",\"content\":\"也可以写别的回答\"}},{\"tag\":\"column_set\",\"flex_mode\":\"flow\",\"columns\":[{\"tag\":\"column\",\"width\":\"auto\",\"elements\":[{\"tag\":\"button\",\"name\":\"answer__ciexample1\",\"text\":{\"tag\":\"plain_text\",\"content\":\"用文字回答\"},\"type\":\"default\",\"form_action_type\":\"submit\"}]}]}]}]}}"
+            }
+          }
+        }
+      ],
+      "later": null,
+      "sent": "2026-04-01T01:00:00.000Z",
+      "interactions": [
+        {
+          "bot": "helper",
+          "allowed": "[\"ou_helper\"]",
+          "status": "open",
+          "message_id": "om_1"
+        }
+      ]
+    },
+    "disconnected": {
+      "requests": [],
+      "later": "2026-04-01T01:00:00.000Z",
+      "sent": null,
+      "interactions": []
+    },
+    "disabled": {
+      "requests": [],
+      "later": "2026-04-01T01:00:00.000Z",
+      "sent": null,
+      "interactions": []
+    }
+  }
+}

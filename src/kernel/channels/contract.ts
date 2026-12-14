@@ -78,7 +78,7 @@ export type ChannelInstance = {
   // ---- by caps
   edit?(ref: SentRef, markdown: string): Promise<void>;
   /** Draw an ask, wherever the instance decides it goes. False: not this one; the host tries the next instance, then text or a notification. */
-  asks?: { show(ask: Ask): Promise<boolean>; revised?(ask: Ask): Promise<void>; closed?(ask: Ask): Promise<void> };
+  asks?: { show(ask: Ask): Promise<boolean>; revised?(ask: Ask): Promise<void>; closed?(ask: Ask): Promise<void>; releaseDeferred?(): Promise<void> };
   /**
    * Push a notification; one with `replaces` edits the earlier message when the instance can.
    * Left out: the registry posts "title\nbody" to `direct(n.userId)`. false: this instance takes no notifications.
