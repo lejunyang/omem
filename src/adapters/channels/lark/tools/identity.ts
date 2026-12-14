@@ -6,7 +6,7 @@ import { type Tool } from "../../../../kernel/tools/registry.ts";
 import { situationOfRun } from "../../../../loops/situations/chat.ts";
 import { actingMember } from "../../../../loops/rules/acting.ts";
 import { ownerOnly } from "./documents.ts";
-import { isLarkImportUrl } from "../../../../context/sources/import.ts";
+import { isLarkDocUrl } from "../docs/content.ts";
 import type { App } from "../../../../core/app.ts";
 import { withBot } from "../bot-context.ts";
 import { asRuleLarkUser, asLarkUser } from "../auth/lark-user.ts";
@@ -34,7 +34,8 @@ export const ruleLarkMember = (ctx: ToolContext) => actingMember(ctx);
 
 export function larkToolIdentity(name: string, args: Record<string, unknown>) {
   if ((name === "lark_doc_fetch" || name === "lark_doc_update") && args.identity === "bot") return "bot";
-  if (name === "import_url" && !isLarkImportUrl(String(args.url))) return undefined;
+  // This module's own check, not the enabled importers: with the module off a Feishu link keeps the same identity.
+  if (name === "import_url" && !isLarkDocUrl(String(args.url))) return undefined;
   // Only binding a chat checks the owner's membership with the owner's login; the round's state, title and
   // summary are not Feishu at all, and a 持续跟进 working for a member (knobs.forMember) still writes them.
   if (name === "update_situation" && !args.chat) return undefined;
