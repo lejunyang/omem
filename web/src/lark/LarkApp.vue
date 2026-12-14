@@ -92,7 +92,8 @@ onMounted(async () => {
           const q = new URLSearchParams(location.search);
           const keep = new URLSearchParams([...q].filter(([k]) => ["from", "required_launch_ability", "bdp_launch_query"].includes(k)));
           const back = `/lark/${keep.size ? `?${keep}` : ""}#${location.hash.replace(/^#/, "") || "/"}`.slice(0, 300);
-          location.replace(`/api/auth/lark/start?purpose=login&return=${encodeURIComponent(back)}`);
+          // What Feishu said goes along into the service log: the person only sees Feishu's own "授权失败" flash by.
+          location.replace(`/api/auth/lark/start?purpose=login&return=${encodeURIComponent(back)}&why=${encodeURIComponent((e as Error).message.slice(0, 200))}`);
           return;
         }
         throw e;
