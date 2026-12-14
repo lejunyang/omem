@@ -1,7 +1,7 @@
 {
   "pairs": {
-    "adapters:backends/doubao>adapters:channels/lark": 5,
-    "adapters:channels/lark>adapters:backends/doubao": 5,
+    "adapters:backends/doubao>adapters:channels/lark": 2,
+    "adapters:channels/lark>adapters:backends/doubao": 3,
     "adapters:channels/lark>app:app": 1,
     "adapters:channels/lark>context:items": 11,
     "adapters:channels/lark>context:memory": 1,
@@ -17,7 +17,6 @@
     "adapters:channels/lark>loops:situations": 12,
     "adapters:channels/lark>loops:supervise": 4,
     "adapters:channels/onebot>context:sources": 1,
-    "adapters:remote>adapters:channels/lark": 1,
     "adapters:remote>context:items": 2,
     "adapters:remote>context:search": 1,
     "adapters:remote>context:skills": 1,
@@ -108,7 +107,7 @@
     "kernel:db>loops:situations": 1,
     "kernel:http>loops:coding": 1,
     "kernel:identity>adapters:backends/doubao": 1,
-    "kernel:identity>adapters:channels/lark": 3,
+    "kernel:identity>adapters:channels/lark": 2,
     "kernel:identity>context:search": 1,
     "kernel:identity>context:sources": 2,
     "kernel:identity>context:wiki": 1,
