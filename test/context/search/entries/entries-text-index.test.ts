@@ -29,6 +29,8 @@ const spaceOfSource = (id: string) => all<{ space_id: string }>(app.db, "select 
 // Original: a project-b source; the search is over project-a.
 const original = ids.sources.find((id, i) => spaceOfSource(id) === "project-b" && i % 5 === 0)!;
 const entrySources = [{ originalId: original, entryId: "se-entry-1" }];
+// More originals than one statement takes parameters (SQLite 32766, PostgreSQL 65535), the real one last.
+const many = [...Array.from({ length: 70000 }, (_, i) => ({ originalId: `s-missing-${i}`, entryId: `se-many-${i}` })), entrySources[0]];
 
 describe("SQLite text index with entry originals", () => {
   it("adds the original's chunks to the named spaces, and nothing else of its space", () => {
@@ -65,6 +67,12 @@ describe("SQLite text index with entry originals", () => {
     expect(sourceOf(sqlite.query("chunk", { terms: q, spaces: [], limit: 1000, visibility: { entrySources, sourceKinds: [otherKind] } }))).toEqual(new Set());
   });
 
+  it("more originals than a statement takes parameters: one query, the last original still found", () => {
+    const opened = sqlite.query("chunk", { terms: q, spaces: ["project-a"], limit: 1000, visibility: { entrySources: many } });
+    expect(sourceOf(opened.filter(r => r.data.space_id === "project-b"))).toEqual(new Set([original]));
+    expect(sourceOf(sqlite.query("chunk", { terms: q, spaces: ["project-a"], limit: 1000, visibility: { entrySources: many, sourceIds: [original] } }))).toEqual(new Set([original]));
+  });
+
   it("no originals: the same ranks and scores as before", () => {
     for (const args of [{ spaces: ["project-a"] }, {}, { visibility: { excludeSpaces: ["project-a"] } }] as Partial<TextQuery>[]) {
       const before = sqlite.query("chunk", { terms: q, limit: 30, ...args });
@@ -76,7 +84,7 @@ describe("SQLite text index with entry originals", () => {
 const profiles = (): Partial<TextQuery>[] => [
   { spaces: ["project-a"], visibility: { entrySources } }, { spaces: [], visibility: { entrySources } },
   { visibility: { excludeSpaces: ["project-b"], entrySources } }, { spaces: ["project-a"], visibility: { entrySources, sourceIds: ids.sources.slice(0, 30) } },
-  { spaces: ["project-a"], visibility: { entrySources: [] } }, { spaces: [] },
+  { spaces: ["project-a"], visibility: { entrySources: [] } }, { spaces: [] }, { spaces: ["project-a"], visibility: { entrySources: many } },
 ];
 function sameAsSqlite(index: TextIndexBackend, kind: TextKind, args: Partial<TextQuery>) {
   const full = { terms: q, limit: 1000, ...args } as TextQuery;
