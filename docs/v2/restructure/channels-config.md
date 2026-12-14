@@ -271,7 +271,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 | **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`（只加 `secretEnvKeys`）、`src/kernel/modules/config.ts`、飞书配置声明；相关测试 | `ModuleConfig.fields`、助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；新增关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
 | **L1b-6 自有机器人语义** | 规则、关注和持续跟进不读主应用 id。约 500 行 | `src/loops/intake/listen-problems.ts`、`src/loops/rules/engine.ts`、`src/loops/situations/chat.ts`、`instances.ts`，以及 B1b 已有的规则上下文接口和飞书 hook；相关测试 | 助手目录、`rules/store.ts`、schema | `listen-problems.test.ts`、规则 channel tests、situations 全目录；新增额外机器人和模块关闭。等 **B1b**；其中 `engine.ts`、`instances.ts` 与 B1b 重叠。**B9b** 不改这两个消费者，但会改 `situations/channel-points.ts`，契约落点合并后再定 |
 | **L1b-7 助手目录和规则机器人校验** | 扩充 `AssistantChannel`，配置 CRUD 留在飞书，归属和额度留在对话环节。约 750 行 | `src/loops/chat/assistants.ts`、`src/loops/rules/store.ts`、`src/app/http/runs.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts`；相关测试 | `app/setup/channels.ts`、设置、身份登录、schema | `assistants.test.ts`、助手 channel-points 测试、`meeting-rules.test.ts`；新增模块关闭目录为空、CRUD 503。现在可开；开工前再用 `git diff --name-only origin/main...refactor/first-look-cards` 复核，若 B2b 后续新增对话 hook 或 `assistants.ts` 改动则改为等 B2b |
-| **L1b-8 网页应用和通知可达性** | 身份接口复用 B15 的字符串 `appLogin`；内核 asks 只产普通网页链接，飞书卡片经 `workLink` 转 AppLink；通知出口不读配置。约 400 行 | `src/kernel/asks/asks.ts`、`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书 hook/renderer；相关测试 | `visibility.ts`、设置、schema | `lark-webapp.test.ts`、asks、plugin services 测试；模块关闭回普通链接、通知保留待发。等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
+| **L1b-8 网页应用和通知可达性** | 身份接口复用 B15 的字符串 `appLogin`；内核 asks 只产普通网页链接，飞书卡片经 `workLink` 转 AppLink；通知出口不读配置。约 400 行 | `src/kernel/asks/asks.ts`、`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书 hook/renderer；相关测试 | `src/kernel/channels/contract.ts`、飞书 `channel/instance.ts`、`visibility.ts`、设置、schema | `lark-webapp.test.ts`、asks、plugin services 测试；模块关闭回普通链接、通知保留待发。先等 **L1b-1** 提供 `ChannelInstance.workLink`，再等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
 | **L1b-9 设置和安装组装** | 设置接口移入飞书模块；安装向导只在模块启用时调用模块配置。约 600 行 | `src/app/http/settings.ts`、`src/app/setup/channels.ts`、飞书 `module/http.ts`、`module/cli.ts` 和配置入口；相关测试 | 其它业务消费者、schema 实体搬迁 | `app/setup.test.ts`、settings sections/web settings 测试；新增关闭模块不显示、不解析。等 **B15** 的 `module/http.ts`；设置文件也等第 3 期设置层级收尾 |
 | **L1b-10 配置主体懒补录和核心用户去飞书化（Opus）** | `resolveIdentity` 查表前按当前外部 id 幂等补录配置主体；`configuredOwner` 删除飞书分支；删除或收窄 `larkOpenIdOf`。约 800 行 | `src/core/users.ts`、通用身份层的主人用户查询；L1b-8 完成后剩余的 `larkOpenIdOf` 渠道外调用方；飞书内部新 helper 和调用方；相关测试 | `src/main.ts`、`src/loops/chat/assistants.ts`、`src/kernel/modules/plugins/services/notifier.ts`、schema、助手配置 CRUD | `test/kernel/identity/users.test.ts` 新增首次解析时补录、模块关闭、额外机器人、重复解析和删配置不删历史身份，并断言补录函数收到显式 `ownerUserId`；`test/loops/rules/rule-run-as*.test.ts`、`test/kernel/identity/member-assist.test.ts`、`test/context/items/lines/member-lines.test.ts`、`test/loops/supervise/today.test.ts`、命令审批和飞书卡片测试不改就过。依赖 L1b-5 的 `rawModuleSection`，再等 **L1b-8**、B4c、B2b、B13a；合并后用 `git diff --name-only` 和 `rg larkOpenIdOf` 复核剩余调用方。此批与第 3 期身份收尾重叠，排后 |
 
@@ -322,7 +322,7 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
 
 | 热点 | 唯一归属 | 先后和在途重叠 |
 | --- | --- | --- |
-| `src/kernel/channels/contract.ts` | L1b-1 | 等 B5b、S2 对契约的修改合并 |
+| `src/kernel/channels/contract.ts` | L1b-1 | 等 B5b、S2 对契约的修改合并；同批新增 `workLink`，L1b-8 只消费，不再改契约 |
 | `src/kernel/channels/points.ts` | L1b-2 | 同批补 `CaptureRouting`；L1b-4 只消费并登记实现。等 B5b；历史语义另建 `stored-semantics.ts` |
 | `src/kernel/modules/manifest.ts` | L1b-5、随后 L1d | L1b-5 只加 `secretEnvKeys`；L1d 在此基础上加 `fields`，严格串行 |
 | `src/kernel/modules/config.ts` | L1b-5 | 同批提供 `rawModuleSection`；L1b-3 只调用，不再修改这个热点 |
@@ -363,6 +363,6 @@ B12、B2b、B4c、B5b、S2 当前没有和 33 个清单文件完全相同的稳�
 
 10. **在途交办的接口形状还没确认。** 当前分支查不到 B13a 的通知读取扩展点、B13b 的引用读取判断和 B1b 的 `chatBots`。L1b-4、L1b-6、L1b-8 开工前要对合并提交运行 `git diff --name-only` 并读实际接口；能力没有按本文假设提供时，相应批次顺延，先改契约和热点归属再编码。
 
-11. **B15 的 `appLogin` 保持字符串形状。** 它只承载客户端免跳转登录用的应用 id，不扩成带 `link` 的对象。`asks.ts` 的 AppLink 由飞书实例的 `workLink(path)` 语义承担；内核只保留普通网页链接，因此不用修改 `channels.md` 的 B15 和会话字段设计。
+11. **B15 的 `appLogin` 保持字符串形状。** 它只承载客户端免跳转登录用的应用 id，不扩成带 `link` 的对象。L1b-1 先在渠道契约和飞书实例提供 `workLink(path)`；L1b-8 随后让飞书卡片消费它，内核 `asks.ts` 只保留普通网页链接。因此不用修改 `channels.md` 的 B15 和会话字段设计。
 
 第 5 期可以保留的例外只有两类：飞书适配内部经 `larkConfig` 读取本模块配置；组装层按模块 id 决定是否显示设置和向导。两类都不允许再出现 `app.config.lark`，也不计入渠道外业务读取。
