@@ -6,6 +6,7 @@ import { vectorIndex } from "../../search/vectors/vectors.ts";
 import { hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
 import { catalogChanged, catalogSourceChanged } from "../catalog.ts";
 import { moveAnchors } from "./cite-anchors.ts";
+import { convergeEntriesOnMerge } from "../shared/entries.ts";
 
 /**
  * The same Feishu document captured twice: once by its /docx/ link and once as a knowledge-base page
@@ -119,6 +120,9 @@ function mergePair(app: App, p: Pick<DuplicatePair, "docx" | "wiki">, reason = "
     detail.level = { from: { level: w.attention, by: w.attention_by }, to: { level: d.attention, by: d.attention_by } };
     run(app.db, "update sources set attention = ?, attention_by = ? where id = ?", d.attention, d.attention_by, p.wiki.id);
   }
+  // Both copies shared to one space: one live entry stays, the other is closed with its reason.
+  const entries = convergeEntriesOnMerge(app, p.docx.id, p.wiki.id);
+  if (entries.length) detail.entries = entries;
   const moved: Record<string, number> = {};
   for (const t of refTables(app)) {
     const n = Number(run(app.db, `update or ignore ${t} set source_id = ? where source_id = ?`, p.wiki.id, p.docx.id).changes);
