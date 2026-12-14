@@ -27,7 +27,7 @@
 | 2 | `src/adapters/backends/doubao/doubao-send.ts` `doubaoSelfTest` 约 221–228 行 | `commands.signature`：测试代发消息末尾加署名；缺省为 schema 的代发说明 | C | 整个自测搬进飞书侧，豆包只执行发送能力；关闭后没有这项自测 |
 | 3 | `src/adapters/backends/doubao/doubao.ts` `doubaoApps` 约 772–779 行 | `appId`、`appSecretEnv`：把主机器人应用和凭据列成可授权的豆包应用；两者缺一就只列密钥文件中的其它应用 | C | B14 让飞书提供可授权应用，豆包不接收整个 `Config`；关闭后不提供飞书应用 |
 | 4 | `src/app/http/runs.ts` `registerRunRoutes` 的 `/api/assistants` 约 29–33 行 | `enabled`：返回 `larkEnabled`；缺省 `false` | A | `channelOf(app, "lark") !== null`，或由助手目录返回 `available`；关闭后 `false` |
-| 5 | `src/app/http/settings.ts` `registerSettingsRoutes` 的 `/api/commands` 约 192–207 行 | `commands.enabled/ai/group`：给主人显示私聊指令设置；缺省为关、`/ai`、`/ai拉群` | B | 搬进飞书模块设置接口；关闭后核心接口不返回 `privateChat`，**变化** |
+| 5 | `src/app/http/settings.ts` `registerSettingsRoutes` 约 109、192–207 行 | 109 行的启动项比较读 `enabled/appId/appSecretEnv/bots`，决定保存后是否提示重启；`/api/commands` 读 `commands.enabled/ai/group` 给本人显示私聊指令设置 | A/B/C/D | 都归 L1b-9：启动项由飞书模块报告，命令设置搬进模块接口。关闭后核心接口不返回 `privateChat`，**变化** |
 | 6 | `src/app/setup/channels.ts` `setupLarkBot` 约 26–81 行 | 先取整个 `lark`；实际读写 `appId`、`appSecretEnv`、`ownerOpenId`，绑定主机器人和主体 | C/D | 安装向导在确认模块启用后用 `moduleConfig`；关闭时不进入飞书向导 |
 | 7 | 同文件 `setupMoreLarkBots` 约 86–110 行 | 先取整个 `lark`；读写 `bots`，保存额外机器人应用、回答者和主体 | C/D | 同上；机器人目录由飞书模块配置拥有 |
 | 8 | 同文件 `setupChannelsSection` 约 114–166 行 | 119 行读 `appId/appSecretEnv` 显示绑定状态；123、128、131 行读写 `enabled`；146 行起读写整个 `capture` | A/B/C | 组装层只列启用的模块；飞书子向导拿模块配置。关闭时不显示、不解析该段，**变化** |
@@ -35,7 +35,7 @@
 | 10 | `src/context/items/pending.ts` `pendingView` 约 177–193 行 | `appId`：有主应用时把草稿入口做成飞书机器人深链，否则回网页 | D | 渠道实例可选 `workLink(path)`；无实例回 `#/work`，与缺省相同 |
 | 11 | `src/context/sources/people-work.ts` `ownerSubject` 约 44–50 行 | `ownerOpenId`：夜间记录还没写 `profile_owner_id` 时兜底认主人；缺省返回 `null` | C | 先把已配置主体登记进通用身份，再只查 `kv`/身份；关闭后仍能认历史主体 |
 | 12 | `src/context/sources/profiles.ts` `batchPeople` 约 493–501 行 | `ownerOpenId`：整理消息时排除主人；缺省只信 `sender_kind='owner'` | C | 用通用身份和消息的 `sender_kind`；关闭后结果不变 |
-| 13 | `src/core/users.ts` `larkOpenIdOf` 约 243–250 行 | `appId`：只取能在主机器人应用下使用的别名；缺省接受 `app_id is null` 的旧别名 | C | 核心删掉飞书专用 helper；业务用 `reach`，飞书内部用自己的身份解析。关闭后 `reach` 为 `null` |
+| 13 | `src/core/users.ts` `configuredOwner` 约 198–208 行、`larkOpenIdOf` 约 243–250 行 | `ownerOpenId`：`resolveIdentity` 在查身份表前把配置主体认成本人；`appId`：只取能在主机器人应用下使用的别名，缺省接受 `app_id is null` 的旧别名 | C | L1b-10 先把配置主体补进 `identities`，删除 `configuredOwner` 的飞书分支；再删除或收窄 `larkOpenIdOf`。业务用 `reach`，飞书内部用自己的身份解析 |
 | 14 | `src/kernel/agent/run/own-run.ts` `planRun` 约 145–149 行 | `appSecretEnv`：从 Agent 沙箱环境删除机器人密钥；缺省删除 `OMEM_LARK_APP_SECRET` | C | 模块配置声明敏感环境变量字段，宿主即使关闭模块也按原始字符串屏蔽；关闭后安全语义不变 |
 | 15 | `src/kernel/agent/session/sessions.ts` `runConversationSession` 约 139–152 行 | `guests.fullAccess`：访客轮是否跳过命令审批和沙箱；缺省 `false` | B | `GuestPolicy.fullAccess(app)`；没处理者固定 `false`。显式为 `true` 后关模块会**变化** |
 | 16 | `src/kernel/asks/asks.ts` `larkAppLink` 约 299–313 行 | `appId`、`webApp`：把网页表单改成飞书侧栏 AppLink；任一缺失就用普通网页链接 | B/D | B15 的通用 `LoginProvider.appLogin` 提供可选 `link(path)`；关闭后普通网页链接 |
@@ -50,7 +50,7 @@
 | 25 | `src/kernel/identity/login/login.ts` `larkAppLogin` 约 129–147 行 | `webApp`：拒绝未开启的侧栏免跳转登录；缺省拒绝 | B | B15 改成 `LoginProvider.appLogin`；模块关闭时没有该登录方式，与缺省同为拒绝 |
 | 26 | `src/kernel/identity/visibility.ts` `feishuBase` 约 31–32 行 | `appId`：从主应用密钥记录判断国际版或国内版 API 域名；缺省用国内版 | D | B13b 把品牌和文档权限判断一起搬进飞书平台实现；模块关闭时不做平台权限请求 |
 | 27 | `src/kernel/modules/plugins/services/notifier.ts` `larkReachable` 约 96–99 行 | `ownerOpenId`：主人有配置主体或旧私聊记录即认为可达；成员走 `larkOpenIdOf` | C | B13a 用通知可达性扩展点或 `reach(app,userId,"lark")`；关闭后不可达，**变化** |
-| 28 | `src/loops/chat/assistants.ts` 全文件，约 39、66–179 行 | 66–68 行读 `appId/enabled/bots` 列目录；76、83、98、109、119 行按 `bots` 找归属、额度、占用；146、169、179 行写 `bots`；147、170 行按 `enabled` 决定立即启动 | A/C/D | 扩充 `AssistantChannel` 的目录和保存能力；对话环节保留归属、额度和决策。关闭后目录接口不再列飞书助手，**变化** |
+| 28 | `src/loops/chat/assistants.ts` 全文件，约 39、66–179 行 | 66–68 行读 `appId/enabled/bots` 列目录；76、83、98、109、119 行按 `bots` 找归属、额度、占用；`save` 在 90 行写 `next.lark.bots`，146、169、179 行只是调用点；147、170 行按 `enabled` 决定立即启动 | A/C/D | 扩充 `AssistantChannel` 的目录和保存能力；对话环节保留归属、额度和决策。关闭后目录接口不再列飞书助手，**变化** |
 | 29 | `src/loops/chat/front-desk.ts` 前台运行约 290–322 行 | `guests.fullAccess`：前台替访客回应时的执行权限；缺省 `false` | B | 同第 15 项；关闭后固定 `false`，显式开启时会**变化** |
 | 30 | `src/loops/flows/blocker-facts.ts` `chatFacts` 约 101–116 行 | `ownerOpenId`、每个 `bots[].ownerOpenId/userId`：识别事项所属用户在关联群里的发言 | C | 已配置主体同步进通用身份，查询 `identitiesOf` 即可；关闭后仍能读历史主体 |
 | 31 | `src/loops/intake/listen-problems.ts` `followProblemMessages` 约 224–236 行 | `appId`：把主应用机器人发言排除在新消息之外；缺省只能排除调用方传入的 `botOpenId` | D | `ChannelInstance.isOwnApp(senderId)`，或由飞书在入站时把 `sender.kind` 标成 bot；关闭后处理存量时仍按事件标记排除 |
@@ -167,7 +167,9 @@ export type StoredChannelSemantics = {
 export const storedChannelSemantics = (channel: string): StoredChannelSemantics | null;
 ```
 
-这个读取器从 `registeredExtensions` 取处理者，不按 `moduleEnabled` 过滤。飞书实现先看 `lark_sent` 和消息元数据，再兼容旧署名。`people-work.ts`、`profiles.ts` 和 `blocker-facts.ts` 仍应把配置里的主体同步进 `identities`；扩展点只负责旧数据兼容。
+这个读取器从 `registeredExtensions` 取处理者，不按 `moduleEnabled` 过滤。飞书实现先看 `lark_sent` 和消息元数据，再兼容旧署名。扩展点只负责旧数据兼容。
+
+配置主体归 L1b-10 做一次幂等同步。每次启动在数据库迁移完成后、接收消息前，从原始飞书段读取主应用和额外机器人：主应用的 `ownerOpenId` 关联 `OWNER`，每个机器人的 `ownerOpenId` 关联它的 `userId ?? OWNER`，同时保存各自 `appId`。保存助手配置后再同步一次；配置删除不删历史身份。存量部署在升级后的第一次启动完成补录，模块关闭也执行这个无网络步骤。随后 `configuredOwner` 删除飞书特判，`resolveIdentity` 只凭 `identities` 认主体。
 
 C 类实现和回归交给 Claude Opus。这里不复用 `approvalOwnerId`：它只服务命令审批，拿它判断材料作者会把审批约定变成通用身份来源。
 
@@ -227,7 +229,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 | **L1b-7 助手目录和规则机器人校验** | 扩充 `AssistantChannel`，配置 CRUD 留在飞书，归属和额度留在对话环节。约 750 行 | `src/loops/chat/assistants.ts`、`src/loops/rules/store.ts`、`src/app/http/runs.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts`；相关测试 | `app/setup/channels.ts`、设置、身份登录、schema | `assistants.test.ts`、助手 channel-points 测试、`meeting-rules.test.ts`；新增模块关闭目录为空、CRUD 503。现在可开；B2b 改规则卡 hook，不碰这些文件 |
 | **L1b-8 网页应用和通知可达性** | 复用 B15 `appLogin`；asks 链接和通知出口不读配置。约 400 行 | `src/kernel/asks/asks.ts`、`src/kernel/identity/http.ts`、`login/login.ts`、`src/kernel/modules/plugins/services/notifier.ts` 及对应飞书 hook；相关测试 | `visibility.ts`、设置、schema | `lark-webapp.test.ts`、asks、plugin services 测试；模块关闭回普通链接、通知保留待发。等 **B13a**、**B15**、**L2**；`notifier.ts` 与 B13a 重叠，两个身份文件与 B15 重叠，`asks.ts` 与 L2 重叠 |
 | **L1b-9 设置和安装组装** | 设置接口移入飞书模块；安装向导只在模块启用时调用模块配置。约 600 行 | `src/app/http/settings.ts`、`src/app/setup/channels.ts`、飞书 `module/http.ts`、`module/cli.ts` 和配置入口；相关测试 | 其它业务消费者、schema 实体搬迁 | `app/setup.test.ts`、settings sections/web settings 测试；新增关闭模块不显示、不解析。等 **B15** 的 `module/http.ts`；设置文件也等第 3 期设置层级收尾 |
-| **L1b-10 核心用户去飞书化（Opus）** | 删除或收窄 `larkOpenIdOf`，业务改用 `reach`，飞书内部用本地身份解析。约 800 行 | `src/core/users.ts`；当前 `larkOpenIdOf` 的渠道外调用方；飞书内部新 helper 和调用方；相关测试 | schema、助手配置 CRUD | `users.test.ts`、`rule-run-as*.test.ts`、`member-routine`、`today`、命令审批和飞书卡片测试；等 **B4c**、B2b、B13a 把各自调用方先清掉。此批与第 3 期身份收尾重叠，排后 |
+| **L1b-10 配置主体补录和核心用户去飞书化（Opus）** | 启动及助手保存后幂等补录配置主体；`configuredOwner` 改为查通用身份；删除或收窄 `larkOpenIdOf`。约 800 行 | `src/core/users.ts`、飞书身份同步 hook；当前 `larkOpenIdOf` 的渠道外调用方；飞书内部新 helper 和调用方；相关测试 | schema、助手配置 CRUD | `users.test.ts` 新增存量首次启动、模块关闭、额外机器人、重复同步和删配置不删历史身份；`rule-run-as*.test.ts`、`member-routine`、`today`、命令审批和飞书卡片测试不改就过。等 **B4c**、B2b、B13a 把各自调用方先清掉；与第 3 期身份收尾重叠，排后 |
 
 `/api/assistants` 只归 L1b-7。L1b-1 只处理启动和待处理页，助手目录的返回结构一次改完。
 
