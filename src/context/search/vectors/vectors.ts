@@ -487,11 +487,8 @@ function scan(m: SpaceMatrix, q: Float32Array, top: Top) {
  */
 function scanOriginals(db: Db, originals: readonly string[], scanned: Set<string>, q: Float32Array, top: Top) {
   const codes = new Int8Array(q.length);
-  for (let i = 0; i < originals.length; i += 500) {
-    const part = originals.slice(i, i + 500);
-    const rows = all<{ id: number; space_id: string; embedding: Uint8Array }>(db,
-      `select id, space_id, embedding from chunks where source_id in (${part.map(() => "?").join(",")}) and embedding is not null`, ...part);
-    for (const r of rows) {
+  for (const source of originals) {
+    for (const r of all<{ id: number; space_id: string; embedding: Uint8Array }>(db, "select id, space_id, embedding from chunks where source_id = ? and embedding is not null", source)) {
       if (scanned.has(r.space_id) || dimsOf(r.embedding) !== q.length) continue;
       const scale = unpackInto(r.embedding, codes, 0);
       let s = 0;

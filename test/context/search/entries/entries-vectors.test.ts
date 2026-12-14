@@ -33,7 +33,7 @@ function fixture() {
   const original = put("private-a", "refund-notes", "退款流程说明", [0.9, 0.1]);
   const sibling = put("private-a", "salary", "个人记录", [1, 0]);
   const team = put("team-shop", "orders", "订单说明", [0.2, 1]);
-  return { app, original, sibling, team, entries: [{ originalId: original.source, entryId: "se-shop-1" }] };
+  return { app, original, sibling, team, entries: [{ originalId: original.source, entryId: "se-shop-1", originalSpaceId: "private-a" }] };
 }
 
 it("in process: the original joins the searched spaces' top-k, its space's other chunks do not", async () => {
