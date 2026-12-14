@@ -6,6 +6,7 @@ import type { AgentProfile, ReplayAxis } from "../../../core/config.ts";
 import { all, one } from "../../../core/db.ts";
 import { json, truncate } from "../../../core/util.ts";
 import { resolveRunProfile } from "../../../kernel/agent/run/runner.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { ArmCheck } from "./arms.ts";
 import { AXIS_LABEL, VERDICT_LABEL, JUDGE_NOT_CHOSEN, judgeChoice, sameFamily, type AI } from "./questions.ts";
 
@@ -102,9 +103,10 @@ export function replayModelEvidence(app: App): Map<string, { type: string; vs: s
 
 /**
  * The “昨晚复盘” section of the 9:30 item digest: one line per replay since the last digest, then the
- * suggestions waiting for the owner (each with adopt / ignore buttons). Null when no replay ran.
+ * suggestions waiting for the owner (each with adopt / ignore buttons). Null when no replay ran, or the module is off.
  */
 export function replayDigest(app: App, since: string): { text: string; effects: { id: string; label: string }[] } | null {
+  if (!moduleEnabled("improve")) return null;
   const rows = all<ReplayRow>(app.db, "select * from replays where finished_at > ? and status in ('done', 'failed') order by at", since);
   if (!rows.length) return null;
   const views = rows.map((r) => toView(app, r));

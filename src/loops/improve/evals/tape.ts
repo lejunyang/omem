@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { TapeFile } from "./tape-files.ts";
 import { redactRecordedJwts } from "../../../adapters/remote/recording/redact.ts";
 
@@ -65,9 +66,9 @@ export const tapePath = (app: App, runId: string) => join(app.runsDir, runId, "t
 const taped = new Map<string, boolean>();
 const sizes = new Map<string, number>();
 
-/** Whether this run's calls are recorded (an owner's or member's question to the assistant). */
+/** Whether this run's calls are recorded (an owner's or member's question to the assistant). Nothing is while the module is off: no case can be collected, and no nightly collection sweeps old recordings. */
 export function isTaped(app: App, runId: string | null | undefined): runId is string {
-  if (!runId) return false;
+  if (!runId || !moduleEnabled("improve")) return false;
   let yes = taped.get(runId);
   if (yes === undefined) {
     yes = TAPED_KINDS.has(one<{ kind: string }>(app.db, "select kind from runs where id = ?", runId)?.kind ?? "");

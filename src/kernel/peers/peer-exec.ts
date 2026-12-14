@@ -10,7 +10,7 @@ import { all, dbBackend, exec, one, tx } from "../../core/db.ts";
 import { sqliteReadOnlyQuery } from "../db/sqlite-file.ts";
 import { codeVersion, listPeers, nodeId } from "./peers.ts";
 import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "../runs/scheduler.ts";
-import { REPLAY_AXES, roleNames } from "../../core/config.ts";
+import { roleNames } from "../../core/config.ts";
 import { desktopControl } from "../../core/tools.ts";
 import { HttpError } from "../../core/util.ts";
 import { hostAccount } from "../identity/space-jobs.ts";
@@ -70,7 +70,7 @@ export async function diag(app: App) {
   const root = packageRoot();
   const count = (sql: string) => one<{ n: number }>(app.db, sql)?.n ?? 0;
   const kv = (k: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", k)?.value ?? null;
-  const [version, memory, eventLoop, counts, tools, schedules, recentFailures, accounts, replay, health, commandGate, conformance, diagnostics] = await Promise.all([
+  const [version, memory, eventLoop, counts, tools, schedules, recentFailures, accounts, health, commandGate, conformance, diagnostics] = await Promise.all([
     part("版本", async () => codeVersion(await root)),
     // RSS minus V8 heap and buffers is native memory (the local embedding model's arena, SQLite).
     // spawner: the helper that starts short commands (core/spawner.ts): its pid, commands run, crashes.
@@ -95,8 +95,6 @@ export async function diag(app: App) {
     )),
     // Members' own AI accounts need bubblewrap on Linux (agents/sandbox.ts); without it they borrow the owner's.
     part("成员账号隔离", () => import("../agent/accounts/accounts.ts").then((m) => m.isolationStatus(app))),
-    // Nightly replay (agents/replay.ts): on or off, the judge, the last night; details with `replays`.
-    part("夜间重放", () => import("../../loops/improve/replay.ts").then((m) => { const s = m.replayStatus(app); return { enabled: s.enabled, judge: s.judge, notice: s.notice, last: s.last, pendingEffects: s.pendingEffects }; })),
     // The hourly health numbers and open alerts (core/health.ts): the same as the data page's 服务状态.
     part("服务状态", () => import("../base/diagnostics/health.ts").then((m) => { const r = m.healthReport(app); return { status: r.status, alerts: r.alerts, lastHours: r.hours.slice(-3), sources: r.sources.slice(0, 5), searchStages: r.searchStages.slice(0, 5) }; })),
     part("命令拦截", () => import("../agent/commands/command-gate-watch.ts").then(m => m.commandGateCheck(app))),
@@ -129,7 +127,6 @@ export async function diag(app: App) {
     tools: await part("本机工具", () => ({ aad: desktopControl.status() })),
     agentAccounts: accounts,
     agents: { default: app.config.agents.default ?? null, roles: app.config.agents.roles, review: app.config.memory.review, compare: app.config.memory.compare },
-    replay,
     peers: listPeers(app).map((p) => ({ id: p.id, url: p.url, via: p.via ?? null })),
   };
 }
@@ -309,19 +306,6 @@ export const peerCommands: Record<string, Command> = {
       if (!s) throw new Error(`没有这个定时任务：${a.id}`);
       return upsertSchedule(app, { ...s, enabled: a.enabled });
     },
-  },
-  replays: {
-    description: "只读：夜间复盘的状态（定时是否打开、replay-judge 的模型、上次结果或没跑的原因、近 28 天胜平负和评判一致数）和最近的复盘（问题、轴、结论、检查、建议）",
-    schema: z.object({ limit: z.number().int().min(1).max(100).default(20) }),
-    run: async (app, a) => {
-      const m = await import("../../loops/improve/replay.ts");
-      return { status: m.replayStatus(app), replays: m.listReplays(app, { limit: a.limit }) };
-    },
-  },
-  "replay-run": {
-    description: "立即排一次夜间复盘：不带参数按选题规则挑 replay.max 题；run_id 复盘那一次运行（问答或档案运行），axis 指定轴（R1 R2 R3 S1 S2 M1 M2 M3 W1 W2 A1 A2 K1）。没给 replay-judge 选模型时不运行并返回原因",
-    schema: z.object({ run_id: z.string().regex(/^r[0-9a-z]{6,40}$/).optional(), axis: z.enum(REPLAY_AXES).optional() }),
-    run: async (app, a, caller) => (await import("../../loops/improve/replay.ts")).scheduleReplays(app, { runId: a.run_id, axis: a.axis }, caller?.user ?? hostAccount(app).userId),
   },
   agents: {
     description: "这台机器上的 AI 后端：命令、是否装好、ACP 适配器（npm 包）的已装版本、配置的模型和强度、缓存的探测结果（不启动 Agent）",
