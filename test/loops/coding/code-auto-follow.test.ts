@@ -26,7 +26,9 @@ import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { dispatchBoard, readBoard, settleBoardRun } from "../../../src/context/work/work-board.ts";
 
 const apps: App[] = [];
-afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
+// A new ask shows itself in the background (asks.ts `void show`, a few awaited imports deep): let it finish before the database closes.
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+afterEach(async () => { await settle(); for (const app of apps.splice(0)) app.db.close(); });
 function setup() {
   const app = testApp();
   apps.push(app);
@@ -265,7 +267,7 @@ it("研究里改缺陷的交办归研究的跟进，不另起一件；本人不�
   } finally {
     f.app.events.emit("close");
     if (!itemFlow(f.app, f.item.id)?.endedAt) await stopFlow(f.app, f.item.id, "owner");
-    await new Promise((r) => setImmediate(r));
+    await settle();
     f.app.db.close();
   }
 });
