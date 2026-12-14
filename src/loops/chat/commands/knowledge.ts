@@ -8,6 +8,7 @@ import { canWrite, OWNER, personalSpaceId, scopeFor, turnSpaceFor } from "../../
 import { remember } from "../../../context/memory/store.ts";
 import { search } from "../../../context/search/search.ts";
 import { updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { Command } from "./types.ts";
 
 function nextCard(app: App, thread: Thread, userId: string, goalId: string | undefined, done: number): string {
@@ -26,6 +27,7 @@ function nextCard(app: App, thread: Thread, userId: string, goalId: string | und
  * going to the assistant. Returns null when no review is active.
  */
 export function reviewReply(app: App, thread: Thread, text: string, userId: string): string | null {
+  if (!moduleEnabled("learn")) return null;
   const r = thread.settings.review;
   if (!r) return null;
   const card = getCard(app, r.cardId);
@@ -79,6 +81,7 @@ export const knowledgeCommands: Record<string, Command> = {
     usage: "/review [目标id|stop]",
     help: "在聊天里复习到期的卡片：看题 → 回任意内容看答案 → 回 1～4 打分",
     run: ({ app, thread, args, inb }) => {
+      if (!moduleEnabled("learn")) return "学习模块已关闭";
       const arg = args.trim();
       if (thread.settings.review && getCard(app, thread.settings.review.cardId).userId !== inb.userId) return "请在自己的会话里复习。";
       if (arg === "stop") {

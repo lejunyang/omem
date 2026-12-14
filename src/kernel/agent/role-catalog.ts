@@ -22,7 +22,6 @@ const coreRoles = [
   ["dreamer", "context/memory"],
   ["coder", "loops/coding"],
   ["reviewer", "loops/coding"],
-  ["tutor", "loops/learn"],
   ["brief", "loops/supervise"],
   ["curator", "loops/intake"],
   ["triager", "context/sources"],
@@ -79,7 +78,7 @@ const coreGroups: readonly { id: string; title: string; roles: readonly RoleName
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "tech-designer", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
-  { id: "wiki", title: "Wiki", roles: ["wiki-planner", "wiki-writer", "wiki-checker", "wiki-linter", "wiki-organizer", "distiller", "distill-scout", "file-scout", "miss-scout", "asks-writer", "tutor"] },
+  { id: "wiki", title: "Wiki", roles: ["wiki-planner", "wiki-writer", "wiki-checker", "wiki-linter", "wiki-organizer", "distiller", "distill-scout", "file-scout", "miss-scout", "asks-writer"] },
   { id: "memory", title: "记忆与技能", roles: ["dreamer", "memory-reviewer", "memory-organizer", "skill-organizer"] },
   { id: "improve", title: "复盘与改进", roles: ["coach", "listen-coach", "replay-judge", "eval-judge", "outcome-reviewer", "ai-policy-writer"] },
 ];
@@ -95,7 +94,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
 const coreUpkeep: ReadonlySet<string> = new Set<RoleName>([
   "ingest", "archivist", "archive-rule-writer", "wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "wiki-checker",
   "asks-writer", "dreamer", "curator", "triager", "distiller", "summarizer", "memory-reviewer", "note-reviewer", "memory-organizer", "skill-organizer", "item-follow", "coach",
-  "replay-judge", "eval-judge", "req-splitter", "tutor", "work-state", "pair-scout", "pair-checker", "pair-watcher",
+  "replay-judge", "eval-judge", "req-splitter", "work-state", "pair-scout", "pair-checker", "pair-watcher",
 ]);
 
 

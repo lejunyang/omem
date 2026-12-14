@@ -13,7 +13,8 @@ import { attachRuleReturns, returnFromRule } from "../../../src/loops/mentions/r
 import { notificationCard } from "../../../src/adapters/channels/lark/cards/notification-cards.ts";
 import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
-import { dispatchRuleEvent, forgetChatBots } from "../../../src/loops/rules/engine.ts";
+import { dispatchRuleEvent } from "../../../src/loops/rules/engine.ts";
+import { forgetChatBots } from "../../../src/adapters/channels/lark/identity/forward-group.ts";
 import { deleteRule, endJudging, recordFiring, ruleClaim, saveRule, startJudging } from "../../../src/loops/rules/store.ts";
 import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
 import { trackProblem } from "../../../src/loops/intake/listen-problems.ts";

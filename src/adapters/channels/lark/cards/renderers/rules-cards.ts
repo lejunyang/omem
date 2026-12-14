@@ -1,6 +1,6 @@
 import { truncate } from "../../../../../core/util.ts";
-import type { Proposal, ScriptInput, ScriptDecision } from "../../hooks/rules-cards.ts";
-import { decidedBlocks } from "../../messages/lark-send.ts";
+import type { Proposal, ScriptInput, ScriptDecision, CardBody, Buttons, LookMessage, CardDecision } from "../../hooks/rules-cards.ts";
+import { buildCard, cardText, decidedBlocks } from "../../messages/lark-send.ts";
 import type { AskRenderer } from "./index.ts";
 
 export function scriptCard(input: ScriptInput, trigger: string, state?: "approved" | "declined" | "expired", note?: string, timeZone?: string) {
@@ -46,3 +46,23 @@ export function proposalCard(p: Proposal, state?: { saved: boolean; by: string; 
 }
 
 export const renderers = new Map<string, AskRenderer>();
+
+export function firstLookCard(body: CardBody, b: Buttons, directionField: string, note?: string) {
+  const buttons = [
+    ...(b.share ? [{ text: "发给大家", value: "share", style: "primary" }] : []),
+    ...(b.stop ? [{ text: "不用查了", value: "stop", style: "danger" }] : []),
+    ...(b.dismiss ? [{ text: "不用了", value: "dismiss" }] : []),
+  ];
+  const form = b.continueDeep ? [{ form: { name: "continue", fields: [{ type: "input", name: directionField, placeholder: b.stop ? "正在接着查；要它换个方向或补查什么，写在这里" : "往哪个方向查、要查什么（可以不写）", multiline: true }], submit: b.stop ? "补充给它" : "接着查" } }] : [];
+  return { ...body, blocks: [...body.blocks, ...(note ? [{ note }] : []), ...(buttons.length ? [{ buttons }] : []), ...form] };
+}
+
+export function firstLookQuote(messages: LookMessage[]) {
+  const last = messages.at(-1)!;
+  return { markdown: `**${cardText(last.sender)}**：${cardText(truncate(last.text.replace(/\s+/g, " "), 300))}${messages.length > 1 ? `\n<font color='grey'>（连同前面 ${messages.length - 1} 条）</font>` : ""}` };
+}
+
+
+export function firstLookDecisionCard(decision: CardDecision, directionField: string) {
+  return buildCard(firstLookCard(decision.body, decision.buttons, directionField, decision.note) as never);
+}

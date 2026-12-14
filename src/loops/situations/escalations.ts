@@ -7,9 +7,7 @@ import { notify } from "../../kernel/asks/notify.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { deliverTo } from "../../kernel/channels/registry.ts";
-import { withBot } from "../../adapters/channels/lark/bot-context.ts";
-import { botAddFailure, larkClientFor } from "../../adapters/channels/lark/messages/lark-send.ts";
-import { resolveMention } from "../../adapters/channels/lark/identity/lark-people.ts";
+import { situationChats } from "./channel-points.ts";
 import { requireInstance, updateSituation, type SituationInstance } from "./instances.ts";
 import { requireSituation } from "./settings.ts";
 import type { Escalation } from "./escalation-schema.ts";
@@ -19,15 +17,12 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 type Target = { id: string; name: string; ids: string[] };
 function requireEscalationChannel() {
-  if (!moduleEnabled("lark")) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
+  const chats = situationChats("lark");
+  if (!moduleEnabled("lark") || !chats?.resolvePeople || !chats.invitePeople) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
+  return { resolvePeople: chats.resolvePeople, invitePeople: chats.invitePeople };
 }
 async function escalationTargets(app: App, people: string[], chatId?: string) {
-  return withBot("main", async () => Promise.all(people.map(async who => {
-    const p = await resolveMention(app, who, chatId);
-    if ("all" in p || p.bot) throw new HttpError(400, "升级场景需要具体的真人");
-    const known = one<{ user_id: string | null; bot_open_id: string | null; cli_open_id: string | null }>(app.db, "select user_id,bot_open_id,cli_open_id from lark_people where user_id=? or bot_open_id=? limit 1", p.userId, p.userId);
-    return { id: p.userId, name: p.name, ids: [...new Set([p.userId, known?.user_id, known?.bot_open_id, known?.cli_open_id].filter((id): id is string => !!id))] };
-  })));
+  return requireEscalationChannel().resolvePeople(app, people, chatId);
 }
 
 /** Use the bot's directory identity; names and capture-side open ids are never passed to the SDK. */
@@ -40,13 +35,9 @@ export async function inviteEscalationPeople(app: App, i: SituationInstance, peo
   return targets;
 }
 async function inviteTargets(app: App, i: SituationInstance, targets: Target[], runId: string) {
-  for (const type of ["open_id", "user_id"] as const) {
-    const ids = targets.filter(p => p.id.startsWith("ou_") === (type === "open_id")).map(p => p.id);
-    if (!ids.length) continue;
-    const r = await larkClientFor("main").im.chatMembers.create({ path: { chat_id: i.chatId! }, params: { member_id_type: type, succeed_type: 1 }, data: { id_list: ids } })
-      .catch((error: unknown) => { throw new Error(botAddFailure(error)); });
+  for await (const r of requireEscalationChannel().invitePeople(i.chatId!, targets)) {
     audit(app, OWNER, "situation.invite", i.chatId!, { runId, people: targets, code: r.code ?? 0 });
-    if (r.code || r.data?.invalid_id_list?.length || r.data?.not_existed_id_list?.length) throw new Error(r.msg ?? "群拒绝加入");
+    if (r.code || r.invalidIds?.length || r.notExistedIds?.length) throw new Error(r.msg ?? "群拒绝加入");
   }
 }
 
