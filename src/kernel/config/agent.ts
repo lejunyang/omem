@@ -219,7 +219,7 @@ export const agentFields = {
        * delegation runs before the reviewer's requests wait for the owner. A delegation driven by
        * tasks (docs/v2/loops/coding/coding-loop.md) gets its own budget (given when delegating, else the coder's
        * estimate), never more than `codeRoundsMax`, so a loop that does not converge still stops.
-       * `taskLoop: false` starts new delegations the older way (rounds, tiers, plan confirmation).
+       * `taskLoop: false` starts new delegations the older way (rounds of code and review, no task list).
        * `parallelCoders`: how many helpers the coder of a round may hand groups of tasks to (0: none).
        * `preCheck`: a new delegation's first round is checked before coding (agents/pre-check.ts).
        * `codeOnQuota`: a coding round whose AI ran out of quota with no backend of its tier left to move to

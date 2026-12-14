@@ -20,8 +20,9 @@ it("continues a standalone branch-review fix in the same workspace, preserving e
       syncResume: true, syncResumeFrom: review.id, lessonBases: { "project-a": "abc" }, aiLoginWait: { ready: true },
     }), first.id);
     const next = await startFix(app, first.id, { findingIds: [], text: "再处理空值" }, "owner");
-    expect(next.input).toMatchObject({ continueFrom: first.id, resumeSessionId: "session-one", round: 2, repos: ["project-a"], fromReview: review.id, reviewTier: "full", readSpaces: ["personal"], checks: { "project-a": "npm test" }, execution: { profile: "codex", model: "test-model" } });
-    for (const key of ["syncResume", "syncResumeFrom", "lessonBases", "aiLoginWait"]) expect(next.input).not.toHaveProperty(key);
+    expect(next.input).toMatchObject({ continueFrom: first.id, resumeSessionId: "session-one", round: 2, repos: ["project-a"], fromReview: review.id, readSpaces: ["personal"], checks: { "project-a": "npm test" }, execution: { profile: "codex", model: "test-model" } });
+    // An old review's tier (from before review tiers were removed) is not carried on.
+    for (const key of ["syncResume", "syncResumeFrom", "lessonBases", "aiLoginWait", "reviewTier"]) expect(next.input).not.toHaveProperty(key);
     await expect(startFix(app, first.id, { findingIds: [], text: "重复点击" }, "owner")).rejects.toThrow(/已有修改轮次/);
     run(app.db, "update runs set status='done' where id=?", next.id);
     setRunOutput(app, next.id, { coderSessionId: "session-two" });

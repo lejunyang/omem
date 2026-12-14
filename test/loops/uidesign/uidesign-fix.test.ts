@@ -39,11 +39,6 @@ beforeAll(async () => {
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "uidesign-fix", FAKE_FIX_TAG: `${process.pid}-${Date.now()}-` } })];
   app.config.notify.quietStart = 0;
   app.config.notify.quietEnd = 0;
-  // The heavier tier would be chosen by the change; the delegation goes by the lightest, once.
-  app.config.review = { ...app.config.review, tiers: [
-    { id: "standard", name: "标准", guide: "", when: { any: [{ field: "change.files", op: "gte", value: 1 }] }, checks: ["reviewer"], maxRounds: 3, lead: false, confirmPlan: true },
-    { id: "light", name: "轻", guide: "", when: null, checks: ["reviewer"], maxRounds: 3, lead: false, confirmPlan: false },
-  ] } as never;
   repoDir = mkdtempSync(join(tmpdir(), "omem-fix-repo-"));
   writeFileSync(join(repoDir, "README.md"), "示例商城\n");
   gitIn("init", "-q", "-b", "main");
@@ -116,7 +111,7 @@ describe("只改样式的交办", () => {
     setSandboxSupportForTests(undefined);
   }, 180_000);
 
-  it("越界的一轮回退后重做；结果在新的 fix/ 分支上；评审一档一次；做完重查问题标“已改”", async () => {
+  it("越界的一轮回退后重做；结果在新的 fix/ 分支上；只做一次功能评审；做完重查问题标“已改”", async () => {
     // A finding from an earlier check of the branch: the color is not a token.
     const found = lintSources([{ path: "src/refund.css", text: CSS }], lintSpec).findings.filter((f) => f.rule === "token-color");
     expect(found.length).toBeGreaterThan(0);
@@ -139,15 +134,15 @@ describe("只改样式的交办", () => {
     const branch = /工作分支 (fix\/\S+?)（/.exec(res.text)![1];
     expect(branch).toMatch(/^fix\/refund-/);
     const root = getRun(app, runId);
-    expect(root.input).toMatchObject({ taskMode: false, preCheck: false, design: "never", reviewTier: "light", fromBranches: { "shop-web": branch }, uidesignFix: { repo: "shop-web", from: "feature/refund", branch, paths: ["src/**/*.css"], findings: findingIds, by: "owner" } });
+    expect(root.input).toMatchObject({ taskMode: false, preCheck: false, design: "never", fromBranches: { "shop-web": branch }, uidesignFix: { repo: "shop-web", from: "feature/refund", branch, paths: ["src/**/*.css"], findings: findingIds, by: "owner" } });
     const task = String(root.input.task);
     for (const part of ["# 只改样式", "只改样式：样式文件", "src/**/*.css", "这一轮的改动整轮作废", `工作分支是 ${branch}`, "token-color src/refund.css:2", "color: #333333"]) expect(task, part).toContain(part);
 
     const done = await waitForRun(app, runId);
     expect(done.status, String(done.error ?? "")).toBe("done");
     expect(done.output.verdict).toBe("approved");
-    // The review: the lightest tier, once for the batch.
-    expect(done.output.reviewPlan).toMatchObject({ tier: "light", maxRounds: 1, confirmPlan: false });
+    // The review: only the functional check, once for the batch, without asking review-lead.
+    expect(done.output.reviewPlan).toMatchObject({ checks: ["reviewer"], maxRounds: 1 });
     expect(String(done.output.coderSummary)).toContain("回退后重做");
     // The first turn's logic change and new file were undone; the work is on the fix branch only.
     const files = gitIn("diff", "--name-only", `feature/refund..${branch}`).split("\n").filter(Boolean);

@@ -31,7 +31,7 @@ export const hooks: Partial<ModuleManifest> = {
           ? { capability: "uidesign.fix", repo: fix.repo } : null;
       },
       memberSandbox: true,
-      reviewOnce: "只改样式的交办：最轻的一档，整批只评审一次",
+      reviewOnce: "只改样式的交办：只做功能评审，整批只评审一次",
       start: async (worktrees) => (await import("../fix.ts")).turnStart(worktrees),
       after: async (app, rootRunId, start) => {
         const fix = await import("../fix.ts");

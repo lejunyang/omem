@@ -182,9 +182,9 @@ export function setFindingExternal(app: App, findingId: number, ext: Omit<Extern
 
 /**
  * Queue a re-review of branch review `prevId` (the caller checked it may: the tool, the run page).
- * The same branches, item, design and checks; the tier is chosen again for what the branch is now.
+ * The same branches, item, design and checks; review-lead chooses the checks again for what the branch is now.
  */
-export async function startRereview(app: App, prevId: string, opts: { note?: string; inputs?: string; fetch?: boolean; spaces?: (id: string) => string; itemFor?: (id: string) => string; peerReviewer?: import("../code.ts").PeerReviewer; reviewTier?: string; reviewExecution?: import("../../../kernel/agent/execution.ts").Execution; reviewExecutions?: Record<string, import("../../../kernel/agent/execution.ts").Execution> }, userId: string, parentId?: string | null) {
+export async function startRereview(app: App, prevId: string, opts: { note?: string; inputs?: string; fetch?: boolean; spaces?: (id: string) => string; itemFor?: (id: string) => string; peerReviewer?: import("../code.ts").PeerReviewer; reviewExecution?: import("../../../kernel/agent/execution.ts").Execution; reviewExecutions?: Record<string, import("../../../kernel/agent/execution.ts").Execution> }, userId: string, parentId?: string | null) {
   const { prev, input, tips } = rereviewRequest(app, prevId);
   const repos = (input.repos ?? Object.keys(input.branches!)).map((r) => opts.spaces?.(r) ?? r);
   const [first] = Object.values(input.branches!);
@@ -199,7 +199,6 @@ export async function startRereview(app: App, prevId: string, opts: { note?: str
     title: `复审：${prev.title.replace(/^复审：/, "")}`,
     fetch: opts.fetch ?? true,
     reviewChecks: input.reviewChecks,
-    reviewTier: opts.reviewTier,
     // The AI named for the first review stays unless this one names others.
     reviewExecution: opts.reviewExecution ?? (input.reviewExecution as import("../../../kernel/agent/execution.ts").Execution | undefined),
     reviewExecutions: { ...((input as { reviewExecutions?: Record<string, import("../../../kernel/agent/execution.ts").Execution> }).reviewExecutions ?? {}), ...(opts.reviewExecutions ?? {}) },

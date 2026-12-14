@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,13 +17,8 @@ import { backendCapabilities } from "../../../../src/kernel/agent/backends/capab
 import * as acp from "../../../../src/kernel/agent/acp/acp.ts";
 import { threadTurn } from "../../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, threadMessages } from "../../../../src/kernel/agent/session/threads.ts";
-import { runCodeTask } from "../../../../src/loops/coding/code.ts";
-import { addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
-import { createUser, addMember } from "../../../../src/core/users.ts";
-import { saveRole } from "../../../../src/kernel/identity/permissions.ts";
+import { addRunEvent, createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import * as reviews from "../../../../src/loops/coding/review/review-chain.ts";
-import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { prepareRun, runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { sandboxSupport, setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
@@ -265,49 +259,6 @@ describe("doubao cli", () => {
       rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
     }
   }, 30000);
-
-  it.skipIf(!sandboxSupport().ok).each([["member", "ask_risky"], ["owner", "always_allow"]])(
-    "uses the %s initiator for both delegation tier judgements", async (userId, permission) => {
-      const app = testApp();
-      const home = mkdtempSync(join(tmpdir(), "tier-home-"));
-      vi.stubEnv("HOME", home);
-      vi.stubEnv("XDG_DATA_HOME", join(home, ".local/share"));
-      const backend = { ...fake, env: { FAKE_PERMISSION: "1", FAKE_TIER: "heavy" } };
-      app.config.agents.profiles = [backend, { ...backend, id: "codex" }];
-      app.config.agents.default = backend.id;
-      app.config.agents.ownSandbox.mode = "require";
-      app.config.agents.fullAccess = "sandboxed";
-      app.config.review.tiers = [
-        { id: "heavy", name: "完整", guide: "跨仓", checks: ["reviewer"], lead: true, confirmPlan: false,
-          maxRounds: 2, when: { field: "change.repos", op: "gte", value: 2 } },
-        { id: "light", name: "轻量", guide: "", checks: ["reviewer"], lead: false, confirmPlan: false, maxRounds: 1, when: null },
-      ];
-      const repo = mkdtempSync(join(app.home, "repo-"));
-      execFileSync("git", ["init", "-q"], { cwd: repo });
-      execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "init", "--allow-empty"], { cwd: repo });
-      const space = createSpace(app, { id: "sample", name: "示例", kind: "repo", rootPath: repo });
-      if (userId !== "owner") {
-        const role = saveRole(app, { name: "交办开发者", scope: "global", permissions: ["code.delegate"] });
-        createUser(app, { id: userId, name: "成员", role: role.id });
-        addMember(app, space.id, userId, "manager");
-      }
-      const run = createRun(app, { kind: "code", spaceId: space.id, userId, title: "示例", input: { task: "更新示例" } });
-      const review = vi.spyOn(reviews, "reviewRound").mockResolvedValue({ verdict: "approved" });
-      const coder = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
-        expect(input.role).toBe("coder");
-        writeFileSync(join(input.cwd!, "example.txt"), "change");
-        return { text: "完成", stopReason: "end_turn", agent: "fixture", profileId: "fixture", ai: { profile: "fixture" } };
-      });
-      try {
-        await runCodeTask({ app, run, signal: new AbortController().signal, event() {}, output: data => setRunOutput(app, run.id, data) });
-        const out = getRun(app, run.id).output;
-        expect(out.reviewEstimate).toMatchObject({ tier: "heavy", reason: permission });
-        expect(out.reviewPlan).toMatchObject({ tier: "heavy", reasons: expect.arrayContaining([expect.stringContaining("完整」档：" + permission)]) });
-      } finally {
-        review.mockRestore(); coder.mockRestore(); vi.unstubAllEnvs(); app.db.close();
-        rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
-      }
-    });
 
   it.each(["direct", "fallback"])("records the launched approval once for a guest answered by the assistant (%s)", async route => {
     const app = testApp();

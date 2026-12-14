@@ -259,7 +259,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   server.post("/api/delegate", async (req) => {
     // `space` is where the task belongs (a repository or a project); `repos` the repositories it changes.
     const sync = z.object({ pull: z.boolean().optional(), onto: z.string().optional(), mode: z.enum(["merge", "rebase"]).optional(), fetch: z.boolean().optional() });
-    const b = q(z.object({ space: z.string(), repos: z.array(z.string()).optional(), task: z.string().min(1), checkCommand: z.string().optional(), reviewTier: z.string().optional(), maxRounds: z.number().int().min(1).max(50).optional(), fromBranch: z.string().optional(), branch: z.string().trim().max(200).optional(), itemId: z.string().optional(), sync: sync.optional(), syncOnly: z.boolean().optional(), parallel: z.boolean().optional() }), req.body);
+    const b = q(z.object({ space: z.string(), repos: z.array(z.string()).optional(), task: z.string().min(1), checkCommand: z.string().optional(), maxRounds: z.number().int().min(1).max(50).optional(), fromBranch: z.string().optional(), branch: z.string().trim().max(200).optional(), itemId: z.string().optional(), sync: sync.optional(), syncOnly: z.boolean().optional(), parallel: z.boolean().optional() }), req.body);
     if (b.sync && !b.sync.pull && !b.sync.onto) throw new HttpError(400, "同步要选拉取或合并 / 变基到哪个分支");
     const userId = who(req);
     const s = getSpace(app, b.space);
@@ -276,17 +276,13 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     if (b.itemId && getItem(app, b.itemId).userId !== userId) throw new HttpError(403, "不能使用他人的事项");
     // Another repository than the item's code: the item is background only.
     const scoped = workItem(app, b.itemId, repos);
-    const r = queueCodeWork(app, { spaceId: businessOf(app, s.id), title: b.task.split("\n")[0].slice(0, 80), input: { task: b.task, checkCommand: b.checkCommand, repos, reviewTier: b.reviewTier || undefined, fromBranches, branchNames, ...scoped, ...(b.sync ? { sync: b.sync, syncOnly: !!b.syncOnly } : {}), ...(b.maxRounds && !b.syncOnly && app.config.agents.autoAdvance.taskLoop ? { maxRounds: b.maxRounds } : {}) }, userId });
+    const r = queueCodeWork(app, { spaceId: businessOf(app, s.id), title: b.task.split("\n")[0].slice(0, 80), input: { task: b.task, checkCommand: b.checkCommand, repos, fromBranches, branchNames, ...scoped, ...(b.sync ? { sync: b.sync, syncOnly: !!b.syncOnly } : {}), ...(b.maxRounds && !b.syncOnly && app.config.agents.autoAdvance.taskLoop ? { maxRounds: b.maxRounds } : {}) }, userId });
     return r;
   });
 
   // ------------------------------------------------------------------- code review (docs/v2/loops/coding/review.md)
-  server.get("/api/review-tiers", async () => {
-    const { reviewTiers } = await import("../review/review.ts");
-    return { tiers: reviewTiers(app).map(({ id, name, checks }) => ({ id, name, checkCount: checks.length })) };
-  });
   server.get("/api/review-settings", async (req) => {
-    const { reviewChecks, reviewTiers } = await import("../review/review.ts");
+    const { reviewChecks } = await import("../review/review.ts");
     const checks = reviewChecks(app).map((c) => {
       let ai: { profile: string; model?: string; effort?: string } | null = null;
       try {
@@ -296,10 +292,8 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
       } catch { /* missing profile or backend: shown as such */ }
       return { ...c, ai };
     });
-    // How recent delegations fell into the tiers, to judge the thresholds.
-    const recent = all<{ tier: string | null; n: number }>(app.db, "select json_extract(output, '$.reviewPlan.tier') tier, count(*) n from (select output from runs where kind = 'code' and json_extract(input, '$.round') is null order by created_at desc limit 30) group by tier");
     const specs = listAgentSpecs(app).filter((s) => !checks.some((c) => c.name === s.name)).map((s) => ({ name: s.name, description: s.description }));
-    return { tiers: reviewTiers(app), rereviewAllEvery: app.config.review.rereviewAllEvery, rotation: app.config.review.rotation ?? [], excludedModels: app.config.review.excludedModels ?? [], crossFamily: app.config.review.crossFamily ?? "prefer", checks, specs, recent: Object.fromEntries(recent.filter((r) => r.tier).map((r) => [r.tier, r.n])) };
+    return { rereviewAllEvery: app.config.review.rereviewAllEvery, codeRounds: app.config.agents.autoAdvance.codeRounds, rotation: app.config.review.rotation ?? [], excludedModels: app.config.review.excludedModels ?? [], crossFamily: app.config.review.crossFamily ?? "prefer", checks, specs };
   });
   server.put("/api/review-settings", async (req) => {
     const { validateReviewSettings } = await import("../review/review.ts");
@@ -346,7 +340,6 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     };
     // A review that waited for the owner (a confirmed plan, a retry, a later split) ran in runs of its own.
     return {
-      estimate: rounds[0]?.output.reviewEstimate ?? null,
       rounds: rounds.map((x) => ({
         runId: x.id, round: (x.input as { round?: number }).round ?? 1, status: x.status,
         plan: x.output.reviewPlan ?? null, verdict: x.output.verdict ?? null, stage: x.output.reviewStage ?? null,
@@ -375,10 +368,6 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   const ownRun = (req: FastifyRequest, id: string) => {
     const owner = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id;
     if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");
-  };
-  const tierExists = async (tier: string) => {
-    const { reviewTiers } = await import("../review/review.ts");
-    if (!reviewTiers(app).some((t) => t.id === tier || t.name === tier)) throw new HttpError(400, `没有评审档位 ${tier}`);
   };
   server.put("/api/runs/:id/findings/:fid", async (req) => {
     const p = req.params as { id: string; fid: string };
@@ -480,13 +469,12 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
       findingIds: z.array(z.number().int()).max(200),
       text: z.string().max(20000).optional(),
       // The next rounds' review (code-steer.ts RoundReview) and the functional reviewer's AI for them.
-      review: z.object({ tier: z.string().optional(), checks: z.array(z.string()).optional(), split: z.boolean().optional(), rotate: z.boolean().optional() }).optional(),
+      review: z.object({ checks: z.array(z.string()).optional(), split: z.boolean().optional(), rotate: z.boolean().optional() }).optional(),
       reviewAi: z.object({ profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional() }).optional(),
       applyFirst: z.boolean().optional(),
       // Findings of other reviews of the same branch are among findingIds (review-fix.ts sameBranchWork).
       withSameBranch: z.boolean().optional(),
     }), req.body);
-    if (b.review?.tier) await tierExists(b.review.tier);
     const { validateExecution } = await import("../../../kernel/agent/execution.ts");
     const reviewExecution = b.reviewAi ? validateExecution(app, { ...b.reviewAi, source: "user", reason: "本人在网页上按评审修改时指定" }, who(req)) : undefined;
     const { startFix } = await import("../review/review-fix.ts");
@@ -509,8 +497,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   server.put("/api/runs/:id/round-review", async (req) => {
     const id = (req.params as { id: string }).id;
     ownRun(req, id);
-    const b = q(z.object({ tier: z.string().optional(), checks: z.array(z.string()).optional(), split: z.boolean().optional(), rotate: z.boolean().optional() }), req.body);
-    if (b.tier) await tierExists(b.tier);
+    const b = q(z.object({ checks: z.array(z.string()).optional(), split: z.boolean().optional(), rotate: z.boolean().optional() }), req.body);
     const { setRoundReview } = await import("../code-steer.ts");
     return setRoundReview(app, id, b);
   });

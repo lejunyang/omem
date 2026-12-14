@@ -105,7 +105,7 @@ onBeforeUnmount(() => {
       <div ref="box" class="modal stack" role="dialog" aria-modal="true" aria-label="交办编码任务" tabindex="-1">
         <div class="row"><strong>交办编码任务</strong><span class="spacer" /><UiSegmented v-model="mode" size="sm" aria-label="交办方式" :options="modeOptions" /><button class="btn ghost sm icon" aria-label="关闭" @click="emit('close')"><Icon name="x" /></button></div>
         <p v-if="mode === 'code'" class="muted small">每个仓库各开一个独立的 Git worktree，由编码 Agent 一起实现，分别运行检查命令，再由评审 Agent 审查。确认后所有仓库一起应用。</p>
-        <p v-else class="muted small">把已有的分支检出到独立工作区，取它从基线分叉以来的全部改动，按评审档位交给各评审项审查。只出评审意见，不改代码。</p>
+        <p v-else class="muted small">把已有的分支检出到独立工作区，取它从基线分叉以来的全部改动，由评审负责人按改动定评审项，各项独立审查。只出评审意见，不改代码。</p>
         <div v-if="!repos.length" class="muted">还没有关联代码目录的空间，请先在设置里新建代码仓库空间。</div>
         <template v-else>
           <div class="field">

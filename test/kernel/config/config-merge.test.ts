@@ -46,6 +46,22 @@ it("旧配置不配流程档位，各档可独立保存并合并其他进程的�
   expect(loadConfig(home).agents.tiers).toEqual({ cheap: { profile: "example-ai", model: "small", effort: "low" }, strong: { profile: "example-ai", model: "large" } });
 });
 
+it("loads a config that still has review tiers, keeps the rest of the review settings and drops the tiers on the next save", () => {
+  const home = mkdtempSync(join(tmpdir(), "omem-old-review-"));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ review: {
+    tiers: [{ id: "full", name: "完整", when: { field: "change.lines", op: "gte", value: 300 }, checks: ["reviewer", "review-business"], maxRounds: 3, lead: true, confirmPlan: true }],
+    rereviewAllEvery: 5, checks: { "review-business": { label: "业务", blocks: "major", when: null } },
+  } }));
+  const config = loadConfig(home);
+  expect(config.review).not.toHaveProperty("tiers");
+  expect(config.review).toMatchObject({ rereviewAllEvery: 5, checks: { "review-business": { label: "业务", blocks: "major" } } });
+  config.review.rereviewAllEvery = 4;
+  saveConfig(config, home);
+  const onDisk = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
+  expect(onDisk.review).not.toHaveProperty("tiers");
+  expect(onDisk.review.rereviewAllEvery).toBe(4);
+});
+
 it("a save from a process that loaded earlier keeps what another hand wrote since", () => {
   const home = mkdtempSync(join(tmpdir(), "omem-config-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ notify: { quietStart: 23 } }));

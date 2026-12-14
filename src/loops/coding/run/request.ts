@@ -14,8 +14,7 @@ import { worktreesOf, homeSpace, codeRepos } from "./worktrees.ts";
 export type CodeInput = {
   studyFindingId?: string;
   execution?: Execution;
-  /** Review tier the owner named, and checks to add (docs/v2/loops/coding/review.md). */
-  reviewTier?: string;
+  /** Checks the owner named, always reviewed whatever review-lead picks (docs/v2/loops/coding/review.md). */
   reviewChecks?: string[];
   /** Checks review-lead asked to re-run this round (the others are not affected by the fixes). */
   reviewOnly?: string[];
@@ -158,7 +157,7 @@ export type BranchReviewRequest = {
   fetch?: boolean;
   /** Spaces the reviewers may read besides the repositories (already checked against the caller's access). */
   readSpaces?: string[];
-} & Pick<CodeInput, "reviewTier" | "reviewChecks" | "reviewExecution" | "reviewExecutions" | "itemId" | "peerReviewer" | "designId" | "rereviewOf" | "rereviewNote" | "rereviewInputs" | "previousTips" | "othersWork">;
+} & Pick<CodeInput, "reviewChecks" | "reviewExecution" | "reviewExecutions" | "itemId" | "peerReviewer" | "designId" | "rereviewOf" | "rereviewNote" | "rereviewInputs" | "previousTips" | "othersWork">;
 
 /** Queue a review of existing branches: a `code` run without the coding round (runCodeTask). */
 export function createBranchReview(app: App, req: BranchReviewRequest, parentId: string | null | undefined, userId: string) {
@@ -179,7 +178,6 @@ export function createBranchReview(app: App, req: BranchReviewRequest, parentId:
       repos: ids,
       branches,
       fetch: req.fetch !== false,
-      reviewTier: req.reviewTier || undefined,
       reviewChecks: req.reviewChecks,
       readSpaces: req.readSpaces?.length ? [...new Set(req.readSpaces)] : undefined,
       ...scoped,

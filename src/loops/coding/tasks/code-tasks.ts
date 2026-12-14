@@ -8,7 +8,7 @@ import { type TaskState, type CodeTask, isLater, ASSISTANT_RETRIES } from "./sta
 import { taskLabel, workState, listTasks, getTask, addTask, updateTask, deferTask, lastRound } from "./store.ts";
 
 export {
-  type TaskState, type TaskKind, type TaskNote, type CodeTask, type Checkpoint, TASK_STATE_LABEL, stateLabel, isLater, MAX_FOLLOW_DEPTH, SIMPLIFY_LINES, POLISH_STAGES,
+  type TaskState, type TaskKind, type TaskNote, type CodeTask, type Checkpoint, TASK_STATE_LABEL, stateLabel, isLater, MAX_FOLLOW_DEPTH, POLISH_STAGES,
   MAX_ATTEMPTS, ASSISTANT_RETRIES, type WorkState, type LookState, type RevertOp,
 } from "./state.ts";
 export {

@@ -40,7 +40,7 @@ export { searchApiFields, distillLimitsSchema, type DistillLimits } from "../ker
 export { DEFAULT_FEEDBACK_EMOJI, capturePolicy, type CapturePolicy, outletSettings } from "../kernel/config/channels.ts";
 export {
   REPLAY_SIGNALS, REPLAY_AXES, type ReplaySignal, type ReplayAxis, DEFAULT_REPLAY_TASK_TYPES,
-  DEFAULT_REPLAY_PLAN, excludedReviewModelsSchema, defaultReviewTiers, supervisorAiSchema,
+  DEFAULT_REPLAY_PLAN, excludedReviewModelsSchema, supervisorAiSchema,
   MEMBER_ACCOUNT_USES, memberAssistValues, memberAssistOverride, type MemberAssist,
   type MemberAssistOverride,
 } from "../kernel/config/work.ts";
@@ -164,6 +164,8 @@ export function moveOldSettings(raw: Record<string, any>) {
   // (and a missing `candidates` group) reads them where they are (agents/ai-policy.ts groupItems), so
   // the settings page that still edits them keeps working. Saving groups (PUT /api/ai/groups) moves them.
   moveItemPush(raw);
+  // Review tiers went away on 2026-12-14 (review-lead picks the checks for every change): the list is dropped, and the next save leaves it out of the file.
+  if (raw?.review && typeof raw.review === "object") delete raw.review.tiers;
   const old = raw?.lark?.mentions;
   if (!old || typeof old !== "object") return raw;
   delete raw.lark.mentions;

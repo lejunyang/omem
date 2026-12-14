@@ -4,8 +4,8 @@ import { answerAsk, createAsk, getAsk } from "../../src/kernel/asks/asks.ts";
 import { reviewMetrics, runCodeTask } from "../../src/loops/coding/code.ts";
 import { followCodePlan } from "../../src/loops/coding/code-auto-follow.ts";
 import { codeChainFor, codeChainRounds, trySettleCodeChain } from "../../src/loops/coding/tasks/code-chain.ts";
-import { planReview } from "../../src/loops/coding/review/review.ts";
-import { askConfirm, askDone, askPlan, peerSubmitted } from "../../src/loops/coding/review/review-chain.ts";
+import { fixedReviewPlan } from "../../src/loops/coding/review/review.ts";
+import { askConfirm, askDone, peerSubmitted } from "../../src/loops/coding/review/review-chain.ts";
 import { requireCodeUser, reviewAddress } from "../../src/loops/coding/review-decisions.ts";
 import { __testHandlers, createRun, getRun, runUser, setRunOutput } from "../../src/kernel/agent/run/runs.ts";
 import { longTaskForRun } from "../../src/loops/supervise/supervisor-code.ts";
@@ -19,6 +19,11 @@ import { testApp } from "../helpers.ts";
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 
+/** A plan confirmation card from before review tiers were removed: still answered only by the one who delegated. */
+const askPlan = (app: ReturnType<typeof testApp>, code: ReturnType<typeof createRun>) => createAsk(app, {
+  ...reviewAddress(app, code), question: "按计划开始评审吗？", options: [{ label: "按计划开始评审" }], context: { handler: "review-plan", codeRunId: code.id },
+});
+
 function setup(by = "dev") {
   const app = testApp();
   apps.push(app);
@@ -29,7 +34,7 @@ function setup(by = "dev") {
   const thread = createThread(app, { spaceId: "shop", channel: "web", userId: by });
   const ask = createRun(app, { kind: "ask", spaceId: "shop", title: "修复", input: { conversationId: thread.id }, userId: by, lane: thread.id });
   const code = createRun(app, { kind: "code", spaceId: "shop", title: "修正退款", input: { task: "修正", repos: ["shop"] }, parentId: ask.id, userId: "dev" });
-  const plan = planReview(app, reviewMetrics([], [], code.title), { tier: "full" });
+  const plan = fixedReviewPlan(app, reviewMetrics([], [], code.title), ["reviewer", "review-business"], { maxRounds: 3, reasons: [] });
   setRunOutput(app, code.id, { reviewPlan: plan });
   const chain = codeChainFor(app, getRun(app, code.id));
   const reviews = () => all<{ id: string; user_id: string }>(app.db, "select id,user_id from runs where kind='review' and parent_id=?", code.id);
@@ -55,7 +60,7 @@ it("提前交付卡只问发起交办的人，旧卡和成员撤权后都不能�
 
 it("评审计划、修改意见和应用卡都问发起交办的成员，其他人不能抢答", async () => {
   const { app, code, chain, plan, reviews } = setup();
-  const card = askPlan(app, code, chain, plan);
+  const card = askPlan(app, code);
   const done = askDone(app, code, chain, { title: "有修改意见", digest: "请核对", approved: false, branchReview: true })!;
   const confirm = askConfirm(app, code, chain, "完成", "已核对");
   for (const ask of [card, done, confirm]) {
@@ -72,7 +77,7 @@ it("评审计划、修改意见和应用卡都问发起交办的成员，其他�
 
 it("决定前撤掉仓库范围或编码授权都会阻止原卡生效，不能借用管理员的权限", async () => {
   const { app, code, chain, plan, reviews } = setup();
-  const card = askPlan(app, code, chain, plan);
+  const card = askPlan(app, code);
   removeMember(app, "shop", "dev");
   await expect(answerAsk(app, card.id, { by: "dev", choice: 0 })).rejects.toMatchObject({ status: 403 });
   addMember(app, "shop", "dev", "editor");
@@ -106,7 +111,7 @@ it("只改样式的授权限于原仓库、原发起人和受约束的轮次，�
   expect(() => requireCodeUser(app, code)).toThrow(/权限/);
   expect(() => reviewAddress(app, next(["web", "shop"]))).toThrow(/授权/);
   expect(() => reviewAddress(app, next(["web"], "owner"))).toThrow(/授权/);
-  const card = askPlan(app, start, null, plan);
+  const card = askPlan(app, start);
   expect(card.answerers).toEqual(["dev"]);
   run(app.db, "delete from member_capability_overrides where user_id='dev' and capability='uidesign.fix'");
   await expect(answerAsk(app, card.id, { by: "dev", choice: 0 })).rejects.toMatchObject({ status: 403 });
@@ -129,7 +134,7 @@ it("旧重试卡要核对原交办用户，重新评审和设备交齐后的汇�
 
 it("编码和评审真正开始时还要检查每个仓库，排队后撤权也生效", async () => {
   const { app, code, chain, plan, reviews } = setup();
-  const card = askPlan(app, code, chain, plan);
+  const card = askPlan(app, code);
   await answerAsk(app, card.id, { by: "dev", choice: 0 });
   removeMember(app, "shop", "dev");
   const context = (id: string) => ({ app, run: getRun(app, id), signal: new AbortController().signal, event: () => {} } as never);

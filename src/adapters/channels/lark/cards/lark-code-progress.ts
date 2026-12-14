@@ -66,7 +66,7 @@ function reviewLines(app: App, runId: string): string {
     return `- ${labels.get(name) ?? name}：${verdict}${counts.length ? `（${counts.map(([s, n]) => `${SEVERITY_LABEL[s]} ${n}`).join("、")}）` : ""}`;
   });
   const lead = r.output.reviewLead as LeadResult | undefined;
-  return [`**评审 · 「${plan.tierName}」档**`, ...lines, lead?.by === "lead" ? `负责人：${lead.summary}` : ""].filter(Boolean).join("\n");
+  return [`**评审 · ${plan.checks.length} 项**`, ...lines, lead?.by === "lead" ? `负责人：${lead.summary}` : ""].filter(Boolean).join("\n");
 }
 
 type RepoCheck = { space: string; diffStat?: string; check: { command: string; code: number; ms?: number } | null };
@@ -206,10 +206,8 @@ export function snapshot(app: App, chain: CodeChain) {
     : latest.status === "queued" ? quotaWaitText(app, latest) || (branchReview ? "排队中" : "已安排下一轮（复用原工作区和编码会话）") : branchReview ? "评审中" : "进行中";
   // The card is the state (round, status, review, result); the process goes in the thinking bubbles.
   const blocks: CardBlock[] = [{ markdown: `**${status}**${round}` }];
-  const estimate = getRun(app, chain.rounds[0]).output.reviewEstimate as { tierName: string; reason: string } | undefined;
   const review = reviewLines(app, latest.id);
   if (review) blocks.push({ markdown: review });
-  else if (estimate && !terminal) blocks.push({ markdown: `评审负责人预估：「${estimate.tierName}」档（${estimate.reason}）` });
   // Runs from before multi-repository delegation only have `check`.
   const repos = (latest.output.repos as RepoCheck[] | undefined) ?? (latest.output.check ? [{ space: "", check: latest.output.check as RepoCheck["check"] }] : undefined);
   const checks = terminal ? checkLines(app, repos) : "";

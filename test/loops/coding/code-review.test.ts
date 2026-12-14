@@ -87,7 +87,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["personal"], taskMode: true, round: 2 }, userId: OWNER });
-      setRunOutput(app, r.id, { reviewPlan: { tier: "ai", tierName: "按改动定", checks: ["review-business"], maxRounds: 6, metrics: {}, reasons: [] } });
+      setRunOutput(app, r.id, { reviewPlan: { checks: ["review-business"], maxRounds: 6, metrics: {}, reasons: [] } });
       recordReview(app, { codeRunId: r.id, round: 1, check: "review-business", verdict: "approved", summary: "", findings: [
         { severity: "minor", title: "存量订单保存时沿用旧模板", detail: "", suggestion: "请本人定口径", evidence: [], confidence: "high" },
         { severity: "major", title: "空订单会报错", detail: "", suggestion: "判空", evidence: [], confidence: "high" },
@@ -128,7 +128,7 @@ describe("a delegation driven by tasks", () => {
       const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["personal"], taskMode: true, round: 2 }, parentId: ask.id, userId: OWNER });
       codeChainFor(app, r);
-      setRunOutput(app, r.id, { reviewPlan: { tier: "ai", tierName: "按改动定", checks: ["reviewer"], maxRounds: 6, metrics: {}, reasons: [] } });
+      setRunOutput(app, r.id, { reviewPlan: { checks: ["reviewer"], maxRounds: 6, metrics: {}, reasons: [] } });
       const t1 = addTask(app, r.id, { title: "退款按行计算", kind: "build", state: "done" }, "coder");
       const t2 = addTask(app, r.id, { title: "T1 没改好：空订单", kind: "fix", state: "done", origin: { follows: t1.seq } }, "review-lead");
       const t3 = addTask(app, r.id, { title: "T2 改出新问题：空行", kind: "fix", state: "done", origin: { follows: t2.seq } }, "review-lead");
@@ -170,7 +170,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "主页模板", input: { task: "切换模板", repos: ["personal"], taskMode: true, round: 1 }, userId: OWNER });
-      setRunOutput(app, r.id, { reviewPlan: { tier: "ai", tierName: "按改动定", checks: ["review-business"], maxRounds: 6, metrics: {}, reasons: [] } });
+      setRunOutput(app, r.id, { reviewPlan: { checks: ["review-business"], maxRounds: 6, metrics: {}, reasons: [] } });
       run(app.db, "insert into sources(id, space_id, kind, uri, title, text, hash, captured_at, updated_at) values('s0prdaaaabbbbccccdddd', 'personal', 'doc', 'prd', '应用模版 PRD', '', 'h', '2026-11-05', '2026-11-05')");
       const ctx = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "review-business" } as ToolContext;
       const finding = (detail: string) => ({ severity: "major", title: "往返切换后未提交内容被带回", detail, suggestion: "切换时丢弃草稿" });
@@ -271,7 +271,7 @@ describe("a delegation driven by tasks", () => {
     const app = testApp();
     try {
       const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款", repos: ["personal"], taskMode: true, round: 2 }, userId: OWNER });
-      setRunOutput(app, r.id, { reviewPlan: { tier: "ai", tierName: "按改动定", checks: ["reviewer"], maxRounds: 6, metrics: {}, reasons: [] } });
+      setRunOutput(app, r.id, { reviewPlan: { checks: ["reviewer"], maxRounds: 6, metrics: {}, reasons: [] } });
       recordReview(app, { codeRunId: r.id, round: 2, check: "reviewer", verdict: "changes_requested", summary: "", findings: [
         { severity: "major", title: "空订单退款为负", detail: "", suggestion: "判空", evidence: [], confidence: "high" },
       ] });

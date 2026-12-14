@@ -513,7 +513,7 @@ uidesign:
 | 能力和设置 | 能力 `uidesign.fix`（空间，默认谁都没有，本人按人、按仓库打开）。仓库空间设置 `uidesign.fixPaths`：glob 或目录（一个字符串或数组），保存空间设置时校验，写法同 `repoProto.paths` |
 | 发起 | 工具 `uidesign_fix(repo_space, branch, request?, findings?, item_id?)`，分组 `uidesign-fix`（`doc: "uidesign"`，能力 `uidesign.fix`），也算进 `CODE_STARTERS`；接口 `POST /api/uidesign/fix`（同参数，路由 `self`）。条件：本人或在这个仓库有 `uidesign.fix`；仓库配了 `fixPaths`；分支存在；成员发起时这台机器能把成员的运行放进沙箱。`findings` 是 `uidesign_findings` 的行 id，读不到的报出来 |
 | 分支 | 宿主在 `branch` 的最新提交上建 `fix/<分支名最后一段>-<短 id>`，交办以它为 `fromBranches` 接着做，所以每轮的提交都在它上面，不进 `branch`，也不进主干；推送照交办确认的做法 |
-| 交办的开关 | 用现有参数：`taskMode: false`（不拆修改项，按轮推进）、`preCheck: false`、`design: "never"`、`reviewTier` 是评审档位里最后（最轻）的一档。宿主另在评审计划上把 `maxRounds` 设成 1、不确认计划、不做改动后的分档：评审要改时停下等人，不自动续轮 |
+| 交办的开关 | 用现有参数：`taskMode: false`（不拆修改项，按轮推进）、`preCheck: false`、`design: "never"`。宿主不问评审负责人，评审计划只有功能评审（和本人点名的），`maxRounds` 设成 1：评审要改时停下等人，不自动续轮 |
 | 任务书 | 只改样式和组件外观属性的五条硬要求、允许的路径和越界的后果、新分支、`request` 原文、问题清单（`[id] 级别 规则 文件:行：现在的值，期望，建议`）、最后的说明要写什么 |
 | 范围核对 | 编码 Agent 每次交回（`code.ts` 的 `code()` 里，评审和检查之前），宿主比较这一轮开始时的提交和未跟踪文件，算出这一轮改过的文件（提交的、暂存的、工作区的、新加的）。有不在 `fixPaths` 里的：`git reset --hard` 回到这一轮开始的提交、删掉这一轮新加的文件，计一次（记在交办的 `fixStrikes`），把越界的文件和“再越界就停下”告诉编码 Agent，在同一个会话里重做。一次没越界就清零。连续两次越界：回退后这一轮抛错失败，停下的卡片（带“重试”）发给发起的人，交办记 `fixStopped` |
 | 成员 | 运行算发起人的（先用他自己的 AI 账号，照成员运行的现有规则）；编码那一步要求进沙箱（`runRole` 的 `requireSandbox`），没进就在写文件前失败。他没有 `code.delegate` 时，这次交办的编码和评审运行仍能用交结果的工具（`sync_branch`、`attach_artifact`、`report_tests`、`submit_design`、`submit_review`、`submit_change_points`、`rule_review`、`plan_review`），只在这次交办里、且他仍有 `uidesign.fix` 时 |

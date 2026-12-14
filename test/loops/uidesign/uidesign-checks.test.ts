@@ -9,7 +9,7 @@ import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/task
 import { worktreesOf } from "../../../src/loops/coding/code.ts";
 import { addTask, listTasks, updateTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { __testHandlers, addRunEvent, createRun, runUser, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
-import { planReview, reviewChecks, type ReviewMetrics } from "../../../src/loops/coding/review/review.ts";
+import { matchesReview, reviewChecks, type ReviewMetrics } from "../../../src/loops/coding/review/review.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
@@ -278,16 +278,16 @@ describe("问题清单：状态、权限、例外和接口", () => {
 });
 
 describe("评审项“界面规范”", () => {
-  it("装了插件就是评审项：改了界面文件、仓库有规范时按条件加入", async () => {
+  it("装了插件就是评审项：改了界面文件、仓库有规范时提醒评审负责人考虑它", async () => {
     const app = testApp();
     try {
       await loadPlugins(app, undefined, (m) => m.id === "uidesign");
       const checker = reviewChecks(app).find((c) => c.name === "uidesign-checker");
       expect(checker).toMatchObject({ label: "界面规范", blocks: "major", builtin: false, missing: false });
       const metrics = (m: Partial<ReviewMetrics>): ReviewMetrics => ({ "change.lines": 10, "change.codeLines": 10, "change.files": 1, "change.repos": 1, "change.paths": ["src/Refund.vue"], "change.checksPassed": true, "change.uiSpec": true, "task.text": "退款页", ...m });
-      expect(planReview(app, metrics({})).checks).toContain("uidesign-checker");
-      expect(planReview(app, metrics({ "change.uiSpec": false })).checks).not.toContain("uidesign-checker");
-      expect(planReview(app, metrics({ "change.paths": ["src/refund.ts"] })).checks).not.toContain("uidesign-checker");
+      expect(matchesReview(checker!.when, metrics({}))).toBe(true);
+      expect(matchesReview(checker!.when, metrics({ "change.uiSpec": false }))).toBe(false);
+      expect(matchesReview(checker!.when, metrics({ "change.paths": ["src/refund.ts"] }))).toBe(false);
       // The owner's own entry wins over what the profile offers.
       app.config.review.checks = { "uidesign-checker": { label: "界面", blocks: "minor", when: null, guide: "" } } as never;
       expect(reviewChecks(app).filter((c) => c.name === "uidesign-checker")).toEqual([expect.objectContaining({ label: "界面", blocks: "minor" })]);

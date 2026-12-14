@@ -127,7 +127,7 @@ export function registerReviewPlanTools() {
 
   def({
     name: "plan_review",
-    description: "评审负责人决定这次评审看什么（只在按修改项推进的交办里可用）：哪些评审项参加、各看什么，没选的写理由。",
+    description: "评审负责人决定这次评审看什么：哪些评审项参加、各看什么，没选的写理由。",
     schema: z.object({
       checks: z.array(z.object({
         name: z.string().min(1).describe("评审项名，照任务里“可用的评审项”抄"),
@@ -150,8 +150,7 @@ export function registerReviewPlanTools() {
     handler: async (ctx, a) => {
       const { codeRunOf } = await import("../review/review-chain.ts");
       const r = codeRunOf(ctx.app, ctx.runId);
-      const { isTaskWork } = await import("../tasks/code-tasks.ts");
-      if (!r || ctx.role !== "review-lead" || !isTaskWork(ctx.app, r.id)) throw new HttpError(400, "plan_review 只能在按修改项推进的交办的评审负责人运行里使用");
+      if (!r || ctx.role !== "review-lead") throw new HttpError(400, "plan_review 只能在交办编码或分支评审的评审负责人运行里使用");
       const { reviewChecks } = await import("../review/review.ts");
       const known = new Map(reviewChecks(ctx.app).filter((c) => !c.missing).map((c) => [c.name, c]));
       const unknown = a.checks.map((c) => c.name).filter((n) => !known.has(n));

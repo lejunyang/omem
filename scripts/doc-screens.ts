@@ -318,7 +318,7 @@ for (const m of mem) remember(app, { spaceId: m.kind === "preference" ? "persona
   remember(app, { spaceId: "shop", kind: "fact", subject: "尾差", content: `分摊尾差加在最后一行（src:${share}#L5-L6）`, sourceRefs: [`src:${share}#L5-L6`], folder: "退款改造/规则", createdBy: "agent" });
   remember(app, { spaceId: "shop", kind: "fact", subject: "金额精度", content: `超过两位小数的金额直接报错（src:${share}#L10-L13）`, sourceRefs: [`src:${share}#L10-L13`], folder: "退款改造/规则", createdBy: "agent" });
   const cr = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款分摊的尾差处理", input: { task: "尾差归最后一行，补测试", repos: ["shop"] } });
-  recordReview(app, { codeRunId: cr.id, round: 1, check: "reviewer", tier: "standard", verdict: "changes_requested", summary: "尾差可能让最后一行变成负数。", findings: [{ severity: "major", file: "src/refund/share.js", line: 6, title: "优惠大于最后一行实付时尾差会让它变负", detail: `尾差整笔加在最后一行（[分摊](src:${share}#L4-L6)），最后一行实付很小时会出现负数。`, suggestion: "尾差超过最后一行实付时往前一行挪", evidence: [`src:${share}#L4-L6`], confidence: "high" }] as never, ai: { profile: "codex", model: "gpt-6.1-sol", effort: "low" } });
+  recordReview(app, { codeRunId: cr.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "尾差可能让最后一行变成负数。", findings: [{ severity: "major", file: "src/refund/share.js", line: 6, title: "优惠大于最后一行实付时尾差会让它变负", detail: `尾差整笔加在最后一行（[分摊](src:${share}#L4-L6)），最后一行实付很小时会出现负数。`, suggestion: "尾差超过最后一行实付时往前一行挪", evidence: [`src:${share}#L4-L6`], confidence: "high" }] as never, ai: { profile: "codex", model: "gpt-6.1-sol", effort: "low" } });
   // Later: two header lines added above, and the rounding changed.
   const shareV2 = ["// 示例商城 · 退款", "// 改动记录见 CHANGELOG", ...shareV1.slice(0, 3), "  const parts = lines.map((l) => Math.round((discount * l.paid) / paid));", ...shareV1.slice(4, 9), "export function cents(amount) {", "  return Math.round(Number(amount.toFixed(2)) * 100);", "}"];
   upsertSource(app, { spaceId: "shop", kind: "code", uri: "src/refund/share.js", title: "src/refund/share.js", text: shareV2.join("\n") });
@@ -422,7 +422,7 @@ setRunOutput(app, r.id, {
   check: { command: "node test.js", code: 0, output: "3 个断言全部通过", ms: 412 },
   coderSummary: "已实现：只退已发货的行，优惠按实付比例分摊、尾差归最后一行；金额换算成分计算。test.js 覆盖需求里的三条验收，`node test.js` 通过。",
   coderAI: { profile: "codex", model: "gpt-6.1-sol", effort: "low" },
-  reviewPlan: { tier: "full", tierName: "完整", checks, maxRounds: 3, reasons: ["按改动指标落在「完整」档（42 行、3 个文件、1 个仓库）", "改动涉及金额计算"], metrics: {}, lead: true },
+  reviewPlan: { checks, maxRounds: 3, reasons: ["改动涉及金额计算和退款入口，加上业务和精简评审"], metrics: {} },
   changePoints: { round: 1, points },
   verdict: "changes-requested",
   reviewStage: "done",
@@ -441,7 +441,7 @@ const findings: Record<string, { severity: "blocker" | "major" | "minor" | "nit"
 };
 for (const c of checks) {
   const list = findings[c];
-  recordReview(app, { codeRunId: r.id, round: 1, check: c, tier: "full", verdict: list.some((f) => f.severity === "major") ? "changes_requested" : "approved", summary: list.length ? `发现 ${list.length} 个问题。${c === "review-business" ? "已对照需求逐条核对，规则 1、2 实现一致。" : ""}` : "没有发现问题。模块边界清楚，接口签名保持不变。", findings: list.map((f) => ({ detail: "", suggestion: "", evidence: [], confidence: "high", ...f })) as never, ai, ...(c === "review-business" ? { changePoints: points as never } : {}) });
+  recordReview(app, { codeRunId: r.id, round: 1, check: c, verdict: list.some((f) => f.severity === "major") ? "changes_requested" : "approved", summary: list.length ? `发现 ${list.length} 个问题。${c === "review-business" ? "已对照需求逐条核对，规则 1、2 实现一致。" : ""}` : "没有发现问题。模块边界清楚，接口签名保持不变。", findings: list.map((f) => ({ detail: "", suggestion: "", evidence: [], confidence: "high", ...f })) as never, ai, ...(c === "review-business" ? { changePoints: points as never } : {}) });
 }
 // review-lead accepted the two serious ones.
 for (const f of all<{ id: number; severity: string }>(app.db, "select f.id, f.severity from review_findings f join reviews r on r.id = f.review_id where r.code_run_id = ?", r.id))
@@ -1119,7 +1119,7 @@ let longWork = "";
   // The chain every round keeps (code-chain.ts): the page and the review tab read the rounds from it.
   const chain = { askRunId: root.id, conversationId: "", larkKey: null, larkMessageId: null, round: 9, rounds: rounds.map((x) => x.id), lastCodeRunId: rounds[8].id, awaitingUser: false };
   for (const x of rounds) run(app.db, "update runs set output = json_set(coalesce(output, '{}'), '$.codeChain', json(?)) where id = ?", JSON.stringify(chain), x.id);
-  const plan = (checks: string[], reasons: string[]) => ({ tier: "ai", tierName: "按改动定", checks, maxRounds: 10, lead: true, reasons, metrics: {} });
+  const plan = (checks: string[], reasons: string[]) => ({ checks, maxRounds: 10, reasons, metrics: {} });
   const fourth = rounds[3], ninth = rounds[8];
   longWork = ninth.id;
   setRunOutput(app, fourth.id, { reviewStage: "done", reviewPlan: plan(["review-simplify", "review-business", "reviewer", "review-arch", "review-history"], ["这一段改了入口权限、退款记录和导入三块，业务和历史看规则，架构看权限放在哪一层。"]),
@@ -1165,7 +1165,7 @@ let longWork = "";
     "review-simplify": [],
   };
   for (const [check, list] of Object.entries(f4)) {
-    recordReview(app, { codeRunId: fourth.id, round: 4, check, tier: "ai", verdict: list.some((f) => f.severity === "major") ? "changes_requested" : "approved", summary: list.length ? `提了 ${list.length} 个问题。` : "没有发现问题。", findings: list.map((f) => ({ severity: f.severity, title: f.title, detail: "", suggestion: "", evidence: [], confidence: "high" })) as never, ai: codex });
+    recordReview(app, { codeRunId: fourth.id, round: 4, check, verdict: list.some((f) => f.severity === "major") ? "changes_requested" : "approved", summary: list.length ? `提了 ${list.length} 个问题。` : "没有发现问题。", findings: list.map((f) => ({ severity: f.severity, title: f.title, detail: "", suggestion: "", evidence: [], confidence: "high" })) as never, ai: codex });
     for (const f of list) {
       const fid = one<{ id: number }>(app.db, "select f.id from review_findings f join reviews v on v.id = f.review_id where v.code_run_id = ? and f.title = ?", fourth.id, f.title)!.id;
       const tid = one<{ id: number }>(app.db, "select id from code_tasks where work_id = ? and seq = ?", root.id, f.task)!.id;
@@ -1195,8 +1195,8 @@ let longWork = "";
     const seq = addRunEvent(app, ninth.id, type, data);
     if (seq != null) run(app.db, "update run_events set at = ? where run_id = ? and seq = ?", ago(min), ninth.id, seq);
   }
-  recordReview(app, { codeRunId: ninth.id, round: 9, check: "review-simplify", tier: "ai", verdict: "approved", summary: "入口判断已经收成一处；两处小的重复可以以后再收。", findings: [{ severity: "minor", title: "导入的金额换算和 refund.js 各有一份 toCents", detail: "", suggestion: "", evidence: [], confidence: "medium" }, { severity: "minor", title: "售后页面的空状态写了三遍", detail: "", suggestion: "", evidence: [], confidence: "medium" }] as never, ai: codex });
-  recordReview(app, { codeRunId: ninth.id, round: 9, check: "review-business", tier: "ai", verdict: "changes_requested", summary: "切换商家后入口权限已经分开；但导入旧订单时运费没有按已发货行分摊。", findings: [{ severity: "major", file: "src/refund/import/share.js", line: 12, title: "导入旧订单时运费没有按已发货行分摊", detail: "", suggestion: "", evidence: [], confidence: "high" }] as never, ai: codex });
+  recordReview(app, { codeRunId: ninth.id, round: 9, check: "review-simplify", verdict: "approved", summary: "入口判断已经收成一处；两处小的重复可以以后再收。", findings: [{ severity: "minor", title: "导入的金额换算和 refund.js 各有一份 toCents", detail: "", suggestion: "", evidence: [], confidence: "medium" }, { severity: "minor", title: "售后页面的空状态写了三遍", detail: "", suggestion: "", evidence: [], confidence: "medium" }] as never, ai: codex });
+  recordReview(app, { codeRunId: ninth.id, round: 9, check: "review-business", verdict: "changes_requested", summary: "切换商家后入口权限已经分开；但导入旧订单时运费没有按已发货行分摊。", findings: [{ severity: "major", file: "src/refund/import/share.js", line: 12, title: "导入旧订单时运费没有按已发货行分摊", detail: "", suggestion: "", evidence: [], confidence: "high" }] as never, ai: codex });
   const steer = (min: number, text: string) => ({ id: `note_demo_${min}`, at: ago(min), deliveredAt: ago(min - 1), by: "owner", text });
   setRunOutput(app, ninth.id, {
     worktrees, reviewStage: "checks", reviewHeads: { shop: c3 },
@@ -2001,7 +2001,7 @@ const boardAsk = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop",
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const codex = (effort: string) => JSON.stringify({ profile: "codex", model: "gpt-6.2-sol", effort });
   run(app.db, "update runs set input=json_set(input,'$.itemId',?) where id=?", flowItem.id, boardAsk.id);
-  const reviewPlan = { tier: "standard", tierName: "标准", checks: ["reviewer", "review-business"], maxRounds: 3, reasons: ["改了退款日志和导出两处"], metrics: {} };
+  const reviewPlan = { checks: ["reviewer", "review-business"], maxRounds: 3, reasons: ["改了退款日志和导出两处"], metrics: {} };
   const first = createRun(app, { userId: runUser(app, boardAsk.id), kind: "code", spaceId: "shop", parentId: boardAsk.id, title: "退款日志写明走了哪条分摊路径", input: { task: "退款日志里写明这笔退款走的是旧的整单比例还是按行分摊，导出任务读这一项；补部分发货的回放用例。", repos: ["shop"], itemId: flowItem.id } });
   const tasks = [
     addTask(app, first.id, { title: "退款日志写明分摊路径", doneWhen: "每条退款日志带 split=legacy 或 split=line，单测覆盖两种。", kind: "build" }, "coder"),
@@ -2015,8 +2015,8 @@ const boardAsk = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop",
   updateTask(app, first.id, tasks[2].seq, { state: "done", commits: { shop: ["8c41d07"] } });
   setRunOutput(app, first.id, { reviewPlan, reviewStage: "done", verdict: "changes-requested", coderAI: { profile: "codex", model: "gpt-6.2-sol", effort: "high" } });
   run(app.db, "update runs set status='done', created_at=?, started_at=?, finished_at=?, ai=? where id=?", ago(15.5), ago(15), ago(9), codex("high"), first.id);
-  recordReview(app, { codeRunId: first.id, round: 1, check: "reviewer", tier: "standard", verdict: "changes_requested", summary: "回放用例少了两笔差额订单。", findings: [{ severity: "major", file: "test/replay.test.js", line: 12, title: "回放用例只覆盖了 3 笔差额订单", detail: "", suggestion: "把 A1033、A1041 加进去", evidence: [], confidence: "high" }] as never, ai: { profile: "codex", model: "gpt-6.2-sol", effort: "medium" } });
-  recordReview(app, { codeRunId: first.id, round: 1, check: "review-business", tier: "standard", verdict: "approved", summary: "分摊方式的取值和需求一致。", findings: [], ai: { profile: "codex", model: "gpt-6.2-sol", effort: "medium" } });
+  recordReview(app, { codeRunId: first.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "回放用例少了两笔差额订单。", findings: [{ severity: "major", file: "test/replay.test.js", line: 12, title: "回放用例只覆盖了 3 笔差额订单", detail: "", suggestion: "把 A1033、A1041 加进去", evidence: [], confidence: "high" }] as never, ai: { profile: "codex", model: "gpt-6.2-sol", effort: "medium" } });
+  recordReview(app, { codeRunId: first.id, round: 1, check: "review-business", verdict: "approved", summary: "分摊方式的取值和需求一致。", findings: [], ai: { profile: "codex", model: "gpt-6.2-sol", effort: "medium" } });
   for (const f of all<{ id: number }>(app.db, "select f.id from review_findings f join reviews v on v.id = f.review_id where v.code_run_id = ?", first.id))
     run(app.db, "update review_findings set state='accepted', decision='fix' where id=?", f.id);
   const second = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "退款日志写明走了哪条分摊路径 · 第 2 轮", input: { continueFrom: first.id, round: 2, task: "补上 A1033、A1041 两笔回放用例", repos: ["shop"], itemId: flowItem.id } });
@@ -2024,7 +2024,7 @@ const boardAsk = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop",
   updateTask(app, first.id, tasks[1].seq, { state: "done", commits: { shop: ["d93e5b2"] } });
   setRunOutput(app, second.id, { reviewPlan: { ...reviewPlan, checks: ["reviewer"] }, reviewStage: "done", verdict: "approved", coderAI: { profile: "codex", model: "gpt-6.2-sol", effort: "high" } });
   run(app.db, "update runs set status='done', created_at=?, started_at=?, finished_at=?, ai=? where id=?", ago(8), ago(7.8), ago(2), codex("high"), second.id);
-  recordReview(app, { codeRunId: second.id, round: 2, check: "reviewer", tier: "standard", verdict: "approved", summary: "5 笔差额订单都在用例里，回放通过。", findings: [], ai: { profile: "codex", model: "gpt-6.2-sol", effort: "medium" } });
+  recordReview(app, { codeRunId: second.id, round: 2, check: "reviewer", verdict: "approved", summary: "5 笔差额订单都在用例里，回放通过。", findings: [], ai: { profile: "codex", model: "gpt-6.2-sol", effort: "medium" } });
   // What each round reported using (made-up figures).
   addRunEvent(app, first.id, "usage", { input: 96_300, output: 8_420 });
   addRunEvent(app, second.id, "usage", { input: 41_800, output: 3_960 });

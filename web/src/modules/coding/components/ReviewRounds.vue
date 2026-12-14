@@ -83,7 +83,7 @@ const toggleVerify = (k: string) => { const s = new Set(verifyOpen.value); s.has
       <button class="rhead" :aria-expanded="openRounds.has(x.r.round)" @click="toggleRound(x.r.round)">
         <strong>第 {{ x.r.round }} 轮的阶段评审</strong>
         <span class="badge" :class="x.verdict.cls">{{ x.verdict.text }}</span>
-        <span v-if="x.r.plan" class="muted small">{{ x.r.plan.tierName }} · {{ x.rows.length }} 个评审项</span>
+        <span v-if="x.r.plan" class="muted small">{{ x.rows.length }} 个评审项</span>
         <span v-if="x.findings.length" class="muted small">{{ x.findings.length }} 个问题</span>
       </button>
       <div v-if="openRounds.has(x.r.round)" class="rbody">

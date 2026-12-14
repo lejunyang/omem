@@ -308,7 +308,7 @@ async function answer(choice: number | null) {
 </script>
 
 <template>
-  <section v-if="rv.data.value && (rv.reviews.value.length || current?.plan || rv.data.value.estimate)" class="block review">
+  <section v-if="rv.data.value && (rv.reviews.value.length || current?.plan)" class="block review">
     <div v-if="pendingAsk" class="card pad decide stack">
       <div class="row"><span class="badge accent">{{ current?.verdict === "awaiting-plan" ? "确认评审计划" : "停下来等你决定" }}</span></div>
       <p class="q">{{ pendingAsk.question }}</p>
@@ -321,12 +321,12 @@ async function answer(choice: number | null) {
       </div>
     </div>
 
-    <!-- While the plan waits for the owner, the question above already lists the tier, checks and reasons. -->
+    <!-- While a plan from before the tiers were removed waits for the owner, the question above already lists it. -->
     <div v-if="!(pendingAsk && current?.verdict === 'awaiting-plan')" class="card pad summary">
       <div class="head row wrap">
         <span v-if="rv.verdict.value" class="badge" :class="rv.verdict.value.cls">{{ rv.verdict.value.text }}</span>
         <strong v-if="headline" class="headline">{{ headline }}</strong>
-        <span v-if="current?.plan" class="muted small">「{{ current.plan.tierName }}」档 · 第 {{ current.round }} 轮 · {{ current.plan.checks.length }} 项评审<template v-if="current.lead?.by === 'lead' && lastAt"> · 负责人汇总于 {{ relTime(lastAt) }}</template></span>
+        <span v-if="current?.plan" class="muted small">第 {{ current.round }} 轮 · {{ current.plan.checks.length }} 项评审<template v-if="current.lead?.by === 'lead' && lastAt"> · 负责人汇总于 {{ relTime(lastAt) }}</template></span>
         <span class="spacer" />
         <button v-if="canRereview" class="btn ghost sm" :disabled="rereviewing" title="分支有了新提交、作者回复了评审意见，或你有补充时" @click="rereview">复审</button>
         <button v-if="rv.reviews.value.length" class="btn ghost sm" :disabled="sharing" title="生成只读链接：结论、每个问题和你的决定，不含评审过程，不用登录就能看" @click="shareReview">分享结论</button>
@@ -347,7 +347,7 @@ async function answer(choice: number | null) {
       </div>
 
       <div class="foot row wrap small">
-        <button v-if="current?.plan?.reasons.length || rv.data.value.estimate" class="lnk" :aria-expanded="reasonsOpen" @click="reasonsOpen = !reasonsOpen">为什么是这一档</button>
+        <button v-if="current?.plan?.reasons.length" class="lnk" :aria-expanded="reasonsOpen" @click="reasonsOpen = !reasonsOpen">为什么请这几项评审</button>
         <button v-if="current?.lead?.changeRequest" class="lnk" :aria-expanded="changeOpen" @click="changeOpen = !changeOpen">修改单</button>
         <button v-if="rv.changePoints.value.length" class="lnk" @click="emit('go', 'change')">{{ pointCount(rv.changePoints.value) }} 个变更点 →</button>
         <span v-if="current?.lead?.verdict === 'revise' && current.lead.rerun.length && current.lead.by === 'lead'" class="muted">下一轮复审：{{ current.lead.rerun.map(rv.label).join("、") }}</span>
@@ -355,7 +355,6 @@ async function answer(choice: number | null) {
         <button v-if="reviewText" class="lnk" @click="rawOpen = !rawOpen">{{ rawOpen ? "收起评审原文" : "评审原文" }}</button>
       </div>
       <ul v-if="reasonsOpen" class="reasons muted small">
-        <li v-if="rv.data.value.estimate && rv.round.value === rv.data.value.rounds[0]?.round">编码前预估「{{ rv.data.value.estimate.tierName }}」档：{{ rv.data.value.estimate.reason }}</li>
         <li v-for="(r, i) in current?.plan?.reasons ?? []" :key="i">{{ r }}</li>
       </ul>
       <div v-if="changeOpen && current?.lead?.changeRequest" class="sub" data-ask-label="修改单"><Markdown :source="current.lead.changeRequest" /></div>

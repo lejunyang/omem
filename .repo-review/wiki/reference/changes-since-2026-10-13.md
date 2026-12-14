@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-14
 ---
 
+## 2026-12-14　编码评审为什么不再分“轻 / 标准 / 完整”档？
+
+- **现象**：档位按改动行数套评审项，套出来的常和改了什么对不上：搬一万多行 mock 落在“完整”档五项全跑，几行鉴权改动落在“轻”档只有功能评审；按轮推进的交办和分支评审还要先估档、再判档，“完整”档默认停下等本人确认计划。
+- **改动**：去掉 `review.tiers` 和它的条件、`maxRounds`、`lead`、`confirmPlan`、`rotateModels`，去掉编码前后判档、计划确认卡、`review_tier` / `--tier` 参数和 `GET /api/review-tiers`。两种交办都由评审负责人用 `plan_review` 定评审项，宿主只给改动事实、各评审项的采纳记录、本人点名的评审项和满足加入条件的评审项；角色说明写默认只做功能评审、小改动只做功能评审、别的要有指向文件或问题类型的理由、合并进来的别人的提交不算。本人点名的一定在内；负责人失败时只做功能评审和点名的。轮数用 `agents.autoAdvance.codeRounds`（设置 → 推进），换模型列表不为空就从第 2 轮起轮换（可关）；宿主不再强制加精简，“在修过的地方又修”作为事实交给负责人。外部 Agent 自己评审、本人指定这一轮只做哪些、续轮沿用上一轮、只改样式的交办仍不问负责人。
+- **旧数据**：配置里的 `review.tiers` 加载时丢掉、下次保存从文件里去掉；旧运行里的 `reviewTier`、`roundReview.tier`、计划里的 `tier` 等不再读；还没答的旧计划确认卡照常能答。
+- **位置**：`src/loops/coding/code-loop.ts` 的 `leadReviewPlan`、`src/loops/coding/code.ts`、`src/loops/coding/review/review.ts` 的 `fixedReviewPlan`、`src/loops/coding/loop/checks.ts` 的 `patchedAgain`、`src/loops/coding/roles/review-lead.md`、`src/core/config.ts` 的 `moveOldSettings`、`web/src/modules/coding/components/ReviewSettings.vue`；测试 `test/loops/coding/review/review-plan.test.ts`、`test/kernel/config/config-merge.test.ts`。
 ## 2026-12-14　复用的分支同步了发布分支，评审为什么把别人的改动也算进来？
 
 - **现象**：在一条已经提过合并请求的分支上接着改，开工前按要求同步了发布分支。自己的改动只有 11 个文件、一百多行（生产代码 10 行），评审看到的却是 26 个文件、648 行，评审负责人因此多排了架构、规范、界面几项，评审也评了合并进来的别人的代码。

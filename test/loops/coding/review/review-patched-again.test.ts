@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkHistory, simplifyDue } from "../../../../src/loops/coding/code-loop.ts";
+import { checkHistory, patchedAgain } from "../../../../src/loops/coding/code-loop.ts";
 import { recordReview } from "../../../../src/loops/coding/review/review.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -7,34 +7,31 @@ import { run } from "../../../../src/core/db.ts";
 import { testApp } from "../../../helpers.ts";
 import { queryPlan } from "../../../db-backends.ts";
 
-/** When the host asks the simplify check to look at a stage of a delegation without being asked. */
-describe("the simplify check looks where patching piles up", () => {
+/** The fact review-lead reads about a stage: where a fix lands on a fix since the simplify check last looked. */
+describe("telling review-lead where patching piles up", () => {
   const task = (app: ReturnType<typeof testApp>, work: string, seq: number, follows: number | null, at: string) =>
     run(app.db, "insert into code_tasks(work_id, seq, title, kind, origin, state, created_by, created_at, updated_at) values(?,?,?,?,?,?,?,?,?)", work, seq, `修改项 ${seq}`, follows ? "fix" : "build", JSON.stringify(follows ? { follows } : {}), "todo", "review-lead", at, at);
   const reviewed = (app: ReturnType<typeof testApp>, work: string, at: string) =>
     run(app.db, "insert into reviews(id, code_run_id, check_name, verdict, created_at) values(?,?,?,?,?)", `rv-${at}`, work, "review-simplify", "approve", at);
 
-  it("looks once when the change has grown large, then again only after a fix lands on a fix", () => {
+  it("names a fix of a fix, and stops naming it once the simplify check has looked", () => {
     const app = testApp();
     const work = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款改造", input: { task: "退款只按已发货行计算" } }).id;
     task(app, work, 1, null, "2026-01-01T00:00:00.000Z");
-    expect(simplifyDue(app, work, 39)).toBeNull();
-    expect(simplifyDue(app, work, 40)).toContain("40 行");
-    reviewed(app, work, "2026-01-02T00:00:00.000Z");
-    // It has looked: size alone does not bring it back.
-    expect(simplifyDue(app, work, 900)).toBeNull();
-    // A fix of the first task: one layer, still nothing.
+    expect(patchedAgain(app, work)).toBeNull();
+    // A fix of the first task: one layer, nothing to say.
     task(app, work, 2, 1, "2026-01-03T00:00:00.000Z");
-    expect(simplifyDue(app, work, 900)).toBeNull();
+    expect(patchedAgain(app, work)).toBeNull();
     // A fix of that fix: the spot is being patched over and over.
     task(app, work, 3, 2, "2026-01-04T00:00:00.000Z");
-    expect(simplifyDue(app, work, 900)).toContain("T3");
+    expect(patchedAgain(app, work)).toMatch(/T3 .*还没看过/);
     reviewed(app, work, "2026-01-05T00:00:00.000Z");
-    expect(simplifyDue(app, work, 900)).toBeNull();
+    expect(patchedAgain(app, work)).toBeNull();
+    task(app, work, 4, 3, "2026-01-06T00:00:00.000Z");
+    expect(patchedAgain(app, work)).toMatch(/T4 .*上次看过以后/);
     app.db.close();
   });
 });
-
 
 describe("repository review history", () => {
   it("counts the last 30 days in repository spaces, excluding this work, unrelated spaces and non-code runs", () => {

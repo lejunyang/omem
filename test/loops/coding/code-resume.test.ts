@@ -86,7 +86,7 @@ describe("coding rounds and the agent session", () => {
     const app = testApp();
     const log = join(app.home, "coder.jsonl");
     // Every turn reports 800 tokens of context; the limit is 500.
-    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_USAGE: "800", FAKE_CODER_LOG: log }, idleTimeoutMs: 60000 });
+    app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_USAGE: "800", FAKE_CODER_LOG: log, FAKE_PLAN: "review-business" }, idleTimeoutMs: 60000 });
     app.config.agents.default = "fake";
     app.config.sessions.codeResumeMaxTokens = 500;
     const dir = mkdtempSync(join(tmpdir(), "omem-resume-"));
@@ -96,8 +96,8 @@ describe("coding rounds and the agent session", () => {
     git("add", "-A");
     git("commit", "-q", "-m", "init");
     createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-    // Only the business check, which always asks for a change: round 1 queues round 2.
-    app.config.review = { tiers: [{ id: "one", name: "业务", guide: "", when: null, checks: ["review-business"], maxRounds: 3, lead: false, confirmPlan: false }], rereviewAllEvery: 2, checks: {} };
+    // review-lead picks only the business check, which always asks for a change: round 1 queues round 2.
+    app.config.review = { rereviewAllEvery: 2, checks: {} };
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: "owner" });

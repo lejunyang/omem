@@ -92,7 +92,7 @@ export function registerBranchRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/review-branch", async (req) => {
     const ai = z.object({ profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional() });
-    const b = q(z.object({ space: z.string().optional(), repos: z.array(z.string()).min(1), branch: z.string().min(1), branches: z.record(z.string(), z.string()).optional(), base: z.string().optional(), task: z.string().optional(), title: z.string().optional(), fetch: z.boolean().optional(), othersWork: z.boolean().optional(), reviewTier: z.string().optional(), readSpaces: z.array(z.string()).optional(), itemId: z.string().optional(), reviewAis: z.record(z.string(), ai).optional() }), req.body);
+    const b = q(z.object({ space: z.string().optional(), repos: z.array(z.string()).min(1), branch: z.string().min(1), branches: z.record(z.string(), z.string()).optional(), base: z.string().optional(), task: z.string().optional(), title: z.string().optional(), fetch: z.boolean().optional(), othersWork: z.boolean().optional(), readSpaces: z.array(z.string()).optional(), itemId: z.string().optional(), reviewAis: z.record(z.string(), ai).optional() }), req.body);
     const userId = who(req);
     const wanted = [...b.repos, ...(b.space ? [b.space] : []), ...(b.readSpaces ?? [])];
     const allowed = scopeFor(app, userId, wanted) ?? wanted;

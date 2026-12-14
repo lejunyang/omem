@@ -167,7 +167,9 @@ describe("推送后盯 CI", () => {
     const follow = all<{ id: string }>(app.db, "select id from runs where kind = 'code' and json_extract(input, '$.ciOf') = ?", r.id).map((x) => getRun(app, x.id));
     expect(follow).toHaveLength(1);
     expect(follow[0].title).toBe("修 CI：退款金额");
-    expect(follow[0].input).toMatchObject({ ciLineage: w.lineage, repos: ["shop"], fromBranches: { shop: "feat/x" }, reviewTier: "完整", checkCommand: "npm test" });
+    expect(follow[0].input).toMatchObject({ ciLineage: w.lineage, repos: ["shop"], fromBranches: { shop: "feat/x" }, checkCommand: "npm test" });
+    // A tier left in an old delegation's input is not carried on.
+    expect(follow[0].input).not.toHaveProperty("reviewTier");
     expect(String(follow[0].input.task)).toContain("这是「退款金额」推送后的 CI 修复，接着那个分支做");
     // The delegation it follows was handed over in a web conversation: its chain has a conversation and no Feishu key,
     // and its own input has no conversation. The follow-on takes the chain's conversation instead of failing to start.
