@@ -5,6 +5,7 @@ import { one } from "../../../core/db.ts";
 import { readerAccess, readerSeesLines } from "../../../kernel/identity/chat-readers.ts";
 import { accessibleSpaces, canReadConversation, OWNER, personalSpaceId } from "../../../core/users.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
+import { entryCite, entryCiteClosed, entryCiteOpen, entryCiteText, type EntryCite } from "../../sources/shared/cites.ts";
 
 /**
  * Whether a conversation belongs to the same chat as the one a run is answering (the conversation
@@ -26,6 +27,22 @@ export function runConversation(app: App, runId: string | null | undefined) {
 }
 
 /**
+ * A share entry cited as `src:<entryId>` (sources/shared/cites.ts): its target space stands where an
+ * original's own space would, the reader must read the original through it, and lines are the
+ * original's. One revoked and one whose original was deleted are told apart, to whoever may read the
+ * entry's space; a reader who may not read the entry cannot cite it.
+ */
+function checkEntryRef(app: App, e: EntryCite, ref: string, userId: string, scope: string[] | null, allowed: string[] | null, lines: [string | undefined, string | undefined]) {
+  const space = e.entry.spaceId;
+  if ((scope && !scope.includes(space)) || (allowed && !allowed.includes(space)) || !can(app, userId, "sources.view", space)) throw new HttpError(403, `无权引用空间 ${space} 的来源`);
+  const closed = entryCiteClosed(e);
+  if (closed) throw new HttpError(400, `${closed}：${ref}`);
+  if (entryCiteOpen(app, userId, e) === false) throw new HttpError(403, `无权引用 ${ref}`);
+  const [a, b] = lines;
+  if (a && (Number(b ?? a) < Number(a) || Number(b ?? a) > entryCiteText(app, e).split("\n").length)) throw new HttpError(400, `来源行号越界：${ref}`);
+}
+
+/**
  * References may cross spaces only when both the caller and the item's owner can read them. Passing
  * `answering` (the run's conversation id, or null) says the caller is `userId` itself: it may then also
  * cite the chat it is answering and, over its usual spaces, the groups it reads beyond them
@@ -41,6 +58,13 @@ export function validateItemRefs(app: App, refs: string[], userId: string, scope
       : m[1] === "mem"
         ? one<{ space_id: string }>(app.db, "select space_id from memories where id=?", m[2])
         : one<{ space_id: string; conversation_id: string }>(app.db, "select c.space_id, m.conversation_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", m[2]);
+    if (!row && m[1] === "src") {
+      const e = entryCite(app, m[2]);
+      if (e) {
+        checkEntryRef(app, e, ref, userId, scope, allowed, [m[3], m[4]]);
+        continue;
+      }
+    }
     if (!row) throw new HttpError(400, `来源不存在或已删除：${ref}`);
     if ("conversation_id" in row && inAnsweredChat(app, answering, String(row.conversation_id))) continue;
     if (m[1] === "src" && answering !== undefined && userId !== OWNER && (!scope || scope.includes(personalSpaceId(userId)))
@@ -58,7 +82,7 @@ function citedLines(app: App, userId: string, ref: string) {
   const m = /^src:([A-Za-z0-9_-]+)(?:#L([1-9]\d*)(?:-L?([1-9]\d*))?)?$/.exec(ref);
   if (!m) return null;
   const s = one<{ title: string; kind: string; text: string; space_id: string }>(app.db, "select title, kind, text, space_id from sources where id = ? and deleted_at is null", m[1]);
-  if (!s) return null;
+  if (!s) return entryCitedLines(app, userId, m);
   const lines = s.text.split("\n");
   const from = Number(m[2] ?? 1);
   const to = m[2] ? Number(m[3] ?? m[2]) : Math.min(lines.length, 3);
@@ -68,6 +92,17 @@ function citedLines(app: App, userId: string, ref: string) {
     if (!access || !readerSeesLines(access, from, to)) return null;
   }
   return { title: s.title, kind: s.kind, spaceId: s.space_id, lines: lines.slice(from - 1, to), numbered: !!m[2] };
+}
+
+/** A share entry's lines for a reader who reads its original through it, under the entry's space; null otherwise. */
+function entryCitedLines(app: App, userId: string, m: RegExpExecArray) {
+  const e = entryCite(app, m[1]);
+  if (!e || entryCiteOpen(app, userId, e) !== true) return null;
+  const lines = entryCiteText(app, e).split("\n");
+  const from = Number(m[2] ?? 1);
+  const to = m[2] ? Number(m[3] ?? m[2]) : Math.min(lines.length, 3);
+  if (from > to || to > lines.length) return null;
+  return { title: e.original!.title, kind: e.original!.kind, spaceId: e.entry.spaceId, lines: lines.slice(from - 1, to), numbered: !!m[2] };
 }
 
 /**

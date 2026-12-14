@@ -90,9 +90,11 @@ export function registerPageReadTools() {
       // A replay reads the page as it was at the question when the library's history has that version.
       const then = asOf && p.updatedAt > asOf ? pageAsOf(ctx.app, id, p.slug, asOf) : null;
       if (then) return `页面 ${id}/${p.slug} ·${then.meta.kind ?? "page"} · 提问时的版本（${then.at.slice(0, 10)}）\n---\n# ${then.meta.title}\n${then.meta.summary ? "> " + then.meta.summary + "\n" : ""}\n${then.body}`;
-      const c = pageContext(ctx.app, id, p.slug);
+      const c = pageContext(ctx.app, id, p.slug, { viewer: ctx.userId, scope: ctx.spaces });
       if (!ctx.view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `page:${id}/${p.slug}`, c.sources.map(s => `src:${s.sourceId}`));
-      const stale = c.sources.filter((s) => s.stale || s.deleted);
+      // A share entry's citation (sources/shared/cites.ts) is named by the entry; one revoked or whose original was deleted says which.
+      const stale = c.sources.filter((s) => (s.entry ? s.entry === "active" && s.stale : s.stale || s.deleted));
+      const closed = c.sources.filter((s) => s.note);
       // What the page leaves open (wiki/questions.ts): whoever uses the page learns the point is not settled,
       // and a run that can hand an answer in is told how. Not in a replay (it sees the page as it was).
       const may = (t: string) => !ctx.tools || ctx.tools.has(t);
@@ -102,7 +104,8 @@ export function registerPageReadTools() {
       return [
         `页面 ${id}/${p.slug}${p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : ""} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
         asOf && p.updatedAt > asOf ? "注意：这页在提问之后改过，这里只有最新版，内容可能包含提问之后的信息。" : "",
-        stale.length ? `注意：${stale.length} 个引用材料在写作后已变化：${stale.map((s) => s.uri).join(", ")}` : "",
+        stale.length ? `注意：${stale.length} 个引用材料在写作后已变化：${stale.map((s) => (s.entry ? `src:${s.sourceId}` : s.uri)).join(", ")}` : "",
+        closed.length ? `注意：这些引用读不到了：${closed.map((s) => `src:${s.sourceId}（${s.note}）`).join("、")}` : "",
         `---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${citeText(ctx.app, `page:${id}/${p.slug}`, p.body)}`,
         c.backlinks.length ? `---\n被这些页面链接：${c.backlinks.map((b) => b.slug).join(", ")}` : "",
         unsettled,
@@ -204,6 +207,7 @@ export function registerPageWriteTools() {
       const id = wikiSpace(ctx, a.space);
       // A page in a shared space is read by everyone there: it may not quote what only some of them may see.
       if (findSpace(ctx.app, id)?.kind !== "personal") {
+        // A share entry is no source here: its original's limits are checked with the entry (wiki/checks.ts).
         const cited = [...new Set([...a.body.matchAll(/src:([A-Za-z0-9_-]{6,})/g)].map((m) => canonicalSourceId(ctx.app, m[1])))];
         const kept = cited.filter((c) => isRestricted(ctx.app, c));
         if (kept.length) throw new HttpError(400, `共享空间的页面不能引用只对部分人开放的材料：${kept.join("、")}。换成可以公开给空间成员的依据，或写进个人空间。`);
@@ -219,7 +223,7 @@ export function registerPageWriteTools() {
       const before = previous?.body ?? null;
       const kind = a.kind ?? previous?.meta.kind ?? "page";
       if (!knownKind(id, kind) && previous?.meta.kind !== kind) throw new HttpError(400, "未注册的页面类型：" + kind);
-      const checked = wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body: a.body.replace(/^#\s+.+\n+/, ""), before, readable: ctx.spaces, restoreLost: wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId });
+      const checked = wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body: a.body.replace(/^#\s+.+\n+/, ""), before, readable: ctx.spaces, restoreLost: wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
       // Diagrams that will not draw (mermaid's own parser, the one the web page uses).
       checked.errors.push(...(await wc.mermaidIssues(checked.body)));
       // Check the text that will be saved, including the owner's own section.
