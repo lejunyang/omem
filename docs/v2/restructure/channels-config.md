@@ -280,7 +280,7 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
 | 交办 | 目标与估算 | 只动 | 不要动 | 验收和依赖 |
 | --- | --- | --- | --- | --- |
 | **L1b-1 活跃状态和页面入口** | A 类改成实例状态；待处理页使用渠道入口。约 320 行 | `src/context/items/pending.ts`、`src/main.ts`、`src/kernel/channels/contract.ts`、飞书 `channel/instance.ts`；对应测试 | `app/http/runs.ts`、`asks.ts`、身份登录、设置、schema | `pending.test.ts`、`lark-instance.test.ts`；新增模块关闭时网页回退。`contract.ts` 先等 B5b/S2 |
-| **L1b-2 访客、关注缺省和采集落点契约** | 增加 `GuestPolicy.fullAccess`、`WatchChannel.defaultPrefilter`、`CaptureRouting`；未单独设置的关注在每次分诊和批处理读取全局缺省。约 550 行 | `src/kernel/agent/session/sessions.ts`、`src/loops/chat/front-desk.ts`、`src/loops/intake/listen-triage.ts`、`src/kernel/channels/points.ts`、`src/loops/intake/channel-points.ts`、飞书访客和关注 hooks；相关测试 | `capture-space.ts`、飞书采集 hook、助手目录、schema | `front-desk.test.ts`、`lark-guest.test.ts`、`watch-prefilter.test.ts`；新增 `captureRoutingOf` 的登记、查找和无处理者测试，以及全开时修改全局预筛立即影响存量关注、模块关闭回 `true`。`listen-triage.ts` 与 **B6b** 重叠，等 B6b；`kernel/channels/points.ts` 与 B5b 可能重叠 |
+| **L1b-2 访客、关注缺省和采集落点契约** | 增加 `GuestPolicy.fullAccess`、`WatchChannel.defaultPrefilter`、`CaptureRouting`；未单独设置的关注在每次分诊和批处理读取全局缺省。约 550 行 | `src/kernel/agent/session/sessions.ts`、`src/loops/chat/front-desk.ts`、`src/loops/intake/listen-triage.ts`、`src/kernel/channels/points.ts`、`src/loops/intake/channel-points.ts`、飞书访客和关注 hooks；相关测试 | `capture-space.ts`、飞书采集 hook、助手目录、schema | `front-desk.test.ts`、`lark-guest.test.ts`、`watch-prefilter.test.ts`；用测试内假处理者验证 `captureRoutingOf` 的查找和无处理者回退，真实飞书登记留给 L1b-4；另测全开时修改全局预筛立即影响存量关注、模块关闭回 `true`。`listen-triage.ts` 与 **B6b** 重叠，等 B6b；`kernel/channels/points.ts` 与 B5b 可能重叠 |
 | **L1b-3 主体和历史消息语义（Opus）** | 配置主体落通用身份；代发判断封装成关闭模块也可用的历史语义。约 750 行 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/decision-log.ts`、`notify-outcome.ts`、`owner-notification-knowledge.ts`、新建 `src/kernel/channels/stored-semantics.ts`、飞书新 hook；相关测试 | `kernel/channels/points.ts`、`own-run.ts`、`notifier.ts`、`core/users.ts`、schema | `profiles.test.ts`、`flow-blocker-review.test.ts`、三组 asks 测试；新增模块关闭且配置非默认署名时，旧代发消息仍被排除。等 L1b-5 提供 `rawModuleSection`，新 hook 的登记再等 B13a/B13b 合并 |
 | **L1b-4 采集缺省和引用位置** | 引用处理者封装 `capture.mode`；飞书登记 `CaptureRouting`，采集路由无处理者回个人空间。约 450 行 | `src/kernel/channels/citations.ts`、`src/kernel/identity/capture-space.ts`、飞书 `hooks/kernel.ts` 及采集 hook；相关测试 | `src/kernel/channels/points.ts`、`visibility.ts`、设置、schema | citations 全目录、`archive.test.ts`、连接测试；新增模块关闭不发平台请求、没有路由处理者回个人空间、已有绑定仍优先。依赖 L1b-2 的契约；等 **B13b**，`capture-space.ts` 也与第 3 期身份收尾重叠，排在其后 |
 | **L1b-5 豆包凭据和沙箱密钥（Opus）** | 豆包不接收 `Config.lark`；敏感环境变量由模块配置元数据汇总。约 650 行 | 三个 `src/adapters/backends/doubao/doubao*.ts` 文件、`src/kernel/agent/run/own-run.ts`、`src/kernel/modules/manifest.ts`（只加 `secretEnvKeys`）、`src/kernel/modules/config.ts`、飞书配置声明；相关测试 | `ModuleConfig.fields`、助手目录、登录、schema 实体搬迁 | 豆包测试、`own-run.test.ts`、`module-config.test.ts`；新增关闭模块且自定义密钥名仍被删除。等 **B14**；若 **B4c** 改安全或命令沙箱，先合 B4c |
@@ -316,7 +316,7 @@ export function testLarkConfig(app: App): TestLarkConfig;
 export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
 ```
 
-测试里读取或修改 `app.config.lark` 的代码改用这两个入口；故意验证守卫的源码字符串不改。此批不要改 `src/**`、schema、模块开关或测试行为。等 B12–B15、B1b、B2b、B4c、B5b、B6b、B9b、S2 和 L2 合并，避免同时改它们的测试。验收：`Config` 仍有 `lark` 时 `pnpm run check` 通过；109 个文件里不再有会参与类型检查的 `config.lark` 成员访问；现有断言不变。
+测试里读取或修改 `app.config.lark` 的代码改用这两个入口；故意验证守卫的源码字符串不改。此批不要改 `src/**`、schema、模块开关或测试行为。等 B12–B15、B1b、B2b、B4c、B5b、B6b、B9b、S2、L2 以及 **L1b-1 至 L1b-10** 全部合并，先让各 L1b 批次完成自己的测试改动，再统一迁移 helper 和 109 个文件。验收：`Config` 仍有 `lark` 时 `pnpm run check` 通过；109 个文件里不再有会参与类型检查的 `config.lark` 成员访问；现有断言不变。
 
 ### 3.5 最后一批：schema 移入模块
 
@@ -353,6 +353,9 @@ export function setTestLarkConfig(app: App, next: TestLarkConfig): void;
 | `src/app/http/runs.ts` | L1b-7 | L1b-1 不碰该路由 |
 | `src/app/http/settings.ts`、`src/app/setup/channels.ts` | L1b-9 | 等第 3 期设置收尾；L1d 不再碰功能逻辑 |
 | `src/adapters/channels/lark/module/config.ts` | L1b-5 先建入口，L1d 搬 schema | 两批改同一文件，明确串行；L1c 只调用入口 |
+| `src/adapters/channels/lark/hooks/index.ts` | L1b-3、随后 L1b-4、最后 L1b-10 | 三批各自只加本批 hook 的 import，严格串行 |
+| `src/adapters/channels/lark/module.ts` | L1b-5、随后 L1d | L1b-5 先挂配置声明，L1d 再换成模块内 schema 和字段元数据 |
+| `test/helpers.ts` 和 109 个测试文件 | L1d-0、随后 L1d | L1d-0 等 L1b 全部合并后迁移访问；L1d 只更新 helper 的 schema 与类型来源，不再批量改测试 |
 
 B12、B2b、B4c、B5b、S2 当前没有和 33 个清单文件完全相同的稳定业务文件，重叠集中在 hooks、契约或 `larkOpenIdOf` 的调用方。B13a、B13b、B14、B15、B1b、B6b、L2 的直接重叠已在表中点名。B9b 与 L1b-6 共用持续跟进契约热点，业务文件按上表分开。
 
