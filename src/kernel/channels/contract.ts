@@ -16,6 +16,15 @@ export type ChatAddress = {
   topicId?: string;
   /** Answer under this message (a quoted reply). */
   replyTo?: string;
+  /**
+   * With `replyTo`: a reply made to that message itself, not a post into `chatId`. The channel goes by the
+   * message alone: `chatId` and `topicId` stay the host's note of where it is and are not passed on (Feishu
+   * then finds who an @name is, or where to post when the message was recalled, from the message). The reply
+   * goes into the message's topic, opening one when it has none, unless `inThread` is false. Without it a
+   * `replyTo` quotes the message in `chatId`, in a topic only when `topicId` is given. Channels without topics
+   * post an ordinary reply.
+   */
+  underMessage?: { inThread?: boolean };
 };
 
 /** A message the channel sent: what later edits, or a topic opened under it, point at. */
@@ -24,8 +33,14 @@ export type SentRef = { channel: string; chatId: string; messageId: string; topi
 /**
  * `purpose` is the channel's own bookkeeping; the host does not read it. `plain`: post the text as it is as
  * one ordinary text message: no card, citations left as written (text channels already post that way).
+ * `dedupeKey`: sends with the same key are posted once however often they are retried (Feishu: the request's
+ * uuid); a text split into parts keys each later part apart. Channels that cannot dedupe ignore it.
+ * `asCaller`: post the way the caller's work already speaks, without switching to the instance's own identity
+ * first, so what the channel looks up while posting (who an @name is) is looked up as the caller. On Feishu the
+ * default instance (`lark`) then posts as the bot in the async context, and `lark:<id>` still as its own bot.
+ * Channels with one identity per instance ignore it.
  */
-export type SendMeta = { runId?: string | null; conversationId?: string | null; purpose?: string; plain?: boolean };
+export type SendMeta = { runId?: string | null; conversationId?: string | null; purpose?: string; plain?: boolean; dedupeKey?: string; asCaller?: boolean };
 
 export type ChannelCaps = {
   /** Asks drawn with buttons. forms: a form on the card; edit: the card changes once answered or closed. */
