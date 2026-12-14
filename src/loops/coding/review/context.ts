@@ -22,7 +22,7 @@ import { workOwner, workRootOf } from "../tasks/code-tasks.ts";
 import { createRun, getRun, runUser, type Run } from "../../../kernel/agent/run/runs.ts";
 import { reviewWorkspace, workDirOf } from "../branch/workspaces.ts";
 import { git } from "../../../core/git.ts";
-import { designDigest, designReviewText } from "../../designs/work.ts";
+import { codeDesigns } from "../extension-points.ts";
 
 export type Out = {
   task?: string;
@@ -126,7 +126,7 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
   const tests = branchReview ? [] : rt.testsOfWork(app, { workId: (await art.workOf(app, run.id)) ?? run.id });
   const shotPath = new Map(shots.map((a) => [a.id, art.artifactPath(app, a)]));
   // The design the work goes by (designs/work.ts): findings name the decision they are about.
-  const designText = designReviewText(app, root);
+  const designText = codeDesigns().designReviewText(app, root);
   // A re-review of a branch (rereview.ts): what changed since, what the earlier reviews left open.
   const rereview = branchReview ? (await import("./rereview.ts")).rereviewText(app, run.id, worktrees.map((w) => ({ space: w.space, path: workDirOf(w), tip: w.tip }))) : "";
   const brief = [
@@ -177,8 +177,8 @@ export async function splitChangePoints(app: App, codeRunId: string, rc: RoundCo
   // A branch review held against a design (designs/): its split puts the files under the decisions.
   // With no design it stays the requirement's change points, as does a delegation's (its tasks name
   // their decisions themselves).
-  const design = branchReview ? (await import("../../designs/store.ts")).designForWork(app, root) : null;
-  if (design && design.origin !== "derived" && design.revision) return splitOntoDesign(app, run, rc, { workspace, spaces, indexed, reviewTask, execution: opts.execution ?? namedReviewAI(run.input as CodeInput, "split") }, opts.note);
+  const design = branchReview ? (await import("../extension-points.ts")).codeDesigns().splitText(app, root) : null;
+  if (design) return splitOntoDesign(app, run, rc, { workspace, spaces, indexed, reviewTask, execution: opts.execution ?? namedReviewAI(run.input as CodeInput, "split") }, design, opts.note);
   // Reworking an earlier split: the points as they stand and what the owner wants changed.
   const before = opts.revise ? currentPoints(app, run) : [];
   const revise = [
@@ -208,17 +208,8 @@ export async function splitChangePoints(app: App, codeRunId: string, rc: RoundCo
 
 type SplitContext = { workspace: ReturnType<typeof reviewWorkspace>; spaces: string[]; indexed: string[]; reviewTask: string; execution?: import("../../../kernel/agent/execution.ts").Execution };
 
-const DESIGN_SPLIT = [
-  "## 你这次只做拆分：把改动归到方案的决定上",
-  "这条分支照上面“方案”一节的方案做（那是方案作者的，不要改写它）。不评问题，只看 diff 里每个改到的文件是在实现哪个决定：",
-  "- 一个文件可以归到几个决定；只是顺带改动（格式化、生成的文件、锁文件）且说不上属于哪个决定的不归；",
-  "- 归不上任何决定的文件不用列，宿主把它们算作“方案之外的改动”；",
-  "- 路径照 diff 里的写（几个仓库时写成 仓库空间id/路径）。",
-  "读完方案和 diff 后调用一次 `submit_change_points`，只传 `decisions`（每项 decision 和 files），再用一两句话说明：哪些决定没有对应的改动、方案之外的改动是什么。",
-].join("\n");
-
 /** A branch review against a design: the split only says where the code landed (attributeBranch). */
-async function splitOntoDesign(app: App, run: Run, rc: RoundContext, c: SplitContext, note?: string) {
+async function splitOntoDesign(app: App, run: Run, rc: RoundContext, c: SplitContext, design: string, note?: string) {
   rc.event("status", { text: "把分支的改动归到方案的各个决定上" });
   await runRole(app, {
     role: "review-business",
@@ -227,7 +218,7 @@ async function splitOntoDesign(app: App, run: Run, rc: RoundContext, c: SplitCon
     spaceId: run.spaceId!,
     spaces: c.spaces,
     alsoRead: c.indexed,
-    task: [c.reviewTask, DESIGN_SPLIT, note?.trim() ? `## 本人这次的要求\n\n${note.trim()}` : ""].filter(Boolean).join("\n\n"),
+    task: [c.reviewTask, design, note?.trim() ? `## 本人这次的要求\n\n${note.trim()}` : ""].filter(Boolean).join("\n\n"),
     runId: rc.runId,
     ...c.workspace,
     signal: rc.signal,
@@ -306,4 +297,4 @@ export function crossFamilyExecution(app: App, codeRunId: string, actor: Actor):
 }
 
 /** The design's decisions for a closing card (designs/work.ts), or nothing. */
-export const designDigestOf = (app: App, run: Run) => designDigest(app, String((run.input as { continueFrom?: string }).continueFrom ?? run.id));
+export const designDigestOf = (app: App, run: Run) => codeDesigns().designDigest(app, String((run.input as { continueFrom?: string }).continueFrom ?? run.id));

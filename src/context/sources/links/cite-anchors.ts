@@ -9,9 +9,9 @@ import { APPEND_ONLY, hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
 /**
  * Where a merged copy's id now lives (sources/duplicates.ts keeps the aliases), else the id itself.
  * Read here with the same SQL as `aliasTargets` there: importing duplicates.ts would pull search into
- * every module that anchors (items, threads), closing an import cycle.
+ * every module that anchors (items, threads), closing an import cycle. sources/shared/cites.ts uses it for the same reason.
  */
-function canonicalSourceId(app: App, id: string): string {
+export function canonicalSourceId(app: App, id: string): string {
   const r = one<{ target: string }>(app.db, `with recursive chain(target, depth) as (
     select source_id, 1 from source_aliases where alias_id = ?
     union all select a.source_id, c.depth + 1 from chain c join source_aliases a on a.alias_id = c.target where c.depth < 5
@@ -172,7 +172,16 @@ function scan(text: string, page: boolean): Cite[] {
   return out;
 }
 
-/** A cited reference as a source id: an id (a merged copy's gives the one kept), else, in a page, a path in its space. */
+/**
+ * The original a share entry (sources/shared/) cites: its lines are the original's, so the anchor follows
+ * the original. Only where the passage is; who may read it is the entry's, judged where it is read.
+ */
+function entryOriginal(app: App, ref: string) {
+  const e = one<{ source_id: string }>(app.db, "select source_id from source_entries where id = ?", ref);
+  return e ? one<{ id: string }>(app.db, "select id from sources where id = ?", canonicalSourceId(app, e.source_id)) : undefined;
+}
+
+/** A cited reference as a source id: an id (a merged copy's gives the one kept), a share entry's original, else, in a page, a path in its space. */
 function resolver(app: App, page: boolean, spaceId?: string | null) {
   const seen = new Map<string, string | null>();
   return (ref: string) => {
@@ -180,6 +189,7 @@ function resolver(app: App, page: boolean, spaceId?: string | null) {
     const id = canonicalSourceId(app, ref);
     // A page may cite by path, as wiki/store.ts resolveSourceRef reads it.
     const r = one<{ id: string }>(app.db, "select id from sources where id = ?", id)
+      ?? entryOriginal(app, ref)
       ?? (page && spaceId ? one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ?", spaceId, ref) : undefined)
       ?? (page ? one<{ id: string }>(app.db, "select id from sources where uri = ? order by updated_at desc", ref) : undefined);
     const out = r?.id ?? (one(app.db, "select 1 from cite_anchors where source_id = ? limit 1", id) ? id : null);

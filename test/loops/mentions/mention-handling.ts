@@ -10,7 +10,7 @@ import { type LarkMessage } from "../../../src/adapters/channels/lark/messages/l
 import { draftMentionReply } from "../../../src/loops/mentions/mention-reply.ts";
 import { mentionLinks } from "../../../src/loops/mentions/mention-card.ts";
 import { attachRuleReturns, returnFromRule } from "../../../src/loops/mentions/rule-return.ts";
-import { notificationCard } from "../../../src/context/items/item-notification.ts";
+import { notificationCard } from "../../../src/adapters/channels/lark/cards/notification-cards.ts";
 import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { dispatchRuleEvent } from "../../../src/loops/rules/engine.ts";

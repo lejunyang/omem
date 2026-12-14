@@ -5,8 +5,7 @@ import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { json, localStamp, now } from "../../../core/util.ts";
 import { reqStatuses } from "../../../context/items/work/requirements.ts";
-import { designCounts, designForWork, type DesignCounts } from "../../designs/store.ts";
-import type { DesignOrigin, DesignStatus } from "../../designs/types.ts";
+import { codeDesigns, type CodeDesignSummary } from "../extension-points.ts";
 
 /**
  * Coding work as the owner follows it (docs/v2/loops/coding/coding-work.md): one entry per delegation or branch
@@ -72,7 +71,7 @@ export type CodeWorkDetail = CodeWork & {
   /** The check before coding (agents/pre-check.ts). */
   preCheck: PreCheck | null;
   /** The design this work is based on (src/designs), if any. */
-  design: { id: string; origin: DesignOrigin; status: DesignStatus; revision: number; counts: DesignCounts } | null;
+  design: CodeDesignSummary | null;
 };
 
 /** A work not touched for this long is shown as left aside (“搁着”), whoever it waits on. */
@@ -164,9 +163,7 @@ export function codeWork(app: App, runId: string, visibleTo?: WorkFilter["visibl
   const [work] = buildWorks(app, [root]);
   const roundList = roundsOf(app, [root.id]).map((x, i) => ({ id: x.id, round: x.round ?? i + 1, status: x.status, title: x.title, verdict: x.verdict, createdAt: x.created_at, finishedAt: x.finished_at }));
   const artifacts = all<{ n: number }>(app.db, "select count(*) n from run_artifacts where work_id = ?", root.id)[0]?.n ?? 0;
-  const d = designForWork(app, root.id);
-  // A change description nobody handed in yet is nothing to show.
-  const design = d && (d.origin !== "derived" || d.revision > 0) ? { id: d.id, origin: d.origin, status: d.status, revision: d.revision, counts: designCounts(d.body) } : null;
+  const design = codeDesigns().detail(app, root.id);
   return { ...work, task: root.task ?? "", roundList, points: featurePoints(app, work.reqs.map((n) => n.id)), artifacts, preCheck: preCheckOf(app, root.id), design };
 }
 

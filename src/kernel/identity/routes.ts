@@ -249,10 +249,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/evolution": "owner", "GET /api/evolution/:id": "owner",
   // The action handler admits only the named reviewers of a shared skill, or the holder of the private feed.
   "POST /api/evolution/:id/:action": "self",
-  // 评测集 (src/evals): the owner's cases, their frozen material, evaluations and the retrieval measure.
-  "GET /api/evals/status": "owner", "GET /api/evals/options": "owner", "GET /api/evals/cases": "owner", "POST /api/evals/cases": "owner", "GET /api/evals/cases/preview": "owner", "GET /api/evals/cases/:id": "owner", "GET /api/evals/cases/:id/frozen": "owner",
-  "PATCH /api/evals/cases/:id": "owner", "DELETE /api/evals/cases/:id": "owner", "GET /api/evals/runs": "owner", "POST /api/evals/runs": "owner", "GET /api/evals/runs/:id": "owner",
-  "GET /api/evals/runs/:id/compare": "owner", "POST /api/evals/retrieval": "owner",
   "PUT /api/agent-skills/settings": "owner", "POST /api/agent-skills/sweep": "owner", "POST /api/agent-skills/restore": "owner", "POST /api/agent-skills/organize": "owner",
 
   // Personal skills are separate from the shared skill catalog and its management permission.
@@ -284,7 +280,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
       "GET /api/archive/homing", "POST /api/archive/homing/return", "POST /api/archive/homing/assign", "POST /api/archive/homing/sweep",
       "GET /api/attention-rules", "PUT /api/attention-rules/:id", "DELETE /api/attention-rules/:id", "POST /api/attention-rules/apply",
       "GET /api/digest-jobs", "POST /api/digest-jobs", "POST /api/digest-jobs/:id/:action", "PUT /api/digest-jobs/:id",
-      "POST /api/replays/run", "POST /api/replay-effects/:id/:action",
     ].map((r) => [r, AGENTS]),
   ),
 
@@ -327,7 +322,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/mentions": cap("settings.assistant.view"),
   "POST /api/mentions/reply-rest/end": "owner",
   "GET /api/schedules": cap("settings.assistant.view"),
-  "GET /api/replays": cap("settings.assistant.view"),
   "PUT /api/schedules/:id": cap("settings.assistant.edit"),
   "GET /api/search/providers": cap("settings.knowledge.view"),
   "GET /api/storage": cap("settings.knowledge.view"),

@@ -10,7 +10,7 @@ import { HttpError } from "../../../core/util.ts";
 import { audit, can, isOwner } from "../../../kernel/identity/permissions.ts";
 import { canWrite } from "../../../core/users.ts";
 import { kindList, checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
-import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, staleDetail, syncWiki, wikiNav, writePage } from "../store.ts";
+import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, staleDetailFor, syncWiki, wikiNav, writePage } from "../store.ts";
 import { upkeepStatus } from "../upkeep.ts";
 import { q, who, formatScope } from "../../../kernel/http/request.ts";
 
@@ -21,7 +21,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const space = (req.params as { space: string }).space;
     syncWiki(app, space);
     // An original that only grew (a chat with new lines) is not a change for the page: left out here, counted in upkeep.appendOnly.
-    const staleList = staleDetail(app, space)
+    const staleList = staleDetailFor(app, space, who(req))
       .map((p) => ({ slug: p.slug, sources: p.sources.filter((s) => s.deleted || !APPEND_ONLY.has(s.kind)) }))
       .filter((p) => p.sources.length);
     const aliases = all<{ alias: string }>(app.db, "select alias from page_aliases where space_id = ?", space).map((r) => r.alias);
@@ -46,7 +46,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const writer = can(app, who(req), "wiki.write", space);
     const questions = writer ? (await import("../questions.ts")).listQuestions(app, { spaceId: space, page: page.slug }) : undefined;
     const audit = isOwner(app, who(req)) ? one(app.db, "select at, verdict from quality_audits where space_id = ? and target = ? order by at desc limit 1", space, page.slug) : undefined;
-    return { ...page, context: pageContext(app, space, page.slug, { history: true }), checks: pageChecks(app, space, page.slug), audit, ...(questions ? { questions } : {}) };
+    return { ...page, context: pageContext(app, space, page.slug, { history: true, viewer: who(req) }), checks: pageChecks(app, space, page.slug), audit, ...(questions ? { questions } : {}) };
   });
   // Open questions of a space's pages (wiki/questions.ts): the list, answering one, dropping one,
   // having an agent look into the ones nobody has, and putting existing pages through the checks again.
