@@ -1,4 +1,4 @@
-import { DOUBAO_SCOPES } from "../../adapters/backends/doubao/doubao-scopes.ts";
+import { DOUBAO_REQUIRED, DOUBAO_SCOPES } from "../../adapters/backends/doubao/doubao-scopes.ts";
 
 /**
  * What a person can turn on for a connected platform, and the scopes each asks for (docs/v2/kernel/multi-user.md,
@@ -61,7 +61,8 @@ export const FEATURES: Record<string, Feature[]> = {
         LARK_COMMENT_READ_SCOPE,
       ],
     },
-    { id: "doubao", label: "豆包云端 AI", description: "让 omem 用你的豆包在云端跑任务，豆包以你的身份运行", scopes: DOUBAO_SCOPES },
+    // Models, projects and the session list are extras (doubao.ts falls back without them): an app that lacks them still offers this.
+    { id: "doubao", label: "豆包云端 AI", description: "让 omem 用你的豆包在云端跑任务，豆包以你的身份运行", requiredScopes: DOUBAO_REQUIRED, scopes: DOUBAO_SCOPES },
     { id: "sheets", label: "表格与多维表格", description: "读你能看到的电子表格和多维表格", scopes: ["sheets:spreadsheet:read", "sheets:spreadsheet.meta:read", "base:app:read", "base:table:read", "base:field:read", "base:record:read", "base:view:read"] },
     { id: "calendar", label: "日程", description: "读你的日程", scopes: ["calendar:calendar:read", "calendar:calendar.event:read"] },
     { id: "minutes", label: "妙记与会议", description: "读你的妙记，知道你加入了哪个会议", scopes: ["minutes:minutes:readonly", "minutes:minutes.artifacts:read", "vc:meeting.meetingevent:read"] },

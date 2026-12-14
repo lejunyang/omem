@@ -544,6 +544,21 @@ describe("connections", async () => {
     expect(app.db.prepare("select link from notifications where user_id = ?").all(userId)).toEqual([{ link }]);
   });
 
+  it("leaves out a feature's extra scopes the Feishu app lacks, and refuses only when what it needs is missing", async () => {
+    // The Doubao scopes an app may have, without models, projects and the session list.
+    const appHas = ["contact:user.email:readonly", "doubao:file:write", "doubao:session.artifact:read", "doubao:session.event:read", "doubao:session.event:write",
+      "doubao:session.message.stream:read", "doubao:session.message:read", "doubao:session:read", "doubao:session:write"];
+    const enabled = vi.spyOn(larkProvider, "grantedScopes").mockResolvedValue(new Set(appHas));
+    onTestFinished(() => enabled.mockRestore());
+    const login = new URL((await remote("/api/auth/lark/start?features=doubao")).headers.get("location")!);
+    expect(login.searchParams.get("scope")!.split(" ").sort()).toEqual([...appHas, "offline_access"].sort());
+    expect(grantedFeatures("lark", appHas)).toContain("doubao");
+    enabled.mockResolvedValue(new Set(appHas.filter((s) => s !== "doubao:session:write")));
+    const refused = decodeURIComponent(new URL((await remote("/api/auth/lark/start?features=doubao")).headers.get("location")!).hash);
+    expect(refused).toContain("“豆包云端 AI”要用的权限（doubao:session:write）");
+    expect(refused).toContain("也可以先不勾它登录");
+  });
+
   it("does not offer scopes the Feishu app has not enabled or bundles containing them", async () => {
     const enabled = vi.spyOn(larkProvider, "grantedScopes").mockResolvedValue(new Set(["sheets:spreadsheet:read"]));
     onTestFinished(() => enabled.mockRestore());

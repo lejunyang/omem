@@ -205,8 +205,10 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
 
   server.get("/api/auth/:provider/start", async (req, reply) => {
     const { provider } = req.params as { provider: string };
-    const o = parse(z.object({ purpose: z.enum(["login", "bind", "connect"]).default("login"), features: z.string().max(300).optional(), capture: z.string().regex(/^[a-z0-9,-]*$/).max(60).optional(), scopes: z.string().regex(/^[\w:., -]*$/).max(1000).optional(), invite: z.string().max(80).optional(), return: z.string().max(300).optional() }), req.query);
+    const o = parse(z.object({ purpose: z.enum(["login", "bind", "connect"]).default("login"), features: z.string().max(300).optional(), capture: z.string().regex(/^[a-z0-9,-]*$/).max(60).optional(), scopes: z.string().regex(/^[\w:., -]*$/).max(1000).optional(), invite: z.string().max(80).optional(), return: z.string().max(300).optional(), why: z.string().max(300).optional() }), req.query);
     const base = baseUrl(app, req);
+    // The Feishu web app fell back to this page because the in-app sign-in was refused (LarkApp.vue).
+    if (o.why) console.warn(`[omem] 飞书网页应用免登失败，改走授权页：${o.why.replace(/\s+/g, " ")}`);
     try {
       const a = resolveAuth(app, req);
       if (o.purpose !== "login" && !a) throw new HttpError(401, "先登录再绑定");
@@ -221,9 +223,19 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       const requested = o.purpose === "connect" || namedLark ? named : [];
       const featureScopes = o.purpose === "bind" ? [] : scopesFor(provider, features);
       const enabled = lp?.optionalIdentityScopes?.length || namedLark ? await lp?.grantedScopes?.(app).catch(() => null) : null;
+      // Feishu refuses the whole authorization when one scope is not enabled for the app. A feature's extra
+      // scopes the app lacks are left out (it runs without them, e.g. Doubao's model list); a scope it cannot
+      // run without, or one a call asked for by name, stops here with what the owner has to enable.
+      const lacking = (s: string) => provider === "lark" && !!enabled && s !== "offline_access" && !enabled.has(s);
       if (provider === "lark" && enabled) {
-        const unavailable = [...new Set([...featureScopes, ...requested])].filter((s) => s !== "offline_access" && !enabled.has(s));
-        if (unavailable.length) throw new HttpError(403, `当前飞书应用未开通 ${unavailable.join("、")}。请让助手重新检查缺少的权限并发新链接。`);
+        const missing = [...new Set(requested)].filter(lacking);
+        if (missing.length) throw new HttpError(403, `当前飞书应用未开通 ${missing.join("、")}。请让助手重新检查缺少的权限并发新链接。`);
+        const blocked = featuresOf(provider).filter((f) => f.id !== "offline" && features.includes(f.id) && (f.requiredScopes ?? f.scopes).some(lacking));
+        if (blocked.length) {
+          const names = blocked.map((f) => `“${f.label}”`).join("、");
+          const scopes = [...new Set(blocked.flatMap((f) => (f.requiredScopes ?? f.scopes).filter(lacking)))].join("、");
+          throw new HttpError(403, `omem 的飞书应用还没开通${names}要用的权限（${scopes}），请 omem 的主人在开发者后台开通并发布新版本${o.purpose === "login" ? "；也可以先不勾它登录" : ""}。`);
+        }
       }
       const identity = [...(lp?.identityScopes ?? []), ...(lp?.optionalIdentityScopes ?? []).filter((s) => enabled?.has(s))];
       const scopes = [...new Set([
@@ -232,7 +244,7 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
         ...(o.purpose === "connect" && a ? scopesToKeep(app, a.userId, provider) : []),
         ...featureScopes,
         ...requested, ...(requested.length ? scopesFor(provider, ["offline"]) : []),
-      ])];
+      ])].filter((s) => !lacking(s) || !!lp?.identityScopes?.includes(s));
       const url = beginLogin(app, { provider, purpose: o.purpose, redirectUri: callbackUrl(base, provider), userId: a?.userId, sessionHash: a?.sessionHash, invite: o.invite, returnTo: o.return, scopes,
         // What to save into omem, chosen next to the features (Login.vue): applied once the authorization comes back.
         capture: provider === "lark" && o.capture !== undefined ? captureChoice(o.capture, features) : undefined });
