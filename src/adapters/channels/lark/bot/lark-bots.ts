@@ -5,7 +5,7 @@ import { larkChannelInstance } from "../channel/instance.ts";
 import { one, run } from "../../../../core/db.ts";
 import { OWNER, resolveIdentity, userName } from "../../../../core/users.ts";
 import { findAgentSpec } from "../../../../kernel/agent/prompt/specs.ts";
-import { resolveThread, updateThread, type ThreadAddress } from "../../../../kernel/agent/session/threads.ts";
+import { chatContextOf, chatSettings, resolveThread, updateThread, type ThreadAddress } from "../../../../kernel/agent/session/threads.ts";
 import { findSourceByUri, sourceText } from "../../../../context/sources/store.ts";
 import { chatSpace } from "../lark-personal.ts";
 import { larkBotInfo, larkClientFor } from "../messages/lark-send.ts";
@@ -201,6 +201,12 @@ export function topicIsolated(app: App, chatId: string, topicId?: string | null)
   return !!one(app.db, "select 1 from conversations where (channel = 'lark' or channel like 'lark:%') and external_id = ? and status = 'active' and json_extract(settings, '$.isolatedTopic') = 1 limit 1", `${chatId}#${topicId}`);
 }
 
+/** A topic that reads only its own lines: one opened by /topic, or any topic of a chat set to /context 话题独立. */
+export function topicKeepsToItself(app: App, chatId: string, topicId?: string | null, channel = "lark") {
+  if (!topicId) return false;
+  return topicIsolated(app, chatId, topicId) || chatContextOf(chatSettings(app, channel, chatId)) === "isolated";
+}
+
 /**
  * What was said before a message, as context: the chat's last lines, with the topic's own lines kept
  * even when the chat moved on. Only a topic set to keep to itself sees nothing but its own lines.
@@ -218,11 +224,11 @@ export function contextLines(lines: string[], topicId: string | null | undefined
 }
 
 /** Recent lines of the chat (whoever captured it), with the topic's own when there is one. */
-export function chatContext(app: App, chatId: string, topicId?: string) {
+export function chatContext(app: App, chatId: string, topicId?: string, channel = "lark") {
   const s = findSourceByUri(app, chatSpace(app, chatId), `lark:${chatId}`);
   if (!s) return "";
   const lines = sourceText(app, s.id).split("\n").filter(Boolean);
-  return contextLines(lines, topicId, topicIsolated(app, chatId, topicId)).join("\n");
+  return contextLines(lines, topicId, topicKeepsToItself(app, chatId, topicId, channel)).join("\n");
 }
 
 const mainMember = new Map<string, { at: number; yes: boolean }>();

@@ -1331,7 +1331,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 210,
+          "line": 232,
           "static": true
         }
       ]
@@ -1536,7 +1536,7 @@
         },
         {
           "file": "src/kernel/agent/session/threads.ts",
-          "line": 362,
+          "line": 371,
           "static": true
         },
         {

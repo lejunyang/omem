@@ -24,6 +24,8 @@ export type CapturedChat = {
   subscribed: boolean;
   spaceId: string;
   backfilling: boolean;
+  /** What the chat's own commands set for the bot's answers there; only what differs from the default. */
+  answering?: { context?: "chat" | "isolated"; reply?: "topic"; idleHours?: number; spec?: string } | null;
 };
 
 /**
@@ -50,6 +52,18 @@ const spaces = computed(() => spaceOptions(state.spaces));
 const policyLabel = computed(() => Object.fromEntries(props.policyOptions.map((o) => [o.value, o.label])) as Record<Policy, string>);
 /** Names can carry line breaks (a group named after a ticket): one line in the row, all of it on hover. */
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+/** The chat's own settings for the bot's answers, as short labels with the command that changes each. */
+function answeringTags(c: CapturedChat) {
+  const a = c.answering;
+  if (!a) return [];
+  return [
+    a.reply === "topic" && { text: "回复开话题", title: "回复以原消息为根开话题（在群里发 /mode 平铺 改回）" },
+    a.context === "chat" && { text: "话题与群共用会话", title: "群里和各个话题共用一个会话（在群里发 /context 修改）" },
+    a.context === "isolated" && { text: "话题只看自己", title: "每个话题一个会话，不带群里的消息（在群里发 /context 修改）" },
+    a.idleHours !== undefined && { text: a.idleHours ? `空闲 ${a.idleHours} 小时换会话` : "不自动换会话", title: "空闲多久后开始新会话（在群里发 /idle 修改）" },
+    a.spec && { text: `由 ${a.spec} 回答`, title: "默认由这个 Agent 档案回答（在群里发 /as off 取消）" },
+  ].filter((t): t is { text: string; title: string } => !!t);
+}
 
 async function call(c: CapturedChat, path: string, body: unknown, done: string) {
   try {
@@ -87,6 +101,9 @@ const setPolicy = (c: CapturedChat, policy: Policy | "") => call(c, "policy", { 
               <div v-else class="name ellipsis" :title="c.name">{{ oneLine(c.name) || c.chatId }}</div>
               <div v-if="listens?.[c.chatId]?.length" class="in-listen">
                 <router-link v-for="l in listens[c.chatId]" :key="l.id" :to="`/listen/${encodeURIComponent(l.id)}`" class="badge" :class="{ accent: !l.paused }" :title="l.paused ? `关注「${l.name}」（已暂停）` : `在关注「${l.name}」里`">{{ l.name }}</router-link>
+              </div>
+              <div v-if="answeringTags(c).length" class="answering">
+                <span v-for="t in answeringTags(c)" :key="t.text" class="badge" :title="t.title">{{ t.text }}</span>
               </div>
               <div class="meta muted small">
                 <span>{{ kindLabel[c.kind] ?? c.kind }}</span>
@@ -186,6 +203,20 @@ a.name:hover {
   flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
+}
+.answering {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.answering .badge {
+  display: inline-block;
+  line-height: 20px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .in-listen .badge {
   display: inline-block;

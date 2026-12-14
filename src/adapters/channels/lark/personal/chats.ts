@@ -5,7 +5,7 @@ import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { json, now } from "../../../../core/util.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
-import { chatSettings, setChatSettings } from "../../../../kernel/agent/session/threads.ts";
+import { chatContextOf, chatSettings, setChatSettings, type ChatSettings } from "../../../../kernel/agent/session/threads.ts";
 import { larkActing, larkCli } from "../lark-cli.ts";
 
 /** A chat the owner chose to always read and organize; how far it was read is in `lark_cursors`. */
@@ -121,6 +121,7 @@ export function capturedChats(app: App) {
     if (!seen.has(s.chatId)) rows.push({ chat_id: s.chatId, name: s.name, chat_mode: "", kind: "", muted: 0, involved: 0, last_time: 0, oldest_ms: null, backfill_to_ms: null });
   const owns = new Map(all<{ chat_id: string; settings: string }>(app.db, "select chat_id, settings from chat_settings where channel = 'lark-capture'").map((r) => [r.chat_id, json<{ policy?: CapturePolicy }>(r.settings, {}).policy]));
   const spaces = ownerCaptureSpaces(app, rows.map((r) => r.chat_id));
+  const answering = botChatSettings(app);
   return rows.map((r) => {
     const kind = (r.kind || (r.chat_mode === "p2p" ? "p2p" : r.chat_mode === "topic" ? "topic" : "group")) as ChatKind;
     const own = owns.get(r.chat_id) ?? null;
@@ -142,8 +143,29 @@ export function capturedChats(app: App) {
       from: r.oldest_ms ? new Date(r.oldest_ms).toISOString() : null,
       // Only chats with history requested can be backfilling; the full status costs a count per chat.
       backfilling: r.backfill_to_ms != null && backfillStatus(app, r.chat_id).pending,
+      /** What the chat's commands set for the bot's answers there (/context, /mode, /idle, /as); null when nothing. The space is `spaceId`. */
+      answering: answering.get(r.chat_id) ?? null,
     };
   });
+}
+
+/** Per chat, the settings its slash commands left for the bot's answers (the main bot's first, then another bot's). */
+function botChatSettings(app: App) {
+  const out = new Map<string, { context?: "chat" | "isolated"; reply?: "topic"; idleHours?: number; spec?: string }>();
+  const rows = all<{ channel: string; chat_id: string; settings: string }>(app.db, "select channel, chat_id, settings from chat_settings where channel = 'lark' or channel like 'lark:%' order by case when channel = 'lark' then 0 else 1 end, channel");
+  for (const r of rows) {
+    if (out.has(r.chat_id)) continue;
+    const cs = json<ChatSettings>(r.settings, {});
+    const context = chatContextOf(cs);
+    const v = {
+      ...(context !== "topic" ? { context } : {}),
+      ...(cs.reply === "topic" ? { reply: "topic" as const } : {}),
+      ...(typeof cs.idleHours === "number" ? { idleHours: cs.idleHours } : {}),
+      ...(cs.spec ? { spec: cs.spec } : {}),
+    };
+    if (Object.keys(v).length) out.set(r.chat_id, v);
+  }
+  return out;
 }
 
 // ---- history backfill ---------------------------------------------------------------

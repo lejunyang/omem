@@ -24,6 +24,7 @@ import { chatSettings, setChatSettings, threadMessages, updateThread, type Threa
 import { type Ctx, type CommandResult, type Refusal, refuse, isRefusal, type Command, chatKey } from "./commands/types.ts";
 import { sessionCommands } from "./commands/sessions.ts";
 import { knowledgeCommands } from "./commands/knowledge.ts";
+import { chatContextCommands } from "./commands/chat-context.ts";
 import { chatWatch, chatModelCard } from "./channel-points.ts";
 
 export { stopConversationRuns } from "./commands/sessions.ts";
@@ -47,10 +48,10 @@ const commands: Record<string, Command> = {
     ].join("\n") : [
         "/<后端或组名> [模型] [强度] [任务] — 换 AI。后端名、启动命令名、你加的别名都能当命令。",
         "**会话**",
-        ...["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact", PAIR_COMMAND_ALIASES.name].map(line),
+        ...["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact", "context", "idle", PAIR_COMMAND_ALIASES.name].map(line),
         "",
         "**路由**",
-        ...["space", "agent", "model", "ai", "as", "agents", "skills", "approve", "mode", "idle", "watch"].map(line),
+        ...["space", "agent", "model", "ai", "as", "agents", "skills", "approve", "mode", "watch"].map(line),
         "",
         "**快捷**",
         ...["remember", "todo", "search", "review", "复盘", "跟进", "调研", "runs", "whoami", "login", "演示", "演示结束"].map(line),
@@ -60,6 +61,7 @@ const commands: Record<string, Command> = {
       ].join("\n"),
   },
   ...sessionCommands,
+  ...chatContextCommands,
   ai: {
     chain: "sets",
     usage: "/ai off | save <后端或组名> [模型] [强度]",
@@ -261,21 +263,6 @@ const commands: Record<string, Command> = {
       if (kind === "skill" && name && findSkill(app, name)) return (setSkillStatus(app, name, "active", "user"), `技能 ${name} 已启用。`);
       if (kind === "agent" && name && findAgentSpec(app, name)) return (saveAgentSpec(app, { name, status: "active" }, "user"), `Agent 档案 ${name} 已启用。`);
       return "用法：/approve agent <名称> 或 /approve skill <名称>";
-    },
-  },
-  mode: {
-    chain: "sets",
-    usage: "/mode [chat|topic]",
-    help: "群里：整个群一个会话（chat），还是每个话题各自独立（topic）",
-    run: ({ app, thread, args }) => {
-      if (!thread.key) return refuse("只有群聊和私聊会话可以设置。");
-      const v = args.trim();
-      if (v !== "chat" && v !== "topic") {
-        const now = `当前：${chatSettings(app, thread.channel, chatKey(thread)).mode ?? "默认（有话题时按话题）"}。用法：/mode chat 或 /mode topic`;
-        return v ? refuse(now) : now;
-      }
-      setChatSettings(app, thread.channel, chatKey(thread), { mode: v });
-      return v === "topic" ? "此群的每个话题将各自是一个会话。" : "此群的所有消息（包括话题）将共用一个会话。";
     },
   },
   idle: {
@@ -652,8 +639,8 @@ export function expandShortcut(app: App, text: string): string | null {
 /** Every command for 设置 → 系统 → 命令, by what it is for (the groups of /help all). */
 export const builtinCommands = () => {
   const groups: [string, string[]][] = [
-    ["会话", ["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact"]],
-    ["选 AI 与路由", ["ai", "model", "agent", "as", "agents", "skills", "approve", "space", "mode", "idle", "watch"]],
+    ["会话", ["new", "topic", "status", "stop", "sessions", "resume", "link", "summary", "compact", "context", "idle"]],
+    ["选 AI 与路由", ["ai", "model", "agent", "as", "agents", "skills", "approve", "space", "mode", "watch"]],
     ["快捷", ["remember", "todo", "search", "review", "复盘", "跟进", "演示", "演示结束", "runs", "whoami", "login", "help"]],
   ];
   const listed = new Set(groups.flatMap(([, names]) => names));

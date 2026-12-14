@@ -2,8 +2,17 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-14
+updated: 2026-12-15
 ---
+
+## 2026-12-15　/mode 为什么变成设置回复方式，话题和群的上下文在哪里设？
+
+- **原来**：`/mode chat|topic` 管的是话题和群是否共用一个会话，`/mode topic` 和默认完全一样；发了它以为回复会进话题，实际仍在群里引用回复，也没有任何设置能让回复自动开话题。
+- **现在的 `/context [群共用|按话题|话题独立]`**：接过原来 `/mode` 的作用，另加“话题独立”：每个话题一个会话，提示里只放话题自己的消息，不带群主界面的。不带参数时列出当前会话、每轮带上哪些消息、`/link`、摘要、空闲换会话和回复方式。`/topic` 开的话题照旧总是独立。
+- **现在的 `/mode [平铺|话题]`**：设回复方式。话题档下，在群或机器人私聊主界面发的消息，回答和过程卡片以原消息为根开话题回在话题里；第一轮仍由群里的会话回答，之后在话题里追问按 `/context` 的规则接。命令回执仍直接回。话题群里每条消息本来就是话题，`/mode` 拒绝设置。
+- **旧数据**：存着 `mode: "chat"` 的群照旧共用一个会话（`chatContextOf`），用 `/context` 改时清掉旧值。`mode: "topic"` 本来就等于默认。
+- **在网页看**：设置 → 采集 → 飞书会话的列表里，每个会话标出非默认的回复方式、上下文规则、空闲时长和回答档案。
+- **位置**：`src/loops/chat/commands/chat-context.ts`，`src/kernel/agent/session/threads.ts`（`ChatSettings.context` / `reply`、`chatContextOf`），`src/adapters/channels/lark/bot/lark-bot.ts`（`replyInThread`），`lark-bots.ts`（`topicKeepsToItself`），`src/adapters/channels/lark/personal/chats.ts`（`capturedChats` 的 `answering`），`web/src/modules/intake/components/LarkCapturedChats.vue`。
 
 ## 2026-12-14　/stop 之后为什么有两条回复，审批卡上的长 id 为什么变了，选模型卡为什么第二天早上才到？
 
