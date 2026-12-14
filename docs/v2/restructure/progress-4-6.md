@@ -18,6 +18,8 @@
 | P4b | 技能分享旧卡映射到统一提议（`GET /api/skills/share-asks/:askId/proposal`，只回引用和版本）；候选技能提交后，决定人在详情里看到提议人确认的那一版描述、正文和附件 | `src/context/skills/share/review.ts`、`src/context/skills/proposals/hints.ts` |
 | P13b | 技能以外的种类提到全库：设置 `members.librarySpace` 指向一个共享空间，活跃成员自动成为它的读者，采纳人是能管理设置的人；没指定时提到全库返回 409 | `src/kernel/proposals/library-target.ts`、`src/core/{users,spaces}.ts`、`src/app/http/settings.ts` |
 | P14b-1 | `page_cites.entry_id` 列（迁移第 284 版）；材料分享条目参加拉取，原件和条目两套 id 分别映射 | `src/kernel/db/migrations/0284.ts`、`src/kernel/peers/pull-data.ts` |
+| P14a-1 | 检索内部接条目：内部选项 `entries`（默认关，没有入口打开），打开时条目映射在检索里按调用人现算，全文、向量、读进程放行原件的片段，命中投射成条目；联邦检索不走 | `src/context/search/{entry-hits,text-scope}.ts`、`src/context/sources/shared/search.ts` |
+| P14b-2 | 页面、记忆、事项和共享线的引用认条目 id：写的人要能经条目读到，条目被收回和原件被删分开提示 | `src/context/sources/shared/cites.ts`、`src/context/wiki/checks.ts` |
 
 - **现在有六种提议的适配**：技能分享、档案改动、Mock 改动、设计规范、事项更新、沉淀提名。前四种里 Mock 和设计规范已经登记；其余四种只导出，等组装那一件（P3b）统一接上。
 - **和设计不同的地方**：
@@ -25,8 +27,8 @@
   - 通知里的链接没有改：统一详情的网页还没有，改了会指向不存在的页面。
   - P7 验收里“扩大读者必须经材料主人确认”依赖通用流程，这一期没测。
 - **P13b 留给本人看的一点**：全库从空间 A 换成 B 后，成员在 A 的读者身份不自动收回（它们是普通的空间成员，空间管理者可以去掉）。
-- **在做**：P14a-1 检索内部接条目（默认关的内部选项）；P14b-2 页面、记忆、事项和共享线的引用认条目。
-- **还没做**：P14a-2 打开检索入口（等 P14a-1）；P13c 四种接全库、P5b 档案提议通知的路由（等本人定）；P15 网页；P16 端到端验收。
+- **在做**：P14a-2 网页、Agent、聊天三个检索入口打开条目，`read_source` 认条目 id。
+- **还没做**：P13c 四种接全库、P5b 档案提议通知的路由（等本人定）；P15 网页；P16 端到端验收。
 
 ## 2. 第 5 期：渠道
 
@@ -44,6 +46,7 @@
 | B14、B15 | 经豆包发飞书私聊搬进飞书模块、演示群名经扩展点；平台客户端里登录（`POST /api/auth/:provider/app`）、同事授权链接（`GET /api/auth/:provider/grant/:ticket`）按登录方式登记，文档采集设置接口搬进飞书模块 | `src/kernel/identity/{http.ts,connections/holders.ts}`、`src/adapters/channels/lark/{auth,identity}/` |
 | L2 | 委托审批统一按“身份主人”判断：`larkApprover` 改名 `identityOwner`（旧提问照读），只有那个成员能答，判断收在 `requireAnswerer` | `src/kernel/asks/recipients.ts`、`src/kernel/tools/approval.ts` |
 | S2 | 契约加 `underMessage`（回在某条消息下）、`dedupeKey`、`asCaller`；规则答案、转发、前台另开话题改经 `deliverTo`，发给飞书的请求逐字段不变 | `src/kernel/channels/{contract,registry}.ts`、`src/loops/rules/forward.ts`、`src/loops/chat/front-separate.ts` |
+| B12 | 事项通知卡的绘制搬进飞书适配；画像、复盘读运行反馈，材料导入飞书文档，工作近况读聊天正文，都经渠道扩展点（`runFeedback`、`sourceImporters`、`chatTexts`）；没开飞书模块时导入飞书链接报“需要启用 lark 模块” | `src/adapters/channels/lark/{cards/notification-cards.ts,hooks/context.ts}`、`src/kernel/channels/points.ts` |
 | A1 | 工具调用用谁的渠道身份、规则的 `lark:` 审批人、以那个人身份执行、对账草稿、整理引用的群是否本人的，都经 `kernel/tools/channel-points.ts` | `src/kernel/tools/channel-points.ts`、`src/adapters/channels/lark/hooks/tools.ts` |
 
 - **对用户可见的变化（Telegram）**：
@@ -55,9 +58,9 @@
   - 契约比草案多四个可选项：`emptyAnswer`、`onTurnError`、`onSendError`、`allowEmptyText`，是把插件渠道和 OneBot 搬过来时为保住旧行为补的，不声明的实例行为不变。
   - 工具身份（A1）在飞书模块关着时仍按飞书原规则判断，不退化成“不用渠道身份”：退化会让成员运行落到本人的登录，几处“需要本人身份”的拒绝也会消失。整理引用的群是否本人的，关着时同样照查。
   - S2 的三种边界情况和原来不同：主机器人实例没登记而另一个机器人在线时转发报“未连接”；正文超过 18000 字分条发；发送中途实例被撤下时前台另开话题报“未连接”。
-- **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 16 个（12-13 时 64 个），直接查飞书表的 75 个（83 个），读飞书配置的 30 个（43 个）；本人身份的写命令字面量都在飞书目录里。
+- **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 10 个（12-13 时 64 个），直接查飞书表的 75 个（83 个），读飞书配置的 30 个（43 个）；本人身份的写命令字面量都在飞书目录里。
 - **没验的**：Telegram 没连过真实的机器人；它把消息引用记在通知和提问的 `context` 里，用的 `json_set` 没在 PostgreSQL 上跑过。真实飞书上没人工走过：命令审批卡、有人找你的提醒和草稿、会议卡、规则在话题里的回复和转发重试只发一条。
-- **在做**：B12 context 的通知卡和运行反馈经渠道；L1a `config.lark` 逐处清点和 L1 的拆分计划（只写文档）。
+- **在做**：L1a `config.lark` 逐处清点和 L1 的拆分计划（只写文档）。
 - **还没做**：L1 配置段移出核心（按 L1a 的计划分件）；B13b 引用位置和文档按人权限（等本人定关着飞书时是否对非本人收紧）；B4c 凭据确认、AI 登录卡、审批人认人（等本人定）；Z1 关飞书、开 Telegram 的端到端。
 - **等本人定的**：设了 `lark.bot` 时，规则答案的 @ 名字照旧按主机器人查，和 `lark_send` 按那个机器人查不一致。
 
@@ -77,16 +80,18 @@
 | V1 | 读写守卫收精度：子类按 `storage.subsetOf` 的 where 判定、提供方自有存储不归消费者、封装不传递、桶文件转出和字面量动态 import 能解析；消费者可写 `files` 定位 | `scripts/restructure/context-contracts.ts`、`src/kernel/modules/context-types.ts` |
 | X0a、X0c | 流程不再直接引入方案和研究：流程对象、阶段驱动（`flowStageDrivers`）和研究台账（`flowLedgers`）经扩展点登记；研究关掉时试验、修复、定方向几段 blocked（“研究功能不可用”） | `src/loops/flows/ports/{object-ports,ledger-ports}.ts`、`src/loops/{studies,designs}/hooks/flows.ts` |
 | N1、N2 | 学习、洞察做成可关模块：接口规则、定时（`adopts` 旧设置）、远程命令、拉取都由模块清单声明 | `src/loops/{learn,insights}/module.ts` 和 `module/` |
+| X0b | 编码经扩展点 `codeDesigns` 用方案，方案关着时走“没有方案”的路径 | `src/loops/coding/ports/`、`src/loops/designs/hooks/coding.ts` |
+| N3、N5 | 研究（`studies`）、评测与夜间复盘（`improve`）做成可关模块：运行种类、角色、定时、接口规则、远程命令由模块声明，名字不变；评测关着时不再录工具录像 | `src/loops/{studies,improve}/module.ts` 和 `module/` |
 
 - **18 个种类**：材料、聊天、页面、口径、人物、记忆、指标、检索；事项、工作线、工作近况、待决、流程、需求；技能、Agent 档案、案例、仓库经验。材料、检索、待决不可关。
 - **和设计不同的地方**：
   - 两个目录到了 25 个文件的上限，声明文件放进了子目录（流程、设计模块），装载那一件要按这两个例外路径找。
   - 读写守卫的基线只按“消费者、方向、种类、文件、读写对象”计数，判断不了的只记条数；明细用 `node scripts/restructure/context-contracts.ts --report` 看。
 - **全开状态下提示词不变**：字节对照没有变过。
-- **读写守卫的精度（V1 之后）**：299 个工具里 144 个算知识工具，8 个没映射到种类；实现比声明多读写的 305 处，判断不了的 1,213 条（多数是消费者归属）。`kv` 不再算在技能头上。
+- **读写守卫的精度（V1 之后）**：299 个工具里 144 个算知识工具，8 个没映射到种类；实现比声明多读写的 305 处，判断不了的 1,230 条（多数是消费者归属）。`kv` 不再算在技能头上。
 - **和设计不同的地方（第二波）**：N1、N2 自己撤掉了核心里的旧登记（设计里统一交 R1）；X0c 之后流程里还剩研究专用的字样（运行种类 `study-trial`、提问处理 `study-next-round`），留给 N3。
-- **在做**：X0b 编码不再直接引入方案；N3 研究、N5 评测 / 回放 / 复盘做成可关模块。
-- **还没做**：N4 方案模块（等 X0b）；R1 第二波 2a 的集成回归（等 N3–N5）；2b 的 N6–N12、A0、B0、R2 按设计 3.1 等 2a 稳定再开；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
+- **在做**：N4 方案做成可关模块。
+- **还没做**：R1 第二波 2a 的集成回归（等 N3–N5）；2b 的 N6–N12、A0、B0、R2 按设计 3.1 等 2a 稳定再开；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
 
 ## 4. 合并时固定跑的检查
 
