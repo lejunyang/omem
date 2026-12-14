@@ -1,6 +1,6 @@
 # 渠道配置：逐处清点、契约和 L1 拆分计划
 
-这份清点以 `scripts/structure-inventory.ts` 的 `channelConfig` 判定为准：渠道适配目录之外，只要成员访问名为 `lark`，接收者是 `config` 或某对象的 `.config`，文件就进清单。基线是 33 个文件；源码复核到 58 个命中行。
+这份清点以 `scripts/structure-inventory.ts` 的 `channelConfig` 判定为准：渠道适配目录之外，只要成员访问名为 `lark`，接收者是 `config` 或某对象的 `.config`，文件就进清单。基线是 33 个文件；源码有 58 个直接命中行，另有 3 个同文件内的别名读写位置。
 
 目标是把渠道外读取降到 0，再把飞书 schema 移进模块。`config.lark` 在飞书适配内部会改成 `moduleConfig(app, "lark", larkConfigSchema)`；适配内部读取不属于这条守卫，但属于最后移 schema 的前置工作。
 
@@ -61,7 +61,7 @@
 | 36 | `src/loops/situations/instances.ts` `endSituationSignal` 约 290–304 行 | `appId`：结束条件读取器识别自己的机器人；缺省不认 | D | B1b 共用规则上下文的自有机器人判断；关闭后只用事件身份 |
 | 37 | `src/main.ts` `boot` 约 124–133 行 | `enabled`：不开飞书时立即退役旧 Wiki 卡；开着时等机器人启动结果 | A | 只看 `moduleEnabled` 和实例启动事件；模块关闭仍立即退役 |
 
-表里有 37 行，是因为 `src/app/setup/channels.ts`、`src/kernel/identity/capture-space.ts` 各按函数拆开。按文件去重是 33 个，和 `scripts/structure-baseline.json` 的 `channelConfig` 逐项相同；命中源码行共 58 行。守卫脚本需要项目依赖，本次工作区没有安装 `typescript`，直接运行得到 `ERR_MODULE_NOT_FOUND`；上面的数量由基线和与守卫同义的源码检索复核。
+表里有 37 行，是因为 `src/app/setup/channels.ts`、`src/kernel/identity/capture-space.ts` 各按函数拆开。按文件去重是 33 个，和 `scripts/structure-baseline.json` 的 `channelConfig` 逐项相同；守卫形式直接命中 58 行，别名读写另有 `settings.ts:109`、`users.ts:204`、`assistants.ts:90` 三处。守卫脚本需要项目依赖，本次工作区没有安装 `typescript`，直接运行得到 `ERR_MODULE_NOT_FOUND`；上面的数量由基线和同义源码检索复核。
 
 ### 1.3 已有能力覆盖
 
