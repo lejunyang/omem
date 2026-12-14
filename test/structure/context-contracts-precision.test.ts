@@ -78,6 +78,12 @@ describe("子类按 where 判定", () => {
     expect(whereMatches("select 1 from items where kind = 'line' or phase is not null", line)).toBe(false);
     expect(whereMatches("select 1 from item_events where item_id in (select id from items where kind = 'line')", line)).toBe(false);
     expect(whereMatches("select case when kind = 'line' then 1 end from items", line)).toBe(false);
+    expect(whereMatches("select 1 from items where (case when kind = 'line' then 0 else 1 end) = 1", line)).toBe(false);
+    expect(whereMatches("select 1 from items where case when kind = 'line' then 0 else 1 end = 1", line)).toBe(false);
+    expect(whereMatches("select 1 from items where (kind = 'line') = 0", line)).toBe(false);
+    expect(whereMatches("select 1 from items where kind = 'line' = 0", line)).toBe(false);
+    expect(whereMatches("select 1 from items where coalesce(kind = 'line', 0)", line)).toBe(false);
+    expect(whereMatches("select 1 from items where (status = 'open' and kind in ('line')) order by id", line)).toBe(true);
     expect(whereMatches("update items set kind = 'line' where id = ?", line)).toBe(false);
     expect(whereMatches("select 1 from items where kind = 'line' union all select 1 from items", line)).toBe(false);
     expect(whereMatches("select 1 from items where title = 'a or (b)' and kind = 'line'", line)).toBe(true);
@@ -92,6 +98,17 @@ describe("子类按 where 判定", () => {
       [5, "write", "agents", true], [6, "read", "skills", false], [7, "read", "agents", true],
     ]);
     expect(report.subsetUndetermined.map(e => e.line)).toEqual([5, 7]);
+  });
+
+  it("where 里括号中的 case 选的是非技能的提议：保留 agents、记子类没判定，只声明写技能时有写档案的缺口", () => {
+    const input = loop("explicit-read");
+    input.sources = [{ file: "src/loops/demo/case.ts", text: `${db}\nexport function expire(db) { run(db, "update profile_proposals set status = 'expired' where (case when kind = 'skill' then 0 else 1 end) = 1"); }` }];
+    input.kinds = [kind("agents", ["profile_proposals"]), kind("skills", [], { storage: { subsetOf: [{ kind: "agents", tables: ["profile_proposals"], where: ["kind = 'skill'", "kind = 'share'"] }] } })];
+    input.consumers = [consumer("demo", "src/loops/demo", [], ["skills"])];
+    const report = collectContracts(input);
+    expect(report.accesses.map(a => [a.direction, a.kinds, !!a.undetermined])).toEqual([["write", ["agents"], true]]);
+    expect(report.gaps.map(g => [g.consumer, g.direction, g.kind])).toEqual([["demo", "write", "agents"]]);
+    expect(report.subsetUndetermined.map(e => e.line)).toEqual([2]);
   });
 });
 
