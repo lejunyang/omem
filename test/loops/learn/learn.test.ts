@@ -6,7 +6,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
-import { learningTick } from "../../../src/kernel/agent/jobs.ts";
+import { learningTick } from "../../../src/loops/learn/jobs/cards.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { __testHandlers, createRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { run } from "../../../src/core/db.ts";

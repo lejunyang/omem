@@ -1,11 +1,11 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { now } from "../../core/util.ts";
+import { HttpError, now } from "../../core/util.ts";
 import { codeWork, type CodeWorkDetail } from "../coding/tasks/code-works.ts";
-import { designFeedback, designForWork, designsOfItem } from "../designs/store.ts";
 import { addItemEvent, type Item } from "../../context/items/store.ts";
-import { continuing } from "../studies/store.ts";
 import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
+import { producedObjects } from "./ports/object-ports.ts";
 import { findPluginObject } from "./plugins/objects.ts";
 import { codeRework } from "./code-rework.ts";
 
@@ -91,27 +91,41 @@ export function droppedFor(app: App, item: Item, rootId: string): string | null 
   return rows.map((t) => `T${t.seq}${t.answer ? `：${t.answer}` : ""}`).join("；");
 }
 
-/** Built-in object lifecycles stay in their own stores. */
-export const flowObjects: readonly ObjectKind[] = [
-  { kind: "fixes", label: "改", find: () => null },
-  { kind: "trials", label: "试验", find: (app, item) => {
-    const c = continuing(app, item.id);
-    return c ? { ref: `trials:${c.direction.id}`, title: c.direction.goal, status: c.direction.state, done: false, link: `#/items/${item.id}` } : null;
-  } },
-  { kind: "code-work", label: "编码交办", find: (app, item) => {
+/** Built-in object lifecycles stay in their own stores: the flow's own kinds here, the rest registered by their modules (ports/object-ports.ts). */
+const coreObjects: readonly (ObjectKind & { order: number })[] = [
+  { order: 10, kind: "fixes", label: "改", find: () => null },
+  { order: 30, kind: "code-work", label: "编码交办", find: (app, item) => {
     const w = latestCodeWork(app, item);
     return w ? codeWorkObject(app, item, w) : null;
   } },
-  { kind: "design", label: "方案", find: (app, item) => {
-    const w = latestCodeWork(app, item);
-    const d = (w ? designForWork(app, w.rootId) : null) ?? designsOfItem(app, item.id)[0];
-    if (!d || d.userId && d.userId !== item.userId) return null;
-    const done = d.status === "approved" && designFeedback(app, d.id).some((f) => f.revision === d.revision && f.action === "approve" && f.by === item.userId);
-    return { ref: `design:${d.id}`, title: d.title, status: d.status, done, link: `#/design/${d.id}` };
-  } },
 ];
+/** Every kind of object a stage may follow, in `order`; a kind registered twice keeps its first registration (the flow's own first). */
+export function flowObjects(): ObjectKind[] {
+  const registered = extensions("flowObjectKinds").map((k): ObjectKind & { order: number } => ({ order: k.order, kind: k.kind, label: k.label,
+    find: (app, item) => k.find(app, item, { latestCodeWorkRoot: () => latestCodeWork(app, item)?.rootId ?? null }) }));
+  const kinds = [...coreObjects, ...registered];
+  return kinds.filter((k, i) => kinds.findIndex((x) => x.kind === k.kind) === i).sort((a, b) => a.order - b.order).map(({ kind, label, find }) => ({ kind, label, find }));
+}
+/**
+ * How a stage makes and writes an object of a kind it produces (registered by the kind's module); null for
+ * the flow's own kinds, which an ordinary stage Agent works on. A kind no module provides cannot start.
+ */
+export function objectStage(kind: string) {
+  if (coreObjects.some((k) => k.kind === kind)) return null;
+  const stage = extensions("flowObjectStages").find((x) => x.kind === kind);
+  if (!stage) throw new HttpError(409, `${producedObjects[kind]?.label ?? objectKind(kind)?.label ?? kind}功能不可用`);
+  return stage;
+}
+/** The stage that writes the object a stage run was made for (by the id its input keeps); a run made for a kind no module provides now cannot run. */
+export function stageOfRun(input: Record<string, unknown>) {
+  const stage = extensions("flowObjectStages").find((x) => typeof input[x.inputKey] === "string");
+  if (stage) return { stage, id: input[stage.inputKey] as string };
+  const lost = Object.values(producedObjects).find((x) => typeof input[x.inputKey] === "string");
+  if (lost) throw new HttpError(409, `${lost.label}功能不可用`);
+  return null;
+}
 export const objectKind = (kind: string): ObjectKind | undefined => {
   const def = pluginObjectKind(kind);
-  return kind.includes(":") ? def ? { kind, label: def.label, find: (app, item) => findPluginObject(app, item, kind) } : undefined : flowObjects.find((x) => x.kind === kind);
+  return kind.includes(":") ? def ? { kind, label: def.label, find: (app, item) => findPluginObject(app, item, kind) } : undefined : flowObjects().find((x) => x.kind === kind);
 };
 export const findObject = (app: App, item: Item, kind: string, opts?: { statuses?: string[]; after?: string; updatedAfter?: string }): FlowObject | null => kind.includes(":") ? findPluginObject(app, item, kind, opts) : objectKind(kind)?.find(app, item) ?? null;
