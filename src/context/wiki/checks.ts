@@ -7,16 +7,19 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { headCommit } from "../../core/git.ts";
+import { HttpError } from "../../core/util.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
+import { resolveEntry } from "../sources/shared/access.ts";
+import { ENTRY_REVOKED, ORIGINAL_GONE, entryCite, entryCiteOpen, entryCiteText, type EntryCite } from "../sources/shared/cites.ts";
 import { extractCites, extractLinks, folderOf, listPages, resolveSlug, resolveSourceRef } from "./store.ts";
 
 /** Body length (characters of text, link targets left out) above which a page is turned away, and above which the checker looks at splitting it. */
 export const HARD_LENGTH = 12000;
 export const SOFT_LENGTH = 6000;
 
-export type Issue = { kind: "lost-entries" | "cite-missing" | "cite-deleted" | "cite-range" | "cite-unreachable" | "plain-code" | "too-long" | "mermaid" | "plugin-kind"; text: string };
+export type Issue = { kind: "lost-entries" | "cite-missing" | "cite-deleted" | "cite-revoked" | "cite-range" | "cite-unreachable" | "plain-code" | "too-long" | "mermaid" | "plugin-kind"; text: string };
 
 /** What a reader reads: link targets (`](src:…)`, `](https://…)`) and front matter do not count. */
 export function textLength(body: string) {
@@ -90,12 +93,53 @@ function sameElsewhere(app: App, spaceId: string, source: { id: string; space_id
   );
 }
 
+/** Who writes the page (write_page): a share entry they cite they must read through the entry, within the run's spaces. */
+export type PageWriter = { userId: string; spaces: string[] | null };
+
+/** Whether the writer may read the entry (sources/shared/access.ts `resolveEntry`): its state they may know, its text they may read. */
+function writerReads(app: App, writer: PageWriter, c: EntryCite) {
+  if (writer.spaces && !writer.spaces.includes(c.entry.spaceId)) return false;
+  try {
+    resolveEntry(app, writer.userId, c.entry.id);
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && (error.status === 403 || error.status === 404)) return false;
+    throw error;
+  }
+}
+
+/**
+ * A cited share entry (sources/shared/cites.ts) on this page: the writer must read it through the entry
+ * (one they may not is "not found", as before entries were known); one revoked and one whose original was
+ * deleted are told apart; lines are the original's; on a page others read, the original may not be
+ * restricted by hand and every reader must read it through the entry (its space, the original's own
+ * limits), never by the original's personal space.
+ */
+function entryIssues(app: App, c: { ref: string; lineStart: number | null; lineEnd: number | null }, e: EntryCite, shared: boolean, pageReaders: string[], writer?: PageWriter): Issue[] {
+  if (writer && !writerReads(app, writer, e)) return [{ kind: "cite-missing", text: `找不到材料 src:${c.ref}：用 search / read_source 拿到材料 id 再引用` }];
+  const ref = `src:${e.entry.id}`;
+  if (e.state === "revoked") return [{ kind: "cite-revoked", text: `${ref} 的${ENTRY_REVOKED}：换成现有的依据或去掉这条引用` }];
+  if (e.state === "gone") return [{ kind: "cite-deleted", text: `${ref} 的${ORIGINAL_GONE}：换成现有的依据或去掉这条引用` }];
+  const out: Issue[] = [];
+  const text = entryCiteText(app, e);
+  const lines = text ? text.split("\n").length : 0;
+  if (c.lineStart !== null && (c.lineStart < 1 || (c.lineEnd ?? c.lineStart) > lines || (c.lineEnd ?? c.lineStart) < c.lineStart))
+    out.push({ kind: "cite-range", text: `${ref}#L${c.lineStart}-L${c.lineEnd} 超出材料范围：只有 ${lines} 行，用 read_source 重新确认行号` });
+  // As write_page does for an original restricted by hand: not on a page everyone in its space reads.
+  if (shared && e.original!.visibility === "restricted")
+    out.push({ kind: "cite-unreachable", text: `${ref} 的原件只对部分人开放：共享空间的页面不能引用。换成可以公开给空间成员的依据，或写进个人空间` });
+  else if (shared && pageReaders.some((u) => entryCiteOpen(app, u, e) === false))
+    out.push({ kind: "cite-unreachable", text: `${ref} 是分享到空间 ${e.entry.spaceId} 的条目，这个空间有用户经条目读不到它（不在条目所在空间，或原件只对部分人开放）。换成本空间或相关业务空间里的依据` });
+  return out;
+}
+
 /**
  * Citations that do not hold up: an original that is not there or was deleted, a line range past its
  * end, and — on a page others read — an original some of them cannot open (someone's personal space,
- * a delegation's temporary branch index, a space a reader of this one has no access to).
+ * a delegation's temporary branch index, a space a reader of this one has no access to). A share entry
+ * is judged as an entry (entryIssues); `writer`: who writes the page, when that is known.
  */
-export function citeIssues(app: App, spaceId: string, body: string): Issue[] {
+export function citeIssues(app: App, spaceId: string, body: string, writer?: PageWriter): Issue[] {
   const page = findSpace(app, spaceId);
   const shared = !!page && page.kind !== "personal";
   const pageReaders = shared ? readers(app, spaceId) : [];
@@ -105,6 +149,11 @@ export function citeIssues(app: App, spaceId: string, body: string): Issue[] {
     const key = `${c.ref}#${c.lineStart}-${c.lineEnd}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const entry = entryCite(app, c.ref);
+    if (entry) {
+      out.push(...entryIssues(app, c, entry, shared, pageReaders, writer));
+      continue;
+    }
     // Resolved the way the page index resolves it (an id, a merged id, a path in this space or anywhere).
     const ref = resolveSourceRef(app, spaceId, c.ref);
     const s = ref ? one<{ id: string; space_id: string; uri: string; title: string; hash: string; text: string; deleted_at: string | null }>(app.db, "select id, space_id, uri, title, hash, text, deleted_at from sources where id = ?", ref.id) : null;
@@ -194,7 +243,7 @@ export function sameTopicElsewhere(app: App, spaceId: string, title: string, rea
 }
 
 /** What write_page refuses (`errors`), notes the writer gets back, and the body as it will be saved (lost entries put back). */
-export function checkPageWrite(app: App, input: { spaceId: string; slug: string; kind?: string; title: string; body: string; before: string | null; readable: string[] | null; restoreLost: boolean }) {
+export function checkPageWrite(app: App, input: { spaceId: string; slug: string; kind?: string; title: string; body: string; before: string | null; readable: string[] | null; restoreLost: boolean; writer?: PageWriter }) {
   const errors: Issue[] = [];
   const notes: string[] = [];
   let body = input.body;
@@ -208,7 +257,7 @@ export function checkPageWrite(app: App, input: { spaceId: string; slug: string;
     } else if (lost.length)
       errors.push({ kind: "lost-entries", text: `改写后丢了 ${lost.length} 个仍然存在的页面入口：${lost.map((l) => `[[${l.link}|${l.title}]]`).join("、")}。把它们放回合适的分组（或链接到收着它们的目录 index）；确实不该再列的页面要先移动或删除。再次提交仍然缺少时宿主会把它们补在页尾` });
   }
-  errors.push(...citeIssues(app, input.spaceId, body));
+  errors.push(...citeIssues(app, input.spaceId, body, input.writer));
   const code = codeRefIssues(app, input.spaceId, body, codeSpaces(app, input.spaceId, input.readable));
   errors.push(...code.issues);
   if (code.unresolved.length) notes.push(`这些代码位置在索引里找不到对应的文件，核对时会再看：${code.unresolved.slice(0, 8).join("、")}`);

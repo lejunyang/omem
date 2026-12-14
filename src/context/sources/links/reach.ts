@@ -4,6 +4,7 @@ import { findSpace, getSpace } from "../../../core/spaces.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { homeSpaces, PRIORITY, queueRecheck, yielder } from "../intake/homing.ts";
+import { entryCite, entryCiteOpen, ENTRY_REVOKED } from "../shared/cites.ts";
 
 /**
  * Whether the readers of a space can open what its Wiki pages cite (docs/v2/loops/archive-routing.md §5).
@@ -13,6 +14,9 @@ import { homeSpaces, PRIORITY, queueRecheck, yielder } from "../intake/homing.ts
  * A space may cite thousands of sources: space-level readability is worked out once per (reader,
  * space), only sources with their own visibility are asked one by one, and the work yields to the
  * event loop as it goes.
+ *
+ * A share entry's citation (sources/shared/cites.ts) is its own entry here, apart from its original's
+ * and other entries': `sourceId` is the entry, `space` its target, and readers are judged through it.
  */
 export type ReachEntry = {
   sourceId: string;
@@ -26,6 +30,8 @@ export type ReachEntry = {
   unknown: string[];
   /** In the owner's personal space and open to be judged again (queueUnreachable sends it). */
   rejudgeable: boolean;
+  /** A share entry taken back: nobody reads it any more. */
+  note?: string;
 };
 
 /** Active users who may read the space (the owner included). */
@@ -42,9 +48,13 @@ export async function citationReach(app: App, spaceId: string, viewer: string) {
   const homes = new Set(homeSpaces(app));
   const rows = all<{ sid: string; slug: string; title: string }>(app.db,
     `select distinct coalesce(a.source_id, pc.source_id) sid, p.slug, p.title from pages p join page_cites pc on pc.page_id = p.id
-       left join source_aliases a on a.alias_id = pc.source_id where p.space_id = ? order by p.slug`, spaceId);
+       left join source_aliases a on a.alias_id = pc.source_id where p.space_id = ? and pc.entry_id is null order by p.slug`, spaceId);
   const bySource = new Map<string, { slug: string; title: string }[]>();
   for (const r of rows) bySource.set(r.sid, [...(bySource.get(r.sid) ?? []), { slug: r.slug, title: r.title }]);
+  const byEntry = new Map<string, { slug: string; title: string }[]>();
+  for (const r of all<{ eid: string; slug: string; title: string }>(app.db,
+    "select distinct pc.entry_id eid, p.slug, p.title from pages p join page_cites pc on pc.page_id = p.id where p.space_id = ? and pc.entry_id is not null order by p.slug", spaceId))
+    byEntry.set(r.eid, [...(byEntry.get(r.eid) ?? []), { slug: r.slug, title: r.title }]);
   await tick();
   // Who of the readers (and the asker) may read each space at all, worked out once per space.
   const people = [...new Set([...readers, viewer])];
@@ -81,8 +91,24 @@ export async function citationReach(app: App, spaceId: string, viewer: string) {
     }
     await tick();
   }
+  for (const [id, pages] of byEntry) {
+    await tick();
+    const e = entryCite(app, id);
+    // A deleted original is the Wiki check's finding, as for an original cited directly.
+    if (!e || e.state === "gone") continue;
+    const blocked: string[] = [];
+    const unknown: string[] = [];
+    for (const u of readers) {
+      const v = entryCiteOpen(app, u, e);
+      if (v === false) blocked.push(u);
+      else if (v === "check") unknown.push(u);
+    }
+    if (!blocked.length && !unknown.length) continue;
+    entries.push({ sourceId: id, title: entryCiteOpen(app, viewer, e) === true ? e.original!.title : "", space: e.entry.spaceId, pages: pages.slice(0, 20),
+      blocked, unknown, rejudgeable: false, ...(e.state === "revoked" ? { note: ENTRY_REVOKED } : {}) });
+  }
   entries.sort((a, b) => b.pages.length - a.pages.length);
-  return { space: spaceId, readers, entries, citedSources: bySource.size };
+  return { space: spaceId, readers, entries, citedSources: bySource.size + byEntry.size };
 }
 
 /** Send the cited sources out of reach that sit in the owner's personal space to be judged again, first in line. */

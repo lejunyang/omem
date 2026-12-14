@@ -8,7 +8,7 @@ import { all, one } from "../../../core/db.ts";
 import { getSpace, relatedIds, updateSpace } from "../../../core/spaces.ts";
 import { json, now } from "../../../core/util.ts";
 import { syncDirectorySpace } from "../../sources/import.ts";
-import { folderOverview, listPages, organizeNeeds, pageExists, staleDetail, syncWiki } from "../store.ts";
+import { folderOverview, listPages, organizeNeeds, pageExists, staleDetailFor, syncWiki } from "../store.ts";
 import { citeChanges, citeChangesText } from "../../sources/links/cite-anchors.ts";
 import { createRun, runUser, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
@@ -81,10 +81,13 @@ export async function writeWiki(ctx: RunContext) {
   return (await import("../verify.ts")).writeAndVerify(ctx);
 }
 
-/** Pages whose cited originals changed since they were written (wiki/store.ts staleDetail: the cited passage, not just the file). */
+/**
+ * Pages whose cited originals changed since they were written (wiki/store.ts staleDetailFor: the cited passage,
+ * not just the file). A share entry's citation counts for a writer who reads it through the entry, named by the entry.
+ */
 export function stalePages(app: App, spaceId: string, userId: string) {
-  return staleDetail(app, spaceId).map(p => ({ page_id: `${spaceId}/${p.slug}`,
-    uris: p.sources.filter(s => sourceVisible(app, userId, s.id) === true).map(s => s.uri).join(",") })).filter(p => p.uris);
+  return staleDetailFor(app, spaceId, userId).map(p => ({ page_id: `${spaceId}/${p.slug}`,
+    uris: p.sources.filter(s => (s.entry ? s.entry === "active" : sourceVisible(app, userId, s.id) === true)).map(s => (s.entry ? `src:${s.id}` : s.uri)).join(",") })).filter(p => p.uris);
 }
 
 /** What a wiki-lint run is told about one stale page: its changed sources and, for each cited passage that changed, what it was and what is there now. */
