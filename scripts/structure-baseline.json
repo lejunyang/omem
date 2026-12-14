@@ -10,13 +10,9 @@
   },
   "channelImports": [
     "src/adapters/backends/doubao/doubao.ts",
-    "src/app/agent-tools.ts",
     "src/app/module-code.ts",
     "src/app/module-list.ts",
     "src/app/setup/channels.ts",
-    "src/app/tools/flows.ts",
-    "src/app/tools/items.ts",
-    "src/app/tools/notify.ts",
     "src/context/items/item-notification.ts",
     "src/context/memory/gaps.ts",
     "src/context/profiles/profile-jobs.ts",
