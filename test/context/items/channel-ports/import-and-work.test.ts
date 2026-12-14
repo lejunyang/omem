@@ -13,7 +13,8 @@ import { importUrl, isLarkImportUrl } from "../../../../src/context/sources/impo
 import { findSourceByUri, getSource, sourceText, upsertSource } from "../../../../src/context/sources/store.ts";
 import { sourceRoute } from "../../../../src/context/sources/intake/archive.ts";
 import { peopleDue, workFacts } from "../../../../src/context/work/work-state-job.ts";
-import { larkActor, setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
+import { resetLarkAuthForTests, watchOwnerLogin } from "../../../../src/adapters/channels/lark/identity/lark-auth.ts";
+import { larkActor, onOwnerLoginMissing, setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { messageText } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 
 const origin = "https://tenant.larkoffice.com";
@@ -23,6 +24,8 @@ const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
   setLarkCliForTests(null);
+  onOwnerLoginMissing(null);
+  resetLarkAuthForTests();
   for (const app of apps.splice(0)) app.db.close();
   syncModules({});
 });
@@ -78,6 +81,30 @@ it("材料导入走调用者的飞书登录，原样带入深度、归档与跳�
   const owner = await importUrl(app, "personal", doc("Owner"), { user: "owner", depth: 0 });
   expect(reads.at(-1)).toEqual({ url: doc("Owner"), reader: undefined });
   expect(getSource(app, owner.id).meta.capturedBy).toBe("owner");
+});
+
+it("后台导入遇到本人飞书登录失效，仍按六小时节奏提醒", async () => {
+  const app = setup();
+  app.config.notify.quietStart = 0;
+  app.config.notify.quietEnd = 0;
+  const minute = 60_000;
+  const lastAsked = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(lastAsked + 40 * minute);
+  run(app.db, "insert into kv(key,value) values('lark_relogin_asked_at', ?)", String(lastAsked));
+  const cli = vi.fn(async (args: string[]) => {
+    if (args[0] === "auth") throw new Error("测试结束授权请求");
+    return { ok: false, error: { type: "authentication", message: "token_missing" } };
+  });
+  setLarkCliForTests(cli);
+  watchOwnerLogin(app);
+
+  const importInBackground = () => importUrl(app, "personal", doc("Owner"), { user: "owner", depth: 0 });
+  await expect(importInBackground()).rejects.toThrow(/没有确认/);
+  expect(cli.mock.calls.map(([args]) => args[0])).toEqual(["docs"]);
+
+  clock.mockReturnValue(lastAsked + 6 * 60 * minute);
+  await expect(importInBackground()).rejects.toThrow(/token_missing/);
+  expect(cli.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([["docs", "+fetch"], ["docs", "+fetch"], ["auth", "login"]]);
 });
 
 it("关闭飞书后，文档地址回 400，普通网页仍走网页导入", async () => {
