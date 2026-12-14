@@ -15,7 +15,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     ],
   },
   read: {
-    tools: ["read_page", "read_source"],
+    tools: ["read_page", "read_source", "reply_to_asker"],
     search: true,
     // 关注文字和经验路径保持同一块，只供 items.focus 的原组合入口调用。
     injections: [{
@@ -25,7 +25,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
     }],
   },
   // 通用回复改判和回扫写 reply_outcomes / reply_tasks，不属于排查与回复案例。
-  write: { tools: ["write_page", "write_file", "submit_playbook"], check: "submitPlaybook" },
+  write: { tools: ["write_page", "write_file", "submit_playbook", "reply_to_asker"], check: "submitPlaybook" },
   origin: { refs: ["src:<id>#L起-L止", "[[slug]]", "reply_samples"], reader: "readSource / readPage / nearCases" },
   // 案例页有 Git 版本，工作文件覆盖正文，回复样本追加后仍会更新决定和结果。
   version: ["git", "latest", "append"],

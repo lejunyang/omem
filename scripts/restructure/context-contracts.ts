@@ -254,12 +254,17 @@ function ownerFunction(node: ts.Node): ts.Node {
   return at;
 }
 interface Binding { target?: string; name: string; alias: boolean; node?: ts.Node }
-interface FileInfo { file: string; ast: ts.SourceFile; imports: Map<string, Binding>; scopes: Map<ts.Node, Map<string, ts.Node>>; exports: Map<string, ts.Node> }
+/** `reexports`：`export { a as b } from "./x.ts"` 记 b → x.ts 的 a；不带 from 的 `export { a as b }` 记 b → 本文件的 a。`stars`：`export * from` 的目标。 */
+interface FileInfo {
+  file: string; ast: ts.SourceFile; imports: Map<string, Binding>; scopes: Map<ts.Node, Map<string, ts.Node>>; exports: Map<string, ts.Node>;
+  reexports: Map<string, { target: string; name: string }>; stars: string[];
+}
 
 /** 词法绑定用于防止同名参数被当成数据库入口；不追动态导入和别名。 */
 function indexFile(file: string, text: string): FileInfo {
   const ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const info: FileInfo = { file, ast, imports: new Map(), scopes: new Map(), exports: new Map() };
+  const info: FileInfo = { file, ast, imports: new Map(), scopes: new Map(), exports: new Map(), reexports: new Map(), stars: [] };
+  const resolve = (raw: string) => raw.startsWith(".") ? posix.normalize(posix.join(posix.dirname(file), raw)) : raw;
   const bind = (scope: ts.Node, name: ts.BindingName, node: ts.Node) => {
     if (ts.isIdentifier(name)) {
       if (!info.scopes.has(scope)) info.scopes.set(scope, new Map());
@@ -268,14 +273,19 @@ function indexFile(file: string, text: string): FileInfo {
   };
   ts.forEachChild(ast, function visit(node) {
     if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier) && !node.importClause?.isTypeOnly) {
-      const raw = node.moduleSpecifier.text;
-      const target = raw.startsWith(".") ? posix.normalize(posix.join(posix.dirname(file), raw)) : raw;
+      const target = resolve(node.moduleSpecifier.text);
       const clause = node.importClause;
       if (clause?.name) info.imports.set(clause.name.text, { target, name: "default", alias: false });
       if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) for (const item of clause.namedBindings.elements) {
         if (!item.isTypeOnly) info.imports.set(item.name.text, { target, name: (item.propertyName ?? item.name).text, alias: !!item.propertyName && item.propertyName.text !== item.name.text });
       }
       else if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) info.imports.set(clause.namedBindings.name.text, { target, name: "*", alias: false });
+    }
+    if (ts.isExportDeclaration(node) && !node.isTypeOnly) {
+      const target = node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier) ? resolve(node.moduleSpecifier.text) : file;
+      if (node.exportClause && ts.isNamedExports(node.exportClause)) {
+        for (const item of node.exportClause.elements) if (!item.isTypeOnly) info.reexports.set(item.name.text, { target, name: (item.propertyName ?? item.name).text });
+      } else if (!node.exportClause && target !== file) info.stars.push(target);
     }
     if (ts.isVariableDeclaration(node)) {
       let scope: ts.Node = node.parent;
@@ -339,6 +349,24 @@ function binding(info: FileInfo, node: ts.Expression): Binding | undefined {
     }
     const imported = info.imports.get(node.expression.text);
     if (imported?.name === "*" || imported?.name === "default") return { ...imported, name: node.name.text };
+  }
+}
+/** 目标文件导出的 name 落在哪个声明上：先找本文件的顶层声明，再沿 re-export、`export *` 往下找（防环）。 */
+function exportedDeclaration(infos: Map<string, FileInfo>, target: string, name: string, seen = new Set<string>()): ts.Node | undefined {
+  const info = infos.get(target);
+  if (!info || seen.has(target + ":" + name)) return;
+  seen.add(target + ":" + name);
+  const own = info.exports.get(name);
+  if (own) return own;
+  const re = info.reexports.get(name);
+  if (re?.target === info.file) {
+    const imported = info.imports.get(re.name);
+    return info.exports.get(re.name) ?? (imported?.target ? exportedDeclaration(infos, imported.target, imported.name, seen) : undefined);
+  }
+  if (re) return exportedDeclaration(infos, re.target, re.name, seen);
+  for (const star of info.stars) {
+    const found = exportedDeclaration(infos, star, name, seen);
+    if (found) return found;
   }
 }
 function functionBody(node: ts.Node): ts.Node | undefined {
@@ -460,7 +488,7 @@ function analyze(input: Input): Inventory {
       const b = binding(info, node.expression);
       const db = b?.target === "src/core/db.ts" && dbNames.has(b.name);
       const fs = b?.target && ["node:fs", "node:fs/promises", "fs", "fs/promises"].includes(b.target) && (fsRead.has(b.name) || fsWrite.has(b.name));
-      if (b?.alias && (db || fs || b.target === "node:fs" || b.target === "node:fs/promises" || b.target?.startsWith("src/context/"))) ambiguous(node, info, `别名调用 ${node.expression.getText(info.ast)}（${b.target}:${b.name}）`);
+      if (b?.alias && (db || fs || b.target === "node:fs" || b.target === "node:fs/promises" || b.target && inScope(b.target))) ambiguous(node, info, `别名调用 ${node.expression.getText(info.ast)}（${b.target}:${b.name}）`);
       else if (db) {
         const arg = node.arguments[1];
         const sql = arg && stringValue(info, arg);
@@ -491,15 +519,16 @@ function analyze(input: Input): Inventory {
         // 目标是字符串常量的按静态 import 处理（绑定在 binding 里解析），只有目标算不出的留歧义。
         if (!importTarget(info, node)) ambiguous(node, info, `动态 import：${node.arguments[0]?.getText(info.ast) ?? "未知目标"}`);
       } else {
-        const declaration = b?.node ?? (b?.target && infos.get(b.target)?.exports.get(b.name));
+        const declaration = b?.node ?? (b?.target && exportedDeclaration(infos, b.target, b.name));
         const body = declaration && functionBody(declaration);
         const holder = b?.node && rootDeclaration(b.node);
         if (body && !b?.alias) addEdge(ownerFunction(node), body.parent);
-        else if (b?.target?.startsWith("src/context/") || ts.isElementAccessExpression(node.expression)) ambiguous(node, info, `未知调用：${node.expression.getText(info.ast)}`);
+        // 目标在消费者或提供方目录里却找不到函数体（导出的不是函数、解析不了的转出）：留歧义，不静默放过。
+        else if (b?.target && inScope(b.target) || ts.isElementAccessExpression(node.expression)) ambiguous(node, info, `未知调用：${node.expression.getText(info.ast)}`);
         // const query = one 等局部别名，以及目标算不出的动态导入的解构绑定。
         else if (holder && ts.isVariableDeclaration(holder) && holder.initializer) {
           const original = binding(info, holder.initializer);
-          if (original?.target === "src/core/db.ts" || original?.target?.startsWith("src/context/") || /\bimport\s*\(/.test(holder.initializer.getText(info.ast))) ambiguous(node, info, `别名/动态绑定调用：${node.expression.getText(info.ast)}`);
+          if (original?.target === "src/core/db.ts" || original?.target && inScope(original.target) || /\bimport\s*\(/.test(holder.initializer.getText(info.ast))) ambiguous(node, info, `别名/动态绑定调用：${node.expression.getText(info.ast)}`);
         }
       }
       if (node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0])) {
@@ -678,8 +707,9 @@ function analyze(input: Input): Inventory {
   for (const info of infos.values()) if (inScope(info.file)) ts.forEachChild(info.ast, function visit(node) {
     if (ts.isCallExpression(node)) {
       const b = binding(info, node.expression);
-      const callee = b?.target && !b.alias ? providerOf(b.target) : undefined;
-      const declaration = callee && callee !== providerOf(info.file) ? infos.get(b!.target!)?.exports.get(b!.name) : undefined;
+      const resolved = b?.target && !b.alias ? exportedDeclaration(infos, b.target, b.name) : undefined;
+      const callee = resolved && providerOf(fileOf(resolved));
+      const declaration = callee && callee !== providerOf(info.file) ? resolved : undefined;
       const body = declaration && functionBody(declaration);
       if (body) for (const direction of ["read", "write"] as const) {
         const own = providers.get(callee!)!;

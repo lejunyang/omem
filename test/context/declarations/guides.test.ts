@@ -82,10 +82,10 @@ describe("H0 指南声明", () => {
       if (i.condition?.predicate) expect(i.condition.predicate).toMatch(new RegExp(`^${d.id}\\.`));
     }
     expect(repoLessons[0]).toMatchObject({
-      storage: { tables: ["repo_lessons"] }, read: { tools: [], search: false, injections: [] },
+      storage: { tables: ["repo_lessons"] }, read: { tools: ["review_task"], search: false, injections: [] },
       write: { tools: ["propose_repo_lesson"] },
     });
-    expect(cases[0].write.tools).toEqual(["write_page", "write_file", "submit_playbook"]);
+    expect(cases[0].write.tools).toEqual(["write_page", "write_file", "submit_playbook", "reply_to_asker"]);
   });
 
   it("skills.suggest 用一个逻辑 ID 声明 task 和 turn", () => {
