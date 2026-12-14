@@ -1,5 +1,4 @@
-import type { LongTask } from "../../supervise/long-tasks.ts";
-import { studyGate, isTrials, isFixes } from "./studies.ts";
+import { drivenStage, requireLedger, type FlowFollower } from "../ports/ledger-ports.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { decide, decisionReady } from "../../../kernel/asks/decision.ts";
@@ -85,7 +84,7 @@ export const askNote = (note: string, max = Infinity) => truncate(note.replace(/
  * `to`: the named person the stage is handed to (loops/flows/people.ts). The card goes to them, through their
  * own channels; the context says so, which is what lets them, and not only the item's owner, answer it.
  */
-export function question(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: NonNullable<StageRow["control"]["question"]>, parts: AskParts, labels: string[], follow: LongTask | null = null, to?: string) {
+export function question(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: NonNullable<StageRow["control"]["question"]>, parts: AskParts, labels: string[], follow: FlowFollower | null = null, to?: string) {
   const owner = getItem(app, f.itemId).userId, person = to && to !== owner ? to : undefined;
   if (s.askId && s.control.question === kind) {
     const old = getAsk(app, s.askId);
@@ -93,8 +92,11 @@ export function question(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind:
   }
   withdraw(app, s);
   const card = questionCard(app, f, d, s, kind, parts, person);
-  return studyGate(app, person ? null : follow, { runId: null, userId: person ?? owner, question: stageCardText(card), options: labels.map((label) => ({ label })), allowText: true,
-    context: { handler: "flow-stage", itemId: f.itemId, stageId: d.id, startedAt: f.startedAt, round: f.round, kind, stageCard: card, ...(person ? { person } : {}) } }).id;
+  const input = { runId: null, userId: person ?? owner, question: stageCardText(card), options: labels.map((label) => ({ label })), allowText: true,
+    context: { handler: "flow-stage", itemId: f.itemId, stageId: d.id, startedAt: f.startedAt, round: f.round, kind, stageCard: card, ...(person ? { person } : {}) } };
+  // A card the flow's follower answers for the owner goes to it through the ledger it follows for.
+  const via = person ? null : follow;
+  return (via ? requireLedger().gate(app, via, input) : createAsk(app, input)).id;
 }
 export function reviseCompletionAsk(app: App, askId: string, card: StageCard) {
   const old = getAsk(app, askId).question;
@@ -143,7 +145,7 @@ export function blockerOptions(d: FlowStage, s: StageRow) {
 }
 
 export function askBlocker(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRow) {
-  if (!ownerWait(s.waitingOn) || s.askId || s.control.upstream || d.tools?.includes("propose_directions") || isTrials(d) || isFixes(d) || pendingReconcileAsk(app, f, s)) return;
+  if (!ownerWait(s.waitingOn) || s.askId || s.control.upstream || d.tools?.includes("propose_directions") || drivenStage(d) || pendingReconcileAsk(app, f, s)) return;
   if (s.control.runId && one(app.db, "select 1 from asks where run_id=? and status='pending' limit 1", s.control.runId)) return;
   const card = blockerCard(app, item, d, s);
   const ask = createAsk(app, { runId: null, userId: item.userId, question: stageCardText(card), options: blockerOptions(d, s), allowText: true,

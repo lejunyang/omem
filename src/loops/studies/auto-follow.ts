@@ -57,6 +57,9 @@ export function followStudy(app: App, itemId: string, userId: string) {
   return autoFollowFor(app, "study", itemId) ?? withinTx(app.db, () => adoptStudy(app, f, "owner"))!;
 }
 
+/** The follow-up of a study now, if one is open (src/loops/studies/hooks/flows.ts). */
+export const studyFollower = (app: App, itemId: string) => autoFollowFor(app, "study", itemId);
+
 /** Who follows a study now, for its flow view. */
 export function studyFollowView(app: App, itemId: string) {
   const task = autoFollowFor(app, "study", itemId);
