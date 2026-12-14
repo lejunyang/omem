@@ -48,6 +48,8 @@ describe.skipIf(sqliteOnly("设备拉取使用 SQLite 快照"))("材料条目真
       expect(one(local.db, "select revoked_at,revoke_reason from source_entries where id=?", drop)).toEqual({ revoked_at: expect.any(String), revoke_reason: `拉取合并：并到条目 ${keep}` });
       expect(all(local.db, "select source_id from source_entries")).toEqual([{ source_id: mine.id }, { source_id: mine.id }]);
       expect(readFileSync(join(local.libraryDir, "shop", "wiki", "notes.md"), "utf8")).toContain(`[依据](src:${keep}#L3-L5)`);
+      // The page index rebuilt here (P14b-2): the original by this device's id, the entry by the one kept.
+      expect(all(local.db, "select source_id, entry_id, line_start from page_cites where page_id = 'shop/notes'")).toEqual([{ source_id: mine.id, entry_id: keep, line_start: 3 }]);
       cleanupFetched(fetched.dbDir);
       // A new page on a repeated pull still uses the peer's original entry identity.
       writePage(remote, "shop", "more", { meta: { title: "补充笔记" }, body: "[依据](src:entry-remote)" });

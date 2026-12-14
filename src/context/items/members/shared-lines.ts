@@ -10,6 +10,7 @@ import { hang } from "../parent.ts";
 import { addPerson, focusMatches, focusText, isSharedSpace, linePeople, mayFollow, personOn, removePerson, sharedLine, sharedRootOf, type LinePerson } from "./people.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../store.ts";
 import { descendantIds } from "../tree.ts";
+import { entryCite, entryCiteClosed, entryIn } from "../../sources/shared/cites.ts";
 import { theirItems } from "./read-for.ts";
 
 /**
@@ -22,8 +23,9 @@ import { theirItems } from "./read-for.ts";
  *
  * - in the line's space (or another shared space): hung under it (`hung`);
  * - in its person's own space, when everything it cites can be read in the line's space too (a copy of the
- *   same group or document is kept there) and they may keep items there: moved into that space, its
- *   citations pointed at that space's copy, and hung (`moved`);
+ *   same group or document is kept there, or, for a citation, the original is shared there through a share
+ *   entry its readers read) and they may keep items there: moved into that space, its citations pointed at
+ *   that space's copy or entry, and hung (`moved`);
  * - otherwise it stays where it is, and the line only notes that they follow it too, with a link only
  *   they can open (`linked`). It is no item of the line: nothing of it shows to the others, and it does not
  *   make the line `partial`.
@@ -63,13 +65,28 @@ export function copyIn(app: App, sourceId: string, spaceId: string): string | nu
 }
 const srcIdOf = (ref: string) => /^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1] ?? null;
 
+/**
+ * What a citation of `id` can point at in the space: a copy kept there (copyIn), else a share entry of the
+ * same original standing there (sources/shared/cites.ts `entryIn`; the text stays the original's one row).
+ * Only citations: an item's materials keep to copies.
+ */
+const citableIn = (app: App, id: string, spaceId: string) => copyIn(app, id, spaceId) ?? entryIn(app, id, spaceId);
+
+/** Why a cited share entry cannot be read in the space: revoked, its original deleted, kept to some readers, or shared elsewhere. */
+function entryWhy(app: App, id: string, spaceId: string): string | null {
+  const e = entryCite(app, id);
+  if (!e) return null;
+  const closed = entryCiteClosed(e);
+  return closed ? `引用的材料 ${id} 的${closed}` : e.entry.spaceId === spaceId ? `引用的材料 ${id} 只对部分人开放` : `引用的材料 ${id} 是分享到别的空间的条目`;
+}
+
 /** Whether everything these items cite and keep as materials can be read in the space; the first thing that cannot, as a reason. */
 function readableIn(app: App, ids: string[], spaceId: string): string | null {
   for (const id of ids) {
     const it = one<{ source_refs: string }>(app.db, "select source_refs from items where id = ?", id);
     for (const ref of json<string[]>(it?.source_refs, [])) {
       const src = srcIdOf(ref);
-      if (src) { if (!copyIn(app, src, spaceId)) return `引用的材料 ${src} 只在他自己的空间里`; continue; }
+      if (src) { if (!citableIn(app, src, spaceId)) return entryWhy(app, src, spaceId) ?? `引用的材料 ${src} 只在他自己的空间里`; continue; }
       if (ref.startsWith("mem:")) {
         const m = one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", ref.slice(4).split("#")[0]);
         if (m?.space_id !== spaceId) return "引用了他自己的记忆";
@@ -98,13 +115,14 @@ function lineIn(app: App, from: string, line: number, to: string): number | null
   return one<{ line: number }>(app.db, "select line from lark_message_lines where source_id = ? and message_id = ?", to, msg.message_id)?.line
     ?? one<{ line: number }>(app.db, "select line from lark_messages where source_id = ? and message_id = ?", to, msg.message_id)?.line ?? null;
 }
-/** A citation pointed at the space's copy where the lines can be found there; as it was otherwise. */
+/** A citation pointed at the space's copy where the lines can be found there, or its share entry (the original's own lines); as it was otherwise. */
 function refIn(app: App, ref: string, spaceId: string) {
   const m = /^src:([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(ref);
   if (!m) return ref;
-  const copy = copyIn(app, m[1], spaceId);
+  const copy = citableIn(app, m[1], spaceId);
   if (!copy || copy === m[1]) return ref;
   if (!m[2]) return `src:${copy}`;
+  if (entryCite(app, copy)) return `src:${copy}${ref.slice(4 + m[1].length)}`;
   const a = lineIn(app, m[1], Number(m[2]), copy), b = m[3] ? lineIn(app, m[1], Number(m[3]), copy) : a;
   return a && b ? `src:${copy}#L${a}${b !== a ? `-L${b}` : ""}` : ref;
 }

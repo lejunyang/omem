@@ -16,6 +16,14 @@ updated: 2026-12-15
 - **规则发回复**：回在某条消息下、转发、前台另开话题都经渠道发，请求和原来一样；正文超过 18000 字改为分条发。
 - **位置**：`src/kernel/proposals/library-target.ts`、`src/context/skills/share/review.ts`、`src/loops/{learn,insights}/module.ts`、`src/loops/flows/ports/`、`src/kernel/tools/channel-points.ts`、`src/kernel/asks/recipients.ts`、`src/kernel/channels/contract.ts`；进展记在 `docs/v2/restructure/progress-4-6.md`。
 
+## 2026-12-15　Wiki 页面、记忆和事项能引用别人分享到团队空间的材料了吗？
+
+- **能，写条目 id**：`src:<条目id>#L起-L止`，行号是原件的。页面引用表同时记原件 id（正文、hash、行号和引用锚跟原件）和条目 id（谁能读、是否还有效）；直接引用原件的照旧。
+- **按条目判断谁能读**：写的人要能经条目读到；共享空间的页面，空间里每个读者也要能经条目读到，原件受限的不能引用。标题、行和摘录只给经条目读得到的人；同一原件的两个条目分开判断。原件所在的个人空间不因此对谁开放。
+- **收回和删除分开说**：条目被收回时提示“分享条目已撤销”，原件被删时提示“原材料已删除”，写入时退回、`read_page` 和页面详情里也分开标出。
+- **事项挂到共同的线**：引用的原件在线所在空间有条目、空间的人都读得到时，引用改成条目 id 一起移过去；挂着的材料仍只认副本。
+- **位置**：`src/context/sources/shared/cites.ts`，`src/context/wiki/checks.ts`、`pages/storage.ts`、`store.ts`、`entry-lines.ts`，`src/context/sources/links/reach.ts`、`cite-anchors.ts`，`src/context/memory/quality.ts`，`src/context/items/work/evidence.ts`、`members/shared-lines.ts`。
+
 ## 2026-12-15　AGENTS.md 为什么变短了，原来的细节去哪了？
 
 - **现在的 `AGENTS.md`**：只留重构后的结构基准（五层、模块、主体、提议、渠道、context 种类）和必须遵守的约束，约一百行。功能介绍和做法细节不再放里面，归档的变更记录也不再逐个列出文件名（同目录 `changes-*.md`，按关键词搜）。
