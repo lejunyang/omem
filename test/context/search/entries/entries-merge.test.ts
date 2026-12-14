@@ -40,11 +40,19 @@ it("several entries of one original, and the original readable itself, show each
   expect(new Set(shown.map(h => h.sourceId))).toEqual(new Set([first.id]));
   expect(new Set(shown.map(h => h.id)).size).toBe(shown.length);
   expect((await find(app, "lin", { spaces: ["shop-ops"] })).filter(h => h.sourceId === second.id).every(h => h.spaceId === "shop-ops")).toBe(true);
-  // 小王 reads his own space: there the original is itself, once.
+  // 小王 searching his own space and the team's: the original he may read itself is still shown as the entry, once per chunk.
   const mine = await find(app, "wang", { spaces: [own, "shop", "shop-ops"] });
   const ofOriginal = mine.filter(h => [original.id, first.id, second.id].includes(h.sourceId!));
-  expect(new Set(ofOriginal.map(h => h.sourceId))).toEqual(new Set([original.id]));
-  expect(new Set(ofOriginal.map(h => h.id)).size).toBe(ofOriginal.length);
+  const chunks = app.db.prepare("select id, line_start, line_end from chunks where source_id=? order by id").all(original.id) as { id: number; line_start: number; line_end: number }[];
+  expect(ofOriginal.map(h => h.id).sort()).toEqual(chunks.map(c => String(c.id)).sort());
+  for (const h of ofOriginal) {
+    const c = chunks.find(c => String(c.id) === h.id)!;
+    expect(h).toMatchObject({ sourceId: first.id, spaceId: "shop", uri: `src:${first.id}`, lineStart: c.line_start, lineEnd: c.line_end });
+  }
+  expect(JSON.stringify(mine)).not.toContain(original.id);
+  expect(JSON.stringify(ofOriginal)).not.toContain("notes/");
+  // The same entry whichever of his spaces are named.
+  expect(new Set((await find(app, "wang", { spaces: undefined })).filter(h => [original.id, first.id].includes(h.sourceId!)).map(h => h.sourceId))).toEqual(new Set([first.id]));
 });
 
 it("identical copies folded together name the entry, never the original", async () => {

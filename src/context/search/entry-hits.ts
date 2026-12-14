@@ -29,21 +29,22 @@ export function entryScope(app: App, opts: { userId: string; entries?: boolean; 
 }
 
 /**
- * Hits on an original shown as its entry, unless the person reads the original in its own right
- * here (`ordinary`: its space searched and the usual check passing), when it stays as it is. The
- * entry's hit carries the entry id and target space only, keeps the original's lines, and is checked
- * through the entry (`sourceVisibleViaEntry`, not the original's space): not readable, dropped;
- * Feishu not asked yet, the title with a hint and no text (`access: "check"`). Nothing of the
- * original's place is kept: a link outside http(s) becomes `src:<entry>`, and the owner's notes and
- * level go. Returns the hits, and the projected ones, which the caller no longer checks by source id.
+ * Hits on an original with an entry here shown as that entry, also when the person may read the
+ * original itself (its own chunk counted once already, in the fusion): one shared original keeps one
+ * identity whatever spaces are searched. The entry's hit carries the entry id and target space only,
+ * keeps the original's lines, and is checked through the entry (`sourceVisibleViaEntry`, not the
+ * original's space): not readable, dropped; Feishu not asked yet, the title with a hint and no text
+ * (`access: "check"`). Nothing of the original's place is kept: a link outside http(s) becomes
+ * `src:<entry>`, and the owner's notes and level go. Returns the hits, and the projected ones, which
+ * the caller no longer checks by source id.
  */
-export function projectEntryHits(app: App, userId: string, hits: Hit[], scope: EntryScope, ordinary: (h: Hit) => boolean): { hits: Hit[]; projected: Set<Hit> } {
+export function projectEntryHits(app: App, userId: string, hits: Hit[], scope: EntryScope): { hits: Hit[]; projected: Set<Hit> } {
   const projected = new Set<Hit>();
   const access = new Map<string, boolean | "check">();
   const out: Hit[] = [];
   for (const h of hits) {
     const entry = h.type === "chunk" && h.sourceId ? scope.pick.get(h.sourceId) : undefined;
-    if (!entry || ordinary(h)) { out.push(h); continue; }
+    if (!entry) { out.push(h); continue; }
     if (!access.has(entry.originalId)) access.set(entry.originalId, sourceVisibleViaEntry(app, userId, entry.originalId, entry.spaceId));
     const v = access.get(entry.originalId)!;
     if (v === false) continue;
