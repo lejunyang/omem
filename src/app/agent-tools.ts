@@ -27,7 +27,6 @@ import {
   registerAttachObjectTool, registerFlowTools, registerSubmitItemStepTool, registerFlowStartTool,
   registerReadFlowObjectTool, registerReadFlowReviewsTool, registerAskMemberProgressTool,
 } from "../loops/flows/tools/objects.ts";
-import { registerStudyTools } from "./tools/studies.ts";
 import { registerNoteItemChangeTool, registerFlowStageTools, registerSubmitFlowReconcileTool } from "./tools/flows.ts";
 import { registerMeetingOutcomesTool } from "../loops/improve/tools/meetings.ts";
 import { registerWorkLineTools } from "../context/items/tools/lines.ts";
@@ -113,7 +112,6 @@ function registerBuiltInTools() {
 
   // 流程、研究与事项
   registerAttachObjectTool();
-  registerStudyTools();
   registerFlowTools();
   registerNoteItemChangeTool();
   registerSubmitItemStepTool();
