@@ -5,6 +5,7 @@ import { larkBotInfo } from "../messages/lark-send.ts";
 import { checkLarkApp, saveLarkSecret, registerLarkBot } from "../lark-setup.ts";
 import { watchChat, unwatchChat } from "../messages/lark-watch.ts";
 import { modelCard } from "../bot/lark-model-card.ts";
+import { chatContext } from "../bot/lark-bots.ts";
 import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
 
 registerAssistantChannel("lark", {
@@ -21,7 +22,9 @@ registerAssistantChannel("lark", {
 });
 
 registerChatWatch("lark", { channel: "lark", watch: watchChat, unwatch: unwatchChat,
-  topicGroup: (app, chatId) => !!one(app.db, "select 1 from lark_cursors where chat_id = ? and chat_mode = 'topic'", chatId) });
+  topicGroup: (app, chatId) => !!one(app.db, "select 1 from lark_cursors where chat_id = ? and chat_mode = 'topic'", chatId),
+  // With chatContext's default channel (`lark`) also for another bot's conversation, as front-separate.ts read it before.
+  chatContext: (app, chatId, topicId) => chatContext(app, chatId, topicId) });
 registerChatModelCard("lark", { channel: "lark", modelCard });
 
 // Backend, model and effort can be changed repeatedly, repainting this same card each time.
