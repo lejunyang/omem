@@ -178,10 +178,14 @@ export function studySection(c: Ctx): Section {
   s.notes.push("试验按交结果的更新时间、新发现按建立时间、结束方向按更新时间计；认可、不算及未判定是这些新发现的当前状态，未判定含“以后再说”，duplicate 只计新发现总数。有改动是指这些新发现现在挂着一次编码交办；改后重跑通过 / 仍然失败按改动之后重跑的试验算，没重跑完的两边都不计。运行按创建时间，含重试与升档；运行未保留档位名，按 AI 字段的模型计数。");
   return s;
 }
-/** `params.kind`: the search funnel of one kind of knowledge only (页面 / 记忆 / 口径条目), else all three. */
+/**
+ * `params.kind`: one kind of knowledge only (页面 / 记忆 / 口径条目): its funnel, and the pages' reads or
+ * the memories' recalls; the repository conventions and the skills tried in replays belong to none of them.
+ */
 export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): Section {
   const s = section("knowledge");
   const only = params.kind && params.kind !== "all" ? params.kind : null;
+  const shows = (kind: string | null) => !only || only === kind;
   const scope = accessibleSpaces(c.app, c.viewer);
   const visible = (space: string) => (!c.f.space || space === c.f.space) && (scope === null || scope.includes(space));
   const specific = runFiltered(c.f);
@@ -191,17 +195,17 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
     const readKeys = new Set(reads.map(p => `${p.space_id}/${p.slug}`));
     const pr = pages.map(p => ({ id: `${p.space_id}/${p.slug}`, at: "", label: `${p.space_id}/${p.slug}`, link: `#/wiki/${encodeURIComponent(p.space_id)}/${p.slug.split("/").map(encodeURIComponent).join("/")}`, value: readKeys.has(`${p.space_id}/${p.slug}`) ? 1 : 0 }));
     const readPages = pr.filter(p => p.value === 1);
-    if (pages.length || reads.length) {
+    if ((pages.length || reads.length) && shows("page")) {
       s.metrics.push(metric(c, "knowledge:pages", "现有页面", pages.length, pr), metric(c, "knowledge:read", "被读过的页面占比", ratio(readPages.length, pages.length), pr, "%", "全部阅读，无法区分回答或整理；明细为现存页面，值 1 表示期间读过、0 表示没读过。page_reads.day 按 UTC 日期记录。"));
       const point = metric(c, "knowledge:readPages", "被读过的页面", readPages.length, readPages);
       s.metrics.push(point);
       s.charts.push({ title: "页面被读的情况", kind: "hbar", labels: ["现存页面", "期间读过"], series: [{ name: "页面", values: [pages.length, readPages.length] }], points: [s.metrics[0], point] });
     }
     const lessons = all<{ id: string; space_id: string; hits: number; last_hit_at: string | null }>(c.app.db, "select id, space_id, hits, last_hit_at from repo_lessons").filter(p => visible(p.space_id));
-    if (lessons.length) s.metrics.push(metric(c, "knowledge:lessons", "仓库约定命中（累计）", lessons.reduce((n, p) => n + p.hits, 0), lessons.map(p => ({ id: p.id, at: p.last_hit_at ?? "", label: `仓库约定 · ${p.space_id}`, link: `#/settings?tab=spaces&space=${encodeURIComponent(p.space_id)}`, value: p.hits })), undefined, "累计值，没有逐次命中时间；不受期间限制，不做上一段对比。"));
+    if (lessons.length && shows(null)) s.metrics.push(metric(c, "knowledge:lessons", "仓库约定命中（累计）", lessons.reduce((n, p) => n + p.hits, 0), lessons.map(p => ({ id: p.id, at: p.last_hit_at ?? "", label: `仓库约定 · ${p.space_id}`, link: `#/settings?tab=spaces&space=${encodeURIComponent(p.space_id)}`, value: p.hits })), undefined, "累计值，没有逐次命中时间；不受期间限制，不做上一段对比。"));
   } else s.notes.push("页面的阅读和仓库约定的命中没有记下是谁、哪一件事，所以按人、场景等筛选时不显示。");
   const recalls = all<{ id: number; at: string; run_id: string | null; purpose: string; used: number }>(c.app.db, "select id, at, run_id, purpose, used from memory_recalls where at >= ? and at < ?", c.f.start, c.f.end).filter(r => r.run_id && c.ids.has(r.run_id));
-  for (const [purpose, label] of [["answer", "回答与办事"], ["upkeep", "后台整理"]]) {
+  for (const [purpose, label] of shows("memory") ? [["answer", "回答与办事"], ["upkeep", "后台整理"]] : []) {
     const xs = recalls.filter(r => r.purpose === purpose);
     const rr = xs.map(r => ({ id: String(r.id), at: r.at, label: `记忆召回 · ${label}`, link: `#/runs/${r.run_id}`, value: r.used }));
     if (recalls.length) s.metrics.push(metric(c, `knowledge:recall:${purpose}`, `${label}召回`, xs.length, rr), metric(c, `knowledge:hit:${purpose}`, `${label}引用率`, ratio(xs.filter(r => r.used).length, xs.length), rr, "%", "召回以后被用上的 ÷ 这类召回。不是检索质量的评测。"));
@@ -221,7 +225,7 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
       if (misses.searches) s.metrics.push(metric(c, "knowledge:searches", "回答类检索", misses.searches, []), metric(c, "knowledge:unopened", "检索后什么都没打开", misses.unopened, []), metric(c, "knowledge:unopenedRate", "检索后什么都没打开的占比", misses.unopenedRate === null ? null : round(misses.unopenedRate * 100), [], "%"), metric(c, "knowledge:unopenedRuns", "整轮什么都没打开", misses.unopenedRuns, []));
     }
   }
-  const replays = replayRows(c).filter(r => r.skill);
+  const replays = shows(null) ? replayRows(c).filter(r => r.skill) : [];
   for (const name of new Set(replays.map(r => r.skill!))) for (const [v, label] of [["all", "尝试"], ["win", "胜"], ["tie", "平"], ["loss", "负"]]) {
     const rs = replays.filter(r => r.skill === name && (v === "all" || r.verdict === v));
     s.metrics.push(metric(c, `knowledge:skill:${name}:${v}`, `技能 ${name} · ${label}`, rs.length, replayRefs(rs), undefined, undefined, { table: "复盘里试用的技能", row: name, col: label }));

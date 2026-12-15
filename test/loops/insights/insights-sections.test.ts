@@ -131,3 +131,13 @@ it("接口：按块取、块筛选写在 <块>.<键>，概览登记为本人可�
     expect(member.keys.find(m => m.key === "usage:total")!.value).toBe(1);
   } finally { await server.close(); }
 });
+
+it("知识一块的“看哪类”只留那一类的数，别的块不受影响", () => {
+  const a = setup();
+  run(a.db, "insert into memory_recalls(memory_id,run_id,used,at,purpose) values('m_example','gpt-traex',1,'2026-11-05T02:00:00.000Z','answer')");
+  const keys = (kind?: string) => insights(a, "owner", filters, { sections: ["knowledge", "usage"], params: kind ? { knowledge: { kind } } : {} }).sections.find(s => s.id === "knowledge")!.metrics.map(m => m.key);
+  expect(keys()).toContain("knowledge:recall:answer");
+  expect(keys("memory")).toContain("knowledge:recall:answer");
+  expect(keys("page").some(k => k.startsWith("knowledge:recall:"))).toBe(false);
+  expect(keys("nonsense")).toContain("knowledge:recall:answer");
+});
