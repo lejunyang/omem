@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { modelDisplayName } from "../../../../src/kernel/agent/ai/ai-keys.ts";
-import { backendLabel, modelLabel, modelNameTable, modelOption, withModelLabel } from "../../../../src/kernel/agent/ai/model-names.ts";
+import { aiLine, backendLabel, modelLabel, modelNameTable, modelOption, withModelLabel } from "../../../../src/kernel/agent/ai/model-names.ts";
 import { allProfiles } from "../../../../src/core/config.ts";
 import { saveProbe } from "../../../../src/loops/improve/probe.ts";
 import { one, run } from "../../../../src/core/db.ts";
@@ -50,7 +50,11 @@ describe("model names, one place", () => {
     expect(withModelLabel({ profile: "codex", model: "71110001" })).toMatchObject({ modelLabel: "GPT 6.2 Sol", backendLabel: viaA.backendLabel });
     expect(withModelLabel({ profile: "codex", model: "71119999", modelName: "GPT 7" })).toMatchObject({ modelLabel: "GPT 7" });
     // A long task's follow-up AI on its card, in the notices and in `/跟进`.
-    expect(followAiLabel({ profile: "codex", model: "71110001", effort: "high" })).toMatch(/ · GPT 6\.2 Sol · high$/);
+    expect(followAiLabel({ profile: "codex", model: "71110001", effort: "high" })).toBe("Codex (ACP) · GPT 6.2 Sol · high");
+    // Every line that shows a chosen or recorded AI (cards, commands, notices) says how the backend runs.
+    expect(aiLine({ profile: "codex", model: "71110001" })).toBe("Codex (ACP) · GPT 6.2 Sol");
+    expect(aiLine({ profile: "codex-cli", model: "71110001" })).toBe("Codex (CLI) · GPT 6.2 Sol");
+    expect(aiLine({ profile: "codex-cli", model: "71119999", modelName: "GPT 7" })).toBe("Codex (CLI) · GPT 7");
   });
 
   it("gives pages the whole table, and runs carry their model's and backend's names", async () => {
@@ -71,6 +75,12 @@ describe("model names, one place", () => {
       expect((one.run ?? one).ai).toMatchObject({ model: "71110001", modelLabel: "GPT 6.2 Sol", backendLabel: backendLabel("codex") });
       const list = (await server.inject({ url: "/api/runs?all=true" })).json().runs as { id: string; ai: { modelLabel?: string } }[];
       expect(list.find((r) => r.id === viaB.id)?.ai).toMatchObject({ modelLabel: "GPT 6.2 Sol", backendLabel: backendLabel("codex-cli") });
+      // The run detail shows what the server named (web/src/api.ts aiLabel → model-names.ts aiLine).
+      // The web client uses bundler resolution; the root test project uses NodeNext.
+      const { aiLabel } = (await import("../../../../web/src/" + "api.ts")) as { aiLabel: (r: unknown) => string };
+      const shownB = (await server.inject({ url: `/api/runs/${viaB.id}` })).json();
+      expect(aiLabel((one.run ?? one))).toBe("Codex (ACP) · GPT 6.2 Sol");
+      expect(aiLabel((shownB.run ?? shownB))).toBe("Codex (CLI) · GPT 6.2 Sol");
       // The names are the responses': a run as code reads (and copies into another run) keeps only the IDs.
       expect(getRun(app, viaA.id).ai).toEqual({ profile: "codex", model: "71110001" });
       expect(listRuns(app, { id: viaB.id })[0].ai).toEqual({ profile: "codex-cli", model: "71110001" });

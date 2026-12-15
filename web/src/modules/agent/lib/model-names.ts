@@ -49,8 +49,15 @@ export function modelOption(m: string, backend?: string | null) {
   return backend ? { value: `${backend} · ${m}`, label, backend, backendLabel: backendLabel(backend) } : { value: m, label };
 }
 
-/** “后端 · 模型 · 强度” for a recorded or chosen AI, by name; a label the server sent wins. */
-export function aiLine(ai: { profile?: string | null; model?: string | null; modelLabel?: string | null; effort?: string | null } | null | undefined, sep = " · ") {
+type ShownAi = { profile?: string | null; backendLabel?: string | null; model?: string | null; modelLabel?: string | null; modelName?: string | null; effort?: string | null };
+
+/**
+ * “后端 · 模型 · 强度” for a recorded or chosen AI, the backend and the model by name (“Codex (CLI) · GPT 6.2 Sol”).
+ * The names the server sent win; else this table, then the name a run recorded where it ran (`modelName`), then the ID.
+ */
+export function aiLine(ai: ShownAi | null | undefined, sep = " · ") {
   if (!ai) return "";
-  return [ai.profile, ai.modelLabel || modelLabel(ai.model, ai.profile), ai.effort].filter(Boolean).join(sep);
+  const known = ai.model ? modelLabel(ai.model, ai.profile) : "";
+  const model = ai.modelLabel || (known !== ai.model ? known : ai.modelName || known);
+  return [ai.backendLabel || backendLabel(ai.profile), model, ai.effort].filter(Boolean).join(sep);
 }
