@@ -4,6 +4,7 @@ import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { updateThread } from "../../kernel/agent/session/threads.ts";
 import { guestPolicyHandlers } from "../../kernel/channels/points.ts";
+import { channelOf } from "../../kernel/channels/registry.ts";
 import { getContext, larkScopeOf } from "../intake/listen.ts";
 import { addMaterials } from "../../context/items/work/materials.ts";
 import { addItemEvent } from "../../context/items/store.ts";
@@ -71,7 +72,7 @@ export function allowSituationInvite(app: App, runId: string | null, userId: str
   if (input.invites.length !== 1 || instance.chatId !== invite.chat_id || input.bots_seen_in?.length) throw new HttpError(403, "持续跟进只能邀请到这一次绑定的群");
   const allowed = requireSituation(app, OWNER, instance.contextId).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
   if (invite.people?.length) return invite.people.every(p => allowed.includes(p)) ? "bot" as const : undefined;
-  if (invite.bots?.length !== 1 || (invite.bots[0] !== "self" && invite.bots[0] !== app.config.lark.appId)) throw new HttpError(403, "持续跟进只能邀请自己的机器人或升级名单中的人");
+  if (invite.bots?.length !== 1 || (invite.bots[0] !== "self" && !channelOf(app, "lark")?.isOwnApp?.(invite.bots[0]))) throw new HttpError(403, "持续跟进只能邀请自己的机器人或升级名单中的人");
 }
 
 export function situationSendError(error: unknown, canInvite = true) {
