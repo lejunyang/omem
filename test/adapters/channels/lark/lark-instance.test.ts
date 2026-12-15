@@ -12,7 +12,8 @@ import { channelOf, clearChannels, reach, sendTo } from "../../../../src/kernel/
 import type { ChatAddress } from "../../../../src/kernel/channels/contract.ts";
 import { setupLarkBot, startLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { startLarkBots } from "../../../../src/adapters/channels/lark/bot/lark-bots.ts";
-import type { LarkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
+import { larkChannelInstance, type LarkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
+import { pendingActions } from "../../../../src/context/items/pending.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { onLarkSent, sendLark, setLarkBotClient, setMentionResolver, setReplyFallback } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 
@@ -101,6 +102,55 @@ it("同一 App 重复设置主机器人不登记实例，正式启动后登记�
   expect(channelOf(app, "lark")).not.toBeNull();
   main.stop();
   expect(channelOf(app, "lark")).toBeNull();
+});
+
+it("主实例和额外实例只识别各自的应用，机器人深链使用各自应用 id", async () => {
+  await start(); await start("review-bot");
+  const extra = channelOf(app, "lark:review-bot")!;
+  expect(instance().isOwnApp!("cli_demo")).toBe(true);
+  expect(instance().isOwnApp!("cli_review")).toBe(false);
+  expect(extra.isOwnApp!("cli_review")).toBe(true);
+  expect(extra.isOwnApp!("cli_demo")).toBe(false);
+  expect(instance().botLink!()).toBe("https://applink.feishu.cn/client/bot/open?appId=cli_demo");
+  expect(extra.botLink!()).toBe("https://applink.feishu.cn/client/bot/open?appId=cli_review");
+});
+
+it("网页应用未启用时，待处理草稿仍打开已启动的主机器人", async () => {
+  app.config.lark.webApp = false;
+  app.config.webUrl = undefined;
+  await start(); await start("review-bot");
+  run(app.db, "insert into card_interactions(id,purpose,created_at) values('draft-link','draft',?)", new Date().toISOString());
+  expect((await pendingActions(app, "owner")).find(a => a.via === "draft")?.href)
+    .toBe("https://applink.feishu.cn/client/bot/open?appId=cli_demo");
+});
+
+it("各实例网页入口补齐 lark 路径，任一配置缺失时返回 null", () => {
+  const path = "#/ui/ask%201";
+  for (const bot of ["main", "review-bot"] as const) {
+    Object.assign(app.config.lark, { webApp: true, appId: "cli_demo" });
+    app.config.lark.bots[0].appId = "cli_review";
+    app.config.webUrl = "https://omem.example.test/";
+    const own = larkChannelInstance(app, bot);
+    const url = new URL(own.workLink!(path)!);
+    expect(url.origin + url.pathname).toBe("https://applink.feishu.cn/client/web_app/open");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      appId: bot === "main" ? "cli_demo" : "cli_review", mode: "sidebar",
+      lk_target_url: `https://omem.example.test/lark/${path}`,
+    });
+    app.config.lark.webApp = false;
+    expect(own.workLink!(path)).toBeNull();
+    app.config.lark.webApp = true;
+    app.config.webUrl = undefined;
+    expect(own.workLink!(path)).toBeNull();
+    app.config.webUrl = "https://omem.example.test";
+    if (bot === "main") app.config.lark.appId = undefined;
+    else app.config.lark.bots[0].appId = "";
+    const missing = larkChannelInstance(app, bot);
+    expect(missing.workLink!(path)).toBeNull();
+    expect(missing.botLink!()).toBeNull();
+    expect(missing.isOwnApp!("cli_demo")).toBe(false);
+    expect(missing.isOwnApp!("")).toBe(false);
+  }
 });
 
 it("登记实例后，会话的后续结果仍由机器人原来的发送函数发出", async () => {
