@@ -7,11 +7,14 @@ import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { parseRoleText, saveRoleOverride } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { readAgentSpec, saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { testApp, testHome, writeHomeConfig } from "../../../helpers.ts";
-import { all, run } from "../../../../src/core/db.ts";
+import { all, one, run } from "../../../../src/core/db.ts";
+import { App } from "../../../../src/core/app.ts";
+import * as httpServer from "../../../../src/app/http/server.ts";
 import { now } from "../../../../src/core/util.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
 import { larkModule } from "../../../../src/adapters/channels/lark/module.ts";
+import { LARK_BOT_SETTLED } from "../../../../src/adapters/channels/lark/module/bound.ts";
 import type { ModuleManifest } from "../../../../src/kernel/modules/manifest.ts";
 import { migrateLegacyCards, registerLegacyCard, type LegacyCard } from "../../../../src/adapters/channels/lark/cards/legacy-cards.ts";
 import { getInteraction, recordInteraction, type Interaction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -81,6 +84,7 @@ const metadata = () => sort(tools.filter(t => t.module === "lark").map(t => [
 ]));
 
 afterEach(() => syncModules({ modules: { disabled: [] } }));
+afterEach(() => new Promise<void>(r => setImmediate(r)));
 
 it("开启时 24 个工具的名字、分组、能力与搬迁前逐个相同，常驻工具保留", () => {
   const app = testApp();
@@ -371,6 +375,69 @@ it("开着时经真实的模块 start 先换绑旧卡再建长连接，停止时
     vi.unstubAllEnvs();
     setLarkCliForTests(null);
     undo();
+    app.db.close();
+  }
+}, 30_000);
+
+it.each([
+  { name: "非后台早退", background: false, backup: false, enabled: true },
+  { name: "后台备份节点早退", background: true, backup: true, enabled: true },
+  { name: "机器人未启用", background: true, backup: false, enabled: false },
+])("$name时模块 start 发一次完成事件，不建机器人连接", async ({ background, backup, enabled }) => {
+  const app = testApp(testHome({ node: { mode: backup ? "backup" : "full" } }));
+  Object.assign(app.config.lark, { enabled, appId: "cli_demo", bots: [] });
+  sdk.order.length = sdk.sockets.length = sdk.atConnect.length = 0;
+  setLarkCliForTests(async () => ({}));
+  const settled = vi.fn(() => sdk.order.push("settled"));
+  app.events.on(LARK_BOT_SETTLED, settled);
+  let stop: (() => void) | undefined;
+  try {
+    stop = await larkModule.start!({ app, background }) as () => void;
+    expect(settled).toHaveBeenCalledTimes(1);
+    expect(sdk.order).toEqual(["settled"]);
+    expect(sdk.sockets).toHaveLength(0);
+  } finally {
+    stop?.();
+    // Let the module's queued maintenance finish before closing its database.
+    await new Promise(r => setTimeout(r, 300));
+    app.events.off(LARK_BOT_SETTLED, settled);
+    setLarkCliForTests(null);
+    app.db.close();
+  }
+}, 30_000);
+
+it.each([
+  { name: "非后台", background: false, backup: false, disabled: false, enabled: true, waits: false },
+  { name: "后台备份节点", background: true, backup: true, disabled: false, enabled: true, waits: false },
+  { name: "模块关闭", background: true, backup: false, disabled: true, enabled: true, waits: false },
+  { name: "后台主节点", background: true, backup: false, disabled: false, enabled: true, waits: true },
+  { name: "后台机器人未启用", background: true, backup: false, disabled: false, enabled: false, waits: true },
+])("boot 在$name退役旧 Wiki 卡的时机正确", async ({ background, backup, disabled, enabled, waits }) => {
+  const app = testApp(testHome({
+    node: { mode: backup ? "backup" : "full" }, modules: { disabled: disabled ? ["lark"] : [] },
+    lark: { enabled, appId: "cli_demo" },
+  }));
+  run(app.db, `insert into asks(id,user_id,kind,question,options,status,created_at,context)
+    values('old-wiki','owner','question','项目 A 有待确认','[]','pending',?,?)`, now(), JSON.stringify({ handler: "wiki-questions" }));
+  const status = () => one<{ status: string }>(app.db, "select status from asks where id='old-wiki'")!.status;
+  const opened = vi.spyOn(App, "open").mockReturnValue(app);
+  // Stop boot at the HTTP boundary, before module starts and the run worker can invoke an agent.
+  const checkpoint = new Error("test boot checkpoint");
+  const server = vi.spyOn(httpServer, "startServer").mockRejectedValue(checkpoint);
+  setLarkCliForTests(async () => ({}));
+  try {
+    await expect(boot(app.home, { background, quiet: true })).rejects.toBe(checkpoint);
+    expect(server).toHaveBeenCalledOnce();
+    expect(status()).toBe(waits ? "pending" : "cancelled");
+    expect(app.events.listenerCount(LARK_BOT_SETTLED)).toBe(waits ? 1 : 0);
+    if (waits) {
+      app.events.emit(LARK_BOT_SETTLED);
+      await vi.waitFor(() => expect(status()).toBe("cancelled"));
+      expect(app.events.listenerCount(LARK_BOT_SETTLED)).toBe(0);
+    }
+  } finally {
+    opened.mockRestore(); server.mockRestore();
+    setLarkCliForTests(null);
     app.db.close();
   }
 }, 30_000);

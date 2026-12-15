@@ -6,6 +6,7 @@ import { all } from "../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { toAsk } from "../../kernel/asks/asks.ts";
 import { addressedTo } from "../../kernel/asks/recipients.ts";
+import { channelOf } from "../../kernel/channels/registry.ts";
 import { plainText } from "../search/present.ts";
 import { CHANGE_COLS, type changeLite } from "./changes/changes.ts";
 import type { Item } from "./store.ts";
@@ -189,7 +190,7 @@ export async function pendingView(app: App, userId: string) {
       order by at desc limit 100) group by purpose`, draftSince, userId, draftSince, userId);
     for (const c of cards) {
       drafts += c.count;
-      add("draft", c.purpose, "reply", "草稿", `${c.count} 条回复草稿在飞书里等你点发送`, c.at, { count: c.count, href: app.config.lark.appId ? `https://applink.feishu.cn/client/bot/open?appId=${encodeURIComponent(app.config.lark.appId)}` : "#/work" });
+      add("draft", c.purpose, "reply", "草稿", `${c.count} 条回复草稿在飞书里等你点发送`, c.at, { count: c.count, href: channelOf(app, "lark")?.botLink?.() ?? "#/work" });
     }
     const profiles = pendingProfileProposals(app, userId);
     if (profiles.length) add("profile", "pending", "propose", "档案", `${profiles.length} 个档案或角色修改等确认`, profiles.reduce((a, p) => (p.at > a ? p.at : a), ""), { count: profiles.length, href: "#/agents?tab=agents" });

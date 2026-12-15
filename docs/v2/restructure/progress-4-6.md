@@ -16,7 +16,7 @@
 | P7 | 事项更新提议、沉淀提名接到统一契约 | `src/context/items/changes/proposal-provider.ts`、`src/context/wiki/distill/proposal-provider.ts` |
 | P3a–P12、P13a | 通用决定、接口和组装、AI 规则与历史来源、记忆 / Wiki / 口径 / 材料的晋升、材料分享条目（`source_entries`）、技能的全库落点（12-14 前合入，逐件见变更记录） | `src/kernel/proposals/`、`src/app/proposal-code.ts`、`src/context/sources/shared/` |
 | P4b | 技能分享旧卡映射到统一提议（`GET /api/skills/share-asks/:askId/proposal`，只回引用和版本）；候选技能提交后，决定人在详情里看到提议人确认的那一版描述、正文和附件 | `src/context/skills/share/review.ts`、`src/context/skills/proposals/hints.ts` |
-| P13b | 技能以外的种类提到全库：设置 `members.librarySpace` 指向一个共享空间，活跃成员自动成为它的读者，采纳人是能管理设置的人；没指定时提到全库返回 409 | `src/kernel/proposals/library-target.ts`、`src/core/{users,spaces}.ts`、`src/app/http/settings.ts` |
+| P13b | 全库空间：设置 `members.librarySpace` 指向一个共享空间，活跃成员自动成为它的读者；“没指定时 409”“采纳人是能管理设置的人”两条判断已写好，四种提议接到全库是 P13c（等本人定），现在只在测试里调用 | `src/kernel/proposals/library-target.ts`、`src/core/{users,spaces}.ts`、`src/app/http/settings.ts` |
 | P14b-1 | `page_cites.entry_id` 列（迁移第 284 版）；材料分享条目参加拉取，原件和条目两套 id 分别映射 | `src/kernel/db/migrations/0284.ts`、`src/kernel/peers/pull-data.ts` |
 | P14a-1 | 检索内部接条目：内部选项 `entries`（默认关，没有入口打开），打开时条目映射在检索里按调用人现算，全文、向量、读进程放行原件的片段，命中投射成条目；联邦检索不走 | `src/context/search/{entry-hits,text-scope}.ts`、`src/context/sources/shared/search.ts` |
 | P14a-2 | 网页、Agent、聊天三个检索入口打开条目（入口写死，请求不能指定），`read_source` 认条目 id、只经条目读；聊天 `/search` 补上材料自己的可见性过滤；CLI、联邦、召回、回放等其余调用方不接条目 | `src/app/{http,tools}/search.ts`、`src/loops/chat/commands/knowledge.ts`、`src/context/sources/tools/resolve.ts` |
@@ -48,6 +48,7 @@
 | L2 | 委托审批统一按“身份主人”判断：`larkApprover` 改名 `identityOwner`（旧提问照读），只有那个成员能答，判断收在 `requireAnswerer` | `src/kernel/asks/recipients.ts`、`src/kernel/tools/approval.ts` |
 | S2 | 契约加 `underMessage`（回在某条消息下）、`dedupeKey`、`asCaller`；规则答案、转发、前台另开话题改经 `deliverTo`，发给飞书的请求逐字段不变 | `src/kernel/channels/{contract,registry}.ts`、`src/loops/rules/forward.ts`、`src/loops/chat/front-separate.ts` |
 | B12 | 事项通知卡的绘制搬进飞书适配；画像、复盘读运行反馈，材料导入飞书文档，工作近况读聊天正文，都经渠道扩展点（`runFeedback`、`sourceImporters`、`chatTexts`）；没开飞书模块时导入飞书链接报“需要启用 lark 模块” | `src/adapters/channels/lark/{cards/notification-cards.ts,hooks/context.ts}`、`src/kernel/channels/points.ts` |
+| L1a、L1b-1 | 飞书配置逐处清点和拆分计划（`docs/v2/restructure/channels-config.md`）；渠道实例加 `isOwnApp`、`botLink`、`workLink`，待处理页草稿入口用主实例的机器人深链，备份节点启动时立刻收起旧 Wiki 问题卡 | `src/kernel/channels/contract.ts`、`src/adapters/channels/lark/channel/instance.ts`、`src/context/items/pending.ts` |
 | A1 | 工具调用用谁的渠道身份、规则的 `lark:` 审批人、以那个人身份执行、对账草稿、整理引用的群是否本人的，都经 `kernel/tools/channel-points.ts` | `src/kernel/tools/channel-points.ts`、`src/adapters/channels/lark/hooks/tools.ts` |
 
 - **对用户可见的变化（Telegram）**：
@@ -59,10 +60,10 @@
   - 契约比草案多四个可选项：`emptyAnswer`、`onTurnError`、`onSendError`、`allowEmptyText`，是把插件渠道和 OneBot 搬过来时为保住旧行为补的，不声明的实例行为不变。
   - 工具身份（A1）在飞书模块关着时仍按飞书原规则判断，不退化成“不用渠道身份”：退化会让成员运行落到本人的登录，几处“需要本人身份”的拒绝也会消失。整理引用的群是否本人的，关着时同样照查。
   - S2 的三种边界情况和原来不同：主机器人实例没登记而另一个机器人在线时转发报“未连接”；正文超过 18000 字分条发；发送中途实例被撤下时前台另开话题报“未连接”。
-- **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 10 个（12-13 时 64 个），直接查飞书表的 75 个（83 个），读飞书配置的 30 个（43 个）；本人身份的写命令字面量都在飞书目录里。
+- **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 10 个（12-13 时 64 个），直接查飞书表的 75 个（83 个），读飞书配置的 28 个（43 个）；本人身份的写命令字面量都在飞书目录里。
 - **没验的**：Telegram 没连过真实的机器人；它把消息引用记在通知和提问的 `context` 里，用的 `json_set` 没在 PostgreSQL 上跑过。真实飞书上没人工走过：命令审批卡、有人找你的提醒和草稿、会议卡、规则在话题里的回复和转发重试只发一条。
-- **在做**：L1a `config.lark` 逐处清点和 L1 的拆分计划（只写文档）。
-- **还没做**：L1 配置段移出核心（按 L1a 的计划分件）；B13b 引用位置和文档按人权限（等本人定关着飞书时是否对非本人收紧）；B4c 凭据确认、AI 登录卡、审批人认人（等本人定）；Z1 关飞书、开 Telegram 的端到端。
+- **在做**：L1b-2 访客、关注缺省和采集落点；L1b-7 助手目录；L1b-6 自有机器人语义；L1b-8 网页应用链接和通知可达性。
+- **还没做**：L1 的其余批次（L1b-3/4/5/9/10、L1c、L1d，见 `channels-config.md` 第三节）；B13b 引用位置和文档按人权限（等本人定关着飞书时是否对非本人收紧）；B4c 凭据确认、AI 登录卡、审批人认人（等本人定）；Z1 关飞书、开 Telegram 的端到端。
 - **等本人定的**：设了 `lark.bot` 时，规则答案的 @ 名字照旧按主机器人查，和 `lark_send` 按那个机器人查不一致。
 
 ## 3. 第 6 期：context 契约

@@ -183,6 +183,20 @@ it("原件自己的限制照旧：受限原件只给名单里的人，飞书文�
   expect(out.text).toContain("只对部分人开放");
 });
 
+it("团队空间里没核对过的飞书文档，网页搜索的摘录和位置都不带正文", async () => {
+  const { app } = setup();
+  const doc = upsertSource(app, { spaceId: "shop", kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_rules", title: "售后规则",
+    text: "# 大额退款\n退款审核的飞书内部细则", meta: { documentId: "doc_rules" } });
+  setVisibility(app, doc.id, "lark-access");
+  const w = await web(app);
+  const hit = (await w.get("lin", `q=${q("退款审核")}`)).hits.find(h => h.sourceId === doc.id) as { snippet: string; path?: string; display: { text: string; place: string } } | undefined;
+  expect(hit?.snippet).toContain("要先核对你在飞书里");
+  expect(hit?.display.text).not.toContain("内部细则");
+  expect(hit?.display.place).not.toContain("大额退款");
+  expect(hit?.path ?? "").not.toContain("大额退款");
+  await w.close();
+});
+
 it("撤销条目后检索不再命中、read_source 报“分享条目已撤销”；原件删除报“原材料已删除”", async () => {
   const { app, original, share } = setup();
   const entry = share();

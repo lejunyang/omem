@@ -21,6 +21,7 @@ export type LarkChannelInstance = ChannelInstance & { react(ref: SentRef, emoji:
 export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<typeof larkAskParts> & { notice: ChannelInstance["notice"] }): LarkChannelInstance {
   const id = bot === "main" ? "lark" : `lark:${bot}`;
   const extra = app.config.lark.bots.find(b => b.id === bot);
+  const appId = bot === "main" ? app.config.lark.appId : extra?.appId;
   const ownerUserId = extra?.userId ?? "owner";
   const externalId = (userId: string) => userId === ownerUserId ? larkOwnerOpenId(app, bot)
     : identitiesOf(app, userId).find(i => i.channel === id && i.kind === "alias" && (!i.app_id || i.app_id === (extra?.appId ?? app.config.lark.appId)))?.external_id;
@@ -50,6 +51,13 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
     id, provider: "lark", label: extra?.id ?? "飞书", maxLength: 18000,
     caps: { edit: true, topics: true, files: { image: true, file: true }, reactions: { send: true, read: true }, readState: true, members: true },
     owner: () => ownerUserId === "owner" ? larkOwnerOpenId(app, bot) : undefined,
+    isOwnApp: (externalId) => !!appId && externalId === appId,
+    botLink: () => appId ? `https://applink.feishu.cn/client/bot/open?appId=${encodeURIComponent(appId)}` : null,
+    workLink: (path) => {
+      const base = app.config.webUrl?.trim().replace(/\/+$/, "");
+      if (!app.config.lark.webApp || !appId || !base) return null;
+      return `https://applink.feishu.cn/client/web_app/open?appId=${encodeURIComponent(appId)}&mode=sidebar&lk_target_url=${encodeURIComponent(`${base}/lark/${path}`)}`;
+    },
     notice: false,
     suggestionFallbackMs: LARK_SUGGESTION_FALLBACK_MS,
     ...(parts ? {
