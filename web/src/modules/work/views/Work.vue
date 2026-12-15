@@ -14,6 +14,7 @@ import WorkChange from "../components/WorkChange.vue";
 import WorkLine from "../components/WorkLine.vue";
 import WorkSheet from "../components/WorkSheet.vue";
 import WorkWaiting, { type PendingAction, type Waiting } from "../components/WorkWaiting.vue";
+import { loadWaitingProposals, mergeWaiting, type WaitingProposal } from "../../improve/lib/proposals";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { dayKey, fmt } from "../../../lib/time";
 import { byMonth, dayKeyLabel, dayLabel, endedLine, ORIGIN_FILTERS, TYPE_FILTERS, type ChangeLite, type EndedLine, type ItemLite, type Line, type NextLite, type Place } from "../lib/work";
@@ -55,6 +56,7 @@ const canMake = computed(() => capAnywhere("items.edit"));
 let seq = 0;
 async function load() {
   const n = ++seq;
+  void loadProposals();
   try {
     const d = await get<Overview>("/api/work");
     if (n === seq) { data.value = d; error.value = ""; }
@@ -62,6 +64,19 @@ async function load() {
     if (n === seq) error.value = (e as Error).message;
   }
 }
+/**
+ * The unified proposals waiting for this person's decision (improve/lib/proposals.ts): merged with
+ * `pending` by `ProposalRef(kind,id)`, so a proposal also asked as a card or listed as an item update is
+ * one row and one count under 需要你处理, opening the unified detail.
+ */
+const proposals = ref<WaitingProposal[]>([]);
+let proposalSeq = 0;
+async function loadProposals() {
+  const n = ++proposalSeq;
+  const list = await loadWaitingProposals(get).catch(() => null);
+  if (n === proposalSeq && list) proposals.value = list;
+}
+const waitingMerged = computed(() => (data.value ? mergeWaiting(data.value.pending ?? [], proposals.value) : null));
 async function loadHome() {
   if (shared.value) return;
   home.value = await get<HomeBits>("/api/home").catch(() => home.value);
@@ -90,7 +105,7 @@ const todayText = computed(() => {
   return { title: head.replace(/\*\*/g, "").trim() || "今天", body: rest.join("\n\n").trim() };
 });
 /** The right column: the owner's always; someone else's only with something waiting for them. */
-const rail = computed(() => !shared.value || !!data.value?.waiting.total);
+const rail = computed(() => !shared.value || !!waitingMerged.value?.total);
 
 // ---- 按时间 ------------------------------------------------------------------------------------
 const types = ref<string[]>([]), origins = ref<string[]>([]);
@@ -159,7 +174,7 @@ const off = onServerEvent((e) => {
   if (e.type === "run" || e.type === "notification") void loadHome();
 });
 const offResync = onServerResync(() => { void load(); void loadHome(); void loadActs(); });
-onBeforeUnmount(() => { ++seq; ++actSeq; ++endedSeq; off(); offResync(); clearTimeout(timer); clearTimeout(endedTimer); });
+onBeforeUnmount(() => { ++seq; ++proposalSeq; ++actSeq; ++endedSeq; off(); offResync(); clearTimeout(timer); clearTimeout(endedTimer); });
 
 // ---- 观察中 and 已结束 (src/context/items/changes/lifecycle.ts) ---------------------------------------------------
 const active = computed(() => (data.value?.lines ?? []).filter((l) => l.phase !== "watching" && !l.tentative));
@@ -275,8 +290,8 @@ async function ask(text = question.value) {
         <p v-else>{{ dateLine }}<template v-if="data"> · {{ active.length }} 条工作线{{ watching.length ? ` · ${watching.length} 条观察中` : "" }}{{ todayChanges ? ` · 今天 ${todayChanges} 条变化` : "" }}</template></p>
       </div>
       <span class="spacer" />
-      <div v-if="!shared || canMake || data?.waiting.total" class="tools row wrap">
-        <button v-if="data?.waiting.total" type="button" class="confirm-pill" @click="toWaiting"><Icon name="inbox" :size="14" />共 {{ data.waiting.total }} 条需要你确认</button>
+      <div v-if="!shared || canMake || waitingMerged?.total" class="tools row wrap">
+        <button v-if="waitingMerged?.total" type="button" class="confirm-pill" @click="toWaiting"><Icon name="inbox" :size="14" />共 {{ waitingMerged.total }} 条需要你确认</button>
         <UiSegmented v-if="!shared" v-model="view" size="sm" aria-label="怎么看" :options="views" />
         <button v-if="!shared || canMake" type="button" class="btn ghost sm" @click="newLine"><Icon name="plus" :size="14" />工作线</button>
       </div>
@@ -444,7 +459,7 @@ async function ask(text = question.value) {
           </div>
         </form>
         <Skeleton v-if="!data" variant="list" :rows="4" />
-        <WorkWaiting v-else :waiting="data.waiting" :pending="data.pending" @changed="load" @change="openChange" />
+        <WorkWaiting v-else :waiting="data.waiting" :pending="data.pending" :merged="waitingMerged" @changed="load" @change="openChange" />
         <PluginSlots v-if="!shared" at="today" />
         <section v-if="data?.places.length" class="places">
           <h2 class="section-title">在跟的问题</h2>

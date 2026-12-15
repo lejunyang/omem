@@ -29,7 +29,7 @@
   - P7 验收里“扩大读者必须经材料主人确认”依赖通用流程，这一期没测。
 - **P13b 留给本人看的一点**：全库从空间 A 换成 B 后，成员在 A 的读者身份不自动收回（它们是普通的空间成员，空间管理者可以去掉）。
 - **没接好的**：网页搜索结果按材料 id 链接，点条目命中打不开（P15）；`read_source` 带 `as_cited` 读条目引用时仍按原件空间判断（跟引用锚点一起改）。
-- **还没做**：P13c 四种接全库、P5b 档案提议通知的路由（等本人定）；P15 网页；P16 端到端验收。
+- **还没做**：P13c 四种接全库、P5b 档案提议通知的路由（等本人定）；P16 端到端验收。P15 网页做了统一提议的列表、详情、旧地址桥接和工作页去重（`feat/proposals-web`），“提到全库”和成员看档案提议详情等 P13c、P5b。
 
 ## 2. 第 5 期：渠道
 
@@ -49,6 +49,9 @@
 | S2 | 契约加 `underMessage`（回在某条消息下）、`dedupeKey`、`asCaller`；规则答案、转发、前台另开话题改经 `deliverTo`，发给飞书的请求逐字段不变 | `src/kernel/channels/{contract,registry}.ts`、`src/loops/rules/forward.ts`、`src/loops/chat/front-separate.ts` |
 | B12 | 事项通知卡的绘制搬进飞书适配；画像、复盘读运行反馈，材料导入飞书文档，工作近况读聊天正文，都经渠道扩展点（`runFeedback`、`sourceImporters`、`chatTexts`）；没开飞书模块时导入飞书链接报“需要启用 lark 模块” | `src/adapters/channels/lark/{cards/notification-cards.ts,hooks/context.ts}`、`src/kernel/channels/points.ts` |
 | L1b-2 | 访客的完全访问经 `GuestPolicy.fullAccess`（飞书模块关着时固定不给），关注预筛的缺省经 `WatchChannel.defaultPrefilter` 每次读取；声明 `CaptureRouting`（L1b-4 用） | `src/kernel/channels/points.ts`、`src/loops/intake/listen-triage.ts`、`src/loops/chat/front-desk.ts` |
+| L1b-6 | 规则、持续跟进结束条件、“有人找你”的跟进和持续跟进邀请认“自己的机器人”经渠道处理者（`isOwnApp`，规则处理者另有 `hasOwnApp`：没配主应用时条件保持未知） | `src/loops/rules/channel-points.ts`、`src/loops/rules/engine.ts`、`src/loops/situations/` |
+| L1b-7 | 助手目录和增改删经 `assistantChannel` 的 `main` / `bindings` / `saveBindings`；飞书模块关着时列表为空、增改删回 503，会议规则不校验机器人 id | `src/loops/chat/assistants.ts`、`src/loops/chat/channel-points.ts`、飞书 `hooks/chat.ts` |
+| L1b-8 | `uiLink` 只给网页链接，飞书卡片和回复经 `larkUiLink` 换成 AppLink（其它出口不再拿到飞书链接）；通知出口的飞书可达性和已读补查问飞书实例 | `src/adapters/channels/lark/ui-link.ts`、`src/kernel/asks/asks.ts`、`src/kernel/modules/plugins/services/notifier.ts` |
 | L1a、L1b-1 | 飞书配置逐处清点和拆分计划（`docs/v2/restructure/channels-config.md`）；渠道实例加 `isOwnApp`、`botLink`、`workLink`，待处理页草稿入口用主实例的机器人深链，备份节点启动时立刻收起旧 Wiki 问题卡 | `src/kernel/channels/contract.ts`、`src/adapters/channels/lark/channel/instance.ts`、`src/context/items/pending.ts` |
 | A1 | 工具调用用谁的渠道身份、规则的 `lark:` 审批人、以那个人身份执行、对账草稿、整理引用的群是否本人的，都经 `kernel/tools/channel-points.ts` | `src/kernel/tools/channel-points.ts`、`src/adapters/channels/lark/hooks/tools.ts` |
 
@@ -61,9 +64,8 @@
   - 契约比草案多四个可选项：`emptyAnswer`、`onTurnError`、`onSendError`、`allowEmptyText`，是把插件渠道和 OneBot 搬过来时为保住旧行为补的，不声明的实例行为不变。
   - 工具身份（A1）在飞书模块关着时仍按飞书原规则判断，不退化成“不用渠道身份”：退化会让成员运行落到本人的登录，几处“需要本人身份”的拒绝也会消失。整理引用的群是否本人的，关着时同样照查。
   - S2 的三种边界情况和原来不同：主机器人实例没登记而另一个机器人在线时转发报“未连接”；正文超过 18000 字分条发；发送中途实例被撤下时前台另开话题报“未连接”。
-- **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 10 个（12-13 时 64 个），直接查飞书表的 75 个（83 个），读飞书配置的 25 个（43 个）；本人身份的写命令字面量都在飞书目录里。
+- **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 10 个（12-13 时 64 个），直接查飞书表的 75 个（83 个），读飞书配置的 15 个（43 个）；本人身份的写命令字面量都在飞书目录里。
 - **没验的**：Telegram 没连过真实的机器人；它把消息引用记在通知和提问的 `context` 里，用的 `json_set` 没在 PostgreSQL 上跑过。真实飞书上没人工走过：命令审批卡、有人找你的提醒和草稿、会议卡、规则在话题里的回复和转发重试只发一条。
-- **在做**：L1b-7 助手目录；L1b-6 自有机器人语义；L1b-8 网页应用链接和通知可达性。
 - **还没做**：L1 的其余批次（L1b-3/4/5/9/10、L1c、L1d，见 `channels-config.md` 第三节）；B13b 引用位置和文档按人权限（等本人定关着飞书时是否对非本人收紧）；B4c 凭据确认、AI 登录卡、审批人认人（等本人定）；Z1 关飞书、开 Telegram 的端到端。
 - **等本人定的**：设了 `lark.bot` 时，规则答案的 @ 名字照旧按主机器人查，和 `lark_send` 按那个机器人查不一致。
 

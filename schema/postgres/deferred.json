@@ -1521,7 +1521,7 @@
         },
         {
           "file": "src/adapters/channels/lark/bot/replies.ts",
-          "line": 105,
+          "line": 107,
           "static": true
         },
         {
@@ -1596,7 +1596,7 @@
         },
         {
           "file": "src/loops/situations/chat.ts",
-          "line": 45,
+          "line": 46,
           "static": false
         },
         {

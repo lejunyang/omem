@@ -6,6 +6,7 @@ import { assistantChannel } from "../../../../src/loops/chat/channel-points.ts";
 import { createAssistant, listAssistants, scanNewAssistant, updateAssistant } from "../../../../src/loops/chat/assistants.ts";
 import { readLarkSecrets } from "../../../../src/adapters/channels/lark/lark-setup.ts";
 import { setLarkBotClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { startServer } from "../../../../src/app/http/server.ts";
 import "../../../../src/adapters/channels/lark/hooks/chat.ts";
 
 let app: ReturnType<typeof testApp>;
@@ -27,7 +28,10 @@ it("创建助手通过扩展点验证凭据、保存密钥并启动成员自己�
   const userId = createUser(app, { name: "小王" }).id;
   app.config.lark.enabled = true;
   const channel = assistantChannel("lark")!;
-  const check = vi.spyOn(channel, "checkApp").mockResolvedValue({ botName: "Project", missingScopes: [] });
+  const check = vi.spyOn(channel, "checkApp").mockResolvedValue({ missingScopes: [], error: "应用不可用" });
+  await expect(createAssistant(app, userId, input)).rejects.toThrow("无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
+  check.mockResolvedValue({ botName: "Project", missingScopes: [] });
+  check.mockClear();
   const save = vi.spyOn(channel, "saveSecret");
   const start = vi.spyOn(channel, "startBot").mockResolvedValue(undefined);
   const created = await createAssistant(app, userId, input);
@@ -51,26 +55,46 @@ it("重新启用助手经同一扩展点启动，失败仍返回已保存且未�
 it("扫码注册经扩展点保留链接、有效期和后续绑定", async () => {
   const channel = assistantChannel("lark")!;
   vi.spyOn(channel, "checkApp").mockResolvedValue({ missingScopes: [] });
-  const register = vi.spyOn(channel, "registerBot").mockImplementation(async options => {
+  const register = vi.spyOn(channel, "registerBot").mockRejectedValue(new Error("飞书没有返回有效的应用凭据"));
+  expect(await scanNewAssistant(app, "owner", {})).toEqual({ error: "飞书没有返回有效的应用凭据" });
+  register.mockImplementation(async options => {
     options.onQr("https://example.com/authorize", 120);
     return { ...input, appSecret: "test-secret" };
   });
+  register.mockClear();
   expect(await scanNewAssistant(app, "owner", { name: "项目 A" })).toEqual({ url: "https://example.com/authorize", expiresInMinutes: 2 });
   expect(register).toHaveBeenCalledWith({ name: "项目 A", onQr: expect.any(Function) });
   await vi.waitFor(async () => expect(await listAssistants(app)).toMatchObject([{ appId: input.appId }]));
 });
 
-it("模块关闭时列表和重新启用保持未连接；创建使用原验证错误，扫码返回原凭据错误", async () => {
+it("模块关闭时目录为空，重新启用后恢复原目录", async () => {
   const channel = assistantChannel("lark")!;
-  vi.spyOn(channel, "checkApp").mockResolvedValue({ missingScopes: [], error: "应用不可用" });
-  await expect(createAssistant(app, "owner", input)).rejects.toThrow("无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
-  vi.spyOn(channel, "registerBot").mockRejectedValue(new Error("飞书没有返回有效的应用凭据"));
-  expect(await scanNewAssistant(app, "owner", {})).toEqual({ error: "飞书没有返回有效的应用凭据" });
-  syncModules({ modules: { disabled: ["lark"] } });
-  await expect(createAssistant(app, "owner", input)).rejects.toThrow("无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
-  expect(await scanNewAssistant(app, "owner", {})).toEqual({ error: "飞书没有返回有效的应用凭据" });
-  app.config.lark.enabled = true;
   app.config.lark.bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: false }];
+  syncModules({ modules: { disabled: ["lark"] } });
+  expect(await listAssistants(app)).toEqual([]);
+  syncModules({ modules: { disabled: [] } });
   expect(await listAssistants(app)).toMatchObject([{ name: "project", connected: false }]);
-  expect(await updateAssistant(app, "owner", "project", { enabled: true })).toMatchObject({ enabled: true, connected: false });
+});
+
+it("模块关闭时助手 HTTP 目录为空，增删改和扫码创建返回 503", async () => {
+  app.config.lark.enabled = true;
+  app.config.lark.bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: true }];
+  app.config.modules.disabled = ["lark"];
+  syncModules(app.config);
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    expect((await server.inject("/api/assistants")).json()).toMatchObject({ assistants: [], larkEnabled: false });
+    const requests = [
+      server.inject({ method: "POST", url: "/api/assistants", payload: { appId: "cli_new", appSecret: "test-secret" } }),
+      server.inject({ method: "POST", url: "/api/assistants/scan", payload: {} }),
+      server.inject({ method: "PATCH", url: "/api/assistants/project", payload: { enabled: false } }),
+      server.inject({ method: "DELETE", url: "/api/assistants/project" }),
+    ];
+    for (const response of await Promise.all(requests)) {
+      expect(response.statusCode).toBe(503);
+      expect(response.body).toContain("飞书模块已关闭");
+    }
+  } finally {
+    await server.close();
+  }
 });
