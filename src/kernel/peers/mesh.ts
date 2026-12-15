@@ -120,21 +120,30 @@ export function startMesh(app: App) {
   setTimeout(tick, 5_000).unref();
 }
 
-/** For the owner's assistant: who else is on the network and what to go to them for. Empty when nobody is. */
+/**
+ * For the owner's assistant: one line naming the other nodes that answered the last look and what they
+ * share. A node that did not answer is left out: it cannot be asked now. Their Agents are listed by
+ * list_agents (meshAgents), not in every prompt.
+ */
 export function meshNote(app: App) {
-  const cards = knownCards(app).filter((c) => c.card && (c.card.agents?.length || c.card.spaces?.length || c.card.assistants?.length));
+  const cards = knownCards(app).filter((c) => !c.error && c.card && (c.card.agents?.length || c.card.spaces?.length || c.card.assistants?.length));
   if (!cards.length) return "";
-  const lines = cards.slice(0, 8).map((c) => {
+  const nodes = cards.slice(0, 8).map((c) => `「${c.peer}」${c.card!.spaces?.length ? `（共享的空间：${c.card!.spaces.slice(0, 6).map((s) => s.name).join("、")}）` : ""}`);
+  return `网络里还有别的 omem：${nodes.join("、")}。问题属于对方的领域、资料和经验都在对方那边时，先用 list_agents 看那边能请教的 Agent，再用 ask_agent 请教，name 写「档案@节点」（如 assistant@${cards[0].peer}）；只要查它共享的资料用 peer_search。`;
+}
+
+/** For list_agents in the owner's runs: each other node's Agents, assistants and lendable AI, as last seen. */
+export function meshAgents(app: App) {
+  const cards = knownCards(app).filter((c) => c.card && (c.card.agents?.length || c.card.assistants?.length));
+  return cards.map((c) => {
     const k = c.card!;
     const parts = [
-      k.agents?.length ? `可以请教的 Agent：${k.agents.slice(0, 8).map((a) => `${a.name}（${truncate(a.description, 50)}）`).join("、")}` : "",
+      k.agents?.length ? `可以请教的 Agent：${k.agents.map((a) => `${a.name}@${c.peer}（${truncate(a.description, 50)}）`).join("、")}` : "",
       k.assistants?.length ? `那里的助手：${k.assistants.slice(0, 6).map((a) => `${a.name}（${a.owner}的${a.description ? `，${truncate(a.description, 40)}` : ""}）`).join("、")}` : "",
-      k.spaces?.length ? `共享的空间：${k.spaces.slice(0, 10).map((s) => `${s.name}${s.description ? `（${truncate(s.description, 30)}）` : ""}`).join("、")}` : "",
       k.ai?.length ? `可借的 AI：${k.ai.map((a) => a.id).join("、")}` : "",
     ].filter(Boolean);
-    return `- 「${c.peer}」${c.error ? "（这会儿连不上，下面是上次看到的）" : ""}：${parts.join("；")}`;
-  });
-  return ["网络里还有别的 omem。问题属于对方的领域、资料和经验都在对方那边时，用 ask_agent 请教它的 Agent，name 写「档案@节点」（如 assistant@" + cards[0].peer + "）；只要查它共享的资料用 peer_search。", ...lines].join("\n");
+    return `- 「${c.peer}」${c.error ? "（这会儿连不上，下面是上次看到的；连上前请教会失败）" : ""}：${parts.join("；")}`;
+  }).join("\n");
 }
 
 // ---- asking an Agent of another node -----------------------------------------------------

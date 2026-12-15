@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { get } from "../../../api";
-import { state } from "../../../store";
-import { SITUATION_REPLY_OPTIONS, type SituationFormValue } from "../../intake/lib/listen";
+import { state, toast } from "../../../store";
+import { SITUATION_LIMITS, SITUATION_REPLY_OPTIONS, type SituationFormValue, type SituationLimits } from "../../intake/lib/listen";
 import FirstLookFields from "../../rules/components/FirstLookFields.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
@@ -24,6 +24,17 @@ const specOptions = computed(() => {
   return list;
 });
 const spaceOptions = computed(() => state.spaces.map((s) => ({ value: s.id, label: s.name })));
+
+/** A limit typed in: a whole number in range, otherwise the field goes back to what it was. */
+function setLimit(key: keyof SituationLimits, e: Event, label: string) {
+  const input = e.target as HTMLInputElement;
+  const v = Number(input.value), { max } = SITUATION_LIMITS[key];
+  if (!Number.isInteger(v) || v < 1 || v > max) {
+    input.value = String(model.value.limits[key]);
+    return void toast(`${label}填 1–${max} 的整数`, "error");
+  }
+  model.value.limits[key] = v;
+}
 </script>
 
 <template>
@@ -41,6 +52,15 @@ const spaceOptions = computed(() => state.spaces.map((s) => ({ value: s.id, labe
       <span>这一次的群里</span>
       <UiSegmented v-model="model.reply" size="sm" aria-label="这一次的群里" :options="SITUATION_REPLY_OPTIONS" />
       <span class="hint">助手找到这一次对应的群后，把说明里要发到群里的内容发过去；不发时只私下告诉你。</span>
+    </div>
+    <div class="field">
+      <span>上限</span>
+      <div class="limits">
+        <label class="limit"><span>同时进行</span><input class="input set-num" type="number" inputmode="numeric" min="1" :max="SITUATION_LIMITS.maxActive.max" aria-label="同时进行的上限（回）" :value="model.limits.maxActive" @change="setLimit('maxActive', $event, '同时进行')" /><span>回</span></label>
+        <label class="limit"><span>每天新开</span><input class="input set-num" type="number" inputmode="numeric" min="1" :max="SITUATION_LIMITS.maxPerDay.max" aria-label="每天最多新开（回）" :value="model.limits.maxPerDay" @change="setLimit('maxPerDay', $event, '每天新开')" /><span>回</span></label>
+        <label class="limit"><span>每一回先盯</span><input class="input set-num" type="number" inputmode="numeric" min="1" :max="SITUATION_LIMITS.windowMinutes.max" aria-label="每一回开始时盯多久（分钟）" :value="model.limits.windowMinutes" @change="setLimit('windowMinutes', $event, '每一回先盯')" /><span>分钟</span></label>
+      </div>
+      <span class="hint">同时进行的满了，新的一回开不出来。每来一条相关信号，窗口从那时起再顺延同样的时长；处理者也会按说明自己延长或提前结束。</span>
     </div>
     <div class="field">
       <span>快速通道</span>
@@ -70,6 +90,18 @@ const spaceOptions = computed(() => state.spaces.map((s) => ({ value: s.id, labe
 }
 .textarea {
   min-height: 0;
+}
+.limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.limit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  white-space: nowrap;
 }
 @media (max-width: 560px) {
   .two {

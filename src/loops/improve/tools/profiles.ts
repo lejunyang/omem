@@ -2,6 +2,8 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { listAgentSpecs, saveAgentSpec, findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { listRoleStates } from "../../../kernel/agent/prompt/builtin-roles.ts";
+import { meshAgents } from "../../../kernel/peers/mesh.ts";
+import { isOwner } from "../../../kernel/identity/permissions.ts";
 import { changeWords, beforeBehavior, noteBehavior } from "../behavior-changes.ts";
 import { classSchema, specAiSchema } from "../../../kernel/agent/ai/ai-policy-schema.ts";
 
@@ -16,7 +18,8 @@ export function registerAgentProfileTools() {
       const specs = list.length
         ? list.map((x) => `- ${x.name}${x.status === "draft" ? "（草稿）" : ""}：${x.description}\n  后端 ${x.agent ?? "默认"}${x.model ? `/${x.model}` : ""} · 工具 ${x.tools.length ? x.tools.join(",") : "默认只读"}${x.writes ? " · 可改文件" : ""}${x.skills.length ? ` · 技能 ${x.skills.join(",")}` : ""}${Object.keys(x.mcp).length ? ` · MCP ${Object.keys(x.mcp).join(",")}` : ""}${x.cwd ? ` · 目录 ${x.cwd}` : ""}`).join("\n")
         : "还没有 Agent 档案。";
-      return `${specs}\n\n内置角色（assistant 可用 run_agent 临时交办，Wiki 生成用 generate_wiki，其他由 omem 调用；可以教：remember(agent="角色名")、save_skill(agent="角色名")）：\n${roles}`;
+      const others = isOwner(ctx.app, ctx.userId) ? meshAgents(ctx.app) : "";
+      return `${specs}\n\n内置角色（assistant 可用 run_agent 临时交办，Wiki 生成用 generate_wiki，其他由 omem 调用；可以教：remember(agent="角色名")、save_skill(agent="角色名")）：\n${roles}${others ? `\n\n别的 omem 的 Agent（用 ask_agent 请教，name 写「档案@节点」）：\n${others}` : ""}`;
     },
   });
 

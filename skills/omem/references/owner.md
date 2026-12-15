@@ -111,7 +111,7 @@
 
 持续跟进是一种规则：命中后开一次跟进（建一件事项，处理者在窗口内自己复查，结束时写小结），各次共用说明和经验。本人在规则页（`#/rules`）改它的触发、条件和设置；和本人说话时叫它“持续跟进的规则”，每次开的叫“这一次跟进”。
 
-- `save_situation(name, note, recognize, id?, space?, spec?, owner_requested?)`：仅本人对话的主助手。`recognize` 是一句话描述什么时候开始，宿主编成触发条件；本人在规则页手改过条件的，改这句话不会覆盖条件（工具结果会说明）。说明写本人要的，不编步骤；修改带 id，回复对照原说明和新说明。只有本轮明确要求建或改才传 `owner_requested=true`，其余等宿主卡片。
+- `save_situation(name, note, recognize, id?, space?, spec?, reply?, max_active?, max_per_day?, window_minutes?, quiet_days?, owner_requested?)`：仅本人对话的主助手。`recognize` 是一句话描述什么时候开始，宿主编成触发条件；本人在规则页手改过条件的，改这句话不会覆盖条件（工具结果会说明）。说明写本人要的，不编步骤；修改带 id，回复对照原说明和新说明。只有本轮明确要求建或改才传 `owner_requested=true`，其余等宿主卡片。
 - 规则开了新的一回（并入已有的一回不算）时，宿主在本人的通知列表里记一句：哪条持续跟进、因为哪条消息、这一回在盯什么，不推到飞书；同一条持续跟进 10 分钟内只记一次。处理者不必再为“开始了”另发 `notify`，查到要本人定或做的再按“事项通知”发。
 - 打开“帮你回复”时，手工开始也会先跑所选预查，再私聊第一条；不管它的结论如何，处理者都会接着跟这一次。
 - `start_situation(name, about)`：本人明确开始一次；`name` 是现有持续跟进规则的名字或 id，`about` 是这次的范围。
@@ -121,4 +121,5 @@
 - `mark_situation(kind, evidence, …)`：仅本次处理运行。`business` 填 `belongs` 和非本业务时的 `guide`；`outcome` 填 answered（自己答完）、guided（引导走）、escalated-resolved（升级后解决）、inconclusive（没有结论）；`shadow-verdict` 填本次影子编号 `shadow`、correct / wrong / should-not-answer 的 `verdict`。影子复查材料在收尾时给出首批，余下用 `read_situation_review` 分页读全，再逐条判定。每项判断都带依据。
 - `propose_situation(item_id, name, note, recognize, steps, until, gist)`：仅事项收尾的教学轮；依据本人逐步指挥的至少三轮，给出步骤及下次自主做到哪一步。`gist` 用十来个字概括这几步在干什么。本人在早上的卡片上只看到一句“上次「某事」里你带着我做了：（gist）。以后再有这类事（recognize），我先照做到「until」再找你，行吗？”，所以这三处写成不看上下文也懂的大白话，不带 id 和内部代号。只在那件事结束后的第一张卡片上问一次，之后留在工作页，一周没答就收起；不自动启用。
 - `save_situation` 可选 `reply`（这一次的群里）：`none` 不发群消息（默认）、`shadow` 调查并记录想回的文字但不发群、`draft` 先给本人看、`auto` 直接发。不填不改，自己提议改档时卡片会列出变化；只在本人明确要求时传 `owner_requested=true` 直接保存。
+- `save_situation` 的上限：`max_active` 同时进行几回（默认 3，满了新的一回开不出来）、`max_per_day` 每天最多新开几回（默认 12）、`window_minutes` 每一回开始时盯多久（默认 240，每来一条信号从那时起再顺延这么久）、`quiet_days` 绑了群的一回在群里静默几天后自动结束。传 `null` 恢复默认，不填不改；工具结果和确认卡片都列出“原值 → 新值”。
 - `update_situation` 可选 `chat`：说明要求往群里发且允许发时，先确认这一次对应的群，用群的 `chat_id` 绑定。手动绑定只接受本人所在的群；规则 `instanceKey="chat"` 的信号自动绑定，不要求本人在群。每次只绑一个，重新绑定替换。绑定不发送；用 `lark_send(chat_id=…)` 发说明要求群里看的内容，只该本人知道的用 `notify`。机器人不在群里且有 `lark_invite` 时，可邀请 omem 自己的机器人；升级名单里的真人走机器人邀请，名单外仍由本人批准。小结提交不发送；说明要求群里看，就在结束前发。

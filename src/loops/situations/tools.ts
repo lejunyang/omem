@@ -10,7 +10,7 @@ import { listContexts } from "../intake/listen.ts";
 import { requireSituation, saveSituation, situationMember } from "./settings.ts";
 import { requireInstance, startSituation, updateSituation } from "./instances.ts";
 import { attachSituationChat, bindSituationChat, contextForBinding, situationOfRun } from "./chat.ts";
-import { MAX_EXTENSION_MINUTES } from "./limits.ts";
+import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES, HARD_ACTIVE, HARD_PER_DAY, MAX_EXTENSION_MINUTES, MAX_WINDOW_MINUTES } from "./limits.ts";
 import { WATCH_MAX, cleanWatch, watchOf } from "./watch.ts";
 import { proposeSituation } from "./teaching.ts";
 
@@ -21,6 +21,10 @@ export const saveSituationArgs = z.object({ id: z.string().optional(), name: nam
   reply: z.enum(["none", "draft", "auto", "shadow"]).optional().describe("这一次的群里：不发、影子、先给本人看、直接发；不填就不改"),
   space: z.string().optional(), spec: name.optional(),
   for_member: z.string().trim().min(1).max(80).nullable().optional().describe("为成员做：每一次都为这位成员做（omem 用户的 id 或名字），他在私聊里同意后生效，草稿确认、通知和卡片都发给他；null 取消；不填就不改"),
+  max_active: z.number().int().min(1).max(HARD_ACTIVE).nullable().optional().describe(`同时进行的上限：满了新的一回开不出来；null 恢复默认 ${DEFAULT_ACTIVE}；不填就不改`),
+  max_per_day: z.number().int().min(1).max(HARD_PER_DAY).nullable().optional().describe(`每天最多新开几回；null 恢复默认 ${DEFAULT_PER_DAY}；不填就不改`),
+  window_minutes: z.number().int().min(1).max(MAX_WINDOW_MINUTES).nullable().optional().describe(`每一回开始时盯多久（分钟），之后每来一条信号从那时起再顺延这么久；null 恢复默认 ${DEFAULT_WINDOW_MINUTES}；不填就不改`),
+  quiet_days: z.number().int().min(1).max(365).nullable().optional().describe("这一回绑了群时，群里多少天没人说话就自动结束；null 取消；不填就不改"),
   owner_requested: z.boolean().optional().describe("只有本人这轮明确要建或改才写 true；自己提议留空，回复后等卡片确认") });
 export const startSituationArgs = z.object({ name: z.string().trim().min(1).max(100).describe("持续跟进规则的确切名字或 id"), about: note });
 export const escalateSituationArgs = z.object({ escalation: z.string().trim().min(1).max(80), note: z.string().trim().min(1).max(2000) });
@@ -48,14 +52,21 @@ export async function saveFromChat(ctx: ToolContext, a: z.infer<typeof saveSitua
   const before = a.id ? requireSituation(ctx.app, OWNER, a.id) : null;
   if (before) write(before.spaceId);
   const member = a.for_member === undefined ? undefined : a.for_member === null ? null : memberId(ctx, a.for_member);
-  const knobs = { ...(a.reply !== undefined && { reply: a.reply }), ...(member !== undefined && { forMember: member ?? undefined }) };
-  const { context: c, proposed, previousNote, replyLine, confirmation, conditionsKept } = await saveSituation(ctx.app, OWNER, { id: a.id, name: a.name, note: a.note, recognize: a.recognize, spec: a.spec, spaceId: write(a.space ?? before?.spaceId), ...(Object.keys(knobs).length ? { knobs } : {}) },
+  const knobs = { ...(a.reply !== undefined && { reply: a.reply }), ...(member !== undefined && { forMember: member ?? undefined }), ...limitKnobs(a) };
+  const { context: c, proposed, previousNote, replyLine, limitsLine, confirmation, conditionsKept } = await saveSituation(ctx.app, OWNER, { id: a.id, name: a.name, note: a.note, recognize: a.recognize, spec: a.spec, spaceId: write(a.space ?? before?.spaceId), ...(Object.keys(knobs).length ? { knobs } : {}) },
     { currentChat, ...(a.owner_requested ? {} : { confirmation: { runId: r.id, conversationId: t.id } }) });
   return [`持续跟进的规则 ${c.id}「${proposed.name}」${confirmation ? (before ? "等待本人确认改动，原版继续生效；回复后展示确认卡片" : "等待本人启用，回复后展示确认卡片") : "已保存，" + (c.status === "active" ? "已启用" : "保持停用")}`,
     ...(proposed.recognize ? [`什么时候开始：${proposed.recognize}`] : []),
+    ...(limitsLine ? [limitsLine] : []),
     ...(c.knobs.forMember ? [`为成员做：${userName(ctx.app, c.knobs.forMember)}${situationMember(ctx.app, c.id) ? "（已同意）" : "（宿主已在私聊里请他同意，同意前仍为本人做）"}`] : []),
     ...(conditionsKept ? ["开始的条件是本人在规则页手改过的，这句话只更新了描述、没有重新生成条件；要按新的说法重来，请本人在规则页点“重新生成条件”。"] : []), replyLine,
     ...(previousNote !== null && previousNote !== proposed.note ? [`原说明：${previousNote}`, `新说明：${proposed.note}`, "回复中列出这项对照。"] : [`说明：${proposed.note}`])].join("\n");
+}
+
+/** The limits the call set: a number, or undefined (null in the call) for back to the default. */
+function limitKnobs(a: z.infer<typeof saveSituationArgs>) {
+  const named = { maxActive: a.max_active, maxPerDay: a.max_per_day, windowMinutes: a.window_minutes, quietDays: a.quiet_days };
+  return Object.fromEntries(Object.entries(named).filter(([, v]) => v !== undefined).map(([k, v]) => [k, v ?? undefined]));
 }
 
 /** The member named for “为成员做”: an id, or a name only one active member has. */

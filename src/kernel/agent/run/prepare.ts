@@ -4,7 +4,7 @@ import { commandLoginNote } from "../credentials/credential-execution.ts";
 import { commandDeclarations, credentialMethods, protectedCommandLabels } from "../credentials/credential-registry.ts";
 import { sceneWords, toolSections, type InstructionScene } from "../prompt/instruction-sections.ts";
 import { spacesWithCapability } from "../../identity/capabilities.ts";
-import { can } from "../../identity/permissions.ts";
+import { can, isOwner } from "../../identity/permissions.ts";
 import { meshNote } from "../../peers/mesh.ts";
 import { REVIEW_TOOLS } from "../../../loops/coding/review/review.ts";
 import { acquireSandboxTmp } from "../sandbox/sandbox-tmp.ts";
@@ -29,7 +29,7 @@ import { backendCapabilities, type BackendCapabilities } from "../backends/capab
 import { DOUBAO_CLI_INSTALL, DOUBAO_TOOL_NOTE, doubaoFeatures } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { dropUnavailable, issueToolToken, onToolTokenRevoked, toolList } from "../../../agents/tools.ts";
 import { aiUsageText, type AgentEvent, type AgentRequest, type InstructionParts, type McpAccess } from "../types.ts";
-import { nameForOthers, OWNER, scopeFor, userName } from "../../../core/users.ts";
+import { nameForOthers, OWNER, personalSpaceId, scopeFor, userName } from "../../../core/users.ts";
 import { pluginSourceSpaces } from "../../modules/plugins/registry.ts";
 import { trimTools } from "../../identity/tools.ts";
 import { listAgentSpecs, DEFAULT_SPEC_TOOLS, skillsOutsideScope, type AgentSpec, type McpServerSpec } from "../prompt/specs.ts";
@@ -58,11 +58,11 @@ import { type Actor, recordRunAI, accountProfile } from "./profiles.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** What a run is told about the spaces related to its own. */
-function relatedGuide(related: { space: string; name: string; kind: string; note: string }[], readOnly: boolean, searchTools: string) {
+function relatedGuide(related: { space: string; name: string; kind: string; note: string }[], readOnly: boolean, searchTools: string, writesHere = true) {
   return [
     ...related.map((r) => `- ${r.space}（${r.name}，${kindLabel(r.kind)}）${r.note ? `：${r.note}` : ""}`),
     "",
-    searchTools ? `${searchTools} 不指定 space 时会同时查当前空间和这些空间，结果里标出所在空间；只查当前空间就传 space。问题或材料涉及它们（调用、依赖、共用的约定）时去读它们的材料和页面，不要只凭当前空间下结论。${readOnly ? "这次对这些空间只能读：记忆、事项、页面只写进当前空间，用到它们的材料时照常引用材料。" : ""}` : "",
+    searchTools ? `${searchTools} 不指定 space 时会同时查当前空间和这些空间，结果里标出所在空间；只查当前空间就传 space。问题或材料涉及它们（调用、依赖、共用的约定）时去读它们的材料和页面，不要只凭当前空间下结论。${readOnly ? `这次对这些空间只能读${writesHere ? "：记忆、事项、页面只写进当前空间" : ""}，用到它们的材料时照常引用材料。` : ""}` : "",
   ].join("\n").trimEnd();
 }
 /**
@@ -436,8 +436,14 @@ export function prepareRun(
   const commandNote = (!capabilities.localTools ? (tools.has("run_protected_command") ? cloudCommandsNote(protectedCommandLabels(app.config.security.protectedCommands)) : "")
     : unrunnable.length ? protectedCommandsNote(unrunnable, tools) : commandLoginNote(app, userId)) + browserNote;
   // Role texts call the owner "本人"; other people reading an answer do not know who that is.
+  // A member who only reads this space: say so, and where what is about him can still be written.
+  const readOnlyHere = !isOwner(app, userId) && tools.has("remember") && !can(app, userId, "memory.write", space.id);
+  const own = personalSpaceId(userId);
+  const ownSpace = readOnlyHere && (!writable || writable.includes(own)) && can(app, userId, "memory.write", own) ? own : null;
+  const member = readOnlyHere ? userName(app, userId) : "";
+  const readsHere = readOnlyHere ? `\n- ${member} 在当前空间只能读，记忆、事项和页面写不进去。${ownSpace ? `${member} 自己的偏好、约定和决定写进 ta 的个人空间 ${ownSpace}（写入时 space 传它）；` : ""}团队的经验写不进时，在回答里说明，不要换空间硬写` : "";
   const outward = userId === OWNER && (scene.includes("chat") || scene.includes("front") || ["lark_send", "reply_to_asker"].some(t => tools.has(t))) ? nameForOthers(app, OWNER) : "";
-  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}；omem 的主人是 ${nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessonsBlock ? `\n\n${lessonsBlock}` : ""}${mounted ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${ownSkills ? `\n\n## ${userId === OWNER ? "本人" : userName(app, userId)}自己的技能（只在为他跑的运行里有；做对应的事之前先用 read_skill 读全文并照做）\n\n${ownSkills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;
+  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}；omem 的主人是 ${nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${readsHere}${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools, !readOnlyHere)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessonsBlock ? `\n\n${lessonsBlock}` : ""}${mounted ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${ownSkills ? `\n\n## ${userId === OWNER ? "本人" : userName(app, userId)}自己的技能（只在为他跑的运行里有；做对应的事之前先用 read_skill 读全文并照做）\n\n${ownSkills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;
   const system = [common, body, environment].join("\n\n---\n\n");
   const commandWork = (): WorkspaceMounts => {
     // The executor shares the run's final mounts: card-approved folders go with it too. A run on a

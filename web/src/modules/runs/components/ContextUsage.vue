@@ -49,6 +49,8 @@ const rows = computed(() => {
 });
 
 const viewing = ref<string | null>(null);
+/** Shown on the closed card too: a run with one agent opens its prompts in one click, without unfolding. */
+const only = computed(() => (rows.value.length === 1 && rows.value[0].sent.length ? rows.value[0] : null));
 const viewed = computed(() => rows.value.find((r) => r.key === viewing.value));
 
 const total = computed(() => rows.value.reduce((a, r) => ({ calls: a.calls + r.calls, tokens: a.tokens + r.total }), { calls: 0, tokens: 0 }));
@@ -63,6 +65,9 @@ const partsText = (p: Parts) =>
   <details v-if="rows.length" class="card pad block usage">
     <summary class="section-title">
       上下文<span class="muted small">{{ total.calls ? ` · 模型调用 ${total.calls} 次，累计读入约 ${tok(total.tokens)} token` : "" }}</span>
+      <span class="spacer" />
+      <button v-if="runId && canRead && only" class="btn ghost sm" :title="only.sent.some((t) => t.kept) ? '看发给它的说明和消息原文' : '这次运行没有保留原文'" @click.prevent.stop="viewing = only.key">看提示词</button>
+      <span v-else-if="runId && canRead && rows.some((r) => r.sent.length)" class="muted small">展开看每个 Agent 的提示词</span>
     </summary>
     <p class="muted small">每次模型调用都要读一遍当时的整个上下文，累计读入约等于各次调用的上下文之和（大部分命中缓存）。</p>
     <div v-for="r in rows" :key="r.key" class="row-block">

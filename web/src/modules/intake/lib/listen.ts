@@ -25,6 +25,10 @@ export type ListenKnobs = {
   firstLook?: boolean;
   probes?: string[];
   firstTo?: "chat" | "dm" | "ephemeral";
+  /** A 持续跟进 rule's limits: rounds open at once, new rounds a day, how long a round watches at first (minutes). */
+  maxActive?: number;
+  maxPerDay?: number;
+  windowMinutes?: number;
 };
 export type ListenBrief = { handle: string[]; skip: string[]; valid: string; at?: string; confirmedAt?: string };
 export type ListenView = {
@@ -257,7 +261,12 @@ export function byChat(items: ListenView[]) {
 }
 
 /** A 持续跟进 rule's own settings (components/SituationForm, under 持续跟进 on the rules page) from its view. */
-export type SituationFormValue = { note: string; spec: string; spaceId: string; reply: ListenKnobs["reply"]; fast: { firstLook?: boolean; probes?: string[]; firstTo?: ListenKnobs["firstTo"] } };
+export type SituationLimits = { maxActive: number; maxPerDay: number; windowMinutes: number };
+export type SituationFormValue = { note: string; spec: string; spaceId: string; reply: ListenKnobs["reply"]; fast: { firstLook?: boolean; probes?: string[]; firstTo?: ListenKnobs["firstTo"] }; limits: SituationLimits };
+/** The server's defaults (src/loops/situations/limits.ts) and the most each may be. */
+export const SITUATION_LIMITS: Record<keyof SituationLimits, { base: number; max: number }> = {
+  maxActive: { base: 3, max: 50 }, maxPerDay: { base: 12, max: 100 }, windowMinutes: { base: 240, max: 30 * 24 * 60 },
+};
 export const SITUATION_REPLY_OPTIONS: Opt<ListenKnobs["reply"]>[] = [
   { value: "none", label: "不发" }, { value: "draft", label: "先给我看" }, { value: "auto", label: "直接发" },
 ];
@@ -267,11 +276,12 @@ export function situationForm(v: ListenView | null, defaults: Partial<SituationF
     note: v?.note ?? "", spec: v?.spec ?? "assistant", spaceId: v?.spaceId ?? "personal",
     fast: { ...(k?.firstLook ? { firstLook: true } : {}), ...(k?.probes?.length ? { probes: [...k.probes] } : {}), ...(k?.firstTo ? { firstTo: k.firstTo } : {}) },
     reply: k?.reply ?? "none",
+    limits: { maxActive: k?.maxActive ?? SITUATION_LIMITS.maxActive.base, maxPerDay: k?.maxPerDay ?? SITUATION_LIMITS.maxPerDay.base, windowMinutes: k?.windowMinutes ?? SITUATION_LIMITS.windowMinutes.base },
     ...defaults,
   };
 }
 /** What saving the settings sends (POST / PUT /api/listen, kind situation): the knobs as the server keeps them. */
 export function situationBody(f: SituationFormValue) {
-  const knobs = { reply: f.reply, firstLook: f.fast.firstLook ?? false, probes: f.fast.probes?.length ? f.fast.probes : null, firstTo: f.fast.firstTo ?? null };
+  const knobs = { reply: f.reply, firstLook: f.fast.firstLook ?? false, probes: f.fast.probes?.length ? f.fast.probes : null, firstTo: f.fast.firstTo ?? null, ...f.limits };
   return { note: f.note.trim(), spec: f.spec, spaceId: f.spaceId, knobs };
 }

@@ -11,7 +11,7 @@ import { HttpError } from "../../../core/util.ts";
 
 export function registerSituationTools() {
   def({ name: "save_situation", write: true, schema: saveSituationArgs,
-    description: "新建或修改一条持续跟进的规则（一类会反复发生的事，命中后开一次跟进：建事项、窗口内自己复查、结束写小结）：名字、本人给的说明、一句话描述什么时候开始（recognize，宿主编成触发条件；本人在规则页手改过条件的不会被覆盖）、这一次的群里的回复档；修改提供 id。和本人说话时叫它“持续跟进的规则”。只有本人明确要求才传 owner_requested=true，否则回复后等本人确认。",
+    description: "新建或修改一条持续跟进的规则（一类会反复发生的事，命中后开一次跟进：建事项、窗口内自己复查、结束写小结）：名字、本人给的说明、一句话描述什么时候开始（recognize，宿主编成触发条件；本人在规则页手改过条件的不会被覆盖）、这一次的群里的回复档、同时进行上限、每天新开次数、每一回的窗口和群里静默几天自动结束；修改提供 id，没写的项不变。和本人说话时叫它“持续跟进的规则”。只有本人明确要求才传 owner_requested=true，否则回复后等本人确认。",
     handler: (ctx, a) => saveFromChat(ctx, a, ownerAskedThisTurn(ctx), sp => writeSpace(ctx, sp, "rules.edit"), runLarkChat(ctx)) });
 
   def({ name: "start_situation", write: true, schema: startSituationArgs,

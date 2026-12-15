@@ -4,7 +4,8 @@ import { all, withinTx } from "../../core/db.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError, newId, now, sha256, sameJson, stableJson } from "../../core/util.ts";
 import { cancelAsk, createAsk, registerAskAction } from "../../kernel/asks/asks.ts";
-import { getContext, removeContext, saveContext, type ContextInput, type ListenContext } from "../intake/listen.ts";
+import { getContext, removeContext, saveContext, type ContextInput, type ListenContext, type ListenKnobs } from "../intake/listen.ts";
+import { DEFAULT_ACTIVE, DEFAULT_PER_DAY, DEFAULT_WINDOW_MINUTES } from "./limits.ts";
 import { deleteRule, findRule, saveRule } from "../rules/store.ts";
 import { currentChatIn } from "../rules/conditions.ts";
 import { ruleInputSchema, type Rule } from "../rules/types.ts";
@@ -98,6 +99,9 @@ export async function saveSituation(app: App, userId: string, input: SituationIn
   const reply = desired.knobs?.reply;
   const previousReply = before?.knobs.reply ?? "none";
   const replyLine = `在这一次的群里：${reply !== undefined && reply !== previousReply ? `${REPLY_LABEL[previousReply]} → ` : ""}${REPLY_LABEL[reply ?? previousReply]}`;
+  const limitsLine = limitsChange(before?.knobs, desired.knobs);
+  // A setting cleared back to its default is an undefined knob, which the confirmation's JSON would drop.
+  const cleared = Object.entries(desired.knobs ?? {}).filter(([, v]) => v === undefined).map(([k]) => k);
   const c = withinTx(app.db, () => {
     if (before && revision(requireSituation(app, userId, id)) !== revision(before)) throw new HttpError(409, "这条规则刚被改过，请重读再保存");
     if (before && opts.confirmation) return before;
@@ -106,11 +110,21 @@ export async function saveSituation(app: App, userId: string, input: SituationIn
   for (const { id: askId } of all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')='situation-enable' and json_extract(context,'$.contextId')=?`, id)) cancelAsk(app, askId);
   syncSituationMember(app, ruleId, c.knobs.forMember ?? null);
   const confirmation = opts.confirmation ? createAsk(app, {
-    ...opts.confirmation, userId, question: [before ? `应用持续跟进「${name}」的改动吗？` : `启用持续跟进「${name}」吗？`, FOLLOW_WHAT, replyLine, `说明：${note}`, ...(recognize ? [`什么时候开始：${recognize}`] : []), ...(before ? [`原说明：${before.note}`] : [])].join("\n\n"),
+    ...opts.confirmation, userId, question: [before ? `应用持续跟进「${name}」的改动吗？` : `启用持续跟进「${name}」吗？`, FOLLOW_WHAT, replyLine, ...(limitsLine ? [limitsLine] : []), `说明：${note}`, ...(recognize ? [`什么时候开始：${recognize}`] : []), ...(before ? [`原说明：${before.note}`] : [])].join("\n\n"),
     options: before ? [{ label: "应用改动" }, { label: "保留原版" }] : [{ label: "启用" }, { label: "先不启用" }], allowText: false,
-    context: { handler: "situation-enable", contextId: id, revision: revision(c), ...(before ? { change: desired, compiled: startOf(compiled), manual } : { reply }), afterReply: true, spaceId },
+    context: { handler: "situation-enable", contextId: id, revision: revision(c), ...(before ? { change: desired, ...(cleared.length ? { cleared } : {}), compiled: startOf(compiled), manual } : { reply }), afterReply: true, spaceId },
   }) : null;
-  return { context: c, proposed: { name, note, recognize }, previousNote: before?.note ?? null, replyLine, confirmation, conditionsKept: kept };
+  return { context: c, proposed: { name, note, recognize }, previousNote: before?.note ?? null, replyLine, limitsLine, confirmation, conditionsKept: kept };
+}
+
+const LIMITS = [["maxActive", "同时进行上限", " 回", DEFAULT_ACTIVE], ["maxPerDay", "每天最多新开", " 回", DEFAULT_PER_DAY], ["windowMinutes", "每一回窗口", " 分钟", DEFAULT_WINDOW_MINUTES], ["quietDays", "群里静默几天自动结束", " 天", undefined]] as const;
+
+/** “同时进行上限：3 回 → 5 回” for the limits this save names; undefined is back to the default. */
+function limitsChange(before: ListenKnobs | undefined, knobs: Partial<ListenKnobs> | undefined) {
+  const show = (v: number | undefined, unit: string, base: number | undefined) => (v ?? base) === undefined ? "不设" : `${v ?? base}${unit}`;
+  const named = LIMITS.filter(([key]) => knobs && key in knobs);
+  if (!named.length) return null;
+  return named.map(([key, label, unit, base]) => `${label}：${before ? `${show(before[key], unit, base)} → ` : ""}${show(knobs![key], unit, base)}`).join("；");
 }
 
 function persist(app: App, userId: string, desired: ContextInput, compiled: StartRule, manual: boolean) {
@@ -166,7 +180,8 @@ registerAskAction("situation-enable", (app, ask, ctx) => {
   if (ask.choice === 1) return ctx.change ? "持续跟进保留原版。" : "持续跟进保持停用。";
   if (ask.choice !== 0) throw new HttpError(400, "请选择是否启用");
   if (ctx.change) {
-    const desired = ctx.change as ContextInput;
+    const change = ctx.change as ContextInput;
+    const desired: ContextInput = Array.isArray(ctx.cleared) ? { ...change, knobs: { ...change.knobs, ...Object.fromEntries((ctx.cleared as string[]).map((k) => [k, undefined])) } } : change;
     validate(app, OWNER, desired);
     const saved = persist(app, OWNER, desired, ctx.compiled as StartRule, !!ctx.manual);
     syncSituationMember(app, situationRuleId(saved.id), saved.knobs.forMember ?? null);
