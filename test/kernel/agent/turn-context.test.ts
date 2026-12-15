@@ -138,7 +138,9 @@ describe("当轮事项", async () => {
     await settleChange(app, line.id, "deadline-demo", "dismiss", "owner");
     const follow = await (await ask({ conversationId: q.conversationId, text: "最新安排是什么？" })).json();
     await waitForRun(app, follow.runId);
-    expect(latest()).toMatch(/近期变化（已否决） · .*? \[截止\] 验收延期到周五/);
+    // The follow-up's own prompt, found by what was asked: a background run may write its prompt after it.
+    const followed = readFileSync(prompts, "utf8").trim().split("\n").map(l => JSON.parse(l) as string).filter(p => p.includes("最新安排是什么？")).at(-1);
+    expect(followed).toMatch(/近期变化（已否决） · .*? \[截止\] 验收延期到周五/);
   });
 
   it("提问入口拒绝别人的事项，新会话持续记住入口事项", async () => {
