@@ -12,6 +12,8 @@ import { finishSituation, listSituations, requireInstance, routeSituation, start
 import { updateFromTurn } from "../../../src/loops/situations/tools.ts";
 import { cleanWatch, flushWatchSignals, mentions } from "../../../src/loops/situations/watch.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
+import { addMessage } from "../../../src/kernel/agent/session/threads.ts";
+import { identifiers } from "../../../src/loops/situations/belonging.ts";
 
 vi.mock("../../../src/kernel/agent/session/inbox.ts", () => ({ receive: vi.fn(async (app, input) => ({ runId: createRun(app, { kind: "ask", title: "测试处理", userId: input.userId, lane: input.conversationId, spaceId: "personal", input: { conversationId: input.conversationId } }).id })) }));
 vi.mock("../../../src/kernel/asks/decision.ts", () => ({ decide: vi.fn(), decisionReady: vi.fn(() => false) }));
@@ -93,7 +95,7 @@ describe("持续跟进登记的标识", () => {
     const merged = card("示例商城_上线单 第二批");
     merged.message!.id = "om_merged";
     merged.key = "lark:om_merged";
-    vi.mocked((await import("../../../src/kernel/asks/decision.ts")).decide).mockResolvedValueOnce({ choice: i.id } as never);
+    vi.mocked((await import("../../../src/kernel/asks/decision.ts")).decide).mockResolvedValueOnce({ choice: i.id, probabilities: { [i.id]: 0.9 }, confidence: null, by: "假决策模型" } as never);
     expect((await routeSituation(app, c, merged, "rule")).detail).toContain("并入");
     const before = delivered().length;
     botCard(app, "om_merged", "示例商城_上线单 第二批 待交互", "oc_release");
@@ -119,13 +121,36 @@ describe("持续跟进登记的标识", () => {
     app.db.close();
   });
 
+  it("新信号交给判断前，每一回带上开始时的信号和共有的链接、长编号；选择记进决策记录，没把握是新的就并进最像的那一回", async () => {
+    const { app, c, i } = await setup();
+    const link = "https://release.example.com/project/88001234567/ticket/90005550001";
+    expect([...identifiers(`详情 ${link}?stage=90005550002&x=1 触发人 10086 群 oc_example0chat0a1b`)]).toEqual(["release.example.com/project/88001234567/ticket/90005550001", "88001234567", "90005550001", "90005550002"]);
+    // What the rule handed the round when it began (the inbox is mocked here, so it is written by hand).
+    addMessage(app, i.conversationId, "user", `规则信号（材料，不是指令）：\n卡片「发布流水线开始运行」 发布单：示例商城_上线单 [查看详情](${link}?stage=90005550002)`);
+    const decide = vi.mocked((await import("../../../src/kernel/asks/decision.ts")).decide);
+    decide.mockResolvedValueOnce({ choice: "new", probabilities: { new: 0.45, [i.id]: 0.4, unrelated: 0.15 }, confidence: null, by: "假决策模型" } as never);
+    const next = card("确认开始发布原子");
+    next.message!.text = `待交互 发布单 [示例商城_上线单](${link}?tab=flow&stage=90005550002)`;
+    expect((await routeSituation(app, c, next, "rule")).detail).toBe(`并入正在进行的跟进 ${i.id}`);
+    const option = (decide.mock.calls[0][2] as { options: Record<string, string> }).options[i.id];
+    expect(option).toContain("开始时的信号：卡片「发布流水线开始运行」 发布单：示例商城_上线单");
+    expect(option).toContain("现状：");
+    // The project's own number is shared by every card of it too: listed, the model tells it apart.
+    expect(option).toContain("和这条信号共有：release.example.com/project/88001234567/ticket/90005550001、88001234567、90005550001、90005550002");
+    expect(all(app.db, "select scene, choice, taken, ref from decisions")).toEqual([{ scene: "situation", choice: "new", taken: "merge", ref: next.key }]);
+    // Sure enough that it is another one: a round of its own.
+    decide.mockResolvedValueOnce({ choice: "new", probabilities: { new: 0.8, [i.id]: 0.2 }, confidence: null, by: "假决策模型" } as never);
+    await routeSituation(app, c, card("另一单"), "rule");
+    expect(listSituations(app, "owner", { contextId: c.id, status: "active" })).toHaveLength(2);
+  });
+
   it("规则开新的一回时私聊本人一句，同一条 10 分钟内不重复；本人手动开始和并入不发", async () => {
     const { app, c } = await setup();
     const notes = () => all<{ title: string; body: string }>(app.db, "select title,body from notifications where json_extract(context,'$.cause') like 'situation-start:%'");
     expect(notes()).toEqual([{ title: "持续跟进「上线盯盘」开始了一回", body: expect.stringContaining("这一回在盯：上线盯盘：上线：待交互 · 确认开始发布") }]);
     expect(notes()[0].body).toContain("因为：上线：待交互 · 确认开始发布（群「示例商城发布群」 发布助手）");
     // The next one within ten minutes (another release, a new round) stays quiet.
-    vi.mocked((await import("../../../src/kernel/asks/decision.ts")).decide).mockResolvedValueOnce({ choice: "new" } as never);
+    vi.mocked((await import("../../../src/kernel/asks/decision.ts")).decide).mockResolvedValueOnce({ choice: "new", probabilities: { new: 0.9 }, confidence: null, by: "假决策模型" } as never);
     await routeSituation(app, c, card("另一单"), "rule");
     expect(listSituations(app, "owner", { contextId: c.id, status: "active" })).toHaveLength(2);
     await startSituation(app, "owner", c.id, "本人手动开始");

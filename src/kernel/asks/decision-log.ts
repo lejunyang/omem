@@ -21,7 +21,7 @@ export const sceneThreshold = (app: App, scene: DecisionScene) => app.config.ai.
 export function takeDecision(scene: DecisionScene, r: Pick<DecisionResult, "choice" | "probabilities">, threshold: number) {
   const s = DECISION_SCENES[scene];
   // Missing or invalid confidence cannot authorise the risky option.
-  return r.choice === s.risky && !(r.probabilities[r.choice] >= threshold) ? s.cautious : r.choice;
+  return r.choice === s.risky && !(r.probabilities?.[r.choice] >= threshold) ? s.cautious : r.choice;
 }
 
 /** Keep valid JSON and every named part; escaped characters also count toward the cap. */
