@@ -237,11 +237,6 @@ export const peerCommands: Record<string, Command> = {
       });
     },
   },
-  "wiki-restore-aliases": {
-    description: "找回 Wiki 页面丢掉的旧路径：移动过的页面被重写后旧路径不再能打开，从知识库的 Git 历史里补回（现有页面占着的路径不补）；默认只列出（dryRun），dryRun: false 才写回",
-    schema: z.object({ space: z.string().min(1).max(64), dryRun: z.boolean().default(true) }),
-    run: async (app, a) => (await import("../../context/wiki/store.ts")).restoreAliases(app, a.space, { dryRun: a.dryRun }),
-  },
   "sources-merge-duplicates": {
     description: "合并同一篇飞书文档的 /docx/ 与 /wiki/ 两份材料（同一空间）：默认只列出（dryRun），dryRun: false 才合并；docx 那份变成别名，标注、关注程度和引用移到知识库那份，旧 id 的引用照常可读",
     schema: z.object({ space: z.string().max(64).optional(), dryRun: z.boolean().default(true), limit: z.number().int().min(1).max(10_000).optional() }),
@@ -259,19 +254,6 @@ export const peerCommands: Record<string, Command> = {
     description: "材料按关注程度（重点 / 一般 / 仅检索 / 忽略）的数量，space 可限定空间",
     schema: z.object({ space: z.string().max(200).optional() }),
     run: async (app, a) => (await import("../../context/sources/intake/attention.ts")).levelCounts(app, null, a.space),
-  },
-  "wiki-coverage": {
-    description: "各空间重点文档已有多少份被 Wiki 引用（只读）",
-    schema: z.object({}),
-    run: async (app, _args, caller) => {
-      const { coverageFor } = await import("../../context/wiki/coverage.ts");
-      const { listSpaces } = await import("../../core/spaces.ts");
-      const userId = caller?.user ?? hostAccount(app).userId;
-      return listSpaces(app).flatMap(s => {
-        const reader = coverageFor(app, s.id, userId);
-        return reader ? [{ spaceId: s.id, name: s.name, ...reader.totals() }] : [];
-      });
-    },
   },
   "memories-stats": {
     description: "按模型的记忆质量统计",

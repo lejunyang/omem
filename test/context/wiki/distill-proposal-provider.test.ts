@@ -6,6 +6,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { registerMetricRoutes } from "../../../src/context/metrics/http.ts";
+import { registerDistillRoutes } from "../../../src/context/wiki/http/distill.ts";
 import { distillNominationProposalKind as provider } from "../../../src/context/wiki/distill/proposal-provider.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { findProposalKind, registerProposalKind } from "../../../src/kernel/proposals/registry.ts";
@@ -28,6 +29,7 @@ function http(app: ReturnType<typeof testApp>) {
   const server = Fastify();
   server.setErrorHandler((error, _req, reply) => reply.code((error as Error & { status?: number }).status ?? 500).send({ error: (error as Error).message }));
   registerMetricRoutes(server, app, () => caller.userId);
+  registerDistillRoutes(server, app);
   return server;
 }
 

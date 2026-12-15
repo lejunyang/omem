@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import {
   listPages, folderOverview, folderOf, checkSlug, readPage, pageAsOf, pageContext, pageExists, writePage,
   appendLog, movePages, confirmPage,
@@ -22,6 +22,10 @@ import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { generateWiki } from "../generate.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
+
+// The wiki module's tools (src/context/wiki/module.ts): in the registry only while it is on. add_asks is the search's (its
+// asks are also written for memories and by asks-backfill), so it stays a core tool.
+const def = moduleDef("wiki");
 
 export function registerPageReadTools() {
   def({
@@ -333,8 +337,10 @@ export function registerPageWriteTools() {
       return `已记录：页面 ${r.id} 核对过，引用的材料按现在的版本算。${r.deleted.length ? `\n这些引用的材料已被删除，提示还在，需要改写引用：${r.deleted.join("、")}` : ""}`;
     },
   });
+}
 
-  def({
+export function registerAddAsksTool() {
+  coreDef({
     name: "add_asks",
     description: "给已有页面或记忆追加用户会问的话，只改问法，不改正文。每条 4–80 字，页面最多 8 条、记忆最多 5 条，自动去重修剪。记忆不生成新版本、不重新复核。",
     write: true,

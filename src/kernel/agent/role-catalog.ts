@@ -13,11 +13,6 @@ const coreRoles = [
   ["archivist", "context/sources"],
   ["archive-rule-writer", "context/sources"],
   ["ai-policy-writer", "kernel/agent"],
-  ["wiki-planner", "context/wiki"],
-  ["wiki-writer", "context/wiki"],
-  ["wiki-linter", "context/wiki"],
-  ["wiki-organizer", "context/wiki"],
-  ["wiki-checker", "context/wiki"],
   ["heartbeat", "loops/supervise"],
   ["dreamer", "context/memory"],
   ["coder", "loops/coding"],
@@ -26,9 +21,6 @@ const coreRoles = [
   ["curator", "loops/intake"],
   ["triager", "context/sources"],
   ["distiller", "context/wiki"],
-  ["distill-scout", "context/wiki"],
-  ["file-scout", "context/wiki"],
-  ["miss-scout", "context/wiki"],
   ["asks-writer", "context/search"],
   ["summarizer", "loops/chat"],
   ["memory-reviewer", "context/memory"],
@@ -75,7 +67,7 @@ const coreGroups: readonly { id: string; title: string; roles: readonly RoleName
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
-  { id: "wiki", title: "Wiki", roles: ["wiki-planner", "wiki-writer", "wiki-checker", "wiki-linter", "wiki-organizer", "distiller", "distill-scout", "file-scout", "miss-scout", "asks-writer"] },
+  { id: "wiki", title: "Wiki", roles: ["distiller", "asks-writer"] },
   { id: "memory", title: "记忆与技能", roles: ["dreamer", "memory-reviewer", "memory-organizer", "skill-organizer"] },
   { id: "improve", title: "复盘与改进", roles: ["coach", "listen-coach", "outcome-reviewer", "ai-policy-writer"] },
 ];
@@ -89,7 +81,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
  * not handed memories unasked (runner.ts).
  */
 const coreUpkeep: ReadonlySet<string> = new Set<RoleName>([
-  "ingest", "archivist", "archive-rule-writer", "wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "wiki-checker",
+  "ingest", "archivist", "archive-rule-writer",
   "asks-writer", "dreamer", "curator", "triager", "distiller", "summarizer", "memory-reviewer", "note-reviewer", "memory-organizer", "skill-organizer", "item-follow", "coach",
   "req-splitter", "work-state", "pair-scout", "pair-checker", "pair-watcher",
 ]);

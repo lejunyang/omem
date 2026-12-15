@@ -33,6 +33,7 @@ import { consumers as mentionsConsumers } from "../loops/mentions/consumers.ts";
 import { consumers as superviseConsumers } from "../loops/supervise/consumers.ts";
 import { consumers as improveConsumers } from "../loops/improve/consumers.ts";
 import { improveModule } from "../loops/improve/module.ts";
+import { wikiModule } from "../context/wiki/module.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "../kernel/modules/context-types.ts";
 
 const coreContexts: readonly { owner: string; declarations: readonly ContextDeclaration[] }[] = [
@@ -55,7 +56,8 @@ const coreContexts: readonly { owner: string; declarations: readonly ContextDecl
 // 设计和 Mock 不进常驻清单，由模块清单的 consumers 字段提供。
 const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDeclaration[] }[] = [
   { owner: "sources", consumers: sourcesConsumers },
-  { owner: "wiki", consumers: wikiConsumers },
+  // Wiki 自己的运行由 wiki 模块的清单提供，这里只留存量整理（digest）和目录同步（sync）。
+  { owner: "wiki", consumers: wikiConsumers.filter(c => !wikiModule.consumers?.includes(c)) },
   { owner: "memory", consumers: memoryConsumers },
   { owner: "metrics", consumers: metricsConsumers },
   { owner: "search", consumers: searchConsumers },
