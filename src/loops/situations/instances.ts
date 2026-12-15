@@ -306,9 +306,8 @@ export async function endSituationSignal(app: App, e: RuleEvent) {
     if (e.message && e.sender && e.sender.kind !== "bot") noteSituationHuman(app, fresh, { id: e.sender.id ?? "", name: e.sender.name }, Date.parse(e.at), e.sender.kind === "owner");
     if (c?.knobs.quietDays && e.message && e.sender?.kind !== "bot") run(app.db, "update situation_instances set quiet_until=max(coalesce(quiet_until,''),?) where id=? and status='active'", iso(Date.parse(e.at) + c.knobs.quietDays * 86400_000), i.id);
     if (c?.knobs.endWhen) {
-      const { ruleContext } = await import("../rules/channel-points.ts");
-      const channel = ruleContext("lark");
-      if (await evaluate(c.knobs.endWhen, eventReader(e, { chatBots: async id => await ruleContext("lark")?.chatBots?.(app, id) ?? null, isOwnApp: channel?.isOwnApp?.bind(channel, app) }))) {
+      const { ownAppCheck, ruleContext } = await import("../rules/channel-points.ts");
+      if (await evaluate(c.knobs.endWhen, eventReader(e, { chatBots: async id => await ruleContext("lark")?.chatBots?.(app, id) ?? null, isOwnApp: ownAppCheck(app, ruleContext("lark")) }))) {
         ended.add(c.id);
         run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", c.id, e.message ? `lark:${e.message.id}` : e.key, i.id, now());
         await queueClose(app, fresh, c, "命中了结束条件。", Date.now());

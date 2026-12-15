@@ -279,6 +279,19 @@ it("自有应用处理者只认主应用，额外机器人及缺少应用 id 都
   expect(own).toHaveBeenLastCalledWith(app, "cli_project");
 });
 
+it("没配主机器人的应用时，群里有没有自己的机器人保持未知，机器人送达事件仍命中", async () => {
+  app.config.lark.appId = undefined;
+  const bots = vi.spyOn(channel(), "chatBots").mockResolvedValue([{ appId: "cli_other", name: "其它机器人" }]);
+  const own = vi.spyOn(channel(), "isOwnApp");
+  for (const value of [true, false]) {
+    const rule = { id: "r_own", ...input({ conditions: { field: "chat.hasOwnBot", op: "is", value } }) };
+    expect((await judge(app, rule, event())).match).toBe(false);
+  }
+  expect((await judge(app, { id: "r_own", ...input({ conditions: { field: "chat.hasOwnBot", op: "is", value: true } }) }, { ...event(), via: "bot" })).match).toBe(true);
+  expect(bots).not.toHaveBeenCalled();
+  expect(own).not.toHaveBeenCalled();
+});
+
 it("规则在模块关闭后仍认机器人送达事件，群列表命中旧主应用不再命中", async () => {
   const bots = vi.spyOn(channel(), "chatBots").mockResolvedValue([{ appId: "cli_project", name: "项目 A 助手" }]);
   const own = vi.spyOn(channel(), "isOwnApp");
