@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-16
 ---
 
+## 2026-12-16　模型为什么有时显示成一串数字或 `ep-…`？
+
+以前服务端、网页各有几份换算，后端探测给的名字只在内存里，重启或没探测过的进程就显示原始 ID。现在只有一处：
+
+- **服务端**：`src/kernel/agent/ai/model-names.ts` 的 `modelLabel(model, backend?)`、`backendLabel`、`modelOption`、`aiLine`；`modelDisplayName` 转调它。探测名写进 kv `model-names`，接入点名仍取模型缓存。
+- **接口**：`GET /api/ai/model-names` 返回 `names` 和 `backends`；运行的 `ai` 带 `modelLabel`、`backendLabel`，`/api/runs/ais`、编码评审行、任务板尝试、协作进度也带名字。同一模型经两种后端在筛选里分开。
+- **网页**：`web/src/modules/agent/lib/model-names.ts` 是唯一入口，`ai-policy.ts`、`probes.ts` 里的两份删掉；飞书 `/model` 卡片、命令行、通知和状态行一起改。
+- **守卫**：`test/structure/model-label-guard.test.ts` 扫网页、飞书、命令行和这些通知里直接插值的模型字段；有意显示 ID 的行写 `model-id-ok: 原因`。
+
 ## 2026-12-16　同一张上线单的几张卡为什么开出了两回跟进？
 
 刚开的那一回只有卡片标题、现状为空，判断模型看不出 0.57 秒后来的另一张卡是同一张上线单。现在判断归属时，每一回还带着开始时的那条信号、在盯的标识，以及和新信号共有的链接、长编号。宿主不按共有标识直接并，项目共用的编号也会共有，由模型分辨。判断记进决策记录（场景 `situation`，门槛默认 0.5）；“新的一次”把握不够时并进最像的那一回。
