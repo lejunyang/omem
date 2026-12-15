@@ -5,6 +5,7 @@ import Markdown from "../../../ui/Markdown.vue";
 import RichText from "../../../ui/RichText.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import { fmtTime } from "../../../store";
+import { backendLabel } from "../../agent/lib/model-names";
 import { accessText, lateText, placeLabel, remoteHref, type AttemptPlace } from "../lib/progress";
 
 /**
@@ -53,7 +54,7 @@ const BOARD = { running: "分头在做", review: "交齐了，等验收", summar
 const took = (ms: number) => (ms < 1000 ? "" : ms < 90_000 ? `${Math.round(ms / 1000)} 秒` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} 分钟` : `${(ms / 3_600_000).toFixed(1)} 小时`);
 const who = (t: Task) => {
   const a = t.attempts.at(-1);
-  return [t.agent && t.agent !== "assistant" ? t.agent : "临时助手", a?.modelLabel ?? a?.backend ?? "", a ? placeLabel(a) : ""].filter(Boolean).join(" · ");
+  return [t.agent && t.agent !== "assistant" ? t.agent : "临时助手", a?.modelLabel ?? backendLabel(a?.backend) ?? "", a ? placeLabel(a) : ""].filter(Boolean).join(" · ");
 };
 
 /** The span every track is drawn on: from the first part queued to the last one finished (or now). */
@@ -122,7 +123,7 @@ const DECISION = { accept: "接受", redo: "退回重做", block: "标为阻塞"
           <ol class="tries">
             <li v-for="(a, i) in t.attempts" :key="a.runId">
               <router-link :to="`/runs/${a.runId}`">第 {{ i + 1 }} 次</router-link>
-              <span class="muted small">{{ [a.modelLabel ?? a.backend, placeLabel(a), accessText(a), took(a.queuedMs) && `排队 ${took(a.queuedMs)}`, took(a.executionMs) && `执行 ${took(a.executionMs)}`, a.used ? `上下文 ${Math.round(a.used / 1000)}k` : "", a.mode && a.deadline && `期限 ${fmtTime(a.deadline)}`, ATTEMPT[a.status] ?? a.status].filter(Boolean).join(" · ") }}</span>
+              <span class="muted small">{{ [a.modelLabel ?? backendLabel(a.backend), placeLabel(a), accessText(a), took(a.queuedMs) && `排队 ${took(a.queuedMs)}`, took(a.executionMs) && `执行 ${took(a.executionMs)}`, a.used ? `上下文 ${Math.round(a.used / 1000)}k` : "", a.mode && a.deadline && `期限 ${fmtTime(a.deadline)}`, ATTEMPT[a.status] ?? a.status].filter(Boolean).join(" · ") }}</span>
               <span v-if="lateText(a)" class="late small">{{ lateText(a) }}</span>
               <a v-if="remoteHref(a)" :href="remoteHref(a)!" target="_blank" rel="noopener" class="small">对方的运行</a>
             </li>

@@ -8,6 +8,7 @@ import { createAsk, registerAskHandler } from "../../asks/asks.ts";
 import { memberThreadAi, setMemberAi, setMemberThreadAi } from "../accounts/member-ai.ts";
 import { backendAvailable } from "./availability.ts";
 import { userProbe } from "../../../loops/improve/probe.ts";
+import { aiLine, modelLabel } from "../ai/model-names.ts";
 import { actorScope, resolveRunProfile } from "../run/runner.ts";
 import { releaseThreadSession, threadActor } from "../session/sessions.ts";
 import { saveAgentSpec } from "../prompt/specs.ts";
@@ -40,7 +41,7 @@ function applyPick(app: App, thread: Thread, userId: string, pick: AiPick, mode:
     if (effort) pick = { ...pick, effort };
   }
   const effective = checkCommandPick(app, thread, userId, pick, mode === "save");
-  const named = [pick.profile, pick.model, pick.effort].filter(Boolean).join(" · ");
+  const named = aiLine(pick);
   // "/claude opus <question>" also keeps that AI for the later turns of this conversation: people expect
   // the AI they named to stay, not to fall back to the default on the next message. The turn itself
   // still carries the pick (turnAi), so it is queued apart from words for a turn already running.
@@ -87,8 +88,8 @@ export function applyAiSpec(app: App, thread: Thread, userId: string, spec: AiSp
     const names = userProbe(app, userId, profileId)?.modelNames ?? (profileId.includes("@") ? listedModelsOf(profileId.split("@")[1])?.endpoints : undefined);
 
     createAsk(app, { runId: null, userId, conversationId: thread.id, question: "有几个模型符合，请选择要用的模型。", allowText: false,
-      options: options.length <= 6 ? options.map(p => ({ label: names?.[p.model] ?? p.model }))
-        : [...options.slice(0, 5).map(p => ({ label: names?.[p.model] ?? p.model })), { label: "更多型号" }], context: { handler: "ai-command", answersCommand: true, picks: options, mode, rest: spec.rest, notes: spec.notes } });
+      options: options.length <= 6 ? options.map(p => ({ label: names?.[p.model] ?? modelLabel(p.model, p.profile) }))
+        : [...options.slice(0, 5).map(p => ({ label: names?.[p.model] ?? modelLabel(p.model, p.profile) })), { label: "更多型号" }], context: { handler: "ai-command", answersCommand: true, picks: options, mode, rest: spec.rest, notes: spec.notes } });
     return "请选择要用的模型。";
   }
   return applyPick(app, thread, userId, spec.ai!, mode, spec.rest, spec.notes);

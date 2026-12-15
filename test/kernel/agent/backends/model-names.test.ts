@@ -13,6 +13,8 @@ import { followAiLabel } from "../../../../src/loops/supervise/long-tasks.ts";
 import { runCommand } from "../../../../src/loops/chat/commands.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { createUser } from "../../../../src/core/users.ts";
+import { memoryQualityStats } from "../../../../src/context/memory/quality.ts";
+import { aiUsageText } from "../../../../src/kernel/agent/types.ts";
 import { openHome, testApp, testHome } from "../../../helpers.ts";
 
 const names = { "71110001": "GPT 6.2 Sol" };
@@ -73,6 +75,27 @@ describe("model names, one place", () => {
       const theirs = createThread(app, { userId: member.id, spaceId: "personal", channel: "web", key: "w-member" });
       expect(await runCommand(app, theirs, "/model", { userId: member.id, channel: "web", text: "", isGroup: false })).toContain("当前后端：Codex (CLI) · ");
     } finally { app.db.close(); }
+  });
+
+  it("names the backend and the model in a run's “使用 AI” line and in the memory statistics", () => {
+    const app = testApp();
+    try {
+      saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: Object.keys(names), efforts: [], modelNames: names });
+      const cli = allProfiles(app.config).find((p) => p.id === "codex-cli")!;
+      expect(aiUsageText({ ...cli, model: "71110001", effort: "high" })).toBe("使用 AI：Codex (CLI) · GPT 6.2 Sol · high");
+      run(app.db, "insert into memory_rejections(id,space_id,tool,kind,content,codes,run_id,agent_profile,model,effort,shadow,at) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+        "rej1", "personal", "remember", "fact", "示例内容", JSON.stringify(["empty"]), null, "codex-cli", "71110001", null, 0, new Date().toISOString());
+      expect(memoryQualityStats(app).map((s) => s.model)).toEqual(["Codex (CLI) · GPT 6.2 Sol"]);
+    } finally { app.db.close(); }
+  });
+
+  it("shows a review's AI on the work page by the backend's and the model's names the server gave", async () => {
+    const { reviewAi, checkRows } = (await import("../../../../web/src/modules/coding/lib/" + "reviews.ts")) as {
+      reviewAi: (r: unknown) => string; checkRows: (round: unknown, reviews: unknown[]) => { ai: string }[];
+    };
+    const review = { check_name: "reviewer", verdict: "approved", profile_id: "codex-cli", backendLabel: "Codex (CLI)", model: "71110001", modelLabel: "GPT 6.2 Sol", effort: "high", findings: [] };
+    expect(reviewAi(review)).toBe("Codex (CLI) · GPT 6.2 Sol · high");
+    expect(checkRows({ plan: { checks: ["reviewer"] }, stage: "done" }, [review]).map((r) => r.ai)).toEqual(["Codex (CLI) · GPT 6.2 Sol · high"]);
   });
 
   it("gives pages the whole table, and runs carry their model's and backend's names", async () => {
