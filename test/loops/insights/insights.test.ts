@@ -137,7 +137,8 @@ it("研究按事项可读空间隔离，权限撤销后不复用缓存，没有�
   expect(report(a).sections.some(s => s.id === "study")).toBe(false);
 });
 it("场景表精确覆盖 RunKind，新类型必须有场景", () => {
-  expect(Object.keys(sceneTable).sort()).toEqual([...runKinds, ...moduleList.flatMap(m => m.adopts?.runKinds ?? [])].sort());
+  // Every module run kind: the ones named after the module are not in `adopts`, only in its `runKinds`.
+  expect(Object.keys(sceneTable).sort()).toEqual([...new Set([...runKinds, ...moduleList.flatMap(m => [...(m.adopts?.runKinds ?? []), ...Object.keys(m.runKinds ?? {})])])].sort());
   expect(sceneOf({ kind: "agent", spec: "wiki-writer" })).toBe("文档与知识");
   expect(sceneOf({ kind: "agent", spec: "custom" })).toBe("排查");
   expect(sceneOf({ kind: "agent", via: "mention" })).toBe("提醒与跟进");
