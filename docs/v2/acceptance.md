@@ -1799,9 +1799,9 @@ pnpm run dev                # 打开 http://localhost:5173
 | 16d1 | 一个档案有 29 条专属经验、同目录另有共享经验；另两个档案/角色目录各有 30 条以上，运行做梦 | 只数 active、kind=experience、agent 属于该档案的记忆；任务“经验太多的目录”按条数从多到少列出，默认每晚最多 2 个，每个最多 12 个标题；召回多的标题在前，无召回时新的在前；`dream.consolidate.perNight=0` 后不交目录 | `test/context/memory/dream-consolidate.test.ts` |
 | 16d2 | 做梦成功后次晚再跑；目录从 30 条增至 38、39 条；另试停用、删除它提炼的技能 | 不重复交未增长的目录，38 条仍跳过，39 条重交；技能还在（包括被停用）时不重交，删除后可重交；无法归纳而跳过的目录也等待增长；失败或取消不记交接、不占当晚额度 | 定向测试覆盖；真实模型的归纳效果待验 |
 | 16d3 | 做梦读取有几百条经验的档案目录，并 `save_skill(agent=原档案)` | `recall` 的 `limit` / `offset` 可读完整目录且不越过空间权限；技能直接生效并挂原档案，留下一条来源是做梦、可撤回的改动记录，不进 K1 候选，运行摘要列出技能名和目录（写着“已经生效”），原经验不删改；`omem peer call <设备> config` 含两个新设置 | 真实 ACP + MCP 假 Agent 测试覆盖保存与挂载；真实模型的提炼效果待验 |
-| 16e | 某空间只有 3 条待复核的 Agent 记忆（或材料标注），等整点的复核；之后攒到 10 条，或在 设置 → 定时任务 点“立即运行” | 整点不起复核；攒到 10 条、距上次复核满 24 小时，或手动运行时起一次；运行事件里有“复用后台会话” | `test/kernel/agent/sessions/background-gates.test.ts`；热会话待常驻服务器上看 |
+| 16e | 某空间只有少量待复核的 Agent 记忆（或材料标注），等每小时复核；之后攒到 10 条、等满 24 小时，或在 设置 → 定时任务 点“立即运行” | 不足一批时继续等；攒到 10 条、距上次复核满 24 小时（从没复核过按最老记忆），或手动运行时起一次；运行事件里有“复用后台会话”；记忆复核、目录整理、做梦的定时运行保留来源，手动运行不带定时来源 | `test/kernel/agent/sessions/background-gates.test.ts`；`test/context/memory/module-memory-schedules.test.ts` 经过真实调度器和模块回调覆盖；热会话待常驻服务器上看 |
 | 16f | 订阅的群里隔几分钟有人发一句“好的”，过一会儿有人连发十几行 | 第一句排一次整理，排在 15 分钟后；之后的短句并进同一次、不提前；十几行进来后半分钟内开始，读的范围从第一句起；规则“优先采集”的群不等 | `test/kernel/agent/sessions/background-gates.test.ts` |
-| 16g | 一天没用 omem 后看凌晨的做梦；另一晚只多了两三条记忆 | 没新东西的那晚运行安静结束，不起 dreamer，存量轮查的位置不动；只多两三条的那晚也安静结束，记下攒到多少再整理；满 7 天或手动运行时照常整理 | `test/kernel/agent/sessions/background-gates.test.ts`、`test/loops/chat/proactive-material.test.ts` |
+| 16g | 一天没用 omem 后看凌晨的做梦；另一晚只多了两三条记忆 | 没新东西的那晚运行安静结束，不起 dreamer，存量轮查的位置不动；变化不足且未满 7 天时继续等，保留 `dream_at` 与存量游标；攒够记忆、满 7 天或手动运行时照常整理 | `test/kernel/agent/sessions/background-gates.test.ts`、`test/loops/chat/proactive-material.test.ts`；`test/context/memory/module-memory-schedules.test.ts` 经过真实调度器、模块回调和处理器覆盖门槛与状态（模型用桩） |
 | 16b | 记忆 → 不足：看“每晚整理”一行，点“立即整理一次” | 显示开关、下次时间、上次整理（链到运行）和存量整理写的经验记忆条数；关着且有不足时提示一次；整理报告里先处理了列出的几组存量经验（合并或撤回），第一次只看了最近 7 天 | 测试覆盖分组和时间窗；待在常驻服务器上手动跑一次 |
 
 ## 五、交办 Agent
@@ -6180,6 +6180,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 关着启动 | 在临时数据目录先生成简报和原型，再关掉设计模块启动。旧卡不能答，排队的原型与修复任务取消，工具、评审授权、接口和档案均不可用。重开后自定义档案恢复 | `test/kernel/module-off.test.ts`，包含独立进程、假 ACP、本地 CLI 和 MCP |
 | 独立开关 Mock | 关闭后浏览器站点和 Mock 的旧地址返回 404，权限规则一起撤下，拉取仍包含 Mock 集和版本，提议留在本机 | 同上、`test/kernel/peers/pull-complete.test.ts` |
 | 模块角色和定时任务 | 关闭后保留角色名、改过的文件和定时记录，停止触发。启动时取消该模块尚未到执行时间的任务，其他任务继续排队。重新启用只登记一次，不恢复已取消的任务 | `test/kernel/module-roles.test.ts`（测试模块） |
+| 档案复盘关闭、再开 | 同一数据目录全开、关闭重启、再开：复盘接口 404 后恢复，当前助手自定义说明和挂载技能保留；用量为空、最近复盘时间保留且不读反馈；冲突合并 409，无冲突合并成功；夜间提议过期和个人技能提问继续、复盘停止；worker 重启取消已排队的复盘及角色合并 | `test/context/profiles/module-profiles-off.test.ts`，生产模块清单、真实 HTTP/提示词入口和独立 worker 子进程；反馈用测试处理器。点名 profiles、private-jobs、context-module-integration 和 modules 回归共 5 文件 31 用例通过，类型检查通过 |
 | 网页 | 开启时设计导航、推进工作里的设置卡、非个人空间设置、账号页配对和数据页统计都可见。关闭后五处消失，直达设计页回到首页，其他内容照常可用 | `test/kernel/identity/web-caps.test.ts`、`test/kernel/modules.test.ts`，演示数据在 1440 和 390 宽度各查开关两种状态 |
 | 模块权限和接口 | 假模块默认启用，权限目录列出它，成员授权生效，公开接口跳过登录；`GET /api/modules` 需登录且成员可读。关闭后权限目录和规则都撤掉，对成员和主人均返回 false，授权行保留，重新启动接口返回 404；再打开全部恢复 | `test/kernel/module-routes.test.ts` |
 | 关闭模块后保存权限 | 关闭假模块后，含其权限的既有全局角色仍能改名保存；成员能力接口读取覆盖、整份提交和回读均成功。将全局权限写入空间覆盖或空间角色、提交未知权限时仍被拒绝；关闭时授权为 false，重新打开后恢复 | `test/kernel/module-routes.test.ts`，真实角色保存和成员能力 HTTP 入口 |

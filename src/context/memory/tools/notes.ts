@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import { refs } from "../../../kernel/tools/refs.ts";
 import { writeSpace, canRead, inScope, space } from "../../../kernel/tools/scope.ts";
 import { logRejection, formatProblems, similarMemories, checkMemory, markReviewed } from "../quality.ts";
@@ -15,6 +15,7 @@ import { one, run } from "../../../core/db.ts";
 import { refreshAnchors } from "../../sources/links/cite-anchors.ts";
 
 export function registerMemoryTools() {
+  const def = moduleDef("memory");
   def({
     name: "remember",
     description:
@@ -127,37 +128,6 @@ export function registerMemoryTools() {
       const m = supersede(ctx.app, a.memory_id, { content: a.content, asks: a.asks, sourceRefs: a.source_refs, validFrom: a.valid_from, createdBy: ctx.actor, reason: a.reason, ...provenance(ctx) });
       if (folder !== undefined && folder !== m.folder) moveMemories(ctx.app, m.spaceId, [m.id], folder, ctx.actor === "user" ? "user" : "agent");
       return `已更正：${a.memory_id} → ${m.id}`;
-    },
-  });
-
-  def({
-    name: "review_notes",
-    description: "复核 Agent 的材料标注：keep 保留（可在 note 改好标注），reject 撤回，unsure 留给本人；每条给出依据和理由。",
-    write: true,
-    schema: z.object({ verdicts: z.array(z.object({ note_id: z.number().int(), verdict: z.enum(["keep", "reject", "unsure"]), reason: z.string(), note: z.string().optional() })) }),
-    handler: (ctx, a) => {
-      if (ctx.role !== "note-reviewer") throw new HttpError(403, "只有 note-reviewer 能交标注复核结果");
-      const reviewer = provenance(ctx);
-      const userId = beneficiaryFor(ctx);
-      const by = [reviewer.agentProfile, reviewer.model].filter(Boolean).join(" · ") || "agent";
-      return a.verdicts.map((v) => {
-        try {
-          const n = one<{ by: string; status: string; space_id: string; source_id: string }>(ctx.app.db,
-            "select n.by, n.status, s.space_id, n.source_id from source_notes n join sources s on s.id = n.source_id where n.id = ? and s.deleted_at is null", v.note_id);
-          if (!n || !can(ctx.app, userId, "sources.edit", { kind: "source", id: n.source_id }))
-            return `${v.note_id} 不存在或不可用，跳过`;
-          inScope(ctx, n.space_id, "材料标注", "sources.edit");
-          if (n.by === "owner" || n.status !== "pending") return `${v.note_id} 本人标的或已不是待复核状态，跳过`;
-          run(ctx.app.db, `update source_notes set status = ?, reviewed_at = ?, reviewed_by = ?, review_note = ?,
-          note = case when ? then ? else note end where id = ?`,
-            v.verdict === "keep" ? "reviewed" : v.verdict === "reject" ? "rejected" : "pending", now(), by, v.reason,
-            v.verdict === "keep" && v.note !== undefined ? 1 : 0, v.note ?? "", v.note_id);
-          ctx.app.emit({ type: "changed", entity: "source", id: n.source_id, spaceId: n.space_id });
-          return `${v.note_id} ${v.verdict}`;
-        } catch (e) {
-          return `${v.note_id} 跳过：${(e as Error).message}`;
-        }
-      }).join("\n");
     },
   });
 
@@ -320,3 +290,38 @@ const folderOp = z.object({
   description: z.string().optional().describe("create/describe：一句话说明这里放哪一类记忆"),
   memory_ids: z.array(z.string()).optional().describe("move：要移动的记忆 id"),
 });
+
+export function registerNoteReviewTool() {
+  coreDef({
+    name: "review_notes",
+    description: "复核 Agent 的材料标注：keep 保留（可在 note 改好标注），reject 撤回，unsure 留给本人；每条给出依据和理由。",
+    write: true,
+    schema: z.object({ verdicts: z.array(z.object({ note_id: z.number().int(), verdict: z.enum(["keep", "reject", "unsure"]), reason: z.string(), note: z.string().optional() })) }),
+    handler: (ctx, a) => {
+      if (ctx.role !== "note-reviewer") throw new HttpError(403, "只有 note-reviewer 能交标注复核结果");
+      const reviewer = provenance(ctx);
+      const userId = beneficiaryFor(ctx);
+      const by = [reviewer.agentProfile, reviewer.model].filter(Boolean).join(" · ") || "agent";
+      return a.verdicts.map((v) => {
+        try {
+          const n = one<{ by: string; status: string; space_id: string; source_id: string }>(ctx.app.db,
+            "select n.by, n.status, s.space_id, n.source_id from source_notes n join sources s on s.id = n.source_id where n.id = ? and s.deleted_at is null", v.note_id);
+          if (!n || !can(ctx.app, userId, "sources.edit", { kind: "source", id: n.source_id }))
+            return `${v.note_id} 不存在或不可用，跳过`;
+          inScope(ctx, n.space_id, "材料标注", "sources.edit");
+          if (n.by === "owner" || n.status !== "pending") return `${v.note_id} 本人标的或已不是待复核状态，跳过`;
+          run(ctx.app.db, `update source_notes set status = ?, reviewed_at = ?, reviewed_by = ?, review_note = ?,
+          note = case when ? then ? else note end where id = ?`,
+            v.verdict === "keep" ? "reviewed" : v.verdict === "reject" ? "rejected" : "pending", now(), by, v.reason,
+            v.verdict === "keep" && v.note !== undefined ? 1 : 0, v.note ?? "", v.note_id);
+          ctx.app.emit({ type: "changed", entity: "source", id: n.source_id, spaceId: n.space_id });
+          return `${v.note_id} ${v.verdict}`;
+        } catch (e) {
+          return `${v.note_id} 跳过：${(e as Error).message}`;
+        }
+      }).join("\n");
+    },
+  });
+}
+
+registerMemoryTools();
