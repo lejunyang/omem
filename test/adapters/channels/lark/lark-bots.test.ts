@@ -31,7 +31,10 @@ function fakeClient(name: string, openId: string, sent: Sent[], chats: Set<strin
     "im.message.reply": async ({ path, data }: any) => {
       delivery?.attempts?.push({ path, data });
       if (delivery?.fail && !data.content.includes("思考气泡暂不可用")) throw new Error("Client network socket disconnected before secure TLS connection was established");
-      return post(path.message_id, data);
+      const result = post(path.message_id, data);
+      if (data.reply_in_thread && path.message_id.startsWith("om_mode_"))
+        Object.assign(result.data, { chat_id: "oc_team", thread_id: "omt_" + path.message_id });
+      return result;
     },
     "im.message.patch": async ({ data }: any) => {
       if (delivery?.fail && !data.content.includes("结果暂未送达")) throw new Error("Client network socket disconnected before secure TLS connection was established");
@@ -218,6 +221,19 @@ describe("several Feishu bots, the same abilities, each its own profile", async 
       await send(main, event({ id: "om_mode_ask", sender: "ou_owner", text: "@_user_1 核对项目 C", mentions: at }));
       const answer = delivery.attempts.find((a) => a.path.message_id === "om_mode_ask");
       expect(answer?.data.reply_in_thread).toBe(true);
+      const conversation = (externalId: string) => one<{ id: string }>(app.db,
+        "select id from conversations where external_id = ? and channel = 'lark' and status = 'active'", externalId)?.id;
+      const first = conversation("oc_team#omt_om_mode_ask");
+      expect(first).toBeTruthy();
+      expect(first).not.toBe(conversation("oc_team"));
+      await send(main, event({ id: "om_mode_second", sender: "ou_owner", text: "@_user_1 核对另一个项目", mentions: at }));
+      const second = conversation("oc_team#omt_om_mode_second");
+      expect(second).toBeTruthy();
+      expect(second).not.toBe(first);
+      const follow = event({ id: "om_follow", sender: "ou_owner", text: "@_user_1 接着查项目 C", mentions: at });
+      Object.assign(follow.message, { thread_id: "omt_om_mode_ask", root_id: "om_mode_ask" });
+      await send(main, follow);
+      expect(one(app.db, "select conversation_id from messages where json_extract(meta, '$.externalId') = ?", "om_follow")).toMatchObject({ conversation_id: first });
       await send(main, event({ id: "om_mode_back", sender: "ou_owner", text: "@_user_1 /mode 平铺", mentions: at }));
       await send(main, event({ id: "om_mode_flat", sender: "ou_owner", text: "@_user_1 核对项目 D", mentions: at }));
       expect(delivery.attempts.find((a) => a.path.message_id === "om_mode_flat")?.data.reply_in_thread).toBe(false);
@@ -225,5 +241,5 @@ describe("several Feishu bots, the same abilities, each its own profile", async 
       app.config.agents.progress.thinking = previous;
       setLarkBotClient("main", fakeClient("小助手", "ou_main", mainSent, mainChats), "ou_main", "小助手");
     }
-  });
+  }, 60_000);
 });

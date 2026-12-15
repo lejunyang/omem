@@ -9,7 +9,7 @@ import { chatSpace } from "../lark-personal.ts";
 import * as lark from "@larksuiteoapi/node-sdk";
 import { scheduleIngest } from "../../../../kernel/agent/jobs.ts";
 import { isFollowOptOut, retryChannelReply } from "../../../../kernel/agent/session/inbox.ts";
-import { chatSettings } from "../../../../kernel/agent/session/threads.ts";
+import { chatSettings, findThread } from "../../../../kernel/agent/session/threads.ts";
 import { addRunEvent, getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { one, run } from "../../../../core/db.ts";
@@ -31,7 +31,7 @@ import { handleCardAction } from "./lark-actions.ts";
 import { larkBotInfo, larkOwnerOpenId, onLarkSent, openLarkTopic, postedByOmem, reactLark, sendLark, setLarkBotClient, unreactLark } from "../messages/lark-send.ts";
 import {
   bindAnswerer, botChannel, botRoster, chatContext, contextLines, keepsRecords, larkUser, learnPeerIds, personSpoke, registerRelay, relayMentions, renderBotMentions,
-  rosterNote, topicIsolated, topicKeepsToItself, type BotRef,
+  answerTopic, bindTopicRoot, rosterNote, topicIsolated, topicKeepsToItself, type BotRef,
 } from "./lark-bots.ts";
 import { chatRecordSpace, readChatHistory } from "./lark-bot-history.ts";
 import { larkAppSecret } from "../lark-setup.ts";
@@ -153,7 +153,10 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   onLarkSent((sent) => {
     recordLarkSent(app, sent);
     if (sent.topicRoot) noteTopicRoot(app, sent.topicRoot.root, sent);
-    if (sent.topicRoot && sent.chatId) releaseTopicRoot(app, sent.chatId, sent.topicRoot.root, sent);
+    if (sent.topicRoot && sent.chatId) {
+      bindTopicRoot(app, botChannel(sent.bot), sent.chatId, sent.topicRoot.root, sent.topicRoot.topicId);
+      releaseTopicRoot(app, sent.chatId, sent.topicRoot.root, sent);
+    }
   });
   // Shared by all bots; each follows the conversation or card it belongs to.
   if (!extra) {
@@ -205,16 +208,16 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   };
 
   /** What was said just before an @mention, in the same topic when there is one. */
-  const groupContext = async (m: Inbound) => {
+  const groupContext = async (m: Inbound, topic = m.topicId) => {
     // A topic whose start nobody here saw (the bot joined later, the owner is not in the chat): the
     // bot reads the topic itself first, so the question it was asked has what it is about.
     if (m.topicId && !topicIsolated(app, m.chatId, m.topicId)) await fillTopic(m).catch(() => {});
     const sourceId = lastCapture.get(m.messageId);
     lastCapture.delete(m.messageId);
     // Captured by the main bot (or the owner's lark-cli), not by this one.
-    if (!sourceId) return chatContext(app, m.chatId, m.topicId, channel);
+    if (!sourceId) return chatContext(app, m.chatId, topic, channel);
     const lines = sourceText(app, sourceId).split("\n").filter(Boolean).filter((l) => !l.endsWith(`(${m.messageId})`)); // not the mention itself
-    return contextLines(lines, m.topicId, topicKeepsToItself(app, m.chatId, m.topicId, channel)).join("\n");
+    return contextLines(lines, topic, topicKeepsToItself(app, m.chatId, topic, channel)).join("\n");
   };
   /** Read the topic's messages once when only the mention itself is on record. */
   const filledTopics = new Set<string>();
@@ -476,21 +479,28 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       if (ref === "main" && !m.fromApp) askerId = m.senderId;
     }
     if (m.chatType === "p2p" && userId === OWNER) kv(app, key("lark_owner_chat"), m.chatId);
-    // A mention or its follow-up attachment extends the window for more attachments.
-    if (m.chatType === "group" && asksBot && !asker) recentAsks.set(askKey(m), Date.now());
     const text = spoken(m, !!supervisorThreadId);
+    const recent = m.followsAsk ? recentAsks.get(askKey(m)) : undefined;
+    const anchor = recent?.root ?? m.messageId;
+    let topicId = m.topicId;
+    if (m.chatType === "group" && !supervisorThreadId && !topicId && !text.trimStart().startsWith("/")) {
+      topicId = answerTopic(app, channel, m.chatId, anchor);
+      if (topicId && recent?.conversation) topicId = findThread(app, recent.conversation)?.settings.lastTopicId ?? topicId;
+    }
+    const request = { at: Date.now(), root: topicId ? anchor : undefined, conversation: recent?.conversation };
+    if (m.chatType === "group" && asksBot && !asker) recentAsks.set(askKey(m), request);
     const context = [
       approved ? `本人看过门卫拦下的这条请求，同意让 ${m.senderName} 这次使用你：照常处理，结果回在群里。` : "",
-      ...(m.chatType === "group" ? [rosterNote(app, ref), watchPurpose(app, m.chatId), await groupContext(m)] : []),
+      ...(m.chatType === "group" ? [rosterNote(app, ref), watchPurpose(app, m.chatId), await groupContext(m, topicId)] : []),
     ].filter(Boolean).join("\n\n");
     if (!text.trim()) return;
     const spaceId = m.chatType === "group" ? groupSpace(m.chatId) : userId === OWNER ? cfg.defaultSpace : undefined;
-    bindAnswerer(app, ref, { channel, chatId: m.chatId, topicId: m.topicId, isGroup: m.chatType === "group", spaceId, userId });
+    bindAnswerer(app, ref, { channel, chatId: m.chatId, topicId, isGroup: m.chatType === "group", spaceId, userId });
     let presentation: ReturnType<typeof startReplyProgress> | undefined;
     let runId: string | null = null;
     let answered = false;
     let delivered = false;
-    let replyMessageId = m.messageId;
+    let replyMessageId = topicId ? anchor : m.messageId;
     // /mode 话题: an answer to a message in the chat itself opens a topic from it (a command's receipt stays in the chat).
     let replyInThread = !!m.topicId || (!text.trimStart().startsWith("/") && chatSettings(app, channel, m.chatId).reply === "topic");
     try {
@@ -500,7 +510,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           channel,
           conversationId: supervisorThreadId,
           chatId: m.chatId,
-          topicId: m.topicId,
+          topicId,
           isGroup: m.chatType === "group",
           text,
           asker,
@@ -535,6 +545,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
               if (card) { setTurnCard(app, runId, null); setTurnCard(app, id, card); }
             }
             runId = id;
+            if (request.root) request.conversation = getRun(app, id).input.conversationId as string | undefined;
             // settings → 思考气泡: by default only the owner's own message gets one.
             presentation = startReplyProgress(app, { chatId: m.chatId, messageId: replyMessageId, inThread: replyInThread }, id, { bubble: getRun(app, id).kind !== "front" && showThinking(app, userId === OWNER && !asker && !m.fromApp) });
           },
@@ -603,7 +614,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   };
 
   /** When each person last asked the bot in a chat (or topic): their attachments right after go with it. */
-  const recentAsks = new Map<string, number>();
+  const recentAsks = new Map<string, { at: number; root?: string; conversation?: string }>();
   const askKey = (m: Inbound) => `${m.chatId}|${m.topicId ?? ""}|${m.senderId}`;
 
   const chatNames = new Map<string, string>();
@@ -648,6 +659,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           .map((x) => [x.key!, { name: x.name ?? "", isBot: !!botOpenId && x.id?.open_id === botOpenId }]),
       ),
     };
+    if (m.topicId && m.rootId) bindTopicRoot(app, channel, m.chatId, m.rootId, m.topicId);
     const keeps = m.chatType === "p2p" || (await keepsRecords(ref, m.chatId));
     if ((["image", "file"].includes(msg.message_type) || (m.chatType === "group" && ["media", "audio"].includes(msg.message_type))) && (m.chatType === "group" ? keeps : who(m)))
       saveResource(msg, m).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
@@ -667,7 +679,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // Feishu sends an image or file as a message of its own (it cannot carry an @): in a private chat it
     // is part of the conversation; in a group, when its sender asked the bot here moments ago, of that request.
     const attachment = msg.message_type === "image" || msg.message_type === "file";
-    if (attachment && m.chatType === "group" && who(m) && (recentAsks.get(askKey(m)) ?? 0) > Date.now() - FOLLOW_ASK_MS) m.followsAsk = true;
+    if (attachment && m.chatType === "group" && who(m) && (recentAsks.get(askKey(m))?.at ?? 0) > Date.now() - FOLLOW_ASK_MS) m.followsAsk = true;
     if (!attachment || (m.chatType === "p2p" ? !!who(m) : m.followsAsk)) {
       // What a reply points at ("看下这个问题" under someone's report): the owner's replies as before, and
       // anyone's that ask the bot (a member or a colleague @-ing it). It is a message of this same chat.

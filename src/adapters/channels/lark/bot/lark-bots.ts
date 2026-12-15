@@ -2,7 +2,7 @@ import type { App } from "../../../../core/app.ts";
 import { currentBot } from "../bot-context.ts";
 import { registerChannel } from "../../../../kernel/channels/registry.ts";
 import { larkChannelInstance } from "../channel/instance.ts";
-import { one, run } from "../../../../core/db.ts";
+import { one, run, withinTx } from "../../../../core/db.ts";
 import { OWNER, resolveIdentity, userName } from "../../../../core/users.ts";
 import { findAgentSpec } from "../../../../kernel/agent/prompt/specs.ts";
 import { chatContextOf, chatSettings, resolveThread, updateThread, type ThreadAddress } from "../../../../kernel/agent/session/threads.ts";
@@ -193,6 +193,29 @@ export function bindAnswerer(app: App, bot: BotRef, addr: ThreadAddress) {
   const spec = agent === "assistant" ? undefined : agent;
   const { thread } = resolveThread(app, addr);
   if (thread.settings.spec !== spec) updateThread(app, thread.id, { settings: { ...thread.settings, spec } });
+}
+
+/** In a group that opens a topic for each answer, the root arrives before Feishu assigns a thread_id.
+ * Give it a separate conversation immediately so another question cannot enter its front desk. */
+export function answerTopic(app: App, channel: string, chatId: string, root: string) {
+  const settings = chatSettings(app, channel, chatId);
+  return settings.reply === "topic" && chatContextOf(settings) !== "chat" ? root : undefined;
+}
+
+/** Both the first delivery receipt and the next inbound reply can supply the real topic id. */
+export function bindTopicRoot(app: App, channel: string, chatId: string, root: string, topic: string) {
+  if (!root || !topic || root === topic) return;
+  const key = chatId + "#" + topic;
+  const pending = one<{ id: string }>(app.db,
+    "select id from conversations where channel = ? and external_id = ? and status = 'active'", channel, chatId + "#" + root);
+  if (!pending) return;
+  withinTx(app.db, () => {
+    const bound = run(app.db, `update conversations set external_id = ?
+      where id = ? and external_id = ? and status = 'active'
+        and not exists (select 1 from conversations where channel = ? and external_id = ? and status = 'active')`,
+      key, pending.id, chatId + "#" + root, channel, key);
+    if (bound.changes) updateThread(app, pending.id, { settings: { lastTopicId: topic } });
+  });
 }
 
 /** The conversation of this topic was set to keep to itself (`isolatedTopic`, commands.ts). */
