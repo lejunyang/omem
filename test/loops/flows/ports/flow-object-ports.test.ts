@@ -1,6 +1,6 @@
-import { appFor, owner, stage, setup, yaml } from "../flow-fixture.ts";
+import { appFor, done, owner, stage, setup, yaml } from "../flow-fixture.ts";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import { all } from "../../../../src/core/db.ts";
+import { all, run } from "../../../../src/core/db.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { getRun, __testHandlers } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
@@ -9,7 +9,7 @@ import { setDisabledModules } from "../../../../src/kernel/modules/switch.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
 import { decideDesign, getDesign } from "../../../../src/loops/designs/store.ts";
 import { saveFlow } from "../../../../src/loops/flows/definitions.ts";
-import { startFlow } from "../../../../src/loops/flows/engine.ts";
+import { ownerAction, reportStage, startFlow } from "../../../../src/loops/flows/engine.ts";
 import { advanceNow } from "../../../../src/loops/flows/engine/advance.ts";
 import { getStage, stageLog } from "../../../../src/loops/flows/store.ts";
 import { flowObjects, objectKind } from "../../../../src/loops/flows/objects.ts";
@@ -47,6 +47,58 @@ describe("流程对象经扩展点登记", () => {
     expect(s("a")).toMatchObject({ state: "blocked", waitingOn: "owner" });
     expect(s("a").note).toContain("方案功能不可用");
     expect(all(app.db, "select id from designs")).toEqual([]);
+  });
+
+  it("跟着方案的阶段在方案关掉后：运行排着时不动，运行结束后 blocked 写明方案功能不可用，再开方案后本人重开接着写同一份", async () => {
+    const { app, item, s } = await setup([stage("a", { by: { object: "design" } }), stage("b", { by: "owner" })]);
+    const runId = s("a").control.runId!;
+    const designId = getRun(app, runId).input.designId as string;
+    expect(s("a")).toMatchObject({ state: "doing", by: `design:${designId}`, note: `跟随方案：${item.title}` });
+    setDisabledModules(["designs"]);
+    await advanceNow(app, item.id, "测试");
+    expect(s("a")).toMatchObject({ state: "doing", by: `design:${designId}` });
+    run(app.db, "update runs set status='failed',error='方案功能不可用',finished_at=? where id=?", new Date().toISOString(), runId);
+    await advanceNow(app, item.id, "运行 failed");
+    expect(s("a")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "方案功能不可用", by: `design:${designId}` });
+    expect(s("b").state).toBe("pending");
+    // Back on, it stays with the owner until they pick it up.
+    setDisabledModules([]);
+    await advanceNow(app, item.id, "测试");
+    expect(s("a")).toMatchObject({ state: "blocked", note: "方案功能不可用" });
+    await ownerAction(app, item.id, "a", "reopen", "方案功能开了，接着写", "owner");
+    expect(s("a").state).toBe("doing");
+    expect(getRun(app, s("a").control.runId!)).toMatchObject({ kind: "flow-stage", status: "queued", input: { designId } });
+    expect(all(app.db, "select id from designs")).toEqual([{ id: designId }]);
+  });
+
+  it("跟着方案的阶段已问本人做完没有时关掉方案：卡片留着，阶段不改，本人确认照常", async () => {
+    const { app, item, s } = await setup([stage("a", { by: { object: "design" }, done: "confirm" })]);
+    const runId = s("a").control.runId!;
+    const designId = getRun(app, runId).input.designId as string;
+    await reportStage(app, item.id, "a", { state: "done", note: "方案已交，等本人确认", evidence: [`design:${designId}`] }, { actor: "tech-designer", runId, userId: item.userId! });
+    run(app.db, "update runs set status='done',finished_at=? where id=?", new Date().toISOString(), runId);
+    const askId = s("a").askId!;
+    expect(s("a")).toMatchObject({ state: "doing", control: { question: "done" } });
+    setDisabledModules(["designs"]);
+    await advanceNow(app, item.id, "测试");
+    expect(s("a")).toMatchObject({ state: "doing", askId, control: { question: "done" } });
+    await ownerAction(app, item.id, "a", "confirm", "", "owner");
+    expect(s("a").state).toBe("done");
+  });
+
+  it("做完要看方案的阶段在方案关掉后：运行交了结果结束，blocked 写明方案功能不可用，本人点做完照常往下走；开着时照旧等方案", async () => {
+    const { app, item, s } = await setup([stage("a", { done: { object: "design", status: "approved" } }), stage("b", { by: "owner" })]);
+    const runId = s("a").control.runId!;
+    await done(app, item.id, "a");
+    run(app.db, "update runs set status='done',finished_at=? where id=?", new Date().toISOString(), runId);
+    await advanceNow(app, item.id, "运行 done");
+    expect(s("a")).toMatchObject({ state: "doing", control: { reported: true } });
+    setDisabledModules(["designs"]);
+    await advanceNow(app, item.id, "测试");
+    expect(s("a")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "方案功能不可用" });
+    await ownerAction(app, item.id, "a", "done", "方案在别处定了", "owner");
+    expect(s("a").state).toBe("done");
+    expect(s("b").state).toBe("doing");
   });
 
   it("同一种对象登记两次只出现一次", () => {

@@ -311,6 +311,8 @@ it("五个一起关走真实重启：入口都撤下，排队的运行取消并�
   await startFlow(app, written.id, "design-flow", { actor: "owner", userId: "owner" });
   const writeRun = getStage(app, written.id, "write").control.runId!;
   expect(getRun(app, writeRun)).toMatchObject({ status: "queued" });
+  const madeDesign = String(getRun(app, writeRun).input.designId);
+  expect(getStage(app, written.id, "write")).toMatchObject({ state: "doing", by: `design:${madeDesign}` });
   // What the queue holds of each module.
   const queue = (module: Id, kind: string, input: Record<string, unknown> = {}, notBefore?: string) =>
     [createRun(app, { kind: kind as "code", spaceId: "personal", userId: "owner", title: "模块关闭前排上的", input, notBefore }).id, module] as const;
@@ -423,6 +425,8 @@ it("五个一起关走真实重启：入口都撤下，排队的运行取消并�
     // The stage that started writing a design before the restart follows the design it made: nothing more is run for it.
     await advance(app, written.id);
     expect(all(app.db, "select id from runs where kind in ('design','flow-stage') and status='queued' and json_extract(input,'$.itemId')=?", written.id)).toEqual([]);
+    // Its run over and no module to give it the design, it waits for the owner, as a stage that cannot start does.
+    expect(getStage(app, written.id, "write")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "方案功能不可用", by: `design:${madeDesign}` });
     // Flows: the stages that need neither module go on; a trials or design stage stops as unavailable.
     saveFlow(app, flow("owner-then-design", [{ id: "check", name: "核对", by: "owner" }, { id: "write", name: "写方案", by: { object: "design" } }]), "user");
     saveFlow(app, flow("owner-then-trials", [{ id: "check", name: "核对", by: "owner" }, { id: "try", name: "试验", by: { object: "trials" } }]), "user");
@@ -466,6 +470,14 @@ it("五个一起关走真实重启：入口都撤下，排队的运行取消并�
     expect(getAsk(app, card.id).status).toBe("cancelled");
     for (const [id, module] of cancelled) expect(getRun(app, id)).toMatchObject({ status: "cancelled", error: `模块 ${module} 已关闭` });
     expect(triggerSchedule(app, "learn")).toBe(true);
+    // The design stage stays with the owner until they pick it up: redone, it writes the design it made again.
+    await advance(app, written.id);
+    expect(getStage(app, written.id, "write")).toMatchObject({ state: "blocked", note: "方案功能不可用" });
+    await ownerAction(app, written.id, "write", "reopen", "方案功能开了，接着写", "owner");
+    const rewrite = getStage(app, written.id, "write");
+    expect(rewrite.state).toBe("doing");
+    expect(getRun(app, rewrite.control.runId!)).toMatchObject({ kind: "flow-stage", status: "queued", input: { designId: madeDesign } });
+    expect(all(app.db, "select id from designs where item_id=?", written.id)).toEqual([{ id: madeDesign }]);
   } finally { await server.close(); app.db.close(); }
   const { receipts } = await generatePrompt("session-first");
   expect(receiptBytes(receipts).equals(fixture("session-first"))).toBe(true);
