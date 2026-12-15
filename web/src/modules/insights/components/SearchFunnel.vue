@@ -14,9 +14,10 @@ import Skeleton from "../../../ui/Skeleton.vue";
  * and data definitions how many exist, were returned by a search while answering, were opened and were
  * cited (`GET /api/insights/search-funnel`); those written over 14 days ago and never returned, each page
  * or memory with its 问法 a click away; and for the owner the searches after which nothing was opened,
- * with the tasks they belonged to (`GET /api/insights/search-misses`).
+ * with the tasks they belonged to (`GET /api/insights/search-misses`). `kind`: the section's own filter
+ * (页面 / 记忆 / 口径条目): only that kind is drawn and listed.
  */
-const props = defineProps<{ from: string; to: string; space?: string; owner: boolean }>();
+const props = defineProps<{ from: string; to: string; space?: string; owner: boolean; kind?: string }>();
 
 type Kind = "page" | "memory" | "definition";
 type Counts = { total: number; found: number; opened: number; cited: number; neverFound: number };
@@ -59,7 +60,8 @@ watch(() => [props.from, props.to, props.space, props.owner], load, { immediate:
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
 const STAGES: [keyof Counts, string][] = [["total", "现有"], ["found", "被搜到"], ["opened", "被打开"], ["cited", "被引用"]];
 /** One ranking per kind: the four steps, each with its share of what exists. */
-const charts = computed(() => KINDS.flatMap(([kind, label]) => {
+const kinds = computed(() => KINDS.filter(([kind]) => !props.kind || props.kind === "all" || props.kind === kind));
+const charts = computed(() => kinds.value.flatMap(([kind, label]) => {
   const c = funnel.value?.byKind[kind];
   if (!c?.total) return [];
   return [{ kind, title: label, labels: STAGES.map(([, s]) => s), series: [{ name: label, values: STAGES.map(([k]) => c[k]) }],
@@ -77,11 +79,13 @@ const observed = computed(() => {
 const anyKnowledge = computed(() => charts.value.length > 0);
 
 // ---- written over 14 days ago, never returned by a search
-const never = computed(() => KINDS.map(([kind, label]) => ({ kind, label, n: funnel.value?.byKind[kind].neverFound ?? 0 })).filter((k) => k.n));
+const never = computed(() => kinds.value.map(([kind, label]) => ({ kind, label, n: funnel.value?.byKind[kind].neverFound ?? 0 })).filter((k) => k.n));
 const neverTotal = computed(() => never.value.reduce((n, k) => n + k.n, 0));
 const neverOpen = ref(false);
 const neverKind = ref<Kind | "">("");
-const neverRows = computed(() => (funnel.value?.neverFound ?? []).filter((r) => !neverKind.value || r.kind === neverKind.value));
+const neverRows = computed(() => (funnel.value?.neverFound ?? []).filter((r) => kinds.value.some(([k]) => k === r.kind) && (!neverKind.value || r.kind === neverKind.value)));
+watch(() => props.kind, () => { neverKind.value = ""; });
+const listedNever = computed(() => (funnel.value?.neverFound ?? []).filter((r) => kinds.value.some(([k]) => k === r.kind)).length);
 function pageLink(ref: string) {
   const t = askTargetOf(ref);
   return t?.kind === "page" ? `/wiki/${encodeURIComponent(t.space)}/${t.slug.split("/").map(encodeURIComponent).join("/")}` : null;
@@ -167,7 +171,7 @@ const summary = computed(() => misses.value?.summary);
                 <button v-if="r.kind !== 'definition'" type="button" class="btn ghost sm" @click="addAsks(r)">补问法</button>
               </li>
             </ul>
-            <p v-if="funnel.neverFound.length < neverTotal" class="muted small">只列出写得最早的 {{ funnel.neverFound.length }} 个。</p>
+            <p v-if="listedNever < neverTotal" class="muted small">只列出写得最早的 {{ listedNever }} 个。</p>
           </div>
         </template>
       </div>
