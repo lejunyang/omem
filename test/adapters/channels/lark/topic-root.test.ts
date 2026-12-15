@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from "vitest";
-import { createThread, getThread, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { answerTopic, bindTopicRoot } from "../../../../src/adapters/channels/lark/bot/lark-bots.ts";
+import { createThread, getThread, resolveThread, setChatSettings, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { releaseTopicRoot } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { onLarkSent, sendLark, setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "../../../helpers.ts";
@@ -28,5 +29,25 @@ it("a main-stream conversation stops replying to a message that became another c
     // A conversation opening a topic under its own request (a coding progress card) keeps it: its answer belongs there.
     releaseTopicRoot(app, "oc_group", "om_request", { conversationId: coding.id, runId: null });
     expect(getThread(app, coding.id).settings.lastMessageId).toBe("om_request");
+  } finally { app.db.close(); }
+});
+
+it("隔离开话题前的两个问题，收到话题 ID 后仍接回各自的会话", () => {
+  const app = testApp();
+  try {
+    const at = { channel: "lark", chatId: "oc_group", isGroup: true, userId: "owner" };
+    const topic = (root: string) => answerTopic(app, at.channel, at.chatId, root);
+    setChatSettings(app, at.channel, at.chatId, { reply: "topic", context: "isolated" });
+    const first = resolveThread(app, { ...at, topicId: topic("om_a") }).thread;
+    const second = resolveThread(app, { ...at, topicId: topic("om_b") }).thread;
+    expect(first.id).not.toBe(second.id);
+    bindTopicRoot(app, at.channel, at.chatId, "om_a", "omt_a");
+    bindTopicRoot(app, at.channel, at.chatId, "om_b", "omt_b");
+    expect(resolveThread(app, { ...at, topicId: "omt_a" }).thread.id).toBe(first.id);
+    expect(getThread(app, second.id).settings.lastTopicId).toBe("omt_b");
+    setChatSettings(app, at.channel, at.chatId, { context: "chat" });
+    expect(topic("om_c")).toBeUndefined();
+    setChatSettings(app, at.channel, at.chatId, { context: "topic", reply: "flat" });
+    expect(topic("om_d")).toBeUndefined();
   } finally { app.db.close(); }
 });
