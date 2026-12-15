@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { listRuns } from "../../kernel/agent/run/runs.ts";
+import { listRuns, shownRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
 import { listNotifications } from "../../kernel/asks/notify.ts";
@@ -31,7 +31,7 @@ export function registerHomeRoutes(server: FastifyInstance, app: App) {
       decisions: items.filter((i) => i.kind === "decision"),
       dueSoon: items.filter((i) => (i.dueAt || i.remindAt) && new Date(i.dueAt ?? i.remindAt!).getTime() < Date.now() + 3 * 86400_000),
       waiting: items.filter((i) => i.kind === "waiting" || i.status === "waiting"),
-      runs: listRuns(app, { limit: 8, visibleTo: runAudience(app, userId) }),
+      runs: listRuns(app, { limit: 8, visibleTo: runAudience(app, userId) }).map(shownRun),
       study: extensions("studySummary")[0]?.(app, userId) ?? { total: 0, due: 0, reviewedToday: 0 },
       notifications: listNotifications(app, who(req), 8),
       recentSources: all(app.db, `select id, space_id spaceId, kind, uri, title, updated_at updatedAt from sources where deleted_at is null and kind not in ('code', 'conversation') and ${within.sql} order by updated_at desc limit 8`, ...within.params),
