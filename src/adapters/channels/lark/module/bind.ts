@@ -80,7 +80,10 @@ export async function startLark({ app, background }: { app: App; background: boo
   await import("../messages/lark-mentions.ts");
   (await import("../docs/lark-docs.ts")).migrateMissingDocReaders(app);
   // A backup-only instance (kernel/base/node-mode.ts) keeps no channels.
-  if (!background || backupOnly(app)) return stop;
+  if (!background || backupOnly(app)) {
+    app.events.emit(LARK_BOT_SETTLED);
+    return stop;
+  }
   const every = (ms: number, tick: () => void) => { const t = setInterval(tick, ms); t.unref(); timers.push(t); };
   // The owner's commands in one-to-one chats (lark.commands; nothing happens while it is off).
   every(60_000, () => {
@@ -139,6 +142,6 @@ export async function startLark({ app, background }: { app: App; background: boo
       const { startLarkBots } = await import("../bot/lark-bots.ts");
       void startLarkBots(app);
     }
-  }
+  } else app.events.emit(LARK_BOT_SETTLED);
   return stop;
 }

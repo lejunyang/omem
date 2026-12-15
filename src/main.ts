@@ -120,7 +120,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     const r = (await import("./context/wiki/questions.ts")).retireQuestionAsks(app);
     if (r.asks || r.questions) console.log(`[omem] Wiki 未决问题不再发卡片问本人：关掉 ${r.asks} 张还开着的问题卡片，${r.questions} 个问题留在页面的未决问题清单里${r.restored ? `（其中 ${r.restored} 个从卡片补回）` : ""}`);
   };
-  if (opts.background === false || !app.config.lark.enabled || !moduleEnabled("lark")) await retireWikiForms();
+  if (opts.background === false || backupOnly(app) || !moduleEnabled("lark")) await retireWikiForms();
   // The lark module says when its bot's start succeeded or failed (adapters/channels/lark/module/bound.ts LARK_BOT_SETTLED).
   else app.events.once("lark-bot-settled", () => void retireWikiForms().catch((e) => console.warn("[omem] 关掉旧的 Wiki 问题卡片失败：", e.message)));
   await sweepWorktreeSpaces(app);
