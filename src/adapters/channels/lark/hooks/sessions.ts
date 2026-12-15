@@ -18,6 +18,7 @@ extend("lark", "guestPolicy", {
   takeAsk: (app, senderId, messageId) => takeSituationGuestAsk(app, senderId, messageId),
   answersGroupAsk: (app, userId) => answersHumanGroupAsk(app, userId),
   ownerInChat: (app, chatId) => ownerInChatKnown(app, chatId),
+  fullAccess: (app) => app.config.lark.guests.fullAccess,
 });
 
 extend("lark", "knowledgeReads", { channel: "lark", readsSince });

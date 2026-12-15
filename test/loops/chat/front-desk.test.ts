@@ -7,6 +7,7 @@ import { FRONT_AFTER_MS, receive, registerThreadSender } from "../../../src/kern
 import { ask } from "../../../src/kernel/agent/jobs.ts";
 import { mayStayQuiet } from "../../../src/loops/chat/quiet.ts";
 import { addRunEvent, cancelRun, createRun, runUser, getRun, listRuns, runEvents, setRunOutput, trackAbort, updateQueuedRun, waitForAnswerRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { takeSteering } from "../../../src/loops/chat/steer.ts";
 import { releaseAll, sinceLastTurn } from "../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, conversationMessages, createThread, getThread, setChatSettings } from "../../../src/kernel/agent/session/threads.ts";
@@ -15,6 +16,7 @@ import { answerFromChannel } from "../../../src/kernel/channels/common.ts";
 import { setupLarkBot } from "../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
+import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { setCotSdk } from "../../../src/adapters/channels/lark/cards/lark-cot.ts";
 import { setLarkBotClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { run } from "../../../src/core/db.ts";
@@ -758,5 +760,28 @@ describe("front desk during a live ask", async () => {
       expect(bubbles).not.toContain("om_front");
       expect(getRun(app, working.id).status).toBe("running");
     } finally { release("lark"); await bot.settled(); setCotSdk(null); setLarkBotClient("main", null); }
+  });
+
+  it.each([false, true])("applies guest execution access to a front turn (module disabled: %s)", async disabled => {
+    const key = `guest-front-${disabled}`;
+    const work = await held(key);
+    const config = app.config.lark.guests;
+    const runRole = vi.spyOn(runner, "runRole");
+    try {
+      app.config.lark.guests = { ...config, fullAccess: true };
+      syncModules({ modules: { disabled: disabled ? ["lark"] : [] } });
+      const front = await receive(app, { userId: "owner", ...channel(key), text: "项目 A 的退款进展怎样？", asker: "小王", askerId: "ou_guest" });
+      const done = await waitForRun(app, front.runId!);
+      expect(done).toMatchObject({ kind: "front", status: "done", output: { answer: FRONT_ANSWER } });
+      const request = runRole.mock.calls.find(([, input]) => input.runId === done.id)?.[1];
+      expect(request?.guestTurn).toBe(true);
+      expect(request?.fullAccess).toBe(!disabled);
+    } finally {
+      syncModules({});
+      app.config.lark.guests = config;
+      runRole.mockRestore();
+      work.unlock();
+      await waitForRun(app, work.id);
+    }
   });
 });
