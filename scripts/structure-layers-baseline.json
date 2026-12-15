@@ -106,7 +106,6 @@
     "kernel:identity>loops:chat": 1,
     "kernel:identity>loops:flows": 1,
     "kernel:identity>loops:mocks": 1,
-    "kernel:modules>adapters:channels/lark": 1,
     "kernel:modules>adapters:remote": 1,
     "kernel:modules>adapters:web-search": 1,
     "kernel:modules>app:app": 1,
