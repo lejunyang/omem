@@ -1,13 +1,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { askCard, registerLarkAsks } from "../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { askRenderers } from "../../../../../src/adapters/channels/lark/cards/renderers/index.ts";
+import { registerBotReplies } from "../../../../../src/adapters/channels/lark/bot/replies.ts";
 import { larkChannelInstance } from "../../../../../src/adapters/channels/lark/channel/instance.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { addMessage, createThread } from "../../../../../src/kernel/agent/session/threads.ts";
-import { addAskSink, askText, createAsk, getAsk, LARK_SUGGESTION_FALLBACK_MS, releaseAsk, settleAsks, showSuggestions } from "../../../../../src/kernel/asks/asks.ts";
+import { addAskSink, askText, createAsk, getAsk, LARK_SUGGESTION_FALLBACK_MS, releaseAsk, settleAsks, showSuggestions, uiLink } from "../../../../../src/kernel/asks/asks.ts";
 import type { ChannelInstance, ChatAddress } from "../../../../../src/kernel/channels/contract.ts";
 import { registerChannel } from "../../../../../src/kernel/channels/registry.ts";
-import { registerThreadSender } from "../../../../../src/kernel/agent/session/inbox.ts";
+import { deliverToThread, registerThreadSender } from "../../../../../src/kernel/agent/session/inbox.ts";
 import { registerPluginChannel } from "../../../../../src/kernel/modules/plugins/catalog/channels.ts";
 import type { LoadedPlugin } from "../../../../../src/kernel/modules/plugins/registry.ts";
 import { all, run } from "../../../../../src/core/db.ts";
@@ -189,6 +190,18 @@ describe("按渠道实例退化提问", () => {
     expect(JSON.parse(messages[0].meta)).toMatchObject({ ask: ask.id });
   });
 
+  it("飞书网页应用开启时，其他渠道的表单仍使用普通网页链接", async () => {
+    app.config.webUrl = "https://omem.example.test";
+    Object.assign(app.config.lark, { appId: "cli_test", webApp: true });
+    const inst = instance("example-text");
+    undo.push(registerChannel(app, larkChannelInstance(app, "main")), registerChannel(app, inst));
+    const thread = createThread(app, { userId: "owner", channel: inst.id, key: "example-room", spaceId: "personal" });
+    const ask = createAsk(app, { userId: "owner", runId: null, conversationId: thread.id, question: "选哪种？",
+      ui: { fields: [{ type: "text", id: "choice", label: "方案", required: false }] }, context: { held: true } });
+    await releaseAsk(app, ask.id);
+    expect(inst.send).toHaveBeenCalledWith(expect.anything(), expect.stringContaining(`在网页上填写：https://omem.example.test/#/ui/${ask.id}\n`), expect.anything());
+  });
+
   it("实例 asks 接住时发卡，拒绝展示时退成文本", async () => {
     const inst = instance("example-cards");
     const show = vi.fn(async () => true);
@@ -234,5 +247,57 @@ describe("按渠道实例退化提问", () => {
     expect(send).not.toHaveBeenCalled();
     expect(all(app.db, "select id from messages where conversation_id = ?", ask.conversationId)).toEqual([]);
     expect(all(app.db, "select id from notifications")).toEqual([]);
+  });
+});
+
+describe("飞书的网页文字回退", () => {
+  it("提问在线程发送，展示失败时改发主人私聊", async () => {
+    const app = testApp();
+    app.config.webUrl = "https://omem.example.test";
+    Object.assign(app.config.lark, { appId: "cli_test", webApp: true, ownerOpenId: "ou_owner" });
+    const inst = larkChannelInstance(app, "main");
+    const unregister = registerChannel(app, inst);
+    const post = vi.fn(async (req: { data: { receive_id: string; content: string } }) => {
+      if (req.data.receive_id === "oc_gone") throw new Error("230002 chat not found");
+      return { code: 0, data: { message_id: "om_card" } };
+    });
+    const client = { im: { message: { create: post } } };
+    setLarkClient(client);
+    registerBotReplies(app, "main", client, "lark", app.config.lark);
+    try {
+      const thread = (key: string) => createThread(app, { userId: "owner", channel: "lark", key, spaceId: "personal" });
+      const original = thread("oc_project");
+      const ask = createAsk(app, { userId: "owner", runId: null, conversationId: original.id, question: "选哪种？",
+        ui: { fields: [{ type: "text", id: "choice", label: "方案", required: false }] }, context: { held: true } });
+      expect(await deliverToThread(app, original.id, askText(ask, app), { ask: ask.id })).toBe(true);
+      const view = "view1";
+      const gone = thread("oc_gone");
+      const display = `[在网页上查看](${uiLink(app, view)})`;
+      expect(await deliverToThread(app, gone.id, display, { view })).toBe(true);
+      expect(post.mock.calls.map(([r]) => r.data.receive_id)).toEqual(["oc_project", "oc_gone", "ou_owner"]);
+      expect(post.mock.calls[2][0].data.content).toContain("改发在这里");
+      const links = post.mock.calls.map(([r]) => r.data.content.replaceAll(ask.id, "ask1").match(/https:\/\/applink[^"\\\s)]+/)?.[0]);
+      expect(links).toMatchInlineSnapshot(`
+        [
+          "https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fask1",
+          "https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fview1",
+          "https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fview1",
+        ]
+      `);
+      expect(all<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id=?", gone.id))
+        .toMatchObject([{ text: "[在网页上查看](https://omem.example.test/#/ui/view1)", meta: expect.stringContaining('"fallback":"owner-chat"') }]);
+
+      inst.workLink = undefined;
+      post.mockClear();
+      expect(await deliverToThread(app, original.id, askText(ask, app), { ask: ask.id })).toBe(true);
+      expect(await deliverToThread(app, gone.id, display, { view })).toBe(true);
+      expect(post.mock.calls[0][0].data.content).toContain(`在网页上填写：https://omem.example.test/#/ui/${ask.id}`);
+      expect(post.mock.calls[2][0].data.content).toContain("[在网页上查看](https://omem.example.test/#/ui/view1)");
+    } finally {
+      unregister();
+      registerThreadSender("lark", async () => {})();
+      setLarkClient(null);
+      app.db.close();
+    }
   });
 });

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { countsAsUnread, listNotifications, markPushed, markQuiet, notify, setNotificationCard } from "../../../../src/kernel/asks/notify.ts";
 import { backfillPushed, markCardRead, syncNotificationReads } from "../../../../src/kernel/asks/notify-read.ts";
 import { recordInteraction } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { run } from "../../../../src/core/db.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
@@ -64,9 +66,10 @@ describe("web notifications follow Feishu", () => {
 
   it("read state of the cards comes in one batch, not a request per notification", async () => {
     const app = testApp();
+    app.config.lark.enabled = true;
+    const unregister = registerChannel(app, larkChannelInstance(app, "main"));
     const calls: string[][] = [];
     try {
-      app.config.lark.enabled = true;
       setLarkCliForTests(async (args: string[]) => {
         calls.push(args);
         return { data: { items: [{ message_id: "om_1", is_read: true }, { message_id: "om_2", is_read: false }] } };
@@ -83,6 +86,7 @@ describe("web notifications follow Feishu", () => {
       expect(calls).toHaveLength(1);
       expect(calls[0].join(" ")).toContain("+messages-read-status");
     } finally {
+      unregister();
       setLarkCliForTests(null);
       app.db.close();
     }

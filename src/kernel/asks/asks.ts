@@ -296,27 +296,14 @@ async function show(app: App, ask: Ask) {
   }
 }
 
-/**
- * Where a person opens one question or view on the web (absolute when the web address is set). With
- * the Feishu web app on (`lark.webApp`), an AppLink that opens `/lark/` in Feishu's sidebar, signed in.
- */
+/** Where a person opens one question or view on the web (absolute when the web address is set). */
 export function uiLink(app: App, id: string) {
-  const link = webLink(app, `#/ui/${encodeURIComponent(id)}`);
-  return /^https?:/.test(link) ? larkAppLink(app, `/lark/#/ui/${encodeURIComponent(id)}`) ?? link : link;
-}
-
-/** An AppLink to a page of the `/lark/` entry, or null when the web app is not set up. */
-export function larkAppLink(app: App, path: string) {
-  const base = app.config.webUrl?.trim().replace(/\/+$/, "");
-  const appId = app.config.lark.appId;
-  if (!app.config.lark.webApp || !appId || !base) return null;
-  return `https://applink.feishu.cn/client/web_app/open?appId=${encodeURIComponent(appId)}&mode=sidebar&lk_target_url=${encodeURIComponent(`${base}${path}`)}`;
+  return webLink(app, `#/ui/${encodeURIComponent(id)}`);
 }
 
 /** What a question shows besides its text, as text; a host card with its own `body` only restates the question in its view. */
 const shownView = (ask: Ask) => (ask.ui?.view?.length && ask.ui.body === undefined ? `\n${viewText(ask.ui.view)}\n` : "");
 
-/** An ask as plain text, for chats without buttons; `app` adds the link to its form. */
 /** A question as a notification: what it asks and its choices, answered on its page (`#/ui/<id>`), not by replying. */
 export function askNotice(ask: Ask) {
   const head = ask.kind === "approval" ? "需要你批准：" : ask.kind === "question" ? "需要你回答：" : "";
@@ -325,6 +312,7 @@ export function askNotice(ask: Ask) {
   return `${head}${ask.question}${shownView(ask)}\n${opts.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n${how}`.replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/** An ask as plain text, for chats without buttons; `app` adds the website link to its form. */
 export function askText(ask: Ask, app?: App) {
   if (ask.ui?.fields?.length) {
     const view = shownView(ask);
@@ -369,7 +357,7 @@ async function deliverViews(app: App, runId: string) {
     }
     if (drawn) continue;
     const { deliverToThread } = await import("../agent/session/inbox.ts");
-    const text = `${v.title ? `**${v.title}**\n\n` : ""}${viewText(JSON.parse(v.components))}\n\n[在网页上查看](${uiLink(app, v.id)})`;
+    const text = `${shown.title ? `**${shown.title}**\n\n` : ""}${viewText(shown.components)}\n\n[在网页上查看](${uiLink(app, shown.id)})`;
     await deliverToThread(app, v.conversation_id!, text, { view: v.id }).catch((e: Error) => console.warn(`[omem] 展示块 ${v.id} 发送失败：${e.message}`));
   }
 }

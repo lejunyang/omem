@@ -6,15 +6,18 @@ import { ownerAlreadyHandled, ownerReactions, quietHandledNotification } from ".
 import { syncNotificationReads } from "../../../../src/kernel/asks/notify-read.ts";
 import { markPushed, notify } from "../../../../src/kernel/asks/notify.ts";
 import { ownerReadsOf } from "../../../../src/kernel/asks/channel-points.ts";
+import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { extensions } from "../../../../src/kernel/modules/extension-points.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import * as cli from "../../../../src/adapters/channels/lark/lark-cli.ts";
+import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
 import { testApp } from "../../../helpers.ts";
 
 let app: ReturnType<typeof testApp>;
 let clock = Date.UTC(2030, 3, 3, 2);
 let calls: string[][];
+let unregister: (() => void) | undefined;
 beforeEach(() => {
   clock += 2 * 3600_000;
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -24,6 +27,8 @@ beforeEach(() => {
   cli.setLarkCliForTests(async args => { calls.push(args); throw new Error("未连接"); });
 });
 afterEach(() => {
+  unregister?.();
+  unregister = undefined;
   vi.restoreAllMocks();
   vi.useRealTimers();
   cli.setLarkCliForTests(null);
@@ -119,6 +124,7 @@ describe("notification owner reads extension", () => {
 
   it("syncs event reactions, quoted replies and read cards through the reader", async () => {
     app.config.lark.enabled = true;
+    unregister = registerChannel(app, larkChannelInstance(app, "main"));
     const reacted = card("om_reacted"), replied = card("om_replied"), read = card("om_read"), unknown = card("om_unknown");
     reaction("om_reacted");
     const thread = createThread(app, { spaceId: "personal", channel: "lark", userId: "owner" });
@@ -134,12 +140,13 @@ describe("notification owner reads extension", () => {
     expect(readAt(unknown.id)).toBeNull();
   });
 
-  it("retains the lark.enabled guard for read synchronization", async () => {
-    app.config.lark.enabled = false;
+  it.each([false, true])("leaves unread cards alone with no running bot (enabled=%s)", async enabled => {
+    app.config.lark.enabled = enabled;
     const n = card("om_unread");
     const ids = vi.spyOn(ownerReadsOf("lark"), "readIds");
     expect(await syncNotificationReads(app)).toBe(0);
     expect(ids).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
     expect(readAt(n.id)).toBeNull();
   });
 
@@ -156,8 +163,10 @@ describe("notification owner reads extension", () => {
     expect(readAt(n.id)).toBeNull();
     expect(await ownerReactions(app, "om_trigger")).toBeNull();
     expect(await ownerReadsOf("lark").readIds(app, ["om_trigger"])).toEqual(new Set());
+    const ids = vi.spyOn(ownerReadsOf("lark"), "readIds");
     const pushed = card("om_trigger");
     expect(await syncNotificationReads(app)).toBe(0);
+    expect(ids).not.toHaveBeenCalled();
     expect(readAt(pushed.id)).toBeNull();
     expect(calls).toEqual([]);
     app.config.modules.disabled = [];
