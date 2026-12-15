@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, post } from "../../../api";
 import { followAdapterJob, jobElapsed, lastLine, type AdapterJob } from "../lib/adapter-job";
 import { confirmDialog } from "../../../lib/dialog";
-import { detectProbe, modelName, probes, reportsModels } from "../lib/probes";
+import { detectProbe, probes, reportsModels } from "../lib/probes";
+import { modelLabel } from "../lib/model-names";
 import { networkBlock } from "../lib/network-status";
 import { aiPolicy, effectiveGroups } from "../lib/ai-policy";
 import { loadFor, loadHint, loadText, softSpent, type QuotaView } from "../lib/quota-load";
@@ -154,7 +155,7 @@ const groups = computed(() => effectiveGroups(aiPolicy.data?.groups, props.confi
 const memberOf = computed(() => groups.value.flatMap((g) => g.items.flatMap((it, i) => (ids.value.includes(it.profile) ? [{ group: g.name, id: g.id, n: i + 1, model: it.model, effort: it.effort, note: it.note }] : []))));
 const memberLine = (m: (typeof memberOf.value)[number]) => [
   `${m.group} · 第 ${m.n} 个`,
-  [m.model && modelName(probe.value, m.model), m.effort].filter(Boolean).join(" · "),
+  [m.model && modelLabel(m.model, primary.value.id), m.effort].filter(Boolean).join(" · "),
 ].filter(Boolean).join("：");
 
 // ---- command words: `/别名 模型 强度` switches a conversation to it (src/kernel/agent/prompt/ai-spec.ts)
@@ -301,7 +302,7 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
     <button type="button" class="be-head" :aria-expanded="open" @click="open = !open">
       <Icon name="right" :size="14" class="chev" />
       <span class="be-name"><strong>{{ name }}</strong><span class="muted small">（{{ kinds }}）</span></span>
-      <span class="be-meta small muted mono">{{ [primary.model && modelName(probe, primary.model), primary.effort].filter(Boolean).join(" · ") || "后端默认模型" }}</span>
+      <span class="be-meta small muted mono">{{ [primary.model && modelLabel(primary.model, primary.id), primary.effort].filter(Boolean).join(" · ") || "后端默认模型" }}</span>
       <span class="be-tags">
         <span v-if="off" class="badge danger" :title="off.until ? `${when2(off.until)} 恢复` : '到恢复为止'">已停用</span>
         <span v-if="running" class="badge">在用 {{ running }}</span>
@@ -344,7 +345,7 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
         <h4>默认模型</h4>
         <div v-if="models.length" class="row wrap small">
           <span class="muted lbl">模型</span>
-          <button v-for="m in models" :key="m" type="button" class="chip" :class="{ on: primary.model === m }" @click="setDefault('model', m)">{{ modelName(probe, m) }}</button>
+          <button v-for="m in models" :key="m" type="button" class="chip" :class="{ on: primary.model === m }" @click="setDefault('model', m)">{{ modelLabel(m, primary.id) }}</button>
         </div>
         <div v-if="efforts.length" class="row wrap small">
           <span class="muted lbl">强度</span>
@@ -420,7 +421,7 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
         <h4>用量</h4>
         <div v-if="now.length" class="lines small">
           <template v-for="n in now" :key="n.model">
-            <span class="mono">{{ n.model ? modelName(probe, n.model) : "默认模型" }}</span>
+            <span class="mono">{{ n.model ? modelLabel(n.model, primary.id) : "默认模型" }}</span>
             <span>正在用 {{ n.used }}<template v-if="n.waiting">，等 {{ n.waiting }}</template><span v-if="recent(n.model)" class="muted">（近 7 天完成 {{ recent(n.model)!.done }}、失败 {{ recent(n.model)!.failed }}）</span></span>
           </template>
         </div>
@@ -445,14 +446,14 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
             </span>
             <button class="btn ghost sm" :disabled="reading" @click="readQuota">{{ reading ? "读取中…" : "现在读取" }}</button>
           </div>
-          <QuotaLoad :quota="quota" :model-name="(m) => modelName(probe, m)" />
+          <QuotaLoad :quota="quota" :model-name="(m) => modelLabel(m, primary.id)" />
           <p v-if="quota.avoid" class="small warn-text">排到最后：{{ quota.avoid }}</p>
           <label class="row small"><span>任一窗口用到</span><input v-model="avoidAbove" class="input sm num" type="number" inputmode="numeric" min="50" max="100" :placeholder="String(capacity.quotaAvoidAbove ?? 90)" aria-label="任一窗口用到多少以上时排到最后" /><span>% 以上时排到最后</span></label>
           <label class="row small"><span>周额度每天剩不到</span><input v-model="perDayBelow" class="input sm num" type="number" inputmode="decimal" min="0" max="100" step="0.5" :placeholder="String(capacity.quotaPerDayBelow ?? 0)" aria-label="周额度每天剩不到多少时排到最后" /><span>% 时排到最后</span></label>
           <p class="small muted">留空用并行设置里的默认值。排到最后时后台任务先用别的后端，你自己的对话和点名用它的任务不受影响。</p>
         </template>
         <div v-for="q in spent" :key="q.source" class="row wrap small">
-          <span class="danger-text">{{ q.model ? `${modelName(probe, q.model)} ` : "" }}额度用完，{{ when2(q.until) }} 恢复</span><span class="spacer" />
+          <span class="danger-text">{{ q.model ? `${modelLabel(q.model, primary.id)} ` : "" }}额度用完，{{ when2(q.until) }} 恢复</span><span class="spacer" />
           <button class="btn ghost sm" @click="useAgain(q.source)">现在恢复使用</button>
         </div>
         <div class="row wrap">

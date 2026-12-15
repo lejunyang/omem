@@ -5,7 +5,8 @@ import { state, toast } from "../../../store";
 import { setSettingsSections, settingsSections } from "../../../lib/caps";
 import { saveRefusal, type SettingsSections } from "./settings-access";
 import { network } from "../../agent/lib/network-status";
-import { detectProbe, modelName, probes as shared, reportsModels, seedProbe, type Probe } from "../../agent/lib/probes";
+import { detectProbe, probes as shared, reportsModels, seedProbe, type Probe } from "../../agent/lib/probes";
+import { modelLabel } from "../../agent/lib/model-names";
 
 /**
  * What the settings tabs share (views/Settings.vue provides it, each tab in views/settings/ injects it):
@@ -116,8 +117,7 @@ export function useBackends(profiles: Ref<Profile[]>) {
   function modelOptionsFor(profileId: string | undefined, key: "model" | "effort", current?: string, model?: string) {
     const offered = (key === "model" ? probes.value[profileId ?? ""]?.data?.models : effortsOf(profileId, model ?? profiles.value.find((x) => x.id === profileId)?.model)) ?? [];
     const list = current && !offered.includes(current) ? [current, ...offered] : offered;
-    const probe = probes.value[profileId ?? ""]?.data;
-    return [{ value: "", label: "跟随默认" }, ...list.map((v) => ({ value: v, label: key === "model" ? modelName(probe, v) : v }))];
+    return [{ value: "", label: "跟随默认" }, ...list.map((v) => ({ value: v, label: key === "model" ? modelLabel(v, profileId) : v }))];
   }
   /** Backends that can report their models and effort levels. */
   const probeable = (p: Profile) => reportsModels(p.transport);
