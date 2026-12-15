@@ -480,6 +480,11 @@ export function addMessage(app: App, conversationId: string, role: "user" | "ass
   return id;
 }
 
+/** The first message of a conversation: for a round of 持续跟进, the signal it began with. */
+export function firstMessage(app: App, conversationId: string) {
+  return one<{ text: string }>(app.db, "select text from messages where conversation_id = ? order by created_at limit 1", conversationId)?.text ?? null;
+}
+
 export function conversationMessages(app: App, conversationId: string, limit = 200) {
   return all<{ id: string; role: string; text: string; run_id: string | null; meta: string; created_at: string }>(
     app.db,

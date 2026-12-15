@@ -5784,6 +5784,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 没覆盖 | 交 `covered=no`，小林收到背景、链路、状态和要定的那一点，回复一句话后简报 `decided`、会话收到他的决定；同一会话同一标题再交一份，旧简报 `replaced`、旧卡片失效 | test/loops/uidesign/uidesign-briefs.test.ts |
 | 参数不全 | `choice` 只给一个选项被拒，说清要两到四种做法（`yes` 缺 `answer`、`no` 缺 `decide` 同样拒，没有单测） | test/loops/uidesign/uidesign-briefs.test.ts |
 | 接口按空间 | `GET /api/uidesign/briefs` 只列看的人能读的空间；指定读不到的空间 403，读不到的那一份 404 | test/loops/uidesign/uidesign-briefs.test.ts |
+| 同一张上线单不重复开 | 一条持续跟进已有一回在跟某张上线单，Bits 又来一张同一单的卡（标题不同，比如“待交互 · 确认开始发布原子”） | 新卡并进原来那一回，不另开；设置 → Agent → 决策 的报告里“持续跟进归属”多一条记录；另一张上线单的卡仍开新的一回 | `test/loops/situations/situation-watch.test.ts`；真实上线待验 |
 | 改上限 | 本人对助手说“上线这条持续跟进同时进行的上限改成 5，每一回先盯一天” | 助手调用 `save_situation(max_active=5, window_minutes=1440, owner_requested=true)`，回复里有“同时进行上限：3 回 → 5 回；每一回窗口：240 分钟 → 1440 分钟”；规则页“上限”三格显示 5 / 12 / 1440。助手自己提议改回默认时（`max_active=null`）先发确认卡，卡上写“5 回 → 3 回”，点“应用改动”后才变 | `test/loops/situations/situations-chat.test.ts` |
 | 为成员做的同意 | 持续跟进存 `knobs.forMember`（或 `save_situation` 的 `for_member`）后小林私聊收到一张同意卡；同意前每一轮仍为本人做，提示词写“还没同意”；改人或取消时旧卡收回 | test/loops/uidesign/uidesign-briefs.test.ts |
 | 草稿确认发给成员 | 回复档“先给我看”、为小林做：`lark_send` 的草稿卡发到小林私聊、只有他能点发送，点了以后机器人发到群里；没换人时照旧发给本人 | test/loops/uidesign/uidesign-briefs.test.ts |
