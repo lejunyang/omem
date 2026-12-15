@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { metricProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { canWrite, personalSpaceId } from "../../core/users.ts";
 import { hostAccount, spaceJobUser } from "../../kernel/identity/space-jobs.ts";
@@ -613,9 +614,10 @@ function hostDrop(app: App, m: Metric, why: string) {
  * upgrade clears what piled up.
  */
 export async function sweepMetricProposals(app: App, opts: { at?: number; judge?: number } = {}) {
+  const out = { dropped: [] as string[], kept: 0 };
+  if (!moduleEnabled("metrics")) return out;
   const at = opts.at ?? Date.now();
   let room = opts.judge ?? 8;
-  const out = { dropped: [] as string[], kept: 0 };
   for (const m of all<Row>(app.db, "select * from metrics where status = 'proposed' and defined_by = 'agent' order by created_at limit 200").map(toMetric)) {
     if (m.schedule === "none" && !m.planRef) { hostDrop(app, m, "没有定期取数的来源，是只量一次的数或一件事的进度计数"); out.dropped.push(m.id); continue; }
     const wait = m.schedule === "none" ? PRELAUNCH_DAYS : EMPTY_DAYS;
@@ -736,6 +738,7 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
 
 const collecting = new WeakMap<App, Promise<string[]>>();
 export function collectDue(app: App, at = Date.now()): Promise<string[]> {
+  if (!moduleEnabled("metrics")) return Promise.resolve([]);
   const pending = collecting.get(app);
   if (pending) return pending;
   const work = collectScheduled(app, at).finally(() => collecting.delete(app));

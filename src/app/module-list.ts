@@ -4,6 +4,7 @@
 import type { ModuleManifest } from "../kernel/modules/manifest.ts";
 import { announceModules } from "../kernel/modules/sync.ts";
 import { memoryModule } from "../context/memory/module.ts";
+import { metricsModule } from "../context/metrics/module.ts";
 import { learnModule } from "../loops/learn/module.ts";
 import { insightsModule } from "../loops/insights/module.ts";
 import { improveModule } from "../loops/improve/module.ts";
@@ -16,7 +17,7 @@ import { larkModule } from "../adapters/channels/lark/module.ts";
 import { telegramModule } from "../adapters/channels/telegram/module.ts";
 import { onebotModule } from "../adapters/channels/onebot/module.ts";
 
-export const moduleList: readonly ModuleManifest[] = [memoryModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, larkModule, telegramModule, onebotModule];
+export const moduleList: readonly ModuleManifest[] = [memoryModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, larkModule, telegramModule, onebotModule, metricsModule];
 
 // Whichever loads first, this list or the host: the host takes the list from here once both are loaded.
 announceModules(moduleList);
