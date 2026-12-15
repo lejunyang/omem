@@ -2,12 +2,12 @@ import { localStamp } from "../../core/util.ts";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Command } from "commander";
-import { App } from "../../core/app.ts";
-import { ensurePersonalSpace } from "../../core/spaces.ts";
+import type { App } from "../../core/app.ts";
 import { listMemories, retract } from "../../context/memory/store.ts";
 import { checkMemory, memoryQualityStats, recentRejections } from "../../context/memory/quality.ts";
 import { omemHome } from "../../core/config.ts";
 import { aiLine, modelLabel } from "../../kernel/agent/ai/model-names.ts";
+import { openCliApp } from "./open.ts";
 
 /**
  * Memory maintenance. The same write-time checks the tools apply (src/context/memory/quality.ts)
@@ -80,7 +80,5 @@ memoriesCommand
 function openApp() {
   const dir = (memoriesCommand.opts().home as string | undefined) ?? omemHome();
   if (!existsSync(resolve(dir))) throw new Error(`数据目录不存在：${dir}`);
-  const app = App.open(dir);
-  ensurePersonalSpace(app);
-  return app;
+  return openCliApp(dir);
 }

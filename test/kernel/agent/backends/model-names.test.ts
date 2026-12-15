@@ -114,21 +114,40 @@ describe("model names, one place", () => {
     } finally { await server.close(); }
   });
 
-  it("shows an older version's probed names on the first command after an upgrade, before the service ever started", () => {
-    // An older data directory: the probe kept its names under `probe:<backend>`, there is no `model-names` yet.
+  /** An older data directory: the probe kept its names under `probe:<backend>`, there is no `model-names` yet. */
+  function olderHome(fill?: (app: ReturnType<typeof openHome>) => void) {
     const home = testHome({ agents: { default: "numeric", profiles: [{ id: "numeric", transport: "acp", command: process.execPath, args: [], model: "71110001" }] } });
     const old = openHome(home);
     run(old.db, "insert into kv(key, value) values(?, ?)", "probe:numeric", JSON.stringify({ at: "", agent: "示例后端", models: ["71110001"], efforts: [], modelNames: names }));
     run(old.db, "delete from kv where key = 'model-names'");
+    fill?.(old);
     old.db.close();
+    return home;
+  }
+  const cli = (home: string, args: string[]) =>
+    spawnSync(process.execPath, ["src/cli.ts", ...args], { env: { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home }, windowsHide: true, encoding: "utf8", timeout: 60000 });
 
-    const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home };
-    const out = spawnSync(process.execPath, ["src/cli.ts", "agents"], { env, windowsHide: true, encoding: "utf8", timeout: 60000 });
+  it("shows an older version's probed names on the first command after an upgrade, before the service ever started", () => {
+    const home = olderHome();
+    const out = cli(home, ["agents"]);
     expect(out.status, out.stderr).toBe(0);
     expect(out.stdout).toContain("model=71110001（GPT 6.2 Sol）");
     const after = openHome(home);
     try {
       expect(JSON.parse(one<{ value: string }>(after.db, "select value from kv where key = 'model-names'")!.value)).toMatchObject(names);
     } finally { after.db.close(); }
+  }, 90_000);
+
+  it("names the model in `memories rejections` run first on an older data directory, opened through its own --home", () => {
+    const home = olderHome((app) =>
+      run(app.db, "insert into memory_rejections(id,space_id,tool,kind,content,codes,run_id,agent_profile,model,effort,shadow,at) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+        "rej1", "personal", "remember", "fact", "示例内容", JSON.stringify(["empty"]), null, "numeric", "71110001", null, 0, new Date().toISOString()));
+    // --home on `memories` itself, and an OMEM_HOME pointing elsewhere: the command's own directory is the one opened.
+    const out = spawnSync(process.execPath, ["src/cli.ts", "memories", "--home", home, "rejections"], {
+      env: { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: join(home, "not-this-one") }, windowsHide: true, encoding: "utf8", timeout: 60000,
+    });
+    expect(out.status, out.stderr).toBe(0);
+    expect(out.stdout).toContain("GPT 6.2 Sol [empty] 示例内容");
+    expect(out.stdout).not.toContain("71110001");
   }, 90_000);
 });
