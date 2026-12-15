@@ -197,7 +197,7 @@ describe("按渠道实例退化提问", () => {
     undo.push(registerChannel(app, larkChannelInstance(app, "main")), registerChannel(app, inst));
     const thread = createThread(app, { userId: "owner", channel: inst.id, key: "example-room", spaceId: "personal" });
     const ask = createAsk(app, { userId: "owner", runId: null, conversationId: thread.id, question: "选哪种？",
-      ui: { fields: [{ type: "text", id: "choice", label: "方案" }] }, context: { held: true } });
+      ui: { fields: [{ type: "text", id: "choice", label: "方案", required: false }] }, context: { held: true } });
     await releaseAsk(app, ask.id);
     expect(inst.send).toHaveBeenCalledWith(expect.anything(), expect.stringContaining(`在网页上填写：https://omem.example.test/#/ui/${ask.id}\n`), expect.anything());
   });
@@ -268,7 +268,7 @@ describe("飞书的网页文字回退", () => {
       const thread = (key: string) => createThread(app, { userId: "owner", channel: "lark", key, spaceId: "personal" });
       const original = thread("oc_project");
       const ask = createAsk(app, { userId: "owner", runId: null, conversationId: original.id, question: "选哪种？",
-        ui: { fields: [{ type: "text", id: "choice", label: "方案" }] }, context: { held: true } });
+        ui: { fields: [{ type: "text", id: "choice", label: "方案", required: false }] }, context: { held: true } });
       expect(await deliverToThread(app, original.id, askText(ask, app), { ask: ask.id })).toBe(true);
       const view = "view1";
       const gone = thread("oc_gone");
