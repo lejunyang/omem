@@ -6171,6 +6171,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 关着启动 | 在临时数据目录先生成简报和原型，再关掉设计模块启动。旧卡不能答，排队的原型与修复任务取消，工具、评审授权、接口和档案均不可用。重开后自定义档案恢复 | `test/kernel/module-off.test.ts`，包含独立进程、假 ACP、本地 CLI 和 MCP |
 | 独立开关 Mock | 关闭后浏览器站点和 Mock 的旧地址返回 404，权限规则一起撤下，拉取仍包含 Mock 集和版本，提议留在本机 | 同上、`test/kernel/peers/pull-complete.test.ts` |
 | 模块角色和定时任务 | 关闭后保留角色名、改过的文件和定时记录，停止触发。启动时取消该模块尚未到执行时间的任务，其他任务继续排队。重新启用只登记一次，不恢复已取消的任务 | `test/kernel/module-roles.test.ts`（测试模块） |
+| 档案复盘关闭、再开 | 同一数据目录全开、关闭重启、再开：复盘接口 404 后恢复，当前助手自定义说明和挂载技能保留；用量为空、最近复盘时间保留且不读反馈；冲突合并 409，无冲突合并成功；夜间提议过期和个人技能提问继续、复盘停止；worker 重启取消已排队的复盘及角色合并 | `test/context/profiles/module-profiles-off.test.ts`，生产模块清单、真实 HTTP/提示词入口和独立 worker 子进程；反馈用测试处理器。点名 profiles、private-jobs、context-module-integration 和 modules 回归共 5 文件 31 用例通过，类型检查通过 |
 | 网页 | 开启时设计导航、推进工作里的设置卡、非个人空间设置、账号页配对和数据页统计都可见。关闭后五处消失，直达设计页回到首页，其他内容照常可用 | `test/kernel/identity/web-caps.test.ts`、`test/kernel/modules.test.ts`，演示数据在 1440 和 390 宽度各查开关两种状态 |
 | 模块权限和接口 | 假模块默认启用，权限目录列出它，成员授权生效，公开接口跳过登录；`GET /api/modules` 需登录且成员可读。关闭后权限目录和规则都撤掉，对成员和主人均返回 false，授权行保留，重新启动接口返回 404；再打开全部恢复 | `test/kernel/module-routes.test.ts` |
 | 关闭模块后保存权限 | 关闭假模块后，含其权限的既有全局角色仍能改名保存；成员能力接口读取覆盖、整份提交和回读均成功。将全局权限写入空间覆盖或空间角色、提交未知权限时仍被拒绝；关闭时授权为 false，重新打开后恢复 | `test/kernel/module-routes.test.ts`，真实角色保存和成员能力 HTTP 入口 |
