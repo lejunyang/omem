@@ -7,6 +7,7 @@
 import { computed, ref } from "vue";
 import type { RunEvent } from "../../../api";
 import PromptViewer, { type PromptTurn } from "./PromptViewer.vue";
+import Icon from "../../../ui/Icon.vue";
 
 /** `runId` with `canRead`: each agent's row opens what its turns were sent (the instructions and the message). */
 const props = defineProps<{ events: RunEvent[]; runId?: string; canRead?: boolean }>();
@@ -64,10 +65,9 @@ const partsText = (p: Parts) =>
 <template>
   <details v-if="rows.length" class="card pad block usage">
     <summary class="section-title">
-      上下文<span class="muted small">{{ total.calls ? ` · 模型调用 ${total.calls} 次，累计读入约 ${tok(total.tokens)} token` : "" }}</span>
-      <span class="spacer" />
-      <button v-if="runId && canRead && only" class="btn ghost sm" :title="only.sent.some((t) => t.kept) ? '看发给它的说明和消息原文' : '这次运行没有保留原文'" @click.prevent.stop="viewing = only.key">看提示词</button>
-      <span v-else-if="runId && canRead && rows.some((r) => r.sent.length)" class="muted small">展开看每个 Agent 的提示词</span>
+      <Icon name="right" :size="12" class="chev" />上下文<span class="muted small">{{ total.calls ? ` · 模型调用 ${total.calls} 次，累计读入约 ${tok(total.tokens)} token` : "" }}</span>
+      <button v-if="runId && canRead && only" class="btn ghost sm end" :title="only.sent.some((t) => t.kept) ? '看发给它的说明和消息原文' : '这次运行没有保留原文'" @click.prevent.stop="viewing = only.key">看提示词</button>
+      <span v-else-if="runId && canRead && rows.some((r) => r.sent.length)" class="muted small end">展开看每个 Agent 的提示词</span>
     </summary>
     <p class="muted small">每次模型调用都要读一遍当时的整个上下文，累计读入约等于各次调用的上下文之和（大部分命中缓存）。</p>
     <div v-for="r in rows" :key="r.key" class="row-block">
@@ -87,13 +87,30 @@ const partsText = (p: Parts) =>
 </template>
 
 <style scoped>
+/* Closed, the card is the summary alone: no title margin under it, the same space above and below. */
 .usage summary {
   cursor: pointer;
   list-style: none;
   display: flex;
   gap: 6px;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
+  margin: 0;
+  min-height: 28px;
+}
+.usage summary:hover {
+  color: var(--ink);
+}
+.chev {
+  flex: none;
+  transition: transform 0.15s;
+}
+/* Pushed to the right, also when it wraps under the title on a narrow screen. */
+.end {
+  margin-left: auto;
+}
+.usage[open] .chev {
+  transform: rotate(90deg);
 }
 .usage summary::-webkit-details-marker {
   display: none;
