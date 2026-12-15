@@ -37,7 +37,7 @@ export type Decision = "fix" | "later" | "wontfix";
 export const decisionOf = (f: Finding): Decision => f.decision ?? (f.state === "accepted" || (f.state === "open" && (f.severity === "blocker" || f.severity === "major")) ? "fix" : "later");
 /** `parent` nests a point under a page or module (a tree); without it the list is flat. */
 export type ChangePoint = { id: string; parent?: string; req?: string; title: string; status: "done" | "partial" | "missing" | "extra"; requirement: string; implementation: string; refs: string[]; locations: { file: string; start?: number; end?: number }[] };
-export type Review = { independence?: "other" | "same" | "unknown" | null; id: string; round: number; check_name: string; verdict: "approved" | "changes_requested" | "failed"; summary: string; profile_id: string | null; model: string | null; effort: string | null; created_at: string; findings: Finding[]; change_points: ChangePoint[] };
+export type Review = { independence?: "other" | "same" | "unknown" | null; id: string; round: number; check_name: string; verdict: "approved" | "changes_requested" | "failed"; summary: string; profile_id: string | null; model: string | null; modelLabel?: string | null; backendLabel?: string | null; effort: string | null; created_at: string; findings: Finding[]; change_points: ChangePoint[] };
 export type Lead = { verdict: "approve" | "revise" | "escalate"; summary: string; changeRequest: string; rerun: string[]; by: "lead" | "host"; stop?: string; escalation?: { summary: string } };
 export type AskInfo = { id: string; status: string; question: string; options: { label: string }[]; answer: string | null; handler?: string | null };
 export type Round = { runId: string; round: number; status: string; plan: { checks: string[]; reasons: string[]; looks?: string[] } | null; verdict: string | null; stage: string | null; lead: Lead | null; stop: string | null; ask: AskInfo | null; acceptedByOwner: boolean; changePoints: ChangePoint[] | null; reviewRuns?: { id: string; status: string; title: string }[];
@@ -53,7 +53,8 @@ export const pointCount = (points: ChangePoint[]) => points.filter((p) => !point
 /** Findings review-lead set aside: shown dimmed, not counted. */
 export const settled = (f: Finding) => ["rejected", "merged"].includes(f.state);
 export const findingWhere = (f: Finding) => (f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""}` : "");
-export const reviewAi = (r: Review) => [r.profile_id, r.model, r.effort].filter(Boolean).join(" · ");
+/** The AI a review ran on, its model by the name the server gave it (review.ts reviewsOf). */
+export const reviewAi = (r: Review) => [r.profile_id, r.modelLabel, r.effort].filter(Boolean).join(" · ");
 export const severityCounts = (r: Review) => (["blocker", "major", "minor", "nit"] as const).map((s) => ({ s, n: r.findings.filter((f) => f.severity === s && !settled(f)).length })).filter((x) => x.n);
 
 export function useReviews(runId: Ref<string>, refreshKey: Ref<string | undefined>) {

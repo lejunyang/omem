@@ -40,7 +40,8 @@ function inherited(key: "model" | "effort") {
 }
 function choices(key: "model" | "effort", offered: string[]) {
   const saved = props.modelValue[key];
-  return [{ value: "", label: `跟随默认${inherited(key) ? `（${inherited(key)}）` : ""}` }, ...(saved && !offered.includes(saved) ? [{ value: saved, label: saved, hint: "当前保存值，检测未列出" }] : []), ...offered.map((v) => (key === "model" ? { value: v, label: modelLabel(v, backend.value?.id), hint: inputsHint(probe.value, v) } : { value: v, label: v }))];
+  const shown = (v: string) => (key === "model" ? modelLabel(v, backend.value?.id) : v);
+  return [{ value: "", label: `跟随默认${inherited(key) ? `（${shown(inherited(key)!)}）` : ""}` }, ...(saved && !offered.includes(saved) ? [{ value: saved, label: shown(saved), hint: "当前保存值，检测未列出" }] : []), ...offered.map((v) => (key === "model" ? { value: v, label: modelLabel(v, backend.value?.id), hint: inputsHint(probe.value, v) } : { value: v, label: v }))];
 }
 function update(key: keyof Choice, value: string) {
   const next = { ...props.modelValue, [key]: value };
@@ -64,6 +65,7 @@ watch(() => backend.value?.id, () => detect(), { immediate: true });
       <div class="field"><span>后端</span><UiSelect :model-value="modelValue.agent ?? ''" :options="backendOptions" :placeholder="unavailable?.name || unavailable?.id" aria-label="后端" @change="(v) => update('agent', v)" /></div>
       <div class="field"><span>模型</span>
         <UiSelect v-if="loading || probe?.models.length" :model-value="modelValue.model ?? ''" :disabled="loading" :options="choices('model', probe?.models ?? [])" aria-label="模型" @change="(v) => update('model', v)" />
+        <!-- model-id-ok: 手填框的占位写的是要填的 ID -->
         <input v-else class="input mono" :value="modelValue.model" :placeholder="backend?.model || '未检测到可选项，可手填'" aria-label="模型" @input="update('model', ($event.target as HTMLInputElement).value)" />
       </div>
       <div class="field"><span>思考强度</span>

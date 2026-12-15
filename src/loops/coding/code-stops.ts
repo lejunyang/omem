@@ -10,6 +10,7 @@ import { roundText, workRootOf, workTitle } from "./tasks/code-tasks.ts";
 import { isBackendDown, isRetryableAgentError } from "../../kernel/agent/run/runner.ts";
 import { runUser, type Run } from "../../kernel/agent/run/runs.ts";
 import { isAgentRunError } from "../../kernel/agent/types.ts";
+import { modelLabel } from "../../kernel/agent/ai/model-names.ts";
 
 /**
  * A coding round stopped on an error. What the owner is told is why, in a sentence, and what happens
@@ -86,7 +87,7 @@ const saveGroup = (app: App, key: string, group: Group) => exec(app.db, "insert 
 function why(app: App, cause: Exclude<StopCause, "other">, noTier = false): string {
   if (cause === "busy") return app.config.agents.autoAdvance.codeOnQuota === "switch" ? "AI 后端排队太久没排上，别的可用模型也都没接上。" : "AI 后端排队太久没排上，也没有别的不低于原档位的后端可换（按设置不换更弱的模型）。";
   if (cause === "down") return "AI 后端中途断了，重试和换后端都没接上。";
-  const names = spentNow(app).map((e) => `${"model" in e && e.model ? `${e.account} 的 ${e.model}` : e.source}（${stamp(app, e.until)} 恢复）`);
+  const names = spentNow(app).map((e) => `${"model" in e && e.model ? `${e.account} 的 ${modelLabel(e.model)}` : e.source}（${stamp(app, e.until)} 恢复）`);
   return `${names.length ? names.join("、") : "AI 后端"}的额度用完了，${!noTier && app.config.agents.autoAdvance.codeOnQuota === "switch" ? "也没有别的可用的模型可换" : "没有别的不低于原档位的后端可换"}。`;
 }
 

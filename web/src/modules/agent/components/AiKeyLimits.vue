@@ -120,6 +120,7 @@ const modelChoice = computed(() => ({ default: "", models: props.choice.models.f
         <input v-model="tpm" class="input sm" inputmode="numeric" placeholder="不限" :aria-label="`${name} 每分钟 token 数`" />
         <span />
         <template v-for="(r, i) in rows" :key="i">
+          <!-- model-id-ok: 悬停看原 ID，正文显示名字 -->
           <span class="mono lim-model" :title="r.model">{{ shown(r.model) }}</span>
           <input v-model="r.rpm" class="input sm" inputmode="numeric" placeholder="同上" :aria-label="`${shown(r.model)} 每分钟请求数`" />
           <input v-model="r.tpm" class="input sm" inputmode="numeric" placeholder="同上" :aria-label="`${shown(r.model)} 每分钟 token 数`" />

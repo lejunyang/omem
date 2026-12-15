@@ -121,3 +121,9 @@ export function withModelLabel<T extends { profile?: string | null; model?: stri
     ...(ai.profile ? { backendLabel: backendLabel(ai.profile) } : {}),
   };
 }
+
+/** “后端 · 模型 · 强度” for a recorded or chosen AI, its model by name (the web's `aiLine` is the same). */
+export function aiLine(ai: { profile?: string | null; model?: string | null; effort?: string | null } | null | undefined, sep = " · "): string {
+  if (!ai) return "";
+  return [ai.profile, ai.model && modelLabel(ai.model, ai.profile), ai.effort].filter(Boolean).join(sep);
+}

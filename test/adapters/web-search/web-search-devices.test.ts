@@ -87,7 +87,7 @@ describe("where a board attempt ran (web/src/lib/progress.ts)", () => {
     expect(placeLabel({ mode: "remote", deviceName: "lab-mac", local: false })).toBe("在 lab-mac 跑");
     expect(placeLabel({ mode: "borrow", device: "lab-mac" })).toBe("借 lab-mac 的后端");
     expect(placeLabel({ local: true, deviceName: "本机" })).toBe("");
-    expect(whoLabel({ who: { model: "m", local: false, device: "lab-mac", deviceName: "lab-mac", mode: "borrow" } })).toBe("m · 借 lab-mac 的后端");
+    expect(whoLabel({ who: { model: "m", modelLabel: "m", local: false, device: "lab-mac", deviceName: "lab-mac", mode: "borrow" } })).toBe("m · 借 lab-mac 的后端");
     expect(lateText({ lateAt: "2026-11-22T01:00:00Z" })).toBe("过了期限才回来，没采用");
     expect(accessText({ mode: "remote", access: "write" })).toBe("可写");
     expect(remoteHref({ remoteUrl: "http://192.0.2.20:4317/#/runs/r1" })).toBe("http://192.0.2.20:4317/#/runs/r1");

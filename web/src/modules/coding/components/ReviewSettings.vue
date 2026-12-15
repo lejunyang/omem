@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { modelLabel } from "../../agent/lib/model-names";
+import { modelLabel, aiLine } from "../../agent/lib/model-names";
 import { computed, onMounted, ref } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import { get, put } from "../../../api";
@@ -231,7 +231,7 @@ const specOptions = computed(() => (saved.value?.specs ?? []).filter((s) => !che
           <div class="rotation stack">
             <div v-for="(p, i) in rotation" :key="i" class="row wrap">
               <AiDefaults v-if="editable" :cached-only="!hasPerm('settings.manage')" :model-value="{ agent: p.profile, model: p.model, effort: p.effort }" :backends="backends.map((b) => ({ ...b, name: b.name || b.id }))" default-backend="" @update:model-value="(v) => { Object.assign(p, { profile: v.agent ?? '', model: v.model || undefined, effort: v.effort || undefined }); touch(); }" />
-              <span v-else>{{ [p.profile, p.model, p.effort].filter(Boolean).join(" · ") }}</span>
+              <span v-else>{{ aiLine(p) }}</span>
               <button v-if="editable" class="btn ghost sm danger" @click="rotation.splice(i, 1); touch()">移除</button>
             </div>
             <div v-if="editable"><button class="btn sm" :disabled="rotation.length >= 12" @click="rotation.push({ profile: '' }); touch()">＋ 添加模型</button></div>

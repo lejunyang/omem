@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { aiLine } from "../../agent/lib/model-names";
 import { get, post } from "../../../api";
 import { OTHERS } from "../../../lib/session-others";
 import { state, toast } from "../../../store";
@@ -68,10 +69,10 @@ const fastAI = computed(() => {
   if (role || models) {
     const backend = role || a.default || "";
     const m = (backend && models?.[backend]) || undefined;
-    return { what: [backend || "默认后端", m?.model, m?.effort].filter(Boolean).join(" · "), from: "按你在 Agent 页给“帮你回复”指定的" };
+    return { what: aiLine({ profile: backend || "默认后端", model: m?.model, effort: m?.effort }), from: "按你在 Agent 页给“帮你回复”指定的" };
   }
   const cheap = a.tiers?.cheap as { profile: string; model?: string; effort?: string } | undefined;
-  if (cheap) return { what: [cheap.profile, cheap.model].filter(Boolean).join(" · ") + " · low", from: `跟随“省的”档位，用低 effort（后端没有 low 时用档上写的${cheap.effort ? ` ${cheap.effort}` : ""}，再没有用最低一档）` };
+  if (cheap) return { what: aiLine({ profile: cheap.profile, model: cheap.model }) + " · low", from: `跟随“省的”档位，用低 effort（后端没有 low 时用档上写的${cheap.effort ? ` ${cheap.effort}` : ""}，再没有用最低一档）` };
   return { what: `${a.default || "默认后端"} · 最低 effort`, from: "没配“省的”档位：用默认后端的最低 effort" };
 });
 const skipKeys = [

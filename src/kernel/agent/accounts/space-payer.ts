@@ -7,6 +7,7 @@ import { doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth
 import { excluded } from "../backends/capacity.ts";
 import { quotaAvoid, quotaOf } from "./quota.ts";
 import { isInteractiveKind } from "../run/runs.ts";
+import { modelLabel } from "../ai/model-names.ts";
 
 /**
  * Background work the owner's omem does in a member's personal space (整理, 沉淀 and its writing, 复核,
@@ -79,7 +80,7 @@ export function payerCandidates(app: App, payer: SpacePayer, candidates: AgentPr
   for (const c of candidates) {
     const why = ownerMay(app, c, pinned);
     if (why) { owner.push(selectedMemberAccount(c) ? c : { ...c, [memberAccountChoice]: { holder: OWNER, reason: `在 ${payer.name} 的空间，${why}`, use: "owner" } } as AgentProfile); if (!theirs.length && !reasons.length) reasons.push(`${payer.name} 没有能用的自己的账号，${why}`); }
-    else skipped.push(`${c.name ?? c.id}${c.model ? ` · ${c.model}` : ""}（本人额度${ownerUsed(app, c) === null ? "未知" : "不够充足"}）`);
+    else skipped.push(`${c.name ?? c.id}${c.model ? ` · ${modelLabel(c.model, c.id)}` : ""}（本人额度${ownerUsed(app, c) === null ? "未知" : "不够充足"}）`);
   }
   return { list: [...theirs, ...owner], note: reasons[0] ?? "", skipped };
 }

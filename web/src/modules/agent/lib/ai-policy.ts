@@ -105,6 +105,7 @@ export function parseAi(text: string): AiPick {
   return { profile, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 /** `ai:codex · gpt-6.2-sol · high`; an effort is only written with its model (the pickers ask in that order). */
+// model-id-ok: 选择器写 ID，不显示给人
 export const aiRef = (p: AiPick) => "ai:" + [p.profile, p.model, p.model ? p.effort : undefined].filter(Boolean).join(" · ");
 
 /** The backends of one program: the one that names it best is a local ACP one, not a key's or a device's. */

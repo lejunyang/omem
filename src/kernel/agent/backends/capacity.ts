@@ -9,6 +9,7 @@ import { NetworkUnavailableError, networkReason } from "../egress/network-policy
 import { accountOf } from "../sandbox/sandbox.ts";
 import { probeFor } from "../../../loops/improve/probe.ts";
 import { resolveModelChoice } from "./models.ts";
+import { aiLine } from "../ai/model-names.ts";
 
 /**
  * How many runs each model takes at a time. A provider's quota is per account (the source: an ACP
@@ -32,6 +33,7 @@ function state(app: App) {
 export function sourceOf(p: AgentProfile) {
   return p.source ?? builtinProfiles.find((b) => b.id === p.id)?.source ?? p.id;
 }
+// model-id-ok: 计数用的键，不显示
 const keyOf = (p: AgentProfile) => `${sourceOf(p)}|${p.model ?? ""}`;
 /** A user's own account (agents/sandbox.ts) is kept apart from the owner's: `acct:<user>/` before the key. */
 const accountScope = (p: AgentProfile) => {
@@ -266,7 +268,7 @@ export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(
  */
 export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transient" | "queue", why: string, now = Date.now()): string | null {
   recordIncident(app, { area: "backend", code: kind, severity: "error", message: why, userId: accountOf(p)?.userId, detail: { backend: p.id, model: p.model } });
-  const label = `${p.id}${p.model ? ` · ${p.model}` : ""}`;
+  const label = aiLine({ profile: p.id, model: p.model });
   if (kind === "crash") {
     markDown(app, p, why, now);
     return `${p.id} 刚出故障，15 分钟内排在其他后端之后`;
@@ -495,7 +497,7 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
   }
 }
 
-const label = (p: { id: string; model?: string }) => `${p.id}${p.model ? ` · ${p.model}` : ""}`;
+const label = (p: { id: string; model?: string }) => aiLine({ profile: p.id, model: p.model });
 
 /**
  * Profiles worth offering as a choice: installed, and not a CLI fallback whose ACP agent of the
@@ -539,7 +541,8 @@ export function recentStats(app: App): ModelStats[] {
   const groups = new Map<string, { profile: string; model: string; done: number; failed: number; minutes: number[] }>();
   for (const r of rows) {
     if (!r.profile) continue;
-    const k = `${r.profile}|${r.model ?? ""}`;
+    // model-id-ok: 计数用的键，不显示
+  const k = `${r.profile}|${r.model ?? ""}`;
     const g = groups.get(k) ?? { profile: r.profile, model: r.model ?? "", done: 0, failed: 0, minutes: [] };
     if (r.status === "done") g.done++; else g.failed++;
     if (r.started_at && r.finished_at) g.minutes.push((Date.parse(r.finished_at) - Date.parse(r.started_at)) / 60_000);

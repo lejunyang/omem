@@ -47,8 +47,10 @@ describe("the progress overview (web/src/lib/progress.ts)", () => {
   });
 
   it("names the model, and the device only when the server says it was not this machine", () => {
-    expect(whoLabel(task("a", "running", { who: { model: "openai/gpt-6.2-sol", local: true, device: "home" } }))).toBe("gpt-6.2-sol");
-    expect(whoLabel(task("t", "running", { who: { model: "m", local: false, device: "lab-2" } }))).toBe("m · 在 lab-2");
+    expect(whoLabel(task("a", "running", { who: { model: "openai/gpt-6.2-sol", modelLabel: "openai/gpt-6.2-sol", local: true, device: "home" } }))).toBe("gpt-6.2-sol");
+    expect(whoLabel(task("t", "running", { who: { model: "m", modelLabel: "m", local: false, device: "lab-2" } }))).toBe("m · 在 lab-2");
+    // A numeric ID shows by the name the server sent beside it.
+    expect(whoLabel(task("n", "running", { who: { model: "71110001", modelLabel: "GPT 6.2 Sol", local: true } }))).toBe("GPT 6.2 Sol");
   });
 
   it("reads the page with its total, and an older server's bare list without one", () => {

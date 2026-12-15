@@ -6,6 +6,7 @@ import { visibleRuns, type RunAudience } from "../../../../kernel/identity/run-s
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { notificationForReaction, queueNegativeNotification } from "../../../../kernel/asks/notify-reactions.ts";
 import { noteReply } from "../../../../loops/chat/reply-outcomes.ts";
+import { aiLine } from "../../../../kernel/agent/ai/model-names.ts";
 
 /**
  * Reactions as feedback. Every message omem's bots post is recorded in `lark_sent` (which run and
@@ -192,7 +193,7 @@ export function runProfileName(r: { kind: string | null; roles: string | null; s
 
 export function runModelLabel(ai: string | null) {
   const a = json<{ profile?: string; model?: string; effort?: string }>(ai, {});
-  return [a.profile, a.model, a.effort].filter(Boolean).join(" / ") || "未知";
+  return aiLine(a, " / ") || "未知";
 }
 
 /**

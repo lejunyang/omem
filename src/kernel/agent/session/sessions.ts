@@ -53,6 +53,7 @@ import { channelOf } from "../../channels/registry.ts";
 import { threadActor, renderMessages, coldContext, sinceLastTurn, NEW_TURN_NOTE, coordinationNote } from "./history.ts";
 import { type Handoff, waitingTasksNote, handoffNote } from "../../../loops/coding/run/handoff-note.ts";
 import { watchedMaterial, directWatchExperience } from "../../../loops/intake/session.ts";
+import { modelLabel } from "../ai/model-names.ts";
 
 export { releaseAll, liveSessionInfo, releaseThreadSession, steerLiveTurn, nudgeLiveTurns, maybeSummarize } from "./live.ts";
 export { threadActor, renderMessages, coldContext, sinceLastTurn } from "./history.ts";
@@ -568,7 +569,7 @@ ${WAKE_NOTE}`
       const used = curPrep.profile;
       limitFor.profile = used;
       recordRunAI(app, ctx.run.id, curPrep.profile, true);
-      emit({ type: "status", text: `${left || "默认后端不可用"}，改用 ${used.name ?? used.id}${used.model ? ` · ${used.model}` : ""} 重试（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, used), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to: aiLabel({ profile: used.id, model: used.model, effort: used.effort }), why: left || "默认后端不可用", orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}) } });
+      emit({ type: "status", text: `${left || "默认后端不可用"}，改用 ${used.name ?? used.id}${used.model ? ` · ${modelLabel(used.model, used.id)}` : ""} 重试（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, used), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to: aiLabel({ profile: used.id, model: used.model, effort: used.effort }), why: left || "默认后端不可用", orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}) } });
     }
     let networkAttempt: Awaited<ReturnType<typeof beginNetworkAttempt>> | undefined;
     let networkStopped: Promise<void> | undefined;
