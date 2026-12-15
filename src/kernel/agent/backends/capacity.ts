@@ -181,11 +181,12 @@ export const excluded = (app: App, p: AgentProfile) => !!disabledReason(app, p) 
 export function excludedReason(app: App, p: AgentProfile): string | null {
   const off = disabledReason(app, p);
   if (off) return off;
+  // A spent quota first: it says when it is back, and an egress result that went stale meanwhile (nothing ran) is not why.
+  const quota = outOfQuotaEntry(app, p);
+  if (quota) return quota.reason === "queue" ? quota.message : `额度用完，${new Date(quota.until).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 恢复`;
   const network = networkReason(app, p);
   if (network) return network;
   if (limitOf(app, p) <= 0) return "并行上限设成了 0";
-  const quota = outOfQuotaEntry(app, p);
-  if (quota) return quota.reason === "queue" ? quota.message : `额度用完，${new Date(quota.until).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 恢复`;
   return dailyCapReached(app, p);
 }
 
@@ -398,7 +399,7 @@ const DAILY = /\bdaily\b|per[ -]day|\btoday\b|今日|今天|每日|每天|单日
  * Whether an error says a usage quota is spent (not a short rate limit): the account's plan, or one
  * model's own limit ("daily limit reached for this model", "该模型今日额度已用完").
  */
-export const isQuotaMessage = (text: string) =>  /usage limit|usageLimitExceeded|quota_exhausted|insufficient_quota|exceeded your current quota|individual quota reached|out of credits|额度(已)?(用(完|尽)|耗尽)|(daily|per[ -]day) (usage |request |token )?(limit|quota)|(limit|quota) (has been |was )?(reached|exceeded|exhausted) for (this |the )?model|(今日|今天|每日|每天|单日|当日)[^。\n]{0,12}(上限|限额|额度|次数)[^。\n]{0,8}(已|用|达|超)/i.test(text);
+export const isQuotaMessage = (text: string) =>  /usage limit|(weekly|5-hour|session) limit|limit reached\s*[∙·•]\s*resets|usageLimitExceeded|quota_exhausted|insufficient_quota|exceeded your current quota|individual quota reached|out of credits|额度(已)?(用(完|尽)|耗尽)|(daily|per[ -]day) (usage |request |token )?(limit|quota)|(limit|quota) (has been |was )?(reached|exceeded|exhausted) for (this |the )?model|(今日|今天|每日|每天|单日|当日)[^。\n]{0,12}(上限|限额|额度|次数)[^。\n]{0,8}(已|用|达|超)/i.test(text);
 
 /** The spent limit is one model's (it is named, or the limit is per day): only that model is left out. */
 export function isModelQuotaMessage(text: string, model: string) {
@@ -415,8 +416,16 @@ export function quotaResetAt(message: string, at = new Date(), timeZone?: string
   const ok = (d: Date) => d.getTime() > at.getTime() && d.getTime() - at.getTime() < 8 * 86_400_000;
   const tail = /try again (at|in) ([^.\n]+)/i.exec(message);
   const resets = /resets in ((?:\d+[dhms]\s*)+)(?=[.\s]|$)/i.exec(message);
+  // Claude: “You've hit your weekly limit · resets 9pm (Asia/Shanghai)”, “5-hour limit reached ∙ resets 2:30am”: the next such hour in that zone.
+  const clock = !tail && !resets ? /resets (\d{1,2})(?::(\d{2}))?\s*([ap]m)(?:\s*\(([^)]+)\))?/i.exec(message) : null;
   let d: Date | null = null;
-  if (tail?.[1].toLowerCase() === "in" || (!tail && resets)) {
+  if (clock) {
+    const hour = (Number(clock[1]) % 12) + (clock[3].toLowerCase() === "pm" ? 12 : 0);
+    const zone = clock[4] ?? timeZone;
+    const midnight = zone ? at.getTime() - msSinceMidnight(zone, at.getTime()) : new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+    const next = midnight + (hour * 60 + Number(clock[2] ?? 0)) * 60_000;
+    d = new Date(next > at.getTime() ? next : next + 86_400_000);
+  } else if (tail?.[1].toLowerCase() === "in" || (!tail && resets)) {
     const unit: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
     let ms = 0;
     const parts = tail ? tail[2].matchAll(/(\d+)\s*(day|hour|hr|minute|min)/gi) : resets![1].matchAll(/(\d+)([dhms])/gi);

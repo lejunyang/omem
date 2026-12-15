@@ -3,7 +3,7 @@ import { returnChildReport } from "./wakes.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { deliveryPlan, notify, type NotifyTone } from "../../kernel/asks/notify.ts";
-import { HttpError, now, webLink, sameJson } from "../../core/util.ts";
+import { HttpError, now, webLink, sameJson, zonedParts } from "../../core/util.ts";
 import { cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { requireAnswerer } from "../../kernel/asks/recipients.ts";
 import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, longTaskName, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
@@ -190,10 +190,14 @@ export function tellOwner(app: App, id: string) {
     const report = lastReport(app, id);
     if (task.status === "draft" || (!report && !state.stalled)) return;
     let notice = ownerNotice(app, task, report);
-    const told = state.told?.keys ?? [];
+    // Reasons given today count as given: a stall that clears and comes back, a wait that flips, is one message a day.
+    const day = zonedParts(Date.now(), app.config.timezone).date;
+    const givenToday = state.told?.today?.day === day ? state.told.today.keys : [];
+    const told = [...state.told?.keys ?? [], ...givenToday];
     const prefs = task.notifications;
     const first = !state.ownerCard;
     const reasons = notice.keys.filter(key => !told.includes(key)).filter(key => key === "done" ? prefs.milestones : prefs.owner);
+    const today = (given: string[]) => ({ day, keys: [...new Set([...givenToday, ...given])] });
     const send = (opts: { replaces?: string; urgency?: "later"; push?: boolean } = {}) => notify(app, { graceDone: true, userId: task.userId, entity: "item", entityId: task.itemId, sourceRefs: [],
       title: notice.title, body: notice.body, link: `#/items/${task.itemId}`, view: "long-task", runId: state.lastReport ?? null,
       ...(notice.tone ? { tone: notice.tone } : {}), ...(opts.replaces ? { replaces: opts.replaces } : {}), ...(opts.urgency ? { urgency: opts.urgency } : {}) },
@@ -213,7 +217,7 @@ export function tellOwner(app: App, id: string) {
         patchSupervisorState(app, id, { newsFrom: state.lastPush ?? null, lastPush: now() });
         notice = ownerNotice(app, task, report);
         // One that never became a card is taken over by this message, so the list does not bring its old state later.
-        patchSupervisorState(app, id, { ownerCard: send(earlier && !earlier.card && (earlier.held || earlier.listed) ? { replaces: state.ownerCard } : {}).id, told: { gist: notice.gist, keys: notice.keys } });
+        patchSupervisorState(app, id, { ownerCard: send(earlier && !earlier.card && (earlier.held || earlier.listed) ? { replaces: state.ownerCard } : {}).id, told: { gist: notice.gist, keys: notice.keys, today: today(reasons) } });
         return;
       }
     }
@@ -221,7 +225,7 @@ export function tellOwner(app: App, id: string) {
     const keys = notice.keys.filter(key => !reasons.includes(key));
     if (first) {
       if (open && prefs.milestones && state.quietStart && !reasons.length)
-        patchSupervisorState(app, id, { ownerCard: send({ urgency: "later" }).id, told: { gist: notice.gist, keys }, lastPush: now() });
+        patchSupervisorState(app, id, { ownerCard: send({ urgency: "later" }).id, told: { gist: notice.gist, keys, today: today([]) }, lastPush: now() });
       return;
     }
     if (state.told?.gist === notice.gist) return;
@@ -230,7 +234,7 @@ export function tellOwner(app: App, id: string) {
       // the newer state; what went out as a line of that list, or was never sent, is only kept up in the web list
       // — the next reason sends a card.
       const sent = send({ replaces: state.ownerCard, ...(earlier?.card ? {} : earlier?.held ? { urgency: "later" as const } : { push: false }) });
-      patchSupervisorState(app, id, { ownerCard: sent.id, told: { gist: notice.gist, keys } });
+      patchSupervisorState(app, id, { ownerCard: sent.id, told: { gist: notice.gist, keys, today: today([]) } });
     } catch (error) {
       if (!(error instanceof HttpError) || error.status !== 404) throw error;
       // The notification behind the card is gone: the next reason sends a new one.

@@ -21,7 +21,7 @@ import { trackProblem } from "../../../src/loops/intake/listen-problems.ts";
 import type { MentionFixture } from "./mention-fixture.ts";
 
 export function registerHandlingCases(fixture: MentionFixture) {
-  const { app, decision, useDecision, bot, sent, msg, store, group, handlingOf, notBefore, waitingOn, mentionIdsFor, notifiedBy, handling, ruleEvent } = fixture;
+  const { app, decision, useDecision, bot, sent, msg, store, group, handlingOf, notBefore, waitingOn, mentionIdsFor, notifiedBy, reminded, handling, ruleEvent } = fixture;
 
   it("after the handling it follows the matter: new messages there are screened and come back to the same handling until it is closed", async () => {
     useDecision(true);
@@ -186,7 +186,7 @@ export function registerHandlingCases(fixture: MentionFixture) {
     expect(back).toBeTruthy();
     const ran = await waitForRun(app, back.id);
     expect(ran.output.triage).toMatchObject({ action: "notify" });
-    expect(notifiedBy(back.id)!.title).toContain("小王 在「项目 A 讨论群」找你");
+    expect((await reminded(back.id))!.title).toContain("小王 在「项目 A 讨论群」找你");
     // Once: the same run ending again, or another of the rule's, does not bring it back twice.
     expect(returnFromRule(app, waiting.id)).toHaveLength(0);
     expect(all(app.db, "select 1 from runs where kind = 'mention' and json_extract(input, '$.returned') is not null")).toHaveLength(1);
@@ -206,7 +206,7 @@ export function registerHandlingCases(fixture: MentionFixture) {
     const [back3] = returnFromRule(app, agentRun.id);
     expect(back3!.input).toMatchObject({ messageIds: [k.message_id], returned: { rule: "被 @ 就查", why: "失败了" } });
     await waitForRun(app, back3!.id);
-    expect(notifiedBy(back3!.id)).toBeTruthy();
+    expect(await reminded(back3!.id)).toBeTruthy();
     deleteRule(app, fires.id);
 
     // Fired, but none of its actions worked: nothing was done with the message, it is not the rule's.
@@ -217,7 +217,7 @@ export function registerHandlingCases(fixture: MentionFixture) {
     expect(ruleClaim(app, `lark:${n.message_id}`, "chat:oc_team", new Date(Date.now() - 60_000).toISOString())).toMatchObject({ failed: true });
     const own = await waitForRun(app, queueMention(app, group, [n], "ou_owner")!.id);
     expect(own.output.triage).toMatchObject({ action: "notify" });
-    expect(notifiedBy(own.id)).toBeTruthy();
+    expect(await reminded(own.id)).toBeTruthy();
     deleteRule(app, broken.id);
   }, 120000);
 

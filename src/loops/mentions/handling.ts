@@ -72,7 +72,9 @@ export type MentionRunInput = { channel?: string; chatId: string; chatName: stri
   /** A rule took these and its run failed or was cancelled (rule-return.ts): they are handled here after all, whatever the rule's records say. */
   returned?: { rule: string; why: string };
   /** Another path (整理) read these and found something for the owner in them (handFound): what it found, and the item it is about. */
-  found?: Found };
+  found?: Found;
+  /** A short reminder held back (mentions.ts holdReminder): told only if the owner has not answered by then. */
+  nudge?: { what: string; summary: string } };
 /** What another path handed over: what it found the owner is wanted for, the item, the run that found it. */
 export type Found = { what: string; itemId?: string; by: string };
 /** A message the channel picked: someone (not the owner, not a bot) looking for the owner, fresh. */

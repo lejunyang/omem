@@ -301,6 +301,17 @@ describe("长任务发给本人的卡片", () => {
     expect(notices(app).at(-1)).toMatchObject({ title: "长任务「研究：退款回调改造」：按计划推进", replaces: expect.any(String) });
     expect(pings(app)).toHaveLength(2);
     expect(timers(app)).toEqual(["check"]);
+
+    // The same stall again later that day (a quota that keeps running out, a check that flips): the card is
+    // edited, no second message.
+    run(app.db, "update runs set status='cancelled' where kind='supervise' and status='queued'");
+    app.config.agents.profiles = [];
+    const again = context(app, wakeSupervisor(app, task.id, "又一项", { immediate: true })!);
+    setRunOutput(app, again.run.id, { queueSince: Date.now() - 241 * 60_000 });
+    await expect(runSupervisor(again)).rejects.toThrow(/本轮停止/);
+    expect(notices(app).at(-1)).toMatchObject({ title: "长任务「研究：退款回调改造」：跟进停住了", replaces: expect.any(String) });
+    expect(pings(app)).toHaveLength(2);
+    app.config.agents.profiles = profiles;
   });
 
   it("宿主看不出原因的停住：定时检查也停，本人点“再试一次”或换 AI 才再起一轮", async () => {
