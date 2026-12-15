@@ -6,6 +6,7 @@ import { assistantChannel } from "../../../../src/loops/chat/channel-points.ts";
 import { createAssistant, listAssistants, scanNewAssistant, updateAssistant } from "../../../../src/loops/chat/assistants.ts";
 import { readLarkSecrets } from "../../../../src/adapters/channels/lark/lark-setup.ts";
 import { setLarkBotClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { startServer } from "../../../../src/app/http/server.ts";
 import "../../../../src/adapters/channels/lark/hooks/chat.ts";
 
 let app: ReturnType<typeof testApp>;
@@ -67,4 +68,27 @@ it("模块关闭时目录为空，重新启用后恢复原目录", async () => {
   expect(await listAssistants(app)).toEqual([]);
   syncModules({ modules: { disabled: [] } });
   expect(await listAssistants(app)).toMatchObject([{ name: "project", connected: false }]);
+});
+
+it("模块关闭时助手 HTTP 目录为空，增删改和扫码创建返回 503", async () => {
+  app.config.lark.enabled = true;
+  app.config.lark.bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: true }];
+  app.config.modules.disabled = ["lark"];
+  syncModules(app.config);
+  const server = await startServer(app, { port: 0, quiet: true });
+  try {
+    expect((await server.inject("/api/assistants")).json()).toMatchObject({ assistants: [], larkEnabled: false });
+    const requests = [
+      server.inject({ method: "POST", url: "/api/assistants", payload: { appId: "cli_new", appSecret: "test-secret" } }),
+      server.inject({ method: "POST", url: "/api/assistants/scan", payload: {} }),
+      server.inject({ method: "PATCH", url: "/api/assistants/project", payload: { enabled: false } }),
+      server.inject({ method: "DELETE", url: "/api/assistants/project" }),
+    ];
+    for (const response of await Promise.all(requests)) {
+      expect(response.statusCode).toBe(503);
+      expect(response.body).toContain("飞书模块已关闭");
+    }
+  } finally {
+    await server.close();
+  }
 });
