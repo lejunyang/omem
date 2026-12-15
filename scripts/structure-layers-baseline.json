@@ -116,7 +116,7 @@
     "kernel:peers>adapters:remote": 1,
     "kernel:peers>app:app": 1,
     "kernel:peers>context:items": 3,
-    "kernel:peers>context:memory": 4,
+    "kernel:peers>context:memory": 3,
     "kernel:peers>context:search": 5,
     "kernel:peers>context:sources": 8,
     "kernel:peers>context:wiki": 4,
