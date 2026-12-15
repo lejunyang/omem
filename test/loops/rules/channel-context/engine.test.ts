@@ -265,3 +265,70 @@ it.each([true, false])("持续跟进结束条件经扩展点读群机器人，�
     expect(cli).not.toHaveBeenCalled();
   }
 });
+
+it("自有应用处理者只认主应用，额外机器人及缺少应用 id 都不命中", async () => {
+  app.config.lark.bots.push({ id: "helper", enabled: true, appId: "cli_helper", agent: "assistant" });
+  const own = vi.spyOn(channel(), "isOwnApp");
+  const bots = vi.spyOn(channel(), "chatBots");
+  const rule = { id: "r_own", ...input({ conditions: { field: "chat.hasOwnBot", op: "is", value: true } }) };
+  bots.mockResolvedValue([{ appId: "cli_helper", name: "项目 A 助手" }, { name: "其它机器人" }]);
+  expect((await judge(app, rule, event())).match).toBe(false);
+  expect(own).toHaveBeenCalledExactlyOnceWith(app, "cli_helper");
+  bots.mockResolvedValue([{ appId: "cli_project", name: "项目 A 主助手" }]);
+  expect((await judge(app, rule, event())).match).toBe(true);
+  expect(own).toHaveBeenLastCalledWith(app, "cli_project");
+});
+
+it("规则在模块关闭后仍认机器人送达事件，群列表命中旧主应用不再命中", async () => {
+  const bots = vi.spyOn(channel(), "chatBots").mockResolvedValue([{ appId: "cli_project", name: "项目 A 助手" }]);
+  const own = vi.spyOn(channel(), "isOwnApp");
+  const rule = { id: "r_own", ...input({ conditions: { field: "chat.hasOwnBot", op: "is", value: true } }) };
+  expect((await judge(app, rule, event())).match).toBe(true);
+  bots.mockClear(); own.mockClear();
+  disableLark();
+  expect((await judge(app, rule, event())).match).toBe(false);
+  expect((await judge(app, rule, { ...event(), via: "bot" })).match).toBe(true);
+  expect(bots).not.toHaveBeenCalled();
+  expect(own).not.toHaveBeenCalled();
+});
+
+it("规则处理者缺少 isOwnApp 时保持未知，机器人送达事件仍命中", async () => {
+  const bots = vi.fn(async () => [{ appId: "cli_project", name: "项目 A 助手" }]);
+  vi.spyOn(points, "ruleContext").mockReturnValue({ id: "lark", label: "测试渠道", chatBots: bots, discussion: async () => [], search: async () => [] });
+  for (const value of [true, false]) {
+    const rule = { id: "r_own", ...input({ conditions: { field: "chat.hasOwnBot", op: "is", value } }) };
+    expect((await judge(app, rule, event())).match).toBe(false);
+  }
+  expect((await judge(app, { id: "r_own", ...input({ conditions: { field: "chat.hasOwnBot", op: "is", value: true } }) }, { ...event(), via: "bot" })).match).toBe(true);
+  expect(bots).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("持续跟进结束只认主应用，额外应用不结束，模块关闭 %s", async disabled => {
+  vi.spyOn(inbox, "receive").mockResolvedValue({ runId: null } as Awaited<ReturnType<typeof inbox.receive>>);
+  app.config.lark.bots.push({ id: "helper", enabled: true, appId: "cli_helper", agent: "assistant" });
+  const { context } = await saveSituation(app, "owner", {
+    name: "项目 A 跟进", note: "主机器人入群后结束", knobs: { instanceKey: "chat", firstLook: false,
+      endWhen: { field: "chat.hasOwnBot", op: "is", value: true } },
+    rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "请查看" } },
+  });
+  await routeSituation(app, context, event(), "r_own");
+  const [instance] = listSituations(app, "owner", { contextId: context.id });
+  const bots = vi.spyOn(channel(), "chatBots").mockResolvedValue([{ appId: "cli_helper", name: "项目 A 助手" }]);
+  const own = vi.spyOn(channel(), "isOwnApp");
+  if (disabled) disableLark();
+  const signal = (id: string, via: RuleEvent["via"] = "capture") => dispatchRuleEvent(app, { ...event(), via, key: `lark:${id}`, message: { ...event().message!, id } }, () => false);
+  await signal("om_extra");
+  expect(requireInstance(app, "owner", instance.id).status).toBe("active");
+  bots.mockResolvedValue([{ appId: "cli_project", name: "项目 A 主助手" }]);
+  await signal("om_main");
+  expect(requireInstance(app, "owner", instance.id).status).toBe(disabled ? "active" : "ended");
+  if (disabled) {
+    await signal("om_bot", "bot");
+    expect(requireInstance(app, "owner", instance.id).status).toBe("ended");
+    expect(bots).not.toHaveBeenCalled();
+    expect(own).not.toHaveBeenCalled();
+  } else {
+    expect(own).toHaveBeenCalledWith(app, "cli_helper");
+    expect(own).toHaveBeenCalledWith(app, "cli_project");
+  }
+});
