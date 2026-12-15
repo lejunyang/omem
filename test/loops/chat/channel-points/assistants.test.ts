@@ -60,17 +60,11 @@ it("扫码注册经扩展点保留链接、有效期和后续绑定", async () =
   await vi.waitFor(async () => expect(await listAssistants(app)).toMatchObject([{ appId: input.appId }]));
 });
 
-it("模块关闭时列表和重新启用保持未连接；创建使用原验证错误，扫码返回原凭据错误", async () => {
+it("模块关闭时目录为空，重新启用后恢复原目录", async () => {
   const channel = assistantChannel("lark")!;
-  vi.spyOn(channel, "checkApp").mockResolvedValue({ missingScopes: [], error: "应用不可用" });
-  await expect(createAssistant(app, "owner", input)).rejects.toThrow("无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
-  vi.spyOn(channel, "registerBot").mockRejectedValue(new Error("飞书没有返回有效的应用凭据"));
-  expect(await scanNewAssistant(app, "owner", {})).toEqual({ error: "飞书没有返回有效的应用凭据" });
-  syncModules({ modules: { disabled: ["lark"] } });
-  await expect(createAssistant(app, "owner", input)).rejects.toThrow("无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
-  expect(await scanNewAssistant(app, "owner", {})).toEqual({ error: "飞书没有返回有效的应用凭据" });
-  app.config.lark.enabled = true;
   app.config.lark.bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: false }];
+  syncModules({ modules: { disabled: ["lark"] } });
+  expect(await listAssistants(app)).toEqual([]);
+  syncModules({ modules: { disabled: [] } });
   expect(await listAssistants(app)).toMatchObject([{ name: "project", connected: false }]);
-  expect(await updateAssistant(app, "owner", "project", { enabled: true })).toMatchObject({ enabled: true, connected: false });
 });

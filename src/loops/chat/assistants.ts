@@ -1,11 +1,10 @@
 import type { App } from "../../core/app.ts";
-import { saveConfig } from "../../core/config.ts";
 import { one } from "../../core/db.ts";
 import { OWNER, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { decisionMakers } from "../../kernel/identity/decisions.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
-import { assistantChannel } from "./channel-points.ts";
+import { assistantChannel, type AssistantBinding } from "./channel-points.ts";
 
 /**
  * Assistants (docs/v2/kernel/mesh.md §7): each is someone's — the owner's main assistant (the main bot), and
@@ -36,8 +35,7 @@ export type Assistant = {
   ownerOpenId: string | null;
 };
 
-type Bot = App["config"]["lark"]["bots"][number];
-const ownerOf = (b: Bot) => b.userId ?? OWNER;
+const ownerOf = (b: AssistantBinding) => b.userId ?? OWNER;
 /** The conversation channel of an assistant's bot. */
 const channelOf = (id: string) => (id === "main" ? "lark" : `lark:${id}`);
 
@@ -52,7 +50,7 @@ async function botNames() {
   return (ref: string) => assistantChannel("lark")?.botInfo(ref)?.name ?? null;
 }
 
-function describe(app: App, b: Bot) {
+function describe(app: App, b: AssistantBinding) {
   if (b.description) return b.description;
   const spec = b.agent === "assistant" ? null : findAgentSpec(app, b.agent);
   return spec?.description ?? "";
@@ -60,12 +58,15 @@ function describe(app: App, b: Bot) {
 
 /** Every assistant on this node; `viewer` other than the owner sees the same list (who is here), and manages only their own. */
 export async function listAssistants(app: App): Promise<Assistant[]> {
+  const channel = assistantChannel("lark");
+  if (!channel) return [];
   const nameOf = await botNames();
   const out: Assistant[] = [];
   const main = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value ?? nameOf("main");
-  if (app.config.lark.appId)
-    out.push({ id: "main", name: main ?? "主助手", description: "本人的主助手：提问、交代事项、交办任务，通知也从这里发", userId: OWNER, userName: userName(app, OWNER), agent: "assistant", enabled: app.config.lark.enabled, appId: app.config.lark.appId, connected: !!nameOf("main"), dailyRuns: null, todayRuns: todayRuns(app, "main"), ownerOpenId: null });
-  for (const b of app.config.lark.bots)
+  const primary = channel.main(app);
+  if (primary)
+    out.push({ id: "main", name: main ?? "主助手", description: "本人的主助手：提问、交代事项、交办任务，通知也从这里发", userId: OWNER, userName: userName(app, OWNER), agent: "assistant", enabled: primary.enabled, appId: primary.appId, connected: !!nameOf("main"), dailyRuns: null, todayRuns: todayRuns(app, "main"), ownerOpenId: null });
+  for (const b of channel.bindings(app))
     out.push({ id: b.id, name: b.name ?? nameOf(b.id) ?? b.id, description: describe(app, b), userId: ownerOf(b), userName: userName(app, ownerOf(b)), agent: b.agent, enabled: b.enabled, appId: b.appId, connected: !!nameOf(b.id), dailyRuns: b.dailyRuns ?? null, todayRuns: todayRuns(app, b.id), ownerOpenId: b.ownerOpenId ?? null });
   return out;
 }
@@ -73,23 +74,20 @@ export async function listAssistants(app: App): Promise<Assistant[]> {
 /** The user an assistant's bot belongs to (the owner for the main bot and bots without one). */
 export function assistantOwner(app: App, bot: string): string {
   if (bot === "main") return OWNER;
-  const b = app.config.lark.bots.find((x) => x.id === bot);
+  const b = assistantChannel("lark")?.bindings(app).find((x) => x.id === bot);
   return b ? ownerOf(b) : OWNER;
 }
 
 /** A turn in this channel would go over the assistant's daily limit: what to tell the sender; null when it may run. */
 export function overDailyLimit(app: App, channel: string): string | null {
   if (!channel.startsWith("lark:")) return null;
-  const b = app.config.lark.bots.find((x) => x.id === channel.slice(5));
+  const b = assistantChannel("lark")?.bindings(app).find((x) => x.id === channel.slice(5));
   if (!b?.dailyRuns) return null;
   return todayRuns(app, b.id) >= b.dailyRuns ? `这个助手今天的次数用完了（每天 ${b.dailyRuns} 次），明天再来，或找${ownerOf(b) === OWNER ? "它的主人" : userName(app, ownerOf(b))}调整。` : null;
 }
 
-function save(app: App, bots: Bot[]) {
-  const next = structuredClone(app.config);
-  next.lark.bots = bots;
-  saveConfig(next, app.home);
-  Object.assign(app.config, next);
+function save(app: App, bots: AssistantBinding[]) {
+  assistantChannel("lark")!.saveBindings(app, bots);
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
@@ -157,7 +155,7 @@ export async function updateAssistant(app: App, userId: string, id: string, patc
     throw new HttpError(403, "只有助手的主人能更改飞书身份");
   if (patch.agent !== undefined) checkAgent(app, patch.agent);
   if (patch.dailyRuns !== undefined && userId !== OWNER) throw new HttpError(403, "每天的次数由这台 omem 的主人设置");
-  const next: Bot = {
+  const next: AssistantBinding = {
     ...b,
     ...(patch.agent !== undefined ? { agent: patch.agent } : {}),
     ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
