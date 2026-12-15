@@ -46,6 +46,11 @@ export type GuestPolicy = {
   fullAccess?(app: App): boolean;
 };
 
+export type CaptureRouting = {
+  channel: string;
+  defaultSpace(app: App, userId: string): string;
+};
+
 export type BatchScreen = {
   channel: string;
   screen(app: App, conversationId: string, batch: { id?: string; text: string; meta: Record<string, unknown> }[],
@@ -89,6 +94,7 @@ declare module "../modules/extension-points.ts" {
     runFeedback: RunFeedback;
     citationPositions: CitationPositions;
     guestPolicy: GuestPolicy;
+    captureRouting?: CaptureRouting;
     guestIdentity?: GuestIdentity;
     knowledgeReads?: KnowledgeReads;
     threadContext?: ThreadContext;
@@ -103,6 +109,8 @@ export const citationPositionHandlers = (): CitationPositions[] => extensions("c
 export const guestPolicyHandlers = (): GuestPolicy[] => extensions("guestPolicy");
 export const guestPolicyOf = (channel: string): GuestPolicy | null =>
   guestPolicyHandlers().find(handler => handler.channel === channel) ?? null;
+export const captureRoutingOf = (channel: string): CaptureRouting | null =>
+  extensions("captureRouting").find(handler => handler?.channel === channel) ?? null;
 export const batchScreenHandlers = () => extensions("batchScreens");
 export const runBubbleHandlers = () => extensions("runBubbles");
 export const guestIdentityOf = (channel: string) => extensions("guestIdentity").find(handler => handler?.channel === channel);
