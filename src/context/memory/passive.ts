@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { readProcess } from "../search/read-process.ts";
 import type { MemoryVectorHit } from "../search/asks/ask-vectors.ts";
@@ -33,6 +34,7 @@ type NearInput = {
 };
 
 export async function nearMemories(app: App, input: NearInput): Promise<PassiveHit[]> {
+  if (!moduleEnabled("memory")) return [];
   const text = input.text.trim();
   if (text.length < 4) return [];
   const spaces = embeddingSpaces(app, input.spaces);
@@ -71,6 +73,7 @@ export async function passiveRecall(
   app: App,
   input: { text: string; spaces: string[] | null; sourceSpaces?: readonly string[]; userId: string; spec?: string | null; exclude?: Set<string>; threshold?: number; limit?: number },
 ): Promise<PassiveHit[]> {
+  if (!moduleEnabled("memory")) return [];
   const cfg = app.config.memory.passive;
   if (!cfg.enabled) return [];
   const near = { ...input, spec: input.spec ?? null, vettedLessons: app.config.memory.review.enabled };
@@ -156,6 +159,7 @@ const normSubject =(s: string) => s.replace(/[\s·・\-_:：]/g, "").toLowerCase
  * write checks; these are the near ones the writer should look at and decide about.
  */
 export async function memoriesNearWrite(app: App, input: { spaceId: string; content: string; subject?: string; agent?: string | null; replacing?: string }): Promise<Memory[]> {
+  if (!moduleEnabled("memory")) return [];
   const text = input.subject ? `${input.subject}：${input.content}` : input.content;
   const byVector = await nearMemories(app, { text, spaces: [input.spaceId], threshold: SAME_TOPIC, limit: 5, spec: input.agent ?? null, kind: "passage", exclude: input.replacing ? new Set([input.replacing]) : undefined });
   const found = new Map(byVector.map((h) => [h.memory.id, h.memory]));

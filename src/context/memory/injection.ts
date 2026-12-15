@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { InjectionInput } from "../../kernel/modules/context-types.ts";
 import { registerContextInjection, registerContextPredicate } from "../../kernel/modules/context-registry.ts";
 import { formatLessons, type LessonSet } from "../../kernel/agent/run/lessons.ts";
@@ -31,19 +32,19 @@ export function bindMemoryInjections(): void {
     },
   });
   registerContextPredicate<"environment", LessonsInput>("memory", "memory.lessonsAvailable", "environment", "LessonsInput",
-    ({ told, canRecall }) => !!formatLessons(told, canRecall));
+    ({ told, canRecall }) => moduleEnabled("memory") && !!formatLessons(told, canRecall));
 
   registerContextInjection<"task", PassiveTaskInput>("memory", "memory.passive", "task", "PassiveTaskInput", {
     mode: "sync",
     render: ({ hits, canRecall }) => formatPassiveBlock(hits, "这次任务", canRecall),
   });
   registerContextPredicate<"task", PassiveTaskInput>("memory", "memory.passiveAvailable", "task", "PassiveTaskInput",
-    ({ hits }) => hits.length > 0);
+    ({ hits }) => moduleEnabled("memory") && hits.length > 0);
 
   registerContextInjection<"turn", PassiveTurnInput>("memory", "memory.passive", "turn", "PassiveTurnInput", {
     mode: "sync",
     render: ({ hits, withTools }) => formatPassiveBlock(hits, "这条消息", withTools),
   });
   registerContextPredicate<"turn", PassiveTurnInput>("memory", "memory.passiveAvailable", "turn", "PassiveTurnInput",
-    ({ hits }) => hits.length > 0);
+    ({ hits }) => moduleEnabled("memory") && hits.length > 0);
 }
