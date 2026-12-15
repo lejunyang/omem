@@ -28,8 +28,9 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   // Assistants (agents/assistants.ts): the main one and the bots of lark.bots, each someone's. Members add and manage their own.
   server.get("/api/assistants", async (req) => {
     const { listAssistants } = await import("../../loops/chat/assistants.ts");
+    const { assistantChannel } = await import("../../loops/chat/channel-points.ts");
     const me = who(req);
-    return { assistants: (await listAssistants(app)).map((a) => ({ ...a, appId: me === OWNER || a.userId === me ? a.appId : null, ownerOpenId: me === OWNER || a.userId === me ? a.ownerOpenId : null, mine: a.userId === me, manage: (me === OWNER || a.userId === me) && a.id !== "main" })), larkEnabled: app.config.lark.enabled };
+    return { assistants: (await listAssistants(app)).map((a) => ({ ...a, appId: me === OWNER || a.userId === me ? a.appId : null, ownerOpenId: me === OWNER || a.userId === me ? a.ownerOpenId : null, mine: a.userId === me, manage: (me === OWNER || a.userId === me) && a.id !== "main" })), larkEnabled: assistantChannel("lark")?.enabled(app) ?? false };
   });
   server.post("/api/assistants", async (req) => {
     const b = q(z.object({ name: z.string().max(40).optional(), description: z.string().max(200).optional(), agent: z.string().max(80).optional(), appId: z.string().max(80), appSecret: z.string().max(200), ownerOpenId: z.string().max(80).optional() }), req.body);
