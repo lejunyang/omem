@@ -161,6 +161,25 @@ describe("持续跟进这一次的群", () => {
     expect(await saveSituation(app, "owner", { id: context.id, note: "另写说明" })).toMatchObject({ context: { knobs: { reply: "none" } } });
   });
 
+  it("save_situation 能改上限和窗口：卡片列出原值和新值，null 经卡片批准后恢复默认", async () => {
+    const { app, ctx, context } = await setup();
+    const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
+    const messageId = addMessage(app, thread.id, "user", "上线这条同时进行的上限调到 5");
+    const ownerRun = createRun(app, { userId: "owner", kind: "ask", title: "设置持续跟进", lane: thread.id, input: { conversationId: thread.id, messageIds: [messageId] } });
+    const owner = { ...ctx, runId: ownerRun.id };
+    expect(await callTool(owner, "save_situation", { id: context.id, max_active: 5, window_minutes: 1440, owner_requested: true }))
+      .toMatchObject({ isError: false, text: expect.stringContaining("同时进行上限：3 回 → 5 回；每一回窗口：240 分钟 → 1440 分钟") });
+    expect(requireSituation(app, "owner", context.id).knobs).toMatchObject({ maxActive: 5, windowMinutes: 1440, maxPerDay: 12 });
+    expect(await callTool(owner, "save_situation", { id: context.id, max_active: 51, owner_requested: true })).toMatchObject({ isError: true });
+    // Proposed without the owner asking: the card shows the change, and only its approval applies it.
+    expect(await callTool(owner, "save_situation", { id: context.id, max_active: null })).toMatchObject({ isError: false });
+    expect(requireSituation(app, "owner", context.id).knobs.maxActive).toBe(5);
+    const ask = one<{ id: string; question: string }>(app.db, "select id,question from asks where run_id=? and status='pending'", ownerRun.id)!;
+    expect(ask.question).toContain("同时进行上限：5 回 → 3 回");
+    await answerAsk(app, ask.id, { choice: 0, by: "owner" });
+    expect(requireSituation(app, "owner", context.id).knobs).toMatchObject({ maxActive: 3, windowMinutes: 1440 });
+  });
+
   it("本人用 save_situation 的 space 把持续跟进的规则放进业务空间，写不了的空间被拒", async () => {
     const { app, ctx, context } = await setup();
     createSpace(app, { id: "project-a", name: "退款改造" });

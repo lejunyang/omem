@@ -1,9 +1,9 @@
 // Which spaces a tool call may read and write (docs/v2/restructure.md §4): shared by every module's tools.
-import { can } from "../identity/permissions.ts";
+import { can, isOwner } from "../identity/permissions.ts";
 import type { Capability } from "../identity/capabilities.ts";
 import { one } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
-import { canWrite } from "../../core/users.ts";
+import { canWrite, personalSpaceId } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { overlayRepo } from "../../loops/coding/branch/worktree-index.ts";
 import type { ToolContext } from "./context.ts";
@@ -23,9 +23,16 @@ export function canRead(ctx: ToolContext, id: string) {
   return !!repo && ctx.spaces.includes(repo);
 }
 
+/** A member refused in a space he only reads: what is about himself still goes in his own space. */
+function ownSpaceHint(ctx: ToolContext, spaceId: string, permission: Capability | "wiki.write" | "memory.write") {
+  const own = ctx.userId && !isOwner(ctx.app, ctx.userId) ? personalSpaceId(ctx.userId) : null;
+  if (!own || own === spaceId || !can(ctx.app, ctx.userId, permission, own) || (ctx.writable ?? ctx.spaces)?.includes(own) === false) return "";
+  return `（这里只能读）。只和这位成员自己有关的偏好、约定、决定写进 ta 的个人空间 ${own}；团队的经验写不进就在回答里说明，不要改写进个人空间`;
+}
+
 /** Reject objects that live outside the spaces this caller may write. */
 export function inScope(ctx: ToolContext, spaceId: string, what: string, permission: Capability | "wiki.write" | "memory.write" = "memory.write") {
-  if (!can(ctx.app, ctx.userId, permission, spaceId)) throw new HttpError(403, `无权修改空间 ${spaceId}`);
+  if (!can(ctx.app, ctx.userId, permission, spaceId)) throw new HttpError(403, `无权修改空间 ${spaceId}${ownSpaceHint(ctx, spaceId, permission)}`);
   const w = ctx.writable ?? ctx.spaces;
   if (w && !w.includes(spaceId))
     throw new HttpError(403, ctx.spaces && ctx.spaces.includes(spaceId) ? `空间 ${spaceId} 这次只能读，不能修改其中的${what}；写进当前空间 ${ctx.spaceId}` : `本次任务不能修改空间 ${spaceId} 中的${what}`);

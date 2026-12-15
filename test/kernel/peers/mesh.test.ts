@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { one } from "../../../src/core/db.ts";
+import { one, run } from "../../../src/core/db.ts";
 import { serviceAccount, setShares, shareInvite, subscribe } from "../../../src/kernel/peers/federation.ts";
 import { contextToolNames } from "../../../src/kernel/tools/catalog.ts";
 import { withConsultation } from "../../../src/kernel/identity/consultation.ts";
 import { accessibleSpaces } from "../../../src/core/users.ts";
-import { askPeerAgent, fedAnswer, knownCards, meshNote, nodeCard, refreshCards, setGrants } from "../../../src/kernel/peers/mesh.ts";
+import { askPeerAgent, fedAnswer, knownCards, meshAgents, meshNote, nodeCard, refreshCards, setGrants } from "../../../src/kernel/peers/mesh.ts";
 import { addPeer } from "../../../src/kernel/peers/peers.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { boot } from "../../../src/main.ts";
@@ -77,8 +77,18 @@ describe("several omem working together", async () => {
     const note = meshNote(B);
     expect(note).toContain("「server-a」");
     expect(note).toContain("assistant@server-a");
-    expect(note).toContain("手册（报销和差旅制度）");
+    expect(note).toContain("（共享的空间：手册）");
+    // The Agents themselves are in list_agents, not in every prompt.
+    expect(note).not.toContain("可以请教的 Agent");
+    expect(meshAgents(B)).toContain("assistant@server-a");
     expect(knownCards(B)).toHaveLength(1);
+    // A node that did not answer the last look is not offered to the assistant; list_agents marks it.
+    const key = "mesh_card:server-a";
+    const kept = one<{ value: string }>(B.db, "select value from kv where key = ?", key)!.value;
+    run(B.db, "update kv set value = ? where key = ?", JSON.stringify({ ...JSON.parse(kept), error: "connect ECONNREFUSED" }), key);
+    expect(meshNote(B)).toBe("");
+    expect(meshAgents(B)).toContain("这会儿连不上");
+    run(B.db, "update kv set value = ? where key = ?", kept, key);
   });
 
   it("同一服务账号的并行请教不共用权限，结束或撤权后工具立即失效", async () => {

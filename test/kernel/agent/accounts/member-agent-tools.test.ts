@@ -144,3 +144,17 @@ it("成员在飞书里的一轮和它交办出去的助手任务交付手段一�
     } finally { revokeToolToken(sub.token); }
   } finally { revokeToolToken(prepared.token); }
 });
+
+it("tells a member who only reads the space to keep what is about him in his own space", async () => {
+  const userId = createUser(app, { id: "teammate", name: "小王" }).id;
+  addMember(app, spaceId, userId, "reader");
+  const prepared = prepareRun(app, { actor: { role: "assistant" }, userId, spaceId, runId: null, profile, scene: { chat: true } });
+  try {
+    expect(prepared.system).toContain("小王 在当前空间只能读");
+    expect(prepared.system).toContain("个人空间 personal-teammate");
+    expect(prepared.system).not.toContain("只写进当前空间");
+    const ctx = toolContextForToken(app, prepared.token)!;
+    const refused = await callTool(ctx, "remember", { kind: "preference", subject: "小王的回复位置", content: "小王要求在他提问的话题里回复。", space: spaceId });
+    expect(refused).toMatchObject({ isError: true, text: expect.stringContaining("个人空间 personal-teammate") });
+  } finally { revokeToolToken(prepared.token); }
+});
