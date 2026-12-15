@@ -9,11 +9,11 @@ updated: 2026-12-16
 
 以前服务端、网页各有几份换算，后端探测给的名字只在内存里，重启或没探测过的进程就显示原始 ID。现在只有一处：
 
-- **服务端**：`src/kernel/agent/ai/model-names.ts` 的 `modelLabel(model, backend?)`、`backendLabel`、`modelOption`、`aiLine`；`modelDisplayName` 转调它。探测名写进 kv `model-names`，接入点名仍取模型缓存；旧版只在 `probe:*` 里的名字由服务启动和命令行开库时搬过来。
+- **服务端**：`src/kernel/agent/ai/model-names.ts` 的 `modelLabel(model, backend?)`、`backendLabel`、`modelOption`、`aiLine`；`modelDisplayName` 转调它。探测名写进 kv `model-names`，接入点名仍取模型缓存；旧版只在 `probe:*` 里的名字由服务启动和命令行开库时搬过来，命令行各入口（含 `omem memories`）都经 `src/app/cli/open.ts` 开库。
 - **接口**：`GET /api/ai/model-names` 返回 `names` 和 `backends`；运行接口经 `shownRun`（`src/kernel/agent/runs/read.ts`）给 `ai` 加 `modelLabel`、`backendLabel`，代码里读到的运行记录只有 ID。`/api/runs/ais`、编码评审行、任务板尝试、协作进度也带名字。本机没名字时用运行记下的 `ai.modelName`，详情和筛选一样。
-- **后端类型**：后端名带运行方式，`aiLine` 写后端名，运行详情、`/model` 下拉、长任务的跟进 AI 都写“Codex (CLI) · 模型名”；同一模型经两种后端在筛选里分开。
+- **后端类型**：后端名带运行方式，`aiLine` 写后端名，运行详情、评审页、`/model`（飞书下拉和其他渠道的文字）、长任务的跟进 AI 都写“Codex (CLI) · 模型名”；同一模型经两种后端在筛选里分开。
 - **网页**：`web/src/modules/agent/lib/model-names.ts` 是唯一入口，`ai-policy.ts`、`probes.ts` 里的两份删掉；飞书 `/model` 卡片、命令行、通知和状态行一起改。
-- **守卫**：`test/structure/model-label-guard.test.ts` 扫网页、飞书、命令行、长任务和这些通知里直接插值的模型字段；有意显示 ID 的行写 `model-id-ok: 原因`。
+- **守卫**：`test/structure/model-label-guard.test.ts` 扫网页、飞书、命令行、长任务和这些通知里直接插值的模型字段，以及同一行和模型一起显示的原始后端 ID（`profile`、`agent`、`backend`、`profile.id`）；有意显示 ID 的行写 `model-id-ok: 原因`。
 
 ## 2026-12-16　数据页怎么分块、按什么筛、token 用了多少？
 
