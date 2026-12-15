@@ -1,9 +1,10 @@
 import { missTasks, type MissContext, type MissTask } from "../miss-leads.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { json, localStamp, truncate } from "../../../core/util.ts";
+import { HttpError, json, localStamp, truncate } from "../../../core/util.ts";
 import { CATALOG_PATH, catalogOf, DEF_DIR, datedSections, listDefinitions } from "../../metrics/definitions.ts";
 import { listPages } from "../store.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { type NominationKind, KIND_LABELS, type Existing, type NominationRow, existingWrites, evidenceRunId, runLocation } from "./nominations.ts";
 
 const DRAFT = "提名带草稿的，提名的一方已经查过有没有现成的、写了要改哪一份和打算怎么写：你复核，对照依据和要改的那一份现在的内容，对的照写并改顺，不对的改正或否掉，不用从头调查；没有草稿的旧提名才要自己从依据里提炼。";
@@ -156,6 +157,8 @@ export const briefFor = (n: NominationRow, slug: string) => ({ slug, title: slug
 
 /** A backfill run's task: the tasks as the sweep judged them, to nominate from. */
 export function backfillTask(app: App, ids: string[]) {
+  // A backfill run queued before the wiki module was turned off ends here, before any model is asked.
+  if (!moduleEnabled("wiki")) throw new HttpError(404, "模块 wiki 已关闭，不补提名");
   const tz = app.config.timezone;
   const blocks = ids.map((id) => {
     const t = one<{ id: string; title: string; type_id: string | null; topics: string; outcome: string; note: string; corrections: number; asker_name: string; first_at: string; last_at: string }>(app.db,

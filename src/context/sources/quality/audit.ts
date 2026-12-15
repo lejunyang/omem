@@ -11,6 +11,7 @@ import { stageResult } from "../../../loops/coding/tasks/stage-results.ts";
 import { readPage } from "../../wiki/store.ts";
 import { checkPublished, FACT_KINDS, pageChecks, type Finding } from "../../wiki/verify.ts";
 import { auditLevel, levelCandidates } from "./levels.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 /**
  * The nightly audit: nobody reads everything the agents write on their own, so a sample of it is
@@ -67,6 +68,8 @@ const daysAgo = (at: number, days: number) => new Date(at - days * 86400_000).to
 
 /** Pages an agent wrote lately on its own that no audit has looked at in this version (one the checker did not finish gets a second try, not a third). */
 export function auditCandidates(app: App, at = Date.now(), spaces: string[] | null = null): Candidate[] {
+  // Pages are checked by the wiki module's checker: while it is off only levels are audited.
+  if (!moduleEnabled("wiki")) return [];
   const cfg = app.config.quality.audit;
   const rows = all<{ space_id: string; slug: string; at: string; run_id: string | null; kind: string | null; ai: string | null }>(
     app.db,

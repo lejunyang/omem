@@ -8,6 +8,7 @@ import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { findDefinition } from "../../metrics/definitions.ts";
 import { pageExists } from "../store.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 /**
  * What is worth keeping from the day's work, and who writes it.
@@ -383,6 +384,8 @@ function pointsInto(app: App, ref: string, space: string) {
 
 /** After a sweep or backfill run: its tasks are read for nominations, and corrected ones send earlier writes back to review. */
 export async function afterSweep(app: App, runId: string, ids?: string[]) {
+  // The sweep is the core's (outcome-review.ts): with the wiki module off its tasks stay unread for nominations.
+  if (!moduleEnabled("wiki")) return { tasks: 0, memories: 0, pages: 0 };
   const tasks = ids ?? all<{ id: string }>(app.db, "select id from reply_tasks where run_id = ?", runId).map((r) => r.id);
   run(app.db, "update reply_tasks set nominated_at = ? where id in (select value from json_each(?)) and nominated_at is null", now(), JSON.stringify(tasks));
   const userId = runUser(app, runId);

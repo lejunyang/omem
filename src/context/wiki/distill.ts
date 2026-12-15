@@ -10,6 +10,7 @@ import { can, requirePerm } from "../../kernel/identity/permissions.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { pageExists } from "./store.ts";
 import type { NominationKind, NominationStatus, NominationRow } from "./distill/nominations.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
@@ -64,7 +65,8 @@ export function distillSince(app: App) {
 export function backlogParts(app: App): Partial<Record<BacklogPart, string>> {
   return json<Partial<Record<BacklogPart, string>>>(kv(app, BACKLOG_KEY), {});
 }
-export const backlogStarted = (app: App, part: BacklogPart) => !!backlogParts(app)[part];
+/** While the wiki module is off no part counts as started: the patrol files no work records and the sweep backfills no tasks. */
+export const backlogStarted = (app: App, part: BacklogPart) => moduleEnabled("wiki") && !!backlogParts(app)[part];
 export function startBacklog(app: App, parts: BacklogPart[]) {
   const at = now();
   const next = { ...Object.fromEntries(parts.map((p) => [p, at])), ...backlogParts(app) };
@@ -339,6 +341,8 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
  * writer's AI can take it.
  */
 export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]> {
+  // The patrol calls this from the core; with the wiki module off nothing is checked or written.
+  if (!moduleEnabled("wiki")) return [];
   settleWrites(app);
   queueLeads(app);
   const scouts = await scheduleScout(app, at);

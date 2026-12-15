@@ -14,6 +14,7 @@ import { all, one, run } from "../../core/db.ts";
 import { commitLibrary } from "../../core/git.ts";
 import { json, now } from "../../core/util.ts";
 import { createRun, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { hostAccount, isLibraryJob, requireLibraryJob } from "../../kernel/identity/space-jobs.ts";
 import { addQuestions, refsIn } from "./questions.ts";
 import { pageExists, readPage, rewritePageBody } from "./store.ts";
@@ -118,7 +119,7 @@ export async function runMigrate(ctx: RunContext) {
 
 /** At startup: queue the migration once (until it has been done), unless one is waiting already. */
 export function queueMigration(app: App) {
-  if (migrateState(app)?.done) return null;
+  if (!moduleEnabled("wiki") || migrateState(app)?.done) return null;
   // Mark a new library done even in private mode. Pages written later must not be treated as legacy.
   if (!one(app.db, "select 1 from pages limit 1")) {
     saveState(app, { pages: 0, questions: 0, looked: 0, done: true, startedAt: now(), updatedAt: now() });
