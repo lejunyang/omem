@@ -1,6 +1,6 @@
 # 有人找你：预筛、分诊、处理、回复
 
-代码：`src/loops/mentions/mentions.ts`（预筛、调度、兜底、回复对方的检查）、`src/loops/mentions/triage.ts`（分诊的材料和判断）、`src/loops/mentions/channel.ts`（渠道接口）；飞书的实现在 `src/adapters/channels/lark/messages/lark-mentions.ts`（哪些消息算找本人、读消息和上下文、已读）和 `src/loops/mentions/mention-reply.ts`（在飞书上回复对方）、`src/adapters/backends/doubao/doubao-send.ts`（经豆包以本人身份发私聊）；`src/loops/mentions/roles/mention-triage.md`（分诊标准）。设置：`mentions`（设置 → 代你回复 → 有人找你），回复方式按渠道放在 `mentions.reply.<渠道>`（现在只有 `mentions.reply.lark`）。
+代码：`src/loops/mentions/mentions.ts`（预筛、调度、兜底、回复对方的检查）、`src/loops/mentions/triage.ts`（分诊的材料和判断）、`src/loops/mentions/channel.ts`（渠道接口）；飞书的实现在 `src/adapters/channels/lark/messages/lark-mentions.ts`（哪些消息算找本人、读消息和上下文、已读）和 `src/loops/mentions/mention-reply.ts`（在飞书上回复对方）、`src/adapters/channels/lark/messages/doubao-send.ts`（经豆包以本人身份发私聊）；`src/loops/mentions/roles/mention-triage.md`（分诊标准）。设置：`mentions`（设置 → 代你回复 → 有人找你），回复方式按渠道放在 `mentions.reply.<渠道>`（现在只有 `mentions.reply.lark`）。
 
 ## 目标
 
@@ -206,7 +206,7 @@ listen-coach 整理经验时带上“跟过的问题”（跟了几轮、多久�
 
 ### 经豆包发送
 
-有的企业不给 lark-cli 以本人身份发私聊消息的权限，`p2pVia = signed` 就发不出去。豆包 OpenAPI 的云端会话以本人身份运行，能发飞书私聊，所以 `signed` 多一种发送方式：`mentions.reply.lark.signedVia = doubao`（默认 `lark-cli`）。私聊指令 `/ai` 同样受这个权限限制，有同名设置 `lark.commands.signedVia`。代码在 `src/adapters/backends/doubao/doubao-send.ts`。
+有的企业不给 lark-cli 以本人身份发私聊消息的权限，`p2pVia = signed` 就发不出去。豆包 OpenAPI 的云端会话以本人身份运行，能发飞书私聊，所以 `signed` 多一种发送方式：`mentions.reply.lark.signedVia = doubao`（默认 `lark-cli`）。私聊指令 `/ai` 同样受这个权限限制，有同名设置 `lark.commands.signedVia`。代码在 `src/adapters/channels/lark/messages/doubao-send.ts`。
 
 - **只交给它定稿的东西**：豆包看不到 omem 的任何上下文。宿主把要发的全文（回复加 `/ai` 的署名，和 lark-cli 方式一样）和对方是谁（姓名、企业邮箱、user_id、私聊的 chat_id、lark-cli 下的 open_id，`lark_people` 里有多少给多少，`recipientOf`）写进提示，建一个新会话，让它只做一件事：原样发到和这个人的私聊，发完只回一行固定格式的结果。
 - **会话用完就删**：走普通的豆包后端（`runBackend`，一个只带 `DOUBAO_APP_ID` 的临时档案 `doubao-send`），一次性的会话无论成败都删除；删除失败记进 `session_cleanup`，由会话清理按退避重试（`src/kernel/agent/session/session-cleanup.ts`）。
