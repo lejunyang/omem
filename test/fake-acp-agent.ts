@@ -250,6 +250,7 @@ new AgentSideConnection(
         await say("API Error: Model's safeguards flagged this message (https://www.anthropic.com/legal/aup). This sometimes happens with safe, normal conversations.\n\nThis request was blocked as our automated systems flagged that it may violate Anthropic's Terms of Service restrictions on developing competing model products.");
         return { stopReason: "refusal" };
       }
+      if (process.env.FAKE_REMOTE_TIMEOUT) throw RequestError.internalError("Local wait timed out (opened). Remote task completion is not confirmed.");
       if (process.env.FAKE_QUOTA === "1") {
         const message = "You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again in 2 hours.";
         await say(`${message}\n\n`);

@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -143,6 +143,24 @@ describe("usage quota", () => {
       const answer = String(r.output.answer);
       expect(answer).not.toMatch(/API Error/);
       expect(answer).toMatch(/（guarded 触发了风控，拒绝回答这次请求（判定可能违反提供方关于开发竞品模型的条款），这次改由 spare 回答。）$/);
+    } finally {
+      releaseAll();
+      server.close();
+    }
+  }, 60_000);
+
+  it("switches backend on an unconfirmed remote turn and warns the next agent", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omem-remote-timeout-"));
+    const agent = (id: string, env = {}) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...env } });
+    writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "remote", fallback: [{ profile: "spare" }], profiles: [agent("remote", { FAKE_REMOTE_TIMEOUT: "1" }), agent("spare", { FAKE_PROMPT_LOG: join(home, "spare.log") })] } }));
+    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    try {
+      const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "remote", text: "继续查询", mergeMs: 0 });
+      const result = await waitForRun(app, runId!);
+      expect(result.error).toBeNull();
+      expect(result.ai?.profile).toBe("spare");
+      expect(readFileSync(join(home, "spare.log"), "utf8")).toContain("上一个远端任务可能仍在运行");
+      expect(outOfQuotaList(app)).toEqual([]);
     } finally {
       releaseAll();
       server.close();

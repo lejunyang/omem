@@ -57,6 +57,19 @@ it("owner prefers the separate Doubao login over their Feishu connection", async
   expect(doubaoTokenSource(app, OWNER, { env: { DOUBAO_APP_ID: "other" } })).toBeNull();
 });
 
+it("falls back to the owner's enabled connection for the same app when the separate login cannot renew", async () => {
+  const app = setup();
+  connect(app, OWNER, "connected");
+  const stale = { appId: "demo", accessToken: "old", expiresAt: new Date(0).toISOString(), refreshToken: "stale", savedAt: "" };
+  saveDoubaoToken(app.home, stale);
+  setDoubaoFetchForTests(async () => new Response(JSON.stringify({ error: "invalid_grant" })));
+  expect(await doubaoRunCredential(app, OWNER, cloud)).toMatchObject({ token: "connected", appId: "demo" });
+  saveDoubaoToken(app.home, { ...stale, appId: "other" });
+  expect(await doubaoRunCredential(app, OWNER, { env: { DOUBAO_APP_ID: "other" } })).toBeNull();
+  setFeatureOff(app, OWNER, "lark", "doubao", true);
+  expect(await doubaoRunCredential(app, OWNER, cloud)).toBeNull();
+});
+
 it("availability and candidates follow the run's user even without an owner token", () => {
   const app = setup();
   createUser(app, { id: "user-a", name: "用户 A" });

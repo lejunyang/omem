@@ -1,3 +1,4 @@
+import { remoteCompletionUnknown } from "./profiles.ts";
 import { createCodeRound, longTaskForRun, workBudgetStop } from "../../../loops/supervise/supervisor-code.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, withinTx } from "../../../core/db.ts";
@@ -127,7 +128,8 @@ export function partialAttemptNote(app: App, runId: string | null, skipWrites: n
     `# 上一个 AI（${by}）做到一半出错了，换你接着做`,
     "",
     `出错：${truncate(e instanceof Error ? e.message : String(e), 400)}`,
-    writes.length ? `\n它已经做过这些写入，不要重复（已发的消息不要再发，写过的文件接着用）：\n${writes.slice(-30).join("\n")}` : "\n它还没有做过写入，可能已经读过一些材料。",
+    writes.length ? `\n它已经做过这些写入，不要重复（已发的消息不要再发，写过的文件接着用）：\n${writes.slice(-30).join("\n")}` : remoteCompletionUnknown(e) ? "" : "\n它还没有做过写入，可能已经读过一些材料。",
+    ...(remoteCompletionUnknown(e) ? ["上一个远端任务可能仍在运行。先核对结果，无法确认时不要重复发送消息或执行其他写操作。"] : []),
     "",
     "接着把任务做完，不要重复已经完成的部分。",
   ].join("\n");

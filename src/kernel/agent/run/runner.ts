@@ -43,7 +43,7 @@ import { SandboxStartError } from "../host/spawn.ts";
 import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { type LessonSet, ABOUT_CHARS, lessonsOfTask, type ReplayArm } from "./lessons.ts";
-import { type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
+import { remoteCompletionUnknown, skipRemainingSource, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
 import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage } from "./prepare.ts";
 import { injectionBase, taskBlocks } from "./context-inputs.ts";
 
@@ -628,7 +628,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         }
         requestedSession = resumeSessionId;
         const sceneUpdate = resumeSessionId && prep.sceneGuide ? `\n\n## 本轮适用的场景说明\n\n${prep.sceneGuide}` : "";
-        const codingPrompt = coding && `${turnHeader(prep)}\n\n# 任务\n\n${coding.freshTask()}${prep.awareness}`;
+        const codingPrompt = coding && `${turnHeader(prep)}\n\n${carry ? carry + "\n\n" : ""}# 任务\n\n${coding.freshTask()}${prep.awareness}`;
         const req = {
           runId: input.runId,
           userId: input.userId, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper",
@@ -719,7 +719,12 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         // stream cut off): another one takes over even midway, told what this attempt already wrote.
         const down = !busy && isBackendDown(e);
         const resumeLost = !!requestedSession && !attemptSession && e instanceof Error && /(?:session|thread|会话).*(?:not found|does not exist|no rollout|missing|不存在|找不到)|no (?:session|thread|rollout)/i.test(e.message);
-        if (coding && !retry && !input.signal?.aborted && (down || resumeLost)) {
+        const uncertain = remoteCompletionUnknown(e);
+        if (uncertain) {
+          skipRemainingSource(chain, i, prep.profile);
+          skipRemainingSource(spare, -1, prep.profile);
+        }
+        if (!uncertain && coding && !retry && !input.signal?.aborted && (down || resumeLost)) {
           retrySame = { index: i, sessionId: resumeLost ? undefined : attemptSession ?? requestedSession };
           emit({ type: "status", text: resumeLost ? "原编码会话已不在，先在同一后端带上已有进展开新会话" : "编码后端中途出错，先在同一后端重试一次，能恢复就沿用原会话" });
           i--;
@@ -748,7 +753,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           if (recovery) throw new recovery.CodingStopped(`${belowFrom < Infinity ? "没有可用的后端可换（其余可用的模型也试过了），已停止" : "没有可用且确认不低于原编码档位的后端，已停止，不降档"}：${(e as Error).message}`, e, quotaLeft ? quotaBackAt() ?? new Date(Date.now() + 3_600_000).toISOString() : undefined);
           throw e;
         }
-        if (!untouched && !coding) carry = (await import("./retry.ts")).partialAttemptNote(app, input.runId, writesBefore, e, aiLabel({ profile: prep.profile.id, model: prep.profile.model }));
+        if (uncertain || !untouched && !coding) carry = (await import("./retry.ts")).partialAttemptNote(app, input.runId, writesBefore, e, aiLabel({ profile: prep.profile.id, model: prep.profile.model }));
         leftBecause = { busy, untouched, why: (e as Error).message.slice(0, 120), first: i === 0 };
         await reorder(i + 1, (e as Error).message);
         lastError = e;

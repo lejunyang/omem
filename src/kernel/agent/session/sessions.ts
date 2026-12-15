@@ -3,6 +3,7 @@ import { PAIR_LABELS } from "../../../loops/chat/pair/pair-labels.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { pairSettings, checkSettings, watchSettings, doubleSettings, pairHistory, pairWorkerPrompt, startPair, stopPair } from "../../../loops/chat/pair/pair-scout.ts";
 import type { BrowserOrigin } from "../../../adapters/remote/browser/browser-tools.ts";
+import { remoteCompletionUnknown, skipRemainingSource } from "../run/profiles.ts";
 import { hasRoom } from "../backends/capacity.ts";
 import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "../prompt/ai-policy.ts";
 import { instanceOfThread } from "../../../loops/situations/instances.ts";
@@ -545,12 +546,13 @@ ${WAKE_NOTE}`
   };
   const hasNext = (i: number) => chain.slice(i + 1).some((_, k) => usable(i + 1 + k));
   /** Why the previous backend was left, and what it already wrote (for the one taking over). */
+  if (remoteCompletionUnknown(firstFailure)) skipRemainingSource(chain, 0, prep.profile);
   if (firstFailure && !hasNext(0)) {
     if (scope?.strict && !ctx.signal.aborted && !writeCount()) await waitForPolicy(app, scope, ctx.run.id);
     throw firstFailure;
   }
   let left = firstFailure ? `${prep.profile.name ?? prep.profile.id} 出错（${firstFailure.message.slice(0, 120)}）` : (avoidPrimary ? quotaWhy : "") ?? "";
-  let carry = firstFailure && writeCount() ? (await import("../run/retry.ts")).partialAttemptNote(app, ctx.run.id, 0, firstFailure, aiLabel({ profile: prep.profile.id, model: prep.profile.model })) : "";
+  let carry = firstFailure && (writeCount() || remoteCompletionUnknown(firstFailure)) ? (await import("../run/retry.ts")).partialAttemptNote(app, ctx.run.id, 0, firstFailure, aiLabel({ profile: prep.profile.id, model: prep.profile.model })) : "";
   let writesBefore = 0;
   let quietBefore = false;
   for (let step = firstFailure || avoidPrimary ? 1 : 0; step < chain.length; step++) {
@@ -674,7 +676,7 @@ ${WAKE_NOTE}`
           }
           // Provider queue/rate limit, or the backend went silent past the watchdog: drop the live
           // session and let the outer chain try a fallback (another wait on the same one helps nobody).
-          if (isRetryableAgentError(e) || (isBackendDown(e) && /没有任何活动|长时间没有活动/.test((e as Error).message) && hasNext(step))) {
+          if (remoteCompletionUnknown(e) || isRetryableAgentError(e) || (isBackendDown(e) && /没有任何活动|长时间没有活动/.test((e as Error).message) && hasNext(step))) {
             release(threadId);
             throw e;
           }
@@ -754,13 +756,17 @@ ${WAKE_NOTE}`
       const down = !busy && isBackendDown(e);
       noteBreakdown(app, used, e, emit);
       if ((e as Error).message === "CANCELLED" || ctx.signal?.aborted || !(busy || down || e instanceof SandboxStartError)) throw e;
+      if (remoteCompletionUnknown(e)) skipRemainingSource(chain, step, used);
       if (!hasNext(step)) {
         if (scope?.strict && !writeCount()) await waitForPolicy(app, scope, ctx.run.id);
         throw e;
       }
       const why = (e as Error).message.slice(0, 120);
       left = busy ? `${used.name ?? used.id} 不可用（${why}）` : `${used.name ?? used.id} 出错（${why}）`;
-      carry = writeCount() > writesBefore ? (await import("../run/retry.ts")).partialAttemptNote(app, ctx.run.id, writesBefore, e, aiLabel({ profile: used.id, model: used.model })) : "";
+      if (writeCount() > writesBefore || remoteCompletionUnknown(e)) {
+        const note = (await import("../run/retry.ts")).partialAttemptNote(app, ctx.run.id, writesBefore, e, aiLabel({ profile: used.id, model: used.model }));
+        carry = [carry, note].filter(Boolean).join("\n\n");
+      }
       emit({ type: "status", text: why });
       await reorder(step + 1, (e as Error).message);
     } finally { networkAttempt?.close(); }
