@@ -103,7 +103,6 @@
     "src/app/http/runs.ts",
     "src/app/http/settings.ts",
     "src/app/setup/channels.ts",
-    "src/context/items/pending.ts",
     "src/context/sources/people-work.ts",
     "src/context/sources/profiles.ts",
     "src/core/users.ts",
@@ -126,8 +125,7 @@
     "src/loops/rules/engine.ts",
     "src/loops/rules/store.ts",
     "src/loops/situations/chat.ts",
-    "src/loops/situations/instances.ts",
-    "src/main.ts"
+    "src/loops/situations/instances.ts"
   ],
   "channelUserWrites": {}
 }
