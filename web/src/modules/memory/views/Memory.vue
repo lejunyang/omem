@@ -355,7 +355,7 @@ const {
         <div class="row wrap qhead">
           <span class="badge" :class="quality.review.enabled ? 'ok' : 'warn'">{{ quality.review.enabled ? "复核已开启" : "复核未开启" }}</span>
           <span class="muted small">
-            复核模型：{{ quality.review.profile ?? "按角色 memory-reviewer 的配置" }}{{ quality.review.model ? ` · ${modelLabel(quality.review.model, quality.review.profile)}` : "" }}；待复核 {{ quality.pending }} 条；
+            复核模型：{{ aiLine({ profile: quality.review.profile, backendLabel: quality.review.profile ? null : "按角色 memory-reviewer 的配置", model: quality.review.model }) }}；待复核 {{ quality.pending }} 条；
             对比运行：{{ quality.compare.length ? quality.compare.map((c) => aiLine(c)).join("、") : "未配置（设置 → 检索与记忆 → 记忆质量）" }}
           </span>
           <span class="spacer" />
@@ -401,7 +401,7 @@ const {
             <div class="row small muted"><strong class="ink">{{ c.run.title }}</strong><span>{{ fmtTime(c.run.created_at) }}</span><span>· {{ c.run.space_id }}</span></div>
             <div class="cols">
               <div class="col">
-                <div class="col-head">正式运行 · {{ c.run.profile_id ?? "默认" }}{{ c.live[0]?.model ? ` · ${modelLabel(c.live[0].model, c.run.profile_id)}` : "" }}</div>
+                <div class="col-head">正式运行 · {{ aiLine({ profile: c.run.profile_id, backendLabel: c.run.profile_id ? null : "默认", model: c.live[0]?.model }) }}</div>
                 <p v-if="!c.live.length && !c.rejected.length" class="muted small">没有写记忆</p>
                 <div v-for="m in c.live" :key="m.id" class="prop">
                   <span v-if="m.review_verdict" class="badge" :class="verdictClass(m.review_verdict)">{{ reviewLabel[m.review_verdict] ?? m.review_verdict }}</span>

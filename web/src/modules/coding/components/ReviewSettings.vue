@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { modelLabel, aiLine } from "../../agent/lib/model-names";
+import { aiLine } from "../../agent/lib/model-names";
 import { computed, onMounted, ref } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import { get, put } from "../../../api";
@@ -49,7 +49,7 @@ const adding = computed(() => route.query.add === "1");
 const rotating = computed(() => route.query.rotation === "1");
 const overview = computed(() => !checkName.value && !adding.value && !rotating.value);
 const check = computed(() => checks.value.find((c) => c.name === checkName.value) ?? null);
-const aiText = (c: Check) => (c.ai ? [c.ai.profile, modelLabel(c.ai.model), c.ai.effort].filter(Boolean).join(" · ") : "没有可用的后端");
+const aiText = (c: Check) => (c.ai ? aiLine(c.ai) : "没有可用的后端");
 
 function reset(s: Settings) {
   saved.value = s;

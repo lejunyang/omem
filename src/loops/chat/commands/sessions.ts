@@ -13,7 +13,7 @@ import { liveSessionInfo, maybeSummarize, releaseThreadSession } from "../../../
 import { personSessions } from "../../../kernel/agent/session/person-sessions.ts";
 import { archiveThread, canReadThread, chatContextOf, chatSettings, createThread, describeThread, findThread, listThreads, reattachThread, resetAgentSession, setChatSettings, updateThread, type Thread } from "../../../kernel/agent/session/threads.ts";
 import { refuse, type Command, chatKey } from "./types.ts";
-import { modelLabel } from "../../../kernel/agent/ai/model-names.ts";
+import { backendLabel, modelLabel } from "../../../kernel/agent/ai/model-names.ts";
 
 /** /stop stops the whole lane; a front reply may stop only the turn it was asked about. */
 export function stopConversationRuns(app: App, threadId: string, runId?: string) {
@@ -86,7 +86,7 @@ export const sessionCommands: Record<string, Command> = {
       const people = personSessions(app, t);
       return [
         `会话 ${t.id}「${t.title || "(无标题)"}」 · ${t.channel}${t.key ? ` ${t.key}` : ""}`,
-        `空间：${turnSpaceFor(app, userId, t.spaceId)} · 回答者：${t.settings.spec ? `Agent 档案 ${t.settings.spec}` : "助理"}${t.settings.profile ? ` · 后端 ${t.settings.profile}` : ""}${t.settings.model || t.settings.effort ? ` · 本会话模型 ${modelLabel(t.settings.model, t.settings.profile) || "默认"}/${t.settings.effort ?? "默认"}` : ""}`,
+        `空间：${turnSpaceFor(app, userId, t.spaceId)} · 回答者：${t.settings.spec ? `Agent 档案 ${t.settings.spec}` : "助理"}${t.settings.profile ? ` · 后端 ${backendLabel(t.settings.profile)}` : ""}${t.settings.model || t.settings.effort ? ` · 本会话模型 ${modelLabel(t.settings.model, t.settings.profile) || "默认"}/${t.settings.effort ?? "默认"}` : ""}`,
         `Agent 会话：${liveInfo ? `在线（${liveInfo.agent}，空闲 ${liveInfo.idleSeconds} 秒）` : t.agentSession ? `可恢复（${profileId ?? ""}${actor ? " / " + actor : ""}）` : "无（下一条消息新建）"} · 已进行 ${t.agentTurns} 轮${people.length > 1 ? `（会话里 ${people.length} 人各有自己的 Agent 会话）` : ""}`,
         lane.length ? `进行中：${lane.map((r) => `${r.id} ${r.status === "running" ? "运行中" : "排队"}「${truncate(r.title, 30)}」`).join("；")}` : "没有进行中的任务",
         t.key ? `群设置：上下文${{ chat: "群共用", topic: "按话题", isolated: "话题独立" }[chatContextOf(cs)]}（/context）${cs.reply === "topic" ? " · 回复开话题（/mode）" : ""}${cs.spaceId && can(app, userId, "space.read", cs.spaceId) ? ` · 空间 ${cs.spaceId}` : ""}` : "",

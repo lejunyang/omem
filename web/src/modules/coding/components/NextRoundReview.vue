@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { modelLabel } from "../../agent/lib/model-names";
+import { aiLine } from "../../agent/lib/model-names";
 import { computed, ref, watch } from "vue";
 import { get } from "../../../api";
 import { hasCap } from "../../../lib/caps";
@@ -35,7 +35,7 @@ const summary = computed(() => {
   const parts = [
     d.split ? "" : "不拆需求",
     d.rotate === "on" ? "每轮换模型" : d.rotate === "off" ? "不换模型" : "",
-    d.ai.agent ? `功能评审用 ${[d.ai.agent, modelLabel(d.ai.model)].filter(Boolean).join(" · ")}` : "",
+    d.ai.agent ? `功能评审用 ${aiLine({ profile: d.ai.agent, model: d.ai.model })}` : "",
   ].filter(Boolean);
   return parts.length ? parts.join("，") : "沿用之前的";
 });

@@ -1,7 +1,7 @@
 import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "./pair/pair-labels.ts";
 import { doubleRequestAllowed } from "./pair/pair-double-request.ts";
 import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
-import { modelLabel } from "../../kernel/agent/ai/model-names.ts";
+import { backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
 
 /** A model as the `/model` command lists it: the ID one types, its name beside it when it has one. */
 const idAndName = (m: string, backend?: string | null) => (modelLabel(m, backend) !== m ? `${m}（${modelLabel(m, backend)}）` : m);
@@ -103,7 +103,7 @@ const commands: Record<string, Command> = {
         const profile = resolveRunProfile(app, { userId, actor: threadActor(app, thread).actor, profileId: local.profile ?? thread.settings.profile });
         const probe = cachedProbeSync(app, profile.id, userId);
         if (!text) return [
-          `当前后端：${profile.id} · ${modelDisplayName(local.model ?? thread.settings.model ?? profile.model) || "默认模型"}`,
+          `当前后端：${backendLabel(profile.id)} · ${modelDisplayName(local.model ?? thread.settings.model ?? profile.model) || "默认模型"}`,
           probe?.models.length ? `可选模型：${probe.models.map((m) => idAndName(m, profile.id)).join("、")}` : "",
           "用 /model 模型名 指定你在本会话的模型，用 /model save 模型名 保存为个人默认。",
         ].filter(Boolean).join("\n");
@@ -135,7 +135,7 @@ const commands: Record<string, Command> = {
         }
         const models = probe?.models ?? (profile?.model ? [profile.model] : []);
         return [
-          `后端：${profileId ?? "未配置"}`,
+          `后端：${backendLabel(profileId) || "未配置"}`,
           `本会话：${modelLabel(thread.settings.model, profileId) || "默认模型"} / ${thread.settings.effort ?? "默认强度"}${thread.settings.model || thread.settings.effort ? "（仅本会话生效）" : ""}`,
           models.length ? `可选模型：${models.map((m) => idAndName(m, profileId)).join(", ")}` : "还没探测过可选模型（网页 Agent 页点“检测模型”，或 /model save 直接填名字）",
           ((m) => {
@@ -178,7 +178,7 @@ const commands: Record<string, Command> = {
         next.agents.roleModels = Object.fromEntries(roles);
         saveConfig(next, app.home);
         Object.assign(app.config, next);
-        return `已把 ${role} 类任务用 ${profileId} 时的默认改为 ${model ? modelLabel(model, profileId) : "模型不变"} / ${effort ?? "强度不变"}（不影响其他任务和其他会话）。`;
+        return `已把 ${role} 类任务用 ${backendLabel(profileId)} 时的默认改为 ${model ? modelLabel(model, profileId) : "模型不变"} / ${effort ?? "强度不变"}（不影响其他任务和其他会话）。`;
       }
       updateThread(app, thread.id, { settings: { model: model ?? null, effort: effort ?? null, ownerNamedAi: true } });
       releaseThreadSession(thread.id);
@@ -208,7 +208,7 @@ const commands: Record<string, Command> = {
         setMemberThreadAi(app, thread.id, userId, { profile: value === "default" ? undefined : value, model: undefined, effort: undefined });
         return value === "default" ? "已清除你在本会话的 AI 选择。" : `你在本会话将使用 ${value}。`;
       }
-      if (!id) return `当前：${thread.settings.profile ?? "默认"}\n可选：${profiles.map((p) => `${p.id}${p.model ? `(${modelLabel(p.model, p.id)})` : ""}`).join(", ")}`;
+      if (!id) return `当前：${backendLabel(thread.settings.profile) || "默认"}\n可选：${profiles.map((p) => `${p.id}${p.model ? `(${modelLabel(p.model, p.id)})` : ""}`).join(", ")}`;
       if (id !== "default" && !profiles.some((p) => p.id === id)) return refuse(`没有后端 ${id}。可选：${profiles.map((p) => p.id).join(", ")}`);
       updateThread(app, thread.id, { settings: { profile: id === "default" ? undefined : id, ownerNamedAi: id !== "default" || thread.settings.model || thread.settings.effort ? true : undefined } });
       releaseThreadSession(thread.id);

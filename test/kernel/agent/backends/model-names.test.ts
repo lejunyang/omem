@@ -10,6 +10,9 @@ import { one, run } from "../../../../src/core/db.ts";
 import { createRun, getRun, listRuns } from "../../../../src/kernel/agent/run/runs.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { followAiLabel } from "../../../../src/loops/supervise/long-tasks.ts";
+import { runCommand } from "../../../../src/loops/chat/commands.ts";
+import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { createUser } from "../../../../src/core/users.ts";
 import { openHome, testApp, testHome } from "../../../helpers.ts";
 
 const names = { "71110001": "GPT 6.2 Sol" };
@@ -55,6 +58,21 @@ describe("model names, one place", () => {
     expect(aiLine({ profile: "codex", model: "71110001" })).toBe("Codex (ACP) · GPT 6.2 Sol");
     expect(aiLine({ profile: "codex-cli", model: "71110001" })).toBe("Codex (CLI) · GPT 6.2 Sol");
     expect(aiLine({ profile: "codex-cli", model: "71119999", modelName: "GPT 7" })).toBe("Codex (CLI) · GPT 7");
+  });
+
+  it("says how the backend runs in `/model` outside Feishu, for the owner and for a member", async () => {
+    const app = testApp();
+    try {
+      saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: Object.keys(names), efforts: [], modelNames: names });
+      app.config.agents.default = "codex-cli";
+      const owner = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", key: "w-owner" });
+      const shown = await runCommand(app, owner, "/model", { userId: "owner", channel: "web", text: "", isGroup: false });
+      expect(shown).toContain("后端：Codex (CLI)");
+      expect(shown).toContain("71110001（GPT 6.2 Sol）");
+      const member = createUser(app, { name: "小王", id: "xiaowang" });
+      const theirs = createThread(app, { userId: member.id, spaceId: "personal", channel: "web", key: "w-member" });
+      expect(await runCommand(app, theirs, "/model", { userId: member.id, channel: "web", text: "", isGroup: false })).toContain("当前后端：Codex (CLI) · ");
+    } finally { app.db.close(); }
   });
 
   it("gives pages the whole table, and runs carry their model's and backend's names", async () => {
