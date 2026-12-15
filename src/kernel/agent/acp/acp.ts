@@ -745,6 +745,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     if (!(opts.signal?.reason instanceof NetworkUnavailableError) && !keepSession) await discard?.();
     close();
     await stopped;
+    // "exit" can come before the last of stderr is read, and that is where a sandbox says why: let it close (half a second at most).
+    if (!child.stderr.closed) await new Promise<void>((resolve) => { const t = setTimeout(resolve, 500); child.stderr.once("close", () => { clearTimeout(t); resolve(); }); });
     // The agent quit while starting: what it printed says why better than the closed connection.
     const why = dead && error instanceof Error && /connection closed/i.test(error.message) && stderr.trim() ? exitError(child.exitCode) : error;
     throw sandboxStartError(accountOf(profile), stderr) ?? explain(why, profile);
