@@ -15,6 +15,14 @@ updated: 2026-12-16
 - **累计**：后端发 `tokens` 事件（这一轮的数），记录时加上这次运行上一条累计，写成一条只带 `input` / `output` / `cached` 的 `usage`。复用会话的下一次运行只算自己那一轮。读上下文占用的地方（工作板、对端派单状态、遥测）只取带 `used` 的那条。
 - **位置**：`src/kernel/agent/runs/run-tokens.ts`、`acp/updates.ts` 的 `promptTokens`、`backends/cli.ts` 的 `cliTokens`；测试 `test/kernel/agent/runs/run-tokens.test.ts`、`test/kernel/agent/acp/acp-tokens.test.ts`。
 
+## 2026-12-16　数据页怎么分块、按什么筛、token 用了多少？
+
+- **分块和目录**：“omem 自己”分成用量、花费、提醒、回答、编码与流程、知识、服务几组，左边一列目录（窄屏是顶上一行胶囊）标出正在看的块，点一下跳过去。地址带 `section=`、筛选和块自己的筛选（`tokens.by=backend`），刷新或分享回到同一块。
+- **看到才算**：页面先读 `GET /api/insights/overview`（顺序、分组、块筛选、关键的数、筛选选项），每块到了视口附近才取 `GET /api/insights?sections=a,b`；服务端每块单独算、单独缓存，明细和拆开只算那个数所在的块。一块出错只影响它自己。
+- **新筛选**：后端（`runs.ai.profile`，按档案名字显示）、谁发起的（本人或成员 / 访客和有人找你 / 后台 / 没记下）。模型选项带它跑过的后端，名字只经 `modelDisplayName`，认不出的纯数字和 `ep-` id 不露出。
+- **用了多少 token**：每次运行最后一次报的输入、输出、缓存读，按天和八种维度拆，列出各后端报没报、最耗 token 的十次运行。每天的快照多存四个 token 指标。
+- **位置**：`src/loops/insights/`（`insights.ts`、`counting.ts`、`tokens.ts`、`meta.ts`）、`src/context/metrics/omem-usage.ts`、`web/src/modules/insights/`；说明见 `site/features/insights.md`。
+
 ## 2026-12-16　提给团队的记忆、Wiki、技能在网页上哪里看、哪里定？
 
 - **进化页多了“提议”页签**：成员也能打开。“待决定 / 我提出的 / 已处理”读统一提议接口，点开在右侧抽屉里看逐段对照、公开摘录、来源和期限；采纳、不采纳、撤回、撤销采纳、提交草稿只在服务端给了这个动作时出现。原来的时间线改叫“变化记录”，和评测集一样只有本人看得到。

@@ -104,7 +104,10 @@ const stamp = (iso: string) => new Date(iso).toLocaleString("zh-CN", { month: "n
 
 <template>
   <section v-if="!hidden || !incidentsHidden" id="chapter-health" ref="root" class="health" aria-labelledby="h-health">
-    <h2 id="h-health" class="eyebrow">服务状态</h2>
+    <div class="head">
+      <h3 id="h-health">服务状态</h3>
+      <HelpText>常驻服务最近的卡顿、慢检索、内存和出错记录；变差时 omem 会提醒你一次，好了再说一声。</HelpText>
+    </div>
     <template v-if="hidden" />
     <p v-else-if="error" role="alert" class="muted">服务状态没拿到：{{ error }} <button class="btn sm" @click="load">重试</button></p>
     <Skeleton v-else-if="!data" :rows="2" />
@@ -142,7 +145,8 @@ const stamp = (iso: string) => new Date(iso).toLocaleString("zh-CN", { month: "n
 
 <style scoped>
 .health { display: flex; flex-direction: column; gap: 12px; min-width: 0; scroll-margin-top: 60px; }
-.eyebrow { margin: 0 0 4px; font-size: 12px; font-weight: 500; letter-spacing: .14em; color: var(--muted); }
+.head { display: grid; gap: 4px; max-width: 56em; min-width: 0; margin-bottom: 4px; }
+.head h3 { margin: 0; font-size: 15px; font-weight: 650; }
 .alert { display: grid; gap: 4px; padding: 12px 14px; border-radius: 8px; background: var(--warn-soft); min-width: 0; }
 .alert strong { color: var(--warn); font-size: 14px; }
 .alert .body { margin: 0; white-space: pre-line; overflow-wrap: anywhere; font-size: 13px; }

@@ -106,7 +106,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 706,
+      "count": 707,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -327,9 +327,12 @@
         "src/loops/improve/replay-view.ts": 2,
         "src/loops/improve/replay.ts": 1,
         "src/loops/improve/replay/views.ts": 2,
-        "src/loops/insights/insights.ts": 4,
+        "src/loops/insights/counting.ts": 1,
+        "src/loops/insights/insights.ts": 1,
         "src/loops/insights/pairing.ts": 1,
         "src/loops/insights/search-funnel.ts": 5,
+        "src/loops/insights/sections-work.ts": 2,
+        "src/loops/insights/tokens.ts": 1,
         "src/loops/intake/listen-assist.ts": 5,
         "src/loops/intake/listen-cases.ts": 1,
         "src/loops/intake/listen-coach.ts": 2,
@@ -405,7 +408,7 @@
       }
     },
     "json_extract": {
-      "count": 721,
+      "count": 724,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -482,7 +485,7 @@
         "src/context/memory/quality.ts": 1,
         "src/context/metrics/agent-collection.ts": 1,
         "src/context/metrics/http.ts": 1,
-        "src/context/metrics/omem-usage.ts": 2,
+        "src/context/metrics/omem-usage.ts": 4,
         "src/context/profiles/profile-jobs.ts": 2,
         "src/context/profiles/profiles.ts": 2,
         "src/context/profiles/proposals/list.ts": 1,
@@ -679,10 +682,13 @@
         "src/loops/improve/replay/questions.ts": 2,
         "src/loops/improve/replay/views.ts": 2,
         "src/loops/improve/study-user.ts": 1,
-        "src/loops/insights/insights.ts": 4,
+        "src/loops/insights/counting.ts": 1,
         "src/loops/insights/learning-digest.ts": 3,
         "src/loops/insights/pairing.ts": 1,
         "src/loops/insights/search-funnel.ts": 1,
+        "src/loops/insights/sections-work.ts": 1,
+        "src/loops/insights/sections.ts": 2,
+        "src/loops/insights/tokens.ts": 1,
         "src/loops/intake/listen-assist.ts": 2,
         "src/loops/intake/listen-coach.ts": 1,
         "src/loops/intake/listen-first-look.ts": 4,
@@ -1019,9 +1025,10 @@
       }
     },
     "json_type": {
-      "count": 30,
+      "count": 32,
       "files": {
         "src/adapters/remote/bridge/browser-bridge-gate.ts": 1,
+        "src/context/metrics/omem-usage.ts": 1,
         "src/context/work/peer-work.ts": 2,
         "src/context/work/work-board.ts": 1,
         "src/kernel/agent/egress/egress-run.ts": 1,
@@ -1040,6 +1047,7 @@
         "src/loops/improve/evals/cases.ts": 1,
         "src/loops/improve/evals/pairing.ts": 1,
         "src/loops/insights/pairing.ts": 1,
+        "src/loops/insights/tokens.ts": 1,
         "src/loops/mocks/conversation.ts": 1,
         "src/loops/mocks/sites.ts": 1,
         "src/loops/situations/chat.ts": 1,
@@ -1048,9 +1056,9 @@
       }
     },
     "json_valid": {
-      "count": 3,
+      "count": 4,
       "files": {
-        "src/context/metrics/omem-usage.ts": 1,
+        "src/context/metrics/omem-usage.ts": 2,
         "src/kernel/db/migrations/0001-0025.ts": 1,
         "src/kernel/db/migrations/0026-0065.ts": 1
       }
@@ -1693,10 +1701,11 @@
       }
     },
     "indexed by": {
-      "count": 66,
+      "count": 68,
       "files": {
         "src/adapters/web-search/research.ts": 1,
         "src/context/memory/passive.ts": 1,
+        "src/context/metrics/omem-usage.ts": 1,
         "src/context/search/browser/browser-context-query.ts": 3,
         "src/context/search/search.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 14,
@@ -1719,9 +1728,11 @@
         "src/loops/coding/code-auto-follow.ts": 1,
         "src/loops/improve/evals/pairing.ts": 1,
         "src/loops/improve/outcome-review.ts": 9,
-        "src/loops/insights/insights.ts": 2,
+        "src/loops/insights/counting.ts": 1,
         "src/loops/insights/pairing.ts": 1,
         "src/loops/insights/search-funnel.ts": 1,
+        "src/loops/insights/sections-work.ts": 1,
+        "src/loops/insights/tokens.ts": 1,
         "src/loops/mocks/sites.ts": 1,
         "src/loops/supervise/supervisor.ts": 4
       }
