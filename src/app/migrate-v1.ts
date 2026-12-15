@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../kernel/modules/switch.ts";
 import { openSqliteFile, sqliteOne, all } from "../core/db.ts";
 import type { App } from "../core/app.ts";
 import { json } from "../core/util.ts";
@@ -38,7 +39,8 @@ export function importV1(app: App, dbPath: string, opts: { spaceId?: string; dry
     }
   }
 
-  if (has("memories") && has("memory_revisions")) {
+  if (!moduleEnabled("memory")) console.warn("模块 memory 已关闭，跳过 v1 记忆迁移");
+  if (moduleEnabled("memory") && has("memories") && has("memory_revisions")) {
     const rows = all(v1, "select m.kind, m.scope, r.body, r.valid_from, r.created_at from memories m join memory_revisions r on r.id = m.head_revision_id where m.status = 'active'") as { kind: string; scope: string; body: string; valid_from: string | null; created_at: string }[];
     for (const r of rows) {
       const parsed = json<{ text?: string; statement?: string; content?: string; subject?: string }>(r.body, {});

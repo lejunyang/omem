@@ -32,6 +32,7 @@ import { consumers as situationsConsumers } from "../loops/situations/consumers.
 import { consumers as mentionsConsumers } from "../loops/mentions/consumers.ts";
 import { consumers as superviseConsumers } from "../loops/supervise/consumers.ts";
 import { consumers as improveConsumers } from "../loops/improve/consumers.ts";
+import { memoryModule } from "../context/memory/module.ts";
 import { improveModule } from "../loops/improve/module.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "../kernel/modules/context-types.ts";
 
@@ -56,7 +57,7 @@ const coreContexts: readonly { owner: string; declarations: readonly ContextDecl
 const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDeclaration[] }[] = [
   { owner: "sources", consumers: sourcesConsumers },
   { owner: "wiki", consumers: wikiConsumers },
-  { owner: "memory", consumers: memoryConsumers },
+  { owner: "memory", consumers: memoryConsumers.filter(c => !memoryModule.consumers?.includes(c)) },
   { owner: "metrics", consumers: metricsConsumers },
   { owner: "search", consumers: searchConsumers },
   { owner: "items", consumers: itemsConsumers },

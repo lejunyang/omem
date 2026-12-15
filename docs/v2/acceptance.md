@@ -1790,9 +1790,9 @@ pnpm run dev                # 打开 http://localhost:5173
 | 16d1 | 一个档案有 29 条专属经验、同目录另有共享经验；另两个档案/角色目录各有 30 条以上，运行做梦 | 只数 active、kind=experience、agent 属于该档案的记忆；任务“经验太多的目录”按条数从多到少列出，默认每晚最多 2 个，每个最多 12 个标题；召回多的标题在前，无召回时新的在前；`dream.consolidate.perNight=0` 后不交目录 | `test/context/memory/dream-consolidate.test.ts` |
 | 16d2 | 做梦成功后次晚再跑；目录从 30 条增至 38、39 条；另试停用、删除它提炼的技能 | 不重复交未增长的目录，38 条仍跳过，39 条重交；技能还在（包括被停用）时不重交，删除后可重交；无法归纳而跳过的目录也等待增长；失败或取消不记交接、不占当晚额度 | 定向测试覆盖；真实模型的归纳效果待验 |
 | 16d3 | 做梦读取有几百条经验的档案目录，并 `save_skill(agent=原档案)` | `recall` 的 `limit` / `offset` 可读完整目录且不越过空间权限；技能直接生效并挂原档案，留下一条来源是做梦、可撤回的改动记录，不进 K1 候选，运行摘要列出技能名和目录（写着“已经生效”），原经验不删改；`omem peer call <设备> config` 含两个新设置 | 真实 ACP + MCP 假 Agent 测试覆盖保存与挂载；真实模型的提炼效果待验 |
-| 16e | 某空间只有 3 条待复核的 Agent 记忆（或材料标注），等整点的复核；之后攒到 10 条，或在 设置 → 定时任务 点“立即运行” | 整点不起复核；攒到 10 条、距上次复核满 24 小时，或手动运行时起一次；运行事件里有“复用后台会话” | `test/kernel/agent/sessions/background-gates.test.ts`；热会话待常驻服务器上看 |
+| 16e | 某空间只有少量待复核的 Agent 记忆（或材料标注），等每小时复核；之后攒到 10 条、等满 24 小时，或在 设置 → 定时任务 点“立即运行” | 不足一批时继续等；攒到 10 条、距上次复核满 24 小时（从没复核过按最老记忆），或手动运行时起一次；运行事件里有“复用后台会话”；记忆复核、目录整理、做梦的定时运行保留来源，手动运行不带定时来源 | `test/kernel/agent/sessions/background-gates.test.ts`；`test/context/memory/module-memory-schedules.test.ts` 经过真实调度器和模块回调覆盖；热会话待常驻服务器上看 |
 | 16f | 订阅的群里隔几分钟有人发一句“好的”，过一会儿有人连发十几行 | 第一句排一次整理，排在 15 分钟后；之后的短句并进同一次、不提前；十几行进来后半分钟内开始，读的范围从第一句起；规则“优先采集”的群不等 | `test/kernel/agent/sessions/background-gates.test.ts` |
-| 16g | 一天没用 omem 后看凌晨的做梦；另一晚只多了两三条记忆 | 没新东西的那晚运行安静结束，不起 dreamer，存量轮查的位置不动；只多两三条的那晚也安静结束，记下攒到多少再整理；满 7 天或手动运行时照常整理 | `test/kernel/agent/sessions/background-gates.test.ts`、`test/loops/chat/proactive-material.test.ts` |
+| 16g | 一天没用 omem 后看凌晨的做梦；另一晚只多了两三条记忆 | 没新东西的那晚运行安静结束，不起 dreamer，存量轮查的位置不动；变化不足且未满 7 天时继续等，保留 `dream_at` 与存量游标；攒够记忆、满 7 天或手动运行时照常整理 | `test/kernel/agent/sessions/background-gates.test.ts`、`test/loops/chat/proactive-material.test.ts`；`test/context/memory/module-memory-schedules.test.ts` 经过真实调度器、模块回调和处理器覆盖门槛与状态（模型用桩） |
 | 16b | 记忆 → 不足：看“每晚整理”一行，点“立即整理一次” | 显示开关、下次时间、上次整理（链到运行）和存量整理写的经验记忆条数；关着且有不足时提示一次；整理报告里先处理了列出的几组存量经验（合并或撤回），第一次只看了最近 7 天 | 测试覆盖分组和时间窗；待在常驻服务器上手动跑一次 |
 
 ## 五、交办 Agent
