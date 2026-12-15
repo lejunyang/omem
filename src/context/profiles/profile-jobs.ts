@@ -17,6 +17,7 @@ import { createRun, registerHandler, runsInLane, runUser } from "../../kernel/ag
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { listAgentSpecs, readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { runFeedbackHandlers } from "../../kernel/channels/points.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { replayCoachText } from "../../loops/improve/replay.ts";
 import { casesText, playbookOf, type CaseLite } from "../../loops/intake/listen-cases.ts";
 import { contextOfConversation, DEFAULT_CONTEXT_ID, getContext } from "../../loops/intake/listen.ts";
@@ -253,6 +254,7 @@ export function scheduleProfileReview(app: App, target: string) {
  * or a failure among them) get one; at most three a night.
  */
 export function nightlyProfileReviews(app: App) {
+  if (!moduleEnabled("profiles")) return 0;
   const names = [...listAgentSpecs(app).map((s) => s.name), ...listRoleStates(app).map((r) => r.name).filter((n) => ROLE_RUNS[n])];
   const reader = profileReader(app);
   const feedback = runFeedbackHandlers();
@@ -271,6 +273,7 @@ export function nightlyProfileReviews(app: App) {
 }
 
 export function scheduleRoleMerge(app: App, role: string) {
+  if (!moduleEnabled("profiles")) throw new HttpError(409, "档案复盘已关闭，有冲突的合并要打开后再做");
   const { userId } = hostAccount(app);
   return createRun(app, { kind: "role-merge", userId, spaceId: personalSpaceId(userId), title: `合并内置角色 ${role} 的源码更新`, lane: `role-merge:${role}`, input: { role } });
 }
