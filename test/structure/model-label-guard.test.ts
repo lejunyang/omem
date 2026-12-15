@@ -1,0 +1,83 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { describe, expect, it } from "vitest";
+import { scanModelIds } from "./model-label-scan.ts";
+
+/**
+ * Where a model is shown to a person: the pages, the Feishu cards, the command line, the chat commands and
+ * the notices and status lines about backends. There a model goes through the one helper
+ * (`modelLabel` / `aiLine`, web/src/modules/agent/lib/model-names.ts and src/kernel/agent/ai/model-names.ts),
+ * so a Doubao numeric ID or an endpoint ID (`ep-…`) never shows as it is.
+ */
+const SCOPE = [
+  "web/src",
+  "src/adapters/channels/lark",
+  "src/app/cli",
+  "src/app/setup",
+  "src/loops/chat/commands.ts",
+  "src/loops/chat/commands",
+  "src/loops/coding/code-stops.ts",
+  "src/context/work/work-board.ts",
+  "src/kernel/agent/backends/capacity.ts",
+  "src/kernel/agent/accounts/quota.ts",
+  "src/kernel/agent/accounts/space-payer.ts",
+  "src/kernel/agent/run/runner.ts",
+  "src/kernel/agent/run/dispatch.ts",
+  "src/kernel/agent/session/sessions.ts",
+];
+/** Left out, each for its reason. */
+const OUTSIDE = [
+  // The data page is being rebuilt in another delegation; it calls the helper itself.
+  "web/src/modules/insights/",
+  // A phone's hardware model, not an AI model.
+  "web/src/modules/remote/",
+  // Vector and rerank model names the owner typed, not an agent's model ID.
+  "web/src/modules/search/",
+  // The helper itself.
+  "web/src/modules/agent/lib/model-names.ts",
+];
+
+const files = (root: string): string[] =>
+  statSync(root).isDirectory()
+    ? readdirSync(root).flatMap((n) => files(join(root, n)))
+    : /\.(ts|vue)$/.test(root) && !/\.d\.ts$/.test(root) ? [root] : [];
+const posix = (p: string) => relative(".", p).split(sep).join("/");
+
+describe("models shown by name (model-label-scan.ts)", () => {
+  it("finds a raw model put into shown text, and leaves the helper, conditions, keys and marked lines alone", () => {
+    const red = [
+      `<span class="muted">{{ run.ai.model }}</span>`,
+      `<p>默认 AI · {{ [form.agent, form.model, form.effort].filter(Boolean).join(" · ") }}</p>`,
+      `const who = (a) => [a.profile, a.model, a.effort].filter(Boolean).join(" · ");`,
+      "emit({ type: \"status\", text: `改用 ${p.id}${p.model ? ` · ${p.model}` : \"\"}` });",
+      `const opts = models.map((m) => ({ value: m.model, label: m.model }));`,
+      `<span class="mono" :title="r.model">名字</span>`,
+      "const line = `本会话：${thread.settings.model ?? \"默认模型\"}`;",
+      `return [model, place].filter(Boolean).join(" · ");`,
+      `<td>{{ c.live[0].model }}</td>`,
+    ];
+    for (const code of red) expect(scanModelIds(code), code).toHaveLength(1);
+
+    const green = [
+      `<span class="muted">{{ modelLabel(run.ai.model, run.ai.profile) }}</span>`,
+      `<p>默认 AI · {{ aiLine({ profile: form.agent, model: form.model, effort: form.effort }) }}</p>`,
+      "emit({ type: \"status\", text: `改用 ${p.id}${p.model ? ` · ${modelLabel(p.model, p.id)}` : \"\"}` });",
+      "const t = `${key === \"model\" ? \"模型\" : \"强度\"}`;",
+      `<span v-if="recent(n.model)">{{ n.used }}</span>`,
+      "const k = `${r.profile}|${r.model ?? \"\"}`; // model-id-ok: 计数用的键",
+      `<template v-for="u in list" :key="\`\${u.profile}|\${u.model}\`">x</template>`,
+      "const s = `${thread.settings.model || thread.settings.effort ? \"（仅本会话）\" : \"\"}`;",
+      `const opts = models.map((m) => ({ value: m.model, label: modelLabel(m.model) }));`,
+    ];
+    for (const code of green) expect(scanModelIds(code), code).toEqual([]);
+  });
+
+  it("finds none where models are shown to a person", () => {
+    const hits = SCOPE.flatMap(files)
+      .filter((f) => !OUTSIDE.some((o) => posix(f).startsWith(o)))
+      .flatMap((f) => scanModelIds(readFileSync(f, "utf8")).map((h) => `${posix(f)}:${h.line}  ${h.text}`));
+    // Show it with modelLabel / aiLine; a line that means the ID (a filter value, a key, the ID beside its
+    // name) says so with a `model-id-ok: <why>` comment on it or the line before.
+    expect(hits).toEqual([]);
+  });
+});

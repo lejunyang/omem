@@ -25,7 +25,7 @@ function contexts(code: string): [number, number][] {
     if (!depth) out.push([j + 2, m.index!]);
   }
   // An option's or a notice's shown fields (`label: …`, `hint: …`), and a page's shown attributes (`:title="…"`).
-  for (const m of code.matchAll(/(?<![\w$.])(?:label|hint|title|text|detail|summary)\s*:\s*(?!:)/g)) {
+  for (const m of code.matchAll(/(?<![\w$.])(?:label|hint|title|text|summary)\s*:\s*(?!:)/g)) {
     let depth = 0, j = m.index! + m[0].length;
     for (; j < code.length; j++) {
       const c = code[j];
@@ -41,7 +41,7 @@ function contexts(code: string): [number, number][] {
 
 /**
  * The function whose argument list the position is in, within the context's start: "" when it is in
- * brackets or braces first (an array of parts, an object), or not in a call at all.
+ * brackets first (an array of parts), or not in a call at all.
  */
 function callee(code: string, from: number, at: number) {
   let depth = 0;
@@ -50,8 +50,13 @@ function callee(code: string, from: number, at: number) {
     if (c === ")" || c === "]" || c === "}") depth++;
     else if (c === "(" || c === "[" || c === "{") {
       if (depth) { depth--; continue; }
+      // An object literal is looked through: `aiLine({ model: x.model })` passes the model to aiLine.
+      if (c === "{") continue;
       if (c !== "(") return "";
-      return /([\w$]+)\s*$/.exec(code.slice(Math.max(from, i - 60), i))?.[1] ?? "";
+      const before = code.slice(Math.max(from, i - 60), i);
+      // `((m) => …)(x.model)`: the function right before decides, as any other.
+      if (/\)\s*$/.test(before)) return "()";
+      return /([\w$]+)\s*$/.exec(before)?.[1] ?? "";
     }
   }
   return "";
@@ -62,6 +67,8 @@ function stripComments(code: string) {
   return code
     // A list key is not shown.
     .replace(/\s:key="[^"]*"/g, blank)
+    // `a.list[0].model` reads as one path.
+    .replace(/\[\d+\]/g, (m) => "_".repeat(m.length))
     .replace(/<!--[\s\S]*?-->/g, blank)
     .replace(/\/\*[\s\S]*?\*\//g, blank)
     .replace(/^(\s*)\/\/.*$/gm, blank);
@@ -73,8 +80,30 @@ function stripComments(code: string) {
  */
 const MARK = "model-id-ok";
 
+/** `x.model || y ? a : b`: an `||` that ends in a ternary's `?` is a condition, not a fallback that is shown. */
+function orCondition(code: string, at: number, to: number) {
+  if (!/^\s*\|\|/.test(code.slice(at, at + 8))) return false;
+  let depth = 0;
+  for (let i = at; i < to; i++) {
+    const c = code[i];
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) { if (!depth) return false; depth--; }
+    else if (!depth && (c === "," || c === ";" || c === ":" || c === "`")) return false;
+    else if (!depth && c === "?" && code[i + 1] !== "?" && code[i + 1] !== "." && code[i - 1] !== "?") return true;
+  }
+  return false;
+}
+
+/** What a quoted string says is text, not a field: blanked inside scripts (a Vue template's quotes are attribute values). */
+const blankStrings = (code: string) => code.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (m) => m[0] + " ".repeat(m.length - 2) + m[0]);
+function withoutStrings(code: string) {
+  // A .ts file is all script; a .vue file (or a template fragment) only inside <script>.
+  if (!/<script[\s>]/.test(code) && !/^\s*</.test(code)) return blankStrings(code);
+  return code.replace(/(<script[^>]*>)([\s\S]*?)(<\/script>)/g, (_, open: string, body: string, close: string) => open + blankStrings(body) + close);
+}
+
 export function scanModelIds(source: string): Hit[] {
-  const code = stripComments(source);
+  const code = withoutStrings(stripComments(source));
   const lines = source.split("\n");
   const seen = new Set<number>();
   const hits: Hit[] = [];
@@ -88,8 +117,9 @@ export function scanModelIds(source: string): Hit[] {
       // A key, a call, a property of the model, a condition or a comparison: not the shown text.
       if (/^\s*(?::(?!:)|\(|\.|=(?!=)|===|!==|==|!=|&&|\?(?![?.]))/.test(after)) continue;
       if (/(?:!|===|!==|==|!=|typeof\s)\s*$/.test(before)) continue;
+      if (orCondition(code, at + m[0].length, to)) continue;
       // Inside a string ("model"), not a field.
-      if (/["'`]$/.test(before) && /^["'`]/.test(after)) continue;
+      if (m[0] === "model" && /["'`]$/.test(before) && /^["'`]/.test(after)) continue;
       // An argument: the helper names it, any other function decides what it shows (a lookup, a wrapper).
       if (callee(code, from, at)) continue;
       seen.add(at);
