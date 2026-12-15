@@ -58,6 +58,10 @@ it("垫片结果上报：认不出的失败回闸门用本人成功的结果取�
   expect(examples()).toMatchObject([{ kind: "denied", evidence: "本人的登录原样重跑成功" }]);
   expect(all(app.db, "select * from command_trouble_reports")).toHaveLength(0);
   expect(fallbackAudits()).toHaveLength(1);
+  // The member's own failure stays on the run event, so a failure nobody recognized can still be read later.
+  const retried = all<{ data: string }>(app.db, "select data from run_events where run_id=? and data like '%原因未识别%'", runId);
+  expect(JSON.parse(retried[0].data).failed).toContain(unknownText.trim().slice(-40));
+  expect(JSON.parse(fallbackAudits()[0].detail as string).failed).toBeUndefined();
   const next = await unknownOutcome();
   expect(next.reason).toBe("denied");
   expect(next.retryUnknown).toBeUndefined();

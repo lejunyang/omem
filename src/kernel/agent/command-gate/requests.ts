@@ -6,6 +6,7 @@ import type { CommandRule, OperationRule } from "../../../core/config.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { now, truncate, webLink } from "../../../core/util.ts";
 import { findUser, nameForOthers, OWNER } from "../../../core/users.ts";
+import { citationUrl } from "../../channels/citations.ts";
 import { canReadRun } from "../../identity/permissions.ts";
 import { audit } from "../../identity/permissions.ts";
 import { addRunEvent } from "../run/runs.ts";
@@ -287,7 +288,27 @@ export function runInfo(app: App, runId: string | null) {
   const r = one<{ title: string; kind: string; input: string }>(app.db, "select title, kind, input from runs where id = ?", runId);
   if (!r) return null;
   const input = safeJson(r.input) as { spec?: string; role?: string; rule?: { name?: string } };
-  return { title: r.title, who: input.spec ?? input.role ?? r.kind, rule: input.rule?.name ?? null, link: webLink(app, `#/runs/${runId}`) };
+  return { title: r.title, who: input.spec ?? input.role ?? r.kind, rule: input.rule?.name ?? null, link: sourceLink(app, runId) };
+}
+
+/**
+ * Where the approver sees what started a run: the Feishu message it answers (a wake or a background agent
+ * takes its parent's), else its omem conversation, else the run itself.
+ */
+export function sourceLink(app: App, runId: string): string {
+  let id: string | null = runId, conversation: string | undefined;
+  for (let i = 0; id && i < 20; i++) {
+    const r: { input: string; parent_id: string | null } | undefined = one(app.db, "select input, parent_id from runs where id = ?", id);
+    if (!r) break;
+    const input = safeJson(r.input) as { conversationId?: string; threadId?: string; messageIds?: string[] };
+    for (const m of [...(input.messageIds ?? [])].reverse()) {
+      const url = citationUrl(app, `msg:${m}`);
+      if (url) return url;
+    }
+    conversation ??= input.conversationId ?? input.threadId;
+    id = r.parent_id;
+  }
+  return webLink(app, conversation ? `#/ask/${encodeURIComponent(conversation)}` : `#/runs/${runId}`);
 }
 
 export function settled(app: App, ask: Ask) {
