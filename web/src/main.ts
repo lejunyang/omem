@@ -50,7 +50,7 @@ const routes: RouteRecordRaw[] = [
   // /remote/<会话> shows that session alone, filling the page (App.vue renders it without the app frame).
   view("/remote/:id?", () => import("./modules/remote/views/Remote.vue"), "/remote"),
   view("/agents", () => import("./modules/agent/views/Agents.vue")),
-  // 进化 (views/Evolution.vue): the assistant's changes to how it works, and the evaluation sets.
+  // 进化 (views/Evolution.vue): the unified proposals; for the owner also the change history and the evaluation sets.
   view("/evolution", () => import("./modules/improve/views/Evolution.vue")),
   view("/rules/archive", () => import("./modules/intake/views/ArchiveRules.vue"), "/rules/archive"),
   view("/rules/probes", () => import("./modules/rules/views/Probes.vue"), "/rules/probes"),
