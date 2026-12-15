@@ -61,7 +61,7 @@ export const toRun = (r: Row): Run => ({
   input: json(r.input, {}),
   output: json(r.output, {}),
   profileId: r.profile_id,
-  ai: r.ai ? withModelLabel(json(r.ai, null)) : null,
+  ai: json(r.ai, null),
   parentId: r.parent_id,
   error: r.error,
   createdAt: r.created_at,
@@ -71,6 +71,12 @@ export const toRun = (r: Row): Run => ({
   quiet: !!r.quiet,
   trigger: r.trigger ? withFollowUp(json<RunTrigger | null>(r.trigger, null), { parentId: r.parent_id, input: json(r.input, {}) }) : null,
 } as Run);
+
+/**
+ * A run as a response shows it: its `ai` with the model's and the backend's names beside the IDs
+ * (kernel/agent/ai/model-names.ts). Only responses carry them; a run as code reads and copies it keeps the IDs.
+ */
+export const shownRun = <T extends Pick<Run, "ai">>(r: T): T => (r.ai ? { ...r, ai: withModelLabel(r.ai) } : r);
 
 /** The run still waiting in a lane (for merging new messages into it), if any. */
 export function queuedInLane(app: App, lane: string, kind: RunKind): Run | null {

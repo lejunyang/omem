@@ -6,7 +6,7 @@ import { backendLabel, modelLabel, modelNameTable, modelOption, withModelLabel }
 import { allProfiles } from "../../../../src/core/config.ts";
 import { saveProbe } from "../../../../src/loops/improve/probe.ts";
 import { run } from "../../../../src/core/db.ts";
-import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, getRun, listRuns } from "../../../../src/kernel/agent/run/runs.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { openHome, testApp } from "../../../helpers.ts";
 
@@ -65,6 +65,11 @@ describe("model names, one place", () => {
       expect(table.backends.codex).toBe(backendLabel("codex"));
       const one = (await server.inject({ url: `/api/runs/${viaA.id}` })).json();
       expect((one.run ?? one).ai).toMatchObject({ model: "71110001", modelLabel: "GPT 6.2 Sol", backendLabel: backendLabel("codex") });
+      const list = (await server.inject({ url: "/api/runs?all=true" })).json().runs as { id: string; ai: { modelLabel?: string } }[];
+      expect(list.find((r) => r.id === viaB.id)?.ai).toMatchObject({ modelLabel: "GPT 6.2 Sol", backendLabel: backendLabel("codex-cli") });
+      // The names are the responses': a run as code reads (and copies into another run) keeps only the IDs.
+      expect(getRun(app, viaA.id).ai).toEqual({ profile: "codex", model: "71110001" });
+      expect(listRuns(app, { id: viaB.id })[0].ai).toEqual({ profile: "codex-cli", model: "71110001" });
       const ais = (await server.inject({ url: "/api/runs/ais" })).json().backends as { profile: string; label: string; models: { value: string; label: string }[] }[];
       const values = ais.flatMap((b) => b.models.map((m) => m.value));
       expect(values).toEqual(expect.arrayContaining(["codex · 71110001", "codex-cli · 71110001"]));

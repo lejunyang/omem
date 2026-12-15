@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { codeDiffView, codeFolders } from "../../loops/coding/code.ts";
-import { countRuns, getRun, listRuns, runAis, queueReason, runEvents, runUser } from "../../kernel/agent/run/runs.ts";
+import { countRuns, getRun, listRuns, runAis, queueReason, runEvents, runUser, shownRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { spaceFamily } from "../../core/spaces.ts";
@@ -22,7 +22,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     // Someone other than the owner: their own runs and the ones they may read (src/kernel/identity/permissions.ts).
     const visibleTo = runAudience(app, who(req));
     const opts = { reviewAudience: runAudience(app,who(req),"code.review.view"), id: o.id, kind: o.kind, exclude: o.exclude, spaceIds: o.space ? spaceFamily(app, o.space) : undefined, status: o.status, parentId: o.parent, includeQuiet: o.all, q: o.q, by: o.by, via: o.via, ai: o.ai, model: o.model, visibleTo };
-    const runs = listRuns(app, { ...opts, limit: o.limit, offset: o.offset, brief: o.brief }).map((r) => (r.status === "queued" ? { ...r, waiting: queueReason(app, r) } : r));
+    const runs = listRuns(app, { ...opts, limit: o.limit, offset: o.offset, brief: o.brief }).map((r) => shownRun(r.status === "queued" ? { ...r, waiting: queueReason(app, r) } : r));
     return { runs, total: countRuns(app, opts) };
   });
   // Assistants (agents/assistants.ts): the main one and the bots of lark.bots, each someone's. Members add and manage their own.
@@ -93,7 +93,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     const linked = r.kind === "mention" ? [r.output?.handleRun, r.output?.joined].filter((x): x is string => typeof x === "string") : [];
     const audience = { visibleTo:runAudience(app,who(req)), reviewAudience:runAudience(app,who(req),"code.review.view") };
     const children = [...listRuns(app, { parentId: id,...audience }), ...linked.flatMap(x => listRuns(app, { id:x, includeQuiet:true,...audience }))]
-      .filter((c,i,rows) => rows.findIndex(child => child.id === c.id) === i);
+      .filter((c,i,rows) => rows.findIndex(child => child.id === c.id) === i).map(shownRun);
     const showReview = !["code","review"].includes(r.kind) || canAccessRun(app,who(req),id,"code.review.view");
     const reviewerSpaces = spacesWithCapability(app,who(req),"code.review.view");
     const diff = r.kind === "code" && showReview ? codeDiffView(app,id) : null;
@@ -104,7 +104,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
       && canReadRun(app, who(req), boardId) ? { workId: boardId, taskId: r.input.boardTaskId } : undefined;
     return {
       cloudArtifacts: showReview ? (await import("../../adapters/backends/doubao/doubao.ts")).doubaoArtifacts(app, id) : [],
-      can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: can(app, who(req), "code.delegate") && (who(req) === OWNER || mine), prompts: who(req) === OWNER || mine }, board, run: { ...r, ...(!showReview ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) }, events: events.map(e => visibleRunEvent(app, who(req), e, showReview)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)), context: runContext(app, r, who(req)), writes: runWrites(app, r).filter(w => writeVisible(app, who(req), w)), reply: (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(app, id)
+      can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: can(app, who(req), "code.delegate") && (who(req) === OWNER || mine), prompts: who(req) === OWNER || mine }, board, run: { ...shownRun(r), ...(!showReview ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) }, events: events.map(e => visibleRunEvent(app, who(req), e, showReview)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)), context: runContext(app, r, who(req)), writes: runWrites(app, r).filter(w => writeVisible(app, who(req), w)), reply: (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(app, id)
     };
   });
   // What one turn of the run sent its agent (agents/prompt-log.ts): the instructions carry the preferences
