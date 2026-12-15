@@ -65,8 +65,9 @@ export function reportPage(answer: string, runId: string, offset = 0) {
 type AttemptRow = { agent: string | null; task: string; entry: string; ai: string | null; profile_id: string | null; used: number | null; answer: string | null };
 function snapshot(app: App, workId: string, full = false, visible?: ReadonlySet<string>) {
   const rows = all<TaskRow>(app.db, "select * from agent_work_tasks where work_id=? order by seq", workId);
+  // `used`: the last context snapshot; a run's token totals are usage events without it (runs/run-tokens.ts).
   const attempts = all<AttemptRow>(app.db, `select t.id task,a.value entry,r.ai,r.profile_id,json_extract(r.input,'$.spec') agent,
-    (select json_extract(data,'$.used') from run_events where run_id=r.id and type='usage' order by seq desc limit 1) used,
+    (select json_extract(data,'$.used') from run_events where run_id=r.id and type='usage' and json_type(data,'$.used') in ('integer','real') order by seq desc limit 1) used,
     ${full ? `case when r.id=t.run_id and json_extract(a.value,'$.status')='done' then substr(json_extract(r.output,'$.answer'),1,${reportPageSize + 1}) end` : "null"} answer
     from agent_work_tasks t join json_each(t.attempts) a left join runs r on r.id=json_extract(a.value,'$.runId') where t.work_id=? order by t.seq,a.key`, workId);
   const device = deviceLabels(app);

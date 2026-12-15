@@ -1019,12 +1019,14 @@
       }
     },
     "json_type": {
-      "count": 27,
+      "count": 30,
       "files": {
         "src/adapters/remote/bridge/browser-bridge-gate.ts": 1,
-        "src/context/work/peer-work.ts": 1,
+        "src/context/work/peer-work.ts": 2,
+        "src/context/work/work-board.ts": 1,
         "src/kernel/agent/egress/egress-run.ts": 1,
         "src/kernel/agent/prompt/ai-policy.ts": 1,
+        "src/kernel/agent/runs/run-tokens.ts": 1,
         "src/kernel/agent/session/session-cleanup.ts": 2,
         "src/kernel/db/migrations/0001-0025.ts": 1,
         "src/kernel/db/migrations/0150-0183.ts": 2,
@@ -1691,7 +1693,7 @@
       }
     },
     "indexed by": {
-      "count": 65,
+      "count": 66,
       "files": {
         "src/adapters/web-search/research.ts": 1,
         "src/context/memory/passive.ts": 1,
@@ -1706,6 +1708,7 @@
         "src/kernel/agent/credentials/credentials.ts": 2,
         "src/kernel/agent/egress/egress-run.ts": 1,
         "src/kernel/agent/run/own-run.ts": 1,
+        "src/kernel/agent/runs/run-tokens.ts": 1,
         "src/kernel/asks/notify-outcome.ts": 1,
         "src/kernel/db/sql-dialect/lexer.ts": 1,
         "src/kernel/db/sql-dialect/rules.ts": 1,
