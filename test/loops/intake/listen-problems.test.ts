@@ -14,10 +14,14 @@ import { runActions } from "../../../src/loops/rules/actions.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { testApp } from "../../helpers.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 
 const apps: App[] = [];
+const undos: (() => void)[] = [];
 afterEach(async () => {
   await new Promise((r) => setImmediate(r));
+  for (const undo of undos.splice(0)) undo();
   for (const app of apps.splice(0)) { app.events.emit("close"); app.db.close(); rmSync(app.home, { force: true, recursive: true }); }
 });
 
@@ -99,6 +103,7 @@ describe("在跟的问题", () => {
   it("有人找你: new messages where a problem is open queue one follow-up a while later; our own posts and old messages do not", async () => {
     const app = testApp(); apps.push(app);
     app.config.lark.appId = "cli_bot";
+    undos.push(registerChannel(app, larkChannelInstance(app, "main")));
     const handling = createRun(app, { userId: "owner", kind: "agent", title: "有人找你", input: { spec: "assistant", task: "x", mention: { chatId: "oc_team", topicId: "omt_1" } } }).id;
     await trackProblem(app, handling, waiting);
     const at = String(Date.now() + 1000);

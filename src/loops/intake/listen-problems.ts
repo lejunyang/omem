@@ -7,6 +7,7 @@ import { HttpError, json, localStamp, newId, now, truncate } from "../../core/ut
 import { createRun, getRun, registerHandler, runsInLane } from "../../kernel/agent/run/runs.ts";
 import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
+import { channelOf } from "../../kernel/channels/registry.ts";
 import { ownWatchRun } from "./listen-member.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
 import { contextOfConversation, defaultContext, DEFAULT_CONTEXT_ID, getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
@@ -226,10 +227,11 @@ function queueProblem(app: App, p: Problem, recheck: boolean) {
  * while later (more may come). Our own posts do not count. Returns how many follow-ups were queued.
  */
 export function followProblemMessages(app: App, chatId: string, messages: ChatMessage[], who: { botOpenId?: string | null }) {
+  const channel = channelOf(app, "lark");
   const open = all<Row>(app.db, "select * from listen_problems where chat_id = ? and context_id = ? and state != 'closed'", chatId, DEFAULT_CONTEXT_ID).map(toProblem);
   let n = 0;
   for (const p of open) {
-    const hit = messages.some((m) => (!p.topicId || m.topicId === p.topicId) && msOf(m.time) > sinceMs(p) && !(m.senderId && (m.senderId === who.botOpenId || m.senderId === app.config.lark.appId)));
+    const hit = messages.some((m) => (!p.topicId || m.topicId === p.topicId) && msOf(m.time) > sinceMs(p) && !(m.senderId && (m.senderId === who.botOpenId || channel?.isOwnApp?.(m.senderId))));
     if (!hit) continue;
     if (queueProblem(app, p, false)) n++;
   }
