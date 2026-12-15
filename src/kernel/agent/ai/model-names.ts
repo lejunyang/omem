@@ -131,8 +131,11 @@ export function withModelLabel<T extends { profile?: string | null; model?: stri
   };
 }
 
-/** “后端 · 模型 · 强度” for a recorded or chosen AI, its model by name (the web's `aiLine` is the same). */
-export function aiLine(ai: { profile?: string | null; model?: string | null; effort?: string | null } | null | undefined, sep = " · "): string {
+/**
+ * “后端 · 模型 · 强度” for a recorded or chosen AI, the backend and the model by name (“Codex (CLI) · GPT 6.2 Sol”):
+ * the same model through two backends reads apart. The web's `aiLine` is the same.
+ */
+export function aiLine(ai: { profile?: string | null; model?: string | null; modelName?: string | null; effort?: string | null } | null | undefined, sep = " · "): string {
   if (!ai) return "";
-  return [ai.profile, ai.model && modelLabel(ai.model, ai.profile), ai.effort].filter(Boolean).join(sep);
+  return [backendLabel(ai.profile), ai.model && recordedModelLabel(ai.model, ai.profile, ai.modelName), ai.effort].filter(Boolean).join(sep);
 }
