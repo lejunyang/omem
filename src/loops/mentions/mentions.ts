@@ -222,12 +222,46 @@ registerRequeueHook((app) => {
   wake("rules");
 });
 
+/**
+ * A short reminder only copies over what someone wrote to the owner, who was @-ed or written to directly and
+ * so already told by Feishu: sent at once it is the same message twice. It waits `notify.firstNudgeDelayMinutes`
+ * in a run of its own (its own lane: new messages of the chat still go to a triage of their own) and goes then
+ * only for what the owner has not answered or reacted to meanwhile — a “还没回”.
+ */
+function holdReminder(app: App, from: RunContext["run"], input: MentionRunInput, open: MentionMessage[], summary: string, what: string) {
+  const minutes = app.config.notify.firstNudgeDelayMinutes;
+  const { userId } = requireHostRun(app, from.id);
+  return createRun(app, {
+    kind: "mention", userId, spaceId: from.spaceId, parentId: from.id,
+    lane: `${laneOf(input.chatId, input.topicId)}#nudge`,
+    notBefore: new Date(Date.now() + minutes * 60_000).toISOString(),
+    title: `${from.title} · ${minutes} 分钟后还没回再提醒`,
+    input: { channel: input.channel, chatId: input.chatId, chatName: input.chatName, chatKind: input.chatKind, topicId: input.topicId, messageIds: open.map((m) => m.id), nudge: { what, summary } } satisfies MentionRunInput,
+  });
+}
+
+/** The held reminder is due: what is still unanswered goes to the owner; nothing when they answered, reacted, or another path took it. */
+async function nudgeIfUnanswered(app: App, channel: MentionChannel, runId: string, input: MentionRunInput, stored: MentionMessage[]) {
+  const open: MentionMessage[] = [];
+  for (const m of stored) {
+    if (channel.takenElsewhere(app, input.chatId, m) || toldOwner(app, m.id)) continue;
+    if (await channel.ownerSeen(app, m, app.config.mentions.skipWhen)) continue;
+    open.push(m);
+  }
+  if (open.length) await stillThere(app, channel, open);
+  if (!open.length) return { quiet: true, summary: "你已经回了、表了态，或者别的处理接手了，不再提醒" };
+  const minutes = app.config.notify.firstNudgeDelayMinutes;
+  shortReminder(app, input, open, runId, { what: input.nudge!.what, note: `过了 ${minutes} 分钟你还没回` });
+  return { summary: `${input.nudge!.summary}；过了 ${minutes} 分钟你还没回，发了简短提醒。` };
+}
+
 registerHandler("mention", async (ctx: RunContext) => {
   const { app } = ctx;
   requireHostRun(app, ctx.run.id);
   const input = ctx.run.input as MentionRunInput;
   const channel = mentionChannel(input.channel);
   const stored = channel.messages(app, input.messageIds);
+  if (input.nudge) return nudgeIfUnanswered(app, channel, ctx.run.id, input, stored);
   const ingestBy = input.ingestBy ?? now();
   // Older queued retries have only the first look's timestamp.
   const started = input.waitStartedAt ?? (input.ingestBy ? Date.parse(input.ingestBy) : undefined);
@@ -329,6 +363,10 @@ registerHandler("mention", async (ctx: RunContext) => {
     const told = { ...t, what: pointText(t.what || point?.what, 60) };
     const later = t.urgency !== "urgent" && (!!t.unsure || !!point?.none);
     if (point) setRunOutput(app, ctx.run.id, { triage: told });
+    if (!later && t.urgency !== "urgent") {
+      const held = holdReminder(app, ctx.run, input, open, triageSummary(told), told.what);
+      return { summary: triageSummary(told, `对方是私聊或点名找你，飞书已经提醒过你，这里不再转一遍原话：${app.config.notify.firstNudgeDelayMinutes} 分钟后你还没回、也没表态，再提醒一次（看下面“后续任务”里的那次运行）。`), triage: told, nudgeRun: held.id };
+    }
     shortReminder(app, input, open, ctx.run.id, { what: told.what, urgency: t.urgency, later });
     return { summary: triageSummary(told, later ? `没有要你现在做的事，不单独推送：${app.config.notify.laterTimes.length ? "放进当天的汇总" : "只留在网页的通知里"}。` : "已发简短提醒。"), triage: told };
   }

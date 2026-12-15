@@ -242,6 +242,21 @@ describe("runs that know about each other and about the owner", async () => {
     expect(denied.isError).toBe(true);
   });
 
+  it("a run reading several groups at once links an item only to the groups it cites", async () => {
+    const stamp = new Date().toISOString();
+    const a = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_batch_a", title: "项目 A 群", text: `[${stamp}] 小王: @本人 工单转给你了 (om_ba1)` });
+    const b = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_batch_b", title: "项目 B 群", text: `[${stamp}] 小林: 周报发了 (om_bb1)` });
+    const c = ensureConversation(app, { spaceId: "personal", channel: "web", title: "工单记一下" });
+    const asked = parked("ask", { conversationId: c, messageIds: [addMessage(app, c, "user", "退款工单记一下")] });
+    const made = await callTool(ctx(asked), "upsert_item", { kind: "todo", title: "处理退款工单", detail: "周四前确认修复", source_refs: [`src:${a.id}#L1`] });
+    const itemId = /事项 (\S+?)：/.exec(made.text)![1];
+    // A 整理 of both groups notes progress on it: only the group the item cites is linked.
+    const batch = parked("agent", { spec: "assistant", task: "", sourceIds: [a.id, b.id] }, "整理新材料（2）");
+    const noted = await callTool(ctx(batch), "upsert_item", { id: itemId, note: "工单负责人切过来了", source_refs: [`src:${a.id}#L1`] });
+    expect(noted.isError, noted.text).toBe(false);
+    expect(itemPlaces(app, itemId, OWNER).map((p) => p.title).sort()).toEqual(["项目 A 群", "工单记一下"].sort());
+  });
+
   it("离开项目后继续问答，只带仍可读的关联事项", async () => {
     const userId = createUser(app, { id: "member", name: "成员" }).id;
     const spaceId = "personal-member";

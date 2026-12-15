@@ -57,6 +57,11 @@ describe("usage quota", () => {
     const small = { ...base, id: "acct", model: "small-model" };
     for (const text of ["Daily limit reached for this model", "该模型今日额度已用完，请明天再试", "今日调用次数已达上限", "model big-model: per-day quota exhausted"]) expect(isQuotaMessage(text)).toBe(true);
     expect(isQuotaMessage("rate limit, slow down")).toBe(false);
+    // Claude's plan limits come as the turn's text.
+    for (const text of ["You've hit your weekly limit · resets 9pm (Asia/Shanghai)", "5-hour limit reached ∙ resets 2am", "Opus weekly limit reached ∙ resets Oct 9, 10am"]) expect(isQuotaMessage(text)).toBe(true);
+    const evening = new Date("2026-12-15T03:24:00Z");
+    expect(quotaResetAt("You've hit your weekly limit · resets 9pm (Asia/Shanghai)", evening).toISOString()).toBe("2026-12-15T13:00:00.000Z");
+    expect(quotaResetAt("5-hour limit reached ∙ resets 2:30am", evening, "Asia/Shanghai").toISOString()).toBe("2026-12-15T18:30:00.000Z");
     // 2026-11-10 15:00 in Shanghai (07:00 UTC): the day ends at 16:00 UTC.
     const at = new Date(Date.UTC(2026, 10, 10, 7, 0));
     expect(quotaResetAt("该模型今日额度已用完", at, "Asia/Shanghai").toISOString()).toBe("2026-11-10T16:00:00.000Z");

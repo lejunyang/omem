@@ -8,6 +8,7 @@ import { aiLoginWait, type AiLoginWait } from "../../kernel/agent/credentials/cr
 import { selectMemberRunAccount } from "../../kernel/agent/accounts/member-run-ai.ts";
 import { backendAvailable } from "../../kernel/agent/backends/availability.ts";
 import { downReason, excludedReason, hasRoom, isQuotaMessage, outOfQuotaUntil } from "../../kernel/agent/backends/capacity.ts";
+import { refreshForRun } from "../../kernel/agent/egress/network-policy.ts";
 import { isAgentRunError } from "../../kernel/agent/types.ts";
 import { policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import { validateExecution, type Execution } from "../../kernel/agent/execution.ts";
@@ -26,11 +27,12 @@ type SupervisorState = {
   reportedAt?: string;
   /**
    * The owner's own card for this task (supervisor-report.ts tellOwner). `ownerCard`: the notification it stands
-   * as now, edited in place; `told`: what it says and which reasons for a new message it has already given;
+   * as now, edited in place; `told`: what it says and which reasons for a new message it has already given
+   * (`today`: those given today, so one that clears and comes back the same day does not send another);
    * `lastPush`: when the last new message went out, `newsFrom`: the one before it (the card lists what was
    * finished since then); `news`: what the rounds finished or corrected.
    */
-  ownerCard?: string; told?: { gist: string; keys: string[] };
+  ownerCard?: string; told?: { gist: string; keys: string[]; today?: { day: string; keys: string[] } };
   lastPush?: string; newsFrom?: string; news?: { at: string; text: string }[];
   /** The first card went out with the day's list, not as a message of its own (a follow-up that attached itself, auto-follow.ts). */
   quietStart?: boolean;
@@ -226,6 +228,8 @@ export async function checkSupervisorTimer(app: App, id: string, purpose: string
     // a backend turned off) is looked at here, without a model, at the time it is due back when that is known;
     // anything else waits for the owner (another AI, “再试一次”), and the check starts again with the task.
     if (!state.stalled.watch) return { quiet: true };
+    // An egress result only goes stale while nothing uses it: checked again here, as a run would on starting.
+    await refreshForRun(app);
     const block = followAiBlock(app, task);
     if (block) {
       scheduleSupervisorTimer(app, task, "check", new Date(Math.max(Date.parse(block.until ?? "") || 0, Date.now() + interval)).toISOString());
@@ -411,6 +415,7 @@ async function followRound(ctx: RunContext) {
     selected = await selectMemberRunAccount(app, selected, { userId: task.userId, runId: ctx.run.id,
       threadId: task.threadId, pinned: true, waitForLogin: true, signal: ctx.signal });
   } else return waitForAi(ctx, task, plan.reason);
+  await refreshForRun(app);
   const excludedWhy = excludedReason(app, selected);
   if (excludedWhy) return waitForAi(ctx, task, excludedWhy);
   const busy = downReason(app, selected) ?? (!hasRoom(app, selected) ? "等待模型空位" : null);

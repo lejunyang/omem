@@ -54,7 +54,18 @@ export async function linkRunPlaces(app: App, runId: string, itemId: string, use
   try { item = getItem(app, itemId); } catch { return []; }
   if (item.userId !== userId) return [];
   const linked: Place[] = [];
-  for (const p of placesOfRun(app, runId)) {
+  let places = placesOfRun(app, runId);
+  // A run working in several chats at once (a 整理 of a batch of groups) links only those the item cites: being
+  // read in the same batch does not make it the same work (a shared line matches items by their groups).
+  if (places.filter((p) => materialChat(app, p)).length > 1) {
+    const cited = new Set(item.sourceRefs.flatMap((r) => {
+      const id = /^src:([A-Za-z0-9_-]+)/.exec(r)?.[1];
+      const chat = id ? materialChat(app, { kind: "source", ref: id }) : undefined;
+      return chat ? [chat] : [];
+    }));
+    places = places.filter((p) => { const chat = materialChat(app, p); return !chat || cited.has(chat); });
+  }
+  for (const p of places) {
     const skip = () => {
       if (one(app.db, "select 1 from item_materials where item_id = ? and kind = ? and ref = ?", itemId, p.kind, p.ref)) return true;
       const chat = materialChat(app, p);

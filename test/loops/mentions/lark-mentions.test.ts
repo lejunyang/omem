@@ -17,7 +17,7 @@ import { registerHandlingCases } from "./mention-handling.ts";
 
 describe("someone looking for the owner: free checks, a small triage, then maybe a handling", async () => {
   const fixture = await mentionFixture();
-  const { app, decision, useDecision, read, recalled, msg, store, group, handlingOf, notBefore, waitingOn, mentionIdsFor, futureIngest, notifiedBy, ruleEvent } = fixture;
+  const { app, decision, useDecision, read, recalled, msg, store, group, handlingOf, notBefore, waitingOn, mentionIdsFor, futureIngest, notifiedBy, nudgeOf, reminded, ruleEvent } = fixture;
 
   it("picks people @-ing the owner (or writing one-to-one), once each, one waiting run per topic", async () => {
     app.config.mentions.delayMinutes = 30;
@@ -105,7 +105,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     decision.action = "notify";
     const half = queueMention(app, group, [kept, taken], "ou_owner")!;
     await waitForRun(app, half.id);
-    const told = notifiedBy(half.id)!;
+    const told = (await reminded(half.id))!;
     expect(told.body).toContain("这个开关今天能打开吗");
     expect(told.body).not.toContain("发错了");
   }, 30000);
@@ -219,14 +219,28 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     const b = msg("@勒 周五下午评审，记得来", { thread_id: "omt_b" });
     store([b]);
     const told = await waitForRun(app, queueMention(app, group, [b], "ou_owner")!.id);
+    // Not copied over at once: the owner was @-ed, Feishu told them. It waits; unanswered by then, it goes.
+    expect(notifiedBy(told.id)).toBeUndefined();
+    expect(String(told.output.summary)).toContain("不再转一遍原话");
+    const nudge = await nudgeOf(told.id);
     // The title says what is wanted of the owner (the general model's sentence: a decision model does not write);
     // the body is what they wrote, without a link of its own (the card's button opens the message).
-    expect(notifiedBy(told.id)!.title).toBe("小王 在「项目 A 讨论群」找你：约周五下午评审，要你到场");
-    expect(notifiedBy(told.id)!.body).toContain("周五下午评审，记得来");
-    expect(notifiedBy(told.id)!.body).not.toContain("原消息");
-    expect(JSON.parse(notifiedBy(told.id)!.context).urgency).toBe("normal");
+    expect(notifiedBy(nudge.id)!.title).toBe("小王 在「项目 A 讨论群」找你：约周五下午评审，要你到场");
+    expect(notifiedBy(nudge.id)!.body).toContain("周五下午评审，记得来");
+    expect(notifiedBy(nudge.id)!.body).toContain("还没回");
+    expect(notifiedBy(nudge.id)!.body).not.toContain("原消息");
+    expect(JSON.parse(notifiedBy(nudge.id)!.context).urgency).toBe("normal");
     expect(told.output.triage).toMatchObject({ action: "notify", what: "约周五下午评审，要你到场" });
     expect(told.output.handleRun).toBeUndefined();
+    // Answered (or reacted to) meanwhile: nothing is sent.
+    const b1 = msg("@勒 周五下午评审，会议室换了", { thread_id: "omt_b1" });
+    store([b1]);
+    const seen = await waitForRun(app, queueMention(app, group, [b1], "ou_owner")!.id);
+    store([msg("收到", { thread_id: "omt_b1", sender: { id: "ou_owner", name: "我", sender_type: "user" }, mentions: [], create_time: String(Date.now() + 1000) })]);
+    const quiet = await nudgeOf(seen.id);
+    expect(quiet.output.summary).toContain("不再提醒");
+    expect(quiet.quiet).toBe(true);
+    expect(notifiedBy(quiet.id)).toBeUndefined();
 
     // “不用管” the judge was not sure of becomes a reminder, but not a ping: it waits for the day's summary.
     decision.action = "ignore";
@@ -275,7 +289,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     store([m]);
     const r = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
     expect(r.output.triage).toMatchObject({ action: "notify", what: "约周五评审", by: "通用模型" });
-    expect(notifiedBy(r.id)!.title).toBe("小王 在「项目 A 讨论群」找你：约周五评审");
+    expect((await reminded(r.id))!.title).toBe("小王 在「项目 A 讨论群」找你：约周五评审");
     app.config.agents.default = "handle";
     app.config.mentions.noDecision = "notify";
     const m2 = msg("@勒 看下这个", { thread_id: "omt_g2" });

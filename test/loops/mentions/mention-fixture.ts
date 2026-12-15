@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeEach, expect, vi } from "vitest";
-import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, getRun, updateQueuedRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { all, one } from "../../../src/core/db.ts";
@@ -139,6 +139,14 @@ export async function mentionFixture() {
     where kind = 'mention' and m.value = ?`, messageId).map((row) => row.id);
   const futureIngest = (source: string) => createRun(app, { userId: "owner", kind: "ingest", title: "整理新材料", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { sourceIds: [source] } });
   const notifiedBy = (runId: string) => one<{ title: string; body: string; context: string }>(app.db, "select title, body, context from notifications where json_extract(context, '$.runId') = ?", runId);
+  /** A short reminder held until the owner has had time to answer (mentions.ts holdReminder): its time comes now; the run as it ended. */
+  const nudgeOf = async (mentionRun: string) => {
+    const id = String(getRun(app, mentionRun).output.nudgeRun);
+    updateQueuedRun(app, id, { notBefore: new Date().toISOString() });
+    return waitForRun(app, id);
+  };
+  /** What the held short reminder of a triage told the owner when its time came. */
+  const reminded = async (mentionRun: string) => notifiedBy((await nudgeOf(mentionRun)).id);
   /** A handling that never starts, to try replies on. */
   const handling = (over: Partial<MentionInfo> = {}) => {
     const m = msg("@勒 这周能上线吗？", over.chatKind === "p2p" ? { chat_id: over.chatId, mentions: [] } : {});
@@ -157,7 +165,7 @@ export async function mentionFixture() {
     via: "test",
   });
 
-  return { app, decision, useDecision, read, recalled, cli, bot, sent, msg, store, group, handlingOf, notBefore, waitingOn, mentionIdsFor, futureIngest, notifiedBy, handling, ruleEvent };
+  return { app, decision, useDecision, read, recalled, cli, bot, sent, msg, store, group, handlingOf, notBefore, waitingOn, mentionIdsFor, futureIngest, notifiedBy, nudgeOf, reminded, handling, ruleEvent };
 }
 
 export type MentionFixture = Awaited<ReturnType<typeof mentionFixture>>;
