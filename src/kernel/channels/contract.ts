@@ -69,6 +69,12 @@ export type ChannelInstance = {
   caps: ChannelCaps;
   /** The configured owner's external id on this channel (resolveIdentity counts it as the owner). Empty or missing: none bound. */
   owner?(): string | undefined;
+  /** Whether the external application id belongs to this instance's bot. */
+  isOwnApp?(externalId: string): boolean;
+  /** Open this instance's bot in its client, or null when unavailable. */
+  botLink?(): string | null;
+  /** Open a page in this instance's web app; path is relative to the provider's web entry. */
+  workLink?(path: string): string | null;
   /** The reply to a private message from someone it does not know while no owner is bound (receiveMessage); a generic line when left out. */
   unboundHint?(senderId: string): string;
   /** Empty turn reply; null posts nothing. Left out: “（没有回答）”. */
