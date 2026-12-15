@@ -7,6 +7,7 @@ import { App, type AppEvent } from "../../core/app.ts";
 import { omemHome } from "../../core/config.ts";
 import { ensurePersonalSpace } from "../../core/spaces.ts";
 import { boot } from "../../main.ts";
+import { loadProbedModelNames } from "../../loops/improve/probe.ts";
 
 export function cliRuntime(program: Command) {
   const home = () => (program.opts().home ? resolve(program.opts().home) : omemHome());
@@ -18,6 +19,9 @@ export function cliRuntime(program: Command) {
     const app = App.open(home());
     useProcessZone(app.config.timezone);
     ensurePersonalSpace(app);
+    // Model names an older version's probes kept (`probe:*`) carried into the one table before anything is printed,
+    // as the service does at startup (main.ts); runs are named there, not here.
+    loadProbedModelNames(app, false);
     return app;
   };
 
