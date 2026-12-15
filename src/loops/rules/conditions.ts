@@ -9,7 +9,7 @@ import { FIELDS, type Condition, type Field, type Leaf, type RuleEvent } from ".
 export type FieldReader = (field: Field) => Promise<unknown> | unknown;
 export type ChatBot = { appId?: string; name: string };
 
-export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string) => Promise<ChatBot[] | null>; ownAppId?: string } = {}): FieldReader {
+export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string) => Promise<ChatBot[] | null>; isOwnApp?: (externalId: string) => boolean } = {}): FieldReader {
   let bots: Promise<ChatBot[] | null> | null = null;
   const readBots = () => {
     if (!e.chat || !lookups.chatBots) return null;
@@ -31,9 +31,10 @@ export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string)
       case "chat.hasOwnBot": {
         // The bot itself delivered this event: it is in the chat.
         if (e.via === "bot") return true;
-        if (!lookups.ownAppId) return undefined;
+        const isOwnApp = lookups.isOwnApp;
+        if (!isOwnApp) return undefined;
         const list = await readBots();
-        return list ? list.some((b) => b.appId === lookups.ownAppId) : undefined;
+        return list ? list.some((b) => b.appId !== undefined && isOwnApp(b.appId)) : undefined;
       }
       case "sender.name":
         return e.sender?.name;
