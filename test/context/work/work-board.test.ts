@@ -21,7 +21,8 @@ describe("协同任务板", async () => {
     longTasks: { auto: { agentWork: false } }, // Exercise the original coordination turns.
     agents: { default: "fake", workBoard: { concurrency: 2 }, tiers: { strong: { profile: "fake", model: "m2" } },
       profiles: [{ id: "fake", transport: "acp", model: "m1", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
-        env: { FAKE_MODE: "board", FAKE_TRAE: "1", FAKE_USAGE: "321" } }] },
+        env: { FAKE_MODE: "board", FAKE_TRAE: "1", FAKE_USAGE: "321",
+          FAKE_TOKENS: JSON.stringify({ inputTokens: 40, outputTokens: 7, cachedReadTokens: 30, cachedWriteTokens: 0, totalTokens: 77 }) } }] },
   }));
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => { stopWorker(); releaseAll(); await server.close(); });
@@ -58,7 +59,10 @@ describe("协同任务板", async () => {
     }
     expect(r.input.lane ?? r.lane).toBe(board.workConversationId);
     expect(board.tasks.map(t => t.status)).toEqual(["done","done","done"]);
+    // The turn's token total comes after the context snapshot and has no `used`: the board still shows the snapshot.
     expect(a).toMatchObject({ used: 321, backend: "fake", ai: { model: "m1" } });
+    const tokens = all<{ data: string }>(app.db, "select data from run_events where run_id=? and type='usage' and json_type(data,'$.input')='integer'", a.runId);
+    expect(tokens.map(t => JSON.parse(t.data))).toEqual([expect.objectContaining({ input: 70, output: 7, cached: 30 })]);
     const get = async (path: string) => (await fetch(app.baseUrl + path)).json();
     expect(await get("/api/agent-work/" + id + "/board")).toMatchObject({ status: "review", askRunId: id });
     expect(await get("/api/runs/" + id)).toMatchObject({ board: { workId: id } });

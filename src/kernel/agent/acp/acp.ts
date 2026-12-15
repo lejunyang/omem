@@ -18,7 +18,7 @@ import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, type Agent
 import { keyEnv } from "../ai/ai-keys.ts";
 import { registerRelayClient } from "../ai/ai-relay-addr.ts";
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
-import { QUEUE_TEXT, QUEUE_END_TEXT, splitNotices, codexErrorReply, safeguardRefusal, STREAM_QUOTA_NOTICE, keptInput, toolOutput, watchQueueLines, rememberCallShape } from "./updates.ts";
+import { QUEUE_TEXT, QUEUE_END_TEXT, promptTokens, splitNotices, codexErrorReply, safeguardRefusal, STREAM_QUOTA_NOTICE, keptInput, toolOutput, watchQueueLines, rememberCallShape } from "./updates.ts";
 import { type PromptQueue, watchPrompt } from "./watch.ts";
 import { optionValues, optionNames, effortWaitMs, isModelOption, probeEfforts, sessionMcp, type SessionInfo, sessionMode, sessionProbe } from "./options.ts";
 import type { AcpOpenOptions, AcpHandle } from "./types.ts";
@@ -694,13 +694,16 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           const held = heldTurn;
           heldTurn = null;
           if (held) replayHeld(held);
-          const asked = held ? connection.extMethod("_omem/await_turn", {}) as Promise<{ stopReason: string }> : connection.prompt({ sessionId, prompt: [{ type: "text", text: promptText }] });
+          const asked = held ? connection.extMethod("_omem/await_turn", {}) as Promise<{ stopReason: string; usage?: unknown }> : connection.prompt({ sessionId, prompt: [{ type: "text", text: promptText }] });
           refused = null;
           // The stream can close a moment before the process reports its exit, and the exit says more:
           // no exit code means it was killed, possibly by a restart of omem (runs.ts graceForInterrupt).
           const whyClosed = async (e: unknown) => e instanceof Error && e.message === "ACP connection closed" && !signal?.aborted
             ? await Promise.race([failed.catch((x: unknown) => x), new Promise<unknown>((ok) => setTimeout(() => ok(e), 500).unref())]) : e;
           let result = await Promise.race([asked, failed]).catch(async (e) => { throw promptError(await whyClosed(e)); });
+          // Each response counts its own turn's tokens, a refused step's too (the run adds them up, runs/run-tokens.ts).
+          const spent = (r: { usage?: unknown }) => { const tokens = promptTokens(r.usage); if (tokens) emit({ type: "tokens", ...tokens }); };
+          spent(result);
           // Some agents (codex and its kin) end the whole turn when one operation is refused. A refusal
           // answers that one step, it does not stop the work: say why in the same session and let it go on.
           // Only an end that follows the refusal closely is its doing; a later one is something else (a stop signal).
@@ -714,6 +717,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             emit({ type: "status", text: "一步操作被拒绝后 Agent 结束了这一轮：告诉它原因，让它换个办法接着做" });
             const note = `[omem] 刚才的一步操作没有放行（${message}），这一轮因此被中断。这不是让你停下：${files ? scratch.length ? "改文件的工具这一轮只能动 /tmp（本轮临时目录）里的文件，别处的改不了；要留下跟进记录就用 omem 的 write_file；" : "这一轮不能用改文件的工具，要落临时文件就用命令写到 /tmp；" : "这个操作在这一轮里做不了；"}换个办法把刚才的事接着做完，确实绕不开就在回答里说明卡在哪一步。`;
             result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: note }] }), failed]).catch((e) => { throw promptError(e); });
+            spent(result);
           }
           if (signal?.aborted) throw new Error("CANCELLED");
           // The agent ended the turn as cancelled without omem asking (it got a stop signal: a restart of omem

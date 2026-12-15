@@ -1,6 +1,6 @@
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
-import { agentRunError, type AgentEvent } from "../types.ts";
+import { agentRunError, type AgentEvent, type TokenCounts } from "../types.ts";
 import type { PromptQueue } from "./watch.ts";
 
 // Provider queue text shown as a normal message by some CLIs (traex included).
@@ -169,4 +169,26 @@ export function rememberCallShape(callShapes: Map<string, Partial<RequestPermiss
   callShapes.set(u.toolCallId, next);
   // Calls that never report an end are forgotten oldest first.
   if (callShapes.size > 200) callShapes.delete(callShapes.keys().next().value!);
+}
+
+const tokenCount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+/**
+ * The tokens a `session/prompt` response reports for its turn (ACP `usage`; claude-agent-acp, codex-acp,
+ * traex and agy all count the one turn), in omem's terms: `input` every input token, `cached` the part read
+ * from cache. Adapters differ on whether `inputTokens` holds the cache: some report cache reads and writes
+ * beside it (`totalTokens` = input + output + reads + writes), others inside it (`totalTokens` = input + output);
+ * the total tells which. Thought tokens are added to the output only when the total counts them apart.
+ * Null when the response has no usage.
+ */
+export function promptTokens(usage: unknown): TokenCounts | null {
+  const u = usage as Partial<Record<"inputTokens" | "outputTokens" | "cachedReadTokens" | "cachedWriteTokens" | "thoughtTokens" | "totalTokens", unknown>> | null | undefined;
+  if (!u || !tokenCount(u.inputTokens) || !tokenCount(u.outputTokens)) return null;
+  const read = tokenCount(u.cachedReadTokens) ? u.cachedReadTokens : 0;
+  const write = tokenCount(u.cachedWriteTokens) ? u.cachedWriteTokens : 0;
+  const thought = tokenCount(u.thoughtTokens) ? u.thoughtTokens : 0;
+  const total = tokenCount(u.totalTokens) ? u.totalTokens : undefined;
+  const apart = total !== undefined && read + write > 0 && total >= u.inputTokens + u.outputTokens + read + write;
+  const input = u.inputTokens + (apart ? read + write : 0);
+  const output = u.outputTokens + (total !== undefined && thought > 0 && total >= input + u.outputTokens + thought ? thought : 0);
+  return { input, output, ...(tokenCount(u.cachedReadTokens) ? { cached: read } : {}) };
 }
