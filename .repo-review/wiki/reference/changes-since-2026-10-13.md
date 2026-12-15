@@ -12,12 +12,11 @@ updated: 2026-12-16
 - **不先取令牌**：命令行登录说明加了一句，要令牌的命令直接运行，不要先执行打印令牌的子命令再传进去。
 - **位置**：`src/kernel/agent/command-gate/requests.ts` 的 `sourceLink`、`src/kernel/channels/citations.ts`、`src/kernel/agent/credentials/credential-execution.ts`；测试 `test/kernel/agent/commands/command-card-source.test.ts`、`test/kernel/agent/credentials/credential-fallback.test.ts`。
 
-## 2026-12-16　命令审批卡片上的“发起”链接打开哪里？
+## 2026-12-16　有人找你、长任务的卡、共同的线为什么老打扰我？
 
-- **飞书消息优先**：链接打开这次运行回答的那条飞书消息；唤醒和后台交办顺着上级运行找。没有记下位置、在话题里的消息打开那个话题（引用飞书消息的链接同样如此）。不是从飞书来的打开 omem 里的对话，没有对话才打开运行记录。
-- **认不出的失败留底**：成员的只读命令失败、插件认不出原因而改用本人登录重跑时，运行事件里留下成员那次输出的末尾 600 字（审计不留），方便对照改插件。
-- **不先取令牌**：命令行登录说明加了一句，要令牌的命令直接运行，不要先执行打印令牌的子命令再传进去。
-- **位置**：`src/kernel/agent/command-gate/requests.ts` 的 `sourceLink`、`src/kernel/channels/citations.ts`、`src/kernel/agent/credentials/credential-execution.ts`；测试 `test/kernel/agent/commands/command-card-source.test.ts`、`test/kernel/agent/credentials/credential-fallback.test.ts`。
+- **简短提醒先等你自己回**：私聊或点名找你、分诊判为简短提醒的，以前马上把原话转一遍，飞书本来就提醒过了。现在不紧急的先等 `notify.firstNudgeDelayMinutes`（默认 30 分钟），你回了或点了表情就不发，还没回才发一条“过了 30 分钟你还没回”。
+- **长任务的卡一天一条**：“跟进停住了”这类原因，同一天消失又出现只改原来那张卡。看 AI 能不能用之前先重查出口；额度用完时写额度和恢复时间，不再写“出口结果过期了”。Claude 回答正文里的“You've hit your weekly limit · resets 9pm”按额度用完处理，到点再试，不再每分钟重开一次会话。
+- **一批整理不再把事项挂到没引用的群**：整理同时读了几个群时，事项只关联它引用了的群；以前会全挂上，共同的线再按“同一个群”把不相干的事项并过去。
 
 ## 2026-12-16　持续跟进的上限、成员的记忆写到哪、助手提示词里的别的 omem
 
