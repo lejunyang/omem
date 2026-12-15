@@ -8,6 +8,7 @@ import { itemKindLabel, relTime, toast } from "../../../store";
 import { duration } from "../../flows/lib/flow";
 import { plainLine } from "../../../lib/markdown";
 import { changeTone, changeTypeLabel, type ChangeLite, type GateLite, type ItemLite } from "../lib/work";
+import { mergeWaiting, type ElsewhereRow } from "../../improve/lib/proposals";
 
 /**
  * Everything waiting for the owner, in one place (GET /api/work `waiting`): questions and approvals,
@@ -17,11 +18,20 @@ import { changeTone, changeTypeLabel, type ChangeLite, type GateLite, type ItemL
  */
 export type Waiting = { total: number; asks: Ask[]; gates: GateLite[]; candidates: ItemLite[]; changes: ChangeLite[]; drafts: number };
 /** One thing waiting for the owner, whatever kind it is (src/context/items/pending.ts). */
-export type PendingAction = { id: string; via: string; group: string; label: string; title: string; href: string; count?: number; createdAt: string; lineTitle?: string; askId?: string };
-const props = defineProps<{ waiting: Waiting; pending?: PendingAction[] }>();
-/** What waits on another page (metrics to confirm, proposed changes to a profile, skill drafts): a line each, leading there. */
-const elsewhere = computed(() => (props.pending ?? []).filter((p) => ["metric", "profile", "skill", "item-update"].includes(p.via)));
+export type PendingAction = { id: string; via: string; group: string; label: string; title: string; href: string; count?: number; createdAt: string; lineTitle?: string; askId?: string; proposal?: { kind: string; id: string } };
+/**
+ * `merged` (improve/lib/proposals.ts `mergeWaiting`, assembled by the work page): `pending` together with the
+ * proposals waiting for this person's decision, one row and one count per `ProposalRef(kind,id)`; the
+ * questions bound to one of them (`asks`) leave the question list and open the unified detail instead.
+ */
+export type WaitingMerge = { elsewhere: ElsewhereRow[]; asks: Set<string>; total: number };
+const props = defineProps<{ waiting: Waiting; pending?: PendingAction[]; merged?: WaitingMerge | null }>();
+const merge = computed(() => props.merged ?? mergeWaiting(props.pending ?? [], []));
+/** What waits on another page (proposals to decide, metrics to confirm, proposed changes to a profile): a line each, leading there. */
+const elsewhere = computed(() => merge.value.elsewhere);
+const total = computed(() => merge.value.total);
 const emit = defineEmits<{ changed: []; change: [c: ChangeLite] }>();
+const asks = computed(() => props.waiting.asks.filter((a) => !merge.value.asks.has(a.id)));
 const askIds = computed(() => new Set(props.waiting.asks.map((a) => a.id)));
 /** A gate whose card is already among the questions is answered there. */
 const gates = computed(() => props.waiting.gates.filter((g) => !g.askId || !askIds.value.has(g.askId)));
@@ -88,7 +98,7 @@ watch(() => (props.pending ?? []).filter((p) => p.via === "ask" && p.label === "
   const list = await Promise.all(ids.split(",").filter(Boolean).slice(0, 20).map((id) => get<Ask>(`/api/asks/${encodeURIComponent(id)}`).catch(() => null)));
   extra.value = list.filter((a): a is Ask => !!a && a.status === "pending");
 }, { immediate: true });
-const rows = computed(() => [...props.waiting.asks, ...extra.value].map((a) => ({ ask: a, ...kindOf(a), lead: plainLine(a.question, 150) || "（没有文字）", picks: a.ui?.fields?.length ?? 0 })));
+const rows = computed(() => [...asks.value, ...extra.value].map((a) => ({ ask: a, ...kindOf(a), lead: plainLine(a.question, 150) || "（没有文字）", picks: a.ui?.fields?.length ?? 0 })));
 const counts = computed(() => Object.fromEntries(GROUPS.map((g) => [g.value, rows.value.filter((r) => r.group === g.value).length])) as Record<Group, number>);
 const filter = ref<Group | "">("");
 const shown = computed(() => (filter.value ? rows.value.filter((r) => r.group === filter.value) : rows.value));
@@ -143,7 +153,7 @@ const nothing = computed(() => !rows.value.length && !gates.value.length && !cha
   <section id="work-waiting" class="waiting" aria-labelledby="waiting-title">
     <h2 id="waiting-title" class="head">
       <span>需要你处理</span>
-      <span v-if="waiting.total" class="pill">共 {{ waiting.total }} 条</span>
+      <span v-if="total" class="pill">共 {{ total }} 条</span>
     </h2>
     <div v-if="nothing" class="calm"><Icon name="check" :size="16" /><span>没有等你的。</span></div>
 
@@ -197,7 +207,7 @@ const nothing = computed(() => !rows.value.length && !gates.value.length && !cha
 
     <div v-if="elsewhere.length" class="group">
       <h3>在别的页面等你确认</h3>
-      <a v-for="p in elsewhere" :key="p.id" :href="p.href" class="li">
+      <a v-for="p in elsewhere" :key="p.key" :href="p.href" class="li">
         <span class="dot accent" />
         <span class="grow"><span class="t clamp">{{ p.title }}</span><span class="m"><b>{{ p.label }}</b><template v-if="p.lineTitle"> · {{ p.lineTitle }}</template> · {{ relTime(p.createdAt) }}</span></span>
         <Icon name="right" :size="14" class="go" />

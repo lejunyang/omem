@@ -4,9 +4,9 @@
   "dirs": {},
   "files": {},
   "owner": {
-    "total": 1182,
-    "outsideIdentity": 1131,
-    "files": 298
+    "total": 1181,
+    "outsideIdentity": 1130,
+    "files": 299
   },
   "channelImports": [
     "src/adapters/backends/doubao/doubao.ts",
@@ -17,8 +17,7 @@
     "src/kernel/agent/commands/command-gate.ts",
     "src/kernel/agent/credentials/credential-confirm.ts",
     "src/kernel/channels/citations.ts",
-    "src/kernel/identity/visibility.ts",
-    "src/kernel/modules/plugins/services/notifier.ts"
+    "src/kernel/identity/visibility.ts"
   ],
   "channelSql": [
     "src/adapters/remote/demos.ts",
@@ -100,29 +99,19 @@
   "channelConfig": [
     "src/adapters/backends/doubao/doubao-auth.ts",
     "src/adapters/backends/doubao/doubao.ts",
-    "src/app/http/runs.ts",
     "src/app/http/settings.ts",
     "src/app/setup/channels.ts",
     "src/context/sources/people-work.ts",
     "src/context/sources/profiles.ts",
     "src/core/users.ts",
     "src/kernel/agent/run/own-run.ts",
-    "src/kernel/asks/asks.ts",
     "src/kernel/asks/decision-log.ts",
     "src/kernel/asks/notify-outcome.ts",
-    "src/kernel/asks/notify-read.ts",
     "src/kernel/asks/owner-notification-knowledge.ts",
     "src/kernel/channels/citations.ts",
     "src/kernel/identity/capture-space.ts",
     "src/kernel/identity/visibility.ts",
-    "src/kernel/modules/plugins/services/notifier.ts",
-    "src/loops/chat/assistants.ts",
-    "src/loops/flows/blocker-facts.ts",
-    "src/loops/intake/listen-problems.ts",
-    "src/loops/rules/engine.ts",
-    "src/loops/rules/store.ts",
-    "src/loops/situations/chat.ts",
-    "src/loops/situations/instances.ts"
+    "src/loops/flows/blocker-facts.ts"
   ],
   "channelUserWrites": {}
 }

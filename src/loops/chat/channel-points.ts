@@ -11,6 +11,17 @@ export type AssistantRegistration = {
   appId?: string; name?: string; onQr(url: string, expiresInSeconds: number): void;
   onStatus?(status: string): void; signal?: AbortSignal;
 };
+export type AssistantBinding = {
+  id: string;
+  appId: string;
+  agent: string;
+  enabled: boolean;
+  ownerOpenId?: string;
+  userId?: string;
+  name?: string;
+  description?: string;
+  dailyRuns?: number;
+};
 
 export type ChatWatch = {
   channel: string;
@@ -30,6 +41,10 @@ export type ChatModelCard = {
 export type AssistantChannel = {
   id: string;
   label: string;
+  enabled(app: App): boolean;
+  main(app: App): { appId: string; enabled: boolean } | null;
+  bindings(app: App): AssistantBinding[];
+  saveBindings(app: App, next: AssistantBinding[]): void;
   botInfo(ref: string): { name: string; openId: string | null } | null;
   checkApp(appId: string, appSecret: string, request?: typeof fetch): Promise<AssistantAppCheck>;
   saveSecret(home: string, credentials: AssistantCredentials): void;

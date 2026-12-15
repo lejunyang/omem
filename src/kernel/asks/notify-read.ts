@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { markPushed, markReadIds } from "./notify.ts";
 import { ownerReadsOf } from "./channel-points.ts";
+import { channelOf } from "../channels/registry.ts";
 
 /**
  * The web's notifications follow Feishu (core/notify.ts countsAsUnread): what went out as a card is
@@ -38,14 +39,17 @@ export function markCardRead(app: App, messageId: string | null | undefined) {
 export async function syncNotificationReads(app: App) {
   const rows = pushedUnread(app);
   if (!rows.length) return 0;
+  const reader = ownerReadsOf("lark");
   const done = new Set<string>();
   for (const r of rows) {
-    if (ownerReadsOf("lark").reactionsSeen(app, r.m)) done.add(r.id);
+    if (reader.reactionsSeen(app, r.m)) done.add(r.id);
     else if (one(app.db, "select 1 from messages where role = 'user' and json_extract(meta, '$.quote.messageId') = ? limit 1", r.m)) done.add(r.id);
   }
   const rest = rows.filter((r) => !done.has(r.id));
-  const read = rest.length && app.config.lark.enabled ? await ownerReadsOf("lark").readIds(app, [...new Set(rest.map((r) => r.m))]) : new Set<string>();
-  for (const r of rest) if (read.has(r.m)) done.add(r.id);
+  if (rest.length && channelOf(app, "lark")) {
+    const read = await reader.readIds(app, [...new Set(rest.map((r) => r.m))]);
+    for (const r of rest) if (read.has(r.m)) done.add(r.id);
+  }
   return markReadIds(app, [...done]);
 }
 
