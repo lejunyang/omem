@@ -1,4 +1,5 @@
 import { truncate } from "../../core/util.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { InjectionInput } from "../../kernel/modules/context-types.ts";
 import { registerContextInjection, registerContextPredicate } from "../../kernel/modules/context-registry.ts";
 
@@ -11,7 +12,7 @@ export function renderMetricsFocus(input: Pick<MetricsFocusTurnInput, "flagged">
 }
 
 export function registerMetricsFocusInjection(): void {
-  registerContextPredicate<"turn", MetricsFocusTurnInput>("metrics", "metrics.focus", "turn", "MetricsFocusTurnInput", input => input.flagged.length > 0);
+  registerContextPredicate<"turn", MetricsFocusTurnInput>("metrics", "metrics.focus", "turn", "MetricsFocusTurnInput", input => moduleEnabled("metrics") && input.flagged.length > 0);
   registerContextInjection<"turn", MetricsFocusTurnInput>("metrics", "metrics.focus", "turn", "MetricsFocusTurnInput", {
     mode: "sync", render: renderMetricsFocus,
   });
