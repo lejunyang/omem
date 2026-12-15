@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -5,10 +6,10 @@ import { modelDisplayName } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { backendLabel, modelLabel, modelNameTable, modelOption, withModelLabel } from "../../../../src/kernel/agent/ai/model-names.ts";
 import { allProfiles } from "../../../../src/core/config.ts";
 import { saveProbe } from "../../../../src/loops/improve/probe.ts";
-import { run } from "../../../../src/core/db.ts";
+import { one, run } from "../../../../src/core/db.ts";
 import { createRun, getRun, listRuns } from "../../../../src/kernel/agent/run/runs.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { openHome, testApp } from "../../../helpers.ts";
+import { openHome, testApp, testHome } from "../../../helpers.ts";
 
 const names = { "71110001": "GPT 6.2 Sol" };
 
@@ -99,4 +100,22 @@ describe("model names, one place", () => {
       ]);
     } finally { await server.close(); }
   });
+
+  it("shows an older version's probed names on the first command after an upgrade, before the service ever started", () => {
+    // An older data directory: the probe kept its names under `probe:<backend>`, there is no `model-names` yet.
+    const home = testHome({ agents: { default: "numeric", profiles: [{ id: "numeric", transport: "acp", command: process.execPath, args: [], model: "71110001" }] } });
+    const old = openHome(home);
+    run(old.db, "insert into kv(key, value) values(?, ?)", "probe:numeric", JSON.stringify({ at: "", agent: "示例后端", models: ["71110001"], efforts: [], modelNames: names }));
+    run(old.db, "delete from kv where key = 'model-names'");
+    old.db.close();
+
+    const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home };
+    const out = spawnSync(process.execPath, ["src/cli.ts", "agents"], { env, windowsHide: true, encoding: "utf8", timeout: 60000 });
+    expect(out.status, out.stderr).toBe(0);
+    expect(out.stdout).toContain("model=71110001（GPT 6.2 Sol）");
+    const after = openHome(home);
+    try {
+      expect(JSON.parse(one<{ value: string }>(after.db, "select value from kv where key = 'model-names'")!.value)).toMatchObject(names);
+    } finally { after.db.close(); }
+  }, 90_000);
 });
