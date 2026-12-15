@@ -2,11 +2,11 @@ import { DELIVERY_LEASE_MS, DELIVERY_TIMEOUT_MS, retryFailure } from "./delivery
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
-import { activeUser, canWrite, findUser, getUser, identitiesOf, identityOwner, larkOpenIdOf } from "../../../../core/users.ts";
+import { activeUser, canWrite, findUser, getUser, identitiesOf, identityOwner } from "../../../../core/users.ts";
 import { HttpError, json, now, untilAbort, webLink } from "../../../../core/util.ts";
 import { addNotificationSink, deliveryPlan, withDeferredPush, markPushed, notify, type Notification } from "../../../asks/notify.ts";
 import { answerAsk, getAsk, type Ask } from "../../../asks/asks.ts";
-import { larkBotInfo } from "../../../../adapters/channels/lark/messages/lark-send.ts";
+import { channelOf, reach as reachChannel } from "../../../channels/registry.ts";
 import { askUrgency } from "../../../asks/ask-urgency.ts";
 import { staleDays } from "../../../asks/ask-expiry.ts";
 import { saveConfig, type outletSettings } from "../../../../core/config.ts";
@@ -94,8 +94,10 @@ function readNotification(app: App, id: string) {
   return r && { ...json<Partial<Notification>>(r.context, {}), ...r };
 }
 function larkReachable(app: App, userId: string) {
-  if (!larkBotInfo("main")) return false;
-  return userId === "owner" ? !!(app.config.lark.ownerOpenId || one(app.db, "select 1 from kv where key='lark_owner_chat' and value!=''")) : !!larkOpenIdOf(app, userId);
+  if (!channelOf(app, "lark")) return false;
+  if (reachChannel(app, userId, "lark")?.channel === "lark") return true;
+  // The main notification outlet can still post to the owner's saved chat without an open_id.
+  return isOwner(app, userId) && !!one(app.db, "select 1 from kv where key='lark_owner_chat' and value!=''");
 }
 
 async function send(app: App, row: Delivery, def: Notifier, signal: AbortSignal) {
