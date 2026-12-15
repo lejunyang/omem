@@ -65,8 +65,10 @@ function normalize(ref: string): string {
  * which then came from a fallback font in another size, and from 21 on they were plain `(21)`.
  */
 export const citationMark = (n: number) => `(${n})`;
-const chatLink = (chat: string, position?: number | null) =>
-  `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(chat)}${position !== null && position !== undefined ? `&position=${position}` : ""}`;
+/** A message in a topic without a known position opens its topic: the chat alone would show its latest messages. */
+const chatLink = (chat: string, position?: number | null, thread?: string | null) =>
+  `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(chat)}${position !== null && position !== undefined ? `&position=${position}`
+    : thread ? `&openThreadId=${encodeURIComponent(thread)}` : ""}`;
 
 /** A source's own address outside omem (web page, Feishu document, a Feishu chat). */
 export function externalUrl(uri: string): string | null {
@@ -77,7 +79,7 @@ export function externalUrl(uri: string): string | null {
 }
 
 /** `message`: the omem message cited (`msg:`), which keeps the Feishu position when lark_messages has no row (the bot's own chats). */
-type LarkTarget = { chat: string; messageId: string | null; message?: string };
+type LarkTarget = { chat: string; messageId: string | null; message?: string; thread?: string | null };
 
 /** Apply the run's limits before resolving a direct address or looking up a chat position. */
 function citationFilter(app: App, runId?: string | null) {
@@ -122,8 +124,8 @@ function larkTarget(app: App, ref: string): LarkTarget | null {
     const messageId = meta.externalId ?? meta.larkMessageId ?? null;
     // Not sent to Feishu as such (a record, a card shown elsewhere): the chat alone would not show it.
     if (!messageId) return null;
-    const chat = (r.external_id ?? "").split("#")[0];
-    if (/^oc_/.test(chat)) return { chat, messageId, message: m[1] };
+    const [chat, thread] = (r.external_id ?? "").split("#");
+    if (/^oc_/.test(chat)) return { chat, messageId, message: m[1], thread: /^omt_/.test(thread ?? "") ? thread : null };
     const row = one<{ chat_id: string }>(app.db, "select chat_id from lark_messages where message_id = ?", messageId);
     return row ? { chat: row.chat_id, messageId, message: m[1] } : null;
   }
@@ -151,7 +153,7 @@ function target(app: App, ref: string, chatId?: string): { url: string | null; s
   if (lark) {
     const pos = larkPosition(app, lark);
     // The chat the answer goes to, opened at its end, is where the reader already is: a copy says more.
-    if (pos !== null || lark.chat !== chatId) return { url: chatLink(lark.chat, pos), shareable: false };
+    if (pos !== null || lark.chat !== chatId) return { url: chatLink(lark.chat, pos, lark.thread), shareable: false };
     return { url: null, shareable: true };
   }
   const src = /^src:([A-Za-z0-9_-]+)/.exec(ref);

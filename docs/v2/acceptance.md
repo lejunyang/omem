@@ -722,6 +722,7 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 1. 让 Agent 跑一条要批准的命令，参数里带 `--token abc`、`Authorization: Bearer x` 和一个 JSON（含 `"password"`）：网页和飞书的卡片上是整条命令，这三处是 `[REDACTED]`，其余参数原样，没有“参数摘要”。
 2. 插件判定要批准、并带 `remember`（例如写接口时给出接口白名单和这个接口名）：卡片多一个“以后不再审批”。选它后这次照常执行；插件设置里那个名单多了一行；再跑同一个接口不再出卡片。在设置里删掉这一行后又会出卡片。
 3. 不是审批人的成员点“以后不再审批”被拒绝。
+4. 同事在飞书群里提问、助手替他跑的命令要批准：卡片“发起”一行点开是群里那条提问（话题里没记下位置的消息打开那个话题）；唤醒和后台交办的命令也指向最初那条提问；网页对话里发起的打开 omem 的那段对话。`test/kernel/agent/commands/command-card-source.test.ts`
 - 一条要审批的凭据命令，助手调 `request_command_approval` 发到申请所在的话题，@ 当班的人：卡片上有说明和遮掉密钥的命令原文；不在名单里的人点了提示只有名单里的人能处理。当班的人批准后助手被唤醒，原样执行：批准人是本人时直接执行；批准人是有这类登录的成员时用他的登录执行，本人收不到卡片，审计和运行事件写“按 某某 在群里的批准，用 某某 的登录执行”；批准人没有登录时本人收到的卡片写着“某某 已在群里批准”。参数或目录不一样的命令、第二次执行都要重新审批；群里拒绝后执行被拒并带理由；规则改成拒绝后批准过的也不执行。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
 - 一件事要执行两条写命令（同一接口先后两次改状态，中间夹只读查询）：助手先用脚本的预演模式拿到确切参数，调 `request_command_approval` 的 `commands` 列这两条（不写目录），卡片上两条命令都在、按钮是“批准这 2 条”。当班的人点一次后，助手从别的目录启动脚本，两条写命令都放行；当班的人有这类登录时两条都用他的登录执行、本人收不到卡片，卡片上逐条写“第 N 条：已放行……”。只读查询不上卡片。同一条再执行一次、或卡片上没有的第三条命令，都要重新审批。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
 
@@ -6026,7 +6027,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 成员自己的登录没权限后重跑 | 本人的卡上选只读或写操作都用本人的登录执行这一次并记对应认定；选只读后同一操作键按普通只读出借处理，资源预检继续生效 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | 插件的 `judge` 返回 `askEffect` | 审批人是本人时卡上多“只读，以后这类不用问”“是写操作”；成员收到的还是原有选项。本人把带 update 等写动词的键认定为读时，回执和运行事件都提醒核对 | `test/kernel/agent/operations/operation-facts.test.ts` |
 | 认定的接口 | 本人可查询、按插件和状态筛选、改、撤销，每次写 `operation.fact` 审计；成员会话和运行令牌读写都 403 | 同上 |
-| 只读命令失败原因认不出 | 成员的只读命令非零退出，插件 `outcome`、声明的 `outcomes`、学到的例子都没认出：用本人的登录原样重跑。成功就交回本人这次的输出并写明用了谁的登录，记运行事件和 `credentials.command` 审计 | `test/kernel/agent/credentials/credential-execution.test.ts` |
+| 只读命令失败原因认不出 | 成员的只读命令非零退出，插件 `outcome`、声明的 `outcomes`、学到的例子都没认出：用本人的登录原样重跑。成功就交回本人这次的输出并写明用了谁的登录，记运行事件和 `credentials.command` 审计；运行事件的 `failed` 是成员那次输出的末尾（不超过 600 字），审计里没有 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | 本人也失败 | 交回成员原来的输出和退出码；两边输出不同时只补一行“本人的登录也没查到”。不学习，不把成员登录标成过期 | 同上 |
 | 不重跑的情况 | 输出像用法错误（unknown option、usage:、缺少参数等）、退出码零、写操作、换了身份的规则运行、访客轮次、插件明确说 failed 或 ok；同一次运行同一组参数试过一次、已试满五条 | 同上 |
 | 重跑成功后学习 | 插件有 `check` 时核查成员登录：有效记 denied，过期记 expired，缺失记 unauthenticated，之后同形状的输出直接认出；本人删掉的例子不恢复 | `test/loops/improve/command-learning.test.ts` |

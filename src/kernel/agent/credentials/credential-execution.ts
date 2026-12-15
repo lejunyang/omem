@@ -18,6 +18,7 @@ import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, crede
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
 import { collectLentOutput } from "./lent-output.ts";
 import { commandStateRels, credentialMethods } from "./credential-registry.ts";
+export { commandLoginNote } from "./login-note.ts";
 import { availableLogin, canStartLogin, checkCredential, expireCommandCredential, credentialHold, credentialMemberEnv, memberCommandLogin, credentialRefreshPending, inviteCredential, startCredentialLogin, usableCredential } from "./credentials.ts";
 import { credentialReadOnly, describeCall, noteOperationFactHit, type DescribedOperation } from "../commands/operation-facts.ts";
 import { shownArgv } from "../commands/command-args.ts";
@@ -55,7 +56,7 @@ function inRunExecutor(ctx: Caller, holder: string) {
  * holder (no sandbox); undefined: starting it failed.
  */
 async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string, eligible: () => boolean,
-  runSignal: AbortSignal, event?: { reason: string; text: string; audited?: string; ownerApproved?: boolean; holderApproved?: boolean }): Promise<Ran | "unavailable" | undefined> {
+  runSignal: AbortSignal, event?: { reason: string; text: string; audited?: string; ownerApproved?: boolean; holderApproved?: boolean; failed?: string }): Promise<Ran | "unavailable" | undefined> {
   const { app, runId } = ctx, { method, command } = entry, owner = holder === OWNER;
   if (!owner && !sandboxSupport().ok) return "unavailable";
   const signal = AbortSignal.any([runSignal, method.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
@@ -70,7 +71,7 @@ async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string
     if (event) {
       const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: commandResource(command, args) ?? null, reason: event.reason };
       if (event.audited) audit(app, ctx.userId, event.audited, method.kind, detail);
-      addRunEvent(app, runId, "status", { ...detail, text: event.text });
+      addRunEvent(app, runId, "status", { ...detail, text: event.text, ...(event.failed ? { failed: event.failed } : {}) });
     }
   };
   if (inRunExecutor(ctx, holder)) {
@@ -208,8 +209,10 @@ async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], displa
   if (state.tried.has(key) || state.tried.size >= UNKNOWN_FALLBACK_LIMIT) return { execution: own.execution, original: true };
   state.tried.add(key);
   const text = `${userName(app, requester)}自己的登录这条失败了，原因没认出来；这次用${nameForOthers(app, OWNER)}的${method.name}运行 ${display}。`;
+  // The member's own failure stays on the run event (not the audit): a failure nobody recognized can be read later.
+  const failed = withoutNotices(Buffer.from(own.execution.stderr, "base64").toString() + "\n" + own.output).trim().slice(-600);
   const ran = await runWith(ctx, entry, args, OWNER, eligible, runSignal,
-    { reason: "发起人的只读命令失败，原因未识别，用本人的登录原样重跑", text, audited: "credentials.command" });
+    { reason: "发起人的只读命令失败，原因未识别，用本人的登录原样重跑", text, audited: "credentials.command", failed });
   if (!ran || ran === "unavailable" || ran.aborted || !eligible()) return { execution: own.execution, original: true };
   const outcome = await credentialOutcome(app, OWNER, runId, { command: command.name, args, code: ran.execution.code, output: ran.output }, false);
   if (ran.execution.code !== 0 || outcome.reason) {
@@ -777,23 +780,4 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
   if (last || failure) return { execution: last ?? failure, notice: why + link };
   if (denied || confirmation) return { decision: "deny", message: why + link };
   return { notice: applyUrl ? `可前往 ${applyUrl} 申请权限` : undefined };
-}
-
-/**
- * For a member's run with local tools: whose login the declared commands use is omem's call, so the
- * agent runs them as they are instead of switching profiles or starting a login for the member itself.
- */
-export function commandLoginNote(app: App, userId: string) {
-  if (userId === OWNER) {
-    const startable = credentialMethods().filter(m => m.ownerLogin).flatMap(m => m.provides.commands.map(c => c.name));
-    if (!startable.length) return "";
-    return `- 命令行登录：${[...new Set(startable)].join("、")} 报没登录或登录过期时，omem 自己发起官方登录、把链接发给${userName(app, OWNER)}，授权后这段对话会自动接着做（输出里以 [omem] 开头的行会说明）。不要自己发起这些命令的登录，也不要为等授权设唤醒或轮询\n`;
-  }
-  const names = [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))];
-  if (!names.length) return "";
-  const who = userName(app, userId), owner = nameForOthers(app, OWNER);
-  const fallback = app.config.credentials.ownerFallback && app.config.credentials.lending === "auto"
-    ? `只读命令在${who}自己的登录查不到时，omem 会按出借设置优先用${owner}的登录接着查`
-    : `${who}自己没登录或没有资源权限时，只读命令由 omem 按出借设置决定能不能借别人的`;
-  return `- 命令行登录：${names.join("、")} 用谁的登录由 omem 决定，直接运行即可，和这一轮的 AI 用谁的登录无关；不要自己换 profile、配置文件或令牌，不要自己发起这些命令的登录，也不要为此让${who}去授权或接入 AI 账号。${fallback}；写操作等其余子命令只用${who}自己的登录，他没登录时 omem 把登录链接发给他、授权后接着做；输出里以 [omem] 开头的行会说明这次用了谁的登录、为什么\n`;
 }
