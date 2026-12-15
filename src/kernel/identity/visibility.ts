@@ -258,7 +258,9 @@ export function visibleHits<H extends { sourceId?: string; snippet: string; type
     const { v, entry } = hitVisible(app, userId, h.sourceId, entryOf);
     if (v === true) out.push(h);
     else if (v === "check") {
-      out.push({ ...h, snippet: "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）" });
+      // The title only until Feishu answers: no heading either (it is body text), and `access` keeps a later view
+      // (search/present.ts) from reading the text again by the chunk id.
+      out.push({ ...h, snippet: "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）", access: "check", ...("path" in h ? { path: "" } : {}) });
       void (entry ? sourceReadable(app, userId, entry.originalId, entry.entrySpaceId) : sourceReadable(app, userId, h.sourceId)).catch(() => {});
     }
   }
