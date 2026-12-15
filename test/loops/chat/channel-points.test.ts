@@ -19,12 +19,27 @@ afterEach(() => {
 it("飞书助手处理者随模块关闭消失，重新打开恢复同一处理者", () => {
   const channel = assistantChannel("lark")!;
   expect(assistantChannels()).toEqual([channel]);
-  for (const key of ["botInfo", "checkApp", "saveSecret", "startBot", "registerBot"] as const) expect(channel[key]).toBeTypeOf("function");
+  for (const key of ["enabled", "main", "bindings", "saveBindings", "botInfo", "checkApp", "saveSecret", "startBot", "registerBot"] as const) expect(channel[key]).toBeTypeOf("function");
   syncModules({ modules: { disabled: ["lark"] } });
   expect(assistantChannels()).toEqual([]);
   expect(assistantChannel("lark")).toBeNull();
   syncModules({ modules: { disabled: [] } });
   expect(assistantChannels()).toEqual([channel]);
+});
+
+it("飞书助手处理者提供主应用和额外助手配置，并经同一入口保存", () => {
+  const app = testApp();
+  try {
+    app.config.lark.enabled = true;
+    app.config.lark.appId = "cli_main";
+    app.config.lark.bots = [{ id: "project", appId: "cli_project", agent: "assistant", enabled: true }];
+    const channel = assistantChannel("lark")!;
+    expect(channel.enabled(app)).toBe(true);
+    expect(channel.main(app)).toEqual({ appId: "cli_main", enabled: true });
+    expect(channel.bindings(app)).toEqual(app.config.lark.bots);
+    channel.saveBindings(app, [{ id: "writing", appId: "cli_writing", agent: "assistant", enabled: false }]);
+    expect(app.config.lark.bots).toEqual([{ id: "writing", appId: "cli_writing", agent: "assistant", enabled: false }]);
+  } finally { app.db.close(); }
 });
 
 it("botInfo 和 saveSecret 使用现有机器人表和密钥存储", () => {
