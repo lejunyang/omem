@@ -638,7 +638,7 @@ new AgentSideConnection(
           }
           while (sayGate && !existsSync(sayGate)) await new Promise((r) => setTimeout(r, 25));
         }
-        const part = prompt.slice(prompt.lastIndexOf("# 本人新消息"));
+        const part = prompt.split(/^# (?:本人|[^\n]+的)新消息$/m).at(-1)!;
         const gate = frontGate && /@hold ([a-z-]+)/.exec(part)?.[1];
         const viaTool: string[] = [];
         try {

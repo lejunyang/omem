@@ -437,6 +437,9 @@ it.each(["agent", "code"] as const)("聊天结束后，%s 交办的任务同意�
     expect(await anotherRead).toMatchObject({ decision: "deny" });
     finish(next.id);
     expect(all(app.db, "select root from credential_run_grants")).toEqual([]);
+    // No grant survived the task. A refusal from another task also pauses new requests for a day.
+    expect(await start(kind, runId).read()).toMatchObject({ decision: "deny" });
+    run(app.db, "update asks set answered_at=? where choice=2", new Date(Date.now() - 25 * 3600_000).toISOString());
     const fresh = start(kind, runId).read();
     await answerAsk(app, (await pendingConfirmation()).id, { by: "owner", choice: 0 });
     expect((await fresh).execution.code).toBe(0);
@@ -473,4 +476,77 @@ it("这一次同意只放行一次，下一次拒绝时垫片以 126 退出并�
       expect(stderr.toString()).toContain("持有人没同意，可前往 " + url);
     }
   }
+});
+
+it("前台转来补充后复查旧拒绝，出借仍核对完整命令", async () => {
+  const { setRunOutput } = await import("../../../../src/kernel/agent/run/runs.ts");
+  app.config.credentials.ownerFallback = true;
+  hold("reader", "self");
+  setCredentialSharing(app, "owner", kind, { scope: "all" });
+  for (const user of ["reader", "owner"]) recordAccess(app, kind, resource, user, false, runId);
+  verify.mockImplementation(async (_, req) => ({ allowed: req.user === "owner" }));
+  await new Promise(resolve => setTimeout(resolve, 5));
+  setRunOutput(app, runId, { accessRecheckAt: Date.now() });
+  const result = await gate();
+  expect(verify.mock.calls.map(([,req]) => [req.user, !!req.command])).toEqual([["reader", false], ["owner", false], ["owner", true]]);
+  expect(knownAccess(app, kind, resource, "owner")?.allowed).toBe(1);
+  expect(result.execution).toBeUndefined();
+  expect(listAsks(app, {})).toHaveLength(0);
+});
+
+it("旧拒绝并发复查只查一次，查询期间的新拒绝优先", async () => {
+  const { recheckDenied } = await import("../../../../src/kernel/agent/credentials/credential-access.ts");
+  const { credentialMethod } = await import("../../../../src/kernel/agent/credentials/credential-registry.ts");
+  hold("reader", "self");
+  recordAccess(app, kind, resource, "reader", false, runId);
+  run(app.db, "update credential_access set observed_at=?", new Date(Date.now()-3600_000).toISOString());
+  verify.mockImplementationOnce(async () => {
+    await Promise.resolve();
+    recordAccess(app, kind, resource, "reader", false, runId);
+    return { allowed: true };
+  });
+  const refresh = () => recheckDenied(app, "reader", runId, credentialMethod(kind)!, resource, "reader", 0, () => true);
+  await Promise.all([refresh(), refresh()]);
+  await refresh();
+  expect(verify).toHaveBeenCalledTimes(1);
+  expect(knownAccess(app, kind, resource, "reader")?.allowed).toBe(0);
+});
+
+it("跨任务不重复催同一位持有人，不把未回复或拒绝当授权", async () => {
+  const { confirmCredential } = await import("../../../../src/kernel/agent/credentials/credential-confirm.ts");
+  const signal = new AbortController().signal;
+  const next = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "再查", input: {} });
+  const ask = (id: string) => confirmCredential(app, id, "reader", "owner", kind, resource, name, signal);
+  const first = ask(runId);
+  const card = await pendingConfirmation();
+  expect(await ask(next.id)).toBe("pending");
+  await answerAsk(app, card.id, { by: "owner", choice: 2 });
+  expect(await first).toBe(false);
+  expect(await ask(next.id)).toBe(false);
+  run(app.db, "update asks set status='cancelled',choice=null,result='持有人没同意' where id=?", card.id);
+  expect(await ask(next.id)).toBe(false);
+  expect(listAsks(app, {})).toHaveLength(1);
+  run(app.db, "update asks set answered_at=? where id=?", new Date(Date.now()-25*3600_000).toISOString(), card.id);
+  const later = ask(next.id);
+  await answerAsk(app, (await pendingConfirmation()).id, { by: "owner", choice: 0 });
+  expect(await later).toBe(true);
+});
+
+it("同一会话换人补问，已取消的借用不会再打扰持有人", async () => {
+  const { confirmCredential } = await import("../../../../src/kernel/agent/credentials/credential-confirm.ts");
+  const { createThread } = await import("../../../../src/kernel/agent/session/threads.ts");
+  createUser(app, { id: "second", name: "小林" });
+  const thread = createThread(app, { channel: "web", spaceId: "personal-reader", userId: "reader" });
+  const request = (userId: string, signal: AbortSignal) => {
+    const work = createRun(app, { userId, kind: "ask", spaceId: thread.spaceId, title: "查询", input: { conversationId: thread.id } });
+    return confirmCredential(app, work.id, userId, "owner", kind, resource, name, signal);
+  };
+  const first = new AbortController(), second = new AbortController();
+  const waiting = request("reader", first.signal);
+  await pendingConfirmation();
+  expect(await request("second", second.signal)).toBe("pending");
+  first.abort();
+  expect(await waiting).toBe(false);
+  expect(await request("second", second.signal)).toBe(false);
+  expect(listAsks(app, {})).toHaveLength(1);
 });

@@ -5,7 +5,7 @@ import { OWNER, userName } from "../../../core/users.ts";
 import { audit } from "../../identity/permissions.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { credentialMethods, type CredentialMethod } from "./credential-registry.ts";
-import { availableLogin, precheckCredential, usableCredential } from "./credentials.ts";
+import { availableLogin, checkCredential, credentialHold, precheckCredential, usableCredential } from "./credentials.ts";
 
 const cutoff = () => new Date(Date.now() - 30 * 86400_000).toISOString();
 const shares = `(json_extract(h.sharing,'$.scope')='all' or
@@ -60,13 +60,42 @@ export function lendingHolders(app: App, requester: string, kind: string, resour
     order by a.allowed desc,(u.id=?) desc,h.last_used_at desc,u.id`, kind, kind, resource, cutoff(), requester, OWNER);
 }
 
+const refreshes = new WeakMap<App, Map<string, Promise<void>>>();
+const retryDeniedAfter = 5 * 60_000;
+
+/** A cached refusal is a routing hint. Only an explicit precheck can reverse it here.
+ * Loan execution still needs its own verification of the exact command. */
+export async function recheckDenied(app: App, requester: string, runId: string, method: CredentialMethod,
+  resource: string, holder: string, promptedAt: number, eligible: () => boolean) {
+  const { kind } = method;
+  if (!method.precheck || !eligible()) return;
+  const denial = one<{ observed_at: string }>(app.db,
+    "select observed_at from credential_access where kind=? and resource=? and user_id=? and allowed=0", kind, resource, holder);
+  if (!denial || Date.parse(denial.observed_at) >= Math.max(promptedAt, Date.now() - retryDeniedAfter)) return;
+  const pending = refreshes.get(app) ?? new Map<string, Promise<void>>();
+  refreshes.set(app, pending);
+  const key = JSON.stringify([requester, holder, kind, resource]);
+  const current = pending.get(key);
+  if (current) return current;
+  const task = (async () => {
+    if (!availableLogin(app, holder, kind) && credentialHold(app, holder, kind).state === "expired" && method.check)
+      await checkCredential(app, holder, kind, { remind: false, timeoutMs: 5000 });
+    if (!eligible() || !availableLogin(app, holder, kind)) return;
+    await checkAccess(app, requester, runId, method, holder, holder, resource, undefined, denial.observed_at);
+  })();
+  pending.set(key, task);
+  try { await task; } finally { pending.delete(key); }
+}
+
 export async function checkAccess(app: App, requester: string, runId: string | null, method: CredentialMethod,
-  holder: string, target: string, resource: string, command?: { name: string; args: readonly string[] }) {
+  holder: string, target: string, resource: string, command?: { name: string; args: readonly string[] }, deniedAt?: string) {
   const detail = { holder, target, resource, runId };
   audit(app, requester, "credentials.precheck", method.kind, detail);
   if (runId) addRunEvent(app, runId, "status", { text: `使用${userName(app, holder)}的${method.name}预检${resource}，查询对象为${userName(app, target)}。`, ...detail });
   try {
     const result = await precheckCredential(app, holder, method, resource, target, command);
+    if (deniedAt && !one(app.db, "select 1 from credential_access where kind=? and resource=? and user_id=? and allowed=0 and observed_at=?",
+      method.kind, resource, target, deniedAt)) return;
     if (command && result.allowed === true) {
       // A denial received during this check takes precedence over the in-flight confirmation.
       if (result.verifiedRead !== true || knownAccess(app, method.kind, resource, target)?.allowed === 0) return;

@@ -7,7 +7,7 @@ import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCredential, renewableLogin, startCredentialLogin } from "./credentials.ts";
 import { baseName, failureHint, rememberExecuted, type OutcomeReason } from "../commands/command-record.ts";
-import { commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "../../../loops/improve/command-learning.ts";
+import { commandRateLimited, commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "../../../loops/improve/command-learning.ts";
 import type { CommandOutcomeCall } from "../../../../packages/plugin-sdk/credential.ts";
 import { alreadyResumed, waitForCredential } from "./credential-wait.ts";
 import { reportTrouble, undeclaredDenial } from "../run/run-trouble.ts";
@@ -275,6 +275,10 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const seen = { plugin: method.kind, program: baseName(req.command), argsHash: digest(req.args), holder: user, runId };
   if (hook && hook.reason !== "ok" && hook.reason !== "failed") pluginRecognized(app, seen.plugin, seen.program, req.output);
   // The plugin's code said nothing: an output the agent's reports taught omem before (command-learning.ts), never on exit 0.
+  if (!verdict && !hook && req.code !== 0 && commandRateLimited(req.output)) {
+    record("failed");
+    return { reason: "failed", notice: "服务限流，稍后再试。保留当前登录和权限记录。" };
+  }
   const learned = verdict || hook ? null : learnedTrouble(app, { ...seen, code: req.code, output: req.output });
   // A tool that exits 0 but whose JSON matches a declared denial (an access check refused the call) did not succeed.
   const refused = !verdict && !hook && req.code === 0 && !!req.output && classifyFailure(command, req.output).reason === "denied";
