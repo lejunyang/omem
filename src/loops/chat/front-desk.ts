@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { relatedSpaces, findSpace, createSpace } from "../../core/spaces.ts";
 import { nameForOthers, OWNER, scopeFor, turnSpaceFor, userName } from "../../core/users.ts";
-import { audit } from "../../kernel/identity/permissions.ts";
+import { audit, isOwner } from "../../kernel/identity/permissions.ts";
 import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 import { guestPolicyOf } from "../../kernel/channels/points.ts";
@@ -207,6 +207,9 @@ export async function passToTurn(app: App, front: Run, id?: string): Promise<str
       next = queueTurn(app, thread, messages, { userId, trigger: front.trigger, answer: true, input: { passedOn: { frontRunId: front.id, targetRunId: working.id }, ...carried(front) } })!.runId;
     }
     setRunOutput(app, front.id, { passedTo: next, passedTarget: working.id });
+    // A new instruction may follow a grant. Refresh old denials on the next read, without lending a login.
+    if (person === userId && isOwner(app, userId) && memberTurn(app, working) && active(working))
+      setRunOutput(app, working.id, { accessRecheckAt: Date.now() });
     if (!isRule && active(working)) await steerLiveTurn(app, thread.id).catch(e => console.warn(`[omem] 前台转交 ${front.id}：${(e as Error).message}`));
   } else if (out.passedTarget && out.passedTarget !== working.id) return "这几条消息已经转交给另一个工作轮。";
   const taken = one(app.db, "select 1 from messages where id=? and json_extract(meta,'$.frontHandled')=?", messages[0].id, working.id);

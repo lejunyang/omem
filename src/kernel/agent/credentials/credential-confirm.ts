@@ -83,10 +83,11 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
   return !signal.aborted && (answer?.choice === 0 || unknown && answer?.choice === 1);
 }
 
+const contactCooldown = 24 * 60 * 60_000;
 const pendingLoans = new WeakMap<App, Set<string>>();
 
 /**
- * Asks the holder to lend their login for this task. "pending": a card for the same task, holder and
+ * Asks the holder to lend their login for this task. "pending": a card for the same requester or conversation, holder and
  * resource is already waiting for them (another call asked first); false: no, or not now.
  */
 export async function confirmCredential(app: App, runId: string, requester: string, holder: string, kind: string,
@@ -100,12 +101,27 @@ export async function confirmCredential(app: App, runId: string, requester: stri
   if (granted && !login) return true;
   const pending = pendingLoans.get(app) ?? new Set<string>();
   pendingLoans.set(app, pending);
-  const earlier = one<{ status: string }>(app.db, `select status from asks where user_id=? and json_extract(context,'$.handler')=?
-      and json_extract(context,'$.lendingKey')=? and (status='pending' or choice=2 or result='持有人没同意')
-      order by status='pending' desc limit 1`, holder, handler, lendingKey);
-  if (pending.has(lendingKey) || earlier?.status === "pending") return "pending";
+  // A grant belongs only to its task. Avoid asking the same person again across tasks, even
+  // while a login link is being prepared and the first card does not exist yet.
+  const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
+  const contacts = [JSON.stringify(["user", requester, holder, kind, resource])];
+  if (conversation) contacts.push(JSON.stringify(["thread", conversation, holder, kind, resource]));
+  if (contacts.some(key => pending.has(key))) return "pending";
+  const since = new Date(Date.now() - contactCooldown).toISOString();
+  const earlier = all<{ status: string; context: string }>(app.db, `select status, context from asks
+    where user_id=? and json_extract(context,'$.handler')=?
+      and (status='pending' or choice=2 or result in ('持有人没同意','请求已取消'))
+      and (json_extract(context,'$.lendingKey')=? or coalesce(answered_at,created_at)>?)
+    order by status='pending' desc`, holder, handler, lendingKey, since).find(row => {
+    const ctx = JSON.parse(row.context);
+    if (!ctx.lendingKey) return false;
+    const [priorRoot, from, to, type, target] = JSON.parse(ctx.lendingKey);
+    return holder === to && kind === type && resource === target &&
+      (requester === from || conversation && conversation === (ctx.chatThread ?? conversationOfRun(app, ctx.fromRun) ?? conversationOfRun(app, priorRoot)));
+  });
+  if (earlier?.status === "pending") return "pending";
   if (earlier) return false;
-  pending.add(lendingKey);
+  for (const key of contacts) pending.add(key);
   const deadline = Date.now() + timeout, expiresAt = new Date(deadline).toISOString();
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeout);
   const combined = AbortSignal.any([signal, controller.signal]);
@@ -117,7 +133,6 @@ export async function confirmCredential(app: App, runId: string, requester: stri
       : undefined;
     if (combined.aborted || !eligible() || login && !ready() && !authorization?.url) return false;
     if (granted) return await waitUntilCredentialReady(app, holder, kind, ready, combined) && eligible();
-    const conversation = conversationOfRun(app, runId) ?? conversationOfRun(app, rootRun(app, runId, { user: OWNER }) ?? null);
     const thread = conversation ? findThread(app, conversation) : null;
     const authorizationNote = authorization?.url ? `\n还需要登录${login!.name}${authorization.code ? `（验证码 ${authorization.code}）` : ""}。登录和同意都完成后才会执行。` : "";
     const { credentialChatOf, remindHolderInGroup } = await import("../../../adapters/channels/lark/identity/lark-credential-confirm.ts");
@@ -148,5 +163,5 @@ export async function confirmCredential(app: App, runId: string, requester: stri
       return false;
     }
     return !combined.aborted && eligible();
-  } finally { clearTimeout(timer); pending.delete(lendingKey); }
+  } finally { clearTimeout(timer); for (const key of contacts) pending.delete(key); }
 }

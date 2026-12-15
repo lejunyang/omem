@@ -141,6 +141,11 @@ function purge(app: App) {
   run(app.db, "delete from command_trouble_reports where created_at < ?", new Date(Date.now() - DAY).toISOString());
 }
 
+/** An overloaded service can answer a moment later, even on the very same login. */
+export function commandRateLimited(output: string) {
+  return /\bHTTP(?:\/\d+(?:\.\d+)?)?\s+429\b|\b429\s+too many requests\b|\bRATE_LIMITED\b|"(?:status(?:_?code)?|code)"\s*:\s*"?429\b/i.test(output);
+}
+
 export type Report = {
   /** The credential kind (`<plugin>:<id>`), or "" for a command no credential plugin owns. */
   plugin: string; program: string; words: string; kind: LearnKind; argsHash: string; holder: string;
@@ -149,7 +154,7 @@ export type Report = {
 
 /** An agent's report the plugin had no opinion on: kept for a day, until what happens next proves or refutes it. */
 export function rememberReport(app: App, r: Report) {
-  if (guestRun(app, r.runId) || sandboxFailure(r.output)) return;
+  if (guestRun(app, r.runId) || sandboxFailure(r.output) || commandRateLimited(r.output)) return;
   const found = decisiveExcerpt(r.output, r.why, r.kind);
   if (!found) return;
   purge(app);
@@ -163,7 +168,7 @@ export function rememberReport(app: App, r: Report) {
 
 /** The owner reran the exact read successfully; the caller has checked which kind of trouble it proves. */
 export function learnOwnerFallback(app: App, r: Report & { stderr: string }) {
-  if (guestRun(app, r.runId) || sandboxFailure(r.stderr + "\n" + r.output)) return null;
+  if (guestRun(app, r.runId) || sandboxFailure(r.stderr + "\n" + r.output) || commandRateLimited(r.stderr + "\n" + r.output)) return null;
   const line = r.stderr.split("\n").map(l => l.trim()).filter(Boolean).at(-1) ?? "";
   const relevant = r.output.slice(-8000).split("\n").map(l => l.trim()).filter(Boolean).reverse()
     .find(l => Object.values(KEYWORDS).some(re => re.test(l))) ?? "";
@@ -247,7 +252,7 @@ const USE_MS = 30 * 60_000;
  * logins put a "no permission" away.
  */
 export function learnedTrouble(app: App, s: Seen & { code: number; output: string }) {
-  if (s.code === 0 || !s.output || sandboxFailure(s.output)) return null;
+  if (s.code === 0 || !s.output || sandboxFailure(s.output) || commandRateLimited(s.output)) return null;
   const examples = all<Example>(app.db, "select * from learned_command_troubles where plugin=? and program=? and disabled=0 order by hits desc, confirmed_at desc", s.plugin, s.program);
   if (!examples.length) return null;
   const text = normalizeOutput(s.output.slice(-20_000));

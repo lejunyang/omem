@@ -223,3 +223,15 @@ it("沙箱启动不了命令时本人的登录重跑成功，不当成发起人�
     apply_prefix: null, run_id: runId, created_at: new Date().toISOString() }, "旧版本学到的");
   expect(learnedTrouble(app, { plugin: kind, program: name, argsHash: "same", holder: "reader", runId, code: 1, output: boxed })).toBeNull();
 });
+
+it.each(["HTTP 429 Too Many Requests", '{"code":"RATE_LIMITED"}', '{"status":429}'])("限流不借登录、不学无权，报告也不能改判：%s", async output => {
+  app.config.credentials.ownerFallback = true;
+  const failure = await outcome(read, 1, output);
+  expect(failure.reason).toBe("failed");
+  expect(failure.retryUnknown).not.toBe(true);
+  expect((await report(read)).text).toContain("限流");
+  expect(knownAccess(app, kind, "project:sample", "reader")).toBeUndefined();
+  expect(learned()).toHaveLength(0);
+  expect(pending()).toHaveLength(0);
+  expect(all(app.db, "select 1 from audit_events where action='credentials.command'")).toHaveLength(0);
+});

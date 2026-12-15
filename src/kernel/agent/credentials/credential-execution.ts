@@ -11,9 +11,9 @@ import { commandLine, gatePaths } from "../commands/command-gate.ts";
 import { collectedExecution, ISOLATED_CWD_NOTICE } from "../commands/command-executor.ts";
 import { actingAs } from "../../../loops/rules/acting.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
-import { recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
+import { recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
 import { baseName, executedCommands, rememberExecuted } from "../commands/command-record.ts";
-import { learnOwnerFallback, normalizeOutput, outputApplyUrl } from "../../../loops/improve/command-learning.ts";
+import { commandRateLimited, learnOwnerFallback, normalizeOutput, outputApplyUrl } from "../../../loops/improve/command-learning.ts";
 import { borrowedAiLogin, clearDeniedWrite, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
 import { collectLentOutput } from "./lent-output.ts";
@@ -161,11 +161,15 @@ function retries(app: App, runId: string) {
   return state;
 }
 
-function ownerEligible(ctx: Caller, entry: Entry, live: () => boolean, said = false) {
-  const { app, userId: requester, runId } = ctx, { method } = entry;
+function fallbackHolder(ctx: Caller, entry: Entry, live: () => boolean, said = false) {
+  const { app, userId: requester, runId } = ctx, { method } = entry, holder = OWNER;
   return live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx, said && ownerSaid(app, runId, requester)) &&
-    (said || sharesWith(credentialHold(app, OWNER, method.kind), requester)) && availableLogin(app, OWNER, method.kind) &&
-    app.config.agents.accountIsolation !== "require" && app.config.security.egress.mode !== "all-sandboxed";
+    (said || sharesWith(credentialHold(app, holder, method.kind), requester)) &&
+    app.config.agents.accountIsolation !== "require" && app.config.security.egress.mode !== "all-sandboxed" ? holder : undefined;
+}
+function ownerEligible(ctx: Caller, entry: Entry, live: () => boolean, said = false) {
+  const holder = fallbackHolder(ctx, entry, live, said);
+  return !!holder && availableLogin(ctx.app, holder, entry.method.kind);
 }
 
 /** Both execution paths use this check; a plugin's explicit failed/ok is never an unknown failure. */
@@ -173,6 +177,7 @@ async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own:
   if (!own.unrecognized || own.execution.code === 0 || actingAs(ctx.runId) || getRun(ctx.app, ctx.runId).kind === "guest" ||
       findUser(ctx.app, ctx.userId)?.kind !== "person" || !ownerEligible(ctx, entry, live)) return false;
   const text = Buffer.from(own.execution.stderr, "base64").toString().slice(-8000) + "\n" + own.output.slice(-8000);
+  if (commandRateLimited(text)) return false;
   if (/unknown\s+(?:option|command|flag)|usage\s*:|missing\s+required|required\s+option|invalid\s+argument|未知命令|未知选项|缺少参数/i.test(text)) return false;
   const resource = commandResource(entry.command, args);
   // Read-only by the static declaration can still be a call the plugin says must not run on someone else's login.
@@ -579,6 +584,15 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
       case "owner-write":
         return ownerWriteExecution(caller, entry, args, fullDisplay, live, runSignal, executor, route.approved);
       case "check-login": {
+        if (route.accessResource && facts.lending !== "off") {
+          const active = () => live() && !runSignal.aborted && !method.signal.aborted;
+          const at = Number(getRun(app, runId).output.accessRecheckAt) || 0;
+          await recheckDenied(app, requester, runId, method, route.accessResource, requester, at, active);
+          const holder = fallbackHolder(caller, entry, active);
+          if (holder) await recheckDenied(app, requester, runId, method, route.accessResource, holder, at,
+            () => fallbackHolder(caller, entry, active) === holder);
+          if (!active()) return { decision: "deny" as const, message: "运行已停止" };
+        }
         facts.ownLogin = availableLogin(app, requester, kind) ? "available" : "missing";
         const access = route.accessResource ? knownAccess(app, kind, route.accessResource, requester) : undefined;
         facts.knownDenied = access?.allowed === 0;

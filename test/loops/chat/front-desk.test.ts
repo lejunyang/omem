@@ -306,6 +306,19 @@ describe("front desk during a live ask", async () => {
     return { space, member, first, byMember };
   }
 
+  it("本人把补充转给成员时提示下次复查权限，不授予本人登录", async () => {
+    const { byMember, first } = shared("recheck");
+    const work = await byMember("查项目 A @hold recheck");
+    try {
+      await ready("recheck");
+      const front = await first("权限有变化，再查一次 @front-pass");
+      await waitForRun(app, front.runId!);
+      const out = getRun(app, work.runId!).output;
+      expect(out.accessRecheckAt).toEqual(expect.any(Number));
+      expect(out.ownerLogin).toBeUndefined();
+    } finally { release("recheck"); await waitForRun(app, work.runId!); }
+  });
+
   it("routes another member immediately with a public snapshot and denies foreign run details and stopping", async () => {
     const { first, byMember, member, space } = shared("public");
     const work = await first("公开问题 @hold public");

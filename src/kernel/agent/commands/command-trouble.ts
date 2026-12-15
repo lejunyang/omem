@@ -30,7 +30,7 @@ import { loginTroubleHandlers } from "./channel-points.ts";
 import { shownArgv } from "./command-args.ts";
 import { baseName, executedCommands, failureHint, rememberExecuted, type ExecutedCommand } from "./command-record.ts";
 import { borrowedAiLogin, commandWords, credentialCommand, reportable } from "../credentials/credential-outcome.ts";
-import { commandSucceeded, learnedTrouble, rememberReport } from "../../../loops/improve/command-learning.ts";
+import { commandRateLimited, commandSucceeded, learnedTrouble, rememberReport } from "../../../loops/improve/command-learning.ts";
 import { checkedApplyUrl, KIND_TEXT, LOGIN_KINDS, reportCredentialTrouble } from "../credentials/credential-report.ts";
 import { browserRefusalText, refusedBrowserUrl } from "../egress/egress-policy.ts";
 import { runDenials } from "../egress/egress-run.ts";
@@ -113,6 +113,7 @@ export async function reportCommandTrouble(ctx: ToolContext, a: TroubleReport) {
   if (a.kind === "sandbox") return sandboxReport(ctx, runId, a, last);
   if (a.kind === "missing_tool") return missingTool(ctx, runId, a, last);
   if (!last) throw new HttpError(404, notSeen(runId));
+  if (commandRateLimited(last.output)) return "这次命令遇到服务限流，请稍后重试。没有更改登录或权限记录。";
   const report = { ...a, kind: a.kind };
   if (last.plugin) {
     const entry = credentialCommand(last.command, last.args);

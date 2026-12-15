@@ -37,7 +37,8 @@ function start(source: string, group: boolean) {
     spaceId: "personal", settings: { group } });
   const run = createRun(app, { userId: "owner", kind: "ask", title: "核对项目", input: { conversationId: thread.id } });
   const controller = new AbortController();
-  const waiting = confirmCredential(app, run.id, "owner", "holder", "sample:key", "project:A", "sample show 'project A'", controller.signal);
+  // Joining a chat leaves the request unanswered. Give each independent card scenario its own resource.
+  const waiting = confirmCredential(app, run.id, "owner", "holder", "sample:key", `project:${source}`, `sample show 'project ${source}'`, controller.signal);
   return { chatId, thread, run, controller, waiting };
 }
 const click = (message: string, action: string, who = openId) => handleCardAction(app, { operator: { open_id: who },
