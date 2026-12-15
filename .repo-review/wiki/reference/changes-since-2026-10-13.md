@@ -19,6 +19,12 @@ updated: 2026-12-16
 - **累计**：后端发 `tokens` 事件（这一轮的数），记录时加上这次运行上一条累计，写成一条只带 `input` / `output` / `cached` 的 `usage`。复用会话的下一次运行只算自己那一轮。读上下文占用的地方（工作板、对端派单状态、遥测）只取带 `used` 的那条。
 - **位置**：`src/kernel/agent/runs/run-tokens.ts`、`acp/updates.ts` 的 `promptTokens` 和 `promptUsageReader`、`backends/catalog.ts` 的 `promptUsage`、`backends/cli.ts` 的 `cliTokens`；测试 `test/kernel/agent/runs/run-tokens.test.ts`、`test/kernel/agent/acp/acp-tokens.test.ts`。
 
+## 2026-12-16　记忆模块的定时复核和夜间整理还会等够一批吗？
+
+- **定时排队恢复同步**：记忆模块加载时绑定复核、目录整理和做梦的排队实现，清单回调直接调用；运行处理器仍按需加载。排队保留调度器的来源上下文，不再在动态导入后丢掉定时来源。
+- **等待条件不变**：少量新记忆仍等满一批或到最长等待时间；夜间变化不足继续等，保留上次整理时间与存量游标。手动“立即运行”照常不等。
+- **回归**：`test/context/memory/module-memory-schedules.test.ts` 经真实调度器和模块定时回调覆盖三种运行来源、复核攒批与超时、做梦等待与手动运行；做梦执行到原处理器，模型调用用桩。
+
 ## 2026-12-16　数据页怎么分块、按什么筛、token 用了多少？
 
 - **分块和目录**：“omem 自己”分成用量、花费、提醒、回答、编码与流程、知识、服务几组，左边一列目录（窄屏是顶上一行胶囊）标出正在看的块，点一下跳过去。地址带 `section=`、筛选和块自己的筛选（`tokens.by=backend`），刷新或分享回到同一块。
@@ -26,6 +32,13 @@ updated: 2026-12-16
 - **新筛选**：后端（`runs.ai.profile`，按档案名字显示）、谁发起的（本人或成员 / 访客和有人找你 / 后台 / 没记下）。模型选项带它跑过的后端，名字只经 `modelDisplayName`，认不出的纯数字和 `ep-` id 不露出。
 - **用了多少 token**：每次运行最后一次报的输入、输出、缓存读，按天和八种维度拆，列出各后端报没报、最耗 token 的十次运行。每天的快照多存四个 token 指标。
 - **位置**：`src/loops/insights/`（`insights.ts`、`counting.ts`、`tokens.ts`、`meta.ts`）、`src/context/metrics/omem-usage.ts`、`web/src/modules/insights/`；说明见 `site/features/insights.md`。
+
+## 2026-12-16　关掉档案复盘后，助手的说明和技能还在吗？
+
+- **继续使用**：`profiles` 模块只控制档案复盘和用量统计。当前助手的自定义说明、挂载技能和最近复盘时间保留；无冲突的角色三方合并照常，有冲突时提示重新打开模块。
+- **夜间保留两件事**：提议过期和个人技能分享提醒继续，只停止档案复盘。关闭重启后复盘接口返回 404，已经排队的复盘和角色合并取消；再开恢复入口，不重新排已取消的任务。
+- **验收**：`test/context/profiles/module-profiles-off.test.ts` 在同一数据目录串联全开、关闭重启、再开，使用生产模块清单、HTTP 和独立 worker 入口；反馈为测试处理器。点名回归 5 文件 31 用例和类型检查通过。
+- **契约基线**：接口迁移新增 2 条动态绑定调用的静态歧义，计数同步为 1232；知识读写缺口不变。
 
 ## 2026-12-16　提给团队的记忆、Wiki、技能在网页上哪里看、哪里定？
 

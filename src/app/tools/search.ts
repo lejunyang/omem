@@ -11,7 +11,7 @@ import {
   cached, filterHits, visibleMemories, sourceRows, sourceHidden, TIME_CUT_KINDS, visibleLines, memoryWhere,
   asOfContent,
 } from "../../loops/improve/replay-view.ts";
-import { def } from "../../kernel/tools/registry.ts";
+import { def, moduleDef } from "../../kernel/tools/registry.ts";
 import { space, canRead } from "../../kernel/tools/scope.ts";
 import { readerSources, readerAccess, readerAccessNow } from "../../kernel/identity/chat-readers.ts";
 import { sourceText, getSource, readSource, listSources } from "../../context/sources/store.ts";
@@ -403,7 +403,7 @@ export function registerSourceScanTools() {
 }
 
 export function registerRecallTool() {
-  def({
+  moduleDef("memory")({
     name: "recall",
     description: "查记忆（事实、约定、偏好、经验、人物、决定）。默认只返回当前有效的；include_history=true 时也返回被更正/撤回的旧版本，用于回答“之前怎么约定的”“什么时候改的”。",
     schema: z.object({
@@ -472,3 +472,5 @@ export function registerRecallTool() {
     },
   });
 }
+
+registerRecallTool();
