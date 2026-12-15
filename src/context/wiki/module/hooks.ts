@@ -16,12 +16,12 @@ export const hooks: Partial<ModuleManifest> = {
         description: "各空间重点文档已有多少份被 Wiki 引用（只读）",
         schema: z.object({}),
         run: async (app, _args, caller) => {
-          const [{ coverageFor }, { listSpaces }, { hostAccount }] = await Promise.all([
+          const [coverage, spaces, jobs] = await Promise.all([
             import("../coverage.ts"), import("../../../core/spaces.ts"), import("../../../kernel/identity/space-jobs.ts"),
           ]);
-          const userId = caller?.user ?? hostAccount(app).userId;
-          return listSpaces(app).flatMap(s => {
-            const reader = coverageFor(app, s.id, userId);
+          const userId = caller?.user ?? jobs.hostAccount(app).userId;
+          return spaces.listSpaces(app).flatMap(s => {
+            const reader = coverage.coverageFor(app, s.id, userId);
             return reader ? [{ spaceId: s.id, name: s.name, ...reader.totals() }] : [];
           });
         },
@@ -31,8 +31,8 @@ export const hooks: Partial<ModuleManifest> = {
   // Background work only, and not on a backup-only device (main.ts returns before its loops there).
   async start({ app, background }) {
     if (!background) return;
-    const [{ backupOnly }, { startWikiUpkeep }] = await Promise.all([import("../../../kernel/base/node-mode.ts"), import("../upkeep.ts")]);
-    if (backupOnly(app)) return;
-    return startWikiUpkeep(app);
+    const [mode, upkeep] = await Promise.all([import("../../../kernel/base/node-mode.ts"), import("../upkeep.ts")]);
+    if (mode.backupOnly(app)) return;
+    return upkeep.startWikiUpkeep(app);
   },
 };
