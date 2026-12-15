@@ -20,3 +20,4 @@ import "./tools/coding/design.ts";
 import "../context/memory/tools/notes.ts";
 import "./tools/search.ts";
 import "../context/memory/proposals/provider.ts";
+import "../context/memory/module/bind.ts";
