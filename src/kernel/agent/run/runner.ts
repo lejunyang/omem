@@ -46,6 +46,7 @@ import { type LessonSet, ABOUT_CHARS, lessonsOfTask, type ReplayArm } from "./le
 import { remoteCompletionUnknown, skipRemainingSource, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
 import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage } from "./prepare.ts";
 import { injectionBase, taskBlocks } from "./context-inputs.ts";
+import { modelLabel } from "../ai/model-names.ts";
 
 export { loadRole, roleFromText, type Role } from "../load-role.ts";
 export { toolSections } from "../prompt/instruction-sections.ts";
@@ -446,7 +447,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   }
   const chain = candidates.filter(p => {
     if (codeReview && !reviewProfileAllowed(p, app.config.review.excludedModels)) {
-      say(`按编码评审的模型限制跳过 ${p.id} · ${p.model || "默认模型"}`);
+      say(`按编码评审的模型限制跳过 ${p.id} · ${modelLabel(p.model, p.id) || "默认模型"}`);
       return false;
     }
     if (supports(p)) return true;
@@ -673,7 +674,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
             ?? downReason(app, chain[0])
             ?? `${firstWho}的模型已满`;
           const to = aiLabel({ profile: profile.id, model: profile.model, effort: profile.effort });
-          emit({ type: "status", text: `${why}，改用 ${profile.name ?? profile.id}${profile.model ? ` · ${profile.model}` : ""}（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, profile), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to, why, orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}), ...(i >= belowFrom ? { belowFloor: belowWhy } : {}) } });
+          emit({ type: "status", text: `${why}，改用 ${profile.name ?? profile.id}${profile.model ? ` · ${modelLabel(profile.model, profile.id)}` : ""}（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !policyReason(scope, profile), from: aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to, why, orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}), ...(i >= belowFrom ? { belowFloor: belowWhy } : {}) } });
         }
         reportAiUsage(profile, prep, req.selection, emit);
         // Whether this attempt did anything (a tool call of its own, or a write through omem's tools).

@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { notifyHostRecurring } from "./notify.ts";
+import { modelLabel } from "../agent/ai/model-names.ts";
 import { classifyError, pauseFor } from "../agent/ai/ai-errors.ts";
 import { noteProviderError, resumeAt } from "../agent/ai/ai-relay.ts";
 import { AI_MINUTE, AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts";
@@ -190,7 +191,7 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   if (s.provider === "startlux") return startlux(app, material, questions, signal, single);
   const p = app.config.ai.providers.find((x) => x.id === s.provider)!;
   const key = keyOf(p.id, app.home);
-  const by = `${p.name || p.id} · ${s.model}`;
+  const by = `${p.name || p.id} · ${modelLabel(s.model)}`;
   const model = p.kind === "cloudflare" ? clefModel(s.model) : s.model;
   const rate = { app, provider: p, model, deadline };
   if (p.kind === "openai") return { answers: await openaiDecide(baseOf(p), key, model, material, questions, signal, single, rate), by };

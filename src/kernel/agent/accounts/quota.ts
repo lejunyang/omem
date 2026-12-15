@@ -14,6 +14,7 @@ import { reconcileAccountQuota, sourceOf } from "../backends/capacity.ts";
 import { launch, resolveCommand, stop } from "../host/spawn.ts";
 import type { AgentEvent } from "../types.ts";
 import { readAntigravityQuota } from "./antigravity-quota.ts";
+import { modelLabel } from "../ai/model-names.ts";
 
 /**
  * The plan usage limits of the account behind a backend (its source): what share of each window
@@ -99,7 +100,7 @@ export function loadOf(app: App, p: AgentProfile, now = Date.now()) {
 export function loadAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
   const load = loadOf(app, p, now);
   return load?.loadPercent !== undefined && load.loadPercent >= loadSettings(app, p).avoidAbove
-    ? `${p.model} 负载 ${load.loadPercent}%，排队可能很久` : null;
+    ? `${modelLabel(p.model, p.id)} 负载 ${load.loadPercent}%，排队可能很久` : null;
 }
 
 /** Windows still running (their reset not past) and relevant to the profile's model. */

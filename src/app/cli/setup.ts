@@ -62,6 +62,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         while (await embedPendingMemories(app, 64)) {}
         while (await embedPendingAsks(app, 64)) {}
         saveConfig(app.config, app.home);
+        // model-id-ok: 向量模型名，不是 Agent 的模型
         console.log(`\n向量检索已开启（${model}）。之后新增的材料由服务在后台补齐向量。`);
         return;
       }
@@ -80,6 +81,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         }
         app.config.rerank = { ...app.config.rerank, enabled: true, model };
         saveConfig(app.config, app.home);
+        // model-id-ok: 重排模型名，不是 Agent 的模型
         console.log(`重排已开启（${model}${app.config.rerank.threads ? `，${app.config.rerank.threads} 线程` : ""}）。下一次检索生效，不用重启服务。`);
         return;
       }

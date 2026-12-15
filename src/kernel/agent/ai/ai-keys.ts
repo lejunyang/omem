@@ -3,7 +3,7 @@ import { join, resolve, sep } from "node:path";
 import type { AgentProfile, Config } from "../../../core/config.ts";
 import { keyedModelEnv, omemHome, useListedModels } from "../../../core/config.ts";
 import { relayToken } from "./ai-relay-addr.ts";
-import { useEndpointNames } from "./model-names.ts";
+import { modelLabel, useEndpointNames } from "./model-names.ts";
 import { classifyError, type ErrorKind } from "./ai-errors.ts";
 import type { App } from "../../../core/app.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "./ai-request.ts";
@@ -346,7 +346,7 @@ function statusOf(config: Config, cat: Category, c: { provider: string; model: s
   const model = c.model || (home ? modelChoices(home, p, field).default : builtinDefault(field, p.kind));
   if (!model) return { ready: false, detail: "要填写模型" };
   const media = cat === "decision" ? decisionMedia(p.kind, model) : [];
-  return { ready: true, detail: `${p.name || p.id} · ${model}`, provider: p.id, model, ...(media.length ? { media } : {}) };
+  return { ready: true, detail: `${p.name || p.id} · ${modelLabel(model)}`, provider: p.id, model, ...(media.length ? { media } : {}) };
 }
 
 // ------------------------------------------------------------------ detected models

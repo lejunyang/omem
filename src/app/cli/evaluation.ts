@@ -5,6 +5,7 @@ import type { App } from "../../core/app.ts";
 import { boot } from "../../main.ts";
 import type { CliRuntime } from "./runtime.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { aiLine } from "../../kernel/agent/ai/model-names.ts";
 
 export function evaluationCommands(program: Command, { home, open: openLibrary, runningServer }: CliRuntime) {
   // The improve module's commands (src/loops/improve/module.ts): refused while it is off, as cli-main.ts does for a module's own.
@@ -26,7 +27,7 @@ export function evaluationCommands(program: Command, { home, open: openLibrary, 
       const m = await import("../../loops/improve/replay.ts");
       const app = open();
       const s = m.replayStatus(app);
-      console.log(`定时：${s.enabled ? `打开（${s.cron}）` : "关闭"} · 每晚 ${s.max} 题 · 评判：${s.judge ? [s.judge.profile, s.judge.model, s.judge.effort].filter(Boolean).join(" · ") : "未选"}${s.judge?.sameFamilyAsAssistant ? "（和主助手同一家，评判可能偏向同类回答）" : ""}`);
+      console.log(`定时：${s.enabled ? `打开（${s.cron}）` : "关闭"} · 每晚 ${s.max} 题 · 评判：${s.judge ? aiLine(s.judge) : "未选"}${s.judge?.sameFamilyAsAssistant ? "（和主助手同一家，评判可能偏向同类回答）" : ""}`);
       if (s.notice) console.log(s.notice);
       if (s.last) console.log(`上次：${JSON.stringify(s.last)}`);
       for (const r of m.listReplays(app, { limit: o.limit ?? 20 }))
@@ -84,7 +85,7 @@ export function evaluationCommands(program: Command, { home, open: openLibrary, 
       const app = open();
       const [{ listCases }, { listEvals, evalStatus, summaryLine }] = await Promise.all([import("../../loops/improve/evals/cases.ts"), import("../../loops/improve/evals/run.ts")]);
       const st = evalStatus(app);
-      console.log(`题：${st.cases.active} 道在用${st.cases.stale ? `，${st.cases.stale} 道过期` : ""}${st.cases.byAssistant ? `（其中 ${st.cases.byAssistant} 道是助手挑的）` : ""} · 评判：${st.judge ? [st.judge.profile, st.judge.model].filter(Boolean).join(" · ") : "未选"}`);
+      console.log(`题：${st.cases.active} 道在用${st.cases.stale ? `，${st.cases.stale} 道过期` : ""}${st.cases.byAssistant ? `（其中 ${st.cases.byAssistant} 道是助手挑的）` : ""} · 评判：${st.judge ? aiLine({ profile: st.judge.profile, model: st.judge.model }) : "未选"}`);
       if (st.notice) console.log(st.notice);
       for (const c of listCases(app, { userId: hostAccount(app).userId, status: o.all ? "all" : "active", tag: o.tag, limit: o.limit ?? 50 }))
         console.log(`\n${c.createdAt.slice(0, 10)} ${c.id} [${c.addedBy === "assistant" ? "助手挑的" : "本人收的"}${c.status !== "active" ? `，${c.status === "stale" ? "过期" : "淘汰"}` : ""}${c.complete ? "" : "，材料不全"}${c.reference || c.rubric.length ? "" : "，没有参考答案"}]${c.tags.length ? ` #${c.tags.join(" #")}` : ""}\n  ${c.title}${c.missing.map((m) => `\n  · ${m}`).join("")}`);
@@ -214,7 +215,7 @@ export function evaluationCommands(program: Command, { home, open: openLibrary, 
       }
       const e = m.getEval(app, id, hostAccount(app).userId);
       if (o.json) return void console.log(JSON.stringify(e, null, 1));
-      console.log(`${e.id} [${evalStatusWord[e.status] ?? e.status}] ${e.title}\n题集：${e.set} · ${e.progress}/${e.cases} 题 · 评判：${[e.judge.profile, e.judge.model].filter(Boolean).join(" · ") || "—"}${e.judge.sameFamily ? "（和被测的同一家，可能偏向同类回答）" : ""}`);
+      console.log(`${e.id} [${evalStatusWord[e.status] ?? e.status}] ${e.title}\n题集：${e.set} · ${e.progress}/${e.cases} 题 · 评判：${aiLine({ profile: e.judge.profile, model: e.judge.model }) || "—"}${e.judge.sameFamily ? "（和被测的同一家，可能偏向同类回答）" : ""}`);
       if (e.summary) console.log(m.summaryLine(e.summary));
       for (const r of e.rows)
         console.log(`\n${r.title}${r.deleted ? "（题已删除）" : ""}${Object.values(r.results).map((x) => `\n  ${x.config} [${{ done: "完成", failed: "没跑完", skipped: "已经漂了，没计分", void: "作废" }[x.status] ?? x.status}${x.health === "frozen" ? "，用了冻结副本" : ""}] ${x.status === "done" ? `要点 ${pctOf(x.score)}` : x.error ?? x.healthNote}${x.misses.length ? `，${x.misses.length} 次查询当时没有数据` : ""}${x.live.length ? `，${x.live.length} 次实时查询（${[...new Set(x.live.map(call => call.name))].join("、")}）` : ""}`).join("")}${r.pairs.map((p) => `\n  ${p.a} 对 ${p.b}：${p.verdict === "tie" ? "持平" : `${p.verdict === "a" ? p.a : p.b} 更好`}${p.reason ? `（${p.reason}）` : ""}`).join("")}`);

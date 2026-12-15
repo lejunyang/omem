@@ -27,6 +27,7 @@ const modelOptions = computed(() => {
   const listed = [...new Set([...(probe.value?.models ?? []), ...(known.value?.models ?? [])])];
   const cur = props.modelValue.model;
   const all = cur && !listed.includes(cur) ? [cur, ...listed] : listed;
+  // model-id-ok: emptyLabel.model 是“空着时用什么”的说明文字，不是模型
   return [{ value: "", label: emptyLabel.value.model }, ...all.map((m) => ({ value: m, label: modelLabel(m, props.modelValue.profile), hint: m === backend.value?.model ? "后端默认" : undefined }))];
 });
 const effortOptions = computed(() => {
