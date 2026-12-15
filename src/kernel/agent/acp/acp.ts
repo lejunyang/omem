@@ -8,17 +8,17 @@ import type { AgentProfile } from "../../../core/config.ts";
 import type { ProbeInfo } from "../../../loops/improve/probe.ts";
 import { archiveSession } from "../session/session-archive.ts";
 import { resolveModelChoice, resolveModelOption, sameModel, similarModels } from "../backends/models.ts";
-import { entryForProfile, extraWritableArgs, launchConfigEnv, launchSwitches, promptUsageOf, requirePluginBackend } from "../backends/catalog.ts";
+import { entryForProfile, extraWritableArgs, launchConfigEnv, launchSwitches, requirePluginBackend } from "../backends/catalog.ts";
 import { codexAcpEnv } from "../backends/codex-launch.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "../host/spawn.ts";
 import { accountOf, privateTmpAlias } from "../sandbox/sandbox.ts";
 import { queueUnavailableReason } from "../backends/capacity.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
-import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult, type TokenCounts } from "../types.ts";
+import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
 import { keyEnv } from "../ai/ai-keys.ts";
 import { registerRelayClient } from "../ai/ai-relay-addr.ts";
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
-import { QUEUE_TEXT, QUEUE_END_TEXT, promptUsageReader, splitNotices, codexErrorReply, safeguardRefusal, STREAM_QUOTA_NOTICE, keptInput, toolOutput, watchQueueLines, rememberCallShape } from "./updates.ts";
+import { QUEUE_TEXT, QUEUE_END_TEXT, promptTokens, splitNotices, codexErrorReply, safeguardRefusal, STREAM_QUOTA_NOTICE, keptInput, toolOutput, watchQueueLines, rememberCallShape } from "./updates.ts";
 import { type PromptQueue, watchPrompt } from "./watch.ts";
 import { optionValues, optionNames, effortWaitMs, isModelOption, probeEfforts, sessionMcp, type SessionInfo, sessionMode, sessionProbe } from "./options.ts";
 import type { AcpOpenOptions, AcpHandle } from "./types.ts";
@@ -212,8 +212,6 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   let onAnnounced: (() => void) | null = null;
   let text = "";
   let contextUsage: AgentResult["contextUsage"];
-  /** The tokens of each prompt from its response, by what this agent's usage counts (set with the session). */
-  let tokensOf: (usage: unknown) => TokenCounts | null = () => null;
   let sessionId = "";
   let discard: (() => Promise<void>) | undefined;
   /** Set when setup gives up on a session it resumed that is still good (a cut-down catalog): it is not deleted. */
@@ -446,7 +444,6 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       sessionId = session.sessionId!;
     }
     opts.cleanup?.created(sessionId);
-    tokensOf = promptUsageReader(promptUsageOf(profile), !taken && !resumed);
     if (taken) hosted!.protectSession(opts.app!, sessionId, taken.hello.hostPid);
     let disposal: Promise<void> | undefined;
     discard = () => disposal ??= (async () => {
@@ -704,8 +701,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           const whyClosed = async (e: unknown) => e instanceof Error && e.message === "ACP connection closed" && !signal?.aborted
             ? await Promise.race([failed.catch((x: unknown) => x), new Promise<unknown>((ok) => setTimeout(() => ok(e), 500).unref())]) : e;
           let result = await Promise.race([asked, failed]).catch(async (e) => { throw promptError(await whyClosed(e)); });
-          // Each response gives its own prompt's tokens, a refused step's too (the run adds them up, runs/run-tokens.ts).
-          const spent = (r: { usage?: unknown }) => { const tokens = tokensOf(r.usage); if (tokens) emit({ type: "tokens", ...tokens }); };
+          // Each response counts its own turn's tokens, a refused step's too (the run adds them up, runs/run-tokens.ts).
+          const spent = (r: { usage?: unknown }) => { const tokens = promptTokens(r.usage); if (tokens) emit({ type: "tokens", ...tokens }); };
           spent(result);
           // Some agents (codex and its kin) end the whole turn when one operation is refused. A refusal
           // answers that one step, it does not stop the work: say why in the same session and let it go on.

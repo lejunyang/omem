@@ -13,12 +13,8 @@ import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { maintainBoards, readBoard } from "../../../src/context/work/work-board.ts";
 import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
-import { acpCatalog } from "../../../src/kernel/agent/backends/catalog.ts";
 
 describe("协同任务板", async () => {
-  // The fake agent's prompt usage counts its one prompt (catalog.ts promptUsage).
-  const fakeBackend = { id: "fake", name: "假 Agent", command: "fake-acp-agent", promptUsage: "turn" as const };
-  acpCatalog.push(fakeBackend);
   const home = mkdtempSync(join(tmpdir(), "omem-board-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({
     interactiveConcurrency: 5,
@@ -29,7 +25,7 @@ describe("协同任务板", async () => {
           FAKE_TOKENS: JSON.stringify({ inputTokens: 40, outputTokens: 7, cachedReadTokens: 30, cachedWriteTokens: 0, totalTokens: 77 }) } }] },
   }));
   const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(async () => { stopWorker(); releaseAll(); await server.close(); acpCatalog.splice(acpCatalog.indexOf(fakeBackend), 1); });
+  afterAll(async () => { stopWorker(); releaseAll(); await server.close(); });
   function origin(): ToolContext & { runId: string } {
     const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
     const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对材料", input: { conversationId: thread.id } });

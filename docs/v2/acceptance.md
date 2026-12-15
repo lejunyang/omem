@@ -4,7 +4,6 @@
 
 - 用 Claude、Codex（ACP）、TraeX 各问一句：运行事件最后一条带 `input` 的 `usage` 有整数 `input`、`output`、`cached`，`turn` 是这一轮的数；`input` 不小于 `cached`，和后端自己显示的这一轮用量对得上（TraeX 的 `inputTokens` 本来就含缓存，Claude、Codex 的要加上缓存读写）。
 - 同一会话接着问第二句（对话或复用的后台会话）：第二次运行只算第二轮，不含第一轮。
-- 用后端目录里没写 `promptUsage` 的 ACP 后端（如 Qwen、OpenCode）问一句：回应带 `usage` 也不写带 `input` 的 `usage`，数据页算“没报”。核实了某家是每轮还是累计后，在 `src/kernel/agent/backends/catalog.ts` 给它写上，再问两句看第二句只算自己那轮。
 - 一次编码交办里编码和几项评审检查都跑完：交办运行的最后一条累计等于各轮 `turn` 之和；评审检查并排跑时一轮也不少算。
 - `codex exec`、`claude -p` 命令行后端各跑一次：同样有累计的那条；豆包命令行、豆包 OpenAPI 跑一次：没有带 `input` 的 `usage`，数据页把它算“没报”。
 - 运行页的上下文占用条、任务板“上下文 ××k”、对端派单状态的 `used` 照旧有数（取最后一条带 `used` 的，不被后面的 token 累计盖掉）。
