@@ -10,7 +10,7 @@ import type { AgentProfile } from "../../../core/config.ts";
 import { catalogEntry } from "../backends/catalog.ts";
 import { codexNoPluginPrefetch } from "../backends/codex-launch.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
-import { sourceOf } from "../backends/capacity.ts";
+import { reconcileAccountQuota, sourceOf } from "../backends/capacity.ts";
 import { launch, resolveCommand, stop } from "../host/spawn.ts";
 import type { AgentEvent } from "../types.ts";
 import { readAntigravityQuota } from "./antigravity-quota.ts";
@@ -371,6 +371,7 @@ export async function refreshQuota(app: App, p: AgentProfile, maxAgeMs = 10 * 60
   if (running) return running;
   const job = (async () => {
     try {
+      const started = Date.now();
       const r: { plan?: string; windows: QuotaWindow[]; loads?: ModelLoad[] } = await withNetworkPolicy(app, p, {}, (profile, signal) => typeof kind === "object" ? readCommandQuota(profile, kind, signal) : kind === "codex-app-server" ? readCodex(profile, signal)
         : kind === "antigravity-usage" ? readAntigravityQuota(profile, signal) : readClaude(app, profile, signal));
       const at = new Date().toISOString();
@@ -378,6 +379,7 @@ export async function refreshQuota(app: App, p: AgentProfile, maxAgeMs = 10 * 60
       const snap: QuotaSnapshot = { at, via, ...(r.plan ? { plan: r.plan } : {}), windows: r.windows,
         ...(loads ? { loads, loadReadAt: at } : {}) };
       save(app, source, snap);
+      if (via === "codex-app-server") reconcileAccountQuota(app, p, started, snap.windows);
       return snap;
     } catch (e) {
       const snap: QuotaSnapshot = { ...(old ?? { windows: [] }), at: new Date().toISOString(), via, error: (e as Error).message.slice(0, 300) };

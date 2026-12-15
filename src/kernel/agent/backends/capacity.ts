@@ -1,7 +1,7 @@
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import type { App } from "../../../core/app.ts";
 import { Cron } from "croner";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
 import { allProfiles, builtinProfiles, type AgentProfile } from "../../../core/config.ts";
 import { backendAvailable } from "./availability.ts";
 import { loadAvoid, loadOf, loadSettings, quotaAvoid, quotaOf, quotaPressure } from "../accounts/quota.ts";
@@ -318,7 +318,7 @@ export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
  * the fallbacks right away instead of failing one by one. Kept in kv: a restart does not forget it.
  */
 const QUOTA_KEY = "agent_quota_exhausted";
-function quotaState(app: App): Record<string, { until: string; message: string; reason?: "queue" }> {
+function quotaState(app: App): Record<string, { until: string; message: string; reason?: "queue"; markedAt?: number }> {
   try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", QUOTA_KEY)?.value ?? "{}"); } catch { return {}; }
 }
 /**
@@ -355,9 +355,21 @@ function outOfQuotaEntry(app: App, p: AgentProfile, at = new Date()) {
 export function markOutOfQuota(app: App, p: AgentProfile, message: string, at = new Date(), until = quotaResetAt(message, at, app.config.timezone), perModel = !!p.model && isModelQuotaMessage(message, p.model), reason?: "queue") {
   recordIncident(app, { area: "backend", code: "quota-exhausted", severity: "warn", message, userId: accountOf(p)?.userId, detail: { backend: p.id, model: p.model, until: until.toISOString() } });
   const st = Object.fromEntries(Object.entries(quotaState(app)).filter(([, e]) => Date.parse(e.until) > at.getTime()));
-  st[accountScope(p) + (perModel ? keyOf(p) : sourceOf(p))] = { until: until.toISOString(), message: message.slice(0, 300), ...(reason ? { reason } : {}) };
+  st[accountScope(p) + (perModel ? keyOf(p) : sourceOf(p))] = { markedAt: at.getTime(), until: until.toISOString(), message: message.slice(0, 300), ...(reason ? { reason } : {}) };
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
   return until;
+}
+/** Only lift the account hold. A concurrent refusal, a model limit or a queue hold still stands. */
+export function reconcileAccountQuota(app: App, p: AgentProfile, started: number, windows: import("../accounts/quota.ts").QuotaWindow[]) {
+  const general = windows.filter(w => !w.model && !w.models);
+  if (!general.length || !general.every(w => w.usedPercent >= 0 && w.usedPercent < 100 && Date.parse(w.resetsAt ?? "") > Date.now())) return;
+  const key = accountScope(p) + sourceOf(p);
+  withinTx(app.db, () => {
+    const st = quotaState(app), entry = st[key];
+    if (!entry || entry.reason || (entry.markedAt ?? 0) >= started) return;
+    delete st[key];
+    run(app.db, "update kv set value = ? where key = ?", JSON.stringify(st), QUOTA_KEY);
+  });
 }
 /** Owner's "it has more credits now": use the account (or the one model) again. */
 export function clearOutOfQuota(app: App, source: string) {
@@ -373,7 +385,7 @@ export function clearOutOfQuota(app: App, source: string) {
 }
 /** The owner's accounts that are spent (users' own accounts are theirs, not listed here). */
 export function outOfQuotaList(app: App) {
-  return Object.entries(quotaState(app)).filter(([k, e]) => !k.startsWith("acct:") && Date.parse(e.until) > Date.now()).map(([key, e]) => {
+  return Object.entries(quotaState(app)).filter(([k, e]) => !k.startsWith("acct:") && Date.parse(e.until) > Date.now()).map(([key, { markedAt: _at, ...e }]) => {
     const [source, model] = key.split("|");
     return { source: key, ...(model ? { account: source, model } : {}), ...e };
   });
