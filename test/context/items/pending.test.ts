@@ -4,7 +4,9 @@ import { run } from "../../../src/core/db.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { pendingActions, type PendingAction } from "../../../src/context/items/pending.ts";
 import { workOverview } from "../../../src/context/items/work/work-http.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testHome } from "../../helpers.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
+import { syncModules } from "../../../src/kernel/modules/host.ts";
 
 describe("pending actions", () => {
   const app = testApp();
@@ -80,4 +82,27 @@ describe("pending actions", () => {
   it("restricts ownership, item and originating space before projecting", async () => {
     expect((await pendingActions(app, "member")).map(a => a.id).sort()).toEqual(["ask:mine"]);
   });
+});
+
+it.each(["没有主实例", "只有额外实例", "缺少深链能力", "深链不可用", "模块关闭"])("草稿入口在%s时回到工作页", async (state) => {
+  const app = testApp(testHome({
+    lark: { enabled: true, appId: "cli_demo" },
+    modules: { disabled: state === "模块关闭" ? ["lark"] : [] },
+  }));
+  let remove: (() => void) | undefined;
+  try {
+    if (["只有额外实例", "缺少深链能力", "深链不可用"].includes(state)) {
+      remove = registerChannel(app, {
+        id: state === "只有额外实例" ? "lark:extra" : "lark", provider: "lark", label: "演示机器人", maxLength: 18000, caps: {},
+        direct: () => null, send: async () => null, notice: false,
+        ...(state === "缺少深链能力" ? {} : { botLink: () => state === "深链不可用" ? null : "https://applink.feishu.cn/client/bot/open?appId=cli_extra" }),
+      });
+    }
+    run(app.db, "insert into card_interactions(id,purpose,created_at) values('pending-draft','draft',?)", new Date().toISOString());
+    expect((await pendingActions(app, "owner")).find(a => a.via === "draft")).toMatchObject({ href: "#/work", count: 1 });
+  } finally {
+    remove?.();
+    app.db.close();
+    syncModules({});
+  }
 });
