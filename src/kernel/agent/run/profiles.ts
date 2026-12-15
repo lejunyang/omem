@@ -10,7 +10,7 @@ import { HttpError, json, truncate } from "../../../core/util.ts";
 import { resolveRoleProfile } from "../backends/models.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
-import { choosableProfiles, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, noteFailure, outOfQuotaUntil } from "../backends/capacity.ts";
+import { choosableProfiles, sourceOf, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, noteFailure, outOfQuotaUntil } from "../backends/capacity.ts";
 import type { RunClass } from "./run-classes.ts";
 import { candidateProfiles } from "../backends/choose-ai.ts";
 import { quotaPressure } from "../accounts/quota.ts";
@@ -152,6 +152,11 @@ export function isBackendDown(e: unknown): boolean {
   return e instanceof NetworkUnavailableError || e instanceof PluginBackendUnavailable || breakdownKind(e) !== null;
 }
 
+/** The remote turn may still be running. Never resume or resubmit it on the same backend. */
+export function remoteCompletionUnknown(e: unknown): boolean {
+  return e instanceof Error && /Local wait timed out \(opened\)\. Remote task completion is not confirmed\./i.test(e.message);
+}
+
 /**
  * The provider's side broke off the model's answer (the stream was cut, came back empty, was reset)
  * or failed a step of its own on the way (TraeX could not upload an image a tool read, and says to
@@ -161,11 +166,16 @@ export function isTransientUpstream(e: unknown): boolean {
   return e instanceof Error && /stream disconnected|image upload failed|failed to resolve image resource|Client network socket disconnected before secure TLS connection was established|empty (llm )?(response|stream)|llm response empty|RST_STREAM|stream (was )?(terminated|closed|reset)|upstream (error|connect|request timeout|timed out)|bad gateway|service unavailable|gateway time-?out|\b50[234] (bad gateway|service|gateway)|ECONNREFUSED|ETIMEDOUT|unexpected EOF/i.test(e.message);
 }
 
+export function skipRemainingSource(chain: AgentProfile[], step: number, used: AgentProfile) {
+  const source = sourceOf(used);
+  for (let j = chain.length - 1; j > step; j--) if (sourceOf(chain[j]) === source) chain.splice(j, 1);
+}
+
 /** How a backend broke down: its process or connection (`crash`), or the upstream model stream (`transient`); null when it did not. */
 export function breakdownKind(e: unknown): "crash" | "transient" | null {
   if (!(e instanceof Error)) return null;
   if (isAgentRunError(e) && e.kind === "idle") return "crash";
-  if (isTransientUpstream(e)) return "transient";
+  if (remoteCompletionUnknown(e) || isTransientUpstream(e)) return "transient";
   return /进程退出|进程已结束|connection closed|EPIPE|ECONNRESET|socket hang up|没有任何活动|长时间没有活动|退出码|找不到命令|spawn .*ENOENT/i.test(e.message) ? "crash" : null;
 }
 

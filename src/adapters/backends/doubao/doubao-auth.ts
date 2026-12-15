@@ -1,3 +1,4 @@
+import { HttpError } from "../../../core/util.ts";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { activeUser, findUser, OWNER } from "../../../core/users.ts";
@@ -15,6 +16,10 @@ export function doubaoTokenSource(app: App, userId: string, profile: Pick<AgentP
       !!t.accessToken && (Date.parse(t.expiresAt) > Date.now() || !!t.refreshToken && (!t.refreshExpiresAt || Date.parse(t.refreshExpiresAt) > Date.now())));
     if (saved) return { kind: "owner" as const, appId: saved.appId, scope: saved.scope };
   }
+  return connectionSource(app, userId, wanted);
+}
+
+function connectionSource(app: App, userId: string, wanted?: string) {
   // Every run's fallbacks ask this of the built-in Doubao profile: without a Feishu app there is no
   // connection to look at, and the vault is left unopened.
   const appId = app.config.lark.appId;
@@ -30,16 +35,25 @@ export function doubaoAuthorizationReason(app: App, userId: string) {
 
 /** The cloud always runs as the run's user, including act_as(..., runAsFor: member). */
 export async function doubaoRunCredential(app: App, userId: string, profile: Pick<AgentProfile, "env">, signal?: AbortSignal): Promise<DoubaoCredential | null> {
-  const source = doubaoTokenSource(app, userId, profile);
+  let source = doubaoTokenSource(app, userId, profile);
   if (!source) return null;
-  let token: string | null;
   if (source.kind === "owner") {
-    const saved = readDoubaoTokens(app.home)[source.appId];
-    if (Date.parse(saved.expiresAt) - Date.now() > 5 * 60_000) token = saved.accessToken;
-    else {
-      const da = (await doubaoApps(app.home, app.config)).find(a => a.appId === source.appId);
-      token = da ? await doubaoAccessToken(app.home, da, signal) : null;
-    }
-  } else token = await accessToken(app, userId, "lark");
-  return token ? { token, appId: source.appId, userId, scope: source.scope } : null;
+    const { appId } = source;
+    const saved = readDoubaoTokens(app.home)[appId];
+    const fresh = Date.parse(saved.expiresAt) - Date.now() > 5 * 60_000;
+    const da = fresh ? undefined : (await doubaoApps(app.home, app.config)).find(a => a.appId === appId);
+    const token = fresh ? saved.accessToken : da ? await doubaoAccessToken(app.home, da, signal) : null;
+    if (token) return { token, appId, userId, scope: source.scope };
+    // A separate grant may be revoked before its advertised refresh deadline.
+    signal?.throwIfAborted();
+    source = connectionSource(app, userId, appId);
+    if (!source) return null;
+  }
+  try {
+    const token = await accessToken(app, userId, "lark");
+    return token ? { token, appId: source.appId, userId, scope: source.scope } : null;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 403) return null;
+    throw e;
+  }
 }
