@@ -13,7 +13,7 @@ import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
 const closed = { modules: { disabled: ["insights"] } };
 const rules = {
-  "GET /api/insights": "self", "GET /api/insights/pairing": "owner", "GET /api/insights/search-funnel": "self",
+  "GET /api/insights": "self", "GET /api/insights/overview": "self", "GET /api/insights/pairing": "owner", "GET /api/insights/search-funnel": "self",
   "GET /api/insights/search-misses": "owner", "GET /api/insights/knowledge-gaps": "owner", "GET /api/insights/export": "self",
   "GET /api/insights/records": "self", "GET /api/insights/breakdown": "self",
 };
@@ -28,7 +28,7 @@ afterEach(async () => {
   await new Promise<void>(r => setImmediate(r));
 });
 
-it("全开保留八条规则、报告和定时定义，正式调度发出学到了什么", async () => {
+it("全开保留九条规则、报告和定时定义，正式调度发出学到了什么", async () => {
   const app = testApp();
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
@@ -52,7 +52,7 @@ it("全开保留八条规则、报告和定时定义，正式调度发出学到�
   } finally { await server.close(); app.db.close(); }
 });
 
-it("关闭八条接口时核心的帮查显示与抽检照常可用，再开恢复", async () => {
+it("关闭九条接口时核心的帮查显示与抽检照常可用，再开恢复", async () => {
   for (const config of [closed, {}]) {
     const app = testApp(testHome(config));
     const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });

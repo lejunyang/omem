@@ -25,7 +25,36 @@ export type Breakdown = {
   picks: { dim: string; value: string; label: string }[];
   records: BreakdownRecord[];
 };
+/** A choice in a filter: what the URL carries, what a person reads, and a short hint beside it. */
+export type FilterChoice = { value: string; label: string; hint?: string };
+/**
+ * A filter of one section only (`<section>.<key>` in the URL and in the request): the token section's
+ * split and part, the knowledge section's kind. The first choice is the default.
+ */
+export type SectionFilter = { key: string; label: string; choices: FilterChoice[]; kind?: "select" | "segmented" };
+/** A section as the page lists it before anything is counted: its place, its words and its own filters. */
+export type SectionInfo = {
+  id: string; title: string; description: string; group: string; filters?: SectionFilter[];
+  /** Shown as one line while it has nothing (研究, 流程: most libraries never use them). */
+  optional?: boolean;
+  /** The module that contributes it is switched off: the page says so and asks for nothing. */
+  off?: string;
+};
+/** A model as the filter offers it: its key in the URL, the name a person knows, and the backends it ran on. */
+export type ModelChoice = FilterChoice & { backends: string[] };
+export type ReportOptions = {
+  spaces: string[]; people: string[]; peopleNames?: Record<string, string>; profiles: string[];
+  /** Model keys (kept for older readers); the page reads `modelChoices`, never these, as names. */
+  models: string[];
+  bots: string[]; chats: string[];
+  backends?: FilterChoice[]; modelChoices?: ModelChoice[]; origins?: FilterChoice[];
+};
 export type Report = {
   from: string; to: string; timezone: string; owner: boolean; scenes: readonly string[]; sceneTable: Record<string, string>;
-  sections: Section[]; options: { spaces: string[]; people: string[]; peopleNames?: Record<string, string>; profiles: string[]; models: string[]; bots: string[]; chats: string[] }; generatedAt: string;
+  sections: Section[]; options: ReportOptions; generatedAt: string;
 };
+/**
+ * What the data page reads first (GET /api/insights/overview): the sections in their order and groups,
+ * the key numbers, and the choices of the shared filters. The sections themselves come one batch at a time.
+ */
+export type Overview = Omit<Report, "sections"> & { groups: { id: string; title: string }[]; index: SectionInfo[]; keys: Metric[] };
