@@ -105,8 +105,18 @@ export type ModelOption = { value: string; label: string; backend?: string; back
 /** `<backend> · <model>` is the value the run filter takes (web runs list `AI_SEP`). */
 export const MODEL_OPTION_SEP = " · ";
 
-export function modelOption(model: string, backend?: string | null): ModelOption {
+/**
+ * A run's model by name: this device's name, else the name the run recorded where it ran (`ai.modelName`,
+ * a run pulled from another device whose probe named it), else the ID.
+ */
+export function recordedModelLabel(model: string, backend?: string | null, saved?: string | null): string {
   const label = modelLabel(model, backend);
+  return label !== model ? label : saved || label;
+}
+
+/** `saved`: the name runs of this model recorded (`ai.modelName`), for a model this device has no name for. */
+export function modelOption(model: string, backend?: string | null, saved?: string | null): ModelOption {
+  const label = recordedModelLabel(model, backend, saved);
   if (!backend) return { value: model, label };
   return { value: `${backend}${MODEL_OPTION_SEP}${model}`, label, backend, backendLabel: backendLabel(backend) };
 }
@@ -114,11 +124,9 @@ export function modelOption(model: string, backend?: string | null): ModelOption
 /** A recorded `ai` (a run's, a review's): its model's and backend's names beside the IDs. */
 export function withModelLabel<T extends { profile?: string | null; model?: string | null; modelName?: string } | null | undefined>(ai: T): T {
   if (!ai) return ai;
-  const label = ai.model ? modelLabel(ai.model, ai.profile) : "";
   return {
     ...ai,
-    // A run pulled from another device keeps the name it recorded there when this one has none.
-    ...(ai.model ? { modelLabel: label !== ai.model ? label : ai.modelName || label } : {}),
+    ...(ai.model ? { modelLabel: recordedModelLabel(ai.model, ai.profile, ai.modelName) } : {}),
     ...(ai.profile ? { backendLabel: backendLabel(ai.profile) } : {}),
   };
 }

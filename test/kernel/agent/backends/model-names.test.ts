@@ -76,4 +76,27 @@ describe("model names, one place", () => {
       expect(ais.find((b) => b.profile === "codex-cli")).toMatchObject({ label: backendLabel("codex-cli"), models: [{ label: "GPT 6.2 Sol" }] });
     } finally { await server.close(); }
   });
+
+  it("names a pulled run's model by the name it recorded, in its detail and in the filter alike", async () => {
+    // This device never probed these models: its name table is empty, the runs came from another device.
+    const app = testApp();
+    expect(modelNameTable()).toEqual({});
+    const recorded = { "71110001": "Model A", "71110002": "Model B" };
+    const ids = Object.entries(recorded).map(([model, modelName]) => {
+      const r = createRun(app, { userId: "owner", kind: "ask", title: `拉来的 ${model}` });
+      run(app.db, "update runs set ai=?, profile_id='doubao' where id=?", JSON.stringify({ profile: "doubao", model, modelName }), r.id);
+      return r.id;
+    });
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const detail = (await server.inject({ url: `/api/runs/${ids[1]}` })).json();
+      expect((detail.run ?? detail).ai).toMatchObject({ model: "71110002", modelLabel: "Model B" });
+      const ais = (await server.inject({ url: "/api/runs/ais" })).json().backends as { profile: string; models: { model: string; label: string; value: string }[] }[];
+      const models = ais.find((b) => b.profile === "doubao")!.models;
+      expect(models.map(({ model, label, value }) => ({ model, label, value })).sort((a, b) => a.model.localeCompare(b.model))).toEqual([
+        { model: "71110001", label: "Model A", value: "doubao · 71110001" },
+        { model: "71110002", label: "Model B", value: "doubao · 71110002" },
+      ]);
+    } finally { await server.close(); }
+  });
 });
