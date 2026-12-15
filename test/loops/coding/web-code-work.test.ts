@@ -79,13 +79,17 @@ describe("the coding work page (web/src/lib)", () => {
 });
 
 describe("a stage review's checks (web/src/lib/reviews.ts)", async () => {
-  const { checkRows } = await import("../../../web/src/modules/coding/lib/review-checks.ts");
+  const { checkRows: rows } = await import("../../../web/src/modules/coding/lib/review-checks.ts");
+  // The page passes its one way of showing an AI (lib/reviews.ts reviewAi → aiLine); here the names the server gave.
+  const checkRows = (round: Parameters<typeof rows>[0], reviews: Parameters<typeof rows>[1]) =>
+    rows(round, reviews, (r) => [r.backendLabel, r.modelLabel, r.effort].filter(Boolean).join(" · "));
   it("shows each planned check as queued, running or its result", () => {
-    const review = (check_name: string, verdict: "approved" | "changes_requested", n: number) => ({ id: check_name, round: 9, check_name, verdict, summary: "", profile_id: "codex", model: "71110001", modelLabel: "gpt-6.2-sol", effort: null, created_at: "", findings: Array.from({ length: n }, (_, i) => ({ id: i, severity: "minor", state: "open" })), change_points: [] }) as never;
+    const review = (check_name: string, verdict: "approved" | "changes_requested", n: number) => ({ id: check_name, round: 9, check_name, verdict, summary: "", profile_id: "codex-cli", model: "71110001", modelLabel: "gpt-6.2-sol", backendLabel: "Codex (CLI)", effort: null, created_at: "", findings: Array.from({ length: n }, (_, i) => ({ id: i, severity: "minor", state: "open" })), change_points: [] }) as never;
     const plan = { checks: ["review-simplify", "review-business", "reviewer"], reasons: [] };
     const rows = checkRows({ plan, stage: "checks", live: { "review-business": { startedAt: "2026-11-25T13:10:37Z", ai: "codex · gpt-6.2-sol · high" } } }, [review("review-simplify", "approved", 2)]);
     expect(rows.map((r) => [r.name, r.state, r.findings, r.ai])).toEqual([
-      ["review-simplify", "approved", 2, "codex · gpt-6.2-sol"],
+      // The backend and the model by the names the server gave them.
+      ["review-simplify", "approved", 2, "Codex (CLI) · gpt-6.2-sol"],
       ["review-business", "running", 0, "codex · gpt-6.2-sol · high"],
       ["reviewer", "queued", 0, ""],
     ]);

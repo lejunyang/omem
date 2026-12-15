@@ -24,6 +24,11 @@ const SCOPE = [
   "src/kernel/agent/run/runner.ts",
   "src/kernel/agent/run/dispatch.ts",
   "src/kernel/agent/session/sessions.ts",
+  // “使用 AI：后端 · 模型 · 强度”, the status line every run starts with.
+  "src/kernel/agent/types.ts",
+  // The `/ai` command's replies and its choice of models, and the queue line of a backend that waits.
+  "src/kernel/agent/backends/ai-command.ts",
+  "src/kernel/agent/acp/watch.ts",
   // Long tasks: the follow-up AI on the progress card, in the notices and in `/跟进`.
   "src/loops/supervise",
   "src/loops/studies/auto-follow.ts",
@@ -60,6 +65,11 @@ describe("models shown by name (model-label-scan.ts)", () => {
       `const aiText = (c) => [c.ai.profile, modelLabel(c.ai.model), c.ai.effort].filter(Boolean).join(" · ");`,
       `<p>默认 AI · {{ [roleAi.agent || "跟随全局", modelLabel(roleAi.model)].filter(Boolean).join(" · ") }}</p>`,
       "const t = `当前后端：${profile.id} · ${modelDisplayName(thread.settings.model) || \"默认模型\"}`;",
+      // Beside a model the server already named: the backend still goes by its name.
+      `const ai = review ? [review.profile_id, review.modelLabel, review.effort].filter(Boolean).join(" · ") : "";`,
+      `return [a?.modelLabel ?? a?.backend ?? ""].filter(Boolean).join(" · ");`,
+      `const label = [profile.id, modelDisplayName(profile.model) || "默认模型", profile.effort].filter(Boolean).join(" · ");`,
+      `const opts = options.map((p) => ({ label: names?.[p.model] ?? p.model }));`,
     ];
     for (const code of red) expect(scanModelIds(code), code).toHaveLength(1);
     // The backend's ID and the model's both raw: each is a finding.
@@ -87,6 +97,9 @@ describe("models shown by name (model-label-scan.ts)", () => {
       `const aiText = (c) => (c.ai ? aiLine(c.ai) : "没有可用的后端");`,
       `const s = c.ai.agent ? aiLine({ profile: c.ai.agent, model: c.ai.model, effort: c.ai.effort }) : "";`,
       "const t = `当前后端：${backendLabel(profile.id)} · ${modelDisplayName(thread.settings.model) || \"默认模型\"}`;",
+      `const ai = review ? aiLine({ profile: review.profile_id, backendLabel: review.backendLabel, model: review.model, modelLabel: review.modelLabel }) : "";`,
+      `return [a?.modelLabel ?? backendLabel(a?.backend) ?? ""].filter(Boolean).join(" · ");`,
+      `const opts = options.map((p) => ({ label: names?.[p.model] ?? modelLabel(p.model, p.profile) }));`,
       // A backend shown on its own line, with no model beside it, is not this guard's (see below).
       "const t = `后端：${profileId}`;",
       // A backend's ID as a value or a key next to a model is not shown.

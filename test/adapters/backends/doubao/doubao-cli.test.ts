@@ -11,6 +11,7 @@ import { saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapter
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
 import { testApp } from "../../../helpers.ts";
 import { all } from "../../../../src/core/db.ts";
+import { backendLabel } from "../../../../src/kernel/agent/ai/model-names.ts";
 import { saveProbe } from "../../../../src/loops/improve/probe.ts";
 import { askModel } from "../../../../src/kernel/agent/backends/oneshot.ts";
 import { backendCapabilities } from "../../../../src/kernel/agent/backends/capabilities.ts";
@@ -281,7 +282,7 @@ describe("doubao cli", () => {
       expect(result.profileId).toBe(cli.id);
       expect(JSON.parse(result.text).reason).toBe("ask_risky");
       const status = runEvents(app, run.id).filter(e => e.type === "status").map(e => (e.data as { text: string }).text);
-      expect(status.filter(s => s.startsWith("使用 AI："))).toEqual([`使用 AI：${cli.id} · 默认模型 · 默认强度 · 风险审批`]);
+      expect(status.filter(s => s.startsWith("使用 AI："))).toEqual([`使用 AI：${backendLabel(cli.id)} · 默认模型 · 默认强度 · 风险审批`]);
     } finally {
       busy.mockRestore(); app.db.close(); rmSync(app.home, { recursive: true, force: true });
     }

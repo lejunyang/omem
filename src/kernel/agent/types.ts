@@ -1,4 +1,4 @@
-import { modelDisplayName } from "./ai/ai-keys.ts";
+import { backendLabel, modelLabel } from "./ai/model-names.ts";
 import type { AgentProfile } from "../../core/config.ts";
 import type { Execution } from "./execution.ts";
 import type { BackendCapabilities } from "./backends/capabilities.ts";
@@ -120,7 +120,7 @@ export type AgentRequest = {
 };
 
 export function aiUsageText(profile: AgentProfile, access?: string, selection?: Execution) {
-  const label = [profile.id, modelDisplayName(profile.model) || "默认模型", profile.effort ?? "默认强度", access].filter(Boolean).join(" · ");
+  const label = [backendLabel(profile.id), modelLabel(profile.model, profile.id) || "默认模型", profile.effort ?? "默认强度", access].filter(Boolean).join(" · ");
   const by = selection && { flow: "流程指定", user: "本人指定", auto: "任务选型" }[selection.source];
   return `使用 AI：${label}${selection ? `（${by}：${selection.reason}）` : ""}`;
 }

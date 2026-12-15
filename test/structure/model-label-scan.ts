@@ -6,7 +6,7 @@
  * any function is left to that function. A model used as a
  * condition (`x.model ? … : …`, `x.model && …`, `=== x.model`) or as an object key is not shown.
  *
- * Shown with a model on the same line, a backend's ID (`x.profile`, `profileId`, `x.profile_id`,
+ * Shown with a model on the same line (its ID, or its name as `x.modelLabel`), a backend's ID (`x.profile`, `profileId`, `x.profile_id`,
  * `x.agent_profile`, `x.backend`, `x.agent`, `profile.id`) goes through its helper too (`aiLine` / `backendLabel`), so the line
  * says how the backend runs (“Codex (CLI)”), not `codex-cli`.
  */
@@ -57,8 +57,10 @@ function callee(code: string, from: number, at: number) {
       if (depth) { depth--; continue; }
       // An object literal is looked through: `aiLine({ model: x.model })` passes the model to aiLine.
       if (c === "{") continue;
-      if (c !== "(") return "";
       const before = code.slice(Math.max(from, i - 60), i);
+      // `names?.[x.model]`, `table[x.model]`: a lookup by the ID, not the ID shown.
+      if (c === "[") return /(?:[\w$\])]|\?\.)\s*$/.test(before) ? "[]" : "";
+      if (c !== "(") return "";
       // `((m) => …)(x.model)`: the function right before decides, as any other.
       if (/\)\s*$/.test(before)) return "()";
       return /([\w$]+)\s*$/.exec(before)?.[1] ?? "";
@@ -107,7 +109,8 @@ function withoutStrings(code: string) {
   return code.replace(/(<script[^>]*>)([\s\S]*?)(<\/script>)/g, (_, open: string, body: string, close: string) => open + blankStrings(body) + close);
 }
 
-const ONE_MODEL = new RegExp(TOKEN.source);
+/** A model on the line: its ID, or the name a response or a helper gave it (`x.modelLabel`, `x.modelName`, `modelDisplayName(…)`). */
+const ONE_MODEL = /(?<![\w$])(?:model|modelLabel|modelName|modelDisplayName)(?![\w$])/;
 function withModel(code: string, at: number) {
   return ONE_MODEL.test(code.slice(code.lastIndexOf("\n", at - 1) + 1, code.indexOf("\n", at) < 0 ? code.length : code.indexOf("\n", at)));
 }
