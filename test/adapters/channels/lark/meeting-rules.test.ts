@@ -12,6 +12,7 @@ import { testRule } from "../../../../src/loops/rules/engine.ts";
 import { meetingConfirmation } from "../../../../src/loops/rules/listen/meeting.ts";
 import type { Condition, RuleEvent } from "../../../../src/loops/rules/types.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { syncModules } from "../../../../src/kernel/modules/host.ts";
 
 describe("meeting rule conditions", () => {
   it("reads the meeting's title, number and participants; counts compare as numbers", async () => {
@@ -35,6 +36,24 @@ describe("meeting rule conditions", () => {
     expect(saveRule(app, { name: "e", description: "每场会议都问我", trigger: meeting, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"] }] }).actions[0]).toMatchObject({ type: "meeting-bot", confirm: true, record: true });
     for (const confirm of [{ field: "chat.name", op: "contains", value: "群" }, { all: [] }, { not: { any: [] } }]) {
       expect(() => saveRule(app, { name: "f", description: "错误确认条件", trigger: meeting, actions: [{ type: "meeting-bot", confirm: confirm as Condition }] })).toThrow(/确认条件/);
+    }
+  });
+
+  it("模块关闭时保留规则里的机器人 id，重新启用后恢复目录校验", () => {
+    const { app } = setup();
+    app.config.lark.bots = [{ id: "project", appId: "cli_project", agent: "assistant", enabled: true }];
+    const saved = saveRule(app, { name: "项目会议", description: "项目会议", trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["project"] }] });
+    try {
+      syncModules({ modules: { disabled: ["lark"] } });
+      const updated = saveRule(app, { ...saved, description: "模块关闭期间仍保留", temporary: undefined });
+      expect(updated.actions[0]).toMatchObject({ type: "meeting-bot", bots: ["project"] });
+      expect(getRule(app, saved.id).actions[0]).toMatchObject({ type: "meeting-bot", bots: ["project"] });
+      syncModules({ modules: { disabled: [] } });
+      expect(saveRule(app, { ...updated, description: "重新启用后仍有效", temporary: undefined }).actions[0]).toMatchObject({ type: "meeting-bot", bots: ["project"] });
+      app.config.lark.bots = [];
+      expect(() => saveRule(app, { ...updated, description: "目录已经移除", temporary: undefined })).toThrow(/没有这些飞书机器人/);
+    } finally {
+      syncModules({ modules: { disabled: [] } });
     }
   });
 });
