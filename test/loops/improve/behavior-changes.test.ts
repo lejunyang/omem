@@ -238,7 +238,7 @@ describe("Agent behavior changes", () => {
       expect(file.blocks.filter((b: { kind: string }) => b.kind === "same").length).toBeGreaterThan(0);
       expect(text).not.toMatch(/sk-(old|new)-secret/);
       expect(text).toContain("token: [已省略]");
-      run(app.db, "update asks set ui = ? where id = ?", JSON.stringify({ body: "卡面专用正文" }), n.askId);
+      run(app.db, "update asks set ui = ? where id = ?", JSON.stringify({ body: "卡面专用正文" }), ask.id);
       expect((await get("owner")).json().change).toEqual(page.change);
       // The notification list says which option takes it back.
       const list = (await get("owner", "/api/notifications")).json().notifications;
@@ -258,7 +258,7 @@ describe("Agent behavior changes", () => {
       const body = `${ask.ui!.body}\n\n${otherLink}`;
       const pendingCard = { ...ask, question: body, ui: { ...ask.ui, body } };
       const answered = { ...pendingCard, status: "answered" as const, answer: "保留" };
-      const untitled = { ...answered, ui: { body } };
+      const untitled = { ...answered, ui: { ...answered.ui, head: undefined } };
       const links = [pendingCard, answered, untitled].map(card => {
         const rendered = JSON.stringify(askCard(app, card)).replaceAll(ask.id, "ask1");
         expect(rendered.includes('"tag":"collapsible_panel"')).toBe(card.status === "answered" && !!card.ui.head);
