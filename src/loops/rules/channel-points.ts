@@ -36,6 +36,8 @@ export type RuleContextChannel = {
   matchesDoc?(app: App, link: string, token: string): boolean;
   /** 本机采集账号看到的群机器人；读不到时返回 null。 */
   chatBots?(app: App, chatId: string): Promise<ChatBot[] | null>;
+  /** 外部应用是不是主机器人的应用；不包含额外机器人。 */
+  isOwnApp?(app: App, externalId: string): boolean;
   /** 本机采集账号在采集消息里的发送人 id。 */
   capturedOwnerId?(): Promise<string | undefined>;
   /** 最近记录的会议，按原采集顺序和条数返回。 */

@@ -271,7 +271,8 @@ export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "c
   // A schedule tick has nothing to look at: it fires (the agent it starts does the looking).
   if (e.kind === "schedule") return { match: true, by: "code", reason: "定时" };
   const useHost = !opts.previewUser || opts.previewUser === hostAccount(app).userId;
-  const read = eventReader(e, { chatBots: async (id) => useHost ? await ruleContext("lark")?.chatBots?.(app, id) ?? null : null, ownAppId: app.config.lark.appId || undefined });
+  const channel = ruleContext("lark");
+  const read = eventReader(e, { chatBots: async (id) => useHost ? await ruleContext("lark")?.chatBots?.(app, id) ?? null : null, isOwnApp: channel?.isOwnApp?.bind(channel, app) });
   if (rule.judge !== "ai") {
     // A meeting rule without conditions is about every meeting the owner joins; a document rule without
     // them, about every change of the documents it lists; an object rule, about every change of the
