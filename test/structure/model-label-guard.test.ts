@@ -24,6 +24,9 @@ const SCOPE = [
   "src/kernel/agent/run/runner.ts",
   "src/kernel/agent/run/dispatch.ts",
   "src/kernel/agent/session/sessions.ts",
+  // Long tasks: the follow-up AI on the progress card, in the notices and in `/跟进`.
+  "src/loops/supervise",
+  "src/loops/studies/auto-follow.ts",
 ];
 /** Left out, each for its reason. */
 const OUTSIDE = [
@@ -55,6 +58,8 @@ describe("models shown by name (model-label-scan.ts)", () => {
       "const line = `本会话：${thread.settings.model ?? \"默认模型\"}`;",
       `return [model, place].filter(Boolean).join(" · ");`,
       `<td>{{ c.live[0].model }}</td>`,
+      // The long tasks' follow-up AI as it was (src/loops/supervise/long-tasks.ts followAiLabel).
+      `export function followAiLabel(ai: SupervisorAi) {\n  return [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");\n}`,
     ];
     for (const code of red) expect(scanModelIds(code), code).toHaveLength(1);
 
@@ -68,6 +73,7 @@ describe("models shown by name (model-label-scan.ts)", () => {
       `<template v-for="u in list" :key="\`\${u.profile}|\${u.model}\`">x</template>`,
       "const s = `${thread.settings.model || thread.settings.effort ? \"（仅本会话）\" : \"\"}`;",
       `const opts = models.map((m) => ({ value: m.model, label: modelLabel(m.model) }));`,
+      `export function followAiLabel(ai: SupervisorAi) {\n  return aiLine(ai);\n}`,
     ];
     for (const code of green) expect(scanModelIds(code), code).toEqual([]);
   });

@@ -9,6 +9,7 @@ import { saveProbe } from "../../../../src/loops/improve/probe.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { createRun, getRun, listRuns } from "../../../../src/kernel/agent/run/runs.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
+import { followAiLabel } from "../../../../src/loops/supervise/long-tasks.ts";
 import { openHome, testApp, testHome } from "../../../helpers.ts";
 
 const names = { "71110001": "GPT 6.2 Sol" };
@@ -48,6 +49,8 @@ describe("model names, one place", () => {
     // A recorded `ai` gets both names; a run pulled with a name this device does not know keeps it.
     expect(withModelLabel({ profile: "codex", model: "71110001" })).toMatchObject({ modelLabel: "GPT 6.2 Sol", backendLabel: viaA.backendLabel });
     expect(withModelLabel({ profile: "codex", model: "71119999", modelName: "GPT 7" })).toMatchObject({ modelLabel: "GPT 7" });
+    // A long task's follow-up AI on its card, in the notices and in `/跟进`.
+    expect(followAiLabel({ profile: "codex", model: "71110001", effort: "high" })).toMatch(/ · GPT 6\.2 Sol · high$/);
   });
 
   it("gives pages the whole table, and runs carry their model's and backend's names", async () => {

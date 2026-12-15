@@ -9,6 +9,7 @@ import { itemAccess } from "../../context/items/access.ts";
 import { addItemEvent, upsertItem } from "../../context/items/store.ts";
 import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import { validateExecution } from "../../kernel/agent/execution.ts";
+import { aiLine } from "../../kernel/agent/ai/model-names.ts";
 import { setRunOutput } from "../../kernel/agent/run/runs.ts";
 import type { SupervisorReport } from "./supervisor-schema.ts";
 import { scheduleSupervisorTimer, supervisorState, wakeSupervisor } from "./supervisor.ts";
@@ -109,8 +110,9 @@ export function longTaskName(app: App, task: Pick<LongTask, "sourceKind" | "sour
   return truncate(name, MAX);
 }
 
+/** The follow-up AI as cards, notices and `/跟进` show it: the model by name (kernel/agent/ai/model-names.ts). */
 export function followAiLabel(ai: SupervisorAi) {
-  return [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
+  return aiLine(ai);
 }
 
 function supervisorAi(app: App, userId: string, ai?: SupervisorAi): SupervisorAi {
