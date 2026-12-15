@@ -1,0 +1,133 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { rmSync } from "node:fs";
+import { run } from "../../../src/core/db.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../src/core/users.ts";
+import { setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
+import { moduleList } from "../../../src/app/module-list.ts";
+import { startServer } from "../../../src/app/http/server.ts";
+import { modelDisplayName } from "../../../src/kernel/agent/ai/ai-keys.ts";
+import { clearInsightsCache, insightRecords, insights, insightsOverview, type Filters } from "../../../src/loops/insights/insights.ts";
+import type { InsightSection } from "../../../src/loops/insights/slots.ts";
+import type { Overview, Report, Section } from "../../../src/loops/insights/types.ts";
+import { testApp } from "../../helpers.ts";
+
+// The model names a probe found: an endpoint and a Doubao id known, another Doubao id not.
+vi.mock("../../../src/kernel/agent/ai/ai-keys.ts", async (original) => {
+  const real = await original<typeof import("../../../src/kernel/agent/ai/ai-keys.ts")>();
+  const known: Record<string, string> = { "ep-20261101-abcde": "豆包 1.6 Pro", "7300000000000000001": "豆包 1.6 Lite" };
+  return { ...real, modelDisplayName: vi.fn((m: string | undefined | null) => (m && known[m]) ?? m ?? "") };
+});
+
+const apps: ReturnType<typeof testApp>[] = [];
+afterEach(async () => {
+  for (const a of apps.splice(0)) { a.db.close(); rmSync(a.home, { recursive: true, force: true }); }
+  setModulesForTests(); syncModules({});
+  await new Promise<void>(r => setImmediate(r));
+});
+const filters: Filters = { from: "2026-11-01", to: "2026-11-15" };
+function setup() {
+  const a = testApp(); a.config.timezone = "Asia/Tokyo"; apps.push(a);
+  const seed = (id: string, ai: object, o: { kind?: string; by?: string; user?: string; space?: string; via?: string } = {}) => run(a.db,
+    "insert into runs(id,kind,created_at,started_at,finished_at,status,space_id,user_id,trigger_by,trigger,ai) values(?,?,?,?,?,'done',?,?,?,?,?)",
+    id, o.kind ?? "ask", "2026-11-05T02:00:00.000Z", "2026-11-05T02:00:00.000Z", "2026-11-05T02:10:00.000Z", o.space ?? "personal", o.user ?? null, o.by ?? "user:owner",
+    JSON.stringify({ via: o.via ?? "chat" }), JSON.stringify(ai));
+  seed("gpt-traex", { profile: "traex-cli", model: "GPT 6.1 Sol" });
+  seed("gpt-codex", { profile: "codex-cli", model: "gpt-6.1-sol" }, { via: "schedule", by: undefined });
+  seed("endpoint", { profile: "doubao", model: "ep-20261101-abcde" });
+  seed("doubao-kept", { profile: "doubao", model: "7300000000000000002", modelName: "豆包 1.5 Vision" });
+  seed("doubao-known", { profile: "doubao", model: "7300000000000000001" });
+  seed("doubao-unknown", { profile: "doubao", model: "7300000000000000009" });
+  createUser(a, { id: "member-a", name: "示例成员" }); createSpace(a, { id: "shared", name: "示例共享空间" }); addMember(a, "shared", "member-a");
+  seed("member-run", { profile: "codex-cli", model: "model-m" }, { by: "user:member-a", user: "member-a", space: "shared", via: "member" });
+  clearInsightsCache(a);
+  return a;
+}
+const sample = (id: string, after: string, build: InsightSection["build"]): InsightSection => ({ id, title: `示例 ${id}`, description: "示例来源", after, build });
+const empty = (id: string): Section => ({ id, title: id, description: id, metrics: [], charts: [], notes: [] });
+
+it("按块取数：只算请求的块，其余的表坏了也不影响；不带 sections 仍是整份", () => {
+  const a = setup();
+  const first = vi.fn<InsightSection["build"]>(c => ({ ...empty("first"), metrics: [c.metric("first:n", "示例", c.runs.length, c.refs(c.runs))] }));
+  const second = vi.fn<InsightSection["build"]>(() => empty("second"));
+  setModulesForTests([...moduleList, { id: "sample", label: "示例模块", extends: { insightSections: [sample("first", "usage", first), sample("second", "cost", second)] } }]); syncModules({});
+  // The tables only 做得怎么样 and 知识用上了没有 read.
+  a.db.exec("drop table review_findings"); a.db.exec("drop table memory_recalls");
+  const some = insights(a, "owner", filters, { sections: ["tokens", "usage", "nothing"] });
+  expect(some.sections.map(s => s.id)).toEqual(["usage", "tokens"]);
+  expect(some.sections.every(s => !s.error)).toBe(true);
+  expect(first).not.toHaveBeenCalled(); expect(second).not.toHaveBeenCalled();
+  expect(insights(a, "owner", filters, { sections: ["first"] }).sections.map(s => s.metrics[0]?.value)).toEqual([7]);
+  expect(first).toHaveBeenCalledTimes(1); expect(second).not.toHaveBeenCalled();
+  // Asked again, or for its records: counted once in the three minutes.
+  insights(a, "owner", filters, { sections: ["first", "usage"] });
+  expect(insightRecords(a, "owner", filters, "first:n").total).toBe(7);
+  expect(first).toHaveBeenCalledTimes(1);
+  const whole = insights(a, "owner", filters);
+  expect(whole.sections.find(s => s.id === "quality")?.error).toBeTruthy();
+  expect(whole.sections.find(s => s.id === "usage")?.error).toBeUndefined();
+  expect(second).toHaveBeenCalledTimes(1);
+});
+
+it("概览先给顺序、分组、块自己的筛选和关键数，不算别的块", () => {
+  const a = setup();
+  const later = vi.fn<InsightSection["build"]>(() => empty("later"));
+  run(a.db, "insert into runs(id,kind,created_at,status,trigger_by) values('before','ask','2026-10-25T02:00:00.000Z','done','user:owner')");
+  setModulesForTests([...moduleList, { id: "sample", label: "示例模块", extends: { insightSections: [sample("later", "distill", later), { id: "loose", title: "无锚点", description: "示例", build: () => empty("loose") }] } }]); syncModules({});
+  a.db.exec("drop table review_findings");
+  const o = insightsOverview(a, "owner", { ...filters, compare: true });
+  expect(later).not.toHaveBeenCalled();
+  expect(o.groups.map(g => g.id)).toEqual(["use", "spend", "notify", "answers", "code", "knowledge", "more", "system"]);
+  expect(o.index.map(s => `${s.group}/${s.id}`)).toEqual(["use/usage", "use/coverage", "spend/tokens", "spend/cost", "notify/shield", "answers/others", "answers/quality",
+    "code/delivery", "code/flows", "code/study", "knowledge/knowledge", "knowledge/distill", "knowledge/later", "more/loose"]);
+  expect(o.index.find(s => s.id === "tokens")!.filters!.map(f => [f.key, f.choices[0].value])).toEqual([["by", "model"], ["part", "all"]]);
+  expect(o.index.find(s => s.id === "flows")!.optional).toBe(true);
+  expect(o.keys.map(m => m.key)).toEqual(["usage:total", "usage:success", "usage:people"]);
+  expect(o.keys[0]).toMatchObject({ value: 7, previous: 1 });
+  // A member's token split has no 人.
+  expect(insightsOverview(a, "member-a", filters).index.find(s => s.id === "tokens")!.filters![0].choices.some(c => c.value === "person")).toBe(false);
+});
+
+it("模型选项带后端、显示名经 modelDisplayName，不露纯数字和接入点 id；后端按档案名字", () => {
+  const a = setup();
+  const o = insightsOverview(a, "owner", filters).options;
+  expect(o.backends).toEqual([
+    { value: "codex-cli", label: "Codex (CLI)", hint: "命令行" }, { value: "traex-cli", label: "TraeX (CLI)", hint: "命令行" }, { value: "doubao", label: "豆包 (OpenAPI)", hint: "豆包云端" },
+  ].sort((x, y) => x.label.localeCompare(y.label, "zh-CN")));
+  const models = Object.fromEntries(o.modelChoices!.map(m => [m.value, m]));
+  expect(models["gpt-6.1-sol"]).toMatchObject({ backends: ["codex-cli", "traex-cli"], hint: "Codex (CLI)、TraeX (CLI)" });
+  expect(models["ep-20261101-abcde"]).toMatchObject({ label: "豆包 1.6 Pro", backends: ["doubao"] });
+  expect(models["7300000000000000001"].label).toBe("豆包 1.6 Lite");
+  expect(models["7300000000000000002"].label).toBe("豆包 1.5 Vision");
+  expect(models["7300000000000000009"].label).toBe("未认出的模型（尾号 0009）");
+  for (const m of o.modelChoices!) expect(m.label).not.toMatch(/^\d{6,}$|^ep-/);
+  expect(vi.mocked(modelDisplayName)).toHaveBeenCalledWith("ep-20261101-abcde");
+  // The same names in the sections: 花了多少时间 and the token split never show the raw ids either.
+  const report = insights(a, "owner", filters, { sections: ["cost", "tokens"] });
+  const rows = report.sections.flatMap(s => s.metrics).filter(m => m.cell).map(m => m.cell!.row);
+  expect(rows).toContain("豆包 1.6 Pro");
+  expect(rows.join("\n")).not.toMatch(/7300000000000000|ep-2026/);
+  // Filtering by backend, then a model within it.
+  expect(insights(a, "owner", { ...filters, backend: "traex-cli" }, { sections: ["usage"] }).sections[0].metrics.find(m => m.key === "usage:total")!.value).toBe(1);
+  expect(insights(a, "owner", { ...filters, model: "gpt-6.1-sol" }, { sections: ["usage"] }).sections[0].metrics.find(m => m.key === "usage:total")!.value).toBe(2);
+  expect(insights(a, "owner", { ...filters, backend: "doubao", model: "gpt-6.1-sol" }, { sections: ["usage"] }).sections[0].empty).toBeTruthy();
+  // Choices do not shrink to what is picked.
+  expect(insightsOverview(a, "owner", { ...filters, backend: "traex-cli" }).options.backends).toHaveLength(3);
+});
+
+it("接口：按块取、块筛选写在 <块>.<键>，概览登记为本人可见；成员只见自己的", async () => {
+  const a = setup();
+  const server = await startServer(a, { port: 0, host: "127.0.0.1", quiet: true });
+  try {
+    const q = new URLSearchParams({ ...filters, sections: "tokens,knowledge", "tokens.by": "backend", "tokens.part": "output", "knowledge.kind": "memory" } as Record<string, string>);
+    const r = (await server.inject(`/api/insights?${q}`)).json() as Report;
+    expect(r.sections.map(s => s.id)).toEqual(["tokens", "knowledge"]);
+    const o = (await server.inject(`/api/insights/overview?${new URLSearchParams(filters as Record<string, string>)}`)).json() as Overview;
+    expect(o.index.length).toBeGreaterThan(10);
+    expect((await server.inject("/api/insights/overview?from=2026-13-01")).statusCode).toBe(400);
+    const member = insightsOverview(a, "member-a", filters);
+    expect(member.options.people).toEqual(["user:member-a"]);
+    expect(member.options.modelChoices!.map(m => m.value)).toEqual(["model-m"]);
+    expect(member.keys.find(m => m.key === "usage:total")!.value).toBe(1);
+  } finally { await server.close(); }
+});

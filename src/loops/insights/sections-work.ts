@@ -1,0 +1,295 @@
+// The sections about work and knowledge: 编码交付, 流程, 研究, 知识用上了没有, 留下了什么, 花了多少时间.
+import { all, one } from "../../core/db.ts";
+import { accessibleSpaces } from "../../core/users.ts";
+import { json, truncate } from "../../core/util.ts";
+import type { Direction, Trial, Finding } from "../studies/store.ts";
+import { fixVerified } from "../studies/fix.ts";
+import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
+import { distillStats, KIND_LABELS } from "../../context/wiki/distill.ts";
+import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
+import { runFiltered } from "./filters.ts";
+import { sceneOf } from "./scenes.ts";
+import { section } from "./meta.ts";
+import type { RunRow } from "./slots.ts";
+import type { RecordRef, Section } from "./types.ts";
+import { aiOf, grouped, matchesFilters, median, metric, ratio, refRun, refs, round, RUN_COLUMNS, UNKNOWN, usageRuns, type Ctx } from "./counting.ts";
+import { replayRefs, replayRows } from "./sections.ts";
+
+export function deliverySection(c: Ctx): Section {
+  const s = section("delivery");
+  const roots = c.runs.filter(r => r.kind === "code" && !r.root);
+  if (!roots.length) return { ...s, empty: "这段时间还没有编码交办。" };
+  const ids = new Set(roots.map(r => r.id));
+  // Later rounds may be outside the selected period. They still belong to this start cohort.
+  const rounds = all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs indexed by runs_insights where created_at >= ? and kind = 'code'`, c.f.start).filter(r => ids.has(r.root ?? r.id) && c.visible(r));
+  const rootRounds = new Map<string, RunRow[]>();
+  for (const r of rounds) { const root = r.root ?? r.id; const rows = rootRounds.get(root) ?? []; rows.push(r); rootRounds.set(root, rows); }
+  const byRoot = (r: RunRow) => rootRounds.get(r.id) ?? [];
+  const applied = roots.filter(r => byRoot(r).some(x => x.applied)), discarded = roots.filter(r => byRoot(r).some(x => x.discarded));
+  const approved = roots.filter(r => byRoot(r).some(x => x.verdict === "approved"));
+  const durations = applied.map(r => (Date.parse(byRoot(r).find(x => x.applied)!.applied!) - Date.parse(r.created_at)) / 3600_000).filter(n => Number.isFinite(n) && n >= 0);
+  s.metrics = [metric(c, "delivery:started", "发起的交办", roots.length, refs(roots)), metric(c, "delivery:approved", "评审通过", approved.length, refs(approved)), metric(c, "delivery:applied", "已经用上", applied.length, refs(applied)), metric(c, "delivery:discarded", "丢弃了", discarded.length, refs(discarded)), metric(c, "delivery:rounds", "一般要几轮（中位数）", median(roots.map(r => byRoot(r).length)), refs(rounds)), metric(c, "delivery:time", "从发起到用上（中位数）", median(durations), refs(applied), "小时")];
+  s.charts.push({ title: "这些交办现在到哪了", kind: "hbar", labels: s.metrics.slice(0, 4).map(m => m.label), series: [{ name: "交办", values: s.metrics.slice(0, 4).map(m => m.value!) }], points: s.metrics.slice(0, 4) });
+  s.notes.push("通过是指有一轮评审给了通过；用上是指改动已经应用到你的目录。只推送了分支、没有在 omem 里应用的不算用上。这些状态之后还会变。");
+  return s;
+}
+type FlowRow = { item_id: string; flow_id: string; definition: string; started_at: string; ended_at: string | null; title: string; space_id: string; user_id: string };
+const hours = (minutes: number) => round(minutes / 60);
+export function flowsSection(c: Ctx): Section {
+  const s = section("flows");
+  const allowed = accessibleSpaces(c.app, c.viewer);
+  // One row per item that runs a flow (a handful to a few hundred), each stage log read through its item index.
+  const flows = all<FlowRow>(c.app.db, `select f.item_id,f.flow_id,f.definition,f.started_at,f.ended_at,i.title,i.space_id,i.user_id from item_flows f join items i on i.id=f.item_id
+    where f.started_at < ? and (f.ended_at is null or f.ended_at >= ?)`, c.f.end, c.f.start)
+    .filter(f => (!c.f.space || f.space_id === c.f.space) && (allowed === null || allowed.includes(f.space_id)) && (c.owner || f.user_id === c.viewer));
+  if (!flows.length) return { ...s, empty: "这段时间没有走流程的事项。" };
+  if (runFiltered(c.f)) {
+    s.notes.push("阶段的记录不归到某一次运行，按人、模型、场景、会话等筛选时不统计流程。");
+    return { ...s, empty: "按运行的条件筛选时不统计流程。" };
+  }
+  const until = new Date(Math.min(Date.now(), Date.parse(c.f.end))).toISOString();
+  const itemRef = (f: FlowRow, label: string, value?: number): RecordRef => ({ id: f.item_id, label: `${f.title} · ${label}`, at: f.started_at, link: `#/items/${f.item_id}`, ...(value !== undefined ? { value } : {}) });
+  type Touch = { f: FlowRow; doing: number; owner: number; blocked: number; reworks: number };
+  const byFlow = new Map<string, { name: string; stages: { id: string; name: string }[]; items: FlowRow[]; touched: Map<string, Touch[]> }>();
+  for (const f of flows) {
+    const def = (() => { try { return JSON.parse(f.definition) as { name?: string; stages?: ReviewStageDef[] }; } catch { return {}; } })();
+    const stages = def.stages ?? [];
+    const g = byFlow.get(f.flow_id) ?? { name: def.name ?? f.flow_id, stages: [] as { id: string; name: string }[], items: [] as FlowRow[], touched: new Map<string, Touch[]>() };
+    for (const d of stages) if (!g.stages.some(x => x.id === d.id)) g.stages.push({ id: d.id, name: d.name });
+    const log = flowLog(c.app, f.item_id, f.started_at);
+    const end = f.ended_at && f.ended_at < until ? f.ended_at : until;
+    // Minutes: every row, clipped to the period. Counts: only what happened in the period.
+    const spans = reviewStages({ stages, log, from: c.f.start, until: end });
+    const counts = reviewStages({ stages, log: log.filter(r => r.at >= c.f.start && r.at < c.f.end), until: end });
+    let active = false;
+    spans.forEach((x, i) => {
+      const reworks = counts[i].reworks, busy = x.doingMinutes + x.gatedMinutes + x.blockedMinutes;
+      if (!busy && !reworks) return;
+      active = true;
+      const list = g.touched.get(x.id) ?? [];
+      list.push({ f, doing: x.doingMinutes, owner: x.ownerMinutes, blocked: x.blockedMinutes, reworks });
+      g.touched.set(x.id, list);
+    });
+    if (active) g.items.push(f);
+    byFlow.set(f.flow_id, g);
+  }
+  const items = [...byFlow.values()].flatMap(g => g.items);
+  if (!items.length) return { ...s, empty: "这段时间没有走流程的事项。" };
+  const reviews = all<{ item_id: string; how: string; ended_at: string; flow_id: string }>(c.app.db, "select r.item_id,r.how,r.ended_at,r.flow_id from item_flow_reviews r where r.ended_at >= ? and r.ended_at < ?", c.f.start, c.f.end);
+  const titles = new Map(flows.map(f => [f.item_id, f]));
+  const ended = (how: string[]) => reviews.filter(r => how.includes(r.how) && (titles.has(r.item_id) || readableItem(c, r.item_id)));
+  const endedRef = (r: { item_id: string; how: string; ended_at: string }) => ({ id: r.item_id, label: `${titles.get(r.item_id)?.title ?? r.item_id} · ${({ completed: "走完了", stopped: "本人停止", closed: "事项关闭时结束" } as Record<string, string>)[r.how] ?? r.how}`, at: r.ended_at, link: `#/items/${r.item_id}` });
+  const done = ended(["completed"]), cut = ended(["stopped", "closed"]);
+  const allTouches = [...byFlow.values()].flatMap(g => [...g.touched.values()].flat());
+  s.metrics.push(metric(c, "flows:items", "走流程的事项", items.length, items.map(f => itemRef(f, f.ended_at ? "已结束" : "进行中"))),
+    metric(c, "flows:completed", "走完的", done.length, done.map(endedRef)),
+    metric(c, "flows:cut", "中途停下或随事项关闭的", cut.length, cut.map(endedRef)),
+    metric(c, "flows:owner", "等你的时间合计", hours(allTouches.reduce((n, t) => n + t.owner, 0)), allTouches.filter(t => t.owner).map(t => itemRef(t.f, `等你 ${hours(t.owner)} 小时`, hours(t.owner))), "小时", "关卡等你点头、轮到你做的一段、做完等你确认的时间；运行或交办在做的时间不算。"),
+    metric(c, "flows:reworks", "你要求返工", allTouches.reduce((n, t) => n + t.reworks, 0), allTouches.filter(t => t.reworks).map(t => itemRef(t.f, `返工 ${t.reworks} 次`, t.reworks)), "次"));
+  for (const [flowId, g] of byFlow) {
+    if (!g.items.length) continue;
+    const table = `流程「${g.name}」各段（平均每件）`;
+    for (const st of g.stages) {
+      const ts = g.touched.get(st.id);
+      if (!ts?.length) continue;
+      const avg = (pick: (t: Touch) => number) => hours(ts.reduce((n, t) => n + pick(t), 0) / ts.length);
+      const cells: [string, string, number, RecordRef[], string?][] = [
+        ["doing", "在做", avg(t => t.doing), ts.map(t => itemRef(t.f, `${st.name} 在做 ${hours(t.doing)} 小时`, hours(t.doing)))],
+        ["owner", "等你", avg(t => t.owner), ts.map(t => itemRef(t.f, `${st.name} 等你 ${hours(t.owner)} 小时`, hours(t.owner)))],
+        ["blocked", "卡住", avg(t => t.blocked), ts.map(t => itemRef(t.f, `${st.name} 卡住 ${hours(t.blocked)} 小时`, hours(t.blocked)))],
+      ];
+      for (const [key, col, value, records] of cells)
+        s.metrics.push(metric(c, `flows:${flowId}:${st.id}:${key}`, `${g.name} · ${st.name} · ${col}`, value, records, "小时", undefined, { table, row: st.name, col }));
+      const rw = ts.filter(t => t.reworks);
+      s.metrics.push(metric(c, `flows:${flowId}:${st.id}:reworks`, `${g.name} · ${st.name} · 返工`, rw.reduce((n, t) => n + t.reworks, 0), rw.map(t => itemRef(t.f, `${st.name} 返工 ${t.reworks} 次`, t.reworks)), "次", undefined, { table, row: st.name, col: "返工" }));
+    }
+  }
+  s.notes.push("每段的平均只算这段时间里在这一段上花过时间或返工过的事项。“等你”是“在做”和“卡住”里等你的部分，加上关卡等你点头的时间，所以三列加起来会比实际多。返工只算你重开和说“还不行”的次数，上游重开带来的复核和换模型重做不算。事项重新开始过流程的，只算最近那一次；走完、停下按流程结束时存下的回顾数。");
+  return s;
+}
+function readableItem(c: Ctx, itemId: string) {
+  const i = one<{ space_id: string; user_id: string }>(c.app.db, "select space_id,user_id from items where id=?", itemId);
+  const allowed = accessibleSpaces(c.app, c.viewer);
+  return !!i && (!c.f.space || i.space_id === c.f.space) && (allowed === null || allowed.includes(i.space_id)) && (c.owner || i.user_id === c.viewer);
+}
+export function studySection(c: Ctx): Section {
+  const s = section("study");
+  const allowed = accessibleSpaces(c.app, c.viewer);
+  // Only items that have a ledger: a handful, found through the directions' item index.
+  const items = all<{ id: string; title: string; space_id: string }>(c.app.db, "select id,title,space_id from items where id in (select distinct item_id from study_directions)")
+    .filter(i => (!c.f.space || i.space_id === c.f.space) && (allowed === null || allowed.includes(i.space_id)));
+  const specific = runFiltered(c.f);
+  const titles = new Map(items.map(i => [i.id, i.title]));
+  const trialRows: Trial[] = [], findingRows: Finding[] = [], directionRows: Direction[] = [];
+  const trialRefs = new Map<string, RecordRef>();
+  const itemRef = (r: { id: string; item_id: string }, label: string, at: string): RecordRef => ({ id: r.id, label, at, link: `#/items/${r.item_id}` });
+  // Per readable study item, so all three ledger queries use their item indexes.
+  for (const i of items) {
+    const ts = all<Trial>(c.app.db, "select * from study_trials where item_id=? and result is not null and updated_at>=? and updated_at<?", i.id, c.f.start, c.f.end);
+    for (const t of ts) {
+      const r = t.run_id ? one<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id=?`, t.run_id) : undefined;
+      if (specific && (!r || !c.visible(r) || !matchesFilters(c.f, r))) continue;
+      trialRows.push(t);
+      trialRefs.set(t.id, r && c.visible(r) ? { ...refRun(r), label: `${i.title} · ${t.object} × ${t.check} · ${t.result}`, at: t.updated_at }
+        : itemRef(t, `${i.title} · ${t.object} × ${t.check} · ${t.result}`, t.updated_at));
+    }
+    if (!specific) {
+      findingRows.push(...all<Finding>(c.app.db, "select * from study_findings where item_id=? and created_at>=? and created_at<?", i.id, c.f.start, c.f.end));
+      directionRows.push(...all<Direction>(c.app.db, "select * from study_directions where item_id=? and state in ('done','dropped') and updated_at>=? and updated_at<?", i.id, c.f.start, c.f.end));
+    }
+  }
+  if (!trialRows.length) return { ...s, empty: "这段时间没有已交结果的试验。" };
+  const tr = (xs: Trial[]) => xs.map(t => trialRefs.get(t.id)!);
+  s.metrics.push(metric(c, "study:trials", "试验数", trialRows.length, tr(trialRows)));
+  for (const item of new Set(trialRows.map(t => t.item_id))) {
+    for (const [result, label] of [["passed", "通过"], ["failed", "没通过"], ["blocked", "跑不了"], ["unclear", "说不清"]]) {
+      const xs = trialRows.filter(t => t.item_id === item && t.result === result);
+      s.metrics.push(metric(c, `study:result:${item}:${result}`, `${titles.get(item)} · ${label}`, xs.length, tr(xs), undefined, undefined,
+        { table: "试验结果", row: titles.get(item)!, col: label }));
+    }
+  }
+  if (!specific) {
+    const fr = (xs: Finding[]) => xs.map(f => itemRef(f, `${titles.get(f.item_id)} · ${f.title}（${f.state}）`, f.created_at));
+    s.metrics.push(metric(c, "study:findings", "新发现数", findingRows.length, fr(findingRows)));
+    for (const [key, label, states] of [["confirmed", "本人认可的", ["confirmed"]], ["rejected", "本人判定不算的", ["rejected"]], ["pending", "还没判定的", ["new", "later"]]] as const) {
+      const xs = findingRows.filter(f => (states as readonly string[]).includes(f.state));
+      s.metrics.push(metric(c, `study:findings:${key}`, label, xs.length, fr(xs)));
+    }
+    // A handful of findings per item: each one's change and reruns are read through their own indexes.
+    const fixes = findingRows.filter(f => f.work_id).map(f => ({ f, verified: fixVerified(c.app, f).verified }));
+    for (const [key, label, keep] of [["fixed", "有改动的", () => true], ["passed", "改后重跑通过的", (v: string | null) => v === "passed"], ["failed", "改后重跑仍然失败的", (v: string | null) => v === "failed"]] as const) {
+      const xs = fixes.filter(x => keep(x.verified)).map(x => x.f);
+      s.metrics.push(metric(c, `study:findings:${key}`, label, xs.length, fr(xs)));
+    }
+    const dr = (xs: Direction[]) => xs.map(d => itemRef(d, `${titles.get(d.item_id)} · ${d.goal}（${d.state}）`, d.updated_at));
+    s.metrics.push(metric(c, "study:directions", "结束的方向数", directionRows.length, dr(directionRows)));
+    for (const [key, label] of [["done", "做完的方向"], ["dropped", "放下的方向"]]) {
+      const xs = directionRows.filter(d => d.state === key);
+      s.metrics.push(metric(c, `study:directions:${key}`, label, xs.length, dr(xs)));
+    }
+  } else s.notes.push("发现和方向没有运行归属，按人、模型、场景、会话等筛选时不显示。试验按其结果运行匹配这些条件。");
+  const rs = c.runs.filter(r => r.kind === "study-trial" && titles.has(one<{ item: string }>(c.app.db, "select json_extract(input,'$.itemId') item from runs where id=?", r.id)?.item ?? ""));
+  // Sort labels, never counts: model use is a ledger, not a ranking.
+  for (const model of [...new Set(rs.map(r => aiOf(r).model ?? UNKNOWN))].sort()) {
+    const xs = rs.filter(r => (aiOf(r).model ?? UNKNOWN) === model);
+    const name = model === UNKNOWN ? model : c.names.model(model);
+    s.metrics.push(metric(c, `study:model:${model}`, `试验运行 · ${name}`, xs.length, refs(xs), undefined, undefined, { table: "试验运行按模型", row: name, col: "次数" }));
+  }
+  s.notes.push("试验按交结果的更新时间、新发现按建立时间、结束方向按更新时间计；认可、不算及未判定是这些新发现的当前状态，未判定含“以后再说”，duplicate 只计新发现总数。有改动是指这些新发现现在挂着一次编码交办；改后重跑通过 / 仍然失败按改动之后重跑的试验算，没重跑完的两边都不计。运行按创建时间，含重试与升档；运行未保留档位名，按 AI 字段的模型计数。");
+  return s;
+}
+/** `params.kind`: the search funnel of one kind of knowledge only (页面 / 记忆 / 口径条目), else all three. */
+export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): Section {
+  const s = section("knowledge");
+  const only = params.kind && params.kind !== "all" ? params.kind : null;
+  const scope = accessibleSpaces(c.app, c.viewer);
+  const visible = (space: string) => (!c.f.space || space === c.f.space) && (scope === null || scope.includes(space));
+  const specific = runFiltered(c.f);
+  if (c.owner && !specific) {
+    const pages = all<{ space_id: string; slug: string }>(c.app.db, "select space_id, slug from pages").filter(p => visible(p.space_id));
+    const reads = all<{ space_id: string; slug: string; day: string; n: number }>(c.app.db, "select space_id, slug, day, n from page_reads where day >= ? and day <= ?", c.f.from, c.f.to).filter(p => visible(p.space_id));
+    const readKeys = new Set(reads.map(p => `${p.space_id}/${p.slug}`));
+    const pr = pages.map(p => ({ id: `${p.space_id}/${p.slug}`, at: "", label: `${p.space_id}/${p.slug}`, link: `#/wiki/${encodeURIComponent(p.space_id)}/${p.slug.split("/").map(encodeURIComponent).join("/")}`, value: readKeys.has(`${p.space_id}/${p.slug}`) ? 1 : 0 }));
+    const readPages = pr.filter(p => p.value === 1);
+    if (pages.length || reads.length) {
+      s.metrics.push(metric(c, "knowledge:pages", "现有页面", pages.length, pr), metric(c, "knowledge:read", "被读过的页面占比", ratio(readPages.length, pages.length), pr, "%", "全部阅读，无法区分回答或整理；明细为现存页面，值 1 表示期间读过、0 表示没读过。page_reads.day 按 UTC 日期记录。"));
+      const point = metric(c, "knowledge:readPages", "被读过的页面", readPages.length, readPages);
+      s.metrics.push(point);
+      s.charts.push({ title: "页面被读的情况", kind: "hbar", labels: ["现存页面", "期间读过"], series: [{ name: "页面", values: [pages.length, readPages.length] }], points: [s.metrics[0], point] });
+    }
+    const lessons = all<{ id: string; space_id: string; hits: number; last_hit_at: string | null }>(c.app.db, "select id, space_id, hits, last_hit_at from repo_lessons").filter(p => visible(p.space_id));
+    if (lessons.length) s.metrics.push(metric(c, "knowledge:lessons", "仓库约定命中（累计）", lessons.reduce((n, p) => n + p.hits, 0), lessons.map(p => ({ id: p.id, at: p.last_hit_at ?? "", label: `仓库约定 · ${p.space_id}`, link: `#/settings?tab=spaces&space=${encodeURIComponent(p.space_id)}`, value: p.hits })), undefined, "累计值，没有逐次命中时间；不受期间限制，不做上一段对比。"));
+  } else s.notes.push("页面的阅读和仓库约定的命中没有记下是谁、哪一件事，所以按人、场景等筛选时不显示。");
+  const recalls = all<{ id: number; at: string; run_id: string | null; purpose: string; used: number }>(c.app.db, "select id, at, run_id, purpose, used from memory_recalls where at >= ? and at < ?", c.f.start, c.f.end).filter(r => r.run_id && c.ids.has(r.run_id));
+  for (const [purpose, label] of [["answer", "回答与办事"], ["upkeep", "后台整理"]]) {
+    const xs = recalls.filter(r => r.purpose === purpose);
+    const rr = xs.map(r => ({ id: String(r.id), at: r.at, label: `记忆召回 · ${label}`, link: `#/runs/${r.run_id}`, value: r.used }));
+    if (recalls.length) s.metrics.push(metric(c, `knowledge:recall:${purpose}`, `${label}召回`, xs.length, rr), metric(c, `knowledge:hit:${purpose}`, `${label}引用率`, ratio(xs.filter(r => r.used).length, xs.length), rr, "%", "召回以后被用上的 ÷ 这类召回。不是检索质量的评测。"));
+  }
+  if (!specific) {
+    const funnel = searchFunnel(c.app, { from: c.f.start, to: c.f.end, spaces: c.f.space ? [c.f.space].filter(visible) : scope, ...(c.owner ? {} : { userId: c.viewer }) });
+    for (const [kind, label] of [["page", "页面"], ["memory", "记忆"], ["definition", "口径条目"]] as const) {
+      const values = funnel.byKind[kind];
+      if (!values.total || (only && only !== kind)) continue;
+      const stages = [["total", "现有"], ["found", "被搜到"], ["opened", "被打开"], ["cited", "被引用"]] as const;
+      const points = stages.map(([key, name]) => metric(c, `knowledge:funnel:${kind}:${key}`, `${label} · ${name}`, values[key], [], undefined, "按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"));
+      s.metrics.push(...points, metric(c, `knowledge:funnel:${kind}:never`, `${label} · 写成超过14天从没被搜到`, values.neverFound, funnel.neverFound.filter(r => r.kind === kind).map(r => ({ id: r.ref, at: r.writtenAt, label: r.title, link: r.ref.startsWith("page:") ? `#/wiki/${r.ref.slice(5)}` : r.ref.startsWith("mem:") ? "#/memory" : `#/sources/${r.ref.slice(4)}` })), undefined, "自启用记录后从没出现在前十；清理检索明细保留首次命中。清单三类合计最多50条。"));
+      s.charts.push({ title: `${label}检索漏斗`, kind: "hbar", labels: stages.map(([,name]) => name), series: [{ name: label, values: stages.map(([key]) => values[key]) }], points });
+    }
+    if (!c.f.space) {
+      const misses = searchMissSummary(c.app, { from: c.f.start, to: c.f.end, ...(c.owner ? {} : { userId: c.viewer }) });
+      if (misses.searches) s.metrics.push(metric(c, "knowledge:searches", "回答类检索", misses.searches, []), metric(c, "knowledge:unopened", "检索后什么都没打开", misses.unopened, []), metric(c, "knowledge:unopenedRate", "检索后什么都没打开的占比", misses.unopenedRate === null ? null : round(misses.unopenedRate * 100), [], "%"), metric(c, "knowledge:unopenedRuns", "整轮什么都没打开", misses.unopenedRuns, []));
+    }
+  }
+  const replays = replayRows(c).filter(r => r.skill);
+  for (const name of new Set(replays.map(r => r.skill!))) for (const [v, label] of [["all", "尝试"], ["win", "胜"], ["tie", "平"], ["loss", "负"]]) {
+    const rs = replays.filter(r => r.skill === name && (v === "all" || r.verdict === v));
+    s.metrics.push(metric(c, `knowledge:skill:${name}:${v}`, `技能 ${name} · ${label}`, rs.length, replayRefs(rs), undefined, undefined, { table: "复盘里试用的技能", row: name, col: label }));
+  }
+  const ms = s.metrics.filter(m => m.key.startsWith("knowledge:recall:"));
+  if (ms.length) s.charts.push({ title: "记忆被召回是为了什么", kind: "hbar", labels: ms.map(m => m.label), series: [{ name: "召回", values: ms.map(m => m.value!) }], points: ms });
+  if (!s.metrics.length) s.empty = "还没有可归属的知识使用记录；阅读 Wiki、召回记忆或尝试技能后会填入。";
+  s.notes.push("技能只数夜间复盘里试用的次数和胜负，不是全部调用。检索后什么都没打开是待核查线索，不能直接当作检索失败。");
+  return s;
+}
+/**
+ * What the sweep and settled items nominated to keep, and what came of it (wiki/distill.ts): written as a
+ * page, an experience, a skill or a data definition, merged into what was there, turned down, left for the owner;
+ * earlier writes sent back after a correction and whether the review changed them; how often what was
+ * written was used afterwards; how far the backfill of earlier tasks got.
+ */
+export function distillSection(c: Ctx): Section {
+  const s = section("distill");
+  const specific = runFiltered(c.f);
+  if (!c.owner || specific) { s.empty = "提名不按人、场景、模型记，这些筛选下不显示。"; return s; }
+  const scope = accessibleSpaces(c.app, c.viewer);
+  const spaces = c.f.space ? [c.f.space] : scope;
+  const st = distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
+  const STATUS = { pending: "待写", written: "已写", merged: "并进已有", rejected: "否了", owner: "要主人看" } as Record<string, string>;
+  const ref = (n: (typeof st.rows)[number]) => {
+    const out = json<string[]>(n.result, [])[0] ?? "";
+    const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : out.startsWith("skill:") ? `#/agents?tab=skills&name=${encodeURIComponent(out.slice(6))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
+    return { id: n.id, at: n.created_at, label: `${KIND_LABELS[n.kind] ?? n.kind} · ${STATUS[n.status] ?? n.status} · ${truncate(n.conclusion, 60)}`, link };
+  };
+  if (st.rows.length) {
+    s.metrics.push(metric(c, "distill:nominated", "提名", st.rows.length, st.rows.map(ref)));
+    for (const [kind, label] of [["case", "写成案例"], ["knowledge", "写成知识页"], ["experience", "写成经验"], ["data", "写成口径条目"], ["method", "写成查法技能"]] as const) {
+      const xs = st.rows.filter((n) => n.kind === kind && n.status === "written");
+      s.metrics.push(metric(c, `distill:written:${kind}`, label, xs.length, xs.map(ref), undefined, undefined, { table: "提名的结果", row: KIND_LABELS[kind], col: "已写" }));
+    }
+    for (const [status, label] of [["merged", "并进已有"], ["rejected", "否了"], ["owner", "要主人看"], ["pending", "待写"]] as const) {
+      const xs = st.rows.filter((n) => n.status === status);
+      s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref)));
+    }
+    const used = st.used.filter((u) => u.uses > 0);
+    s.metrics.push(metric(c, "distill:used", "写成后被用上的", used.length, used.map((u) => ({ ...ref(u.n), value: u.uses })), undefined, "页面按之后被读的次数，记忆按之后被召回并用上的次数，口径条目按之后被回答或页面引用的次数；明细的值是次数。技能暂无使用次数。"));
+    s.metrics.push(metric(c, "distill:uses", "写成后被用的次数", st.used.reduce((n, u) => n + u.uses, 0), st.used.map((u) => ({ ...ref(u.n), value: u.uses }))));
+    const pts = s.metrics.filter((m) => m.key.startsWith("distill:written:") || ["distill:merged", "distill:rejected", "distill:owner", "distill:pending"].includes(m.key));
+    s.charts.push({ title: "提名最后成了什么", kind: "hbar", labels: pts.map((m) => m.label), series: [{ name: "提名", values: pts.map((m) => m.value!) }], points: pts });
+  }
+  if (st.rechecks.length) {
+    const rr = (xs: typeof st.rechecks) => xs.map((x) => ({ id: x.target, at: x.at, label: `${x.target.startsWith("mem:") ? "记忆" : "页面"} · ${x.pending ? "复核中" : x.changed ? "改了" : "没改"}`, link: x.target.startsWith("mem:") ? "#/memory" : `#/wiki/${x.target.slice(5).split("/").map(encodeURIComponent).join("/")}` }));
+    s.metrics.push(metric(c, "distill:rechecks", "被纠正后送回复核的旧结论", st.rechecks.length, rr(st.rechecks)), metric(c, "distill:changed", "复核后改了的", st.rechecks.filter((x) => x.changed).length, rr(st.rechecks.filter((x) => x.changed)), undefined, "记忆被改写或撤回，页面经核对的重写已保存。"));
+  }
+  if (st.backfill.started && st.backfill.all) s.metrics.push(metric(c, "distill:backfill", "以前回扫过的件看过的占比", ratio(st.backfill.done, st.backfill.all), [], "%", `共 ${st.backfill.all} 件，看过 ${st.backfill.done} 件；回扫没有新回答要扫时，每天在回扫的时段里补看几批，最新的先。不受期间限制。`));
+  if (!s.metrics.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";
+  s.notes.push("按提名的时间计；结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
+  return s;
+}
+export function costSection(c: Ctx): Section {
+  const s = section("cost");
+  const rs = usageRuns(c);
+  if (!rs.length) return { ...s, empty: "这段时间还没有记录。" };
+  // Keys keep the recorded backend and model; what a person reads is their names (counting.ts Names).
+  const dimensions = [["backend", "后端", (r: RunRow) => aiOf(r).profile ?? UNKNOWN, c.names.backend], ["model", "模型", (r: RunRow) => aiOf(r).model ?? UNKNOWN, c.names.model], ["scene", "场景", sceneOf, (k: string) => k]] as const;
+  for (const [key, label, by, name] of dimensions) {
+    grouped(c, s, `cost:${key}`, label, rs, by, undefined, k => k === UNKNOWN ? k : name(k));
+    for (const group of new Set(rs.map(by))) {
+      const rows = rs.filter(r => by(r) === group && r.started_at && r.finished_at && Date.parse(r.finished_at) >= Date.parse(r.started_at));
+      const shown = group === UNKNOWN ? group : name(group);
+      if (rows.length) s.metrics.push(metric(c, `cost:${key}:hours:${group}`, `${label} ${shown} · 总运行时长`, round(rows.reduce((n, r) => n + (Date.parse(r.finished_at!) - Date.parse(r.started_at!)) / 3600_000, 0)), refs(rows), "小时", undefined, { table: label, row: shown, col: "时长" }));
+    }
+  }
+  s.notes.push("每件事只记了第一次成功调用用的后端和模型，没记下的单独一组。时长不含排队；没有起止时间的只算次数。");
+  return s;
+}
