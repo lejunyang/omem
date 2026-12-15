@@ -6,7 +6,7 @@ import { addMessage } from "../../../src/kernel/agent/session/threads.ts";
 import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { prefilterBatch } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { watchChannel } from "../../../src/loops/intake/channel-points.ts";
+import { watchChannel, type WatchChannel } from "../../../src/loops/intake/channel-points.ts";
 import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { queueTriage, runListenTriage, setListenTriageForTests } from "../../../src/loops/intake/listen-triage.ts";
 import { testApp } from "../../helpers.ts";
@@ -27,7 +27,7 @@ it("uses the current prefilter default in joint triage and batch screening for e
   setKey(app.home, "d", "key-1");
   setDecisionFetchForTests(async () => new Response(JSON.stringify({ answers: [{ type: "predicate", name: "q", probability: 0.1 }] })));
   setListenTriageForTests(({ contexts }) => contexts.map(c => ({ context: c.id, handle: false, reason: "不用看" })));
-  const readDefault = vi.spyOn(watchChannel("lark")!, "defaultPrefilter");
+  const readDefault = vi.spyOn(watchChannel("lark") as Required<Pick<WatchChannel, "defaultPrefilter">>, "defaultPrefilter");
 
   const check = async (messageId: string, defaultOn: boolean, disabled = false) => {
     readDefault.mockClear();
