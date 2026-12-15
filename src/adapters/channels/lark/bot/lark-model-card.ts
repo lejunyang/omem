@@ -6,7 +6,7 @@ import { releaseThreadSession } from "../../../../kernel/agent/session/sessions.
 import { resolveModelOption } from "../../../../kernel/agent/backends/models.ts";
 import { buildCard, type CardSpec } from "../messages/lark-send.ts";
 import { effortsFor, type ProbeInfo } from "../../../../loops/improve/probe.ts";
-import { aiLine, modelLabel } from "../../../../kernel/agent/ai/model-names.ts";
+import { aiLine, backendLabel, modelLabel } from "../../../../kernel/agent/ai/model-names.ts";
 
 /**
  * The /model card: pick backend, model and effort for this Feishu chat/topic
@@ -43,7 +43,7 @@ export function modelCard(app: App, threadId: string): Record<string, unknown> {
   const effort = t.settings.effort ?? profile?.effort ?? "";
   const blocks: CardSpec["blocks"] = [
     {
-      markdown: `**当前会话模型**\n后端 **${profile?.name ?? profileId ?? "未配置"}**${model ? ` · 模型 **${modelLabel(model, profileId)}**` : ""} · 强度 **${effort || "默认"}**\n设置只对这个群/话题生效，不影响其他会话。`,
+      markdown: `**当前会话模型**\n后端 **${backendLabel(profileId) || "未配置"}**${model ? ` · 模型 **${modelLabel(model, profileId)}**` : ""} · 强度 **${effort || "默认"}**\n设置只对这个群/话题生效，不影响其他会话。`,
     },
     {
       form: {

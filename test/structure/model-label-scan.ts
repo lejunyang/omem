@@ -5,10 +5,15 @@
  * helper (`modelLabel` on the web, `modelLabel` / `modelDisplayName` on the server): a model passed to
  * any function is left to that function. A model used as a
  * condition (`x.model ? … : …`, `x.model && …`, `=== x.model`) or as an object key is not shown.
+ *
+ * Shown with a model on the same line, a backend's ID (`x.profile`, `profileId`, `x.profile_id`,
+ * `x.agent_profile`, `x.backend`, `x.agent`, `profile.id`) goes through its helper too (`aiLine` / `backendLabel`), so the line
+ * says how the backend runs (“Codex (CLI)”), not `codex-cli`.
  */
 export type Hit = { line: number; text: string };
 
 const TOKEN = /(?<![\w$.])(?:[\w$]+(?:\]|\))?(?:\?\.|!?\.))*model(?![\w$])/g;
+const BACKEND = /(?<![\w$.])(?:[\w$]+(?:\]|\))?(?:\?\.|!?\.))*(?:profile|profileId|profile_id|agentProfile|agent_profile|backend|agent)(?:\??\.id)?(?![\w$])/g;
 
 /** `{{ … }}` bodies, `${ … }` bodies (balanced), and the parts of `[ … ].join(` / `[ … ].filter(Boolean).join(`. */
 function contexts(code: string): [number, number][] {
@@ -102,6 +107,11 @@ function withoutStrings(code: string) {
   return code.replace(/(<script[^>]*>)([\s\S]*?)(<\/script>)/g, (_, open: string, body: string, close: string) => open + blankStrings(body) + close);
 }
 
+const ONE_MODEL = new RegExp(TOKEN.source);
+function withModel(code: string, at: number) {
+  return ONE_MODEL.test(code.slice(code.lastIndexOf("\n", at - 1) + 1, code.indexOf("\n", at) < 0 ? code.length : code.indexOf("\n", at)));
+}
+
 export function scanModelIds(source: string): Hit[] {
   const code = withoutStrings(stripComments(source));
   const lines = source.split("\n");
@@ -109,17 +119,19 @@ export function scanModelIds(source: string): Hit[] {
   const hits: Hit[] = [];
   for (const [from, to] of contexts(code)) {
     const part = code.slice(from, to);
-    for (const m of part.matchAll(TOKEN)) {
+    // A backend counts when a model is on its line: a template literal's `${…}` parts are one line's text together.
+    const tokens = [...part.matchAll(TOKEN), ...[...part.matchAll(BACKEND)].filter((m) => withModel(code, from + m.index!))];
+    for (const m of tokens) {
       const at = from + m.index!;
       if (seen.has(at)) continue;
       const after = code.slice(at + m[0].length, at + m[0].length + 12);
       const before = code.slice(Math.max(0, at - 12), at);
       // A key, a call, a property of the model, a condition or a comparison: not the shown text.
-      if (/^\s*(?::(?!:)|\(|\.|=(?!=)|===|!==|==|!=|&&|\?(?![?.]))/.test(after)) continue;
+      if (/^\s*(?::(?!:)|\(|\??\.|=(?!=)|===|!==|==|!=|&&|\?(?![?.]))/.test(after)) continue;
       if (/(?:!|===|!==|==|!=|typeof\s)\s*$/.test(before)) continue;
       if (orCondition(code, at + m[0].length, to)) continue;
-      // Inside a string ("model"), not a field.
-      if (m[0] === "model" && /["'`]$/.test(before) && /^["'`]/.test(after)) continue;
+      // A bare word inside a string ("model", "profile"), not a field.
+      if (/^[\w$]+$/.test(m[0]) && /["'`]$/.test(before) && /^["'`]/.test(after)) continue;
       // An argument: the helper names it, any other function decides what it shows (a lookup, a wrapper).
       if (callee(code, from, at)) continue;
       seen.add(at);

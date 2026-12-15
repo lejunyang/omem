@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import { del, get, patch } from "../../../api";
 import { confirmDialog } from "../../../lib/dialog";
 import { HEALTH, HOW, STANDING, origin, took, type CaseDetail } from "../lib/evals";
-import { modelLabel } from "../../agent/lib/model-names";
+import { aiLine } from "../../agent/lib/model-names";
 import { fmtTime, toast } from "../../../store";
 import Markdown from "../../../ui/Markdown.vue";
 import SideSheet from "../../../ui/SideSheet.vue";
@@ -169,7 +169,7 @@ watch(() => props.id, () => (openAnswers.value = new Set()));
           </div>
           <p class="turn-q">{{ t.question }}</p>
           <div class="turn-a">
-            <span class="muted small">原回答<template v-if="t.original.ai?.profile"> · {{ [t.original.ai.profile, modelLabel(t.original.ai.model)].filter(Boolean).join(" · ") }}</template></span>
+            <span class="muted small">原回答<template v-if="t.original.ai?.profile"> · {{ aiLine({ profile: t.original.ai.profile, model: t.original.ai.model }) }}</template></span>
             <div v-if="t.original.answer.length > LONG && !openAnswers.has(i)" class="clip">
               <Markdown :source="t.original.answer" :space="detail.case.spaceId" compact />
             </div>
@@ -182,7 +182,7 @@ watch(() => props.id, () => (openAnswers.value = new Set()));
       </section>
 
       <section v-else>
-        <button type="button" class="fold" :aria-expanded="answerOpen" @click="answerOpen = !answerOpen">原来的回答<template v-if="detail.case.original.ai?.profile"> · {{ [detail.case.original.ai.profile, modelLabel(detail.case.original.ai.model)].filter(Boolean).join(" · ") }}</template><span class="muted small">{{ answerOpen ? "收起" : "展开" }}</span></button>
+        <button type="button" class="fold" :aria-expanded="answerOpen" @click="answerOpen = !answerOpen">原来的回答<template v-if="detail.case.original.ai?.profile"> · {{ aiLine({ profile: detail.case.original.ai.profile, model: detail.case.original.ai.model }) }}</template><span class="muted small">{{ answerOpen ? "收起" : "展开" }}</span></button>
         <template v-if="answerOpen">
           <Markdown :source="detail.case.original.answer || '（没有回答）'" :space="detail.case.spaceId" compact />
           <p v-if="detail.case.original.said" class="muted small">本人随后说：{{ detail.case.original.said }}</p>

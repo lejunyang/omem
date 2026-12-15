@@ -47,21 +47,31 @@ const files = (root: string): string[] =>
 const posix = (p: string) => relative(".", p).split(sep).join("/");
 
 describe("models shown by name (model-label-scan.ts)", () => {
-  it("finds a raw model put into shown text, and leaves the helper, conditions, keys and marked lines alone", () => {
+  it("finds a raw model, or a raw backend beside a model, put into shown text, and leaves the helper, conditions, keys and marked lines alone", () => {
     const red = [
       `<span class="muted">{{ run.ai.model }}</span>`,
-      `<p>默认 AI · {{ [form.agent, form.model, form.effort].filter(Boolean).join(" · ") }}</p>`,
-      `const who = (a) => [a.profile, a.model, a.effort].filter(Boolean).join(" · ");`,
       "emit({ type: \"status\", text: `改用 ${p.id}${p.model ? ` · ${p.model}` : \"\"}` });",
       `const opts = models.map((m) => ({ value: m.model, label: m.model }));`,
       `<span class="mono" :title="r.model">名字</span>`,
       "const line = `本会话：${thread.settings.model ?? \"默认模型\"}`;",
       `return [model, place].filter(Boolean).join(" · ");`,
       `<td>{{ c.live[0].model }}</td>`,
-      // The long tasks' follow-up AI as it was (src/loops/supervise/long-tasks.ts followAiLabel).
-      `export function followAiLabel(ai: SupervisorAi) {\n  return [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");\n}`,
+      // A backend's ID beside its model by name: “codex-cli · GPT 6.2 Sol” says nothing of ACP or CLI.
+      `const aiText = (c) => [c.ai.profile, modelLabel(c.ai.model), c.ai.effort].filter(Boolean).join(" · ");`,
+      `<p>默认 AI · {{ [roleAi.agent || "跟随全局", modelLabel(roleAi.model)].filter(Boolean).join(" · ") }}</p>`,
+      "const t = `当前后端：${profile.id} · ${modelDisplayName(thread.settings.model) || \"默认模型\"}`;",
     ];
     for (const code of red) expect(scanModelIds(code), code).toHaveLength(1);
+    // The backend's ID and the model's both raw: each is a finding.
+    const both: [string, number][] = [
+      [`<p>默认 AI · {{ [form.agent, form.model, form.effort].filter(Boolean).join(" · ") }}</p>`, 1],
+      [`const who = (a) => [a.profile, a.model, a.effort].filter(Boolean).join(" · ");`, 1],
+      // The long tasks' follow-up AI as it was (src/loops/supervise/long-tasks.ts followAiLabel).
+      [`export function followAiLabel(ai: SupervisorAi) {\n  return [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");\n}`, 2],
+      [`<div>正式运行 · {{ c.run.profile_id ?? "默认" }}{{ c.live[0]?.model ? \` · \${modelLabel(c.live[0].model)}\` : "" }}</div>`, 1],
+    ];
+    for (const [code, line] of both.slice(0, 3)) expect(scanModelIds(code).map((h) => h.line), code).toEqual([line, line]);
+    expect(scanModelIds(both[3][0]).map((h) => h.line)).toEqual([1]);
 
     const green = [
       `<span class="muted">{{ modelLabel(run.ai.model, run.ai.profile) }}</span>`,
@@ -74,6 +84,13 @@ describe("models shown by name (model-label-scan.ts)", () => {
       "const s = `${thread.settings.model || thread.settings.effort ? \"（仅本会话）\" : \"\"}`;",
       `const opts = models.map((m) => ({ value: m.model, label: modelLabel(m.model) }));`,
       `export function followAiLabel(ai: SupervisorAi) {\n  return aiLine(ai);\n}`,
+      `const aiText = (c) => (c.ai ? aiLine(c.ai) : "没有可用的后端");`,
+      `const s = c.ai.agent ? aiLine({ profile: c.ai.agent, model: c.ai.model, effort: c.ai.effort }) : "";`,
+      "const t = `当前后端：${backendLabel(profile.id)} · ${modelDisplayName(thread.settings.model) || \"默认模型\"}`;",
+      // A backend shown on its own line, with no model beside it, is not this guard's (see below).
+      "const t = `后端：${profileId}`;",
+      // A backend's ID as a value or a key next to a model is not shown.
+      `const opts = models.map((m) => ({ value: \`\${m.profile} · \${m.model}\`, label: aiLine(m) })); // model-id-ok: 筛选值`,
     ];
     for (const code of green) expect(scanModelIds(code), code).toEqual([]);
   });

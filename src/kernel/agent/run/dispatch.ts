@@ -23,7 +23,7 @@ import { cloudTurn } from "../backends/cloud-tools.ts";
 import { relayFailure } from "../ai/ai-relay.ts";
 import { contextToolNames, mcpTools, toolContextForToken, revokeToolToken } from "../../../agents/tools.ts";
 import { getRun, setRunOutput } from "./runs.ts";
-import { modelLabel } from "../ai/model-names.ts";
+import { backendLabel, modelLabel } from "../ai/model-names.ts";
 
 export type CloudTurn = { profileId: string; model?: string; effort?: string; sessionId: string; queryId: string; replyId?: string; deadline?: number; done?: boolean };
 export function pendingCloudTurn(app: App, runId: string, slot: string): CloudTurn | undefined {
@@ -73,7 +73,7 @@ export function doubaoToolNames(app: App, req: Pick<AgentRequest, "mcp">) {
 async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void): Promise<AgentResult> {
   const excluded = req.codeReview ? app.config.review.excludedModels : undefined;
   if (excluded?.length) {
-    if (!reviewProfileAllowed(profile, excluded)) throw new Error(`编码评审的模型限制不允许使用 ${profile.id} · ${modelLabel(profile.model, profile.id) || "默认模型"}`);
+    if (!reviewProfileAllowed(profile, excluded)) throw new Error(`编码评审的模型限制不允许使用 ${backendLabel(profile.id)} · ${modelLabel(profile.model, profile.id) || "默认模型"}`);
     req = { ...req, strictSelection: { ...req.strictSelection, model: true, excludedModels: excluded } };
   }
   if (profile.transport === "acp") return runAcp(profile, { ...req, app, cleanup: await sessionCleanup(app, profile, req, emit) }, emit);
