@@ -12,6 +12,7 @@ import { isBuiltinRole } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { findAgentSpec, listAgentSpecs } from "../../../kernel/agent/prompt/specs.ts";
 import { independence, type AI, type Independence } from "../../../kernel/agent/backends/families.ts";
 import { modules, onModuleSync } from "../../../kernel/modules/sync.ts";
+import { backendLabel, modelLabel } from "../../../kernel/agent/ai/model-names.ts";
 
 /**
  * Code review after a delegation (docs/v2/loops/coding/review.md): review-lead picks which review checks
@@ -384,7 +385,8 @@ export function reviewsOf(app: App, codeRunIds: string[]) {
   const reviews = all<ReviewRow>(app.db, `select * from reviews where code_run_id in (${marks}) order by round, created_at`, ...codeRunIds);
   // task_seq: the task a finding is on (T5) in a task-driven delegation.
   const findings = reviews.length ? all<FindingRow & { task_seq: number | null }>(app.db, `select f.*, t.seq as task_seq from review_findings f left join code_tasks t on t.id = f.task_id where f.review_id in (${reviews.map(() => "?").join(",")}) order by f.id`, ...reviews.map((r) => r.id)) : [];
-  return reviews.map((r) => ({ ...r, change_points: r.change_points ? (JSON.parse(r.change_points) as ChangePoint[]) : [], findings: findings.filter((f) => f.review_id === r.id).map((f) => ({ ...f, evidence: JSON.parse(f.evidence) as string[] })) }));
+  // The model and backend each review ran on, by name (kernel/agent/ai/model-names.ts).
+  return reviews.map((r) => ({ ...r, ...(r.model ? { modelLabel: modelLabel(r.model, r.profile_id) } : {}), ...(r.profile_id ? { backendLabel: backendLabel(r.profile_id) } : {}), change_points: r.change_points ? (JSON.parse(r.change_points) as ChangePoint[]) : [], findings: findings.filter((f) => f.review_id === r.id).map((f) => ({ ...f, evidence: JSON.parse(f.evidence) as string[] })) }));
 }
 
 // ---- review-lead: rulings and when to stop -------------------------------------------------------

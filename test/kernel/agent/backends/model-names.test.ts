@@ -5,6 +5,9 @@ import { modelDisplayName } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { backendLabel, modelLabel, modelNameTable, modelOption, withModelLabel } from "../../../../src/kernel/agent/ai/model-names.ts";
 import { allProfiles } from "../../../../src/core/config.ts";
 import { saveProbe } from "../../../../src/loops/improve/probe.ts";
+import { run } from "../../../../src/core/db.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { startServer } from "../../../../src/app/http/server.ts";
 import { openHome, testApp } from "../../../helpers.ts";
 
 const names = { "71110001": "GPT 6.2 Sol" };
@@ -44,5 +47,28 @@ describe("model names, one place", () => {
     // A recorded `ai` gets both names; a run pulled with a name this device does not know keeps it.
     expect(withModelLabel({ profile: "codex", model: "71110001" })).toMatchObject({ modelLabel: "GPT 6.2 Sol", backendLabel: viaA.backendLabel });
     expect(withModelLabel({ profile: "codex", model: "71119999", modelName: "GPT 7" })).toMatchObject({ modelLabel: "GPT 7" });
+  });
+
+  it("gives pages the whole table, and runs carry their model's and backend's names", async () => {
+    const app = testApp();
+    saveProbe(app, "doubao", { at: "", agent: "豆包 OpenAPI", models: Object.keys(names), efforts: [], modelNames: names });
+    mkdirSync(join(app.home, "cache"), { recursive: true });
+    writeFileSync(join(app.home, "cache", "ai-models.json"), JSON.stringify({ ark: { at: Date.now(), models: ["glm-5"], endpoints: { "ep-20261201-abc": "glm-5" } } }));
+    const viaA = createRun(app, { userId: "owner", kind: "ask", title: "经 Codex ACP" });
+    const viaB = createRun(app, { userId: "owner", kind: "ask", title: "经 Codex 命令行" });
+    run(app.db, "update runs set ai=?, profile_id='codex' where id=?", JSON.stringify({ profile: "codex", model: "71110001" }), viaA.id);
+    run(app.db, "update runs set ai=?, profile_id='codex-cli' where id=?", JSON.stringify({ profile: "codex-cli", model: "71110001" }), viaB.id);
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const table = (await server.inject({ url: "/api/ai/model-names" })).json();
+      expect(table.names).toMatchObject({ "71110001": "GPT 6.2 Sol", "ep-20261201-abc": "glm-5" });
+      expect(table.backends.codex).toBe(backendLabel("codex"));
+      const one = (await server.inject({ url: `/api/runs/${viaA.id}` })).json();
+      expect((one.run ?? one).ai).toMatchObject({ model: "71110001", modelLabel: "GPT 6.2 Sol", backendLabel: backendLabel("codex") });
+      const ais = (await server.inject({ url: "/api/runs/ais" })).json().backends as { profile: string; label: string; models: { value: string; label: string }[] }[];
+      const values = ais.flatMap((b) => b.models.map((m) => m.value));
+      expect(values).toEqual(expect.arrayContaining(["codex · 71110001", "codex-cli · 71110001"]));
+      expect(ais.find((b) => b.profile === "codex-cli")).toMatchObject({ label: backendLabel("codex-cli"), models: [{ label: "GPT 6.2 Sol" }] });
+    } finally { await server.close(); }
   });
 });

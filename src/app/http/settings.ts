@@ -25,6 +25,7 @@ import { OWNER } from "../../core/users.ts";
 import { rerankStatus } from "../../context/search/rerank.ts";
 import { modelSource } from "../../context/search/local-models.ts";
 import { CATEGORY_KINDS, categoryStatus, decisionStatus, decisionStatuses, findAnthropicUrl, inheritedKeyVars, keyHint, keyOf, MODEL_CACHE_MS, type ModelField, modelChoices, readKeys, noteModelAccess, readModelCache, refreshModels, setKey, testProvider, tryBackendModel } from "../../kernel/agent/ai/ai-keys.ts";
+import { backendNameTable, modelNameTable } from "../../kernel/agent/ai/model-names.ts";
 import { q, authOf, who } from "../../kernel/http/request.ts";
 
 export async function registerSettingsRoutes(server: FastifyInstance, app: App) {
@@ -196,10 +197,8 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     await freshModels();
     return aiView();
   });
-  // Endpoint IDs (`ep-…`) → the model each answered as when checked: for showing a model anywhere.
-  server.get("/api/ai/model-names", async () => ({
-    names: Object.assign({}, ...Object.values(readModelCache(app.home)).map((e) => e.endpoints ?? {})) as Record<string, string>,
-  }));
+  // Every model ID with a name (endpoints, probed names) and every backend's name: the pages' one table for showing them (kernel/agent/ai/model-names.ts).
+  server.get("/api/ai/model-names", async () => ({ names: modelNameTable(), backends: backendNameTable() }));
   server.get("/api/ai/policy", async req => ({
     classes: Object.fromEntries(classIds.map(id => [id, { ...runClasses[id], order: app.config.agents.policy.classes[id]?.order ?? (id === "coding" || id === "review" ? "fixed" : "choose") }])), groups: app.config.agents.groups, policy: app.config.agents.policy, usage: policyUsage(app), backends: policyBackends(app, who(req)),
   }));
