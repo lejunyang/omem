@@ -9,11 +9,15 @@ updated: 2026-12-16
 
 以前各后端只报上下文占了多少（`usage` 事件的 `used` / `size`），没有一次运行写过输入输出。现在拿得到数的后端每轮结束时报一次，运行事件里按运行累计。
 
-- **ACP**：`session/prompt` 回应里的 `usage`。本机实测 claude-agent-acp、codex-acp、TraeX、Antigravity 都是这一轮自己的数；前三家以外，TraeX 的 `inputTokens` 已含缓存，按 `totalTokens` 判断后统一成“输入含缓存读写、`cached` 是其中读缓存的部分”。
+- **ACP**：`session/prompt` 回应里的 `usage`。ACP 草案把它写成整个会话的累计，各家实际不一样，所以后端目录里每家写明 `promptUsage`：
+  - `turn`：每次回应是这一轮自己的数。本机在同一会话连问三句，claude-agent-acp、codex-acp、TraeX、Antigravity 都是这样；gemini-cli 没法登录，看的源码。
+  - `session`：会话开始以来的累计，记的是和上一次回应的差。续上的会话（恢复的、从宿主接回的）第一轮没有可减的，不写；计数倒退的那轮也不写。
+  - 没写的后端（Copilot、Qwen、Cursor、OpenCode 等，本机没装或没登录）不写 token 数，数据页算“没报”。
+  - 各家 `inputTokens` 含不含缓存不一样（TraeX 已含），按 `totalTokens` 判断后统一成“输入含缓存读写、`cached` 是其中读缓存的部分”。
 - **命令行**：`codex exec --json` 的 `turn.completed.usage`、`claude -p` 的 `result.usage`。
 - **没报的不写**：豆包命令行、豆包 OpenAPI 没给 token 数；宿主自己直连模型（决策模型、看图、检索）不挂在运行上。数据页把它们列为“没报”。
 - **累计**：后端发 `tokens` 事件（这一轮的数），记录时加上这次运行上一条累计，写成一条只带 `input` / `output` / `cached` 的 `usage`。复用会话的下一次运行只算自己那一轮。读上下文占用的地方（工作板、对端派单状态、遥测）只取带 `used` 的那条。
-- **位置**：`src/kernel/agent/runs/run-tokens.ts`、`acp/updates.ts` 的 `promptTokens`、`backends/cli.ts` 的 `cliTokens`；测试 `test/kernel/agent/runs/run-tokens.test.ts`、`test/kernel/agent/acp/acp-tokens.test.ts`。
+- **位置**：`src/kernel/agent/runs/run-tokens.ts`、`acp/updates.ts` 的 `promptTokens` 和 `promptUsageReader`、`backends/catalog.ts` 的 `promptUsage`、`backends/cli.ts` 的 `cliTokens`；测试 `test/kernel/agent/runs/run-tokens.test.ts`、`test/kernel/agent/acp/acp-tokens.test.ts`。
 
 ## 2026-12-16　记忆模块的定时复核和夜间整理还会等够一批吗？
 
