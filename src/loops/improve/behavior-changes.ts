@@ -653,11 +653,11 @@ export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | 
   const askId = merge && prior ? prior.id : createAsk(app, { runId: null, conversationId: null, userId, question: title, options: [{ label: UNDO, style: "default" }], allowText: false, context }).id;
   // A proposal that waited for the owner gives way to the version they asked for here.
   if (follows) closeRevised(app, follows);
-  // The web list opens in-app addresses; the Feishu card needs the full web address, or no link.
+  // The web list opens in-app addresses; the shared ask body needs an absolute web address.
   const body = changeText(change, notes, `#/ui/${askId}`);
   const web = uiLink(app, askId);
-  const card = changeText(change, notes, /^https?:/.test(web) ? web : null);
-  const question = `${title}\n\n${card}`, ui = JSON.stringify({ head: { title }, body: card });
+  const comparison = changeText(change, notes, /^https?:/.test(web) ? web : null);
+  const question = `${title}\n\n${comparison}`, ui = JSON.stringify({ head: { title }, body: comparison });
   if (merge && prior && notice) {
     run(app.db, "update asks set context=?, ui=? where id=?", JSON.stringify({ ...context, notificationId: notice.id }), ui, askId);
     // Read while it waited for its time of day: it says more now, so it still goes out then.

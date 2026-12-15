@@ -14,7 +14,9 @@ import { playbookOf } from "../../../src/loops/intake/listen-cases.ts";
 import { addNotificationSink, listNotifications, releaseLater } from "../../../src/kernel/asks/notify.ts";
 import { larkNotificationOutlet } from "../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
-import { registerLarkAsks } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { askCard, registerLarkAsks } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { findRule, saveRule } from "../../../src/loops/rules/store.ts";
 import { behaviorChangeView, ownerPresent, ownerSaid, recentChanges, settleOldChanges, skillMarks } from "../../../src/loops/improve/behavior-changes.ts";
@@ -31,6 +33,7 @@ describe("Agent behavior changes", () => {
   let app: ReturnType<typeof testApp>;
   beforeEach(() => { app = testApp(); app.config.notify.laterTimes = ["18:00"]; }, 45_000);
   afterEach(() => app.db.close());
+  afterEach(() => new Promise<void>(resolve => setImmediate(resolve)));
   const notices = () => listNotifications(app, "owner").filter((n) => n.askId && getAsk(app, n.askId).handler === "behavior-change");
   const pending = () => notices().filter((n) => getAsk(app, n.askId!).status === "pending");
   const ctxFor = (input: Record<string, unknown> = {}, kind: Parameters<typeof createRun>[1]["kind"] = "ask"): ToolContext => ({ userId: "owner", app, runId: createRun(app, { userId: "owner", kind, title: "测试这轮的处理", input, spaceId: "personal" }).id, actor: "agent", spaceId: "personal", spaces: null, tools: null });
@@ -197,6 +200,7 @@ describe("Agent behavior changes", () => {
 
   it("names where a long text changed without counting paragraphs, links the full comparison, and serves it only to the owner", async () => {
     app.config.webUrl = "https://omem.example.test";
+    Object.assign(app.config.lark, { appId: "cli_test", webApp: true });
     const section = (i: number, word: string) => `## 第 ${i} 节\n\n${Array.from({ length: 6 }, (_, k) => `- **要点 ${i}.${k}**：${word}这一条的说明写得足够长，看得出是同一段话被改写了`).join("\n\n")}`;
     const doc = (word: string) => Array.from({ length: 9 }, (_, i) => section(i + 1, word)).join("\n\n");
     saveSkill(app, { name: "long-notes", description: "做法", body: `${doc("原先")}\n\ntoken: sk-old-secret`, files: {} }, "user");
@@ -223,6 +227,7 @@ describe("Agent behavior changes", () => {
       const get = (who: keyof typeof tokens, url = `/api/ui/${n.askId}`) => server.inject({ url, headers: { authorization: `Bearer ${tokens[who]}` } });
       expect((await get("member")).statusCode).toBe(404);
       const page = (await get("owner")).json();
+      expect(page.type).toBe("ask");
       expect(page.change).toMatchObject({ title: n.title, reason: "按最近几次的结果重写", undo: 0, undoDays: 7, current: "#/agents?tab=skills&name=long-notes", target: { label: "技能", name: "long-notes" },
         notes: [{ effect: expect.stringContaining("改到的地方"), reason: "按最近几次的结果重写", source: "你和助手的对话" }] });
       const file = page.change.files.find((f: { name: string }) => f.name === "SKILL.md");
@@ -233,10 +238,54 @@ describe("Agent behavior changes", () => {
       expect(file.blocks.filter((b: { kind: string }) => b.kind === "same").length).toBeGreaterThan(0);
       expect(text).not.toMatch(/sk-(old|new)-secret/);
       expect(text).toContain("token: [已省略]");
+      run(app.db, "update asks set ui = ? where id = ?", JSON.stringify({ body: "卡面专用正文" }), n.askId);
+      expect((await get("owner")).json().change).toEqual(page.change);
       // The notification list says which option takes it back.
       const list = (await get("owner", "/api/notifications")).json().notifications;
       expect(list.find((x: { id: string }) => x.id === n.id).behaviorChange).toEqual({ askId: n.askId, undo: 0 });
     } finally { await server.close(); }
+  });
+
+  it("renders comparison links in pending cards and in both answered card layouts", async () => {
+    app.config.webUrl = "https://omem.example.test";
+    Object.assign(app.config.lark, { appId: "cli_test", webApp: true });
+    const unregister = registerChannel(app, larkChannelInstance(app, "main"));
+    try {
+      await tool(ctxFor(), "save_skill", { name: "project-a", description: "做法", body: "先核对。", attach: false });
+      const ask = getAsk(app, pending()[0].askId!);
+      const web = `https://omem.example.test/#/ui/${ask.id}`;
+      const otherLink = `[其它链接](${web})`;
+      const body = `${ask.ui!.body}\n\n${otherLink}`;
+      const pendingCard = { ...ask, question: body, ui: { ...ask.ui, body } };
+      const answered = { ...pendingCard, status: "answered" as const, answer: "保留" };
+      const untitled = { ...answered, ui: { body } };
+      const links = [pendingCard, answered, untitled].map(card => {
+        const rendered = JSON.stringify(askCard(app, card)).replaceAll(ask.id, "ask1");
+        expect(rendered.includes('"tag":"collapsible_panel"')).toBe(card.status === "answered" && !!card.ui.head);
+        expect(rendered).toContain(otherLink.replace(ask.id, "ask1"));
+        return rendered.match(/\[看完整对照\]\([^)]*\)/)?.[0];
+      });
+      expect(links).toMatchInlineSnapshot(`
+        [
+          "[看完整对照](https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fask1)",
+          "[看完整对照](https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fask1)",
+          "[看完整对照](https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fask1)",
+        ]
+      `);
+      // A saved comparison from an older version can point at an earlier app.
+      const oldLink = links[0]!.replace("ask1)", `${ask.id})`).replace("cli_test", "cli_previous");
+      const oldBody = body.replace(`[看完整对照](${web})`, oldLink);
+      for (const status of ["pending", "answered"] as const) {
+        const legacy = { ...pendingCard, status, question: oldBody, ui: { ...ask.ui, body: oldBody } };
+        expect(JSON.stringify(askCard(app, legacy))).toContain(oldLink);
+      }
+
+      app.config.webUrl = undefined;
+      await tool(ctxFor(), "save_skill", { name: "project-b", description: "做法", body: "写一条。", attach: false });
+      const relative = getAsk(app, pending().find(n => n.title.includes("project-b"))!.askId!);
+      expect(relative.ui!.body).not.toContain("看完整对照");
+      expect(JSON.stringify(askCard(app, relative))).not.toContain("看完整对照");
+    } finally { unregister(); }
   });
 
   it("says what a rule is now, names its steps, and leaves a long text to the comparison", async () => {
