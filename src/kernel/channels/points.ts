@@ -43,6 +43,12 @@ export type GuestPolicy = {
   takeAsk(app: App, senderId: string, messageId: string): boolean;
   answersGroupAsk(app: App, userId: string | null): boolean;
   ownerInChat?(app: App, chatId: string): Promise<boolean | null>;
+  fullAccess?(app: App): boolean;
+};
+
+export type CaptureRouting = {
+  channel: string;
+  defaultSpace(app: App, userId: string): string;
 };
 
 export type BatchScreen = {
@@ -88,6 +94,7 @@ declare module "../modules/extension-points.ts" {
     runFeedback: RunFeedback;
     citationPositions: CitationPositions;
     guestPolicy: GuestPolicy;
+    captureRouting?: CaptureRouting;
     guestIdentity?: GuestIdentity;
     knowledgeReads?: KnowledgeReads;
     threadContext?: ThreadContext;
@@ -100,6 +107,10 @@ declare module "../modules/extension-points.ts" {
 export const runFeedbackHandlers = (): RunFeedback[] => extensions("runFeedback");
 export const citationPositionHandlers = (): CitationPositions[] => extensions("citationPositions");
 export const guestPolicyHandlers = (): GuestPolicy[] => extensions("guestPolicy");
+export const guestPolicyOf = (channel: string): GuestPolicy | null =>
+  guestPolicyHandlers().find(handler => handler.channel === channel) ?? null;
+export const captureRoutingOf = (channel: string): CaptureRouting | null =>
+  extensions("captureRouting").find(handler => handler?.channel === channel) ?? null;
 export const batchScreenHandlers = () => extensions("batchScreens");
 export const runBubbleHandlers = () => extensions("runBubbles");
 export const guestIdentityOf = (channel: string) => extensions("guestIdentity").find(handler => handler?.channel === channel);

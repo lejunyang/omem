@@ -1,12 +1,15 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import * as acp from "../../../../src/kernel/agent/acp/acp.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { all, one } from "../../../../src/core/db.ts";
-import { createRun, getRun, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { cancelRun, createRun, getRun, updateQueuedRun, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { receive } from "../../../../src/kernel/agent/session/inbox.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
+import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { toolContextForToken } from "../../../../src/agents/tools.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
@@ -48,6 +51,35 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     server.close();
   });
   afterEach(() => setLarkCliForTests(null));
+
+  it.each([
+    { channel: "lark", disabled: false },
+    { channel: "lark:project", disabled: false },
+    { channel: "lark", disabled: true },
+    { channel: "lark:project", disabled: true },
+  ])("applies guest execution access when a queued $channel turn starts (module disabled: $disabled)", async ({ channel, disabled }) => {
+    const config = app.config.lark.guests;
+    app.config.lark.guests = { ...config, fullAccess: true };
+    const open = vi.spyOn(acp, "openAcp");
+    let runId: string | null = null;
+    try {
+      ({ runId } = await receive(app, { userId: "owner", channel, chatId: `oc_access_${disabled}`, isGroup: true,
+        text: "项目 A 的部署文档在哪", asker: "小王", askerId: "ou_guest", mergeMs: 60_000 }));
+      expect(runId).not.toBeNull();
+      expect(getRun(app, runId!).status).toBe("queued");
+      syncModules({ modules: { disabled: disabled ? ["lark"] : [] } });
+      expect(updateQueuedRun(app, runId!, { notBefore: new Date().toISOString() })).toBe(true);
+      const done = await waitForRun(app, runId!);
+      expect(done).toMatchObject({ status: "done", error: null });
+      const launch = open.mock.calls.find(([, opts]) => opts.host?.runId === runId)?.[1];
+      expect(launch?.fullAccess).toBe(!disabled);
+    } finally {
+      if (runId && getRun(app, runId).status === "queued") cancelRun(app, runId);
+      syncModules({});
+      app.config.lark.guests = config;
+      open.mockRestore();
+    }
+  });
 
   it("guests read the group's space, never a personal one, and nothing of the owner's", async () => {
     expect(guestSpaces(app, "personal")).toEqual([]);

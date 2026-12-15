@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../../../src/core/app.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { commandMountHandlers, loginTroubleHandlers } from "../../../src/kernel/agent/commands/channel-points.ts";
-import { citationPositionHandlers, guestPolicyHandlers, runFeedbackHandlers } from "../../../src/kernel/channels/points.ts";
+import { captureRoutingOf, citationPositionHandlers, guestPolicyHandlers, runFeedbackHandlers } from "../../../src/kernel/channels/points.ts";
 import { sourceImporters } from "../../../src/context/sources/importers.ts";
-import { registeredExtensions } from "../../../src/kernel/modules/extension-points.ts";
+import { extend, registeredExtensions } from "../../../src/kernel/modules/extension-points.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import * as cliPath from "../../../src/adapters/channels/lark/lark-cli-path.ts";
 import * as cli from "../../../src/adapters/channels/lark/lark-cli.ts";
@@ -23,6 +23,24 @@ const points = [
 
 describe("渠道扩展点的加载与开关", () => {
   afterEach(() => syncModules({ modules: { disabled: [] } }));
+
+  it("按渠道查找采集落点处理者，缺少处理者或所属模块关闭时返回 null", () => {
+    const app = testApp();
+    const channel = "capture-test";
+    const routing = { channel, defaultSpace: vi.fn((_app: App, userId: string) => `project-${userId}`) };
+    try {
+      expect(captureRoutingOf(channel)).toBeNull();
+      extend("lark", "captureRouting", routing);
+      expect(captureRoutingOf("other-capture")).toBeNull();
+      expect(captureRoutingOf(channel)).toBe(routing);
+      expect(captureRoutingOf(channel)?.defaultSpace(app, "member-a")).toBe("project-member-a");
+      expect(routing.defaultSpace).toHaveBeenCalledExactlyOnceWith(app, "member-a");
+      syncModules({ modules: { disabled: ["lark"] } });
+      expect(captureRoutingOf(channel)).toBeNull();
+      syncModules({});
+      expect(captureRoutingOf(channel)).toBe(routing);
+    } finally { app.db.close(); }
+  });
 
   it.each(points)("%s 在关闭时为空，重新打开后恢复同一个处理者", (point, handlers) => {
     // 从关闭的配置打开真实 App，加载模块代码但不启动服务或渠道客户端。
