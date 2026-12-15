@@ -7,7 +7,6 @@ import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRo
 import { profileDetail, canReadProfileDetails } from "../../context/profiles/profiles.ts";
 import { cachedProbe, cachedProbeViews, userProbe } from "../../loops/improve/probe.ts";
 import { applyProposal, attachSkills, rejectProposal } from "../../context/profiles/proposals/apply.ts";
-import { profileExists } from "../../context/profiles/proposals/store.ts";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -129,11 +128,6 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ add: z.array(z.string()).default([]), remove: z.array(z.string()).default([]) }), req.body);
     attachSkills(app, (req.params as { name: string }).name, b.add, b.remove, "user");
     return { ok: true };
-  });
-  server.post("/api/profiles/:name/review", async (req) => {
-    const name = (req.params as { name: string }).name;
-    if (!profileExists(app, name)) throw new HttpError(404, `没有 ${name}`);
-    return (await import("../../context/profiles/profile-jobs.ts")).scheduleProfileReview(app, name);
   });
   // 进化: everything that changed how omem works, from every source, in one list (agents/evolution.ts). The owner's.
   server.get("/api/evolution", async (req) => {

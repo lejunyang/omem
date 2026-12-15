@@ -1,5 +1,5 @@
-// R1 (docs/v2/restructure/context.md §3): the five modules of wave 2a — learn, insights, studies, designs,
-// improve — together. Each has its own test of being turned off alone (test/loops/*/module-*-off.test.ts);
+// The modules integrated so far (docs/v2/restructure/context.md §3): learn, insights, studies, designs,
+// improve and profiles. Each has its own test of being turned off alone;
 // this one turns them off together, in pairs and back on, through the real entry points: opening a data
 // directory, the worker after a restart (in a child: it is process-wide and starts once), the HTTP server,
 // the tools, the flows and coding. A module turned off takes away only what is its own.
@@ -18,6 +18,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { now } from "../../../src/core/util.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
+import { profilesModule } from "../../../src/context/profiles/module.ts";
 import { peerToolContext } from "../../../src/kernel/agent/host/peer-agent.ts";
 import { roleGroupOf, roleGroups, roleNames, upkeepRoles } from "../../../src/kernel/agent/role-catalog.ts";
 import { loadRole, prepareRun } from "../../../src/kernel/agent/run/runner.ts";
@@ -60,9 +61,9 @@ import { branches, generatePrompt, type PromptReceipt } from "../agent/context-p
 import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
 type App = ReturnType<typeof testApp>;
-const manifests = { learn: learnModule, insights: insightsModule, studies: studiesModule, designs: designsModule, improve: improveModule } satisfies Record<string, ModuleManifest>;
+const manifests = { learn: learnModule, insights: insightsModule, studies: studiesModule, designs: designsModule, improve: improveModule, profiles: profilesModule } satisfies Record<string, ModuleManifest>;
 type Id = keyof typeof manifests;
-const FIVE = Object.keys(manifests) as Id[];
+const SIX = Object.keys(manifests) as Id[];
 const off = (...ids: Id[]) => ({ modules: { disabled: ids } });
 const POINTS = ["briefSections", "studySummary", "codeDesigns", "flowObjectKinds", "flowObjectStages", "flowStageDrivers", "flowLedgers", "peerCommands", "insightSections", "learningDigestParts"] as const satisfies readonly (keyof ExtensionPoints)[];
 const later = () => new Date(Date.now() + 3600_000).toISOString();
@@ -76,7 +77,7 @@ afterEach(async () => {
   await new Promise<void>(r => setImmediate(r));
 });
 
-/** Every process-wide table the five modules put something into, in its order. */
+/** Every process-wide table the six modules put something into, in its order. */
 function registrations() {
   return {
     tools: toolList().map(t => [t.name, t.module ?? ""] as const),
@@ -169,7 +170,7 @@ function turns() {
 }
 const agentCtx = (app: App, runId: string): ToolContext => ({ app, runId, spaceId: "project-a", spaces: ["project-a", "personal"], tools: null, actor: "agent", userId: "owner" });
 
-it("全开时五个模块的登记与各自单独测试记下的一致，关掉任一、任两个或全部只撤自己的，再开恢复原样，提示词字节不变", async () => {
+it("全开时六个模块的登记与各自单独测试记下的一致，关掉任一、任两个或全部只撤自己的，再开恢复原样，提示词字节不变", async () => {
   const app = testApp();
   try {
     const on = registrations();
@@ -179,6 +180,7 @@ it("全开时五个模块的登记与各自单独测试记下的一致，关掉�
     expect(studiesModule.adopts).toEqual({ runKinds: ["peer-trial"] });
     expect(designsModule.adopts).toEqual({ roles: ["tech-designer"], runKinds: ["design"] });
     expect(improveModule.adopts).toEqual({ roles: ["replay-judge", "eval-judge"], runKinds: ["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"], schedules: ["replay", "eval-collect"] });
+    expect(profilesModule.adopts).toEqual({ runKinds: ["profile-review", "role-merge"] });
     expect(on.groups.map(([id]) => id).filter(id => ["learning", "evals", "study", "design"].includes(id))).toEqual(["learning", "evals", "study", "design"]);
     expect(TOOL_GROUPS.find(g => g.id === "code-handin")?.tools).toContain("submit_design");
     expect(ROLE_TOOLS).toContain("submit_design");
@@ -187,7 +189,7 @@ it("全开时五个模块的登记与各自单独测试记下的一致，关掉�
     expect(roleGroupOf("replay-judge")!.roles.slice(-2)).toEqual(["replay-judge", "eval-judge"]);
     expect(roleGroupOf("tech-designer")?.id).toBe("code");
     for (const role of ["tutor", "replay-judge", "eval-judge"]) expect(upkeepRoles.has(role)).toBe(true);
-    for (const kind of ["tutor", "learn-feed", "peer-trial", "design", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"]) expect(__testHandlers.has(kind)).toBe(true);
+    for (const kind of ["tutor", "learn-feed", "peer-trial", "design", "replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge", "profile-review", "role-merge"]) expect(__testHandlers.has(kind)).toBe(true);
     expect(on.schedules.filter(k => ["learn", "learning-digest", "replay", "eval-collect"].includes(k))).toEqual(["learn", "learning-digest", "replay", "eval-collect"]);
     expect(defaultSchedule("learn")).toMatchObject({ cron: "12-59/15 * * * *", enabled: true });
     expect(defaultSchedule("learning-digest")).toMatchObject({ cron: "20 9 * * *", enabled: true });
@@ -203,11 +205,12 @@ it("全开时五个模块的登记与各自单独测试记下的一致，关掉�
     expect(on.pull.slice(on.pull.indexOf("voice_sessions"), on.pull.indexOf("voice_sessions") + 4)).toEqual(["voice_sessions", "designs", "design_revisions", "item_events"]);
     expect(on.pull.slice(on.pull.indexOf("file_variants"), on.pull.indexOf("file_variants") + 4)).toEqual(["file_variants", "replays", "replay_effects", "req_nodes"]);
     expect(new Set(on.pull).size).toBe(on.pull.length);
-    expect(on.consumers.filter(c => /^(learn|insights|studies|designs|improve):/.test(c)).sort()).toEqual([
+    expect(on.consumers.filter(c => /^(learn|insights|studies|designs|improve|profiles):/.test(c)).sort()).toEqual([
       ...learnModule.consumers!.map(c => `learn:${c.id}`), "insights:insights.statistics", "insights:insights.learning-digest",
       "studies:study-trial", "studies:studies.ledger", "studies:studies.auto-follow", "designs:design", "designs:designs.store",
       ...["replay-judge", "eval-judge", "replay", "replay-arm", "eval", "eval-arm", "improve.eval-collect"].map(id => `improve:${id}`),
       ...["improve.coach", "outcome-review", "ai-policy-draft", "improve.behavior-changes"].map(id => `improve:${id}`),
+      ...profilesModule.consumers!.map(c => `profiles:${c.id}`),
     ].sort());
     expect(Object.fromEntries(on.extensions)).toMatchObject({ briefSections: 1, studySummary: 1, codeDesigns: 1, flowObjectStages: 1, flowLedgers: 1 });
     expect(extensions("flowObjectKinds").map(k => k.kind)).toEqual(expect.arrayContaining(["design", "trials"]));
@@ -216,8 +219,8 @@ it("全开时五个模块的登记与各自单独测试记下的一致，关掉�
     for (const key of ["roles", "runKinds", "schedules", "commands", "diagnostics", "consumers"] as const) expect(new Set(on[key]).size, key).toBe(on[key].length);
     for (const key of ["tools", "groups", "routes"] as const) expect(new Set(on[key].map(([id]) => id)).size, key).toBe(on[key].length);
 
-    // Every module alone, every pair and all five: only their own entries go, the rest stays in place and order.
-    const subsets: Id[][] = [...FIVE.map(id => [id]), ...FIVE.flatMap((a, i) => FIVE.slice(i + 1).map(b => [a, b])), FIVE];
+    // Every module alone, every pair and all six: only their own entries go, the rest stays in place and order.
+    const subsets: Id[][] = [...SIX.map(id => [id]), ...SIX.flatMap((a, i) => SIX.slice(i + 1).map(b => [a, b])), SIX];
     for (const gone of subsets) {
       syncModules(off(...gone));
       expect(registrations(), gone.join("+")).toEqual(without(on, gone));
@@ -268,7 +271,7 @@ const studyTables = ["study_scopes", "study_directions", "study_trials", "study_
 const kept = ["cards", "learn_goals", "card_reviews", ...studyTables, "designs", "design_revisions", "replays", "replay_effects", "eval_cases"];
 const moduleSchedules = ["learn", "learning-digest", "replay", "eval-collect"];
 
-it("五个一起关走真实重启：入口都撤下，排队的运行取消并写原因，问答、直接编码和流程里不依赖它们的阶段照常；再开数据和定时原样、登记各一次", async () => {
+it("六个一起关走真实重启：入口都撤下，排队的运行取消并写原因，问答、直接编码和流程里不依赖它们的阶段照常；再开数据和定时原样、登记各一次", async () => {
   let app = testApp();
   const home = app.home;
   app.config.flows.autoAdvance = 100;
@@ -332,7 +335,7 @@ it("五个一起关走真实重启：入口都撤下，排队的运行取消并�
   expect(before.schedules).toHaveLength(4);
   await new Promise<void>(r => setImmediate(r));
   await server.close(); app.db.close();
-  writeHomeConfig(home, off(...FIVE));
+  writeHomeConfig(home, off(...SIX));
 
   // The worker is process-wide and starts only once: its real restart path runs in a child.
   const script = `
@@ -366,8 +369,8 @@ it("五个一起关走真实重启：入口都撤下，排队的运行取消并�
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   let after: ReturnType<typeof stored>;
   try {
-    expect(registrations()).toEqual(without(on, FIVE));
-    expect((await server.inject("/api/me")).json().modulesOff).toEqual(expect.arrayContaining(FIVE));
+    expect(registrations()).toEqual(without(on, SIX));
+    expect((await server.inject("/api/me")).json().modulesOff).toEqual(expect.arrayContaining(SIX));
     // Old cards lapse at start-up and cannot be answered.
     expect(sweepStaleAsks(app).module).toBe(2);
     for (const id of [study.ask, card.id]) {
@@ -376,7 +379,7 @@ it("五个一起关走真实重启：入口都撤下，排队的运行取消并�
     }
     // Tools, roles, routes, schedules and device commands are gone.
     const ctx = agentCtx(app, ask.id);
-    for (const name of on.tools.filter(([, m]) => (FIVE as string[]).includes(m)).map(([name]) => name)) {
+    for (const name of on.tools.filter(([, m]) => (SIX as string[]).includes(m)).map(([name]) => name)) {
       expect((await callTool(ctx, name, {})).isError, name).toBe(true);
     }
     for (const [role, module] of [["tutor", "learn"], ["tech-designer", "designs"], ["replay-judge", "improve"], ["eval-judge", "improve"]]) {
