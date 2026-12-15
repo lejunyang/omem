@@ -11,6 +11,7 @@ extend("lark", "ruleContext", {
   matchesDoc: (app, link, token) => linkIsDoc(app, link, token),
   // 保留原调用的 CLI 上下文，不像 discussion 那样重新指定登录用户。
   chatBots: (app, chatId) => chatBots(app, chatId),
+  hasOwnApp: app => !!app.config.lark.appId,
   isOwnApp: (app, externalId) => !!app.config.lark.appId && externalId === app.config.lark.appId,
   capturedOwnerId: () => ownerOpenId(),
   recentMeetings: (app, limit) => recentMeetingEvents(app, limit),

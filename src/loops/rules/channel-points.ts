@@ -38,6 +38,8 @@ export type RuleContextChannel = {
   chatBots?(app: App, chatId: string): Promise<ChatBot[] | null>;
   /** 外部应用是不是主机器人的应用；不包含额外机器人。 */
   isOwnApp?(app: App, externalId: string): boolean;
+  /** 这台有没有配主机器人的应用；没有时“群里有没有自己的机器人”保持未知。 */
+  hasOwnApp?(app: App): boolean;
   /** 本机采集账号在采集消息里的发送人 id。 */
   capturedOwnerId?(): Promise<string | undefined>;
   /** 最近记录的会议，按原采集顺序和条数返回。 */
@@ -87,6 +89,12 @@ export function ruleContexts(): RuleContextChannel[] {
 
 export function ruleContext(id: string): RuleContextChannel | null {
   return ruleContexts().find(channel => channel.id === id) ?? null;
+}
+
+/** 渠道的自有应用判断；没有处理者或这台没配自己的应用时为 undefined，条件保持未知。 */
+export function ownAppCheck(app: App, channel: RuleContextChannel | null): ((externalId: string) => boolean) | undefined {
+  if (!channel?.isOwnApp || channel.hasOwnApp?.(app) === false) return undefined;
+  return externalId => channel.isOwnApp!(app, externalId);
 }
 
 export function registerPermissionCheck(module: string, check: RulePermissionCheck) {
