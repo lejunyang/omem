@@ -43,6 +43,7 @@ export type GuestPolicy = {
   takeAsk(app: App, senderId: string, messageId: string): boolean;
   answersGroupAsk(app: App, userId: string | null): boolean;
   ownerInChat?(app: App, chatId: string): Promise<boolean | null>;
+  fullAccess?(app: App): boolean;
 };
 
 export type BatchScreen = {
@@ -100,6 +101,8 @@ declare module "../modules/extension-points.ts" {
 export const runFeedbackHandlers = (): RunFeedback[] => extensions("runFeedback");
 export const citationPositionHandlers = (): CitationPositions[] => extensions("citationPositions");
 export const guestPolicyHandlers = (): GuestPolicy[] => extensions("guestPolicy");
+export const guestPolicyOf = (channel: string): GuestPolicy | null =>
+  guestPolicyHandlers().find(handler => handler.channel === channel) ?? null;
 export const batchScreenHandlers = () => extensions("batchScreens");
 export const runBubbleHandlers = () => extensions("runBubbles");
 export const guestIdentityOf = (channel: string) => extensions("guestIdentity").find(handler => handler?.channel === channel);
