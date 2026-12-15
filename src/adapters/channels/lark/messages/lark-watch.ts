@@ -15,7 +15,7 @@ import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { accessibleSpaces, OWNER, personalSpaceId } from "../../../../core/users.ts";
 import { queuedInLane } from "../../../../kernel/agent/run/runs.ts";
 import { listenRunInput, memberRunBlock, noteSkip, personOf, stillReads, type Person } from "../../../../loops/intake/listen-member.ts";
-import { needsTriage, queueTriage, watchBatchLimit } from "../../../../loops/intake/listen-triage.ts";
+import { needsTriage, queueTriage, watchBatchLimit, watchBatchUsesPrefilter } from "../../../../loops/intake/listen-triage.ts";
 
 /**
  * Feishu messages of the groups 「关注」 read (channels/listen.ts). Messages arrive from the bot (real
@@ -245,7 +245,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
   if (limit) return limit;
   // The group's triage already picked these for this 关注 (listen-triage.ts): not screened a second time.
   if (batch.length && batch.every((m) => m.meta.triaged)) return null;
-  if (ctx.knobs.listen !== "relevant" || !(ctx.knobs.prefilter ?? app.config.lark.watchPrefilter !== false)) return null;
+  if (!watchBatchUsesPrefilter(app, ctx)) return null;
   if (batch.some((m) => m.meta.addressed)) return null;
   const { decisionReady } = await import("../../../../kernel/asks/decision.ts");
   const batchChats = [...new Set(batch.map((m) => m.meta.chatId).filter((x): x is string => typeof x === "string"))];

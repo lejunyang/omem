@@ -9,6 +9,7 @@ import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
 import { contextOfConversation, type ListenContext } from "./listen.ts";
 import { listenRunInput, memberRunBlock, noteSkip } from "./listen-member.ts";
 import { briefText } from "./watch-trial.ts";
+import { watchChannel } from "./channel-points.ts";
 
 /**
  * 同一个群只分诊一次 (docs/v2/context/team-work.md 第 6 节). When the 关注 that take a group's message belong to
@@ -106,7 +107,10 @@ function rowsOf(app: App, runId: string, ids: string[]): Row[] {
 }
 
 const live = (c: ListenContext) => c.status === "active" && (!c.expiresAt || c.expiresAt > now());
-const screened = (app: App, c: ListenContext) => c.knobs.listen === "relevant" && (c.knobs.prefilter ?? app.config.lark.watchPrefilter !== false);
+export function watchBatchUsesPrefilter(app: App, c: ListenContext): boolean {
+  return c.knobs.listen === "relevant" && (c.knobs.prefilter ?? watchChannel("lark")?.defaultPrefilter?.(app) ?? true);
+}
+
 const plain = (text: string) => text.replace(/\n（飞书消息[\s\S]*$/, "").trim();
 
 function task(app: App, input: TriageInput, groups: Group[]) {
@@ -185,7 +189,7 @@ export async function runListenTriage(ctx: RunContext) {
     const block = memberRunBlock(app, g.c, { joining: true });
     if (block) noteSkip(app, g.c.userId, `关注「${g.c.name}」：${block}`);
     if (limit || block) decided.push({ context: g.c.id, handle: false, reason: limit ?? `${userName(app, g.c.userId)}的关注这次不处理：${block}`, g, by: "host" });
-    else if (addressed || !screened(app, g.c)) decided.push({ context: g.c.id, handle: true, reason: addressed ? "有消息点了它的人" : "这个关注要看每一批", g, by: "host" });
+    else if (addressed || !watchBatchUsesPrefilter(app, g.c)) decided.push({ context: g.c.id, handle: true, reason: addressed ? "有消息点了它的人" : "这个关注要看每一批", g, by: "host" });
     else ask.push(g);
   }
   if (ask.length) {

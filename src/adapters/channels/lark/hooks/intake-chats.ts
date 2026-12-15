@@ -18,6 +18,7 @@ registerWatchChannel("lark", {
   },
   groupName: (app, chatId) => groupName(app, chatId),
   seedContext: (app, context) => seedContext(app, context),
+  defaultPrefilter: (app) => app.config.lark.watchPrefilter !== false,
   prefilter: prefilterBatch,
   captureNow(app, userId, chatId, name) {
     requireHostAccount(app, userId);
