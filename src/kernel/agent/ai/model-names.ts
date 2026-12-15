@@ -55,7 +55,8 @@ export function rememberModelNames(names: Record<string, string> | undefined) {
   const now = stored();
   if (fresh.every(([id, name]) => now[id] === name)) return;
   const next = { ...now, ...Object.fromEntries(fresh) };
-  run(bound.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", KV_KEY, JSON.stringify(next));
+  const value = JSON.stringify(next);
+  if (!run(bound.db, "update kv set value = ? where key = ?", value, KV_KEY).changes) run(bound.db, "insert into kv(key, value) values(?, ?)", KV_KEY, value);
   memo = { db: bound.db, at: Date.now(), names: next };
 }
 
