@@ -7,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import { configSchema } from "../../../src/core/config.ts";
 import { all, openDb } from "../../../src/core/db.ts";
-import { runKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
+import { runKinds as coreRunKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
+import { moduleList } from "../../../src/app/module-list.ts";
+// Core run kinds and the modules own (a kind named after its module is only in the manifest runKinds).
+const runKinds = [...new Set([...coreRunKinds, ...moduleList.flatMap(m => [...(m.adopts?.runKinds ?? []), ...Object.keys(m.runKinds ?? {})])])];
 import {
   clearContextRegistryForTests, contextDeclaration, contextDeclarations, contextKindsForTool,
   registerContext, validateContextRegistry,
