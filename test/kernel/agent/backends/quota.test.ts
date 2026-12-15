@@ -7,7 +7,7 @@ import { runEvents, waitForRun } from "../../../../src/kernel/agent/run/runs.ts"
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { getThread, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { boot } from "../../../../src/main.ts";
-import { clearOutOfQuota, dailyCapReached, excluded, isQuotaMessage, markOutOfQuota, outOfQuotaList, perDayOf, quotaResetAt, usedToday } from "../../../../src/kernel/agent/backends/capacity.ts";
+import { reconcileAccountQuota, outOfQuotaUntil, clearOutOfQuota, dailyCapReached, excluded, isQuotaMessage, markOutOfQuota, outOfQuotaList, perDayOf, quotaResetAt, usedToday } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { run } from "../../../../src/core/db.ts";
 import { isRetryableAgentError, runRole } from "../../../../src/kernel/agent/run/runner.ts";
@@ -27,6 +27,26 @@ describe("usage quota", () => {
     // Nothing usable: an hour.
     expect(quotaResetAt("You've hit your usage limit.", at)).toEqual(new Date(2026, 10, 4, 11, 30));
     expect(isRetryableAgentError(new Error("Internal error：{\"codexErrorInfo\":\"usageLimitExceeded\"}"))).toBe(true);
+  });
+
+  it("a fresh Codex reading releases only an older account hold", () => {
+    const app = testApp();
+    const p = allProfiles(app.config).find(p => p.id === "codex")!;
+    const now = Date.now(), at = new Date(now - 1000), until = new Date(now + 3600_000);
+    const open = { name: "7d", usedPercent: 0, resetsAt: new Date(now + 7 * 86400_000).toISOString() };
+    markOutOfQuota(app, p, "spent", at, until, false);
+    for (const windows of [[], [{ ...open, model: "other" }], [open, { ...open, usedPercent: 100 }], [{ ...open, resetsAt: at.toISOString() }]]) {
+      reconcileAccountQuota(app, p, now, windows);
+      expect(outOfQuotaUntil(app, p)).toBe(until.toISOString());
+    }
+    reconcileAccountQuota(app, p, now - 2000, [open]);
+    expect(outOfQuotaUntil(app, p)).toBe(until.toISOString());
+    const queued = { ...p, model: "queued" }, limited = { ...p, model: "limited" };
+    markOutOfQuota(app, queued, "queue", at, until, true, "queue");
+    markOutOfQuota(app, limited, "model", at, until, true);
+    reconcileAccountQuota(app, p, now, [open]);
+    expect(outOfQuotaUntil(app, p)).toBeNull();
+    for (const model of [queued, limited]) expect(outOfQuotaUntil(app, model)).toBe(until.toISOString());
   });
 
   it("leaves out only the model whose own daily limit was reached, until the owner's next midnight", () => {
