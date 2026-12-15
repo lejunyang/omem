@@ -19,6 +19,7 @@ import { HttpError } from "../../core/util.ts";
 import { audit, can } from "../../kernel/identity/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { q, who } from "../../kernel/http/request.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
   // ----------------------------------------------------------- agents & skills
@@ -120,6 +121,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     const name = (req.params as { name: string }).name;
     const r = mergeRole(app, name);
     if (!r.conflicts) return { merged: true, state: r.state };
+    if (!moduleEnabled("profiles")) throw new HttpError(409, "档案复盘已关闭，有冲突的合并要打开后再做");
     const run = (await import("../../context/profiles/profile-jobs.ts")).scheduleRoleMerge(app, name);
     return { merged: false, conflicts: r.conflicts, runId: run.id };
   });
