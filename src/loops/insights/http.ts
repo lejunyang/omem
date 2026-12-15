@@ -4,11 +4,19 @@ import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { q, who } from "../../kernel/http/request.ts";
+import { sectionList, sectionParams } from "./filters.ts";
 
 export function registerInsightRoutes(server: FastifyInstance, app: App) {
+  // `sections=a,b`: only those are counted; a section's own filters come as `<section>.<key>` (filters.ts).
   server.get("/api/insights", async (req) => {
     const { insights, insightFilters } = await import("./insights.ts");
-    return insights(app, who(req), q(insightFilters, req.query));
+    const query = req.query as Record<string, unknown>;
+    return insights(app, who(req), q(insightFilters, req.query), { sections: sectionList(query.sections), params: sectionParams(query) });
+  });
+  // The page's first read: the sections in order, their groups and own filters, the key numbers, the filters' choices.
+  server.get("/api/insights/overview", async (req) => {
+    const { insightsOverview, insightFilters } = await import("./insights.ts");
+    return insightsOverview(app, who(req), q(insightFilters, req.query));
   });
   server.get("/api/insights/pairing", async (req) => {
     const { normalizeFilters, insightFilters } = await import("./insights.ts");
@@ -40,7 +48,7 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
   server.get("/api/insights/records", async (req) => {
     const { insightRecords, insightFilters } = await import("./insights.ts");
     const o = q(insightFilters.extend({ metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0) }), req.query);
-    return insightRecords(app, who(req), o, o.metric, o.offset);
+    return insightRecords(app, who(req), o, o.metric, o.offset, sectionParams(req.query));
   });
   // One number taken apart for the data page's drawer: by day, by scene / agent / space / model / who / where, and its records.
   server.get("/api/insights/breakdown", async (req) => {
@@ -49,7 +57,7 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
       metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0), q: z.string().max(200).optional(),
       pick: z.union([z.string().max(400), z.array(z.string().max(400)).max(7)]).optional(),
     }), req.query);
-    return insightBreakdown(app, who(req), o, o.metric, { picks: o.pick === undefined ? [] : [o.pick].flat(), q: o.q, offset: o.offset });
+    return insightBreakdown(app, who(req), o, o.metric, { picks: o.pick === undefined ? [] : [o.pick].flat(), q: o.q, offset: o.offset, params: sectionParams(req.query) });
   });
   server.get("/api/insights/export", async (req, reply) => {
     const { exportInsights, insightFilters } = await import("./insights.ts");
