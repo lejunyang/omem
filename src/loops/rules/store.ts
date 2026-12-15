@@ -19,6 +19,7 @@ import { moveRuleWorkFiles } from "../../context/sources/work.ts";
 import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
 import { getContext } from "../intake/listen.ts";
 import { probeExists } from "./probes/probe-key.ts";
+import { assistantChannel } from "../chat/channel-points.ts";
 
 type Row = {
   space_id: string | null;
@@ -149,9 +150,12 @@ function checkMeetingRule(app: App, r: ReturnType<typeof ruleInputSchema.parse>)
   if (bad.length) throw new HttpError(400, `会议规则只能用会议的字段，不能用 ${[...new Set(bad)].join("、")}`);
   for (const a of r.actions) {
     if (a.type !== "meeting-bot") continue;
-    const known = new Set(["main", ...app.config.lark.bots.map((b) => b.id)]);
-    const unknown = a.bots.filter((b) => !known.has(b));
-    if (unknown.length) throw new HttpError(400, `没有这些飞书机器人：${unknown.join("、")}（main 是主机器人，其余写 lark.bots 的 id）`);
+    const channel = assistantChannel("lark");
+    if (channel) {
+      const known = new Set(["main", ...channel.bindings(app).map((b) => b.id)]);
+      const unknown = a.bots.filter((b) => !known.has(b));
+      if (unknown.length) throw new HttpError(400, `没有这些飞书机器人：${unknown.join("、")}（main 是主机器人，其余写助手目录里的 id）`);
+    }
     if (a.answer && !a.bots.length) throw new HttpError(400, "在会中回答问题需要至少拉一个机器人进会");
     if (a.spec && a.spec !== "assistant") readAgentSpec(app, a.spec);
     if (a.space) getSpace(app, a.space);
