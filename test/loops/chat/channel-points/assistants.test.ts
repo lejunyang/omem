@@ -28,7 +28,10 @@ it("创建助手通过扩展点验证凭据、保存密钥并启动成员自己�
   const userId = createUser(app, { name: "小王" }).id;
   app.config.lark.enabled = true;
   const channel = assistantChannel("lark")!;
-  const check = vi.spyOn(channel, "checkApp").mockResolvedValue({ botName: "Project", missingScopes: [] });
+  const check = vi.spyOn(channel, "checkApp").mockResolvedValue({ missingScopes: [], error: "应用不可用" });
+  await expect(createAssistant(app, userId, input)).rejects.toThrow("无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
+  check.mockResolvedValue({ botName: "Project", missingScopes: [] });
+  check.mockClear();
   const save = vi.spyOn(channel, "saveSecret");
   const start = vi.spyOn(channel, "startBot").mockResolvedValue(undefined);
   const created = await createAssistant(app, userId, input);
@@ -52,10 +55,13 @@ it("重新启用助手经同一扩展点启动，失败仍返回已保存且未�
 it("扫码注册经扩展点保留链接、有效期和后续绑定", async () => {
   const channel = assistantChannel("lark")!;
   vi.spyOn(channel, "checkApp").mockResolvedValue({ missingScopes: [] });
-  const register = vi.spyOn(channel, "registerBot").mockImplementation(async options => {
+  const register = vi.spyOn(channel, "registerBot").mockRejectedValue(new Error("飞书没有返回有效的应用凭据"));
+  expect(await scanNewAssistant(app, "owner", {})).toEqual({ error: "飞书没有返回有效的应用凭据" });
+  register.mockImplementation(async options => {
     options.onQr("https://example.com/authorize", 120);
     return { ...input, appSecret: "test-secret" };
   });
+  register.mockClear();
   expect(await scanNewAssistant(app, "owner", { name: "项目 A" })).toEqual({ url: "https://example.com/authorize", expiresInMinutes: 2 });
   expect(register).toHaveBeenCalledWith({ name: "项目 A", onQr: expect.any(Function) });
   await vi.waitFor(async () => expect(await listAssistants(app)).toMatchObject([{ appId: input.appId }]));
