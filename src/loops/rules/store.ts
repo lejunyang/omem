@@ -154,7 +154,7 @@ function checkMeetingRule(app: App, r: ReturnType<typeof ruleInputSchema.parse>)
     if (channel) {
       const known = new Set(["main", ...channel.bindings(app).map((b) => b.id)]);
       const unknown = a.bots.filter((b) => !known.has(b));
-      if (unknown.length) throw new HttpError(400, `没有这些飞书机器人：${unknown.join("、")}（main 是主机器人，其余写助手目录里的 id）`);
+      if (unknown.length) throw new HttpError(400, `没有这些飞书机器人：${unknown.join("、")}（main 是主机器人，其余写 lark.bots 的 id）`);
     }
     if (a.answer && !a.bots.length) throw new HttpError(400, "在会中回答问题需要至少拉一个机器人进会");
     if (a.spec && a.spec !== "assistant") readAgentSpec(app, a.spec);
