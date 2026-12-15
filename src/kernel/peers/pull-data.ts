@@ -61,9 +61,6 @@ const corePullTables: Table[] = [
   { name: "ask_other_recipients", key: ["user_id", "ask_id"] },
   { name: "ui_views", key: ["id"], local: ["delivered_at"] },
   { name: "ui_pages", key: ["id", "version"] },
-  { name: "wiki_questions", key: ["id"], newer: "updated_at" },
-  { name: "wiki_coverage_tries", key: ["space_id", "source_id", "at"] },
-  { name: "page_corrections", key: ["id"], newer: "updated_at" },
   { name: "rules", key: ["id"], newer: "updated_at", local: ["enabled"] },
   { name: "archive_rules", key: ["id"], newer: "sync_updated_at" },
   { name: "repo_lessons", key: ["id"], newer: "updated_at" },
@@ -89,10 +86,6 @@ const corePullTables: Table[] = [
   { name: "reply_tasks", key: ["id"], newer: "updated_at" },
   { name: "task_types", key: ["id"], newer: "updated_at" },
   { name: "data_queries", key: ["id"], newer: "updated_at" },
-  // What the sweep and the item role nominated to keep, and what the Wiki roles made of it (wiki/distill.ts).
-  { name: "distill_nominations", key: ["id"], newer: "updated_at" },
-  // Leads waiting for the lead check, and what it said of them.
-  { name: "distill_leads", key: ["id"], newer: "max(created_at, coalesce(settled_at, ''))" },
   // Feishu knowledge-base tree (sources/catalog.ts): what was read last wins.
   { name: "wiki_spaces", key: ["id"], newer: "max(coalesce(checked_at, ''), coalesce(updated_at, ''))" },
   { name: "wiki_nodes", key: ["token"], newer: "coalesce(checked_at, '')" },

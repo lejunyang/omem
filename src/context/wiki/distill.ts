@@ -9,7 +9,7 @@ import { personalSpaceId } from "../../core/users.ts";
 import { can, requirePerm } from "../../kernel/identity/permissions.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
-import { createRun, getRun, registerHandler, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { pageExists } from "./store.ts";
 import type { NominationKind, NominationStatus, NominationRow } from "./distill/nominations.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
@@ -240,7 +240,8 @@ export function settleLeads(app: App, runId: string, items: LeadSettlement[]) {
   return out.join("\n");
 }
 
-async function scout(ctx: RunContext) {
+/** Run kinds `distill-scout`, `file-scout` and `miss-scout`, registered by the wiki module (module/data.ts). */
+export async function scout(ctx: RunContext) {
   const app = ctx.app;
   const space = ctx.run.spaceId!;
   const ids = (ctx.run.input as { leads?: string[] }).leads ?? [];
@@ -279,9 +280,6 @@ async function scout(ctx: RunContext) {
   const count = (o: string) => after.filter((l) => l.outcome === o).length;
   return { quiet: true, leads: ids.length, nominated: count("nominated"), covered: count("covered"), notDefinition: count("not_definition"), notKnowledge: count("not_knowledge"), nothing: count("nothing"), unclear: count("unclear"), summary: truncate(r.text.trim(), 1500) };
 }
-registerHandler("distill-scout", scout);
-registerHandler("file-scout", scout);
-registerHandler("miss-scout", scout);
 
 // ---------------------------------------------------------------- batches
 
@@ -358,7 +356,8 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   return [...scouts, r];
 }
 
-registerHandler("distill", async (ctx: RunContext) => {
+/** Run kind `distill`, registered by the wiki module (module/data.ts). */
+export async function runDistill(ctx: RunContext) {
   const app = ctx.app;
   const space = ctx.run.spaceId!;
   const { ids = [], group } = ctx.run.input as { ids?: string[]; group?: string };
@@ -421,7 +420,7 @@ registerHandler("distill", async (ctx: RunContext) => {
   const after = rowsOf(app, ids);
   const count = (s: NominationStatus) => after.filter((n) => n.status === s).length;
   return { quiet: true, nominations: ids.length, written: count("written"), merged: count("merged"), rejected: count("rejected"), owner: count("owner"), writing: after.filter((n) => n.status === "pending" && n.write_run).length, summary: truncate(summary, 1500) };
-});
+}
 
 /**
  * The writing run of a page a batch planned ended: its nominations are written (a new page) or merged (the

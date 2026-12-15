@@ -1,10 +1,13 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { LEVELS } from "../../sources/intake/attention.ts";
 import { inScope } from "../../../kernel/tools/scope.ts";
+
+// The wiki module's hand-in tools (src/context/wiki/module.ts).
+const def = moduleDef("wiki");
 
 export function registerWikiPlanTools() {
   def({

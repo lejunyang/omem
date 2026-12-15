@@ -30,7 +30,7 @@ import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { prepareWikiReading, wikiWriter } from "./reader.ts";
 import { json, newId, now, truncate } from "../../core/util.ts";
-import { createRun, getRun, registerHandler, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { registerAskHandler } from "../../kernel/asks/asks.ts";
 import type { RoleName } from "../../core/config.ts";
 import { extractCites, folderOverview, listPages, pageExists, writePage, appendLog } from "./store.ts";
@@ -683,8 +683,9 @@ export function resolveNightly(app: App) {
  * An agent looks into the questions: it reads the code and originals, writes what it settles into the
  * page and closes the question, and marks the rest as not answered by the material (`needs-owner`).
  * Those wait on their pages for whoever next needs the point (questions.ts); nobody is asked.
+ * Run kind `wiki-resolve`, registered by the wiki module (module/data.ts).
  */
-registerHandler("wiki-resolve", async (ctx) => {
+export async function runResolve(ctx: RunContext) {
   const app = ctx.app;
   const spaceId = ctx.run.spaceId!;
   wikiWriter(ctx);
@@ -710,7 +711,7 @@ registerHandler("wiki-resolve", async (ctx) => {
     else if (q.updatedAt < startedAt) updateQuestion(app, q.id, {});
   const after = listQuestions(app, { spaceId, ids, status: ["resolved", "needs-owner"] });
   return { summary: r.text.trim(), resolved: after.filter((q) => q.status === "resolved").length, needsOwner: after.filter((q) => q.status === "needs-owner").length };
-});
+}
 
 // ---------------------------------------------------------------- rechecking existing pages
 
