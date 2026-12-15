@@ -17,9 +17,9 @@ import { forgetRunAs, syncRunAs } from "./run-as.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { moveRuleWorkFiles } from "../../context/sources/work.ts";
 import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
 import { getContext } from "../intake/listen.ts";
 import { probeExists } from "./probes/probe-key.ts";
-import { assistantChannel } from "../chat/channel-points.ts";
 
 type Row = {
   space_id: string | null;
@@ -150,7 +150,7 @@ function checkMeetingRule(app: App, r: ReturnType<typeof ruleInputSchema.parse>)
   if (bad.length) throw new HttpError(400, `会议规则只能用会议的字段，不能用 ${[...new Set(bad)].join("、")}`);
   for (const a of r.actions) {
     if (a.type !== "meeting-bot") continue;
-    const channel = assistantChannel("lark");
+    const channel = extensions("assistantChannels").find((candidate) => candidate.id === "lark");
     if (channel) {
       const known = new Set(["main", ...channel.bindings(app).map((b) => b.id)]);
       const unknown = a.bots.filter((b) => !known.has(b));
