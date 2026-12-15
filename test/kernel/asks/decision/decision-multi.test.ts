@@ -3,6 +3,7 @@ import { categoryStatus, decisionStatuses, setKey } from "../../../../src/kernel
 import { AI_MINUTE, AiRateLimitWaitExpired, aiRateLimit, aiRateLimitStats } from "../../../../src/kernel/agent/ai/ai-rate-limit.ts";
 import { relayStats } from "../../../../src/kernel/agent/ai/ai-relay.ts";
 import { decide, decisionOrder, judgeYesNo, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
+import { all } from "../../../../src/core/db.ts";
 import { testApp } from "../../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
@@ -153,4 +154,27 @@ it("a refusal moves on without setting the model aside; when none answers the la
   expect(asked).toEqual(["a", "b"]);
   app.config.ai.decision = { provider: "c", model: "", fallback: "general", gatekeeper: true };
   expect(await decide(app, "材料", q)).toBeNull();
+});
+
+it("tells the owner once a day when a decision model's quota is spent or it keeps failing, and edits that card after", async () => {
+  const app = setup();
+  app.config.ai.decision = { provider: "a", model: "m-a", fallback: "general", gatekeeper: true };
+  const cards = () => all<{ title: string; replaced: string | null }>(app.db,
+    "select title, json_extract(context,'$.replaces') replaced from notifications where json_extract(context,'$.cause') like 'decision-model:%' order by at");
+  // A server error now and then is not worth a card; three within the hour is.
+  setDecisionFetchForTests(async () => new Response("{}", { status: 500 }));
+  for (let i = 0; i < 2; i++) await expect(decide(app, "材料", q)).rejects.toThrow("500");
+  expect(cards()).toEqual([]);
+  await expect(decide(app, "材料", q)).rejects.toThrow("500");
+  expect(cards()).toMatchObject([{ title: "决策模型「甲 · m-a」接连出错", replaced: null }]);
+  // More within the hour: nothing more.
+  for (let i = 0; i < 5; i++) await expect(decide(app, "材料", q)).rejects.toThrow("500");
+  expect(cards()).toHaveLength(1);
+
+  // The day's quota is said at once, but on the same day it only edits the card (no new ping).
+  resetDecisionCooldownForTests();
+  setDecisionFetchForTests(async () => Response.json({ error: { code: "rate_limit_exceeded", message: "Rate limit reached: requests per day (RPD)" } }, { status: 429 }));
+  await expect(decide(app, "材料", q)).rejects.toThrow("429");
+  expect(cards().at(-1)).toMatchObject({ title: "决策模型「甲 · m-a」今天的额度用完了（第 2 次）" });
+  expect(cards().at(-1)?.replaced).toBeTruthy();
 });
