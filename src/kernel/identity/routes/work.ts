@@ -2,10 +2,6 @@ import { type RouteRule, g, s, cap, STAGE_HOLDER, AGENTS } from "./rule.ts";
 
 export const workRoutes: Record<string, RouteRule> = {
   // items and requirements (the handlers check whose item it is)
-  // metrics (src/context/metrics/http.ts): readable spaces only; editing needs write access to the metric's space
-  "GET /api/metrics": cap("metrics.view", "list"),
-  "GET /api/metrics/providers": cap("metrics.view", "list"),
-  "GET /api/metrics/files": cap("metrics.view", "list"),
   "GET /api/work-files/records": "owner",
   "POST /api/work-files/records": "owner",
   // The service's own health (core/health.ts).
@@ -15,9 +11,6 @@ export const workRoutes: Record<string, RouteRule> = {
   "GET /api/distill/backlog": "owner",
   "POST /api/distill/backlog": "owner",
   "POST /api/distill/nominations/:id": "owner",
-  "GET /api/metrics/:id": cap("metrics.view", "metric:p.id"),
-  "PUT /api/metrics/:id": "self",
-  "POST /api/metrics/decide": "self",
   "GET /api/flows": cap("flows.view", "list"),
   "GET /api/flows/board": cap("flows.view", "list"),
   "PUT /api/flows/:id/checks": "owner",

@@ -17,7 +17,6 @@ import { contextDeclarations as flows } from "../loops/flows/context/declaration
 import { consumers as sourcesConsumers } from "../context/sources/consumers.ts";
 import { consumers as wikiConsumers } from "../context/wiki/consumers.ts";
 import { consumers as memoryConsumers } from "../context/memory/consumers.ts";
-import { consumers as metricsConsumers } from "../context/metrics/consumers.ts";
 import { consumers as searchConsumers } from "../context/search/consumers.ts";
 import { consumers as itemsConsumers } from "../context/items/consumers.ts";
 import { consumers as workConsumers } from "../context/work/consumers.ts";
@@ -39,7 +38,8 @@ const coreContexts: readonly { owner: string; declarations: readonly ContextDecl
   { owner: "sources", declarations: sources },
   { owner: "wiki", declarations: wiki },
   { owner: "memory", declarations: memory },
-  { owner: "metrics", declarations: metrics },
+  { owner: "sources", declarations: metrics.filter(declaration => declaration.id === "definitions") },
+  { owner: "metrics", declarations: metrics.filter(declaration => declaration.id === "metrics") },
   { owner: "search", declarations: search },
   { owner: "items", declarations: items },
   { owner: "work", declarations: work },
@@ -57,7 +57,6 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   { owner: "sources", consumers: sourcesConsumers },
   { owner: "wiki", consumers: wikiConsumers },
   { owner: "memory", consumers: memoryConsumers },
-  { owner: "metrics", consumers: metricsConsumers },
   { owner: "search", consumers: searchConsumers },
   { owner: "items", consumers: itemsConsumers },
   { owner: "work", consumers: workConsumers },

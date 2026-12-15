@@ -37,7 +37,6 @@ import { registerFindingTools } from "../loops/flows/tools/findings.ts";
 import { registerImageTools } from "../kernel/tools/images.ts";
 import { registerMentionTools } from "../loops/mentions/tools/replies.ts";
 import { registerMeetingSuggestTool } from "../loops/intake/tools/meetings.ts";
-import { registerMetricTools } from "../loops/intake/tools/metrics.ts";
 import { registerSubmitPlaybookTool } from "./tools/playbook.ts";
 import { registerArchiveTools } from "../context/sources/tools/archive.ts";
 import {
@@ -133,7 +132,6 @@ function registerBuiltInTools() {
   registerImageTools();
   registerMentionTools();
   registerMeetingSuggestTool();
-  registerMetricTools();
   registerSubmitPlaybookTool();
   registerAskMemberProgressTool();
 
