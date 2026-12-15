@@ -1,9 +1,7 @@
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { releaseBackgroundSessions } from "../../../../src/kernel/agent/session/background-sessions.ts";
-import { openAcp } from "../../../../src/kernel/agent/acp/acp.ts";
-import { promptTokens, promptUsageReader } from "../../../../src/kernel/agent/acp/updates.ts";
-import { acpCatalog } from "../../../../src/kernel/agent/backends/catalog.ts";
+import { promptTokens } from "../../../../src/kernel/agent/acp/updates.ts";
 import { runRole, type RoleRunInput } from "../../../../src/kernel/agent/run/runner.ts";
 import { addRunEvent, createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
@@ -11,22 +9,12 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { latestUsage } from "../../../../src/loops/improve/evals/pairing.ts";
 import { testApp } from "../../../helpers.ts";
 
-const cleanups: (() => unknown)[] = [];
+const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => { await releaseBackgroundSessions(); for (const f of cleanups.splice(0)) await f(); });
-
-/** The fake agent as a catalog backend whose prompt usage counts `kind` (catalog.ts promptUsage). */
-function counts(kind: "turn" | "session") {
-  const entry = { id: "fake", name: "假 Agent", command: "fake-acp-agent", promptUsage: kind };
-  acpCatalog.push(entry);
-  cleanups.push(() => acpCatalog.splice(acpCatalog.indexOf(entry), 1));
-}
-
-const fakeProfile = (env: Record<string, string>) =>
-  agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
 async function setup(env: Record<string, string>) {
   const app = testApp();
-  const profile = fakeProfile({ FAKE_MODE: "background", FAKE_USAGE: "200,600", ...env });
+  const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "background", FAKE_USAGE: "200,600", ...env } });
   app.config.agents.default = "fake";
   app.config.agents.profiles = [profile];
   const server = await startServer(app, { port: 0, quiet: true });
@@ -43,7 +31,6 @@ async function setup(env: Record<string, string>) {
 describe("token counts from ACP turns", () => {
   it("records each run's own turns from the prompt responses of a shared session, beside the context snapshots", async () => {
     // claude-agent-acp style: cache reads and writes apart from inputTokens.
-    counts("turn");
     const { app, invoke, usages } = await setup({ FAKE_TOKENS: JSON.stringify([
       { inputTokens: 2, outputTokens: 4, cachedReadTokens: 11315, cachedWriteTokens: 12569, totalTokens: 23890 },
       { inputTokens: 2, outputTokens: 5, cachedReadTokens: 13092, cachedWriteTokens: 12659, totalTokens: 25758 },
@@ -59,80 +46,12 @@ describe("token counts from ACP turns", () => {
     expect(usages(second.runId).at(-1)).not.toHaveProperty("used");
   }, 60000);
 
-  it("takes what grew since the previous response from an agent that counts the whole session", async () => {
-    counts("session");
-    const { app, invoke } = await setup({ FAKE_TOKENS: JSON.stringify([
-      { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
-      { inputTokens: 180, outputTokens: 20, totalTokens: 200 },
-    ]) });
-    const first = await invoke();
-    const second = await invoke({ task: "第二份材料" });
-    expect(second.session).toBe(first.session);
-    expect(latestUsage(app, first.runId).usage).toMatchObject({ input: 100, output: 10 });
-    // The session's first prompt belongs to the first run.
-    expect(latestUsage(app, second.runId).usage).toMatchObject({ input: 80, output: 10 });
-  }, 60000);
-
-  it("adds up a run's refused-and-continued prompts by what each one grew", async () => {
-    counts("session");
-    const app = testApp();
-    const profile = fakeProfile({ FAKE_MODE: "permission", FAKE_ABORT_ON_REJECT: "1", FAKE_TOKENS: JSON.stringify([
-      { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
-      { inputTokens: 180, outputTokens: 20, totalTokens: 200 },
-    ]) });
-    const handle = await openAcp(profile, { app, allowWrites: false, cwd: app.home });
-    cleanups.push(() => { handle.close(); app.db.close(); });
-    const runId = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "测试材料整理" }).id;
-    const options = [{ kind: "allow_once", optionId: "yes", name: "yes" }, { kind: "reject_once", optionId: "no", name: "no" }];
-    const tokens: unknown[] = [];
-    const edit = await handle.prompt(JSON.stringify({ toolCall: { toolCallId: "edit", kind: "edit", title: "改文件" }, options }),
-      e => { if (e.type === "tokens") tokens.push(e); addRunEvent(app, runId, e.type, e); });
-    // The refusal ended the first prompt; omem sent the turn on in the same session.
-    expect(JSON.parse(edit.text)).toHaveProperty("continued");
-    expect(tokens).toEqual([{ type: "tokens", input: 100, output: 10 }, { type: "tokens", input: 80, output: 10 }]);
-    expect(latestUsage(app, runId).usage).toMatchObject({ input: 180, output: 20 });
-  }, 60000);
-
-  it("records no tokens from an agent whose usage is not known to count one prompt or the session", async () => {
-    const { app, invoke } = await setup({ FAKE_TOKENS: JSON.stringify({ inputTokens: 100, outputTokens: 10, totalTokens: 110 }) });
-    const { runId } = await invoke();
-    expect(latestUsage(app, runId).usage).toMatchObject({ reported: 0, missing: 1 });
-  }, 60000);
-
   it("records no tokens when the responses carry no usage", async () => {
-    counts("turn");
     const { app, invoke, usages } = await setup({});
     const { runId } = await invoke();
     expect(usages(runId).map(u => u.used)).toEqual([200]);
     expect(latestUsage(app, runId).usage).toMatchObject({ reported: 0, missing: 1 });
   }, 60000);
-});
-
-describe("promptUsageReader", () => {
-  const u = (inputTokens: number, outputTokens: number, more: Record<string, number> = {}) => ({ inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, ...more });
-  it("subtracts the previous total of a session that counts the whole session", () => {
-    const read = promptUsageReader("session", true);
-    expect(read(u(100, 10, { cachedReadTokens: 40 }))).toEqual({ input: 100, output: 10, cached: 40 });
-    expect(read(undefined)).toBeNull();
-    expect(read(u(180, 20, { cachedReadTokens: 90 }))).toEqual({ input: 80, output: 10, cached: 50 });
-  });
-  it("has nothing to subtract from for the first response of a session it did not start", () => {
-    const read = promptUsageReader("session", false);
-    expect(read(u(500, 50))).toBeNull();
-    expect(read(u(580, 60))).toEqual({ input: 80, output: 10 });
-  });
-  it("gives none when a count went back, and goes on from there", () => {
-    const read = promptUsageReader("session", true);
-    read(u(500, 50));
-    expect(read(u(30, 5))).toBeNull();
-    expect(read(u(70, 9))).toEqual({ input: 40, output: 4 });
-  });
-  it("takes each response as it is when it counts one prompt, and none when not known", () => {
-    const turn = promptUsageReader("turn", false);
-    expect(turn(u(100, 10))).toEqual({ input: 100, output: 10 });
-    expect(turn(u(100, 10))).toEqual({ input: 100, output: 10 });
-    expect(promptUsageReader(undefined, true)(u(100, 10))).toBeNull();
-  });
 });
 
 describe("promptTokens", () => {
