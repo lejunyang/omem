@@ -3621,7 +3621,10 @@ TraeX 与其他 ACP 的清理补验：
 | API key 页添加“火山方舟”的 key（地址留空或填 `…/api/v3`），勾 Codex 和 Claude Code，填接入点 ID，点“检查” | Claude Code 后端直接出现（Anthropic 格式地址按 `…/api/compatible`），检查写“模型 … 可以调用”；以前按 OpenAI 兼容添加的方舟 key 那一行有“改成火山方舟” | 测试覆盖，真机待验 |
 | 方舟 key 填两个接入点 ID 点“检查”，再到通用页看 `codex@<编号>` 的模型下拉，让它跑一次后看运行记录 | API key 页每个接入点显示背后的模型名（接入点 ID 小字跟在后面）并标“能看图片、视频”；下拉和运行记录显示模型名，不显示 `ep-…` |
 | 豆包 OpenAPI 检测过一次模型后重启服务（或直接跑 `omem agents`、开一个新的浏览器标签），看运行列表、运行详情、编码交办的评审行和 `/model` 回复 | 数字 ID 的模型和 `ep-…` 接入点都显示名字；`GET /api/ai/model-names` 的 `names` 有它们，`backends` 有各后端名 | `test/kernel/agent/backends/model-names.test.ts`（新建 App、不跑探测） |
-| 同一个模型分别经两种后端（例如 `codex` 和 `codex-cli`）各跑一次，打开运行页的“后端 / 模型”筛选 | 两个后端各一行（写后端名，带运行方式），各自下面的模型选项能分别筛出那一次 | `test/kernel/agent/backends/model-names.test.ts` |
+| 用升级前检测过豆包模型的旧数据目录（只有 `probe:*`），不启动服务，先跑 `omem agents` | 输出 `model=<数字 ID>（名字）`；之后 kv 里有 `model-names` | `test/kernel/agent/backends/model-names.test.ts`（子进程跑命令行） |
+| 同一个模型分别经两种后端（例如 `codex` 和 `codex-cli`）各跑一次，打开运行页的“后端 / 模型”筛选和两次运行的详情，再打开飞书 `/model` 的后端下拉 | 筛选里两个后端各一行（写后端名，带运行方式），各自下面的模型选项能分别筛出那一次；运行详情、`/model` 下拉写“Codex (ACP) · 模型名”“Codex (CLI) · 模型名” | `test/kernel/agent/backends/model-names.test.ts` |
+| 用 `omem peer pull` 拉来另一台设备近 30 天的运行，本机没检测过这些数字 ID 的模型，打开运行详情和“后端 / 模型”筛选 | 详情和筛选都显示运行记下的模型名，筛选值仍是“后端 ID · 模型 ID” | `test/kernel/agent/backends/model-names.test.ts` |
+| 长任务的跟进 AI 选豆包数字 ID 或 `ep-…` 接入点，打开长任务进度卡、等自动跟进的通知、发 `/跟进` | 副标题、通知和回复都写“后端名 · 模型名 · 强度” | `test/kernel/agent/backends/model-names.test.ts`、`test/structure/model-label-guard.test.ts` |
 | 用代理记录 `codex@<编号>` 在只读 / 可写 / 完全访问下各跑一次的出网连接 | 只有 omem 转发地址；没有 github.com、chatgpt.com；数据目录有 `agents/keyed/codex@<编号>/config.toml` |
 | 在 Windows 和 Linux 上运行 `test/kernel/agent/backends/ai-keys.test.ts`，检查本人和成员的 API key 后端目录 | 本人用 `agents/keyed/`，成员用 `agents/keyed-users/<成员>/`。成员根目录、同名前缀的相邻目录和经 `..` 离开的路径都不算成员目录。 |
 | 进 omem 沙箱的一轮（本人的对话、成员的对话）用 `codex@<编号>` 问一句 | 能正常回答，不报 `CODEX_HOME … does not exist` 或 `Missing environment variable: OMEM_AI_KEY`；本人的运行用 `agents/keyed/codex@<编号>`，成员的运行用 `agents/keyed-users/<成员>/codex@<编号>`，成员那一轮的沙箱里看不到本人那份目录 | 测试 |
