@@ -13,6 +13,7 @@ export type WatchChannel = {
   groupName(app: App, chatId: string): string;
   seedContext(app: App, context: ListenContext): Promise<number>;
   captureNow(app: App, userId: string, chatId: string, name: string): Promise<number>;
+  defaultPrefilter?(app: App): boolean;
   prefilter?(app: App, conversationId: string, batch: { id?: string; text: string; meta: Record<string, unknown> }[], signal?: AbortSignal, log?: { ref: string; reason: (text: string) => void }): Promise<string | null>;
   /** Meeting access supplied by the channel; event reads retain its account restrictions. */
   meetings?: MeetingChannel;

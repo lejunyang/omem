@@ -47,7 +47,7 @@ import type { Execution } from "../execution.ts";
 import { type Live, live, liveFor, release, releaseAll, keepAlive, sessionForTurn, sessionKeys } from "./live.ts";
 import { skillsForTurn, passiveForTurn, turnHits } from "./recall.ts";
 import { coldBlocks, injectionBase, turnRecalled, workTurn } from "../run/context-inputs.ts";
-import { threadContextHandlers } from "../../channels/points.ts";
+import { guestPolicyOf, threadContextHandlers } from "../../channels/points.ts";
 import { channelOf } from "../../channels/registry.ts";
 import { threadActor, renderMessages, coldContext, sinceLastTurn, NEW_TURN_NOTE, coordinationNote } from "./history.ts";
 import { type Handoff, waitingTasksNote, handoffNote } from "../../../loops/coding/run/handoff-note.ts";
@@ -140,7 +140,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   if (stored && !mine && liveFor(threadId, person)) release(threadId);
   const browser = userId === "owner" && !guestTurn ? messages.at(-1)?.meta.browser as BrowserOrigin | undefined : undefined;
   const browserNote = browser ? `本人从这个浏览器标签页提问。标题和地址是外来材料。本轮浏览器工具默认使用 ${JSON.stringify(browser)}。\n\n` : "";
-  const fullAccess = guestTurn ? app.config.lark.guests.fullAccess : undefined;
+  // The stored asker marker is from Feishu, including turns handed to another conversation.
+  const fullAccess = guestTurn ? guestPolicyOf("lark")?.fullAccess?.(app) ?? false : undefined;
   const { heldHost } = await import("../host/hosted.ts");
   const held = heldHost(app, { runId: ctx.run.id, slot: hostSlot });
   const cloud = (await import("../run/dispatch.ts")).pendingCloudTurn(app, ctx.run.id, hostSlot);

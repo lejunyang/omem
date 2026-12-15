@@ -1,13 +1,70 @@
 import { rmSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
+import { cancelRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { addMessage } from "../../../src/kernel/agent/session/threads.ts";
 import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
+import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { prefilterBatch } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { saveContext } from "../../../src/loops/intake/listen.ts";
+import { watchChannel, type WatchChannel } from "../../../src/loops/intake/channel-points.ts";
+import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
+import { queueTriage, runListenTriage, setListenTriageForTests } from "../../../src/loops/intake/listen-triage.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { setDecisionFetchForTests(null); for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });
+
+it("uses the current prefilter default in joint triage and batch screening for existing watches", async () => {
+  const app = testApp(); apps.push(app);
+  const chat = { id: "oc_prefilter", name: "项目 A 值班群" };
+  app.config.lark.watchPrefilter = false;
+  const watches = [undefined, true, false].map((prefilter, i) => saveContext(app, {
+    userId: "owner", kind: "place", name: `项目 A 关注 ${i + 1}`, chats: [chat.id],
+    knobs: { listen: "relevant", reply: "none", prefilter },
+  }));
+  app.config.ai.providers = [{ id: "d", name: "决策", kind: "openai" as never, backends: [] }];
+  app.config.ai.decision = { provider: "d", model: "", fallback: "general", gatekeeper: true };
+  setKey(app.home, "d", "key-1");
+  setDecisionFetchForTests(async () => new Response(JSON.stringify({ answers: [{ type: "predicate", name: "q", probability: 0.1 }] })));
+  setListenTriageForTests(({ contexts }) => contexts.map(c => ({ context: c.id, handle: false, reason: "不用看" })));
+  const readDefault = vi.spyOn(watchChannel("lark") as Required<Pick<WatchChannel, "defaultPrefilter">>, "defaultPrefilter");
+
+  const check = async (messageId: string, defaultOn: boolean, disabled = false) => {
+    readDefault.mockClear();
+    const batch = [{ text: "稍等，重新部署中", meta: { speaker: "小王", externalId: messageId, chatId: chat.id } }];
+    const rows = watches.map(c => ({
+      contextId: c.id, messageId: addMessage(app, c.conversationId!, "user", batch[0].text, null, batch[0].meta),
+    }));
+    const id = queueTriage(app, chat, rows, 0, watches)!;
+    const result = await runListenTriage({ app, run: getRun(app, id), signal: new AbortController().signal, event() {}, output() {} });
+    expect(readDefault).toHaveBeenCalledTimes(disabled ? 0 : 1);
+    cancelRun(app, id);
+    for (const next of result.handed ?? []) cancelRun(app, next);
+    for (const [i, screened] of [defaultOn, true, false].entries()) {
+      const c = watches[i];
+      expect(result.triage?.find(v => v.context === c.id)).toMatchObject({ by: screened ? "triage" : "host", handle: !screened });
+      const reason = await prefilterBatch(app, c.conversationId!, batch);
+      if (screened) expect(reason).toContain("不用看");
+      else expect(reason).toBeNull();
+    }
+    expect(readDefault).toHaveBeenCalledTimes(disabled ? 0 : 2);
+    expect(getContext(app, watches[0].id)?.knobs.prefilter).toBeUndefined();
+  };
+
+  try {
+    await check("om_default_off", false);
+    app.config.lark.watchPrefilter = true;
+    await check("om_default_on", true);
+    app.config.lark.watchPrefilter = false;
+    await check("om_default_off_again", false);
+    syncModules({ modules: { disabled: ["lark"] } });
+    await check("om_module_off", true, true);
+  } finally {
+    readDefault.mockRestore();
+    setListenTriageForTests(null);
+    syncModules({});
+  }
+});
 
 it("screens a watched group's batch with the decision model: chatter is skipped, an @ always goes through, and it can be turned off", async () => {
   const app = testApp(); apps.push(app);

@@ -6,7 +6,7 @@ import { nameForOthers, OWNER, scopeFor, turnSpaceFor, userName } from "../../co
 import { audit } from "../../kernel/identity/permissions.ts";
 import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import { HttpError, truncate } from "../../core/util.ts";
-import { guestPolicyHandlers } from "../../kernel/channels/points.ts";
+import { guestPolicyOf } from "../../kernel/channels/points.ts";
 import { queueRuleSupplement, type RuleTrigger } from "../rules/actions.ts";
 import { findRule } from "../rules/store.ts";
 import { workInConversation } from "../../context/work/agent-work.ts";
@@ -287,8 +287,11 @@ export async function runFrontDesk(ctx: RunContext) {
   if (!answer && !outcome().handedTo && current.length) {
     const guestSenderId = guestSender(messages);
     const guestTurn = guestSenderId !== undefined;
-    const guestAllowed = guestTurn ? guestSpaces(app, thread.spaceId) : undefined;
-    const spaceId = guestAllowed ? (guestAllowed.includes(thread.spaceId) ? thread.spaceId : guestAllowed[0] ?? emptyGuestSpace(app)) : turnSpaceFor(app, userId, thread.spaceId);
+    const guestPolicy = guestTurn ? guestPolicyOf("lark") : null;
+    const guestAllowed = guestTurn ? guestPolicy?.spaces(app, thread.spaceId) ?? [] : undefined;
+    const spaceId = guestAllowed
+      ? (guestAllowed.includes(thread.spaceId) ? thread.spaceId : guestAllowed[0] ?? guestPolicy?.emptySpace(app) ?? emptyGuestSpace(app))
+      : turnSpaceFor(app, userId, thread.spaceId);
     const { actor } = threadActor(app, thread);
     const requested = guestAllowed ? [...new Set([...guestAllowed, spaceId])] : "spec" in actor && !actor.spec.spaces.includes("*") ? [...new Set([spaceId, ...actor.spec.spaces])] : null;
     const readable = scopeFor(app, userId, requested);
@@ -313,7 +316,7 @@ export async function runFrontDesk(ctx: RunContext) {
       ctx.event("status", { text: `前台回应：${why}` });
       const result = await runRole(app, { role: "front-desk", runId: front.id, userId, spaces: requested,
         readScope: guestTurn ? requested ?? undefined : undefined, guestTurn, guestSenderId: guestSenderId ?? undefined,
-        fullAccess: guestTurn ? app.config.lark.guests.fullAccess : undefined,
+        fullAccess: guestTurn ? guestPolicy?.fullAccess?.(app) ?? false : undefined,
         denyTools: [...(guestTurn ? ["read_run", "work_status", "list_runs", "recall", "read_conversation"] : []), ...(ownTurn ? ["start_separate"] : []),
           // Only the owner's own words can lend their login, and only to a turn answering a colleague or a member's turn.
           ...(person === OWNER && !guestTurn && current.some(r => answersColleague(app, r) || memberTurn(app, r)) ? [] : ["use_owner_login"])],
@@ -349,15 +352,8 @@ export async function runFrontDesk(ctx: RunContext) {
   return { answer, messageId };
 }
 
-// Guests come in through a channel, and what they may read is that channel's policy. With none registered
-// (its module is off) a guest reads nothing: the run stands in the empty space.
-function guestSpaces(app: App, groupSpace: string) {
-  return guestPolicyHandlers().find(h => h.channel === "lark")?.spaces(app, groupSpace) ?? [];
-}
-
+// With no channel policy (its module is off), the guest run stands in the empty space.
 function emptyGuestSpace(app: App) {
-  const policy = guestPolicyHandlers().find(h => h.channel === "lark");
-  if (policy) return policy.emptySpace(app);
   if (!findSpace(app, "guest")) {
     try {
       createSpace(app, { id: "guest", name: "访客（空）", kind: "topic", description: "未登记的人提问时，没有可读空间就用这个空的空间；不要往里放资料" });
