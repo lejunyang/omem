@@ -2,6 +2,7 @@ import { reactive, ref } from "vue";
 import { ApiError, get } from "../../../api";
 import { modelFamily } from "../../../../../src/kernel/agent/backends/families";
 import type { QuotaView } from "./quota-load";
+import { modelLabel } from "./model-names";
 
 /**
  * AI rules and groups (docs/v2/kernel/ai-policy.md, `GET /api/ai/policy`): what the settings page, the
@@ -116,13 +117,10 @@ export function backendName(id: string, backends: PolicyBackend[]) {
   const b = backends.find((x) => x.id === id);
   return b ? plainName(b.name) : id;
 }
-export function modelLabel(id: string, model: string, backends: PolicyBackend[]) {
-  return backends.find((b) => b.id === id)?.modelNames?.[model] ?? model;
-}
 /** “Codex · gpt-6.2-sol · high”; `all` says what a missing model or effort stands for. */
 export function aiText(p: AiPick, backends: PolicyBackend[], all?: { model: string; effort: string }) {
   const parts = [backendName(p.profile, backends)];
-  if (p.model) parts.push(modelLabel(p.profile, p.model, backends));
+  if (p.model) parts.push(modelLabel(p.model, p.profile));
   else if (all) parts.push(all.model);
   if (p.effort) parts.push(p.effort);
   else if (all && p.model) parts.push(all.effort);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { loadModelNames } from "../lib/model-names";
+import { loadModelNames, modelLabel } from "../lib/model-names";
 import DecisionCalibration from "../../insights/components/DecisionCalibration.vue";
 import HelpText from "../../../ui/HelpText.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
@@ -198,7 +198,7 @@ async function setRolesOn(p: ProviderView, m: string, next: string[]) {
     for (const r of add) await put(`/api/roles/${encodeURIComponent(r)}/defaults`, { agent: be, profile: be, model: m, effort: "" });
     // Taken off: the role goes back to the general default backend.
     for (const r of drop) await put(`/api/roles/${encodeURIComponent(r)}/defaults`, { agent: "", profile: be, model: "", effort: "" });
-    toast([add.length && `${add.join("、")} 改用 ${shown(p, m)}`, drop.length && `${drop.join("、")} 回到默认后端`].filter(Boolean).join("；"), "ok");
+    toast([add.length && `${add.join("、")} 改用 ${shown(m)}`, drop.length && `${drop.join("、")} 回到默认后端`].filter(Boolean).join("；"), "ok");
     emit("changed");
   } catch (e) {
     toast((e as Error).message, "error");
@@ -211,8 +211,8 @@ const endpointOnly = (p: ProviderView) => !!p.listed?.endpointOnly;
 const addChoice = (p: ProviderView) => ({ default: "", models: endpointOnly(p) ? [] : backendModelChoice(p).models.filter((m) => !namedModels(p).includes(m)) });
 /** A named model's listing entry: its own, or the model an endpoint answered as. */
 const infoOf = (p: ProviderView, m: string) => p.listed?.info?.[m] ?? p.listed?.info?.[p.listed?.endpoints?.[m] ?? ""];
-/** The name to show: an endpoint ID means nothing, the model behind it does. */
-const shown = (p: ProviderView, m: string) => p.listed?.endpoints?.[m] ?? m;
+/** The name to show: an endpoint ID means nothing, the model behind it does (model-names.ts). */
+const shown = (m: string) => modelLabel(m);
 const INPUT_WORD: Record<string, string> = { image: "图片", video: "视频", audio: "音频", file: "文件" };
 /** What a model reads besides text, by the listing (nothing said: nothing shown). */
 function inputsText(info: ModelInfo | undefined) {
@@ -231,7 +231,7 @@ function modelWarning(p: ProviderView) {
     const lacks: string[] = [];
     if (p.backends.some((b) => b.startsWith("codex")) && !f.includes("responses")) lacks.push("Codex 要 Responses 接口");
     if (p.backends.some((b) => b.startsWith("claude")) && !f.includes("anthropic")) lacks.push("Claude Code 要 Anthropic 格式");
-    if (lacks.length) out.push(`${shown(p, m)} 只支持 ${f.map((x) => FORMAT_LABEL[x]).join("、")}（${lacks.join("，")}）`);
+    if (lacks.length) out.push(`${shown(m)} 只支持 ${f.map((x) => FORMAT_LABEL[x]).join("、")}（${lacks.join("，")}）`);
   }
   return out.length ? `列表里写着：${out.join("；")}` : "";
 }
@@ -379,14 +379,14 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
               <ul v-if="namedModels(p).length" class="mrows">
                 <li v-for="(m, i) in namedModels(p)" :key="m" class="mrow">
                   <span class="mrow-name mono">
-                    <span :title="p.listed?.endpoints?.[m] ? `接入点 ${m}` : undefined">{{ p.listed?.endpoints?.[m] ?? m }}</span><span v-if="p.listed?.endpoints?.[m]" class="muted ep-id">{{ m }}</span><span v-if="inputsText(infoOf(p, m))" class="tag">{{ inputsText(infoOf(p, m)) }}</span><span v-if="i === 0" class="muted">（默认）</span>
+                    <span :title="p.listed?.endpoints?.[m] ? `接入点 ${m}` : undefined">{{ modelLabel(m) }}</span><span v-if="p.listed?.endpoints?.[m]" class="muted ep-id">{{ m }}</span><span v-if="inputsText(infoOf(p, m))" class="tag">{{ inputsText(infoOf(p, m)) }}</span><span v-if="i === 0" class="muted">（默认）</span>
                     <span class="small" :class="checkClass(p, m)" :title="modelChecks[p.id]?.[m]?.detail">{{ checkText(p, m) }}</span>
                   </span>
                   <span class="mrow-acts">
-                    <UiSelect v-if="keyBackend(p) && roles.length" size="sm" width="220px" multiple :model-value="rolesOn(p, m)" :options="roleOptions" :disabled="assigning" placeholder="用在哪些角色…" :aria-label="`用 ${shown(p, m)} 的角色`" @change="(v) => setRolesOn(p, m, v as string[])" />
-                    <button type="button" class="btn ghost sm" :disabled="modelChecks[p.id]?.[m]?.loading" :aria-label="`检查 ${shown(p, m)}`" @click="test(p.id, [m])">检查</button>
-                    <button v-if="i > 0" type="button" class="btn ghost sm" :aria-label="`把 ${shown(p, m)} 设为默认`" @click="setModels(p, [m, ...namedModels(p).filter((x) => x !== m)], `默认模型改为 ${shown(p, m)}`)">设为默认</button>
-                    <button type="button" class="btn ghost sm icon" :aria-label="`去掉 ${shown(p, m)}`" @click="setModels(p, namedModels(p).filter((x) => x !== m), `已去掉 ${shown(p, m)}`)"><Icon name="x" :size="12" /></button>
+                    <UiSelect v-if="keyBackend(p) && roles.length" size="sm" width="220px" multiple :model-value="rolesOn(p, m)" :options="roleOptions" :disabled="assigning" placeholder="用在哪些角色…" :aria-label="`用 ${shown(m)} 的角色`" @change="(v) => setRolesOn(p, m, v as string[])" />
+                    <button type="button" class="btn ghost sm" :disabled="modelChecks[p.id]?.[m]?.loading" :aria-label="`检查 ${shown(m)}`" @click="test(p.id, [m])">检查</button>
+                    <button v-if="i > 0" type="button" class="btn ghost sm" :aria-label="`把 ${shown(m)} 设为默认`" @click="setModels(p, [m, ...namedModels(p).filter((x) => x !== m)], `默认模型改为 ${shown(m)}`)">设为默认</button>
+                    <button type="button" class="btn ghost sm icon" :aria-label="`去掉 ${shown(m)}`" @click="setModels(p, namedModels(p).filter((x) => x !== m), `已去掉 ${shown(m)}`)"><Icon name="x" :size="12" /></button>
                   </span>
                   <span v-if="modelChecks[p.id]?.[m] && !modelChecks[p.id][m].ok && !modelChecks[p.id][m].loading" class="mrow-why small err-text">{{ modelChecks[p.id][m].detail }}</span>
                 </li>
@@ -403,7 +403,7 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
               </label>
             <div v-if="modelWarning(p)" class="small err-text">{{ modelWarning(p) }}</div>
           </template>
-          <AiKeyLimits v-if="p.hasKey" :name="p.name || p.id" :limits="p.limits ?? undefined" :stats="p.rateLimit" :choice="thirdParty(p.kind) && namedModels(p).length ? { default: '', models: namedModels(p) } : backendModelChoice(p)" :shown="(m) => shown(p, m)" @save="(limits, note) => editProvider(p, { limits }, note)" />
+          <AiKeyLimits v-if="p.hasKey" :name="p.name || p.id" :limits="p.limits ?? undefined" :stats="p.rateLimit" :choice="thirdParty(p.kind) && namedModels(p).length ? { default: '', models: namedModels(p) } : backendModelChoice(p)" :shown="shown" @save="(limits, note) => editProvider(p, { limits }, note)" />
           <div v-if="p.offers?.length || (thirdParty(p.kind) && p.backends.length)" class="field small be-block">
             <span>生成的后端</span>
             <div class="be-list">

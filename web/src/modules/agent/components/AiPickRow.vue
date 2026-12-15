@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
-import { detectProbe, modelName, probes, reportsModels, seedProbe, type Probe } from "../lib/probes";
+import { detectProbe, probes, reportsModels, seedProbe, type Probe } from "../lib/probes";
+import { modelLabel } from "../lib/model-names";
 import type { AiPick, PolicyBackend } from "../lib/ai-policy";
 import UiSelect from "../../../ui/UiSelect.vue";
 
@@ -26,8 +27,7 @@ const modelOptions = computed(() => {
   const listed = [...new Set([...(probe.value?.models ?? []), ...(known.value?.models ?? [])])];
   const cur = props.modelValue.model;
   const all = cur && !listed.includes(cur) ? [cur, ...listed] : listed;
-  const name = (m: string) => modelName(probe.value, m) === m ? known.value?.modelNames?.[m] ?? m : modelName(probe.value, m);
-  return [{ value: "", label: emptyLabel.value.model }, ...all.map((m) => ({ value: m, label: name(m), hint: m === backend.value?.model ? "后端默认" : undefined }))];
+  return [{ value: "", label: emptyLabel.value.model }, ...all.map((m) => ({ value: m, label: modelLabel(m, props.modelValue.profile), hint: m === backend.value?.model ? "后端默认" : undefined }))];
 });
 const effortOptions = computed(() => {
   const model = props.modelValue.model || backend.value?.model || "";

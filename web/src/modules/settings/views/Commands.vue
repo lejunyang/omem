@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { get } from "../../../api";
+import { modelLabel } from "../../agent/lib/model-names";
 import { state, toast } from "../../../store";
 import { confirmDialog } from "../../../lib/dialog";
 import { settingsKey } from "../../../lib/caps";
@@ -99,7 +100,8 @@ const backends = computed(() => (data.value?.backends ?? []).filter((b) => b.ins
   .filter((b) => hit(b.id, b.name, ...b.names, ...b.aliases, ...b.models)));
 const hiddenModels = (b: Backend) => b.models.length > 8 && !openModels.value.has(b.id);
 const openModels = ref(new Set<string>());
-const modelLabel = (b: Backend, m: string) => b.modelNames?.[m] && b.modelNames[m] !== m ? `${m}（${b.modelNames[m]}）` : m;
+/** The ID is what a command takes; its name beside it when it has one (model-names.ts). */
+const idAndName = (b: Backend, m: string) => (modelLabel(m, b.id) !== m ? `${m}（${modelLabel(m, b.id)}）` : m);
 /** Aliases are kept on the profile the settings list (an ACP agent and its CLI fallback: the first). */
 const editable = (b: Backend) => profiles.value.some((p) => p.id === b.id);
 const aliasEdit = reactive<Record<string, string>>({});
@@ -179,7 +181,7 @@ const canEdit = (keys: string[]) => owner.value || keys.every((k) => settingsKey
           </div>
           <div v-if="b.models.length" class="small cmd-models">
             <span class="muted">模型：</span>
-            <code v-for="m in (hiddenModels(b) ? b.models.slice(0, 8) : b.models)" :key="m">{{ modelLabel(b, m) }}</code>
+            <code v-for="m in (hiddenModels(b) ? b.models.slice(0, 8) : b.models)" :key="m">{{ idAndName(b, m) }}</code>
             <button v-if="hiddenModels(b)" class="linkish small" @click="openModels.add(b.id)">还有 {{ b.models.length - 8 }} 个</button>
           </div>
           <div v-else class="small muted">还没检测过模型（后端与模型页点“检测模型”）。</div>

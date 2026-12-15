@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { relTime } from "../../../store";
 import { freshLoads, loadHint, loadText, softSpent, type QuotaView } from "../lib/quota-load";
+import { modelLabel } from "../lib/model-names";
 
 /**
  * Under an account's quota windows: a soft quota used up but still usable, and each model's load with
@@ -11,7 +12,7 @@ const props = defineProps<{ quota: QuotaView; modelName?: (model: string) => str
 const loads = computed(() => freshLoads(props.quota));
 const stale = computed(() => !!props.quota.loadStale && !!props.quota.loads?.length);
 const spent = computed(() => softSpent(props.quota));
-const name = (m: string) => props.modelName?.(m) ?? m;
+const name = (m: string) => props.modelName?.(m) ?? modelLabel(m);
 </script>
 
 <template>
