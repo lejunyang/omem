@@ -16,7 +16,7 @@
 | P7 | 事项更新提议、沉淀提名接到统一契约 | `src/context/items/changes/proposal-provider.ts`、`src/context/wiki/distill/proposal-provider.ts` |
 | P3a–P12、P13a | 通用决定、接口和组装、AI 规则与历史来源、记忆 / Wiki / 口径 / 材料的晋升、材料分享条目（`source_entries`）、技能的全库落点（12-14 前合入，逐件见变更记录） | `src/kernel/proposals/`、`src/app/proposal-code.ts`、`src/context/sources/shared/` |
 | P4b | 技能分享旧卡映射到统一提议（`GET /api/skills/share-asks/:askId/proposal`，只回引用和版本）；候选技能提交后，决定人在详情里看到提议人确认的那一版描述、正文和附件 | `src/context/skills/share/review.ts`、`src/context/skills/proposals/hints.ts` |
-| P13b | 技能以外的种类提到全库：设置 `members.librarySpace` 指向一个共享空间，活跃成员自动成为它的读者，采纳人是能管理设置的人；没指定时提到全库返回 409 | `src/kernel/proposals/library-target.ts`、`src/core/{users,spaces}.ts`、`src/app/http/settings.ts` |
+| P13b | 全库空间：设置 `members.librarySpace` 指向一个共享空间，活跃成员自动成为它的读者；“没指定时 409”“采纳人是能管理设置的人”两条判断已写好，四种提议接到全库是 P13c（等本人定），现在只在测试里调用 | `src/kernel/proposals/library-target.ts`、`src/core/{users,spaces}.ts`、`src/app/http/settings.ts` |
 | P14b-1 | `page_cites.entry_id` 列（迁移第 284 版）；材料分享条目参加拉取，原件和条目两套 id 分别映射 | `src/kernel/db/migrations/0284.ts`、`src/kernel/peers/pull-data.ts` |
 | P14a-1 | 检索内部接条目：内部选项 `entries`（默认关，没有入口打开），打开时条目映射在检索里按调用人现算，全文、向量、读进程放行原件的片段，命中投射成条目；联邦检索不走 | `src/context/search/{entry-hits,text-scope}.ts`、`src/context/sources/shared/search.ts` |
 | P14a-2 | 网页、Agent、聊天三个检索入口打开条目（入口写死，请求不能指定），`read_source` 认条目 id、只经条目读；聊天 `/search` 补上材料自己的可见性过滤；CLI、联邦、召回、回放等其余调用方不接条目 | `src/app/{http,tools}/search.ts`、`src/loops/chat/commands/knowledge.ts`、`src/context/sources/tools/resolve.ts` |

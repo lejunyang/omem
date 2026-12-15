@@ -6107,7 +6107,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
-| 没指定全库 | 记忆、Wiki、口径、材料提到全库返回 409，提示管理员先指定 | `test/kernel/proposals/library/library-target.test.ts` |
+| 没指定全库 | 全库判断在没指定时返回 409，提示管理员先指定（四种提议还没接到全库，P13c；现在只测判断本身） | `test/kernel/proposals/library/library-target.test.ts` |
 | 指定全库 | 只有 `settings.manage` 能改 `members.librarySpace`；个人空间、交办工作区、挂着仓库的空间被拒；保存后活跃成员成为读者，待批准和停用的不补，批准或恢复时补上 | 同上、`library-readers.test.ts` |
 | 全库下挂仓库 | 经网页、命令行、编码工具把仓库挂到全库空间下都被拒，不留半建成的空间和目录 | 同上 |
 | 候选技能给决定人看 | 提交后详情里有描述、正文、附件，是提议人确认的那一版；之后改过只显示“需提议人重新确认” | `test/context/skills/proposals/hint-preview.test.ts` |
