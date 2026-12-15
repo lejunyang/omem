@@ -3637,7 +3637,7 @@ TraeX 与其他 ACP 的清理补验：
 | 给方舟 key 设置 `limits.rpm = 1`，对同一个接入点用 OpenAI 和 Anthropic 两种格式试调用 | 第一次直接发，第二次在第一笔用量满 60 秒后发。各次的 30 秒上游超时从发出时开始。两种格式均成功时检查通过，并返回接入点背后的模型名 | `test/kernel/agent/backends/ai-keys.test.ts`（假时钟和假接口） |
 | 决策提供方已用完本地分钟额度，分别在剩余时限足够和不足时请求 | 时限足够等到有位置再发。时限不足跳过，备用提供方可继续，下次保留原顺序。全部因等待时限跳过时，`fallback: general` 转通用模型，`fallback: none` 按否处理。设置页试用显示等待超过时限 | `test/kernel/asks/decision/decision-multi.test.ts`、`test/app/settings-restart.test.ts` |
 | 方舟返回 `SetLimitExceeded` / `AccountOverdueError` / `ModelAccountTpdRateLimitExceeded` | 运行几秒内以“额度用完”结束；前两种收到一条通知，key 那一行写“已暂停到 …”（每日用量到午夜，其余一天）；点“检查”通过后恢复 | 真实 codex-acp / claude-agent-acp 对假接口实测 |
-| 决策模型（例如 Cloudflare）返回每日额度用完（3036） | 换下一个决策模型，它排到最后直到午夜；API key 页那一行记下这条错误 | 测试覆盖 |
+| 决策模型（例如 Cloudflare）返回每日额度用完（3036） | 换下一个决策模型，它排到最后直到午夜；API key 页那一行记下这条错误；本人私聊收到“决策模型「…」今天的额度用完了”，写恢复时间和这期间怎么判断，当天再出错只改这张卡 | 测试覆盖 |
 | 设置 → 后端与模型 → 决策，提供方选 OpenAI | 模型下拉只有 `gpt-6-luna`（Decisions API 只接受它），页面不再列各家接口说明 | 测试覆盖 |
 | 在 设置 的“通用”和“API key”之间来回切，左侧菜单切换分类（包括刚打开还在加载时） | 页面不左右跳：滚动条的位置一直留着 | 1440 宽度下量过内容宽度不再变化 |
 | 语音 / 决策 / 图片生成 各选 OpenAI 提供方；决策再改选本机 StartLux | 状态分别显示“可用 · gpt-live-1 / gpt-6-luna / gpt-image-2”；StartLux 没装时写明要先 `omem setup` | 测试覆盖，网页待验 |

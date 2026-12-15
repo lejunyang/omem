@@ -1,4 +1,5 @@
 import type { App } from "../../core/app.ts";
+import { notifyHostRecurring } from "./notify.ts";
 import { classifyError, pauseFor } from "../agent/ai/ai-errors.ts";
 import { noteProviderError, resumeAt } from "../agent/ai/ai-relay.ts";
 import { AI_MINUTE, AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts";
@@ -65,6 +66,8 @@ export function clearDecisionPause(provider: string) {
 /** Tests start from a clean slate. */
 export function resetDecisionCooldownForTests() {
   down.clear();
+  failures.clear();
+  told.clear();
 }
 
 /**
@@ -129,10 +132,47 @@ async function decideQuestions(app: App, material: Material, questions: Question
       // A refusal is about this question; anything else about the model: keep it out of the way for a
       // while, as long as the kind of error says (a per-minute limit a minute, a daily one till midnight,
       // spent credit a day or until the key is checked again; core/ai-errors.ts).
-      if (!(e instanceof DecisionRefused)) down.set(choiceKey(s), pauseAfter(app, s, e));
+      if (!(e instanceof DecisionRefused)) {
+        down.set(choiceKey(s), pauseAfter(app, s, e));
+        tellFailure(app, s, e, able.length > 1);
+      }
     }
   }
   throw last ?? new AiRateLimitWaitExpired();
+}
+
+/** Failures of each decision model in the last hour, and when the owner was last told of one (tellFailure). */
+const failures = new Map<string, number[]>(), told = new Map<string, number>();
+const HOUR = 3_600_000;
+
+/**
+ * The owner hears that a decision model is out: its day's quota spent at once, any other failure when it
+ * keeps happening (three within an hour). One card a day per model (notifyRecurring: later ones edit it with
+ * a count, no ping), and not edited more than hourly. A per-minute limit passes by itself; a spent balance or
+ * a refused key is said by the key's own notice (ai-relay.ts noteProviderError).
+ */
+function tellFailure(app: App, s: Usable, e: unknown, others: boolean) {
+  const { status, body } = e as { status?: number; body?: string };
+  const p = app.config.ai.providers.find((x) => x.id === s.provider);
+  const kind = status && p ? classifyError(p.kind, status, body ?? "").kind : "other";
+  if (kind === "rate" || kind === "quota" || kind === "auth") return;
+  const key = choiceKey(s), now = Date.now();
+  const recent = [...(failures.get(key) ?? []).filter((t) => now - t < HOUR), now];
+  failures.set(key, recent);
+  if ((kind !== "daily" && recent.length < 3) || now - (told.get(key) ?? 0) < HOUR) return;
+  told.set(key, now);
+  const back = kind === "daily" ? resumeAt(app, "daily", now).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  const meanwhile = others ? "先换下一个决策模型；都答不上时" : "这期间";
+  const fallback = app.config.ai.decision.fallback === "general" ? "改用通用模型判断（慢一些，花的是通用模型的额度）" : "按各处设置的兜底处理（不再用模型判断）";
+  try {
+    notifyHostRecurring(app, `decision-model:${key}`, {
+      title: `决策模型「${s.detail}」${kind === "daily" ? "今天的额度用完了" : "接连出错"}`,
+      body: [`${(e as Error).message.slice(0, 200)}`, `${back ? `${back} 恢复。` : ""}${meanwhile}${fallback}。要换一个或加一个备用，到 设置 → 后端与模型 → 决策。`].join("\n\n"),
+      link: "#/settings?tab=agents&section=decision", urgency: "normal",
+    }, { hours: 24 });
+  } catch (err) {
+    console.warn(`[omem] 没能提醒决策模型出错：${(err as Error).message}`);
+  }
 }
 
 function pauseAfter(app: App, s: Usable, e: unknown) {
