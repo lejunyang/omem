@@ -187,8 +187,9 @@ export function listRuns(app: App, opts: RunFilter & { limit?: number; offset?: 
 export function runAis(app: App, opts: { days?: number; visibleTo?: RunAudience } = {}) {
   const since = new Date(Date.now() - (opts.days ?? 30) * 86400_000).toISOString();
   const filter = opts.visibleTo && runPredicate(opts.visibleTo);
-  const rows = all<{ profile: string; model: string | null; n: number }>(app.db,
-    `select ${RUN_PROFILE} profile, json_extract(ai, '$.model') model, count(*) n from runs
+  // `name`: the name runs of the model recorded (`ai.modelName`), for a model pulled from a device that named it.
+  const rows = all<{ profile: string; model: string | null; name: string | null; n: number }>(app.db,
+    `select ${RUN_PROFILE} profile, json_extract(ai, '$.model') model, max(json_extract(ai, '$.modelName')) name, count(*) n from runs
       where created_at > ? and ${RUN_PROFILE} is not null ${filter ? `and ${filter.sql}` : ""} group by profile, model`,
     since, ...(filter?.params ?? []));
   // Names beside the IDs (kernel/agent/ai/model-names.ts): the same model through two backends is two options.
@@ -196,7 +197,7 @@ export function runAis(app: App, opts: { days?: number; visibleTo?: RunAudience 
   for (const r of rows) {
     const b = backends.get(r.profile) ?? { profile: r.profile, label: backendLabel(r.profile), runs: 0, models: [] };
     b.runs += r.n;
-    if (r.model) { const o = modelOption(r.model, r.profile); b.models.push({ model: r.model, label: o.label, value: o.value, runs: r.n }); }
+    if (r.model) { const o = modelOption(r.model, r.profile, r.name); b.models.push({ model: r.model, label: o.label, value: o.value, runs: r.n }); }
     backends.set(r.profile, b);
   }
   return [...backends.values()].sort((a, b) => b.runs - a.runs).map((b) => ({ ...b, models: b.models.sort((x, y) => y.runs - x.runs) }));
