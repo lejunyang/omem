@@ -13,8 +13,9 @@ import { larkSenderNames } from "../identity/lark-sender.ts";
 import { markLarkSent } from "../cards/lark-feedback.ts";
 import { CHAT_GONE, larkErrorText } from "../messages/lark-send.ts";
 import { endTurnCard, answerNote, type ContentLookups, kv } from "./messages.ts";
+import { larkUiLink } from "../ui-link.ts";
 
-export function registerBotReplies(app: App, ref: BotRef, client: any, channel: string, cfg: App["config"]["lark"]) {
+export function registerBotReplies(app: App, ref: BotRef, client: any, channel: string, cfg: { ownerOpenId?: string }) {
   const nameOf = larkSenderNames(app, client);
 
   /** `rec`: the run and conversation the message answers for (lark-feedback.ts). */
@@ -59,8 +60,9 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     const [chatId, keyTopic] = (thread.key ?? "").split("#");
     if (!chatId) return;
     const runId = typeof meta.runId === "string" ? meta.runId : null;
+    const text = uiReplyText(app, raw, meta);
     try {
-      await postToThread(thread, chatId, keyTopic, raw, meta, omemId, runId);
+      await postToThread(thread, chatId, keyTopic, text, meta, omemId, runId);
     } catch (e) {
       // The topic or chat is gone for the bot (deleted, bot removed): the owner's private chat, saying what it follows up.
       if (meta.interim === true || !CHAT_GONE.test(larkErrorText(e)) || ownerPrivateChat(chatId)) throw e;
@@ -68,7 +70,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       if (!to) throw e;
       const line = homeOf(app, runId);
       const lead = `（${line ? `「${truncateTitle(line.title)}」的后续` : "后续消息"}：原来的${keyTopic || thread.settings.lastTopicId ? "话题" : "群"}发不进去了，改发在这里）\n\n`;
-      const markdown = await resolveCitations(app, raw, { runId, chatId: "chatId" in to ? to.chatId : undefined });
+      const markdown = await resolveCitations(app, text, { runId, chatId: "chatId" in to ? to.chatId : undefined });
       const posted = await sendLark({ ...to, bot: "main", purpose: "answer", runId, conversationId: thread.id }, { markdown: lead + markdown });
       run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?, '$.fallback', 'owner-chat') where id = ?", posted.messageId, omemId);
     }
@@ -191,4 +193,17 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
   }
 
   return { nameOf, reply, lookups };
+}
+
+/** Convert the link appended by the ask or view's text fallback. */
+function uiReplyText(app: App, text: string, meta: Record<string, unknown>) {
+  if (typeof meta.ask === "string") {
+    const { web, target } = larkUiLink(app, meta.ask);
+    return text.replace(`在网页上填写：${web}\n`, `在网页上填写：${target}\n`);
+  }
+  if (typeof meta.view === "string") {
+    const { web, target } = larkUiLink(app, meta.view);
+    return text.replace(`[在网页上查看](${web})`, `[在网页上查看](${target})`);
+  }
+  return text;
 }

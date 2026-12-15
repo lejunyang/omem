@@ -1,6 +1,6 @@
 import { askUrgency } from "../../../../kernel/asks/ask-urgency.ts";
 import { briefParts } from "../../../../loops/supervise/brief.ts";
-import { addAskSink, addViewSink, answerAsk, getAsk, isImmediateAsk, LARK_SUGGESTION_FALLBACK_MS, markAskSent, uiLink, type Ask } from "../../../../kernel/asks/asks.ts";
+import { addAskSink, addViewSink, answerAsk, getAsk, isImmediateAsk, LARK_SUGGESTION_FALLBACK_MS, markAskSent, type Ask } from "../../../../kernel/asks/asks.ts";
 import { cardImages, viewCardBlocks, viewColor, viewFullyDrawn, viewSummary, viewTarget, type CardImage } from "./lark-ui.ts";
 import { fieldsText, normalizeAnswers, type Tone, type UiField } from "../../../../kernel/asks/ui-blocks.ts";
 import type { App } from "../../../../core/app.ts";
@@ -16,6 +16,7 @@ import { botOfChannel } from "../bot-context.ts";
 import { getTask } from "../../../../loops/coding/tasks/code-tasks.ts";
 import type { ChatAddress } from "../../../../kernel/channels/contract.ts";
 import { askRenderers, type AskRenderOptions } from "./renderers/index.ts";
+import { larkUiLink } from "../ui-link.ts";
 
 /**
  * Asks in Feishu: a card in the conversation's chat or topic (or the person's private chat with
@@ -91,10 +92,16 @@ function briefBlocks(app: App, text: string, head = "", rest?: { title: string; 
   ];
 }
 
+function comparisonLink(app: App, ask: Ask, markdown: string): string {
+  if (ask.handler !== "behavior-change") return markdown;
+  const { web, target } = larkUiLink(app, ask.id);
+  return web === target ? markdown : markdown.replace(`[看完整对照](${web})`, `[看完整对照](${target})`);
+}
+
 /** A decision needs its question up front; the investigation stays in the run and a closed fold. */
 function questionBlocks(app: App, ask: Ask): CardBlock[] {
   // A host card with its own layout (a flow stage, a design): its body instead of the question's text.
-  if (ask.ui?.body !== undefined) return ask.ui.body.trim() ? [{ markdown: resolveCitationsSync(app, ask.ui.body) }] : [];
+  if (ask.ui?.body !== undefined) return ask.ui.body.trim() ? [{ markdown: resolveCitationsSync(app, comparisonLink(app, ask, ask.ui.body)) }] : [];
   const row = one<{ context: string | null }>(app.db, "select context from asks where id = ?", ask.id);
   const ctx = JSON.parse(row?.context ?? "{}") as { handler?: string; workId?: string; seq?: number };
   if (ctx.handler !== "code-task" || !ctx.workId || !ctx.seq) return ask.question ? briefBlocks(app, ask.question) : [];
@@ -141,7 +148,7 @@ export function askCard(app: App, ask: Ask, opts: AskRenderOptions = {}): Record
   // What the agent showed with the question comes first, as text (docs/v2/kernel/interactive-ui.md).
   if (ask.ui?.view?.length) {
     // An interactive page is used on the web: the card only links to the question's page.
-    const link = uiLink(app, ask.id);
+    const { target: link } = larkUiLink(app, ask.id);
     const web = /^https?:/.test(link);
     blocks.push(...viewCardBlocks(app, ask.ui.view, { linked: web, images: opts.images }));
     if (web && ask.ui.view.some((c) => c.type === "page")) blocks.push({ buttons: [{ text: "打开交互页", url: link, style: "primary" }] });
@@ -158,7 +165,7 @@ export function askCard(app: App, ask: Ask, opts: AskRenderOptions = {}): Record
   const side: CardButton[] = (ask.ui?.actions ?? []).map((a) => ({ text: a.text, value: a.action }));
   // A form is filled in on the web page of the question; a reply in the chat still answers it.
   if (ask.ui?.fields?.length) {
-    const link = uiLink(app, ask.id);
+    const { target: link } = larkUiLink(app, ask.id);
     const web = /^https?:/.test(link);
     // Fields a card can hold are filled in right here; the rest is filled in on the web page.
     const fields = cardFields(ask.ui.fields);
@@ -209,10 +216,11 @@ function answeredCard(app: App, ask: Ask): Record<string, unknown> {
   const immediate = isImmediateAsk(ask) && ask.status === "answered";
   const approval = ask.kind === "approval";
   const head = ask.ui?.head;
+  const text = comparisonLink(app, ask, ask.question);
   // A host card keeps its head with the outcome as the tag; what it asked closes into a fold.
-  const question: CardBlock[] = !ask.question ? []
-    : head ? [{ fold: { title: "当时的内容", markdown: resolveCitationsSync(app, truncate(ask.question, 3000)) } }]
-    : [{ markdown: resolveCitationsSync(app, truncate(ask.question, approval ? 800 : 1500)) }];
+  const question: CardBlock[] = !text ? []
+    : head ? [{ fold: { title: "当时的内容", markdown: resolveCitationsSync(app, truncate(text, 3000)) } }]
+    : [{ markdown: resolveCitationsSync(app, truncate(text, approval ? 800 : 1500)) }];
   const titled = (title: string, tag: { text: string; tone: Tone }): Pick<CardSpec, "title" | "subtitle" | "tag"> =>
     head ? { title: head.title || title, ...(head.subtitle ? { subtitle: truncate(head.subtitle, 80) } : {}), tag } : ask.kind === "suggestion" ? {} : { title };
   // A host card's outcome is its tag on a plain header (a grey header would swallow a grey tag); others turn grey.
@@ -295,7 +303,7 @@ function larkUserIdOf(app: App, userId: string) {
  * when it shows more than the card (an interactive page, what a card cuts or could not upload).
  */
 export function viewCard(app: App, view: { id: string; title: string; components: Parameters<typeof viewCardBlocks>[1] }, images?: Map<string, CardImage>) {
-  const link = uiLink(app, view.id);
+  const { target: link } = larkUiLink(app, view.id);
   const web = /^https?:/.test(link) && !viewFullyDrawn(view.components, images);
   const page = view.components.some((c) => c.type === "page");
   const summary = viewSummary(view.title, view.components);

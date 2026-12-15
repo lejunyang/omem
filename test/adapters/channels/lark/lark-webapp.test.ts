@@ -2,7 +2,10 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { larkAppLink, uiLink } from "../../../../src/kernel/asks/asks.ts";
+import { uiLink } from "../../../../src/kernel/asks/asks.ts";
+import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
+import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
+import { larkUiLink } from "../../../../src/adapters/channels/lark/ui-link.ts";
 import { setAuthFetchForTests } from "../../../../src/kernel/identity/connections/providers.ts";
 import { boot } from "../../../../src/main.ts";
 import { readyHome } from "../../../helpers.ts";
@@ -41,13 +44,26 @@ describe("the Feishu web app", async () => {
   const single = await start({});
   afterAll(() => Promise.all([multi.server.close(), single.server.close()]));
 
-  it("links open /lark/ in Feishu's sidebar once the web app is on, and the site otherwise", () => {
+  it("keeps website URLs and opens /lark/ in Feishu's sidebar when the main bot supports it", () => {
     const app = multi.app;
-    expect(uiLink(app, "ask1")).toBe(`https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=${encodeURIComponent("https://omem.example.test/lark/#/ui/ask1")}`);
-    app.config.lark.webApp = false;
-    expect(larkAppLink(app, "/lark/#/ui/ask1")).toBeNull();
-    expect(uiLink(app, "ask1")).toBe("https://omem.example.test/#/ui/ask1");
-    app.config.lark.webApp = true;
+    const web = "https://omem.example.test/#/ui/ask1";
+    expect(uiLink(app, "ask1")).toBe(web);
+    expect(larkUiLink(app, "ask1")).toEqual({ web, target: web });
+    const unregister = registerChannel(app, larkChannelInstance(app, "main"));
+    try {
+      for (const id of ["ask1", "view/a"]) {
+        const path = `#/ui/${encodeURIComponent(id)}`;
+        expect(larkUiLink(app, id)).toEqual({
+          web: `https://omem.example.test/${path}`,
+          target: `https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=${encodeURIComponent(`https://omem.example.test/lark/${path}`)}`,
+        });
+      }
+      app.config.lark.webApp = false;
+      expect(larkUiLink(app, "ask1")).toEqual({ web, target: web });
+    } finally {
+      app.config.lark.webApp = true;
+      unregister();
+    }
   });
 
   it("a requestAccess code signs in with the Feishu identity; the session says which app to ask", async () => {
@@ -75,5 +91,17 @@ describe("the Feishu web app", async () => {
     single.app.config.lark.webApp = false;
     expect((await post(base, "a_owner")).status).toBe(403);
     expect((await (await fetch(`${base}/api/auth/session`)).json()).appLogin).toEqual({});
+  });
+
+  it("keeps the website link and leaves app login unavailable when the module is disabled", async () => {
+    const { app, server } = await start({ modules: { disabled: ["lark"] } });
+    try {
+      const web = "https://omem.example.test/#/ui/ask1";
+      expect(larkUiLink(app, "ask1")).toEqual({ web, target: web });
+      expect((await server.inject({ url: "/api/auth/session" })).json().appLogin).toEqual({});
+      const r = await post(app.baseUrl!, "a_owner");
+      expect(r.status).toBe(404);
+      expect(await r.text()).toContain("没有这个登录方式");
+    } finally { await server.close(); }
   });
 });

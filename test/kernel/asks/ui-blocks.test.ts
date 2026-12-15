@@ -9,6 +9,8 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../src/agen
 import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { run } from "../../../src/core/db.ts";
 import { askCard, handleAskAction, viewCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
+import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { testApp } from "../../helpers.ts";
@@ -29,6 +31,12 @@ const plan: UiField[] = [
   { id: "notify", label: "要不要通知客服", type: "toggle", required: false },
   { id: "rules", label: "逐条确认退款规则", type: "checklist", required: true, items: [{ id: "r1", title: "7 天无理由" }, { id: "r2", title: "运费原路退回" }], choices: ["通过", "不通过"], note: true },
 ];
+
+function withWebApp(app: ReturnType<typeof testApp>, draw: () => Record<string, unknown>) {
+  Object.assign(app.config.lark, { appId: "cli_test", webApp: true });
+  const unregister = registerChannel(app, larkChannelInstance(app, "main"));
+  try { return JSON.stringify(draw()); } finally { unregister(); }
+}
 
 describe("component blocks", () => {
   it("answers are checked against the fields: conditions, ranges, every checklist item", () => {
@@ -105,6 +113,9 @@ describe("component blocks", () => {
     expect(card).toContain('"name":"c_rules__r2"');
     expect(card).toContain("哪天开始（选哪个方案是 a 时填）");
     expect(card).toContain(`https://omem.example.test/#/ui/${ask.id}`);
+    const linked = withWebApp(app, () => askCard(app, ask)).replaceAll(ask.id, "ask1");
+    expect(linked).toContain("在网页上填写");
+    expect(linked.match(/https:\/\/applink[^"]+/)?.[0]).toMatchInlineSnapshot(`"https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fask1"`);
     // A mistake keeps the card open with the reason; a good submit answers with the values.
     expect(await handleAskAction(app, "ci_none", ask.id, { name: "submit", formValue: { f_plan: "a", c_rules__r1: "通过" } }, "owner")).toEqual({ toast: "还没填：哪天开始、逐条确认退款规则" });
     expect(getAsk(app, ask.id).status).toBe("pending");
@@ -123,6 +134,19 @@ describe("component blocks", () => {
     expect(card).not.toContain('"tag":"form"');
     expect(card).not.toContain("逐条确认退款规则（必填）");
     expect(card).toContain(`https://omem.example.test/#/ui/${ask.id}`);
+    const linked = withWebApp(app, () => askCard(app, ask)).replaceAll(ask.id, "ask1");
+    expect(linked).toContain("打开填写");
+    expect(linked.match(/https:\/\/applink[^"]+/)?.[0]).toMatchInlineSnapshot(`"https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fask1"`);
+  });
+
+  it("links a view that needs the web app from its Feishu card", () => {
+    const app = testApp();
+    app.config.webUrl = "https://omem.example.test";
+    try {
+      const linked = withWebApp(app, () => viewCard(app, { id: "view1", title: "展示", components: [{ type: "page", id: "pg1", title: "方案对比" }] }));
+      expect(linked).toContain("打开交互页");
+      expect(linked.match(/https:\/\/applink[^"]+/)?.[0]).toMatchInlineSnapshot(`"https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fview1"`);
+    } finally { app.db.close(); }
   });
 
   it("show puts components under the reply: the web lists them, Feishu gets text and a link once the reply is out", async () => {
@@ -152,6 +176,7 @@ describe("component blocks", () => {
 
     const lark = working("lark");
     lark.app.config.webUrl = "https://omem.example.test";
+    Object.assign(lark.app.config.lark, { appId: "cli_test", webApp: true });
     await callTool(lark.ctx, "show", { title: "对比", components: [{ type: "table", columns: ["方案", "风险"], rows: [["A", "低"], ["B", "高|中"]] }] });
     await showSuggestions(lark.app, lark.runId);
     await showSuggestions(lark.app, lark.runId);
