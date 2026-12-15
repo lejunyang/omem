@@ -13,6 +13,7 @@ import { getItem, isClosed } from "../../../context/items/store.ts";
 import { hasRunner, parseFlowForSave, describeStage, describeFlow } from "../definitions.ts";
 import { stageTiming, nextRoundAt, roundDayMatches } from "../timing.ts";
 import { codeWorkSince, objectKind } from "../objects.ts";
+import { producedObjects } from "../ports/object-ports.ts";
 import { gateGranted } from "../gates.ts";
 import { asksBeforeStart, byPerson, displayName, gatePerson, humanStage, personLabel } from "../people.ts";
 import { atomic, changeStage, markProgress, getStage, itemFlow, itemStages, ownerWait, type FlowActor, type ItemFlow, type StageRow, type StageChoice, type StageControl, type StageLink } from "../store.ts";
@@ -251,6 +252,14 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
           }
         }
         if (followed || getStage(app, itemId, d.id).state === "done") continue;
+      }
+      // A stage following or done on an object no module provides now (its module is off) cannot get there: once
+      // its own run is over, or it has none, and no card on it is out, it waits for the owner, as it could not
+      // start (objects.ts objectStage).
+      const lost = kind && !kind.includes(":") && !objectKind(kind) ? producedObjects[kind]?.label ?? kind : null;
+      if (lost && s.state === "doing" && !humanStage(d) && !ownRunBusy && !s.control.question) {
+        changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner", control: { ...finishUsage(app, s, at), reported: true } }, host, `${lost}功能不可用`);
+        changed = true; continue;
       }
       if (s.state === "doing" && carrierKind === "code-work" && s.control.objectAfter && !followed && !ownRunBusy) {
         const error = s.control.runId ? getRun(app, s.control.runId).error : null;
