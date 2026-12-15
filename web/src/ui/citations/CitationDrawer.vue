@@ -13,6 +13,7 @@ import UiSegmented from "../UiSegmented.vue";
 import { readsAsDocument } from "../../modules/sources/lib/sources";
 import { citedDocumentParts } from "../../lib/cited-document";
 import { citeCommit, citeNotice, citeSpan, type CiteView } from "../../lib/cite-state";
+import { proposalQuery } from "../../modules/improve/lib/proposals";
 
 const router = useRouter();
 const top = computed<CitationTarget | undefined>(() => state.trail[state.trail.length - 1]);
@@ -23,6 +24,19 @@ const memory = ref<{ memory: Memory; history: Memory[] } | null>(null);
 const message = ref<any>(null);
 const page = ref<any>(null);
 const file = ref<{ lines?: string[]; binary?: "image" | "large" | "other"; size: number; from: string; space: string; path: string; sourceId?: string } | null>(null);
+/**
+ * A material shared into a space (`src:<entryId>`, src/context/sources/shared/): read through the entry
+ * (`GET /api/source-entries/:id/text`), the original's current text with its own line numbers and nothing
+ * of where the original lives. The share proposal it came from (`proposalId`) is its public origin.
+ */
+type EntryRead = {
+  entry: { id: string; spaceId: string; state: "active" | "revoked" | "gone"; title: string | null; kind: string | null; proposalId: string | null; revoked: { at: string; reason: string | null } | null };
+  state: "active" | "revoked" | "gone"; text: string | null; lineStart?: number; lineEnd?: number; lines?: number; updatedAt?: string;
+};
+const entry = ref<EntryRead | null>(null);
+/** A share entry's id (sources/shared/entries.ts, `newId("se")`); a material's own ids start "s0". */
+const ENTRY_ID = /^se[0-9a-z]{9}[0-9a-f]{10}$/;
+const readEntry = (id: string, from: number, to: number) => get<EntryRead>(`/api/source-entries/${encodeURIComponent(id)}/text?from=${from}&to=${to}`);
 /** The file's bytes (an image shown, other binaries downloaded). */
 const fileRaw = computed(() => {
   const t = top.value;
@@ -72,12 +86,18 @@ let opener: Element | null = null;
 async function load() {
   const t = top.value;
   error.value = "";
-  source.value = memory.value = message.value = page.value = file.value = cite.value = null;
+  source.value = memory.value = message.value = page.value = file.value = cite.value = entry.value = null;
   raw.value = purged.value = false;
   citeShown.value = "cited";
   if (!t) return;
   loading.value = true;
   try {
+    if (t.kind === "source" && t.id && ENTRY_ID.test(t.id)) {
+      const r = await readEntry(t.id, t.from ? Math.max(1, t.from - 30) : 1, t.to ? t.to + 30 : 200).catch((e: { status?: number }) => (e.status === 404 ? null : Promise.reject(e)));
+      if (top.value !== t) return;
+      // Not an entry after all: read it as a material.
+      if (r) return void (entry.value = r);
+    }
     if (t.kind === "source") {
       const id = t.id ?? (await get<{ id: string }>(`/api/sources/resolve?uri=${encodeURIComponent(t.uri!)}${t.space ? `&space=${t.space}` : ""}`)).id;
       // From a material: ask where the cited passage is now first (exact lines pick the citation), then read around it.
@@ -140,6 +160,13 @@ async function more(dir: "up" | "down") {
   const next = await get(`/api/sources/${s.id}?from=${from}&to=${to}`);
   source.value = { ...next, id: s.id };
 }
+async function moreEntry(dir: "up" | "down") {
+  const e = entry.value;
+  if (!e || e.lineStart === undefined || e.lineEnd === undefined) return;
+  const from = dir === "up" ? Math.max(1, e.lineStart - 120) : e.lineStart;
+  const to = dir === "down" ? e.lineEnd + 120 : e.lineEnd;
+  entry.value = await readEntry(e.entry.id, from, to);
+}
 function openFull() {
   const t = top.value as Extract<CitationTarget, { kind: "source" }>;
   const at = citeSpan(cite.value, t.from, t.to);
@@ -157,7 +184,7 @@ const withHolder = (t: CitationTarget, holder: string): CitationTarget => (t.kin
 const title = computed(() => {
   const t = top.value;
   if (!t) return "";
-  if (t.kind === "source") return source.value?.source?.uri ?? t.uri ?? t.label ?? "材料";
+  if (t.kind === "source") return entry.value ? entry.value.entry.title ?? "分享的材料" : source.value?.source?.uri ?? t.uri ?? t.label ?? "材料";
   if (t.kind === "memory") return "记忆";
   if (t.kind === "message") return "对话消息";
   if (t.kind === "file") return t.path;
@@ -229,6 +256,25 @@ const title = computed(() => {
 
         <template v-else-if="source && showCited">
           <div class="row actions"><button class="btn sm" @click="openFull"><Icon name="external" :size="15" />打开完整材料</button></div>
+        </template>
+
+        <template v-else-if="entry">
+          <div class="meta row wrap">
+            <span class="badge accent">分享到这里的材料</span>
+            <span class="badge">{{ entry.entry.spaceId }}</span>
+            <span v-if="entry.state === 'active' && entry.updatedAt" class="muted small">更新于 {{ fmtTime(entry.updatedAt) }} · 共 {{ entry.lines }} 行</span>
+          </div>
+          <p class="muted small entry-note">读到的是原件现在的内容；原件放在哪、它的其他信息不对这里公开。</p>
+          <div v-if="entry.state === 'revoked'" class="err">分享条目已撤销，引用的内容不再可用。<template v-if="entry.entry.revoked?.reason">原因：{{ entry.entry.revoked.reason }}</template></div>
+          <div v-else-if="entry.state === 'gone'" class="err">原材料已删除，引用的内容不再可用。</div>
+          <template v-else-if="entry.text !== null">
+            <button v-if="(entry.lineStart ?? 1) > 1" class="btn ghost sm more" @click="moreEntry('up')">向上展开</button>
+            <CodeView :text="entry.text" :start="entry.lineStart ?? 1" :path="entry.entry.title ?? ''" :from="hl.from" :to="hl.to" wrap />
+            <button v-if="(entry.lineEnd ?? 0) < (entry.lines ?? 0)" class="btn ghost sm more" @click="moreEntry('down')">向下展开</button>
+          </template>
+          <div v-if="entry.entry.proposalId" class="row actions">
+            <router-link :to="{ path: '/evolution', query: proposalQuery({ kind: 'source.share', id: entry.entry.proposalId }) }" class="btn sm" @click="close">看分享它的提议</router-link>
+          </div>
         </template>
 
         <template v-else-if="file">
@@ -381,6 +427,10 @@ header {
 }
 .actions {
   margin-top: 4px;
+}
+.entry-note {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .err {
   display: flex;

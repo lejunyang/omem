@@ -67,8 +67,9 @@ const nav = ref<NavEntry[]>([
   { to: "/learn", label: "学习", icon: "cap" },
   { to: "/agents", label: "Agent", icon: "layers", perm: "agents.manage" },
   { to: "/rules", label: "规则", icon: "zap", cap: "rules.view" },
-  // 进化: what changed how the assistant works, and the evaluation sets (views/Evolution.vue). The owner's.
-  { to: "/evolution", label: "进化", icon: "trend" },
+  // 进化 (views/Evolution.vue): everyone's 提议 (the unified proposals they may decide, made or saw settled;
+  // a notice's `?proposal=` lands here); the owner also has the change history and the evaluation sets.
+  { to: "/evolution", label: "进化", icon: "trend", member: true },
   { to: "/quality", label: "抽检", icon: "sample" },
   { to: "/insights", label: "数据", icon: "chart", space: "metrics.view" },
   // 运行 stays last: pages added later (远程) go before it.
@@ -126,8 +127,10 @@ const shownNav = computed(() => (state.me ? withModuleNav(nav.value) : nav.value
   .filter(allowed).filter(n => !((n.to === "/board" || n.to === "/listen") && owner.value)));
 // A page of a module that is off (an old link, a bookmark) goes to the start page, for the owner too.
 const moduleOff = computed(() => typeof route.meta.module === "string" && !moduleOn(route.meta.module));
-// Pages someone other than the owner may open: the nav they see, a line's page under 工作, the graph (Wiki), their account.
-const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), "/graph", "/account", ...(settingsEntry.value ? ["/settings"] : []),
+// Pages someone other than the owner may open: the nav they see, a line's page under 工作, the graph (Wiki), their account,
+// and a question or view sent to them (`#/ui/<id>`, a notice's link: /api/ui/:id answers only its recipients; a
+// proposal's card goes on to the unified detail on 进化).
+const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), "/graph", "/account", "/ui", ...(settingsEntry.value ? ["/settings"] : []),
   // 远程 joins the nav only after asking whether this machine has it: a link opened straight at it is judged before that.
   ...(hasPerm("desktop.control") || hasCap("remote.browser") || hasCap("remote.view") || hasCap("remote.operate") ? ["/remote"] : [])]);
 // Landing on a page they cannot use (the start page, an old link) goes to 问答, without drawing it first
