@@ -1527,7 +1527,13 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
   const bag = kinds.flatMap(([k, w]) => Array<string>(w).fill(k));
   const people = ["user:owner", "user:owner", "user:owner", "user:xiaowang", "user:xiaoli"];
   const chats = ["退款改造项目群", "示例商城值班群", "和小王的私聊", "网页"];
-  const ais = [{ profile: "codex-acp", model: "model-a" }, { profile: "codex-acp", model: "model-b" }, { profile: "claude-acp", model: "model-c" }];
+  // Four backends: the same model on two of them; a cloud model recorded by its number with the name the run kept; one backend
+  // that reports only how full the context is (no input / output split), so 用了多少 token says which backends do not report.
+  const ais = [{ profile: "codex", model: "model-a" }, { profile: "codex", model: "model-b" }, { profile: "claude", model: "model-c" },
+    { profile: "codex-cli", model: "model-a" }, { profile: "doubao", model: "7300000000000000042", modelName: "示例云端模型" }];
+  /** How a run came about, by kind: conversations and what they hand on are someone's; the rest is omem on its own. */
+  const via = (kind: string) => kind === "guest" ? "guest" : kind === "mention" ? "mention" : kind === "heartbeat" || kind === "brief" ? "schedule" : kind === "ingest" ? pick(["schedule", "rule"]) : "chat";
+  const scale: Record<string, number> = { code: 30, review: 6, agent: 4, brief: 2 };
   const day0 = Date.now() - 29 * 86400_000;
   let k = 0;
   for (let d = 0; d < 30; d++) {
@@ -1541,12 +1547,22 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
       const status = rnd() < 0.06 ? "failed" : "done";
       const id = `r_demo_insight_${k++}`;
       const guest = kind === "guest";
+      const ai = pick(ais), how = via(kind);
       const output: Record<string, unknown> = guest ? { verdict: "answer" } : kind === "code" && rnd() < 0.7 ? { verdict: "approved", ...(rnd() < 0.7 ? { appliedAt: new Date(at + took * 1000 + 3600_000).toISOString() } : {}) } : kind === "mention" ? (rnd() < 0.5 ? { triage: { action: "handle" }, handleRun: `${id}_h` } : {}) : {};
       const quiet = kind === "mention" && !output.triage ? 1 : 0;
       run(app.db, "insert into runs(id,kind,space_id,status,title,input,output,trigger,trigger_by,user_id,ai,quiet,created_at,started_at,finished_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         id, kind, pick(["shop", "shop", "refund", "personal"]), status, "演示", JSON.stringify({}), JSON.stringify(output),
-        JSON.stringify({ via: guest ? "guest" : "web", where: pick(chats) }), guest ? pick(["lark:ou_demo_a", "lark:ou_demo_b", "lark:ou_demo_c"]) : pick(people), guest ? null : "owner",
-        JSON.stringify(pick(ais)), quiet, new Date(at).toISOString(), new Date(at + 2000).toISOString(), new Date(at + took * 1000).toISOString());
+        JSON.stringify({ via: how, where: pick(chats) }), guest || kind === "mention" ? pick(["lark:ou_demo_a", "lark:ou_demo_b", "lark:ou_demo_c"]) : how === "chat" ? pick(people) : null, guest ? null : "owner",
+        JSON.stringify(ai), quiet, new Date(at).toISOString(), new Date(at + 2000).toISOString(), new Date(at + took * 1000).toISOString());
+      // Tokens: running totals as the backend reports them (the last one counts); Claude Code here reports only how full the context is.
+      if (kind !== "ingest" && !quiet) {
+        if (ai.profile === "claude") addRunEvent(app, id, "usage", { used: 20000 + Math.round(rnd() * 90000), size: 200000 });
+        else {
+          const input = Math.round((6000 + rnd() * 30000) * (scale[kind] ?? 1)), output = Math.round(input * (0.04 + rnd() * 0.08));
+          addRunEvent(app, id, "usage", { input: Math.round(input / 2), output: Math.round(output / 2) });
+          addRunEvent(app, id, "usage", { input, output, ...(ai.profile === "doubao" ? {} : { cached: Math.round(input * (0.3 + rnd() * 0.4)) }) });
+        }
+      }
       // Reactions on some answers, and memories recalled for some.
       if ((kind === "ask" || guest) && rnd() < 0.35) run(app.db, "insert into feedback(id,channel,message_id,run_id,on_bot,actor_id,actor_kind,emoji,polarity,at) values(?,?,?,?,?,?,?,?,?,?)",
         `fb_demo_${k}`, "lark", `om_demo_${k}`, id, 1, "ou_demo_member", "member", "THUMBSUP", rnd() < 0.82 ? "positive" : "negative", new Date(at + took * 1000 + 600_000).toISOString());
@@ -1581,6 +1597,8 @@ let pairThread = "", pairCheckRun = "", pairWatchRun = "", pairDoubleRun = "";
       scout, "pair-scout", "shop", "done", "帮查：演示", JSON.stringify({ deliver: hold ? "hold" : "followup" }), JSON.stringify({ pairing: { deliver: hold ? "hold" : "followup", holdMs, elapsedMs: 20000 + Math.round(rnd() * 40000) } }),
       "owner", a.id, `pair:demo_${a.id}`, a.created_at, a.created_at, a.finished_at);
     if (rnd() < 0.85) addRunEvent(app, scout, "usage", { input: 6000 + Math.round(rnd() * 9000), output: 300 + Math.round(rnd() * 700), cached: Math.round(rnd() * 4000) });
+    // Started by the answer beside it: it carries that answer's trigger, as a run's children do.
+    run(app.db, "update runs set trigger = json_set((select trigger from runs p where p.id = ?), '$.followUp', 'child'), trigger_by = (select trigger_by from runs p where p.id = ?) where id = ?", a.id, a.id, scout);
     const count = Math.floor(rnd() * 4);
     for (let i = 0; i < count; i++) {
       const x = rnd();
@@ -2734,17 +2752,27 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator(".pg").evaluate((el) => el.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(400);
   } },
-  { name: "insights", path: "/insights?tab=omem", space: "personal" },
+  { name: "insights", path: "/insights?tab=omem", space: "personal", prepare: async (p) => { await p.locator("#s-usage .blocks").waitFor(); await p.waitForTimeout(800); } },
+  // 用了多少 token, jumped to from the map (section=tokens in the URL); and the same on a phone, the map a row of chips.
+  { name: "insights-tokens", path: "/insights?tab=omem&section=tokens", space: "personal", prepare: async (p) => {
+    await p.locator("#s-tokens .blocks").waitFor();
+    await p.mouse.move(4, 4);
+    await p.waitForTimeout(1200);
+  } },
+  { name: "insights-mobile", path: "/insights?tab=omem&section=tokens&tokens.by=origin", space: "personal", width: 390, prepare: async (p) => {
+    await p.locator("#s-tokens .blocks").waitFor();
+    await p.waitForTimeout(1200);
+  } },
   // One number opened in the drawer: by day, split by scene / space / model / who, then its records.
   { name: "insights-detail", path: "/insights?tab=omem&detail=usage%3Atotal", space: "personal", prepare: async (p) => {
     await p.locator(".sheet .splits").waitFor();
     await p.waitForTimeout(600);
   } },
   // 知识用上了没有: the search funnel for pages, memories and definitions, and the knowledge never found, listed.
-  { name: "insights-knowledge", path: "/insights?tab=omem", space: "personal", prepare: async (p) => {
+  { name: "insights-knowledge", path: "/insights?tab=omem&section=knowledge", space: "personal", prepare: async (p) => {
     await p.locator(".funnel .charts").waitFor();
     await p.locator(".funnel").getByRole("button", { name: "列出来" }).click();
-    await p.locator(".funnel").evaluate((el) => { const sec = el.closest(".sec") as HTMLElement; sec.style.scrollMarginTop = "56px"; sec.scrollIntoView({ block: "start" }); });
+    await p.locator(".funnel").evaluate((el) => { (el as HTMLElement).style.scrollMarginTop = "24px"; el.scrollIntoView({ block: "start" }); });
     await p.mouse.move(4, 4);
     await p.waitForTimeout(1400);
   } },
@@ -2786,9 +2814,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForLoadState("networkidle");
     await p.waitForTimeout(800);
   } },
-  { name: "insights-uidesign", path: "/insights?tab=omem", space: "shop", prepare: async (p) => {
+  { name: "insights-uidesign", path: "/insights?tab=omem&section=slot-uidesign", space: "shop", prepare: async (p) => {
     await p.locator(".ud-ins .part").first().waitFor();
-    await p.locator(".ud-ins").evaluate((el) => { const sec = el.closest(".sec") as HTMLElement; sec.style.scrollMarginTop = "56px"; sec.scrollIntoView({ block: "start" }); });
+    await p.locator(".ud-ins").evaluate((el) => { const sec = el.closest(".lazy") as HTMLElement; sec.style.scrollMarginTop = "56px"; sec.scrollIntoView({ block: "start" }); });
     await p.mouse.move(4, 4);
     await p.waitForTimeout(1200);
   } },
@@ -2893,7 +2921,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   { name: "runs-pair-check", path: `/runs/${pairCheckRun}`, prepare: async (p) => { await p.waitForTimeout(1000); } },
   { name: "runs-pair-watch", path: `/runs/${pairWatchRun}`, prepare: async (p) => { await p.waitForTimeout(1000); } },
   { name: "runs-pair-double", path: `/runs/${pairDoubleRun}`, prepare: async (p) => { await p.waitForTimeout(1000); } },
-  { name: "insights-pairing", path: "/insights?tab=omem", space: "personal", prepare: async (p) => { const h = p.getByRole("heading", { name: "Pair", exact: true }); await h.scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await h.evaluate((el) => el.scrollIntoView({ block: "start" })); await p.waitForTimeout(600); } },
+  { name: "insights-pairing", path: "/insights?tab=omem&section=pairing", space: "personal", prepare: async (p) => { const h = p.getByRole("heading", { name: "Pair", exact: true }); await h.scrollIntoViewIfNeeded(); await p.waitForTimeout(1500); await h.evaluate((el) => el.scrollIntoView({ block: "start" })); await p.waitForTimeout(600); } },
   { name: "ask-view", path: `/ask/${rollout.id}`, prepare: async (p) => { await p.waitForTimeout(800); await p.locator(".ui-view").first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: "ask-page", path: `/ask/${proto.id}`, prepare: async (p) => { await p.waitForTimeout(1500); await p.locator(".ui-page").scrollIntoViewIfNeeded(); await p.waitForTimeout(500); } },
   { name: "plugin-english", path: `/plugin/english?session=${tutor.conversationId}`, prepare: async (p) => { await p.waitForTimeout(1500); } },
