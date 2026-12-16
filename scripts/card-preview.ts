@@ -24,6 +24,8 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { App } from "../src/core/app.ts";
+import { createUser } from "../src/core/users.ts";
+import { createThread } from "../src/kernel/agent/session/threads.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { answerAsk, createAsk, getAsk, listAsks } from "../src/kernel/asks/asks.ts";
 import { askCard, viewCard } from "../src/adapters/channels/lark/cards/lark-asks.ts";
@@ -133,6 +135,17 @@ async function samples(): Promise<Record<string, Card>> {
 
     cards["approval"] = askCard(app, createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "要在预发执行 `refund-bff` 的回滚脚本，把今天 14:20 的部署退回上一版。", tool: "run_command", args: {}, allowText: true }));
     cards["question"] = askCard(app, createAsk(app, { userId: "owner", runId: null, question: "今天的退款对账要不要先按旧口径出？\n\n新口径按商品行算，对账脚本还没改完；旧口径会把部分退款记成金额不一致，需要人工核对约 30 单。", options: [{ label: "先按旧口径出" }, { label: "等新口径" }], allowText: true }));
+    const sender = createUser(app, { id: "wang", name: "小王" });
+    const group = createThread(app, { spaceId: "personal", userId: sender.id, channel: "lark", key: "oc_project", settings: { group: true } });
+    run(app.db, "insert into lark_cursors(chat_id, name) values(?, ?)", "oc_project", "项目 A 退款改造");
+    const forwarded = createAsk(app, {
+      userId: "owner", runId: null, conversationId: group.id, context: { askedBy: sender.id },
+      question: "今天的对账单要按商品行重算吗？\n\n**现在** 群里反馈有 30 笔部分退款金额对不上。小王查了脚本，发现它还在按整单汇总。\n\n**问题** 重算会推迟一小时出单。财务在等这份表，需要你确认能否晚一小时交付。",
+      options: [{ label: "按商品行重算" }, { label: "先出原表" }],
+    });
+    cards["ask-join"] = askCard(app, forwarded, { groupAccess: "outside" });
+    cards["ask-open"] = askCard(app, forwarded, { groupAccess: "member" });
+    cards["ask-answered"] = askCard(app, { ...forwarded, status: "answered", answer: "按商品行重算" });
 
     // The end of a review (review-chain.ts): the ruling in a sentence and a few points, the most serious problems a line each.
     const reviewed = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "评审：部分退款支持按商品行退", input: { task: "评审退款分支", repos: ["personal"], branches: { personal: { branch: "feat/line-refund" } }, othersWork: false } });
