@@ -93,7 +93,7 @@ export function queueStatusOf(u: Record<string, unknown>): { queued: boolean; po
   const pos = src.position ?? src.queue_position ?? src.queuePosition;
   const position = typeof pos === "number" && Number.isFinite(pos) ? pos : undefined;
   const message = typeof src.message === "string" && src.message.trim() ? src.message.trim() : undefined;
-  const queued = /queued|waiting|wait|pending|begin|position/i.test(state) && !/end|ready|done|finish|start(ed)?$|running|dequeued/i.test(state);
+  const queued = /queued|wait|pending|begin|position|queue_update/i.test(state) && !/end$|ready|done|finish|start(ed)?$|running|dequeued/i.test(state);
   return { queued, position, message };
 }
 

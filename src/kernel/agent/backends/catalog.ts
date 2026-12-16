@@ -78,6 +78,8 @@ export type CatalogEntry = {
    * Accounts behind an API key have none.
    */
   quota?: "codex-app-server" | "claude-usage" | "antigravity-usage" | QuotaCommand;
+  /** The provider reports queue positions explicitly. Never infer them from text in an answer. */
+  structuredQueue?: boolean;
   /**
    * What the `usage` of its `session/prompt` responses counts, as seen from the adapter (acp/updates.ts
    * promptUsageReader): `turn` that one prompt, `session` everything since the session began (how the ACP
@@ -139,7 +141,8 @@ export const acpCatalog: CatalogEntry[] = [
   // headless_queue_status: traex reports the provider queue as session_info_update._meta.trae.queueStatus.
   {
     id: "traex", promptUsage: "turn", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, extraWritable: "codex-permissions", commandSandbox: ["sandbox", "linux"], archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
-    quota: { command: "traex", args: ["debug", "models", "--remote"], soft: true, mapping: {
+    structuredQueue: true,
+    quota: { command: "traex", args: ["debug", "models", "--remote"], soft: true, spentLoadThreshold: 150, skipLoadAbove: 200, mapping: {
       items: ["models"], model: ["slug"], usedPercent: ["business_metadata", "internal_daily_usage", "usagePercent"],
       resetsAt: ["business_metadata", "internal_daily_usage", "resetTime"], windowMinutes: 1440, resetUnit: "seconds",
       loadPercent: ["business_metadata", "load", "load_percent"], queueSize: ["business_metadata", "load", "queue_size"],
