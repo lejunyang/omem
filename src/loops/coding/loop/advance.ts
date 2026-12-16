@@ -2,6 +2,7 @@ import { checkTaskDuration } from "../../improve/drift.ts";
 import { workBudgetStop, longTaskForRun, signalCodeWork } from "../../supervise/supervisor-code.ts";
 import type { App } from "../../../core/app.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
+import { aiLine } from "../../../kernel/agent/ai/model-names.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
@@ -646,7 +647,7 @@ export function setWorkAI(app: App, runId: string, ai: { execution?: Execution; 
   if (!ai.execution && !ai.reviewExecution) return "";
   const rootId = workRootOf(app, runId);
   setWorkState(app, rootId, { ...(ai.execution ? { execution: ai.execution } : {}), ...(ai.reviewExecution ? { reviewExecution: ai.reviewExecution } : {}) });
-  const name = (e: Execution) => [e.profile, e.model, e.effort].filter(Boolean).join(" · ");
+  const name = (e: Execution) => aiLine(e);
   const last = lastRound(app, rootId);
   // A round waiting for a spent quota has not got anywhere on the old AI: it takes the new one and goes on now.
   if (ai.execution && endQuotaWait(app, last.id, ai.execution))

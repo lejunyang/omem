@@ -87,7 +87,8 @@ export const sessionCommands: Record<string, Command> = {
       return [
         `会话 ${t.id}「${t.title || "(无标题)"}」 · ${t.channel}${t.key ? ` ${t.key}` : ""}`,
         `空间：${turnSpaceFor(app, userId, t.spaceId)} · 回答者：${t.settings.spec ? `Agent 档案 ${t.settings.spec}` : "助理"}${t.settings.profile ? ` · 后端 ${backendLabel(t.settings.profile)}` : ""}${t.settings.model || t.settings.effort ? ` · 本会话模型 ${modelLabel(t.settings.model, t.settings.profile) || "默认"}/${t.settings.effort ?? "默认"}` : ""}`,
-        `Agent 会话：${liveInfo ? `在线（${liveInfo.agent}，空闲 ${liveInfo.idleSeconds} 秒）` : t.agentSession ? `可恢复（${profileId ?? ""}${actor ? " / " + actor : ""}）` : "无（下一条消息新建）"} · 已进行 ${t.agentTurns} 轮${people.length > 1 ? `（会话里 ${people.length} 人各有自己的 Agent 会话）` : ""}`,
+        // model-id-ok: liveInfo.agent 是后端程序自报的名字，只在会话没记下后端时用
+        `Agent 会话：${liveInfo ? `在线（${profileId ? backendLabel(profileId) : liveInfo.agent}，空闲 ${liveInfo.idleSeconds} 秒）` : t.agentSession ? `可恢复（${backendLabel(profileId)}${actor ? " / " + actor : ""}）` : "无（下一条消息新建）"} · 已进行 ${t.agentTurns} 轮${people.length > 1 ? `（会话里 ${people.length} 人各有自己的 Agent 会话）` : ""}`,
         lane.length ? `进行中：${lane.map((r) => `${r.id} ${r.status === "running" ? "运行中" : "排队"}「${truncate(r.title, 30)}」`).join("；")}` : "没有进行中的任务",
         t.key ? `群设置：上下文${{ chat: "群共用", topic: "按话题", isolated: "话题独立" }[chatContextOf(cs)]}（/context）${cs.reply === "topic" ? " · 回复开话题（/mode）" : ""}${cs.spaceId && can(app, userId, "space.read", cs.spaceId) ? ` · 空间 ${cs.spaceId}` : ""}` : "",
         t.parentId && visible(t.parentId) ? `上一段会话：${t.parentId}` : "",

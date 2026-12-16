@@ -17,6 +17,7 @@ import { runClass, runClasses, type RunClass } from "../run/run-classes.ts";
 import { modelFamily } from "../backends/families.ts";
 import { userProbe, effortsFor } from "../../../loops/improve/probe.ts";
 import { backendAvailable } from "../backends/availability.ts";
+import { aiLine, modelLabel } from "../ai/model-names.ts";
 
 export const policyText = z.string().trim().min(1).max(8000);
 const refs = z.array(z.string().trim().min(1).max(300)).max(100);
@@ -171,7 +172,7 @@ function preview(app: App, draft: Draft, userId: string) {
     for (const selector of rule.deny) {
       const single = { ...after, use: [], deny: [{ selector, rule: "" }] };
       const matches = catalog.filter(ai => policyReason(single, ai))
-        .map(ai => [ai.id, ai.model, selector.startsWith("ai:") ? ai.effort : undefined].filter(Boolean).join(" · "));
+        .map(ai => aiLine({ profile: ai.id, model: ai.model, effort: selector.startsWith("ai:") ? ai.effort : undefined }));
       const labels = [...new Set(matches)];
       view.push({ type: "fold", title: `不用 ${selectorText(app, selector, catalog, userId)}（${labels.length} 项）`, text: labels.map(label => "- " + label).join("\n") || "当前没有匹配的 AI", open: labels.length <= 3 });
     }
@@ -216,7 +217,7 @@ const plainName = (name: string) => name.replace(/\s*[(（](ACP|CLI|命令行)[)
 function aiWords(app: App, userId: string | undefined, p: AiPick, all?: { model: string; effort: string }) {
   const profile = allProfiles(app.config).find(x => x.id === p.profile);
   const parts = [profile?.name ? plainName(profile.name) : p.profile];
-  if (p.model) parts.push(userProbe(app, userId, p.profile)?.modelNames?.[p.model] ?? p.model);
+  if (p.model) parts.push(userProbe(app, userId, p.profile)?.modelNames?.[p.model] ?? modelLabel(p.model, p.profile));
   else if (all) parts.push(all.model);
   if (p.effort) parts.push(p.effort);
   else if (all && p.model) parts.push(all.effort);

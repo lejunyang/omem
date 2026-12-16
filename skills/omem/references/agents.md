@@ -44,7 +44,7 @@
 - 模型的 `queue` 按账号统计当天的排队。TraeX 返回排到的次数 `completedToday`、排到前共等了多少毫秒 `waitedMs`、放弃前共等了多少毫秒 `abandonedMs`。有位置记录时还会给出每分钟前进位数 `positionsPerMinute` 和样本数 `speedSamples`。
 - `abandonedToday` 是今天放弃排队的次数。达到配置次数时带 `until` 和 `message`。`unavailable` 显示“今天排队太多，明天 0 点再用”，已读到模型实际重置时间时显示该时间。自动选型应跳过它。
 - `run_agent`、`ask_agent` 可传 `execution: {profile, model?, effort?, source: "user" | "auto", reason}`；`profile` 是后端 id，`name` / `agent` 仍是档案名。本人明确指定填 `user`，助手根据任务选择填 `auto`；关闭自主选型时后者被拒绝。普通 Agent 工作的后续轮次需继续显式传入本人的指定。选择只作用于任务并留运行记录；更换后端或模型时使用新会话并携带工作经过。
-- 用 `switch_run_ai(run_id, execution, with_children?, member_default?)` 给已经安排的运行换 AI。后端一直排队或失败、本人要求中途换模型时，排队中的直接改，进行中的停下后重新排队，失败的重试，默认连同子运行（如 Wiki 各页写作）。编码交办用 `continue_code_run` 的 `execution`。成员换 AI 只改他在当前会话的选择。成员明确说“以后默认用”时，传 `member_default: true` 和 `execution.source: user`，保存他的个人默认并让当前会话跟随它。发生回退要说清实际用的 AI。已设成等价的后端、模型和强度时，当前轮继续。收到宿主的切换说明后，直接回复切换结果或完成原消息里交代的任务。
+- 用 `switch_run_ai(run_id, execution, with_children?, member_default?)` 给已经安排的运行换 AI。后端一直排队或失败、本人要求中途换模型时，排队中的直接改，进行中的停下后重新排队，失败的重试，默认连同子运行（如 Wiki 各页写作）。编码交办用 `continue_code_run` 的 `execution`。成员换 AI 只改他在当前会话的选择。成员明确说“以后默认用”时，传 `member_default: true` 和 `execution.source: user`，保存他的个人默认并让当前会话跟随它。发生回退要说清实际用的 AI。结果里的 AI 写后端名和模型名（“Codex (CLI) · 模型名 · 强度”），转告时照着写。已设成等价的后端、模型和强度时，当前轮继续。收到宿主的切换说明后，直接回复切换结果或完成原消息里交代的任务。
 
 ## 技能与改进
 
