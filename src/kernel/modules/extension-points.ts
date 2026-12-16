@@ -7,11 +7,14 @@
 //     answer synchronously. The file is loaded where the module's tools are (its tools/index.ts).
 // This file imports only the list the host pushes in (sync.ts) and the switch, so a core path that
 // asks for handlers, or a file that registers one, cannot be caught in an import cycle with the host.
+import type { App } from "../../core/app.ts";
 import { modules } from "./sync.ts";
 import { moduleEnabled } from "./switch.ts";
 
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface ExtensionPoints {}
+export interface ExtensionPoints {
+  /** The lines of a person's own skills in a run for them (agent/run/context-inputs.ts); none while the skills module is off. */
+  personalSkillLines: (app: App, userId: string) => string;
+}
 
 type Registered = { module: string; handler: unknown };
 const registered = new Map<string, Registered[]>();

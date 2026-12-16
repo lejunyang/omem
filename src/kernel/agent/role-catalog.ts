@@ -31,7 +31,6 @@ const coreRoles = [
   ["asks-writer", "context/search"],
   ["summarizer", "loops/chat"],
   ["note-reviewer", "context/memory"],
-  ["skill-organizer", "context/skills"],
   ["coach", "loops/improve"],
   ["gatekeeper", "loops/chat"],
   ["front-desk", "loops/chat"],
@@ -73,7 +72,7 @@ const coreGroups: readonly { id: string; title: string; roles: readonly RoleName
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
   { id: "wiki", title: "Wiki", roles: ["wiki-planner", "wiki-writer", "wiki-checker", "wiki-linter", "wiki-organizer", "distiller", "distill-scout", "file-scout", "miss-scout", "asks-writer"] },
-  { id: "memory", title: "记忆与技能", roles: ["skill-organizer"] },
+  { id: "memory", title: "记忆与技能", roles: [] },
   { id: "improve", title: "复盘与改进", roles: ["coach", "listen-coach", "outcome-reviewer", "ai-policy-writer"] },
 ];
 
@@ -87,7 +86,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
  */
 const coreUpkeep: ReadonlySet<string> = new Set<RoleName>([
   "ingest", "archivist", "archive-rule-writer", "wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "wiki-checker",
-  "asks-writer", "curator", "triager", "distiller", "summarizer", "note-reviewer", "skill-organizer", "item-follow", "coach",
+  "asks-writer", "curator", "triager", "distiller", "summarizer", "note-reviewer", "item-follow", "coach",
   "req-splitter", "work-state", "pair-scout", "pair-checker", "pair-watcher",
 ]);
 

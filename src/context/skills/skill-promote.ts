@@ -9,6 +9,7 @@ import { recordDiscovery } from "../../kernel/proposals/service.ts";
 import { GROUP_ID, loadSkillGroups, skillEnabled } from "./skill-groups.ts";
 import { skillTextVectors } from "./skill-suggest.ts";
 import { listSkills, skillsOutsideScope } from "../../kernel/agent/prompt/specs.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 type Usage = { days: Record<string, number>; runs: string[]; last: string | null };
 const KEEP_DAYS = 60;
@@ -190,7 +191,8 @@ function noticeOf(app: App, hint: PromoteHint) {
 
 /** Send at most ten new notices, with nominations ahead of usage and team alternatives. */
 export async function promoteTick(app: App): Promise<PromoteHint[]> {
-  if (!app.config.agents.skillPromote.enabled) return [];
+  // Called from the core's nightly profile-review schedule: with the skills module off, nothing is offered.
+  if (!moduleEnabled("skills") || !app.config.agents.skillPromote.enabled) return [];
   const hints = await promoteHints(app);
   if (!app.config.agents.skillPromote.enabled) return [];
   const sent: PromoteHint[] = [];

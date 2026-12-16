@@ -7,7 +7,7 @@ import { runBeneficiary } from "../../identity/run-subjects.ts";
 import type { InjectionInput, Slot } from "../../modules/context-types.ts";
 import { listAgentSpecs, mountedSkills, skillIndexEntries, skillsOutsideScope } from "../prompt/specs.ts";
 import type { AgentsIndexEnvironmentInput } from "../prompt/injection.ts";
-import { personalSkillLines } from "../../../context/skills/personal-skills.ts";
+import { extensions } from "../../modules/extension-points.ts";
 import type { passiveForTurn, skillsForTurn } from "../session/recall.ts";
 import type { LessonSet } from "./lessons.ts";
 import type { PreparedRun, taskSkillHints } from "./prepare.ts";
@@ -100,7 +100,7 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
   const mountedNames = mounted.map(s => s.name);
   const index = !tools.has("read_skill") ? { entries: [], groups: {} } : skillIndexEntries(app, mountedNames, input.skillsOutside ?? skillsOutsideScope(app, namedSkills, []));
   // The person's own skills (personal-skills.ts), in runs for them only: not a guest's turn, a borrowed device, a shadow run or a replay arm.
-  const personalSkills = !tools.has("read_skill") || guest || boardAccess || shadow || replay ? "" : personalSkillLines(app, input.userId);
+  const personalSkills = !tools.has("read_skill") || guest || boardAccess || shadow || replay ? "" : extensions("personalSkillLines").map(lines => lines(app, input.userId)).filter(Boolean).join("\n");
   const agents = input.roleName === "assistant" && !input.spec && input.agentUse ? listAgentSpecs(app) : [];
   return {
     mountedNames,
