@@ -128,8 +128,42 @@ it.skipIf(!support.ok)("本人沙箱中的工作区、快照、命令垫片和 M
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n");
     try { expect(String(await Promise.race([result, closed]))).toContain('"tools"'); }
     finally { child.stdin.end(); await closed; }
-  } finally { revokeToolToken(prep.token); await server.close(); app.db.close(); rmSync(root, { recursive: true, force: true }); rmSync(app.home, { recursive: true, force: true }); }
+  } finally {
+    revokeToolToken(prep.token);
+    await server.close();
+    app.db.close();
+    rmSync(root, { recursive: true, force: true });
+    // The sandbox can leave read-only directories in app.home. The suite teardown handles those.
+  }
 }, 30000);
+
+it.skipIf(!support.ok)("用户运行目录换成本轮私有的：外面的套接字看不到，自己起的桌面能建 " + (support.reason ?? ""), async () => {
+  const home = mkdtempSync(join(tmpdir(), "fixture-home-"));
+  const runtime = mkdtempSync(join(tmpdir(), "fixture-runtime-"));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_RUNTIME_DIR", runtime);
+  const app = testApp();
+  const { createServer } = await import("node:net");
+  const keyring = createServer().listen(join(runtime, "keyring"));
+  await once(keyring, "listening");
+  try {
+    app.config.agents.ownSandbox = { mode: "require", writable: [], hidden: [] };
+    const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+    const cwd = join(home, "project");
+    mkdirSync(cwd);
+    const box = ownRun(app, profile, cwd, false).box!;
+    expect(bwrapArgs({ ...box.plan, cwd, command: "/bin/sh", args: [] }).args.join(" ")).toContain(`--perms 0700 --tmpfs ${runtime}`);
+    const child = launch("/bin/sh", ["-ec", 'test ! -e "$XDG_RUNTIME_DIR/keyring"; mkdir "$XDG_RUNTIME_DIR/at-spi"; test "$(stat -c %a "$XDG_RUNTIME_DIR")" = 700'],
+      { cwd, ownSandbox: box });
+    let errors = "";
+    child.stderr.on("data", chunk => errors += chunk);
+    expect((await once(child, "close"))[0], errors).toBe(0);
+    expect(existsSync(join(runtime, "at-spi"))).toBe(false);
+  } finally {
+    keyring.close(); vi.unstubAllEnvs(); app.db.close();
+    rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); rmSync(runtime, { recursive: true, force: true });
+  }
+});
 
 it.skipIf(!support.ok)("默认登录文件和插件状态不会随工作区挂回 " + (support.reason ?? ""), async () => {
   const home = mkdtempSync(join(tmpdir(), "fixture-home-"));

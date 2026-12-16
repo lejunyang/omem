@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { metricViewSchema } from "../../../context/metrics/metrics.ts";
 import { requireItem } from "../../../context/items/access.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -7,9 +7,9 @@ import { inScope, writeSpace, space } from "../../../kernel/tools/scope.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { ownTurn, turnLine } from "../../../kernel/tools/turn.ts";
 
-const dimsSchema = z.record(z.string(), z.string()).optional().describe("维度，例如 {平台: \"新\", 端: \"PC\"}；同一指标不同维度是不同的线");
-
-export function registerMetricTools() {
+function registerMetricTools() {
+  const def = moduleDef("metrics");
+  const dimsSchema = z.record(z.string(), z.string()).optional().describe("维度，例如 {平台: \"新\", 端: \"PC\"}；同一指标不同维度是不同的线");
   def({
     name: "metric_define",
     description:
@@ -115,3 +115,5 @@ export function registerMetricTools() {
     },
   });
 }
+
+registerMetricTools();

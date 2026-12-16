@@ -225,12 +225,23 @@ export function accountMountPlan(resolved: Program, args: string[], runEnv: Node
   // tools.ts runVisibleFile): omem's data folder is hidden here, so it is bound on its own.
   // Keep the member's legacy artifacts-before-run ordering (and creation of scratch only).
   rw.push(...runDirectoryMountPlan({ runDir: runEnv.OMEM_RUN_DIR, artifactDir: runEnv.OMEM_ARTIFACTS }, { artifactsFirst: true, real, createRun: true }).rw);
-  const plan: SandboxPlan = { privateTmp: workspace?.privateTmp, commandMounts: commandMounts(runEnv.OMEM_COMMAND_GATE, runEnv.PATH), masked: acct.masked, network: acct.network, hide, privateDirs, ro: [...roList, ...workspaceRo], rw, links: workspace?.links, pointers: workspace?.pointers, cwd: real(cwd), command: resolved.file, args: [...resolved.prefix, ...args] };
+  const plan: SandboxPlan = { privateTmp: workspace?.privateTmp, masked: acct.masked, network: acct.network, hide, privateDirs, ro: [...roList, ...workspaceRo], rw, links: workspace?.links, pointers: workspace?.pointers, cwd: real(cwd), command: resolved.file, args: [...resolved.prefix, ...args] };
+  plan.commandMounts = commandMounts(runEnv.OMEM_COMMAND_GATE, runEnv.PATH, shownIn(plan));
   return { plan, hide, nodeBin };
 }
 
 const depth = (p: string) => p.split("/").filter(Boolean).length;
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
+
+/** Whether a folder is there in a sandbox of this plan: the deepest hidden or mounted folder above it decides (a mount wins a tie, as in bwrapArgs). */
+export function shownIn(plan: Pick<SandboxPlan, "hide" | "ro" | "rw">) {
+  return (dir: string) => {
+    let deepest = -1, shown = true;
+    for (const h of plan.hide) if (inside(dir, h) && depth(h) > deepest) { deepest = depth(h); shown = false; }
+    for (const m of [...plan.ro, ...plan.rw]) if (inside(dir, m) && depth(m) >= deepest) { deepest = depth(m); shown = true; }
+    return shown;
+  };
+}
 
 /**
  * Build the mount arguments and collect snapshot entries to pin at launch. Mounts go from the shallowest path to the deepest, so a
@@ -245,6 +256,18 @@ export function privateTmpAlias(privateTmp?: string) {
   return p.startsWith("/") && !inside(p, "/tmp") ? p : undefined;
 }
 
+/**
+ * The user's runtime directory ($XDG_RUNTIME_DIR), replaced on a full read-only root: through a read-only
+ * mount its sockets still connect (the keyring, gpg-agent, editors, the user's systemd), and a desktop the
+ * run starts itself cannot create its own there (at-spi, dconf). Networked runs already get an empty /run.
+ */
+function runtimeDir() {
+  const dir = process.env.XDG_RUNTIME_DIR;
+  if (!dir || !isAbsolute(dir)) return undefined;
+  const p = posix.normalize(dir).replace(/\/+$/, "");
+  return p !== "/" && unlessDenied(() => statSync(p, { throwIfNoEntry: false }))?.isDirectory() ? p : undefined;
+}
+
 /** What `read` returns, or undefined when this user may not look (EACCES): such a path is out of a run's reach as well. */
 function unlessDenied<T>(read: () => T): T | undefined {
   try { return read(); } catch (e) {
@@ -255,7 +278,7 @@ function unlessDenied<T>(read: () => T): T | undefined {
 
 export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   const pinned = new Set<string>();
-  const rank = { dir: 0, tmpfs: 1, overlay: 2, ro: 3, layer: 4, rw: 5 } as const;
+  const rank = { dir: 0, tmpfs: 1, runtime: 1, overlay: 2, ro: 3, layer: 4, rw: 5 } as const;
   type Op = { path: string; kind: keyof typeof rank; layer?: Omit<HomeOverlay, "home" | "parts">; source?: string };
   const ops = new Map<string, Op>();
   const add = (path: string, kind: keyof typeof rank) => {
@@ -277,6 +300,8 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
       const st = lstatSync(store);
       add(st.isDirectory() && st.uid === process.getuid!() && !(st.mode & 0o077) ? store : "/var/tmp", "tmpfs");
     } catch { add("/var/tmp", "tmpfs"); }
+    const runtime = runtimeDir();
+    if (runtime) add(runtime, "runtime");
   }
   for (const p of plan.ro) add(p, "ro");
   for (const p of plan.rw) add(p, "rw");
@@ -335,6 +360,7 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
     }
     if (kind === "layer") return ["--overlay-src", path, "--tmp-overlay", path];
     if (kind === "dir") return ["--perms", "0700", "--dir", path];
+    if (kind === "runtime") return ["--perms", "0700", "--tmpfs", path];
     if (kind === "tmpfs" && plan.dataView?.path === path) return ["--ro-bind", plan.dataView.source, path];
     if (kind === "tmpfs" && path === "/tmp" && plan.privateTmp) return ["--bind", plan.privateTmp, path];
     if (kind === "tmpfs") return ["--tmpfs", path];

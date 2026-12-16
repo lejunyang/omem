@@ -41,7 +41,7 @@ it("remote 起在对方，用对方的库、只读工具和目录；产物、用
   await f.complete(id,answer); await f.poll();
   const task = readBoard(f.here,f.id).tasks[0];
   expect(task.status).toBe("done");
-  expect(task.attempts[0]).toMatchObject({device:"lab",deviceName:"lab",mode:"remote",key:t.attempts[0].runId,remoteRunId:id,used:120});
+  expect(task.attempts[0]).toMatchObject({device:"lab",deviceName:"lab",mode:"remote",key:t.attempts[0].runId,remoteRunId:id,used:3000});
   expect(task.attempts[0].remoteUrl).toContain(id);
   expect(all(f.here.db,"select id from run_artifacts where run_id=?",t.attempts[0].runId)).toHaveLength(1);
   const progress = runProgress(f.here,f.id,{user:"owner"});

@@ -12,7 +12,7 @@ import { withAgentPath } from "../../../core/tools.ts";
 import { canonical, ownSandboxEnv, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
 import { bwrapArgs, privateTmpAlias, sandboxSupport, sandboxCommand, type SandboxAccount, type WorkspaceMounts } from "../sandbox/sandbox.ts";
 import { HostedChild, prepareHostedSandbox, startHosted, type HostLaunch } from "./hosted.ts";
-import { commandPath } from "../sandbox/mount-plan.ts";
+import { commandPath, shownIn } from "../sandbox/mount-plan.ts";
 
 /**
  * Find an executable on PATH. On Windows npm installs `.cmd` shims, which
@@ -109,7 +109,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
           layer = openHomeLayer(box.homeStore, [...plan.hide, ...(box.masked ?? []), ...desktopPrivate.filter(existsSync)], [...plan.ro, ...plan.rw], resources?.dir, homeView?.dir);
         } catch (error) { box.onSandboxStatus?.("本轮 HOME 回退到只读挂载：" + (error as Error).message); }
       }
-      const commands = commandMounts(runEnv?.OMEM_COMMAND_GATE, env.PATH);
+      const commands = commandMounts(runEnv?.OMEM_COMMAND_GATE, env.PATH, shownIn(plan));
       if (box.dataView) {
         // A guarded command installed under the data directory is covered by its wrapper: the view needs a mount point there.
         try { view = openDataView(box.dataView, [...plan.ro, ...plan.rw, ...plan.hide, ...[...(box.masked ?? []), ...desktopPrivate].filter(existsSync), ...(plan.pointers ?? []).map(p => p.path), ...mountTargets(commands), ...[privateTmpAlias(plan.privateTmp)].filter(p => p !== undefined)], plan.links, resources && join(resources.dir, "data-view")); }

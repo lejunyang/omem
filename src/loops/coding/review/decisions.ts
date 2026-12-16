@@ -12,6 +12,7 @@ import { reviewChecks, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResul
 import { roundText, workTitle } from "../tasks/code-tasks.ts";
 import { createRun, getRun, runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { reviewCardLinks } from "./review-card.ts";
+import { confirmDestination } from "../branch/code-branch.ts";
 import { type Out, roundOf, currentPoints, designDigestOf } from "./context.ts";
 
 export const guardReviewAnswer = reviewAnswerGuard(longTaskForRun);
@@ -203,7 +204,7 @@ export function askDone(app: App, run: Run, chain: CodeChain | null, d: { title:
   const hint = labels[0] === FIX
     ? `点“${FIX}”就改默认要改的这 ${toFix.length || "几"} 个问题；可以在输入框补充要求（也会一起改）。要逐个挑选，在网页上的“概览”里选。`
     : branch
-    ? "改动已经按提交在工作分支上；确认后推到 origin，归还工作区。要压缩提交、改分支名或先在仓库目录检出验证，在网页的运行页操作。"
+    ? `改动已经按提交在工作分支上；${confirmDestination(app, run.id)}，归还工作区。要压缩提交、改分支名或先在仓库目录检出验证，在网页的运行页操作。`
     : "改动在独立的工作区里，应用后成为仓库里未提交的修改。";
   // The most serious problems as a table: a line each, no file paths (where each is, and the rest, is on the web page).
   const view: ViewComponent[] | null = toFix.length
@@ -230,7 +231,7 @@ export function askConfirm(app: App, run: Run, chain: CodeChain | null, title: s
   return createAsk(app, {
     ...reviewAddress(app, run),
     ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
-    question: `**${title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${branch ? "改动已经按修改项提交在工作分支上；确认后推到 origin，归还工作区。还要改就直接说，或在网页上加修改项。" : "改动在独立的工作区里，应用后成为仓库里未提交的修改。"}`,
+    question: `**${title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${branch ? `改动已经按修改项提交在工作分支上；${confirmDestination(app, run.id)}，归还工作区。还要改就直接说，或在网页上加修改项。` : "改动在独立的工作区里，应用后成为仓库里未提交的修改。"}`,
     options: labels.map((label) => ({ label })),
     context: { handler: "review-done", codeRunId: run.id, labels, ...(held ? { held } : {}) },
   });

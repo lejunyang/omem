@@ -6,6 +6,7 @@ import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { configPath } from "../../core/config.ts";
 import type { CliRuntime } from "./runtime.ts";
 import { modelLabel } from "../../kernel/agent/ai/model-names.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
   const roles = program.command("roles").description("内置角色（独立评审、编码、整理…）：自定义、恢复源码版本、合并源码更新");
@@ -40,8 +41,14 @@ export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
     .action(async (name: string) => {
       const { mergeRole } = await import("../../kernel/agent/prompt/builtin-roles.ts");
       const { scheduleRoleMerge } = await import("../../context/profiles/profile-jobs.ts");
-      const r = mergeRole(open(), name);
+      const app = open();
+      const r = mergeRole(app, name);
       if (!r.conflicts) return void console.log(`${name} 已合并，没有冲突`);
+      if (!moduleEnabled("profiles")) {
+        console.error("档案复盘已关闭，有冲突的合并要打开后再做");
+        app.db.close();
+        process.exit(1);
+      }
       const run = await runJob((app) => scheduleRoleMerge(app, name), { stream: false });
       console.log(`${r.conflicts} 处冲突，模型合并：${run.status}${run.error ? `（${run.error}）` : ""}`);
     });

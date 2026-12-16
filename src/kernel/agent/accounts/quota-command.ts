@@ -8,6 +8,10 @@ export const quotaCommandSchema = z.object({
   command: z.string().min(1), args: z.array(z.string()),
   /** Spent quota still permits requests, with lower queue priority. */
   soft: z.boolean().optional(),
+  /** Only a spent model window combined with this much load lowers priority. */
+  spentLoadThreshold: z.number().positive().optional(),
+  /** Above this reading, skip even a model with no daily limit. */
+  skipLoadAbove: z.number().positive().optional(),
   mapping: z.object({
     items: path, model: path, usedPercent: path, resetsAt: path,
     resetUnit: z.enum(["seconds", "milliseconds", "iso"]).default("seconds"),

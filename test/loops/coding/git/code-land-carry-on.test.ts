@@ -59,6 +59,8 @@ describe("没有 origin 的仓库：接着已有分支做的交办确认", () =>
     const wt = (getRun(app, carry.id).output.worktrees as WorktreeRef[])[0];
     expect(landingBranch(app, carry.id, wt)).toBe("main");
     expect(behindLanding(app, carry.id)).toEqual([]);
+    // The card says where confirming puts the work: not origin, the local main.
+    expect(askConfirm(app, getRun(app, carry.id), null, "交办完成", "").question).toContain("确认后不推送：project-a 没有 origin，合进本地的 main，归还工作区");
     const res = await confirmBranchRun(app, carry.id);
     expect(res.notes.join("\n")).toContain("已快进合进本地的 main");
     expect(sh("rev-parse", "main")).toBe(sh("rev-parse", "feat/refund"));
@@ -89,6 +91,7 @@ describe("没有 origin 的仓库：接着已有分支做的交办确认", () =>
     expect(landingBranch(app, carry.id, wt)).toBeUndefined();
     // Confirmed on the card: what came of it is written on that card; no second message says “已确认”.
     const ask = askConfirm(app, getRun(app, carry.id), null, "交办完成", "");
+    expect(ask.question).toContain("确认后不推送：project-a 没有 origin，留在本地分支 feat/refund");
     await answerAsk(app, ask.id, { by: "owner", choice: 0 });
     expect(getAsk(app, ask.id).result).toContain("没有 origin，只在本地");
     expect(app.db.prepare("select json_extract(context, '$.urgency') urgency from notifications where title like '已确认并推送：%'").all()).toEqual([{ urgency: "silent" }]);

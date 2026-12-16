@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { firedBySchedule } from "../../../kernel/runs/run-trigger.ts";
 import { noteReviewCandidates, NOTE_LABELS } from "../../sources/intake/attention.ts";
 import type { App } from "../../../core/app.ts";
@@ -87,6 +88,7 @@ export async function reviewNotes(ctx: RunContext) {
 
 /** Queue review runs for spaces with unreviewed agent memories (or ungraded shadow proposals). */
 export function scheduleMemoryReview(app: App) {
+  if (!moduleEnabled("memory")) return [];
   const cfg = app.config.memory.review;
   if (!cfg.enabled) return [];
   if (listRuns(app, { kind: "memory-review", status: "queued" }).length || listRuns(app, { kind: "memory-review", status: "running" }).length) return [];
@@ -125,6 +127,7 @@ function citedToday(app: App) {
 }
 
 export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, ids: string[]) => Map<string, number>) {
+  if (!moduleEnabled("memory")) return { quiet: true, summary: "模块 memory 已关闭" };
   const app = ctx.app;
   const cfg = app.config.memory.review;
   const { userId, spaceId } = maintenance(ctx, "memory-review");
@@ -227,6 +230,7 @@ function lastOrganized(app: App, spaceId: string) {
  * folders have not been looked over for a week (then the organizer may split, merge or rename).
  */
 export function scheduleMemoryOrganize(app: App) {
+  if (!moduleEnabled("memory")) return [];
   if (listRuns(app, { kind: "memory-organize", status: "queued" }).length || listRuns(app, { kind: "memory-organize", status: "running" }).length) return [];
   const weekAgo = new Date(Date.now() - RESHAPE_DAYS * 86_400_000).toISOString();
   const out = [];
@@ -242,6 +246,7 @@ export function scheduleMemoryOrganize(app: App) {
 }
 
 export async function organizeMemories(ctx: RunContext) {
+  if (!moduleEnabled("memory")) return { quiet: true, summary: "模块 memory 已关闭" };
   const app = ctx.app;
   const { userId, spaceId, auto } = maintenance(ctx, "memory-organize");
   const input = ctx.run.input as { after?: string; round?: number };

@@ -13,20 +13,38 @@ export type Laid = { figs: MetricItem[]; leadFigs: MetricItem[]; blocks: Block[]
 type Chart = Section["charts"][number];
 
 export const num = (v: number | null | undefined) => v == null ? "—" : Number.isInteger(v) ? v.toLocaleString("zh-CN") : String(v);
-/** Seconds read as seconds only when they are few; tokens past a hundred thousand read in 万 (whole ones past a million) or 亿. */
+/** Keep the raw value in reports and links. Only shorten the text people see. */
+const compactAmount = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 4, useGrouping: false });
+function tokenAmount(value: number) {
+  // Promote at the rounding boundary so 99,999,999 reads as 1亿 instead of 10000万.
+  const n = Math.abs(value);
+  const [scale, suffix] = n >= 9999.5e8 ? [1e12, "万亿"] : n >= 9999.5e4 ? [1e8, "亿"] : n >= 1e4 ? [1e4, "万"] : [1, ""];
+  return { amount: compactAmount.format(value / scale), suffix };
+}
+export function tokenText(value: number) {
+  const { amount, suffix } = tokenAmount(value);
+  return amount + suffix;
+}
+export function tokenFigure(value: number) {
+  const { amount, suffix } = tokenAmount(value);
+  return { value: amount, unit: suffix ? suffix + " token" : "token" };
+}
+export function exactTokens(value?: number | null, unit?: string) {
+  return unit === "token" && value != null ? `${num(value)} token` : undefined;
+}
 export function shown(m: { value: number | null; unit?: string } | undefined): { value: string; unit: string } {
   if (!m || m.value == null) return { value: "—", unit: "" };
   if (m.unit === "秒" && m.value >= 7200) return { value: String(Math.round(m.value / 360) / 10), unit: "小时" };
   if (m.unit === "秒" && m.value >= 120) return { value: String(Math.round(m.value / 6) / 10), unit: "分钟" };
-  if (m.unit === "token" && m.value >= 100_000_000) return { value: String(Math.round(m.value / 10_000_000) / 10), unit: "亿 token" };
-  if (m.unit === "token" && m.value >= 1_000_000) return { value: Math.round(m.value / 10_000).toLocaleString("zh-CN"), unit: "万 token" };
-  if (m.unit === "token" && m.value >= 100_000) return { value: String(Math.round(m.value / 1000) / 10), unit: "万 token" };
+  if (m.unit === "token") return tokenFigure(m.value);
   return { value: num(m.value), unit: m.unit ?? "" };
 }
 export function figure(m: Metric, here: (link?: string) => string | undefined, label = m.label): MetricItem {
   const v = shown(m);
   const prev = m.previous !== undefined ? shown({ value: m.previous ?? null, unit: m.unit }) : null;
-  return { label, value: v.value, unit: v.unit, link: here(m.link), hint: m.note ?? "看是哪些记录", note: prev ? `上一段 ${prev.value}${prev.unit}` : m.samples !== undefined ? `${m.samples} 个样本` : undefined };
+  const previous = exactTokens(m.previous, m.unit);
+  const hint = [exactTokens(m.value, m.unit), previous && `上一段 ${previous}`, m.note ?? "看是哪些记录"].filter(Boolean).join(" · ");
+  return { label, value: v.value, unit: v.unit, link: here(m.link), hint, note: prev ? `上一段 ${prev.value}${prev.unit}` : m.samples !== undefined ? `${m.samples} 个样本` : undefined };
 }
 
 function tableBlocks(s: Section): Block[] {

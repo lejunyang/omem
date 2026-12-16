@@ -7,6 +7,7 @@
  * 暂停) sit at the top right. The board owns Esc and the focus; this asks it to close.
  */
 import { computed, nextTick, ref, watch } from "vue";
+import { exactTokens, tokenText } from "../lib/report-layout";
 import { full, type ChartSpec, type MetricItem } from "@omem-ai/plugin-sdk/charts";
 import { get, put } from "../../../api";
 import { promptDialog } from "../../../lib/dialog";
@@ -43,6 +44,7 @@ async function load() {
 }
 watch(() => [m.value.id, m.value.view, days.value], load, { immediate: true, deep: true });
 
+const display = (v: number) => m.value.unit === "token" ? tokenText(v) : full(v);
 const unitText = computed(() => (m.value.unit === "%" ? "%" : m.value.unit ? ` ${m.value.unit}` : ""));
 const per = computed(() => (m.value.schedule === "hourly" ? "小时" : "天"));
 const fewDays = computed(() => (detail.value && detail.value.kind !== "table" && detail.value.table.labels.length <= 2 ? detail.value.table.labels.length : 0));
@@ -52,20 +54,22 @@ const fewLines = computed(() => {
   if (!t) return [];
   const many = t.series.length > 1 && !m.value.view?.compareBy && additive(m.value);
   return t.labels.map((l, i) => {
-    if (many) return { label: l, text: `合计 ${full(t.series.reduce((a, s) => a + (s.values[i] ?? 0), 0))}${unitText.value}` };
-    return { label: l, text: t.series.flatMap((s) => (s.values[i] === null ? [] : [`${t.series.length > 1 ? `${seriesName(s.name)} ` : ""}${full(s.values[i]!)}${unitText.value}`])).join(" / ") };
+    const values = many ? [{ label: "合计 ", value: t.series.reduce((a, s) => a + (s.values[i] ?? 0), 0) }]
+      : t.series.flatMap(s => s.values[i] === null ? [] : [{ label: t.series.length > 1 ? `${seriesName(s.name)} ` : "", value: s.values[i]! }]);
+    const line = (format: (value: number) => string) => values.map(v => v.label + format(v.value) + unitText.value).join(" / ");
+    return { label: l, text: line(display), title: m.value.unit === "token" ? line(full) : undefined };
   });
 });
 const numberItems = computed<MetricItem[]>(() => {
   const t = detail.value?.table;
   if (!t || !t.labels.length) return [];
   const i = t.labels.length - 1;
-  return t.series.filter((s) => s.values[i] !== null).slice(0, 8).map((s) => ({ label: t.series.length > 1 ? seriesName(s.name) : m.value.name, value: full(s.values[i]!), unit: m.value.unit, note: t.labels[i] }));
+  return t.series.filter((s) => s.values[i] !== null).slice(0, 8).map((s) => ({ label: t.series.length > 1 ? seriesName(s.name) : m.value.name, value: display(s.values[i]!), hint: exactTokens(s.values[i], m.value.unit), unit: m.value.unit, note: t.labels[i] }));
 });
 const tableRows = computed(() => {
   const t = detail.value?.table;
   if (!t) return [];
-  return t.labels.map((l, i) => ({ label: l, cells: t.series.map((s) => (s.values[i] === null ? "—" : full(s.values[i]!))) })).reverse();
+  return t.labels.map((l, i) => ({ label: l, cells: t.series.map(s => s.values[i]) })).reverse();
 });
 /** A series named by a combination of dimension values (`a / b / c`) reads with each value's own words. */
 function seriesName(name: string) {
@@ -228,14 +232,14 @@ defineExpose({ escape });
           <p v-if="!detail.table.labels.length" class="nodata">还没有数。{{ notYetLong(metric, work) }}</p>
           <div v-else-if="fewDays" class="few">
             <span class="few-head">只有 {{ fewDays }} {{ metric.schedule === "hourly" ? "个小时" : "天" }}的数</span>
-            <span v-for="l in fewLines" :key="l.label" class="few-line"><span class="few-day">{{ l.label }}</span>{{ l.text }}</span>
+            <span v-for="l in fewLines" :key="l.label" class="few-line" :title="l.title"><span class="few-day">{{ l.label }}</span>{{ l.text }}</span>
             <span class="muted small">数多了以后画成{{ kindLabel(detail.kind) }}。</span>
           </div>
           <MetricRow v-else-if="detail.kind === 'number'" :items="numberItems" />
           <div v-else-if="detail.kind === 'table'" class="tbl">
             <table>
               <thead><tr><th>{{ metric.schedule === "hourly" ? "时间" : "日期" }}</th><th v-for="s in detail.table.series" :key="s.name" class="num">{{ seriesName(s.name) }}{{ metric.unit ? `（${metric.unit}）` : "" }}</th></tr></thead>
-              <tbody><tr v-for="r in tableRows" :key="r.label"><th>{{ r.label }}</th><td v-for="(c, i) in r.cells" :key="i" class="num">{{ c }}</td></tr></tbody>
+              <tbody><tr v-for="r in tableRows" :key="r.label"><th>{{ r.label }}</th><td v-for="(c, i) in r.cells" :key="i" class="num" :title="exactTokens(c, metric.unit)">{{ c === null ? "—" : display(c) }}</td></tr></tbody>
             </table>
           </div>
           <div v-else class="charts">

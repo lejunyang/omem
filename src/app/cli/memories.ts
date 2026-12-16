@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { localStamp } from "../../core/util.ts";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -80,5 +81,11 @@ memoriesCommand
 function openApp() {
   const dir = (memoriesCommand.opts().home as string | undefined) ?? omemHome();
   if (!existsSync(resolve(dir))) throw new Error(`数据目录不存在：${dir}`);
-  return openCliApp(dir);
+  const app = openCliApp(dir);
+  if (!moduleEnabled("memory")) {
+    console.error("模块 memory 已关闭");
+    app.db.close();
+    process.exit(1);
+  }
+  return app;
 }

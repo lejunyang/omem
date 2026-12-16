@@ -1,4 +1,4 @@
-import { listedModelsOf, type AgentProfile } from "../../../core/config.ts";
+import { allProfiles, listedModelsOf, type AgentProfile, type Config } from "../../../core/config.ts";
 
 /**
  * Agent CLIs spell model names inconsistently (GPT-Sol-6.1 vs gpt-6.1-sol).
@@ -117,8 +117,18 @@ export function resolveModelOption(typed: string, offered: string[]): { value: s
  * then the profile's own values. Used together with {@link resolveModelOption}
  * against the probed options so names like GPT-Sol-6.1 land on gpt-6.1-sol.
  */
-export function resolveRoleProfile(app: { config: { agents: { roleModels?: Record<string, Record<string, { model?: string; effort?: string }>> } } }, profile: AgentProfile, role: string): AgentProfile {
+export function resolveRoleProfile(app: { config: Config }, profile: AgentProfile, role: string): AgentProfile {
   const override = app.config.agents.roleModels?.[role]?.[profile.id];
-  if (!override) return profile;
-  return { ...profile, model: override.model ?? profile.model, effort: override.effort ?? (override.model && override.model !== profile.model ? undefined : profile.effort) };
+  const own = override ? { ...profile, model: override.model ?? profile.model, effort: override.effort ?? (override.model && override.model !== profile.model ? undefined : profile.effort) } : profile;
+  const source = !own.model && SHARED_MODELS[profile.transport];
+  const sibling = source && allProfiles(app.config).find(p => p.transport === source && !p.peer);
+  if (!sibling) return own;
+  const theirs = resolveRoleProfile(app, sibling, role);
+  return theirs.model ? { ...own, model: theirs.model, effort: own.effort ?? theirs.effort } : own;
 }
+/**
+ * Backends that read another backend's model table: with no model of their own for a role, they take
+ * the one the owner set there. The Doubao OpenAPI and the Doubao CLI on this machine are one account
+ * and one table (docs/v2/adapters/doubao-cloud-backend.md 4.1); runDoubao maps the name to its ID.
+ */
+const SHARED_MODELS: Partial<Record<AgentProfile["transport"], AgentProfile["transport"]>> = { doubao: "doubao-cli" };

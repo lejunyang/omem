@@ -6,7 +6,7 @@ const lines = [
   { type: "assistant", message: { content: [{ type: "tool_use", id: "tu_2", name: "Bash", input: { command: "false" } }] } },
   { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tu_2", content: "exit 1", is_error: true }] } },
   { type: "assistant", message: { content: [{ type: "text", text: "ok" }] } },
-  { type: "result", subtype: "success", is_error: false, result: "ok", session_id: "c-1" },
+  { type: "result", subtype: "success", is_error: false, result: "ok", session_id: "c-1", usage: { input_tokens: 2, cache_creation_input_tokens: 12422, cache_read_input_tokens: 11456, output_tokens: 4 } },
 ];
 let prompt = "";
 process.stdin.setEncoding("utf8");

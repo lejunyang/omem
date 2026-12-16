@@ -181,6 +181,16 @@ const answerSql = (t = "") =>
  */
 const answering = new Set<string>();
 const WAITED_KINDS = new Set<string>(["guest", "lark-command"]);
+/**
+ * Someone is there for this run now: an answer, a colleague's question, a command. Only such a run asks a
+ * person to do something on the spot (log in to an AI account, accounts/member-run-ai.ts); background work
+ * — scheduled, a follow-up, a rule's, an earlier turn's child — never does.
+ */
+export const someoneWaits = (r: { kind: string; input: string }) => rowAnswer(r) || WAITED_KINDS.has(r.kind);
+export function someoneWaitsOn(app: App, runId: string | null | undefined) {
+  const r = runId ? one<{ kind: string; input: string }>(app.db, "select kind, input from runs where id = ?", runId) : undefined;
+  return !!r && someoneWaits(r);
+}
 export const answeringNow = (runId: string | null | undefined) => !!runId && answering.has(runId);
 /** A running run of this process now answers someone (a person's words were handed to it mid-turn). */
 export function noteAnswering(runId: string) {

@@ -78,6 +78,14 @@ export type CatalogEntry = {
    * Accounts behind an API key have none.
    */
   quota?: "codex-app-server" | "claude-usage" | "antigravity-usage" | QuotaCommand;
+  /** The provider reports queue positions explicitly. Never infer them from text in an answer. */
+  structuredQueue?: boolean;
+  /**
+   * What the `usage` of its `session/prompt` responses counts, as seen from the adapter (acp/updates.ts
+   * promptUsageReader): `turn` that one prompt, `session` everything since the session began (how the ACP
+   * draft words it). Not set: not known, and omem takes no token counts from it rather than guess.
+   */
+  promptUsage?: "turn" | "session";
   /**
    * Where the agent finds its own skills (agent-skills.ts takes them over when the owner turns that
    * on): `read` every folder it loads, `write` the one omem puts the omem guide and the group hubs in
@@ -123,15 +131,18 @@ export type AccountSpec = {
 const LOGIN_URL = "https://[^\\s\"'<>]+";
 const DEVICE_CODE = "\\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\\b";
 
+// promptUsage: what several prompts in one session reported (2026-12: claude-agent-acp 0.113, codex-acp 2.14,
+// traex 0.221, agy), or the adapter's source where it could not run (gemini-cli 0.70). The others are not known yet.
 export const acpCatalog: CatalogEntry[] = [
   {
-    id: "codex", commandSandbox: ["sandbox"], launchConfig: { env: "CODEX_CONFIG", model: "model", effort: "model_reasoning_effort" }, egressHosts: ["api.openai.com","chatgpt.com","auth.openai.com"], name: "Codex", command: "codex-acp", npm: "@agentclientprotocol/codex-acp", model: "gpt-6.1-sol", effort: "low", sessionHistory: { format: "codex-rollout", root: "~/.codex", env: "CODEX_HOME" }, quota: "codex-app-server", skills: { read: ["${CODEX_HOME:-~/.codex}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
+    id: "codex", promptUsage: "turn", commandSandbox: ["sandbox"], launchConfig: { env: "CODEX_CONFIG", model: "model", effort: "model_reasoning_effort" }, egressHosts: ["api.openai.com","chatgpt.com","auth.openai.com"], name: "Codex", command: "codex-acp", npm: "@agentclientprotocol/codex-acp", model: "gpt-6.1-sol", effort: "low", sessionHistory: { format: "codex-rollout", root: "~/.codex", env: "CODEX_HOME" }, quota: "codex-app-server", skills: { read: ["${CODEX_HOME:-~/.codex}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
     account: { cli: "codex", env: { CODEX_HOME: "{home}/.codex" }, dirs: [".codex"], owns: [".codex"], login: { args: ["login", "--device-auth"], url: LOGIN_URL, code: DEVICE_CODE, timeoutMs: 900_000 }, status: { args: ["login", "status"], user: "(?:as|account:?)\\s+([^\\s()]+@[^\\s()]+|[^\\s()]+)" }, logout: { args: ["logout"] } },
   },
   // headless_queue_status: traex reports the provider queue as session_info_update._meta.trae.queueStatus.
   {
-    id: "traex", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, extraWritable: "codex-permissions", commandSandbox: ["sandbox", "linux"], archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
-    quota: { command: "traex", args: ["debug", "models", "--remote"], soft: true, mapping: {
+    id: "traex", promptUsage: "turn", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, extraWritable: "codex-permissions", commandSandbox: ["sandbox", "linux"], archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
+    structuredQueue: true,
+    quota: { command: "traex", args: ["debug", "models", "--remote"], soft: true, spentLoadThreshold: 150, skipLoadAbove: 200, mapping: {
       items: ["models"], model: ["slug"], usedPercent: ["business_metadata", "internal_daily_usage", "usagePercent"],
       resetsAt: ["business_metadata", "internal_daily_usage", "resetTime"], windowMinutes: 1440, resetUnit: "seconds",
       loadPercent: ["business_metadata", "load", "load_percent"], queueSize: ["business_metadata", "load", "queue_size"],
@@ -141,18 +152,18 @@ export const acpCatalog: CatalogEntry[] = [
     account: { env: { TRAE_HOME: "{home}/.trae", XDG_RUNTIME_DIR: "{home}/.run", TMPDIR: "{home}/.tmp" }, dirs: [".trae", ".run", ".tmp"], owns: [".trae"], login: { args: ["login", "--sso-device"], url: LOGIN_URL, code: DEVICE_CODE, timeoutMs: 900_000 }, status: { args: ["login", "status"], user: "(?:as|user:?|account:?)\\s+([^\\s()]+)" }, logout: { args: ["logout"] } },
   },
   {
-    id: "claude", statePaths: ["${CLAUDE_CONFIG_DIR:-~/.claude}"], stateFiles: ["~/.claude.json"], egressHosts: ["api.anthropic.com","platform.claude.com"], name: "Claude Code", command: "claude-agent-acp", npm: "@agentclientprotocol/claude-agent-acp", ownMemoryOff: { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }, inTurnOnly: { env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" } }, quota: "claude-usage", skills: { read: ["${CLAUDE_CONFIG_DIR:-~/.claude}/skills"], write: "${CLAUDE_CONFIG_DIR:-~/.claude}/skills" },
+    id: "claude", promptUsage: "turn", statePaths: ["${CLAUDE_CONFIG_DIR:-~/.claude}"], stateFiles: ["~/.claude.json"], egressHosts: ["api.anthropic.com","platform.claude.com"], name: "Claude Code", command: "claude-agent-acp", npm: "@agentclientprotocol/claude-agent-acp", ownMemoryOff: { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }, inTurnOnly: { env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" } }, quota: "claude-usage", skills: { read: ["${CLAUDE_CONFIG_DIR:-~/.claude}/skills"], write: "${CLAUDE_CONFIG_DIR:-~/.claude}/skills" },
     // `claude setup-token` prints a long-lived token on the person's own machine; pasted here, it goes in the vault.
     account: { cli: "claude", env: { CLAUDE_CONFIG_DIR: "{home}/.claude" }, dirs: [".claude"], owns: [".claude", ".claude.json"], tokenEnv: "CLAUDE_CODE_OAUTH_TOKEN", login: { args: ["auth", "login"], url: LOGIN_URL, input: "Paste code", timeoutMs: 900_000 }, status: { args: ["auth", "status"], user: "([^\\s\"]+@[^\\s\"]+)" } },
   },
   // Its own login needs a real terminal (it refuses to ask for the code when stdin is a pipe) and calls back to
   // a loopback port: from a page, only an API key works.
   {
-    id: "gemini", statePaths: ["${GEMINI_CLI_HOME:-~}/.gemini"], egressHosts: ["generativelanguage.googleapis.com","cloudcode-pa.googleapis.com","oauth2.googleapis.com"], name: "Gemini CLI", command: "gemini", args: ["--acp"], npm: "@google/gemini-cli",
+    id: "gemini", promptUsage: "turn", statePaths: ["${GEMINI_CLI_HOME:-~}/.gemini"], egressHosts: ["generativelanguage.googleapis.com","cloudcode-pa.googleapis.com","oauth2.googleapis.com"], name: "Gemini CLI", command: "gemini", args: ["--acp"], npm: "@google/gemini-cli",
     account: { env: { GEMINI_CLI_HOME: "{home}" }, dirs: [".gemini"], owns: [".gemini"], tokenEnv: "GEMINI_API_KEY" },
   },
   {
-    id: "antigravity", name: "Antigravity CLI", command: "agy", args: ["acp"], statePaths: ["~/.gemini/antigravity-cli", "${XDG_CONFIG_HOME:-~/.config}/antigravity"], quota: "antigravity-usage",
+    id: "antigravity", name: "Antigravity CLI", command: "agy", args: ["acp"], promptUsage: "turn", statePaths: ["~/.gemini/antigravity-cli", "${XDG_CONFIG_HOME:-~/.config}/antigravity"], quota: "antigravity-usage",
     install: "见 antigravity.google/docs/getting-started 安装官方 CLI，再运行 agy acp --login 登录",
     // With a D-Bus session it keeps the login in the system keyring, one per system user whatever HOME is. With no
     // bus it keeps it in $XDG_CONFIG_HOME/antigravity: its own config and runtime folders and no bus make a login of its own.
@@ -365,6 +376,11 @@ export function launchConfigEnv(profile: Pick<AgentProfile, "id" | "source" | "c
   if (spec.model && want.model && next[spec.model] === undefined) next[spec.model] = want.model;
   if (spec.effort && want.effort && next[spec.effort] === undefined) next[spec.effort] = want.effort;
   return Object.keys(next).length === Object.keys(base).length ? {} : { [spec.env]: JSON.stringify(next) };
+}
+
+/** What this profile's agent's prompt responses count (`promptUsage`); a device's agent goes by its backend there. */
+export function promptUsageOf(profile: Pick<AgentProfile, "source" | "id" | "command" | "peer">) {
+  return entryForProfile(profile)?.promptUsage ?? (profile.peer ? catalogEntry(profile.peer.agent)?.promptUsage : undefined);
 }
 
 /** `<id>#<n>`: another login of the same backend (agents/login-slots.ts) is the same catalog entry. */

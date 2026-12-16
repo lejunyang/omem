@@ -8,7 +8,7 @@ import { PassThrough, Readable, Writable } from "node:stream";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentSideConnection, ndJsonStream, RequestError, type McpServer } from "@agentclientprotocol/sdk";
+import { AgentSideConnection, ndJsonStream, RequestError, type Agent, type McpServer, type PromptRequest } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { FixScript } from "./kernel/agent/fake-acp/scenario.ts";
@@ -22,6 +22,16 @@ function runAcme() {
   return (process.platform === "win32"
     ? execFileSync("cmd.exe", ["/d", "/c", "acme write"], { encoding: "utf8" })
     : execFileSync("acme", ["write"], { encoding: "utf8" })).trim();
+}
+
+/** FAKE_TOKENS=json: each turn's response carries this `usage` (a list: one per turn, the last one repeated). */
+function withTokens(agent: Agent): Agent {
+  if (!process.env.FAKE_TOKENS) return agent;
+  const usage = [JSON.parse(process.env.FAKE_TOKENS)].flat();
+  let turn = 0;
+  return { ...agent, async prompt(p: PromptRequest) {
+    return { ...await agent.prompt(p), usage: usage[Math.min(turn++, usage.length - 1)] };
+  } };
 }
 
 const sessions = new Map<string, McpServer[]>();
@@ -102,7 +112,7 @@ const reviewModels = process.env.FAKE_REVIEW_MODELS?.split(",");
 const reviewModelOptions = (model: string) => [{ id: "model", name: "Model", category: "model", type: "select", currentValue: model, options: reviewModels!.map((value) => ({ value, name: value })) }];
 const state = { model: process.env.FAKE_DEFAULT_MODEL ?? reviewModels?.[0] ?? "m1", mode: "default" };
 new AgentSideConnection(
-  (conn) => ({
+  (conn) => withTokens({
     async initialize() {
       return {
         protocolVersion: 1,

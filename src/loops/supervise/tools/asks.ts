@@ -13,15 +13,15 @@ export function registerAskUserTool() {
   def({
     name: "ask_user",
     description:
-      "问本人（这次运行服务的人）一个问题：缺了它就没法往下做、你自己查不到、也不该替本人决定的事（选哪个方案、给不给权限、某个事实只有本人知道）。本人在飞书卡片、网页上点选项、填表或直接在对话里回复都算回答。要问的不止一件事时用 fields 做成一张表一次问完（文字、多行、数字、单选、多选、1–5 打分、日期、日期时间、开关、从几个方案卡片里选一个 pick、逐条处理的 checklist；可标必填，show_if 按别的字段决定显示）；view 放答题时要看的内容（表格、图表、指标、方案对比、时间线、Markdown）。有 fields 时不给 options。会先等 wait_seconds 秒；没等到就返回提问 id，可以先做不依赖答案的部分，再用 wait_answer 接着等（每次最多 50 秒，可以多次）；结束这一轮也没关系，回答会作为新消息回到这个会话。能自己查实或按常理决定的不要问；只有一件事时一句话问清，给出选项时把你推荐的放第一个。",
+      "问本人（这次运行服务的人）一个问题：缺了它就没法往下做、你自己查不到、也不该替本人决定的事（选哪个方案、给不给权限、某个事实只有本人知道）。本人在飞书卡片、网页上点选项、填表或直接在对话里回复都算回答。要问的不止一件事时用 fields 做成一张表一次问完（文字、多行、数字、单选、多选、1–5 打分、日期、日期时间、开关、从几个方案卡片里选一个 pick、逐条处理的 checklist；可标必填，show_if 按别的字段决定显示）；view 放答题时要看的内容（表格、图表、指标、方案对比、时间线、Markdown）。有 fields 时不给 options。会先等 wait_seconds 秒；没等到就返回提问 id，可以先做不依赖答案的部分，再用 wait_answer 接着等（每次最多 50 秒，可以多次）；结束这一轮也没关系，回答会作为新消息回到这个会话。能自己查实或按常理决定的不要问；问本人一件事时一句话问清，给出选项时把你推荐的放第一个。",
     schema: z.object({
-      question: z.string().describe("问题本身，带上本人做决定需要的背景（一两句）；有 fields 时是这张表的标题和说明"),
+      question: z.string().describe("问题本身，带上做决定需要的背景（一两句）；问别人（to）时对方没看过这个会话，背景要交代清楚事情从哪来、查到了什么；有 fields 时是这张表的标题和说明"),
       options: z.array(askOption).max(6).optional().describe("可选的回答（按钮），推荐的放第一个；有 fields 时不用"),
       allow_text: z.boolean().optional().describe("是否允许本人另写回答（默认允许；有 fields 时是表单下面的补充说明）"),
       fields: fieldsSchema.optional().describe("要本人填的字段，一次问完几件事；只有一件事时不用"),
       view: viewSchema.optional().describe("答题时要看的内容，放在问题和字段之间；数据要来自工具查到的记录"),
       submit_label: z.string().max(20).optional().describe("提交按钮上的字（有 fields 时，默认“提交”）"),
-      to: z.string().max(80).optional().describe("问别人（omem 的用户 id 或名字），只在本人自己的对话里、本人让你去问时用；对方要能看这个会话所在的空间。问题只发给对方，回答回到这里"),
+      to: z.string().max(80).optional().describe("问别人（omem 的用户 id 或名字），只在本人自己的对话里、本人让你去问时用；对方要能看这个会话所在的空间。问题只发给对方，回答回到这里。对方没看过这个会话，第一段用一句话提问，再用空行分开两段。**现在** 写事情从哪来、谁提的、什么现象、已查实什么。**问题** 写卡在哪、为何请对方定。两段都必填"),
       wait_seconds: z.number().int().min(0).max(ASK_WAIT_MAX).optional().describe(`先等多久（默认 40，最多 ${ASK_WAIT_MAX}；表单填得慢，可以给 0 直接结束这一轮）`),
     }),
     handler: async (ctx, a) => {
@@ -32,19 +32,6 @@ export function registerAskUserTool() {
         where r.id=? and r.kind='ask' and c.user_id=? and r.user_id=c.user_id`, ctx.runId, ctx.userId);
         if (!ownChat || a.to) throw new HttpError(403, "只能在自己的对话中追问");
       }
-      checkBrief(a.question, "问题");
-      if (a.fields?.length && a.options?.length) throw new HttpError(400, "有 fields 时不给 options：选项写成一个 choice 字段");
-      if (a.fields) checkFields(a.fields);
-      if (a.view) {
-        checkView(a.view);
-        await fillPages(ctx, a.view);
-        await fillImages(ctx, a.view);
-        if (a.fields?.length && a.view.some((c) => c.type === "page")) throw new HttpError(400, "交互页和 fields 不能放在同一个提问里：要么让页面用 omem.submit 交回选择，要么用表单");
-      }
-      const { cancelAsk, createAsk, describeAnswer, waitForAnswer } = await import("../../../kernel/asks/asks.ts");
-      // A form asked again in the same run (a retried turn, a corrected form) replaces the one not yet filled in.
-      if (a.fields?.length && ctx.runId) for (const old of all<{ id: string }>(ctx.app.db, "select id from asks where run_id = ? and status = 'pending' and kind = 'question' and json_extract(ui, '$.fields') is not null", ctx.runId)) cancelAsk(ctx.app, old.id);
-      const ui = a.fields || a.view ? { ...(a.fields ? { fields: a.fields } : {}), ...(a.view ? { view: a.view } : {}), ...(a.submit_label ? { submitLabel: a.submit_label } : {}) } : null;
       const me = ctx.userId;
       let target = me;
       let context: Record<string, unknown> | undefined;
@@ -63,6 +50,19 @@ export function registerAskUserTool() {
         target = who.id;
         context = { askedBy: me, toName: who.name };
       }
+      checkBrief(a.question, "问题", { askingOthers: !!a.to });
+      if (a.fields?.length && a.options?.length) throw new HttpError(400, "有 fields 时不给 options：选项写成一个 choice 字段");
+      if (a.fields) checkFields(a.fields);
+      if (a.view) {
+        checkView(a.view);
+        await fillPages(ctx, a.view);
+        await fillImages(ctx, a.view);
+        if (a.fields?.length && a.view.some((c) => c.type === "page")) throw new HttpError(400, "交互页和 fields 不能放在同一个提问里：要么让页面用 omem.submit 交回选择，要么用表单");
+      }
+      const { cancelAsk, createAsk, describeAnswer, waitForAnswer } = await import("../../../kernel/asks/asks.ts");
+      // A form asked again in the same run (a retried turn, a corrected form) replaces the one not yet filled in.
+      if (a.fields?.length && ctx.runId) for (const old of all<{ id: string }>(ctx.app.db, "select id from asks where run_id = ? and status = 'pending' and kind = 'question' and json_extract(ui, '$.fields') is not null", ctx.runId)) cancelAsk(ctx.app, old.id);
+      const ui = a.fields || a.view ? { ...(a.fields ? { fields: a.fields } : {}), ...(a.view ? { view: a.view } : {}), ...(a.submit_label ? { submitLabel: a.submit_label } : {}) } : null;
       const askQuestion = !a.to && ctx.role !== "supervisor" ? createWorkerAsk : createAsk;
       const ask = askQuestion(ctx.app, { runId: ctx.runId, userId: target, kind: "question", question: a.question, options: toOptions(a.options), allowText: a.allow_text ?? true, ui, ...(context ? { context } : {}) });
       if (ask.toName === "助手" && !a.to) {

@@ -436,8 +436,12 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
   display: flex;
   height: 100%;
 }
+/* Same centred column as the thread and the composer, or wide screens leave the card stuck to the left edge. */
 .asks {
-  padding: 8px 16px 0;
+  max-width: 780px;
+  width: calc(100% - 48px);
+  margin: 0 auto;
+  padding: 8px 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -447,6 +451,9 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
 /* Cards keep their full height and the strip scrolls; a shrunk card lets its code and buttons spill out of the frame. */
 .asks > * {
   flex: none;
+}
+.asks > .ask {
+  max-width: none;
 }
 .convs {
   width: 260px;
@@ -776,6 +783,7 @@ watch(text, () => void nextTick(autosize), { flush: "post" });
   .thread {
     padding: 16px;
   }
+  .asks,
   .composer,
   .voice-panel {
     width: calc(100% - 24px);

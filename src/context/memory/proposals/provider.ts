@@ -1,5 +1,6 @@
 import { can } from "../../../kernel/identity/permissions.ts";
 import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
+import { registerProposalKind } from "../../../kernel/proposals/registry.ts";
 import type { ProposalKind } from "../../../kernel/proposals/types.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { getMemory, rememberInTransaction, retractInTransaction, supersedeInTransaction } from "../store.ts";
@@ -52,3 +53,5 @@ export const memoryPromotionProposalKind: ProposalKind = {
   },
   summary: p => ({ text: p.title, link: "#/evolution" }),
 };
+
+registerProposalKind("memory", memoryPromotionProposalKind);

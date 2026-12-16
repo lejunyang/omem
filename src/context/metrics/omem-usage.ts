@@ -63,13 +63,13 @@ const DEFS: Def[] = [
     dims: ["kind", "trigger", "part"], retake: 2,
   },
   {
-    id: "omem.tokens_cached", name: "omem 缓存读 token", unit: "token", description: "每天开始的运行报上来的缓存读 token，按后端和模型分。有的后端把它算在输入里、有的另算，所以单独存。",
+    id: "omem.tokens_cached", name: "omem 缓存读 token", unit: "token", description: "每天开始的运行报上来的缓存读 token，按后端和模型分。输入已经包含缓存读，合计时不再加一次。",
     sql: `with u as materialized (${TOKENS}) select profile, model, sum(c) value from u where c is not null group by 1, 2`, dims: ["profile", "model"], retake: 2,
   },
   {
-    id: "omem.token_runs", name: "omem 报没报 token", unit: "次", description: "每天开始、用到了 AI 的运行，按后端和报没报 token 分：token 总量缺了多少，看这个。",
+    id: "omem.token_runs", name: "omem 报没报 token", unit: "次", description: "按后端统计有多少次运行报了 token，多少次没报。",
     sql: `select coalesce(json_extract(r.ai, '$.profile'), r.profile_id, '') profile, case when exists (${LAST_TOKENS.replace("max(seq)", "1")}) then '报了' else '没报' end reported, count(*) value
-      from runs r where r.created_at >= ? and r.created_at < ? and (r.ai is not null or r.profile_id is not null) group by 1, 2`,
+      from runs r where r.created_at >= ? and r.created_at < ? and (r.ai is not null or r.profile_id is not null or exists (${LAST_TOKENS.replace("max(seq)", "1")})) group by 1, 2`,
     dims: ["profile", "reported"], retake: 2,
   },
 ];
@@ -88,6 +88,34 @@ function localDay(tz: string, at = new Date()) {
 
 const KEY = "omem_usage_snapshot_day";
 
+function takeDay(app: App, def: Def, day: string, tz: string, at: string) {
+  const from = dayStart(tz, day).toISOString();
+  const to = new Date(dayStart(tz, day).getTime() + 86400_000).toISOString();
+  for (const r of all<Record<string, string | number>>(app.db, def.sql, from, to)) {
+    const dims = Object.fromEntries(def.dims.map((k) => [k, String(r[k] ?? "")]).filter(([, v]) => v !== ""));
+    const key = JSON.stringify(Object.fromEntries(Object.entries(dims).sort(([a], [b]) => a.localeCompare(b))));
+    run(app.db, "insert into metric_points(metric_id,at,value,dims,note,run_id,created_at) values(?,?,?,?,null,null,?) on conflict(metric_id,at,dims) do update set value=excluded.value, created_at=excluded.created_at", def.id, day, Number(r.value) || 0, key, at);
+  }
+}
+
+/** Refresh only token snapshots affected by an explicit backfill. If raw runs
+ * have aged out, do not replace the longer-lived history with a partial day. */
+export function refreshTokenDays(app: App, created: Set<string>) {
+  const tz = app.config.timezone || "Asia/Shanghai";
+  const at = new Date().toISOString();
+  for (const day of new Set([...created].map(t => localDay(tz, new Date(t))))) {
+    const before = one<{ n: number }>(app.db, "select sum(value) n from metric_points where metric_id='omem.token_runs' and at=?", day);
+    if (!before?.n) continue;
+    const from = dayStart(tz, day);
+    const current = one<{ n: number }>(app.db, "select count(*) n from runs where created_at>=? and created_at<? and (ai is not null or profile_id is not null)", from.toISOString(), new Date(+from + 86400_000).toISOString());
+    if (!current || current.n < before.n) continue;
+    for (const def of DEFS.filter(d => d.id.startsWith("omem.token"))) {
+      run(app.db, "delete from metric_points where metric_id=? and at=?", def.id, day);
+      takeDay(app, def, day, tz, at);
+    }
+  }
+}
+
 /** Take the days not yet taken, up to yesterday (at most `maxDays` back). Returns the days taken. */
 export function snapshotOmemUsage(app: App, opts: { now?: Date; maxDays?: number } = {}) {
   const tz = app.config.timezone || "Asia/Shanghai";
@@ -103,15 +131,7 @@ export function snapshotOmemUsage(app: App, opts: { now?: Date; maxDays?: number
   const fresh = DEFS.filter((def) => !getMetric(app, def.id));
   for (const def of fresh) defineMetric(app, { id: def.id, name: def.name, description: def.description, unit: def.unit, source: "omem", query: "omem 每天自己统计（宿主写入，不用取数）", schedule: "none", why: "omem 自己每天做了多少、做得怎么样，原始记录过期以后也能回看" }, { by: "omem" });
   const at = new Date().toISOString();
-  const take = (def: Def, day: string) => {
-    const from = dayStart(tz, day).toISOString();
-    const to = new Date(dayStart(tz, day).getTime() + 86400_000).toISOString();
-    for (const r of all<Record<string, string | number>>(app.db, def.sql, from, to)) {
-      const dims = Object.fromEntries(def.dims.map((k) => [k, String(r[k] ?? "")]).filter(([, v]) => v !== ""));
-      const key = JSON.stringify(Object.fromEntries(Object.entries(dims).sort(([a], [b]) => a.localeCompare(b))));
-      run(app.db, "insert into metric_points(metric_id,at,value,dims,note,run_id,created_at) values(?,?,?,?,null,null,?) on conflict(metric_id,at,dims) do update set value=excluded.value, created_at=excluded.created_at", def.id, day, Number(r.value) || 0, key, at);
-    }
-  };
+  const take = (def: Def, day: string) => takeDay(app, def, day, tz, at);
   for (const day of days) for (const def of DEFS) take(def, day);
   if (last) for (const def of fresh) for (const day of before) take(def, day);
   // Days already taken whose counts still move (a reply's label is read again a day or three later):

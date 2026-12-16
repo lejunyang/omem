@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { GATE_EXIT, gateBurst, matchCommandRule, syncCommandGate } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { agentToolEnv } from "../../../../src/agents/tool-cli.ts";
+import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { issueToolToken } from "../../../../src/agents/tools.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import type { App } from "../../../../src/core/app.ts";
@@ -390,3 +391,29 @@ net.Socket.prototype.connect = function () { process.nextTick(() => this.destroy
     expect(remote.statusCode).toBe(403);
   });
 });
+
+it.skipIf(win || !sandboxSupport().ok)("沙箱里的 aad：本轮自己起的显示（套接字在本轮的 /tmp 里）当场运行，别的显示照旧问 omem", async () => {
+  const root = mkdtempSync(join("/var/tmp", "omem-gate-display-"));
+  try {
+    const home = join(root, "home"), bin = join(root, "bin");
+    syncCommandGate(home, [], true);
+    mkdirSync(bin);
+    writeFileSync(join(bin, "aad"), "#!/bin/sh\necho \"LOCAL aad $* on $DISPLAY\"\n");
+    chmodSync(join(bin, "aad"), 0o755);
+    const gate = join(home, "bin", "command-gate.mjs");
+    const inside = [
+      // The sandbox mounts the PATH program here (command-mounts.ts); the PATH name itself leads back to the gate.
+      `mkdir -p /tmp/.X11-unix /tmp/.omem-programs && cp "${join(bin, "aad")}" /tmp/.omem-programs/aad`,
+      `python3 -c "import socket; socket.socket(socket.AF_UNIX).bind('/tmp/.X11-unix/X93')"`,
+      `DISPLAY=:93 "${process.execPath}" "${gate}" aad apps; echo "own=$?"`,
+      `DISPLAY=:94 "${process.execPath}" "${gate}" aad apps; echo "other=$?"`,
+    ].join("\n");
+    const env = { PATH: ["/usr/bin", "/bin"].join(delimiter), HOME: home };
+    const r = await exec(sandboxSupport().bwrap!, ["--unshare-user", "--unshare-pid", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--", "/bin/sh", "-c", inside], env);
+    expect(r.out).toContain("LOCAL aad apps on :93");
+    expect(r.out).toContain("own=0");
+    expect(r.out).not.toContain("on :94");
+    expect(r.out).toContain(`other=${GATE_EXIT}`);
+    expect(r.err).toContain("OMEM_TOKEN");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}, 30_000);
