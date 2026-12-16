@@ -4,7 +4,10 @@ import type { Execution } from "./execution.ts";
 import type { BackendCapabilities } from "./backends/capabilities.ts";
 
 export type AgentEvent =
+  // How full the context window is (ACP usage_update).
   | { type: "usage"; used: number; size: number }
+  // Tokens one backend turn spent, as it reports them; the recorder adds them into the run's total (runs/run-tokens.ts).
+  | TokenEvent
   // What a turn sent: how the standing instructions went (system prompt, the head of the first
   // message, or not at all into a resumed session), their size by part, and the message's size.
   | { type: "prompt"; scene?: string[]; systemSent: boolean; omemAccess?: BackendCapabilities["omemAccess"]; localTools?: boolean; via: "system" | "message" | "resumed" | "none"; instructions: number; message: number; parts?: InstructionParts; /** The texts themselves, for the prompt log: the recorder replaces them with `kept` hashes (prompt-log.ts). */ texts?: { system?: string; message: string } }
@@ -20,6 +23,10 @@ export type AgentEvent =
   | { type: "queue"; queued: boolean; position?: number; message?: string }
   // The account's plan limit as the agent reports it during a turn (agents/quota.ts takes it out of the stream).
   | { type: "rate-limit"; window: string; usedPercent?: number; resetsAt?: string };
+
+/** `input` counts every input token, cache reads and writes included; `cached` is the part read from cache. */
+export type TokenCounts = { input: number; output: number; cached?: number };
+export type TokenEvent = { type: "tokens" } & TokenCounts;
 
 export type McpAccess = {
   /** Streamable-HTTP endpoint for agents that support it. */
