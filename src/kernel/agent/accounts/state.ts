@@ -63,6 +63,11 @@ export function accountPolicy(app: App, backend: string): AccountPolicy {
   return app.config.agents.accounts?.[backend] ?? app.config.agents.accountsDefault;
 }
 
+/** Whether omem tells a member who has not logged in to this backend to log in (`agents.accountReminders`, on unless turned off). */
+export function loginReminderOn(app: App, backend: string) {
+  return app.config.agents.accountReminders?.[backend] !== false;
+}
+
 // ---------------------------------------------------------------- folders
 
 export function accountRoot(app: Pick<App, "home">, userId: string) {
