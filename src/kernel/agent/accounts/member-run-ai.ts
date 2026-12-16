@@ -10,7 +10,7 @@ import { canStartLogin, startCredentialLogin } from "../credentials/credentials.
 import { credentialKindsForBackend } from "../credentials/credential-registry.ts";
 import { loginMethodsFor } from "./agent-logins.ts";
 import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../../../adapters/channels/lark/identity/lark-ai-login.ts";
-import { disabledReason, downReason, excluded, hasRoom, limitOf, sourceOf } from "../backends/capacity.ts";
+import { disabledReason, downReason, excluded, excludedReason, hasRoom, limitOf, sourceOf } from "../backends/capacity.ts";
 import { notify } from "../../asks/notify.ts";
 import { homeOf } from "../host/home.ts";
 import { policyReason, type PolicyScope } from "../prompt/ai-policy.ts";
@@ -30,8 +30,12 @@ export function memberRunOrder(app: App, scope?: PolicyScope, accepts: (p: Agent
   });
 }
 
+function unavailableReason(app: App, p: AgentProfile) {
+  return excludedReason(app, p) ?? (!hasRoom(app, p) ? "并发已满" : downReason(app, p) ? "近期出错或排队，暂时避开" : quotaAvoid(app, p));
+}
+
 function available(app: App, p: AgentProfile, userId: string) {
-  return backendAvailable(p, app.home, app, userId) && !excluded(app, p) && hasRoom(app, p) && !downReason(app, p) && !quotaAvoid(app, p);
+  return backendAvailable(p, app.home, app, userId) && !unavailableReason(app, p);
 }
 
 /**
@@ -157,6 +161,8 @@ type Options = {
   alternatives?: AgentProfile[];
   revising?: boolean;
   order?: MemberRunOrder;
+  /** For a named AI, consult the member order only if its account cannot be used. */
+  fallbackOrder?: MemberRunOrder;
   accountUse?: MemberAccountUse;
 };
 
@@ -204,7 +210,8 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
         continue;
       }
       if (plan.kind === "blocked") { skipped.push(p.id + "：" + plan.reason); continue; }
-      if (!available(app, plan.profile, userId)) { skipped.push(p.id + " 当前无可用额度或空位"); continue; }
+      const unavailable = unavailableReason(app, plan.profile);
+      if (unavailable) { skipped.push([p.id, p.model].filter(Boolean).join(" · ") + "：" + unavailable); continue; }
       event([...skipped, plan.reason].filter(Boolean).join("；"), { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
       return plan.profile;
     }
@@ -264,6 +271,12 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
       } else await askOnAccountPage();
       throw new ResumeAfterAiLogin(deadline);
     }
+  }
+  if (o.fallbackOrder) {
+    const next = memberOrderCandidates(app, userId, o.fallbackOrder)[0];
+    if (!next) throw new Error(plan.reason + "，成员 AI 顺序中也没有可用后端");
+    event(raw.id + "：" + plan.reason + "，按成员 AI 顺序改用 " + next.id, { account: { ...selectedMemberAccount(next), profile: next.id } });
+    return next;
   }
   if ((!o.pinned || meanwhile && plan.kind === "login") && (plan.kind === "login" || plan.reason.startsWith("本人额度紧张") || app.config.agents.accountIsolation === "require" || accountPolicy(app, sourceOf(raw)) === "own-or-other")) {
     for (const fallback of o.alternatives ?? []) {

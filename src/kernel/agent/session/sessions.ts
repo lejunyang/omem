@@ -166,10 +166,11 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const needsHost = "spec" in actor && !!(actor.spec.cwd || actor.spec.writes);
   const personal = member ? memberThreadAi(app, t, userId) : {};
   // An explicit switch_run_ai replaces a command that was already in the lane.
-  const turnAi = !ctx.run.input.ai ? ctx.run.input.turnAi as import("../prompt/ai-spec.ts").AiPick | undefined : undefined;
-  const specified = !!((member && turnAi) || personal.profile || personal.model || personal.effort);
-  const mergeAI = ctx.run.input.pairMerge ? ctx.run.input.ai as { profile: string; model?: string; effort?: string } : undefined;
-  const choice = mergeAI ?? login?.pick ?? turnAi ?? (specified ? { ...personal, profile: personal.profile ?? t.settings.profile } : { profile: t.settings.profile, model: t.settings.model ?? undefined, effort: t.settings.effort ?? undefined });
+  const switched = ctx.run.input.ai as Execution | undefined;
+  const turnAi = !switched ? ctx.run.input.turnAi as import("../prompt/ai-spec.ts").AiPick | undefined : undefined;
+  const specified = !!((member && (switched || turnAi)) || personal.profile || personal.model || personal.effort);
+  const mergeAI = ctx.run.input.pairMerge ? switched : undefined;
+  const choice = mergeAI ?? login?.pick ?? switched ?? turnAi ?? (specified ? { ...personal, profile: personal.profile ?? t.settings.profile } : { profile: t.settings.profile, model: t.settings.model ?? undefined, effort: t.settings.effort ?? undefined });
   const pinned = !!(choice.profile || choice.model || choice.effort);
   // A 关注's or a follow-up's turn no person is part of — what others said in its groups, the host's notes,
   // a wake — is routine watching (class `watch`), whatever the run's kind; the owner's words or a member's
@@ -183,9 +184,12 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId, classId: classNow, cloud: "spec" in actor ? actor.spec.cloud : undefined, guest: guestTurn, protectedCommandWrite: ctx.run.input.protectedCommandWrite === true, protectedCommands: prefersProtectedCommands(app, { classId: classNow, situation: !!situation, parentRunId: ctx.run.parentId }) });
   const accepts = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || hasHostTools(profile));
   const classChanged = t.channel === "listen" && !pinned && !!mine?.session && (t.settings.autoClass ?? (turnClass ? "chat" : classNow)) !== classNow;
-  const useMemberOrder = member && app.config.agents.members.order.length > 0 && !pinned && !login &&
-    !ctx.run.input.ai && scope?.classId !== "coding" && scope?.classId !== "review" && !("spec" in actor && (actor.spec.agent || actor.spec.model || actor.spec.effort));
-  const memberOrder = useMemberOrder ? memberRunOrder(app, scope, accepts) : undefined;
+  const uses = member ? routineUses(ctx.run.input) : null;
+  const order = member && !login && !mergeAI && app.config.agents.members.order.length && scope?.classId !== "coding" && scope?.classId !== "review"
+    ? memberRunOrder(app, scope, accepts) : undefined;
+  const memberOrder = !pinned && !("spec" in actor && (actor.spec.agent || actor.spec.model || actor.spec.effort)) ? order : undefined;
+  const memberFallback = pinned && !uses && app.config.agents.routing.pinnedFallback !== "never" ? order : undefined;
+  const chainOrder = memberOrder ?? memberFallback;
   const previousAuto = member ? t.settings.memberAuto?.[userId] : t.settings.auto;
   let auto = pinned || memberOrder ? null : (previousAuto ?? null);
   const saveAuto = (pick: typeof auto) => {
@@ -236,10 +240,10 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   if (!memberOrder && ((conflict && !named) || !accepts(raw))) {
     const hard = eligibility(raw);
     const reason = hard ?? (accepts(raw) ? conflict! : "这个档案需要能访问本机工作区和命令的后端");
-    if (mergeAI) throw new Error(reason);
+    if (mergeAI || (specified && app.config.agents.routing.pinnedFallback === "never")) throw new Error(reason);
     if (hard) ctx.event("status", { text: `跳过后端 ${raw.id}：${hard}` });
-    if (!hard && (specified || login || (!accepts(raw) && pinned && app.config.agents.routing.pinnedFallback === "never"))) throw new Error(reason);
-    const next = scopedProfiles(app, scope, failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(accepts), true, userId).find(accepts);
+    if (!hard && (specified && !memberFallback || login || (!accepts(raw) && pinned && app.config.agents.routing.pinnedFallback === "never"))) throw new Error(reason);
+    const next = memberFallback ? memberOrderCandidates(app, userId, memberFallback)[0] : scopedProfiles(app, scope, failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(accepts), true, userId).find(accepts);
     if (!next && scope?.strict) await waitForPolicy(app, scope, ctx.run.id);
     if (!next) throw new Error(reason);
     // The AI this person kept in the conversation cannot be used now: say why it changes.
@@ -260,7 +264,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
       }
     }
   }
-  if (!memberOrder && scope?.strict && !named && (!hasRoom(app, raw) || excluded(app, raw) || !backendAvailable(raw, app.home, app, userId))) {
+  if (!chainOrder && scope?.strict && !named && (!hasRoom(app, raw) || excluded(app, raw) || !backendAvailable(raw, app.home, app, userId))) {
     const next = scopedProfiles(app, scope, [], false, userId).find(p => accepts(p) && hasRoom(app, p) && !excluded(app, p) && backendAvailable(p, app.home, app, userId));
     if (!next) await waitForPolicy(app, scope, ctx.run.id);
     if (next) {
@@ -269,10 +273,12 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     }
   }
   // A member's own 关注 (channels/listen-member.ts): only the account sources the owner allows him, in order, no login wait.
-  const uses = member ? routineUses(ctx.run.input) : null;
   const memberOptions = { userId, runId: ctx.run.id, threadId, messages, pinned: specified, signal: ctx.signal, revising: !!promptOverride, uses,
-    order: memberOrder ?? (uses && app.config.agents.members.order.length ? memberRunOrder(app, scope, accepts) : undefined) };
-  const profile = member ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(p => accepts(p) && (p.id !== raw.id || p.model !== raw.model)) }) : undefined;
+    fallbackOrder: memberFallback, order: memberOrder ?? (uses && app.config.agents.members.order.length ? memberRunOrder(app, scope, accepts) : undefined) };
+  const profile = member ? await selectMemberRunAccount(app, raw, { ...memberOptions,
+    alternatives: memberFallback || (specified && app.config.agents.routing.pinnedFallback === "never") ? [] :
+      failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(p => accepts(p) && (p.id !== raw.id || p.model !== raw.model)),
+  }) : undefined;
   const prep = prepareRun(app, { ...profileArgs, profile, scene, browser, spaceId: space, runId: ctx.run.id, userId, lark, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
   if (!promptOverride) {
     const pair = pairSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
@@ -338,7 +344,6 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     ? (await import("../../../loops/rules/listen/first-look-material.ts")).earlierLooksContext(app, chatId, channelThread?.lookedAbout?.(chatId, messages) ?? [], userId) : "";
   if (earlier) ctx.event("status", { text: "带上帮你回复之前在这里查到的" });
   let sentFocus = false;
-  const switched = ctx.run.input.ai as Execution | undefined;
   const addedTasks = waitingTasksNote(app, handoff, messages);
   const turnMessage = (selected: typeof prep, fresh: boolean, carry = "") => {
     const withTools = selected.tools.size > 0 && !(["http", "cloud-cli"].includes(selected.capabilities.omemAccess));
@@ -378,7 +383,7 @@ ${WAKE_NOTE}`
     const changed = !fresh && mine?.state.scene !== selected.scene.join(" ");
     const sceneUpdate = changed ? `\n\n# 本轮适用的场景说明（替代先前按场景选择的小节）\n\n${selected.sceneGuide || "本轮没有适用的小节。"}` : "";
     const switchNote = switched && !promptOverride
-      ? `宿主已将会话的 AI 设为 ${aiLabel(switched)}，本轮由 ${aiLabel({ profile: selected.profile.id, model: selected.profile.model, effort: selected.profile.effort })} 接手。如果本条消息只是要求切换，直接告知结果。如果还交代了任务，接着完成。\n\n`
+      ? `请求切换到 ${aiLabel(switched)}，本轮由 ${aiLabel({ profile: selected.profile.id, model: selected.profile.model, effort: selected.profile.effort })} 接手。如有回退，说明实际使用的 AI。只要求切换时直接告知结果。如果还交代了任务，接着完成。\n\n`
       : "";
     const between = !fresh && since ? `${since}\n\n---\n\n` : "";
     const prompt = `${turnHeader(selected)}\n\n${context}${between}${switchNote}${browserNote}${review ? `${review}\n\n---\n\n` : ""}${newPart}${groupReply && !promptOverride ? `\n\n${groupReply}` : ""}${sceneUpdate}${reverted}${carry ? `\n\n---\n\n${carry}` : ""}`;
@@ -426,7 +431,7 @@ ${WAKE_NOTE}`
     actor, userId, profileId: p.id, model: p.model, effort: p.effort,
   }), memberOptions);
   const canSwitchAccount = (p: AgentProfile) => member && selectedMemberAccount(p)?.holder === "owner" && selectedMemberAccount(p)?.use !== "shared" && !ctx.signal.aborted && !promptOverride && !writeCount();
-  const fallback = memberOrder ? memberOrderCandidates(app, userId, memberOrder) : failoverProfiles(app, actor, prep.profile, own, userId, scope ?? null);
+  const fallback = chainOrder ? memberOrderCandidates(app, userId, chainOrder) : failoverProfiles(app, actor, prep.profile, own, userId, scope ?? null);
   const chain = distinctProfiles([prep.profile, ...(chosen?.order ?? []), ...fallback]).flatMap((p, i) => {
     if (eligibility(p)) return [];
     if (i === 0) return [p];
@@ -471,7 +476,7 @@ ${WAKE_NOTE}`
             hostSlot,
             userId, guest: guestTurn,
             capabilities: prep.capabilities,
-            strictSelection: memberOrder ? { model: !!prep.profile.model, effort: !!prep.profile.effort } : specified ? { model: !!choice.model, effort: !!choice.effort } : undefined,
+            strictSelection: memberOrder || memberFallback && selectedMemberAccount(prep.profile)?.use ? { model: !!prep.profile.model, effort: !!prep.profile.effort } : specified ? { model: !!choice.model, effort: !!choice.effort } : undefined,
             system: prep.system,
             parts: prep.parts,
             scene: prep.scene,
@@ -523,9 +528,9 @@ ${WAKE_NOTE}`
   // ACP: reuse the live process when it is the same agent in the same place.
   // Provider queue/rate-limit failures fall through the configured fallback chain once.
   if (firstReplacement) chain.splice(1, 0, firstReplacement);
-  let orderBy: OrderSource = chosen ? chosen.by : "static";
+  let orderBy: OrderSource = chosen ? chosen.by : chainOrder ? "member" : "static";
   let orderReason = chosen?.reason ?? "";
-  let ordered = !!chosen || !!memberOrder;
+  let ordered = !!chosen || !!chainOrder;
   /** Not ranked by the chooser this turn: the first time it moves on, the decision model ranks what is left (fallbackOrder). */
   const reorder = async (from: number, why: string) => {
     if (ordered || chain.length - from < 2) return;
@@ -575,7 +580,7 @@ ${WAKE_NOTE}`
     try {
       const used = curPrep.profile;
       noteCommands(used);
-      const strictSelection = memberOrder ? { model: !!used.model, effort: !!used.effort } : specified && used.id === raw.id ? { model: !!choice.model, effort: !!choice.effort } : undefined;
+      const strictSelection = memberOrder || memberFallback && (step > 0 || selectedMemberAccount(used)?.use) ? { model: !!used.model, effort: !!used.effort } : specified && used.id === raw.id ? { model: !!choice.model, effort: !!choice.effort } : undefined;
       checkAccount(curPrep);
       if (curPrep.isolation.note) emit({ type: "status", text: curPrep.isolation.note });
       if (used.transport !== "acp") {

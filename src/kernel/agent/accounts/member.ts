@@ -221,6 +221,9 @@ export function memberAccountPlan<P extends AgentProfile>(app: App, userId: stri
       ? { kind: "login", entry, reason: `${why}，等待成员登录自己的 ${entry.name}` }
       : { kind: "blocked", reason: `${why}，没有可用的成员登录` };
   }
+  // A named backend has no explicit account source. Honour its first login source in the member order.
+  if (own && app.config.agents.members.order.find(item => item.profile === p.id && item.use !== "shared")?.use === "own")
+    return selected(accountFor(app, userId, p), userId, "成员已登录 " + entry.name + "，按成员 AI 顺序先用自己的账号");
   if (entry && pressure.known && policy === "owner" && app.config.agents.accountIsolation !== "require") {
     const use = selectCredential(app, userId, entry.id, true, supported, true);
     if (use) return selected({ ...p, [credentialUse]: use }, OWNER, "本人额度充足，借用本人登录");
