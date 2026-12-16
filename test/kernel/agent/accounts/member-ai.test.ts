@@ -13,13 +13,14 @@ import * as dispatch from "../../../../src/kernel/agent/run/dispatch.ts";
 import { startLongTask, changeLongTask } from "../../../../src/loops/supervise/long-tasks.ts";
 import { parseAiSpec } from "../../../../src/kernel/agent/prompt/ai-spec.ts";
 import { memberRunOrder, selectMemberRunAccount } from "../../../../src/kernel/agent/accounts/member-run-ai.ts";
-import { memberAi } from "../../../../src/kernel/agent/accounts/member-ai.ts";
+import { memberAi, setMemberThreadAi } from "../../../../src/kernel/agent/accounts/member-ai.ts";
 import { noteRateLimit } from "../../../../src/kernel/agent/accounts/quota.ts";
 import { runRole } from "../../../../src/kernel/agent/run/runner.ts";
-import { ResumeAfterAiLogin, createRun, getRun, runEvents, queuedInLane, setRunOutput, startWorker, stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { ResumeAfterAiLogin, createRun, getRun, runEvents, queuedInLane, setRunOutput, updateQueuedRun, startWorker, stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
-import { getThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { callTool } from "../../../../src/agents/tools.ts";
+import { getThread, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { sendLark, setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
@@ -334,6 +335,89 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     run(app.db, "insert into kv(key,value) values('agent_account:ann:codex','{\"state\":\"logged-in\"}')");
     used(10);
     expect(selectedMemberAccount(await choose())?.holder).toBe("ann");
+  });
+
+  it("固定后端失败后按成员顺序重试，保留账号来源、模型和强度", async () => {
+    used(10);
+    ensureAccountHome(app, "ann");
+    run(app.db, "insert into kv(key,value) values('agent_account:ann:codex',?)", JSON.stringify({ state: "logged-in" }));
+    app.config.agents.members.order = [{ profile: "codex", use: "own", model: "m2", effort: "low" }, { profile: "codex", use: "owner" }];
+    const backend = vi.spyOn(dispatch, "runBackend").mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue({ agent: "fixture", text: "完成", stopReason: "end_turn" });
+    try {
+      const base = { role: "assistant" as const, userId: "ann", task: "核对说明", spaceId: "personal-ann", runId: null };
+      await runRole(app, { ...base, execution: { profile: "alternate", source: "user", reason: "本轮指定" } });
+      expect(backend.mock.calls.map(c => c[1].id)).toEqual(["alternate", "codex"]);
+      expect(backend.mock.calls[1][1]).toMatchObject({ model: "m2", effort: "low" });
+      expect(backend.mock.calls[1][2].strictSelection).toEqual({ model: true, effort: true });
+      expect(selectedMemberAccount(backend.mock.calls[1][1])).toMatchObject({ holder: "ann", use: "own" });
+      await runRole(app, { ...base, profileId: "codex" });
+      expect(selectedMemberAccount(backend.mock.calls[2][1])?.holder).toBe("ann");
+    } finally { backend.mockRestore(); }
+  });
+
+  it("成员指定的后端临时不可用，按成员顺序回答，保留原选择", async () => {
+    used(10);
+    order();
+    ensureAccountHome(app, "ann");
+    run(app.db, "insert into kv(key,value) values('agent_account:ann:codex',?)", JSON.stringify({ state: "logged-in" }));
+    const { thread } = await ask("member-fallback", "/agent alternate");
+    markDown(app, allProfiles(app.config).find(p => p.id === "alternate")!, "连接已断开");
+    const done = await answer((await ask("member-fallback", "核对说明")).runId!);
+    expect(done.ai).toMatchObject({ profile: "codex", account: { holder: "ann" } });
+    expect(getThread(app, thread.id).settings.memberAi?.ann?.profile).toBe("alternate");
+    expect(runEvents(app, done.id).some(e => JSON.stringify(e.data).includes("设置里的成员 AI 顺序"))).toBe(true);
+  });
+
+  it("成员切换仅影响自己的会话，重排时优先用本轮选择，明确要求才保存个人默认", async () => {
+    const userId = "bob";
+    const { thread } = await ask("member-switch", "/agent codex", userId);
+    updateThread(app, thread.id, { settings: { profile: "codex", model: "m1" } });
+    setMemberThreadAi(app, thread.id, "ann", { profile: "codex" });
+    const make = async () => {
+      const queued = await receive(app, { channel: "lark", chatId: "member-switch", userId, text: "换 AI", mergeMs: 60_000,
+        runInput: { turnAi: { profile: "codex" } } });
+      return getRun(app, queued.runId!);
+    };
+    const turn = await make();
+    const ctx = { app, userId, runId: turn.id, spaceId: thread.spaceId, spaces: [thread.spaceId], tools: null, actor: "agent" as const };
+    const execution = { profile: "alternate", model: "m2", source: "user", reason: "切换" };
+    const switchAi = (run_id: string, member_default = false, source = "user") =>
+      callTool(ctx, "switch_run_ai", { run_id, execution: { ...execution, model: member_default ? undefined : execution.model, source }, member_default });
+    const reply = await switchAi(turn.id);
+    expect(reply.isError, reply.text).toBe(false);
+    expect(getThread(app, thread.id).settings).toMatchObject({ profile: "codex", model: "m1",
+      memberAi: { ann: { profile: "codex" }, bob: { profile: "alternate", model: "m2" } } });
+    expect(memberAi(app, userId)).toEqual({});
+    expect(getRun(app, turn.id).input.ai).toMatchObject(execution);
+    setMemberThreadAi(app, thread.id, userId, { profile: "codex", model: undefined });
+    updateQueuedRun(app, turn.id, { notBefore: new Date().toISOString() });
+    expect((await answer(turn.id)).ai).toMatchObject({ profile: "alternate", model: "m2" });
+    const saved = await make();
+    expect((await switchAi(saved.id, true, "auto")).isError).toBe(true);
+    expect(memberAi(app, userId)).toEqual({});
+    try {
+      expect((await switchAi(saved.id, true)).isError).toBe(false);
+      expect(memberAi(app, userId)).toEqual({ profile: "alternate" });
+      expect(getThread(app, thread.id).settings.memberAi).toEqual({ ann: { profile: "codex" } });
+      expect((await answer((await ask("new-member-default", "核对说明", userId)).runId!)).ai?.profile).toBe("alternate");
+      updateQueuedRun(app, saved.id, { notBefore: new Date().toISOString() });
+      expect((await answer(saved.id)).ai?.profile).toBe("alternate");
+    } finally { await call(userId, "PUT", { profile: "", model: "" }); }
+  });
+
+  it("只能用自己的登录会拦住顺序中的本人账号，团队密钥仍按共享后端处理", async () => {
+    used(10);
+    app.config.agents.accounts.codex = "own";
+    app.config.agents.members.login = "meanwhile";
+    app.config.agents.members.order = [{ profile: "codex", use: "owner" }, { profile: "alternate", use: "shared" }];
+    const codex = allProfiles(app.config).find(p => p.id === "codex")!;
+    const keyed = { ...codex, id: "codex@team", source: "key:team", keyRef: "team" };
+    expect(memberAccountPlan(app, "bob", codex, false, false, "owner").kind).toBe("blocked");
+    expect(memberAccountPlan(app, "bob", keyed, false, false, "shared").kind).toBe("ready");
+    expect(memberAccountPlan(app, "bob", keyed, true).kind).toBe("blocked");
+    const picked = await selectMemberRunAccount(app, codex, { userId: "bob", runId: null, pinned: true, fallbackOrder: memberRunOrder(app) });
+    expect(picked.id).toBe("alternate");
   });
 
   it("成员自己的额度参与避让，不受本人的耗尽记录影响", async () => {

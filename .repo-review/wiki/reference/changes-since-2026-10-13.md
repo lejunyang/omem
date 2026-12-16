@@ -2,8 +2,14 @@
 title: 2026-10-13 之后的变化
 summary: 本 Wiki 生成之后加进 omem 的功能和修正，这里只留最近的；更早的按时间段放在同目录的归档文件里。读其他页面时遇到对不上的地方，先看这里。
 kind: reference
-updated: 2026-12-16
+updated: 2026-12-17
 ---
+
+## 2026-12-17　成员换了 AI，为什么还在用原来的后端？
+
+- 原来切换工具只改会话的公共设置，成员自己的选择仍然优先。现在重排的这一轮先用切换请求里的 AI，只更新这位成员的会话选择。明确要求以后默认用时，保存个人默认，当前会话也跟随它。
+- 指定的 AI 不能用时，对话和普通任务按成员顺序重试。点名的后端把成员登录排在本人登录前面时，先用成员自己的登录。运行记录会写明跳过的模型和原因。
+- 代码见 `src/kernel/tools/models.ts`、`src/kernel/agent/session/sessions.ts`、`run/runner.ts` 和 `accounts/member-run-ai.ts`。回归测试在 `test/kernel/agent/accounts/member-ai.test.ts`。
 
 ## 2026-12-16　没有 origin 的仓库，确认卡为什么还说“推到 origin”？
 
