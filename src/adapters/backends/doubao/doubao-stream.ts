@@ -60,3 +60,48 @@ export function unrepeated(s: string) {
   const half = s.length / 2;
   return half >= 16 && Number.isInteger(half) && s.slice(0, half) === s.slice(half) ? s.slice(0, half) : s;
 }
+
+export type Message = { id: string; role: "user" | "assistant"; status: string; reply_id?: string; items?: Item[] };
+export type Item = { id: string; type: string; seq?: number; text?: string; summary?: { text: string }[]; artifact_type?: string; name?: string; document?: { url?: string }; file?: { url?: string }; link?: { url?: string }; image?: { url?: string } };
+
+export type MessageData = (Message | { message: Message }) & { turn_status?: string };
+export const unpackMessage = (data: MessageData) => "message" in data ? data.message : data;
+export const turnEnded = (status?: string) => !status || status === "succeeded" || terminal(status);
+
+/** An assistant message points back to its question. Multiple replies may share that question.
+ * Older endpoints return the message directly, with no turn status and a single reply. */
+export function replyReader(queryId: string, get: <T>(path: string) => Promise<T>) {
+  return {
+    tracking: false,
+    async read(replyId?: string): Promise<Message | undefined> {
+      let stored: Message | undefined;
+      if (replyId && !this.tracking) {
+        const data = await get<MessageData>("/" + replyId);
+        stored = unpackMessage(data);
+        if (stored.status !== "completed" || (!("message" in data) && !stored.reply_id)) return stored;
+        this.tracking = true;
+      }
+      const data = await get<MessageData>("/" + queryId);
+      const query = unpackMessage(data);
+      if (!data.turn_status) {
+        if (stored) return stored;
+        if (query.reply_id) return unpackMessage(await get<MessageData>("/" + query.reply_id));
+        if (!this.tracking && !("message" in data)) return;
+      }
+      this.tracking = true;
+      if (!turnEnded(data.turn_status)) return;
+      if (data.turn_status === "failed" || data.turn_status === "cancelled") {
+        return { id: replyId ?? "", role: "assistant", status: data.turn_status };
+      }
+      // A session can already contain another question. Never take its answer, or a prior turn's.
+      const { messages } = await get<{ messages: Message[] }>("");
+      // The API returns newest first. Keep artifacts from earlier messages in the same turn.
+      const replies = messages.filter(m => m.role === "assistant" && m.reply_id === queryId);
+      const last = replies[0];
+      if (!last) return;
+      const result = last.items?.length || last.status !== "completed" ? last : unpackMessage(await get<MessageData>("/" + last.id));
+      const artifacts = replies.slice(1).reverse().flatMap(m => m.items?.filter(it => it.type === "artifact") ?? []);
+      return artifacts.length ? { ...result, items: [...artifacts, ...(result.items ?? [])] } : result;
+    },
+  };
+}

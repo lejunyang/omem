@@ -9,7 +9,7 @@ import { modelDisplayName } from "../../../kernel/agent/ai/ai-keys.ts";
 import { resolveModelOption } from "../../../kernel/agent/backends/models.ts";
 import { isAgentRunError } from "../../../kernel/agent/types.ts";
 import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "../../../kernel/agent/types.ts";
-import { abortable, sse, terminal, unrepeated, waitDoubao } from "./doubao-stream.ts";
+import { abortable, replyReader, sse, terminal, turnEnded, unpackMessage, unrepeated, waitDoubao, type Item, type Message, type MessageData } from "./doubao-stream.ts";
 
 /**
  * Doubao as a model backend, through the Doubao OpenAPI (Managed Agent: sessions, events,
@@ -225,9 +225,6 @@ export async function checkDoubaoApp(home: string, app: DoubaoApp): Promise<Doub
 // ---- API -----------------------------------------------------------------------------------
 
 type Envelope<T> = { code: number; msg: string; data: T };
-type Message = { id: string; role: "user" | "assistant"; status: string; reply_id?: string; items?: Item[] };
-type Item = { id: string; type: string; seq?: number; text?: string; summary?: { text: string }[]; artifact_type?: string; name?: string; document?: { url?: string }; file?: { url?: string }; link?: { url?: string }; image?: { url?: string } };
-
 async function api<T>(token: string, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const requestSignal = deadline(30_000, signal);
   const r = await fetchImpl(`${DOUBAO_BASE}${path}`, {
@@ -427,7 +424,10 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   let agent_config = modelId ? { model_config: { model: modelId, ...(profile.effort && model?.reasoning_efforts.includes(profile.effort) ? { reasoning_effort: profile.effort } : {}) } } : undefined;
   // The standing instructions open a new session; a resumed one already has them. What went is
   // reported once the session is known (a resume that fails becomes a new session).
-  const userMessage = async (resumed: boolean) => ({ type: "user.message", contents: await messageContents(token, resumed ? undefined : req.system, resumed ? req.prompt : req.freshPrompt ?? req.prompt, signal) });
+  const streamOnly = !!credential.scope && !hasScopes(credential, ["doubao:session.message:read"]);
+  const prompt = (resumed: boolean) => (streamOnly ? "这一轮只能接收一条回复。不要启动子 Agent 或后台任务。请自己完成后一次性回复结果，不要先发进度。\n\n" : "")
+    + (resumed ? req.prompt : req.freshPrompt ?? req.prompt);
+  const userMessage = async (resumed: boolean) => ({ type: "user.message", contents: await messageContents(token, resumed ? undefined : req.system, prompt(resumed), signal) });
   let bounded: AbortSignal | undefined;
   const totalSignal = () => bounded ??= deadline(Math.max(1, until - Date.now()), signal);
   let sessionId = req.doubaoTurn?.sessionId ?? req.resumeSessionId;
@@ -449,8 +449,9 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
         const waitUntil = Math.min(until, Date.now() + 10 * 60_000);
         while (Date.now() < waitUntil) {
           await refreshToken();
-          const message = await api<Message>(token, "GET", `/v1/sessions/${sessionId}/messages/${previous.reply_id}`, undefined, totalSignal());
-          if (terminal(message.status)) return send();
+          const read = (id: string) => api<MessageData>(token, "GET", `/v1/sessions/${sessionId}/messages/${id}`, undefined, totalSignal());
+          const message = unpackMessage(await read(previous.reply_id));
+          if (terminal(message.status) && (!message.reply_id || turnEnded((await read(message.reply_id)).turn_status))) return send();
           await waitDoubao(Math.min(15_000, waitUntil - Date.now()), totalSignal());
         }
         totalSignal().throwIfAborted();
@@ -460,7 +461,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
       });
       queryId = d.messages[0].id;
       emit({ type: "session", sessionId, resumed: true });
-      sessionPrompt({ resumed: true }, req, req.prompt, emit);
+      sessionPrompt({ resumed: true }, req, prompt(true), emit);
     } catch (e) {
       if (signal?.aborted) throw new Error("CANCELLED");
       if (bounded?.aborted) throw agentRunError("豆包超过运行总时限，已停止", "idle");
@@ -498,7 +499,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     // 读取回复前交出 ID，单次运行失败后也能清理会话。
     emit({ type: "session", sessionId, resumed: false });
     queryId = d.messages[0].id;
-    sessionPrompt({ resumed: false }, req, req.freshPrompt ?? req.prompt, emit);
+    sessionPrompt({ resumed: false }, req, prompt(false), emit);
   }
   req.onDoubaoTurn?.({ sessionId: sessionId!, queryId: queryId!, replyId: req.doubaoTurn?.replyId, deadline: until });
   emit({ type: "status", text: `已连接 豆包 · ${modelId ? model?.name ?? modelDisplayName(modelId) : "默认模型"}` });
@@ -509,6 +510,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   const artifacts = new Set(req.app && req.runId ? doubaoArtifacts(req.app, req.runId).map(a => a.artifactId) : []);
   let replyId = req.doubaoTurn?.replyId;
   let status = "in_progress";
+  const reader = replyReader(queryId!, path => api(token, "GET", `/v1/sessions/${sessionId}/messages${path}`, undefined, runSignal));
   let lastId: string | undefined;
   const rememberReply = (id: string | undefined) => {
     if (!id) return;
@@ -592,6 +594,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
             case "message.cancelled":
               status = f.event.slice("message.".length);
               rememberReply(d.message?.id ?? d.message_id);
+              if (d.message?.reply_id === queryId!) reader.tracking = true;
               if (d.message?.items) for (const it of d.message.items) addItem(it);
               break;
             case "error": throw new Error(`豆包返回错误：${JSON.stringify(d.error ?? d).slice(0, 300)}`);
@@ -611,8 +614,9 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
         catch { runSignal.throwIfAborted(); emit({ type: "status", text: "豆包会话状态暂时读取失败，重新连接回复流" }); }
         if (state && state !== "in_progress") {
           if (replyId) {
-            const m = await api<Message>(token, "GET", `/v1/sessions/${sessionId}/messages/${replyId}`, undefined, runSignal);
-            if (terminal(m.status)) { message(m); break; }
+            const m = await reader.read(replyId);
+            if (m && terminal(m.status)) { message(m); break; }
+            if (reader.tracking) break;
           }
           throw agentRunError("豆包会话已停止，回复还没有完成，已停止等待", "idle");
         }
@@ -626,15 +630,20 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
       emit({ type: "status", text: `豆包回复流中断，正在第 ${reconnects} 次重连` });
       await waitDoubao(reconnects * 1000, runSignal);
     }
-    // The stream is the preview; the stored reply is what Doubao keeps. Read it once so a frame the
-    // stream sent twice or left out does not end up in the answer.
-    if (status === "completed" && replyId) {
+    // A completed message may only announce the work. Keep the run and its tool grant alive
+    // until the user message reports that the turn itself ended.
+    if (status === "completed" && replyId && !streamOnly) {
       try {
-        const stored = await api<Message>(token, "GET", `/v1/sessions/${sessionId}/messages/${replyId}`, undefined, runSignal);
-        if (terminal(stored.status) && stored.items?.some(it => it.type === "text")) message(stored);
-      } catch { /* the streamed text stands */ }
+        const stored = await reader.read(replyId);
+        if (stored && (stored.status !== "completed" || stored.items?.some(it => it.type === "text" || it.type === "artifact"))) message(stored);
+        else if (reader.tracking) status = "in_progress";
+      } catch {
+        runSignal.throwIfAborted();
+        if (reader.tracking) status = "in_progress";
+      }
     }
-    if (!terminal(status)) emit({ type: "status", text: req.doubaoTurn?.replyId ? "按已保存的回复 ID 接着读取豆包结果" : "豆包回复流重连失败，改为每 15 秒读取回复" });
+    if (!terminal(status)) emit({ type: "status", text: reader.tracking ? "豆包已发来一条消息，继续等这一轮的最终答复" :
+      req.doubaoTurn?.replyId ? "按已保存的回复 ID 接着读取豆包结果" : "豆包回复流重连失败，改为每 15 秒读取回复" });
     // Polling has no stream to go idle: progress is the reply changing or the run logging something
     // (its omem tool calls arrive over HTTP). A reply that stops changing is checked against the
     // session; one that never ends after the model's work is done (seen after a hand-in tool call)
@@ -647,12 +656,9 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
       runSignal.throwIfAborted();
       await refreshToken();
       try {
-        if (!replyId) {
-          const query = await api<Message>(token, "GET", `/v1/sessions/${sessionId}/messages/${queryId!}`, undefined, runSignal);
-          rememberReply(query.reply_id);
-          if (!replyId && await sessionStatus() !== "in_progress") throw agentRunError("豆包会话已停止，没查到回复，已停止等待", "idle");
-        }
-        if (replyId) message(await api<Message>(token, "GET", `/v1/sessions/${sessionId}/messages/${replyId}`, undefined, runSignal));
+        const stored = await reader.read(replyId);
+        if (stored) message(stored);
+        else if (!reader.tracking && !replyId && await sessionStatus() !== "in_progress") throw agentRunError("豆包会话已停止，没查到回复，已停止等待", "idle");
       } catch (e) {
         runSignal.throwIfAborted();
         if (isAgentRunError(e) && e.kind === "idle" || [401, 403].includes((e as { status?: number }).status ?? 0)) throw e;
@@ -667,14 +673,16 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
         let state: string | undefined;
         try { state = await sessionStatus(); } catch (e) { runSignal.throwIfAborted(); }
         const minutes = Math.round(quiet / 60_000);
+        if (reader.tracking && state && state !== "in_progress") throw agentRunError("豆包会话已停止，未能确认这一轮的最终答复", "idle");
         if (state && state !== "in_progress") {
           emit({ type: "status", text: `豆包会话已是 ${state}，这条回复 ${minutes} 分钟没有变化，按已有内容结束` });
           stalled = true;
           break;
         }
         if (quiet >= 2 * stallMs) {
-          emit({ type: "status", text: `豆包这条回复 ${minutes} 分钟没有任何进展，已打断，按已有内容结束` });
           await interrupt();
+          if (reader.tracking) throw agentRunError("豆包这一轮一直没有完成，已停止等待", "idle");
+          emit({ type: "status", text: `豆包这条回复 ${minutes} 分钟没有任何进展，已打断，按已有内容结束` });
           stalled = true;
           break;
         }
