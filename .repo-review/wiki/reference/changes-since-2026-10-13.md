@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-16
 ---
 
+## 2026-12-16　没有 origin 的仓库，确认卡为什么还说“推到 origin”？
+
+- **现象**：交办改的仓库没有配置 origin（比如本机的私有插件仓库），“交办完成”卡片仍写“确认后推到 origin，归还工作区”。实际确认时不推送，走的是 `landLocally`：快进合进切出工作分支的本地分支。
+- **现在**：卡片按仓库说清楚确认会做什么（`confirmDestination`）。只有一个仓库且没有 origin 时写“确认后不推送：<仓库> 没有 origin，合进本地的 main”，本人自己选的已有分支写“留在本地分支 <分支>”；几个仓库里只有一部分没有 origin 时，写“推到 origin”，括号里列出那几个的去处。按钮仍叫“确认并推送”，流程、对账都按这个名字认卡。跟进汇报里“等你确认推送的交付”补了一句“没有 origin 的仓库合进本地分支”。
+- **位置**：`src/loops/coding/branch/code-branch.ts`（`confirmDestination`）、`src/loops/coding/review/decisions.ts`、`src/loops/supervise/supervisor-report.ts`；测试 `test/loops/coding/git/code-land-carry-on.test.ts`。
+
 ## 2026-12-16　研究试验为什么把本人的桌面和 omem 停了，现在怎么防？
 
 - **经过**：凌晨一个 aad 研究试验写了清理脚本，从试验日志里收集 HOME，对同一用户下 HOME 对得上的进程发 SIGTERM。早先失败的一次日志里混进了真实 HOME，于是本人的 systemd、Plasma 和 omem 都被停掉；omem 重启后接回这个运行，脚本又跑了一遍。试验当时不在本人沙箱里：`agents.ownSandbox.includeKinds` 没有 `study-trial`。
