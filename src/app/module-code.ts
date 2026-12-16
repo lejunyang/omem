@@ -22,3 +22,6 @@ import "../context/memory/tools/notes.ts";
 import "./tools/search.ts";
 import "../context/memory/proposals/provider.ts";
 import "../context/memory/module/bind.ts";
+import "../context/skills/tools/library.ts";
+import "./tools/skills.ts";
+import "./http/skills.ts";

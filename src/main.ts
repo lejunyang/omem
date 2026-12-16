@@ -280,20 +280,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     void import("./loops/coding/checks/code-ci.ts").then((m) => m.startCiWatch(app)).catch((e) => console.warn("[omem] 启动盯 CI 失败：", (e as Error).message));
     // Wiki pages whose originals changed are checked, and loose pages sorted into folders (src/context/wiki/upkeep.ts).
     void import("./context/wiki/upkeep.ts").then((m) => m.startWikiUpkeep(app));
-    // The agents' own skill folders (agents/agent-skills.ts): nothing while the takeover is off.
-    {
-      let last = 0;
-      const tick = () => {
-        // Skills that arrived or changed go to the skill organizer once they settle (agentSkills.autoOrganize).
-        import("./context/skills/agent-skills.ts").then((m) => m.scheduleSkillOrganize(app)).catch((e) => console.warn("[omem] 安排整理技能分组失败：", e.message));
-        const every = app.config.agentSkills.everyMinutes * 60_000;
-        if (!app.config.agentSkills.takeOver || Date.now() - last < every - 5_000) return;
-        last = Date.now();
-        import("./context/skills/agent-skills.ts").then((m) => m.tickAgentSkills(app)).catch((e) => console.warn("[omem] 收取 Agent 自带的技能失败：", e.message));
-      };
-      setTimeout(tick, 15_000).unref();
-      setInterval(tick, 60_000).unref();
-    }
     // Rules set to check every minute (a login code someone asks for): the owner's search, not the capture.
     setInterval(() => {
       import("./loops/rules/fast.ts").then((m) => m.pollFastRules(app)).catch((e) => console.warn("[omem] 规则快速检查失败：", e.message));

@@ -243,25 +243,13 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // 预查库 (rules/probes.ts, docs/v2/loops/first-look.md): names and what each finds for whoever reads rules; the code, changes and trial runs are the owner's.
   "GET /api/probes": cap("rules.view"), "GET /api/probes/:name": "owner", "PUT /api/probes/:name": "owner", "DELETE /api/probes/:name": "owner",
   "POST /api/probes/try": "owner", "POST /api/probes/:name/try": "owner", "GET /api/first-look/options": cap("rules.view"),
-  // Skill groups and the agents' own skill folders (agents/agent-skills.ts): the owner's machine.
-  "PUT /api/skill-groups": "owner", "PUT /api/skill-groups/:id": "owner",
   // 进化 (agents/evolution.ts): what changed how the assistant works, with the owner's 撤回 / 采纳 / 不要.
   "GET /api/evolution": "owner", "GET /api/evolution/:id": "owner",
   // The action handler admits only the named reviewers of a shared skill, or the holder of the private feed.
   "POST /api/evolution/:id/:action": "self",
-  "PUT /api/agent-skills/settings": "owner", "POST /api/agent-skills/sweep": "owner", "POST /api/agent-skills/restore": "owner", "POST /api/agent-skills/organize": "owner",
-
-  // Personal skills are separate from the shared skill catalog and its management permission.
-  "GET /api/my/skills": "self",
-  "GET /api/my/skills/:name": "self",
-  "PUT /api/my/skills/:name": "self",
-  "PUT /api/my/skills/:name/status": "self",
-  "DELETE /api/my/skills/:name": "self",
-  "GET /api/my/skills/:name/file": "self",
+  // The agents' own skill folders (context/skills/agent-skills.ts): the owner's machine. The rest of the skill routes are the skills module's.
+  "PUT /api/agent-skills/settings": "owner", "POST /api/agent-skills/restore": "owner",
   "POST /api/skills/:name/take-back": "owner",
-  "GET /api/skills/personal-stats": "owner",
-  "GET /api/members/:id/skills": "owner",
-  "GET /api/members/:id/skills/:name": "owner",
 
   // agents, skills, rules and schedules: shared by everyone, managed by a few
   ...Object.fromEntries(
@@ -270,7 +258,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
       "GET /api/roles", "GET /api/roles/:name", "PUT /api/roles/:name", "PUT /api/roles/:name/defaults", "PUT /api/roles/:name/full-access", "POST /api/roles/:name/customize", "POST /api/roles/:name/follow-source", "POST /api/roles/:name/reset",
       "GET /api/profile-options", "PUT /api/profiles/:name/skills", "POST /api/profile-proposals/:id/apply", "POST /api/profile-proposals/:id/reject",
       "GET /api/library-files/skill/:name", "PUT /api/library-files/skill/:name",
-      "GET /api/skills", "GET /api/skill-groups", "GET /api/skill-groups/:id", "GET /api/skills/:name", "PUT /api/skills/:name", "PUT /api/skills/:name/status", "DELETE /api/skills/:name", "GET /api/skills/:name/files", "GET /api/skills/:name/file", "PUT /api/skills/:name/file", "DELETE /api/skills/:name/file", "POST /api/skills/:name/builtin-reset",
       "GET /api/rules/:id/permissions", "GET /api/rules/:id/run-as", "POST /api/rules/:id/run-as/:userId/ask", "GET /api/rule-run-as-candidates",
       "POST /api/rule-conversations", "GET /api/wakes", "DELETE /api/wakes/:id",
       "POST /api/listen/:id/coach", "POST /api/listen/:id/learn", "GET /api/lark/chats/:id/detail", "POST /api/items/:id/listen", "POST /api/rules/:id/to-listen",
@@ -318,7 +305,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/plugins/telemetry/reload": "owner",
   "PUT /api/plugins/:id/icon": cap("settings.ai.edit"),
   "GET /api/agents": cap("agents.view"),
-  "GET /api/skills": cap("agents.view"),
   "GET /api/mentions": cap("settings.assistant.view"),
   "POST /api/mentions/reply-rest/end": "owner",
   "GET /api/schedules": cap("settings.assistant.view"),
