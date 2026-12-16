@@ -128,7 +128,13 @@ it.skipIf(!support.ok)("本人沙箱中的工作区、快照、命令垫片和 M
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n");
     try { expect(String(await Promise.race([result, closed]))).toContain('"tools"'); }
     finally { child.stdin.end(); await closed; }
-  } finally { revokeToolToken(prep.token); await server.close(); app.db.close(); rmSync(root, { recursive: true, force: true }); rmSync(app.home, { recursive: true, force: true }); }
+  } finally {
+    revokeToolToken(prep.token);
+    await server.close();
+    app.db.close();
+    rmSync(root, { recursive: true, force: true });
+    // The sandbox can leave read-only directories in app.home. The suite teardown handles those.
+  }
 }, 30000);
 
 it.skipIf(!support.ok)("用户运行目录换成本轮私有的：外面的套接字看不到，自己起的桌面能建 " + (support.reason ?? ""), async () => {
