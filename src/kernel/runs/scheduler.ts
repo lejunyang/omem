@@ -33,7 +33,6 @@ const DEFAULTS: { id: string; kind: string; cron: string; previous?: string[]; e
   { id: "note-review", kind: "note-review", cron: "35 * * * *", enabled: true, label: "复核材料标注：另一个模型保留、撤回，拿不准的留给本人（一个空间攒够一批、或等满设定的小时数才复核）" },
   { id: "item-sweep", kind: "item-sweep", cron: "7 * * * *", enabled: true, label: "事项收尾：没有新进展的按期限自动过期；本人在来源会话里回过、回了表情的，交给助理判断是否已办并关掉（都能在事项页恢复）" },
   { id: "item-digest", kind: "item-digest", cron: "30 9 * * *", enabled: true, label: "事项清点：每天一张卡片，列出自动收尾的和明天过期的，可逐条保留或恢复（没有变化时不发；开着“今天”时你的这部分进那张卡，不单独发）" },
-  { id: "work-state", kind: "work-state", cron: "50 2 * * *", enabled: true, label: "每晚整理工作近况和人物卡：按最近几周本人说过话的会话、打开的文档、编码、事项、会议和找助手做的事，更新个人空间的 state/work 页面，给有新消息、常打交道的人更新人物卡（people/；没有新材料时什么都不做）" },
   { id: "quality-audit", kind: "quality-audit", cron: "10 5 * * *", enabled: true, label: "每晚抽检：从助手自己写的页面里抽几页，由核对角色对照材料和代码看一遍，有事实问题的交回修改；按运行类型统计准确率，掉下来的那一类改成每页都看（没有新写的页面时什么都不做）" },
   { id: "profile-review", kind: "profile-review", cron: "10 4 * * *", enabled: true, label: "复盘 Agent 档案和内置角色：最近的运行和本人随后的纠正沉淀成它们的记忆，提示词、技能和设置的改动提为待确认的建议（最近没有足够运行或没有纠正时什么都不做）" },
   { id: "outcome-review", kind: "outcome-review", cron: "20 5 * * *", enabled: true, label: "回扫回答：发出满一天的回答由 outcome-reviewer 带着整段对话再读一遍，分成一件件事，判每次回答的结果、每件的类型，记下查数记录；只在设定的时段里排（默认凌晨 0–7 点），一段交完接着排下一段；本人标的和按表情记的不碰（时段和每天条数在设置 → 代你回复 里改）" },

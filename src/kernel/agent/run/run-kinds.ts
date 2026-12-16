@@ -6,7 +6,7 @@ export const runKinds = [
   "ingest-shadow", "note-review", "item-settle",
   "rule-fire", "rule-script", "wake",
   "triage", "digest", "peer-agent",
-  "req-split", "speaking-review", "mention", "work-state", "quality-audit",
+  "req-split", "speaking-review", "mention", "quality-audit",
   "listen-coach", "outcome-review", "asks-backfill", "problem-follow", "item-deadline-check",
   "first-look", "probe", "supervise", "tab-plan", "listen-triage",
 ] as const;

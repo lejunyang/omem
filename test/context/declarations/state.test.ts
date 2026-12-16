@@ -8,8 +8,11 @@ import { contextDeclarations as items } from "../../../src/context/items/context
 import { contextDeclarations as work } from "../../../src/context/work/context.ts";
 import { contextDeclarations as flows } from "../../../src/loops/flows/context/declarations.ts";
 import { contextDeclarations as asks } from "../../../src/kernel/asks/context.ts";
-import { runKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
+import { runKinds as coreRunKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
+import { moduleList } from "../../../src/app/module-list.ts";
 import type { ContextDeclaration } from "../../../src/kernel/modules/context-types.ts";
+// Core run kinds and the modules own (a kind named after its module is only in the manifest runKinds).
+const runKinds = [...new Set([...coreRunKinds, ...moduleList.flatMap(m => [...(m.adopts?.runKinds ?? []), ...Object.keys(m.runKinds ?? {})])])];
 import {
   clearContextRegistryForTests, contextDeclaration, contextDeclarations, contextKindsForTool,
   registerContext, validateContextRegistry,

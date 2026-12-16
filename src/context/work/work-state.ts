@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { truncate } from "../../core/util.ts";
 import { checkSlug, deletePage, movePages, pageExists, readPage, writePage } from "../wiki/store.ts";
 
@@ -152,6 +153,7 @@ function pageOrNull(app: App, slug: string) {
 
 /** The work state in a few hundred characters: the page's 摘要 section (else its summary line), capped. */
 export function workStateBrief(app: App, chars = app.config.workState.briefChars, withTools = true): string {
+  if (!moduleEnabled("work")) return "";
   const p = pageOrNull(app, WORK_STATE_PAGE);
   if (!p) return "";
   const s = sectionOf(p.body, SUMMARY_SECTION);
@@ -161,6 +163,7 @@ export function workStateBrief(app: App, chars = app.config.workState.briefChars
 
 /** When the page last changed (its file time), to tell whether a running conversation saw this version. */
 export function workStateStamp(app: App): string | null {
+  if (!moduleEnabled("work")) return null;
   return pageOrNull(app, WORK_STATE_PAGE)?.updatedAt ?? null;
 }
 
