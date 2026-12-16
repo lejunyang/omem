@@ -385,6 +385,94 @@ it("关闭后重启取消排队的 Wiki 运行，保留页面、提名和生成�
   } finally { app.db.close(); }
 }, 120000);
 
+it("关闭 Wiki 后补写问法的命令行预览和定时只选记忆", () => {
+  const home = testHome(closed);
+  const app = testApp(home);
+  try {
+    writePage(app, "personal", "guide", { meta: { title: "示例协议" }, body: "核对登记资料。" }, { commit: false });
+    const memory = remember(app, { spaceId: "personal", kind: "experience", content: "核对协议中的登记资料。", createdBy: "user" });
+    const target = `mem:${memory.id}`;
+    const preview = execFileSync(process.execPath, ["src/cli.ts", "--home", home, "wiki", "asks-backfill", "--dry-run"],
+      { encoding: "utf8", timeout: 45_000 });
+    expect(JSON.parse(preview).map((row: { target: string }) => row.target)).toEqual([target]);
+    expect(listRuns(app, { kind: "asks-backfill" })).toEqual([]);
+    ensureDefaultSchedules(app);
+    expect(triggerSchedule(app, "asks-backfill")).toBe(true);
+    expect(listRuns(app, { kind: "asks-backfill" })).toMatchObject([{ status: "queued", input: { targets: [target] } }]);
+  } finally { app.db.close(); }
+}, 60_000);
+
+it("重启关闭 Wiki 后旧批次跳过页面且不计次，重开后页面恢复候选", () => {
+  const config = {
+    agents: { default: "fake", profiles: [{ id: "fake", command: process.execPath, transport: "acp", args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" } }] },
+  };
+  const home = testHome(config);
+  const app = testApp(home);
+  const targets: string[] = [];
+  let mixedId: string;
+  let pagesOnlyId: string;
+  let memoryTarget: string;
+  try {
+    createSpace(app, { id: "team", name: "项目 A" });
+    for (const space of ["personal", "team"]) {
+      const page = writePage(app, space, "guide", { meta: { title: "示例协议" }, body: "核对登记资料。" }, { commit: false });
+      const target = `page:${page.id}`;
+      targets.push(target);
+      run(app.db, "insert into kv(key,value) values(?,?)", `asks_backfill:${target}`, JSON.stringify({ attempts: 1 }));
+    }
+    const memory = remember(app, { spaceId: "personal", kind: "experience", content: "核对协议中的登记资料。", createdBy: "user" });
+    memoryTarget = `mem:${memory.id}`;
+    ensureDefaultSchedules(app);
+    expect(triggerSchedule(app, "asks-backfill")).toBe(true);
+    const jobs = listRuns(app, { kind: "asks-backfill" });
+    const mixed = jobs.find(job => job.spaceId === "personal")!;
+    const pagesOnly = jobs.find(job => job.spaceId === "team")!;
+    expect((mixed.input.targets as string[]).toSorted()).toEqual([targets[0], memoryTarget].toSorted());
+    expect(pagesOnly.input.targets).toEqual([targets[1]]);
+    mixedId = mixed.id;
+    pagesOnlyId = pagesOnly.id;
+  } finally { app.db.close(); }
+
+  writeHomeConfig(home, { ...config, ...closed });
+  const script = `
+    import assert from "node:assert/strict";
+    import "./src/main.ts";
+    import { startServer } from "./src/app/http/server.ts";
+    import { runEvents, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
+    import { openHome } from "./test/helpers.ts";
+    const app = openHome(${JSON.stringify(home)});
+    const http = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+    try {
+      startWorker(app);
+      const mixed = await waitForRun(app, ${JSON.stringify(mixedId)});
+      assert.equal(mixed.status, "done", mixed.error);
+      const { prompt } = JSON.parse(mixed.output.summary);
+      assert.ok(prompt.includes(${JSON.stringify(memoryTarget)}), prompt);
+      assert.ok(!prompt.includes(${JSON.stringify(targets[0])}), "旧批次指定了页面目标");
+      assert.equal(mixed.output.attempted, 1);
+      const pagesOnly = await waitForRun(app, ${JSON.stringify(pagesOnlyId)});
+      assert.equal(pagesOnly.status, "done", pagesOnly.error);
+      assert.equal(pagesOnly.output.attempted, 0);
+      assert.equal(pagesOnly.output.written, 0);
+      assert.ok(!runEvents(app, pagesOnly.id).some(event => event.type === "session"));
+    } finally { stopWorker(); await http.close(); app.db.close(); }
+  `;
+  const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 45_000 });
+  expect(worker.status, worker.error?.message ?? worker.stderr + worker.stdout).toBe(0);
+
+  writeHomeConfig(home, config);
+  const reopened = testApp(home);
+  try {
+    for (const [target, runId] of [[targets[0], mixedId], [targets[1], pagesOnlyId], [memoryTarget, mixedId]]) {
+      const row = one<{ value: string }>(reopened.db, "select value from kv where key=?", `asks_backfill:${target}`);
+      expect(JSON.parse(row!.value), target).toEqual({ attempts: 1, runId });
+    }
+  } finally { reopened.db.close(); }
+  const preview = execFileSync(process.execPath, ["src/cli.ts", "--home", home, "wiki", "asks-backfill", "--dry-run"],
+    { encoding: "utf8", timeout: 45_000 });
+  expect(JSON.parse(preview).map((row: { target: string }) => row.target).sort()).toEqual([...targets, memoryTarget].sort());
+}, 120_000);
+
 it("命令行在模块关闭时拒绝 omem wiki（asks-backfill 除外），新文件可单独原生加载", () => {
   const home = testHome(closed);
   const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home };
