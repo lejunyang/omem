@@ -3,7 +3,7 @@ export const runKinds = [
   "archive-rule-draft", "ai-policy-draft", "ask", "front", "pair-scout", "pair-check", "pair-watch", "pair-second", "pair-followup", "agent", "agent-followup", "thread-summary", "ingest",
   "wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-migrate", "heartbeat",
   "code", "review", "sync", "brief",
-  "ingest-shadow", "note-review", "skill-organize", "item-settle",
+  "ingest-shadow", "note-review", "item-settle",
   "rule-fire", "rule-script", "wake",
   "triage", "digest", "peer-agent",
   "req-split", "speaking-review", "mention", "work-state", "quality-audit", "wiki-sweep",

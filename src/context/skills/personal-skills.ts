@@ -13,6 +13,7 @@ import { BROWSER_STEPS_FILE } from "../../adapters/remote/browser/browser-steps.
 import { applyOverlay, listRoleStates, parseRoleText, roleOverrideText, roleSourceText } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { GROUP_ID, loadSkillGroups, saveSkillGroups } from "./skill-groups.ts";
 import { findSkill, forgetSkillCache, listAgentSpecs, spaceSkillNames, splitFrontmatter } from "../../kernel/agent/prompt/specs.ts";
+import { extend } from "../../kernel/modules/extension-points.ts";
 
 export type PersonalSkill = {
   name: string;
@@ -224,6 +225,8 @@ export function personalSkillLines(app: App, userId: string): string {
   if (!mayOwnSkills(app, userId)) return "";
   return listPersonalSkills(app, userId).filter(s => !s.shadowed).map(s => `- ${s.name}：${s.description}`).join("\n");
 }
+// The run's environment asks for them synchronously (kernel/agent/run/context-inputs.ts): counted while the skills module is on.
+extend("skills", "personalSkillLines", personalSkillLines);
 
 /** Moving the whole directory may carry scripts. Both the team copy and
  * the installation's private destination must be the caller's to manage. */

@@ -1,7 +1,19 @@
 import type { Command } from "commander";
 import type { App } from "../../../core/app.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 export function skillCommands(program: Command, open: () => App) {
+  // Taking skills in and grouping them are the skills module's (src/context/skills/module.ts): refused while it is off, as
+  // cli-main.ts does for a module's own. The status and putting the agents' folders back stay, as their routes do.
+  const openModule = () => {
+    const app = open();
+    if (!moduleEnabled("skills")) {
+      console.error("模块 skills 已关闭");
+      app.db.close();
+      process.exit(1);
+    }
+    return app;
+  };
   const skillsCmd = program.command("skills").description("技能分组，以及接管 Codex、Claude Code、TraeX 等 Agent 自带的技能目录（docs/v2/context/agent-skills.md）");
   skillsCmd
     .command("status", { isDefault: true })
@@ -24,7 +36,7 @@ export function skillCommands(program: Command, open: () => App) {
     .option("--on", "同时打开定时接管（之后新装进来的也会收走）")
     .action(async (o: { dryRun?: boolean; on?: boolean }) => {
       const m = await import("../agent-skills.ts");
-      const app = open();
+      const app = openModule();
       const r = m.sweepNow(app, { dryRun: o.dryRun });
       const verb = o.dryRun ? "会" : "已";
       console.log(`${verb}新收 ${r.adopted.length} 个，更新 ${r.updated.length} 个，没变 ${r.unchanged.length} 个；${verb}从 Agent 目录移走 ${r.removed} 项${r.backup ? `（材料在 ${r.backup}）` : ""}`);
@@ -56,7 +68,7 @@ export function skillCommands(program: Command, open: () => App) {
     .option("--purpose <text>", "它在组里的用途")
     .action(async (name: string, group: string, o: { purpose?: string }) => {
       const m = await import("../agent-skills.ts");
-      m.organizeSkills(open(), { skills: [{ name, group: group === "-" ? null : group, ...(o.purpose !== undefined ? { purpose: o.purpose } : {}) }] }, "user");
+      m.organizeSkills(openModule(), { skills: [{ name, group: group === "-" ? null : group, ...(o.purpose !== undefined ? { purpose: o.purpose } : {}) }] }, "user");
       console.log("已更新");
     });
 }

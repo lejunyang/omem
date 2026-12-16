@@ -1,10 +1,9 @@
-import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_LIMITS, readPersonalSkill, readPersonalSkillFile, savePersonalSkill, setPersonalSkillStatus, takeBackSkill } from "../personal-skills.ts";
+import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_LIMITS, readPersonalSkill, readPersonalSkillFile, savePersonalSkill, setPersonalSkillStatus } from "../personal-skills.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
-import { shareAskProposal } from "../share/review.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerPersonalSkillRoutes(server: FastifyInstance, app: App) {
@@ -53,9 +52,6 @@ export function registerPersonalSkillRoutes(server: FastifyInstance, app: App) {
     const shares = all<{ status: string; n: number }>(app.db, "select status, count(*) n from profile_proposals where kind = 'share' group by status");
     return { people: m.personalSkillStats(app).filter((p) => p.skills > 0), hints: await m.promoteHints(app), shares: Object.fromEntries(shares.map((s) => [s.status, s.n])) };
   });
-  // An old share card (#/ui/<askId>) opens the same unified proposal with the card's own credentials.
-  server.get<{ Params: { askId: string } }>("/api/skills/share-asks/:askId/proposal", async req => shareAskProposal(app, req.params.askId, who(req)));
-  server.post<{ Params: { name: string } }>("/api/skills/:name/take-back", async req => takeBackSkill(app, req.params.name, who(req)));
   server.get<{ Params: { id: string } }>("/api/members/:id/skills", async req => ({ skills: personalSkillSummaries(req.params.id) }));
   server.get<{ Params: { id: string; name: string } }>("/api/members/:id/skills/:name", async req => readPersonalSkill(app, req.params.id, req.params.name));
 }

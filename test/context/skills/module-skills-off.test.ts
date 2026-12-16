@@ -1,0 +1,253 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { callTool, toolList, type ToolContext } from "../../../src/agents/tools.ts";
+import { TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
+import type { App } from "../../../src/core/app.ts";
+import { all, one } from "../../../src/core/db.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
+import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
+import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
+import { findSkill, saveSkill, spaceSkillNames } from "../../../src/kernel/agent/prompt/specs.ts";
+import { roleFile, roleGroupOf, roleNames, upkeepRoles } from "../../../src/kernel/agent/role-catalog.ts";
+import { loadRole, prepareRun } from "../../../src/kernel/agent/run/runner.ts";
+import { __testHandlers, createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { ROUTE_RULES } from "../../../src/kernel/identity/routes.ts";
+import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
+import { contextConsumers } from "../../../src/kernel/modules/context-registry.ts";
+import { contextActive } from "../../../src/kernel/modules/context-state.ts";
+import { extensions } from "../../../src/kernel/modules/extension-points.ts";
+import { enabledModules, syncModules } from "../../../src/kernel/modules/host.ts";
+import { getSpace } from "../../../src/core/spaces.ts";
+import { registeredRoutes, startServer } from "../../../src/app/http/server.ts";
+import * as agentSkills from "../../../src/context/skills/agent-skills.ts";
+import { skillsModule } from "../../../src/context/skills/module.ts";
+import { findPersonalSkill, savePersonalSkill } from "../../../src/context/skills/personal-skills.ts";
+import { notePersonalSkillRead, promoteTick } from "../../../src/context/skills/skill-promote.ts";
+import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
+
+const closed = { modules: { disabled: ["skills"] } };
+const tools = ["list_skills", "read_skill", "share_skill", "organize_skills", "save_skill"];
+// The skills group stays in the core: it also holds the profile tools, which stay with the skills module off.
+const profileTools = ["save_agent", "propose_profile_change", "read_change", "revise_proposal"];
+const consumers = ["skill-organize", "skills.agent-skills", "skills.promote"];
+const AGENTS = { g: "agents.manage" };
+// The rules as kernel/identity/routes.ts had them with every module on (GET /api/skills: the later cap("agents.view") won).
+const rules = {
+  "GET /api/skills": { cap: "agents.view", at: "global" },
+  "GET /api/skills/:name": AGENTS, "PUT /api/skills/:name": AGENTS, "PUT /api/skills/:name/status": AGENTS, "DELETE /api/skills/:name": AGENTS,
+  "GET /api/skills/:name/files": AGENTS, "GET /api/skills/:name/file": AGENTS, "PUT /api/skills/:name/file": AGENTS, "DELETE /api/skills/:name/file": AGENTS,
+  "POST /api/skills/:name/builtin-reset": AGENTS,
+  "GET /api/skill-groups": AGENTS, "GET /api/skill-groups/:id": AGENTS, "PUT /api/skill-groups": "owner", "PUT /api/skill-groups/:id": "owner",
+  "POST /api/agent-skills/sweep": "owner", "POST /api/agent-skills/organize": "owner",
+  "GET /api/my/skills": "self", "GET /api/my/skills/:name": "self", "PUT /api/my/skills/:name": "self", "PUT /api/my/skills/:name/status": "self",
+  "DELETE /api/my/skills/:name": "self", "GET /api/my/skills/:name/file": "self",
+  "GET /api/skills/personal-stats": "owner", "GET /api/members/:id/skills": "owner", "GET /api/members/:id/skills/:name": "owner",
+};
+// Stay with the core: the takeover's setting and putting the folders back, and sharing one's own skill.
+const core = {
+  "PUT /api/agent-skills/settings": "owner", "POST /api/agent-skills/restore": "owner",
+  "GET /api/skills/share-asks/:askId/proposal": "self", "POST /api/skills/:name/take-back": "owner", "POST /api/my/skills/:name/share": "self",
+};
+const headings = ["## 这个空间和仓库的技能", "## 可用技能", "## 本人自己的技能"];
+const names = ["release-notes", "delivery-check", "my-weekly"];
+const files = ["_skills/delivery-check/SKILL.md", "_skills/release-notes/SKILL.md", "_users/owner/skills/my-weekly/SKILL.md", "_users/editor/skills/weekly/SKILL.md"];
+const server = (app: App) => startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+const split = (key: string) => key.split(" ") as ["GET" | "POST" | "PUT" | "DELETE", string];
+const agent = (app: App): ToolContext => ({ app, runId: null, spaceId: "personal", spaces: null, userId: "owner", actor: "agent", tools: new Set(toolList().map(t => t.name)) });
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  syncModules({});
+  registeredRoutes.clear();
+  await vi.dynamicImportSettled();
+});
+
+/** 项目 A mounts one team skill, the owner and 小王 have skills of their own, 小林 manages 项目 A. */
+function fixture(app: App) {
+  createUser(app, { id: "editor", name: "小王", role: "member" });
+  createUser(app, { id: "lead", name: "小林", role: "member" });
+  createSpace(app, { id: "shop", name: "项目 A" });
+  addMember(app, "shop", "editor", "editor");
+  addMember(app, "shop", "lead", "manager");
+  setAssist(app, { defaults: { skills: true } });
+  saveSkill(app, { name: "delivery-check", description: "核对项目 A 的配送验收", body: "逐项核对。" }, "user");
+  saveSkill(app, { name: "release-notes", description: "整理项目 A 的发布说明", body: "先列变更。" }, "user");
+  updateSpace(app, "shop", { settings: { skills: ["release-notes"] } });
+  savePersonalSkill(app, "owner", { name: "my-weekly", description: "本人整理周报的做法", body: "先分项目。" }, "user");
+  savePersonalSkill(app, "editor", { name: "weekly", description: "整理周报", body: "先列进度。" }, "user");
+  savePersonalSkill(app, "editor", { name: "handover", description: "交接清单", body: "列出未完成的事。" }, "user");
+  for (let i = 0; i < 5; i++) notePersonalSkillRead(app, "editor", "weekly", `run-${i}`);
+}
+
+function assistant(app: App) {
+  app.baseUrl ||= "http://127.0.0.1:1";
+  return prepareRun(app, { actor: { role: "assistant" }, spaceId: "shop", runId: null, userId: "owner" });
+}
+
+it("全开时技能的接口规则、角色、运行种类、工具和消费者与搬进模块前一致", async () => {
+  const app = testApp();
+  const http = await server(app);
+  try {
+    fixture(app);
+    expect(skillsModule.adopts).toEqual({ roles: ["skill-organizer"], runKinds: ["skill-organize"] });
+    expect(skillsModule.routes!.rules).toEqual(rules);
+    expect(skillsModule.routes!.legacy!.sort()).toEqual(Object.keys(rules).filter(k => !k.split(" ")[1].startsWith("/api/skills/")).sort());
+    for (const [key, rule] of Object.entries({ ...rules, ...core })) {
+      expect(ROUTE_RULES[key], key).toEqual(rule);
+      expect(registeredRoutes.has(key), key).toBe(true);
+    }
+    for (const name of tools) expect(toolList().find(t => t.name === name)?.module, name).toBe("skills");
+    for (const name of profileTools) expect(toolList().find(t => t.name === name)?.module, name).toBeUndefined();
+    expect(TOOL_GROUPS.find(g => g.id === "skills")?.tools).toEqual([...tools.slice(0, 2), "save_skill", "share_skill", "organize_skills", ...profileTools]);
+    expect(loadRole("skill-organizer", app).name).toBe("skill-organizer");
+    expect(roleFile("skill-organizer").pathname).toMatch(/context\/skills\/roles\/skill-organizer\.md$/);
+    expect(upkeepRoles.has("skill-organizer")).toBe(true);
+    expect(roleGroupOf("skill-organizer")?.roles).toEqual(["skill-organizer", "dreamer", "memory-reviewer", "memory-organizer"]);
+    expect(__testHandlers.has("skill-organize")).toBe(true);
+    expect(contextConsumers().filter(c => c.owner === "skills").map(c => c.consumer.id)).toEqual(consumers);
+    expect(extensions("personalSkillLines")).toHaveLength(1);
+
+    const prepared = assistant(app);
+    for (const name of ["list_skills", "read_skill"]) expect(prepared.tools.has(name)).toBe(true);
+    for (const text of [...headings, ...names]) expect(prepared.system).toContain(text);
+  } finally { await http.close(); app.db.close(); }
+}, 120000);
+
+it("关闭撤下技能的工具、注入、接口、整理和晋升提示，接管设置、还原和分享审批照常；再开恢复，技能文件不变", async () => {
+  const home = testHome();
+  let app = testApp(home);
+  fixture(app);
+  const snapshot = () => files.map(f => readFileSync(join(app.libraryDir, f), "utf8"));
+  const before = snapshot();
+  // Never the agents' real folders: the sweep and the status are stand-ins.
+  const tick = vi.spyOn(agentSkills, "tickAgentSkills").mockResolvedValue(null);
+  vi.spyOn(agentSkills, "takeOverStatus").mockReturnValue({ takeOver: true } as unknown as ReturnType<typeof agentSkills.takeOverStatus>);
+  const queued = createRun(app, { kind: "skill-organize", userId: "owner", spaceId: "personal", title: "整理技能分组" });
+  app.db.close();
+
+  writeHomeConfig(home, closed);
+  // A run queued before the restart is cancelled by the worker (in a child: the worker starts once per process).
+  const worker = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { openHome } from "./test/helpers.ts";
+    import { startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
+    const app = openHome(${JSON.stringify(home)});
+    try {
+      startWorker(app);
+      const done = await waitForRun(app, ${JSON.stringify(queued.id)});
+      assert.equal(done.status, "cancelled");
+      assert.equal(done.error, "模块 skills 已关闭");
+    } finally { stopWorker(); app.db.close(); }
+  `], { windowsHide: true, encoding: "utf8", timeout: 120000 });
+  expect(worker.status, worker.error?.message ?? worker.stderr + worker.stdout).toBe(0);
+
+  for (const config of [closed, {}]) {
+    const off = config === closed;
+    writeHomeConfig(home, config);
+    app = testApp(home);
+    // The settings file was written anew: members may have skills of their own again.
+    setAssist(app, { defaults: { skills: true } });
+    const http = await server(app);
+    try {
+      // Registrations.
+      for (const name of tools) expect(toolList().some(t => t.name === name), name).toBe(!off);
+      for (const name of profileTools) expect(toolList().some(t => t.name === name), name).toBe(true);
+      expect(TOOL_GROUPS.some(g => g.id === "skills")).toBe(true);
+      expect(roleNames.includes("skill-organizer")).toBe(!off);
+      expect(upkeepRoles.has("skill-organizer")).toBe(!off);
+      if (off) expect(() => loadRole("skill-organizer", app)).toThrow(/模块 skills 已关闭/);
+      expect(__testHandlers.has("skill-organize")).toBe(!off);
+      expect(contextConsumers().filter(c => c.owner === "skills").map(c => c.consumer.id)).toEqual(off ? [] : consumers);
+      expect(contextActive("skills")).toBe(!off);
+      expect(extensions("personalSkillLines")).toHaveLength(off ? 0 : 1);
+      expect(enabledModules().includes(skillsModule)).toBe(!off);
+      if (off) expect((await callTool(agent(app), "list_skills", {})).isError).toBe(true);
+
+      // The assistant and its role text start as before; the skill sections are left out.
+      const prepared = assistant(app);
+      expect(prepared.system).toContain("# 角色：");
+      for (const name of ["list_skills", "read_skill"]) expect(prepared.tools.has(name)).toBe(!off);
+      for (const name of profileTools.filter(t => loadRole("assistant", app).tools.includes(t))) expect(prepared.tools.has(name), name).toBe(true);
+      for (const text of [...headings, ...names]) expect(prepared.system.includes(text), text).toBe(!off);
+
+      // Routes: the module's go, the core's stay with the same rules.
+      for (const [key, rule] of Object.entries(rules)) {
+        const [method, url] = split(key);
+        expect(http.hasRoute({ method, url }), key).toBe(!off);
+        expect(ROUTE_RULES[key], key).toEqual(off ? undefined : rule);
+        if (off) expect((await http.inject({ method, url: url.replace(":name", "weekly").replace(":id", "editor"), payload: method === "GET" ? undefined : {} })).statusCode, key).toBe(404);
+      }
+      for (const [key, rule] of Object.entries(core)) {
+        const [method, url] = split(key);
+        expect(http.hasRoute({ method, url }), key).toBe(true);
+        expect(ROUTE_RULES[key], key).toEqual(rule);
+      }
+      const restore = await http.inject({ method: "POST", url: "/api/agent-skills/restore", payload: {} });
+      expect(restore.statusCode).toBe(404);
+      expect(restore.json().error).toBe("没有可还原的备份");
+      // Turning the takeover on saves the setting; the first sweep right away only with the module on.
+      const calls = tick.mock.calls.length;
+      expect((await http.inject({ method: "PUT", url: "/api/agent-skills/settings", payload: { takeOver: true } })).statusCode).toBe(200);
+      expect(app.config.agentSkills.takeOver).toBe(true);
+      expect(tick.mock.calls.length - calls).toBe(off ? 0 : 1);
+
+      // Promotion hints: none while off, sent once back on.
+      const sent = await promoteTick(app);
+      expect(sent.map(h => h.kind === "alike" ? "" : h.name)).toEqual(off ? [] : expect.arrayContaining(["weekly"]));
+      expect(!!one(app.db, "select 1 from kv where key = ?", "personal-skill-asked:editor/weekly")).toBe(!off);
+
+      if (off) {
+        // The command line refuses taking skills in; putting the agents' folders back is not the module's.
+        const cli = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", "--home", home, "skills", ...args], { windowsHide: true, encoding: "utf8", timeout: 120000 });
+        const takeOver = cli("take-over", "--dry-run");
+        expect(takeOver.status).toBe(1);
+        expect(takeOver.stderr).toContain("模块 skills 已关闭");
+        const restored = cli("restore");
+        expect(restored.status).toBe(1);
+        expect(restored.stderr).toContain("没有可还原的备份");
+        // Sharing one's own skill and deciding it go on: only the manager of 项目 A decides.
+        const offered = await http.inject({ method: "POST", url: "/api/my/skills/handover/share", headers: { authorization: `Bearer ${createApiToken(app, "editor")}` }, payload: { to: "shop", body: "列出未完成的事和负责人。" } });
+        expect(offered.statusCode, offered.body).toBe(200);
+        const card = listAsks(app, { userId: "lead", status: "pending" }).find(a => a.handler === "skill-share")!;
+        expect(card).toMatchObject({ answerers: ["lead"] });
+        await expect(answerAsk(app, card.id, { by: "editor", choice: 0 })).rejects.toMatchObject({ status: 403 });
+        await answerAsk(app, card.id, { by: "lead", choice: 0 });
+        expect(one(app.db, "select status, resolved_by from profile_proposals where id = ?", offered.json().id)).toEqual({ status: "applied", resolved_by: "lead" });
+        expect(findSkill(app, "handover")?.body).toContain("负责人");
+        expect(findPersonalSkill(app, "editor", "handover")).toBeNull();
+        expect(spaceSkillNames(getSpace(app, "shop").settings)).toContain("handover");
+      }
+      expect(snapshot()).toEqual(before);
+      expect(all(app.db, "select status, error from runs where id = ?", queued.id)).toEqual([{ status: "cancelled", error: "模块 skills 已关闭" }]);
+    } finally { await http.close(); app.db.close(); }
+  }
+}, 180000);
+
+it("每分钟的收取只在后台服务里起：接管开着时收取，停掉后不再排", async () => {
+  const app = testApp();
+  const tick = vi.spyOn(agentSkills, "tickAgentSkills").mockResolvedValue(null);
+  const organize = vi.spyOn(agentSkills, "scheduleSkillOrganize").mockResolvedValue(null);
+  vi.useFakeTimers();
+  try {
+    expect(await skillsModule.start!({ app, background: false })).toBeUndefined();
+    app.config.agentSkills.takeOver = true;
+    const stop = await skillsModule.start!({ app, background: true });
+    expect(stop).toBeTypeOf("function");
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.dynamicImportSettled();
+    expect(organize).toHaveBeenCalledTimes(1);
+    expect(tick).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.dynamicImportSettled();
+    expect(organize).toHaveBeenCalledTimes(2);
+    // Within the interval the takeover waits for its own minutes (agentSkills.everyMinutes).
+    expect(tick).toHaveBeenCalledTimes(app.config.agentSkills.everyMinutes <= 1 ? 2 : 1);
+    (stop as () => void)();
+    await vi.advanceTimersByTimeAsync(180_000);
+    await vi.dynamicImportSettled();
+    expect(organize).toHaveBeenCalledTimes(2);
+  } finally { app.db.close(); }
+});
