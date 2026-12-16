@@ -151,7 +151,8 @@ async function status(app: App, args: z.infer<typeof lookup>, caller?: WorkCalle
   const evidence = ids.length ? (await import("../../loops/studies/remote-host.ts")).evidenceFiles(app, ids.map(a => a.id)) : { files: [], omitted: [] };
   const usage = one<{ input: number; output: number; cached: number | null }>(app.db, `select json_extract(data,'$.input') input,json_extract(data,'$.output') output,json_extract(data,'$.cached') cached
     from run_events where run_id=? and type='usage' and json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer' order by seq desc limit 1`,r.id);
-  const used = one<{ n: number | null }>(app.db,"select json_extract(data,'$.used') n from run_events where run_id=? and type='usage' order by seq desc limit 1",r.id)?.n ?? null;
+  // The last context snapshot; token totals are usage events without `used` (runs/run-tokens.ts).
+  const used = one<{ n: number | null }>(app.db,"select json_extract(data,'$.used') n from run_events where run_id=? and type='usage' and json_type(data,'$.used') in ('integer','real') order by seq desc limit 1",r.id)?.n ?? null;
   const raw = String(r.output.answer ?? "");
   const answer = truncate(raw,64000).replace(/\[([^\]]*)\]\((src:[^)]+)\)/g, `$1（在 ${nodeId(app)} 上，$2）`);
   if (raw.length > 64000) evidence.omitted.push("回答超过带回上限，完整回答在对方运行页");

@@ -2,7 +2,7 @@ import { keyedModelInfo } from "../../../core/config.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "../host/spawn.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
-import { cutSegment, replyFromSegments, type AgentEvent, type AgentRequest, type AgentResult } from "../types.ts";
+import { cutSegment, replyFromSegments, type AgentEvent, type AgentRequest, type AgentResult, type TokenCounts } from "../types.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
 import { keyEnv } from "../ai/ai-keys.ts";
 import { registerRelayClient } from "../ai/ai-relay-addr.ts";
@@ -59,6 +59,21 @@ export function codexArgs(profile: AgentProfile, req: AgentRequest) {
   if (req.resumeSessionId) args.push("resume", req.resumeSessionId);
   args.push("-");
   return args;
+}
+
+const tokenCount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+/**
+ * The tokens one CLI call reports at its end, in omem's terms (`input` every input token, `cached` the part
+ * read from cache): Claude Code's `result.usage` counts cache reads and writes apart from `input_tokens`,
+ * `codex exec`'s `turn.completed.usage` counts them inside it (`cached_input_tokens` is the part read).
+ */
+export function cliTokens(item: { type?: string; usage?: Record<string, unknown> }): TokenCounts | null {
+  const u = item.usage;
+  if (!u || !tokenCount(u.input_tokens) || !tokenCount(u.output_tokens)) return null;
+  if (item.type === "turn.completed") return { input: u.input_tokens, output: u.output_tokens, ...(tokenCount(u.cached_input_tokens) ? { cached: u.cached_input_tokens } : {}) };
+  const read = tokenCount(u.cache_read_input_tokens) ? u.cache_read_input_tokens : 0;
+  const write = tokenCount(u.cache_creation_input_tokens) ? u.cache_creation_input_tokens : 0;
+  return { input: u.input_tokens + read + write, output: u.output_tokens, ...(tokenCount(u.cache_read_input_tokens) ? { cached: read } : {}) };
 }
 
 /** One-shot CLI fallback for agents without ACP. Streams JSON events from stdout. */
@@ -134,7 +149,11 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
           const limit = claudeRateLimitEvent(item.rate_limit_info);
           if (limit) emit(limit);
         }
-        else if (item.type === "result" && item.is_error) failure = String(item.result ?? "Agent 返回错误");
+        else if (item.type === "result") {
+          const tokens = cliTokens(item);
+          if (tokens) emit({ type: "tokens", ...tokens });
+          if (item.is_error) failure = String(item.result ?? "Agent 返回错误");
+        }
       } else {
         const it = item.item ?? item.msg;
         if (item.type === "item.completed" && it?.type === "agent_message") {
@@ -150,6 +169,10 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
           if (item.type === "item.started") cut(title);
           const failed = it.status === "failed" || (typeof it.exit_code === "number" && it.exit_code !== 0);
           emit({ type: "tool", id: it.id ?? String(Math.random()), title, status: item.type === "item.started" ? "in_progress" : failed ? "failed" : "completed" });
+        }
+        else if (item.type === "turn.completed") {
+          const tokens = cliTokens(item);
+          if (tokens) emit({ type: "tokens", ...tokens });
         }
         else if (item.type === "error" || item.type === "turn.failed") failure = item.message ?? item.error?.message ?? "Agent 返回错误";
       }

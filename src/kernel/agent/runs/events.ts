@@ -6,6 +6,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
 import { keepPromptTexts } from "../prompt/prompt-log.ts";
+import { runTokenUsage } from "./run-tokens.ts";
 
 // ---- events -------------------------------------------------------------
 
@@ -47,6 +48,13 @@ function flushText(app: App, runId: string, stream?: string) {
 
 /** Streaming text is coalesced so a long answer is a handful of rows, not thousands. */
 export function addRunEvent(app: App, runId: string, type: string, data: unknown) {
+  // A turn's own tokens are kept as the run's running total (run-tokens.ts).
+  if (type === "tokens") {
+    const total = runTokenUsage(app, runId, data);
+    if (!total) return;
+    type = "usage";
+    data = total;
+  }
   if (type === "status" || type.startsWith("tool")) {
     const raw = JSON.stringify(data);
     if (raw?.includes("eyJ")) {

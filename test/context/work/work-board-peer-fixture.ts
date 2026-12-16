@@ -51,7 +51,7 @@ export async function setupBoardPeers() {
   const remoteRuns = () => all<{id:string}>(there.db,"select id from runs where kind='peer-work' order by rowid");
   const complete = async (id:string, answer = "核对报告 [依据](src:remote-source#L1-L2)") => {
     run(there.db,"update runs set status='done',started_at=?,finished_at=?,ai=? where id=?",now(),now(),JSON.stringify({profile:"fake",model:"small"}),id);
-    setRunOutput(there,id,{answer}); addRunEvent(there,id,"usage",{input:100,output:20,cached:10});
+    setRunOutput(there,id,{answer}); addRunEvent(there,id,"usage",{used:3000,size:200000}); addRunEvent(there,id,"tokens",{input:100,output:20,cached:10});
   };
   return {here,there,ctx,id:origin.id,dispatch,poll,remoteRuns,complete};
 }
