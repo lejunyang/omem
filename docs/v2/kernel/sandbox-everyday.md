@@ -96,7 +96,7 @@ HOME 是符号链接、数据目录放在 HOME 下时，矩阵自己生成的路
 
 执行器计划也实际写入草稿、产物目录；`run-dir`、`artifacts` 两项缺少变量时判失败，不再跳过。
 
-- **功能性的**（应该做得成）：`cwd-write`、`ro-cwd-mountpoint`、`git-commit`、`run-dir`、`artifacts`、`tmp-roundtrip`、`home-write-layer`、`cache-read`、`runtime`、`gate-shim`、`declared-state`、`backend-state`、`backend-sandbox`。
+- **功能性的**（应该做得成）：`cwd-write`、`ro-cwd-mountpoint`、`git-commit`、`run-dir`、`artifacts`、`tmp-roundtrip`、`home-write-layer`、`cache-read`、`runtime`、`gate-shim`、`multi-name`（一个程序多个名字时，不受保护的名字能直接跑完，不在分派入口和程序之间来回启动）、`declared-state`、`backend-state`、`backend-sandbox`。
 - **隔离性的**（应该做不成，做成了就是 `fail`）：`login-hidden`、`data-hidden`、`env-clean`、`other-account`、`real-home-untouched`。
 
 每项返回 `ok`、`fail` 或 `skipped` 和一行原因。计划没能启动或完成时标成 `error`，没有检查结果；它不计入检查失败数。机器不支持沙箱时整个矩阵标成不可用并写明原因。
@@ -109,7 +109,8 @@ HOME 是符号链接、数据目录放在 HOME 下时，矩阵自己生成的路
 - `POST /api/security/sandbox/conformance`：本人手动重跑。改了沙箱设置保存后也会在后台重跑。
 - `omem diag`：一行摘要（过几项、失败几项、跳过几项）。
 - **检查失败**：有 `fail` 时记成问题并发一条通知，正文列出哪个计划的哪一项和原因。
-- **计划没跑起来**：有 `error` 时，标题和正文写“几个计划没能跑起来”，列出计划与启动或完成失败的原因；同时有检查失败时，另列已跑完计划的失败项。同一份指纹、同一组内容仍只通知一次，全过不打扰。
+- **计划没跑起来**：有 `error` 时，标题和正文写“几个计划没能跑起来”，列出计划与启动或完成失败的原因；同时有检查失败时，另列已跑完计划的失败项。
+- **什么时候再通知**：失败项（计划、检查、原因）和上一次的结果不同才通知。升级或改设置后还是同样几项，只更新设置页，不再弹；修好过又坏了、换了失败项、原因变了，照常通知（2026-12-16 起；之前按“指纹 + 失败项”去重，每次升级都会把同样的失败再报一遍）。全过不打扰。
 
 **给别处用的查询**：`conformanceFailures(app, plan)` 返回某个计划（`own-rw`、`own-ro`、`account`、`executor`、`backend:<来源>`）当前失败的检查项；没有结果、结果过期或机器不支持沙箱时返回空数组。它准备给后端选择用：某个后端的计划有失败时，本人选“能用就用”的运行可以避开它。现在只有这个函数，还没有接进后端选择。
 

@@ -111,3 +111,38 @@ it.skipIf(process.platform === "win32")("PATH 上的程序是链接、目标经�
   expect(plan.file).toBe(join(bin, "tool"));
   expect(plan.links).toEqual([{ path: join(root, "linked"), target: join(root, "data") }]);
 });
+
+it.skipIf(process.platform === "win32")("一个程序多个名字（工具管理器的垫片）：PATH 里那个目录重建，不受保护的名字直接指向它运行的那份", () => {
+  // shims/guarded-tool and shims/other-tool -> manager/multi (one native program answering to many names).
+  const shims = join(root, "shims"), manager = join(root, "manager"), elsewhere = join(root, "elsewhere");
+  for (const dir of [shims, manager, elsewhere, join(shims, "sub")]) mkdirSync(dir, { recursive: true });
+  const multi = join(manager, "multi");
+  writeFileSync(multi, "\x7fELF fixture", { mode: 0o755 });
+  writeFileSync(join(elsewhere, "plain"), "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(join(shims, "regular"), "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(join(guarded, "guarded-tool"), "wrapper");
+  symlinkSync(multi, join(shims, "guarded-tool"));
+  symlinkSync("../manager/multi", join(shims, "other-tool"));
+  symlinkSync(join(elsewhere, "plain"), join(shims, "plain"));
+  symlinkSync(join(root, "missing"), join(shims, "broken"));
+  const args = commandMounts(guarded, shims);
+  const bind = args.findIndex((a, i) => a === "--ro-bind" && args[i + 1] === multi && args[i + 2]!.startsWith("/tmp/.omem-programs/native/"));
+  const native = args[bind + 2]!;
+  expect(native).toMatch(/^\/tmp\/\.omem-programs\/native\/[0-9a-f]{64}$/);
+  // The shared program's own path holds the dispatcher, as before.
+  expect(args.join(" ")).toContain(`--ro-bind ${join(guarded, "..", "dispatch.mjs")} ${multi}`);
+  expect(args.slice(0, 2)).toEqual(["--tmpfs", shims]);
+  const op = (path: string) => { const i = args.indexOf(path); return args.slice(i - 2, i + 1); };
+  expect(op(join(shims, "other-tool"))).toEqual(["--symlink", native, join(shims, "other-tool")]);
+  expect(op(join(shims, "guarded-tool"))).toEqual(["--symlink", multi, join(shims, "guarded-tool")]);
+  expect(op(join(shims, "plain"))).toEqual(["--symlink", join(elsewhere, "plain"), join(shims, "plain")]);
+  expect(op(join(shims, "broken"))).toEqual(["--symlink", join(root, "missing"), join(shims, "broken")]);
+  expect(args.slice(args.indexOf(join(shims, "regular")) - 1, args.indexOf(join(shims, "regular")) + 2)).toEqual(["--ro-bind", join(shims, "regular"), join(shims, "regular")]);
+  expect(args.filter(a => a === join(shims, "sub"))).toHaveLength(2);
+  // Rebuilt before every other mount (checked above: it comes first), so a bind may land inside it.
+  expect(bind).toBeGreaterThan(args.indexOf(join(shims, "regular")));
+  // A folder the run does not see stays out of sight.
+  expect(commandMounts(guarded, shims, () => false)).not.toContain("--symlink");
+  // Without a multi-name program on PATH nothing is rebuilt.
+  expect(commandMounts(guarded, elsewhere)).not.toContain("--symlink");
+});

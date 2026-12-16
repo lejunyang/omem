@@ -225,12 +225,23 @@ export function accountMountPlan(resolved: Program, args: string[], runEnv: Node
   // tools.ts runVisibleFile): omem's data folder is hidden here, so it is bound on its own.
   // Keep the member's legacy artifacts-before-run ordering (and creation of scratch only).
   rw.push(...runDirectoryMountPlan({ runDir: runEnv.OMEM_RUN_DIR, artifactDir: runEnv.OMEM_ARTIFACTS }, { artifactsFirst: true, real, createRun: true }).rw);
-  const plan: SandboxPlan = { privateTmp: workspace?.privateTmp, commandMounts: commandMounts(runEnv.OMEM_COMMAND_GATE, runEnv.PATH), masked: acct.masked, network: acct.network, hide, privateDirs, ro: [...roList, ...workspaceRo], rw, links: workspace?.links, pointers: workspace?.pointers, cwd: real(cwd), command: resolved.file, args: [...resolved.prefix, ...args] };
+  const plan: SandboxPlan = { privateTmp: workspace?.privateTmp, masked: acct.masked, network: acct.network, hide, privateDirs, ro: [...roList, ...workspaceRo], rw, links: workspace?.links, pointers: workspace?.pointers, cwd: real(cwd), command: resolved.file, args: [...resolved.prefix, ...args] };
+  plan.commandMounts = commandMounts(runEnv.OMEM_COMMAND_GATE, runEnv.PATH, shownIn(plan));
   return { plan, hide, nodeBin };
 }
 
 const depth = (p: string) => p.split("/").filter(Boolean).length;
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
+
+/** Whether a folder is there in a sandbox of this plan: the deepest hidden or mounted folder above it decides (a mount wins a tie, as in bwrapArgs). */
+export function shownIn(plan: Pick<SandboxPlan, "hide" | "ro" | "rw">) {
+  return (dir: string) => {
+    let deepest = -1, shown = true;
+    for (const h of plan.hide) if (inside(dir, h) && depth(h) > deepest) { deepest = depth(h); shown = false; }
+    for (const m of [...plan.ro, ...plan.rw]) if (inside(dir, m) && depth(m) >= deepest) { deepest = depth(m); shown = true; }
+    return shown;
+  };
+}
 
 /**
  * Build the mount arguments and collect snapshot entries to pin at launch. Mounts go from the shallowest path to the deepest, so a

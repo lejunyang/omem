@@ -6078,7 +6078,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 不再提议改插件 | 一个插件攒够例子也不发提议、不发起编码交办；启动时取消还挂着的旧提议，例子的查看和删除接口保留 | `test/loops/improve/command-learning.test.ts` |
 | 兼容矩阵跑一遍 | 支持 bubblewrap、本人沙箱打开的机器上，服务启动 3 分钟后且没有运行在跑：`GET /api/security/sandbox` 的 `conformance` 里有 `own-rw`、`own-ro`、`account`、`executor` 和每个已装后端的计划，每项是 `ok`、`fail` 或带原因的 `skipped` | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`；常驻服务器手动 |
 | 重跑的时机 | 改一项沙箱设置并保存，`conformance.stale` 先变 `true`，后台重跑后变回 `false`；升级后端或 bubblewrap 后下一次定时检查重跑；`POST /api/security/sandbox/conformance` 本人可手动重跑并写审计，成员 403 | 同上 |
-| 有一项失败 | 本人收到一条通知和问题记录，写明计划、检查项和原因；同一份指纹重跑不再通知 | `test/kernel/agent/sandbox/sandbox-conformance.test.ts` |
+| 有一项失败 | 本人收到一条通知和问题记录，写明计划、检查项和原因；重跑或升级后还是这几项不再通知，原因变了、或修好后又坏了再通知（2026-12-16） | `test/kernel/agent/sandbox/sandbox-conformance.test.ts` |
+| 一个程序多个名字 | PATH 上有工具管理器的垫片目录、其中一个名字是受保护命令时：成员沙箱里运行同一目录下不受保护的名字（如 `python3 --version`）几秒内正常结束，不卡到超时；受保护的名字仍进闸门；矩阵的 `multi-name` 一项通过（2026-12-16） | `test/kernel/agent/commands/channel/command-mounts.test.ts`；真机看矩阵结果 |
 | 不留痕迹 | 跑完后数据目录的 `sandbox/conformance/` 是空的，HOME 下没有 `.omem-conformance-*`，临时的产物目录和运行目录已删 | 同上 |
 | 机器不支持沙箱 | `conformance.available` 是 `false` 并带原因，`omem diag` 写“这台机器不能用” | 同上 |
 | 被挡的路径发授权卡 | 成员账号沙箱里的命令读工作区外的一个普通目录，报告 `report_command_trouble(kind=sandbox)`：本人收到卡，写明谁的运行、哪个程序、读还是写、路径。读的报告有“让他的运行可以读”“这个空间的运行都可以读”“不行”，写的报告多一项读写；本人自己的运行主语是“我” | `test/kernel/agent/commands/command-trouble.test.ts`、`test/kernel/agent/sandbox/sandbox-grants.test.ts` |
