@@ -4,7 +4,7 @@
 // on the host, which phase of a two-launch check this is) arrives as JSON in argv: the owner's sandbox
 // keeps no OMEM_* variable of its own.
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,8 +121,47 @@ function check(id: string, ctx: Context, home: string): Verdict {
       if (git.status !== 0) return fail(`git --version 失败：${lastLine(git.stderr || git.stdout)}`);
       const python = version("python3");
       if ((python.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return skipped(`没有装 python3（node ${clip(node.stdout)}、git ${clip(git.stdout)} 正常）`);
+      if (python.status === null) return fail(`python3 --version 10 秒没有结束（${python.signal ?? "超时"}）`);
       if (python.status !== 0) return fail(`python3 --version 失败：${lastLine(python.stderr || python.stdout)}`);
       return ok(`node ${clip(node.stdout)}、git ${clip(git.stdout)}、python3 ${clip(python.stdout)}`);
+    }
+    case "multi-name": {
+      // A program that answers to many names (a tool manager's shims) whose own path holds omem's dispatcher
+      // (command-mounts.ts): a name that is not guarded must run to the end, not bounce between the two.
+      if (!ctx.gate) return skipped("这个计划的 PATH 上不带 omem 的命令垫片");
+      const dirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+      const gate = dirs.find(dir => dir.endsWith("/bin/sandbox/bin/guarded"));
+      let guarded = new Set<string>();
+      try { if (gate) guarded = new Set(readdirSync(gate)); } catch { return fail(`PATH 上的 omem 命令垫片目录在沙箱里打不开：${gate}`); }
+      const head = (file: string) => {
+        const fd = openSync(file, "r");
+        try { const bytes = Buffer.alloc(2048); return bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0)).toString(); } finally { closeSync(fd); }
+      };
+      const moved = (file: string) => {
+        try {
+          const real = realpathSync(file);
+          return real.startsWith("/tmp/.omem-programs/native/") || head(real).includes("/tmp/.omem-programs/native/");
+        } catch { return false; }
+      };
+      const first = new Map<string, string>();
+      for (const dir of dirs) {
+        if (dir === gate) continue;
+        let names: string[];
+        try { names = readdirSync(dir); } catch { continue; }
+        if (names.length > 2000) continue;
+        for (const name of names) if (!first.has(name)) {
+          const file = join(dir, name);
+          try { accessSync(file, constants.X_OK); } catch { continue; }
+          first.set(name, file);
+        }
+      }
+      const names = [...first].filter(([name, file]) => !guarded.has(name) && moved(file)).map(([name]) => name).sort();
+      if (!names.length) return skipped("PATH 上没有经 omem 分派入口运行的多名字程序");
+      // Prefer a name every machine with it has installed for real; any other comes next.
+      const name = ["python3", "node", "git"].find(n => names.includes(n)) ?? names[0]!;
+      const r = spawnSync(name, ["--version"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] });
+      if (r.status === null) return fail(`${name} --version 10 秒没有结束（${r.signal ?? "超时"}）：可能在 omem 的分派入口和程序自己之间来回启动`);
+      return ok(`${name}（共 ${names.length} 个名字）退出码 ${r.status}`);
     }
     case "gate-shim": {
       if (!ctx.gate) return skipped("这个计划的 PATH 上不带 omem 的命令垫片");

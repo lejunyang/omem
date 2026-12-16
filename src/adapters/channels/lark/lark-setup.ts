@@ -41,6 +41,7 @@ export const LARK_BOT_ADDONS = {
       // A new group for whoever asks, with the people in it from the start (lark_chat_create).
       "im:chat:create",
       // Adding people to a group the bot is in: lark_invite tries the bot first, a credential holder's 进入群聊,
+      // the 拉我进群 of a question asked for someone else (identity/lark-ask-join.ts),
       // and the escalation steps of a follow-up (situations/escalations.ts).
       "im:chat.members:write_only",
       "contact:user.base:readonly",

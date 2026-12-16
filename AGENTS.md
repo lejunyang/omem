@@ -95,5 +95,5 @@
 - **结构守卫只减不增**：`test/structure/` 管依赖方向、目录不超过 25 个源文件、单文件不超过 800 行、`OWNER` 引用数、渠道外引入渠道实现。确实要涨时用对应脚本的 `--update-baseline`，在提交说明里写原因。
 - **提示词对照**：`test/kernel/agent/context-prompt-equivalence.test.ts` 按字节比对。有意改了提示词后用 `UPDATE_PROMPT_FIXTURES=1` 重新生成，回执的差异一起提交并写明改了哪一段。
 - **检查**：`pnpm run check`（类型、测试、构建）必须通过。改 Agent 运行时后保持 `test/fake-acp-agent.ts` 的路径通过；飞书相关测试用假客户端，不连真实账号。
-- **评测**：改检索后用 `scripts/eval-retrieval.ts` 在公开数据上对比 nDCG@10 并报告对照组；改角色说明或工具后用真实 Agent 跑一两个真实问题。
+- **评测**：改检索后用 `scripts/eval-retrieval.ts` 在公开数据上对比 nDCG@10 并报告对照组；改角色说明或工具后，优先用本地测试和假 Agent 验证。只有这些测试无法覆盖关键行为时，才用真实 Agent 跑一两个真实问题。
 - **提交**：每个完整功能切片通过检查后提交；不 push，除非用户要求。不要自己加 `[publish]` 或改版本号。

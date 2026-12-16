@@ -15,15 +15,17 @@ export function registerSwitchRunAiTool() {
   def({
     name: "switch_run_ai",
     description:
-      "给已经安排的运行换 AI（后端、模型、强度）。后端一直排队或失败、本人要求中途换模型时，传运行 id。对话轮次切换时，会话以后都用新 AI，只有实际需要切换时才重开这一轮。接手的 Agent 会收到切换结果，直接回答这次请求。with_children=true 时连同它的子运行（如 Wiki 各页写作）一起换。排队中的直接改，进行中的停下后重排，失败的重试，已完成和已取消的不动。编码交办用 continue_code_run 的 execution / review_execution。",
+      "给已经安排的运行换 AI（后端、模型、强度）。后端一直排队或失败、本人要求中途换模型时，传运行 id。成员换 AI 只影响他在本会话的选择，明确要求以后默认用时传 member_default=true 和 source=user。只有实际需要切换时才重开这一轮。接手的 Agent 会收到切换结果，直接回答这次请求。with_children=true 时连同它的子运行（如 Wiki 各页写作）一起换。排队中的直接改，进行中的停下后重排，失败的重试，已完成和已取消的不动。编码交办用 continue_code_run 的 execution / review_execution。",
     write: true,
     schema: z.object({
       run_id: z.string(),
       execution: executionSchema,
+      member_default: z.boolean().optional().describe("仅成员明确要求以后默认用此 AI 时设为 true，同时更新他的个人默认"),
       with_children: z.boolean().optional().describe("默认 true"),
     }),
     handler: async (ctx, a) => {
-      const [{ threadActor, releaseThreadSession }, { resolveRunProfile }] = await Promise.all([import("../agent/session/sessions.ts"), import("../agent/run/runner.ts")]);
+      const [{ threadActor, releaseThreadSession }, { resolveRunProfile }, { isAiMember }, { memberThreadAi, setMemberThreadAi, setMemberAi }] = await Promise.all([
+        import("../agent/session/sessions.ts"), import("../agent/run/runner.ts"), import("../agent/accounts/accounts.ts"), import("../agent/accounts/member-ai.ts")]);
       const root = getRun(ctx.app, a.run_id);
       const caller = beneficiaryFor(ctx);
       const allowed = ctx.writable ?? ctx.spaces;
@@ -33,6 +35,9 @@ export function registerSwitchRunAiTool() {
       const targets = [root, ...(a.with_children === false ? [] : listRuns(ctx.app, { parentId: root.id, limit: 500 }).filter((r) => visible(r) && r.kind !== "code" && r.kind !== "review"))];
       const rootSpec = typeof root.input.spec === "string" ? findAgentSpec(ctx.app, root.input.spec) : null;
       const execution = validateExecution(ctx.app, a.execution, runUser(ctx.app, root.id), false, policyScope(ctx.app, root.kind, undefined, rootSpec ?? undefined))!;
+      if (a.member_default && (root.kind !== "ask" || !root.input.conversationId || execution.source !== "user" ||
+        caller !== runUser(ctx.app, root.id) || !isAiMember(ctx.app, caller)))
+        throw new HttpError(403, "只有成员在自己的对话中明确指定 AI 时，才能保存为个人默认");
       for (const target of targets) {
         const spec = typeof target.input.spec === "string" ? findAgentSpec(ctx.app, target.input.spec) : null;
         validateExecution(ctx.app, execution, runUser(ctx.app, target.id), false, policyScope(ctx.app, target.kind, undefined, spec ?? undefined));
@@ -61,18 +66,27 @@ export function registerSwitchRunAiTool() {
           const target = resolveChoice(execution);
           const matches = (choice: { profile: string; model?: string; effort?: string }) =>
             choice.profile === target.id && choice.model === target.model && choice.effort === target.effort;
-          const configured = conv.settings.profile === target.id
-            ? resolveRunProfile(ctx.app, { userId, actor, profileId: target.id, model: conv.settings.model ?? undefined, effort: conv.settings.effort ?? undefined })
+          const member = isAiMember(ctx.app, userId);
+          const current = member ? memberThreadAi(ctx.app, conv, userId) : { profile: conv.settings.profile, model: conv.settings.model ?? undefined, effort: conv.settings.effort ?? undefined };
+          const configured = current.profile === target.id
+            ? resolveRunProfile(ctx.app, { userId, actor, profileId: target.id, model: current.model, effort: current.effort })
             : null;
           const alreadySet = configured && matches({ profile: configured.id, model: configured.model, effort: configured.effort });
           const alreadyRunning = r.status === "running" && r.ai && matches(r.ai);
           // A fallback can make the actual AI differ. Allow a first switch back to the requested AI,
           // but an attempt already made for this turn must not start over with the same choice.
           const applied = r.input.ai as Execution | undefined;
-          const attempted = alreadySet && applied?.profile === target.id ? resolveChoice(applied) : null;
+          const attempted = applied?.profile === target.id ? resolveChoice(applied) : null;
           const alreadyTried = attempted && matches({ profile: attempted.id, model: attempted.model, effort: attempted.effort });
-          if (!alreadySet) updateThread(ctx.app, conv.id, { settings: { profile: execution.profile, model: execution.model ?? null, effort: execution.effort ?? null } });
-          if (r.status !== "failed" && (alreadyRunning || alreadyTried || (alreadySet && !r.ai))) {
+          const pick = { profile: execution.profile, model: execution.model, effort: execution.effort };
+          if (a.member_default && r.id === root.id) {
+            setMemberAi(ctx.app, userId, pick);
+            // Follow the new default, including later edits, instead of carrying the old pin into the next thread.
+            setMemberThreadAi(ctx.app, conv.id, userId, { profile: undefined, model: undefined, effort: undefined });
+            done.push("已保存为你的个人默认 AI");
+          } else if (member) setMemberThreadAi(ctx.app, conv.id, userId, pick);
+          else if (!alreadySet) updateThread(ctx.app, conv.id, { settings: { profile: execution.profile, model: execution.model ?? null, effort: execution.effort ?? null } });
+          if (r.status !== "failed" && (alreadyRunning || alreadyTried || (alreadySet && !r.ai && !applied && !r.input.turnAi && r.status !== "queued"))) {
             const selected = [target.id, target.model, target.effort].filter(Boolean).join(" · ");
             const actual = r.ai && !alreadyRunning ? `，本轮实际使用 ${[r.ai.profile, modelDisplayName(r.ai.model), r.ai.effort].filter(Boolean).join(" · ")}` : "";
             unchanged.push(`${r.id} 的会话已设为 ${selected}，本轮无需重开${actual}`);

@@ -2,8 +2,7 @@ import { HttpError } from "../../core/util.ts";
 
 /**
  * What an agent puts in front of the owner to decide or act on (a question, a blocked report, a
- * stage's result): one sentence first, then short sections. The check stops only the plain wall of
- * text; how to write one is in src/kernel/agent/roles/_common.md ("给本人看的问题和报告").
+ * stage's result): one sentence first, then short sections. Cross-person questions also need context and a problem statement; how to write one is in src/kernel/agent/roles/_common.md ("给本人看的问题和报告").
  */
 export const BRIEF_RULE =
   "第一段只写一句：要本人定什么（或卡在什么上、要谁做什么）。之后分段，每段用加粗的小标题开头：**现在**（现状和查实的事实）、**问题**（卡在哪、为什么，原因落到文件、接口或服务）、**做法**（可选的做法和各自的影响，推荐的放第一个）、**依据**（引用：src:…、运行、链接、LogID，一行一个）。每段两三句；日志、调查过程、长 ID 列表放进附件或运行，正文只引用。";
@@ -31,8 +30,17 @@ export function briefProblem(text: string): string | null {
   return null;
 }
 
-/** Refuses a wall of text with how to write it instead. */
-export function checkBrief(text: string | undefined, what: string) {
+/** Reject unstructured text or missing context before the question is sent. */
+export function checkBrief(text: string | undefined, what: string, opts?: { askingOthers?: boolean }) {
+  if (opts?.askingOthers) {
+    const sections = paragraphs(text ?? "").slice(1);
+    for (const title of ["现在", "问题"]) {
+      const heading = `**${title}**`;
+      if (!sections.some(p => p.startsWith(heading) && /[\p{L}\p{N}]/u.test(p.slice(heading.length)))) {
+        throw new HttpError(400, `问别人时缺少 ${heading} 段。先用一句话提问，再用空行分开两段。**现在** 写来源、现象和已查实的事实，**问题** 写卡在哪、为什么需要对方决定。`);
+      }
+    }
+  }
   const problem = text ? briefProblem(text) : null;
   if (problem) throw new HttpError(400, `${what}${problem}，本人没法一眼看懂。改成这样再交：${BRIEF_RULE}`);
 }

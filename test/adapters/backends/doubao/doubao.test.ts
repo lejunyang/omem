@@ -33,6 +33,7 @@ describe("doubao backend", () => {
     let reads = 0;
     setDoubaoFetchForTests(async (url, init) => {
       if (init?.method === "POST") return ok({ id: "S1", messages: [{ id: "Q1" }] });
+      if (String(url).includes("/messages/")) return new Response(null, { status: 404 });
       reads++;
       if (reads === 1) return new Response('id: A1:1\nevent: message.in_progress\ndata: {"message":{"id":"A1"}}\n\nid: A1:2\nevent: text.delta\ndata: {"id":"t1","delta":"旧草稿"}\n\n');
       expect((init?.headers as Record<string, string>)["Last-Event-ID"]).toBe("A1:2");
@@ -101,6 +102,7 @@ describe("doubao backend", () => {
     setDoubaoFetchForTests(async (url, init) => {
       if (init?.method === "POST") return ok({ id: "S1", messages: [{ id: "Q1" }] });
       if (String(url).endsWith("/S1")) { statuses++; return ok({ session: { status: "in_progress" } }); }
+      if (String(url).includes("/messages/")) return new Response(null, { status: 404 });
       streams++;
       if (streams === 1) return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('event: message.in_progress\ndata: {"message":{"id":"A1"}}\n\n')); } }));
       return stream([["text", { id: "t1", text: "完成" }], ["message.completed", {}]]);
@@ -197,7 +199,7 @@ describe("doubao backend", () => {
         if (posts === 1) return new Response(JSON.stringify({ code: 409, msg: "busy" }), { status: 409 });
         return ok({ messages: [{ id: "Q1" }] });
       }
-      if (String(url).includes("/messages/")) { polls++; return ok({ id: "A0", status: !needsInterrupt && polls === 2 ? "completed" : "in_progress" }); }
+      if (String(url).includes("/messages/A0")) { polls++; return ok({ id: "A0", status: !needsInterrupt && polls === 2 ? "completed" : "in_progress" }); }
       return stream([["message.completed", { message: { id: "A1" } }]]);
     });
     vi.useFakeTimers();
@@ -259,6 +261,38 @@ describe("doubao backend", () => {
     const expected = { model_config: { model: "endpoint-a", ...(effort === "low" ? { reasoning_effort: "low" } : {}) } };
     expect(bodies[0].agent_config).toEqual(expected);
     expect(bodies[1].events[0].agent_config).toEqual(expected);
+  });
+
+  it.each([false, true])("pins a model named the way the Doubao CLI names it, and runs on the default when Doubao refuses it (refused=%s)", async refused => {
+    const app = authorizedApp();
+    const c = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
+    const bodies: any[] = [];
+    setDoubaoFetchForTests(async (url, init) => {
+      if (String(url).endsWith("/models")) return ok({ models: [{ id: "5262373378", name: "GPT 6.1 Sol", reasoning_efforts: ["low", "high"] }] });
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        bodies.push(body);
+        if (refused && body.agent_config) return new Response(JSON.stringify({ code: 3440001, msg: "param is invalid" }), { status: 400 });
+        return ok({ id: "S1", messages: [{ id: "Q1" }] });
+      }
+      return stream([["message.completed", {}]]);
+    });
+    const events: AgentEvent[] = [];
+    const r = await runDoubao({ ...profile, model: "GPT 6.1 Sol", effort: "high" }, { cwd: app.home, prompt: "任务" }, e => events.push(e), { home: app.home, app: botApp, credential: c, project: "" });
+    expect(bodies[0].agent_config).toEqual({ model_config: { model: "5262373378", reasoning_effort: "high" } });
+    const said = events.filter(e => e.type === "status").map(e => (e as { text: string }).text);
+    if (refused) {
+      expect(bodies).toHaveLength(2);
+      expect(bodies[1].agent_config).toBeUndefined();
+      expect(bodies[1].uuid).not.toBe(bodies[0].uuid);
+      expect(said).toContain("豆包不接受模型 GPT 6.1 Sol · high，这一轮用默认模型");
+      expect(said).toContain("已连接 豆包 · 默认模型");
+      expect(r.model).toBeUndefined();
+    } else {
+      expect(bodies).toHaveLength(1);
+      expect(said).toContain("已连接 豆包 · GPT 6.1 Sol");
+      expect(r.model).toBe("5262373378");
+    }
   });
 
   it.each(["model", "effort"] as const)("rejects unavailable strict %s before creating or resuming a cloud session", async key => {
@@ -383,6 +417,33 @@ describe("doubao backend", () => {
     expect(await doubaoModels(app.home, { ...c, scope: "" }, e => events.push(e))).toEqual([]);
     expect(events.every(e => e.type === "status" && e.text.includes("重新授权豆包"))).toBe(true);
   });
+  it.each(["delta", "text", "stored"])("keeps one copy of a text block sent twice (%s)", async (how) => {
+    const app = authorizedApp();
+    const answer = "结论：这条链路里角色在业务侧不缓存，下游权限服务自己有几分钟的本地缓存；前端的权限快照只在内存里，页面不刷新就一直沿用进页面时的结果，所以要先让用户刷新页面或重新登录再看。";
+    const frames: [string, unknown][] = [
+      ["message.in_progress", { message: { id: "A1" } }],
+      ["text.delta", { id: "t0", delta: "先查材料。" }],
+      ["text.delta", { id: "t1", delta: answer.slice(0, 10) }],
+      ["text.delta", { id: "t1", delta: answer.slice(10) }],
+    ];
+    if (how === "delta") frames.push(["text.delta", { id: "t1", delta: answer }]);
+    if (how === "text") frames.push(["text", { id: "t1", seq: 2, text: answer + answer }]);
+    frames.push(["message.completed", { message: { id: "A1" } }]);
+    setDoubaoFetchForTests(async (url, init) => {
+      if (init?.method === "POST") return ok({ id: "S1", messages: [{ id: "Q1" }] });
+      if (String(url).endsWith("/messages/A1")) return how === "stored"
+        ? ok({ id: "A1", status: "completed", items: [{ id: "t0", type: "text", seq: 1, text: "先查材料。" }, { id: "t1", type: "text", seq: 2, text: answer + answer }] })
+        : new Response(null, { status: 404 });
+      return stream(frames);
+    });
+    const events: AgentEvent[] = [];
+    const r = await runDoubao(profile, { cwd: app.home, prompt: "任务" }, e => events.push(e), { home: app.home, app: botApp });
+    expect(r.text).toBe(`先查材料。\n\n${answer}`);
+    expect(r.reply).toBe(answer);
+    expect(events.filter(e => e.type === "text").map(e => (e as { text: string }).text).join("")).toBe(`先查材料。${answer}`);
+    expect(events.some(e => e.type === "status" && e.text.includes("整段重复"))).toBe(true);
+  });
+
   it("creates a session, streams the reply and keeps the session to continue", async () => {
     const app = testApp();
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u-1", expiresAt: future(), savedAt: new Date().toISOString() });

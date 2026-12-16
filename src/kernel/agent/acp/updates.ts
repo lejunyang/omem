@@ -1,6 +1,6 @@
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
-import { agentRunError, type AgentEvent } from "../types.ts";
+import { agentRunError, type AgentEvent, type TokenCounts } from "../types.ts";
 import type { PromptQueue } from "./watch.ts";
 
 // Provider queue text shown as a normal message by some CLIs (traex included).
@@ -93,7 +93,7 @@ export function queueStatusOf(u: Record<string, unknown>): { queued: boolean; po
   const pos = src.position ?? src.queue_position ?? src.queuePosition;
   const position = typeof pos === "number" && Number.isFinite(pos) ? pos : undefined;
   const message = typeof src.message === "string" && src.message.trim() ? src.message.trim() : undefined;
-  const queued = /queued|waiting|wait|pending|begin|position/i.test(state) && !/end|ready|done|finish|start(ed)?$|running|dequeued/i.test(state);
+  const queued = /queued|wait|pending|begin|position|queue_update/i.test(state) && !/end$|ready|done|finish|start(ed)?$|running|dequeued/i.test(state);
   return { queued, position, message };
 }
 
@@ -169,4 +169,61 @@ export function rememberCallShape(callShapes: Map<string, Partial<RequestPermiss
   callShapes.set(u.toolCallId, next);
   // Calls that never report an end are forgotten oldest first.
   if (callShapes.size > 200) callShapes.delete(callShapes.keys().next().value!);
+}
+
+const tokenCount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const USAGE_FIELDS = ["inputTokens", "outputTokens", "cachedReadTokens", "cachedWriteTokens", "thoughtTokens", "totalTokens"] as const;
+type Usage = Partial<Record<typeof USAGE_FIELDS[number], number>>;
+/** The whole counts of an ACP `usage`; null without input and output. */
+function usageCounts(usage: unknown): Usage | null {
+  const u = usage as Partial<Record<typeof USAGE_FIELDS[number], unknown>> | null | undefined;
+  if (!u || !tokenCount(u.inputTokens) || !tokenCount(u.outputTokens)) return null;
+  return Object.fromEntries(USAGE_FIELDS.flatMap(f => tokenCount(u[f]) ? [[f, u[f]]] : [])) as Usage;
+}
+
+/**
+ * The tokens one `session/prompt` response reports for its prompt (ACP `usage`), in omem's terms: `input` every
+ * input token, `cached` the part read from cache. Adapters differ on whether `inputTokens` holds the cache: some
+ * report cache reads and writes beside it (`totalTokens` = input + output + reads + writes), others inside it
+ * (`totalTokens` = input + output); the total tells which. Thought tokens are added to the output only when the
+ * total counts them apart. Null when the response has no usage.
+ */
+export function promptTokens(usage: unknown): TokenCounts | null {
+  const u = usageCounts(usage);
+  if (!u) return null;
+  const { inputTokens = 0, outputTokens = 0, cachedReadTokens: read = 0, cachedWriteTokens: write = 0, thoughtTokens: thought = 0, totalTokens: total } = u;
+  const extra = total === undefined ? 0 : total - inputTokens - outputTokens;
+  const apart = read + write > 0 && (extra === read + write || extra === read + write + thought);
+  const input = inputTokens + (apart ? read + write : 0);
+  const output = outputTokens + (thought > 0 && total === input + outputTokens + thought ? thought : 0);
+  return { input, output, ...(u.cachedReadTokens !== undefined ? { cached: read } : {}) };
+}
+
+/**
+ * Reads a session's prompt responses as the tokens of each prompt, by what its adapter's `usage` counts
+ * (catalog.ts promptUsage). `turn`: each response is its own prompt's. `session`: each is the total since the
+ * session began, so a prompt's are what grew since the previous response; a session omem did not start
+ * (`fresh` false: resumed, or taken back from a host) has no previous one for its first, which gives none.
+ * A count that went back (the adapter started over) gives none and is the next one's base. Not known: none.
+ */
+export function promptUsageReader(kind: "turn" | "session" | undefined, fresh: boolean): (usage: unknown) => TokenCounts | null {
+  if (kind === "turn") return promptTokens;
+  if (kind !== "session") return () => null;
+  let base: Usage | null = fresh ? Object.fromEntries(USAGE_FIELDS.map(f => [f, 0])) : null;
+  return (usage) => {
+    const now = usageCounts(usage);
+    // A missing response breaks the baseline too. The next delta would otherwise
+    // charge the new run for a prior prompt (possibly already counted by the relay).
+    const before = base;
+    base = now;
+    if (!before || !now) return null;
+    const grew: Usage = {};
+    for (const f of USAGE_FIELDS) {
+      const [a, b] = [now[f], before[f]];
+      if (a === undefined || b === undefined) continue;
+      if (a < b) return null;
+      grew[f] = a - b;
+    }
+    return promptTokens(grew);
+  };
 }

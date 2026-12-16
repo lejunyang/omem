@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { boot } from "../../../../src/main.ts";
 import { classifyError } from "../../../../src/kernel/agent/ai/ai-errors.ts";
 import { keyEnv, setKey, setModelListFetchForTests, useKeyHome } from "../../../../src/kernel/agent/ai/ai-keys.ts";
-import { answerRelay, registerRelayClient, relayToken, useRelayBase } from "../../../../src/kernel/agent/ai/ai-relay-addr.ts";
+import { answerRelay, registerRelayClient, relayUsage, relayToken, useRelayBase } from "../../../../src/kernel/agent/ai/ai-relay-addr.ts";
 import { aiRateLimitStats, AI_MINUTE } from "../../../../src/kernel/agent/ai/ai-rate-limit.ts";
 import { onKeyModels, relayFailure, relayStats, setRelayFetchForTests, setRelayWaitForTests } from "../../../../src/kernel/agent/ai/ai-relay.ts";
 import { configSchema, keyedProfiles } from "../../../../src/core/config.ts";
@@ -186,6 +186,28 @@ describe("the API-key relay", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     return { ...b, stats, call };
   }
+
+  it("keeps split usage for one prompt without a minute limit, once per stream and isolated by client", async () => {
+    const { call, app } = await setupLimited({});
+    delete app.config.ai.providers[0].limits;
+    const usage = relayUsage();
+    const client = registerRelayClient("codex@ark", vi.fn(), { usage });
+    try {
+      usage.begin();
+      const late = usage.current()!;
+      setRelayFetchForTests(async () => new Response('data: {"usage":{"prompt_tokens":10,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":8}}}\n\ndata: [DONE]\n\n', { headers: { "content-type": "text/event-stream" } }));
+      await call("chat/completions", { stream: true }, "codex", client.token);
+      await call("chat/completions", { stream: true });
+      setRelayFetchForTests(async () => Response.json({ usage: { input_tokens: 2, cache_read_input_tokens: 4, cache_creation_input_tokens: 6, output_tokens: 1 } }));
+      await call("responses", {}, "codex", client.token);
+      expect(usage.end()).toEqual({ input: 22, output: 4, cached: 12 });
+      usage.begin();
+      late({ input: 7, output: 2 });
+      setRelayFetchForTests(async () => Response.json({ usage: { total_tokens: 33 } }));
+      await call("responses", {}, "codex", client.token);
+      expect(usage.end()).toBeUndefined();
+    } finally { client.close(); }
+  });
 
   it("waits a minute on an upstream RPM error without pausing the key or returning 429", async () => {
     const { app, server, call, stats } = await setupLimited({ rpm: 10 });

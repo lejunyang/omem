@@ -14,7 +14,7 @@ import { botAddFailure, larkClientFor, larkOwnerOpenId } from "../messages/lark-
 import { addChatMembers } from "./lark-invite.ts";
 import { postEphemeralAsk } from "../cards/lark-asks.ts";
 
-async function inChat(bot: string, chatId: string, person: string, type: string) {
+export async function inChat(bot: string, chatId: string, person: string, type: string) {
   let token: string | undefined;
   for (let page = 0; page < 100; page++) {
     const r = await larkClientFor(bot).im.chatMembers.get({ path: { chat_id: chatId },
@@ -28,8 +28,8 @@ async function inChat(bot: string, chatId: string, person: string, type: string)
   throw new Error("无法确认群成员名单");
 }
 
-/** The source group of a credential question, and how this group's bot knows the holder. */
-async function holderChat(app: App, holder: string, thread: Thread) {
+/** The source group of a question (a credential question's, one asked for someone else), and how this group's bot knows the person asked. */
+export async function holderChat(app: App, holder: string, thread: Thread) {
   if (!thread.settings.group || !(thread.channel === "lark" || thread.channel.startsWith("lark:"))) return;
   const chatId = thread.key?.split("#")[0];
   if (!chatId) return;

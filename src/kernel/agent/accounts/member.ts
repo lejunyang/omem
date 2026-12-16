@@ -10,7 +10,7 @@ import { quotaOf, quotaPressure } from "./quota.ts";
 import { accountOf, sandboxSupport } from "../sandbox/sandbox.ts";
 import { credentialKindsForBackend } from "../credentials/credential-registry.ts";
 import { credentialUse, selectCredential, selectedCredential } from "../credentials/credentials.ts";
-import { type AccountEntry, SAFE_ID, accountEntryFor, accountPolicy, accountHome, ensureAccountHome, localAccount, accountRun, loggedIn } from "./state.ts";
+import { type AccountEntry, SAFE_ID, accountEntryFor, accountPolicy, loginReminderOn, accountHome, ensureAccountHome, localAccount, accountRun, loggedIn } from "./state.ts";
 
 // ---------------------------------------------------------------- choosing the account of a run
 
@@ -86,12 +86,15 @@ export function claimAiLoginReminder(app: App, userId: string, backend: string) 
 /**
  * A member's turn ran on the owner's login of a backend he could log in to himself: once a day he is
  * told how. A plugin credential that feeds this backend starts its own login (the link goes to him);
- * otherwise he is pointed at 账号 → 我的 AI 账号.
+ * otherwise he is pointed at 账号 → 我的 AI 账号. Only while he waits on the run (runs.ts someoneWaits),
+ * and only for a backend whose reminders the owner left on.
  */
-export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile) {
+export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile, runId: string) {
   if (!isAiMember(app, userId) || accountOf(p) || !isolationCapability(p).supported) return;
   const entry = accountEntryFor(app, p);
-  if (!entry || loggedIn(app, userId, entry.id) || !claimAiLoginReminder(app, userId, entry.id)) return;
+  if (!entry || !loginReminderOn(app, entry.id) || loggedIn(app, userId, entry.id)) return;
+  const { someoneWaitsOn } = await import("../run/runs.ts");
+  if (!someoneWaitsOn(app, runId) || !claimAiLoginReminder(app, userId, entry.id)) return;
   const methods = credentialKindsForBackend(entry.id);
   if (methods.length) {
     const { inviteCredential } = await import("../credentials/credentials.ts");
@@ -218,6 +221,9 @@ export function memberAccountPlan<P extends AgentProfile>(app: App, userId: stri
       ? { kind: "login", entry, reason: `${why}，等待成员登录自己的 ${entry.name}` }
       : { kind: "blocked", reason: `${why}，没有可用的成员登录` };
   }
+  // A named backend has no explicit account source. Honour its first login source in the member order.
+  if (own && app.config.agents.members.order.find(item => item.profile === p.id && item.use !== "shared")?.use === "own")
+    return selected(accountFor(app, userId, p), userId, "成员已登录 " + entry.name + "，按成员 AI 顺序先用自己的账号");
   if (entry && pressure.known && policy === "owner" && app.config.agents.accountIsolation !== "require") {
     const use = selectCredential(app, userId, entry.id, true, supported, true);
     if (use) return selected({ ...p, [credentialUse]: use }, OWNER, "本人额度充足，借用本人登录");

@@ -6,11 +6,13 @@ import { confirmDialog } from "../../../lib/dialog";
 import SetCard from "../../settings/components/SetCard.vue";
 import SetRow from "../../settings/components/SetRow.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
+import UiCheckbox from "../../../ui/UiCheckbox.vue";
 
 /**
  * The owner's side of members' own AI accounts (docs/v2/kernel/agent-accounts.md): per backend, whether a
  * member who has not logged in borrows the owner's login; who logged in to what (no tokens), with a
- * way to log someone out. Above them, whether this machine can isolate a member's runs at all and
+ * way to log someone out; per backend too, whether a member who has not logged in is told to log in
+ * (`agents.accountReminders`). Above them, whether this machine can isolate a member's runs at all and
  * what happens to a run that cannot be (`agents.accountIsolation`: run it and note it, or do not run it).
  */
 type Policy = "owner" | "own" | "own-or-other";
@@ -23,7 +25,7 @@ type Overview = {
   supported: boolean;
   reason?: string;
   bwrap: string | null;
-  backends: { id: string; name: string; policy: Policy }[];
+  backends: { id: string; name: string; policy: Policy; reminder: boolean }[];
   people: { userId: string; name: string; backends: { id: string; name: string; state: State; user?: string; checkedAt?: string; methodLabel?: string }[] }[];
 };
 const props = defineProps<{ /** Names of the backends by id, for the ones that cannot be isolated. */ names?: Record<string, string> }>();
@@ -83,6 +85,17 @@ async function setPolicy(backend: string, policy: Policy) {
     await load();
   }
 }
+async function setReminder(backend: string, on: boolean) {
+  const b = data.value?.backends.find((x) => x.id === backend);
+  try {
+    await put(`/api/agent-accounts/${backend}/reminder`, { on });
+    if (b) b.reminder = on;
+    toast(on ? `已保存：没登录 ${b?.name ?? backend} 的成员，他自己的对话里会提醒他登录` : `已保存：不再提醒成员登录 ${b?.name ?? backend}`, "ok");
+  } catch (e) {
+    toast((e as Error).message, "error");
+    await load();
+  }
+}
 async function remove(person: Overview["people"][number], b: { id: string; name: string }) {
   if (!(await confirmDialog(`让 ${person.name} 退出 ${b.name}`, { message: `删除 ${person.name} 在这台机器上的 ${b.name} 登录和它的文件。之后他的运行按上面的规则处理。`, okText: "退出并删除", danger: true }))) return;
   try {
@@ -97,7 +110,7 @@ async function remove(person: Overview["people"][number], b: { id: string; name:
 
 <template>
   <SetCard v-if="data && (data.supported || data.isolation)" id="set-agent-accounts" title="成员的 AI 账号">
-    <template #help>成员可以在自己的“账号”页登录各个后端，之后他发起的运行就用他自己的账号，额度和使用记录算在他名下。这台机器上所有人的 Agent 都以同一个系统用户运行，靠 bubblewrap 沙箱把各人的账号目录隔开：成员的运行看不到你的登录、omem 的数据目录和别人的账号目录。下面按后端设定成员没登录时怎么办：借用你的登录（和以前一样）；换别的后端（按这次运行的选型和兜底顺序，换一个他登录过、或允许借用的后端，都没有才失败）；或者这个后端只能用他自己的账号（运行失败并提示他去登录）。你自己的运行不受影响，照旧用这台机器上的登录。插件可以给某个后端加登录方式（比如用公司账号登录），成员在自己的页面上选。停用一个成员时，他的所有登录和账号目录一并删除。</template>
+    <template #help>成员可以在自己的“账号”页登录各个后端，之后他发起的运行就用他自己的账号，额度和使用记录算在他名下。这台机器上所有人的 Agent 都以同一个系统用户运行，靠 bubblewrap 沙箱把各人的账号目录隔开：成员的运行看不到你的登录、omem 的数据目录和别人的账号目录。下面按后端设定成员没登录时怎么办：借用你的登录（和以前一样）；换别的后端（按这次运行的选型和兜底顺序，换一个他登录过、或允许借用的后端，都没有才失败）；或者这个后端只能用他自己的账号（运行失败并提示他去登录）。“提醒登录”关掉后，omem 不再为这个后端提醒成员登录，他的运行照上面的规则借用或换后端；开着时也只在他等着回答的对话里提醒，每天最多一次，后台的整理、复核、沉淀不提醒。你自己的运行不受影响，照旧用这台机器上的登录。插件可以给某个后端加登录方式（比如用公司账号登录），成员在自己的页面上选。停用一个成员时，他的所有登录和账号目录一并删除。</template>
     <template v-if="data.isolation">
       <SetRow label="成员的运行和你的分开吗">
         <template #hint>
@@ -114,7 +127,10 @@ async function remove(person: Overview["people"][number], b: { id: string; name:
     <template v-if="data.supported">
     <div class="set-pad small muted head">后端的账号规则<template v-if="data.bwrap"> · bubblewrap {{ data.bwrap }}</template></div>
     <SetRow v-for="b in data.backends" :key="b.id" :label="b.name">
-      <UiSegmented :model-value="b.policy" size="sm" :aria-label="`${b.name}：成员没登录时`" :options="OPTIONS" @change="(v) => setPolicy(b.id, v)" />
+      <div class="row wrap policy">
+        <UiSegmented :model-value="b.policy" size="sm" :aria-label="`${b.name}：成员没登录时`" :options="OPTIONS" @change="(v) => setPolicy(b.id, v)" />
+        <UiCheckbox switch size="sm" :model-value="b.reminder" :aria-label="`提醒成员登录 ${b.name}`" @change="(v) => setReminder(b.id, v)">提醒登录</UiCheckbox>
+      </div>
     </SetRow>
     <div class="set-pad">
     <div class="small muted">{{ loggedIn.length ? "已登录的成员" : "还没有成员登录自己的账号。" }}</div>
@@ -136,6 +152,9 @@ async function remove(person: Overview["people"][number], b: { id: string; name:
 </template>
 
 <style scoped>
+.policy {
+  gap: 8px 12px;
+}
 .line {
   gap: 8px;
   min-width: 0;

@@ -76,7 +76,8 @@ export function telemetryRunEvent(app: App, id: string, type: string, data: unkn
         }
       }
       send("content.tool", { metrics, content: { title: d.title, input: d.input, output: d.output } }, toolId);
-    } else if (type === "usage") {
+    } else if (type === "usage" && typeof d.used === "number") {
+      // A context snapshot; the run's token totals (no `used`, runs/run-tokens.ts) are not one.
       s.usage = { samples: s.usage.samples + 1, contextUsed: d.used, contextSize: d.size };
       emitTelemetry(app, "usage.recorded", () => ({ ...s.scope, fields: { metrics: { ...identity(runRow(app, id)!), contextUsed: d.used, contextSize: d.size } } }));
     } else if (type === "queue") {

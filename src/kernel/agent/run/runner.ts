@@ -299,10 +299,18 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const scene = input.choose ?? "tasks";
   // Whether the AI was named before choosing (chooseAI writes its pick into input): space-payer.ts lets the owner's account take such work.
   const namedBeforeChoice = !!execution || !!input.profileId || !!input.model || !!input.spec?.agent || !!input.spec?.model;
-  const useMemberOrder = !!member && app.config.agents.members.order.length > 0 && !ownAI && !internal &&
-    !login && !execution && !specified && scope?.classId !== "coding" && scope?.classId !== "review" && !input.profileId && !input.model && !input.effort && !input.resumeSessionId &&
-    !input.spec?.agent && !input.spec?.model && !input.spec?.effort && !uses;
-  const memberOrder = useMemberOrder ? memberRunOrder(app, scope, p => supports(p) && meetsFloor(p)) : undefined;
+  // A step on its role's own AI (a page check, a note review: `ownAI`) leaves the run's pick aside, not the owner's order for members.
+  const ownStep = !!input.ownAI && !!scope && !(input.borrow || input.shadow || input.replay || input.reviewCheck || input.reviewLead || input.checkName);
+  const order = member && !uses && !login && app.config.agents.members.order.length && (ownStep || !ownAI && !internal) &&
+    scope?.classId !== "coding" && scope?.classId !== "review" ? memberRunOrder(app, scope, p => supports(p) && meetsFloor(p)) : undefined;
+  const namedAI = !!(execution || specified || input.profileId || input.model || input.effort);
+  const memberOrder = !namedAI && !input.resumeSessionId && !input.spec?.agent && !input.spec?.model && !input.spec?.effort ? order : undefined;
+  const supervising = input.role === "supervisor";
+  const fixed = supervising || !!input.boardAccess || !!input.shadow || !!input.fixedAI || execution?.source === "flow" ||
+    !!(execution || specified || login) && app.config.agents.routing.pinnedFallback === "never";
+  // A named AI leads. Both a missing login and a later failure use the same ordered alternatives.
+  const memberFallback = namedAI && !fixed && !coding && !input.selectedProfile && app.config.agents.routing.pinnedFallback !== "never" ? order : undefined;
+  const chainOrder = memberOrder ?? memberFallback;
   // A routine run reads the owner's member AI order source by source (member-run-ai.ts routineMemberAccount).
   const routineOrder = uses && app.config.agents.members.order.length ? memberRunOrder(app, scope, p => supports(p) && meetsFloor(p)) : undefined;
   // Watching and the like check live state with the protected commands (capabilities.ts): unless the
@@ -321,8 +329,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     if (input.onEvent) input.onEvent(event);
     else if (input.runId) addRunEvent(app, input.runId, "status", event);
   };
-  const notChosen = (reason: string) => {
-    const current = resolveRunProfile(app, { actor, userId: input.userId, profileId: input.profileId, model: input.model, effort: input.effort });
+  const notChosen = (reason: string, first?: AgentProfile) => {
+    const current = first ?? resolveRunProfile(app, { actor, userId: input.userId, profileId: input.profileId, model: input.model, effort: input.effort });
     recordChoice({ scene, outcome: "skipped", current: aiLabel({ profile: current.id, model: current.model, effort: current.effort }), reason });
   };
   if (internal) {
@@ -330,7 +338,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   } else if (login) notChosen("继续等待登录前的 AI 选择");
   else if (execution) notChosen(`${execution.source === "flow" ? "流程指定了" : execution.source === "user" ? member ? "成员指定了" : "本人指定了" : "助手交办时选了"} ${aiLabel(execution)}（${execution.reason}）`);
   else if (specified) notChosen("成员指定了个人默认 AI");
-  else if (memberOrder) notChosen("按成员 AI 顺序选择");
+  else if (memberOrder) notChosen("按成员 AI 顺序选择", memberOrder[0]?.profile);
   else if (scope?.classId === "coding" || scope?.classId === "review") notChosen("编码和评审按各自角色的设置，不在运行前自动选");
   else if (input.resumeSessionId) notChosen("接着之前的 Agent 会话，沿用它的 AI");
   else if (input.profileId || input.model || input.effort) notChosen("发起这次运行时已经定了 AI");
@@ -350,13 +358,16 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       .filter(p => backendAvailable(p, app.home, app, input.userId)).map(p => accountFor(app, input.userId, p)));
   }
   const raw = member && !input.selectedProfile ? resolveRunProfile(app, { ...input, actor }) : undefined;
-  const supervising = input.role === "supervisor";
-  const memberOptions = { userId: input.userId, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, uses, waitForLogin: supervising, signal: input.signal, order: memberOrder ?? routineOrder, quiet: !!runKind && QUIET_MEMBER_KINDS.has(runKind) };
+  const memberAlternatives = memberFallback ? memberOrderCandidates(app, input.userId, memberFallback)
+    : member && raw && !supervising ? failoverProfiles(app, actor, raw, own, input.userId, scope ?? null).filter(p => p !== raw && supports(p) && meetsFloor(p)) : [];
+  // A role's AI this run's AI policy leaves out is not one to ask a member to log in to: an allowed failover leads.
+  const memberRaw = raw && policyReason(scope, raw) ? memberAlternatives.find(p => !policyReason(scope, p)) ?? raw : raw;
+  const memberOptions = { userId: input.userId, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, uses, waitForLogin: supervising, signal: input.signal, order: memberOrder ?? routineOrder, fallbackOrder: memberFallback, quiet: !!runKind && QUIET_MEMBER_KINDS.has(runKind) };
   const primary = input.selectedProfile ?? (borrowed ? peerProfile({
     id: `peer:${borrowed.device}:${borrowed.backend}`, peer: { id: borrowed.device, agent: borrowed.backend },
     transport: "acp", command: "omem", args: [], env: { OMEM_HOME: app.home }, idleTimeoutMs: 600000,
     model: input.execution?.model, effort: input.execution?.effort,
-  }) : member && raw && !eligibility(raw) ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: supervising ? [] : failoverProfiles(app, actor, raw, own, input.userId, scope ?? null).filter(p => p !== raw).filter(p => supports(p) && meetsFloor(p)) })
+  }) : member && memberRaw && !eligibility(memberRaw) ? await selectMemberRunAccount(app, memberRaw, { ...memberOptions, alternatives: memberAlternatives.filter(p => p !== memberRaw) })
     : accountProfile(app, { ...input, actor }));
   const { artifactInbox, collectInbox, takenText } = await import("./artifacts.ts");
   const inbox = input.artifacts && input.runId && !input.shadow ? artifactInbox(app, input.runId) : undefined;
@@ -381,16 +392,19 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
 
   // The order to move on in: the chooser's ranking by the owner's routing notes when it ran, then the
   // static order (the role's other backends, the fallbacks, the candidates) for whatever it did not rank.
-  const single = !eligibility(primary) && (supervising || !!input.boardAccess || !!input.shadow || !!input.fixedAI || execution?.source === "flow" || ((execution || specified || login) && app.config.agents.routing.pinnedFallback === "never"));
+  const single = !eligibility(primary) && fixed;
   if (eligibility(primary)) say(`跳过后端 ${primary.id}：${eligibility(primary)}`);
-  const fallbacks = memberOrder ? memberOrderCandidates(app, member!, memberOrder) : single ? [] : [...(routineOrder ?? []).map(i => i.profile), ...failoverProfiles(app, actor, primary, own, input.userId, scope ?? null), ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home, app, input.userId))];
+  const fallbacks = memberFallback ? memberAlternatives : memberOrder ? memberOrderCandidates(app, input.userId, memberOrder) : single ? [] : [
+    ...(routineOrder ?? []).map(i => i.profile), ...failoverProfiles(app, actor, primary, own, input.userId, scope ?? null),
+    ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home, app, input.userId)),
+  ];
   const list = distinctProfiles([primary, ...(single ? [] : chosen?.order ?? []), ...fallbacks]);
   const hostable = needsHost && !single ? list.filter(workspaceBackend) : list;
-  const allowed = memberOrder ? hostable : supervising ? hostable.filter(p => !policyReason(scope, p)) : scopedProfiles(app, scope, hostable, !single, input.userId);
+  const allowed = memberOrder ? hostable : supervising || memberFallback ? hostable.filter(p => !policyReason(scope, p)) : scopedProfiles(app, scope, hostable, !single, input.userId);
   const options = input.selectedProfile ? allowed.filter(p => p.id === primary.id && p.model === primary.model && p.effort === primary.effort) : chosen && !single ? distinctProfiles([...list.filter(p => !policyReason(scope, p)), ...allowed]) : allowed;
   // An explicit choice (including the chooser's first group) leads the allowed alternatives.
   const primaryIndex = options.findIndex(p => p.id === primary.id && p.model === primary.model && p.effort === primary.effort);
-  if (primaryIndex >= 0 && (single || execution || chosen || specified || memberOrder)) options.unshift(...options.splice(primaryIndex, 1));
+  if (primaryIndex >= 0 && (single || execution || chosen || specified || chainOrder)) options.unshift(...options.splice(primaryIndex, 1));
   if (single) options.splice(1);
   // Coding with `quotaSwitch` (the owner's setting for a spent quota): what the floor leaves out is kept
   // aside for when spent quotas or full queues leave nothing of the coder's tier (takeSpare below).
@@ -488,14 +502,14 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     throw runSetupFault(app, "missing-tools", reason, setupAt);
   }
   if (!primaryKept && !input.shadow) recordRunAI(app, input.runId, base.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
-  let orderBy: OrderSource = chosen ? chosen.by : "static";
+  let orderBy: OrderSource = chosen ? chosen.by : chainOrder ? "member" : "static";
   let orderReason = chosen?.reason ?? "";
   /**
    * A run the chooser did not rank (its AI was named, choosing is off, no decision model for it):
    * the first time it has to move on, the decision model ranks what is left by the routing notes
    * (cached per kind of run and set of options, fallbackOrder), else the static order stays.
    */
-  let ordered = !!chosen || single || !!memberOrder;
+  let ordered = !!chosen || single || !!chainOrder;
   const reorder = async (from: number, why: string) => {
     if (ordered || chain.length - from < 2) return;
     ordered = true;
@@ -634,7 +648,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           userId: input.userId, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper",
           selection: pinned && i === 0 ? execution : undefined,
           codeReview,
-          strictSelection: input.strictSelection ?? (memberOrder ? { model: !!profile.model, effort: !!profile.effort } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined),
+          strictSelection: input.strictSelection ?? (memberOrder || memberFallback && (profile !== primary || selectedMemberAccount(profile)?.use) ? { model: !!profile.model, effort: !!profile.effort } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined),
           cwd: prep.cwd,
           workspace,
           ownSandbox: prep.isolation.box,

@@ -135,6 +135,18 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     Object.assign(app.config, next);
     return { backend, policy: body.data.policy };
   });
+  // Whether members who have not logged in to this backend are told to (agents.accountReminders).
+  server.put("/api/agent-accounts/:backend/reminder", async (req) => {
+    const backend = backendOf(req);
+    const body = z.object({ on: z.boolean() }).safeParse(req.body ?? {});
+    if (!body.success) throw new HttpError(400, "要给出 on：true 提醒成员登录，false 不提醒");
+    const next = configSchema.parse(structuredClone(app.config));
+    next.agents.accountReminders = { ...next.agents.accountReminders, [backend]: body.data.on };
+    saveConfig(next, app.home);
+    Object.assign(app.config, next);
+    audit(app, who(req), "settings.update", "settings", { changes: { accountReminders: [`agents.accountReminders.${backend}`] } });
+    return { backend, on: body.data.on };
+  });
   server.delete("/api/agent-accounts/:user/:backend", async (req) => {
     const { user } = req.params as { user: string };
     if (!findUser(app, user) || user === OWNER) throw new HttpError(404, "没有这个成员");

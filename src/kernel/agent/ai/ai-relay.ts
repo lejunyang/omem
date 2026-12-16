@@ -192,7 +192,11 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
   if (format === "anthropic" && p.kind === "anthropic") headers["x-api-key"] = key;
   else headers.authorization = `Bearer ${key}`;
   let body = onKeyModels(profile, req.method === "POST" ? req.body as Buffer | undefined : undefined);
-  const fields = p.limits ? inferenceBody(rest, body) : undefined;
+  const report = client?.usage?.current();
+  const fields = p.limits || report ? inferenceBody(rest, body) : undefined;
+  if (fields?.stream === true && rest.replace(/^v1\//, "") === "chat/completions" && (p.kind === "ark" || p.kind === "openai")) {
+    body = Buffer.from(JSON.stringify({ ...fields, stream_options: { ...(fields.stream_options as object), include_usage: true } }));
+  }
   const gone = new AbortController();
   reply.raw.on("close", () => { if (!reply.raw.writableFinished) gone.abort(); });
   // An answer's request goes ahead of background work in the key's minute queue, and waits there at
@@ -211,12 +215,8 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
     }, 60_000) : undefined;
     try {
       result = fields
-        ? await requestWithAiLimit(app, p, fields.model, () => {
-          if (fields.stream === true && rest.replace(/^v1\//, "") === "chat/completions" && (p.kind === "ark" || p.kind === "openai")) {
-            body = Buffer.from(JSON.stringify({ ...fields, stream_options: { ...(fields.stream_options as object), include_usage: true } }));
-          }
-          return estimatedAiTokens(body!, fields, /(?:embeddings|rerank|images\/generations)$/.test(rest) ? 0 : 4096);
-        }, {
+        ? await requestWithAiLimit(app, p, fields.model,
+          () => estimatedAiTokens(body!, fields, /(?:embeddings|rerank|images\/generations)$/.test(rest) ? 0 : 4096), {
           signal: gone.signal,
           deadline,
           retryUntil: answerWaitMs ? undefined : deadline,
@@ -247,7 +247,7 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
         const v = r.headers.get(h);
         if (v) reply.header(h, v);
       }
-      const stream = settle && r.body ? streamWithAiUsage(r.body, r.headers.get("content-type") ?? "", settle) : r.body;
+      const stream = (settle || (fields && report)) && r.body ? streamWithAiUsage(r.body, r.headers.get("content-type") ?? "", settle, report) : r.body;
       return reply.send(stream ? Readable.fromWeb(stream as import("node:stream/web").ReadableStream) : "");
     }
     const text = errorText ?? await r.text().catch(() => "");

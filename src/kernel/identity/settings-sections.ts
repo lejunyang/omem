@@ -28,7 +28,7 @@ export const settingSections = {
   pairing: "assistant", members: "members", modules: "system",
 } satisfies Record<keyof Config, Section>;
 export const sectionByPath: Record<string, Section> = {
-  ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.members": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
+  ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.accountReminders": "members", "agents.members": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
   "agents.progress": "assistant", "agents.design": "assistant", "agents.autoAdvance": "assistant", "agents.codeCi": "assistant",
   "agents.workBoard": "assistant", "agents.skillPromote": settingSections.agents, "lark.capture": "knowledge", "lark.knowledge": "knowledge",
   "lark.commands": "assistant", "lark.guests": "assistant", "lark.invite": "assistant", "sessions.others": "assistant",
@@ -94,6 +94,7 @@ export const ownerControls: Record<string, string[]> = {
     "PUT /api/agent-accounts/members",
   ],
   "agents.accountsDefault": [],
+  "agents.accountReminders": ["PUT /api/agent-accounts/:backend/reminder"],
   "agents.accountIsolation": [],
   "agents.networkPolicies": [
     "GET /api/agents/network-policies",
