@@ -47,6 +47,7 @@ export function commandMounts(guarded: string | undefined, path: string | undefi
   const names = readdirSync(guarded);
   /** A program that answers to many names, moved aside for dispatch.mjs: its real path → where its copy runs. */
   const multiName = new Map<string, string>();
+  const inPlace = new Map<string, { dispatcher: boolean }>();
   for (const name of names) {
     const wrapper = join(guarded, name);
     if (name === "lark-cli") {
@@ -63,8 +64,14 @@ export function commandMounts(guarded: string | undefined, path: string | undefi
       const target = realpathSync(link);
       if (target === realpathSync(wrapper) || !statSync(target).isFile()) continue;
       try { accessSync(target, constants.X_OK); } catch { continue; }
-      if (name === "git" && !binds.has("/tmp/.omem-programs/git")) binds.set("/tmp/.omem-programs/git", target);
       const header = entryHeader(target);
+      const dispatcher = !header.startsWith("#!") && basename(target) !== name;
+      // Run in place when the gate allows it: local git, aad on a display the run started itself (wrapper.ts).
+      // The program itself, not a tool manager's shim: the shim would exec the program's own path, the gate's here.
+      if ((name === "git" || name === "aad") && (!inPlace.has(name) || inPlace.get(name)!.dispatcher && !dispatcher)) {
+        inPlace.set(name, { dispatcher });
+        binds.set("/tmp/.omem-programs/" + name, target);
+      }
       if (target.endsWith(".py") || /^#![^\n]*python/.test(header)) {
         const stub = join(guarded, "..", name + ".py");
         binds.set(target, stub);
@@ -73,7 +80,7 @@ export function commandMounts(guarded: string | undefined, path: string | undefi
           packages.add(root);
           binds.set(join(root, "__main__.py"), stub);
         }
-      } else if (!header.startsWith("#!") && basename(target) !== name) {
+      } else if (dispatcher) {
         // A single executable may dispatch many PATH names (a tool manager or BusyBox).
         const key = createHash("sha256").update(target).digest("hex");
         binds.set("/tmp/.omem-programs/native/" + key, target);

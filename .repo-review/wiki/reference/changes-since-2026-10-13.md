@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-16
 ---
 
+## 2026-12-16　研究试验为什么把本人的桌面和 omem 停了，现在怎么防？
+
+- **经过**：凌晨一个 aad 研究试验写了清理脚本，从试验日志里收集 HOME，对同一用户下 HOME 对得上的进程发 SIGTERM。早先失败的一次日志里混进了真实 HOME，于是本人的 systemd、Plasma 和 omem 都被停掉；omem 重启后接回这个运行，脚本又跑了一遍。试验当时不在本人沙箱里：`agents.ownSandbox.includeKinds` 没有 `study-trial`。
+- **放进沙箱**：本机已把 `study-trial` 加进 `includeKinds`。沙箱有自己的 PID 命名空间，同样的脚本只看得到、只停得了沙箱里的进程。试验技能（`skills/library/study-trial`）加了一条：收尾按启动时记下的 PID 或进程组停，不扫全用户的进程。
+- **放进沙箱后试验照常能跑**，补了两处：
+  - `$XDG_RUNTIME_DIR` 换成本轮私有、0700 的空目录（`mount-plan.ts`）。原来是只读挂着的真实目录，私有桌面建不了 at-spi，aad 看不到任何应用；外面的密钥环、gpg-agent 套接字也一直连得上。
+  - 本轮自己起的显示上，aad 由垫片就地运行（`wrapper.ts`、`command-mounts.ts`）。原来沙箱里的 aad 一律交给桌面执行器，执行器操作的是本人的桌面，不是试验自己的 Xvfb。
+- **还没挡住**：不隔离网络时，X11 的抽象套接字仍能连上本人的显示（`SI:localuser` 放行同一用户）。要挡得开出网隔离，见 `docs/v2/kernel/sandbox-everyday.md`“边界”。
+
 ## 2026-12-16　成员沙箱里 python3 为什么卡死，“沙箱兼容矩阵”为什么升级一次弹一次？
 
 - **卡死**：工具管理器的垫片（一个程序答应很多名字）里有受保护的命令时，沙箱把这个程序的路径换成分派入口，原程序挪到 `/tmp/.omem-programs/native/`。原程序在 PATH 上找“下一个不是自己的 python3”时按路径比较，挪了位置就认不出自己，又去运行指向分派入口的同名链接，来回启动到超时。现在 PATH 上有这类链接的目录在沙箱里重建，不受保护的名字直接链到挪走的那份（`command-mounts.ts` 的 `relinkMultiName`）。目录按受保护命令清单和 PATH 每次启动时算，不逐个登记；受保护的名字仍进闸门。

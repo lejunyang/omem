@@ -146,3 +146,21 @@ it.skipIf(process.platform === "win32")("一个程序多个名字（工具管理
   // Without a multi-name program on PATH nothing is rebuilt.
   expect(commandMounts(guarded, elsewhere)).not.toContain("--symlink");
 });
+
+it.skipIf(process.platform === "win32")("aad 和 git 一样另挂一份到 /tmp/.omem-programs，由垫片在本轮自己起的显示上当场运行：挂程序本身，不挂工具管理器的垫片", () => {
+  // shims/aad -> manager/multi (a tool manager's shim, earlier on PATH); installs/aad is the program it runs.
+  const shims = join(root, "shims"), manager = join(root, "manager"), installs = join(root, "installs");
+  for (const dir of [shims, manager, installs]) mkdirSync(dir, { recursive: true });
+  const multi = join(manager, "multi"), program = join(installs, "aad");
+  writeFileSync(multi, "\x7fELF fixture", { mode: 0o755 });
+  writeFileSync(program, "\x7fELF fixture", { mode: 0o755 });
+  writeFileSync(join(guarded, "aad"), "wrapper");
+  symlinkSync(multi, join(shims, "aad"));
+  const both = commandMounts(guarded, [shims, installs].join(":")).join(" ");
+  expect(both).toContain(`--ro-bind ${program} /tmp/.omem-programs/aad`);
+  // Its PATH paths still lead back to the gate.
+  expect(both).toContain(`--ro-bind ${join(guarded, "..", "dispatch.mjs")} ${multi}`);
+  expect(both).toContain(`--ro-bind ${join(guarded, "aad")} ${program}`);
+  // Only the shim on PATH: that is what there is.
+  expect(commandMounts(guarded, shims).join(" ")).toContain(`--ro-bind ${multi} /tmp/.omem-programs/aad`);
+});
