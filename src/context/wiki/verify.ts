@@ -28,7 +28,6 @@ import { entryCite } from "../sources/shared/cites.ts";
 import { entryExcerpt, entryLines, quoted } from "./entry-lines.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
-import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { prepareWikiReading, wikiWriter } from "./reader.ts";
 import { json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
@@ -457,7 +456,6 @@ function generationQuestions(app: App, g: Generation) {
  * investigated by an agent first (`wiki-resolve`); then one report goes out.
  */
 export function settleWikiRun(app: App, r: Run) {
-  if (!moduleEnabled("wiki")) return null;
   if (r.kind === "wiki-resolve") {
     const g = (r.input as { generation?: string }).generation ? getGeneration(app, String((r.input as { generation?: string }).generation)) : null;
     return g && !g.reportedAt ? finish(app, g) : null;

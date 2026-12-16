@@ -431,7 +431,6 @@ export async function runDistill(ctx: RunContext) {
  * page was there), pointing at it; one that failed waits for another batch, twice failed goes to the owner.
  */
 export function settleWriteRun(app: App, r: Run) {
-  if (!moduleEnabled("wiki")) return;
   const ids = (r.input as { distill?: string[] }).distill;
   if (!ids?.length || (r.status !== "done" && r.status !== "failed" && r.status !== "cancelled")) return;
   const page = (r.output as { page?: string }).page;
