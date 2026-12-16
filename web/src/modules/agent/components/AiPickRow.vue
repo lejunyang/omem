@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import { detectProbe, probes, reportsModels, seedProbe, type Probe } from "../lib/probes";
-import { modelLabel } from "../lib/model-names";
+import { backendLabel, modelLabel } from "../lib/model-names";
 import type { AiPick, PolicyBackend } from "../lib/ai-policy";
 import UiSelect from "../../../ui/UiSelect.vue";
 
@@ -20,7 +20,7 @@ const probe = computed(() => probes.data[props.modelValue.profile] ?? backend.va
 const known = computed(() => props.policy?.find((b) => b.id === props.modelValue.profile));
 const backendOptions = computed(() => [
   ...[...props.backends].sort((a, b) => Number(b.installed) - Number(a.installed) || Number(b.transport === "acp") - Number(a.transport === "acp")).map((b) => ({ value: b.id, label: plain(b.name ?? b.id), hint: b.installed ? b.networkReason ?? undefined : "未安装" })),
-  ...(props.modelValue.profile && !props.backends.some((b) => b.id === props.modelValue.profile) ? [{ value: props.modelValue.profile, label: `${props.modelValue.profile}（不在了）` }] : []),
+  ...(props.modelValue.profile && !props.backends.some((b) => b.id === props.modelValue.profile) ? [{ value: props.modelValue.profile, label: `${backendLabel(props.modelValue.profile)}（不在了）` }] : []),
 ]);
 const emptyLabel = computed(() => props.empty ?? { model: "后端默认", effort: "默认强度" });
 const modelOptions = computed(() => {

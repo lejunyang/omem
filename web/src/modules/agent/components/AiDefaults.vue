@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import { detectProbe, inputsHint, probes, seedProbe, type Probe } from "../lib/probes";
-import { modelLabel } from "../lib/model-names";
+import { backendLabel, modelLabel } from "../lib/model-names";
 import UiSelect from "../../../ui/UiSelect.vue";
 import { relTime } from "../../../store";
 
@@ -24,10 +24,10 @@ const cached = computed(() => props.cachedOnly || backend.value?.canProbe === fa
 const probe = computed(() => cached.value ? backend.value?.probe : probes.data[backend.value?.id ?? ""]);
 const loading = computed(() => !cached.value && !!probes.pending[backend.value?.id ?? ""]);
 const backendOptions = computed(() => [
-  { value: "", label: `跟随默认${props.defaultBackend ? `（${props.defaultBackend}）` : ""}` },
+  { value: "", label: `跟随默认${props.defaultBackend ? `（${backendLabel(props.defaultBackend)}）` : ""}` },
   ...[...props.backends].sort((a, b) => Number(b.installed) - Number(a.installed) || Number(b.transport === "acp") - Number(a.transport === "acp") || a.name.localeCompare(b.name)).map((b) => ({ value: b.id, label: b.name, hint: [b.pluginBackend ? `来自插件 ${b.pluginBackend.name}` : b.transport ?? "", b.pluginBackend?.available === false ? "不可用" : b.installed ? b.networkReason || "可用" : "未安装或未授权"].filter(Boolean).join(" · ") })),
   // Chosen but gone (its plugin was turned off or is no longer trusted): still the choice, said as such, never swapped silently.
-  ...(unavailable.value && unavailable.value.id === props.modelValue.agent && !props.backends.some((b) => b.id === unavailable.value!.id) ? [{ value: unavailable.value.id, label: `${unavailable.value.name || unavailable.value.id}（不可用）`, hint: unavailable.value.pluginBackend.name ? `来自插件 ${unavailable.value.pluginBackend.name}` : undefined }] : []),
+  ...(unavailable.value && unavailable.value.id === props.modelValue.agent && !props.backends.some((b) => b.id === unavailable.value!.id) ? [{ value: unavailable.value.id, label: `${unavailable.value.name || backendLabel(unavailable.value.id)}（不可用）`, hint: unavailable.value.pluginBackend.name ? `来自插件 ${unavailable.value.pluginBackend.name}` : undefined }] : []),
 ]);
 /** The chosen backend comes from a plugin that cannot run it now: where to turn it back on. */
 const gone = computed(() => unavailable.value ?? (backend.value?.pluginBackend?.available === false ? { id: backend.value.id, name: backend.value.name, pluginBackend: backend.value.pluginBackend } : null));
@@ -62,7 +62,7 @@ watch(() => backend.value?.id, () => detect(), { immediate: true });
 <template>
   <div class="ai-defaults">
     <div class="fields">
-      <div class="field"><span>后端</span><UiSelect :model-value="modelValue.agent ?? ''" :options="backendOptions" :placeholder="unavailable?.name || unavailable?.id" aria-label="后端" @change="(v) => update('agent', v)" /></div>
+      <div class="field"><span>后端</span><UiSelect :model-value="modelValue.agent ?? ''" :options="backendOptions" :placeholder="unavailable?.name || backendLabel(unavailable?.id)" aria-label="后端" @change="(v) => update('agent', v)" /></div>
       <div class="field"><span>模型</span>
         <UiSelect v-if="loading || probe?.models.length" :model-value="modelValue.model ?? ''" :disabled="loading" :options="choices('model', probe?.models ?? [])" aria-label="模型" @change="(v) => update('model', v)" />
         <!-- model-id-ok: 手填框的占位写的是要填的 ID -->
@@ -73,7 +73,7 @@ watch(() => backend.value?.id, () => detect(), { immediate: true });
         <input v-else class="input mono" :value="modelValue.effort" :placeholder="inherited('effort') || '未检测到可选项，可手填'" aria-label="思考强度" @input="update('effort', ($event.target as HTMLInputElement).value)" />
       </div>
     </div>
-    <p v-if="gone" class="small gone">{{ gone.name || gone.id }} 现在用不了：{{ gone.pluginBackend.reason || "它的插件停用了" }}<template v-if="gone.pluginBackend.name">（来自插件 {{ gone.pluginBackend.name }}）</template>。这里仍然保存着它，没有换成别的。<RouterLink v-if="gone.pluginBackend.name" :to="{ path: '/settings', query: { tab: 'plugins', ...(gone.pluginBackend.plugin ? { plugin: gone.pluginBackend.plugin } : {}) } }">去插件页</RouterLink></p>
+    <p v-if="gone" class="small gone">{{ gone.name || backendLabel(gone.id) }} 现在用不了：{{ gone.pluginBackend.reason || "它的插件停用了" }}<template v-if="gone.pluginBackend.name">（来自插件 {{ gone.pluginBackend.name }}）</template>。这里仍然保存着它，没有换成别的。<RouterLink v-if="gone.pluginBackend.name" :to="{ path: '/settings', query: { tab: 'plugins', ...(gone.pluginBackend.plugin ? { plugin: gone.pluginBackend.plugin } : {}) } }">去插件页</RouterLink></p>
     <div class="row wrap small muted"><span>{{ loading ? '正在检测模型与思考强度…' : probe?.error || `留空就跟随默认。${probe?.at ? `可选项检测于${relTime(probe.at)}。` : ''}` }}</span><button v-if="!cached" type="button" class="btn ghost sm" :disabled="loading || !backend" @click="detect(true)">重新检测</button></div>
   </div>
 </template>

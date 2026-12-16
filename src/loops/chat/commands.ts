@@ -1,10 +1,14 @@
 import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "./pair/pair-labels.ts";
 import { doubleRequestAllowed } from "./pair/pair-double-request.ts";
-import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
-import { backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
+import { aiLine, backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
 
 /** A model as the `/model` command lists it: the ID one types, its name beside it when it has one. */
 const idAndName = (m: string, backend?: string | null) => (modelLabel(m, backend) !== m ? `${m}（${modelLabel(m, backend)}）` : m);
+/** A backend as `/agent` lists it: the ID one types, beside it its name (how it runs) and, when given, its model by name. */
+const backendChoice = (p: { id: string; model?: string }, withModel = false) => {
+  const named = aiLine({ profile: p.id, model: withModel ? p.model : undefined });
+  return named && named !== p.id ? `${p.id}（${named}）` : p.id;
+};
 import { aiCommand, applyAiSpec, checkCommandPick, parseAiCommand, type CommandTask } from "../../kernel/agent/backends/ai-command.ts";
 import type { AiSpec } from "../../kernel/agent/prompt/ai-spec.ts";
 import { effortsFor, userProbe, type ProbeInfo } from "../improve/probe.ts";
@@ -103,7 +107,7 @@ const commands: Record<string, Command> = {
         const profile = resolveRunProfile(app, { userId, actor: threadActor(app, thread).actor, profileId: local.profile ?? thread.settings.profile });
         const probe = cachedProbeSync(app, profile.id, userId);
         if (!text) return [
-          `当前后端：${backendLabel(profile.id)} · ${modelDisplayName(local.model ?? thread.settings.model ?? profile.model) || "默认模型"}`,
+          `当前后端：${backendLabel(profile.id)} · ${modelLabel(local.model ?? thread.settings.model ?? profile.model, profile.id) || "默认模型"}`,
           probe?.models.length ? `可选模型：${probe.models.map((m) => idAndName(m, profile.id)).join("、")}` : "",
           "用 /model 模型名 指定你在本会话的模型，用 /model save 模型名 保存为个人默认。",
         ].filter(Boolean).join("\n");
@@ -197,22 +201,22 @@ const commands: Record<string, Command> = {
         if (!isAiMember(app, userId)) return refuse("这个账号不能设置会话后端。");
         const local = memberThreadAi(app, thread, userId);
         const available = profiles.filter(p => backendAvailable(p, app.home, app, userId));
-        if (!id) return `当前：${local.profile ?? thread.settings.profile ?? "自动选择"}\n可选：${available.map(p => p.id).join("、")}\n用 /agent 后端id 指定本会话，或用 /agent save 后端id 保存个人默认。`;
+        if (!id) return `当前：${backendLabel(local.profile ?? thread.settings.profile) || "自动选择"}\n可选：${available.map((p) => backendChoice(p)).join("、")}\n用 /agent 后端id 指定本会话，或用 /agent save 后端id 保存个人默认。`;
         const save = id.startsWith("save ");
         const value = save ? id.slice(5).trim() : id;
-        if (value !== "default" && !available.some(p => p.id === value)) return refuse(`后端 ${value} 不可用。可选：${available.map(p => p.id).join("、")}`);
+        if (value !== "default" && !available.some(p => p.id === value)) return refuse(`后端 ${value} 不可用。可选：${available.map((p) => backendChoice(p)).join("、")}`);
         if (save) {
           setMemberAi(app, userId, { profile: value === "default" ? "" : value, model: "", effort: "" });
-          return value === "default" ? "已清除你的个人默认 AI。" : `已将 ${value} 保存为你的个人默认后端。`;
+          return value === "default" ? "已清除你的个人默认 AI。" : `已将 ${backendLabel(value)} 保存为你的个人默认后端。`;
         }
         setMemberThreadAi(app, thread.id, userId, { profile: value === "default" ? undefined : value, model: undefined, effort: undefined });
-        return value === "default" ? "已清除你在本会话的 AI 选择。" : `你在本会话将使用 ${value}。`;
+        return value === "default" ? "已清除你在本会话的 AI 选择。" : `你在本会话将使用 ${backendLabel(value)}。`;
       }
-      if (!id) return `当前：${backendLabel(thread.settings.profile) || "默认"}\n可选：${profiles.map((p) => `${p.id}${p.model ? `(${modelLabel(p.model, p.id)})` : ""}`).join(", ")}`;
-      if (id !== "default" && !profiles.some((p) => p.id === id)) return refuse(`没有后端 ${id}。可选：${profiles.map((p) => p.id).join(", ")}`);
+      if (!id) return `当前：${backendLabel(thread.settings.profile) || "默认"}\n可选：${profiles.map((p) => backendChoice(p, true)).join(", ")}`;
+      if (id !== "default" && !profiles.some((p) => p.id === id)) return refuse(`没有后端 ${id}。可选：${profiles.map((p) => backendChoice(p)).join(", ")}`);
       updateThread(app, thread.id, { settings: { profile: id === "default" ? undefined : id, ownerNamedAi: id !== "default" || thread.settings.model || thread.settings.effort ? true : undefined } });
       releaseThreadSession(thread.id);
-      return `本会话改用 ${id === "default" ? "默认后端" : id}。`;
+      return `本会话改用 ${id === "default" ? "默认后端" : backendLabel(id)}。`;
     },
   },
   as: {

@@ -8,7 +8,7 @@ import { createAsk, registerAskHandler } from "../../asks/asks.ts";
 import { memberThreadAi, setMemberAi, setMemberThreadAi } from "../accounts/member-ai.ts";
 import { backendAvailable } from "./availability.ts";
 import { userProbe } from "../../../loops/improve/probe.ts";
-import { aiLine, modelLabel } from "../ai/model-names.ts";
+import { aiLine, backendLabel, modelLabel } from "../ai/model-names.ts";
 import { actorScope, resolveRunProfile } from "../run/runner.ts";
 import { releaseThreadSession, threadActor } from "../session/sessions.ts";
 import { saveAgentSpec } from "../prompt/specs.ts";
@@ -22,7 +22,7 @@ type Mode = "chat" | "topic" | "save";
 export function checkCommandPick(app: App, thread: Thread, userId: string, pick: AiPick, save: boolean) {
   const { actor } = threadActor(app, thread);
   const p = resolveRunProfile(app, { userId, actor, profileId: pick.profile, model: pick.model, effort: pick.effort });
-  if (!backendAvailable(p, app.home, app, userId)) throw new Error(p.id + " 现在不可用。");
+  if (!backendAvailable(p, app.home, app, userId)) throw new Error(backendLabel(p.id) + " 现在不可用。");
   if (userId !== OWNER) {
     if (!isAiMember(app, userId)) throw new Error("这个账号不能选择 AI。");
     const plan = memberAccountPlan(app, userId, p);
