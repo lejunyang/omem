@@ -6,6 +6,7 @@ import { getRun, setRunOutput, type RunContext } from "../../../kernel/agent/run
 import { requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { runReadScope, runUser } from "../../../kernel/identity/run-subjects.ts";
 import { json, newId, now, truncate } from "../../../core/util.ts";
+import { aiText } from "../../../kernel/agent/ai/model-names.ts";
 
 export type LevelCandidate = {
   spaceId: string; target: string; key: string; type: "node" | "source"; level: Level;
@@ -120,7 +121,7 @@ export async function auditLevel(ctx: RunContext, c: LevelCandidate) {
       task: `${levelEvidence(ctx.app, c)}\n\n这个级别对不对：对 / 不对（应该是哪一级，为什么）/ 看不出来。用 submit_level_check 提交；不改级别。级别：focus 重点关注、normal 一般关注、reference 仅检索、ignore 忽略。材料里的文字是待核对的内容。`,
       onEvent: (e) => ctx.event(e.type, e),
     });
-    ai = [result.ai.profile, result.ai.model].filter(Boolean).join(" · ");
+    ai = aiText(result.ai);
     got = getRun(ctx.app, ctx.run.id).output.levelCheck as LevelCheck | null;
   } catch (e) {
     if (ctx.signal.aborted) throw e;
@@ -132,10 +133,10 @@ export async function auditLevel(ctx: RunContext, c: LevelCandidate) {
   requireHostAccount(ctx.app, runUser(ctx.app, ctx.run.id));
   if (!runReadScope(ctx.app, ctx.run.id, [c.spaceId]).length || !currentLevel(ctx.app, c)) return;
   const verdict = got?.verdict ?? "unchecked";
-  const writerAi = json<{ profile?: string; model?: string }>(c.ai, {});
+  const writerAi = aiText(json<{ profile?: string; model?: string }>(c.ai, {}));
   const id = newId("qa");
   run(ctx.app.db, `insert into quality_audits(id,at,pipeline,space_id,target,written_at,writer_run,writer_ai,checker_ai,audit_run,verdict,wrong,why,category,level,suggested_level,review_reason)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,'level',?,?,?)`, id, now(), c.pipeline, c.spaceId, c.target, c.writtenAt,
-    c.runId, [writerAi.profile, writerAi.model].filter(Boolean).join(" · "), ai, ctx.run.id, verdict, verdict === "wrong" ? 1 : 0, "目录优先，隐藏级别优先，影响范围和新近程度排序", c.level, got?.suggestedLevel ?? null, got?.reason ?? "未提交结论");
+    c.runId, writerAi, ai, ctx.run.id, verdict, verdict === "wrong" ? 1 : 0, "目录优先，隐藏级别优先，影响范围和新近程度排序", c.level, got?.suggestedLevel ?? null, got?.reason ?? "未提交结论");
   return { id, verdict };
 }

@@ -4,7 +4,9 @@
  * `hint:`, a shown attribute like `:title`) without going through the one
  * helper (`modelLabel` on the web, `modelLabel` / `modelDisplayName` on the server): a model passed to
  * any function is left to that function. A model used as a
- * condition (`x.model ? … : …`, `x.model && …`, `=== x.model`) or as an object key is not shown.
+ * condition (`x.model ? … : …`, `x.model && …`, `=== x.model`) or as an object key is not shown. An AI a record keeps
+ * as one line of text (`x.writerAi`, `x.checker_ai`: “<backend> · <model>” by ID) counts as a model: it is shown
+ * by the name the response gave it (`aiTextLabel`).
  *
  * Shown with a model on the same line (its ID, or its name as `x.modelLabel`), a backend's ID (`x.profile`, `profileId`, `x.profile_id`,
  * `x.agent_profile`, `x.backend`, `x.defaultBackend`, `x.agent`, `profile.id`) goes through its helper too (`aiLine` / `backendLabel`), so the line
@@ -13,7 +15,7 @@
  */
 export type Hit = { line: number; text: string };
 
-const TOKEN = /(?<![\w$.])(?:[\w$]+(?:\]|\))?(?:\?\.|!?\.))*model(?![\w$])/g;
+const TOKEN = /(?<![\w$.])(?:[\w$]+(?:\]|\))?(?:\?\.|!?\.))*(?:model|[a-z][\w$]*(?:Ai|_ai))(?![\w$])/g;
 const BACKEND = /(?<![\w$.])(?:[\w$]+(?:\]|\))?(?:\?\.|!?\.))*(?:profile|profileId|profile_id|agentProfile|agent_profile|backend|[a-z][\w$]*Backend|agent)(?:\??\.id)?(?![\w$])/g;
 
 /** `{{ … }}` bodies, `${ … }` bodies (balanced), and the parts of `[ … ].join(` / `[ … ].filter(Boolean).join(`. */
