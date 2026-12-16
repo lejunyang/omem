@@ -1,5 +1,5 @@
 import { pairingLine, type PairDisplay } from "../../../../loops/chat/pair/pair-labels.ts";
-import { modelDisplayName } from "../../../../kernel/agent/ai/ai-keys.ts";
+import { backendLabel, modelLabel } from "../../../../kernel/agent/ai/model-names.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
@@ -58,10 +58,10 @@ export async function endTurnCard(app: App, runId: string, chatId: string) {
 export function answerNote(app: App, runId: string | null) {
   if (!runId) return undefined;
   const r = getRun(app, runId);
-  const provider = r.ai?.profile ?? r.profileId;
+  const profile = r.ai?.profile ?? r.profileId;
   const pair = r.output.pairing as PairDisplay | undefined;
-  return [`id ${r.id}`, ...(provider ? [
-    provider, modelDisplayName(r.ai?.model) || "默认模型", r.ai?.effort || "默认强度",
+  return [`id ${r.id}`, ...(profile ? [
+    backendLabel(profile), modelLabel(r.ai?.model, profile) || "默认模型", r.ai?.effort || "默认强度",
   ] : []), ...(pair && pairingLine(pair) ? [pairingLine(pair)] : [])].join(" · ");
 }
 

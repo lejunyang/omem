@@ -11,7 +11,8 @@ import { createRun, getRun, listRuns } from "../../../../src/kernel/agent/run/ru
 import { startServer } from "../../../../src/app/http/server.ts";
 import { followAiLabel } from "../../../../src/loops/supervise/long-tasks.ts";
 import { runCommand } from "../../../../src/loops/chat/commands.ts";
-import { createThread, getThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { createThread, getThread, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { answerNote } from "../../../../src/adapters/channels/lark/bot/messages.ts";
 import { createUser } from "../../../../src/core/users.ts";
 import { setMemberThreadAi } from "../../../../src/kernel/agent/accounts/member-ai.ts";
 import { memoryQualityStats } from "../../../../src/context/memory/quality.ts";
@@ -83,6 +84,19 @@ describe("model names, one place", () => {
       expect(await runCommand(app, theirs, "/model", asMember)).toContain("当前后端：Codex (CLI) · ");
       setMemberThreadAi(app, theirs.id, member.id, { profile: "codex-cli" });
       expect(await runCommand(app, getThread(app, theirs.id), "/agent", asMember)).toMatch(/^当前：Codex \(CLI\)\n/);
+    } finally { app.db.close(); }
+  });
+
+  it("names the backend in `/status` and under a Feishu answer, where they used to read the recorded ID", async () => {
+    const app = testApp();
+    try {
+      saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: Object.keys(names), efforts: [], modelNames: names });
+      const r = createRun(app, { userId: "owner", kind: "ask", title: "示例" });
+      run(app.db, "update runs set ai=?, profile_id='codex-cli' where id=?", JSON.stringify({ profile: "codex-cli", model: "71110001", effort: "high" }), r.id);
+      expect(answerNote(app, r.id)).toBe(`id ${r.id} · Codex (CLI) · GPT 6.2 Sol · high`);
+      const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", key: "w-status" });
+      updateThread(app, t.id, { agentProfile: "codex-cli|assistant", agentSession: "s-1" });
+      expect(await runCommand(app, getThread(app, t.id), "/status", { userId: "owner", channel: "web", text: "", isGroup: false })).toContain("可恢复（Codex (CLI) / assistant）");
     } finally { app.db.close(); }
   });
 

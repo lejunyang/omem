@@ -35,6 +35,11 @@ const SCOPE = [
   // The quality page's writer and checker AI: kept as IDs, named in the response (qualityOverview).
   "src/context/sources/quality",
   "src/context/wiki/verify.ts",
+  // The AI rules' preview card, the snapshot a front desk relays, and what the tools that switch an AI say they did.
+  "src/kernel/agent/prompt/ai-policy-proposal.ts",
+  "src/loops/chat/front-desk.ts",
+  "src/kernel/tools/models.ts",
+  "src/loops/coding/loop/advance.ts",
 ];
 /** Left out, each for its reason. */
 const OUTSIDE = [
@@ -57,6 +62,8 @@ const BACKEND_ALONE = [
   "web/src/modules/agent/components/AiPickRow.vue",
   "web/src/modules/coding/",
   "src/loops/chat/commands.ts",
+  // The session commands (`/status`: the backend a conversation's agent session is on).
+  "src/loops/chat/commands/",
   "src/kernel/agent/backends/ai-command.ts",
 ];
 
@@ -88,6 +95,8 @@ describe("models shown by name (model-label-scan.ts)", () => {
       // An AI a record keeps as text, “codex-cli · 71110001” (the quality page's writer and checker as they were).
       `<span>{{ a.writerAi || "未记录 AI" }}</span>`,
       "const line = `核对：${row.checker_ai}`;",
+      // A run's recorded backend beside its model by name (switch_run_ai's result as it was).
+      "const actual = `，本轮实际使用 ${[r.ai.profile, modelDisplayName(r.ai.model), r.ai.effort].filter(Boolean).join(\" · \")}`;",
     ];
     for (const code of red) expect(scanModelIds(code), code).toHaveLength(1);
     // The backend's ID and the model's both raw: each is a finding.
@@ -136,6 +145,8 @@ describe("models shown by name (model-label-scan.ts)", () => {
       "if (!id) return `当前：${local.profile ?? \"自动选择\"}`;",
       // A chosen backend no longer listed (AiPickRow.vue as it was).
       "const gone = [{ value: props.modelValue.profile, label: `${props.modelValue.profile}（不在了）` }];",
+      // `/status`'s agent session as it was.
+      "const s = `可恢复（${profileId ?? \"\"}${actor ? \" / \" + actor : \"\"}）`;",
     ];
     for (const code of red) expect(scanModelIds(code, alone), code).toHaveLength(1);
     // Beside no model, a backend outside these files is not this guard's.
