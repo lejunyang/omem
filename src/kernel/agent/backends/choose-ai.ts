@@ -36,8 +36,8 @@ export type AiChoice = AiPick & { reason: string };
  * routing notes (总体偏好, each candidate's 适用说明), or the static order of the settings (the
  * role's other backends, the fallbacks, the candidates as listed) when there is no model to ask.
  */
-export type OrderSource = "decision" | "general" | "static";
-export const ORDER_LABEL: Record<OrderSource, string> = { decision: "决策模型按选型说明排的顺序", general: "通用模型按选型说明排的顺序", static: "设置里的静态顺序（没有决策模型时）" };
+export type OrderSource = "decision" | "general" | "static" | "member";
+export const ORDER_LABEL: Record<OrderSource, string> = { decision: "决策模型按选型说明排的顺序", general: "通用模型按选型说明排的顺序", static: "设置里的静态顺序（没有决策模型时）", member: "设置里的成员 AI 顺序" };
 /**
  * The chooser's answer: the AI to start on (null: the run's own) and the order to go on in when it
  * cannot finish — every option ranked, so moving on follows the owner's notes too, without asking again.

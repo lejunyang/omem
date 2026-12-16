@@ -10,6 +10,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { get, type InsightBreakdown, type InsightBreakdownRecord } from "../../../api";
+import { exactTokens, shown, tokenText } from "../lib/report-layout";
 import { fmt } from "../../../lib/time";
 import { state } from "../../../store";
 import BarChart from "../../../ui/charts/BarChart.vue";
@@ -73,19 +74,12 @@ function unpick(pick: string) {
 const spaceName = (id: string) => state.spaces.find((s) => s.id === id)?.name ?? id;
 /** A record's title without how it ended when that is said at the row's end anyway. */
 const titleOf = (r: InsightBreakdownRecord) => (r.result && r.label.endsWith(` · ${r.result}`) ? r.label.slice(0, -(r.result.length + 3)) : r.label);
-const num = (v: number | null | undefined) => (v == null ? "—" : Number.isInteger(v) ? v.toLocaleString("zh-CN") : String(v));
-function shown(value: number | null | undefined, unit?: string) {
-  if (value == null) return { value: "—", unit: "" };
-  if (unit === "秒" && value >= 7200) return { value: String(Math.round(value / 360) / 10), unit: "小时" };
-  if (unit === "秒" && value >= 120) return { value: String(Math.round(value / 6) / 10), unit: "分钟" };
-  return { value: num(value), unit: unit ?? "" };
-}
-const head = computed(() => shown(data.value?.value, data.value?.unit));
+const head = computed(() => shown(data.value ?? undefined));
 /** Against the period before: the difference in points for a rate, in percent otherwise. */
 const versus = computed(() => {
   const d = data.value;
   if (!d || d.previous === undefined) return null;
-  const before = shown(d.previous, d.unit);
+  const before = shown({ value: d.previous, unit: d.unit });
   if (d.previous === null || d.value === null) return { text: `上一段 ${before.value}${before.unit}`, tone: "" };
   const diff = d.value - d.previous;
   const change = d.unit === "%" ? `${diff > 0 ? "+" : ""}${Math.round(diff * 10) / 10} 个百分点` : d.previous ? `${diff > 0 ? "+" : ""}${Math.round((diff / Math.abs(d.previous)) * 1000) / 10}%` : diff ? "上一段是 0" : "持平";
@@ -132,8 +126,9 @@ onBeforeUnmount(() => {
         <p v-else-if="error && !data" class="err" role="alert">{{ error }} <button type="button" class="btn sm" @click="load()">重试</button></p>
         <template v-else-if="data">
           <section class="hero" aria-label="这个数">
-            <p class="figure"><b>{{ head.value }}</b><span v-if="head.unit">{{ head.unit }}</span></p>
-            <p v-if="versus" class="versus" :data-tone="versus.tone">{{ versus.text }}</p>
+            <p class="figure" :title="exactTokens(data.value, data.unit)"><b>{{ head.value }}</b><span v-if="head.unit">{{ head.unit }}</span></p>
+            <p v-if="data.unit === 'token' && data.value != null && data.value >= 10000" class="muted small">{{ exactTokens(data.value, data.unit) }}</p>
+            <p v-if="versus" class="versus" :title="exactTokens(data.previous, data.unit)" :data-tone="versus.tone">{{ versus.text }}</p>
             <p v-if="data.note" class="note">{{ data.note }}</p>
           </section>
 
@@ -169,7 +164,8 @@ onBeforeUnmount(() => {
                     <time v-if="when(r.at)">{{ when(r.at) }}</time>
                     <span v-if="r.by">{{ r.by }}</span>
                     <span v-if="r.seconds !== undefined">{{ took(r.seconds) }}</span>
-                    <span v-if="r.value !== undefined && r.value !== ''">{{ r.value }}</span>
+                    <span v-if="data.key.startsWith('tokens:') && typeof r.value === 'number'" :title="exactTokens(r.value, 'token')">{{ tokenText(r.value) }} token</span>
+                    <span v-else-if="r.value !== undefined && r.value !== ''">{{ r.value }}</span>
                   </span>
                   <span v-if="r.result" class="rec-result" :data-tone="r.result === '失败' ? 'bad' : ''">{{ r.result }}</span>
                 </div>

@@ -7,7 +7,6 @@ import { customizeRole, followRoleSource, isBuiltinRole, listRoleStates, mergeRo
 import { profileDetail, canReadProfileDetails } from "../../context/profiles/profiles.ts";
 import { cachedProbe, cachedProbeViews, userProbe } from "../../loops/improve/probe.ts";
 import { applyProposal, attachSkills, rejectProposal } from "../../context/profiles/proposals/apply.ts";
-import { profileExists } from "../../context/profiles/proposals/store.ts";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -19,6 +18,7 @@ import { HttpError } from "../../core/util.ts";
 import { audit, can } from "../../kernel/identity/permissions.ts";
 import { OWNER } from "../../core/users.ts";
 import { q, who } from "../../kernel/http/request.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
   // ----------------------------------------------------------- agents & skills
@@ -120,6 +120,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     const name = (req.params as { name: string }).name;
     const r = mergeRole(app, name);
     if (!r.conflicts) return { merged: true, state: r.state };
+    if (!moduleEnabled("profiles")) throw new HttpError(409, "档案复盘已关闭，有冲突的合并要打开后再做");
     const run = (await import("../../context/profiles/profile-jobs.ts")).scheduleRoleMerge(app, name);
     return { merged: false, conflicts: r.conflicts, runId: run.id };
   });
@@ -127,11 +128,6 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ add: z.array(z.string()).default([]), remove: z.array(z.string()).default([]) }), req.body);
     attachSkills(app, (req.params as { name: string }).name, b.add, b.remove, "user");
     return { ok: true };
-  });
-  server.post("/api/profiles/:name/review", async (req) => {
-    const name = (req.params as { name: string }).name;
-    if (!profileExists(app, name)) throw new HttpError(404, `没有 ${name}`);
-    return (await import("../../context/profiles/profile-jobs.ts")).scheduleProfileReview(app, name);
   });
   // 进化: everything that changed how omem works, from every source, in one list (agents/evolution.ts). The owner's.
   server.get("/api/evolution", async (req) => {

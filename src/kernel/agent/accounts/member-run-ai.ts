@@ -3,18 +3,18 @@ import { MEMBER_ACCOUNT_USES, allProfiles, type AgentProfile } from "../../../co
 import { ACCOUNT_USE_LABEL } from "../../identity/member-assist.ts";
 import { findThread, type ThreadMessage } from "../session/threads.ts";
 import { backendAvailable } from "../backends/availability.ts";
-import { MY_AI_ACCOUNTS, accountEntryFor, accountPolicy, claimAiLoginReminder, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type AccountEntry, type AccountPlan, type MemberAccountUse } from "./accounts.ts";
+import { MY_AI_ACCOUNTS, accountEntryFor, accountPolicy, claimAiLoginReminder, loginReminderOn, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type AccountEntry, type AccountPlan, type MemberAccountUse } from "./accounts.ts";
 import { aiLoginWait, backendLoginReady, waitForBackendLogin } from "../credentials/credential-wait.ts";
-import { ResumeAfterAiLogin, addRunEvent, setRunOutput } from "../run/runs.ts";
+import { ResumeAfterAiLogin, addRunEvent, setRunOutput, someoneWaitsOn } from "../run/runs.ts";
 import { canStartLogin, startCredentialLogin } from "../credentials/credentials.ts";
 import { credentialKindsForBackend } from "../credentials/credential-registry.ts";
 import { loginMethodsFor } from "./agent-logins.ts";
 import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../../../adapters/channels/lark/identity/lark-ai-login.ts";
-import { disabledReason, downReason, excluded, hasRoom, limitOf, sourceOf } from "../backends/capacity.ts";
+import { disabledReason, downReason, excluded, excludedReason, hasRoom, limitOf, sourceOf } from "../backends/capacity.ts";
 import { notify } from "../../asks/notify.ts";
 import { homeOf } from "../host/home.ts";
 import { policyReason, type PolicyScope } from "../prompt/ai-policy.ts";
-import { quotaAvoid } from "./quota.ts";
+import { quotaAvoid, spentUnderLoad } from "./quota.ts";
 
 type MemberRunOrder = { profile: AgentProfile; use: MemberAccountUse }[];
 
@@ -30,8 +30,13 @@ export function memberRunOrder(app: App, scope?: PolicyScope, accepts: (p: Agent
   });
 }
 
+function unavailableReason(app: App, p: AgentProfile) {
+  const reason = excludedReason(app, p) ?? (!hasRoom(app, p) ? "并发已满" : downReason(app, p) ? "近期出错或排队，暂时避开" : null);
+  return reason ?? (spentUnderLoad(app, p) ? null : quotaAvoid(app, p));
+}
+
 function available(app: App, p: AgentProfile, userId: string) {
-  return backendAvailable(p, app.home, app, userId) && !excluded(app, p) && hasRoom(app, p) && !downReason(app, p) && !quotaAvoid(app, p);
+  return backendAvailable(p, app.home, app, userId) && !unavailableReason(app, p);
 }
 
 /**
@@ -59,13 +64,16 @@ function ofUse(app: App, p: AgentProfile, use: MemberAccountUse) {
  */
 function firstOfUse(app: App, userId: string, use: MemberAccountUse, list: AgentProfile[], busyOk = false): { profile: AgentProfile; reason?: string } | { reason: string } {
   let why = "";
+  let reserve: AgentProfile | undefined;
   for (const p of list) {
     if (!ofUse(app, p, use) || !backendAvailable(p, app.home, app, userId)) continue;
     const plan = memberAccountPlan(app, userId, p, false, false, use);
     if (plan.kind !== "ready") { why ||= plan.reason; continue; }
     if (busyOk ? excluded(app, plan.profile) : !available(app, plan.profile, userId)) { why ||= `${p.name ?? p.id} 现在没有可用的额度或空位`; continue; }
+    if (!busyOk && spentUnderLoad(app, plan.profile)) { reserve ??= plan.profile; continue; }
     return { profile: plan.profile, reason: plan.reason };
   }
+  if (reserve) return { profile: reserve, reason: selectedMemberAccount(reserve)?.reason };
   return { reason: why || (use === "shared" ? "没有不按人登录的后端可用" : "没有能用的后端") };
 }
 
@@ -92,10 +100,14 @@ export function routinePlan<P extends AgentProfile>(app: App, userId: string, p:
 }
 
 export function memberOrderCandidates(app: App, userId: string, order: MemberRunOrder) {
-  return order.flatMap(item => {
+  const reserve: AgentProfile[] = [];
+  const ready = order.flatMap(item => {
     const plan = memberAccountPlan(app, userId, item.profile, false, false, item.use);
-    return plan.kind === "ready" && available(app, plan.profile, userId) ? [plan.profile] : [];
+    if (plan.kind !== "ready" || !available(app, plan.profile, userId)) return [];
+    if (spentUnderLoad(app, plan.profile)) { reserve.push(plan.profile); return []; }
+    return [plan.profile];
   });
+  return [...ready, ...reserve];
 }
 
 function beginBackendLogin(app: App, userId: string, entry: AccountEntry, where: Parameters<typeof sendAiLoginCard>[1]) {
@@ -111,15 +123,15 @@ function beginBackendLogin(app: App, userId: string, entry: AccountEntry, where:
   };
 }
 
-/** No run is registered as waiting: authorization only affects later turns. */
+/** No run is registered as waiting: authorization only affects later turns. False: nothing was sent now. */
 function inviteMeanwhile(app: App, userId: string, entry: AccountEntry,
   where: Parameters<typeof sendAiLoginCard>[1], runId: string | null) {
-  if (!claimAiLoginReminder(app, userId, entry.id)) return;
+  if (!loginReminderOn(app, entry.id) || !someoneWaitsOn(app, runId) || !claimAiLoginReminder(app, userId, entry.id)) return false;
   const remind = () => notify(app, { userId, title: "请登录 " + entry.name,
     body: "请在 " + MY_AI_ACCOUNTS + " 登录 " + entry.name + "。这次先尝试其他可用 AI，授权完成后下次就能用你自己的账号。",
     link: "#/account", ...(runId ? { runId } : {}) });
   const { canSendCard, start } = beginBackendLogin(app, userId, entry, where);
-  if (!canSendCard) { remind(); return; }
+  if (!canSendCard) { remind(); return true; }
   // Starting a login may take up to a minute to return a link. The run continues during that time.
   void (async () => {
     const reply = await start();
@@ -128,13 +140,14 @@ function inviteMeanwhile(app: App, userId: string, entry: AccountEntry,
         "请用自己的账号授权。这次先尝试其他可用 AI，授权后下次就能用你自己的。", reply, true);
     }
   })().catch(() => { remind(); });
+  return true;
 }
 
 /**
  * Background work on a member's own material and items: 整理 of their personal space, an item's wrap-up
- * and its deadline check. Nobody waits for it, so it never stops to wait for a login and never asks
- * the member to log in; it runs on their own login when they have one that can take it, else on the
- * owner's (or a shared backend) under the usual quota checks (quietMemberAccount).
+ * and its deadline check. It runs on their own login when they have one that can take it, else on the
+ * owner's (or a shared backend) under the usual quota checks (quietMemberAccount). This list only picks
+ * the account: whether any run may ask the member to log in is runs.ts `someoneWaits`, for every kind.
  */
 export const QUIET_MEMBER_KINDS = new Set(["ingest", "item-settle", "item-deadline-check"]);
 
@@ -156,6 +169,8 @@ type Options = {
   alternatives?: AgentProfile[];
   revising?: boolean;
   order?: MemberRunOrder;
+  /** For a named AI, consult the member order only if its account cannot be used. */
+  fallbackOrder?: MemberRunOrder;
   accountUse?: MemberAccountUse;
 };
 
@@ -176,6 +191,9 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   const senderId = typeof anchor?.meta.larkSenderId === "string" ? anchor.meta.larkSenderId : undefined;
   const where = { userId, thread, replyTo, inThread, senderId };
   const event = (text: string, details: object) => { if (runId) addRunEvent(app, runId, "status", { text, ...details }); };
+  // Asking him to log in now (a card to wait on, a notice): only while he waits on this run, or its caller waits
+  // for the login (the supervisor), and only for a backend whose reminders the owner left on.
+  const mayAsk = (entry: AccountEntry) => loginReminderOn(app, entry.id) && (!!o.waitForLogin || someoneWaitsOn(app, runId));
   if (waiting && !waiting.ready && !loggedIn(app, userId, waiting.backend)) {
     if (Date.parse(waiting.deadline) > Date.now()) throw new ResumeAfterAiLogin(Date.parse(waiting.deadline));
     const text = waiting.name + (o.waitForLogin ? " 登录等待已超时。在工作话题发一条补充即可重新跟进。" : " 登录等待已超时。这次运行已停止，重发请求可以重新登录。");
@@ -187,22 +205,30 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   }
   if (o.order && !waiting) {
     const skipped: string[] = [];
+    let reserve: AgentProfile | undefined;
     for (const item of o.order) {
       const p = item.profile;
       if (!backendAvailable(p, app.home, app, userId)) { skipped.push(p.id + " 后端不可用"); continue; }
       const plan = memberAccountPlan(app, userId, p, false, false, item.use);
       if (plan.kind === "login") {
         if (disabledReason(app, p) || limitOf(app, p) <= 0) { skipped.push(p.id + " 已停用"); continue; }
-        if (app.config.agents.members.login === "wait")
+        if (app.config.agents.members.login === "wait" && mayAsk(plan.entry))
           return selectMemberRunAccount(app, p, { ...o, order: undefined, accountUse: item.use, waitForLogin: true });
-        if (!o.revising) inviteMeanwhile(app, userId, plan.entry, where, runId);
-        skipped.push(plan.reason + "，已发起授权提醒");
+        const invited = !o.revising && inviteMeanwhile(app, userId, plan.entry, where, runId);
+        skipped.push(plan.reason + (invited ? "，已发起授权提醒" : ""));
         continue;
       }
       if (plan.kind === "blocked") { skipped.push(p.id + "：" + plan.reason); continue; }
-      if (!available(app, plan.profile, userId)) { skipped.push(p.id + " 当前无可用额度或空位"); continue; }
+      const unavailable = unavailableReason(app, plan.profile);
+      if (unavailable) { skipped.push([p.id, p.model].filter(Boolean).join(" · ") + "：" + unavailable); continue; }
+      const pressure = spentUnderLoad(app, plan.profile);
+      if (pressure) { reserve ??= plan.profile; skipped.push(pressure); continue; }
       event([...skipped, plan.reason].filter(Boolean).join("；"), { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
       return plan.profile;
+    }
+    if (reserve) {
+      event([...skipped, "没有更合适的候选，尝试 " + reserve.model].join("；"), { account: { ...selectedMemberAccount(reserve), profile: reserve.id } });
+      return reserve;
     }
     // The order is used up: the owner's other AIs (the same failover list an owner's turn would try),
     // on the member's own login where he has one, else borrowing the owner's under the usual quota checks.
@@ -234,7 +260,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   if (waiting) throw new Error("成员登录已不可用，请重发请求");
   const meanwhile = app.config.agents.members.login === "meanwhile";
   if (plan.kind === "login" && meanwhile && !o.revising) inviteMeanwhile(app, userId, plan.entry, where, runId);
-  if (plan.kind === "login" && !meanwhile && runId && !o.revising) {
+  if (plan.kind === "login" && !meanwhile && runId && !o.revising && mayAsk(plan.entry)) {
     const entry = plan.entry;
     const { canSendCard, start, timeout } = beginBackendLogin(app, userId, entry, where);
     if (canSendCard || o.waitForLogin) {
@@ -261,6 +287,12 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
       throw new ResumeAfterAiLogin(deadline);
     }
   }
+  if (o.fallbackOrder) {
+    const next = memberOrderCandidates(app, userId, o.fallbackOrder)[0];
+    if (!next) throw new Error(plan.reason + "，成员 AI 顺序中也没有可用后端");
+    event(raw.id + "：" + plan.reason + "，按成员 AI 顺序改用 " + next.id, { account: { ...selectedMemberAccount(next), profile: next.id } });
+    return next;
+  }
   if ((!o.pinned || meanwhile && plan.kind === "login") && (plan.kind === "login" || plan.reason.startsWith("本人额度紧张") || app.config.agents.accountIsolation === "require" || accountPolicy(app, sourceOf(raw)) === "own-or-other")) {
     for (const fallback of o.alternatives ?? []) {
       if (!backendAvailable(fallback, app.home, app, userId)) continue;
@@ -271,7 +303,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
       }
     }
   }
-  if (plan.kind === "login" && !meanwhile && !thread) notify(app, { userId, title: "请登录 " + plan.entry.name, body: plan.reason, link: "#/account" });
+  if (plan.kind === "login" && !meanwhile && !thread && mayAsk(plan.entry)) notify(app, { userId, title: "请登录 " + plan.entry.name, body: plan.reason, link: "#/account" });
   throw new Error(plan.reason);
 }
 
@@ -282,10 +314,15 @@ function quietMemberAccount(app: App, raw: AgentProfile, o: Options): AgentProfi
   const list = [...(o.order ?? []).map(i => ({ p: i.profile, use: i.use as MemberAccountUse | undefined })), ...[raw, ...(o.alternatives ?? [])].map(p => ({ p, use: undefined }))]
     .filter(({ p }) => { const k = p.id + "|" + (p.model ?? ""); if (seen.has(k) || !backendAvailable(p, app.home, app, userId)) return false; seen.add(k); return true; });
   const say = (text: string, p: AgentProfile) => { if (runId) addRunEvent(app, runId, "status", { text, account: { ...selectedMemberAccount(p), profile: p.id } }); };
+  let reserve: AgentProfile | undefined;
   for (const { p } of list) {
     const plan = memberAccountPlan(app, userId, p, true, false);
-    if (plan.kind === "ready" && available(app, plan.profile, userId)) { say(`后台运行先用成员自己的账号：${plan.reason}`, plan.profile); return plan.profile; }
+    if (plan.kind !== "ready" || !available(app, plan.profile, userId)) continue;
+    if (spentUnderLoad(app, plan.profile)) { reserve ??= plan.profile; continue; }
+    say(`后台运行先用成员自己的账号：${plan.reason}`, plan.profile);
+    return plan.profile;
   }
+  if (reserve) { say("后台运行先尝试成员自己的 " + reserve.model, reserve); return reserve; }
   const skipped: string[] = [];
   for (const { p, use } of list) {
     const plan = memberAccountPlan(app, userId, p, false, false, use === "own" ? undefined : use);

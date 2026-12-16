@@ -13,10 +13,11 @@ import { askModel } from "../../kernel/agent/backends/oneshot.ts";
 import { canReadProfileDetails, profileDetail, profileReader, type ProfileReader } from "./profiles.ts";
 import { quietReason } from "../../loops/chat/quiet.ts";
 import { loadRole, runRole } from "../../kernel/agent/run/runner.ts";
-import { createRun, registerHandler, runsInLane, runUser } from "../../kernel/agent/run/runs.ts";
+import { createRun, runsInLane, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { listAgentSpecs, readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { runFeedbackHandlers } from "../../kernel/channels/points.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { replayCoachText } from "../../loops/improve/replay.ts";
 import { casesText, playbookOf, type CaseLite } from "../../loops/intake/listen-cases.ts";
 import { contextOfConversation, DEFAULT_CONTEXT_ID, getContext } from "../../loops/intake/listen.ts";
@@ -214,7 +215,7 @@ function privateProfileUser(app: App, runId: string) {
   return userId;
 }
 
-registerHandler("profile-review", async (ctx) => {
+export async function runProfileReview(ctx: RunContext) {
   const userId = privateProfileUser(ctx.app, ctx.run.id);
   if (!canReadRun(ctx.app, userId, ctx.run.id)) throw new HttpError(403, "档案复盘的读取权限已变化，请重新发起");
   const { target } = ctx.run.input as { target: string };
@@ -237,7 +238,7 @@ registerHandler("profile-review", async (ctx) => {
   // With 今天 on, the proposals wait for the morning card (items/today.ts profilePart).
   if (after > before && !todayOn(ctx.app)) notify(ctx.app, { userId, runId: ctx.run.id, title: `${target} 有 ${after - before} 条改进建议待确认`, body: truncate(summary, 600), link: `#/agents?tab=agents&name=${target}`, urgency: "later" });
   return { quiet: !!reason, summary };
-});
+}
 
 /** Queue a review of one profile (the page's button, or the nightly pass). */
 export function scheduleProfileReview(app: App, target: string) {
@@ -253,6 +254,7 @@ export function scheduleProfileReview(app: App, target: string) {
  * or a failure among them) get one; at most three a night.
  */
 export function nightlyProfileReviews(app: App) {
+  if (!moduleEnabled("profiles")) return 0;
   const names = [...listAgentSpecs(app).map((s) => s.name), ...listRoleStates(app).map((r) => r.name).filter((n) => ROLE_RUNS[n])];
   const reader = profileReader(app);
   const feedback = runFeedbackHandlers();
@@ -271,6 +273,7 @@ export function nightlyProfileReviews(app: App) {
 }
 
 export function scheduleRoleMerge(app: App, role: string) {
+  if (!moduleEnabled("profiles")) throw new HttpError(409, "档案复盘已关闭，有冲突的合并要打开后再做");
   const { userId } = hostAccount(app);
   return createRun(app, { kind: "role-merge", userId, spaceId: personalSpaceId(userId), title: `合并内置角色 ${role} 的源码更新`, lane: `role-merge:${role}`, input: { role } });
 }
@@ -280,7 +283,7 @@ export function scheduleRoleMerge(app: App, role: string) {
  * the model reads the owner's copy, the source it was copied from and the new source, and
  * writes the merged file. Checked like any role edit before it is saved.
  */
-registerHandler("role-merge", async (ctx) => {
+export async function runRoleMerge(ctx: RunContext) {
   const userId = privateProfileUser(ctx.app, ctx.run.id);
   const { role } = ctx.run.input as { role: string };
   const first = mergeRole(ctx.app, role);
@@ -311,4 +314,4 @@ registerHandler("role-merge", async (ctx) => {
   resolveRoleMerge(ctx.app, role, `${text}\n`, "agent");
   notify(ctx.app, { userId, runId: ctx.run.id, title: `内置角色 ${role} 已合并源码更新`, body: `有 ${first.conflicts} 处冲突由模型合并，请在 Agent 页核对（知识库 Git 里有合并前的版本）。`, link: `#/agents?tab=agents&name=${role}`, urgency: "later" });
   return { summary: `${first.conflicts} 处冲突已由模型合并`, merged: true };
-});
+}

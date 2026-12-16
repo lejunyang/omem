@@ -4,7 +4,7 @@ import { Cron } from "croner";
 import { all, one, run, withinTx } from "../../../core/db.ts";
 import { allProfiles, builtinProfiles, type AgentProfile } from "../../../core/config.ts";
 import { backendAvailable } from "./availability.ts";
-import { loadAvoid, loadOf, loadSettings, quotaAvoid, quotaOf, quotaPressure } from "../accounts/quota.ts";
+import { excessiveLoad, loadAvoid, loadOf, quotaAvoid, quotaOf, quotaPressure } from "../accounts/quota.ts";
 import { NetworkUnavailableError, networkReason } from "../egress/network-policy.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { probeFor } from "../../../loops/improve/probe.ts";
@@ -66,7 +66,9 @@ export function queuePolicyOf(app: App, p: AgentProfile) {
 
 const QUEUE_KEY = "agent_queue_abandoned";
 const QUEUE_DAILY_MESSAGE = "今天排队太多，明天 0 点再用";
-type QueueCount = { source: string; model: string; day: string; abandonedToday: number };
+type QueueTiming = { completed: number; waitMs: number; abandonedMs: number; samples: number; positions: number; measuredMs: number };
+type QueueCount = { source: string; model: string; day: string; abandonedToday: number; timing?: QueueTiming };
+type QueueSample = { started: number; first?: { position: number; at: number } };
 function queueCounts(app: App): Record<string, QueueCount> {
   try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", QUEUE_KEY)?.value ?? "{}"); } catch { return {}; }
 }
@@ -75,16 +77,33 @@ function saveQueueCounts(app: App, counts: Record<string, QueueCount>) {
 }
 const localDay = (app: App, now: number) => new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
-/** Called once when a prompt's provider queue budget or position threshold is exceeded. */
-export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) {
+/** One record on leaving the queue. A timeout is not evidence of how long a successful wait takes. */
+function recordQueue(app: App, p: AgentProfile, sample: QueueSample | undefined, abandoned: boolean, now = Date.now()) {
   const day = localDay(app, now);
   const quotas = quotaState(app);
   const counts = Object.fromEntries(Object.entries(queueCounts(app)).filter(([k, c]) => c.day === day || Date.parse(quotas[k]?.until) > now));
-  const key = accountScope(p) + keyOf(p);
-  const entry = counts[key]?.day === day ? counts[key] : { source: sourceOf(p), model: p.model ?? "", day, abandonedToday: 0 };
-  entry.abandonedToday++;
+  const key = slotKeyOf(p);
+  const entry: QueueCount = counts[key]?.day === day ? counts[key] : { source: sourceOf(p), model: p.model ?? "", day, abandonedToday: 0 };
+  if (abandoned) entry.abandonedToday++;
+  if (sample) {
+    const t = entry.timing ??= { completed: 0, waitMs: 0, abandonedMs: 0, samples: 0, positions: 0, measuredMs: 0 };
+    const elapsed = Math.max(0, Math.min(now - sample.started, msSinceMidnight(app.config.timezone, now)));
+    if (abandoned) t.abandonedMs += elapsed;
+    else {
+      t.completed++;
+      t.waitMs += elapsed;
+      // The first numbered update may arrive well after the initial "queued" event.
+      const first = sample.first;
+      if (first && now - first.at >= 1000 && localDay(app, first.at) === day) {
+        t.samples++;
+        t.positions += first.position;
+        t.measuredMs += now - first.at;
+      }
+    }
+  }
   counts[key] = entry;
   saveQueueCounts(app, counts);
+  if (!abandoned) return;
   const threshold = queueRulesOf(app, p).dailyAfter;
   if (threshold !== undefined && entry.abandonedToday >= threshold) {
     const midnight = new Cron("0 0 * * *", { paused: true, timezone: app.config.timezone }).nextRun(new Date(now))!;
@@ -97,6 +116,37 @@ export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) 
   }
 }
 
+export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) {
+  recordQueue(app, p, undefined, true, now);
+}
+
+/** Only estimate after a real queue event. A slow history alone never disqualifies a model. */
+export function trackQueue(app: App, p: AgentProfile, started: number) {
+  const sample: QueueSample = { started };
+  const old = queueCounts(app)[slotKeyOf(p)];
+  const timing = old?.day === localDay(app, started) ? old.timing : undefined;
+  return {
+    finish: (abandoned: boolean) => recordQueue(app, p, sample, abandoned),
+    update(position: number, budgetMs?: number, now = Date.now()) {
+      if (!(position > 0)) return;
+      const first = sample.first ??= { position, at: now };
+      const observed = now - first.at;
+      const live = observed >= 1000 ? Math.max(0, first.position - position) / observed : 0;
+      const past = timing && timing.samples >= 2 && old.day === localDay(app, now) ? timing.positions / timing.measuredMs : 0;
+      // Give a short queue time to clear. Prefer the faster estimate, and allow a safety margin.
+      const speed = Math.max(live, past);
+      if (!speed) return;
+      const eta = position / speed;
+      const remaining = (budgetMs ?? 0) - (now - started);
+      const tooSlow = !!past && observed >= 15_000 && remaining > 0 && eta > 1.25 * remaining;
+      const text = `预计还需 ${Math.ceil(eta / 1000)} 秒` +
+        (past ? `，今天平均每分钟前进 ${Math.round(past * 60_000)} 位` : "") +
+        (observed >= 1000 ? `，本次每分钟前进 ${Math.round(live * 60_000)} 位` : "");
+      return { text, tooSlow };
+    },
+  };
+}
+
 /** Counters for this account only; other members' accounts never appear in settings or tools. */
 export function queueReport(app: App, p?: AgentProfile, now = Date.now()) {
   const day = localDay(app, now), scope = p ? accountScope(p) : "";
@@ -107,7 +157,12 @@ export function queueReport(app: App, p?: AgentProfile, now = Date.now()) {
     return (c.day === day || active) && own && (!p || (c.source === sourceOf(p) && (!p.model || c.model === p.model)));
   }).map(([key, c]) => {
     const q = quotas[key];
-    return { ...c, day, abandonedToday: c.day === day ? c.abandonedToday : 0, ...(q?.reason === "queue" && Date.parse(q.until) > now ? { until: q.until, message: q.message } : {}) };
+    const { timing, ...count } = c;
+    const stats = timing && c.day === day ? {
+      completedToday: timing.completed, waitedMs: timing.waitMs, abandonedMs: timing.abandonedMs,
+      ...(timing.measuredMs ? { positionsPerMinute: Math.round(timing.positions * 60_000 / timing.measuredMs), speedSamples: timing.samples } : {}),
+    } : {};
+    return { ...count, ...stats, day, abandonedToday: c.day === day ? c.abandonedToday : 0, ...(q?.reason === "queue" && Date.parse(q.until) > now ? { until: q.until, message: q.message } : {}) };
   });
 }
 
@@ -177,7 +232,7 @@ export function disabledReason(app: App, p: AgentProfile, now = Date.now()): str
   return `本人停用了 ${sourceOf(p)}${until}${e.note ? `（${e.note}）` : ""}`;
 }
 
-export const excluded = (app: App, p: AgentProfile) => !!disabledReason(app, p) || !!networkReason(app, p) || limitOf(app, p) <= 0 || outOfQuotaUntil(app, p) !== null || !!dailyCapReached(app, p);
+export const excluded = (app: App, p: AgentProfile) => !!disabledReason(app, p) || !!networkReason(app, p) || limitOf(app, p) <= 0 || outOfQuotaUntil(app, p) !== null || !!dailyCapReached(app, p) || !!excessiveLoad(app, p);
 
 /** Why the option is left out of automatic choices, in words, or null. */
 export function excludedReason(app: App, p: AgentProfile): string | null {
@@ -189,7 +244,7 @@ export function excludedReason(app: App, p: AgentProfile): string | null {
   const network = networkReason(app, p);
   if (network) return network;
   if (limitOf(app, p) <= 0) return "并行上限设成了 0";
-  return dailyCapReached(app, p);
+  return dailyCapReached(app, p) ?? excessiveLoad(app, p);
 }
 
 /**
@@ -295,7 +350,7 @@ export function downReason(app: App, p: AgentProfile, now = Date.now()): string 
     const e = m?.queue.get(key);
     const load = e && loadOf(app, q, now);
     if (e && load?.loadPercent !== undefined && Date.parse(load.readAt) > e.at) {
-      if (load.loadPercent < loadSettings(app, q).avoidAbove) m!.queue.delete(key);
+      if (!loadAvoid(app, q, now)) m!.queue.delete(key);
       else e.until = Math.max(e.until, Date.parse(load.readAt) + DOWN_MS);
     }
   }
@@ -331,8 +386,10 @@ function quotaState(app: App): Record<string, { until: string; message: string; 
 export function outOfQuotaUntil(app: App, p: AgentProfile, at = new Date()): string | null {
   return outOfQuotaEntry(app, p, at)?.until ?? null;
 }
-/** Daily queue avoidance is binding even when no other candidate is available. */
+/** A daily queue hold or excessive load is binding even with no other candidate. */
 export function queueUnavailableReason(app: App, p: AgentProfile): string | null {
+  const overload = excessiveLoad(app, p);
+  if (overload) return overload;
   const e = quotaState(app)[accountScope(p) + keyOf(p)];
   if (!e || e.reason !== "queue" || Date.parse(e.until) <= Date.now()) return null;
   const until = new Date(e.until).toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });

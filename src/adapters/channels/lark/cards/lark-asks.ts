@@ -17,6 +17,7 @@ import { getTask } from "../../../../loops/coding/tasks/code-tasks.ts";
 import type { ChatAddress } from "../../../../kernel/channels/contract.ts";
 import { askRenderers, type AskRenderOptions } from "./renderers/index.ts";
 import { larkUiLink } from "../ui-link.ts";
+import { sourceBlocks, type GroupAccess } from "./ask-source.ts";
 
 /**
  * Asks in Feishu: a card in the conversation's chat or topic (or the person's private chat with
@@ -134,7 +135,7 @@ function header(ask: Ask, title?: string): Pick<CardSpec, "title" | "subtitle" |
  * `mention`: the person who has to answer, in the posting bot's ids; @-ed at the top of a card posted
  * in a group (only while it waits for them). `images`: the uploaded images of its view (`cardImages`).
  */
-export function askCard(app: App, ask: Ask, opts: AskRenderOptions = {}): Record<string, unknown> {
+export function askCard(app: App, ask: Ask, opts: AskRenderOptions & { groupAccess?: GroupAccess } = {}): Record<string, unknown> {
   const handlerRenderer = ask.handler ? askRenderers.get(ask.handler) : undefined;
   const purpose = handlerRenderer ? null : one<{ purpose: string | null }>(app.db, "select json_extract(context, '$.purpose') purpose from asks where id = ?", ask.id)?.purpose;
   const renderer = handlerRenderer ?? (purpose ? askRenderers.get(purpose) : undefined);
@@ -144,7 +145,10 @@ export function askCard(app: App, ask: Ask, opts: AskRenderOptions = {}): Record
   // The asking turn's answer, when it only said again what the card says (foldIntoAsk): kept, folded.
   if (opts.note) blocks.push({ fold: { title: "这一轮的说明", markdown: resolveCitationsSync(app, truncate(opts.note, 6000)) } });
   // Lending the owner's account is the host's question (credential-confirm.ts): the answer is not handed to the asker.
-  if (ask.askedBy && ask.handler !== "credential-owner-write") blocks.unshift({ note: `${cardText(nameForOthers(app, ask.askedBy))} 的助手替 ta 问你，回答会交给 ta。` });
+  // Asked for someone else: who, and the way into the group and the conversation it came from (ask-source.ts).
+  const from = sourceBlocks(app, ask, opts.groupAccess);
+  if (from) blocks.unshift(...from);
+  else if (ask.askedBy && ask.handler !== "credential-owner-write") blocks.unshift({ note: `${cardText(nameForOthers(app, ask.askedBy))} 的助手替 ta 问你，回答会交给 ta。` });
   // What the agent showed with the question comes first, as text (docs/v2/kernel/interactive-ui.md).
   if (ask.ui?.view?.length) {
     // An interactive page is used on the web: the card only links to the question's page.
@@ -244,8 +248,9 @@ function answeredCard(app: App, ask: Ask): Record<string, unknown> {
     return buildCard({ ...titled(title, { text: ask.approved ? "已批准" : "已拒绝", tone: ask.approved ? "success" : "danger" }), ...(head ? {} : { color: decidedColor(d, !!ask.approved) }), blocks: [...question, ...decidedBlocks(d)] });
   }
   if (immediate) return buildCard({ ...grey, ...titled("已处理", { text: "已处理", tone: "neutral" }), blocks: [...question, ...decidedBlocks({ ...when, verdict: ask.result ?? "已处理" })] });
-  const blocks: CardBlock[] = [...question, ...decidedBlocks({ ...when, verdict: ask.value ? "已填写" : `已选：${ask.answer ?? ""}`, result: ask.result ? resolveCitationsSync(app, ask.result) : null, plain: true })];
-  if (ask.value && ask.answer) blocks.splice(question.length + 1, 0, { markdown: cardText(truncate(ask.answer, 3000)) });
+  const from = sourceBlocks(app, ask) ?? [];
+  const blocks: CardBlock[] = [...from, ...question, ...decidedBlocks({ ...when, verdict: ask.value ? "已填写" : `已选：${ask.answer ?? ""}`, result: ask.result ? resolveCitationsSync(app, ask.result) : null, plain: true })];
+  if (ask.value && ask.answer) blocks.splice(question.length + from.length + 1, 0, { markdown: cardText(truncate(ask.answer, 3000)) });
   return buildCard({ ...grey, ...titled(ask.kind === "question" ? "已回答" : TITLE[ask.kind], { text: ask.value ? "已填写" : "已回答", tone: "neutral" }), blocks });
 }
 
@@ -392,12 +397,28 @@ export async function postNotificationAsk(app: App, askId: string, target: Targe
   return postAsk(app, ask, { target, chatId: target.chatId ?? null, bot: "main" }, undefined, title);
 }
 
+/** Posted and revised questions look up the recipient in the group before choosing the action. */
+async function pendingCard(app: App, ask: Ask, id: string, opts: AskRenderOptions = {}) {
+  if (!ask.askedBy || ask.handler || ask.kind !== "question") return bindCard(askCard(app, ask, opts), id);
+  const { askGroupAccess } = await import("../identity/lark-ask-join.ts");
+  const groupAccess = await askGroupAccess(app, ask);
+  return bindCard(askCard(app, getAsk(app, ask.id), { ...opts, groupAccess }), id);
+}
+
+export async function handleAskJoin(app: App, interactionId: string, askId: string, by: string | null | undefined) {
+  const { joinAskChat } = await import("../identity/lark-ask-join.ts");
+  const { content, access } = await joinAskChat(app, askId, by);
+  const ask = getAsk(app, askId);
+  const images = ask.ui?.view?.length ? await cardImages(ask.ui.view, getInteraction(app, interactionId)?.bot, app) : undefined;
+  return { content, card: bindCard(askCard(app, getAsk(app, askId), { groupAccess: access, images }), interactionId) };
+}
+
 async function postAsk(app: App, ask: Ask, to: NonNullable<ReturnType<typeof targetFor>>, ephemeralTo?: string, title?: string) {
   const who = ephemeralTo ?? answererId(app, ask, to.bot);
   const id = recordInteraction(app, { messageId: null, chatId: to.chatId, conversationId: ask.conversationId, runId: ask.runId, purpose: "ask", allowed: who ? [who] : [], payload: { askId: ask.id, ...(ephemeralTo ? { ephemeral: true } : {}) }, bot: to.bot });
   const images = ask.ui?.view?.length ? await cardImages(ask.ui.view, to.bot, app) : undefined;
-  const card = bindCard(askCard(app, ask, { mention: ephemeralTo || title ? null : groupMention(app, to.chatId, who), title, images }), id);
   try {
+    const card = await pendingCard(app, ask, id, { mention: ephemeralTo || title ? null : groupMention(app, to.chatId, who), title, images });
     const sent = ephemeralTo ? await sendEphemeral(to.chatId!, ephemeralTo, card, to.bot) : await sendLark(to.target, { card });
     bindInteraction(app, id, sent.messageId);
     markAskSent(app, ask.id);
@@ -462,7 +483,7 @@ export function larkAskParts(app: App, ownerOpenId: () => string | undefined) {
     },
     async revised(app, ask) {
       const row = one<{ id: string; message_id: string | null }>(app.db, "select id, message_id from card_interactions where purpose = 'ask' and status = 'open' and json_extract(payload, '$.askId') = ? and json_extract(payload,'$.ephemeral') is null and message_id is not null order by created_at desc limit 1", ask.id);
-      if (row?.message_id) await updateLarkCard(row.message_id, bindCard(askCard(app, ask), row.id), getInteraction(app, row.id)?.bot).catch(() => {});
+      if (row?.message_id) await updateLarkCard(row.message_id, await pendingCard(app, ask, row.id), getInteraction(app, row.id)?.bot).catch(() => {});
     },
     async closed(app, ask) {
       if (ask.handler === "credential-confirm") {

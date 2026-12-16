@@ -13,7 +13,10 @@ import { skillBlock } from "../../../src/context/skills/skill-suggest.ts";
 import { contextDeclarations as agents } from "../../../src/kernel/agent/prompt/context.ts";
 import { roleOverlay } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { findSkill, readAgentSpec, saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
-import { runKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
+import { runKinds as coreRunKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
+import { moduleList } from "../../../src/app/module-list.ts";
+// Core run kinds and the modules own (a kind named after its module is only in the manifest runKinds).
+const runKinds = [...new Set([...coreRunKinds, ...moduleList.flatMap(m => [...(m.adopts?.runKinds ?? []), ...Object.keys(m.runKinds ?? {})])])];
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import {

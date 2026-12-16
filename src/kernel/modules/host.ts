@@ -10,6 +10,7 @@ import { syncModuleTools } from "../tools/registry.ts";
 import { extensions } from "./extension-points.ts";
 import type { ModuleManifest } from "./manifest.ts";
 import { moduleEnabled, setDisabledModules } from "./switch.ts";
+import { settleContextState } from "./context-state.ts";
 
 const ID = /^[a-z][a-z0-9]{1,23}$/;
 
@@ -77,11 +78,14 @@ export const moduleSwitch = (): ModuleSwitch => last;
 /**
  * Called when a data directory is opened: read `modules.disabled`, work out what is off (a module's
  * dependants with it) and bring every process-wide table in step. The process keeps the result;
- * changing the setting takes a restart of the service.
+ * changing the setting takes a restart of the service. The context kinds that are on (context-state.ts,
+ * `context.disabled` and the kinds of the modules turned off) are settled before the tables sync, so they
+ * all read the same snapshot.
  */
-export function syncModules(config: { modules?: { disabled?: readonly string[] } }, list: readonly ModuleManifest[] = modules()): ModuleSwitch {
+export function syncModules(config: { modules?: { disabled?: readonly string[] }; context?: { disabled?: readonly string[] } }, list: readonly ModuleManifest[] = modules()): ModuleSwitch {
   const { off, unknown } = resolveDisabled(list, config.modules?.disabled ?? []);
   setDisabledModules(off.keys());
+  settleContextState({ modules: list, off: off.keys(), disabled: config.context?.disabled ?? [] });
   const tools = syncModuleTools();
   const enabled = list.filter((m) => !off.has(m.id));
   runModuleSync(list, enabled);

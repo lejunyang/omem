@@ -20,7 +20,6 @@ import { OWNER, scopeFor } from "../../../core/users.ts";
 import type { AgentSpec } from "../prompt/specs.ts";
 import { ROLE_TOOLS } from "../../../agents/tool-help.ts";
 import { accountPolicy, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, remindOwnAiLogin, selectedMemberAccount, unisolatedReason, withAccount } from "../accounts/accounts.ts";
-import { QUIET_MEMBER_KINDS } from "../accounts/member-run-ai.ts";
 import { addRunEvent } from "./runs.ts";
 export { recordRunAI } from "../accounts/run-account.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
@@ -126,8 +125,7 @@ export function recordIsolation(app: App, runId: string | null, userId: string, 
   const reason = unisolatedReason(app, userId, profile);
   if (!reason) return;
   if (app.config.agents.accountIsolation === "require") throw new Error(`这台机器不能隔离成员的运行：${reason}`);
-  // Background work on their material is not a reason to ask them to log in.
-  if (runId && !QUIET_MEMBER_KINDS.has(one<{ kind: string }>(app.db, "select kind from runs where id = ?", runId)?.kind ?? "")) void remindOwnAiLogin(app, userId, profile).catch(e => console.warn(`[omem] 提醒成员登录自己的 AI 账号失败：${(e as Error).message}`));
+  if (runId) void remindOwnAiLogin(app, userId, profile, runId).catch(e => console.warn(`[omem] 提醒成员登录自己的 AI 账号失败：${(e as Error).message}`));
   if (runId) addRunEvent(app, runId, "status", { text: app.config.agents.ownSandbox.mode === "off" ? `这次运行没有隔离：${reason}` : `这次运行没有成员账号隔离：${reason}`, profile: profile.id });
 }
 

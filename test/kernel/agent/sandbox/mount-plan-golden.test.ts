@@ -69,7 +69,7 @@ const stable = (value: unknown) => JSON.parse(JSON.stringify(value, (_key, v) =>
 
 beforeEach(() => {
   vi.stubEnv("HOME", home); vi.stubEnv("PATH", join(root, "bin")); vi.stubEnv("LANG", "C");
-  vi.stubEnv("SSH_AUTH_SOCK", "");
+  vi.stubEnv("SSH_AUTH_SOCK", ""); vi.stubEnv("XDG_RUNTIME_DIR", "");
   setSandboxSupportForTests({ ok: true, bwrap: "/fixture-bwrap" });
   Object.defineProperty(process, "execPath", { value: fixture.node, configurable: true, writable: true });
 });

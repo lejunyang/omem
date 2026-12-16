@@ -369,7 +369,15 @@ if (localGit && name === "git" && !remoteGit(args)) {
       input.length > 8192 || runInNewContext("new RegExp(pattern).test(input)", { pattern, input }, { timeout: 25 })));
   } catch { /* Ask the host if the local check cannot decide. */ }
 }
-const v = forwarded || local ? { decision: "allow" } : await ask();
+// aad on a display this run started itself (a private Xvfb in a study trial): its socket is in the sandbox's
+// own /tmp, where the person's desktop is not, so it runs here on that display. Asking omem would hand the call
+// to the desktop executor, which drives the person's desktop, not the one the run is looking at.
+function ownDisplay() {
+  const n = /^:(\d+)(?:\.\d+)?$/.exec(process.env.DISPLAY || "")?.[1];
+  try { return !win && !!n && statSync("/tmp/.X11-unix/X" + n).isSocket(); } catch { return false; }
+}
+const privateDisplay = isolated && name === "aad" && ownDisplay();
+const v = forwarded || local || privateDisplay ? { decision: "allow" } : await ask();
 if (v.decision !== "allow") fail(v.message || "omem 的命令规则不允许执行 " + name + "。");
 if (v.notice) process.stderr.write("[omem] " + v.notice + "\n");
 const tape = v.tape ? taper() : null;
@@ -466,7 +474,7 @@ if (v.permit) {
   finally { process.stdin.unpipe(req); process.stdin.pause(); req.destroy(); }
   process.exitCode = await finishOutcome(code, tail);
 } else {
-const file = isolated ? (name === "git" && !remoteGit(args) ? "/tmp/.omem-programs/git" : null) : realCommand();
+const file = isolated ? (name === "git" && !remoteGit(args) ? "/tmp/.omem-programs/git" : privateDisplay ? "/tmp/.omem-programs/aad" : null) : realCommand();
 if (!file) await failSeen(127, "omem 放行了 " + name + "，但 PATH 里（除拦截目录外）找不到这个命令。");
 let child;
 const env = { ...process.env, OMEM_GATE_DEPTH: String(depth + 1), OMEM_GATE_SPAWN: name + ":" + process.pid,

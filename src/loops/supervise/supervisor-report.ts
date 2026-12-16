@@ -64,7 +64,7 @@ export function supervisorProgressText(app: App, task: LongTask, report: Report,
     section("目标核对", report.goalCheck), section("跟进的判断与依据", report.decisions.map(d => d.what + "：" + d.why)),
     section("纠偏", report.actions), section("要你定", report.askOwner.map(q => q.question + "（倾向：" + q.prefer + "）")),
     section("等你确认的方案", plansForOwner(app, task).map(p => `[${p.title}](${webLink(app, `#/design/${p.id}`)})：确认后才开始编码，跟进不能替你确认`)),
-    section("等你确认推送的交付", deliveriesForOwner(app, task).map(d => `[${d.title}](${webLink(app, `#/code/${d.runId}?tab=change`)})：评审已通过，确认后推到 origin`)),
+    section("等你确认推送的交付", deliveriesForOwner(app, task).map(d => `[${d.title}](${webLink(app, `#/code/${d.runId}?tab=change`)})：评审已通过，确认后推到 origin，没有 origin 的仓库合进本地分支`)),
   ].filter(Boolean).join("\n\n");
 }
 

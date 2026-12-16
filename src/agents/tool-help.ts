@@ -66,7 +66,6 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "read", capability: "sources.view", label: "查找与阅读材料", doc: "sources", tools: ["list_spaces", "search", "scan", "read_source", "source_outline", "list_sources", "find_symbol", "list_conversations", "read_conversation", "peer_search", "peer_read", "who_can", "read_situation_review", "read_findings", "read_profile"] },
   { id: "collect", capability: "sources.edit", label: "收进材料", doc: "sources", tools: ["import_url", "save_note", "write_file", "move_file", "digest_sources", "lark_wiki_crawl"] },
   { id: "curate", capability: "owner", label: "空间与材料治理", doc: "sources", tools: ["create_space", "connect_repository", "relate_spaces", "add_users", "set_source_attention", "annotate_source", "review_notes", "attention_rules", "describe_source", "classify_source", "propose_archive_rule", "record_findings", "revise_source_finding", "update_profile"] },
-  { id: "memory", capability: "memory.write", label: "记忆", doc: "memory", tools: ["recall", "remember", "supersede", "forget", "review_memories", "list_memory_folders", "organize_memories"] },
   { id: "track", capability: "items.edit", label: "事项与需求", doc: "items", tools: ["req_tree", "req_read", "save_requirements", "split_requirements", "list_items", "read_item", "upsert_item", "settle_items", "propose_item_update", "list_item_proposals", "resolve_item_proposal", "submit_line_state", "propose_lines", "meeting_outcomes", "sync_assigned_item"] },
   { id: "lines", capability: "items.edit", label: "共同的线的跟进人", doc: "items", tools: ["line_people"] },
   { id: "notifications", capability: "agents.manage", label: "事项通知排查", doc: "items", tools: ["repair_item_association", "inspect_item_notification", "read_item_repair", "refresh_item_notification", "ignore_notification_rule"] },
@@ -87,7 +86,6 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "code-handin", capability: "code.delegate", label: "编码与评审角色交结果", doc: "code", tools: ["review_task", "code_workspace", "submit_review", "submit_change_points", "rule_review", "plan_tasks", "finish_task", "report_task", "ask_reviewer", "dispatch_tasks", "verify_tasks", "plan_review", "rule_dispute", "submit_brief", "submit_design"] },
   { id: "code-results", capability: "code.delegate", label: "编码的验证结果：截图、报告与测试结果", doc: "code", tools: ["attach_artifact", "report_tests"] },
   { id: "commands", capability: "ask.send", label: "执行命令：终端执行不了时经 omem 运行受保护命令，报告命令为什么失败（登录、权限、沙箱、找不到程序）", doc: "commands", tools: ["run_protected_command", "report_command_trouble"] },
-  { id: "data", capability: "memory.write", label: "数据：指标、采集和报表", doc: "data", tools: ["metric_define", "metric_record", "metric_read"] },
   { id: "media", capability: "owner", label: "图片生成与二维码", doc: "media", tools: ["generate_image", "make_qr"] },
   { id: "plugins", capability: "owner", label: "插件", doc: "plugins", tools: ["plugin_query", "plugin_put"] },
   // Filled by the plugin of the same id when it loads (connect_list, connect_read…): roles name the group

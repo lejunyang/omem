@@ -64,7 +64,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/quality/audit": "owner",
   "GET /api/plugins/pack": "owner",
   "POST /api/plugins/pack": "owner",
-  "PUT /api/roles/:name/tools": "owner", "POST /api/roles/:name/merge": "owner", "POST /api/profiles/:name/review": "owner",
+  "PUT /api/roles/:name/tools": "owner", "POST /api/roles/:name/merge": "owner",
   "GET /api/share/:token": "public",
   "GET /api/shares": "self",
   "DELETE /api/shares/:id": "self",

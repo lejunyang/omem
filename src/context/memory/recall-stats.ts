@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { upkeepRoles } from "../../core/config.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -19,6 +20,7 @@ export type RecallPurpose = "answer" | "upkeep";
 export const recallPurpose = (who?: string | null): RecallPurpose => (who && upkeepRoles.has(who) ? "upkeep" : "answer");
 
 export function recordRecalls(app: App, ids: string[], ctx: { runId: string | null; profile?: string | null; spec?: string; via?: RecallVia; purpose?: RecallPurpose }) {
+  if (!moduleEnabled("memory")) return;
   if (!ids.length) return;
   const purpose = ctx.purpose ?? recallPurpose(ctx.spec);
   for (const id of ids) {
@@ -38,6 +40,7 @@ export function recordRecalls(app: App, ids: string[], ctx: { runId: string | nu
 
 /** A run "used" a memory when it cited it or wrote it into an item/page/message/run output. */
 export function markUsed(app: App, runId: string, memoryIds: string[]) {
+  if (!moduleEnabled("memory")) return;
   if (!memoryIds.length) return;
   const placeholders = memoryIds.map(() => "?").join(",");
   run(app.db, `update memory_recalls set used = 1 where run_id = ? and used = 0 and memory_id in (${placeholders})`, runId, ...memoryIds);

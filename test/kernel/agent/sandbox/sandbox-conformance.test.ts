@@ -131,7 +131,7 @@ it("指纹不变不重跑，手动触发才重跑", async () => {
     expect(opened).toBe(launches * 3);
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); } }, 90_000);
 
-it("同一组失败只告诉本人一次，失败变了再说一次", async () => {
+it("同一组失败只告诉本人一次，升级后还是这几项不再说，失败变了或又回来再说一次", async () => {
   const home = mkdtempSync(join(tmpdir(), "conformance-home-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
@@ -146,11 +146,23 @@ it("同一组失败只告诉本人一次，失败变了再说一次", async () =
     expect(told[0]!.failures.map(f => `${f.plan} · ${f.name}`)).toEqual(expect.arrayContaining([expect.stringContaining("环境里没有启动前放进去的变量")]));
     await runConformance(app, { deps, force: true });
     expect(told).toHaveLength(1);
-    // The same failures under another fingerprint are told again: the owner learns that the change did not fix them.
-    await runConformance(app, { deps: { ...deps, fingerprint: async () => "another-fingerprint" }, force: true });
+    // The same failures after an upgrade or a settings change (another fingerprint): the settings page has them, no new notice.
+    const upgraded = { ...deps, fingerprint: async () => "another-fingerprint" };
+    await runConformance(app, { deps: upgraded, force: true });
+    expect(told).toHaveLength(1);
+    // A failure that reads differently is told; the first set coming back after it is told again.
+    const changed: ConformanceDeps = { ...upgraded, open: async (...args) => {
+      const opened = await upgraded.open(...args);
+      return "skipped" in opened ? opened : { ...opened, run: async (ids, ctx) => (await opened.run(ids, ctx))
+        .map(v => v.id === "env-clean" && v.status === "fail" ? { ...v, reason: "另一个原因" } : v) };
+    } };
+    await runConformance(app, { deps: changed, force: true });
     expect(told).toHaveLength(2);
     expect(told[1]!.key).not.toBe(told[0]!.key);
-    expect(conformanceStatus(app)!.told).toHaveLength(2);
+    await runConformance(app, { deps: upgraded, force: true });
+    expect(told).toHaveLength(3);
+    expect(told[2]!.key).toBe(told[0]!.key);
+    expect(conformanceStatus(app)!.told).toHaveLength(3);
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); } }, 90_000);
 
 it("机器不支持沙箱时整个矩阵标成不可用", async () => {
@@ -372,6 +384,7 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
           const reasons: Record<string, RegExp> = {
             "cache-read": /^宿主的 HOME 里没有 ~\/\.npm 和 ~\/\.cache$/,
             "runtime": /^没有装 python3/,
+            "multi-name": /^PATH 上没有经 omem 分派入口运行的多名字程序$|^这个计划的 PATH 上不带 omem 的命令垫片$/,
             "ro-cwd-mountpoint": /^这个计划没有给只读的工作目录加一层/,
             "backend-sandbox": /^这个后端没有声明不经过模型进入它自己命令沙箱的命令/,
           };

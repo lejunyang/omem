@@ -57,6 +57,22 @@ describe("model name normalization", () => {
     expect(resolveRoleProfile(app, base, "assistant")).toBe(base);
     expect(resolveRoleProfile(app, { ...base, id: "other" }, "wiki")).toMatchObject({ model: "gpt-fast" });
   });
+
+  it("gives the Doubao OpenAPI the role's Doubao CLI model when it has none of its own", () => {
+    const app = testApp();
+    const cli = { id: "doubao-cli", transport: "doubao-cli" as const, command: "doubao", args: [], env: {}, idleTimeoutMs: 0, model: "GPT 6.2 Sol", effort: "medium" };
+    const openapi = { id: "doubao", transport: "doubao" as const, command: "doubao-openapi", args: [], env: {}, idleTimeoutMs: 0 };
+    app.config.agents.profiles = [cli, openapi];
+    app.config.agents.roleModels = { assistant: { "doubao-cli": { model: "GPT 6.1 Sol", effort: "high" } } };
+    expect(resolveRoleProfile(app, openapi, "assistant")).toMatchObject({ model: "GPT 6.1 Sol", effort: "high" });
+    expect(resolveRoleProfile(app, openapi, "wiki")).toMatchObject({ model: "GPT 6.2 Sol", effort: "medium" });
+    expect(resolveRoleProfile(app, { ...openapi, effort: "low" }, "wiki")).toMatchObject({ model: "GPT 6.2 Sol", effort: "low" });
+    app.config.agents.roleModels.wiki = { doubao: { model: "5101" } };
+    expect(resolveRoleProfile(app, openapi, "wiki")).toMatchObject({ model: "5101" });
+    app.config.agents.profiles = [openapi];
+    app.config.agents.roleModels = {};
+    expect(resolveRoleProfile(app, openapi, "assistant").model).toBeUndefined();
+  });
 });
 
 describe("thinking level a model lacks", () => {
