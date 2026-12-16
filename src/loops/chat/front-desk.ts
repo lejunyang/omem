@@ -4,7 +4,7 @@ import { all, one } from "../../core/db.ts";
 import { relatedSpaces, findSpace, createSpace } from "../../core/spaces.ts";
 import { nameForOthers, OWNER, scopeFor, turnSpaceFor, userName } from "../../core/users.ts";
 import { audit, isOwner } from "../../kernel/identity/permissions.ts";
-import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
+import { aiLine } from "../../kernel/agent/ai/model-names.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 import { guestPolicyOf } from "../../kernel/channels/points.ts";
 import { queueRuleSupplement, type RuleTrigger } from "../rules/actions.ts";
@@ -118,7 +118,7 @@ export function workSnapshot(app: App, threadId: string, working: Run, reader: R
   const rule = working.input.rule as { id: string; name?: string; merge?: boolean; mergeReply?: string } | undefined;
   const full = isTurnAuthor(person, turnPerson(app, working));
   const at = working.startedAt;
-  const ai = full && working.ai && [working.ai.profile, modelDisplayName(working.ai.model), working.ai.effort].filter(Boolean).join(" · ");
+  const ai = full && working.ai && aiLine(working.ai);
   const words = (ids: unknown) => messagesById(app, threadId, ids).filter(m => m.role === "user").slice(-6).reverse()
     .map(m => `- msg:${m.id} ${truncate(m.text, 300)}`).join("\n");
   const [chat, topic] = (thread.key ?? "").split("#");

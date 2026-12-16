@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { aiLine } from "../../agent/lib/model-names";
 import { get } from "../../../api";
 import { HEALTH, LIVE_NOTE, RESULT, RUN_STATUS, VERDICT, liveLine, pct, resolvedText, took, type Compare, type CompareRow, type EvalDetail, type EvalRow, type ResultView } from "../lib/evals";
 import { relTime } from "../../../store";
@@ -103,7 +104,7 @@ const options = computed(() => (detail.value?.configs ?? []).map((c) => ({ value
       <p class="muted small">
         <span class="badge" :class="{ ok: detail.status === 'done', danger: detail.status === 'failed', warn: detail.status === 'running' || detail.status === 'queued' }">{{ RUN_STATUS[detail.status] ?? detail.status }}</span>
         {{ relTime(detail.createdAt) }} · {{ detail.cases }} 题<template v-if="waiting"> · 还有 {{ waiting }} 题没跑到</template><template v-if="detail.summary?.drifted"> · {{ detail.summary.drifted }} 题已经漂了，没计分</template>
-        <template v-if="detail.judge.profile"> · 评判：{{ [detail.judge.profile, detail.judge.model].filter(Boolean).join(" · ") }}<template v-if="detail.judge.sameFamily">（和被测的是同一家模型，可能偏向同类回答）</template></template>
+        <template v-if="detail.judge.profile"> · 评判：{{ aiLine({ profile: detail.judge.profile, model: detail.judge.model }) }}<template v-if="detail.judge.sameFamily">（和被测的是同一家模型，可能偏向同类回答）</template></template>
       </p>
       <p v-if="detail.summary?.error" class="warn small">{{ detail.summary.error }}</p>
 

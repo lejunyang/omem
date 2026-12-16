@@ -138,6 +138,8 @@ it("旧 agents.manage 成员可保存档案用途，打开内置角色只见摘�
     "/api/agents": [summary], [detailUrl]: summary, "/api/roles": [role], "/api/skills": [],
     [roleUrl]: { ...role, defaults: { agent: "example-backend", byBackend: { "example-backend": { model: "review-model", effort: "high" } } } },
     "/api/skill-groups": { groups: [] }, "/api/profile-options": {}, "/api/my/skills": mySkills,
+    // Models and backends are shown by name (web/src/modules/agent/lib/model-names.ts loads the table once).
+    "/api/ai/model-names": { names: {}, backends: {} },
   };
   get.mockImplementation(async url => {
     if (!(url in responses)) throw new Error("Unexpected request: " + url);

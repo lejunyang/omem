@@ -204,8 +204,6 @@ export function clockTime(at: string) {
   const time = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
   return dayKey(at) === dayKey(Date.now()) ? time : `${t.getMonth() + 1}-${String(t.getDate()).padStart(2, "0")} ${time}`;
 }
-/** The model a stage ran on, as short as it can be said. */
-export const aiName = (ai: { profile: string; model?: string; effort?: string }) => [ai.profile, ai.model, ai.effort].filter(Boolean).join(" · ");
 export type FlowAction = { action: "confirm" | "hold" | "skip" | "done" | "reopen"; label: string; reason?: boolean };
 /**
  * The buttons for a stage. `me`: the reader's id. A stage handed to them gets only what its holder may do

@@ -26,7 +26,7 @@ import { withDefaultChannels } from "../../channels/points.ts";
 
 export { registerHandler, type RunContext, type RunHandler } from "../../runs/handlers.ts";
 export type { RunKind } from "./run-kinds.ts";
-export { type RunStatus, type Run, queuedInLane, runsInLane, getRun, reviewRounds, listRuns, runAis, countRuns } from "../runs/read.ts";
+export { type RunStatus, type Run, queuedInLane, runsInLane, getRun, reviewRounds, listRuns, runAis, countRuns, shownRun } from "../runs/read.ts";
 export { flushRunText, addRunEvent, runEvents } from "../runs/events.ts";
 
 export function createRun(

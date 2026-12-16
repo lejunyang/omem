@@ -1,4 +1,4 @@
-import { modelDisplayName } from "../ai/ai-keys.ts";
+import { backendLabel, modelLabel } from "../ai/model-names.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { idleWatchdog } from "../host/spawn.ts";
 import { commandProgressed, probeCommand, type CommandActivity } from "../commands/command-activity.ts";
@@ -106,7 +106,7 @@ export function watchPrompt(
   const abandonQueue = () => {
     queueW?.close();
     abandoned();
-    const text = `${profile.name ?? profile.id} · ${modelDisplayName(profile.model) || "默认模型"} 排队${lastPosition === undefined ? "" : `第 ${lastPosition} 位 / `}已等 ${Math.round((Date.now() - queuedAt) / 1000)} 秒，换备选`;
+    const text = `${profile.name ?? backendLabel(profile.id)} · ${modelLabel(profile.model, profile.id) || "默认模型"} 排队${lastPosition === undefined ? "" : `第 ${lastPosition} 位 / `}已等 ${Math.round((Date.now() - queuedAt) / 1000)} 秒，换备选`;
     if (progress) progress.finish(true);
     else if (opts.app) noteQueueAbandoned(opts.app, profile);
     emit({ type: "status", text });

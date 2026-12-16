@@ -86,7 +86,7 @@ describe("reaction feedback", () => {
 
     const stats = feedbackStats(app, 30);
     expect(stats.byProfile[0]).toMatchObject({ key: "assistant", owner: { positive: 1, negative: 0, neutral: 1 }, guests: { negative: 1, ack: 1 } });
-    expect(stats.byModel[0].key).toBe("codex / gpt-x / low");
+    expect(stats.byModel[0].key).toBe("Codex (ACP) / gpt-x / low");
 
     // Removing a reaction keeps the row; adding it again brings it back.
     await bot.reaction(reaction(progress.messageId, "THUMBSUP", "ou_owner"), "deleted");

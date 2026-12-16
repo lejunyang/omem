@@ -3,6 +3,7 @@ import { join, resolve, sep } from "node:path";
 import type { AgentProfile, Config } from "../../../core/config.ts";
 import { keyedModelEnv, omemHome, useListedModels } from "../../../core/config.ts";
 import { relayToken } from "./ai-relay-addr.ts";
+import { modelLabel, useEndpointNames } from "./model-names.ts";
 import { classifyError, type ErrorKind } from "./ai-errors.ts";
 import type { App } from "../../../core/app.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "./ai-request.ts";
@@ -345,7 +346,7 @@ function statusOf(config: Config, cat: Category, c: { provider: string; model: s
   const model = c.model || (home ? modelChoices(home, p, field).default : builtinDefault(field, p.kind));
   if (!model) return { ready: false, detail: "要填写模型" };
   const media = cat === "decision" ? decisionMedia(p.kind, model) : [];
-  return { ready: true, detail: `${p.name || p.id} · ${model}`, provider: p.id, model, ...(media.length ? { media } : {}) };
+  return { ready: true, detail: `${p.name || p.id} · ${modelLabel(model)}`, provider: p.id, model, ...(media.length ? { media } : {}) };
 }
 
 // ------------------------------------------------------------------ detected models
@@ -373,21 +374,18 @@ type ModelCache = Record<string, { at: number; models: string[]; info?: Record<s
 const cacheFile = (home: string) => join(home, "cache", "ai-models.json");
 /** The listing kept for each key, for config.ts to pick a key's backend models from; read again when the file changes. */
 let listedMemo: { file: string; stamp: string; cache: ModelCache } | null = null;
-/** Names backends' probes gave their model IDs (Doubao's `9249040386` is "GPT 6.2 Sol"): agents/probe.ts feeds it. */
-const probedNames = new Map<string, string>();
-export function rememberModelNames(names: Record<string, string> | undefined) {
-  for (const [id, name] of Object.entries(names ?? {})) if (name && name !== id) probedNames.set(id, name);
-}
 /**
- * The name to show for a model: an endpoint ID (`ep-…`) means nothing, the listed model it answered as
- * does; an ID a backend's probe named shows that name.
+ * The name to show for a model: model-names.ts `modelLabel`, the one place for it (an endpoint ID shows
+ * the listed model it answered as, an ID a backend's probe named shows that name).
  */
-export function modelDisplayName(model: string | undefined | null): string {
-  if (!model) return model ?? "";
+export { modelLabel as modelDisplayName, rememberModelNames } from "./model-names.ts";
+let endpointMemo: { cache: ModelCache; names: Record<string, string> } | null = null;
+useEndpointNames(() => {
   const cache = listedCache();
-  for (const e of Object.values(cache ?? {})) if (e.endpoints?.[model]) return e.endpoints[model];
-  return probedNames.get(model) ?? model;
-}
+  if (!cache) return {};
+  if (endpointMemo?.cache !== cache) endpointMemo = { cache, names: Object.assign({}, ...Object.values(cache).map((e) => e.endpoints ?? {})) };
+  return endpointMemo.names;
+});
 function listedCache(): ModelCache | null {
   const file = cacheFile(keyHome ?? omemHome());
   // Size as well as time: two writes within one tick of the file clock keep the same mtime.

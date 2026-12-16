@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { modelLabel } from "../lib/model-names";
+import { aiLine } from "../lib/model-names";
 import { hasCap, hasPerm } from "../../../lib/caps";
 import { computed, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
@@ -540,7 +540,7 @@ async function takeBack() {
               <span>状态</span>
               <UiSelect v-model="form.status" :options="[{ value: 'active', label: '已启用' }, { value: 'draft', label: '草稿' }]" aria-label="档案状态" @change="dirty = true" />
             </div>
-            <p v-if="form.agent || form.model || form.effort" class="muted small">默认 AI · {{ [form.agent, form.model, form.effort].filter(Boolean).join(" · ") }}</p>
+            <p v-if="form.agent || form.model || form.effort" class="muted small">默认 AI · {{ aiLine({ profile: form.agent, model: form.model, effort: form.effort }) }}</p>
           </template>
           <template v-else>
             <label class="field">
@@ -673,7 +673,7 @@ async function takeBack() {
       <div v-else-if="tab === 'agents' && selectedRole" class="page">
         <header class="dh row"><h2 class="mono">{{ selectedRole.name }}</h2><span class="badge">内置</span></header>
         <p>{{ selectedRole.description }}</p>
-        <p class="muted small">默认 AI · {{ [roleAi.agent || "跟随全局", modelLabel(roleAi.model), roleAi.effort].filter(Boolean).join(" · ") }}</p>
+        <p class="muted small">默认 AI · {{ aiLine({ profile: roleAi.agent, backendLabel: roleAi.agent ? null : "跟随全局", model: roleAi.model, effort: roleAi.effort }) }}</p>
       </div>
 
       <!-- skill group -->

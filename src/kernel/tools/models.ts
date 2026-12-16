@@ -8,7 +8,7 @@ import { HttpError } from "../../core/util.ts";
 import { findAgentSpec } from "../agent/prompt/specs.ts";
 import { policyScope } from "../agent/prompt/ai-policy.ts";
 import { findThread, updateThread } from "../agent/session/threads.ts";
-import { modelDisplayName } from "../agent/ai/ai-keys.ts";
+import { aiLine } from "../agent/ai/model-names.ts";
 import { run } from "../../core/db.ts";
 
 export function registerSwitchRunAiTool() {
@@ -87,8 +87,8 @@ export function registerSwitchRunAiTool() {
           } else if (member) setMemberThreadAi(ctx.app, conv.id, userId, pick);
           else if (!alreadySet) updateThread(ctx.app, conv.id, { settings: { profile: execution.profile, model: execution.model ?? null, effort: execution.effort ?? null } });
           if (r.status !== "failed" && (alreadyRunning || alreadyTried || (alreadySet && !r.ai && !applied && !r.input.turnAi && r.status !== "queued"))) {
-            const selected = [target.id, target.model, target.effort].filter(Boolean).join(" · ");
-            const actual = r.ai && !alreadyRunning ? `，本轮实际使用 ${[r.ai.profile, modelDisplayName(r.ai.model), r.ai.effort].filter(Boolean).join(" · ")}` : "";
+            const selected = aiLine({ profile: target.id, model: target.model, effort: target.effort });
+            const actual = r.ai && !alreadyRunning ? `，本轮实际使用 ${aiLine(r.ai)}` : "";
             unchanged.push(`${r.id} 的会话已设为 ${selected}，本轮无需重开${actual}`);
             continue;
           }
@@ -107,7 +107,7 @@ export function registerSwitchRunAiTool() {
           done.push(`${r.id} ${r.status === "running" ? "已停下" : "失败"}，用新 AI 重新排队为 ${next.id}`);
         }
       }
-      const ai = [execution.profile, execution.model, execution.effort].filter(Boolean).join(" · ");
+      const ai = aiLine(execution);
       const result = [...(done.length ? [`换成 ${ai}：\n${done.join("\n")}`] : []), ...unchanged];
       return result.join("\n") || "没有需要换的运行（都已完成或已停止）。";
     },

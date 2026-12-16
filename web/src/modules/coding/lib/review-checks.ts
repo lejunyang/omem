@@ -3,7 +3,7 @@
  * 下一步 while the review runs). Self-contained, so tests read it without the page's API client.
  */
 type FindingLike = { state: string };
-type ReviewLike = { check_name: string; verdict: "approved" | "changes_requested" | "failed"; profile_id: string | null; model: string | null; effort: string | null; findings: FindingLike[] };
+type ReviewLike = { check_name: string; verdict: "approved" | "changes_requested" | "failed"; profile_id: string | null; model: string | null; modelLabel?: string | null; backendLabel?: string | null; effort: string | null; findings: FindingLike[] };
 type RoundLike = { plan: { checks: string[]; looks?: string[] } | null; stage: string | null; live?: Record<string, { startedAt?: string; ai?: string }> };
 
 /** Where one check of a stage review stands. */
@@ -17,13 +17,14 @@ export type CheckRow<R extends ReviewLike = ReviewLike> = { name: string; state:
  * The checks of one round's stage review, in the plan's order (then any recorded outside it, such as a
  * second look): its result once handed in, else queued or running from the round's stage.
  */
-export function checkRows<R extends ReviewLike>(round: RoundLike, reviews: R[]): CheckRow<R>[] {
+export function checkRows<R extends ReviewLike>(round: RoundLike, reviews: R[], aiOf: (review: R) => string): CheckRow<R>[] {
   const names = [...new Set([...(round.plan?.checks ?? []), ...(round.plan?.looks ?? []), ...reviews.map((r) => r.check_name)])];
   return names.map((name) => {
     const review = reviews.find((r) => r.check_name === name) ?? null;
     const started = round.live?.[name]?.startedAt ?? null;
     const state: CheckState = review ? review.verdict : round.stage === "checks" ? (started ? "running" : "queued") : round.stage === "plan" || round.stage === "queued" ? "queued" : "missing";
-    const ai = review ? [review.profile_id, review.model, review.effort].filter(Boolean).join(" · ") : round.live?.[name]?.ai ?? "";
+    // A handed-in review's AI as the page shows one (lib/reviews.ts reviewAi, the one aiLine).
+    const ai = review ? aiOf(review) : round.live?.[name]?.ai ?? "";
     // Findings review-lead set aside (rejected, merged) are not counted.
     return { name, state, ai, findings: review ? review.findings.filter((f) => !["rejected", "merged"].includes(f.state)).length : 0, review, startedAt: started };
   });

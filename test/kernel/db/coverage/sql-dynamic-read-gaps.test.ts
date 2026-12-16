@@ -78,7 +78,7 @@ it("运行模型、会话搜索和令牌列表只统计筛选范围内的数据"
   const app = fixture(); createUser(app, { id: "reader", name: "示例用户" });
   const r = createRun(app, { userId: "owner", kind: "ask", title: "示例运行", spaceId: "personal" });
   run(app.db, "update runs set ai=? where id=?", '{"profile":"example-ai","model":"example-model"}', r.id);
-  expect(runAis(app, { visibleTo: { userId: "owner", spaces: ["personal"] } })).toEqual([{ profile: "example-ai", runs: 1, models: [{ model: "example-model", runs: 1 }] }]);
+  expect(runAis(app, { visibleTo: { userId: "owner", spaces: ["personal"] } })).toEqual([{ profile: "example-ai", label: "example-ai", runs: 1, models: [{ model: "example-model", label: "example-model", value: "example-ai · example-model", runs: 1 }] }]);
   expect(runAis(app, { visibleTo: { userId: "owner", spaces: [] } })).toEqual([]);
   const thread = createThread(app, { channel: "web", spaceId: "personal", userId: "owner", title: "example-thread" });
   expect(listThreads(app, { channel: "web", spaceId: "personal", query: "example", userId: "owner" }).map(t => t.id)).toEqual([thread.id]);

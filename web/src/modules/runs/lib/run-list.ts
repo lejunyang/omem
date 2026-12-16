@@ -4,7 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { get, onServerEvent, onServerResync, post, type Run, type RunEvent } from "../../../api";
 import { pageParam } from "../../../lib/route";
 import type { CloudArtifact } from "./run-cloud";
-import { modelLabel } from "../../agent/lib/model-names";
+import { backendLabel, modelLabel, modelOption } from "../../agent/lib/model-names";
 import { runKindLabel, state, toast } from "../../../store";
 import { promptDialog } from "../../../lib/dialog";
 
@@ -47,19 +47,24 @@ export function useRunList() {
   /** The backend (AI profile) and, optionally, its model: `<profile>` or `<profile> · <model>`. */
   const aiFilter = ref("");
   const AI_SEP = " · ";
-  const ais = ref<{ profile: string; runs: number; models: { model: string; runs: number }[] }[]>([]);
+  /** `/api/runs/ais`: each backend and model with its name and filter value (model-names.ts modelOption on the server). */
+  const ais = ref<{ profile: string; label?: string; runs: number; models: { model: string; label?: string; value?: string; runs: number }[] }[]>([]);
   const aiOptions = computed(() => {
     const opts = [{ value: "", label: "所有后端" } as { value: string; label: string; hint?: string; indent?: boolean }];
     for (const b of ais.value) {
-      opts.push({ value: b.profile, label: b.profile, hint: `近 30 天 ${b.runs} 次` });
+      opts.push({ value: b.profile, label: b.label ?? b.profile, hint: `${b.profile} · 近 30 天 ${b.runs} 次` });
       // A backend that ran one model (and every run says so): its own row already covers it.
       if (b.models.length > 1 || (b.models[0] && b.models[0].runs < b.runs)) for (const m of b.models) {
           // An endpoint ID (Ark's `ep-…`) shows as the model behind it; the ID stays in the hint and in the filter.
-          const name = modelLabel(m.model);
-          opts.push({ value: `${b.profile}${AI_SEP}${m.model}`, label: name, hint: `${b.profile}${name !== m.model ? ` · ${m.model}` : ""} · ${m.runs} 次`, indent: true });
+          const o = { ...modelOption(m.model, b.profile), ...(m.value ? { value: m.value } : {}), ...(m.label ? { label: m.label } : {}) };
+          // model-id-ok: 名字旁边另给原 ID，好分清同名的接入点
+          opts.push({ value: o.value, label: o.label, hint: `${b.profile}${o.label !== m.model ? ` · ${m.model}` : ""} · ${m.runs} 次`, indent: true });
         }
     }
-    if (aiFilter.value && !opts.some((o) => o.value === aiFilter.value)) opts.push({ value: aiFilter.value, label: modelLabel(aiFilter.value.split(AI_SEP).pop()!) });
+    if (aiFilter.value && !opts.some((o) => o.value === aiFilter.value)) {
+      const at = aiFilter.value.indexOf(AI_SEP);
+      opts.push({ value: aiFilter.value, label: at < 0 ? backendLabel(aiFilter.value) : modelLabel(aiFilter.value.slice(at + AI_SEP.length), aiFilter.value.slice(0, at)) });
+    }
     return opts;
   });
   const loadAis = () => get<{ backends: typeof ais.value }>("/api/runs/ais").then((r) => (ais.value = r.backends)).catch(() => {});

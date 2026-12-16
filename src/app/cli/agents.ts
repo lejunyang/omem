@@ -5,6 +5,7 @@ import type { App } from "../../core/app.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { configPath } from "../../core/config.ts";
 import type { CliRuntime } from "./runtime.ts";
+import { modelLabel } from "../../kernel/agent/ai/model-names.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
@@ -64,7 +65,8 @@ export function agentCommands(program: Command, open: () => App) {
       const { catalogEntry, installHint } = await import("../../kernel/agent/backends/catalog.ts");
       const all = listAgentProfiles(app, hostAccount(app).userId);
       for (const p of all.filter((p) => p.installed))
-        console.log(p.transport === "doubao" ? `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} 豆包 OpenAPI（omem doubao status）` : `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} ${p.command} ${p.args.join(" ")}${p.model ? `  model=${p.model}` : ""}${p.effort ? ` effort=${p.effort}` : ""}`);
+        // model-id-ok: 配置里写的 ID，名字跟在括号里
+        console.log(p.transport === "doubao" ? `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} 豆包 OpenAPI（omem doubao status）` : `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} ${p.command} ${p.args.join(" ")}${p.model ? `  model=${p.model}${modelLabel(p.model, p.id) !== p.model ? `（${modelLabel(p.model, p.id)}）` : ""}` : ""}${p.effort ? ` effort=${p.effort}` : ""}`);
       const missing = all.filter((p) => !p.installed);
       if (o.all) for (const p of missing) {
         if (p.transport === "doubao") { console.log(`· ${p.id.padEnd(12)} 豆包 OpenAPI：omem doubao auth 授权后可用`); continue; }

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { modelLabel } from "../../agent/lib/model-names";
+import { aiLine } from "../../agent/lib/model-names";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { del, get, onServerEvent, onServerResync, patch, post } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
-import { actorWords, aiName, changeChoices, changeHeads, changeStatus, changeWords, clockTime, evidenceLink, evidenceWord, heldBy, heldByMe, minutesWords, nextWords, objectStatusWords, ownerTurn, personRef, reviewHow, reviewNotes, stageActions, stageColour, stageLine, stageWords, stateWord, testSummary, testWords, verdictWords, type FlowAction, type FlowChange, type FlowDefinition, type FlowFile, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
+import { actorWords, changeChoices, changeHeads, changeStatus, changeWords, clockTime, evidenceLink, evidenceWord, heldBy, heldByMe, minutesWords, nextWords, objectStatusWords, ownerTurn, personRef, reviewHow, reviewNotes, stageActions, stageColour, stageLine, stageWords, stateWord, testSummary, testWords, verdictWords, type FlowAction, type FlowChange, type FlowDefinition, type FlowFile, type FlowStage, type FlowView, type StageTest } from "../lib/flow";
 import FlowStagePlugin from "./FlowStagePlugin.vue";
 import ItemStudy from "../../studies/components/ItemStudy.vue";
 import PluginSlots from "../../plugins/components/PluginSlots.vue";
@@ -280,7 +280,7 @@ async function stop() {
           </template>
           <template v-if="stage.descriptions?.ai">
             <dt>模型</dt>
-            <dd>{{ stage.descriptions.ai }}<span v-if="stage.actualAI" class="muted">（这次用的是 {{ aiName({ ...stage.actualAI, model: modelLabel(stage.actualAI.model) }) }}）</span></dd>
+            <dd>{{ stage.descriptions.ai }}<span v-if="stage.actualAI" class="muted">（这次用的是 {{ aiLine(stage.actualAI) }}）</span></dd>
           </template>
           <template v-if="stage.descriptions?.time || (stage.waitUntil && stage.state === 'pending')">
             <dt>时间</dt>

@@ -3,6 +3,7 @@ import { one, run } from "../../../src/core/db.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { modelDisplayName } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { aiUsageText } from "../../../src/kernel/agent/types.ts";
+import { backendLabel } from "../../../src/kernel/agent/ai/model-names.ts";
 import { loadProbedModelNames, saveProbe } from "../../../src/loops/improve/probe.ts";
 import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { recordRunAI } from "../../../src/kernel/agent/run/runner.ts";
@@ -25,7 +26,9 @@ describe("model IDs a probe named", () => {
     saveProbe(app, "doubao", { at: "", agent: "豆包 OpenAPI", models: Object.keys(names), efforts: [], modelNames: names });
     expect(modelDisplayName("71110001")).toBe("GPT 6.2 Sol");
     const profile = agentProfileSchema.parse({ id: "doubao", transport: "doubao", command: "doubao-openapi", model: "71110001", effort: "high" });
-    expect(aiUsageText(profile)).toContain("doubao · GPT 6.2 Sol · high");
+    // The status line says how the backend runs, by its name: “使用 AI：豆包 (OpenAPI) · GPT 6.2 Sol · high”.
+    expect(aiUsageText(profile)).toContain(`使用 AI：${backendLabel("doubao")} · GPT 6.2 Sol · high`);
+    expect(backendLabel("doubao")).not.toBe("doubao");
 
     expect(runAi(app, old.id)).toMatchObject({ model: "71110001", modelName: "GPT 6.2 Sol", effort: "high" });
     expect(runAi(app, cli.id)).toMatchObject({ model: "71110002", modelName: "GPT 6.1 Sol" });

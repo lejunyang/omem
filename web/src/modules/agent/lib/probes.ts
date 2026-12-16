@@ -1,6 +1,6 @@
 import { reactive } from "vue";
 import { post } from "../../../api";
-import { modelLabel } from "./model-names";
+import { noteModelNames } from "./model-names";
 
 /** The models and effort levels a backend offers (src/loops/improve/probe.ts). */
 export type Probe = { agent?: string; models: string[]; efforts: string[]; effortsByModel?: Record<string, string[]>; modelNames?: Record<string, string>; inputsByModel?: Record<string, string[]>; modes?: string[]; error?: string; at?: string };
@@ -11,8 +11,6 @@ export type Probe = { agent?: string; models: string[]; efforts: string[]; effor
  */
 export const reportsModels = (transport?: string) => transport === "acp" || transport === "doubao-cli" || transport === "doubao";
 
-/** What to show for a model: an endpoint ID (`ep-…`) as the model behind it. */
-export const modelName = (probe: { modelNames?: Record<string, string> } | null | undefined, m: string) => probe?.modelNames?.[m] ?? modelLabel(m);
 /** A hint for a model's option: what it reads besides text, by its key's listing. */
 export function inputsHint(probe: { inputsByModel?: Record<string, string[]> } | null | undefined, m: string) {
   const inputs = probe?.inputsByModel?.[m];
@@ -31,6 +29,7 @@ export const probes = reactive<{ data: Record<string, Probe>; pending: Record<st
 /** Take a result the server already sent along (profile options carry the cached probe). */
 export function seedProbe(id: string, probe: Probe | null | undefined) {
   if (probe && !probes.data[id]) probes.data[id] = probe;
+  noteModelNames(probe?.modelNames);
 }
 
 export async function detectProbe(id: string, refresh = false): Promise<Probe | undefined> {
@@ -38,6 +37,8 @@ export async function detectProbe(id: string, refresh = false): Promise<Probe | 
   probes.pending[id] = true;
   try {
     probes.data[id] = await post<Probe>(`/api/agents/${encodeURIComponent(id)}/probe`, { refresh });
+    // Shown by name at once (model-names.ts modelLabel), before the page loads the name table again.
+    noteModelNames(probes.data[id].modelNames);
   } catch (e) {
     probes.data[id] = { models: [], efforts: [], error: (e as Error).message };
   } finally {

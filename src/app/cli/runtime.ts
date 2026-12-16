@@ -1,12 +1,11 @@
 import { OWNER } from "../../core/users.ts";
-import { useProcessZone } from "../../core/util.ts";
 import { resolve } from "node:path";
 import type { Command } from "commander";
 import { cancelRun, getRun, waitForAnswerRun, waitForRun, type Run } from "../../kernel/agent/run/runs.ts";
-import { App, type AppEvent } from "../../core/app.ts";
+import type { App, AppEvent } from "../../core/app.ts";
 import { omemHome } from "../../core/config.ts";
-import { ensurePersonalSpace } from "../../core/spaces.ts";
 import { boot } from "../../main.ts";
+import { openCliApp } from "./open.ts";
 
 export function cliRuntime(program: Command) {
   const home = () => (program.opts().home ? resolve(program.opts().home) : omemHome());
@@ -14,12 +13,7 @@ export function cliRuntime(program: Command) {
   program.hook("preAction", () => {
     if (program.opts().home) process.env.OMEM_HOME = home();
   });
-  const open = () => {
-    const app = App.open(home());
-    useProcessZone(app.config.timezone);
-    ensurePersonalSpace(app);
-    return app;
-  };
+  const open = () => openCliApp(home());
 
   // Standalone imports need the same trusted format registrations as the server.
   let closeImportFormats: (() => void) | undefined;

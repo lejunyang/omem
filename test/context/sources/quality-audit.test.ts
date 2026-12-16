@@ -6,7 +6,9 @@ import { levelOf, levelSql, reviewLevelAudit, reviewQueue, setAttention, setNode
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { catalog, catalogSourceChanged, ROW_SQL } from "../../../src/context/sources/catalog.ts";
 import { rmSync } from "node:fs";
-import { auditCandidates, flaggedPipelines, pickSamples, pipelineStats, updateFlags, verdictOf, type Candidate } from "../../../src/context/sources/quality/audit.ts";
+import { auditCandidates, flaggedPipelines, pickSamples, pipelineStats, qualityOverview, updateFlags, verdictOf, type Candidate } from "../../../src/context/sources/quality/audit.ts";
+import { aiText, aiTextLabel } from "../../../src/kernel/agent/ai/model-names.ts";
+import { saveProbe } from "../../../src/loops/improve/probe.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { pgMode, testApp } from "../../helpers.ts";
 import { postgresPlan, usesIndex } from "../../db-backends.ts";
@@ -244,6 +246,27 @@ it("uses bounded source evidence and 15 titles spread over a folder, updating ne
   const source = levelCandidates(app).find((r) => r.key === ids[1])!;
   expect(levelEvidence(app, source).length).toBeLessThan(4500);
   expect(all(app.db, "select name from sqlite_master where name glob 'source_catalog_*'")).toEqual([]);
+});
+
+it("shows the writer's and the checker's AI by name on the quality page, and keeps their IDs in the record", () => {
+  const app = setup();
+  saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: ["71110001"], efforts: [], modelNames: { "71110001": "GPT 6.2 Sol" } });
+  const add = (writer: string, checker: string) => {
+    const id = `qa${++seq}`;
+    run(app.db, "insert into quality_audits(id, at, pipeline, space_id, target, written_at, writer_ai, checker_ai, verdict, wrong) values(?,?,?,?,?,?,?,?,?,?)",
+      id, new Date().toISOString(), "ingest", "personal", `p${seq}`, new Date().toISOString(), writer, checker, "ok", 0);
+    return id;
+  };
+  const ids = add("codex-cli · 71110001", "codex · 71110001");
+  // An older checker line had the model's name already; a lone part is a model, or a backend that goes by it.
+  const older = add("71110001", "codex-cli · GPT 6.2 Sol");
+  const shown = (id: string) => qualityOverview(app).recent.find((a) => a.id === id)!;
+  expect(shown(ids)).toMatchObject({ writerAi: "codex-cli · 71110001", writerAiLabel: "Codex (CLI) · GPT 6.2 Sol", checkerAiLabel: "Codex (ACP) · GPT 6.2 Sol" });
+  expect(shown(older)).toMatchObject({ writerAiLabel: "GPT 6.2 Sol", checkerAiLabel: "Codex (CLI) · GPT 6.2 Sol" });
+  expect(aiTextLabel("codex-cli")).toBe("Codex (CLI)");
+  expect(aiText({ profile: "codex-cli", model: "71110001" })).toBe("codex-cli · 71110001");
+  // The record keeps the IDs.
+  expect(one(app.db, "select writer_ai, checker_ai from quality_audits where id = ?", ids)).toEqual({ writer_ai: "codex-cli · 71110001", checker_ai: "codex · 71110001" });
 });
 
 it("aggregates level accuracy across writer pipelines in the same window without tightening them", () => {

@@ -33,6 +33,17 @@ updated: 2026-12-17
 - 指定的 AI 不能用时，对话和普通任务按成员顺序重试。点名的后端把成员登录排在本人登录前面时，先用成员自己的登录。运行记录会写明跳过的模型和原因。
 - 代码见 `src/kernel/tools/models.ts`、`src/kernel/agent/session/sessions.ts`、`run/runner.ts` 和 `accounts/member-run-ai.ts`。回归测试在 `test/kernel/agent/accounts/member-ai.test.ts`。
 
+## 2026-12-16　模型为什么有时显示成一串数字或 `ep-…`？
+
+以前服务端、网页各有几份换算，后端探测给的名字只在内存里，重启或没探测过的进程就显示原始 ID。现在只有一处：
+
+- **服务端**：`src/kernel/agent/ai/model-names.ts` 的 `modelLabel(model, backend?)`、`backendLabel`、`modelOption`、`aiLine`；`modelDisplayName` 转调它。探测名写进 kv `model-names`，接入点名仍取模型缓存；旧版只在 `probe:*` 里的名字由服务启动和命令行开库时搬过来，命令行各入口（含 `omem memories`）都经 `src/app/cli/open.ts` 开库。
+- **接口**：`GET /api/ai/model-names` 返回 `names` 和 `backends`；运行接口经 `shownRun`（`src/kernel/agent/runs/read.ts`）给 `ai` 加 `modelLabel`、`backendLabel`，代码里读到的运行记录只有 ID。`/api/runs/ais`、编码评审行、任务板尝试、协作进度也带名字。本机没名字时用运行记下的 `ai.modelName`，详情和筛选一样。抽检记录的写作 AI 和核对 AI 都只存“后端 ID · 模型 ID”（`aiText`，核对 AI 原来存的是模型名），`GET /api/quality` 另给 `writerAiLabel`、`checkerAiLabel`（`aiTextLabel`），抽检页显示它们，“同一个模型”也按名字比。
+- **后端类型**：后端名带运行方式，`aiLine` 写后端名，运行详情、评审设置和评审结果、任务板、记忆统计、“使用 AI：…”状态行、`/ai` 和 `/model`（飞书下拉和其他渠道的文字）、长任务的跟进 AI 都写“Codex (CLI) · 模型名”；同一模型经两种后端在筛选里分开。
+- **单独的后端和拼起来的 ID**：选后端的地方单独显示后端时也写名字：AI 选择框的“跟随默认（…）”和已不在列表里的后端，`/agent` 的当前后端、可选列表（“codex-cli（Codex (CLI)）”，ID 留着是要输入的）和改完的回复。原来直接拼 `ai.profile` 的几处也改走 `aiLine` / `backendLabel`：AI 规则预览卡里“不用 …”展开的列表、前台看到的对话快照、`switch_run_ai` 和 `continue_code_run` 换 AI 的结果文字、`/status` 的 Agent 会话、飞书回答卡底部的“id · 后端 · 模型 · 强度”。
+- **网页**：`web/src/modules/agent/lib/model-names.ts` 是唯一入口，`ai-policy.ts`、`probes.ts` 里的两份删掉；飞书 `/model` 卡片、命令行、通知和状态行一起改。
+- **守卫**：`test/structure/model-label-guard.test.ts` 扫网页、飞书、命令行、长任务和这些通知里直接插值的模型字段，以及同一行和模型（ID 或 `modelLabel`）一起显示的原始后端 ID（`profile`、`profile_id`、`agent`、`backend`、`defaultBackend` 这类、`profile.id`）；AI 选择框、编码评审页、`/agent` `/model` 和选 AI 的命令里，后端旁边没有模型也扫；记录里存成一行文字的 AI（`writerAi`、`checker_ai` 这类）直接显示也算，抽检、Wiki 核对、AI 规则预览、前台快照和换 AI 的两个工具在扫描范围里；有意显示 ID 的行写 `model-id-ok: 原因`。
+
 ## 2026-12-16　没有 origin 的仓库，确认卡为什么还说“推到 origin”？
 
 - **现象**：交办改的仓库没有配置 origin（比如本机的私有插件仓库），“交办完成”卡片仍写“确认后推到 origin，归还工作区”。实际确认时不推送，走的是 `landLocally`：快进合进切出工作分支的本地分支。

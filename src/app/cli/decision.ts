@@ -1,6 +1,7 @@
 import { Command, InvalidArgumentError } from "commander";
 import type { App } from "../../core/app.ts";
 import { DECISION_SCENES, decisionReport, decisionReportText, replayDecisions, type DecisionScene } from "../../kernel/asks/decision-log.ts";
+import { modelLabel } from "../../kernel/agent/ai/model-names.ts";
 
 const number = (max: number) => (text: string) => {
   const n = Number(text);
@@ -23,7 +24,7 @@ export function decisionCommands(program: Command, open: () => App) {
     .action(async (opts) => {
       const r = await replayDecisions(open(), opts);
       console.log(`场景 ${r.scene}，门槛 ${r.threshold}，比较 ${r.compared}/${r.selected} 条，选择一致 ${r.agreement}/${r.compared}，执行一致 ${r.takenAgreement}/${r.compared}`);
-      console.log(`模型\t漏看\t多看\n原模型（${r.original.models.join("、")}）\t${r.original.misses}\t${r.original.wasted}\n候选（${r.candidate.model}）\t${r.candidate.misses}\t${r.candidate.wasted}`);
+      console.log(`模型\t漏看\t多看\n原模型（${r.original.models.map((m) => modelLabel(m)).join("、")}）\t${r.original.misses}\t${r.original.wasted}\n候选（${modelLabel(r.candidate.model)}）\t${r.candidate.misses}\t${r.candidate.wasted}`);
       console.log(`出错 ${r.errors} 次${r.stopped ? "，连续三次出错，已停止" : ""}；仅按已知结果比较，未改写记录或设置。`);
     });
 }

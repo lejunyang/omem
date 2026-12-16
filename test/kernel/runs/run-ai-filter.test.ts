@@ -19,8 +19,8 @@ describe("runs by backend and model", () => {
     run(app.db, "update runs set profile_id = 'claude' where id = ?", old.id);
 
     expect(runAis(app)).toEqual([
-      { profile: "codex", runs: 3, models: [{ model: "model-a", runs: 2 }, { model: "model-b", runs: 1 }] },
-      { profile: "claude", runs: 2, models: [] },
+      { profile: "codex", label: "Codex (ACP)", runs: 3, models: [{ model: "model-a", label: "model-a", value: "codex · model-a", runs: 2 }, { model: "model-b", label: "model-b", value: "codex · model-b", runs: 1 }] },
+      { profile: "claude", label: "Claude Code (ACP)", runs: 2, models: [] },
     ]);
     expect(listRuns(app, { ai: "codex" }).map((r) => r.id).sort()).toEqual([a.id, b.id, d.id].sort());
     expect(listRuns(app, { ai: "codex", model: "model-b" }).map((r) => r.id)).toEqual([b.id]);

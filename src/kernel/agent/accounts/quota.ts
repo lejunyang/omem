@@ -14,6 +14,7 @@ import { reconcileAccountQuota, sourceOf } from "../backends/capacity.ts";
 import { launch, resolveCommand, stop } from "../host/spawn.ts";
 import type { AgentEvent } from "../types.ts";
 import { readAntigravityQuota } from "./antigravity-quota.ts";
+import { modelLabel } from "../ai/model-names.ts";
 
 /**
  * The plan usage limits of the account behind a backend (its source): what share of each window
@@ -107,7 +108,7 @@ export function excessiveLoad(app: App, p: AgentProfile, now = Date.now()): stri
   const kind = quotaKind(p);
   if (typeof kind !== "object" || kind.skipLoadAbove === undefined) return null;
   const percent = loadOf(app, p, now)?.loadPercent;
-  return percent !== undefined && percent > kind.skipLoadAbove ? `${p.model} 负载 ${percent}%，超过 ${kind.skipLoadAbove}%，跳过` : null;
+  return percent !== undefined && percent > kind.skipLoadAbove ? `${modelLabel(p.model, p.id)} 负载 ${percent}%，超过 ${kind.skipLoadAbove}%，跳过` : null;
 }
 
 /** Still worth trying if there is no better option, unlike an excessive load. */
@@ -118,14 +119,14 @@ export function spentUnderLoad(app: App, p: AgentProfile, now = Date.now()) {
   const model = p.model.toLowerCase();
   const spent = liveWindows(quotaOf(app, p), model, now).some(w => w.usedPercent >= 100 &&
     (w.models ? w.models.includes(model) : w.model === model));
-  return spent ? `${p.model} 额度用完，负载 ${load.loadPercent}%，排队可能很久` : null;
+  return spent ? `${modelLabel(p.model, p.id)} 额度用完，负载 ${load.loadPercent}%，排队可能很久` : null;
 }
 
 export function loadAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
   if (spentLoadThreshold(p) !== undefined) return excessiveLoad(app, p, now) ?? spentUnderLoad(app, p, now);
   const load = loadOf(app, p, now);
   if (load?.loadPercent === undefined || load.loadPercent < loadSettings(app, p).avoidAbove) return null;
-  return `${p.model} 负载 ${load.loadPercent}%，排队可能很久`;
+  return `${modelLabel(p.model, p.id)} 负载 ${load.loadPercent}%，排队可能很久`;
 }
 
 /** Windows still running (their reset not past) and relevant to the profile's model. */

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { aiLine } from "../../agent/lib/model-names";
 import { DOUBLE_REASON, secondsText, type PairDouble } from "../lib/pairing";
 
 /**
@@ -32,7 +33,7 @@ const counts = computed(() => {
 });
 const ai = computed(() => {
   const a = props.double.secondAI;
-  return a ? [a.profile, a.model, a.effort].filter(Boolean).join(" · ") : "";
+  return aiLine(a);
 });
 const meta = computed(() => [
   ai.value ? `第二答用 ${ai.value}` : "",

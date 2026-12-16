@@ -1668,7 +1668,7 @@ git diff --check
 | QA2 | 核对无问题、不提交结论、关闭交回修改，分别抽检 | ok 无修改且通知 silent；不提交为 unchecked，不入比例与加严判定；fix=off 不排修改 | 同上 |
 | QA3 | 关闭抽检、无候选、有 queued / running 抽检时调用排队与 HTTP 接口 | 不重复排；HTTP 给出 disabled / nothing to audit / already under way | 同上 |
 | QA4 | 用主助手和 ingest 调 read_page，再用 write_page 写页面；读设置、修改并保存抽检字段 | 只有回答角色的读取计数；写入带 run_id；设置往返不丢字段；quality peer 摘要不含问题正文且拒绝多余参数 | 同上 |
-| QA5 | 打开抽检页、Wiki 侧栏和设置 → 自检与复盘 → 每晚抽检；在 1440 / 390 宽度查看 | 统计、抽到原因、展开问题、修改与抽检运行链接可用；同模型提示；设置使用统一控件，页面无横向溢出 | 页面检查；真实夜间通知待验 |
+| QA5 | 打开抽检页、Wiki 侧栏和设置 → 自检与复盘 → 每晚抽检；在 1440 / 390 宽度查看 | 统计、抽到原因、展开问题、修改与抽检运行链接可用；写作和核对的 AI 写“后端名 · 模型名”（豆包数字 ID 也显示名字，`test/context/sources/quality-audit.test.ts`）；同模型提示；设置使用统一控件，页面无横向溢出 | 页面检查；真实夜间通知待验 |
 | QA6 | Agent 给目录和单篇定级，混入本人和规则定级，设置 levels 限额 / 0，再多次抽检 | 目录优先、忽略和仅检索优先，目录大者优先再按时间；不抽本人和规则；不重复抽同一决策；0 关闭 | `test/context/sources/quality-audit.test.ts`、`test/context/sources/quality-audit-run.test.ts` |
 | QA7 | 假 ACP 在同一次页面审计中交不对、看不出来；待复核分别采纳、保持；期间更新原决策 | 报告含定级行；错级附建议和理由，不自动改；采纳 / 保持后由本人定级并移出队列；过期建议不能采纳 | 同上；真实模型效果待验 |
 | QA8 | 同窗口内混合不同运行写入的定级结果，打开质量页和设置，检查成员调用建议接口 | 定级准确率单列，unchecked 不入分母，不加严页面运行；成员不能决定；设置保存 0；1440 / 390 无横向溢出 | 单元与 ACP / HTTP 测试；网页检查 |
@@ -3643,6 +3643,11 @@ TraeX 与其他 ACP 的清理补验：
 | 填上接入点 ID（或允许直接用模型 ID 的模型名），点“检查”，再让助手用 `codex@<编号>`、`claude@<编号>` 各问一句 | 检查写“模型 … 可以调用”（账号不允许用模型 ID 时写出服务的报错 `ModelIDAccessDisabled`）；两个后端都正常回答，请求打到方舟 | codex-acp、claude-agent-acp 对着本地假接口实测请求地址、Bearer、模型；真机待验 |
 | API key 页添加“火山方舟”的 key（地址留空或填 `…/api/v3`），勾 Codex 和 Claude Code，填接入点 ID，点“检查” | Claude Code 后端直接出现（Anthropic 格式地址按 `…/api/compatible`），检查写“模型 … 可以调用”；以前按 OpenAI 兼容添加的方舟 key 那一行有“改成火山方舟” | 测试覆盖，真机待验 |
 | 方舟 key 填两个接入点 ID 点“检查”，再到通用页看 `codex@<编号>` 的模型下拉，让它跑一次后看运行记录 | API key 页每个接入点显示背后的模型名（接入点 ID 小字跟在后面）并标“能看图片、视频”；下拉和运行记录显示模型名，不显示 `ep-…` |
+| 豆包 OpenAPI 检测过一次模型后重启服务（或直接跑 `omem agents`、开一个新的浏览器标签），看运行列表、运行详情、编码交办的评审行和 `/model` 回复 | 数字 ID 的模型和 `ep-…` 接入点都显示名字；`GET /api/ai/model-names` 的 `names` 有它们，`backends` 有各后端名 | `test/kernel/agent/backends/model-names.test.ts`（新建 App、不跑探测） |
+| 用升级前检测过豆包模型的旧数据目录（只有 `probe:*`），不启动服务，先跑 `omem agents`；换一份同样的旧目录，第一条命令跑 `omem memories --home <目录> rejections` | `agents` 输出 `model=<数字 ID>（名字）`，之后 kv 里有 `model-names`；`memories rejections` 的模型写名字 | `test/kernel/agent/backends/model-names.test.ts`（子进程跑命令行） |
+| 同一个模型分别经两种后端（例如 `codex` 和 `codex-cli`）各跑一次，打开运行页的“后端 / 模型”筛选和两次运行的详情，再打开飞书 `/model` 的后端下拉；把一个评审项的默认 AI 设成 `codex-cli`，看 Agent → 评审和这次编码交办工作页的评审结果，在网页对话里发空参数 `/model`、发 `/ai codex-cli 模型名`，再发 `/agent`、`/agent codex-cli`、`/status`；在飞书私聊问一句看回答卡底部，让助手用 `switch_run_ai` 把一轮换到 `codex-cli` | 筛选里两个后端各一行（写后端名，带运行方式），各自下面的模型选项能分别筛出那一次；运行详情、`/model` 下拉、评审项和它的“默认 AI”、评审结果每一项的 AI、运行事件里的“使用 AI：…”写“Codex (ACP) · 模型名”“Codex (CLI) · 模型名”；网页 `/model` 写“后端：Codex (CLI)”，`/ai` 回复写“本会话之后也用 Codex (CLI) · 模型名”；`/agent` 列出“codex-cli（Codex (CLI) · 模型名）”，改完回“本会话改用 Codex (CLI)。”，角色默认 AI 选择框的第一项写“跟随默认（Codex (CLI)）”；`/status` 的 Agent 会话、回答卡底部的“id · 后端 · 模型 · 强度”、换 AI 的工具结果都写后端名和模型名 | `test/kernel/agent/backends/model-names.test.ts` |
+| 用 `omem peer pull` 拉来另一台设备近 30 天的运行，本机没检测过这些数字 ID 的模型，打开运行详情和“后端 / 模型”筛选 | 详情和筛选都显示运行记下的模型名，筛选值仍是“后端 ID · 模型 ID” | `test/kernel/agent/backends/model-names.test.ts` |
+| 长任务的跟进 AI 选豆包数字 ID 或 `ep-…` 接入点，打开长任务进度卡、等自动跟进的通知、发 `/跟进` | 副标题、通知和回复都写“后端名 · 模型名 · 强度” | `test/kernel/agent/backends/model-names.test.ts`、`test/structure/model-label-guard.test.ts` |
 | 用代理记录 `codex@<编号>` 在只读 / 可写 / 完全访问下各跑一次的出网连接 | 只有 omem 转发地址；没有 github.com、chatgpt.com；数据目录有 `agents/keyed/codex@<编号>/config.toml` |
 | 在 Windows 和 Linux 上运行 `test/kernel/agent/backends/ai-keys.test.ts`，检查本人和成员的 API key 后端目录 | 本人用 `agents/keyed/`，成员用 `agents/keyed-users/<成员>/`。成员根目录、同名前缀的相邻目录和经 `..` 离开的路径都不算成员目录。 |
 | 进 omem 沙箱的一轮（本人的对话、成员的对话）用 `codex@<编号>` 问一句 | 能正常回答，不报 `CODEX_HOME … does not exist` 或 `Missing environment variable: OMEM_AI_KEY`；本人的运行用 `agents/keyed/codex@<编号>`，成员的运行用 `agents/keyed-users/<成员>/codex@<编号>`，成员那一轮的沙箱里看不到本人那份目录 | 测试 |
