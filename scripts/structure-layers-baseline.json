@@ -68,7 +68,7 @@
     "kernel:agent>context:skills": 5,
     "kernel:agent>context:sources": 11,
     "kernel:agent>context:wiki": 5,
-    "kernel:agent>context:work": 10,
+    "kernel:agent>context:work": 9,
     "kernel:agent>loops:chat": 26,
     "kernel:agent>loops:coding": 28,
     "kernel:agent>loops:flows": 6,
