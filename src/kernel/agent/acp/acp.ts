@@ -247,6 +247,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   /** The turn a host held through a restart: what the agent said in it so far, replayed at its first prompt(). */
   let heldTurn = taken?.hello.turn ?? null;
   const emitNow = (e: AgentEvent) => emit(e);
+  const structuredQueue = entryForProfile(profile)?.structuredQueue;
   const queueNow = () => promptQueue;
   const sniffQueue = watchQueueLines(child.stdout, () => touch(), emitNow, queueNow);
   // In a sandbox /tmp is the run's own folder, next to its scratch folder: the agent's file tool may write there.
@@ -319,6 +320,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
               segments[segments.length - 1] += chunk;
               if (!STREAM_QUOTA_NOTICE.test(chunk.trim())) emit({ type: "text", text: chunk });
               // Some agents show provider queue state as ordinary message text.
+              if (structuredQueue) break;
               const q = QUEUE_TEXT.exec(chunk);
               if (q) {
                 const position = q[1] ? Number(q[1]) : undefined;

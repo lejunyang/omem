@@ -14,7 +14,7 @@ import { disabledReason, downReason, excluded, excludedReason, hasRoom, limitOf,
 import { notify } from "../../asks/notify.ts";
 import { homeOf } from "../host/home.ts";
 import { policyReason, type PolicyScope } from "../prompt/ai-policy.ts";
-import { quotaAvoid } from "./quota.ts";
+import { quotaAvoid, spentUnderLoad } from "./quota.ts";
 
 type MemberRunOrder = { profile: AgentProfile; use: MemberAccountUse }[];
 
@@ -31,7 +31,8 @@ export function memberRunOrder(app: App, scope?: PolicyScope, accepts: (p: Agent
 }
 
 function unavailableReason(app: App, p: AgentProfile) {
-  return excludedReason(app, p) ?? (!hasRoom(app, p) ? "并发已满" : downReason(app, p) ? "近期出错或排队，暂时避开" : quotaAvoid(app, p));
+  const reason = excludedReason(app, p) ?? (!hasRoom(app, p) ? "并发已满" : downReason(app, p) ? "近期出错或排队，暂时避开" : null);
+  return reason ?? (spentUnderLoad(app, p) ? null : quotaAvoid(app, p));
 }
 
 function available(app: App, p: AgentProfile, userId: string) {
@@ -63,13 +64,16 @@ function ofUse(app: App, p: AgentProfile, use: MemberAccountUse) {
  */
 function firstOfUse(app: App, userId: string, use: MemberAccountUse, list: AgentProfile[], busyOk = false): { profile: AgentProfile; reason?: string } | { reason: string } {
   let why = "";
+  let reserve: AgentProfile | undefined;
   for (const p of list) {
     if (!ofUse(app, p, use) || !backendAvailable(p, app.home, app, userId)) continue;
     const plan = memberAccountPlan(app, userId, p, false, false, use);
     if (plan.kind !== "ready") { why ||= plan.reason; continue; }
     if (busyOk ? excluded(app, plan.profile) : !available(app, plan.profile, userId)) { why ||= `${p.name ?? p.id} 现在没有可用的额度或空位`; continue; }
+    if (!busyOk && spentUnderLoad(app, plan.profile)) { reserve ??= plan.profile; continue; }
     return { profile: plan.profile, reason: plan.reason };
   }
+  if (reserve) return { profile: reserve, reason: selectedMemberAccount(reserve)?.reason };
   return { reason: why || (use === "shared" ? "没有不按人登录的后端可用" : "没有能用的后端") };
 }
 
@@ -96,10 +100,14 @@ export function routinePlan<P extends AgentProfile>(app: App, userId: string, p:
 }
 
 export function memberOrderCandidates(app: App, userId: string, order: MemberRunOrder) {
-  return order.flatMap(item => {
+  const reserve: AgentProfile[] = [];
+  const ready = order.flatMap(item => {
     const plan = memberAccountPlan(app, userId, item.profile, false, false, item.use);
-    return plan.kind === "ready" && available(app, plan.profile, userId) ? [plan.profile] : [];
+    if (plan.kind !== "ready" || !available(app, plan.profile, userId)) return [];
+    if (spentUnderLoad(app, plan.profile)) { reserve.push(plan.profile); return []; }
+    return [plan.profile];
   });
+  return [...ready, ...reserve];
 }
 
 function beginBackendLogin(app: App, userId: string, entry: AccountEntry, where: Parameters<typeof sendAiLoginCard>[1]) {
@@ -197,6 +205,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   }
   if (o.order && !waiting) {
     const skipped: string[] = [];
+    let reserve: AgentProfile | undefined;
     for (const item of o.order) {
       const p = item.profile;
       if (!backendAvailable(p, app.home, app, userId)) { skipped.push(p.id + " 后端不可用"); continue; }
@@ -212,8 +221,14 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
       if (plan.kind === "blocked") { skipped.push(p.id + "：" + plan.reason); continue; }
       const unavailable = unavailableReason(app, plan.profile);
       if (unavailable) { skipped.push([p.id, p.model].filter(Boolean).join(" · ") + "：" + unavailable); continue; }
+      const pressure = spentUnderLoad(app, plan.profile);
+      if (pressure) { reserve ??= plan.profile; skipped.push(pressure); continue; }
       event([...skipped, plan.reason].filter(Boolean).join("；"), { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
       return plan.profile;
+    }
+    if (reserve) {
+      event([...skipped, "没有更合适的候选，尝试 " + reserve.model].join("；"), { account: { ...selectedMemberAccount(reserve), profile: reserve.id } });
+      return reserve;
     }
     // The order is used up: the owner's other AIs (the same failover list an owner's turn would try),
     // on the member's own login where he has one, else borrowing the owner's under the usual quota checks.
@@ -299,10 +314,15 @@ function quietMemberAccount(app: App, raw: AgentProfile, o: Options): AgentProfi
   const list = [...(o.order ?? []).map(i => ({ p: i.profile, use: i.use as MemberAccountUse | undefined })), ...[raw, ...(o.alternatives ?? [])].map(p => ({ p, use: undefined }))]
     .filter(({ p }) => { const k = p.id + "|" + (p.model ?? ""); if (seen.has(k) || !backendAvailable(p, app.home, app, userId)) return false; seen.add(k); return true; });
   const say = (text: string, p: AgentProfile) => { if (runId) addRunEvent(app, runId, "status", { text, account: { ...selectedMemberAccount(p), profile: p.id } }); };
+  let reserve: AgentProfile | undefined;
   for (const { p } of list) {
     const plan = memberAccountPlan(app, userId, p, true, false);
-    if (plan.kind === "ready" && available(app, plan.profile, userId)) { say(`后台运行先用成员自己的账号：${plan.reason}`, plan.profile); return plan.profile; }
+    if (plan.kind !== "ready" || !available(app, plan.profile, userId)) continue;
+    if (spentUnderLoad(app, plan.profile)) { reserve ??= plan.profile; continue; }
+    say(`后台运行先用成员自己的账号：${plan.reason}`, plan.profile);
+    return plan.profile;
   }
+  if (reserve) { say("后台运行先尝试成员自己的 " + reserve.model, reserve); return reserve; }
   const skipped: string[] = [];
   for (const { p, use } of list) {
     const plan = memberAccountPlan(app, userId, p, false, false, use === "own" ? undefined : use);

@@ -78,12 +78,19 @@ export function quotaOf(app: App, p: AgentProfile): QuotaSnapshot | null {
   return quotaKind(p) ? store(app)[quotaKey(p)] ?? null : null;
 }
 
+function spentLoadThreshold(p: AgentProfile) {
+  const kind = quotaKind(p);
+  return typeof kind === "object" && kind.soft ? kind.spentLoadThreshold : undefined;
+}
+
 export function loadSettings(app: App, p: AgentProfile) {
   const cap = app.config.agents.capacity;
   const own = cap.quotaBySource?.[sourceOf(p)];
+  const spent = spentLoadThreshold(p);
+  const softBelow = own?.softQuotaLoadBelow ?? spent ?? cap.softQuotaLoadBelow ?? 80;
   return {
     maxAgeMs: (own?.loadMaxAgeMinutes ?? cap.loadMaxAgeMinutes ?? 3) * 60_000,
-    softBelow: own?.softQuotaLoadBelow ?? cap.softQuotaLoadBelow ?? 80,
+    softBelow,
     avoidAbove: own?.loadAvoidAbove ?? cap.loadAvoidAbove ?? 100,
   };
 }
@@ -96,10 +103,29 @@ export function loadOf(app: App, p: AgentProfile, now = Date.now()) {
   return load ? { ...load, readAt: snap.loadReadAt } : null;
 }
 
-export function loadAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
+export function excessiveLoad(app: App, p: AgentProfile, now = Date.now()): string | null {
+  const kind = quotaKind(p);
+  if (typeof kind !== "object" || kind.skipLoadAbove === undefined) return null;
+  const percent = loadOf(app, p, now)?.loadPercent;
+  return percent !== undefined && percent > kind.skipLoadAbove ? `${p.model} 负载 ${percent}%，超过 ${kind.skipLoadAbove}%，跳过` : null;
+}
+
+/** Still worth trying if there is no better option, unlike an excessive load. */
+export function spentUnderLoad(app: App, p: AgentProfile, now = Date.now()) {
+  if (spentLoadThreshold(p) === undefined || !p.model) return null;
   const load = loadOf(app, p, now);
-  return load?.loadPercent !== undefined && load.loadPercent >= loadSettings(app, p).avoidAbove
-    ? `${p.model} 负载 ${load.loadPercent}%，排队可能很久` : null;
+  if (load?.loadPercent === undefined || load.loadPercent < loadSettings(app, p).softBelow) return null;
+  const model = p.model.toLowerCase();
+  const spent = liveWindows(quotaOf(app, p), model, now).some(w => w.usedPercent >= 100 &&
+    (w.models ? w.models.includes(model) : w.model === model));
+  return spent ? `${p.model} 额度用完，负载 ${load.loadPercent}%，排队可能很久` : null;
+}
+
+export function loadAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
+  if (spentLoadThreshold(p) !== undefined) return excessiveLoad(app, p, now) ?? spentUnderLoad(app, p, now);
+  const load = loadOf(app, p, now);
+  if (load?.loadPercent === undefined || load.loadPercent < loadSettings(app, p).avoidAbove) return null;
+  return `${p.model} 负载 ${load.loadPercent}%，排队可能很久`;
 }
 
 /** Windows still running (their reset not past) and relevant to the profile's model. */
@@ -120,7 +146,7 @@ export function quotaAvoid(app: App, p: AgentProfile, now = Date.now()): string 
  * before a reset are not stretched out). A spent soft window counts only while the load is not low.
  */
 function planAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
-  if (!app.db || !quotaKind(p)) return null;
+  if (!app.db || !quotaKind(p) || spentLoadThreshold(p) !== undefined) return null;
   const cap = app.config.agents.capacity;
   const own = cap.quotaBySource?.[sourceOf(p)] ?? {};
   const quotaAvoidAbove = own.avoidAbove ?? cap.quotaAvoidAbove ?? 90;
@@ -150,7 +176,9 @@ export function quotaPressure(app: App, p: AgentProfile) {
   const kind = quotaKind(p);
   const spent = !(typeof kind === "object" && kind.soft) && windows.find(w => w.usedPercent >= 100);
   const load = loadAvoid(app, p);
-  // `plan`: the account's own pressure. Load belongs to the model, so another account of it does not escape it.
+  // A provider that queues only spent accounts at lower priority needs both signals.
+  if (spentLoadThreshold(p) !== undefined) return { known: windows.length > 0, reason: load, plan: load };
+  // Other providers report model-wide load separately from account pressure.
   const plan = spent ? `${spent.name} 已用完` : planAvoid(app, p);
   return { known: windows.length > 0, reason: load ?? plan, plan };
 }
