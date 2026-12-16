@@ -20,7 +20,8 @@ import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
 import { findProposalKind, listProposalKinds } from "../../../src/kernel/proposals/registry.ts";
 import { defaultSchedule, ensureDefaultSchedules, listSchedules, triggerSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { registeredRoutes, startServer } from "../../../src/app/http/server.ts";
-import { findSourceByUri } from "../../../src/context/sources/store.ts";
+import { setAttention } from "../../../src/context/sources/intake/attention.ts";
+import { findSourceByUri, upsertSource } from "../../../src/context/sources/store.ts";
 import { auditCandidates } from "../../../src/context/sources/quality/audit.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import * as distill from "../../../src/context/wiki/distill.ts";
@@ -30,10 +31,11 @@ import { wikiModule } from "../../../src/context/wiki/module.ts";
 import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
 const closed = { modules: { disabled: ["wiki"] } };
-const roles = ["wiki-planner", "wiki-writer", "wiki-checker", "wiki-linter", "wiki-organizer", "distill-scout", "file-scout", "miss-scout"];
+const roles = ["wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "distill-scout", "file-scout", "miss-scout"];
+const sharedRoles = ["wiki-checker", "distiller", "asks-writer"];
 const kinds = ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-migrate", "wiki-sweep", "distill", "distill-scout", "file-scout", "miss-scout"];
-const tools = ["list_pages", "read_page", "nominate_distill", "settle_leads", "settle_nominations", "correct_page", "write_page", "settle_wiki_question", "answer_wiki_question", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_level_check", "submit_page_check"];
-const handIn = ["submit_plan", "submit_page_check", "submit_level_check", "settle_wiki_question", "settle_leads", "settle_nominations"];
+const tools = ["list_pages", "read_page", "nominate_distill", "settle_leads", "settle_nominations", "correct_page", "write_page", "settle_wiki_question", "answer_wiki_question", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check"];
+const handIn = ["submit_plan", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"];
 const tables = ["wiki_questions", "wiki_coverage_tries", "page_corrections", "distill_nominations", "distill_leads"];
 const schedules = {
   "wiki-coverage": { cron: "10 4 * * *", enabled: true },
@@ -71,7 +73,7 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
     for (const path of ["/api/wiki/personal", "/api/graph?space=personal", "/api/distill/backlog", "/api/distill/nominations"])
       expect((await http.inject(path)).statusCode, path).toBe(200);
     for (const [id, d] of Object.entries(schedules)) expect(defaultSchedule(id)).toMatchObject({ id, kind: id, ...d });
-    expect(roleGroupOf("wiki-writer")?.roles).toEqual(["distiller", "asks-writer", ...roles, "tutor"]);
+    expect(roleGroupOf("wiki-writer")?.roles).toEqual([...sharedRoles, ...roles, "tutor"]);
     for (const role of roles) {
       expect(upkeepRoles.has(role), role).toBe(role.startsWith("wiki-"));
       expect(roleFile(role).pathname).toMatch(new RegExp(`context/wiki/roles/${role}\\.md$`));
@@ -91,7 +93,7 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
   } finally { await http.close(); app.db.close(); }
 }, 120000);
 
-it("关闭后接口、命令、工具、角色、运行、提议和消费者撤下，add_asks 和拉取表还在，再开恢复", async () => {
+it("关闭后撤下 Wiki 专用登记，保留共用角色、工具和拉取表，再开恢复", async () => {
   for (const config of [closed, {}]) {
     const app = testApp(testHome(config));
     const http = await server(app);
@@ -108,9 +110,13 @@ it("关闭后接口、命令、工具、角色、运行、提议和消费者撤�
       for (const name of Object.keys(commands)) expect(listed[name]).toBe(off ? undefined : commands[name as keyof typeof commands]);
       const exec = await http.inject({ method: "POST", url: "/api/peer/exec", payload: { command: "wiki-coverage", args: {} } });
       expect(exec.statusCode).toBe(off ? 400 : 200);
-      const names = toolList().map(t => t.name);
+      const list = toolList();
+      const names = list.map(t => t.name);
       for (const name of tools) expect(names.includes(name), name).toBe(!off);
       expect(names).toContain("add_asks");
+      expect(list.find(t => t.name === "submit_level_check")).toMatchObject({ name: "submit_level_check" });
+      expect(list.find(t => t.name === "submit_level_check")?.module).toBeUndefined();
+      expect(ROLE_TOOLS).toContain("submit_level_check");
       expect(TOOL_GROUPS.some(g => g.id === "wiki")).toBe(!off);
       for (const name of handIn) expect(ROLE_TOOLS.includes(name), name).toBe(!off);
       expect(loadRole("assistant", app).tools.includes("read_page")).toBe(!off);
@@ -122,8 +128,9 @@ it("关闭后接口、命令、工具、角色、运行、提议和消费者撤�
           expect(upkeepRoles.has(role)).toBe(false);
         } else expect(loadRole(role, app).name).toBe(role);
       }
-      // distiller (the bulk digest's too) and asks-writer stay with the core.
-      expect(roleGroupOf("distiller")?.roles.slice(0, 2)).toEqual(["distiller", "asks-writer"]);
+      expect(roleGroupOf("wiki-checker")?.roles.slice(0, sharedRoles.length)).toEqual(sharedRoles);
+      expect(upkeepRoles.has("wiki-checker")).toBe(true);
+      expect(loadRole("wiki-checker", app).tools).toContain("submit_level_check");
       for (const kind of kinds) expect(__testHandlers.has(kind), kind).toBe(!off);
       expect(__testHandlers.has("sync")).toBe(true);
       for (const id of ["wiki.promote", "distill.nomination"]) expect(findProposalKind(id)?.id).toBe(off ? undefined : id);
@@ -171,6 +178,60 @@ it("关闭时三个定时不列不跑，库里的行原样；再开沿用本人�
     expect(triggerSchedule(app, "wiki-coverage")).toBe(true);
   } finally { await http.close(); app.db.close(); }
 }, 120000);
+
+it("全开、关闭和再开都能通过真实抽检运行提交材料定级结论，关闭时跳过页面", () => {
+  const config = {
+    agents: { default: "fake", profiles: [{ id: "fake", command: process.execPath, transport: "acp", args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "wiki" } }] },
+    quality: { audit: { fix: "off" } },
+  };
+  const home = testHome(config);
+  for (const phase of ["on", "off", "reopened"]) {
+    const off = phase === "off";
+    writeHomeConfig(home, off ? { ...config, ...closed } : config);
+    let app = testApp(home);
+    const source = upsertSource(app, { spaceId: "personal", uri: `audit-${phase}.md`, kind: "doc", title: "示例材料", text: "示例材料有日常使用价值。" });
+    setAttention(app, [source.id], "reference", "agent");
+    if (phase !== "reopened") {
+      const writer = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "示例材料整理" });
+      run(app.db, "update runs set status = 'done' where id = ?", writer.id);
+      writePage(app, "personal", `audit-${phase}`, { meta: { title: "抽检示例", kind: "guide" }, body: `示例正文[材料](src:${source.id}#L1-L1)` }, { actor: "agent", runId: writer.id, commit: false });
+    }
+    app.db.close();
+
+    const script = `
+      import assert from "node:assert/strict";
+      import "./src/main.ts";
+      import { startServer } from "./src/app/http/server.ts";
+      import { startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
+      import { openHome } from "./test/helpers.ts";
+      const app = openHome(${JSON.stringify(home)});
+      const http = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+      try {
+        const res = await http.inject({ method: "POST", url: "/api/quality/audit" });
+        assert.equal(res.statusCode, 200, res.body);
+        const { runId } = res.json();
+        assert.ok(runId, res.body);
+        startWorker(app);
+        const done = await waitForRun(app, runId);
+        assert.equal(done.status, "done", done.error);
+        assert.equal(done.output.audited, ${off ? 0 : 1});
+        assert.deepEqual(done.output.levels, { audited: 1, wrong: 0, unchecked: 0 });
+      } finally { stopWorker(); await http.close(); app.db.close(); }
+    `;
+    const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 45_000 });
+    expect(worker.status, `${phase}: ${worker.error?.message ?? worker.stderr + worker.stdout}`).toBe(0);
+
+    app = testApp(home);
+    try {
+      expect(one(app.db, "select verdict, review_reason from quality_audits where target = ?", `level-source:${source.id}`))
+        .toEqual({ verdict: "ok", review_reason: "示例材料仍有日常使用价值" });
+      expect(all(app.db, "select target, verdict from quality_audits where category = 'page' order by target"))
+        .toEqual(phase === "reopened"
+          ? [{ target: "audit-off", verdict: "ok" }, { target: "audit-on", verdict: "ok" }]
+          : [{ target: "audit-on", verdict: "ok" }]);
+    } finally { app.db.close(); }
+  }
+}, 150_000);
 
 /** An answer the sweep already judged (as the distill tests set it up). */
 function task(app: App, id: string, corrections = 0) {

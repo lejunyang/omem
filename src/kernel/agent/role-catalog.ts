@@ -13,6 +13,7 @@ const coreRoles = [
   ["archivist", "context/sources"],
   ["archive-rule-writer", "context/sources"],
   ["ai-policy-writer", "kernel/agent"],
+  ["wiki-checker", "context/wiki"],
   ["heartbeat", "loops/supervise"],
   ["coder", "loops/coding"],
   ["reviewer", "loops/coding"],
@@ -64,7 +65,7 @@ const coreGroups: readonly { id: string; title: string; roles: readonly RoleName
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "flow-reconcile", "commit-claim", "work-state", "supervisor"] },
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
-  { id: "wiki", title: "Wiki", roles: ["distiller", "asks-writer"] },
+  { id: "wiki", title: "Wiki", roles: ["wiki-checker", "distiller", "asks-writer"] },
   { id: "memory", title: "记忆与技能", roles: ["skill-organizer"] },
   { id: "improve", title: "复盘与改进", roles: ["coach", "listen-coach", "outcome-reviewer", "ai-policy-writer"] },
 ];
@@ -78,7 +79,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
  * not handed memories unasked (runner.ts).
  */
 const coreUpkeep: ReadonlySet<string> = new Set<RoleName>([
-  "ingest", "archivist", "archive-rule-writer",
+  "ingest", "archivist", "archive-rule-writer", "wiki-checker",
   "asks-writer", "curator", "triager", "distiller", "summarizer", "note-reviewer", "skill-organizer", "item-follow", "coach",
   "req-splitter", "work-state", "pair-scout", "pair-checker", "pair-watcher",
 ]);

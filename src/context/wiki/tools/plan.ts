@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { moduleDef } from "../../../kernel/tools/registry.ts";
+import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
@@ -63,27 +63,6 @@ export function registerWikiPlanTools() {
   });
 
   def({
-    name: "submit_level_check",
-    description: "夜间定级抽检交结论：对 / 不对（给出建议级别和理由）/ 看不出来。只记录，不改级别。",
-    write: true,
-    schema: z.object({
-      verdict: z.enum(["ok", "wrong", "unchecked"]),
-      suggestedLevel: z.enum(LEVELS).optional(),
-      reason: z.string().trim().min(1).max(2000),
-    }),
-    handler: (ctx, a) => {
-      const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
-      const target = me?.output.levelTarget as { spaceId: string; target: string } | null;
-      if (!me || me.kind !== "quality-audit" || me.status !== "running" || ctx.role !== "wiki-checker" || !target)
-        throw new HttpError(400, "只能在夜间定级核对步骤中提交");
-      inScope(ctx, target.spaceId, "定级抽检");
-      if (a.verdict === "wrong" && !a.suggestedLevel) throw new HttpError(400, "不对时要给出建议级别");
-      setRunOutput(ctx.app, me.id, { levelCheck: a });
-      return "已记录定级核对结论；建议由本人复核。";
-    },
-  });
-
-  def({
     name: "submit_page_check",
     description:
       "交核对结论（只在核对 Wiki 页面草稿时用）：逐条列出草稿里站不住的地方，每条写原句、问题、依据。没有问题就传空的 findings。再调用会整份替换。",
@@ -111,6 +90,30 @@ export function registerWikiPlanTools() {
       if (!me || !["wiki-write", "quality-audit", "wiki-sweep"].includes(me.kind) || me.status !== "running") throw new HttpError(400, "submit_page_check 只在核对 Wiki 页面时用");
       setRunOutput(ctx.app, me.id, { pageCheck: { findings: a.findings, summary: a.summary } });
       return a.findings.length ? `已交 ${a.findings.length} 个问题，会交回写作者修改。` : "已记下：这一版没有问题。";
+    },
+  });
+}
+
+// The core quality-audit uses the shared checker even when Wiki is disabled.
+export function registerLevelCheckTool() {
+  coreDef({
+    name: "submit_level_check",
+    description: "夜间定级抽检交结论：对 / 不对（给出建议级别和理由）/ 看不出来。只记录，不改级别。",
+    write: true,
+    schema: z.object({
+      verdict: z.enum(["ok", "wrong", "unchecked"]),
+      suggestedLevel: z.enum(LEVELS).optional(),
+      reason: z.string().trim().min(1).max(2000),
+    }),
+    handler: (ctx, a) => {
+      const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      const target = me?.output.levelTarget as { spaceId: string; target: string } | null;
+      if (!me || me.kind !== "quality-audit" || me.status !== "running" || ctx.role !== "wiki-checker" || !target)
+        throw new HttpError(400, "只能在夜间定级核对步骤中提交");
+      inScope(ctx, target.spaceId, "定级抽检");
+      if (a.verdict === "wrong" && !a.suggestedLevel) throw new HttpError(400, "不对时要给出建议级别");
+      setRunOutput(ctx.app, me.id, { levelCheck: a });
+      return "已记录定级核对结论；建议由本人复核。";
     },
   });
 }
