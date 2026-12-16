@@ -109,8 +109,8 @@
     "implementation | improve.behavior-changes | write | people | src/loops/improve/behavior-changes.ts | - | 封装 write src/context/sources/store.ts:deleteSource": 1,
     "implementation | improve.behavior-changes | write | people | src/loops/improve/behavior-changes.ts | - | 封装 write src/context/sources/work.ts:writeWorkFile": 1,
     "implementation | insights.learning-digest | read | asks | src/loops/insights/learning-digest.ts | - | SQL read asks": 1,
-    "implementation | insights.statistics | read | asks | src/loops/insights/insights.ts | - | SQL read decisions": 1,
-    "implementation | insights.statistics | read | repo-lessons | src/loops/insights/insights.ts | - | SQL read repo_lessons": 1,
+    "implementation | insights.statistics | read | asks | src/loops/insights/sections.ts | - | SQL read decisions": 1,
+    "implementation | insights.statistics | read | repo-lessons | src/loops/insights/sections-work.ts | - | SQL read repo_lessons": 1,
     "implementation | intake.items | read | flows | src/loops/intake/listen-items.ts | - | SQL read item_flows": 2,
     "implementation | intake.meetings | read | lines | src/loops/intake/listen-assist.ts | - | 封装 read src/context/items/members/people.ts:isShared": 1,
     "implementation | item-deadline-check | read | asks | src/context/items/changes/deadline-check.ts | - | SQL read asks": 2,
@@ -214,5 +214,5 @@
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read item_materials": 1,
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read items": 1
   },
-  "ambiguities": 1230
+  "ambiguities": 1232
 }

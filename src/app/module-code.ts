@@ -4,6 +4,7 @@
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import "./context-code.ts";
 import "./proposal-code.ts";
+import "../loops/intake/tools/metrics.ts";
 import "../loops/learn/tools/index.ts";
 import "../loops/mocks/tools/index.ts";
 import "../loops/uidesign/tools/index.ts";
@@ -17,6 +18,10 @@ import "../adapters/channels/lark/hooks/index.ts";
 import "../loops/designs/hooks/coding.ts";
 import "../loops/designs/tools/read.ts";
 import "./tools/coding/design.ts";
+import "../context/memory/tools/notes.ts";
+import "./tools/search.ts";
+import "../context/memory/proposals/provider.ts";
+import "../context/memory/module/bind.ts";
 import "../context/wiki/module/bind.ts";
 import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";
 import { registerWikiPlanTools } from "../context/wiki/tools/plan.ts";

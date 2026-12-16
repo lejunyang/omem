@@ -137,7 +137,8 @@ it("研究按事项可读空间隔离，权限撤销后不复用缓存，没有�
   expect(report(a).sections.some(s => s.id === "study")).toBe(false);
 });
 it("场景表精确覆盖 RunKind，新类型必须有场景", () => {
-  expect(Object.keys(sceneTable).sort()).toEqual([...runKinds, ...moduleList.flatMap(m => m.adopts?.runKinds ?? [])].sort());
+  // Every module run kind: the ones named after the module are not in `adopts`, only in its `runKinds`.
+  expect(Object.keys(sceneTable).sort()).toEqual([...new Set([...runKinds, ...moduleList.flatMap(m => [...(m.adopts?.runKinds ?? []), ...Object.keys(m.runKinds ?? {})])])].sort());
   expect(sceneOf({ kind: "agent", spec: "wiki-writer" })).toBe("文档与知识");
   expect(sceneOf({ kind: "agent", spec: "custom" })).toBe("排查");
   expect(sceneOf({ kind: "agent", via: "mention" })).toBe("提醒与跟进");
@@ -155,7 +156,7 @@ it("定时的空转不算使用：安静结束的巡检、唤醒归后台，提�
 });
 
 it("每个板块有明确空状态，不用零冒充结果", () => {
-  const r = report(setup()); expect(r.sections).toHaveLength(9);
+  const r = report(setup()); expect(r.sections).toHaveLength(10);
   for (const s of r.sections) { expect(s.empty).toBeTruthy(); expect(s.error).toBeUndefined(); expect(s.metrics).toEqual([]); }
 });
 it("用量按本地天分场景、周内身份去重，整理单列且不进入成功率", () => {

@@ -255,16 +255,6 @@ export const peerCommands: Record<string, Command> = {
     schema: z.object({ space: z.string().max(200).optional() }),
     run: async (app, a) => (await import("../../context/sources/intake/attention.ts")).levelCounts(app, null, a.space),
   },
-  "memories-stats": {
-    description: "按模型的记忆质量统计",
-    schema: z.object({ days: z.number().int().min(1).max(365).default(30) }),
-    run: async (app, a) => (await import("../../context/memory/quality.ts")).memoryQualityStats(app, a.days),
-  },
-  rejections: {
-    description: "最近被写入检查拒绝的记忆",
-    schema: z.object({ limit: z.number().int().min(1).max(200).default(30) }),
-    run: async (app, a) => (await import("../../context/memory/quality.ts")).recentRejections(app, a.limit),
-  },
   runs: {
     description: "最近的运行",
     schema: z.object({ kind: z.string().max(40).optional(), status: z.string().max(20).optional(), limit: z.number().int().min(1).max(200).default(30) }),

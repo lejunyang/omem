@@ -5,12 +5,23 @@ import { defineMetric, getMetric } from "./metrics.ts";
 /**
  * omem's own use, kept day by day as metrics (source `omem`): how many runs of each kind and how they
  * ended, how long they took and on which AI, how answers were judged (by the owner or by the labelling
- * model, and whether a later pass revised it), what the 关注 cases decided, new conversations by channel.
+ * model, and whether a later pass revised it), what the 关注 cases decided, new conversations by channel,
+ * and the tokens the runs reported (by backend and model, by kind and how they came in, which backends do not report).
  * Raw runs and events age out; these daily points stay, so the data page and later reviews have history.
  * Taken by the heartbeat once a day for the days not yet taken (up to 30 back).
  */
 /** `retake`: the last this many days already taken are counted again (what they count still changes for a few days). */
 type Def = { id: string; name: string; description: string; unit: string; sql: string; dims: string[]; retake?: number };
+
+/** A run's last split token count (backends report running totals), found through the partial index that holds only those. */
+const LAST_TOKENS = `select max(seq) from run_events indexed by progress_tokens where run_id = r.id and type = 'usage'
+  and json_type(data, '$.input') = 'integer' and json_type(data, '$.output') = 'integer'`;
+/** The day's runs that reported tokens: backend, model, kind, how they came in, and the counts (numbers on PostgreSQL too). */
+const TOKENS = `select coalesce(json_extract(r.ai, '$.profile'), r.profile_id, '') profile, coalesce(json_extract(r.ai, '$.model'), '') model, r.kind,
+    coalesce(case when json_valid(r.trigger) then json_extract(r.trigger, '$.via') else r.trigger end, '') trigger,
+    cast(json_extract(e.data, '$.input') as integer) i, cast(json_extract(e.data, '$.output') as integer) o, cast(json_extract(e.data, '$.cached') as integer) c
+  from runs r cross join run_events e on e.run_id = r.id and e.seq = (${LAST_TOKENS})
+  where r.created_at >= ? and r.created_at < ?`;
 
 const DEFS: Def[] = [
   {
@@ -39,6 +50,28 @@ const DEFS: Def[] = [
     id: "omem.conversations", name: "新会话", unit: "个", description: "每天新开的会话，按渠道。",
     sql: "select channel, count(*) value from conversations where created_at >= ? and created_at < ? group by 1", dims: ["channel"],
   },
+  // Tokens (the data page's 用了多少 token): each run's last split count, by the day it started. Runs still
+  // going when a day is taken report later, so the last two days are counted again.
+  {
+    id: "omem.tokens", name: "omem token 用量", unit: "token", description: "每天开始的运行报上来的输入和输出 token，按后端和模型分。没报 token 的运行不在里面，见“omem 报没报 token”。",
+    sql: `with u as materialized (${TOKENS}) select profile, model, '输入' part, sum(i) value from u group by 1, 2 union all select profile, model, '输出', sum(o) from u group by 1, 2`,
+    dims: ["profile", "model", "part"], retake: 2,
+  },
+  {
+    id: "omem.tokens_by_kind", name: "omem 各类运行的 token", unit: "token", description: "每天开始的运行报上来的输入和输出 token，按运行类型和触发方式（对话、定时、规则……）分。",
+    sql: `with u as materialized (${TOKENS}) select kind, trigger, '输入' part, sum(i) value from u group by 1, 2 union all select kind, trigger, '输出', sum(o) from u group by 1, 2`,
+    dims: ["kind", "trigger", "part"], retake: 2,
+  },
+  {
+    id: "omem.tokens_cached", name: "omem 缓存读 token", unit: "token", description: "每天开始的运行报上来的缓存读 token，按后端和模型分。有的后端把它算在输入里、有的另算，所以单独存。",
+    sql: `with u as materialized (${TOKENS}) select profile, model, sum(c) value from u where c is not null group by 1, 2`, dims: ["profile", "model"], retake: 2,
+  },
+  {
+    id: "omem.token_runs", name: "omem 报没报 token", unit: "次", description: "每天开始、用到了 AI 的运行，按后端和报没报 token 分：token 总量缺了多少，看这个。",
+    sql: `select coalesce(json_extract(r.ai, '$.profile'), r.profile_id, '') profile, case when exists (${LAST_TOKENS.replace("max(seq)", "1")}) then '报了' else '没报' end reported, count(*) value
+      from runs r where r.created_at >= ? and r.created_at < ? and (r.ai is not null or r.profile_id is not null) group by 1, 2`,
+    dims: ["profile", "reported"], retake: 2,
+  },
 ];
 
 /** The owner's day boundaries as UTC instants (a fixed offset of the configured time zone). */
@@ -60,13 +93,15 @@ export function snapshotOmemUsage(app: App, opts: { now?: Date; maxDays?: number
   const tz = app.config.timezone || "Asia/Shanghai";
   const today = localDay(tz, opts.now);
   const last = one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value;
-  const days: string[] = [];
+  const days: string[] = [], before: string[] = [];
   for (let i = opts.maxDays ?? 30; i >= 1; i--) {
     const d = localDay(tz, new Date(dayStart(tz, today).getTime() - i * 86400_000 + 12 * 3600_000));
-    if (!last || d > last) days.push(d);
+    if (!last || d > last) days.push(d); else before.push(d);
   }
   if (!days.length) return [];
-  for (const def of DEFS) if (!getMetric(app, def.id)) defineMetric(app, { id: def.id, name: def.name, description: def.description, unit: def.unit, source: "omem", query: "omem 每天自己统计（宿主写入，不用取数）", schedule: "none", why: "omem 自己每天做了多少、做得怎么样，原始记录过期以后也能回看" }, { by: "omem" });
+  // A metric added since the last snapshot (the token ones) starts with the days already taken, as far back as the others look.
+  const fresh = DEFS.filter((def) => !getMetric(app, def.id));
+  for (const def of fresh) defineMetric(app, { id: def.id, name: def.name, description: def.description, unit: def.unit, source: "omem", query: "omem 每天自己统计（宿主写入，不用取数）", schedule: "none", why: "omem 自己每天做了多少、做得怎么样，原始记录过期以后也能回看" }, { by: "omem" });
   const at = new Date().toISOString();
   const take = (def: Def, day: string) => {
     const from = dayStart(tz, day).toISOString();
@@ -78,6 +113,7 @@ export function snapshotOmemUsage(app: App, opts: { now?: Date; maxDays?: number
     }
   };
   for (const day of days) for (const def of DEFS) take(def, day);
+  if (last) for (const def of fresh) for (const day of before) take(def, day);
   // Days already taken whose counts still move (a reply's label is read again a day or three later):
   // their points are dropped and counted afresh, so a combination that went to zero does not linger.
   if (last)

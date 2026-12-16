@@ -60,7 +60,6 @@ import { registerAgentSpecRoutes, registerAgentCatalogRoutes } from "./agents.ts
 import { registerSkillRoutes } from "./skills.ts";
 import { registerPersonalSkillRoutes } from "../../context/skills/http/personal.ts";
 import { registerConversationRoutes } from "../../loops/chat/http/conversations.ts";
-import { registerMemoryRoutes } from "../../context/memory/http/memories.ts";
 import { registerItemRoutes } from "./items.ts";
 import { registerRunRoutes } from "./runs.ts";
 import { registerIdeRoutes } from "./ide.ts";
@@ -252,7 +251,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerSkillRoutes(server, app);
   registerPersonalSkillRoutes(server, app);
   registerConversationRoutes(server, app);
-  registerMemoryRoutes(server, app);
   registerItemRoutes(server, app);
   registerRunRoutes(server, app);
 

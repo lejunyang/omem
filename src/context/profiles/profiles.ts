@@ -12,6 +12,7 @@ import { skillTally, skillDisplayTally } from "../../loops/improve/replay-skills
 import { loadRole } from "../../kernel/agent/run/runner.ts";
 import { runFeedbackHandlers, type FeedbackCounts } from "../../kernel/channels/points.ts";
 import { agentSpecHistory, listSkills, readAgentSpec, readSkill } from "../../kernel/agent/prompt/specs.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 export { canReadProfileDetails } from "./proposals/store.ts";
 
@@ -63,9 +64,19 @@ export function profileDetail(app: App, name: string, reader = profileReader(app
 }
 
 /** How a profile has been used lately: its runs (specs), recalls of its own memories and hits. */
-export function profileUsage(app: App, name: string, reader = profileReader(app)) {
-  const allowed = visibleRuns(reader.audience);
-  const memories = spacePredicate(reader.spaces, "m.space_id");
+export function profileUsage(app: App, name: string, reader?: ProfileReader) {
+  const lastReview = one<{ value: string }>(app.db, "select value from kv where key = ?", `profile_review_at:${name}`)?.value ?? null;
+  if (!moduleEnabled("profiles")) return {
+    runs30d: {} as Record<string, number>,
+    lastRun: null,
+    recalls30d: 0,
+    recallHits30d: 0,
+    lastReviewAt: lastReview,
+    feedback30d: null,
+  };
+  const scope = reader ?? profileReader(app);
+  const allowed = visibleRuns(scope.audience);
+  const memories = spacePredicate(scope.spaces, "m.space_id");
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
   const runs = all<{ status: string; n: number }>(
     app.db,
@@ -86,10 +97,9 @@ export function profileUsage(app: App, name: string, reader = profileReader(app)
       where m.agent = ? and r.at > ? and ${memories.sql} and (r.run_id is null or ${allowed.sql})`,
     name, since, ...memories.params, ...allowed.params,
   );
-  const lastReview = one<{ value: string }>(app.db, "select value from kv where key = ?", `profile_review_at:${name}`)?.value ?? null;
   // Reactions on what its runs sent: the owner's, other users' and guests' apart.
   const [first, ...feedback] = runFeedbackHandlers().flatMap((handler) => {
-    const stats = reader.audience ? handler.stats(app, 30, reader.audience) : handler.unrestrictedStats?.(app, 30);
+    const stats = scope.audience ? handler.stats(app, 30, scope.audience) : handler.unrestrictedStats?.(app, 30);
     return stats?.byProfile.filter((r) => r.key === name) ?? [];
   });
   const feedback30d = first ? feedback.reduce((a, b) => ({

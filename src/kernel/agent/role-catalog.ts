@@ -14,7 +14,6 @@ const coreRoles = [
   ["archive-rule-writer", "context/sources"],
   ["ai-policy-writer", "kernel/agent"],
   ["heartbeat", "loops/supervise"],
-  ["dreamer", "context/memory"],
   ["coder", "loops/coding"],
   ["reviewer", "loops/coding"],
   ["brief", "loops/supervise"],
@@ -23,9 +22,7 @@ const coreRoles = [
   ["distiller", "context/wiki"],
   ["asks-writer", "context/search"],
   ["summarizer", "loops/chat"],
-  ["memory-reviewer", "context/memory"],
   ["note-reviewer", "context/memory"],
-  ["memory-organizer", "context/memory"],
   ["skill-organizer", "context/skills"],
   ["coach", "loops/improve"],
   ["gatekeeper", "loops/chat"],
@@ -68,7 +65,7 @@ const coreGroups: readonly { id: string; title: string; roles: readonly RoleName
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
   { id: "wiki", title: "Wiki", roles: ["distiller", "asks-writer"] },
-  { id: "memory", title: "记忆与技能", roles: ["dreamer", "memory-reviewer", "memory-organizer", "skill-organizer"] },
+  { id: "memory", title: "记忆与技能", roles: ["skill-organizer"] },
   { id: "improve", title: "复盘与改进", roles: ["coach", "listen-coach", "outcome-reviewer", "ai-policy-writer"] },
 ];
 
@@ -82,7 +79,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
  */
 const coreUpkeep: ReadonlySet<string> = new Set<RoleName>([
   "ingest", "archivist", "archive-rule-writer",
-  "asks-writer", "dreamer", "curator", "triager", "distiller", "summarizer", "memory-reviewer", "note-reviewer", "memory-organizer", "skill-organizer", "item-follow", "coach",
+  "asks-writer", "curator", "triager", "distiller", "summarizer", "note-reviewer", "skill-organizer", "item-follow", "coach",
   "req-splitter", "work-state", "pair-scout", "pair-checker", "pair-watcher",
 ]);
 

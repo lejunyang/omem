@@ -17,8 +17,6 @@ const corePullTables: Table[] = [
   { name: "roles", key: ["id"], newer: "updated_at" },
   { name: "space_relations", key: ["space_a", "space_b"], newer: "updated_at" },
   { name: "space_relation_declines", key: ["space_a", "space_b"], newer: "at" },
-  { name: "memory_folders", key: ["space_id", "path"], newer: "updated_at" },
-  { name: "memories", key: ["id"], newer: "updated_at", local: ["embedding"] },
   { name: "items", key: ["id"], newer: "updated_at" },
   { name: "item_chat_follow", key: ["item_id", "chat_id"], newer: "updated_at",
     local: ["empty_batches", "last_batch", "checked_at", "clues", "evidence"] },
@@ -47,7 +45,6 @@ const corePullTables: Table[] = [
   { name: "notifications", key: ["id"] },
   { name: "handled_messages", key: ["channel", "message_id"] },
   { name: "chat_settings", key: ["channel", "chat_id"], newer: "sync_updated_at" },
-  { name: "memory_rejections", key: ["id"] },
   { name: "shadow_writes", key: ["id"] },
   { name: "profile_proposals", key: ["id"], newer: "sync_updated_at" },
   // New proposal records travel; pending asks are localized by pull.ts, never reusable on this device.
@@ -97,9 +94,6 @@ const corePullTables: Table[] = [
   { name: "situation_instances", key: ["id"], newer: "coalesce(ended_at, started_at)", local: ["closing_run", "closing_deadline"] },
   // The problems each 关注 follows (channels/listen-problems.ts): where each stands, its last update wins.
   { name: "listen_problems", key: ["id"], newer: "updated_at" },
-  // Metrics (src/context/metrics/metrics.ts): definitions by their last change, points as recorded.
-  { name: "metrics", key: ["id"], newer: "updated_at" },
-  { name: "metric_points", key: ["metric_id", "at", "dims"], newer: "created_at" },
   { name: "source_node_levels", key: ["space_id", "node_key"], newer: "updated_at" },
   { name: "source_cites", key: ["source_id", "ref"] },
   { name: "source_aliases", key: ["alias_id"] },

@@ -2,6 +2,7 @@
 import type { App } from "../../../core/app.ts";
 import { contextDeclarations, contextInjection } from "../../modules/context-registry.ts";
 import { matchesContextCondition, type ConditionInput } from "../../modules/context-conditions.ts";
+import { contextActive } from "../../modules/context-state.ts";
 import { runBeneficiary } from "../../identity/run-subjects.ts";
 import type { InjectionInput, Slot } from "../../modules/context-types.ts";
 import { listAgentSpecs, mountedSkills, skillIndexEntries, skillsOutsideScope } from "../prompt/specs.ts";
@@ -53,17 +54,19 @@ export function injectionBase(app: App, prep: Pick<PreparedRun, "contextBase" | 
 function declared(id: string) {
   for (const { declaration } of contextDeclarations()) {
     const injection = declaration.read.injections.find(i => i.id === id);
-    if (injection) return injection;
+    if (injection) return { kind: declaration.id, injection };
   }
 }
 
 /**
  * 当前槽登记的实现：先判声明的 when/tools/needs 和 predicate，不满足就是空段；入口按原次序同步拼接。
- * 种类没有登记这段注入时它不生效（空段）；声明了这个槽却没有绑定实现时直接报错，不退回旧函数。
+ * 种类没有登记这段注入、或声明它的种类不在有效快照里（context-state.ts）时它不生效（空段），不调 predicate 和 renderer；
+ * 声明了这个槽却没有绑定实现时直接报错，不退回旧函数。
  */
 export function injected<S extends Slot, I extends InjectionInput<S> & ConditionInput>(id: string, input: I): string {
-  const injection = declared(id);
-  if (!injection) return "";
+  const found = declared(id);
+  if (!found || !contextActive(found.kind)) return "";
+  const { injection } = found;
   if (!injection.slots.includes(input.slot)) throw new Error(`context 注入 ${id} 没有声明槽 ${input.slot}`);
   const binding = contextInjection<S, I>(id, input.slot);
   if (!binding) throw new Error(`context 注入 ${id} 槽 ${input.slot} 没有登记实现`);
@@ -73,7 +76,7 @@ export function injected<S extends Slot, I extends InjectionInput<S> & Condition
 
 /** 声明里该段的字数预算（焦点子段的份额）。 */
 export function declaredBudget(id: string): number {
-  const budget = declared(id)?.budgets?.find(b => b.unit === "chars");
+  const budget = declared(id)?.injection.budgets?.find(b => b.unit === "chars");
   if (!budget) throw new Error(`context 注入 ${id} 没有声明字数预算`);
   return budget.max;
 }
