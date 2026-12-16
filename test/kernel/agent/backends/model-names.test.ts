@@ -11,8 +11,9 @@ import { createRun, getRun, listRuns } from "../../../../src/kernel/agent/run/ru
 import { startServer } from "../../../../src/app/http/server.ts";
 import { followAiLabel } from "../../../../src/loops/supervise/long-tasks.ts";
 import { runCommand } from "../../../../src/loops/chat/commands.ts";
-import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { createThread, getThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { createUser } from "../../../../src/core/users.ts";
+import { setMemberThreadAi } from "../../../../src/kernel/agent/accounts/member-ai.ts";
 import { memoryQualityStats } from "../../../../src/context/memory/quality.ts";
 import { aiUsageText } from "../../../../src/kernel/agent/types.ts";
 import { openHome, testApp, testHome } from "../../../helpers.ts";
@@ -62,18 +63,26 @@ describe("model names, one place", () => {
     expect(aiLine({ profile: "codex-cli", model: "71119999", modelName: "GPT 7" })).toBe("Codex (CLI) · GPT 7");
   });
 
-  it("says how the backend runs in `/model` outside Feishu, for the owner and for a member", async () => {
+  it("says how the backend runs in `/model` and `/agent` outside Feishu, for the owner and for a member", async () => {
     const app = testApp();
     try {
       saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: Object.keys(names), efforts: [], modelNames: names });
       app.config.agents.default = "codex-cli";
       const owner = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", key: "w-owner" });
-      const shown = await runCommand(app, owner, "/model", { userId: "owner", channel: "web", text: "", isGroup: false });
+      const asOwner = { userId: "owner", channel: "web", text: "", isGroup: false };
+      const shown = await runCommand(app, owner, "/model", asOwner);
       expect(shown).toContain("后端：Codex (CLI)");
       expect(shown).toContain("71110001（GPT 6.2 Sol）");
+      // `/agent` lists the IDs one types, each with its name; what it switched to is said by name.
+      expect(await runCommand(app, owner, "/agent", asOwner)).toContain("codex-cli（Codex (CLI) · ");
+      expect(await runCommand(app, owner, "/agent codex-cli", asOwner)).toBe("本会话改用 Codex (CLI)。");
+      expect(await runCommand(app, getThread(app, owner.id), "/agent", asOwner)).toContain("当前：Codex (CLI)\n");
       const member = createUser(app, { name: "小王", id: "xiaowang" });
       const theirs = createThread(app, { userId: member.id, spaceId: "personal", channel: "web", key: "w-member" });
-      expect(await runCommand(app, theirs, "/model", { userId: member.id, channel: "web", text: "", isGroup: false })).toContain("当前后端：Codex (CLI) · ");
+      const asMember = { userId: member.id, channel: "web", text: "", isGroup: false };
+      expect(await runCommand(app, theirs, "/model", asMember)).toContain("当前后端：Codex (CLI) · ");
+      setMemberThreadAi(app, theirs.id, member.id, { profile: "codex-cli" });
+      expect(await runCommand(app, getThread(app, theirs.id), "/agent", asMember)).toMatch(/^当前：Codex \(CLI\)\n/);
     } finally { app.db.close(); }
   });
 

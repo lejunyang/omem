@@ -24,7 +24,7 @@ description: 修改 omem v2 的 Vue 网页（web/）时使用：阅读优先的�
 
 页头统一用 `styles.css` 的 `.page-head`：标题 22px / 650（无衬线），下面最多一句 13～14px 灰色说明，动作放右侧；日期、条数这类并进那一句，不在标题上方另起一行。只有阅读页（工作线、Wiki、回答）保留居中的衬线大标题。列表和详情并排的页面（运行、规则、Agent）没有页头，列表列顶上是标签和动作。
 
-列表列顶上的筛选最多两行：一行搜索，一行最常用的那一组（运行页是状态）；其余（范围、类型、触发人、开关）收进“筛选”展开，按钮上用小数字写改过几项（运行页 `Runs.vue` 的做法）。列表行的第二行只写短的元信息，长的后端、模型名只写最短的那一段，全名放悬停。模型一律经 `modules/agent/lib/model-names.ts` 的 `modelLabel` / `aiLine` 显示（接口给了 `modelLabel` 的直接用），不直接插值 `x.model`；`test/structure/model-label-guard.test.ts` 会拦，有意显示 ID 的那一行写 `model-id-ok: 原因`。
+列表列顶上的筛选最多两行：一行搜索，一行最常用的那一组（运行页是状态）；其余（范围、类型、触发人、开关）收进“筛选”展开，按钮上用小数字写改过几项（运行页 `Runs.vue` 的做法）。列表行的第二行只写短的元信息，长的后端、模型名只写最短的那一段，全名放悬停。模型一律经 `modules/agent/lib/model-names.ts` 的 `modelLabel` / `aiLine` 显示（接口给了 `modelLabel` 的直接用），不直接插值 `x.model`；后端单独显示时（选择框的“跟随默认（…）”、已不在列表里的后端）也经 `backendLabel`；`test/structure/model-label-guard.test.ts` 会拦，有意显示 ID 的那一行写 `model-id-ok: 原因`。
 
 Agent 写的文字里的长串（运行 id、事项 id、提交号、分支和接口路径）不原样露出：先过 `modules/work/lib/work.ts` 的 `readableIds`——服务端在 `refTargets` 里认出的事项和运行换成“事项：标题 / 运行：标题”的链接，材料 id 变成引用，其余写成行内代码（等宽小号，样式上给 `code` 加 `overflow-wrap: anywhere; word-break: break-all`），再交给 `RichText` 或 `Markdown`。引用列表用 `refLabel` 的“材料 1 / 消息 2”，不拿 `src:` 原文当链接文字。列表行的悬停底色要超出文字时用 `box-shadow` 向两侧延伸，不用负外边距（会把列撑宽、出现横向溢出）。工作线和工作项的页面（`GET /api/work/:id`）自己带一份页面级的 `refTargets`：服务端扫过目标、现状、每周一句、下一步和变化的文字，把里面本人的事项和运行 id 配上标题（`src/context/items/changes/changes.ts` 的 `textTargets`），页面把它和各条变化自带的合在一起传给 `readableIds`；别的页面要显示这类文字时照这个做，不在前端另查。
 

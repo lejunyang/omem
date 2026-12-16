@@ -7,13 +7,14 @@
  * condition (`x.model ? … : …`, `x.model && …`, `=== x.model`) or as an object key is not shown.
  *
  * Shown with a model on the same line (its ID, or its name as `x.modelLabel`), a backend's ID (`x.profile`, `profileId`, `x.profile_id`,
- * `x.agent_profile`, `x.backend`, `x.agent`, `profile.id`) goes through its helper too (`aiLine` / `backendLabel`), so the line
- * says how the backend runs (“Codex (CLI)”), not `codex-cli`.
+ * `x.agent_profile`, `x.backend`, `x.defaultBackend`, `x.agent`, `profile.id`) goes through its helper too (`aiLine` / `backendLabel`), so the line
+ * says how the backend runs (“Codex (CLI)”), not `codex-cli`. Where a backend is chosen or shown on its own (`backendAlone`:
+ * the AI pickers, the review pages, the chat commands that pick a backend), it is looked for with no model beside it too.
  */
 export type Hit = { line: number; text: string };
 
 const TOKEN = /(?<![\w$.])(?:[\w$]+(?:\]|\))?(?:\?\.|!?\.))*model(?![\w$])/g;
-const BACKEND = /(?<![\w$.])(?:[\w$]+(?:\]|\))?(?:\?\.|!?\.))*(?:profile|profileId|profile_id|agentProfile|agent_profile|backend|agent)(?:\??\.id)?(?![\w$])/g;
+const BACKEND = /(?<![\w$.])(?:[\w$]+(?:\]|\))?(?:\?\.|!?\.))*(?:profile|profileId|profile_id|agentProfile|agent_profile|backend|[a-z][\w$]*Backend|agent)(?:\??\.id)?(?![\w$])/g;
 
 /** `{{ … }}` bodies, `${ … }` bodies (balanced), and the parts of `[ … ].join(` / `[ … ].filter(Boolean).join(`. */
 function contexts(code: string): [number, number][] {
@@ -115,7 +116,8 @@ function withModel(code: string, at: number) {
   return ONE_MODEL.test(code.slice(code.lastIndexOf("\n", at - 1) + 1, code.indexOf("\n", at) < 0 ? code.length : code.indexOf("\n", at)));
 }
 
-export function scanModelIds(source: string): Hit[] {
+/** `backendAlone`: a file where backends are chosen or shown on their own, so one counts with no model beside it. */
+export function scanModelIds(source: string, opts: { backendAlone?: boolean } = {}): Hit[] {
   const code = withoutStrings(stripComments(source));
   const lines = source.split("\n");
   const seen = new Set<number>();
@@ -123,7 +125,7 @@ export function scanModelIds(source: string): Hit[] {
   for (const [from, to] of contexts(code)) {
     const part = code.slice(from, to);
     // A backend counts when a model is on its line: a template literal's `${…}` parts are one line's text together.
-    const tokens = [...part.matchAll(TOKEN), ...[...part.matchAll(BACKEND)].filter((m) => withModel(code, from + m.index!))];
+    const tokens = [...part.matchAll(TOKEN), ...[...part.matchAll(BACKEND)].filter((m) => opts.backendAlone || withModel(code, from + m.index!))];
     for (const m of tokens) {
       const at = from + m.index!;
       if (seen.has(at)) continue;

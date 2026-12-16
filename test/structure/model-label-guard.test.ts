@@ -44,6 +44,18 @@ const OUTSIDE = [
   // The helper itself.
   "web/src/modules/agent/lib/model-names.ts",
 ];
+/**
+ * Where a backend is chosen or shown on its own, with no model beside it: the AI pickers (“跟随默认（…）”, a backend
+ * that is gone), the review pages and the chat commands that pick a backend (`/agent`, `/model`). A backend's ID
+ * there is looked for too, not only beside a model.
+ */
+const BACKEND_ALONE = [
+  "web/src/modules/agent/components/AiDefaults.vue",
+  "web/src/modules/agent/components/AiPickRow.vue",
+  "web/src/modules/coding/",
+  "src/loops/chat/commands.ts",
+  "src/kernel/agent/backends/ai-command.ts",
+];
 
 const files = (root: string): string[] =>
   statSync(root).isDirectory()
@@ -108,10 +120,31 @@ describe("models shown by name (model-label-scan.ts)", () => {
     for (const code of green) expect(scanModelIds(code), code).toEqual([]);
   });
 
+  it("finds a backend shown on its own where backends are picked, and leaves its name, a lookup and a condition alone", () => {
+    const alone = { backendAlone: true };
+    const red = [
+      // The picker's “follow the default” option and the `/agent` reply as they were.
+      "const opts = [{ value: \"\", label: `跟随默认${props.defaultBackend ? `（${props.defaultBackend}）` : \"\"}` }];",
+      "if (!id) return `当前：${local.profile ?? \"自动选择\"}`;",
+      // A chosen backend no longer listed (AiPickRow.vue as it was).
+      "const gone = [{ value: props.modelValue.profile, label: `${props.modelValue.profile}（不在了）` }];",
+    ];
+    for (const code of red) expect(scanModelIds(code, alone), code).toHaveLength(1);
+    // Beside no model, a backend outside these files is not this guard's.
+    expect(scanModelIds(red[1])).toEqual([]);
+    const green = [
+      "const opts = [{ value: \"\", label: `跟随默认${props.defaultBackend ? `（${backendLabel(props.defaultBackend)}）` : \"\"}` }];",
+      "if (!id) return `当前：${backendLabel(local.profile) || \"自动选择\"}`;",
+      "const backend = computed(() => props.backends.find((b) => b.id === props.modelValue.profile));",
+      "const t = `${props.modelValue.profile ? \"已选\" : \"未选\"}`;",
+    ];
+    for (const code of green) expect(scanModelIds(code, alone), code).toEqual([]);
+  });
+
   it("finds none where models are shown to a person", () => {
     const hits = SCOPE.flatMap(files)
       .filter((f) => !OUTSIDE.some((o) => posix(f).startsWith(o)))
-      .flatMap((f) => scanModelIds(readFileSync(f, "utf8")).map((h) => `${posix(f)}:${h.line}  ${h.text}`));
+      .flatMap((f) => scanModelIds(readFileSync(f, "utf8"), { backendAlone: BACKEND_ALONE.some((o) => posix(f).startsWith(o)) }).map((h) => `${posix(f)}:${h.line}  ${h.text}`));
     // Show it with modelLabel / aiLine; a line that means the ID (a filter value, a key, the ID beside its
     // name) says so with a `model-id-ok: <why>` comment on it or the line before.
     expect(hits).toEqual([]);
