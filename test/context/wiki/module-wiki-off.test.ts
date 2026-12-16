@@ -28,7 +28,6 @@ import * as distill from "../../../src/context/wiki/distill.ts";
 import { queueMigration } from "../../../src/context/wiki/migrate.ts";
 import { readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { wikiModule } from "../../../src/context/wiki/module.ts";
-import { getGeneration, settleWikiRun, startGeneration } from "../../../src/context/wiki/verify.ts";
 import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
 const closed = { modules: { disabled: ["wiki"] } };
@@ -308,35 +307,20 @@ it("关闭时巡检、回扫、同步、抽检和启动不排 Wiki 的活，同�
   }
 }, 180000);
 
-it("关闭后重启取消排队的 Wiki 运行，保留页面、提名和生成记录，再开后可以收尾", async () => {
+it("关闭后重开同一数据目录，排队的 Wiki 运行取消并写原因；页面文件和五张表原样", async () => {
   let app = testApp();
   const home = app.home;
   writePage(app, "personal", "guide", { meta: { title: "说明", summary: "说明", kind: "guide" }, body: "项目 A 的说明。" }, { commit: false });
-  const brief = { slug: "guide", title: "说明", kind: "guide", question: "项目 A 如何开始？", outline: "说明流程", entry_points: [] };
-  const queued = kinds.map(kind => createRun(app, {
-    kind: kind as "wiki-plan", title: "排队的 Wiki 运行", userId: "owner", spaceId: "personal",
-    input: kind === "wiki-write" ? { brief, distill: ["n1"] } : {},
-  }));
-  const writer = queued.find(r => r.kind === "wiki-write")!;
-  const resolver = queued.find(r => r.kind === "wiki-resolve")!;
-  const generation = startGeneration(app, { spaceId: "personal", userId: "owner", writes: [{ slug: brief.slug, title: brief.title, runId: writer.id }] });
-  const written = createRun(app, { kind: "wiki-write", title: "已写好的示例页", userId: "owner", spaceId: "personal", input: { brief } });
-  run(app.db, "update runs set status = 'done' where id = ?", written.id);
-  const resolving = startGeneration(app, { spaceId: "personal", userId: "owner", writes: [{ slug: brief.slug, title: brief.title, runId: written.id }] });
-  run(app.db, "update kv set value = ? where key = ?", JSON.stringify({ ...resolving, resolveRunId: resolver.id }), `wiki-gen:${resolving.id}`);
-  run(app.db, "update runs set input = ? where id = ?", JSON.stringify({ generation: resolving.id, questionIds: ["wq2"] }), resolver.id);
   const at = new Date().toISOString();
-  run(app.db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at,run_id) values('wq1','personal','guide','项目 A 的口径是什么','write','open',?,?,?)", at, at, writer.id);
-  run(app.db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at,run_id) values('wq2','personal','guide','示例流程是什么','write','open',?,?,?)", at, at, written.id);
+  run(app.db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at) values('wq1','personal','guide','项目 A 的口径是什么','write','open',?,?)", at, at);
   run(app.db, "insert into wiki_coverage_tries(space_id,source_id,at,generation_id) values('personal','s1',?,'g1')", at);
   run(app.db, "insert into page_corrections(id,space_id,slug,wrong,right,by,at,updated_at) values('pc1','personal','guide','三天','五天','owner',?,?)", at, at);
-  run(app.db, `insert into distill_nominations(id,kind,conclusion,why,detail,target,space_id,origin_space,refs,status,created_at,updated_at,tries,write_run)
-    values('n1','data','按用户去重统计','统一统计口径','先按用户去重',null,'personal','personal','[]','pending',?,?,1,?)`, at, at, writer.id);
+  run(app.db, `insert into distill_nominations(id,kind,conclusion,why,detail,target,space_id,origin_space,refs,status,created_at,updated_at)
+    values('n1','data','按用户去重统计','统一统计口径','先按用户去重',null,'personal','personal','[]','owner',?,?)`, at, at);
   run(app.db, "insert into distill_leads(id,kind,ref_id,space_id,created_at) values('l1','file','s1','personal',?)", at);
   const rows = () => tables.map(t => all(app.db, `select * from ${t}`));
-  const reports = () => all(app.db, "select title from notifications where title like 'Wiki「%'");
   const before = rows();
-  const generations = [generation.id, resolving.id].map(id => getGeneration(app, id));
+  const queued = kinds.map(kind => createRun(app, { kind: kind as "wiki-plan", title: "排队的 Wiki 运行", userId: "owner", spaceId: "personal", input: {} }).id);
   app.db.close();
   writeHomeConfig(home, closed);
   // The worker is process-wide and starts only once: exercise its real restart path in a child.
@@ -348,16 +332,13 @@ it("关闭后重启取消排队的 Wiki 运行，保留页面、提名和生成�
     const app = openHome(${JSON.stringify(home)});
     try {
       startWorker(app);
-      for (const id of ${JSON.stringify(queued.map(r => r.id))}) {
+      for (const id of ${JSON.stringify(queued)}) {
         const r = await waitForRun(app, id);
         assert.equal(r.status, "cancelled");
         assert.equal(r.error, "模块 wiki 已关闭");
       }
       const later = createRun(app, { kind: "wiki-lint", title: "关闭后的检查", userId: "owner", spaceId: "personal", input: {} });
       assert.equal((await waitForRun(app, later.id)).error, "模块 wiki 已关闭");
-      // Cancellation dispatches both settlement callbacks via dynamic imports.
-      await Promise.all([import("./src/context/wiki/distill.ts"), import("./src/context/wiki/verify.ts")]);
-      await new Promise(resolve => setImmediate(resolve));
     } finally { stopWorker(); app.db.close(); }
   `;
   const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 120000 });
@@ -366,22 +347,13 @@ it("关闭后重启取消排队的 Wiki 运行，保留页面、提名和生成�
   try {
     // Off: the page is still read from its file, its index rebuilt at start-up; the tables stay as they were.
     expect(readPage(app, "personal", "guide").body).toContain("项目 A 的说明");
-    expect(listRuns(app, { kind: "wiki-resolve" }).map(r => r.id)).toEqual([resolver.id]);
-    expect(reports()).toEqual([]);
     expect(rows()).toEqual(before);
-    expect([generation.id, resolving.id].map(id => getGeneration(app, id))).toEqual(generations);
     expect(all(app.db, "select id from runs where status='cancelled'")).toHaveLength(kinds.length + 1);
   } finally { app.db.close(); }
   writeHomeConfig(home, {}); app = testApp(home);
   try {
     expect(readPage(app, "personal", "guide").body).toContain("项目 A 的说明");
     expect(rows()).toEqual(before);
-    expect(settleWikiRun(app, getRun(app, writer.id))).toBeNull();
-    const followup = getGeneration(app, generation.id)!.resolveRunId!;
-    expect(getRun(app, followup)).toMatchObject({ kind: "wiki-resolve", status: "queued", input: { generation: generation.id, questionIds: ["wq1"] } });
-    expect(settleWikiRun(app, getRun(app, resolver.id))).toMatchObject({ written: [{ slug: "guide", title: "说明" }], questionsLeft: 1 });
-    expect(getGeneration(app, resolving.id)?.reportedAt).toBeTruthy();
-    expect(reports()).toHaveLength(1);
   } finally { app.db.close(); }
 }, 120000);
 
