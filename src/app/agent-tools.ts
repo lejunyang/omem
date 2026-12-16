@@ -16,6 +16,7 @@ import { registerSkillReadTools, registerShareSkillTool } from "../context/skill
 import { registerOrganizeSkillsTool, registerSaveSkillTool } from "./tools/skills.ts";
 import { registerBrowserTools } from "../adapters/remote/tools/browser.ts";
 import { registerAddAsksTool } from "../context/wiki/tools/pages.ts";
+import { registerLevelCheckTool } from "../context/wiki/tools/plan.ts";
 import { registerListItemsTool } from "../context/items/tools/list.ts";
 import { registerRunHistoryTools } from "./tools/runs.ts";
 import { registerChatTurnTools, registerTakeOverRunTool, registerSayTool } from "../loops/chat/tools/turn.ts";
@@ -77,6 +78,7 @@ function registerBuiltInTools() {
   registerSourceOutlineTool();
   registerSourceScanTools();
   registerAttentionTools();
+  registerLevelCheckTool();
   registerFindSymbolTool();
 
   // 会话、档案、交办与技能

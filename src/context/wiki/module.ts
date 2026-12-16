@@ -13,7 +13,7 @@ import { hooks } from "./module/hooks.ts";
 
 declare module "../../kernel/agent/role-catalog.ts" {
   interface ModuleRoles {
-    "wiki-planner": true; "wiki-writer": true; "wiki-checker": true; "wiki-linter": true; "wiki-organizer": true;
+    "wiki-planner": true; "wiki-writer": true; "wiki-linter": true; "wiki-organizer": true;
     "distill-scout": true; "file-scout": true; "miss-scout": true;
   }
 }
@@ -36,19 +36,19 @@ export const wikiModule: ModuleManifest = {
   description: "空间的知识页：写作、核对、巡检、整理、沉淀",
   // Every name was the core's: runs, schedules and role settings stored under them carry on.
   adopts: {
-    roles: ["wiki-planner", "wiki-writer", "wiki-checker", "wiki-linter", "wiki-organizer", "distill-scout", "file-scout", "miss-scout"],
+    roles: ["wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "distill-scout", "file-scout", "miss-scout"],
     runKinds: ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-migrate", "wiki-sweep", "distill", "distill-scout", "file-scout", "miss-scout"],
     schedules: ["wiki-coverage", "wiki-resolve", "miss-scout"],
   },
-  // In the order the Agent page listed them; distiller (also the bulk digest's) and asks-writer (the search's) stay in the core.
+  // Shared roles (wiki-checker, distiller and asks-writer) are registered in the core.
   roles: [
-    role("wiki-planner", true), role("wiki-writer", true), role("wiki-checker", true), role("wiki-linter", true), role("wiki-organizer", true),
+    role("wiki-planner", true), role("wiki-writer", true), role("wiki-linter", true), role("wiki-organizer", true),
     role("distill-scout"), role("file-scout"), role("miss-scout"),
   ],
   toolGroups: [
-    { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "submit_level_check", "settle_wiki_question", "answer_wiki_question"] },
+    { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "settle_wiki_question", "answer_wiki_question"] },
   ],
-  toolMarks: { handIn: ["submit_plan", "submit_page_check", "submit_level_check", "settle_wiki_question", "settle_leads", "settle_nominations"] },
+  toolMarks: { handIn: ["submit_plan", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"] },
   // The forms that put a space's open questions to the owner (verify.ts); main.ts retires the ones still open.
   askHandlers: ["wiki-questions"],
   consumers: consumers.filter(c => !core.has(c.id)),
