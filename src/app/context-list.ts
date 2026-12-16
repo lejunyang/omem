@@ -17,12 +17,10 @@ import { contextDeclarations as flows } from "../loops/flows/context/declaration
 import { consumers as sourcesConsumers } from "../context/sources/consumers.ts";
 import { consumers as wikiConsumers } from "../context/wiki/consumers.ts";
 import { consumers as memoryConsumers } from "../context/memory/consumers.ts";
-import { consumers as metricsConsumers } from "../context/metrics/consumers.ts";
 import { consumers as searchConsumers } from "../context/search/consumers.ts";
 import { consumers as itemsConsumers } from "../context/items/consumers.ts";
 import { consumers as workConsumers } from "../context/work/consumers.ts";
 import { consumers as skillsConsumers } from "../context/skills/consumers.ts";
-import { consumers as profilesConsumers } from "../context/profiles/consumers.ts";
 import { consumers as chatConsumers } from "../loops/chat/consumers.ts";
 import { consumers as intakeConsumers } from "../loops/intake/consumers.ts";
 import { consumers as codingConsumers } from "../loops/coding/consumers.ts";
@@ -32,6 +30,7 @@ import { consumers as situationsConsumers } from "../loops/situations/consumers.
 import { consumers as mentionsConsumers } from "../loops/mentions/consumers.ts";
 import { consumers as superviseConsumers } from "../loops/supervise/consumers.ts";
 import { consumers as improveConsumers } from "../loops/improve/consumers.ts";
+import { memoryModule } from "../context/memory/module.ts";
 import { improveModule } from "../loops/improve/module.ts";
 import { wikiModule } from "../context/wiki/module.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "../kernel/modules/context-types.ts";
@@ -40,7 +39,8 @@ const coreContexts: readonly { owner: string; declarations: readonly ContextDecl
   { owner: "sources", declarations: sources },
   { owner: "wiki", declarations: wiki },
   { owner: "memory", declarations: memory },
-  { owner: "metrics", declarations: metrics },
+  { owner: "sources", declarations: metrics.filter(declaration => declaration.id === "definitions") },
+  { owner: "metrics", declarations: metrics.filter(declaration => declaration.id === "metrics") },
   { owner: "search", declarations: search },
   { owner: "items", declarations: items },
   { owner: "work", declarations: work },
@@ -58,13 +58,12 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   { owner: "sources", consumers: sourcesConsumers },
   // Wiki 自己的运行由 wiki 模块的清单提供，这里只留存量整理（digest）和目录同步（sync）。
   { owner: "wiki", consumers: wikiConsumers.filter(c => !wikiModule.consumers?.includes(c)) },
-  { owner: "memory", consumers: memoryConsumers },
-  { owner: "metrics", consumers: metricsConsumers },
+  // 材料标注复核（note-review）留在核心，其余记忆消费者由 memory 模块清单提供。
+  { owner: "memory", consumers: memoryConsumers.filter(c => !memoryModule.consumers?.includes(c)) },
   { owner: "search", consumers: searchConsumers },
   { owner: "items", consumers: itemsConsumers },
   { owner: "work", consumers: workConsumers },
   { owner: "skills", consumers: skillsConsumers },
-  { owner: "profiles", consumers: profilesConsumers },
   { owner: "chat", consumers: chatConsumers },
   { owner: "intake", consumers: intakeConsumers },
   { owner: "coding", consumers: codingConsumers },

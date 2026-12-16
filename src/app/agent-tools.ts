@@ -4,7 +4,7 @@ import { registerProfileChangeTools } from "../loops/improve/tools/proposals.ts"
 import { registerSuperviseReportTool, registerLongTaskTools } from "../loops/supervise/tools/long-tasks.ts";
 import { registerRepositoryTools } from "../loops/coding/tools/spaces.ts";
 import { registerAccessTools } from "../kernel/tools/access.ts";
-import { registerSourceSearchTools, registerSourceScanTools, registerRecallTool } from "./tools/search.ts";
+import { registerSourceSearchTools, registerSourceScanTools } from "./tools/search.ts";
 import { registerPeerTools } from "../kernel/tools/peers.ts";
 import { registerSourceOutlineTool, registerAttentionTools } from "../context/sources/tools/catalog.ts";
 import { registerFindSymbolTool } from "../loops/coding/tools/search.ts";
@@ -21,7 +21,7 @@ import { registerRunHistoryTools } from "./tools/runs.ts";
 import { registerChatTurnTools, registerTakeOverRunTool, registerSayTool } from "../loops/chat/tools/turn.ts";
 import { registerReviewReplyOutcomesTool } from "../loops/improve/tools/outcomes.ts";
 import { registerCollectEvalCaseTool } from "./tools/evaluation.ts";
-import { registerMemoryTools } from "../context/memory/tools/notes.ts";
+import { registerNoteReviewTool } from "../context/memory/tools/notes.ts";
 import {
   registerAttachObjectTool, registerFlowTools, registerSubmitItemStepTool, registerFlowStartTool,
   registerReadFlowObjectTool, registerReadFlowReviewsTool, registerAskMemberProgressTool,
@@ -36,7 +36,6 @@ import { registerFindingTools } from "../loops/flows/tools/findings.ts";
 import { registerImageTools } from "../kernel/tools/images.ts";
 import { registerMentionTools } from "../loops/mentions/tools/replies.ts";
 import { registerMeetingSuggestTool } from "../loops/intake/tools/meetings.ts";
-import { registerMetricTools } from "../loops/intake/tools/metrics.ts";
 import { registerSubmitPlaybookTool } from "./tools/playbook.ts";
 import { registerArchiveTools } from "../context/sources/tools/archive.ts";
 import {
@@ -93,16 +92,15 @@ function registerBuiltInTools() {
   registerShareSkillTool();
 
   // 知识、运行记录与对话
-  registerRecallTool();
   registerListItemsTool();
   registerRunHistoryTools();
   registerChatTurnTools();
   registerReviewReplyOutcomesTool();
   registerCollectEvalCaseTool();
   registerTakeOverRunTool();
-  // 问法属于检索（记忆和 asks-backfill 也用），留在核心；Wiki 的工具由 wiki 模块登记（src/context/wiki/module/code.ts）。
+  // 问法属于检索（记忆和 asks-backfill 也用），留在核心；Wiki 的工具由 wiki 模块登记（src/app/module-code.ts）。
   registerAddAsksTool();
-  registerMemoryTools();
+  registerNoteReviewTool();
 
   // 流程、研究与事项
   registerAttachObjectTool();
@@ -129,7 +127,6 @@ function registerBuiltInTools() {
   registerImageTools();
   registerMentionTools();
   registerMeetingSuggestTool();
-  registerMetricTools();
   registerSubmitPlaybookTool();
   registerAskMemberProgressTool();
 

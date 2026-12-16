@@ -13,7 +13,7 @@ import { findProposalKind } from "../../../src/kernel/proposals/registry.ts";
 import { decideProposal, readProposalDetail, submitDraft, submitProposal } from "../../../src/kernel/proposals/service.ts";
 import type { Proposal } from "../../../src/kernel/proposals/types.ts";
 import { metricPromotionProposalKind as kind } from "../../../src/context/metrics/proposals/provider.ts";
-import { registerMetricRoutes } from "../../../src/context/metrics/http.ts";
+import { registerMetricRoutes } from "../../../src/context/metrics/module/routes.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { listDefinitions, matchingDefinitions } from "../../../src/context/metrics/definitions.ts";

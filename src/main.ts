@@ -3,7 +3,7 @@ import { recordIncident, installIncidentHandlers } from "./kernel/base/diagnosti
 import "./kernel/agent/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./loops/improve/outcome-review.ts";
-import { scheduleMemoryOrganize, scheduleMemoryReview, scheduleNoteReview, itemDigestDue, sweepItems } from "./kernel/agent/jobs.ts";
+import { scheduleNoteReview, itemDigestDue, sweepItems } from "./kernel/agent/jobs.ts";
 import { addRunEvent, createRun, listRuns, startWorker } from "./kernel/agent/run/runs.ts";
 import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
 import { sweepWorktreeSpaces } from "./loops/coding/branch/worktree-index.ts";
@@ -30,17 +30,11 @@ function queuePersonalCheck(app: App, kind: "heartbeat" | "work-state", title: s
 }
 registerScheduleKind("heartbeat", app => queuePersonalCheck(app, "heartbeat", "巡检"));
 registerScheduleKind("work-state", app => queuePersonalCheck(app, "work-state", "整理工作近况与人物卡"));
-registerScheduleKind("dream", (app) => {
-  const { userId, spaceId } = hostAccount(app);
-  return createRun(app, { kind: "dream", userId, spaceId, title: "整理记忆与页面" });
-});
 // Fetch, sync the repositories whose baseline moved, refresh followed branches, expire overlays (sources/code-index.ts).
 registerScheduleKind("repo-sync", (app) => void import("./context/sources/code/code-index.ts").then((m) => m.repoSyncTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 同步代码仓库失败：${(e as Error).message}`); }));
 
-registerScheduleKind("memory-review", (app) => scheduleMemoryReview(app));
 registerScheduleKind("note-review", (app) => scheduleNoteReview(app));
 registerScheduleKind("digest", (app) => import("./context/memory/digest.ts").then((m) => m.tickDigestJobs(app)));
-registerScheduleKind("memory-organize", (app) => scheduleMemoryOrganize(app));
 registerScheduleKind("item-sweep", (app) => {
   void sweepItems(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); });
   // Coding work the owner finished outside its page (pushed by hand, or carried on by a newer delegation).

@@ -20,6 +20,8 @@ function emptyRegistry() {
   };
 }
 let registry = emptyRegistry();
+/** 种类或常驻消费者每登记一批加一，测试清空和恢复时也加；有效快照（context-state.ts）按它重算。 */
+let version = 0;
 
 onModuleSync(enabled => {
   const consumers = new Map<string, RegisteredConsumer>();
@@ -43,6 +45,7 @@ export function registerContext(owner: string, declarations: readonly ContextDec
     }
     ids.add(declaration.id);
   }
+  version++;
   for (const declaration of declarations) {
     registry.contexts.set(declaration.id, { owner, declaration });
     for (const access of ["read", "write"] as const) {
@@ -66,12 +69,17 @@ export function registerConsumers(owner: string, consumers: readonly ConsumerDec
     }
     ids.add(consumer.id);
   }
+  version++;
   for (const consumer of consumers) registry.consumers.set(consumer.id, { owner, consumer });
 }
 
 export const contextDeclarations = (): readonly RegisteredContext[] => [...registry.contexts.values()];
 export const contextDeclaration = (id: ContextId): RegisteredContext | undefined => registry.contexts.get(id);
 export const contextConsumers = (): readonly RegisteredConsumer[] => [...registry.consumers.values(), ...registry.moduleConsumers.values()];
+/** 经 registerConsumers 登记的消费者，不含随启用集合重算的模块消费者。 */
+export const registeredContextConsumers = (): readonly RegisteredConsumer[] => [...registry.consumers.values()];
+/** 登记表里种类和常驻消费者的版本，变了说明有效快照要重算。 */
+export const contextRegistryVersion = (): number => version;
 /** 返回消费者声明中的 reads / writes，保留 required 标记及提供方。 */
 export const contextConsumer = (id: string): RegisteredConsumer | undefined => registry.consumers.get(id) ?? registry.moduleConsumers.get(id);
 
@@ -238,5 +246,6 @@ export function sealContextBindings(): void {
 export function clearContextRegistryForTests(): () => void {
   const previous = registry;
   registry = emptyRegistry();
-  return () => { registry = previous; };
+  version++;
+  return () => { registry = previous; version++; };
 }

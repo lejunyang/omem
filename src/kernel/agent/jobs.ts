@@ -33,7 +33,6 @@ import { addMessage, getThread, handedReportAgent, threadMessages, updateThread,
 import { addRunEvent, getRun, registerRequeueHook, ResumeAfterAiLogin, runUser, registerHandler, setRunOutput, type RunContext } from "./run/runs.ts";
 import { aiLoginWait } from "./credentials/credential-wait.ts";
 import { expireTemporaryRules } from "../../loops/supervise/wakes.ts";
-import "../../context/profiles/profile-jobs.ts";
 import "../../loops/coding/tasks/req-split.ts";
 import "../../loops/supervise/supervisor-report.ts";
 import { foldQueuedIngest, runArchive, draftArchiveRule, runIngest, runIngestShadow } from "../../context/sources/jobs/ingest.ts";
@@ -41,7 +40,7 @@ import { foldQueuedIngest, runArchive, draftArchiveRule, runIngest, runIngestSha
 import "../../context/work/work-state-job.ts";
 // Work lines: the daily next-step card and the line proposals' card answer here (items/lines.ts).
 import "../../context/items/work/lines.ts";
-import { reviewMemories, settleItems, heartbeat, dream, brief, checkScheduledTask } from "./jobs/periodic.ts";
+import { settleItems, heartbeat, brief, checkScheduledTask } from "./jobs/periodic.ts";
 import "../../context/sources/quality/audit.ts";
 // Also registers the mention handler (someone looking for the owner: triage, then maybe a handling).
 import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../../loops/mentions/mentions.ts";
@@ -50,7 +49,7 @@ import "../../loops/coding/review/review-chain.ts";
 // Owner questions of task-driven delegations are answered through cards too.
 import "../../loops/coding/code-loop.ts";
 import { agent, quietReason } from "./jobs/role.ts";
-import { reviewNotes, organizeMemories } from "../../context/memory/jobs/review.ts";
+import { reviewNotes } from "../../context/memory/jobs/review.ts";
 // Syncing a directory space stays here; the Wiki's own runs are the wiki module's (src/context/wiki/module/data.ts).
 import { syncSpace } from "../../context/wiki/jobs/pages.ts";
 import { organizeSkills } from "../../context/skills/jobs/organize.ts";
@@ -573,8 +572,6 @@ registerHandler("ingest", ctx => runIngest(ctx, {
 }));
 registerHandler("ingest-shadow", runIngestShadow);
 registerHandler("note-review", reviewNotes);
-registerHandler("memory-review", reviewMemories);
-registerHandler("memory-organize", organizeMemories);
 registerHandler("skill-organize", organizeSkills);
 registerHandler("item-settle", settleItems);
 registerHandler("sync", syncSpace);
@@ -582,7 +579,6 @@ registerHandler("heartbeat", ctx => heartbeat(ctx, {
   offerDeadlineChecks, queueDeadlineCheck, expireTemporaryRules, labelReplies,
   deferredAsks: channelList,
 }));
-registerHandler("dream", dream);
 registerHandler("brief", ctx => brief(ctx, (app, since) => knowledgeReadHandlers().map(h => h?.readsSince(app, since) ?? "").filter(Boolean).join("；")));
 
 

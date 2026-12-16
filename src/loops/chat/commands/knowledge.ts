@@ -50,6 +50,7 @@ export const knowledgeCommands: Record<string, Command> = {
     usage: "/remember <内容>",
     help: "直接记一条记忆（不经过助理）",
     run: ({ app, thread, args, inb }) => {
+      if (!moduleEnabled("memory")) return "模块 memory 已关闭";
       if (!args.trim()) return "用法：/remember 内容";
       if (!canWrite(app, inb.userId, thread.spaceId)) return "你在这个空间没有写入权限。";
       const m = remember(app, { spaceId: thread.spaceId, kind: "fact", content: args.trim(), createdBy: "user", sourceRefs: [`conv:${thread.id}`], userId: inb.userId !== OWNER ? inb.userId : null });
