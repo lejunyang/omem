@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-16
 ---
 
+## 2026-12-16　成员为什么半夜收到“请登录 Claude Code”和“用你自己的 Codex 账号”？
+
+- **原因一：后台运行也在提醒**。“没人等着就不提醒登录”原先只看 `QUIET_MEMBER_KINDS` 里手写的三种（整理、事项收尾、到期检查），定时的材料标注复核、一轮对话后派生的沉淀和写作都不在里面。现在授权卡、账号页通知、`wait` 的等待和“用你自己的账号”都只在有人等着的运行里发生，判断用 `runs.ts` 的 `someoneWaits`，和队列分槽同一个口径。`QUIET_MEMBER_KINDS` 只管这几种先用谁的账号。
+- **原因二：带 `ownAI` 的一步绕开了成员 AI 顺序**。Wiki 核对、标注复核这类“用角色自己 AI”的步骤跳过了成员顺序，落到角色默认（默认 Claude），连这一类运行的 AI 规则排除了它也照样去试，于是先提醒登录 Claude，再借本人的 Codex 又提醒一次。现在这类步骤对成员也按成员顺序（编码、评审除外）；角色默认被 AI 规则排除时，从第一个允许的备用后端开始，不为它提醒。运行里“按成员 AI 顺序选择”前面写的是顺序第一项，不再是角色默认。
+- **逐后端开关**：`agents.accountReminders`（设置 → 成员 → 成员的 AI 账号每行的“提醒登录”，`PUT /api/agent-accounts/:backend/reminder`）。关掉后不再提醒成员登录这个后端，也不为它等登录；借用和换后端仍按 `agents.accounts`。
+- **位置**：`src/kernel/agent/run/runs.ts`（`someoneWaits`）、`accounts/member-run-ai.ts`、`accounts/member.ts`、`accounts/state.ts`（`loginReminderOn`）、`run/runner.ts`、`web/src/modules/agent/components/AgentAccountsAdmin.vue`；测试 `test/kernel/agent/accounts/member-ai.test.ts`、`agent-accounts.test.ts`。
+
 ## 2026-12-16　数据页的 token 用量为什么一直是空的？
 
 以前各后端只报上下文占了多少（`usage` 事件的 `used` / `size`），没有一次运行写过输入输出。现在拿得到数的后端每轮结束时报一次，运行事件里按运行累计。

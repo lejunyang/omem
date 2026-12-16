@@ -180,10 +180,36 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
   it("网页成员缺少飞书渠道时每天只收到一次账号页提醒", async () => {
     order();
     createUser(app, { id: "web-only", name: "网页成员" });
-    expect((await choose(null, "web-only")).id).toBe("alternate");
-    expect((await choose(null, "web-only")).id).toBe("alternate");
+    const turn = () => createRun(app, { kind: "ask", userId: "web-only", title: "成员的一轮", input: { answer: true } }).id;
+    expect((await choose(turn(), "web-only")).id).toBe("alternate");
+    expect((await choose(turn(), "web-only")).id).toBe("alternate");
     const notices = all(app.db, "select * from notifications where user_id=? and title=?", "web-only", "请登录 Codex");
     expect(notices).toHaveLength(1);
+  });
+
+  it.each(["meanwhile", "wait"] as const)("没人等着的运行和本人关掉提醒的后端不提醒登录，也不等登录：%s", async login => {
+    app.config.agents.members = { spaceWork: { own: true, ownerBelow: 70 }, login, order: [
+      { profile: "codex", use: "own" }, { profile: "alternate", use: "shared" },
+    ] };
+    const userId = `quiet-${login}`;
+    createUser(app, { id: userId, name: "后台成员" });
+    const notices = () => all(app.db, "select * from notifications where user_id=?", userId);
+    // A scheduled review and a write-up after his turn: nobody is there to log in.
+    for (const kind of ["note-review", "wiki-write"] as const) {
+      const r = createRun(app, { kind, userId, title: "后台运行" }).id;
+      expect((await choose(r, userId)).id).toBe("alternate");
+      expect(aiLoginWait(app, r)).toBeUndefined();
+    }
+    expect(notices()).toHaveLength(0);
+    // His own turn, but the owner turned this backend's reminders off.
+    app.config.agents.accountReminders = { codex: false };
+    try {
+      const r = createRun(app, { kind: "ask", userId, title: "成员的一轮", input: { answer: true } }).id;
+      expect((await choose(r, userId)).id).toBe("alternate");
+      expect(aiLoginWait(app, r)).toBeUndefined();
+      expect(notices()).toHaveLength(0);
+      expect(runEvents(app, r).map(e => JSON.stringify(e.data)).join()).not.toContain("已发起授权提醒");
+    } finally { app.config.agents.accountReminders = {}; }
   });
 
   it.each(["meanwhile", "wait"] as const)("贴码登录不发卡，改走账号页提醒：%s", async login => {
@@ -191,7 +217,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
       { profile: "input-demo", use: "own" }, { profile: "alternate", use: "shared" },
     ] };
     const start = vi.spyOn(accounts, "startLogin").mockResolvedValue({ url: "https://auth.example.test/code", input: true });
-    const r = createRun(app, { kind: "ask", userId: "ann", title: "贴码授权", notBefore: new Date(Date.now() + 60_000).toISOString(), input: {} });
+    const r = createRun(app, { kind: "ask", userId: "ann", title: "贴码授权", notBefore: new Date(Date.now() + 60_000).toISOString(), input: { answer: true } });
     run(app.db, "update runs set status='running' where id=?", r.id);
     const p = allProfiles(app.config).find(p => p.id === "input-demo")!;
     const pick = () => selectMemberRunAccount(app, p, { userId: "ann", runId: r.id, order: memberRunOrder(app) });
@@ -273,6 +299,33 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
       await expect(runRole(app, { role: "assistant", userId: "ann", task: "核对说明", spaceId: "personal-ann", runId: null })).rejects.toThrow();
       expect(backend.mock.calls.map(c => c[1].id)).toEqual(["alternate"]);
     } finally { backend.mockRestore(); }
+  });
+
+  it("成员运行里用角色自己 AI 的一步（核对、复核）也按成员 AI 顺序，不落到顺序外的角色默认", async () => {
+    app.config.agents.members.order = [{ profile: "alternate", use: "shared" }];
+    const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ agent: "fixture", text: "完成", stopReason: "end_turn" } as never);
+    try {
+      const result = await runRole(app, { role: "assistant", userId: "ann", task: "核对这一页", spaceId: "personal-ann", runId: null, ownAI: true, requiredTools: [] });
+      expect(result.ai.profile).toBe("alternate");
+      expect(backend.mock.calls.map(c => c[1].id)).toEqual(["alternate"]);
+    } finally { backend.mockRestore(); }
+  });
+
+  it("这一类运行的 AI 规则不用角色默认的后端时，不经选型的一步也不叫成员去登录它", async () => {
+    app.config.agents.members.login = "meanwhile";
+    app.config.agents.accounts = { codex: "own" };
+    app.config.agents.policy = configSchema.parse({ agents: { policy: { classes: { chat: { deny: ["backend:codex"] } } } } }).agents.policy;
+    const fallback = app.config.agents.fallback;
+    app.config.agents.fallback = [{ profile: "alternate" }];
+    const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ agent: "fixture", text: "完成", stopReason: "end_turn" } as never);
+    try {
+      const r = createRun(app, { kind: "ask", userId: "bob", title: "成员的一轮", input: { answer: true } });
+      // A step on its role's own AI skips the chooser (where the policy otherwise applies first).
+      const result = await runRole(app, { role: "assistant", userId: "bob", task: "回答", spaceId: "personal-bob", runId: r.id, requiredTools: [], ownAI: true });
+      expect(result.ai.profile).not.toBe("codex");
+      expect(all(app.db, "select * from notifications where user_id='bob' and title like '%Codex%'")).toEqual([]);
+      expect(all(app.db, "select key from kv where key like 'ai-login-reminded:bob:%'")).toEqual([]);
+    } finally { backend.mockRestore(); app.config.agents.fallback = fallback; }
   });
 
   it("成员已有自己的账号时 order 的 own 优先于额度充足的本人账号", async () => {
@@ -401,7 +454,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     expect(card).not.toHaveBeenCalled();
     expect(all(app.db, "select key from kv where key like 'ai-login-reminded:bob:%'")).toEqual([]);
     // A conversation of his on the owner's login still points him at his own account once a day.
-    const turn = createRun(app, { kind: "ask", spaceId: personalSpaceId("bob"), userId: "bob", title: "对话" });
+    const turn = createRun(app, { kind: "ask", spaceId: personalSpaceId("bob"), userId: "bob", title: "对话", input: { answer: true } });
     recordIsolation(app, turn.id, "bob", picked);
     await vi.waitFor(() => expect(all(app.db, "select key from kv where key like 'ai-login-reminded:bob:%'")).toHaveLength(1));
     // The owner's quota spent: a shared backend if there is one, else nothing to run on, said in the run; still no login card.

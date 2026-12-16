@@ -299,7 +299,9 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const scene = input.choose ?? "tasks";
   // Whether the AI was named before choosing (chooseAI writes its pick into input): space-payer.ts lets the owner's account take such work.
   const namedBeforeChoice = !!execution || !!input.profileId || !!input.model || !!input.spec?.agent || !!input.spec?.model;
-  const useMemberOrder = !!member && app.config.agents.members.order.length > 0 && !ownAI && !internal &&
+  // A step on its role's own AI (a page check, a note review: `ownAI`) leaves the run's pick aside, not the owner's order for members.
+  const ownStep = !!input.ownAI && !!scope && !(input.borrow || input.shadow || input.replay || input.reviewCheck || input.reviewLead || input.checkName);
+  const useMemberOrder = !!member && app.config.agents.members.order.length > 0 && (ownStep || !ownAI && !internal) &&
     !login && !execution && !specified && scope?.classId !== "coding" && scope?.classId !== "review" && !input.profileId && !input.model && !input.effort && !input.resumeSessionId &&
     !input.spec?.agent && !input.spec?.model && !input.spec?.effort && !uses;
   const memberOrder = useMemberOrder ? memberRunOrder(app, scope, p => supports(p) && meetsFloor(p)) : undefined;
@@ -321,8 +323,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     if (input.onEvent) input.onEvent(event);
     else if (input.runId) addRunEvent(app, input.runId, "status", event);
   };
-  const notChosen = (reason: string) => {
-    const current = resolveRunProfile(app, { actor, userId: input.userId, profileId: input.profileId, model: input.model, effort: input.effort });
+  const notChosen = (reason: string, first?: AgentProfile) => {
+    const current = first ?? resolveRunProfile(app, { actor, userId: input.userId, profileId: input.profileId, model: input.model, effort: input.effort });
     recordChoice({ scene, outcome: "skipped", current: aiLabel({ profile: current.id, model: current.model, effort: current.effort }), reason });
   };
   if (internal) {
@@ -330,7 +332,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   } else if (login) notChosen("继续等待登录前的 AI 选择");
   else if (execution) notChosen(`${execution.source === "flow" ? "流程指定了" : execution.source === "user" ? member ? "成员指定了" : "本人指定了" : "助手交办时选了"} ${aiLabel(execution)}（${execution.reason}）`);
   else if (specified) notChosen("成员指定了个人默认 AI");
-  else if (memberOrder) notChosen("按成员 AI 顺序选择");
+  else if (memberOrder) notChosen("按成员 AI 顺序选择", memberOrder[0]?.profile);
   else if (scope?.classId === "coding" || scope?.classId === "review") notChosen("编码和评审按各自角色的设置，不在运行前自动选");
   else if (input.resumeSessionId) notChosen("接着之前的 Agent 会话，沿用它的 AI");
   else if (input.profileId || input.model || input.effort) notChosen("发起这次运行时已经定了 AI");
@@ -351,12 +353,15 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   }
   const raw = member && !input.selectedProfile ? resolveRunProfile(app, { ...input, actor }) : undefined;
   const supervising = input.role === "supervisor";
+  const memberAlternatives = member && raw && !supervising ? failoverProfiles(app, actor, raw, own, input.userId, scope ?? null).filter(p => p !== raw).filter(p => supports(p) && meetsFloor(p)) : [];
+  // A role's AI this run's AI policy leaves out is not one to ask a member to log in to: an allowed failover leads.
+  const memberRaw = raw && policyReason(scope, raw) ? memberAlternatives.find(p => !policyReason(scope, p)) ?? raw : raw;
   const memberOptions = { userId: input.userId, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, uses, waitForLogin: supervising, signal: input.signal, order: memberOrder ?? routineOrder, quiet: !!runKind && QUIET_MEMBER_KINDS.has(runKind) };
   const primary = input.selectedProfile ?? (borrowed ? peerProfile({
     id: `peer:${borrowed.device}:${borrowed.backend}`, peer: { id: borrowed.device, agent: borrowed.backend },
     transport: "acp", command: "omem", args: [], env: { OMEM_HOME: app.home }, idleTimeoutMs: 600000,
     model: input.execution?.model, effort: input.execution?.effort,
-  }) : member && raw && !eligibility(raw) ? await selectMemberRunAccount(app, raw, { ...memberOptions, alternatives: supervising ? [] : failoverProfiles(app, actor, raw, own, input.userId, scope ?? null).filter(p => p !== raw).filter(p => supports(p) && meetsFloor(p)) })
+  }) : member && memberRaw && !eligibility(memberRaw) ? await selectMemberRunAccount(app, memberRaw, { ...memberOptions, alternatives: memberAlternatives.filter(p => p !== memberRaw) })
     : accountProfile(app, { ...input, actor }));
   const { artifactInbox, collectInbox, takenText } = await import("./artifacts.ts");
   const inbox = input.artifacts && input.runId && !input.shadow ? artifactInbox(app, input.runId) : undefined;

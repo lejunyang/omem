@@ -139,10 +139,13 @@ account?: {
 `agents.accountIsolation` 和逐后端账号策略 `agents.accounts` 继续生效。本人和访客沿用各自的选型和登录。规则里的 `runAs` / `act_as` 沿用命令凭据的规则。
 
 1. **先看明确选择**：成员的会话命令、个人默认优先。运行的 execution、本人在会话里指定的 AI、流程阶段和档案中指定的 AI，以及编码、评审角色继续按原规则选后端和账号。
-2. **成员默认顺序**：没有上述选择时，按 `agents.members.order` 逐项找第一个可用项。每项写 `profile`、可选的 `model` / `effort`、`use` 和备注 `note`。顺序为空时沿用角色、对话默认及原有自动选型。AI 类别规则的 use / deny 继续裁剪候选，故障切换也只在这个顺序里找。
+2. **成员默认顺序**：没有上述选择时，按 `agents.members.order` 逐项找第一个可用项。运行里用角色自己 AI 的一步（调用时带 `ownAI`，如 Wiki 核对、材料标注复核）不沿用这次运行的选择，但同样按这个顺序，编码和评审类除外。每项写 `profile`、可选的 `model` / `effort`、`use` 和备注 `note`。顺序为空时沿用角色、对话默认及原有自动选型。AI 类别规则的 use / deny 继续裁剪候选，故障切换也只在这个顺序里找。
 3. **按 use 选账号**：`own` 只用该成员的有效登录，优先于本人的充足额度；`owner` 只在本人对应模型的额度窗口已知、未到避让线且未耗尽时借用，采用该项的模型和强度；额度未知或最近一次读取失败就跳过。own、own-or-other 的后端策略、严格隔离和凭据出借设置继续限制借用。`shared` 用共享密钥、设备等不按人登录的后端，仍遵守现有隔离限制。
 4. **检查实际账号**：逐项检查后端安装、停用、并行空位、故障和额度。成员账号按他自己的额度判断，本人的耗尽记录不影响成员账号。并行空位也按登录分开算：成员自己的登录和本人的登录各有一份同样大小的上限（`capacity.ts` 的 `slotKeyOf`），互不占用。没有可用项时说明跳过原因，不越过顺序借其他账号。
 5. **授权与继续**：`agents.members.login` 默认 `meanwhile`。遇到前面的 own 项缺登录时，后台发起官方授权卡，本轮继续找下一项；没有飞书渠道或发卡失败时，通知成员到「账号 → 我的 AI 账号」登录。需要贴回授权码的登录不发授权卡，直接通知成员到「账号 → 我的 AI 账号」完成。按本人时区，同一成员、同一后端每天只提醒一次。完成授权只影响后续运行，不恢复这一轮。设为 `wait` 时沿用原运行等待授权再继续的方式。
+   - **只在有人等着时提醒**：授权卡、账号页通知、`wait` 的等待，以及借用本人登录后的“用你自己的账号”提醒，都只发生在有人等着的运行里（`runs.ts` 的 `someoneWaits`：成员发起的回答、`front`、`tab-plan`、`guest`、`lark-command`），和队列分槽用的是同一个判断。定时任务、规则、跟进和一轮对话派生的沉淀、写作都不提醒、不等登录，直接找下一项。调用方明确要等登录的（长任务跟进）照旧。
+   - **逐后端开关**：`agents.accountReminders` 按账号后端（和 `agents.accounts` 同样的键）设 `false` 后，这个后端不再提醒成员登录，也不为它等登录；没列出的照旧提醒。设置 → 成员 → 成员的 AI 账号每行的“提醒登录”，接口 `PUT /api/agent-accounts/:backend/reminder`（`{ on }`，只有本人能改）。
+   - **AI 规则先于登录提醒**：角色默认的后端被这一类运行的 AI 规则排除时（`deny` 或范围外），成员的账号选择从第一个允许的备用后端开始，不为被排除的后端提醒登录。
 6. **未配置顺序或明确指定时**：后端和账号继续依原策略。本人额度已知充足且允许借用时优先借本人；紧张时用成员登录；额度未知时按后端账号策略。需要成员登录时也受 login 控制；meanwhile 尝试该运行允许的备用后端，wait 等待原成员授权。成员的例行推进只用本人在 成员的助手 里给的账号来源，按顺序取第一个能用的（`members.assist` 的 `uses`，见 multi-user.md）。
 7. **记录选择原因**：运行事件写明跳过、授权提醒及所用账号。`runs.ai.account`（`src/kernel/agent/accounts/run-account.ts`）记录 holder、登录检查看到的 login、是否 borrowed 和选择 reason；共享密钥写 key，设备及云端沿用原记录方式。换后端时随之更新。
 
@@ -156,6 +159,7 @@ account?: {
 | PUT /api/agent-accounts/members | 本人完整替换同一对象，保存后立即生效 |
 | GET /api/settings?section=members | 本人在 `config.agents.members` 读取同一配置 |
 | PUT /api/settings | 传 `{ agents: { members: { order, login } } }`；members 对象和 order 数组完整替换 |
+| PUT /api/agent-accounts/:backend/reminder | 本人传 `{ on }`，写 `agents.accountReminders.<backend>`，决定要不要提醒没登录的成员去登录它 |
 
 成员即使获授设置编辑权，也不能修改这个对象。专用接口复用配置校验、合并保存与设置审计，权限由 settings-sections.ts 的 ownerControls 统一登记到 auth/routes.ts。
 

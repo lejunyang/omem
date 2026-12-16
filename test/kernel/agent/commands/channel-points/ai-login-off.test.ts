@@ -44,7 +44,7 @@ afterEach(() => { vi.restoreAllMocks(); setLarkClient(null); syncModules({}); ap
 
 const profile = () => allProfiles(app.config)[0];
 function memberRun() {
-  const id = createRun(app, { userId: "ann", kind: "ask", spaceId: "personal", title: "示例请求", input: {} }).id;
+  const id = createRun(app, { userId: "ann", kind: "ask", spaceId: "personal", title: "示例请求", input: { answer: true } }).id;
   run(app.db, "update runs set status='running' where id=?", id);
   return id;
 }

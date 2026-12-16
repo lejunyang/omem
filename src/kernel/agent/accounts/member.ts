@@ -10,7 +10,7 @@ import { quotaOf, quotaPressure } from "./quota.ts";
 import { accountOf, sandboxSupport } from "../sandbox/sandbox.ts";
 import { credentialKindsForBackend } from "../credentials/credential-registry.ts";
 import { credentialUse, selectCredential, selectedCredential } from "../credentials/credentials.ts";
-import { type AccountEntry, SAFE_ID, accountEntryFor, accountPolicy, accountHome, ensureAccountHome, localAccount, accountRun, loggedIn } from "./state.ts";
+import { type AccountEntry, SAFE_ID, accountEntryFor, accountPolicy, loginReminderOn, accountHome, ensureAccountHome, localAccount, accountRun, loggedIn } from "./state.ts";
 
 // ---------------------------------------------------------------- choosing the account of a run
 
@@ -86,12 +86,15 @@ export function claimAiLoginReminder(app: App, userId: string, backend: string) 
 /**
  * A member's turn ran on the owner's login of a backend he could log in to himself: once a day he is
  * told how. A plugin credential that feeds this backend starts its own login (the link goes to him);
- * otherwise he is pointed at 账号 → 我的 AI 账号.
+ * otherwise he is pointed at 账号 → 我的 AI 账号. Only while he waits on the run (runs.ts someoneWaits),
+ * and only for a backend whose reminders the owner left on.
  */
-export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile) {
+export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile, runId: string) {
   if (!isAiMember(app, userId) || accountOf(p) || !isolationCapability(p).supported) return;
   const entry = accountEntryFor(app, p);
-  if (!entry || loggedIn(app, userId, entry.id) || !claimAiLoginReminder(app, userId, entry.id)) return;
+  if (!entry || !loginReminderOn(app, entry.id) || loggedIn(app, userId, entry.id)) return;
+  const { someoneWaitsOn } = await import("../run/runs.ts");
+  if (!someoneWaitsOn(app, runId) || !claimAiLoginReminder(app, userId, entry.id)) return;
   const methods = credentialKindsForBackend(entry.id);
   if (methods.length) {
     const { inviteCredential } = await import("../credentials/credentials.ts");
