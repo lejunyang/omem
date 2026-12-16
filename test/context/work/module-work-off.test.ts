@@ -12,6 +12,7 @@ import { __testHandlers, createRun, getRun, listRuns, runUser } from "../../../s
 import { contextConsumers, contextDeclarations } from "../../../src/kernel/modules/context-registry.ts";
 import { moduleSwitch, setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
 import { moduleEnabled } from "../../../src/kernel/modules/switch.ts";
+import { runPeerCommand } from "../../../src/kernel/peers/peer-exec.ts";
 import { defaultSchedule, ensureDefaultSchedules, scheduleLabels, triggerSchedule, upsertSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { consumers } from "../../../src/context/work/consumers.ts";
 import { workModule } from "../../../src/context/work/module.ts";
@@ -61,13 +62,12 @@ it("全开登记原角色、分组、upkeep、消费者和定时，重复触发�
     createUser(app, { id: "member", name: "示例成员" });
     createRun(app, { kind: "work-state", userId: "member", spaceId: "personal", title: "成员的整理" });
     expect(triggerSchedule(app, "work-state")).toBe(true);
-    await vi.waitFor(() => expect(listRuns(app, { kind: "work-state" }).filter(r => runUser(app, r.id) === "owner")).toHaveLength(1));
+    expect(listRuns(app, { kind: "work-state" }).filter(r => runUser(app, r.id) === "owner")).toHaveLength(1);
     const queued = listRuns(app, { kind: "work-state" }).find(r => runUser(app, r.id) === "owner")!;
     expect(queued).toMatchObject({ kind: "work-state", title: "整理工作近况与人物卡", spaceId: "personal" });
     for (const status of ["queued", "running"]) {
       run(app.db, "update runs set status=? where id=?", status, queued.id);
       expect(triggerSchedule(app, "work-state")).toBe(true);
-      await new Promise<void>(r => setImmediate(r));
       expect(listRuns(app, { kind: "work-state" })).toHaveLength(2);
     }
     expect(triggerSchedule(app, "heartbeat")).toBe(true);
@@ -75,6 +75,38 @@ it("全开登记原角色、分组、upkeep、消费者和定时，重复触发�
     expect(listRuns(app, { kind: "heartbeat" })).toHaveLength(1);
   } finally { await http.close(); app.db.close(); }
 }, 90_000);
+
+it("HTTP 立即运行和远程定时命令返回时已入库，重复触发保留同一运行", async () => {
+  const app = testApp();
+  const http = await server(app);
+  try {
+    ensureDefaultSchedules(app);
+    const reply = await http.inject({ method: "POST", url: "/api/schedules/work-state/run" });
+    expect(reply.statusCode).toBe(200);
+    expect(reply.json()).toEqual({ ok: true });
+    const queued = listRuns(app, { kind: "work-state" });
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ status: "queued", title: "整理工作近况与人物卡", spaceId: "personal" });
+    expect(runUser(app, queued[0].id)).toBe("owner");
+    expect(await runPeerCommand(app, "schedule-run", { id: "work-state" })).toEqual({ ok: true });
+    expect(listRuns(app, { kind: "work-state" }).map(r => r.id)).toEqual([queued[0].id]);
+    run(app.db, "update runs set status='done' where id=?", queued[0].id);
+    expect(await runPeerCommand(app, "schedule-run", { id: "work-state" })).toEqual({ ok: true });
+    expect(listRuns(app, { kind: "work-state", status: "queued" })).toHaveLength(1);
+  } finally { await http.close(); app.db.close(); }
+}, 90_000);
+
+it("本机账号不可用时同步报错，不排运行也不更新最后触发时间", () => {
+  const app = testApp();
+  try {
+    ensureDefaultSchedules(app);
+    const before = one(app.db, "select last_run_at from schedules where id='work-state'");
+    run(app.db, "update users set disabled_at=? where id='owner'", "2026-12-10T03:10:00.000Z");
+    expect(() => triggerSchedule(app, "work-state")).toThrow("这台机器的主人已不可用");
+    expect(listRuns(app, { kind: "work-state" })).toEqual([]);
+    expect(one(app.db, "select last_run_at from schedules where id='work-state'")).toEqual(before);
+  } finally { app.db.close(); }
+});
 
 it("关闭 work 或 wiki 不列定时、不排运行，库中定时值和页面保留，再开恢复原值", async () => {
   const home = testHome();
@@ -252,7 +284,7 @@ it("关闭后经工具创建 Agent 工作会话和派活看板，HTTP 仍读工�
 }, 120_000);
 
 it("新清单及部件都能单独原生加载", async () => {
-  for (const file of ["src/context/work/module.ts", "src/context/work/module/data.ts"]) {
+  for (const file of ["src/context/work/module.ts", "src/context/work/module/data.ts", "src/context/work/module/bound.ts", "src/context/work/module/bind.ts"]) {
     await child(`await import(${JSON.stringify(pathToFileURL(resolve(file)).href)})`);
   }
 }, 120_000);
