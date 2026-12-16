@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { run } from "../../../src/core/db.ts";
 import { addRunEvent } from "../../../src/kernel/agent/runs/events.ts";
 import { metricPoints } from "../../../src/context/metrics/metrics.ts";
-import { snapshotOmemUsage } from "../../../src/context/metrics/omem-usage.ts";
+import { refreshTokenDays, snapshotOmemUsage } from "../../../src/context/metrics/omem-usage.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
@@ -30,6 +30,11 @@ it("每天的快照存下 token 的总量和主要维度，新加的指标补上
   expect(sum("omem.tokens_cached", () => true)).toBe(40);
   expect(sum("omem.token_runs", d => d.reported === "没报")).toBe(1);
   expect(sum("omem.token_runs", d => d.reported === "报了")).toBe(3);
+  addRunEvent(a, "s3", "tokens", { input: 13, output: 2, source: "rollout" });
+  refreshTokenDays(a, new Set([day(1)]));
+  expect(sum("omem.token_runs", d => d.reported === "没报")).toBe(0);
+  expect(sum("omem.token_runs", d => d.reported === "报了")).toBe(4);
+  expect(sum("omem.tokens", d => d.part === "输入")).toBe(170);
   // s4's day was taken before: it is there because the token metrics are new.
   expect(metricPoints(a, "omem.tokens").some(p => p.dims.profile === "claude-cli" && p.value === 7)).toBe(true);
 });

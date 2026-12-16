@@ -233,7 +233,7 @@ export function insightBreakdown(app: App, viewer: string, input: Filters, metri
     } catch { /* the period before may fall outside what can be counted */ }
   }
   return {
-    key: metricKey, label: m?.label ?? metricKey, value: m?.value ?? records.length, ...(m?.unit ? { unit: m.unit } : {}), ...(m?.note ? { note: m.note } : {}), ...(previous !== undefined ? { previous } : {}),
+    key: metricKey, label: m?.label ?? metricKey, value: m ? m.value : records.length, ...(m?.unit ? { unit: m.unit } : {}), ...(m?.note ? { note: m.note } : {}), ...(previous !== undefined ? { previous } : {}),
     from: e.f.from, to: e.f.to, all: records.length, total: listed.length,
     daily: dated ? { labels: days, values: days.map(d => perDay.get(d)!) } : null,
     dims, picks: picks.map(p => ({ dim: p.dim.key, value: p.value, label: `${p.dim.label}：${p.value === UNKNOWN ? UNKNOWN : named(p.dim, p.value)}` })),

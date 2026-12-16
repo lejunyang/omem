@@ -191,22 +191,32 @@ describe("accounts of members", async () => {
     const { remindOwnAiLogin } = await import("../../../../src/kernel/agent/accounts/accounts.ts");
     const sent = () => all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '用你自己的%'");
     const before = sent().length;
+    // Only a turn he waits on asks him; background work on his behalf (a scheduled review, a write-up) never does.
+    const turn = (userId: string) => createRun(app, { kind: "ask", title: "成员的一轮对话", userId, input: { answer: true } }).id;
+    const background = createRun(app, { kind: "wiki-write", title: "沉淀一页", userId: "bob" }).id;
     // The member reads the owner by name (here the Feishu login's) and where the page is: the person icon at the bottom left.
     const { noteOwnerLarkName } = await import("../../../../src/core/users.ts");
     noteOwnerLarkName(app, "小林");
     setSandboxSupportForTests({ ok: false, reason: "test" });
-    await remindOwnAiLogin(app, "bob", codex);
+    await remindOwnAiLogin(app, "bob", codex, turn("bob"));
     expect(sent()).toHaveLength(before);
     setSandboxSupportForTests({ ok: true, bwrap: "/usr/bin/bwrap" });
-    await remindOwnAiLogin(app, OWNER, codex);
-    await remindOwnAiLogin(app, "bob", codex);
-    await remindOwnAiLogin(app, "bob", codex);
+    await remindOwnAiLogin(app, "bob", codex, background);
+    expect(sent()).toHaveLength(before);
+    // The owner turned this backend's reminders off: nothing, and the day's one is not used up.
+    app.config.agents.accountReminders = { codex: false };
+    await remindOwnAiLogin(app, "bob", codex, turn("bob"));
+    expect(sent()).toHaveLength(before);
+    app.config.agents.accountReminders = {};
+    await remindOwnAiLogin(app, OWNER, codex, turn(OWNER));
+    await remindOwnAiLogin(app, "bob", codex, turn("bob"));
+    await remindOwnAiLogin(app, "bob", codex, turn("bob"));
     expect(sent()).toHaveLength(before + 1);
     expect(sent().at(-1)!.body).toContain("借用的是小林的");
     expect(sent().at(-1)!.body).toContain("左下角的人员图标");
     expect(sent().at(-1)!.body).not.toContain("本人");
     loggedIn("ann", "codex");
-    await remindOwnAiLogin(app, "ann", codex);
+    await remindOwnAiLogin(app, "ann", codex, turn("ann"));
     expect(sent()).toHaveLength(before + 1);
     setSandboxSupportForTests(undefined);
     sqlRun(app.db, "delete from kv where key like 'agent_account:%' or key like 'ai-login-reminded:%' or key = 'owner_lark_name'");

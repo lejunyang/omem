@@ -76,7 +76,8 @@ describe("asking someone else", () => {
     expect(listAsks(app, { conversationId: mine.thread.id })[0]).toMatchObject({ userId: "wang", askedBy: null });
     await expect(answerAsk(app, listAsks(app, { conversationId: mine.thread.id })[0].id, { choice: 0, by: "wang" })).resolves.toMatchObject({ status: "answered" });
 
-    const r = await callTool(mine.ctx, "ask_user", { to: "小李", question: "周四能评审退款改造吗？", options: ["能", "不能"] });
+    const question = "周四能评审退款改造吗？\n\n**现在** 小王发来退款方案，已过初审。\n\n**问题** 周五要上线，还缺你的评审。";
+    const r = await callTool(mine.ctx, "ask_user", { to: "小李", question, options: ["能", "不能"] });
     expect(r.text).toContain("已去问 小李");
     const ask = listAsks(app, { userId: "li", status: "pending" })[0];
     expect(ask).toMatchObject({ userId: "li", askedBy: "wang", toName: "小李", conversationId: mine.thread.id });
@@ -84,10 +85,19 @@ describe("asking someone else", () => {
     expect(JSON.stringify(askCard(app, ask))).toContain("小王 的助手替 ta 问你");
     done(app, mine.runId);
     await answerAsk(app, ask.id, { choice: 0, text: "下午三点后", by: "li" });
-    expect(describeAnswer(getAsk(app, ask.id))).toBe("小李回答了「周四能评审退款改造吗？」：能：下午三点后");
+    expect(describeAnswer(getAsk(app, ask.id))).toBe("小李回答了「" + question + "」：能：下午三点后");
     const back = threadMessages(app, mine.thread.id).at(-1)!;
     expect(back).toMatchObject({ role: "user" });
     expect(back.text).toContain("[回答] 小李回答了");
+  });
+
+  it("rejects missing and empty context before sending a question to someone else", async () => {
+    const { app, wang } = setup();
+    const mine = turn(app, wang.id, "refund");
+    for (const question of ["可以吗？", "可以吗？\n\n**现在** 方案已过初审。", "可以吗？\n\n**现在**：\n\n**问题** 缺评审。", "可以吗？\n\n**现在** 已初审。\n\n**问题**"]) {
+      expect((await callTool(mine.ctx, "ask_user", { to: "小李", question })).text).toContain("问别人时缺少");
+    }
+    expect(listAsks(app, { conversationId: mine.thread.id })).toHaveLength(0);
   });
 
   it("refuses someone who cannot see the space, oneself, strangers, and turns that are not the person's own", async () => {

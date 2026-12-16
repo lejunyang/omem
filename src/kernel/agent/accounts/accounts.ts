@@ -16,11 +16,11 @@ import { stop } from "../host/spawn.ts";
 import { credentialMethod } from "../credentials/credential-registry.ts";
 import { backendLoginReady } from "../credentials/credential-wait.ts";
 import { credentialAccountView, suppliedCredentialKind, checkCredential, heldCredentialDeclarations, retainedCredentialPaths, removeAllCredentials, renewableLogin } from "../credentials/credentials.ts";
-import { type AccountEntry, type AccountPolicy, type Stored, type AccountState, KV, TOKEN_PROVIDER, SECRET_PROVIDER, SAFE_ID, accountEntries, accountEntry, requireEntry, accountEntryFor, accountPolicy, accountRoot, accountHome, accountStatePaths, ensureAccountHome, accountEnv, accountProfiles, readStored, stored, save, isPlugin, accountToken, loggedIn } from "./state.ts";
+import { type AccountEntry, type AccountPolicy, type Stored, type AccountState, KV, TOKEN_PROVIDER, SECRET_PROVIDER, SAFE_ID, accountEntries, accountEntry, requireEntry, accountEntryFor, accountPolicy, loginReminderOn, accountRoot, accountHome, accountStatePaths, ensureAccountHome, accountEnv, accountProfiles, readStored, stored, save, isPlugin, accountToken, loggedIn } from "./state.ts";
 import { member, isAiMember, isolationStatus, MY_AI_ACCOUNTS } from "./member.ts";
 import { clean, checkFailure, start, runShort, loginQr } from "./native.ts";
 
-export { type AccountEntry, type AccountPolicy, type AccountState, accountEntries, accountEntry, accountEntryFor, accountPolicy, accountRoot, accountHome, runBrowserProfilesRoot, accountStatePaths, ensurePrivateDir, ensureAccountHome, expandPath, accountEnv, localAccount, accountRun, accountProfiles, accountState, accountToken, loggedIn } from "./state.ts";
+export { type AccountEntry, type AccountPolicy, type AccountState, accountEntries, accountEntry, accountEntryFor, accountPolicy, loginReminderOn, accountRoot, accountHome, runBrowserProfilesRoot, accountStatePaths, ensurePrivateDir, ensureAccountHome, expandPath, accountEnv, localAccount, accountRun, accountProfiles, accountState, accountToken, loggedIn } from "./state.ts";
 export { isAiMember, isolationStatus, MY_AI_ACCOUNTS, accountBlocked, claimAiLoginReminder, remindOwnAiLogin, unisolatedReason, accountFor, withAccount, memberAccountChoice, MemberOwnerQuotaChanged, type MemberAccountUse, type AccountPlan, memberAccountUseOf, memberAccountPlan, selectedMemberAccount, recordedAccount } from "./member.ts";
 export { clean, checkFailure, cliOf } from "./native.ts";
 
@@ -687,7 +687,7 @@ export function allAccounts(app: App) {
             .filter((b) => b.state !== "none" || accountToken(app, u.id, b.id)),
         }))
     : [];
-  return { isolation: isolationStatus(app), supported: s.ok, ...(s.ok ? {} : { reason: s.reason }), bwrap: s.version ?? null, backends: s.ok ? accountEntries(app).map((e) => ({ id: e.id, name: e.name, policy: accountPolicy(app, e.id) })) : [], people };
+  return { isolation: isolationStatus(app), supported: s.ok, ...(s.ok ? {} : { reason: s.reason }), bwrap: s.version ?? null, backends: s.ok ? accountEntries(app).map((e) => ({ id: e.id, name: e.name, policy: accountPolicy(app, e.id), reminder: loginReminderOn(app, e.id) })) : [], people };
 }
 
 /** Members logged in to a backend whose plan quota can be read, with the profile to read it on (quota.ts startQuotaWatch). */

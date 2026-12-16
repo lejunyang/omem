@@ -13,6 +13,7 @@
  * redraws the row.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { exactTokens, tokenFigure } from "../lib/report-layout";
 import { compact, full, type MetricItem } from "@omem-ai/plugin-sdk/charts";
 import { get, post } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
@@ -93,13 +94,12 @@ function tile(m: Metric): MetricItem {
   const note = [m.change?.flagged && m.status === "active" && m.source !== "omem" ? "越过门槛" : "", many || taken].filter(Boolean).join(" · ");
   return {
     label: m.name,
-    value: has ? full(m.change!.value) : "",
-    unit: m.unit,
+    ...(has && m.unit === "token" ? tokenFigure(m.change!.value) : { value: has ? full(m.change!.value) : "", unit: m.unit }),
     ...(has && m.change!.rel != null ? { change: pct(m.change!.rel), trend: m.change!.rel > 0 ? ("up" as const) : m.change!.rel < 0 ? ("down" as const) : ("flat" as const) } : {}),
     good: m.direction === "up-good" ? ("up" as const) : m.direction === "down-good" ? ("down" as const) : ("none" as const),
     ...(has ? { note } : { pending: notYet(m) }),
     spark: m.spark,
-    hint: m.why || m.description || undefined,
+    hint: [exactTokens(m.change?.value, m.unit), m.why || m.description].filter(Boolean).join(" · ") || undefined,
     ...(m.status === "paused" ? { tag: "暂停" } : {}),
   };
 }
@@ -223,7 +223,7 @@ async function keepAll() {
                 </p>
                 <p v-if="m.why || m.description" class="c-why" :title="m.why || m.description">{{ m.why || m.description }}</p>
               </div>
-              <span class="c-value" :class="{ none: !latestText(m) }">{{ latestText(m) || "还没取到" }}</span>
+              <span class="c-value" :title="exactTokens(m.change?.value, m.unit)" :class="{ none: !latestText(m) }">{{ latestText(m) || "还没取到" }}</span>
               <span class="c-acts">
                 <button type="button" class="btn ghost sm" :disabled="busy" @click="decide([m], 'active')">保留</button>
                 <button type="button" class="btn ghost sm" :disabled="busy" @click="dropOne(m)">不要</button>

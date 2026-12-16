@@ -1,3 +1,4 @@
+import type { TokenCounts } from "../types.ts";
 import { classifyError, isMinuteRateLimit } from "./ai-errors.ts";
 import { AI_MINUTE, aiPriority, aiRateLimit } from "./ai-rate-limit.ts";
 import type { App } from "../../../core/app.ts";
@@ -77,7 +78,8 @@ class TokenUsage {
   private input?: number;
   private output?: number;
   private cacheCreation = 0;
-  private cacheRead = 0;
+  private cacheRead?: number;
+  private cached?: number;
 
   read(payload: unknown) {
     const j = object(payload);
@@ -89,12 +91,28 @@ class TokenUsage {
     // Anthropic puts these outside input_tokens. OpenAI counts cached tokens inside input_tokens.
     this.cacheCreation = tokenNumber(usage.cache_creation_input_tokens) ?? this.cacheCreation;
     this.cacheRead = tokenNumber(usage.cache_read_input_tokens) ?? this.cacheRead;
+    const details = object(usage.input_tokens_details ?? usage.prompt_tokens_details);
+    this.cached = tokenNumber(details?.cached_tokens ?? usage.cached_input_tokens) ?? this.cached;
+  }
+
+  counts(): TokenCounts | undefined {
+    if (this.input === undefined || this.output === undefined) return;
+    const input = this.input + this.cacheCreation + (this.cacheRead ?? 0);
+    const cached = this.cacheRead ?? this.cached;
+    if (!Number.isSafeInteger(input) || (cached !== undefined && cached > input)) return;
+    return { input, output: this.output, ...(cached !== undefined ? { cached } : {}) };
   }
 
   apply(settle: Settle) {
-    const total = this.total ?? (this.input === undefined ? undefined : this.input + (this.output ?? 0) + this.cacheCreation + this.cacheRead);
+    const total = this.total ?? (this.input === undefined ? undefined : this.input + (this.output ?? 0) + this.cacheCreation + (this.cacheRead ?? 0));
     if (total !== undefined) settle(total);
   }
+}
+
+export function providerTokens(payload: unknown) {
+  const usage = new TokenUsage();
+  usage.read(payload);
+  return usage.counts();
 }
 
 export function settleAiUsage(settle: Settle | undefined, payload: unknown) {
@@ -107,7 +125,7 @@ export function settleAiUsage(settle: Settle | undefined, payload: unknown) {
 const MAX_USAGE_FRAME = 8 * 1024 * 1024;
 
 /** Observe usage while passing the original bytes on with the same backpressure. */
-export function streamWithAiUsage(body: ReadableStream<Uint8Array>, contentType: string, settle: Settle) {
+export function streamWithAiUsage(body: ReadableStream<Uint8Array>, contentType: string, settle?: Settle, report?: (counts: TokenCounts) => void) {
   const sse = contentType.includes("text/event-stream");
   if (!sse && !contentType.includes("json")) return body;
   const decoder = new TextDecoder();
@@ -120,7 +138,9 @@ export function streamWithAiUsage(body: ReadableStream<Uint8Array>, contentType:
   const apply = () => {
     if (applied) return;
     applied = true;
-    usage.apply(settle);
+    if (settle) usage.apply(settle);
+    const counts = usage.counts();
+    if (counts) report?.(counts);
   };
   const read = (text: string) => {
     if (text === "[DONE]") return apply();

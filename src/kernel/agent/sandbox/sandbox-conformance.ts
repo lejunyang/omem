@@ -3,7 +3,7 @@
 // sandbox, the command executor, each installed backend's plan), with no model. What a member's run would
 // hit first is found here instead: after an upgrade, a new backend version or a change to the sandbox
 // settings, when the fingerprint of those changes. The last result is kept in `kv` for the owner
-// (GET /api/security/sandbox), failures are told once per fingerprint and set of failures, and
+// (GET /api/security/sandbox), failures are told when they differ from the last run's, and
 // `conformanceFailures` answers for one plan. Nothing here changes a mount plan: a failing check is the
 // finding. The script itself is sandbox-conformance-probe.ts.
 import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -60,6 +60,7 @@ export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
   { id: "cache-read", name: "~/.npm、~/.cache 存在时列得出目录", kind: "function" },
   { id: "runtime", name: "node、git、python3 报得出版本", kind: "function" },
   { id: "gate-shim", name: "PATH 上第一个 git 是 omem 的垫片，垫片可执行", kind: "function" },
+  { id: "multi-name", name: "一个程序多个名字（工具管理器的垫片）时，不受保护的名字能直接跑完", kind: "function" },
   { id: "declared-state", name: "执行器里只看得到命令声明的状态目录", kind: "function" },
   { id: "backend-state", name: "后端声明要写的状态目录在沙箱里可写", kind: "function" },
   { id: "backend-sandbox", name: "后端自己的命令沙箱里写得了 omem 宣布可写的目录", kind: "function" },
@@ -70,7 +71,7 @@ export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
   { id: "real-home-untouched", name: "沙箱里写进 HOME 的文件不在真实的 HOME 里", kind: "isolation" },
 ];
 
-const OWN_COMMON = ["run-dir", "artifacts", "tmp-roundtrip", "home-write-layer", "cache-read", "runtime", "gate-shim", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"];
+const OWN_COMMON = ["run-dir", "artifacts", "tmp-roundtrip", "home-write-layer", "cache-read", "runtime", "gate-shim", "multi-name", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"];
 type PlanDef = { id: ConformancePlanId; name: string; checks: string[] };
 const checkName = (id: string) => CONFORMANCE_CHECKS.find(c => c.id === id)?.name ?? id;
 
@@ -129,7 +130,7 @@ export type ConformanceReport = {
   available: boolean;
   reason?: string;
   plans: ConformancePlanResult[];
-  /** Keys of the failure sets already told to the owner. */
+  /** Keys of the failure sets told to the owner, the latest last (a record: whether to tell compares with the last run). */
   told: string[];
 };
 
@@ -310,9 +311,12 @@ export function runConformance(app: App, opts: { force?: boolean; deps?: Conform
       plans.push(await runPlan(app, plan, deps, deadline));
     }
     const failures = failuresOf({ fingerprint, at: "", durationMs: 0, available: true, plans, told: [] });
-    const key = failures.length ? sha256(fingerprint + JSON.stringify(failures)) : null;
+    // Told when the failures differ from the last run's: the same ones after an upgrade or a settings change
+    // stay on the settings page without another notice, and ones that come back after a clean run are told again.
+    const keyOf = (list: ConformanceFailure[]) => list.length ? sha256(JSON.stringify(list)) : null;
+    const key = keyOf(failures);
     const told = previous?.told ?? [];
-    if (key && !told.includes(key)) {
+    if (key && key !== (previous?.available ? keyOf(failuresOf(previous)) : null)) {
       try { (deps.notify ?? tellOwner)(app, failures, key); } catch (error) { console.warn("[omem] 沙箱兼容矩阵的结果没能告诉本人：" + (error as Error).message); }
       told.push(key);
       if (told.length > 20) told.splice(0, told.length - 20);

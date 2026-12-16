@@ -292,6 +292,23 @@ export function landingBranch(app: App, first: string, wt: WorktreeRef): string 
 }
 
 /**
+ * What confirming does with the work, for the card that asks for it: pushed to origin, or, in a
+ * repository without origin, fast-forwarded onto the local branch it lands on (`landLocally`).
+ */
+export function confirmDestination(app: App, runId: string): string {
+  const first = String(getRun(app, runId).input.continueFrom ?? runId);
+  const wts = ((getRun(app, first).output.worktrees ?? []) as WorktreeRef[]).filter((w) => w.commits);
+  const local = wts.flatMap((wt) => {
+    const root = findSpace(app, wt.space)?.rootPath;
+    if (!root || git(root, ["remote", "get-url", "origin"]).ok) return [];
+    const onto = landingBranch(app, first, wt);
+    return [onto && onto !== wt.branch ? `${wt.space} 没有 origin，合进本地的 ${onto}` : `${wt.space} 没有 origin，留在本地分支 ${wt.branch}`];
+  });
+  if (!local.length) return "确认后推到 origin";
+  return local.length === wts.length && wts.length === 1 ? `确认后不推送：${local[0]}` : `确认后推到 origin（${local.join("；")}）`;
+}
+
+/**
  * Repositories without origin whose landing branch has commits the work branch does not: confirming
  * now would leave the work beside it, so the branch is synced onto it first (then checked, and the
  * confirmation card comes again: code-loop.ts `confirmAfterSync`).

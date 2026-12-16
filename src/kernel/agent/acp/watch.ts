@@ -2,7 +2,8 @@ import { modelDisplayName } from "../ai/ai-keys.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { idleWatchdog } from "../host/spawn.ts";
 import { commandProgressed, probeCommand, type CommandActivity } from "../commands/command-activity.ts";
-import { noteQueueAbandoned, queuePolicyOf, type QueuePolicy } from "../backends/capacity.ts";
+import { entryForProfile } from "../backends/catalog.ts";
+import { noteQueueAbandoned, queuePolicyOf, trackQueue, type QueuePolicy } from "../backends/capacity.ts";
 import { agentRunError, type AgentEvent } from "../types.ts";
 import type { AcpOpenOptions } from "./types.ts";
 
@@ -98,6 +99,7 @@ export function watchPrompt(
   };
   let entered = false;
   let queuedAt = 0;
+  let progress: ReturnType<typeof trackQueue> | undefined;
   let lastPosition: number | undefined;
   const queuePolicy: QueuePolicy = opts.app ? queuePolicyOf(opts.app, profile) : {};
   const queueBudget = queuePolicy.maxWaitSeconds === undefined ? opts.queueTimeoutMs : queuePolicy.maxWaitSeconds * 1000;
@@ -105,7 +107,8 @@ export function watchPrompt(
     queueW?.close();
     abandoned();
     const text = `${profile.name ?? profile.id} · ${modelDisplayName(profile.model) || "默认模型"} 排队${lastPosition === undefined ? "" : `第 ${lastPosition} 位 / `}已等 ${Math.round((Date.now() - queuedAt) / 1000)} 秒，换备选`;
-    if (opts.app) noteQueueAbandoned(opts.app, profile);
+    if (progress) progress.finish(true);
+    else if (opts.app) noteQueueAbandoned(opts.app, profile);
     emit({ type: "status", text });
     fail(agentRunError(text, "queue", true, profile.model));
     close();
@@ -114,12 +117,13 @@ export function watchPrompt(
     enter(position) {
       // Time in the provider queue is not idleness: only the queue budget (if any) applies.
       idleW.close();
-      if (entered && position === lastPosition) return;
+      const repeated = entered && position === lastPosition;
       const first = !entered;
       entered = true;
       lastPosition = position;
       if (first) {
         queuedAt = Date.now();
+        if (opts.app && entryForProfile(profile)?.structuredQueue) progress = trackQueue(opts.app, profile, queuedAt);
         if (!queueW && queueBudget && queueBudget > 0) {
           queueW = idleWatchdog(queueBudget, abandonQueue);
         }
@@ -128,9 +132,17 @@ export function watchPrompt(
         abandonQueue();
         return;
       }
-      emit({ type: "status", text: `模型排队中${position ? `，前方约 ${position} 位` : ""}…` });
+      const estimate = position === undefined ? undefined : progress?.update(position, queueBudget);
+      if (estimate?.tooSlow) {
+        emit({ type: "status", text: estimate.text + "，预计超过剩余等待时间" });
+        abandonQueue();
+        return;
+      }
+      if (!repeated) emit({ type: "status", text: `模型排队中${position ? `，前方约 ${position} 位` : ""}…${estimate?.text ?? ""}` });
     },
     exit() {
+      progress?.finish(false);
+      progress = undefined;
       if (entered) emit({ type: "status", text: `排队结束（约 ${Math.max(1, Math.round((Date.now() - queuedAt) / 1000))} 秒），开始处理` });
       entered = false;
       lastPosition = undefined;

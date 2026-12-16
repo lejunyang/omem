@@ -1,6 +1,6 @@
 // Read the host installation once per launch. Wrappers and the local Git binary are
 // read-only mounts; private credentials remain masked independently of these entry points.
-import { accessSync, closeSync, constants, openSync, readSync, existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, openSync, readSync, existsSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { commandMountHandlers } from "./channel-points.ts";
@@ -36,11 +36,19 @@ export function mountTargets(args: string[]) {
   return out;
 }
 
-export function commandMounts(guarded: string | undefined, path: string | undefined) {
+/**
+ * `visible`: whether a folder is there in the sandbox at all (not under a hidden one, or mounted back). A
+ * PATH folder rebuilt by `relinkMultiName` is only rebuilt where the run would see it anyway.
+ */
+export function commandMounts(guarded: string | undefined, path: string | undefined, visible: (dir: string) => boolean = () => true) {
   if (!sandboxGate(guarded)) return [];
   const binds = new Map<string, string>([["/tmp/.omem-programs/node", process.execPath]]);
   const packages = new Set<string>();
-  for (const name of readdirSync(guarded)) {
+  const names = readdirSync(guarded);
+  /** A program that answers to many names, moved aside for dispatch.mjs: its real path → where its copy runs. */
+  const multiName = new Map<string, string>();
+  const inPlace = new Map<string, { dispatcher: boolean }>();
+  for (const name of names) {
     const wrapper = join(guarded, name);
     if (name === "lark-cli") {
       const handler = commandMountHandlers().find(entry => entry.command === name);
@@ -56,8 +64,14 @@ export function commandMounts(guarded: string | undefined, path: string | undefi
       const target = realpathSync(link);
       if (target === realpathSync(wrapper) || !statSync(target).isFile()) continue;
       try { accessSync(target, constants.X_OK); } catch { continue; }
-      if (name === "git" && !binds.has("/tmp/.omem-programs/git")) binds.set("/tmp/.omem-programs/git", target);
       const header = entryHeader(target);
+      const dispatcher = !header.startsWith("#!") && basename(target) !== name;
+      // Run in place when the gate allows it: local git, aad on a display the run started itself (wrapper.ts).
+      // The program itself, not a tool manager's shim: the shim would exec the program's own path, the gate's here.
+      if ((name === "git" || name === "aad") && (!inPlace.has(name) || inPlace.get(name)!.dispatcher && !dispatcher)) {
+        inPlace.set(name, { dispatcher });
+        binds.set("/tmp/.omem-programs/" + name, target);
+      }
       if (target.endsWith(".py") || /^#![^\n]*python/.test(header)) {
         const stub = join(guarded, "..", name + ".py");
         binds.set(target, stub);
@@ -66,11 +80,12 @@ export function commandMounts(guarded: string | undefined, path: string | undefi
           packages.add(root);
           binds.set(join(root, "__main__.py"), stub);
         }
-      } else if (!header.startsWith("#!") && basename(target) !== name) {
+      } else if (dispatcher) {
         // A single executable may dispatch many PATH names (a tool manager or BusyBox).
         const key = createHash("sha256").update(target).digest("hex");
         binds.set("/tmp/.omem-programs/native/" + key, target);
         binds.set(target, join(guarded, "..", "dispatch.mjs"));
+        multiName.set(target, "/tmp/.omem-programs/native/" + key);
       } else binds.set(target, wrapper);
       if (!target.includes("/node_modules/")) continue;
       // Only hide the owning package if its manifest identifies this very entry point.
@@ -85,6 +100,44 @@ export function commandMounts(guarded: string | undefined, path: string | undefi
       }
     }
   }
-  return [...packages].flatMap(root => ["--tmpfs", root]).concat(
-    [...binds].flatMap(([dest, source]) => ["--ro-bind", source, dest]));
+  // The rebuilt folders go first: a bind below may land inside one of them.
+  return [...relinkMultiName(path, multiName, new Set(names), visible), ...[...packages].flatMap(root => ["--tmpfs", root]),
+    ...[...binds].flatMap(([dest, source]) => ["--ro-bind", source, dest])];
+}
+
+/**
+ * A program that answers to many names (a tool manager's shims, BusyBox) runs, for a name that is not
+ * guarded, as its copy under /tmp/.omem-programs/native: its own path holds dispatch.mjs. Such a program
+ * often looks on PATH for the next program of the same name and skips itself by comparing paths; through
+ * the dispatcher every link of that name still leads to the dispatcher, so it found "another" one, ran it,
+ * and looped until the call timed out. So each PATH folder with such links is rebuilt: the names that are
+ * not guarded link straight to the copy (which then is itself), the guarded ones and everything else stay
+ * as they are. Worked out from the guarded names and PATH at each launch: nothing to list by hand.
+ */
+function relinkMultiName(path: string | undefined, multiName: Map<string, string>, guarded: Set<string>, visible: (dir: string) => boolean) {
+  if (!multiName.size) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const dir of (path ?? "").split(":").filter(isAbsolute)) {
+    let real: string;
+    try { real = realpathSync(dir); } catch { continue; }
+    if (seen.has(real) || !visible(real)) continue;
+    seen.add(real);
+    let entries: import("node:fs").Dirent[];
+    try { entries = readdirSync(real, { withFileTypes: true }); } catch { continue; }
+    // A system folder of thousands of programs is left alone.
+    if (entries.length > 2000) continue;
+    const ops: string[] = [];
+    let relinked = false;
+    for (const entry of entries) {
+      const file = join(real, entry.name);
+      if (!entry.isSymbolicLink()) { ops.push("--ro-bind", file, file); continue; }
+      let copy: string | undefined;
+      try { copy = multiName.get(realpathSync(file)); } catch { /* a broken link stays broken */ }
+      if (copy && !guarded.has(entry.name)) { relinked = true; ops.push("--symlink", copy, file); }
+      else ops.push("--symlink", readlinkSync(file), file);
+    }
+    if (relinked) out.push("--tmpfs", real, ...ops);
+  }
+  return out;
 }
