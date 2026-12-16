@@ -333,7 +333,8 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
         if (!e.c) continue;
         const o = (out[e.c] ??= {});
         o.startedAt ??= e.at;
-        const m = /^使用 AI：([^（(]+)/.exec(e.t ?? "");
+        // The backend’s name may hold half-width brackets (“Codex (CLI)”); the reason follows in full-width ones.
+        const m = /^使用 AI：([^（]+)/.exec(e.t ?? "");
         if (m) o.ai = m[1].trim();
       }
       return out;

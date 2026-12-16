@@ -9,6 +9,7 @@ import { deviceLabels, findPeer, nodeId } from "../../kernel/peers/peers.ts";
 import { addWorkMessage, enqueueCoordination, queueAgentRound, refreshWork, markRound, type AgentWork, type AssistantScope } from "./agent-work.ts";
 import { addRunEvent, cancelRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
+import { backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
 
 const active = "('pending','running','rejected')";
 type Attempt = { runId: string; status: Run["status"]; queuedAt: string; startedAt: string | null; finishedAt: string | null; result: string | null; device: string; mode?: BoardDevice["mode"]; access?: BoardDevice["access"]; deadline?: string; key?: string; remoteRunId?: string; remoteUrl?: string; lateAt?: string };
@@ -78,7 +79,7 @@ function snapshot(app: App, workId: string, full = false, visible?: ReadonlySet<
       const ai = a.ai ? JSON.parse(a.ai) as Run["ai"] : null;
       const { local, device: deviceName } = device(e.device, e.mode ? e.device : undefined);
       return { ...e, device: e.mode ? e.device : deviceName, deviceName, local, agent: a.agent,
-        ai, backend: ai?.profile ?? a.profile_id, model: ai?.model ?? null, used: a.used,
+        ai, backend: ai?.profile ?? a.profile_id, model: ai?.model ?? null, modelLabel: ai?.model ? modelLabel(ai.model, ai.profile) : null, used: a.used,
         queuedMs: (e.startedAt ? Date.parse(e.startedAt) : end) - Date.parse(e.queuedAt), executionMs: e.startedAt ? end - Date.parse(e.startedAt) : 0 };
     });
     return { id: t.id, workId, seq: t.seq, title: t.title, goal: t.goal, accept: t.accept, agent: t.agent, required: !!t.required,
@@ -111,7 +112,8 @@ function coordinateIfReady(app: App, workId: string) {
     if (t.status === "cancelled") return heading;
     if (t.status !== "done" && t.status !== "failed") return `${heading}\n可选块仍在执行，本轮可先汇总必选结果。`;
     const a = t.attempts.at(-1)!;
-    return `${heading}\n本轮验收 ID：${t.id}\n验收条件：${t.accept}\n执行：${a.deviceName} ${a.mode === "remote" ? "在对方跑" : a.mode === "borrow" ? "借后端" : "本机"} · ${a.agent ?? t.agent ?? "临时助手"} · ${a.backend ?? "未知后端"} · ${a.ai?.model ?? "未知模型"} · 用时 ${took(a.executionMs)}\n报告（运行 ${a.runId}）：\n${reportPage(t.answer || t.report, a.runId)}`;
+    // model-id-ok: a.agent / t.agent 是 Agent 档案名（assistant 等），不是后端；后端和模型都写名字
+    return `${heading}\n本轮验收 ID：${t.id}\n验收条件：${t.accept}\n执行：${a.deviceName} ${a.mode === "remote" ? "在对方跑" : a.mode === "borrow" ? "借后端" : "本机"} · ${a.agent ?? t.agent ?? "临时助手"} · ${backendLabel(a.backend) || "未知后端"} · ${a.modelLabel ?? "未知模型"} · 用时 ${took(a.executionMs)}\n报告（运行 ${a.runId}）：\n${reportPage(t.answer || t.report, a.runId)}`;
   });
   const text = [`任务板 ${workId}。请对标有“本轮验收 ID”的块用 work_review 提交决定。退回重做后结束本轮；其余情况验收完即可向本人汇总，每个论断注明来自哪一块。`, ...reports].join("\n\n");
   const msg = addWorkMessage(app, work, { role: "assistant", text, meta: { command: true, board: workId } });

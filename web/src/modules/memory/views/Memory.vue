@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { aiLine, modelLabel } from "../../agent/lib/model-names";
 import { get, onServerEvent, type Memory } from "../../../api";
 import MemoryCard from "../components/MemoryCard.vue";
 import MemoryText from "../components/MemoryText.vue";
@@ -354,8 +355,8 @@ const {
         <div class="row wrap qhead">
           <span class="badge" :class="quality.review.enabled ? 'ok' : 'warn'">{{ quality.review.enabled ? "复核已开启" : "复核未开启" }}</span>
           <span class="muted small">
-            复核模型：{{ quality.review.profile ?? "按角色 memory-reviewer 的配置" }}{{ quality.review.model ? ` · ${quality.review.model}` : "" }}；待复核 {{ quality.pending }} 条；
-            对比运行：{{ quality.compare.length ? quality.compare.map((c) => [c.profile, c.model].filter(Boolean).join(" · ")).join("、") : "未配置（设置 → 检索与记忆 → 记忆质量）" }}
+            复核模型：{{ aiLine({ profile: quality.review.profile, backendLabel: quality.review.profile ? null : "按角色 memory-reviewer 的配置", model: quality.review.model }) }}；待复核 {{ quality.pending }} 条；
+            对比运行：{{ quality.compare.length ? quality.compare.map((c) => aiLine(c)).join("、") : "未配置（设置 → 检索与记忆 → 记忆质量）" }}
           </span>
           <span class="spacer" />
           <UiSegmented v-model="days" size="sm" aria-label="统计范围" :options="[{ value: 7, label: '7 天' }, { value: 30, label: '30 天' }, { value: 90, label: '90 天' }]" />
@@ -379,7 +380,7 @@ const {
             </thead>
             <tbody>
               <tr v-for="s in quality.stats" :key="s.model">
-                <td class="model">{{ s.model }}</td>
+                <td class="model">{{ modelLabel(s.model) }}</td>
                 <td>{{ s.stored }}</td>
                 <td>{{ s.shadow }}</td>
                 <td>
@@ -400,7 +401,7 @@ const {
             <div class="row small muted"><strong class="ink">{{ c.run.title }}</strong><span>{{ fmtTime(c.run.created_at) }}</span><span>· {{ c.run.space_id }}</span></div>
             <div class="cols">
               <div class="col">
-                <div class="col-head">正式运行 · {{ c.run.profile_id ?? "默认" }}{{ c.live[0]?.model ? ` · ${c.live[0].model}` : "" }}</div>
+                <div class="col-head">正式运行 · {{ aiLine({ profile: c.run.profile_id, backendLabel: c.run.profile_id ? null : "默认", model: c.live[0]?.model }) }}</div>
                 <p v-if="!c.live.length && !c.rejected.length" class="muted small">没有写记忆</p>
                 <div v-for="m in c.live" :key="m.id" class="prop">
                   <span v-if="m.review_verdict" class="badge" :class="verdictClass(m.review_verdict)">{{ reviewLabel[m.review_verdict] ?? m.review_verdict }}</span>
@@ -428,7 +429,7 @@ const {
           <div class="row small wrap">
             <span v-for="c in r.codes" :key="c" class="badge danger">{{ codeLabel[c] ?? c }}</span>
             <span v-if="r.shadow" class="badge">对比运行</span>
-            <span class="muted">{{ fmtTime(r.at) }} · {{ [r.agent_profile, r.model, r.effort].filter(Boolean).join(" · ") || "未知模型" }}</span>
+            <span class="muted">{{ fmtTime(r.at) }} · {{ aiLine({ profile: r.agent_profile, model: r.model, effort: r.effort }) || "未知模型" }}</span>
           </div>
           <p class="content muted-ink">{{ r.content }}</p>
         </div>

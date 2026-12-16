@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import HelpText from "../../../ui/HelpText.vue";
+import { aiLine } from "../../agent/lib/model-names";
 import { computed, onMounted, ref } from "vue";
 import { get, post, put } from "../../../api";
 import { fmtTime, toast } from "../../../store";
@@ -145,7 +146,7 @@ const lastText = computed(() => {
         <RouterLink :to="{ path: '/agents', query: { tab: 'agents', role: 'replay-judge' } }">去设置</RouterLink>
       </p>
       <p v-else-if="status.judge" class="small">
-        评判：<span class="mono">{{ [status.judge.profile, status.judge.model, status.judge.effort].filter(Boolean).join(" · ") }}</span>
+        评判：<span class="mono">{{ aiLine(status.judge) }}</span>
         <RouterLink class="muted" :to="{ path: '/agents', query: { tab: 'agents', role: 'replay-judge' } }">改</RouterLink>
         <span v-if="status.judge.sameFamilyAsAssistant" class="muted">（和主助手是同一家的模型，评判可能偏向同类写法；能选别家的更好）</span>
       </p>

@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
+import { backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
 import { queryTerms } from "../search/tokenize.ts";
 import { textIndex } from "../search/text-index.ts";
 import { getMemory, type Memory, type MemoryKind } from "./store.ts";
@@ -242,8 +243,9 @@ export type ModelQuality = {
   avgChars: number;
 };
 
+/** One row per backend, model and effort, by their names (“Codex (CLI) · GPT 6.2 Sol · high”). */
 const label = (profile: string | null, model: string | null, effort: string | null) =>
-  !profile && !model ? "未记录模型（旧数据）" : [profile ?? "?", model ?? "默认模型", effort ?? ""].filter(Boolean).join(" · ");
+  !profile && !model ? "未记录模型（旧数据）" : [backendLabel(profile) || "?", modelLabel(model, profile) || "默认模型", effort ?? ""].filter(Boolean).join(" · ");
 
 /** Per backend/model numbers since `sinceDays` ago. */
 export function memoryQualityStats(app: App, sinceDays = 30): ModelQuality[] {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import { aiLine } from "../../agent/lib/model-names";
 import { intIn, useBackends, useSettings, type ModelSource } from "../lib/ctx";
 import AsksBackfillSettings from "../../search/components/AsksBackfillSettings.vue";
 import DistillLimitsSettings from "../../writing/components/DistillLimitsSettings.vue";
@@ -189,7 +190,7 @@ function removeCompare(i: number) {
       <SetRow label="对比运行" block>
         <template #hint><HelpText>每次整理新材料时，再用下面的模型各跑一遍：它们的写入只记录不生效，经过同样的检查和复核，用来横向比较哪个模型记得更好。每多一个模型，整理的花费多一份。</HelpText></template>
         <div v-for="(c, i) in config.memory.compare" :key="i" class="cmp-row">
-          <code class="small">{{ [c.profile, c.model, c.effort].filter(Boolean).join(" · ") }}</code>
+          <code class="small">{{ aiLine(c) }}</code>
           <button class="btn ghost sm icon" aria-label="移除" @click="removeCompare(i)"><Icon name="x" :size="14" /></button>
         </div>
         <div class="pick3">

@@ -24,7 +24,7 @@ export type ProgressTask = {
   href?: string;
   id: string; title: string; state: TaskState; goal?: string; accept?: string; needs?: string[]; waitingOn?: string;
   /** `local`: the latest attempt ran on this machine; `device`: the machine's name otherwise. */
-  who?: { agent?: string; model?: string; effort?: string; local?: boolean; device?: string; deviceName?: string; mode?: "borrow" | "remote" };
+  who?: { agent?: string; model?: string; modelLabel?: string; effort?: string; local?: boolean; device?: string; deviceName?: string; mode?: "borrow" | "remote" };
   attempts: ProgressAttempt[]; usage: ProgressUsage; outputs?: ProgressOutput[]; decision?: ProgressDecision; decisions?: ProgressDecision[];
   round?: number; parentId?: string;
 };
@@ -148,13 +148,13 @@ export function orderTasks(tasks: ProgressTask[]): { task: ProgressTask; depth: 
   return out;
 }
 
-/** The model the latest attempt used (its last segment), or the agent's name; the device when it was not this machine. */
+/** The model the latest attempt used, by the name the server gave it (its last segment), or the agent's name; the device when it was not this machine. */
 export function whoLabel(t: Pick<ProgressTask, "who">) {
   const w = t.who;
   if (!w) return "";
-  const model = w.model ? w.model.split("/").pop()! : w.agent && w.agent !== "assistant" ? w.agent : "";
+  const name = w.modelLabel ? w.modelLabel.split("/").pop()! : w.agent && w.agent !== "assistant" ? w.agent : "";
   const place = placeLabel(w) || (w.device && !w.local ? `在 ${w.device}` : "");
-  return [model, place].filter(Boolean).join(" · ");
+  return [name, place].filter(Boolean).join(" · ");
 }
 
 /** “在 lab-mac 跑” / “借 lab-mac 的后端” for a board task sent to another device; “” on this machine. */

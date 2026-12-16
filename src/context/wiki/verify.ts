@@ -17,7 +17,7 @@
 import { cleanAsks } from "../search/asks.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { kindBrief } from "../../kernel/modules/plugins/catalog/formats.ts";
-import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
+import { aiText } from "../../kernel/agent/ai/model-names.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
@@ -217,7 +217,8 @@ async function check(ctx: RunContext, spaceId: string, task: string, readSpaces:
     error = "";
     try {
       const r = await role(ctx, "wiki-checker", spaceId, attempt === 1 ? task : `${CHECK_AGAIN}\n\n${task}`, { spaces: [spaceId], readSpaces, ownAI: true, hostSlot: slot });
-      ai = [r.ai.profile, modelDisplayName(r.ai.model)].filter(Boolean).join(" · ");
+      // IDs, as the audit keeps the writer's (quality/audit.ts): the quality page reads both by name.
+      ai = aiText(r.ai);
     } catch (e) {
       if (ctx.signal.aborted) throw e;
       error = truncate((e as Error).message, 120);

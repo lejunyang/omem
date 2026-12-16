@@ -8,7 +8,7 @@ import HelpText from "../../../ui/HelpText.vue";
 import { fmtTime, runKindLabel } from "../../../store";
 
 type Finding = { kind: string; quote: string; problem: string; basis: string; fix?: string };
-type Audit = { category?: string; suggestedLevel?: string; reviewReason?: string; id: string; at: string; spaceId: string; target: string; title?: string; pipeline: string; writerAi: string; checkerAi: string; verdict: string; why: string; findings: Finding[]; fixRun: string | null; auditRun: string | null };
+type Audit = { category?: string; suggestedLevel?: string; reviewReason?: string; id: string; at: string; spaceId: string; target: string; title?: string; pipeline: string; writerAi: string; checkerAi: string; writerAiLabel: string; checkerAiLabel: string; verdict: string; why: string; findings: Finding[]; fixRun: string | null; auditRun: string | null };
 type Pipeline = { pipeline: string; audited: number; ok: number; style: number; wrong: number; unchecked: number; accuracy: number | null; flagged: boolean };
 type Overview = { settings: { days: number }; pipelines: Pipeline[]; recent: Audit[]; waiting: number };
 const data = ref<Overview>();
@@ -88,7 +88,7 @@ onBeforeUnmount(() => { request++; off(); });
               <time class="muted small" :title="`抽到原因：${a.why}`">{{ fmtTime(a.at) }}</time>
             </div>
             <p class="muted small a-meta">
-              {{ a.category === "level" ? "定级" : "写作" }}：{{ runKindLabel[a.pipeline] ?? a.pipeline }} · {{ a.writerAi || "未记录 AI" }} → 核对：{{ a.checkerAi || "未记录 AI" }}<span v-if="a.writerAi && a.writerAi === a.checkerAi" class="same">（同一个模型）</span>
+              {{ a.category === "level" ? "定级" : "写作" }}：{{ runKindLabel[a.pipeline] ?? a.pipeline }} · {{ a.writerAiLabel || "未记录 AI" }} → 核对：{{ a.checkerAiLabel || "未记录 AI" }}<span v-if="a.writerAiLabel && a.writerAiLabel === a.checkerAiLabel" class="same">（同一个模型）</span>
             </p>
             <p v-if="a.reviewReason" class="small a-reason">{{ a.suggestedLevel ? `建议级别：${levelLabels[a.suggestedLevel] ?? a.suggestedLevel}。` : "" }}<RichText :text="a.reviewReason" :space="a.spaceId" :lines="2" /></p>
             <details v-if="a.findings.length || a.why" class="small">

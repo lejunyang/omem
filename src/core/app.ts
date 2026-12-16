@@ -8,6 +8,7 @@ import { openDatabase } from "../kernel/db/database.ts";
 import { disableGitFsmonitor, ensureLibraryRepo } from "./git.ts";
 import { registerCommandHost } from "../kernel/base/protected-commands.ts";
 import { useKeyHome } from "../kernel/agent/ai/ai-keys.ts";
+import { useModelNames } from "../kernel/agent/ai/model-names.ts";
 import { recordIncident } from "../kernel/base/diagnostics/incidents.ts";
 import { syncModules } from "../kernel/modules/host.ts";
 import "../app/module-code.ts";
@@ -55,6 +56,7 @@ export class App {
     // Which built-in modules are on is settled here, for every entry point that opens the data (kernel/modules/host.ts).
     syncModules(config);
     this.db = db;
+    useModelNames(this);
     const close = db.close.bind(db);
     db.close = () => { close(); this.events.emit("close"); };
     this.events.setMaxListeners(100);

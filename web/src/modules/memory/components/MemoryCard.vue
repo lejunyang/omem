@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { aiLine } from "../../agent/lib/model-names";
 import type { Memory } from "../../../api";
 import AsksEditor from "../../search/components/AsksEditor.vue";
 import Icon from "../../../ui/Icon.vue";
@@ -51,7 +52,7 @@ function verdictClass(v?: string | null) {
       <span v-for="t in m.tags ?? []" :key="t" class="tag" role="button" tabindex="0" @click="emit('tag', t)" @keydown.enter="emit('tag', t)">#{{ t }}</span>
       <span class="muted">{{ fmtTime(m.validFrom, false) }}{{ m.validTo ? ` → ${fmtTime(m.validTo, false)}` : " 起" }}</span>
       <span v-if="!compact && m.spaceId !== 'personal'" class="muted">· {{ m.spaceId }}</span>
-      <span v-if="!compact && (m.model || m.agentProfile)" class="muted" title="写入这条记忆的后端与模型">· {{ [m.agentProfile, m.model].filter(Boolean).join(" · ") }}</span>
+      <span v-if="!compact && (m.model || m.agentProfile)" class="muted" title="写入这条记忆的后端与模型">· {{ aiLine({ profile: m.agentProfile, model: m.model }) }}</span>
       <span class="spacer" />
       <div v-if="m.status === 'active'" class="actions row">
         <button v-if="m.supersedes || m.supersededBy" class="btn ghost sm" @click="emit('history', m)"><Icon name="history" :size="14" />演变</button>

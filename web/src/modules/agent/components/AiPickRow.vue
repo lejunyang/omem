@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
-import { detectProbe, modelName, probes, reportsModels, seedProbe, type Probe } from "../lib/probes";
+import { detectProbe, probes, reportsModels, seedProbe, type Probe } from "../lib/probes";
+import { backendLabel, modelLabel } from "../lib/model-names";
 import type { AiPick, PolicyBackend } from "../lib/ai-policy";
 import UiSelect from "../../../ui/UiSelect.vue";
 
@@ -19,15 +20,15 @@ const probe = computed(() => probes.data[props.modelValue.profile] ?? backend.va
 const known = computed(() => props.policy?.find((b) => b.id === props.modelValue.profile));
 const backendOptions = computed(() => [
   ...[...props.backends].sort((a, b) => Number(b.installed) - Number(a.installed) || Number(b.transport === "acp") - Number(a.transport === "acp")).map((b) => ({ value: b.id, label: plain(b.name ?? b.id), hint: b.installed ? b.networkReason ?? undefined : "未安装" })),
-  ...(props.modelValue.profile && !props.backends.some((b) => b.id === props.modelValue.profile) ? [{ value: props.modelValue.profile, label: `${props.modelValue.profile}（不在了）` }] : []),
+  ...(props.modelValue.profile && !props.backends.some((b) => b.id === props.modelValue.profile) ? [{ value: props.modelValue.profile, label: `${backendLabel(props.modelValue.profile)}（不在了）` }] : []),
 ]);
 const emptyLabel = computed(() => props.empty ?? { model: "后端默认", effort: "默认强度" });
 const modelOptions = computed(() => {
   const listed = [...new Set([...(probe.value?.models ?? []), ...(known.value?.models ?? [])])];
   const cur = props.modelValue.model;
   const all = cur && !listed.includes(cur) ? [cur, ...listed] : listed;
-  const name = (m: string) => modelName(probe.value, m) === m ? known.value?.modelNames?.[m] ?? m : modelName(probe.value, m);
-  return [{ value: "", label: emptyLabel.value.model }, ...all.map((m) => ({ value: m, label: name(m), hint: m === backend.value?.model ? "后端默认" : undefined }))];
+  // model-id-ok: emptyLabel.model 是“空着时用什么”的说明文字，不是模型
+  return [{ value: "", label: emptyLabel.value.model }, ...all.map((m) => ({ value: m, label: modelLabel(m, props.modelValue.profile), hint: m === backend.value?.model ? "后端默认" : undefined }))];
 });
 const effortOptions = computed(() => {
   const model = props.modelValue.model || backend.value?.model || "";

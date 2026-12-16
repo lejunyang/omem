@@ -1,4 +1,4 @@
-import { modelDisplayName } from "../ai/ai-keys.ts";
+import { modelOption, backendLabel, withModelLabel } from "../ai/model-names.ts";
 import { runPredicate, type RunAudience } from "../../identity/run-scope.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
@@ -20,7 +20,7 @@ export type Run = {
   output: Record<string, unknown>;
   profileId: string | null;
   /** Backend, model and effort the run used (its first successful Agent call). */
-  ai: { profile: string; model?: string; effort?: string; account?: import("../accounts/run-account.ts").RunAccount } | null;
+  ai: { profile: string; model?: string; effort?: string; account?: import("../accounts/run-account.ts").RunAccount; modelLabel?: string; backendLabel?: string } | null;
   parentId: string | null;
   error: string | null;
   createdAt: string;
@@ -51,12 +51,6 @@ export type Row = {
   trigger: string | null;
   user_id?: string | null;
 };
-/** A run on an endpoint ID (`ep-…`) also says which model that is, for showing. */
-function withModelName<T extends { model?: string } | null>(ai: T): T {
-  if (!ai?.model) return ai;
-  const name = modelDisplayName(ai.model);
-  return name === ai.model ? ai : { ...ai, modelName: name };
-}
 export const toRun = (r: Row): Run => ({
   id: r.id,
   kind: r.kind as RunKind,
@@ -67,7 +61,7 @@ export const toRun = (r: Row): Run => ({
   input: json(r.input, {}),
   output: json(r.output, {}),
   profileId: r.profile_id,
-  ai: r.ai ? withModelName(json(r.ai, null)) : null,
+  ai: json(r.ai, null),
   parentId: r.parent_id,
   error: r.error,
   createdAt: r.created_at,
@@ -77,6 +71,12 @@ export const toRun = (r: Row): Run => ({
   quiet: !!r.quiet,
   trigger: r.trigger ? withFollowUp(json<RunTrigger | null>(r.trigger, null), { parentId: r.parent_id, input: json(r.input, {}) }) : null,
 } as Run);
+
+/**
+ * A run as a response shows it: its `ai` with the model's and the backend's names beside the IDs
+ * (kernel/agent/ai/model-names.ts). Only responses carry them; a run as code reads and copies it keeps the IDs.
+ */
+export const shownRun = <T extends Pick<Run, "ai">>(r: T): T => (r.ai ? { ...r, ai: withModelLabel(r.ai) } : r);
 
 /** The run still waiting in a lane (for merging new messages into it), if any. */
 export function queuedInLane(app: App, lane: string, kind: RunKind): Run | null {
@@ -187,15 +187,17 @@ export function listRuns(app: App, opts: RunFilter & { limit?: number; offset?: 
 export function runAis(app: App, opts: { days?: number; visibleTo?: RunAudience } = {}) {
   const since = new Date(Date.now() - (opts.days ?? 30) * 86400_000).toISOString();
   const filter = opts.visibleTo && runPredicate(opts.visibleTo);
-  const rows = all<{ profile: string; model: string | null; n: number }>(app.db,
-    `select ${RUN_PROFILE} profile, json_extract(ai, '$.model') model, count(*) n from runs
+  // `name`: the name runs of the model recorded (`ai.modelName`), for a model pulled from a device that named it.
+  const rows = all<{ profile: string; model: string | null; name: string | null; n: number }>(app.db,
+    `select ${RUN_PROFILE} profile, json_extract(ai, '$.model') model, max(json_extract(ai, '$.modelName')) name, count(*) n from runs
       where created_at > ? and ${RUN_PROFILE} is not null ${filter ? `and ${filter.sql}` : ""} group by profile, model`,
     since, ...(filter?.params ?? []));
-  const backends = new Map<string, { profile: string; runs: number; models: { model: string; runs: number }[] }>();
+  // Names beside the IDs (kernel/agent/ai/model-names.ts): the same model through two backends is two options.
+  const backends = new Map<string, { profile: string; label: string; runs: number; models: { model: string; label: string; value: string; runs: number }[] }>();
   for (const r of rows) {
-    const b = backends.get(r.profile) ?? { profile: r.profile, runs: 0, models: [] };
+    const b = backends.get(r.profile) ?? { profile: r.profile, label: backendLabel(r.profile), runs: 0, models: [] };
     b.runs += r.n;
-    if (r.model) b.models.push({ model: r.model, runs: r.n });
+    if (r.model) { const o = modelOption(r.model, r.profile, r.name); b.models.push({ model: r.model, label: o.label, value: o.value, runs: r.n }); }
     backends.set(r.profile, b);
   }
   return [...backends.values()].sort((a, b) => b.runs - a.runs).map((b) => ({ ...b, models: b.models.sort((x, y) => y.runs - x.runs) }));

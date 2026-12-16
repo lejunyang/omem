@@ -12,6 +12,7 @@ import { findings, isStudy, type Direction, type Trial } from "../studies/store.
 import { listCheckpoints, recordedTasks, type TaskState } from "../coding/tasks/code-tasks.ts";
 import { reviewsOf } from "../coding/review/review.ts";
 import { readBoard } from "../../context/work/work-board.ts";
+import { modelLabel } from "../../kernel/agent/ai/model-names.ts";
 import { Forest, rootRun, runForest, visibleRuns, type Node, type Reader, type Usage } from "./progress-runs.ts";
 
 type TaskStatus = "pending" | "queued" | "running" | "submitted" | "accepted" | "redo" | "blocked" | "failed" | "cancelled";
@@ -28,7 +29,7 @@ type Output = { kind: "report" | "commit" | "branch" | "finding" | "evidence" | 
 type Decision = { by?: string; at?: string; ref?: string; result: string; note?: string };
 export type ProgressTask = {
   id: string; href: string; title: string; state: TaskStatus; goal?: string; accept?: string; needs?: string[]; waitingOn?: string;
-  who?: { agent?: string; model?: string; effort?: string; local?: boolean; device?: string; deviceName?: string; mode?: "borrow" | "remote" };
+  who?: { agent?: string; model?: string; modelLabel?: string; effort?: string; local?: boolean; device?: string; deviceName?: string; mode?: "borrow" | "remote" };
   attempts: ReturnType<Forest["attempts"]>; usage: Usage; outputs?: Output[]; decision?: Decision; decisions?: Decision[];
   round?: number; parentId?: string;
 };
@@ -43,12 +44,15 @@ type Block = Omit<ProgressView, "usage"> & { graph: Forest; hosts: string[]; bou
 const runHref = (id: string) => "#/runs/" + encodeURIComponent(id);
 const flowHref = (id: string) => "#/items/" + encodeURIComponent(id) + "/flow";
 
+/** The model a task ran on, by name beside its ID (kernel/agent/ai/model-names.ts). */
+const named = (model: string | null | undefined, backend?: string | null) => (model ? { modelLabel: modelLabel(model, backend) } : {});
+
 function task(graph: Forest, ids: (string | null | undefined)[], data: Omit<ProgressTask, "attempts" | "usage">, boundaries?: ReadonlySet<string>): ProgressTask {
   const attempts = graph.attempts(ids, boundaries);
   const last = attempts.at(-1);
   const ai = last && graph.nodes.get(last.runId)?.ai;
   const who = ai ? JSON.parse(ai) as { profile: string; model?: string; effort?: string } : undefined;
-  return { ...(who && { who: { agent: who.profile, model: who.model, effort: who.effort, local: last?.local, device: last?.device } }), ...data, attempts, usage: graph.usage(attempts.map(a => a.runId), boundaries) };
+  return { ...(who && { who: { agent: who.profile, model: who.model, ...named(who.model, who.profile), effort: who.effort, local: last?.local, device: last?.device } }), ...data, attempts, usage: graph.usage(attempts.map(a => a.runId), boundaries) };
 }
 function view(graph: Forest, data: Pick<ProgressView, "kind" | "id" | "title" | "tasks" | "itemId" | "runId">, state?: ProgressView["state"],
   options: { stateTasks?: ProgressTask[]; waitingOn?: string; hosts?: string[]; boundaries?: ReadonlySet<string> } = {}): Block {
@@ -77,7 +81,7 @@ function boardView(app: App, graph: Forest, node: Node, itemId?: string) {
     }));
     return {
       attempts, usage: graph.usage(attempts.map(a => a.runId)),
-      who: latest && { agent: latest.ai?.profile, model: latest.ai?.model, effort: latest.ai?.effort, local: latest.local,
+      who: latest && { agent: latest.ai?.profile, model: latest.ai?.model, ...named(latest.ai?.model, latest.ai?.profile), effort: latest.ai?.effort, local: latest.local,
         device: latest.deviceName, deviceName: latest.deviceName, mode: latest.mode },
       id: t.id, href: runHref(latest?.runId ?? node.id), title: t.title, goal: t.goal, accept: t.accept, state: states.board[t.status as keyof typeof states.board],
       outputs: latest && t.report ? [{ kind: "report", ref: latest.runId, label: t.report }] : undefined,
@@ -224,7 +228,7 @@ function reviewView(app: App, graph: Forest, node: Node, itemId?: string) {
     else if (current.checking) state = "running";
     return task(graph, ids, {
       id: name, href: runHref(current.latest?.id ?? node.id), title: name, state,
-      who: !current.checking && (result?.profile_id || result?.model) ? { agent: result.profile_id ?? undefined, model: result.model ?? undefined, effort: result.effort ?? undefined } : undefined,
+      who: !current.checking && (result?.profile_id || result?.model) ? { agent: result.profile_id ?? undefined, model: result.model ?? undefined, ...named(result.model, result.profile_id), effort: result.effort ?? undefined } : undefined,
       outputs: results.flatMap((r): Output[] => [
         { kind: "report", ref: r.id, label: `${r.verdict} · ${r.findings.length} 个问题 · ${r.summary}` },
         ...r.findings.map(f => ({ kind: "finding" as const, ref: String(f.id), label: f.title })),
@@ -479,7 +483,7 @@ export function progressText(views: ProgressView[]) {
     const lines = b.tasks.slice(0, 50).map(t => {
       const latest = t.attempts.at(-1);
       const attempt = latest && `${t.attempts.length} 次尝试，最近 ${latest.runId}${latest.runMs === undefined ? "" : `（执行 ${Math.round(latest.runMs / 1000)} 秒）`}`;
-      return [`- ${t.id} ${t.title}（${labels[t.state]}）`, t.waitingOn, t.who?.model, attempt, t.decision?.result, usage(t.usage)].filter(Boolean).join(" · ");
+      return [`- ${t.id} ${t.title}（${labels[t.state]}）`, t.waitingOn, t.who?.modelLabel, attempt, t.decision?.result, usage(t.usage)].filter(Boolean).join(" · ");
     });
     if (b.tasks.length > lines.length) lines.push(`另有 ${b.tasks.length - lines.length} 项`);
     return [`${b.title}（${b.kind} · ${labels[b.state]}${b.runId ? ` · ${b.runId}` : ""}）`, b.waitingOn, usage(b.usage), ...lines].filter(Boolean).join("\n");

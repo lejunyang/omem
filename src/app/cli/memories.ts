@@ -3,11 +3,12 @@ import { localStamp } from "../../core/util.ts";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Command } from "commander";
-import { App } from "../../core/app.ts";
-import { ensurePersonalSpace } from "../../core/spaces.ts";
+import type { App } from "../../core/app.ts";
 import { listMemories, retract } from "../../context/memory/store.ts";
 import { checkMemory, memoryQualityStats, recentRejections } from "../../context/memory/quality.ts";
 import { omemHome } from "../../core/config.ts";
+import { aiLine, modelLabel } from "../../kernel/agent/ai/model-names.ts";
+import { openCliApp } from "./open.ts";
 
 /**
  * Memory maintenance. The same write-time checks the tools apply (src/context/memory/quality.ts)
@@ -37,7 +38,7 @@ memoriesCommand
       console.log(`\n最近 ${o.days} 天，按模型：`);
       for (const s of stats)
         console.log(
-          `- ${s.model}：写入 ${s.stored}${s.shadow ? `，对比提案 ${s.shadow}` : ""}，检查拒绝 ${s.rejected}${Object.keys(s.rejectedBy).length ? `（${Object.entries(s.rejectedBy).map(([k, v]) => `${k} ${v}`).join("，")}）` : ""}，复核 ${s.reviewed}（保留 ${s.kept} / 改写 ${s.rewritten} / 撤回 ${s.retracted}），平均 ${s.avgChars} 字`,
+          `- ${modelLabel(s.model)}：写入 ${s.stored}${s.shadow ? `，对比提案 ${s.shadow}` : ""}，检查拒绝 ${s.rejected}${Object.keys(s.rejectedBy).length ? `（${Object.entries(s.rejectedBy).map(([k, v]) => `${k} ${v}`).join("，")}）` : ""}，复核 ${s.reviewed}（保留 ${s.kept} / 改写 ${s.rewritten} / 撤回 ${s.retracted}），平均 ${s.avgChars} 字`,
         );
     }
   });
@@ -74,18 +75,17 @@ memoriesCommand
   .action((o) => {
     const app = openApp();
     for (const r of recentRejections(app, Number(o.limit)))
-      console.log(`${localStamp(r.at)} ${r.shadow ? "[对比] " : ""}${[r.agent_profile, r.model].filter(Boolean).join(" · ") || "?"} [${r.codes.join(",")}] ${r.content.slice(0, 90).replace(/\n/g, " ")}`);
+      console.log(`${localStamp(r.at)} ${r.shadow ? "[对比] " : ""}${aiLine({ profile: r.agent_profile, model: r.model }) || "?"} [${r.codes.join(",")}] ${r.content.slice(0, 90).replace(/\n/g, " ")}`);
   });
 
 function openApp() {
   const dir = (memoriesCommand.opts().home as string | undefined) ?? omemHome();
   if (!existsSync(resolve(dir))) throw new Error(`数据目录不存在：${dir}`);
-  const app = App.open(dir);
+  const app = openCliApp(dir);
   if (!moduleEnabled("memory")) {
     console.error("模块 memory 已关闭");
     app.db.close();
     process.exit(1);
   }
-  ensurePersonalSpace(app);
   return app;
 }
