@@ -196,7 +196,9 @@ ACP 提供的模式里没有“只读且不询问”。独立 CLI 有 `--sandbox
 
 方舟的 [突发流量处理最佳实践](https://docs.volcengine.com/docs/ark/traffic-burst-handling-best-practices?lang=zh) 说明普通 TPM 计入输入和输出，按主账号下的模型或推理接入点算。[常见问题](https://docs.volcengine.com/docs/ark/modelark-faq?lang=zh) 说明在收到请求时按输入和预估输出预扣。公开资料未说明输出预扣是否严格取请求上限、服务端窗口如何对齐，也未列出可依赖的剩余额度或重置时间响应头。omem 用滚动 60 秒做本地预算，输入按请求体 UTF-8 字节数除以 4 估算，输出取 `max_completion_tokens`、`max_output_tokens`、`max_tokens` 之一。未填时普通生成预留 4096、决策 256，向量、重排和图片只预估输入。音频转写按 RPM 准入，有 token 用量才计入 TPM。多模态请求的估算与提供方分词、媒体折算可能不同，同账号其他 key 和进程的用量由方舟统一计算。
 
-收到 JSON 或流式 `usage` 后按实际 token 修正，包含 Anthropic 的 `message_start` 输入和 `message_delta` 累计输出。配置限额时，方舟和 OpenAI 的流式 Chat 请求会让上游附带 `usage`。上游省略用量、流被中断或用量所在单个响应帧超过读取上限时，当前窗口沿用已有的计数。
+收到 JSON 或流式 `usage` 后按实际 token 修正，包含 Anthropic 的 `message_start` 输入和 `message_delta` 累计输出。配置限额或为运行采集用量时，方舟和 OpenAI 的流式 Chat 请求会让上游附带 `usage`。上游省略用量、流被中断或用量所在单个响应帧超过读取上限时，当前窗口沿用已有的计数。
+
+数据页按运行统计用量。每轮优先用后端报的输入和输出。后端没报时，omem 累加这一轮中转请求收到的分项。请求开始时就记住它属于哪一轮，轮次结束后迟到的响应不会算进下一轮。只有 `total_tokens` 或上下文占用时，数据页仍算缺报。
 
 生成的 Agent 后端经中转共用队列。决策、图片生成、HTTP 音频转写、引用 `keyRef` 的向量和重排、API key 检查里的单 token 试调用，也走这个队列。查询模型、验证 key、发现格式地址和创建语音连接凭证无需推理。WebRTC 语音会话建立后的推理由浏览器和提供方直接交换，omem 不在数据路径中。环境变量直连、自定义后端、没有启动中转的一次性命令以及其他 omem 进程各走自己的连接。
 

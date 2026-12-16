@@ -113,8 +113,14 @@ describe("promptUsageReader", () => {
   it("subtracts the previous total of a session that counts the whole session", () => {
     const read = promptUsageReader("session", true);
     expect(read(u(100, 10, { cachedReadTokens: 40 }))).toEqual({ input: 100, output: 10, cached: 40 });
-    expect(read(undefined)).toBeNull();
     expect(read(u(180, 20, { cachedReadTokens: 90 }))).toEqual({ input: 80, output: 10, cached: 50 });
+  });
+  it("does not charge a later prompt for an intervening prompt with missing usage", () => {
+    const read = promptUsageReader("session", true);
+    read(u(100, 10));
+    expect(read(undefined)).toBeNull();
+    expect(read(u(180, 20))).toBeNull();
+    expect(read(u(200, 21))).toEqual({ input: 20, output: 1 });
   });
   it("has nothing to subtract from for the first response of a session it did not start", () => {
     const read = promptUsageReader("session", false);
@@ -158,4 +164,9 @@ describe("promptTokens", () => {
     expect(promptTokens(null)).toBeNull();
     expect(promptTokens({ inputTokens: 1.5, outputTokens: 1, totalTokens: 3 })).toBeNull();
   });
+});
+
+it("总数只另计思考时不把已经包含在输入里的缓存再加一遍", () => {
+  expect(promptTokens({ inputTokens: 100, outputTokens: 12, cachedReadTokens: 10, thoughtTokens: 30, totalTokens: 142 }))
+    .toEqual({ input: 100, output: 42, cached: 10 });
 });

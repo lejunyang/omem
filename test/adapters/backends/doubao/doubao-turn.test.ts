@@ -94,3 +94,18 @@ it("进度消息里的文件仍随最终结果交付", async () => {
   const result = await runDoubao(profile, { cwd: ".", prompt: "核对", doubaoTurn: saved }, () => {}, context);
   expect(result.text).toBe("已核对，共三项。\n\n[清单](https://example.com/list)");
 });
+
+it("豆包流和查询重复返回用量时只记一次，以整轮的分项为准", async () => {
+  const message = { ...final, usage: { input_tokens: 18, output_tokens: 4 } };
+  setDoubaoFetchForTests(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (init?.method === "POST") return ok({ id: "S", messages: [query] });
+    if (path.endsWith("/events/Q")) return new Response("event: message.completed\ndata: " + JSON.stringify({ message }) + "\n\n");
+    if (path.endsWith("/messages/Q")) return ok({ message: query, turn_status: "succeeded", usage: { prompt_tokens: 35, completion_tokens: 9 } });
+    if (path.endsWith("/messages")) return ok({ messages: [message, first, query] });
+    throw new Error("unexpected request " + path);
+  });
+  const counts: unknown[] = [];
+  await runDoubao(profile, { cwd: ".", prompt: "核对" }, e => { if (e.type === "tokens") counts.push(e); }, context);
+  expect(counts).toEqual([{ type: "tokens", input: 35, output: 9 }]);
+});

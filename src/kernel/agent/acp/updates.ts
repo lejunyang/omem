@@ -192,9 +192,10 @@ export function promptTokens(usage: unknown): TokenCounts | null {
   const u = usageCounts(usage);
   if (!u) return null;
   const { inputTokens = 0, outputTokens = 0, cachedReadTokens: read = 0, cachedWriteTokens: write = 0, thoughtTokens: thought = 0, totalTokens: total } = u;
-  const apart = total !== undefined && read + write > 0 && total >= inputTokens + outputTokens + read + write;
+  const extra = total === undefined ? 0 : total - inputTokens - outputTokens;
+  const apart = read + write > 0 && (extra === read + write || extra === read + write + thought);
   const input = inputTokens + (apart ? read + write : 0);
-  const output = outputTokens + (total !== undefined && thought > 0 && total >= input + outputTokens + thought ? thought : 0);
+  const output = outputTokens + (thought > 0 && total === input + outputTokens + thought ? thought : 0);
   return { input, output, ...(u.cachedReadTokens !== undefined ? { cached: read } : {}) };
 }
 
@@ -211,10 +212,11 @@ export function promptUsageReader(kind: "turn" | "session" | undefined, fresh: b
   let base: Usage | null = fresh ? Object.fromEntries(USAGE_FIELDS.map(f => [f, 0])) : null;
   return (usage) => {
     const now = usageCounts(usage);
-    if (!now) return null;
+    // A missing response breaks the baseline too. The next delta would otherwise
+    // charge the new run for a prior prompt (possibly already counted by the relay).
     const before = base;
     base = now;
-    if (!before) return null;
+    if (!before || !now) return null;
     const grew: Usage = {};
     for (const f of USAGE_FIELDS) {
       const [a, b] = [now[f], before[f]];
