@@ -91,6 +91,9 @@
 | N3、N4、N5 | 研究（`studies`）、方案（`designs`）、评测与夜间复盘（`improve`）做成可关模块：运行种类、角色、定时、接口规则、远程命令由模块声明，名字不变；评测关着时不再录工具录像；方案关着时新交办直接编码 | `src/loops/{studies,designs,improve}/module.ts` 和 `module/` |
 | A0 | 种类开关的有效快照：哪些 context 种类开着由模块开关算出一份快照，关着的种类的注入跳过 | `src/kernel/modules/context-state.ts` |
 | N7、N9、N12 | 记忆（`memory`）、指标（`metrics`）、档案统计与复盘（`profiles`）做成可关模块：工具组、角色、运行种类、接口规则由模块声明，接口规则和原来逐条一致；档案的到期和晋升定时仍在核心 | `src/context/{memory,metrics,profiles}/module.ts` |
+| N6 | Wiki（`wiki`）做成可关模块：写作、核对、巡检、整理、沉淀的角色、运行种类、定时、接口、拉取、多设备命令、两种提议进清单。页面存储和 `pages` 种类留核心（工作近况、人物卡、案例、分享、同步都读它），`wiki-checker`、`distiller`、`asks-writer` 三个共用角色留核心；关着时补写问法只补记忆 | `src/context/wiki/module.ts` 和 `module/` |
+| N8a | 技能（`skills`）做成可关模块的第一段：技能目录、个人技能、分组整理、收取 Agent 自带的技能、晋升提示进清单；个人技能经扩展点 `personalSkillLines` 注入。接管设置、还原、分享收回和旧分享卡留核心 | `src/context/skills/module.ts` 和 `module/` |
+| N11 | 工作近况（`work`，依赖 `wiki`）做成可关模块：角色、运行种类、每晚定时进清单；派活看板、工作会话和设备进展留核心；关着时对话不带近况，已有近况页照常可读（按子类过滤交 B0） | `src/context/work/module.ts` 和 `module/` |
 
 - **18 个种类**：材料、聊天、页面、口径、人物、记忆、指标、检索；事项、工作线、工作近况、待决、流程、需求；技能、Agent 档案、案例、仓库经验。材料、检索、待决不可关。
 - **和设计不同的地方**：
@@ -103,10 +106,11 @@
   - 洞察的“研究”分区、晨报的评测集计数、重放统计，关着时仍直接读研究和评测的表；工作近况、设置保存、做梦和记忆复核也仍在运行时调用关着的模块（表还在，所以不报错）。
   - 方案关着时 `delegate_code` 的 `design_id`、`review_branch` 仍直接读写方案表，`plan_tasks` / `finish_task` 直接调方案的判断，事项工作链仍列方案。
   - 评测关着时设置页“自检与复盘”和评测集页会报错（网页，等 U0）。
-- **还没做**：2b 的 N6 Wiki、N8a 技能在做；N8b、N10 事项（第一段等本人定两问）、N11 工作近况（等 N6）、B0、R2 在后面；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
+- **N8a 关掉技能后的降级**：`researcher`、`distiller`、三个 Wiki 角色和界面设计的三个档案在说明里点名要读某个做法技能，关着时照常启动但读不到。是否给“角色自己点名的技能”留只读通路，等本人定，放在 N8b。
+- **还没做**：N8b 技能第二段（`specs.ts` 的播种、档案提议写技能、账号状态写技能等关着仍在跑的直接调用）、N10 事项（第一段等本人定两问）、B0、R2；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
 
 ## 4. 合并时固定跑的检查
 
-每件合进 main 前在合并用的检出里跑：类型检查；`test/structure/`、`test/esm.test.ts` 和这一件点名的测试；带 SQL 的再加 `test/kernel/db/dialect/sql-inventory.test.ts` 和 `test/kernel/db/postgres/sql-pg-check.test.ts`；五份生成物重新生成（分层、结构清单、context 守卫、SQL 清点的 `--update-baseline`，加 `scripts/sql-pg-schema.ts`）。基线确实要涨的写进提交说明。全量测试、构建和 PostgreSQL 上的用例没有在本机跑（PostgreSQL 的由交办在它的环境里跑）。
+每件合进 main 前在合并用的检出里跑：类型检查；`test/structure/`、`test/esm.test.ts` 和这一件点名的测试；动了运行种类或角色归属的（第 6 期的模块化）再加 `test/context/declarations/` 和 `test/kernel/extension-points.test.ts`（它们按核心和模块的运行种类核对）；带 SQL 的再加 `test/kernel/db/dialect/sql-inventory.test.ts` 和 `test/kernel/db/postgres/sql-pg-check.test.ts`；五份生成物重新生成（分层、结构清单、context 守卫、SQL 清点的 `--update-baseline`，加 `scripts/sql-pg-schema.ts`）。基线确实要涨的写进提交说明。全量测试、构建和 PostgreSQL 上的用例没有在本机跑（PostgreSQL 的由交办在它的环境里跑）。
 
 主体那一期（第 3 期）在 2026-12-13 合进 main。合并时冲突三处：事项进展提案的工具沿用共享的处理函数；三个基线重新生成。它要求通知指定收件人，Telegram、OneBot 和渠道注册表三个测试里的通知调用补了收件人。合并前主线流水线上失败的五条用例（借用登录、单次交办的归属、规则转发、表格行事件）在合并后的检出里通过。
