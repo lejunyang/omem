@@ -11,6 +11,7 @@ import { stageResult } from "../../../loops/coding/tasks/stage-results.ts";
 import { readPage } from "../../wiki/store.ts";
 import { checkPublished, FACT_KINDS, pageChecks, type Finding } from "../../wiki/verify.ts";
 import { auditLevel, levelCandidates } from "./levels.ts";
+import { aiText, aiTextLabel } from "../../../kernel/agent/ai/model-names.ts";
 
 /**
  * The nightly audit: nobody reads everything the agents write on their own, so a sample of it is
@@ -121,9 +122,9 @@ export function auditCandidates(app: App, at = Date.now(), spaces: string[] | nu
   return out;
 }
 
+/** A run's `ai` as the audit keeps it: “<backend> · <model>”, IDs only; the page reads it by name (`shownAudit`). */
 function aiName(ai: string | null) {
-  const v = json<{ profile?: string; model?: string }>(ai ?? "", {});
-  return [v.profile, v.model].filter(Boolean).join(" · ");
+  return aiText(json<{ profile?: string; model?: string }>(ai ?? "", {}));
 }
 
 /**
@@ -236,10 +237,13 @@ export function recentAudits(app: App, limit = 60): AuditRow[] {
   return all<Row>(app.db, "select * from quality_audits order by at desc limit ?", Math.max(1, Math.min(limit, 500))).map(toAudit);
 }
 
+/** An audit as the page shows it: the writer's and the checker's AI by name beside the IDs it keeps. */
+const shownAudit = (a: AuditRow) => ({ ...a, writerAiLabel: aiTextLabel(a.writerAi), checkerAiLabel: aiTextLabel(a.checkerAi) });
+
 /** What the quality page shows. */
 export function qualityOverview(app: App) {
   const spaces = accessibleSpaces(app, hostAccount(app).userId);
-  return { settings: app.config.quality.audit, pipelines: pipelineStats(app), flagged: flaggedPipelines(app), recent: recentAudits(app), waiting: auditCandidates(app, Date.now(), spaces).length };
+  return { settings: app.config.quality.audit, pipelines: pipelineStats(app), flagged: flaggedPipelines(app), recent: recentAudits(app).map(shownAudit), waiting: auditCandidates(app, Date.now(), spaces).length };
 }
 
 export function auditUnderway(app: App) {

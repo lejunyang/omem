@@ -38,10 +38,10 @@ updated: 2026-12-17
 以前服务端、网页各有几份换算，后端探测给的名字只在内存里，重启或没探测过的进程就显示原始 ID。现在只有一处：
 
 - **服务端**：`src/kernel/agent/ai/model-names.ts` 的 `modelLabel(model, backend?)`、`backendLabel`、`modelOption`、`aiLine`；`modelDisplayName` 转调它。探测名写进 kv `model-names`，接入点名仍取模型缓存；旧版只在 `probe:*` 里的名字由服务启动和命令行开库时搬过来，命令行各入口（含 `omem memories`）都经 `src/app/cli/open.ts` 开库。
-- **接口**：`GET /api/ai/model-names` 返回 `names` 和 `backends`；运行接口经 `shownRun`（`src/kernel/agent/runs/read.ts`）给 `ai` 加 `modelLabel`、`backendLabel`，代码里读到的运行记录只有 ID。`/api/runs/ais`、编码评审行、任务板尝试、协作进度也带名字。本机没名字时用运行记下的 `ai.modelName`，详情和筛选一样。
+- **接口**：`GET /api/ai/model-names` 返回 `names` 和 `backends`；运行接口经 `shownRun`（`src/kernel/agent/runs/read.ts`）给 `ai` 加 `modelLabel`、`backendLabel`，代码里读到的运行记录只有 ID。`/api/runs/ais`、编码评审行、任务板尝试、协作进度也带名字。本机没名字时用运行记下的 `ai.modelName`，详情和筛选一样。抽检记录的写作 AI 和核对 AI 都只存“后端 ID · 模型 ID”（`aiText`，核对 AI 原来存的是模型名），`GET /api/quality` 另给 `writerAiLabel`、`checkerAiLabel`（`aiTextLabel`），抽检页显示它们，“同一个模型”也按名字比。
 - **后端类型**：后端名带运行方式，`aiLine` 写后端名，运行详情、评审设置和评审结果、任务板、记忆统计、“使用 AI：…”状态行、`/ai` 和 `/model`（飞书下拉和其他渠道的文字）、长任务的跟进 AI 都写“Codex (CLI) · 模型名”；同一模型经两种后端在筛选里分开。选后端的地方单独显示后端时也写名字：AI 选择框的“跟随默认（…）”和已不在列表里的后端，`/agent` 的当前后端、可选列表（“codex-cli（Codex (CLI)）”，ID 留着是要输入的）和改完的回复。
 - **网页**：`web/src/modules/agent/lib/model-names.ts` 是唯一入口，`ai-policy.ts`、`probes.ts` 里的两份删掉；飞书 `/model` 卡片、命令行、通知和状态行一起改。
-- **守卫**：`test/structure/model-label-guard.test.ts` 扫网页、飞书、命令行、长任务和这些通知里直接插值的模型字段，以及同一行和模型（ID 或 `modelLabel`）一起显示的原始后端 ID（`profile`、`profile_id`、`agent`、`backend`、`defaultBackend` 这类、`profile.id`）；AI 选择框、编码评审页、`/agent` `/model` 和选 AI 的命令里，后端旁边没有模型也扫；有意显示 ID 的行写 `model-id-ok: 原因`。
+- **守卫**：`test/structure/model-label-guard.test.ts` 扫网页、飞书、命令行、长任务和这些通知里直接插值的模型字段，以及同一行和模型（ID 或 `modelLabel`）一起显示的原始后端 ID（`profile`、`profile_id`、`agent`、`backend`、`defaultBackend` 这类、`profile.id`）；AI 选择框、编码评审页、`/agent` `/model` 和选 AI 的命令里，后端旁边没有模型也扫；记录里存成一行文字的 AI（`writerAi`、`checker_ai` 这类）直接显示也算，抽检和 Wiki 核对的代码在扫描范围里；有意显示 ID 的行写 `model-id-ok: 原因`。
 
 ## 2026-12-16　没有 origin 的仓库，确认卡为什么还说“推到 origin”？
 

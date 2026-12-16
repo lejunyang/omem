@@ -139,3 +139,22 @@ export function aiLine(ai: { profile?: string | null; model?: string | null; mod
   if (!ai) return "";
   return [backendLabel(ai.profile), ai.model && recordedModelLabel(ai.model, ai.profile, ai.modelName), ai.effort].filter(Boolean).join(sep);
 }
+
+/**
+ * A recorded AI kept as one line of text (a quality audit's writer and checker): “<backend> · <model>”, IDs only,
+ * as records keep them. `aiTextLabel` reads it back by name for a page.
+ */
+export function aiText(ai: { profile?: string | null; model?: string | null } | null | undefined): string {
+  return [ai?.profile, ai?.model].filter(Boolean).join(MODEL_OPTION_SEP);
+}
+
+/**
+ * An AI kept as text (`aiText`), the backend and the model by name: “Codex (CLI) · GPT 6.2 Sol”. Older lines that
+ * already had the model's name read the same; a lone part is a backend when one goes by that ID, else a model.
+ */
+export function aiTextLabel(text: string | null | undefined): string {
+  if (!text) return "";
+  const [first, ...rest] = text.split(MODEL_OPTION_SEP);
+  if (!rest.length) return Object.hasOwn(backendNameTable(), first) ? backendLabel(first) : modelLabel(first);
+  return aiLine({ profile: first, model: rest[0], effort: rest.slice(1).join(MODEL_OPTION_SEP) || undefined });
+}

@@ -32,6 +32,9 @@ const SCOPE = [
   // Long tasks: the follow-up AI on the progress card, in the notices and in `/跟进`.
   "src/loops/supervise",
   "src/loops/studies/auto-follow.ts",
+  // The quality page's writer and checker AI: kept as IDs, named in the response (qualityOverview).
+  "src/context/sources/quality",
+  "src/context/wiki/verify.ts",
 ];
 /** Left out, each for its reason. */
 const OUTSIDE = [
@@ -82,6 +85,9 @@ describe("models shown by name (model-label-scan.ts)", () => {
       `return [a?.modelLabel ?? a?.backend ?? ""].filter(Boolean).join(" · ");`,
       `const label = [profile.id, modelDisplayName(profile.model) || "默认模型", profile.effort].filter(Boolean).join(" · ");`,
       `const opts = options.map((p) => ({ label: names?.[p.model] ?? p.model }));`,
+      // An AI a record keeps as text, “codex-cli · 71110001” (the quality page's writer and checker as they were).
+      `<span>{{ a.writerAi || "未记录 AI" }}</span>`,
+      "const line = `核对：${row.checker_ai}`;",
     ];
     for (const code of red) expect(scanModelIds(code), code).toHaveLength(1);
     // The backend's ID and the model's both raw: each is a finding.
@@ -112,6 +118,8 @@ describe("models shown by name (model-label-scan.ts)", () => {
       `const ai = review ? aiLine({ profile: review.profile_id, backendLabel: review.backendLabel, model: review.model, modelLabel: review.modelLabel }) : "";`,
       `return [a?.modelLabel ?? backendLabel(a?.backend) ?? ""].filter(Boolean).join(" · ");`,
       `const opts = options.map((p) => ({ label: names?.[p.model] ?? modelLabel(p.model, p.profile) }));`,
+      // The name the response gave it; comparing the kept text is a condition.
+      `<span>{{ a.writerAiLabel || "未记录 AI" }}</span><span v-if="a.writerAi && a.writerAi === a.checkerAi">（同一个）</span>`,
       // A backend shown on its own line, with no model beside it, is not this guard's (see below).
       "const t = `后端：${profileId}`;",
       // A backend's ID as a value or a key next to a model is not shown.
