@@ -8,7 +8,7 @@ import { chatText } from "./chat-texts.ts";
 import { pageExists, readPage } from "../wiki/store.ts";
 import { listCodeWorks } from "../../loops/coding/tasks/code-works.ts";
 import { chatName } from "../../loops/chat/owner-now.ts";
-import { registerHandler } from "../../kernel/agent/run/runs.ts";
+import type { RunContext } from "../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
 import { mergePersonCards, OWNER_SECTION, personSlug, sectionOf, WORK_STATE_PAGE, WORK_STATE_SPACE } from "./work-state.ts";
@@ -308,7 +308,7 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[],
   ].filter((x) => x !== "").join("\n");
 }
 
-registerHandler("work-state", async (ctx) => {
+export async function runWorkState(ctx: RunContext) {
   const app = ctx.app;
   const { userId, spaceId } = requireHostJob(app, ctx.run);
   const spaces = personalContextSpaces(app, userId);
@@ -336,4 +336,4 @@ registerHandler("work-state", async (ctx) => {
   // The lines it saw (propose_lines) were added to the lines already there or became lines the assistant
   // keeps by itself (items/lines.ts proposeLines): nothing is asked of the owner.
   return { summary: r.text.trim(), people: people.length };
-});
+}
