@@ -36,8 +36,6 @@ import { expireTemporaryRules } from "../../loops/supervise/wakes.ts";
 import "../../loops/coding/tasks/req-split.ts";
 import "../../loops/supervise/supervisor-report.ts";
 import { foldQueuedIngest, runArchive, draftArchiveRule, runIngest, runIngestShadow } from "../../context/sources/jobs/ingest.ts";
-// The nightly write-up of the owner's work state and person cards (agents/work-state-job.ts).
-import "../../context/work/work-state-job.ts";
 // Work lines: the daily next-step card and the line proposals' card answer here (items/lines.ts).
 import "../../context/items/work/lines.ts";
 import { settleItems, heartbeat, brief, checkScheduledTask } from "./jobs/periodic.ts";

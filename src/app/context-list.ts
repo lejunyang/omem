@@ -31,6 +31,7 @@ import { consumers as superviseConsumers } from "../loops/supervise/consumers.ts
 import { consumers as improveConsumers } from "../loops/improve/consumers.ts";
 import { memoryModule } from "../context/memory/module.ts";
 import { improveModule } from "../loops/improve/module.ts";
+import { workModule } from "../context/work/module.ts";
 import { wikiModule } from "../context/wiki/module.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "../kernel/modules/context-types.ts";
 
@@ -61,7 +62,7 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   { owner: "memory", consumers: memoryConsumers.filter(c => !memoryModule.consumers?.includes(c)) },
   { owner: "search", consumers: searchConsumers },
   { owner: "items", consumers: itemsConsumers },
-  { owner: "work", consumers: workConsumers },
+  { owner: "work", consumers: workConsumers.filter(c => !workModule.consumers?.includes(c)) },
   { owner: "chat", consumers: chatConsumers },
   { owner: "intake", consumers: intakeConsumers },
   { owner: "coding", consumers: codingConsumers },

@@ -29,7 +29,6 @@ function queuePersonalCheck(app: App, kind: "heartbeat" | "work-state", title: s
   createRun(app, { kind, userId, spaceId, title });
 }
 registerScheduleKind("heartbeat", app => queuePersonalCheck(app, "heartbeat", "巡检"));
-registerScheduleKind("work-state", app => queuePersonalCheck(app, "work-state", "整理工作近况与人物卡"));
 // Fetch, sync the repositories whose baseline moved, refresh followed branches, expire overlays (sources/code-index.ts).
 registerScheduleKind("repo-sync", (app) => void import("./context/sources/code/code-index.ts").then((m) => m.repoSyncTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 同步代码仓库失败：${(e as Error).message}`); }));
 
