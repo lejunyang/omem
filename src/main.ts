@@ -3,7 +3,6 @@ import { recordIncident, installIncidentHandlers } from "./kernel/base/diagnosti
 import "./kernel/agent/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./loops/improve/outcome-review.ts";
-import "./context/wiki/distill.ts";
 import { scheduleNoteReview, itemDigestDue, sweepItems } from "./kernel/agent/jobs.ts";
 import { addRunEvent, createRun, listRuns, startWorker } from "./kernel/agent/run/runs.ts";
 import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
@@ -13,7 +12,6 @@ import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "
 import { hostAccount, isHostJob } from "./kernel/identity/space-jobs.ts";
 import { backupOnly } from "./kernel/base/node-mode.ts";
 import { useProcessZone } from "./core/util.ts";
-import { runCoverage } from "./context/wiki/coverage.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
 import { moduleEnabled } from "./kernel/modules/switch.ts";
 import { embedPending, embedPendingMemories, embedPendingAsks } from "./context/search/vectors/embeddings.ts";
@@ -24,7 +22,6 @@ import { startServer } from "./app/http/server.ts";
 import { syncWiki } from "./context/wiki/store.ts";
 
 registerScheduleKind("asks-backfill", (app, s) => { scheduleAsksBackfill(app, { spaceId: s.spaceId ?? undefined }); });
-registerScheduleKind("wiki-coverage", (app) => { runCoverage(app, { nightly: true }); });
 // These schedules use this installation's inbox, pages, connections and last-run cursors.
 function queuePersonalCheck(app: App, kind: "heartbeat" | "work-state", title: string) {
   const { userId, spaceId } = hostAccount(app);
@@ -37,17 +34,12 @@ registerScheduleKind("work-state", app => queuePersonalCheck(app, "work-state", 
 registerScheduleKind("repo-sync", (app) => void import("./context/sources/code/code-index.ts").then((m) => m.repoSyncTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 同步代码仓库失败：${(e as Error).message}`); }));
 
 registerScheduleKind("note-review", (app) => scheduleNoteReview(app));
-registerScheduleKind("wiki-resolve", (app) => void import("./context/wiki/verify.ts").then((m) => m.resolveNightly(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 夜间处理 Wiki 未决问题失败：${(e as Error).message}`); }));
 registerScheduleKind("digest", (app) => import("./context/memory/digest.ts").then((m) => m.tickDigestJobs(app)));
 registerScheduleKind("item-sweep", (app) => {
   void sweepItems(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); });
   // Coding work the owner finished outside its page (pushed by hand, or carried on by a newer delegation).
   void import("./loops/coding/branch/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); });
 });
-registerScheduleKind("miss-scout", app => void import("./context/wiki/distill.ts").then(async m => {
-  m.queueLeads(app, true);
-  await m.scheduleScout(app, Date.now(), { only: "miss-scout", force: true });
-}).catch(e => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 没搜到问题的核查排队失败", e); }));
 registerScheduleKind("item-digest", (app) => void itemDigestDue(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项清点失败：", e.message); }));
 registerScheduleKind("profile-review", (app) => {
   const reviews = import("./context/profiles/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
@@ -278,8 +270,6 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     }
     // CI of pushed work branches (agents/code-ci.ts): watches left from before a restart carry on.
     void import("./loops/coding/checks/code-ci.ts").then((m) => m.startCiWatch(app)).catch((e) => console.warn("[omem] 启动盯 CI 失败：", (e as Error).message));
-    // Wiki pages whose originals changed are checked, and loose pages sorted into folders (src/context/wiki/upkeep.ts).
-    void import("./context/wiki/upkeep.ts").then((m) => m.startWikiUpkeep(app));
     // Rules set to check every minute (a login code someone asks for): the owner's search, not the capture.
     setInterval(() => {
       import("./loops/rules/fast.ts").then((m) => m.pollFastRules(app)).catch((e) => console.warn("[omem] 规则快速检查失败：", e.message));

@@ -25,3 +25,20 @@ import "../context/memory/module/bind.ts";
 import "../context/skills/tools/library.ts";
 import "./tools/skills.ts";
 import "./http/skills.ts";
+import "../context/wiki/module/bind.ts";
+import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";
+import { registerWikiPlanTools } from "../context/wiki/tools/plan.ts";
+import { registerNominateDistillTool } from "../loops/rules/tools/wiki.ts";
+import { registerProposalKind } from "../kernel/proposals/registry.ts";
+import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
+import { distillNominationProposalKind } from "../context/wiki/distill/proposal-provider.ts";
+
+// The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its two proposal kinds.
+registerPageReadTools();
+registerNominateDistillTool();
+registerWikiLeadTools();
+registerPageWriteTools();
+registerGenerateWikiTool();
+registerWikiPlanTools();
+registerProposalKind("wiki", wikiPromotionProposalKind);
+registerProposalKind("wiki", distillNominationProposalKind);

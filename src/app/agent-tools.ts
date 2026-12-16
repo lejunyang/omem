@@ -13,13 +13,13 @@ import { registerAgentProfileTools } from "../loops/improve/tools/profiles.ts";
 import { registerAiPolicyTools } from "./tools/ai-policy.ts";
 import { registerDelegationTools } from "./tools/delegation.ts";
 import { registerBrowserTools } from "../adapters/remote/tools/browser.ts";
-import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";
+import { registerAddAsksTool } from "../context/wiki/tools/pages.ts";
+import { registerLevelCheckTool } from "../context/wiki/tools/plan.ts";
 import { registerListItemsTool } from "../context/items/tools/list.ts";
 import { registerRunHistoryTools } from "./tools/runs.ts";
 import { registerChatTurnTools, registerTakeOverRunTool, registerSayTool } from "../loops/chat/tools/turn.ts";
 import { registerReviewReplyOutcomesTool } from "../loops/improve/tools/outcomes.ts";
 import { registerCollectEvalCaseTool } from "./tools/evaluation.ts";
-import { registerNominateDistillTool } from "../loops/rules/tools/wiki.ts";
 import { registerNoteReviewTool } from "../context/memory/tools/notes.ts";
 import {
   registerAttachObjectTool, registerFlowTools, registerSubmitItemStepTool, registerFlowStartTool,
@@ -57,7 +57,6 @@ import { registerWebSearchTools } from "../adapters/web-search/tools/search.ts";
 import { registerImprovementTools } from "../loops/improve/tools/rounds.ts";
 import { registerCodeSteeringTools } from "./tools/coding/steering.ts";
 import { registerSwitchRunAiTool } from "../kernel/tools/models.ts";
-import { registerWikiPlanTools } from "../context/wiki/tools/plan.ts";
 import { registerCodeWorkspaceTools, registerCodeReviewTaskTools } from "../loops/coding/tools/workspace.ts";
 import { registerRequirementReadTools, registerSaveRequirementsTool } from "../context/items/tools/requirements.ts";
 import { registerSplitRequirementsTool } from "../loops/coding/tools/requirements.ts";
@@ -77,6 +76,7 @@ function registerBuiltInTools() {
   registerSourceOutlineTool();
   registerSourceScanTools();
   registerAttentionTools();
+  registerLevelCheckTool();
   registerFindSymbolTool();
 
   // 会话、档案、交办与技能
@@ -88,16 +88,14 @@ function registerBuiltInTools() {
   registerProfileChangeTools();
 
   // 知识、运行记录与对话
-  registerPageReadTools();
   registerListItemsTool();
   registerRunHistoryTools();
   registerChatTurnTools();
   registerReviewReplyOutcomesTool();
   registerCollectEvalCaseTool();
-  registerNominateDistillTool();
-  registerWikiLeadTools();
   registerTakeOverRunTool();
-  registerPageWriteTools();
+  // 问法属于检索（记忆和 asks-backfill 也用），留在核心；Wiki 的工具由 wiki 模块登记（src/app/module-code.ts）。
+  registerAddAsksTool();
   registerNoteReviewTool();
 
   // 流程、研究与事项
@@ -161,10 +159,8 @@ function registerBuiltInTools() {
   registerImprovementTools();
   registerCodeSteeringTools();
 
-  // Wiki 规划、仓库操作与任务评审
-  registerGenerateWikiTool();
+  // 仓库操作与任务评审
   registerSwitchRunAiTool();
-  registerWikiPlanTools();
   registerCodeWorkspaceTools();
   registerRequirementReadTools();
   registerSplitRequirementsTool();

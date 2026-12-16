@@ -34,9 +34,6 @@ import { addRunEvent, getRun, registerRequeueHook, ResumeAfterAiLogin, runUser, 
 import { aiLoginWait } from "./credentials/credential-wait.ts";
 import { expireTemporaryRules } from "../../loops/supervise/wakes.ts";
 import "../../loops/coding/tasks/req-split.ts";
-// Wiki: investigating open questions (wiki-resolve) and the one-time move of old “还没查清” sections (wiki-migrate).
-import "../../context/wiki/verify.ts";
-import "../../context/wiki/migrate.ts";
 import "../../loops/supervise/supervisor-report.ts";
 import { foldQueuedIngest, runArchive, draftArchiveRule, runIngest, runIngestShadow } from "../../context/sources/jobs/ingest.ts";
 // The nightly write-up of the owner's work state and person cards (agents/work-state-job.ts).
@@ -45,7 +42,6 @@ import "../../context/work/work-state-job.ts";
 import "../../context/items/work/lines.ts";
 import { settleItems, heartbeat, brief, checkScheduledTask } from "./jobs/periodic.ts";
 import "../../context/sources/quality/audit.ts";
-import "../../context/wiki/corrections.ts";
 // Also registers the mention handler (someone looking for the owner: triage, then maybe a handling).
 import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../../loops/mentions/mentions.ts";
 // Review rounds after a confirmed plan, and the owner's answers to review asks.
@@ -54,7 +50,8 @@ import "../../loops/coding/review/review-chain.ts";
 import "../../loops/coding/code-loop.ts";
 import { agent, quietReason } from "./jobs/role.ts";
 import { reviewNotes } from "../../context/memory/jobs/review.ts";
-import { planWiki, writeWiki, lintWiki, organizeWiki, syncSpace } from "../../context/wiki/jobs/pages.ts";
+// Syncing a directory space stays here; the Wiki's own runs are the wiki module's (src/context/wiki/module/data.ts).
+import { syncSpace } from "../../context/wiki/jobs/pages.ts";
 
 export { scheduleIngest, INGEST_BATCH, foldQueuedIngest } from "../../context/sources/jobs/ingest.ts";
 export { scheduleMemoryReview, scheduleMemoryOrganize, scheduleNoteReview } from "../../context/memory/jobs/review.ts";
@@ -575,10 +572,6 @@ registerHandler("ingest", ctx => runIngest(ctx, {
 registerHandler("ingest-shadow", runIngestShadow);
 registerHandler("note-review", reviewNotes);
 registerHandler("item-settle", settleItems);
-registerHandler("wiki-plan", planWiki);
-registerHandler("wiki-write", writeWiki);
-registerHandler("wiki-lint", lintWiki);
-registerHandler("wiki-organize", organizeWiki);
 registerHandler("sync", syncSpace);
 registerHandler("heartbeat", ctx => heartbeat(ctx, {
   offerDeadlineChecks, queueDeadlineCheck, expireTemporaryRules, labelReplies,

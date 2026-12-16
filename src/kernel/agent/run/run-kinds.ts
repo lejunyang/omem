@@ -1,13 +1,13 @@
 export const runKinds = [
   "commit-claim", "item-follow", "item-takeover", "flow-reconcile", "flow-blocker-check", "flow-review", "study-trial", "peer-work", "flow-stage", "flow-runner", "archive",
   "archive-rule-draft", "ai-policy-draft", "ask", "front", "pair-scout", "pair-check", "pair-watch", "pair-second", "pair-followup", "agent", "agent-followup", "thread-summary", "ingest",
-  "wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-migrate", "heartbeat",
+  "heartbeat",
   "code", "review", "sync", "brief",
   "ingest-shadow", "note-review", "item-settle",
   "rule-fire", "rule-script", "wake",
   "triage", "digest", "peer-agent",
-  "req-split", "speaking-review", "mention", "work-state", "quality-audit", "wiki-sweep",
-  "listen-coach", "outcome-review", "distill", "distill-scout", "file-scout", "miss-scout", "asks-backfill", "problem-follow", "item-deadline-check",
+  "req-split", "speaking-review", "mention", "work-state", "quality-audit",
+  "listen-coach", "outcome-review", "asks-backfill", "problem-follow", "item-deadline-check",
   "first-look", "probe", "supervise", "tab-plan", "listen-triage",
 ] as const;
 export interface ModuleRunKinds {}

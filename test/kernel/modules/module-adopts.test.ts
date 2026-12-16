@@ -152,9 +152,9 @@ it("接管的角色沿用原名、组末位置和 upkeep，关闭仍能保存设
 
 it.each([false, true])("角色接管在模块关闭 %s 时也校验核心冲突、重复归属和缺少声明", disabled => {
   const config = disabled ? { modules: { disabled: ["sample", "second"] } } : {};
-  const core = { ...roleModule(), adopts: { roles: ["wiki-writer"] }, roles: [roleDeclaration("wiki-writer")] };
+  const core = { ...roleModule(), adopts: { roles: ["distiller"] }, roles: [roleDeclaration("distiller")] };
   setModulesForTests([core]);
-  expect(() => syncModules(config)).toThrow(/sample.*wiki-writer/);
+  expect(() => syncModules(config)).toThrow(/sample.*distiller/);
   const m = roleModule();
   setModulesForTests([m, { ...m, id: "second" }]);
   expect(() => syncModules(config)).toThrow(/second.*sample.*old-editor/);

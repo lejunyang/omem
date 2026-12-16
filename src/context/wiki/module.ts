@@ -1,0 +1,56 @@
+// The wiki module (docs/v2/restructure/context.md, N6): the agents that write, check, look after and sort a
+// space's pages, the open questions on them, and the nominations of what to keep. The pages themselves stay
+// with the core: their files, index and versions (pages/storage.ts, store.ts) are read by the work state,
+// person cards, cases, sharing and syncing between devices whether this module is on or not, and the
+// `pages` context kind stays declared by src/app/context-list.ts with this module as its owner.
+// The parts in module/ import types and constants only; src/app/module-code.ts
+// registers the tools and the two proposal kinds.
+import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { consumers } from "./consumers.ts";
+import { data } from "./module/data.ts";
+import { http } from "./module/http.ts";
+import { hooks } from "./module/hooks.ts";
+
+declare module "../../kernel/agent/role-catalog.ts" {
+  interface ModuleRoles {
+    "wiki-planner": true; "wiki-writer": true; "wiki-linter": true; "wiki-organizer": true;
+    "distill-scout": true; "file-scout": true; "miss-scout": true;
+  }
+}
+
+declare module "../../kernel/agent/run/run-kinds.ts" {
+  interface ModuleRunKinds {
+    "wiki-plan": true; "wiki-write": true; "wiki-lint": true; "wiki-organize": true; "wiki-resolve": true; "wiki-migrate": true; "wiki-sweep": true;
+    distill: true; "distill-scout": true; "file-scout": true; "miss-scout": true;
+  }
+}
+
+// The bulk digest (`digest`, src/context/memory/digest.ts) and directory sync (`sync`) are core runs whose
+// consumers are declared beside the Wiki's: they stay in the core (src/app/context-list.ts).
+const core = new Set(["digest", "sync"]);
+const role = (name: string, upkeep = false) => ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "wiki", ...(upkeep ? { upkeep } : {}) });
+
+export const wikiModule: ModuleManifest = {
+  id: "wiki",
+  label: "Wiki",
+  description: "空间的知识页：写作、核对、巡检、整理、沉淀",
+  // Every name was the core's: runs, schedules and role settings stored under them carry on.
+  adopts: {
+    roles: ["wiki-planner", "wiki-writer", "wiki-linter", "wiki-organizer", "distill-scout", "file-scout", "miss-scout"],
+    runKinds: ["wiki-plan", "wiki-write", "wiki-lint", "wiki-organize", "wiki-resolve", "wiki-migrate", "wiki-sweep", "distill", "distill-scout", "file-scout", "miss-scout"],
+    schedules: ["wiki-coverage", "wiki-resolve", "miss-scout"],
+  },
+  // Shared roles (wiki-checker, distiller and asks-writer) are registered in the core.
+  roles: [
+    role("wiki-planner", true), role("wiki-writer", true), role("wiki-linter", true), role("wiki-organizer", true),
+    role("distill-scout"), role("file-scout"), role("miss-scout"),
+  ],
+  toolGroups: [
+    { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "settle_wiki_question", "answer_wiki_question"] },
+  ],
+  toolMarks: { handIn: ["submit_plan", "submit_page_check", "settle_wiki_question", "settle_leads", "settle_nominations"] },
+  // The forms that put a space's open questions to the owner (verify.ts); main.ts retires the ones still open.
+  askHandlers: ["wiki-questions"],
+  consumers: consumers.filter(c => !core.has(c.id)),
+  ...data, ...http, ...hooks,
+};
