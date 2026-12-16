@@ -6,10 +6,26 @@ import { createRun } from "../../kernel/agent/run/runs.ts";
 import { asksBackfillCommand } from "./asks.ts";
 import { listPages, readPage, syncWiki } from "../../context/wiki/store.ts";
 import type { CliRuntime } from "./runtime.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
-export function wikiCommands(program: Command, { open, runJob }: CliRuntime) {
+export function wikiCommands(program: Command, { open: openLibrary, runJob: runAnyJob }: CliRuntime) {
+  // The wiki module's commands (src/context/wiki/module.ts): refused while it is off, as cli-main.ts does for a
+  // module's own. asks-backfill writes the search's asks and stays available.
+  const open = () => {
+    const app = openLibrary();
+    if (!moduleEnabled("wiki")) {
+      console.error("模块 wiki 已关闭");
+      app.db.close();
+      process.exit(1);
+    }
+    return app;
+  };
+  const runJob: CliRuntime["runJob"] = (make, opts) => {
+    open().db.close();
+    return runAnyJob(make, opts);
+  };
   const wiki = program.command("wiki").description("Wiki：规划、写作、检查");
-  asksBackfillCommand(wiki.command("asks-backfill"), open, runJob);
+  asksBackfillCommand(wiki.command("asks-backfill"), openLibrary, runAnyJob);
   missScoutCommand(wiki.command("miss-scout"), open, runJob);
   wiki
     .command("plan <space>")

@@ -6,7 +6,7 @@ import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { scopeFor } from "../../core/users.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
-import { createRun, registerHandler, runUser } from "../../kernel/agent/run/runs.ts";
+import { createRun, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { search } from "../search/search.ts";
 import { generateWiki, sendPagesBack } from "./generate.ts";
@@ -89,7 +89,8 @@ function settledGeneration(app: App, id: string, signal: AbortSignal): Promise<G
   });
 }
 
-registerHandler("wiki-sweep", async (ctx) => {
+/** Run kind `wiki-sweep`, registered by the wiki module (module/data.ts). */
+export async function runSweep(ctx: RunContext) {
   const app = ctx.app, userId = runUser(app, ctx.run.id);
   const c = one<Correction>(app.db, "select * from page_corrections where id = ? and sweep_run_id = ?", String(ctx.run.input.correctionId), ctx.run.id);
   if (!c || c.status === "swept") return { quiet: true };
@@ -132,4 +133,4 @@ registerHandler("wiki-sweep", async (ctx) => {
   const summary = `按你对《${title}》的指正，另外查了 ${checked} 页，其中 ${wrong.length} 页有同样的问题，${fixed.length === wrong.length ? "已经改了" : `已改 ${fixed.length} 页，其余未改成，可查看排查运行`}。`;
   if (checked) notify(app, { title: summary, body: [summary, ...candidates.map((slug) => `- [${slug}](#/wiki/${encodeURIComponent(c.space_id)}/${slug.split("/").map(encodeURIComponent).join("/")})${fixed.includes(slug) ? "（已改）" : wrong.some((p) => p.slug === slug) ? "（未改成）" : ""}`)].join("\n"), link: `#/wiki/${encodeURIComponent(c.space_id)}/${c.slug}`, runId: ctx.run.id, userId: c.by, urgency: "later" });
   return { summary, checked, fixed: fixed.length, quiet: !wrong.length };
-});
+}

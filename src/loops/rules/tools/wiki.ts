@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { actingMember } from "../acting.ts";
@@ -8,6 +8,9 @@ import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { modelDisplayName } from "../../../kernel/agent/ai/ai-keys.ts";
 import { wikiSpace } from "../../../kernel/tools/turn.ts";
+
+// Nominating what to keep goes with the wiki module (src/context/wiki/module.ts).
+const def = moduleDef("wiki");
 
 export function registerNominateDistillTool() {
   def({

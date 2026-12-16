@@ -7,10 +7,6 @@ export const workRoutes: Record<string, RouteRule> = {
   // The service's own health (core/health.ts).
   "GET /api/health": "owner",
   "GET /api/incidents": cap("settings.system.view"),
-  "GET /api/distill/nominations": "owner",
-  "GET /api/distill/backlog": "owner",
-  "POST /api/distill/backlog": "owner",
-  "POST /api/distill/nominations/:id": "owner",
   "GET /api/flows": cap("flows.view", "list"),
   "GET /api/flows/board": cap("flows.view", "list"),
   "PUT /api/flows/:id/checks": "owner",

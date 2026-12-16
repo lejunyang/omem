@@ -24,15 +24,12 @@ const toSchedule = (r: Row): Schedule => ({ id: r.id, kind: r.kind, cron: r.cron
  * moved to the new default, any other value is the owner's and stays.
  */
 const DEFAULTS: { id: string; kind: string; cron: string; previous?: string[]; enabled: boolean; label: string }[] = [
-  { id: "wiki-coverage", kind: "wiki-coverage", cron: "10 4 * * *", enabled: true, label: "每晚把尚未被页面引用的重点文档写进 Wiki（按统计信号排序，沿用规划、写作和核对）" },
   { id: "holiday-refresh", kind: "holiday-refresh", cron: "0 1 * * *", enabled: true, label: "每天刷新工作时间口径的公开节假日来源；失败时保留上次数据" },
   { id: "heartbeat", kind: "heartbeat", cron: "2-59/15 * * * *", previous: ["*/15 * * * *"], enabled: true, label: "巡检：到期提醒、等待回复与关注事项" },
   { id: "activity", kind: "activity", cron: "22-59/30 * * * *", previous: ["*/30 * * * *"], enabled: true, label: "记录代码仓库的活动：新提交和未提交的改动（只读本机 Git）" },
   { id: "brief", kind: "brief", cron: "45 8 * * 1-5", enabled: false, label: "工作日早上的简报：今天最要紧的、替你备好的、清单里没有的变化；早上的“今天”开着时是那张卡的开头一段，不单独发" },
   { id: "weekly-report", kind: "weekly-report", cron: "0 17 * * 5", enabled: true, label: "周报：每周五下午把这周的关注、事项和流程、编码、会议、指标和本人近况写成个人空间里的 周报/<年>-W<周>.md，发一条不急的通知；本人在文件里改过的地方，下周照着写" },
   { id: "asks-backfill", kind: "asks-backfill", cron: "20 4 * * *", enabled: false, label: "补写问法：每批最多 20 个页面或记忆，每天默认最多 5 批；两次没有写成的跳过（config.batchesPerDay 可调每日批数）" },
-  { id: "miss-scout", kind: "miss-scout", cron: "30 4 * * *", enabled: false, label: "核查没搜到的问题：每晚最多 60 条新线索，每批 10 条、并行 2，每天默认最多 6 批（config.batchesPerDay 可调）" },
-  { id: "wiki-resolve", kind: "wiki-resolve", cron: "40 5 * * *", enabled: true, label: "Wiki 未决问题：每晚先查被读得最多的页面上的几个，长期没人读的页面上的旧问题不再追（没有未决问题时什么都不做）" },
   { id: "note-review", kind: "note-review", cron: "35 * * * *", enabled: true, label: "复核材料标注：另一个模型保留、撤回，拿不准的留给本人（一个空间攒够一批、或等满设定的小时数才复核）" },
   { id: "item-sweep", kind: "item-sweep", cron: "7 * * * *", enabled: true, label: "事项收尾：没有新进展的按期限自动过期；本人在来源会话里回过、回了表情的，交给助理判断是否已办并关掉（都能在事项页恢复）" },
   { id: "item-digest", kind: "item-digest", cron: "30 9 * * *", enabled: true, label: "事项清点：每天一张卡片，列出自动收尾的和明天过期的，可逐条保留或恢复（没有变化时不发；开着“今天”时你的这部分进那张卡，不单独发）" },

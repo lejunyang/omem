@@ -9,7 +9,8 @@ import { personalSpaceId } from "../../core/users.ts";
 import { can, requirePerm } from "../../kernel/identity/permissions.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
-import { createRun, getRun, registerHandler, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { pageExists } from "./store.ts";
 import type { NominationKind, NominationStatus, NominationRow } from "./distill/nominations.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
@@ -64,7 +65,8 @@ export function distillSince(app: App) {
 export function backlogParts(app: App): Partial<Record<BacklogPart, string>> {
   return json<Partial<Record<BacklogPart, string>>>(kv(app, BACKLOG_KEY), {});
 }
-export const backlogStarted = (app: App, part: BacklogPart) => !!backlogParts(app)[part];
+/** While the wiki module is off no part counts as started: the patrol files no work records and the sweep backfills no tasks. */
+export const backlogStarted = (app: App, part: BacklogPart) => moduleEnabled("wiki") && !!backlogParts(app)[part];
 export function startBacklog(app: App, parts: BacklogPart[]) {
   const at = now();
   const next = { ...Object.fromEntries(parts.map((p) => [p, at])), ...backlogParts(app) };
@@ -240,7 +242,8 @@ export function settleLeads(app: App, runId: string, items: LeadSettlement[]) {
   return out.join("\n");
 }
 
-async function scout(ctx: RunContext) {
+/** Run kinds `distill-scout`, `file-scout` and `miss-scout`, registered by the wiki module (module/data.ts). */
+export async function scout(ctx: RunContext) {
   const app = ctx.app;
   const space = ctx.run.spaceId!;
   const ids = (ctx.run.input as { leads?: string[] }).leads ?? [];
@@ -279,9 +282,6 @@ async function scout(ctx: RunContext) {
   const count = (o: string) => after.filter((l) => l.outcome === o).length;
   return { quiet: true, leads: ids.length, nominated: count("nominated"), covered: count("covered"), notDefinition: count("not_definition"), notKnowledge: count("not_knowledge"), nothing: count("nothing"), unclear: count("unclear"), summary: truncate(r.text.trim(), 1500) };
 }
-registerHandler("distill-scout", scout);
-registerHandler("file-scout", scout);
-registerHandler("miss-scout", scout);
 
 // ---------------------------------------------------------------- batches
 
@@ -341,6 +341,8 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
  * writer's AI can take it.
  */
 export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]> {
+  // The patrol calls this from the core; with the wiki module off nothing is checked or written.
+  if (!moduleEnabled("wiki")) return [];
   settleWrites(app);
   queueLeads(app);
   const scouts = await scheduleScout(app, at);
@@ -358,7 +360,8 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   return [...scouts, r];
 }
 
-registerHandler("distill", async (ctx: RunContext) => {
+/** Run kind `distill`, registered by the wiki module (module/data.ts). */
+export async function runDistill(ctx: RunContext) {
   const app = ctx.app;
   const space = ctx.run.spaceId!;
   const { ids = [], group } = ctx.run.input as { ids?: string[]; group?: string };
@@ -421,13 +424,14 @@ registerHandler("distill", async (ctx: RunContext) => {
   const after = rowsOf(app, ids);
   const count = (s: NominationStatus) => after.filter((n) => n.status === s).length;
   return { quiet: true, nominations: ids.length, written: count("written"), merged: count("merged"), rejected: count("rejected"), owner: count("owner"), writing: after.filter((n) => n.status === "pending" && n.write_run).length, summary: truncate(summary, 1500) };
-});
+}
 
 /**
  * The writing run of a page a batch planned ended: its nominations are written (a new page) or merged (the
  * page was there), pointing at it; one that failed waits for another batch, twice failed goes to the owner.
  */
 export function settleWriteRun(app: App, r: Run) {
+  if (!moduleEnabled("wiki")) return;
   const ids = (r.input as { distill?: string[] }).distill;
   if (!ids?.length || (r.status !== "done" && r.status !== "failed" && r.status !== "cancelled")) return;
   const page = (r.output as { page?: string }).page;

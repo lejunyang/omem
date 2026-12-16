@@ -4,6 +4,7 @@ import { HttpError, json, now, zonedParts, zoneMidnight } from "../../../core/ut
 import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { requireSpaceJob, spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { createRun, isStopping, registerHandler, ResumeRunAt, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { z } from "zod";
 
 export const asksBackfillConfig = z.object({ batchesPerDay: z.number().int().min(1).max(50).default(5) });
@@ -26,7 +27,7 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
     select 'page:'||p.id target, p.space_id spaceId, p.title, p.updated_at updatedAt,
       coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and day >= date('now','-30 day')),0) opened,
       0 cited
-    from pages p where p.asks='[]'
+    from pages p where ?=1 and p.asks='[]'
     union all
     select 'mem:'||m.id, m.space_id, m.subject, m.updated_at,
       (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day')),
@@ -40,7 +41,8 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
       and c.target not in (select value from json_each(?))
       and coalesce(json_extract(k.value,'$.attempts'),0)<2
       and not exists (select 1 from runs r where r.id=json_extract(k.value,'$.runId') and r.status in ('queued','running'))
-    order by (case when c.target like 'page:%' then c.opened=0 else c.cited=0 end) desc, c.updatedAt desc, c.target limit 20`, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
+    order by (case when c.target like 'page:%' then c.opened=0 else c.cited=0 end) desc, c.updatedAt desc, c.target limit 20`,
+  moduleEnabled("wiki") ? 1 : 0, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
   return !spaceId && candidates.length ? askCandidates(app, candidates[0].spaceId, exclude) : candidates;
 }
 
@@ -83,9 +85,11 @@ export function scheduleAsksBackfill(app: App, opts: BackfillOptions = {}) {
 }
 
 export async function backfillAsks(ctx: RunContext) {
-  const targets = ctx.run.input.targets as string[];
-  const { runRole } = await import("../../../kernel/agent/run/runner.ts");
   const { userId, spaceId } = requireSpaceJob(ctx.app, ctx.run);
+  const queuedTargets = ctx.run.input.targets as string[];
+  // A batch queued before restart may still contain pages.
+  const targets = moduleEnabled("wiki") ? queuedTargets : queuedTargets.filter(target => !target.startsWith("page:"));
+  if (!targets.length) return { quiet: true, written: 0, attempted: 0 };
   for (const target of targets) {
     const page = target.startsWith("page:");
     const row = page
@@ -94,6 +98,7 @@ export async function backfillAsks(ctx: RunContext) {
     if (!row || row.space_id !== spaceId) throw new HttpError(403, "要补问法的对象已不在任务空间");
     requirePerm(ctx.app, userId, page ? "wiki.write" : "memory.write", spaceId);
   }
+  const { runRole } = await import("../../../kernel/agent/run/runner.ts");
   let attempted = false;
   try {
     const result = await runRole(ctx.app, { role: "asks-writer", spaceId, spaces: [spaceId], readScope: [spaceId],
