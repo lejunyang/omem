@@ -36,6 +36,7 @@ import { createSpace, getSpace, updateSpace } from "../../src/core/spaces.ts";
 import { ASSIGNED_SWEEP_RULE } from "../../src/context/items/members/assigned-sweep.ts";
 import { setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
+import { wikiModule } from "../../src/context/wiki/module.ts";
 import { pluginContext, type PluginEnv } from "../../src/kernel/modules/plugins/catalog/blocks.ts";
 import { forgetPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../src/app/http/server.ts";
@@ -56,7 +57,9 @@ const hooked: ModuleManifest = {
     reviewFacts: [{ key: "change.hooked", label: "测试事实", help: "测试模块算的事实。", compute: h.fact }],
   },
 };
-setModulesForTests([hooked]);
+// The common role text names the Wiki's run kinds (`when: !distill-scout`), and a scene word must be some
+// module's run kind: the Wiki stays known by its run kinds alone, nothing else of it.
+setModulesForTests([{ id: wikiModule.id, label: wikiModule.label, adopts: { runKinds: wikiModule.adopts?.runKinds }, runKinds: wikiModule.runKinds }, hooked]);
 afterAll(() => {
   setModulesForTests(null);
   syncModules({});
