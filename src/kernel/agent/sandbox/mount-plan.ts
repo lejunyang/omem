@@ -256,6 +256,18 @@ export function privateTmpAlias(privateTmp?: string) {
   return p.startsWith("/") && !inside(p, "/tmp") ? p : undefined;
 }
 
+/**
+ * The user's runtime directory ($XDG_RUNTIME_DIR), replaced on a full read-only root: through a read-only
+ * mount its sockets still connect (the keyring, gpg-agent, editors, the user's systemd), and a desktop the
+ * run starts itself cannot create its own there (at-spi, dconf). Networked runs already get an empty /run.
+ */
+function runtimeDir() {
+  const dir = process.env.XDG_RUNTIME_DIR;
+  if (!dir || !isAbsolute(dir)) return undefined;
+  const p = posix.normalize(dir).replace(/\/+$/, "");
+  return p !== "/" && unlessDenied(() => statSync(p, { throwIfNoEntry: false }))?.isDirectory() ? p : undefined;
+}
+
 /** What `read` returns, or undefined when this user may not look (EACCES): such a path is out of a run's reach as well. */
 function unlessDenied<T>(read: () => T): T | undefined {
   try { return read(); } catch (e) {
@@ -266,7 +278,7 @@ function unlessDenied<T>(read: () => T): T | undefined {
 
 export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   const pinned = new Set<string>();
-  const rank = { dir: 0, tmpfs: 1, overlay: 2, ro: 3, layer: 4, rw: 5 } as const;
+  const rank = { dir: 0, tmpfs: 1, runtime: 1, overlay: 2, ro: 3, layer: 4, rw: 5 } as const;
   type Op = { path: string; kind: keyof typeof rank; layer?: Omit<HomeOverlay, "home" | "parts">; source?: string };
   const ops = new Map<string, Op>();
   const add = (path: string, kind: keyof typeof rank) => {
@@ -288,6 +300,8 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
       const st = lstatSync(store);
       add(st.isDirectory() && st.uid === process.getuid!() && !(st.mode & 0o077) ? store : "/var/tmp", "tmpfs");
     } catch { add("/var/tmp", "tmpfs"); }
+    const runtime = runtimeDir();
+    if (runtime) add(runtime, "runtime");
   }
   for (const p of plan.ro) add(p, "ro");
   for (const p of plan.rw) add(p, "rw");
@@ -346,6 +360,7 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
     }
     if (kind === "layer") return ["--overlay-src", path, "--tmp-overlay", path];
     if (kind === "dir") return ["--perms", "0700", "--dir", path];
+    if (kind === "runtime") return ["--perms", "0700", "--tmpfs", path];
     if (kind === "tmpfs" && plan.dataView?.path === path) return ["--ro-bind", plan.dataView.source, path];
     if (kind === "tmpfs" && path === "/tmp" && plan.privateTmp) return ["--bind", plan.privateTmp, path];
     if (kind === "tmpfs") return ["--tmpfs", path];

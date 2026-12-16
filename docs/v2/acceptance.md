@@ -354,6 +354,11 @@
 
 三种场景结束后都检查：视图挂载点不再出现在挂载表中，托管沙箱目录和本轮层目录已删除，真实 HOME 中没有本轮复制的文件。
 
+沙箱里的私有桌面（2026-12-16，研究试验放进本人沙箱时）：
+
+- 自动：`own-sandbox-linux.test.ts` 的“用户运行目录换成本轮私有的”（外面运行目录里的套接字看不到，目录可写、0700，写的东西不回到外面）；`command-gate.test.ts` 的“沙箱里的 aad”（bubblewrap 私有 `/tmp` 里建 `X93` 套接字，`DISPLAY=:93` 当场运行，`:94` 照旧问 omem）；`command-mounts.test.ts` 的 aad 另挂一份。
+- 真机：用 `ownRun(…, { kind: "study-trial" })` 的计划加垫片目录起 bubblewrap，在里面起 Xvfb、kwin_x11、Klipper、Kate、Chromium。裸 `aad apps` 列出私有桌面的应用（Kate、Klipper、Chromium），`DISPLAY=:10` 的 aad 交给 omem；在里面跑按 HOME 挑进程的清理脚本，只停了沙箱里的进程，宿主上 systemd、plasmashell、kwin_x11、Xorg 和 omem 的 PID 不变。
+
 HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test.ts` 的“分开挂”用例，临时 HOME 下用 FUSE 挂一个驱动器目录和一个深一层的挂载点）：
 
 - 先在没有挂载点时存一版身份层（写一个文件、删一个文件），再挂上两个挂载点开一轮：运行开头的说明列出挂载点和逐项分层的目录；读到上一版的文件，删掉的仍然不在；写 `~/.config/osdk/x`、`~/.cache/x`、新建 `~/.npm/x`、往 `~/.bashrc` 追加、经指向 `~/.config` 的链接写文件都成功；挂载点里能读、写报只读；超过 1 MiB 的已有文件写报只读；`~/.netrc` 仍是空的；`0700` 的目录在沙箱里还是 `0700`。真实 HOME 里没有这些改动。
