@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../kernel/tools/registry.ts";
+import { moduleDef } from "../../kernel/tools/registry.ts";
 import { changeWords, beforeBehavior, noteBehavior, ownerSaid } from "../../loops/improve/behavior-changes.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { HttpError, truncate } from "../../core/util.ts";
@@ -16,7 +16,10 @@ import { updateRoleMeta } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { addRunEvent } from "../../kernel/agent/run/runs.ts";
 import { hiddenSkills } from "../../context/skills/tools/library.ts";
 
-export function registerOrganizeSkillsTool() {
+// The skills module's tools (src/context/skills/module.ts): in the registry only while it is on.
+const def = moduleDef("skills");
+
+function registerOrganizeSkillsTool() {
   def({
     name: "organize_skills",
     description:
@@ -65,7 +68,7 @@ async function savePersonalFromTool(ctx: ToolContext, a: { name: string; descrip
   return `已存成${whose}自己的技能 ${sk.name}，已经生效：只有为${whose}跑的运行会用到，别的成员看不到。`;
 }
 
-export function registerSaveSkillTool() {
+function registerSaveSkillTool() {
   def({
     name: "save_skill",
     description:
@@ -172,3 +175,6 @@ export function registerSaveSkillTool() {
     },
   });
 }
+
+registerOrganizeSkillsTool();
+registerSaveSkillTool();

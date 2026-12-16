@@ -3,7 +3,7 @@ import { deleteSkillFile, listSkillFiles, readSkillFile, saveSkillFile, deleteSk
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { configSchema, saveConfig } from "../../core/config.ts";
+import { bound } from "../../context/skills/module/bound.ts";
 import { HttpError } from "../../core/util.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces } from "../../core/users.ts";
@@ -62,17 +62,6 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ skills: z.array(z.object({ name: z.string(), group: z.string().nullable().optional(), purpose: z.string().max(80).nullable().optional(), enabled: z.boolean().optional() })).max(1000) }), req.body);
     return (await import("../../context/skills/agent-skills.ts")).organizeSkills(app, { skills: b.skills }, "user");
   });
-  server.put("/api/agent-skills/settings", async (req) => {
-    ownerSkills(req);
-    const b = q(z.object({ takeOver: z.boolean().optional(), everyMinutes: z.number().int().min(1).max(1440).optional(), extraDirs: z.array(z.string().min(1)).max(20).optional(), autoOrganize: z.boolean().optional() }), req.body);
-    const next = configSchema.parse({ ...app.config, agentSkills: { ...app.config.agentSkills, ...b } });
-    saveConfig(next, app.home);
-    Object.assign(app.config, next);
-    const m = await import("../../context/skills/agent-skills.ts");
-    // Turned on: the first sweep right away, not at the next tick.
-    if (b.takeOver) await m.tickAgentSkills(app);
-    return m.takeOverStatus(app);
-  });
   server.post("/api/agent-skills/sweep", async (req) => {
     ownerSkills(req);
     const b = q(z.object({ dryRun: z.boolean().optional() }), req.body ?? {});
@@ -84,17 +73,6 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ group: z.string().optional() }), req.body ?? {});
     const r = await (await import("../../context/skills/agent-skills.ts")).queueSkillOrganize(app, userId, b);
     return { runId: r.id };
-  });
-  server.post("/api/agent-skills/restore", async (req) => {
-    ownerSkills(req);
-    const b = q(z.object({ backup: z.string().optional() }), req.body ?? {});
-    const r = (await import("../../context/skills/agent-skills.ts")).restoreAgentSkills(app, b.backup);
-    if (app.config.agentSkills.takeOver) {
-      const next = configSchema.parse({ ...app.config, agentSkills: { ...app.config.agentSkills, takeOver: false } });
-      saveConfig(next, app.home);
-      Object.assign(app.config, next);
-    }
-    return r;
   });
   // Turning a skill off here is the owner's decision: the nightly replay does not try it out again (specs.ts setSkillStatus).
   server.put("/api/skills/:name/status", async (req) => setSkillStatus(app, (req.params as { name: string }).name, q(z.object({ status: z.enum(["active", "draft"]) }), req.body).status, "user"));
@@ -108,3 +86,6 @@ export function registerSkillRoutes(server: FastifyInstance, app: App) {
     return { ok: true };
   });
 }
+
+// The skills module registers these through its manifest (src/context/skills/module/http.ts).
+bound.registerSkillRoutes = registerSkillRoutes;

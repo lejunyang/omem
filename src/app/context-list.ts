@@ -20,7 +20,6 @@ import { consumers as memoryConsumers } from "../context/memory/consumers.ts";
 import { consumers as searchConsumers } from "../context/search/consumers.ts";
 import { consumers as itemsConsumers } from "../context/items/consumers.ts";
 import { consumers as workConsumers } from "../context/work/consumers.ts";
-import { consumers as skillsConsumers } from "../context/skills/consumers.ts";
 import { consumers as chatConsumers } from "../loops/chat/consumers.ts";
 import { consumers as intakeConsumers } from "../loops/intake/consumers.ts";
 import { consumers as codingConsumers } from "../loops/coding/consumers.ts";
@@ -60,7 +59,6 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   { owner: "search", consumers: searchConsumers },
   { owner: "items", consumers: itemsConsumers },
   { owner: "work", consumers: workConsumers },
-  { owner: "skills", consumers: skillsConsumers },
   { owner: "chat", consumers: chatConsumers },
   { owner: "intake", consumers: intakeConsumers },
   { owner: "coding", consumers: codingConsumers },

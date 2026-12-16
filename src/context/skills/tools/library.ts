@@ -3,7 +3,7 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { mayOwnSkills, listPersonalSkills, findPersonalSkill, readPersonalSkillFile } from "../personal-skills.ts";
 import { skillsOutsideScope, findAgentSpec, listSkills, skillUsable, findSkill, readSkill, readSkillFile } from "../../../kernel/agent/prompt/specs.ts";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { notePersonalSkillRead } from "../skill-promote.ts";
 import { ownTurn } from "../../../kernel/tools/turn.ts";
@@ -31,7 +31,10 @@ export function hiddenSkills(ctx: ToolContext) {
   return off?.length ? new Set([...(outside ?? []), ...off]) : outside;
 }
 
-export function registerSkillReadTools() {
+// The skills module's tools (src/context/skills/module.ts): in the registry only while it is on.
+const def = moduleDef("skills");
+
+function registerSkillReadTools() {
   def({
     name: "list_skills",
     description: "列出技能（可复用的做法：步骤、格式、检查清单）。分组里的技能只列分组，group=分组名 列出这一组的技能、用途和是否启用。",
@@ -89,7 +92,7 @@ export function registerSkillReadTools() {
   });
 }
 
-export function registerShareSkillTool() {
+function registerShareSkillTool() {
   def({
     name: "share_skill",
     description:
@@ -114,3 +117,6 @@ export function registerShareSkillTool() {
     },
   });
 }
+
+registerSkillReadTools();
+registerShareSkillTool();

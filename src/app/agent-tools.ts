@@ -12,8 +12,6 @@ import { registerConversationTools } from "../context/items/tools/conversations.
 import { registerAgentProfileTools } from "../loops/improve/tools/profiles.ts";
 import { registerAiPolicyTools } from "./tools/ai-policy.ts";
 import { registerDelegationTools } from "./tools/delegation.ts";
-import { registerSkillReadTools, registerShareSkillTool } from "../context/skills/tools/library.ts";
-import { registerOrganizeSkillsTool, registerSaveSkillTool } from "./tools/skills.ts";
 import { registerBrowserTools } from "../adapters/remote/tools/browser.ts";
 import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";
 import { registerListItemsTool } from "../context/items/tools/list.ts";
@@ -86,12 +84,8 @@ function registerBuiltInTools() {
   registerAgentProfileTools();
   registerAiPolicyTools();
   registerDelegationTools();
-  registerSkillReadTools();
-  registerOrganizeSkillsTool();
   registerBrowserTools();
   registerProfileChangeTools();
-  registerSaveSkillTool();
-  registerShareSkillTool();
 
   // 知识、运行记录与对话
   registerPageReadTools();

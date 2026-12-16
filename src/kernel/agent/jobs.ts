@@ -55,7 +55,6 @@ import "../../loops/coding/code-loop.ts";
 import { agent, quietReason } from "./jobs/role.ts";
 import { reviewNotes } from "../../context/memory/jobs/review.ts";
 import { planWiki, writeWiki, lintWiki, organizeWiki, syncSpace } from "../../context/wiki/jobs/pages.ts";
-import { organizeSkills } from "../../context/skills/jobs/organize.ts";
 
 export { scheduleIngest, INGEST_BATCH, foldQueuedIngest } from "../../context/sources/jobs/ingest.ts";
 export { scheduleMemoryReview, scheduleMemoryOrganize, scheduleNoteReview } from "../../context/memory/jobs/review.ts";
@@ -575,7 +574,6 @@ registerHandler("ingest", ctx => runIngest(ctx, {
 }));
 registerHandler("ingest-shadow", runIngestShadow);
 registerHandler("note-review", reviewNotes);
-registerHandler("skill-organize", organizeSkills);
 registerHandler("item-settle", settleItems);
 registerHandler("wiki-plan", planWiki);
 registerHandler("wiki-write", writeWiki);
