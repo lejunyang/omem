@@ -145,3 +145,20 @@ it("读 token 的查询从 runs_insights 取期间的运行，每次运行经 pr
   expect(plan.sqlite).toMatch(/progress_tokens/);
   expect(plan.sqlite).not.toMatch(/SCAN run_events/);
 });
+
+it("没报缓存读的运行不拉低平均数，也不占排行，明确报零的保留", () => {
+  const app = setup();
+  addRunEvent(app, "r2", "usage", { input: 1000, output: 200, cached: 0 });
+  const s = tokens(app, {}, { part: "cached" });
+  expect(value(s, "tokens:average")).toBe(40);
+  expect(value(s, "tokens:missing")).toBe(2);
+  expect(s.metrics.filter(m => m.key.startsWith("tokens:top:")).map(m => m.value)).toEqual([80, 0]);
+  expect(insightBreakdown(app, "owner", filters, "tokens:missing").records.map(r => r.id).sort()).toEqual(["r5", "r6"]);
+  expect(insightBreakdown(app, "owner", { ...filters, backend: "doubao" }, "tokens:total").value).toBeNull();
+});
+
+it("记录了用量但没有 AI 标签的运行也进分母", () => {
+  const app = setup();
+  addRunEvent(app, "r7", "usage", { input: 30, output: 5 });
+  expect(value(tokens(app), "tokens:coverage")).toBe(77.8);
+});

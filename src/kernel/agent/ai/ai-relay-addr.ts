@@ -1,3 +1,4 @@
+import type { TokenCounts } from "../types.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { ANSWER_PRIORITY } from "./ai-rate-limit.ts";
 
@@ -33,13 +34,41 @@ export function relayTokenOk(backend: string, given: string | undefined) {
 /** How long an answer's request may wait in an API key's minute queue before the turn moves to another AI. */
 export const CONVERSATION_RELAY_WAIT_MS = 90_000;
 
+// Capture the sink at request start: a slow stream finishing after the next prompt
+// has begun must never charge that next prompt. Prefer the agent's own prompt report.
+export function relayUsage() {
+  let total: TokenCounts | undefined;
+  let report: ((counts: TokenCounts) => void) | undefined;
+  return {
+    current: () => report,
+    begin() {
+      total = undefined;
+      const sink = (c: TokenCounts) => {
+        if (report !== sink) return;
+        if (!total) { total = { ...c }; return; }
+        total.input += c.input;
+        total.output += c.output;
+        if (total.cached !== undefined && c.cached !== undefined) total.cached += c.cached;
+        else delete total.cached;
+      };
+      report = sink;
+    },
+    end() {
+      report = undefined;
+      const counts = total;
+      total = undefined;
+      return counts;
+    },
+  };
+}
+
 /**
  * How one Agent process's requests wait in an API key's minute queue, asked again for each request: one
  * process serves several turns (a conversation's answers, its wake-ups and 持续跟进 signals alike).
  * `maxWaitMs`: the longest one request may wait there; a longer wait is refused at once as a rate limit, so
  * the turn moves to another AI. `priority`: its place in that queue (ai-rate-limit.ts).
  */
-export type RelayOptions = { maxWaitMs?: () => number | undefined; priority?: () => number };
+export type RelayOptions = { usage?: ReturnType<typeof relayUsage>; maxWaitMs?: () => number | undefined; priority?: () => number };
 /** While `answering()` says the process's current turn is someone's answer: the front of the queue and at most `CONVERSATION_RELAY_WAIT_MS` in it. */
 export function answerRelay(answering: () => boolean): RelayOptions {
   return { maxWaitMs: () => answering() ? CONVERSATION_RELAY_WAIT_MS : undefined, priority: () => answering() ? ANSWER_PRIORITY : 0 };

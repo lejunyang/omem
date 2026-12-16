@@ -16,7 +16,7 @@ import { queueUnavailableReason } from "../backends/capacity.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
 import { agentRunError, cutSegment, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult, type TokenCounts } from "../types.ts";
 import { keyEnv } from "../ai/ai-keys.ts";
-import { registerRelayClient } from "../ai/ai-relay-addr.ts";
+import { registerRelayClient, relayUsage } from "../ai/ai-relay-addr.ts";
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
 import { QUEUE_TEXT, QUEUE_END_TEXT, promptUsageReader, splitNotices, codexErrorReply, safeguardRefusal, STREAM_QUOTA_NOTICE, keptInput, toolOutput, watchQueueLines, rememberCallShape } from "./updates.ts";
 import { type PromptQueue, watchPrompt } from "./watch.ts";
@@ -164,10 +164,12 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   const hosted = opts.host && opts.app && !opts.probe ? await import("../host/hosted.ts") : null;
   const hostLaunch = hosted ? hosted.hostPlan(opts.app!, profile, opts) : null;
   const taken = opts.attached ?? (hosted && opts.host ? await hosted.claimHost(opts.app!, opts.host, profile.id, opts.cwd, opts.mcp?.token) : null);
+  const usage = relayUsage();
+  const relayOptions = { ...opts.relay, usage };
   const relay = !taken && profile.keyRelay && !opts.probe ? registerRelayClient(profile.id, (text) => {
     touch();
     emit({ type: "status", text });
-  }, opts.relay) : undefined;
+  }, relayOptions) : undefined;
   if (hostLaunch && relay) hostLaunch.relayToken = relay.token;
   const overrides = { ...atLaunch, ...opts.mcp?.env, ...opts.env };
   const env = { ...profile.env, ...overrides };
@@ -186,7 +188,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   if (guardedToken) (await import("../../../agents/tools.ts")).trackCommandTurns(guardedToken);
   const stopped = new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.once("error", () => resolve()); });
   void stopped.then(() => relay?.close());
-  if (hosted && child instanceof hosted.HostedChild) await hosted.configureHost(opts.app!, child, profile, opts.mcp?.token, text => { touch(); emit({ type: "status", text }); }, opts.signal, taken ?? undefined, opts.relay);
+  if (hosted && child instanceof hosted.HostedChild) await hosted.configureHost(opts.app!, child, profile, opts.mcp?.token, text => { touch(); emit({ type: "status", text }); }, opts.signal, taken ?? undefined, relayOptions);
   let stderr = "";
   child.stderr.on("data", (d: Buffer) => {
     stderr = (stderr + d.toString()).slice(-4000);
@@ -699,6 +701,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           const held = heldTurn;
           heldTurn = null;
           if (held) replayHeld(held);
+          usage.begin();
           const asked = held ? connection.extMethod("_omem/await_turn", {}) as Promise<{ stopReason: string; usage?: unknown }> : connection.prompt({ sessionId, prompt: [{ type: "text", text: promptText }] });
           refused = null;
           // The stream can close a moment before the process reports its exit, and the exit says more:
@@ -707,7 +710,12 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             ? await Promise.race([failed.catch((x: unknown) => x), new Promise<unknown>((ok) => setTimeout(() => ok(e), 500).unref())]) : e;
           let result = await Promise.race([asked, failed]).catch(async (e) => { throw promptError(await whyClosed(e)); });
           // Each response gives its own prompt's tokens, a refused step's too (the run adds them up, runs/run-tokens.ts).
-          const spent = (r: { usage?: unknown }) => { const tokens = tokensOf(r.usage); if (tokens) emit({ type: "tokens", ...tokens }); };
+          const spent = (r: { usage?: unknown }) => {
+            const fallback = usage.end();
+            const tokens = tokensOf(r.usage);
+            if (tokens) emit({ type: "tokens", ...tokens });
+            else if (fallback) emit({ type: "tokens", ...fallback, source: "relay" });
+          };
           spent(result);
           // Some agents (codex and its kin) end the whole turn when one operation is refused. A refusal
           // answers that one step, it does not stop the work: say why in the same session and let it go on.
@@ -721,6 +729,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             refused = null;
             emit({ type: "status", text: "一步操作被拒绝后 Agent 结束了这一轮：告诉它原因，让它换个办法接着做" });
             const note = `[omem] 刚才的一步操作没有放行（${message}），这一轮因此被中断。这不是让你停下：${files ? scratch.length ? "改文件的工具这一轮只能动 /tmp（本轮临时目录）里的文件，别处的改不了；要留下跟进记录就用 omem 的 write_file；" : "这一轮不能用改文件的工具，要落临时文件就用命令写到 /tmp；" : "这个操作在这一轮里做不了；"}换个办法把刚才的事接着做完，确实绕不开就在回答里说明卡在哪一步。`;
+            usage.begin();
             result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: note }] }), failed]).catch((e) => { throw promptError(e); });
             spent(result);
           }
@@ -736,8 +745,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           if (codexError) throw codexError;
           return { text, reply: replyFromSegments(segments), stopReason: result.stopReason, sessionId, agent: agentName, contextUsage, model: profile.keyModels ? profile.model : selectedModel };
         } finally {
+          if (usage.current()) {
+            tokensOf(undefined);
+            const fallback = usage.end();
+            if (fallback) emit({ type: "tokens", ...fallback, source: "relay" });
+          }
           endCommandTurn?.();
-        watcher.stop();
+          watcher.stop();
           promptQueue = null;
           signal?.removeEventListener("abort", onAbort);
           touch = () => {};

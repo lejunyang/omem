@@ -1,3 +1,5 @@
+import { providerTokens } from "../../../kernel/agent/ai/ai-request.ts";
+
 // 豆包 OpenAPI 回复流的通用部分：SSE 分帧、可取消的等待，和整段重复的正文合并（doubao.ts 的 runDoubao 用）。
 
 /** Parse one SSE stream into (event, data) frames. */
@@ -71,13 +73,30 @@ export const turnEnded = (status?: string) => !status || status === "succeeded" 
 /** An assistant message points back to its question. Multiple replies may share that question.
  * Older endpoints return the message directly, with no turn status and a single reply. */
 export function replyReader(queryId: string, get: <T>(path: string) => Promise<T>) {
+  // The final reply can arrive by stream, by polling or both. Keep a single
+  // report for that reply. Prefer an explicit turn total on the question.
+  const byReply = new Map<string, ReturnType<typeof providerTokens>>();
+  let turn: ReturnType<typeof providerTokens>;
+  function observe(id: string | undefined, payload: unknown) {
+    const counts = providerTokens(payload);
+    if (id && counts) byReply.set(id, counts);
+  }
+  async function readMessage(id: string) {
+    const data = await get<MessageData>("/" + id);
+    const message = unpackMessage(data);
+    observe(message.id, data);
+    return message;
+  }
   return {
+    observe,
+    tokens: (id?: string) => turn ?? (id ? byReply.get(id) : undefined),
     tracking: false,
     async read(replyId?: string): Promise<Message | undefined> {
       let stored: Message | undefined;
       if (replyId && !this.tracking) {
         const data = await get<MessageData>("/" + replyId);
         stored = unpackMessage(data);
+        observe(stored.id, data);
         if (stored.status !== "completed" || (!("message" in data) && !stored.reply_id)) return stored;
         this.tracking = true;
       }
@@ -85,11 +104,12 @@ export function replyReader(queryId: string, get: <T>(path: string) => Promise<T
       const query = unpackMessage(data);
       if (!data.turn_status) {
         if (stored) return stored;
-        if (query.reply_id) return unpackMessage(await get<MessageData>("/" + query.reply_id));
+        if (query.reply_id) return readMessage(query.reply_id);
         if (!this.tracking && !("message" in data)) return;
       }
       this.tracking = true;
       if (!turnEnded(data.turn_status)) return;
+      turn = providerTokens(data) ?? turn;
       if (data.turn_status === "failed" || data.turn_status === "cancelled") {
         return { id: replyId ?? "", role: "assistant", status: data.turn_status };
       }
@@ -99,7 +119,8 @@ export function replyReader(queryId: string, get: <T>(path: string) => Promise<T
       const replies = messages.filter(m => m.role === "assistant" && m.reply_id === queryId);
       const last = replies[0];
       if (!last) return;
-      const result = last.items?.length || last.status !== "completed" ? last : unpackMessage(await get<MessageData>("/" + last.id));
+      observe(last.id, last);
+      const result = last.items?.length || last.status !== "completed" ? last : await readMessage(last.id);
       const artifacts = replies.slice(1).reverse().flatMap(m => m.items?.filter(it => it.type === "artifact") ?? []);
       return artifacts.length ? { ...result, items: [...artifacts, ...(result.items ?? [])] } : result;
     },

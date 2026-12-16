@@ -542,6 +542,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   };
   const message = (m: Message) => {
     rememberReply(m.id);
+    reader.observe(m.id, m);
     status = m.status;
     // A stored message is authoritative, including removed/rewritten blocks.
     order.clear();
@@ -594,6 +595,7 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
             case "message.cancelled":
               status = f.event.slice("message.".length);
               rememberReply(d.message?.id ?? d.message_id);
+              reader.observe(replyId, d);
               if (d.message?.reply_id === queryId!) reader.tracking = true;
               if (d.message?.items) for (const it of d.message.items) addItem(it);
               break;
@@ -694,6 +696,9 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     if (signal?.aborted) { void interrupt(); throw new Error("CANCELLED"); }
     if (runSignal.aborted) { void interrupt(); throw agentRunError("豆包超过运行总时限，已停止", "idle"); }
     throw e;
+  } finally {
+    const counts = reader.tokens(replyId);
+    if (counts) emit({ type: "tokens", ...counts });
   }
   if (status === "failed") throw new Error("豆包没有完成这次回答（failed）");
   const sorted = [...order.values()].sort((a, b) => a.seq - b.seq);

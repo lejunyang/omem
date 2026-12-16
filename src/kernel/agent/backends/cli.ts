@@ -5,7 +5,7 @@ import { accountOf } from "../sandbox/sandbox.ts";
 import { cutSegment, replyFromSegments, type AgentEvent, type AgentRequest, type AgentResult, type TokenCounts } from "../types.ts";
 import { claudeRateLimitEvent } from "../accounts/quota.ts";
 import { keyEnv } from "../ai/ai-keys.ts";
-import { registerRelayClient } from "../ai/ai-relay-addr.ts";
+import { registerRelayClient, relayUsage } from "../ai/ai-relay-addr.ts";
 import { backendProgram } from "./backend-names.ts";
 import { codexNoPluginPrefetch } from "./codex-launch.ts";
 import { launchSwitches } from "./catalog.ts";
@@ -82,10 +82,12 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
   const isClaude = profile.transport === "claude-cli";
   const args = isClaude ? claudeArgs(profile, req) : codexArgs(profile, req);
   let touch = () => {};
+  const usage = relayUsage();
+  usage.begin();
   const relay = profile.keyRelay ? registerRelayClient(profile.id, (text) => {
     touch();
     emit({ type: "status", text });
-  }, req.relay) : undefined;
+  }, { ...req.relay, usage }) : undefined;
   const child = await (await import("../egress/egress-run.ts")).launchRun(profile, req, (sandbox, ownSandbox) => launch(profile.command, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox, env: { ...launchSwitches(profile).env, ...profile.env, ...keyEnv(profile, relay?.token), ...req.mcp?.env, ...req.env }, sandbox })).catch((error) => {
     relay?.close();
     throw error;
@@ -151,7 +153,7 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
         }
         else if (item.type === "result") {
           const tokens = cliTokens(item);
-          if (tokens) emit({ type: "tokens", ...tokens });
+          if (tokens) { usage.end(); emit({ type: "tokens", ...tokens }); }
           if (item.is_error) failure = String(item.result ?? "Agent 返回错误");
         }
       } else {
@@ -172,7 +174,7 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
         }
         else if (item.type === "turn.completed") {
           const tokens = cliTokens(item);
-          if (tokens) emit({ type: "tokens", ...tokens });
+          if (tokens) { usage.end(); emit({ type: "tokens", ...tokens }); }
         }
         else if (item.type === "error" || item.type === "turn.failed") failure = item.message ?? item.error?.message ?? "Agent 返回错误";
       }
@@ -202,6 +204,9 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
       else if (code !== 0 && !text) reject(sandboxStartError(accountOf(profile), stderr) ?? new Error(`Agent 退出码 ${code}\n${stderr.slice(-800)}`));
       else resolve();
     });
+  }).finally(() => {
+    const fallback = usage.end();
+    if (fallback) emit({ type: "tokens", ...fallback, source: "relay" });
   });
   return { text, reply: replyFromSegments(segments), stopReason: "end_turn", agent: profile.command, sessionId };
 }
