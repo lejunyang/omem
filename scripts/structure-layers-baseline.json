@@ -96,7 +96,6 @@
     "kernel:db>loops:situations": 1,
     "kernel:http>loops:coding": 1,
     "kernel:identity>adapters:backends/doubao": 1,
-    "kernel:identity>adapters:channels/lark": 1,
     "kernel:identity>context:search": 1,
     "kernel:identity>context:sources": 2,
     "kernel:identity>context:wiki": 1,

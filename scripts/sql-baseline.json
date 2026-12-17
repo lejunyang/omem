@@ -1351,7 +1351,7 @@
       }
     },
     "on conflict": {
-      "count": 248,
+      "count": 249,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 5,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
@@ -1431,7 +1431,7 @@
         "src/context/wiki/verify.ts": 2,
         "src/context/work/work-state-job.ts": 2,
         "src/core/spaces.ts": 2,
-        "src/core/users.ts": 3,
+        "src/core/users.ts": 4,
         "src/kernel/agent/accounts/machine-login.ts": 1,
         "src/kernel/agent/accounts/member.ts": 1,
         "src/kernel/agent/accounts/quota.ts": 2,
