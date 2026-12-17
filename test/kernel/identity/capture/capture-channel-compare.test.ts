@@ -155,15 +155,15 @@ it("重复订阅保留改前的单会话首条、批量末条选择", () => {
   expect(ownerCaptureSpaces(app, "lark", ["oc_duplicate"]).get("oc_duplicate")).toBe("project-sub");
 });
 
-it.skipIf(pgMode)("批量绑定只查询给定会话，并使用 chat_settings 主键索引", () => {
+it.skipIf(pgMode)("批量绑定只返回给定会话，并使用 chat_settings 主键范围索引", () => {
   const app = fixture();
   bindings(app);
   const route = captureRoutingOf("lark")!;
   expect(route.bindings!(app, [])).toEqual(new Map());
-  expect([...route.bindings!(app, ["oc_chat", "oc_watch"]).keys()]).toEqual(["oc_chat", "oc_watch"]);
+  expect([...route.bindings!(app, ["oc_watch", "oc_chat"]).keys()]).toEqual(["oc_watch", "oc_chat"]);
   const rows = all<{ detail: string }>(app.db, `explain query plan select channel, chat_id, settings from chat_settings
-    where channel in ('lark', 'lark-watch') and chat_id in (?, ?)`, "oc_chat", "oc_watch");
-  expect(rows.map(row => row.detail).join("\n")).toMatch(/SEARCH chat_settings USING INDEX .*channel=\? AND chat_id=\?/);
+    where channel in ('lark', 'lark-watch') and chat_id between ? and ?`, "oc_chat", "oc_watch");
+  expect(rows.map(row => row.detail).join("\n")).toMatch(/SEARCH chat_settings USING INDEX .*channel=\? AND chat_id>\? AND chat_id<\?/);
 });
 
 it("从订阅和立即采集入口到入库，保留绑定落点与材料 URI（假飞书 CLI）", async () => {
