@@ -7,7 +7,7 @@ import { HttpError, json, newId, now, truncate } from "../../../../core/util.ts"
 import { currentBot } from "../bot-context.ts";
 import type { SentPurpose } from "../cards/lark-feedback.ts";
 import { larkCardMarkdown } from "../cards/lark-markdown.ts";
-import { larkConfig } from "../module/config.ts";
+import { rawModuleSection } from "../../../../kernel/modules/config.ts";
 import type { Tone } from "../../../../kernel/asks/ui-blocks.ts";
 
 /**
@@ -50,11 +50,12 @@ export function larkClient(): LarkClient {
 export function larkBotOpenId() {
   return bots.get(currentBot())?.openId ?? null;
 }
-/** The owner's open_id in the current bot's app. */
-export function larkOwnerOpenId(app: App, bot = currentBot()) {
-  return bot === "main" ? larkConfig(app).ownerOpenId : larkConfig(app).bots.find((b) => b.id === bot)?.ownerOpenId;
+/** The owner's open_id in the current bot's app, also used by web approvals when the module is off. */
+export function larkOwnerOpenId(app: App, bot = currentBot()): string | undefined {
+  const section = rawModuleSection(app, "lark") as { ownerOpenId?: unknown; bots?: unknown } | undefined;
+  const config = bot === "main" ? section : Array.isArray(section?.bots) ? section.bots.find((entry) => entry?.id === bot) : undefined;
+  return typeof config?.ownerOpenId === "string" ? config.ownerOpenId : undefined;
 }
-
 /**
  * Messages omem's bots posted (recent ones). Another omem bot that receives one as an event leaves
  * it alone: a hand-off between bots goes through omem itself (lark-bots.ts), not through Feishu.
@@ -68,7 +69,6 @@ function remember(messageId: string | undefined) {
   posted.add(messageId);
   if (posted.size > 2000) posted.delete(posted.values().next().value!);
 }
-
 const check = (r: { code?: number; msg?: string; data?: any } | undefined, what: string) => {
   if (r && typeof r.code === "number" && r.code !== 0) throw new Error(`${what}失败（${r.code}）：${r.msg}`);
   return r?.data ?? r;
