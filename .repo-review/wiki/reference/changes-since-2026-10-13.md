@@ -21,6 +21,20 @@ updated: 2026-12-18
   - 不问飞书文档权限，成员读不到；
   - 审批人仍按本地人员记录认，不落到本人。
 
+## 2026-12-18　记忆、Wiki、口径、材料提到全库（重构 P13c）
+
+- 四种提议都多了“团队空间 → 全库”：`to: {level:"library"}`，宿主解析成 `members.librarySpace` 指的共享空间，没指定时 409。
+  - 不开“个人 → 全库”：个人的先提到团队空间。
+  - 采纳人是有 `settings.manage` 的人（`libraryDecision()`）；全库空间自己的管理者不算。
+  - 全库换了空间，旧的待决定提议采纳时 409。
+- 各种的限制：
+  - 记忆：源是团队空间里共享的或提议人自己的记忆。
+  - 口径：受限或按飞书权限读的不能提。
+  - 材料：`source` 写团队空间的条目，只有那个空间的管理者能提，原主人要给过 `reshare: "library"`（`checkReshare`）；全库条目仍归原主人。
+- 主助手带 `group:proposals`；限定空间的任务只能把它可写的空间里的内容提到全库（`submitProposal` 的 `inScope`）。
+- `GET /api/proposals/library` 告诉网页配没配全库；换全库空间时设置接口回答旧空间还剩几个读者，设置页提示，不收回。
+- 从 `src/kernel/proposals/library-target.ts` 和四种的 `proposals/` provider 读起，测试在 `test/kernel/proposals/library/`。
+
 ## 2026-12-18　档案改动提议发给“决定档案改动提议”的人（重构 P5b）
 
 - 新能力 `profiles.proposals.decide`，判断在 `src/context/profiles/proposals/deciders.ts`。

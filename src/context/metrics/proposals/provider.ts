@@ -1,29 +1,40 @@
 import { HttpError, newId, now, sha256 } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
+import { libraryLanding, promotionDecision } from "../../../kernel/proposals/library-target.ts";
 import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
-import type { ProposalKind } from "../../../kernel/proposals/types.ts";
+import type { Level, ProposalKind } from "../../../kernel/proposals/types.ts";
 import { getSource, sourceText } from "../../sources/store.ts";
 import { replaceWorkFile, undoWorkFile, workGuard, workUri } from "../../sources/work.ts";
 import { parseDefinition } from "../definitions.ts";
 import { checkedPromotion, metricPromotionChange, metricPromotionSchema, metricVersion,
-  promotionSource, promotionTarget, publishedExcerpt } from "./promotion.ts";
+  promotionSource, promotionTarget, publishedExcerpt, spaceSource } from "./promotion.ts";
 
 /** The service owns records and decisions; work writes finish before its asynchronous settlement. */
 export const metricPromotionProposalKind: ProposalKind = {
   id: "metric.promote", label: "口径晋升", store: "proposals", schema: metricPromotionSchema,
-  promotions: [{ from: "personal", to: "space" }],
+  promotions: [{ from: "personal", to: "space" }, { from: "space", to: "library" }], librarySpace: true,
   async create(app, input, caller) {
     const { source: ref, to, content } = metricPromotionSchema.parse(input);
-    const source = promotionSource(app, ref.slice(4), caller.userId);
-    if (!can(app, caller.userId, "sources.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+    let source, from: Level, targetSpaceId: string;
+    if (to.level === "library") {
+      // Space → library: lands in the configured library space (409 without one), adopted by settings managers.
+      source = spaceSource(app, ref.slice(4), caller.userId);
+      targetSpaceId = libraryLanding(app, source.spaceId);
+      from = { level: "space", spaceId: source.spaceId };
+    } else {
+      source = promotionSource(app, ref.slice(4), caller.userId);
+      if (!can(app, caller.userId, "sources.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+      targetSpaceId = to.spaceId;
+      from = { level: "personal", userId: caller.userId, spaceId: source.spaceId };
+    }
     const { excerpt, draft, ...submitted } = content;
     const body = { ...submitted, path: workUri(submitted.path).slice(5) };
-    const target = promotionTarget(app, to.spaceId, source, body);
+    const target = promotionTarget(app, targetSpaceId, source, body);
     const old = target ? getSource(app, target.id) : null;
     const published = publishedExcerpt(app, source, excerpt);
-    return { ref: { kind: this.id, id: newId("p") }, from: { level: "personal", userId: caller.userId, spaceId: source.spaceId }, to,
-      title: `将「${parseDefinition(body.path, body.text).object}」${target ? "合入" : "晋升到"}团队空间`,
-      change: { body, sourceId: source.id, sourceVersion: metricVersion(source), targetSpaceId: to.spaceId, excerpt,
+    return { ref: { kind: this.id, id: newId("p") }, from, to,
+      title: `将「${parseDefinition(body.path, body.text).object}」${target ? "合入" : "晋升到"}${to.level === "library" ? "全库" : "团队空间"}`,
+      change: { body, sourceId: source.id, sourceVersion: metricVersion(source), targetSpaceId, excerpt,
         target: old ? { ...workGuard(app, old.id), path: old.uri.slice(5), title: old.title, text: sourceText(app, old.id) } : null },
       origin: { type: caller.runId ? "agent" : "human", userId: caller.userId, runId: caller.runId },
       evidence: { refs: body.sourceRefs, published: [published] }, state: draft ? "draft" : "pending", nativeState: draft ? "draft" : "pending",
@@ -31,11 +42,11 @@ export const metricPromotionProposalKind: ProposalKind = {
   },
   list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: "metric.promote" }),
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: "metric.promote", id }),
-  decision: (_app, p) => p.to?.level === "space" ? { action: "space.manage", spaceId: p.to.spaceId } : null,
+  decision: (_app, p) => promotionDecision(p.to),
   async validate(app, p) { checkedPromotion(app, p); },
   async preview(_app, p) {
     const change = metricPromotionChange.parse(p.change);
-    return [{ label: "团队口径", before: change.target?.text ?? null, after: change.body.text }];
+    return [{ label: p.to?.level === "library" ? "全库口径" : "团队口径", before: change.target?.text ?? null, after: change.body.text }];
   },
   async adopt(app, p) {
     const { change } = checkedPromotion(app, p);

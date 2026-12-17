@@ -23,6 +23,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // The proposal service checks the caller's visibility and the saved decision recipients.
   "GET /api/proposal-kinds": "self",
   "GET /api/proposals": "self",
+  // Only whether the library is set and the shared space's name: no records, nothing in the space.
+  "GET /api/proposals/library": "self",
   "GET /api/proposals/:kind/:id": "self",
   "POST /api/proposals": "self",
   "POST /api/proposals/:kind/:id/decide": "self",

@@ -26,7 +26,8 @@ export type ProposalDetail = {
 };
 export type ProposalPage = { entries: Proposal[]; next: string | null };
 /** `GET /api/proposal-kinds`: the enabled kinds, their labels and the levels they promote between. */
-export type ProposalKindInfo = { id: string; label: string; promotions: { from: Level["level"]; to: Level["level"] }[]; actions: string[] };
+/** `librarySpace`: its 全库 is the shared space `members.librarySpace`, not the skills' own library. */
+export type ProposalKindInfo = { id: string; label: string; promotions: { from: Level["level"]; to: Level["level"] }[]; librarySpace: boolean; actions: string[] };
 type Get = <T>(path: string) => Promise<T>;
 
 /**
@@ -144,6 +145,16 @@ export function loadKinds(get: Get): Promise<ProposalKindInfo[]> {
   kinds ??= get<ProposalKindInfo[]>("/api/proposal-kinds").catch((e) => { kinds = null; throw e; });
   return kinds;
 }
+
+/**
+ * `GET /api/proposals/library`: whether the library (全库) is set for the kinds other than skills, and
+ * which shared space it is (`members.librarySpace`). Read each time a page needs it: the setting can change.
+ */
+export type LibraryInfo = { configured: false } | { configured: true; spaceId: string; name: string };
+export const loadLibrary = (get: Get): Promise<LibraryInfo> => get<LibraryInfo>("/api/proposals/library");
+/** Whether a kind takes records from this level to the shared library space (only team spaces do: 空间 → 全库). */
+export const promotesToLibrary = (kind: ProposalKindInfo | undefined, from: Level["level"]) =>
+  !!kind?.librarySpace && kind.promotions.some((x) => x.from === from && x.to === "library");
 export const kindLabel = (list: ProposalKindInfo[] | null | undefined, id: string) => list?.find((k) => k.id === id)?.label ?? id;
 
 /** The question a record's detail names: its review, or an original-table kind's own card (originView.askId). */

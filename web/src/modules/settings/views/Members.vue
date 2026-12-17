@@ -2,12 +2,14 @@
 import { computed, ref } from "vue";
 import { get } from "../../../api";
 import { loadSpaces, state, toast } from "../../../store";
+import { hasPerm } from "../../../lib/caps";
 import { useSettings } from "../lib/ctx";
 import AgentAccountsAdmin from "../../agent/components/AgentAccountsAdmin.vue";
 import MembersSettings from "../../members/components/MembersSettings.vue";
 import SetCard from "../components/SetCard.vue";
 import SetRow from "../components/SetRow.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
+import UiSelect from "../../../ui/UiSelect.vue";
 
 /** 设置 → 渠道与协作 → 成员: who can log in and how, everyone's roles and spaces, and the members' own AI accounts. */
 const { config, profiles, saveConfig } = useSettings();
@@ -40,6 +42,27 @@ async function saveSpaceWork(patch: { own?: boolean; ownerBelow?: number }, note
   const members = config.value.agents.members ?? { order: [], login: "meanwhile" };
   await saveConfig({ agents: { ...config.value.agents, members: { ...members, spaceWork: { ...spaceWork.value, ...patch } } } }, note);
 }
+/**
+ * 全库 for memories, Wiki, definitions and materials (`members.librarySpace`, src/kernel/proposals/library-target.ts):
+ * a shared space every active member reads. Only whoever manages the settings picks it; the space it was
+ * before keeps its readers, and the answer says how many (`formerLibrary`).
+ */
+const canPickLibrary = computed(() => hasPerm("settings.manage"));
+const librarySpaces = computed(() => [{ value: "", label: "不指定", hint: "记忆、Wiki、口径和材料不能提到全库" },
+  ...state.spaces.filter((s) => s.kind !== "personal" && s.kind !== "worktree").map((s) => ({ value: s.id, label: s.name, hint: s.id }))]);
+const savingLibrary = ref(false);
+async function saveLibrary(id: string) {
+  if (savingLibrary.value || (config.value?.members?.librarySpace ?? "") === id) return;
+  savingLibrary.value = true;
+  try {
+    const name = state.spaces.find((s) => s.id === id)?.name ?? id;
+    const saved = await saveConfig({ members: { librarySpace: id || null } }, id ? `全库改为「${name}」，全体成员都能读它` : "不再指定全库");
+    const former = (saved as { formerLibrary?: { name: string; readers: number } } | null)?.formerLibrary;
+    if (former?.readers) toast(`旧空间「${former.name}」还有 ${former.readers} 个读者，没有自动收回；要收回到那个空间的成员里去掉`, "info");
+  } finally {
+    savingLibrary.value = false;
+  }
+}
 function saveOwnerBelow(raw: string) {
   const n = Number(raw);
   const v = Number.isFinite(n) && raw.trim() !== "" ? Math.max(0, Math.min(100, Math.round(n))) : 70;
@@ -55,6 +78,13 @@ function saveOwnerBelow(raw: string) {
         <SetRow label="我可以查看成员的个人空间" hint="关掉后，你和你的助手只能看自己的个人空间和共享空间。全库回扫会暂停，没记录读取范围的旧运行也会隐藏。">
           <UiCheckbox :model-value="config.members.ownerSeesPersonal" :disabled="savingVisibility" switch
             aria-label="我可以查看成员的个人空间" @change="(v: boolean) => saveVisibility(v, refresh)" />
+        </SetRow>
+      </SetCard>
+      <SetCard v-if="config?.members" id="set-member-library" title="全库" :keys="['members.librarySpace']">
+        <template #help>指定一个共享空间作为记忆、Wiki、口径和材料的全库：全体成员都能读它，团队空间里的内容可以提到这里，由能管理设置的人决定。技能的全库另算。</template>
+        <SetRow label="全库对应的共享空间" :hint="canPickLibrary ? '换成别的空间时，旧空间的读者不会自动收回' : '只有能管理设置的人可以改'">
+          <UiSelect :model-value="config.members.librarySpace ?? ''" size="sm" width="220px" :options="librarySpaces" :disabled="!canPickLibrary || savingLibrary"
+            aria-label="全库对应的共享空间" @update:model-value="(v: string) => saveLibrary(v)" />
         </SetRow>
       </SetCard>
       <AgentAccountsAdmin :names="names" @policies="(v) => config && (config.agents.accounts = v)" @mode="saveIsolation" />

@@ -54,12 +54,17 @@ export function registerProposalTools() {
       const kind = findProposalKind(id);
       if (!kind?.schema || !kind.create || !kind.promotions?.length || kind.store !== "proposals")
         throw new HttpError(400, "该种类没有登记通用晋升，请查看 omem_help(proposals)");
+      const writable = ctx.writable ?? ctx.spaces;
       if (input.to.level === "space") {
         space(ctx, input.to.spaceId);
-        const writable = ctx.writable ?? ctx.spaces;
         if (writable && !writable.includes(input.to.spaceId)) throw new HttpError(403, "本次任务不能向这个空间提出晋升");
-      } else if (ctx.spaces !== null) throw new HttpError(403, "全库晋升需要不限空间的任务");
-      return JSON.stringify(await submitProposal(ctx.app, { userId: ctx.userId, runId: ctx.runId }, { kind: id, input }));
+      }
+      // To the library only from a team space, and in a limited run only from one of the spaces it works in:
+      // the library space itself is written by whoever adopts the proposal, never by the run.
+      const inScope = input.to.level === "library" && writable ? (created: Proposal) => {
+        if (created.from.level !== "space" || !writable.includes(created.from.spaceId)) throw new HttpError(403, "本次任务不能把这个空间的内容提到全库");
+      } : undefined;
+      return JSON.stringify(await submitProposal(ctx.app, { userId: ctx.userId, runId: ctx.runId }, { kind: id, input }, { inScope }));
     } });
 }
 
