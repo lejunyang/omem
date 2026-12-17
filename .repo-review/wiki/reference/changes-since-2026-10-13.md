@@ -62,6 +62,17 @@ updated: 2026-12-18
   - 启动时两件一次性处理跳过。
 - 从 `src/kernel/agent/run/context-inputs.ts` 的 `roleSkillTexts` 和 `src/kernel/agent/prompt/injection.ts` 的 `agents.skills` 读起；测试在 `test/context/skills/module-skills-off.test.ts`。
 
+## 2026-12-18　事项做成可关模块（重构 N10a）
+
+- 新模块 `items`，从 `src/context/items/module.ts` 读起。
+- 关着时：
+  - 提醒、早上的卡片、到期、汇总、外部同步都停，数据不动；
+  - 8 个事项专用工具和 15 条事项接口没有；
+  - `omem items`、`omem todo` 报模块已关闭。
+- 留在核心：`list_items`、`read_item`、`upsert_item`、需求、外部回写、事项更新提议。
+- 模块关着时，服务只拦模块自己登记的接口。清单设了 `routes.sharedPrefix` 的模块（目前只有事项）不再整段拦 `/api/<id>/`，核心接口照常。
+- 运行中关掉任何模块，它登记在前缀外的接口也一起关。
+
 ## 2026-12-18　续轮时换 AI 不再被漏掉
 
 - 按修改项推进的交办，`continue_code_run` 带 `execution` 或 `review_execution` 时，新 AI 都会记进交办，之后各轮都用它。

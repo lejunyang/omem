@@ -23,6 +23,7 @@
 | P14b-2 | 页面、记忆、事项和共享线的引用认条目 id：写的人要能经条目读到，条目被收回和原件被删分开提示 | `src/context/sources/shared/cites.ts`、`src/context/wiki/checks.ts` |
 | P5b | 档案改动提议（提示词、设置）和到期提醒发给新能力“决定档案改动提议”的持有者：能写进自定义角色，`agents.manage` 隐含它；持有人只看这一条的差异，档案其他正文不放宽；技能整篇的改动仍归 `agents.manage` | `src/context/profiles/proposals/deciders.ts`、`list.ts`、`provider.ts`、`apply.ts`、`src/loops/improve/proposals/expiry.ts` |
 | P14b-3 | 事项材料也认条目 id，保留原件关联；挂共享线与引用同权，撤销和原件删除分开提示 | `src/context/items/work/materials.ts`、`src/context/items/members/shared-lines.ts` |
+| P13c | 记忆、Wiki、口径、材料从团队空间提到全库：只开“团队空间 → 全库”，落在 `members.librarySpace` 指的共享空间，采纳人是能管理设置的人；材料要原主人给过 `reshare: "library"`；主助手的工具加 `group:proposals`；设置页换全库空间时提示旧空间还剩几个读者 | `src/kernel/proposals/library-target.ts`、四种的 `promotion.ts` / `provider.ts`、`src/kernel/proposals/tools.ts` |
 
 - **现在有六种提议的适配**：技能分享、档案改动、Mock 改动、设计规范、事项更新、沉淀提名。前四种里 Mock 和设计规范已经登记；其余四种只导出，等组装那一件（P3b）统一接上。
 - **和设计不同的地方**：
@@ -32,7 +33,7 @@
 - **P13b 留给本人看的一点**：全库从空间 A 换成 B 后，成员在 A 的读者身份不自动收回（它们是普通的空间成员，空间管理者可以去掉）。
 - **没接好的**：网页搜索结果按材料 id 链接，点条目命中打不开（P15）；`read_source` 带 `as_cited` 读条目引用时仍按原件空间判断（跟引用锚点一起改）。
 - **P15 网页（已合）**：进化页的“提议”页签（待决定、我提出的、已处理，按种类筛）、统一详情抽屉、旧地址桥接和工作页去重。“提到全库”按钮和成员看档案提议详情等 P13c、P5b。列表接口还不带可做的操作，从提问查不到对应的提议，记忆也连不回晋升它的提议。
-- **还没做**：P13c 四种接全库；P16 端到端验收。
+- **还没做**：P16 端到端验收。
 
 ## 2. 第 5 期：渠道
 
@@ -103,6 +104,7 @@
 | N8a | 技能（`skills`）做成可关模块的第一段：技能目录、个人技能、分组整理、收取 Agent 自带的技能、晋升提示进清单；个人技能经扩展点 `personalSkillLines` 注入。接管设置、还原、分享收回和旧分享卡留核心 | `src/context/skills/module.ts` 和 `module/` |
 | N8b | 技能第二段：关着时核心里的直接调用停下（播种、技能提议的采纳、复盘改技能、`/skills` 和 `/approve skill`、账号目录的入口和分组刷新、网页旁的技能、本人沙箱的技能目录、启动时的两件一次性处理），在被调函数入口判断，再开时补做；`prepare.ts` 关着时不再授出两个读技能工具。角色或档案自己 `skills` 里点名的技能，关着时经 `agents` 种类的新注入 `agents.skills` 把全文写进环境说明（本人 12-18 定的只读通路） | `src/kernel/agent/run/context-inputs.ts`、`src/kernel/agent/prompt/{context,injection}.ts` |
 | N11 | 工作近况（`work`，依赖 `wiki`）做成可关模块：角色、运行种类、每晚定时进清单；派活看板、工作会话和设备进展留核心；关着时对话不带近况，已有近况页照常可读（按子类过滤交 B0） | `src/context/work/module.ts` 和 `module/` |
+| N10a | 事项（`items`）做成可关模块的第一段：清单接管两种运行、两个定时、两种提问和 5 个消费者，8 个事项专用工具、15 条事项页和同步的接口随模块开关；`list_items`、`read_item`、`upsert_item`、需求、外部回写、事项更新提议留核心。关着时只关模块自己的接口，`/api/items/:id/` 下流程、课题、进度、`parent`、`writeback`、`objects`、拆需求这些核心接口照常（清单新加 `routes.sharedPrefix`） | `src/context/items/module.ts`、`module/`、`src/kernel/modules/host.ts` |
 
 - **18 个种类**：材料、聊天、页面、口径、人物、记忆、指标、检索；事项、工作线、工作近况、待决、流程、需求；技能、Agent 档案、案例、仓库经验。材料、检索、待决不可关。
 - **和设计不同的地方**：
@@ -117,7 +119,7 @@
   - 评测关着时设置页“自检与复盘”和评测集页会报错（网页，等 U0）。
 - **N8a 关掉技能后的降级**：`researcher`、`distiller`、三个 Wiki 角色和界面设计的三个档案在说明里点名要读某个做法技能。N8b 按本人 12-18 的决定留了只读通路：“点名”只看角色或档案自己的 `skills` 字段（内置角色按本人调整后的），关着时把其中在用的技能全文写进环境说明；正文里提到、没写进 `skills` 的不算（`wiki-planner` 提到 wiki-writing）。
 - **N8b 关着仍保留的直接调用**：撤回助手改动时写回技能文件（本人收回自己的改动）、`PUT /api/profiles/:name/skills`（改的是档案的声明，只读通路靠它）、`/api/library-files/skill/:name`（源码编辑器，关着时本人仍要能改角色点名的技能）、分享审批。没动、留给 R2 的：插件随带技能的播种、流程阶段和浏览器回放按名字读技能、档案统计、做梦和沉淀里的技能读取。
-- **还没做**：N10 事项（第一段等本人定两问）、B0、R2；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
+- **还没做**：N10b 线（工具、`/api/work*`、线的卡片和检查）、N10c 需求、B0、R2；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
 
 ## 4. 合并时固定跑的检查
 
