@@ -3,13 +3,13 @@ import { MEMBER_ACCOUNT_USES, allProfiles, type AgentProfile } from "../../../co
 import { ACCOUNT_USE_LABEL } from "../../identity/member-assist.ts";
 import { findThread, type ThreadMessage } from "../session/threads.ts";
 import { backendAvailable } from "../backends/availability.ts";
-import { MY_AI_ACCOUNTS, accountEntryFor, accountPolicy, claimAiLoginReminder, loginReminderOn, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type AccountEntry, type AccountPlan, type MemberAccountUse } from "./accounts.ts";
+import { MY_AI_ACCOUNTS, accountEntryFor, accountPolicy, claimAiLoginReminder, loginReminderOn, isAiMember, loggedIn, memberAccountPlan, selectedMemberAccount, startLogin, type AccountEntry, type AccountLoginReply, type AccountPlan, type MemberAccountUse } from "./accounts.ts";
 import { aiLoginWait, backendLoginReady, waitForBackendLogin } from "../credentials/credential-wait.ts";
 import { ResumeAfterAiLogin, addRunEvent, setRunOutput, someoneWaitsOn } from "../run/runs.ts";
 import { canStartLogin, startCredentialLogin } from "../credentials/credentials.ts";
 import { credentialKindsForBackend } from "../credentials/credential-registry.ts";
 import { loginMethodsFor } from "./agent-logins.ts";
-import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../../../adapters/channels/lark/identity/lark-ai-login.ts";
+import { aiLoginChannel, type AiLoginWhere } from "./channel-points.ts";
 import { disabledReason, downReason, excluded, excludedReason, hasRoom, limitOf, sourceOf } from "../backends/capacity.ts";
 import { notify } from "../../asks/notify.ts";
 import { homeOf } from "../host/home.ts";
@@ -110,13 +110,27 @@ export function memberOrderCandidates(app: App, userId: string, order: MemberRun
   return [...ready, ...reserve];
 }
 
-function beginBackendLogin(app: App, userId: string, entry: AccountEntry, where: Parameters<typeof sendAiLoginCard>[1]) {
-  const { chatId, recipient } = loginDestination(app, where);
+/**
+ * A note where the login card would go; false without a channel that reaches the member. With the channel's
+ * module off there is none: no card and no note, the member is sent to the account page (askOnAccountPage, remind).
+ */
+async function sendAiLoginStatus(app: App, where: AiLoginWhere, text: string) {
+  const channel = aiLoginChannel();
+  return channel ? channel.status(app, where, text) : false;
+}
+async function sendAiLoginCard(app: App, where: AiLoginWhere, name: string, text: string, reply: AccountLoginReply, meanwhile = false) {
+  const channel = aiLoginChannel();
+  if (!channel) throw new Error("没有能把授权卡片发给成员的渠道");
+  await channel.card(app, where, name, text, reply, meanwhile);
+}
+
+function beginBackendLogin(app: App, userId: string, entry: AccountEntry, where: AiLoginWhere) {
+  const reachable = !!aiLoginChannel()?.reachable(app, where);
   const credential = credentialKindsForBackend(entry.id).find(m => canStartLogin(app, userId, m));
   const plugin = loginMethodsFor(entry.id)[0];
   const native = entry.account.login;
   return {
-    canSendCard: !!((chatId || recipient) && (credential || plugin || (native && !native.input))),
+    canSendCard: !!(reachable && (credential || plugin || (native && !native.input))),
     timeout: credential || plugin ? 660_000 : native?.timeoutMs ?? 600_000,
     start: () => credential ? startCredentialLogin(app, userId, credential.kind, undefined, false)
       : startLogin(app, userId, entry.id, plugin?.key ?? "native", false),
@@ -125,7 +139,7 @@ function beginBackendLogin(app: App, userId: string, entry: AccountEntry, where:
 
 /** No run is registered as waiting: authorization only affects later turns. False: nothing was sent now. */
 function inviteMeanwhile(app: App, userId: string, entry: AccountEntry,
-  where: Parameters<typeof sendAiLoginCard>[1], runId: string | null) {
+  where: AiLoginWhere, runId: string | null) {
   if (!loginReminderOn(app, entry.id) || !someoneWaitsOn(app, runId) || !claimAiLoginReminder(app, userId, entry.id)) return false;
   const remind = () => notify(app, { userId, title: "请登录 " + entry.name,
     body: "请在 " + MY_AI_ACCOUNTS + " 登录 " + entry.name + "。这次先尝试其他可用 AI，授权完成后下次就能用你自己的账号。",
