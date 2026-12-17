@@ -23,7 +23,8 @@ import { bound } from "../../context/items/module/bound.ts";
  * Routes about items that stay in the core: confirming a write-back to an external item (providers.ts, as its
  * card item-provider-write does), requirement trees and splitting them from an item (N10c), and the platform
  * objects on an item (flows). The item page itself is the items module's (registerItemPageRoutes below).
- * Paths under /api/items/ still answer 404 while that module is off (server.ts, like every module prefix).
+ * They keep answering while that module is off: it shares the /api/items/ prefix (`routes.sharedPrefix`), so
+ * only its own routes close.
  */
 export function registerItemRoutes(server: FastifyInstance, app: App) {
   server.post("/api/items/:id/writeback", async (req) => {

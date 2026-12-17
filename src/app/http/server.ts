@@ -1,4 +1,4 @@
-import { disabledModuleIds, enabledModules } from "../../kernel/modules/host.ts";
+import { closedModuleRoute, enabledModules } from "../../kernel/modules/host.ts";
 import { modulePublicRoutes, routeKey } from "../../kernel/identity/routes.ts";
 import { stopNetworkPolicies } from "../../kernel/agent/egress/network-policy.ts";
 import { existsSync } from "node:fs";
@@ -175,7 +175,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.addHook("onRequest", async (req, reply) => {
     const route = req.routeOptions.url;
     const path = req.url.split("?")[0];
-    if (disabledModuleIds().some(id => path.startsWith(`/api/${id}/`))) throw new HttpError(404, "模块已关闭");
+    // A module that is off: its own routes, and its prefix unless core routes share it (kernel/modules/host.ts).
+    if (closedModuleRoute(req.method, route, path)) throw new HttpError(404, "模块已关闭");
     mark(`${req.method} ${route ?? req.url.split("?")[0]}`);
     if (route === RUN_GIT_ROUTE) return; // Run credentials only, including Basic; never a login session.
     if (route?.startsWith("/api/hooks/")) return;

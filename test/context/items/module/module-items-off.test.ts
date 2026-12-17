@@ -57,6 +57,32 @@ const moved = {
   "POST /api/items-expiry/sweep": { g: "agents.manage" },
 };
 const ownConsumers = ["item-settle", "item-deadline-check", "items.sweep", "items.digest", "items.provider-sync"];
+type Request = { method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; url: string; payload?: object };
+/** The module's own fifteen routes, filled in. */
+const ownRequests = (id: string): Request[] => Object.keys(moved).map(key => {
+  const [method, path] = key.split(" ") as [Request["method"], string];
+  return { method, url: path.replace(":id", id).replace(":mid", "m1"), ...(method === "GET" ? {} : { payload: {} }) };
+});
+/**
+ * Core routes that share the /api/items/:id/ prefix (flows, run progress, platform objects, parent, write-back,
+ * splitting requirements): they answer the same with the module on or off. None of these requests writes.
+ */
+const coreRequests = (id: string): Request[] => [
+  { method: "GET", url: `/api/items/${id}/flow` },
+  { method: "GET", url: `/api/items/${id}/progress` },
+  { method: "GET", url: `/api/items/${id}/objects` },
+  { method: "PUT", url: `/api/items/${id}/parent`, payload: { parent: "i_missing" } },
+  { method: "POST", url: `/api/items/${id}/writeback`, payload: { writeId: "w_missing", confirm: false } },
+  { method: "POST", url: `/api/items/${id}/split-requirements`, payload: { space: "missing" } },
+];
+const answers = async (http: Awaited<ReturnType<typeof startServer>>, requests: Request[]) => {
+  const out: { request: string; status: number; body: unknown }[] = [];
+  for (const r of requests) {
+    const res = await http.inject(r);
+    out.push({ request: `${r.method} ${r.url}`, status: res.statusCode, body: res.json() });
+  }
+  return out;
+};
 const serve = (app: App) => startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
 const tool = (app: App): ToolContext => ({ app, userId: "owner", runId: null, actor: "agent", spaceId: "personal", spaces: null, tools: null });
 /** UTC without quiet hours, so the deadline check, the reminders and 今天 do not depend on the machine's clock. */
@@ -119,6 +145,14 @@ it("全开：清单接管的工具、运行种类、定时、接口规则、消�
     expect((await http.inject(`/api/items/${item.id}`)).statusCode).toBe(200);
     expect((await http.inject("/api/items-expiry")).statusCode).toBe(200);
     expect((await http.inject("/api/item-sync")).statusCode).toBe(200);
+    // Switched off with this server already up: its own registered routes close, the core's under its prefix stay.
+    const core = await answers(http, coreRequests(item.id));
+    syncModules(closed);
+    for (const r of ownRequests(item.id)) {
+      const res = await http.inject(r);
+      expect([res.statusCode, res.json().error], `${r.method} ${r.url}`).toEqual([404, "模块已关闭"]);
+    }
+    expect(await answers(http, coreRequests(item.id))).toEqual(core);
   } finally { await http.close(); app.db.close(); }
 }, 90_000);
 
@@ -144,6 +178,9 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
   await syncTarget(app, "owner", target.id);
   const linked = one<{ item_id: string }>(app.db, "select item_id from external_item_links")!.item_id;
   pull.mockClear();
+  const onHttp = await serve(app);
+  const coreOn = await answers(onHttp, coreRequests(stale.id)).finally(() => onHttp.close());
+  expect(coreOn.filter(a => a.request.startsWith("GET ")).map(a => a.status)).toEqual([200, 200, 200]);
   const before = snapshot(app);
   app.db.close();
 
@@ -188,11 +225,13 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
     for (const handler of ["today", "item-deadline-check"]) expect(disabledAskModule(handler), handler).toBe("items");
     expect(disabledAskModule("item-provider-write")).toBeUndefined();
 
-    // Routes: the item page is gone, the pending list and the requirements stay.
+    // Routes: the module's own fifteen are 404; the core's under /api/items/:id/ answer as with it on;
+    // the pending list and the requirements stay.
     for (const key of Object.keys(moved)) expect(ROUTE_RULES[key], key).toBeUndefined();
-    for (const url of ["/api/items?space=personal", `/api/items/${stale.id}`, `/api/items/${stale.id}/chain`, "/api/items-expiry", "/api/item-sync"])
-      expect((await http.inject(url)).statusCode, url).toBe(404);
-    expect((await http.inject({ method: "PATCH", url: `/api/items/${stale.id}`, payload: { title: "改名" } })).statusCode).toBe(404);
+    for (const r of ownRequests(stale.id)) expect((await http.inject(r)).statusCode, `${r.method} ${r.url}`).toBe(404);
+    const coreOff = await answers(http, coreRequests(stale.id));
+    expect(coreOff).toEqual(coreOn);
+    for (const a of coreOff) expect((a.body as { error?: string }).error, a.request).not.toBe("模块已关闭");
     expect((await http.inject("/api/pending")).statusCode).toBe(200);
     expect((await http.inject("/api/requirements?space=personal")).statusCode).toBe(200);
 
