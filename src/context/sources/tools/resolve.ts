@@ -18,6 +18,8 @@ import { getEntry } from "../shared/entries.ts";
 import { readEntry, resolveEntry, type EntryView } from "../shared/access.ts";
 import { ENTRY_REVOKED, ORIGINAL_GONE } from "../shared/cites.ts";
 import { getSource } from "../store.ts";
+import { requireContextOpen, requireOpenClass } from "../../../kernel/modules/context-classes.ts";
+import type { App } from "../../../core/app.ts";
 
 export function renderMessageSource(ctx: ToolContext, id: string): string {
   const m = one<{ id: string; conversation_id: string; role: string; text: string; created_at: string; meta: string; space_id: string }>(ctx.app.db,
@@ -40,6 +42,7 @@ export function renderMemorySource(ctx: ToolContext, id: string): string {
 
 /** read_source `as_cited`: the passage a material cited, as it was then (sources/cite-anchors.ts), even when the source is gone. */
 export async function asCitedText(ctx: ToolContext, holder: string, source: string, from?: number, to?: number) {
+  requireOpenHolder(ctx.app, holder.trim());
   const rows = anchorsOf(ctx.app, holder.trim(), source, from, to);
   if (!rows.length) throw new HttpError(404, `${holder} 引用 ${source}${from ? ` 第 ${from}${to && to !== from ? `-${to}` : ""} 行` : ""} 的地方没有记录（聊天类材料和不带行号的引用不记；早于引用锚的材料也没有）`);
   const readable = scopeFor(ctx.app, ctx.userId, ctx.spaces);
@@ -49,6 +52,7 @@ export async function asCitedText(ctx: ToolContext, holder: string, source: stri
     const sp = live?.space_id ?? r.space_id;
     if (!sp || !canRead(ctx, sp) || (readable && !readable.includes(sp))) throw new HttpError(404, `材料不存在：${source}`);
     if (live) await requireReadable(ctx.app, ctx.userId, r.source_id);
+    requireOpenSource(ctx.app, r.source_id);
     const passage = citedPassage(ctx.app, r);
     const state = r.state === "same" ? "没变" : r.state === "moved" ? `这一段挪到了第 ${r.cur_start}-${r.cur_end} 行` : r.state === "changed" ? "材料已改，现在找不到这一段" : "材料已删";
     const from_ = r.version ? `来自 ${r.version}` : passage !== null ? "存下的原文" : "";
@@ -102,7 +106,40 @@ export function checkEvidencePaths(ctx: ToolContext, refs: string[]) {
   if (ctx.via === "cloud-http" && refs.some(evidencePath)) throw new HttpError(400, cloudPathHint);
 }
 
+/**
+ * A source a shared tool reads or writes by id or path, refused when it belongs to a closed subclass (a data
+ * definition, a case, a chat… src/kernel/modules/context-classes.ts), and a memory when memories are off:
+ * naming it explicitly does not get round the closing.
+ */
 export async function resolveSource(ctx: ToolContext, ref: string, spaceId?: string | null) {
+  const id = await findSource(ctx, ref, spaceId);
+  if (id.startsWith("__mem__:")) requireContextOpen("memory", `读记忆 ${id.replace(/^__mem__:/, "mem:")}`);
+  else if (!id.startsWith("__")) requireOpenSource(ctx.app, id);
+  return id;
+}
+
+/** Refused when the source belongs to a closed subclass; one that is not there is left to the caller. */
+export function requireOpenSource(app: App, id: string) {
+  const s = one<{ kind: string; uri: string }>(app.db, "select kind, uri from sources where id = ?", id);
+  if (s) requireOpenClass("sources", s, `经共用工具读写这份材料（src:${id}）`);
+}
+
+/** read_source as_cited: the citing record (a memory, a page, an item's timeline entry) of a closed kind is not read through either. */
+function requireOpenHolder(app: App, holder: string) {
+  const i = holder.indexOf(":"), kind = holder.slice(0, i), id = holder.slice(i + 1);
+  const what = `按 ${holder} 的引用读`;
+  if (kind === "mem") requireContextOpen("memory", what);
+  else if (kind === "page") {
+    requireContextOpen("pages", what);
+    const page = one<{ kind: string; slug: string }>(app.db, "select kind, slug from pages where id = ?", id);
+    if (page) requireOpenClass("pages", page, what);
+  } else if (kind === "item-event") {
+    const item = one<{ kind: string }>(app.db, "select i.kind from item_events e join items i on i.id = e.item_id where e.sync_key = ?", id);
+    if (item) requireOpenClass("items", item, what);
+  }
+}
+
+async function findSource(ctx: ToolContext, ref: string, spaceId?: string | null) {
   const clean = ref.replace(/^src:/, "").replace(/#.*$/, "");
   const scope = ctx.spaces;
   // Conversation messages and memories are first-class sources for the agent (refs msg:/mem:).
@@ -171,6 +208,7 @@ export function resolveEntryRef(ctx: ToolContext, ref: string): EntryView | null
  * a citation of it uses (shared/cites.ts).
  */
 export async function renderEntrySource(ctx: ToolContext, entry: EntryView, from: number, to: number): Promise<string> {
+  if (entry.state === "active") requireOpenSource(ctx.app, entry.originalId);
   const r = entry.state === "active" ? await readEntry(ctx.app, ctx.userId, entry.id, { from, to }) : null;
   if (r?.state !== "active") return `分享条目 ${entry.id}：${(r?.state ?? entry.state) === "revoked" ? ENTRY_REVOKED : ORIGINAL_GONE}，内容不可用。`;
   noteRead(ctx, { sourceId: entry.id, from: r.lineStart, to: r.lineEnd });
