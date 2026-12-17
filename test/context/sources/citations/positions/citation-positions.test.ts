@@ -11,7 +11,7 @@ import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { asLarkUser } from "../../../../../src/adapters/channels/lark/auth/lark-user.ts";
 import * as cli from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 import { upsertSource } from "../../../../../src/context/sources/store.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testHome } from "../../../../helpers.ts";
 
 // Missing chat positions of cited Feishu messages (kernel/channels/citations.ts prefetchLarkPositions),
 // read through the Feishu module's `citationReaders`. The expected arguments, identities and writes are
@@ -30,8 +30,7 @@ afterEach(async () => {
   await setImmediate();
 });
 
-function fixture() {
-  const app = testApp();
+function fixture(app = testApp()) {
   apps.push(app);
   // A member's lark-cli call needs the app id with their token (auth/lark-user.ts).
   app.config.lark.appId = "cli_test";
@@ -164,6 +163,21 @@ describe("引用位置经 citationReaders 补读", () => {
     syncModules({ modules: { disabled: [] } });
     expect(await resolveCitations(app, md, {})).toBe(linked);
     expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["采集模式为 off", "off", []],
+    ["飞书模块关闭且采集模式为 all", "all", ["lark"]],
+  ] as const)("%s 时不向飞书补读引用位置", async (_label, mode, disabled) => {
+    const { app, calls, md, unknown, written } = fixture(testApp(testHome({
+      modules: { disabled },
+      lark: { capture: { mode } },
+    })));
+    const request = vi.spyOn(cli, "larkCli");
+    expect(await resolveCitations(app, md)).toBe(unknown);
+    expect(request).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+    expect(written()).toEqual({ line: null, message: null });
   });
 
   it("citationReaders 只由飞书登记，关掉后为空，开回来是同一个处理者", async () => {

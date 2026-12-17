@@ -182,7 +182,7 @@ export async function prefetchLarkPositions(app: App, mds: string[], runId?: str
   const handler = citationReaderOf("lark");
   if (!handler) return;
   const reader = handler.reader() ?? "owner";
-  if (app.config.lark.capture.mode === "off" || Date.now() - (failedAt.get(app)?.get(reader) ?? 0) < 10 * 60_000) return;
+  if (Date.now() - (failedAt.get(app)?.get(reader) ?? 0) < 10 * 60_000) return;
   const ids = new Set<string>();
   const allowed = citationFilter(app, runId);
   // Cited omem messages by their Feishu id: the bot's own chats have no lark_messages row to hold the position.
