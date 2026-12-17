@@ -232,6 +232,13 @@ export type CredentialDef = {
   logout?(ctx: CredentialContext): Promise<void>;
   /** After a login or a refresh: write the credential where this person's tools look for it. */
   provide?(ctx: CredentialContext): Promise<void>;
+  /** A member's Go module downloads. Only the host sends Authorization to this fixed HTTPS origin. */
+  memberGoProxy?: {
+    origin: string;
+    noProxy: string;
+    noSumDB: string;
+    authorization(ctx: CredentialContext): Promise<string>;
+  };
   provides: { backends?: string[]; commands?: CredentialCommand[] };
   /** Query access for req.user (the subject), using ctx only to authenticate the query.
    * For command lending, req.user is the requester if only a login is missing, or the consenting

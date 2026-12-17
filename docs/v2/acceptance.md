@@ -811,6 +811,8 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 
 20a. 在本人沙箱里从本机路径取提交：`git fetch -q /tmp/<目录>/library HEAD:refs/x`、`git clone -q /tmp/<目录> work` 直接在沙箱里完成，运行事件里没有“沙箱命令执行结束：git”，审计里没有对应的 `command.execute`；`git fetch origin`、`git clone https://…` 仍经执行器。
 
+20b. 启用提供 Go 模块代理的测试插件，分别从两名成员的沙箱读取同一模块。上游各收到对应成员的认证，访客没有代理入口。撤销运行、停用登录或拒绝出网后，代理不再下载。检查 Git 执行器能在本轮模块缓存里工作，另一成员看不到该目录。清理超量临时目录时，含只读模块的目录也能删掉。
+
 21. `includeKinds` 只放 `review`、完全访问为 `sandboxed` 时发起一次交办：编码轮记“本轮未列入本人沙箱的运行类型：code”，评审项和评审负责人记“在 omem 沙箱里”和后端的完全访问模式；评审在编码工作区跑 vitest 不再申请跳出沙箱。HOME 没有写时复制层时，评审在沙箱里跑 vitest 能写链到主检出的 `node_modules/.vite-temp` 和工作树里被忽略的 `dist/`，写被跟踪的源码报只读。评审经 ACP 申请写 `node_modules/.vite-temp` 下的文件放行，改被跟踪的源码拒绝。模拟 Agent 停在一个没结束的命令里超过空闲时限：报错写出命令，换后端接着做，但这个后端不记“刚出故障”。
 22. 自带沙箱的后端（2026-12-10）：TraeX 在本人沙箱里跑一轮，让它用 Python 往 `$OMEM_RUN_DIR` 写一张图：写成功，没有 `Read-only file system`；进程参数里有 `default_permissions="omem"` 和列出草稿目录的 `permissions.omem.filesystem`，没有 `~/.trae`。让它往 HOME 下别的目录写仍失败。成员用借来的本人登录、恢复上一轮的会话时同样能写本轮的草稿目录。
 

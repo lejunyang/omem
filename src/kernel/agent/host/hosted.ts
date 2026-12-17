@@ -391,7 +391,9 @@ export async function claimHost(app: App, slot: { runId: string; slot: string },
   }
   const { aliasToolToken, toolContextForToken } = await import("../../../agents/tools.ts");
   // The token the agent holds acts as this turn's (tools, spaces, run), revoked with it.
-  if (hello.token && token && pick.token_hash === sha(hello.token)) aliasToolToken(hello.token, token);
+  if (hello.token && token && pick.token_hash === sha(hello.token) && aliasToolToken(hello.token, token)) {
+    (await import("../credentials/go-proxy.ts")).bindGoProxy(app, hello.token);
+  }
   // The agent's sandbox keeps the /tmp it started with; the protected commands omem runs for it use the same one.
   // The folder this turn acquired is one kept across turns (sandbox-tmp.ts), released and pruned there.
   if (pick.private_tmp && token) {

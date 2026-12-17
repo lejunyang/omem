@@ -298,7 +298,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
   const reg = await importServer(p.dir, manifest, p.source);
   if (reg) await reg(api);
   if (manifest.permissions.credential) {
-    const declarations = credentials.map(({ id, provides }) => ({ id, provides })).sort((a, b) => a.id.localeCompare(b.id));
+    const declarations = credentials.map(({ id, provides, memberGoProxy }) => ({ id, provides, memberGoProxy })).sort((a, b) => a.id.localeCompare(b.id));
     if (p.source === "data" && !acceptCredentialDeclarations(app, manifest.id, declarations)) {
       unloadCode(p);
       p.trust = "changed";
