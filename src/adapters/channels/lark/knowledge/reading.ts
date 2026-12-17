@@ -6,6 +6,7 @@ import { cliUser } from "../identity/lark-auth.ts";
 import { knowledgeOrigin } from "../bot/lark-host.ts";
 import { CRAWL_HALT, continueCrawl, crawlBusy, crawlLoop, crawlPage, forgetCrawl, getCrawl, startSpaceCrawl, type WikiCrawl } from "../docs/lark-wiki.ts";
 import { type Priority, type Row, type KnowledgeBase, toKb, WEIGHT, RANK, REWALK_MS, ROW, getKb } from "./bases.ts";
+import { larkConfig } from "../module/config.ts";
 
 /** The crawl the nightly reading continues: the open one, a new one when there is none, or again a week after the last finished. */
 export async function ensureCrawl(app: App, kb: KnowledgeBase) {
@@ -80,7 +81,7 @@ export const readable = (app: App) =>
 /** One knowledge base's share of today's budget (a manual “read now”). */
 export function shareOf(app: App, kb: KnowledgeBase) {
   const active = readable(app).filter((k) => !k.paused || k.id === kb.id);
-  return Math.max(1, splitBudget(active, app.config.lark.knowledge?.dailyDocs ?? 30).get(kb.id) ?? 1);
+  return Math.max(1, splitBudget(active, larkConfig(app).knowledge?.dailyDocs ?? 30).get(kb.id) ?? 1);
 }
 
 export type KbReadResult = { kb: string; name: string; space: string; share: number; read: number; known: number; skipped: number; failed: number; done?: boolean; skippedBecause?: string; error?: string };
@@ -144,7 +145,7 @@ export async function readKnowledgeDaily(app: App, opts: { limit?: number; kb?: 
 }
 
 async function readDaily(app: App, opts: { limit?: number; kb?: string; scheduled?: boolean }): Promise<DailyReport> {
-  const budget = Math.max(0, opts.limit ?? app.config.lark.knowledge?.dailyDocs ?? 30);
+  const budget = Math.max(0, opts.limit ?? larkConfig(app).knowledge?.dailyDocs ?? 30);
   const report: DailyReport = { at: now(), budget, read: 0, results: [] };
   let kbs = readable(app).filter((k) => (opts.kb ? k.id === opts.kb : !k.paused));
   if (opts.kb && !kbs.length) throw new HttpError(409, "这个知识库还没有归入空间，或归入的空间已删除");
@@ -214,7 +215,7 @@ export function paceHold(app: App) {
  * half an hour.
  */
 export async function tickKnowledgePace(app: App, at = Date.now()): Promise<DailyReport | null> {
-  const cfg = app.config.lark.knowledge;
+  const cfg = larkConfig(app).knowledge;
   if (cfg?.readMode !== "steady") return null;
   const p = pace(app);
   if (at < p.holdUntil || at - p.last < cfg.steady.minutes * 60_000 - 5_000 || reading.has(app)) return null;
@@ -255,7 +256,10 @@ async function readSteady(app: App, docs: number, p: Pace, at: number): Promise<
 // ---- digesting what was read -------------------------------------------------------------------
 
 /** How many docs the nightly task hands to understanding: `digestDocs`, or as many as a night reads. */
-export const digestBudget = (app: App) => app.config.lark.knowledge?.digestDocs ?? app.config.lark.knowledge?.dailyDocs ?? 30;
+export function digestBudget(app: App) {
+  const cfg = larkConfig(app).knowledge;
+  return cfg?.digestDocs ?? cfg?.dailyDocs ?? 30;
+}
 
 /** Docs a crawl read wait here (searchable at once) until the digest hands them to understanding. */
 export function deferDigest(app: App, kbId: string, spaceId: string, sourceIds: string[]) {
@@ -332,7 +336,7 @@ export const lastDigest = (app: App) => json<DigestReport | null>(one<{ value: s
 
 /** The nightly task: a batch is read (unless reading goes on all day), then the night's share of what waits goes to understanding. */
 export async function knowledgeNightly(app: App) {
-  const read = app.config.lark.knowledge?.readMode === "steady" ? null : await readKnowledgeDaily(app, { scheduled: true });
+  const read = larkConfig(app).knowledge?.readMode === "steady" ? null : await readKnowledgeDaily(app, { scheduled: true });
   const digest = await digestPending(app, { scheduled: true });
   return { read, digest };
 }

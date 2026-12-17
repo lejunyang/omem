@@ -5,6 +5,7 @@
 // outside (the data range of a permission, the meeting's own settings, an event subscription that has
 // not been tried yet): those are listed as notes. The report's shape is the rules' PermissionReport.
 import type { App } from "../../../../core/app.ts";
+import { larkConfig } from "../module/config.ts";
 
 type PermissionIssue = { who: string; problem: string; scopes?: string[]; link?: string; linkText?: string };
 type PermissionReport = { issues: PermissionIssue[]; notes: string[]; ok: string[] };
@@ -96,7 +97,7 @@ const GROUP_MSG_SCOPE = "im:message.group_msg";
 
 async function checkBot(app: App, ref: string, answer: boolean, out: PermissionReport, group = false) {
   const { larkAppSecret, larkAppScopes, larkScopeLink } = await import("../lark-setup.ts");
-  const cfg = app.config.lark;
+  const cfg = larkConfig(app);
   const extra = ref === "main" ? null : cfg.bots.find((b) => b.id === ref);
   const appId = ref === "main" ? cfg.appId : extra?.appId;
   const who = ref === "main" ? "主机器人" : `机器人 ${ref}`;

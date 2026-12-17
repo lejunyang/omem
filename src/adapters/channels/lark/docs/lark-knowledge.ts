@@ -20,6 +20,7 @@ import {
 } from "../knowledge/bases.ts";
 import { ensureCrawl, shareOf, readingNow, lastReading, readingRunning, startReading, paceHold, digestBudget, digestPending, lastDigest } from "../knowledge/reading.ts";
 import { failureCounts, retryFailures } from "../knowledge/failures.ts";
+import { larkConfig } from "../module/config.ts";
 
 export {
   KB_STATUSES, type KbStatus, PRIORITIES, type Priority, KB_LEVELS, type KbLevel, NEW_SPACE_KINDS, newSpaceSchema, type NewSpace, type KbProposal, type KbSample,
@@ -234,7 +235,8 @@ const kbLine = (kb: KnowledgeBase) => {
 };
 
 function scoutTask(app: App, kbs: KnowledgeBase[]) {
-  const direction = app.config.lark.knowledge?.direction?.trim();
+  const knowledge = larkConfig(app).knowledge;
+  const direction = knowledge?.direction?.trim();
   const mapped = all<Row>(app.db, `${ROW} where discovered_at is not null and status = 'mapped'`).map(toKb);
   const spaces = listSpaces(app)
     .filter((s) => s.kind !== "repo")
@@ -247,7 +249,7 @@ function scoutTask(app: App, kbs: KnowledgeBase[]) {
     `本人的方向：${direction || "（本人还没写方向：只把明显属于已有空间、或明显和本人的工作相关的知识库提出来，其余 later）"}`,
     `已有空间（代码仓库空间不列，不往里放）：\n${spaces.join("\n") || "（只有个人空间）"}`,
     `待判断的知识库（${kbs.length}）：\n\n${kbs.map(kbLine).join("\n\n")}`,
-    `对每个知识库调用一次 propose_knowledge_mapping（kb 填上面的 id）。${app.config.lark.knowledge.autoApply === "all" ? "归入、不读、新建空间的建议都会直接生效；先放着只记录判断。" : app.config.lark.knowledge.autoApply === "safe" ? "归入已有空间和不读的建议直接生效；新建空间等本人确认，先放着只记录判断。" : "归入、不读、新建空间的建议都等本人确认；先放着只记录判断。"}`,
+    `对每个知识库调用一次 propose_knowledge_mapping（kb 填上面的 id）。${knowledge.autoApply === "all" ? "归入、不读、新建空间的建议都会直接生效；先放着只记录判断。" : knowledge.autoApply === "safe" ? "归入已有空间和不读的建议直接生效；新建空间等本人确认，先放着只记录判断。" : "归入、不读、新建空间的建议都等本人确认；先放着只记录判断。"}`,
   ].join("\n\n");
 }
 
@@ -315,7 +317,8 @@ export async function proposeMapping(app: App, id: string, p: Pick<KbProposal, "
   if ((kb.status === "mapped" || kb.status === "ignored") && kb.decidedBy === "owner") throw new HttpError(409, `本人已经定过（${STATUS_LABELS[kb.status]}），不要再提`);
   const proposal: KbProposal = { ...p, by: meta.by, runId: meta.runId, at: now(), direction: directionHash(app) };
   run(app.db, "update wiki_spaces set proposal = ?, status = ?, updated_at = ? where id = ?", JSON.stringify(proposal), p.action === "later" ? "later" : "proposed", now(), id);
-  if (p.action !== "later" && (app.config.lark.knowledge.autoApply === "all" || (app.config.lark.knowledge.autoApply === "safe" && (p.action === "map" || p.action === "ignore")))) {
+  const { autoApply } = larkConfig(app).knowledge;
+  if (p.action !== "later" && (autoApply === "all" || (autoApply === "safe" && (p.action === "map" || p.action === "ignore")))) {
     const r = await acceptProposal(app, id, "agent");
     return { applied: true, kb: r.kb, crawl: r.crawl, error: r.error };
   }
@@ -515,7 +518,7 @@ export function knowledgeOverview(app: App) {
     reading: { running: readingRunning(app), now: readingNow(app), last: lastReading(app), day, hold: paceHold(app) },
     digest: { pending: one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending")!.n, budget: digestBudget(app), last: lastDigest(app) },
     missing,
-    settings: app.config.lark.knowledge,
+    settings: larkConfig(app).knowledge,
   };
 }
 

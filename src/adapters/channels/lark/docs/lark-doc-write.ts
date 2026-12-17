@@ -11,6 +11,7 @@ import { actingOpenId, asOwner } from "../identity/lark-auth.ts";
 import { larkActing, larkCli, larkCliAsBot, larkCliWrite } from "../lark-cli.ts";
 import { larkAppSecret, readLarkSecrets } from "../lark-setup.ts";
 import { personalLibrary, wikiNode, type WikiNode } from "./lark-wiki.ts";
+import { larkConfig } from "../module/config.ts";
 
 /**
  * Writing Feishu docs as the owner (lark-cli, user identity): something the assistant was asked to
@@ -199,8 +200,8 @@ export function updateFormat(input: Pick<UpdateInput, "command" | "format">) {
  * need the owner's access to the doc, nor their identity.
  */
 export function ownBot(app: App) {
-  const appId = app.config.lark.appId;
-  const appSecret = appId ? larkAppSecret(app.home, appId, app.config.lark.appSecretEnv) : undefined;
+  const { appId, appSecretEnv } = larkConfig(app);
+  const appSecret = appId ? larkAppSecret(app.home, appId, appSecretEnv) : undefined;
   if (!appId || !appSecret) throw new HttpError(400, "没有配置 omem 自己的飞书机器人（lark.appId 与密钥），不能用机器人的身份读写文档");
   const brand = readLarkSecrets(app.home)[appId]?.brand === "lark" ? "lark" : "feishu";
   return { appId, appSecret, brand };
