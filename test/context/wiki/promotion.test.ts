@@ -61,7 +61,7 @@ function context(app: ReturnType<typeof testApp>, userId: string): ToolContext {
 
 it("只声明个人到空间，目标空间管理者决定，提出者无需目标写权", async () => {
   const { app, offer } = setup(), p = await offer();
-  expect(kind.promotions).toEqual([{ from: "personal", to: "space" }]);
+  expect(kind.promotions).toEqual([{ from: "personal", to: "space" }, { from: "space", to: "library" }]);
   expect(kind.store).toBe("proposals");
   expect(findProposalKind(kind.id)).toBe(kind);
   expect(p.decision).toEqual({ action: "space.manage", spaceId: targetSpace });

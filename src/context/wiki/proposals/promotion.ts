@@ -4,6 +4,7 @@ import { HttpError, sha256, stableJson } from "../../../core/util.ts";
 import { spaceHome } from "../../../kernel/identity/context-ownership.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
+import { checkLibraryLanding } from "../../../kernel/proposals/library-target.ts";
 import type { Proposal } from "../../../kernel/proposals/types.ts";
 import { checkPageWrite } from "../checks.ts";
 import { checkSlug, extractCites, readPage, resolveSlug, type Page } from "../pages/storage.ts";
@@ -15,7 +16,9 @@ const meta = z.object({ title: text, summary: z.string().optional(), kind: text.
 const body = z.object({ slug: text, meta, body: z.string().refine(s => s.trim().length > 0, "团队版正文不能为空") }).strict();
 const excerpt = z.object({ start: z.number().int().min(0), end: z.number().int().positive() }).strict();
 export const wikiPromotionSchema = z.object({ source: text.regex(/^page:([^/]+)\/(.+)$/),
-  to: z.object({ level: z.literal("space"), spaceId: text }).strict(),
+  // A team space, or the library (space → library only: personal pages go to a team space first).
+  to: z.discriminatedUnion("level", [z.object({ level: z.literal("space"), spaceId: text }).strict(),
+    z.object({ level: z.literal("library") }).strict()]),
   content: body.extend({ excerpt, draft: z.boolean().default(false) }).strict(), note: z.string().optional() }).strict();
 export const wikiPromotionChange = z.object({ body, sourceSlug: text, sourceVersion: text, targetSpaceId: text, excerpt,
   target: z.object({ slug: text, version: text, meta: z.custom<Page["meta"]>(), body: z.string() }).nullable() }).strict();
@@ -27,6 +30,16 @@ export function promotionSource(app: App, spaceId: string, slug: string, userId:
   const home = spaceHome(app, spaceId);
   if (home?.level !== "personal" || home.userId !== userId || !can(app, userId, "wiki.view", spaceId))
     throw new HttpError(403, "只能提出自己个人空间里的 Wiki 页");
+  const page = readPage(app, spaceId, slug);
+  if (page.meta.kind === "person" || page.slug.startsWith("people/"))
+    throw new HttpError(422, "画像卡不参与 Wiki 页晋升");
+  return page;
+}
+
+/** For space → library: a page of a team space the proposer reads. Personal pages go to a team space first. */
+export function spaceSource(app: App, spaceId: string, slug: string, userId: string) {
+  if (spaceHome(app, spaceId)?.level !== "space" || !can(app, userId, "wiki.view", spaceId))
+    throw new HttpError(403, "全库只接受你能读的团队空间里的 Wiki 页；个人的页请先提到团队空间");
   const page = readPage(app, spaceId, slug);
   if (page.meta.kind === "person" || page.slug.startsWith("people/"))
     throw new HttpError(422, "画像卡不参与 Wiki 页晋升");
@@ -45,31 +58,40 @@ export function publishedExcerpt(source: Page, range: { start: number; end: numb
   return { ref: `page:${source.id}`, version: wikiBodyVersion(source), text };
 }
 
+/** The record's source page as it is now: personal → team space, or team space → library (the proposer must still read it). */
+function currentSource(app: App, p: Proposal, change: z.infer<typeof wikiPromotionChange>) {
+  const personal = p.from.level === "personal" && p.to?.level === "space" && p.to.spaceId === change.targetSpaceId;
+  const library = p.from.level === "space" && p.to?.level === "library";
+  if (p.from.level === "library" || (!personal && !library)) throw new HttpError(400, "Wiki 只支持个人到团队空间、团队空间到全库的晋升");
+  if (library) checkLibraryLanding(app, change.targetSpaceId);
+  if (!resolveSlug(app, p.from.spaceId, change.sourceSlug)) throw new HttpError(409, "源页已删除，请重新提出晋升");
+  if (p.from.level === "personal") return { from: p.from.spaceId, page: promotionSource(app, p.from.spaceId, change.sourceSlug, p.from.userId) };
+  if (!p.origin.userId) throw new HttpError(403, "提到全库的提议要有提议人");
+  return { from: p.from.spaceId, page: spaceSource(app, p.from.spaceId, change.sourceSlug, p.origin.userId) };
+}
+
 export function checkedPromotion(app: App, p: Proposal) {
   const change = wikiPromotionChange.parse(p.change);
-  if (p.from.level !== "personal" || p.to?.level !== "space" || p.to.spaceId !== change.targetSpaceId)
-    throw new HttpError(400, "Wiki 只支持个人到已确认团队空间的晋升");
-  if (!resolveSlug(app, p.from.spaceId, change.sourceSlug)) throw new HttpError(409, "源页已删除，请重新提出晋升");
-  const source = promotionSource(app, p.from.spaceId, change.sourceSlug, p.from.userId);
+  const { from, page: source } = currentSource(app, p, change);
   if (source.slug !== change.sourceSlug || wikiBodyVersion(source) !== change.sourceVersion)
     throw new HttpError(409, "源页正文或路径已变化，请重新提出晋升");
-  const target = promotionTarget(app, p.to.spaceId, change.body.slug);
+  const target = promotionTarget(app, change.targetSpaceId, change.body.slug);
   if (target?.slug !== change.target?.slug || (target && wikiBodyVersion(target) !== change.target?.version))
     throw new HttpError(409, "目标页正文或路径已变化，请重新提出晋升");
   if (stableJson(p.evidence.published) !== stableJson([publishedExcerpt(source, change.excerpt)]))
     throw new HttpError(409, "公开摘录与源页版本不一致，请重新提出晋升");
   const { meta, body } = change.body;
-  if (!knownKind(p.to.spaceId, meta.kind ?? "page")) throw new HttpError(422, "未注册的目标页面类型：" + meta.kind);
+  if (!knownKind(change.targetSpaceId, meta.kind ?? "page")) throw new HttpError(422, "未注册的目标页面类型：" + meta.kind);
   if (meta.kind === "person" || change.body.slug.startsWith("people/")) throw new HttpError(422, "画像卡不参与 Wiki 页晋升");
   const text = `${meta.title}\n${meta.summary ?? ""}\n${body}\n${[...(meta.asks ?? []), ...(meta.tags ?? [])].join("\n")}`;
-  promotionLinks(app, text, p.from.spaceId, p.to.spaceId);
+  promotionLinks(app, text, from, change.targetSpaceId);
   const decoded = text.replace(/\]\((?:src|mem|msg):[^)]+\)/g, m => decodeURIComponent(m));
   const refs = [...decoded.matchAll(/(?:src|mem|msg):[\w-]+(?:#L\d+(?:-L\d+)?)?/g)].map(m => m[0]);
   refs.push(...extractCites(text).map(c => `src:${c.ref}${c.lineStart === null ? "" : `#L${c.lineStart}-L${c.lineEnd}`}`));
-  checkEvidence(app, p.to.spaceId, [...p.evidence.refs, ...refs]);
-  checkAttachments(app, p.to.spaceId, text);
-  const checked = checkPageWrite(app, { spaceId: p.to.spaceId, slug: change.body.slug, kind: meta.kind, title: meta.title,
-    body, before: target?.body ?? null, readable: [p.to.spaceId], restoreLost: false });
+  checkEvidence(app, change.targetSpaceId, [...p.evidence.refs, ...refs]);
+  checkAttachments(app, change.targetSpaceId, text);
+  const checked = checkPageWrite(app, { spaceId: change.targetSpaceId, slug: change.body.slug, kind: meta.kind, title: meta.title,
+    body, before: target?.body ?? null, readable: [change.targetSpaceId], restoreLost: false });
   if (checked.errors.length) throw new HttpError(422, checked.errors.map(e => e.text).join("\n"));
   return { change, source, target };
 }

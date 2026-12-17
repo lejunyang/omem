@@ -4,6 +4,7 @@ import { one } from "../../../core/db.ts";
 import { HttpError, sha256, stableJson } from "../../../core/util.ts";
 import { spaceHome } from "../../../kernel/identity/context-ownership.ts";
 import { keptHere, sourceVisible } from "../../../kernel/identity/visibility.ts";
+import { checkLibraryLanding } from "../../../kernel/proposals/library-target.ts";
 import type { Proposal } from "../../../kernel/proposals/types.ts";
 import { getSource, sourceText, type Source } from "../../sources/store.ts";
 import { workGuard, workUri, type WorkMeta } from "../../sources/work.ts";
@@ -15,7 +16,9 @@ const body = z.object({ path: text, text: z.string().min(1).max(400_000).transfo
   sourceRefs: z.array(text).max(20).default([]) }).strict();
 const guard = z.object({ id: text, hash: text, writes: z.number().int().min(0) }).strict();
 export const metricPromotionSchema = z.object({ source: z.string().regex(/^src:[\w-]+$/),
-  to: z.object({ level: z.literal("space"), spaceId: text }).strict(),
+  // A team space, or the library (space → library only: personal definitions go to a team space first).
+  to: z.discriminatedUnion("level", [z.object({ level: z.literal("space"), spaceId: text }).strict(),
+    z.object({ level: z.literal("library") }).strict()]),
   content: body.extend({ excerpt: range, draft: z.boolean().default(false) }).strict(), note: z.string().optional() }).strict();
 export const metricPromotionChange = z.object({ body, sourceId: text, sourceVersion: text, targetSpaceId: text, excerpt: range,
   target: guard.extend({ path: text, title: z.string(), text: z.string() }).nullable() }).strict();
@@ -34,6 +37,22 @@ export function promotionSource(app: App, id: string, userId: string) {
   const source = getSource(app, id);
   if (source.deletedAt) throw new HttpError(409, "源口径已删除，请重新提出晋升");
   if (source.kind !== "work" || !isDefinitionPath(source.uri)) throw new HttpError(400, "源须为工作文件中的口径定义");
+  return source;
+}
+
+/**
+ * For space → library: a definition in a team space the proposer may read in full. A restricted one, or
+ * one under the Feishu check, stays where it is: its copy in the library would be open to every member.
+ */
+export function spaceSource(app: App, id: string, userId: string) {
+  const row = one<{ space_id: string }>(app.db, "select space_id from sources where id=?", id);
+  const home = row ? spaceHome(app, row.space_id) : null;
+  if (home?.level !== "space" || sourceVisible(app, userId, id) !== true)
+    throw new HttpError(403, "全库只接受你能读的团队空间里的口径定义；个人的口径请先提到团队空间");
+  const source = getSource(app, id);
+  if (source.deletedAt) throw new HttpError(409, "源口径已删除，请重新提出晋升");
+  if (source.kind !== "work" || !isDefinitionPath(source.uri)) throw new HttpError(400, "源须为工作文件中的口径定义");
+  if (keptHere(app, id)) throw new HttpError(422, "源口径受限或要按飞书权限读，不能提到全体成员都能读的全库");
   return source;
 }
 
@@ -78,16 +97,26 @@ function checkEvidence(app: App, spaceId: string, refs: string[]) {
   }
 }
 
+/** The record's source as it is now: personal → team space, or team space → library (the proposer must still read it). */
+function currentSource(app: App, p: Proposal, change: z.infer<typeof metricPromotionChange>) {
+  if (p.from.level === "personal" && p.to?.level === "space" && p.to.spaceId === change.targetSpaceId)
+    return promotionSource(app, change.sourceId, p.from.userId);
+  if (p.from.level === "space" && p.to?.level === "library") {
+    checkLibraryLanding(app, change.targetSpaceId);
+    if (!p.origin.userId) throw new HttpError(403, "提到全库的提议要有提议人");
+    return spaceSource(app, change.sourceId, p.origin.userId);
+  }
+  throw new HttpError(400, "口径只支持个人到团队空间、团队空间到全库的晋升");
+}
+
 export function checkedPromotion(app: App, p: Proposal) {
   const change = metricPromotionChange.parse(p.change);
-  if (p.from.level !== "personal" || p.to?.level !== "space" || p.to.spaceId !== change.targetSpaceId)
-    throw new HttpError(400, "口径只支持个人到已确认团队空间的晋升");
-  const source = promotionSource(app, change.sourceId, p.from.userId);
-  if (source.spaceId !== p.from.spaceId || metricVersion(source) !== change.sourceVersion)
+  const source = currentSource(app, p, change);
+  if (p.from.level === "library" || source.spaceId !== p.from.spaceId || metricVersion(source) !== change.sourceVersion)
     throw new HttpError(409, "源口径正文或位置已变化，请重新提出晋升");
   const uri = workUri(change.body.path);
   if (!isDefinitionPath(uri)) throw new HttpError(400, "团队版须写到数据/口径下");
-  const target = promotionTarget(app, p.to.spaceId, source, change.body);
+  const target = promotionTarget(app, change.targetSpaceId, source, change.body);
   if (target?.id !== change.target?.id || (target && stableJson(workGuard(app, target.id)) !== stableJson({
     id: change.target!.id, hash: change.target!.hash, writes: change.target!.writes })))
     throw new HttpError(409, "目标同对象口径正文已变化，请重新提出晋升");
@@ -95,6 +124,6 @@ export function checkedPromotion(app: App, p: Proposal) {
   if (stableJson(p.evidence.published) !== stableJson([publishedExcerpt(app, source, change.excerpt)]))
     throw new HttpError(409, "公开摘录与源口径版本不一致，请重新提出晋升");
   const inline = [...`${change.body.path}\n${change.body.text}`.matchAll(/(?:src|mem):[\w-]+(?:#L\d+(?:-L\d+)?)?|msg:[\w-]+|\[\[[^\]]+\]\]/g)].map(m => m[0]);
-  checkEvidence(app, p.to.spaceId, [...change.body.sourceRefs, ...inline]);
+  checkEvidence(app, change.targetSpaceId, [...change.body.sourceRefs, ...inline]);
   return { change, source, target };
 }

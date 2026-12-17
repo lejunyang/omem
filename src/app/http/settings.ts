@@ -20,7 +20,7 @@ import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerMod
 import { rezoneScheduler } from "../../kernel/runs/scheduler.ts";
 import { HttpError, useProcessZone, validZone } from "../../core/util.ts";
 import { audit, can } from "../../kernel/identity/permissions.ts";
-import { checkLibrarySpace, grantLibraryReaders } from "../../kernel/proposals/library-target.ts";
+import { checkLibrarySpace, formerLibrary, grantLibraryReaders } from "../../kernel/proposals/library-target.ts";
 import { OWNER } from "../../core/users.ts";
 import { rerankStatus } from "../../context/search/rerank.ts";
 import { modelSource } from "../../context/search/local-models.ts";
@@ -100,6 +100,8 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     }
     const library = proposed.members?.includes("members.librarySpace") ? next.members.librarySpace : undefined;
     if (library) checkLibrarySpace(app, library);
+    // The space it was before keeps its readers (nothing is taken back): the answer says how many are left.
+    const former = proposed.members?.includes("members.librarySpace") ? app.config.members.librarySpace : null;
     if (proposed.security?.includes("approvals")) next.approvals.report = (next.approvals.report ?? []).filter((t) => !next.approvals.tools.includes(t) && !toolAlwaysApproves(t));
     // Outlet preferences and delegated approval grants change through the per-member outlet route.
     // Telemetry content grants require confirmation through the dedicated plugin route.
@@ -156,7 +158,8 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       // The timers were made in the old zone.
       rezoneScheduler(app);
     }
-    return { config: settingsView(app.config, settingsAccess(req).view, access.owner), restart, ...guidanceHint };
+    return { config: settingsView(app.config, settingsAccess(req).view, access.owner), restart, ...guidanceHint,
+      ...(former && { formerLibrary: formerLibrary(app, former) }) };
   });
 
   // ----------------------------------------------- AI providers and model categories (core/ai-keys.ts)

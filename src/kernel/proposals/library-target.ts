@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
 import type { Decision } from "../identity/decisions.ts";
+import type { Level } from "./types.ts";
 
 /**
  * "全库" for the kinds other than skills (docs/v2/restructure/proposals.md 2.6): an ordinary team space
@@ -36,6 +37,46 @@ export function requireLibraryTarget(app: App): { spaceId: string } {
 /** Who adopts into the library: instance settings managers. A manager of the library space alone is not one. */
 export function libraryDecision(): Decision {
   return { action: "settings.manage" };
+}
+
+/** Who decides a promotion of the kinds other than skills: the target space's managers, or for the library `libraryDecision()`. */
+export function promotionDecision(to: Level | null): Decision | null {
+  if (to?.level === "space") return { action: "space.manage", spaceId: to.spaceId };
+  if (to?.level === "library") return libraryDecision();
+  return null;
+}
+
+/**
+ * Space → library (docs/v2/restructure/proposals.md 2.6): the real space content from `fromSpaceId`
+ * lands in, 409 while none is configured. Only team-space content goes there; what is already in the
+ * library space is not proposed to it again.
+ */
+export function libraryLanding(app: App, fromSpaceId: string): string {
+  const { spaceId } = requireLibraryTarget(app);
+  if (fromSpaceId === spaceId) throw new HttpError(400, "这已经在全库对应的空间里了，不用再提到全库");
+  return spaceId;
+}
+
+/** A library record is decided against the library it was proposed to: once the setting points elsewhere it is proposed again. */
+export function checkLibraryLanding(app: App, spaceId: string) {
+  if (requireLibraryTarget(app).spaceId !== spaceId) throw new HttpError(409, "全库已经换成别的共享空间，请重新提出");
+}
+
+const spaceName = (app: App, spaceId: string) => one<{ name: string }>(app.db, "select name from spaces where id=?", spaceId)?.name ?? spaceId;
+
+/** What a page may know about the library (`GET /api/proposals/library`): whether one is set, and which shared space. Nothing in it. */
+export function libraryView(app: App): { configured: false } | { configured: true; spaceId: string; name: string } {
+  const target = libraryTarget(app);
+  return target ? { configured: true, spaceId: target.spaceId, name: spaceName(app, target.spaceId) } : { configured: false };
+}
+
+/**
+ * A space that stopped being the library keeps the readers it was given: the settings page says how many
+ * (role `reader`, the role `grantLibraryReaders` gives), and nothing is taken back.
+ */
+export function formerLibrary(app: App, spaceId: string): { spaceId: string; name: string; readers: number } {
+  const readers = Number(one<{ n: number }>(app.db, "select count(*) n from space_members where space_id=? and role='reader'", spaceId)?.n ?? 0);
+  return { spaceId, name: spaceName(app, spaceId), readers };
 }
 
 /**

@@ -47,7 +47,7 @@ const entryOf = (p: Proposal) => p.resultRefs[0].slice(4);
 it("登记为个人到空间的内核表种类，决定权是目标空间的管理", async () => {
   const { app, offer } = setup();
   expect(findProposalKind("source.share")).toBe(kind);
-  expect(kind).toMatchObject({ store: "proposals", promotions: [{ from: "personal", to: "space" }] });
+  expect(kind).toMatchObject({ store: "proposals", promotions: [{ from: "personal", to: "space" }, { from: "space", to: "library" }] });
   const p = await offer();
   expect(p).toMatchObject({ state: "pending", decision: { action: "space.manage", spaceId: "project-a" } });
   expect((await readProposalDetail(app, caller("lead"), p.ref)).diff[0].after).toContain("持续共享整份原件");

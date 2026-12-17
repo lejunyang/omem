@@ -108,7 +108,7 @@ it("全开保持记忆的接口规则、角色、工具、定时、拉取表与�
       expect(result.statusCode, result.body).toBe(200);
       expect(result.json().result).toEqual([]);
     }
-    expect(findProposalKind("memory.promote")?.promotions).toEqual([{ from: "personal", to: "space" }]);
+    expect(findProposalKind("memory.promote")?.promotions).toEqual([{ from: "personal", to: "space" }, { from: "space", to: "library" }]);
   } finally { await http.close(); app.db.close(); }
 }, 120000);
 
