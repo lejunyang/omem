@@ -5,6 +5,22 @@ kind: reference
 updated: 2026-12-18
 ---
 
+## 2026-12-18　凭据确认、AI 登录卡、引用位置和文档权限经渠道扩展点（重构 B4c、B13b）
+
+- 内核不再直接调飞书：
+  - 凭据确认的“进入群聊”和群内提醒经 `credentialConfirm`；
+  - 成员 AI 登录卡经 `aiLoginCards`；
+  - 命令规则 `lark:<名字>` 审批人经 `commandApprovals.approverByName`；
+  - 引用位置补读经 `citationReaders`；
+  - 文档按人权限经 `docAccess`。
+- 飞书开着时一样。
+- 飞书关着时只收紧：
+  - 凭据提问没有“进入群聊”；
+  - AI 登录不发卡，按飞书够不到成员处理；
+  - 不补读引用位置；
+  - 不问飞书文档权限，成员读不到；
+  - 审批人仍按本地人员记录认，不落到本人。
+
 ## 2026-12-18　档案改动提议发给“决定档案改动提议”的人（重构 P5b）
 
 - 新能力 `profiles.proposals.decide`，判断在 `src/context/profiles/proposals/deciders.ts`。

@@ -12,9 +12,7 @@
     "src/adapters/backends/doubao/doubao.ts",
     "src/app/module-code.ts",
     "src/app/module-list.ts",
-    "src/app/setup/channels.ts",
-    "src/kernel/channels/citations.ts",
-    "src/kernel/identity/visibility.ts"
+    "src/app/setup/channels.ts"
   ],
   "channelSql": [
     "src/adapters/remote/demos.ts",
@@ -107,7 +105,6 @@
     "src/kernel/asks/owner-notification-knowledge.ts",
     "src/kernel/channels/citations.ts",
     "src/kernel/identity/capture-space.ts",
-    "src/kernel/identity/visibility.ts",
     "src/loops/flows/blocker-facts.ts"
   ],
   "channelUserWrites": {}

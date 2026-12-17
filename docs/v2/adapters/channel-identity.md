@@ -8,7 +8,7 @@
 
 - 把 omem 自己的机器人（`lark.appId`）拉进群——规则里配置的“拉机器人进群”和“转发到”（本人在规则页选的目标群里没有机器人时；目标是某人的私聊时，建一个本人、对方和机器人的群，只建一次；目标选“回到触发的会话”时，同样对触发的群或私聊对方这样做，`src/loops/rules/forward.ts`；在飞书消息快捷操作里选“当前群聊”交出、机器人不在那个群时，用提交的人自己的身份拉（本人或授权了“拉人进群”的成员，`src/adapters/channels/lark/bot/lark-message-action.ts`，写 `audit_events`）；实现是 `src/adapters/channels/lark/identity/lark-invite.ts` 的 `inviteOwnBot`）
 - 助手把指定的人或机器人拉进本人所在的群（`lark_invite`，同一文件；拉人时机器人在目标群里就由机器人拉，拉不进的才用本人身份）——有人的调用由本人在卡片上批准（卡片发到本人私聊，列出每个群和每个人，批准后一次全部执行；成员在对话里提出的、目标群里有他不在的（比如拉他自己进本人的群），同样发这张卡给本人，成员自己批不了；目标群他都在时，机器人代他做同样的事：按他自己的飞书连接认人，卡片发给他自己批准，机器人拉不进的用他的身份拉（他的连接要授权“拉人进群”），写 `audit_events`；唯一不用卡片的是和机器人说话的人这一轮亲口要把人拉进正在说话的这个群，此时只用机器人身份），只拉 omem 自己的机器人或在本人群里见过、认得出名字的机器人时默认直接执行并写 `audit_events`、在回复里告诉本人（`lark.invite.botApproval` 打开后机器人也要批准，只有本人在自己的消息里要求拉 omem 自己的机器人那一轮除外）
-- 只读命令借用凭据时，持有人在确认卡上点了“进入群聊”、机器人无法把他拉进触发群且本人打开了 `credentials.confirm.inviteAsOwner`，宿主才以本人身份邀请该持有人（不点不拉），每次写 `audit_events` 并通知本人（`src/adapters/channels/lark/identity/lark-credential-confirm.ts`）
+- 只读命令借用凭据时，持有人在确认卡上点了“进入群聊”、机器人无法把他拉进触发群且本人打开了 `credentials.confirm.inviteAsOwner`，宿主才以本人身份邀请该持有人（不点不拉），每次写 `audit_events` 并通知本人（`src/adapters/channels/lark/identity/lark-credential-confirm.ts`）。飞书模块关着时确认卡没有“进入群聊”，这条路走不到
 - 有人 @ 本人或私聊本人后处理完的回复（“有人找你”，流程在 `src/loops/mentions/`，飞书的回复设置是 `mentions.reply.lark`，实现在 `src/loops/mentions/mention-reply.ts`）——群里只用本人身份把 omem 的机器人拉进群、由机器人回复，私聊按设置建本人、对方和机器人的群（同一个函数，只建一次）或在那个私聊里发一条带署名的回复
 - 默认关闭，“草稿”档由本人在卡片上或 omem 网页上点发送（网页上答的是同一条提问，仍是本人亲自发），“自动”档是本人在 设置 → 代你回复 → 有人找你 里给的持续授权（只在分诊也认为不用本人拍板时生效；同一类会话的草稿连续照发到设定次数后宿主会问一次要不要改成自动，本人在这条询问上点了才改，自动回复的提醒被本人回了负面表情时这一类立刻退回草稿，`src/loops/mentions/reply-ladder.ts`），目标固定为触发的会话和那个人，每次写 `audit_events` 并在提醒里告诉本人回了什么
 - Agent 只有交结果的 `reply_to_asker`，没有任意以本人身份发消息的工具
