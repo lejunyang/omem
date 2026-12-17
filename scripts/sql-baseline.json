@@ -1214,7 +1214,7 @@
       "files": {}
     },
     "instr": {
-      "count": 45,
+      "count": 43,
       "files": {
         "src/adapters/channels/lark/bot/lark-host.ts": 1,
         "src/adapters/channels/lark/docs/lark-wiki.ts": 1,
@@ -1234,8 +1234,6 @@
         "src/kernel/agent/run/own-run.ts": 1,
         "src/kernel/agent/run/prepare.ts": 1,
         "src/kernel/agent/runs/read.ts": 1,
-        "src/kernel/asks/decision-log.ts": 1,
-        "src/kernel/asks/notify-outcome.ts": 1,
         "src/kernel/db/migrations/0001-0025.ts": 2,
         "src/kernel/db/migrations/0026-0065.ts": 1,
         "src/kernel/db/migrations/0150-0183.ts": 2,

@@ -9,6 +9,7 @@ import { truncate } from "../../core/util.ts";
 import { refExcerpt } from "../../context/items/work/evidence.ts";
 import { OWNER_WORDS } from "../identity/context-ownership.ts";
 import { chatOfUri } from "../channels/chat-uri.ts";
+import { storedChannelSemantics } from "../channels/stored-semantics.ts";
 
 const RECENT_MS = 4 * 3600_000;
 const REFS = /(?:src:[\w-]+(?:#L\d+(?:-L?\d+)?)?|msg:[\w-]+)/g;
@@ -31,7 +32,6 @@ type Place = { chatId: string; topic: string | null };
 type OwnerMessage = { id: string; at: string; text: string; conversation?: string; place?: Place | null };
 
 function ownerMessages(app: App, since: number): OwnerMessage[] {
-  const signature = app.config.lark.commands.signature.trim();
   const captured = all<{ message_id: string; chat_id: string; thread_id: string | null; content: string; create_ms: number }>(app.db,
     `select message_id, chat_id, thread_id, content, create_ms from lark_messages m
       where sender_kind='owner' and create_ms>=? and trim(content)!=''
@@ -50,7 +50,9 @@ function ownerMessages(app: App, since: number): OwnerMessage[] {
     messages.set(m.message_id, { id: m.message_id, at: new Date(m.create_ms).toISOString(), text: m.content,
       conversation: messages.get(m.message_id)?.conversation, place: { chatId: m.chat_id, topic: m.thread_id } });
   }
-  return [...messages.values()].filter(m => !signature || !m.text.trimEnd().endsWith(signature));
+  // What `/ai` and the replies sent as the owner wrote ends with the signature (read as stored, the Feishu module on or off).
+  const stored = storedChannelSemantics("lark");
+  return [...messages.values()].filter(m => !stored?.isSyntheticOwnerMessage(app, { text: m.text, markAt: "end" }));
 }
 
 function relatedWords(app: App, n: Notification, runId: string) {

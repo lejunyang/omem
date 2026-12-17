@@ -1,7 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
-import { canWrite, normalEmail } from "../../core/users.ts";
+import { canWrite, normalEmail, OWNER } from "../../core/users.ts";
+import { storedChannelSemantics } from "../../kernel/channels/stored-semantics.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { anchorHolder, refreshAnchors } from "./links/cite-anchors.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
@@ -480,6 +481,12 @@ export function speakersOf(app: App, sourceId: string, from = 1): string[] {
     sourceId, from).map((r) => r.sender_id);
 }
 
+/**
+ * The id the main bot's settings name the owner by, read as stored (the Feishu module on or off, whether or not the
+ * owner has written to the bot yet); never an extra bot's. Null when it names nobody.
+ */
+export const configuredOwnerId = (app: App): string | null => storedChannelSemantics("lark")?.ownerIds(app, OWNER).primary ?? null;
+
 /** A person in a batch of 整理: how to write about them (`subject`), how much they took part, what is on record. */
 export type BatchPerson = { id: string; subject: string; name: string | null; said: number; mentioned: number; facts: ProfileFact[] };
 
@@ -497,7 +504,7 @@ export function batchPeople(app: App, sourceId: string, from: number, reader: { 
   const mentioned = all<{ id: string; n: number }>(app.db,
     `select json_extract(j.value, '$.id') id, count(*) n from lark_messages m, json_each(m.mentions) j
       where m.source_id = ? and m.line >= ? and m.mentions != '[]' and json_extract(j.value, '$.id') is not null group by 1 order by n desc limit 40`, sourceId, from);
-  const ownerIds = [app.config.lark?.ownerOpenId, ...all<{ id: string }>(app.db, "select distinct sender_id id from lark_messages where source_id = ? and line >= ? and sender_kind = 'owner' and sender_id is not null", sourceId, from).map((r) => r.id)].filter((x): x is string => !!x);
+  const ownerIds = [configuredOwnerId(app), ...all<{ id: string }>(app.db, "select distinct sender_id id from lark_messages where source_id = ? and line >= ? and sender_kind = 'owner' and sender_id is not null", sourceId, from).map((r) => r.id)].filter((x): x is string => !!x);
   const owners = new Set(ownerIds.map((id) => personKey(app, id)));
   const byKey = new Map<string, { id: string; said: number; mentioned: number }>();
   const add = (id: string, k: "said" | "mentioned", n: number) => {

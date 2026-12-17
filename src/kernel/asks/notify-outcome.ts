@@ -1,7 +1,8 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx } from "../../core/db.ts";
+import { all, iterate, one, run, tx } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { resolveIdentity } from "../../core/users.ts";
+import { storedChannelSemantics, type StoredChannelSemantics } from "../channels/stored-semantics.ts";
 import { QUIET_HANDLED } from "./notify.ts";
 import { queueNegativeNotification } from "./notify-reactions.ts";
 
@@ -22,6 +23,16 @@ function chats(app: App, refs: string[] = []) {
   });
 }
 
+/**
+ * Whether the owner wrote in the chat between two times (inclusive): a message sent for them (it carries the
+ * signature, read as stored, the Feishu module on or off) is not theirs. Read until the first one that is.
+ */
+function ownerWrote(app: App, stored: StoredChannelSemantics | null, chatId: string, from: number, to: number) {
+  for (const r of iterate<{ content: string }>(app.db, "select content from lark_messages where chat_id = ? and create_ms >= ? and create_ms <= ? and sender_kind = 'owner' and msg_type in ('text','post') and trim(content) != ''", chatId, from, to))
+    if (!stored?.isSyntheticOwnerMessage(app, { text: r.content })) return true;
+  return false;
+}
+
 /** One bounded pass after the owner has had two days to react. First matching rule wins. */
 export function labelOutcomes(app: App, { limit = 300 } = {}) {
   const at = now();
@@ -31,11 +42,11 @@ export function labelOutcomes(app: App, { limit = 300 } = {}) {
       and coalesce(json_extract(context, '$.urgency'), '') != 'silent'
       and json_extract(context, '$.replacedBy') is null and json_extract(context, '$.bundle') is null
     order by at limit ?`, new Date(Date.now() - 48 * 3600_000).toISOString(), Math.max(0, Math.min(300, Math.floor(limit))));
+  const stored = storedChannelSemantics("lark");
   tx(app.db, () => { for (const n of rows) {
     const c = json<Context>(n.context, {});
     const message = c.larkMessageId ?? c.pushed?.messageId;
     const until = new Date(Date.parse(n.at) + 24 * 3600_000).toISOString();
-    const signature = app.config.lark.commands.signature.trim();
     let outcome: Outcome;
     if (c.pushed?.channel === "bundle" && c.quiet !== QUIET_HANDLED) outcome = "bundled";
     else if (message && one(app.db, "select 1 from feedback where message_id = ? and actor_kind = 'owner' and polarity = 'negative' and removed_at is null limit 1", message)) outcome = "negative";
@@ -47,7 +58,7 @@ export function labelOutcomes(app: App, { limit = 300 } = {}) {
         }) ||
         one(app.db, "select 1 from feedback where message_id = ? and actor_kind = 'owner' and polarity in ('positive','ack') and removed_at is null and at >= ? and at <= ? limit 1", message, n.at, until)
       )) || (c.entityId && one(app.db, "select 1 from item_events where item_id = ? and actor = 'user' and at >= ? and at <= ? limit 1", c.entityId, n.at, until)) ||
-        chats(app, c.sourceRefs).some((s) => s.chatId && one(app.db, "select 1 from lark_messages where chat_id = ? and create_ms >= ? and create_ms <= ? and sender_kind = 'owner' and msg_type in ('text','post') and trim(content) != '' and (? = '' or instr(content, ?) = 0) limit 1", s.chatId, Date.parse(n.at), Date.parse(until), signature, signature));
+        chats(app, c.sourceRefs).some((s) => s.chatId && ownerWrote(app, stored, s.chatId, Date.parse(n.at), Date.parse(until)));
       outcome = acted ? "acted" : c.quiet === QUIET_HANDLED ? "known" : n.read_at ? "read" : "unread";
     }
     run(app.db, "update notifications set outcome = ?, outcome_at = ? where id = ? and outcome is null", outcome, at, n.id);
