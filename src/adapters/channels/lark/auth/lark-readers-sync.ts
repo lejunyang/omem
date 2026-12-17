@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, tx } from "../../../../core/db.ts";
 import { findUser, OWNER } from "../../../../core/users.ts";
@@ -62,7 +63,7 @@ async function listMembers(app: App, chatId: string) {
     return read(await larkCli([...args, "--as", "user"], 60_000), "cli");
   } catch { /* the owner is not in it: the bot may be */ }
   const { readLarkSecrets } = await import("../lark-setup.ts");
-  const appId = app.config.lark.appId;
+  const appId = larkConfig(app).appId;
   const secret = appId ? readLarkSecrets(app.home)[appId] : undefined;
   if (!appId || !secret?.appSecret) return null;
   try {
@@ -210,7 +211,7 @@ const running = new WeakSet<App>();
 
 /** One batch of each (the `lark-readers` schedule); a batch still going when the next is due is left to finish. */
 export async function syncLarkReaders(app: App) {
-  if ((!app.config.lark.appId && !listerForTests) || running.has(app)) return;
+  if ((!larkConfig(app).appId && !listerForTests) || running.has(app)) return;
   running.add(app);
   try { return await batch(app); } finally { running.delete(app); }
 }

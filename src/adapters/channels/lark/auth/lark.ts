@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { larkAppScopes, larkAppSecret, readLarkSecrets } from "../lark-setup.ts";
 import { authFetch, GrantRejected, type ProviderIdentity, type ProviderTokens } from "../../../../kernel/identity/connections/providers.ts";
@@ -14,10 +15,13 @@ import { grantScopes, readGrant } from "../identity/grants.ts";
  * registered with `omem user add --lark ou_…`) is recognised on their first login.
  */
 const hosts = (app: App) => {
-  const brand = readLarkSecrets(app.home)[app.config.lark.appId ?? ""]?.brand === "lark" ? "lark" : "feishu";
+  const brand = readLarkSecrets(app.home)[larkConfig(app).appId ?? ""]?.brand === "lark" ? "lark" : "feishu";
   return brand === "lark" ? { accounts: "https://accounts.larksuite.com", open: "https://open.larksuite.com" } : { accounts: "https://accounts.feishu.cn", open: "https://open.feishu.cn" };
 };
-const secret = (app: App) => larkAppSecret(app.home, app.config.lark.appId, app.config.lark.appSecretEnv);
+const secret = (app: App) => {
+  const cfg = larkConfig(app);
+  return larkAppSecret(app.home, cfg.appId, cfg.appSecretEnv);
+};
 
 async function call<T>(res: Response, what: string): Promise<T> {
   const text = await res.text();
@@ -44,7 +48,7 @@ export const larkProvider = {
   label: "飞书",
   channel: "lark",
   unavailable(app: App) {
-    if (!app.config.lark.appId) return "还没有飞书机器人应用（设置 → 渠道）";
+    if (!larkConfig(app).appId) return "还没有飞书机器人应用（设置 → 渠道）";
     if (!secret(app)) return "缺少机器人应用的 App Secret";
     return null;
   },
@@ -54,7 +58,7 @@ export const larkProvider = {
   // asked for only when the app has it, or the authorization page refuses the whole login.
   optionalIdentityScopes: ["contact:user.employee:readonly"],
   async grantedScopes(app: App) {
-    const appId = app.config.lark.appId, key = secret(app);
+    const appId = larkConfig(app).appId, key = secret(app);
     if (!appId || !key) return null;
     const hit = granted.get(appId);
     if (hit && hit.until > Date.now()) return hit.scopes;
@@ -63,7 +67,7 @@ export const larkProvider = {
     return scopes;
   },
   authorizeUrl(app: App, p: { state: string; challenge: string; redirectUri: string; scopes: string[] }) {
-    const q = new URLSearchParams({ client_id: app.config.lark.appId ?? "", response_type: "code", redirect_uri: p.redirectUri, state: p.state, code_challenge: p.challenge, code_challenge_method: "S256" });
+    const q = new URLSearchParams({ client_id: larkConfig(app).appId ?? "", response_type: "code", redirect_uri: p.redirectUri, state: p.state, code_challenge: p.challenge, code_challenge_method: "S256" });
     if (p.scopes.length) q.set("scope", p.scopes.join(" "));
     // Scopes separated by %20 as Feishu documents it (URLSearchParams writes a space as +).
     return `${hosts(app).accounts}/open-apis/authen/v1/authorize?${q.toString().replace(/\+/g, "%20")}`;
@@ -73,7 +77,7 @@ export const larkProvider = {
       method: "POST",
       headers: { "content-type": "application/json; charset=utf-8" },
       // A code from the web app's requestAccess (no authorization page) comes without redirect_uri and PKCE.
-      body: JSON.stringify({ grant_type: "authorization_code", client_id: app.config.lark.appId, client_secret: secret(app), code: p.code, ...(p.redirectUri ? { redirect_uri: p.redirectUri } : {}), ...(p.verifier ? { code_verifier: p.verifier } : {}) }),
+      body: JSON.stringify({ grant_type: "authorization_code", client_id: larkConfig(app).appId, client_secret: secret(app), code: p.code, ...(p.redirectUri ? { redirect_uri: p.redirectUri } : {}), ...(p.verifier ? { code_verifier: p.verifier } : {}) }),
       signal: AbortSignal.timeout(15_000),
     });
     const v = await call<{ access_token?: string; refresh_token?: string; expires_in?: number; refresh_token_expires_in?: number; scope?: string }>(res, "换取令牌");
@@ -85,7 +89,7 @@ export const larkProvider = {
     const res = await authFetch(`${hosts(app).open}/open-apis/authen/v2/oauth/token`, {
       method: "POST",
       headers: { "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify({ grant_type: "refresh_token", client_id: app.config.lark.appId, client_secret: secret(app), refresh_token: refreshToken }),
+      body: JSON.stringify({ grant_type: "refresh_token", client_id: larkConfig(app).appId, client_secret: secret(app), refresh_token: refreshToken }),
       signal: AbortSignal.timeout(15_000),
     });
     const v = await call<{ access_token?: string; refresh_token?: string; expires_in?: number; refresh_token_expires_in?: number; scope?: string }>(res, "刷新令牌");
@@ -104,18 +108,19 @@ export const larkProvider = {
       name: d.name || d.en_name || "飞书用户",
       email: d.enterprise_email || d.email || null,
       avatar: d.avatar_url || null,
-      aliases: d.union_id && d.open_id ? [{ externalId: d.open_id, appId: app.config.lark.appId ?? null }] : [],
+      aliases: d.union_id && d.open_id ? [{ externalId: d.open_id, appId: larkConfig(app).appId ?? null }] : [],
       // A self-built app only lets people of its own tenant authorize: both are the tenant admin's.
       verifiedEmails: [d.enterprise_email, d.email].filter((e): e is string => !!e?.trim()),
     };
   },
   isOwner(app: App, identity: ProviderIdentity) {
-    const owner = app.config.lark.ownerOpenId;
+    const owner = larkConfig(app).ownerOpenId;
     return !!owner && (identity.externalId === owner || !!identity.aliases?.some((a) => a.externalId === owner));
   },
   /** The Feishu web app (`/lark/`, `lark.webApp`) asks Feishu for a sign-in code with the main bot's app id. */
   appLogin(app: App) {
-    return app.config.lark.webApp && app.config.lark.appId ? app.config.lark.appId : null;
+    const cfg = larkConfig(app);
+    return cfg.webApp && cfg.appId ? cfg.appId : null;
   },
   /** A colleague's own grant for an edit they asked for (identity/grants.ts): the link the assistant sent them. */
   grant: {
