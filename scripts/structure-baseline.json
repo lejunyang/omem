@@ -6,7 +6,7 @@
   "owner": {
     "total": 1168,
     "outsideIdentity": 1117,
-    "files": 299
+    "files": 300
   },
   "channelImports": [
     "src/adapters/backends/doubao/doubao.ts",
@@ -93,13 +93,7 @@
   ],
   "channelConfig": [
     "src/app/http/settings.ts",
-    "src/app/setup/channels.ts",
-    "src/context/sources/people-work.ts",
-    "src/context/sources/profiles.ts",
-    "src/kernel/asks/decision-log.ts",
-    "src/kernel/asks/notify-outcome.ts",
-    "src/kernel/asks/owner-notification-knowledge.ts",
-    "src/loops/flows/blocker-facts.ts"
+    "src/app/setup/channels.ts"
   ],
   "channelUserWrites": {}
 }
