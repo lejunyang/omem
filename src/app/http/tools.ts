@@ -1,4 +1,4 @@
-import { goModuleRequest } from "../../kernel/agent/credentials/go-proxy.ts";
+import { downloadRequest } from "../../kernel/agent/credentials/downloads.ts";
 import { noteLiveToolInput } from "../../loops/chat/live-progress.ts";
 import { digest, executableName } from "../../kernel/agent/commands/operation-policy.ts";
 import { shellToolRuns } from "../../adapters/backends/doubao/doubao-cli.ts";
@@ -164,7 +164,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
   };
   server.post("/mcp", mcp);
   server.get("/mcp", async (_req, reply) => reply.status(405).send({ error: "use POST" }));
-  server.get("/api/go-modules/:ticket/*", { exposeHeadRoute: false, compress: false }, (req, reply) => goModuleRequest(app, req, reply));
+  server.get("/api/downloads/:source/:ticket/*", { exposeHeadRoute: false, compress: false }, (req, reply) => downloadRequest(app, req, reply));
   // A protected command an agent's process is about to run (agents/command-gate.ts): only from this
   // machine, only with a run's token; a long poll while the approver decides.
   server.post("/api/command-gate", async (req, reply) => {

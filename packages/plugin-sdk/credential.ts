@@ -197,6 +197,23 @@ export type CredentialShow = {
   (step: CredentialStep & { input: CredentialPrompt }): Promise<string>;
   (step: CredentialStep): void;
 };
+/** An authenticated, read-only download source for a member's own sandbox. */
+export type CredentialDownload = {
+  /** Fixed HTTPS origin. No path, credentials, query or fragment. */
+  origin: string;
+  /** Public client settings. The host substitutes this source's loopback URL (ending in /) for {url}. */
+  env: Record<string, string>;
+  /** Only true permits a GET. The path is relative, decoded once and has no query or fragment. */
+  accepts(path: string): boolean;
+  /** Optional for UTF-8 HTML or JSON indexes with absolute artifact links. Files always stream by default. */
+  index?: {
+    accepts(path: string): boolean;
+    /** The plugin verifies each original link. urlFor accepts only permitted relative paths on this source. */
+    rewrite(body: string, urlFor: (relativePath: string) => string): string;
+  };
+  /** Full Authorization header value. Only the host receives it. */
+  authorization(ctx: CredentialContext): Promise<string>;
+};
 export type CredentialDef = {
   /** Unique within the plugin; the full name is `<plugin>:<id>`. */
   id: string;
@@ -232,14 +249,7 @@ export type CredentialDef = {
   logout?(ctx: CredentialContext): Promise<void>;
   /** After a login or a refresh: write the credential where this person's tools look for it. */
   provide?(ctx: CredentialContext): Promise<void>;
-  /** A member's Go module downloads. Only the host sends Authorization to this fixed HTTPS origin. */
-  memberGoProxy?: {
-    origin: string;
-    noProxy: string;
-    noSumDB: string;
-    authorization(ctx: CredentialContext): Promise<string>;
-  };
-  provides: { backends?: string[]; commands?: CredentialCommand[] };
+  provides: { backends?: string[]; commands?: CredentialCommand[]; downloads?: CredentialDownload[] };
   /** Query access for req.user (the subject), using ctx only to authenticate the query.
    * For command lending, req.user is the requester if only a login is missing, or the consenting
    * holder if the requester lacks access and is borrowing the holder's read permission.
@@ -257,6 +267,7 @@ export type CredentialApi = {
   supportsMemberCommandEnv?: true;
   /** Older hosts omit this flag: they reject a command's `describe` and a verdict's `askEffect`. */
   supportsCommandDescribe?: true;
+  supportsDownloads?: true;
   /** Older hosts omit this flag: they reject `credential` in an outcome rule and ignore it in an outcome verdict. */
   supportsOutcomeCredential?: true;
   /** Check the host's declaration rules without reading values or claiming a variable. */

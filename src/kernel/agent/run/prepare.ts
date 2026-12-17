@@ -1,6 +1,6 @@
 import { loadRole, roleFromText } from "../load-role.ts";
 import { workRepos } from "../backends/backend-eligibility.ts";
-import { sandboxGoEnv } from "../credentials/go-proxy.ts";
+import { sandboxPackageEnv } from "../credentials/downloads.ts";
 import { commandLoginNote } from "../credentials/credential-execution.ts";
 import { commandDeclarations, credentialMethods, protectedCommandLabels } from "../credentials/credential-registry.ts";
 import { sceneWords, toolSections, type InstructionScene } from "../prompt/instruction-sections.ts";
@@ -505,7 +505,7 @@ export function prepareRun(
     token,
     mcp: { url: `${toolBase}/mcp`, baseUrl: toolBase, token, stdio: mcpBridge(), env: {
       ...agentToolEnv(app.home, toolBase, token, gateDir),
-      ...(tmp && !profile.peer ? sandboxGoEnv(app, token, toolBase) : {}),
+      ...(tmp && !profile.peer ? sandboxPackageEnv(app, token, toolBase) : {}),
       ...(input.replay?.view.tape ? { OMEM_EVAL_REPLAY: "1" } : {}),
       ...(commandSandbox ? { GIT_ASKPASS: join(app.home, "bin", "sandbox", "bin", "git-askpass"), GIT_TERMINAL_PROMPT: "0" } : {}),
       ...(input.inbox ? { OMEM_ARTIFACTS: input.inbox } : {}),

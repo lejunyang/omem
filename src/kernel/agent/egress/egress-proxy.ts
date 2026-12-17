@@ -59,8 +59,9 @@ function headers(input: http.IncomingHttpHeaders) {
 const callbackPath = /^\/(?:mcp|api\/(?:tools(?:\/[a-zA-Z0-9_-]+)?|command-gate(?:\/stream\/[a-f0-9-]{36}|\/tape)?|credentials\/outcome|operation-gate\/http|remote\/agent-browser))$/;
 /** The API-key relay (core/ai-relay.ts): a backend's own token, checked by the route, not the run's. */
 const relayPath = /^\/api\/ai\/relay\/[^/]+\/[^/]+\/(?:openai|anthropic)\//;
-/** Go accepts a URL, but cannot send the tool bearer header. Limit this ticket to module GETs. */
-export const goModulePath = (token: string) => "/api/go-modules/" + createHash("sha256").update("go-modules:" + token).digest("hex") + "/";
+/** Package clients can use a URL but cannot send the tool bearer header. Each source gets its own ticket. */
+export const downloadPath = (token: string, source: string) =>
+  "/api/downloads/" + source + "/" + createHash("sha256").update("downloads:" + source + ":" + token).digest("hex") + "/";
 const hostName = (url: URL) => url.hostname.replace(/^\[|\]$/g, "");
 class Refused extends Error { }
 /** `listen`: a socket path (a run's sandbox) or a loopback TCP port (a browser, which cannot use a path). */
@@ -136,8 +137,9 @@ export async function startProxy(listen: string | { host: string; port: number }
     url.hostname = url.hostname.replace(/\.$/, "");
     const callback = !inside && opts.callback && url.origin === opts.callback.origin;
     if (url.username || url.password || (inside ? inside.origin !== url.origin : url.protocol !== "http:") || (raw.startsWith("/") && !inside && !callback)) throw new Refused("请求地址无效");
-    const moduleGet = callback && req.method === "GET" && url.pathname.startsWith(goModulePath(opts.callback!.token));
-    if (callback && !moduleGet && !relayPath.test(url.pathname) && (!callbackPath.test(url.pathname) || req.headers.authorization !== "Bearer " + opts.callback!.token)) throw new Refused("需要本次运行的入口与令牌");
+    const source = callback && req.method === "GET" && /^\/api\/downloads\/([a-f0-9]{64})\//.exec(url.pathname)?.[1];
+    const download = source && url.pathname.startsWith(downloadPath(opts.callback!.token, source));
+    if (callback && !download && !relayPath.test(url.pathname) && (!callbackPath.test(url.pathname) || req.headers.authorization !== "Bearer " + opts.callback!.token)) throw new Refused("需要本次运行的入口与令牌");
     if (callback && opts.callback?.target) {
       const target = new URL(opts.callback.target);
       url.host = target.host;

@@ -11,6 +11,7 @@ import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { localAccount, ensureAccountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { executorCwd } from "../../../../src/kernel/agent/commands/command-executor.ts";
+import type { CredentialDownload } from "../../../../packages/plugin-sdk/credential.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -27,6 +28,28 @@ let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServ
 const tokens: string[] = [];
 const upstream = vi.fn();
 const authorize = vi.fn(async ({ userId }: { userId: string }) => "Bearer fixture-" + userId);
+const modules: CredentialDownload = {
+  origin: "https://proxy.example.test",
+  env: { GOPROXY: "{url},direct", GONOPROXY: "direct.example.test", GOSUMDB: "sum.golang.org", GOAUTH: "netrc" },
+  accepts: path => /^(code\.example\.test\/sample\/@v\/v1\.0\.0\.(mod|info|zip)|sumdb\/sum\.golang\.org\/supported)$/.test(path),
+  authorization: authorize,
+};
+const packages: CredentialDownload = {
+  origin: "https://registry.example.test", env: { NPM_CONFIG_REGISTRY: "{url}" },
+  accepts: path => path === "sample" || path === "sample/-/sample-1.0.0.tgz",
+  index: {
+    accepts: path => path === "sample",
+    rewrite(body, urlFor) {
+      const data = JSON.parse(body);
+      const dist = data.versions["1.0.0"].dist;
+      const url = new URL(dist.tarball);
+      if (url.origin !== "https://registry.example.test") throw new Error("未知下载源");
+      dist.tarball = urlFor(url.pathname.slice(1));
+      return JSON.stringify(data);
+    },
+  },
+  authorization: async ctx => "Basic npm-" + ctx.userId,
+};
 function prepare(userId: string, guestTurn = false) {
   const runId = createRun(app, { kind: "ask", title: "下载", userId, input: {} }).id;
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
@@ -42,8 +65,7 @@ beforeEach(async () => {
   app.config.token = "server-login";
   app.config.security.egress.default = "allow";
   server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
-  drop = registerCredential("demo", { id: "modules", name: "示例", provides: {}, login: async () => ({ user: "fixture" }),
-    memberGoProxy: { origin: "https://proxy.example.test", noProxy: "direct.example.test", noSumDB: "*.example.test", authorization: authorize } });
+  drop = registerCredential("demo", { id: "modules", name: "示例", provides: { downloads: [modules, packages] }, login: async () => ({ user: "fixture" }) });
   for (const id of ["first", "second"]) {
     createUser(app, { id, name: id });
     ensureAccountHome(app, id);
@@ -54,8 +76,11 @@ beforeEach(async () => {
   vi.spyOn(https, "get").mockImplementation(((url: URL, opts: https.RequestOptions) => {
     const request = new EventEmitter();
     const statusCode = upstream(url.href, opts.headers);
-    const data = url.pathname.endsWith(".info") ? '{"Version":"v1.0.0","Time":"2025-01-01T00:00:00Z"}' : "module code.example.test/sample\n";
-    queueMicrotask(() => request.emit("response", Object.assign(Readable.from([Buffer.from(data)]), { statusCode })));
+    const data = url.pathname === "/sample" ? JSON.stringify({ name: "sample", "dist-tags": { latest: "1.0.0" },
+      versions: { "1.0.0": { name: "sample", version: "1.0.0",
+        dist: { tarball: "https://registry.example.test/sample/-/sample-1.0.0.tgz" } } } }) : url.pathname.endsWith(".info") ? '{"Version":"v1.0.0","Time":"2025-01-01T00:00:00Z"}' : "module code.example.test/sample\n";
+    const headers = { "content-type": url.pathname.startsWith("/simple/") ? "text/html" : "application/json", "set-cookie": "bad" };
+    queueMicrotask(() => request.emit("response", Object.assign(Readable.from([Buffer.from(data)]), { statusCode, headers })));
     return request;
   }) as unknown as typeof https.get);
 });
@@ -68,6 +93,77 @@ afterEach(async () => {
   rmSync(app.home, { recursive: true, force: true });
 });
 const mod = "code.example.test/sample/@v/v1.0.0.mod";
+it("一个登录能供给两个下载源，每个票据只访问自己的源和路径", async () => {
+  const { env, url } = prepare("first");
+  const registry = env.NPM_CONFIG_REGISTRY;
+  expect(registry).not.toEqual(url);
+  const response = await fetch(registry + "sample");
+  const data = await response.json() as { versions: Record<string, { dist: { tarball: string } }> };
+  const tarball = data.versions["1.0.0"].dist.tarball;
+  expect(tarball).toBe(registry + "sample/-/sample-1.0.0.tgz");
+  expect(upstream).toHaveBeenCalledWith("https://registry.example.test/sample", { authorization: "Basic npm-first" });
+  expect((await fetch(registry + mod)).status).toBe(400);
+  expect((await fetch(url + "sample")).status).toBe(400);
+  const otherTicket = new URL(url!).pathname.split("/").at(-2)!;
+  expect((await fetch(registry.replace(/[a-f0-9]{64}\/$/, otherTicket + "/") + "sample")).status).toBe(403);
+  expect(upstream).toHaveBeenCalledTimes(1);
+  expect((await fetch(tarball)).status).toBe(200);
+  expect(upstream).toHaveBeenLastCalledWith("https://registry.example.test/sample/-/sample-1.0.0.tgz", { authorization: "Basic npm-first" });
+  expect(authorize).not.toHaveBeenCalled();
+});
+
+it("索引不能为未批准的路径签发链接，超出大小限制时不执行插件回调", async () => {
+  const { env } = prepare("first");
+  const registry = env.NPM_CONFIG_REGISTRY;
+  for (const body of [JSON.stringify({ versions: { "1.0.0": { dist: { tarball: "https://registry.example.test/admin" } } } }),
+    "x".repeat(8 * 1024 ** 2 + 1)]) {
+    vi.mocked(https.get).mockImplementationOnce((() => {
+      const request = new EventEmitter();
+      queueMicrotask(() => request.emit("response", Object.assign(Readable.from([Buffer.from(body)]),
+        { statusCode: 200, headers: { "content-type": "application/json" } })));
+      return request;
+    }) as unknown as typeof https.get);
+    const res = await fetch(registry + "sample");
+    expect(res.status).toBe(502);
+    expect(await res.text()).not.toContain("admin");
+  }
+});
+
+it("不同凭据的索引各自验证登录，保留索引类型，禁止浏览器执行页面和写 Cookie", async () => {
+  const remove = registerCredential("demo", { id: "index", name: "索引", login: async () => ({ user: "test" }),
+    provides: { downloads: [{ origin: "https://index.example.test", env: { PIP_INDEX_URL: "{url}simple/" },
+      accepts: path => path === "simple/sample/", authorization: async ctx => "Bearer index-" + ctx.userId }] } });
+  try {
+    const { env } = prepare("first");
+    expect(env.PIP_INDEX_URL).toMatch(/\/simple\/$/);
+    const address = env.PIP_INDEX_URL + "sample/";
+    expect((await fetch(address)).status).toBe(401);
+    run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in','{}')", "first", "demo:index");
+    const res = await fetch(address);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("content-security-policy")).toContain("sandbox");
+    expect(res.headers.get("content-disposition")).toBe("attachment");
+    expect(res.headers.has("set-cookie")).toBe(false);
+    expect(upstream).toHaveBeenCalledWith("https://index.example.test/simple/sample/", { authorization: "Bearer index-first" });
+    remove();
+    expect((await fetch(address)).status).toBe(403);
+    expect((await fetch(env.NPM_CONFIG_REGISTRY + "sample")).status).toBe(200);
+  } finally { remove(); }
+});
+
+it("登记时拒绝变量冲突、任意环境注入和带路径或凭据的源", () => {
+  const add = (...downloads: CredentialDownload[]) => registerCredential("other", {
+    id: "extra", name: "示例", login: async () => ({ user: "test" }), provides: { downloads },
+  });
+  const index = { ...packages, env: { PIP_INDEX_URL: "{url}simple/" } };
+  expect(() => add(packages)).toThrow(/重复/);
+  expect(() => add(index, index)).toThrow(/重复/);
+  for (const origin of ["http://test.invalid", "https://example.test/path", "https://x@y.test", "bad"])
+    expect(() => add({ ...index, origin })).toThrow();
+  for (const key of ["PATH", "NODE_OPTIONS", "OMEM_TOKEN", "HTTP_PROXY", "GOAUTH"])
+    expect(() => add({ ...index, env: { ...index.env, [key]: "unsafe" } })).toThrow();
+});
+
 it("按发起人下载，访客没有入口，撤销运行或注销登录后旧地址失效", async () => {
   const a = prepare("first"), b = prepare("second");
   expect(prepare("first", true).url).toBeUndefined();
@@ -141,7 +237,8 @@ it("撤销令牌会中断正在传输的压缩包", async () => {
 it.skipIf(!sandboxSupport().ok)("成员沙箱的 Go 缓存可写且 Git 执行器看得到，另一成员看不到", async () => {
   const a = prepare("first"), b = prepare("second");
   const scope = toolContextForToken(app, a.token)!.commandSandbox!;
-  const script = 'mkdir -p "$GOMODCACHE/cache/vcs/repo" "$GOCACHE"; if command -v go >/dev/null; then go list -m code.example.test/sample@v1.0.0; echo ran-go; fi';
+  const script = `mkdir -p "$GOMODCACHE/cache/vcs/repo" "$GOCACHE"
+    if command -v go >/dev/null; then go list -m code.example.test/sample@v1.0.0; echo ran-go; fi`;
   const child = launch("/bin/sh", ["-ec", script], { cwd: "/tmp", env: a.env, workspace: a.workspace, sandbox: a.sandbox });
   let err = "", out = "";
   child.stdout.on("data", data => out += data);
