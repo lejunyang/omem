@@ -11,7 +11,8 @@ import { setLarkClient } from "../../../../../src/adapters/channels/lark/message
 /**
  * With the Feishu module off nobody draws the command rules' cards (hooks/command-cards.ts is not counted): the
  * approval is still an ask the web lists and answers, and the command runs once it is approved. The credential
- * question still calls identity/lark-credential-confirm.ts directly, so it behaves as it did with the module off.
+ * question has no Feishu either (the owner's decision of 12-18): it is still asked and answered on the web, without
+ * 进入群聊 and without a reminder in the source group.
  */
 let app: ReturnType<typeof testApp>;
 const sent: unknown[] = [];
@@ -80,7 +81,7 @@ it("飞书模块关着：过期和卡片上的决定不抛新的异常，只是�
   expect(sent).toEqual([]);
 });
 
-it("飞书模块关着：凭据确认照旧给持有人进入群聊、记下来源群，并在群里提醒（和 2af782d69 一样）", async () => {
+it("飞书模块关着：凭据确认照样建、网页上能答，但不给进入群聊、不记来源群，也不在群里提醒", async () => {
   const { createUser, linkIdentity } = await import("../../../../../src/core/users.ts");
   const { createThread } = await import("../../../../../src/kernel/agent/session/threads.ts");
   const { confirmCredential } = await import("../../../../../src/kernel/agent/credentials/credential-confirm.ts");
@@ -96,11 +97,16 @@ it("飞书模块关着：凭据确认照旧给持有人进入群聊、记下来�
   const waiting = confirmCredential(app, r.id, "owner", "holder", "sample:key", "project:A", "sample show 'project A'", controller.signal);
   await vi.waitFor(() => expect(listAsks(app, { userId: "holder", status: "pending" })).toHaveLength(1));
   const ask = listAsks(app, { userId: "holder", status: "pending" })[0];
-  expect(ask.ui?.actions).toEqual([{ text: "进入群聊", action: "credential:join" }]);
-  expect(JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context)).toMatchObject({ handler: "credential-confirm", chatThread: thread.id });
-  // The holder is in the source group, so the group reminder goes out at the same moment as before.
-  await vi.waitFor(() => expect((sent as { api: string }[]).some((c) => c.api === "request")).toBe(true));
-  expect(members).toHaveBeenCalled();
+  expect(ask.ui?.actions).toBeUndefined();
+  const context = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context);
+  expect(context).toMatchObject({ handler: "credential-confirm", askedBy: "owner", fromRun: r.id });
+  expect(context).not.toHaveProperty("chatThread");
   await answerAsk(app, ask.id, { by: "holder", approved: true, choice: 0 });
   await expect(waiting).resolves.toBe(true);
+  // The decision and its audit are the kernel's, as before.
+  expect(all<{ actor: string; action: string }>(app.db, "select actor, action from audit_events where action = 'credentials.confirm'")).toEqual([{ actor: "owner", action: "credentials.confirm" }]);
+  // Nothing went to Feishu: no member list read, no card in the group, no private card.
+  expect(members).not.toHaveBeenCalled();
+  expect(sent).toEqual([]);
+  expect(all(app.db, "select id from card_interactions")).toEqual([]);
 });

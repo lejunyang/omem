@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import type { Ask } from "../../asks/asks.ts";
-import { extensions } from "../../modules/extension-points.ts";
+import { extensions, registeredExtensions } from "../../modules/extension-points.ts";
 import type { GateContext, PreRequest } from "../command-gate/requests.ts";
 
 export type CommandInstallation = { root: string; binary: string; script: string };
@@ -28,7 +28,12 @@ export type CommandApprovals = {
     bot: string | null; mentions: PreRequest["approvers"]; allowed: string[] }): Promise<{ messageId: string }>;
   /** The card once its ask is settled (answered on the web, on the card, or expired). */
   close(app: App, ask: Ask, context: GateContext): Promise<void>;
+  /** A rule's `<channel>:<name>` approver as the channel knows him (see `approverByName`). Throws when it cannot tell who. */
+  approverByName?(app: App, name: string): Promise<ApproverPerson>;
 };
+
+/** Who a rule's `<channel>:<name>` approver is on the channel: his id there and his name, or everyone. */
+export type ApproverPerson = { name: string; userId: string } | { all: true };
 
 declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints {
@@ -53,3 +58,14 @@ export function registerApprovalOwner(fn: (app: App) => string | undefined) {
   ownerIdOf = fn;
 }
 export const approvalOwnerId = (app: App): string | undefined => ownerIdOf?.(app);
+
+/**
+ * A rule's `<channel>:<name>` approver, asked of the registered channel with its module off too, as the tool
+ * rules' approver is (kernel/tools/channel-points.ts): who approves is judged on the people omem keeps, so
+ * switching the channel off neither hands the approval to the owner nor reaches out to the channel (its bot is
+ * not connected then). Rejects when the channel cannot tell who it is, or none is loaded.
+ */
+export function approverByName(app: App, name: string): Promise<ApproverPerson> {
+  const channel = registeredExtensions("commandApprovals").find((r) => r.handler.approverByName)?.handler;
+  return channel?.approverByName ? channel.approverByName(app, name) : Promise.reject(new Error("没有加载聊天渠道"));
+}
