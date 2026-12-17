@@ -5,7 +5,6 @@ import { HttpError, truncate } from "../../../../core/util.ts";
 import { cancelAsk, markAskSent } from "../../../../kernel/asks/asks.ts";
 import { settled } from "../../../../kernel/agent/command-gate/requests.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
-import { rawModuleSection } from "../../../../kernel/modules/config.ts";
 import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import { registerApprovalOwner } from "../../../../kernel/agent/commands/channel-points.ts";
 import type {} from "../../../../kernel/agent/credentials/channel-points.ts";
@@ -28,11 +27,7 @@ import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
  */
 // Read the stored main-bot id with the module off: the web still
 // takes an approver named lark:<owner> for the owner and offers him the wider grants.
-registerApprovalOwner((app) => {
-  const section = rawModuleSection(app, "lark");
-  const id = section && typeof section === "object" && "ownerOpenId" in section ? section.ownerOpenId : undefined;
-  return typeof id === "string" ? id : undefined;
-});
+registerApprovalOwner((app) => larkOwnerOpenId(app, "main"));
 
 extend("lark", "commandApprovals", {
   approverIds(app, userId, name, bot) {
