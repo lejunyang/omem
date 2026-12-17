@@ -5,7 +5,7 @@ import { OWNER } from "../../core/users.ts";
 import { findItem, isClosed } from "../items/store.ts";
 import { itemAccess } from "../items/access.ts";
 import { listFindings, refsVisible } from "./findings.ts";
-import { canonicalSubject, personIds, personKey, profileFacts, subjectName, type ProfileFact } from "./profiles.ts";
+import { canonicalSubject, configuredOwnerId, personIds, personKey, profileFacts, subjectName, type ProfileFact } from "./profiles.ts";
 
 /**
  * Who works on what (docs/v2/context/source-findings.md, 人和事对上): read from the shared facts and the
@@ -43,10 +43,11 @@ function itemRef(app: App, id: string, userId: string): WorkItemRef | null {
 
 /**
  * The owner as a person (`person:<key>`): from the id the nightly write-up last saw on the owner's own
- * messages (kv, work-state-job.ts), else the bot's owner id in the config. Null when neither is known.
+ * messages (kv, work-state-job.ts), else the id the main bot's settings name the owner by (configuredOwnerId,
+ * never an extra bot's). Null when neither is known.
  */
 export function ownerSubject(app: App): string | null {
-  const id = one<{ value: string }>(app.db, "select value from kv where key = ?", OWNER_ID_KEY)?.value || app.config.lark?.ownerOpenId;
+  const id = one<{ value: string }>(app.db, "select value from kv where key = ?", OWNER_ID_KEY)?.value || configuredOwnerId(app);
   return id ? `person:${personKey(app, id)}` : null;
 }
 export const OWNER_ID_KEY = "profile_owner_id";
