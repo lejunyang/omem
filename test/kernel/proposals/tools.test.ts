@@ -21,11 +21,14 @@ function context(spaces: string[] | null = ["team-a"]): ToolContext {
   return { app, userId: "author", runId: null, spaceId: "team-a", spaces, tools: new Set(names), actor: "agent" };
 }
 
-it("三个工具恰好在proposals分组，内置角色默认不携带，也没有决定工具", () => {
+it("三个工具恰好在proposals分组，内置角色里只有主助手携带，也没有决定工具", () => {
   const ctx = context();
   expect(expandTools(["group:proposals"])).toEqual(names);
   for (const name of names) expect(TOOL_GROUPS.filter(group => group.tools.includes(name))).toHaveLength(1);
-  for (const role of roleNames) for (const name of names) expect(loadRole(role, ctx.app).tools, role).not.toContain(name);
+  for (const role of roleNames) for (const name of names) {
+    if (role === "assistant") expect(loadRole(role, ctx.app).tools, role).toContain(name);
+    else expect(loadRole(role, ctx.app).tools, role).not.toContain(name);
+  }
   expect(toolList().filter(tool => /^(decide|adopt|reject)_proposal$/.test(tool.name))).toEqual([]);
 });
 
