@@ -36,7 +36,8 @@ import { larkActing } from "../lark-cli.ts";
 extend("lark", "citationReaders", {
   channel: "lark",
   reader: () => larkActing()?.userId ?? null,
-  positions: async (_app, messageIds) => {
+  positions: async (app, messageIds) => {
+    if (app.config.lark.capture.mode === "off") return [];
     const value = await larkCli(["im", "+messages-mget", "--message-ids", messageIds.join(","), "--no-reactions", "--as", "user", "--format", "json"], 15_000);
     const messages = (value?.data?.messages ?? value?.data?.items ?? []) as { message_id?: string; message_position?: string | number }[];
     return messages.flatMap((message) => {
