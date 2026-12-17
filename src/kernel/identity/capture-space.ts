@@ -6,6 +6,7 @@ import { hostAccount } from "./space-jobs.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { json } from "../../core/util.ts";
 import { chatSettings } from "../agent/session/threads.ts";
+import { captureRoutingOf } from "../channels/points.ts";
 
 import { archivedMessageSpaces } from "../base/message-origins.ts";
 export { archivedMessageSpaces };
@@ -24,6 +25,8 @@ export function chatBinding(app: App, chatId: string): string | undefined {
 
 /** `captureSpace` for the owner over many chats at once (the settings list): a few queries, not several per chat. */
 export function ownerCaptureSpaces(app: App, chatIds: string[]): Map<string, string> {
+  const userId = OWNER;
+  const personal = personalSpaceId(userId);
   const settingsOf = (channel: string) => new Map(all<{ chat_id: string; settings: string }>(app.db, "select chat_id, settings from chat_settings where channel = ?", channel).map((r) => [r.chat_id, json<Settings>(r.settings, {})]));
   const bound = settingsOf("lark");
   const watched = settingsOf("lark-watch");
@@ -32,12 +35,13 @@ export function ownerCaptureSpaces(app: App, chatIds: string[]): Map<string, str
   const spaces = new Map(all<{ id: string; kind: string }>(app.db, "select id,kind from spaces").map((s) => [s.id, s.kind]));
   // One indexed lookup per unbound chat (sources_uri); a `like` over sources would scan the whole table.
   const existing = stmt(app.db, "select space_id from sources where uri = ? and deleted_at is null order by captured_at");
-  const def = spaces.has(app.config.lark.capture.space) ? app.config.lark.capture.space : "personal";
+  const candidate = captureRoutingOf("lark")?.defaultSpace(app, userId);
+  const def = candidate !== undefined && spaces.has(candidate) ? candidate : personal;
   return new Map(
     chatIds.map((id) => {
       const binding = bindingChain(bound.get(id) ?? {}, watched.get(id) ?? {}, subs.get(id), mapped[id]).find((s) => s && spaces.has(s));
       const copy = binding ? undefined : (existing.all(`lark:${id}`) as { space_id: string }[])
-        .find((r) => spaces.has(r.space_id) && (spaces.get(r.space_id) !== "personal" || r.space_id === personalSpaceId(OWNER)))?.space_id;
+        .find((r) => spaces.has(r.space_id) && (spaces.get(r.space_id) !== "personal" || r.space_id === personal))?.space_id;
       return [id, binding ?? copy ?? def];
     }),
   );
@@ -55,9 +59,10 @@ export function captureSpace(app: App, chatId: string | undefined, userId: strin
     const existing = existingChatSpace(app, chatId, userId);
     if (existing) return existing;
   }
-  if (userId !== OWNER) return personalSpaceId(userId);
-  const def = app.config.lark.capture.space;
-  return findSpace(app, def) ? def : personalSpaceId(userId);
+  const personal = personalSpaceId(userId);
+  if (userId !== OWNER) return personal;
+  const def = captureRoutingOf("lark")?.defaultSpace(app, userId);
+  return def !== undefined && findSpace(app, def) ? def : personal;
 }
 
 /** The installation's collection, meeting rules and incoming inbox share one account. */
