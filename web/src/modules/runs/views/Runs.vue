@@ -10,6 +10,7 @@ import ChipPicker from "../../../ui/ChipPicker.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import Markdown from "../../../ui/Markdown.vue";
+import RunResult from "../components/RunResult.vue";
 import RunActivity from "../components/RunActivity.vue";
 import TaskBoard from "../components/TaskBoard.vue";
 import ProgressBoard from "../components/ProgressBoard.vue";
@@ -276,10 +277,7 @@ const kindOptions = computed(() => [
           </RunActivity>
         </section>
 
-        <section v-if="finalText" class="block">
-          <div class="section-title">结果</div>
-          <div class="card pad"><Markdown :source="String(finalText)" :space="detail.run.spaceId ?? undefined" /></div>
-        </section>
+        <RunResult :key="detail.run.id" :text="String(finalText)" :reply="ctxInfo?.reply" :space="detail.run.spaceId ?? undefined" />
 
         <!-- The whole work this run belongs to, block by block (the board's own track opens from its block);
              an older server without the view keeps the board alone. -->

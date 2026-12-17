@@ -65,6 +65,7 @@ export type Ask = {
   lapsedAs?: string | null;
 };
 
+export type { Row as AskRow };
 type Row = {
   id: string;
   run_id: string | null;

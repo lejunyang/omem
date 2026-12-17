@@ -1,12 +1,22 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { idQuery } from "../../../../../src/kernel/base/id-query";
 import { useRoute, useRouter } from "vue-router";
-import { get, onServerEvent, onServerResync, post, type Run, type RunEvent } from "../../../api";
+import { get, onServerEvent, onServerResync, post, type Ask, type UiViewItem, type Run, type RunEvent } from "../../../api";
 import { pageParam } from "../../../lib/route";
 import type { CloudArtifact } from "./run-cloud";
 import { backendLabel, modelLabel, modelOption } from "../../agent/lib/model-names";
 import { runKindLabel, state, toast } from "../../../store";
 import { promptDialog } from "../../../lib/dialog";
+
+export type RunAsk = Pick<Ask, "kind" | "question" | "options"> &
+  Partial<Pick<Ask, "id" | "status" | "approved" | "choice" | "answer" | "handler">> & {
+    view?: UiViewItem["components"]; fields?: string; lapsed?: string; lapsedAs?: string;
+  };
+export type RunReply = {
+  views: Pick<UiViewItem, "id" | "title" | "components">[];
+  asks: RunAsk[];
+  interim: { at: string; text: string }[];
+};
 
 export function useRunList() {
   const route = useRoute();
@@ -81,6 +91,7 @@ export function useRunList() {
     items: { id: string; title: string; status: string }[];
     /** An ask turn's own messages, whole (its title is the start of them). */
     question?: string;
+    reply?: RunReply;
     conversation: { id: string; title: string; channel: string; topic: boolean; work: boolean; parentId: string | null; parentTitle: string | null; own: boolean; turnCount: number; turns: { id: string; title: string; status: string; createdAt: string }[] } | null;
     parent: Brief | null;
     source: Brief | null;
@@ -234,6 +245,12 @@ export function useRunList() {
   // notifications still point here).
   watch(() => detail.value?.run, (r) => { if (r?.kind === "code") void router.replace({ path: `/code/${r.id}`, query: route.query }); });
   const off = onServerEvent((e) => {
+    if (e.type === "ask" || e.type === "ui" || e.type === "conversation") {
+      const ctx = detail.value?.context;
+      const sameThread = e.conversationId && e.conversationId === ctx?.conversation?.id;
+      if ((e.type === "ask" && ctx?.reply?.asks.some(a => a.id === e.id)) ||
+          (sameThread && (e.type !== "conversation" || detail.value?.run.status === "running"))) void loadDetail();
+    }
     if (e.type === "run") {
       // Keep the list itself stable: only refresh when a new top-level run might appear
       // (or, filtered by status, when a run enters or leaves that status).

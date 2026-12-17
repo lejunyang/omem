@@ -9,7 +9,9 @@ import { all, one } from "../../core/db.ts";
 import { spaceFamily } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
 import { can, canAccessRun, runAudience, canReadRun, runReadableSpaces } from "../../kernel/identity/permissions.ts";
-import { OWNER } from "../../core/users.ts";
+import { runCards } from "../../kernel/asks/run-cards.ts";
+import { interimMessages } from "../../loops/chat/live-progress.ts";
+import { canReadConversation, OWNER } from "../../core/users.ts";
 import { runWrites, visibleRunEvent, writeVisible } from "../../kernel/agent/run/run-writes.ts";
 import { itemsOfRun } from "../../context/items/work/materials.ts";
 import { bearerToken as bearer } from "../../kernel/identity/http.ts";
@@ -104,7 +106,12 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
       && canReadRun(app, who(req), boardId) ? { workId: boardId, taskId: r.input.boardTaskId } : undefined;
     return {
       cloudArtifacts: showReview ? (await import("../../adapters/backends/doubao/doubao.ts")).doubaoArtifacts(app, id) : [],
-      can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: can(app, who(req), "code.delegate") && (who(req) === OWNER || mine), prompts: who(req) === OWNER || mine }, board, run: { ...shownRun(r), ...(!showReview ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) }, events: events.map(e => visibleRunEvent(app, who(req), e, showReview)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)), context: runContext(app, r, who(req)), writes: runWrites(app, r).filter(w => writeVisible(app, who(req), w)), reply: (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(app, id)
+      can: { operate: canAccessRun(app, who(req), id, "runs.operate"), edit: can(app, who(req), "code.delegate") && (who(req) === OWNER || mine), prompts: who(req) === OWNER || mine },
+      board, run: { ...shownRun(r), ...(!showReview ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: queueReason(app, r) },
+      events: events.map(e => visibleRunEvent(app, who(req), e, showReview)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)),
+      context: runContext(app, r, who(req), showReview && o.after === undefined),
+      writes: runWrites(app, r).filter(w => writeVisible(app, who(req), w)),
+      reply: (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(app, id)
     };
   });
   // What one turn of the run sent its agent (agents/prompt-log.ts): the instructions carry the preferences
@@ -173,11 +180,11 @@ const TURNS_BEFORE = 5;
  * Where a run sits: the conversation it answers in (and whether that is a Feishu topic or a work
  * session of a multi-agent task), the run that started it, and the rounds of the work it is part of.
  */
-function runContext(app: App, r: ReturnType<typeof getRun>, userId: string) {
+function runContext(app: App, r: ReturnType<typeof getRun>, userId: string, includeReply: boolean) {
   const input = r.input as { conversationId?: string; threadId?: string; agentWorkId?: string; sourceRunId?: string };
   const convId = input.conversationId ?? input.threadId ?? null;
   const conv = convId
-    ? one<{ id: string; title: string; channel: string; external_id: string | null; parent_id: string | null; status: string }>(app.db, "select id, title, channel, external_id, parent_id, status from conversations where id = ? and (? = 'owner' or user_id=?)", convId, userId, userId)
+    ? one<{ id: string; user_id: string; space_id: string; title: string; channel: string; external_id: string | null; parent_id: string | null; status: string }>(app.db, "select id, user_id, space_id, title, channel, external_id, parent_id, status from conversations where id = ? and (? = 'owner' or user_id=?)", convId, userId, userId)
     : undefined;
   const brief = (id: string | null | undefined) =>
     id && canReadRun(app, userId, id) ? one<{ id: string; kind: string; title: string; status: string; created_at: string }>(app.db, "select id, kind, title, status, created_at from runs where id = ?", id) : undefined;
@@ -221,8 +228,14 @@ function runContext(app: App, r: ReturnType<typeof getRun>, userId: string) {
   const question = messageIds.length
     ? all<{ text: string }>(app.db, `select text from messages where conversation_id = ? and role = 'user' and id in (${messageIds.map(() => "?").join(",")}) order by created_at`, conv!.id, ...messageIds).map((m) => m.text).join("\n\n")
     : "";
+  // Event-only clients (including RunActivity) don't need a second copy of the reply.
+  const thread = includeReply && conv && canReadConversation(app, userId, conv) ? conv : undefined;
+  const reply = includeReply ? {
+    ...runCards(app, r.id, userId, thread),
+    interim: thread && r.output.said ? interimMessages(app, r.id, thread.id).reverse() : [],
+  } : undefined;
   return {
-    conversation,
+    conversation, reply,
     ...(question ? { question } : {}),
     items: itemIds.filter(id => can(app, userId, "items.view", { kind: "item", id })).flatMap((id) => one<{ id: string; title: string; status: string }>(app.db, "select id, title, status from items where id = ?", id) ?? []),
     parent: parent ? { id: parent.id, kind: parent.kind, title: parent.title, status: parent.status } : null,
