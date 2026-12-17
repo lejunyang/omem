@@ -422,8 +422,12 @@ export async function sharedLinesDue(app: App) {
 /** The open shared lines tied to a group or document (by any copy): its materials, or its 关注 reading the group. */
 export function sharedLinesOf(app: App, originKey: string): Item[] {
   const out = new Map<string, Item>();
-  for (const r of all<{ item_id: string }>(app.db, `select distinct m.item_id from sources s join item_materials m on m.kind = 'source' and m.ref = s.id
-      where s.origin_key = ? and s.deleted_at is null limit 50`, originKey)) {
+  for (const r of all<{ item_id: string }>(app.db, `select distinct m.item_id from item_materials m where m.kind = 'source' and m.ref in (
+      select id from sources where origin_key = ? and deleted_at is null
+      union
+      select e.id from sources s join source_entries e on e.source_id = s.id
+      where s.origin_key = ? and s.deleted_at is null
+    ) limit 50`, originKey, originKey)) {
     const l = sharedRootOf(app, r.item_id);
     if (l && !isClosed(l.status)) out.set(l.id, l);
   }

@@ -9,6 +9,7 @@ import { deleteSource, getSource, upsertSource } from "../../../../src/context/s
 import { insertEntry } from "../../../../src/context/sources/shared/entries.ts";
 import { revokeEntry } from "../../../../src/context/sources/shared/access.ts";
 import { addPerson } from "../../../../src/context/items/members/people.ts";
+import { sharedLinesOf, sharedLinesTask } from "../../../../src/context/items/members/shared-lines.ts";
 import { setParent } from "../../../../src/context/items/parent.ts";
 import { getItem, itemEvents, upsertItem } from "../../../../src/context/items/store.ts";
 import { addMaterials, itemMaterials, materialSpaces, materialsBrief, materialViews, prepareMaterials } from "../../../../src/context/items/work/materials.ts";
@@ -17,7 +18,7 @@ const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 afterEach(() => new Promise<void>(r => setImmediate(r)));
 
-function setup() {
+function setup(originKey?: string) {
   const app = testApp(); apps.push(app);
   for (const [id, name] of [["writer", "小林"], ["reader", "小陈"], ["blocked", "小周"]]) createUser(app, { id, name });
   createSpace(app, { id: "proj", name: "项目 A" });
@@ -30,7 +31,7 @@ function setup() {
       run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", who, cap, "space", "proj", "allow", at, "owner", at);
   }
   const own = personalSpaceId("writer");
-  const original = getSource(app, upsertSource(app, { spaceId: own, kind: "doc", uri: "notes/方案.md", title: "退款方案", text: "先退款\n再补发" }).id);
+  const original = getSource(app, upsertSource(app, { spaceId: own, kind: "doc", uri: "notes/方案.md", title: "退款方案", text: "先退款\n再补发", meta: { originKey } }).id);
   const share = (spaceId = "proj") => insertEntry(app, { spaceId, sourceId: original.id, proposalId: null, createdBy: "writer" });
   const line = upsertItem(app, undefined, { userId: "owner", spaceId: "proj", kind: "line", title: "退款改造" }, "user");
   addPerson(app, line.id, "reader", {}, "owner");
@@ -65,6 +66,20 @@ it("原件材料移入共享线时改指合法条目，并保留原件关联", a
   expect(getItem(app, it.id)).toMatchObject({ spaceId: "proj", parentId: line.id });
   expect(itemMaterials(app, it.id)).toEqual([expect.objectContaining({ ref: entry.id, meta: { hash: original.hash, originalId: original.id } })]);
   expect(await materialSpaces(app, it.id, "reader")).toEqual(["proj"]);
+});
+
+it.each(["entry", "original"] as const)("整理 %s 材料时能看到已经挂上的共享线", async kind => {
+  const { app, original, share, line, item } = setup("doc:refund-plan");
+  const entry = share(), it = item();
+  await addMaterials(app, it.id, [{ kind: "source", ref: kind === "entry" ? entry.id : original.id }], "writer");
+  setParent(app, it.id, line.id);
+  expect(getItem(app, it.id)).toMatchObject({ spaceId: "proj", parentId: line.id });
+  expect(itemMaterials(app, it.id)[0].ref).toBe(entry.id);
+  expect(sharedLinesOf(app, "doc:refund-plan").map(l => l.id)).toEqual([line.id]);
+  const task = sharedLinesTask(app, "writer", [original.id]);
+  expect(task).toContain(`线 ${line.id}`);
+  expect(task).toContain(`${it.id}「${it.title}」`);
+  expect(sharedLinesOf(app, "doc:other-plan")).toEqual([]);
 });
 
 it.each(["revoked", "gone"] as const)("条目失效 %s：材料添加与共享线分别提示撤销或原件删除", async state => {
