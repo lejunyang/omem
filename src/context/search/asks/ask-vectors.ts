@@ -2,9 +2,14 @@ import type { SQLInputValue } from "node:sqlite";
 import type { App } from "../../../core/app.ts";
 import { all, type Db, iterate } from "../../../core/db.ts";
 import { readProcess } from "../read-process.ts";
+import { classExclusion, type ClassRule } from "../../../kernel/modules/context-classes.ts";
 
 export type AskVectorHit = { type: "page" | "memory"; id: string; score: number; matchedAsk?: string };
-export type AskVectorOptions = { spaces?: readonly string[]; types?: string[]; ids?: string[]; includeHistory?: boolean; limit: number };
+export type AskVectorOptions = {
+  spaces?: readonly string[]; types?: string[]; ids?: string[]; includeHistory?: boolean; limit: number;
+  /** Pages of a closed subclass are not scored (search/context-off.ts). */
+  excludePageClasses?: readonly ClassRule[];
+};
 export type MemoryVectorHit = { id: string; score: number; matchedAsk?: string };
 
 /** Memory/question blobs share the existing memory float32 format and exact dot product. */
@@ -26,9 +31,11 @@ export function scanAskVectors(db: Db, q: Float32Array, opts: AskVectorOptions):
   if (opts.spaces) { where.push("a.space_id in (select value from json_each(?))"); params.push(JSON.stringify(opts.spaces)); }
   if (opts.types) { where.push("a.target_type in (select value from json_each(?))"); params.push(JSON.stringify(opts.types)); }
   if (opts.ids) { where.push("a.target_id in (select value from json_each(?))"); params.push(JSON.stringify(opts.ids)); }
+  const closed = opts.excludePageClasses && classExclusion(opts.excludePageClasses, { kind: "p.kind", slug: "p.slug" });
+  if (closed) { where.push(`(a.target_type != 'page' or (p.id is not null and ${closed.sql}))`); params.push(...closed.params); }
   const best = new Map<string, AskVectorHit>();
   const rows = iterate(db, `select a.target_type,a.target_id,a.ask,a.embedding,m.embedding body_embedding
-    from ask_vectors a left join memories m on a.target_type='memory' and m.id=a.target_id
+    from ask_vectors a left join memories m on a.target_type='memory' and m.id=a.target_id${closed ? " left join pages p on a.target_type='page' and p.id=a.target_id" : ""}
     where ${where.join(" and ")}`, ...params);
   for (const row of rows) {
     const r = row as { target_type: "page" | "memory"; target_id: string; ask: string; embedding: Uint8Array; body_embedding: Uint8Array | null };
