@@ -2,7 +2,7 @@ import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import type { App } from "../../../core/app.ts";
 import { Cron } from "croner";
 import { all, one, run, withinTx } from "../../../core/db.ts";
-import { allProfiles, builtinProfiles, type AgentProfile } from "../../../core/config.ts";
+import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { backendAvailable } from "./availability.ts";
 import { excessiveLoad, loadAvoid, loadOf, quotaAvoid, quotaOf, quotaPressure } from "../accounts/quota.ts";
 import { NetworkUnavailableError, networkReason } from "../egress/network-policy.ts";
@@ -10,6 +10,8 @@ import { accountOf } from "../sandbox/sandbox.ts";
 import { probeFor } from "../../../loops/improve/probe.ts";
 import { resolveModelChoice } from "./models.ts";
 import { aiLine } from "../ai/model-names.ts";
+import { modelRestriction, sourceOf } from "./model-restriction.ts";
+export { sourceOf } from "./model-restriction.ts";
 
 /**
  * How many runs each model takes at a time. A provider's quota is per account (the source: an ACP
@@ -30,9 +32,6 @@ function state(app: App) {
   return s;
 }
 
-export function sourceOf(p: AgentProfile) {
-  return p.source ?? builtinProfiles.find((b) => b.id === p.id)?.source ?? p.id;
-}
 // model-id-ok: 计数用的键，不显示
 const keyOf = (p: AgentProfile) => `${sourceOf(p)}|${p.model ?? ""}`;
 /** A user's own account (agents/sandbox.ts) is kept apart from the owner's: `acct:<user>/` before the key. */
@@ -232,12 +231,14 @@ export function disabledReason(app: App, p: AgentProfile, now = Date.now()): str
   return `本人停用了 ${sourceOf(p)}${until}${e.note ? `（${e.note}）` : ""}`;
 }
 
-export const excluded = (app: App, p: AgentProfile) => !!disabledReason(app, p) || !!networkReason(app, p) || limitOf(app, p) <= 0 || outOfQuotaUntil(app, p) !== null || !!dailyCapReached(app, p) || !!excessiveLoad(app, p);
+export const excluded = (app: App, p: AgentProfile) => !!disabledReason(app, p) || !!modelRestriction(app, queueProfileOf(app, p)) || !!networkReason(app, p) || limitOf(app, p) <= 0 || outOfQuotaUntil(app, p) !== null || !!dailyCapReached(app, p) || !!excessiveLoad(app, p);
 
 /** Why the option is left out of automatic choices, in words, or null. */
 export function excludedReason(app: App, p: AgentProfile): string | null {
   const off = disabledReason(app, p);
   if (off) return off;
+  const restricted = modelRestriction(app, queueProfileOf(app, p));
+  if (restricted) return restricted.message;
   // A spent quota first: it says when it is back, and an egress result that went stale meanwhile (nothing ran) is not why.
   const quota = outOfQuotaEntry(app, p);
   if (quota) return quota.reason === "queue" ? quota.message : `额度用完，${new Date(quota.until).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 恢复`;
@@ -388,6 +389,8 @@ export function outOfQuotaUntil(app: App, p: AgentProfile, at = new Date()): str
 }
 /** A daily queue hold or excessive load is binding even with no other candidate. */
 export function queueUnavailableReason(app: App, p: AgentProfile): string | null {
+  const restricted = modelRestriction(app, p);
+  if (restricted) return restricted.message;
   const overload = excessiveLoad(app, p);
   if (overload) return overload;
   const e = quotaState(app)[accountScope(p) + keyOf(p)];

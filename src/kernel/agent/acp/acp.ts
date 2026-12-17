@@ -1,3 +1,4 @@
+import { isTraeModelRestriction, modelRestriction, noteModelRestriction, sourceOf } from "../backends/model-restriction.ts";
 import { modelDisplayName } from "../ai/ai-keys.ts";
 import { keyedModelEnv } from "../../../core/config.ts";
 import { packageVersion } from "../../../core/version.ts";
@@ -223,7 +224,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   // Text between tool calls; the last segment is the reply proper (see replyFromSegments).
   let segments: string[] = [""];
   // Whether the model produced anything real (text, thought, tool call) in the current turn.
-  let gotOutput = false;
+  let gotOutput = false, usedTool = false;
   // The tool call the agent last started and has not finished, while nothing came after it: silence
   // then is that call's (a command that does not end, a backend waiting on an approval of its own).
   let inTool: string | null = null;
@@ -258,7 +259,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   const connection = new ClientSideConnection(
     () => ({
       async requestPermission(request) {
-        touch();
+        touch(); usedTool = true;
         const { acpPermission, withKnownCall } = await import("./acp-permission.ts");
         request = { ...request, toolCall: withKnownCall(request.toolCall, callShapes.get(request.toolCall.toolCallId)) };
         const { optionId, message } = await acpPermission(request, {
@@ -348,6 +349,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             break;
           }
           case "tool_call_update": {
+            usedTool = true;
             const prev = tools.get(update.toolCallId) ?? { title: update.title ?? "tool" };
             const t = { ...prev, kind: update.kind ?? prev.kind, title: update.title ?? prev.title, status: update.status ?? prev.status, input: update.rawInput ?? prev.input };
             tools.set(update.toolCallId, t);
@@ -670,6 +672,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         if (signal?.aborted) { if (signal.reason instanceof NetworkUnavailableError) close(); throw new Error("CANCELLED"); }
         if (dead) throw new Error("Agent 进程已结束");
         if (busy) throw new Error("这个 Agent 会话正在处理上一条消息");
+        if (!heldTurn && opts.app) { const restricted = modelRestriction(opts.app, profile); if (restricted) throw restricted; }
         const unavailable = !heldTurn && opts.app && queueUnavailableReason(opts.app, profile);
         if (unavailable) throw agentRunError(unavailable, "unavailable", false, profile.model);
         busy = true;
@@ -678,7 +681,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         text = "";
         contextUsage = undefined;
         segments = [""];
-        gotOutput = false;
+        gotOutput = usedTool = false;
         inTool = null;
         turnStartedAt = Date.now();
         // A fresh failure channel for this turn: an earlier exit error has already been consumed.
@@ -708,7 +711,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           // no exit code means it was killed, possibly by a restart of omem (runs.ts graceForInterrupt).
           const whyClosed = async (e: unknown) => e instanceof Error && e.message === "ACP connection closed" && !signal?.aborted
             ? await Promise.race([failed.catch((x: unknown) => x), new Promise<unknown>((ok) => setTimeout(() => ok(e), 500).unref())]) : e;
-          let result = await Promise.race([asked, failed]).catch(async (e) => { throw promptError(await whyClosed(e)); });
+          const turnError = (e: unknown) => sourceOf(profile) === "traex" && isTraeModelRestriction(e)
+            ? noteModelRestriction(opts.app, profile, !gotOutput && !usedTool && !refused && !held) : promptError(e);
+          let result = await Promise.race([asked, failed]).catch(async (e) => { throw turnError(await whyClosed(e)); });
           // Each response gives its own prompt's tokens, a refused step's too (the run adds them up, runs/run-tokens.ts).
           const spent = (r: { usage?: unknown }) => {
             const fallback = usage.end();
@@ -730,7 +735,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             emit({ type: "status", text: "一步操作被拒绝后 Agent 结束了这一轮：告诉它原因，让它换个办法接着做" });
             const note = `[omem] 刚才的一步操作没有放行（${message}），这一轮因此被中断。这不是让你停下：${files ? scratch.length ? "改文件的工具这一轮只能动 /tmp（本轮临时目录）里的文件，别处的改不了；要留下跟进记录就用 omem 的 write_file；" : "这一轮不能用改文件的工具，要落临时文件就用命令写到 /tmp；" : "这个操作在这一轮里做不了；"}换个办法把刚才的事接着做完，确实绕不开就在回答里说明卡在哪一步。`;
             usage.begin();
-            result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: note }] }), failed]).catch((e) => { throw promptError(e); });
+            result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: note }] }), failed]).catch((e) => { throw turnError(e); });
             spent(result);
           }
           if (signal?.aborted) throw new Error("CANCELLED");
