@@ -1,7 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { runAudience } from "../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
-import { visibleProposalSource } from "../../../context/profiles/proposals/list.ts";
+import { profileChangeLink, visibleProposalSource } from "../../../context/profiles/proposals/list.ts";
+import { decidedByCapability, notifyProfileDeciders } from "../../../context/profiles/proposals/deciders.ts";
 import { all, run, withinTx } from "../../../core/db.ts";
 import { isBuiltinRole } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { closeShareReview, remindShareReview } from "../../../context/skills/share/apply.ts";
@@ -46,22 +47,29 @@ export async function expireProposals(app: App, at = Date.now()) {
   // A team's decisions never go in the instance owner's morning card.
   for (const d of upcoming) if (d.kind === "share") remindShareReview(app, d.id, d.title, expiresOn(d.created_at));
   const { todayOn } = await import("../../../context/items/today-time.ts");
-  if (due.length && !todayOn(app)) {
-    const { notifyHost } = await import("../../../kernel/asks/notify.ts");
-    const label: Record<string, string> = { prompt: "提示词", skill: "技能", settings: "设置" };
-    const targets = [...new Set(due.map((d) => d.target))];
-    notifyHost(app, {
+  const label: Record<string, string> = { prompt: "提示词", skill: "技能", settings: "设置" };
+  const lines = (list: typeof due) => [
+    ...list.slice(0, 12).map((d) => `- ${d.target} · ${label[d.kind] ?? d.kind}：${d.title}（${expiresOn(d.created_at)} 过期）`),
+    ...(list.length > 12 ? [`- 另有 ${list.length - 12} 条`] : []),
+  ];
+  const targets = [...new Set(due.map((d) => d.target))];
+  // The owner's notice as before (with 今天 on, the morning card lists them); whoever else decides prompt and settings
+  // changes hears about those, whatever 今天 says, with a link to the unified detail rather than the owner's Agent page.
+  const decided = due.filter((d) => decidedByCapability(d.kind));
+  if (due.length) notifyProfileDeciders(app, {
+    owner: !todayOn(app) ? {
       title: `${due.length} 条档案改进建议两天内过期`,
-      body: [
-        ...due.slice(0, 12).map((d) => `- ${d.target} · ${label[d.kind] ?? d.kind}：${d.title}（${expiresOn(d.created_at)} 过期）`),
-        ...(due.length > 12 ? [`- 另有 ${due.length - 12} 条`] : []),
-        "",
-        "要用的在「进化」页采纳；不处理的到期自动过期，之后的复盘还可能再提。",
-      ].join("\n"),
+      body: [...lines(due), "", "要用的在「进化」页采纳；不处理的到期自动过期，之后的复盘还可能再提。"].join("\n"),
       link: `#/agents?tab=agents&${targets.length === 1 ? `${isBuiltinRole(targets[0]) ? "role" : "name"}=${encodeURIComponent(targets[0])}` : ""}`,
       urgency: "later",
-    });
-  }
+    } : null,
+    others: decided.length ? {
+      title: `${decided.length} 条档案改动提议两天内过期`,
+      body: [...lines(decided), "", "打开提议看改动前后的差异，再采纳或不采纳；不处理的到期自动过期。"].join("\n"),
+      link: profileChangeLink(decided.map((d) => d.id)),
+      urgency: "later",
+    } : null,
+  });
   for (const d of upcoming) run(app.db, "update profile_proposals set expiry_notice_at = ? where id = ? and status = 'pending'", stamp, d.id);
   return { expired, noticed: upcoming.length };
 }

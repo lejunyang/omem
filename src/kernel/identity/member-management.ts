@@ -3,11 +3,12 @@ import { one } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { getUser, OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
-import { capabilityAccess, capabilityCatalog, globalCapability, legacyCapabilities, type Capability, type Override } from "./capabilities.ts";
+import { capabilityAccess, capabilityCatalog, globalCapability, legacyCapabilities, PROFILE_PROPOSALS_DECIDE, type Capability, type Override } from "./capabilities.ts";
 import { can, findRole, requirePerm, type GlobalPerm, type SpacePerm } from "./permissions.ts";
 
 const ordinaryRoles = ["member", "viewer", "observer"];
-export const ownerOnlyMemberGrants = new Set<string>(["settings.members.edit", "settings.security.edit", "settings.system.edit", "listen.own", "skills.own"]);
+// Deciding changes to the owner's profiles is the owner's to hand out, as a custom role or one person at a time.
+export const ownerOnlyMemberGrants = new Set<string>(["settings.members.edit", "settings.security.edit", "settings.system.edit", "listen.own", "skills.own", PROFILE_PROPOSALS_DECIDE]);
 
 export type MemberAction = "read" | "manage" | "identity" | "revokeInvite";
 
