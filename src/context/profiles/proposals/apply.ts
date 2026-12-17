@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { one, run } from "../../../core/db.ts";
-import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
+import { canReadRun } from "../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { customizeRole, isBuiltinRole, saveRoleOverride, updateRoleMeta } from "../../../kernel/agent/prompt/builtin-roles.ts";
@@ -13,9 +13,14 @@ import { expandTools } from "../../../agents/tool-help.ts";
 import { OWNER, userName } from "../../../core/users.ts";
 import { contentVersion, recordChoice } from "../../items/choices.ts";
 import { proposalContent, proposalTarget, type ProposalKind } from "./store.ts";
+import { decidedByCapability, decidesProfileChanges, decidesProfileKind } from "./deciders.ts";
 
 type Row = { id: string; target: string; kind: ProposalKind; body: string; status: string; run_id: string | null };
 type Decider = string | { replayId: string };
+
+function routedRun(app: App, runId: string) {
+  try { return canReadRun(app, hostAccount(app).userId, runId); } catch { return false; }
+}
 
 /** A replay marker describes the outcome. The account authorizing it is still the host's. */
 function decidedBy(app: App, actor: Decider, p: Pick<Row, "kind" | "run_id">) {
@@ -23,8 +28,10 @@ function decidedBy(app: App, actor: Decider, p: Pick<Row, "kind" | "run_id">) {
   const userId = typeof actor === "string" ? actor : hostAccount(app).userId;
   // A personal share is authorized separately by the offer and its original recipients.
   if (p.kind !== "share") {
-    if (p.run_id && !canReadRun(app, userId, p.run_id)) throw new HttpError(404, "建议不存在");
-    if (!can(app, userId, "agents.manage")) throw new HttpError(403, "你不能决定档案提议");
+    // A prompt or settings change reaches its deciders as it reaches the owner (list.ts routedProposalSource), even from a run they cannot read.
+    if (p.run_id && !canReadRun(app, userId, p.run_id) && !(decidedByCapability(p.kind) && decidesProfileChanges(app, userId) && routedRun(app, p.run_id)))
+      throw new HttpError(404, "建议不存在");
+    if (!decidesProfileKind(app, userId, p.kind)) throw new HttpError(403, "你不能决定档案提议");
   }
   return typeof actor === "string" ? actor : `replay:${actor.replayId}`;
 }
