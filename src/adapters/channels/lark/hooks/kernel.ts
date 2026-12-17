@@ -23,9 +23,10 @@ function captureBinding(app: App, chatId: string): (string | undefined)[] {
 
 function captureBindings(app: App, chatIds: string[]): Map<string, (string | undefined)[]> {
   if (!chatIds.length) return new Map();
+  const ordered = chatIds.toSorted();
   const settings = all<{ channel: string; chat_id: string; settings: string }>(app.db,
-    `select channel, chat_id, settings from chat_settings where channel in ('lark', 'lark-watch')
-      and chat_id in (${chatIds.map(() => "?").join(",")})`, ...chatIds);
+    "select channel, chat_id, settings from chat_settings where channel in ('lark', 'lark-watch') and chat_id between ? and ?",
+    ordered[0], ordered[ordered.length - 1]);
   const bound = new Map<string, ChatSettings>();
   const watched = new Map<string, ChatSettings>();
   for (const row of settings) (row.channel === "lark" ? bound : watched).set(row.chat_id, json<ChatSettings>(row.settings, {}));
