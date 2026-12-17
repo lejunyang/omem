@@ -65,10 +65,14 @@ function recentTools(app: App, runId: string, reader: Reader) {
   return [active && `当前工具：${line(active)}`, recent.length && `最近的工具（新到旧）：\n${recent.map(s => `- ${line(s)}`).join("\n")}`].filter(Boolean).join("\n");
 }
 
+/** A turn has at most eight interim messages (say.ts), newest first. */
+export function interimMessages(app: App, runId: string, conversationId: string) {
+  return all<{ at: string; text: string }>(app.db, `select created_at at, text from messages
+    where conversation_id=? and role='assistant' and json_extract(meta,'$.interim')=1 and json_extract(meta,'$.runId')=? order by rowid desc`, conversationId, runId);
+}
+
 export function interimProgress(app: App, runId: string, conversationId: string) {
-  // Keep this small for a fresh prompt; the full message history is still available.
-  const interim = all<{ at: string; text: string }>(app.db, `select created_at at, substr(text,1,401) text from messages
-    where conversation_id=? and role='assistant' and json_extract(meta,'$.interim')=1 and json_extract(meta,'$.runId')=? order by rowid desc limit 5`, conversationId, runId);
+  const interim = interimMessages(app, runId, conversationId).slice(0, 5);
   return interim.length ? `最近说过的进展（新到旧）：\n${truncate(interim.map(m => `- ${m.at} ${truncate(m.text, 300)}`).join("\n"), 680)}` : "";
 }
 
