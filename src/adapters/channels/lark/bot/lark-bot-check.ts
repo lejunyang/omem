@@ -1,3 +1,5 @@
+import { larkConfig, type LarkConfig } from "../module/config.ts";
+import { rawModuleSection } from "../../../../kernel/modules/config.ts";
 import { featuresOf } from "../../../../kernel/identity/features.ts";
 import { larkProvider } from "../auth/lark.ts";
 import type { App } from "../../../../core/app.ts";
@@ -52,7 +54,7 @@ export type BotCheck = {
 };
 
 function botApps(app: App) {
-  const cfg = app.config.lark;
+  const cfg = larkConfig(app);
   const out: { ref: string; appId: string; secret?: string }[] = [];
   if (cfg.appId) out.push({ ref: "main", appId: cfg.appId, secret: larkAppSecret(app.home, cfg.appId, cfg.appSecretEnv) });
   for (const b of cfg.bots.filter((x) => x.enabled))
@@ -160,7 +162,14 @@ export async function checkLarkBots(app: App, request?: typeof fetch): Promise<B
 /** Resolve the owner from the binding, never from the body of the request. Secrets are
  * indexed by app id, so an ambiguous binding (even to a disabled bot) cannot be updated. */
 export function scanTarget(app: App, ref: string, userId: string): string | null {
-  const { appId: main, bots } = app.config.lark;
+  // A pending binding may have duplicate ids: inspect its fields before rejecting ambiguity below.
+  const raw = rawModuleSection(app, "lark");
+  if (!raw || typeof raw !== "object") return null;
+  const { appId: main, bots } = raw as Record<string, unknown>;
+  if (main !== undefined && typeof main !== "string") return null;
+  if (!Array.isArray(bots) || !bots.every((b): b is Pick<LarkConfig["bots"][number], "id" | "appId" | "enabled" | "userId"> =>
+    b && typeof b === "object" && typeof b.id === "string" && typeof b.appId === "string"
+      && typeof b.enabled === "boolean" && (b.userId === undefined || typeof b.userId === "string"))) return null;
   const bindings = [{ id: "main", appId: main, enabled: !!main, userId: undefined }, ...bots];
   const matches = bindings.filter(b => b.id === ref);
   if (matches.length !== 1 || !matches[0].enabled) return null;

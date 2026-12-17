@@ -10,11 +10,11 @@ import { importCapturedFile, keepOriginal, needsDocumentConversion } from "../..
 import type { Inbound } from "./messages.ts";
 
 export function botResources(app: App, client: any, { cfg, groupName, groupSpace, botOpenId, extra }: {
-  cfg: App["config"]["lark"];
+  cfg: { defaultSpace: string };
   groupName: (chatId: string) => string;
   groupSpace: (chatId: string) => string;
   botOpenId: string | null;
-  extra: App["config"]["lark"]["bots"][number] | null;
+  extra: { id: string } | null;
 }) {
   /**
    * Images and files sent to the bot (or in its groups) become sources; the ingest role reads them.

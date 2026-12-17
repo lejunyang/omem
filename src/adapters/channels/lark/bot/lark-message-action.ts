@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
@@ -23,7 +24,7 @@ export function forgetJsapiTicketForTests() {
 }
 
 async function jsapiTicket(app: App): Promise<string> {
-  const appId = app.config.lark.appId!;
+  const appId = larkConfig(app).appId!;
   if (ticket && ticket.appId === appId && ticket.until > Date.now()) return ticket.value;
   const { larkClientFor } = await import("../messages/lark-send.ts");
   const r = (await larkClientFor("main").request({ method: "POST", url: "/open-apis/jssdk/ticket/get", data: {} })) as { code?: number; msg?: string; data?: { ticket?: string; expire_in?: number } };
@@ -38,7 +39,8 @@ async function jsapiTicket(app: App): Promise<string> {
  * Only for this omem's own pages: a signature is the app's permission, not to be lent to another site.
  */
 export async function jsapiSignature(app: App, url: string) {
-  if (!app.config.lark.webApp || !app.config.lark.appId) throw new HttpError(400, "omem 没有打开飞书网页应用（设置 → 渠道 → 飞书机器人）");
+  const cfg = larkConfig(app);
+  if (!cfg.webApp || !cfg.appId) throw new HttpError(400, "omem 没有打开飞书网页应用（设置 → 渠道 → 飞书机器人）");
   let page: URL;
   try {
     page = new URL(url);
@@ -52,7 +54,7 @@ export async function jsapiSignature(app: App, url: string) {
   const timestamp = Date.now();
   const value = await jsapiTicket(app);
   const signature = createHash("sha1").update(`jsapi_ticket=${value}&noncestr=${nonceStr}&timestamp=${timestamp}&url=${signed}`).digest("hex");
-  return { appId: app.config.lark.appId, timestamp, nonceStr, signature };
+  return { appId: cfg.appId, timestamp, nonceStr, signature };
 }
 
 // ---- the messages handed over ----------------------------------------------------------------
@@ -203,7 +205,7 @@ function whereFrom(app: App, messages: ActionMessage[]) {
 
 /** The open_id the main bot knows this user by (the page signed them in through that app). */
 function openIdOf(app: App, userId: string) {
-  return userId === OWNER ? app.config.lark.ownerOpenId : larkOpenIdOf(app, userId);
+  return userId === OWNER ? larkConfig(app).ownerOpenId : larkOpenIdOf(app, userId);
 }
 
 export type MessageActionResult = { conversationId: string; runId: string | null; chatId: string; chatName: string | null; link: string; attachments: number; problems: string[] };
@@ -353,7 +355,7 @@ async function chatOfMessage(messageId: string): Promise<string | null> {
 }
 
 export async function handleMessageAction(app: App, userId: string, input: MessageActionInput): Promise<MessageActionResult> {
-  const cfg = app.config.lark;
+  const cfg = larkConfig(app);
   if (!cfg.enabled || !cfg.appId) throw new HttpError(400, "没有配置 omem 的飞书机器人");
   const instruction = input.instruction.trim();
   if (!instruction) throw new HttpError(400, "写一句要做什么");
@@ -475,7 +477,7 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
         : "",
   ].filter((x) => x !== "").join("\n");
   // In place, the turn belongs to that group's space, as when it is captured; otherwise to the person's usual one.
-  const spaceId = h.here ? (await import("../../../../kernel/identity/capture-space.ts")).captureSpace(app, "lark", h.chatId, userId) : userId === OWNER ? app.config.lark.defaultSpace || undefined : undefined;
+  const spaceId = h.here ? (await import("../../../../kernel/identity/capture-space.ts")).captureSpace(app, "lark", h.chatId, userId) : userId === OWNER ? larkConfig(app).defaultSpace || undefined : undefined;
   const r = await receive(app, {
     channel: botChannel("main"),
     chatId: h.chatId,
