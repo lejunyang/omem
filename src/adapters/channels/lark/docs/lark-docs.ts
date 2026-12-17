@@ -12,6 +12,7 @@ import {
   MISSING_PREFIX, UNATTRIBUTED_MISSING_KEY, refreshLarkWikiLocation, importLarkDocument, type Missing, isPermanent, missingList, saveMissing, missingQueues,
   missingDocs, tellUnreadable, canReadAs, readAs, withLarkDocReader, relinkParent,
 } from "./import.ts";
+import { larkConfig } from "../module/config.ts";
 
 export { type LarkDocMeta, normalizeDocUrl, readLarkDocument, csvRows, csvToTable, sheetCsv, boldAsHtml } from "./content.ts";
 export {
@@ -49,7 +50,7 @@ export { findLarkDoc } from "./links.ts";
  * the parent for understanding again.
  */
 export async function retryMissingDocs(app: App, opts: { force?: boolean } = {}) {
-  const { docRetryHours, docRetryMax, docLinkDepth } = app.config.lark.capture;
+  const { docRetryHours, docRetryMax, docLinkDepth } = larkConfig(app).capture;
   const imported: { spaceId: string; id: string }[] = [];
   let tried = 0;
   const due = (m: Missing) => m.gaveUp !== "owner" && (opts.force
@@ -117,7 +118,7 @@ function storedDepth(app: App, id: string) {
   const r = one<{ meta: string; captured_at: string }>(app.db, "select meta, captured_at from sources where id = ?", id);
   const d = json<Partial<LarkDocMeta>>(r?.meta, {}).depth;
   if (typeof d === "number") return d;
-  return r && r.captured_at < LINKS_FOLLOWED_SINCE ? app.config.lark.capture.docLinkDepth : 0;
+  return r && r.captured_at < LINKS_FOLLOWED_SINCE ? larkConfig(app).capture.docLinkDepth : 0;
 }
 
 const REFRESH_KEY = "lark_docs_refresh";
@@ -311,7 +312,7 @@ export function docDue(meta: Partial<LarkDocMeta>, now: number, steps: number[])
  * those edited since they were read. Returns what changed, for understanding.
  */
 export async function checkLarkDocs(app: App, opts: { force?: boolean; log?: (s: string) => void; progress?: (p: { checked: number; edited: number; read: number }) => void } = {}) {
-  const steps = [...app.config.lark.capture.docRecheckDays].sort((a, b) => a - b);
+  const steps = [...larkConfig(app).capture.docRecheckDays].sort((a, b) => a - b);
   const now = Date.now();
   const rows = all<{ id: string; space_id: string; uri: string; meta: string; updated_at: string }>(
     app.db,
@@ -416,7 +417,7 @@ export function larkDocsStatus(app: App) {
   let failedMedia = 0;
   const metas = docs.map((d) => json<Partial<LarkDocMeta>>(d.meta, {}));
   for (const m of metas) for (const f of Object.values(m.media ?? {})) f ? media.add(f) : failedMedia++;
-  const steps = app.config.lark.capture.docRecheckDays;
+  const steps = larkConfig(app).capture.docRecheckDays;
   const missing = missingDocs(app, { all: true });
   return {
     docs: docs.length,
