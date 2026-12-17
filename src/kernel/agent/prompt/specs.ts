@@ -16,6 +16,7 @@ export { setPluginSpecSource } from "../plugin-specs.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { all } from "../../../core/db.ts";
 import { categoryStatus } from "../ai/ai-keys.ts";
+import { moduleEnabled } from "../../modules/switch.ts";
 import { TOOL_GROUPS, unknownGroups } from "../../../agents/tool-help.ts";
 import { groupOf, groupTitle, loadSkillGroups, saveSkillGroups, skillEnabled } from "../../../context/skills/skill-groups.ts";
 import { BROWSER_STEPS_FILE, validateBrowserSteps } from "../../../adapters/remote/browser/browser-steps.ts";
@@ -618,11 +619,12 @@ export function saveRaw(app: App, kind: "agent" | "skill", name: string, raw: st
  * omem's newer versions file by file: a file still as omem shipped it (any version) is replaced, a
  * file the owner or an agent changed stays theirs (the skill page says so, and offers the new one).
  * The check is per skill name, so a skill added by a newer omem reaches an existing install at its
- * next start; a file deleted from the library copy is not put back.
+ * next start; a file deleted from the library copy is not put back. With the skills module off nothing is
+ * seeded; the first start with it on again catches up.
  */
 export function seedBuiltinSkills(app: App, packageRoot: string) {
   const dir = join(packageRoot, "skills", "library");
-  if (!existsSync(dir)) return [];
+  if (!moduleEnabled("skills") || !existsSync(dir)) return [];
   const added: string[] = [];
   const updated: string[] = [];
   const partly: string[] = [], partlyPaths: string[] = [], merged: string[] = [];

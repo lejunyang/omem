@@ -43,7 +43,7 @@ function render(payload: AgentsIndexEnvironmentInput): string {
 }
 const bytes = (actual: string, expected: string) => expect(Buffer.from(actual, "utf8")).toEqual(Buffer.from(expected, "utf8"));
 
-it("首批其他声明用最小假绑定补齐，K0 六槽的 input 名和同步绑定 seal 通过", () => {
+it("首批其他声明用最小假绑定补齐，K0 六槽和 agents.skills 的 input 名和同步绑定 seal 通过", () => {
   for (const declarations of [memory, sources, metrics, work, items, cases]) {
     registerContext(declarations[0].id, declarations);
     for (const declaration of declarations) for (const injection of declaration.read.injections) for (const slot of injection.slots) {
@@ -53,7 +53,8 @@ it("首批其他声明用最小假绑定补齐，K0 六槽的 input 名和同步
   }
   expect(sealContextBindings).not.toThrow();
   const six = [...skills, ...agents].flatMap(d => d.read.injections.flatMap(i => i.slots.map(slot => ({ i, slot }))));
-  expect(six).toHaveLength(6);
+  // K0 的六槽，加上技能种类关着时角色自带技能的一段（agents.skills）。
+  expect(six).toHaveLength(7);
   for (const { i, slot } of six) {
     const binding = contextInjection(i.id, slot)!;
     expect(binding.inputName).toBe(i.inputs[slot]);

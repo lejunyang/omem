@@ -66,7 +66,7 @@ describe("H0 指南声明", () => {
   it("首批注入按逻辑 ID 唯一声明，后续案例和仓库经验保留种类元信息", () => {
     expect(Object.fromEntries(guides.map(d => [d.id, d.read.injections.map(i => i.id)]))).toEqual({
       skills: ["skills.mounted", "skills.index", "skills.personal", "skills.suggest"],
-      agents: ["agents.index"], cases: ["cases.focus"], "repo-lessons": [],
+      agents: ["agents.index", "agents.skills"], cases: ["cases.focus"], "repo-lessons": [],
     });
     expect(new Set(injections.map(i => i.id)).size).toBe(injections.length);
     expect(skills[0].read.injections.map(i => [i.slots, i.inputs])).toEqual([
@@ -79,6 +79,11 @@ describe("H0 指南声明", () => {
     expect(agents[0].read.injections[0]).toMatchObject({
       slots: ["environment"], inputs: { environment: "AgentsIndexEnvironmentInput" }, order: 40,
       condition: { tools: [["run_agent", "ask_agent"]], predicate: "agents.index" },
+    });
+    // 技能种类关着时角色或档案自己点名的技能：不靠 read_skill，由 predicate 看入口给的名单。
+    expect(agents[0].read.injections[1]).toEqual({
+      id: "agents.skills", slots: ["environment"], inputs: { environment: "AgentsSkillsEnvironmentInput" }, order: 20,
+      condition: { predicate: "agents.skills" },
     });
     expect(skills[0].read.injections.every(i => i.condition?.tools?.[0].includes("read_skill"))).toBe(true);
     for (const d of guides) for (const i of d.read.injections) {

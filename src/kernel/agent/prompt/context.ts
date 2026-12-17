@@ -17,6 +17,10 @@ export const contextDeclarations: readonly ContextDeclaration[] = [{
       id: "agents.index", slots: ["environment"], inputs: { environment: "AgentsIndexEnvironmentInput" }, order: 40,
       // 只给未指定 spec 的主助手带目录，predicate 保留角色判定。
       condition: { tools: [["run_agent", "ask_agent"]], predicate: "agents.index" },
+    }, {
+      // 技能种类关着时，角色或档案在自己的 skills 里点名的技能全文；开着时它们在技能目录里，这段为空。
+      id: "agents.skills", slots: ["environment"], inputs: { environment: "AgentsSkillsEnvironmentInput" }, order: 20,
+      condition: { predicate: "agents.skills" },
     }],
   },
   write: { tools: ["save_agent", "save_skill", "propose_profile_change", "revise_proposal", "save_rule", "set_chat_watch"], check: "agentSpecSchema / parseRoleText" },
