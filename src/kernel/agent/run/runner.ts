@@ -1,3 +1,4 @@
+import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model-restriction.ts";
 import { loadRole } from "../load-role.ts";
 import { workRepos, backendEligibilityReason } from "../backends/backend-eligibility.ts";
 import { runGitWorktrees } from "../git/run-git.ts";
@@ -574,7 +575,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   // A restart cut this run off (runs.ts markRestarted): the first agent turn it starts again
   // continues in the session it was in, when that is the same AI and folder, told what happened.
   const restarted = input.runId && !input.shadow && !input.replay ? takeRestart(app, input.runId) : null;
-  let commandsMissingSaid = false;
+  let commandsMissingSaid = false; const restriction = modelRestrictionNotices(app, input.userId, input.runId, !input.shadow && !input.replay && !input.guestTurn);
   try {
     for (let i = 0; i < chain.length; i++) {
       const retry = retrySame?.index === i ? retrySame : undefined;
@@ -605,7 +606,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         if (i === 0) revokeToolToken(base.token);
         if (coding && !input.signal?.aborted && (isBackendDown(e) || e instanceof ModelUnavailableError) && i < chain.length - 1) {
           leftBecause = { busy: e instanceof ModelUnavailableError, untouched: true, why: (e as Error).message, first: i === 0 };
-          await reorder(i + 1, (e as Error).message);
+          if (!(e instanceof ModelRestrictedError)) await reorder(i + 1, (e as Error).message);
           continue;
         }
         throw e;
@@ -702,7 +703,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           }
           emit(e);
         };
-        let result: AgentResult;
+        let result: AgentResult, quietRestriction = false;
         try {
           if (input.reuseSession && !codeReview && !input.shadow && !input.persistSession && !req.resumeSessionId && prep.profile.transport === "acp") {
             result = await backgroundTurn(app, prep, req, `${task}${prep.awareness}`, input.runId, watch);
@@ -712,6 +713,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           }
         } catch (e) {
           if (!quietAfterAll(app, input.runId, quietBefore, e)) throw e;
+          if (e instanceof ModelRestrictedError) { restriction.note(e); quietRestriction = true; }
           emit({ type: "status", text: `这一轮已经用 stay_quiet 结束，后端收尾时出错（${(e as Error).message.slice(0, 120)}），按已完成处理` });
           credentialSucceeded(app, prep.profile);
           result = { text: "", stopReason: "end_turn", agent: prep.profile.name ?? prep.profile.id };
@@ -722,14 +724,21 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           if (!input.shadow) recordRunAI(app, input.runId, { ...prep.profile, model: result.model }, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
         }
         clearDown(app, prep.profile, result.model ?? prep.profile.model);
+        restriction.finish(quietRestriction ? undefined : { id: prep.profile.id, model: result.model ?? prep.profile.model });
         return { ...result, profileId: prep.profile.id, ai };
       } catch (e) {
         revokeToolToken(prep.token);
+        if (e instanceof ModelRestrictedError) {
+          restriction.note(e);
+          if (!e.canRetry || acted || writes() > writesBefore || input.signal?.aborted) throw e;
+          for (let j = chain.length - 1; j > i; j--) if (restriction.blocks(chain[j])) chain.splice(j, 1);
+          if (i === chain.length - 1) throw e;
+        }
         if (await stoppedMeanwhile(e, input.signal)) throw e;
         const spent = noteQuota(app, prep.profile, e, emit);
         // A backend that failed before doing anything (it could not start, prepare its environment, log
         // in) is left for the next one too: nothing was done, so nothing is done twice.
-        const busy = isRetryableAgentError(e);
+        const busy = e instanceof ModelRestrictedError || isRetryableAgentError(e);
         // The backend broke down (crash, dropped connection, silent past the watchdog, the upstream
         // stream cut off): another one takes over even midway, told what this attempt already wrote.
         const down = !busy && isBackendDown(e);
@@ -770,7 +779,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         }
         if (uncertain || !untouched && !coding) carry = (await import("./retry.ts")).partialAttemptNote(app, input.runId, writesBefore, e, aiLabel({ profile: prep.profile.id, model: prep.profile.model }));
         leftBecause = { busy, untouched, why: (e as Error).message.slice(0, 120), first: i === 0 };
-        await reorder(i + 1, (e as Error).message);
+        if (!(e instanceof ModelRestrictedError)) await reorder(i + 1, (e as Error).message);
         lastError = e;
         failed = true;
       } finally {
@@ -779,6 +788,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     }
     throw lastError ?? new Error("没有可用的 Agent");
   } finally {
+    restriction.finish();
     // The kept session was disposable: once continued (or not used), it is cleaned up as before.
     if (restarted?.sessionId && (restarted.ready ?? 0) >= 0) run(app.db, "update session_cleanup set ready = 1, retry_at = ? where session_id = ? and transport = 'acp' and ready = -1", now(), restarted.sessionId);
     // What the agent left in its artifacts folder (finish_task took what belongs to a task).

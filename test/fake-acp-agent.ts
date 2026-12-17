@@ -261,6 +261,12 @@ new AgentSideConnection(
         return { stopReason: "refusal" };
       }
       if (process.env.FAKE_REMOTE_TIMEOUT) throw RequestError.internalError("Local wait timed out (opened). Remote task completion is not confirmed.");
+      if (process.env.FAKE_MODEL_RESTRICTION) {
+        if (process.env.FAKE_MODEL_RESTRICTION === "after-tool") await conn.sessionUpdate({ sessionId: p.sessionId, update: {
+          sessionUpdate: "tool_call", toolCallId: "before-restriction", title: "Write a fixture", kind: "edit", status: "completed",
+        } });
+        throw RequestError.internalError({ message: "Your access to this model has been temporarily restricted due to repeated violations of our Community Guidelines in your requests. Access will be restored after 8:00 AM Beijing Time the following day. In the meantime, you can switch to another model to continue using the service. (983)", trae_error_info: "badRequest", additional_details: null, turn_id: "synthetic-turn", will_retry: false });
+      }
       if (process.env.FAKE_QUOTA === "1") {
         const message = "You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again in 2 hours.";
         await say(`${message}\n\n`);

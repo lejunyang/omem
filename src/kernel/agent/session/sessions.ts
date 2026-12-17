@@ -1,3 +1,4 @@
+import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model-restriction.ts";
 import { backendEligibilityReason } from "../backends/backend-eligibility.ts";
 import { PAIR_LABELS } from "../../../loops/chat/pair/pair-labels.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
@@ -529,9 +530,7 @@ ${WAKE_NOTE}`
   // ACP: reuse the live process when it is the same agent in the same place.
   // Provider queue/rate-limit failures fall through the configured fallback chain once.
   if (firstReplacement) chain.splice(1, 0, firstReplacement);
-  let orderBy: OrderSource = chosen ? chosen.by : chainOrder ? "member" : "static";
-  let orderReason = chosen?.reason ?? "";
-  let ordered = !!chosen || !!chainOrder;
+  let orderBy: OrderSource = chosen ? chosen.by : chainOrder ? "member" : "static", orderReason = chosen?.reason ?? "", ordered = !!chosen || !!chainOrder;
   /** Not ranked by the chooser this turn: the first time it moves on, the decision model ranks what is left (fallbackOrder). */
   const reorder = async (from: number, why: string) => {
     if (ordered || chain.length - from < 2) return;
@@ -559,9 +558,10 @@ ${WAKE_NOTE}`
   }
   let left = firstFailure ? `${prep.profile.name ?? prep.profile.id} 出错（${firstFailure.message.slice(0, 120)}）` : (avoidPrimary ? quotaWhy : "") ?? "";
   let carry = firstFailure && (writeCount() || remoteCompletionUnknown(firstFailure)) ? (await import("../run/retry.ts")).partialAttemptNote(app, ctx.run.id, 0, firstFailure, aiLabel({ profile: prep.profile.id, model: prep.profile.model })) : "";
-  let writesBefore = 0;
-  let quietBefore = false;
-  for (let step = firstFailure || avoidPrimary ? 1 : 0; step < chain.length; step++) {
+  let writesBefore = 0, quietBefore = false;
+  const restriction = modelRestrictionNotices(app, userId, ctx.run.id, !guestTurn);
+  let fallbackAnswer: Pick<AgentProfile, "id" | "model"> | undefined;
+  try { for (let step = firstFailure || avoidPrimary ? 1 : 0; step < chain.length; step++) {
     if (!usable(step)) continue;
     writesBefore = writeCount();
     quietBefore = quietSet(app, ctx.run.id);
@@ -614,7 +614,7 @@ ${WAKE_NOTE}`
           emit,
         );
         if (r.model) recordRunAI(app, ctx.run.id, { ...curPrep.profile, model: r.model }, true);
-        answer = replyOf(r);
+        answer = replyOf(r); fallbackAnswer = { id: curPrep.profile.id, model: r.model ?? curPrep.profile.model };
         mode = "fresh";
         if (member) {
           save(r.sessionId, 1, curPrep, r.model);
@@ -674,7 +674,7 @@ ${WAKE_NOTE}`
           rememberTurn(mode === "fresh", curPrep);
           r = await l.handle.prompt(promptText, emit, networkAttempt.signal);
         } catch (e) {
-          if (prompted || (e as Error).message === "CANCELLED") throw e;
+          if (e instanceof ModelRestrictedError || prompted || (e as Error).message === "CANCELLED") throw e;
           // Done already (stay_quiet): the outer catch ends the turn, nothing is asked again.
           if (quietAfterAll(app, ctx.run.id, quietBefore, e)) {
             release(threadId);
@@ -705,7 +705,7 @@ ${WAKE_NOTE}`
         credentialSucceeded(app, curPrep.profile);
         save(l.handle.sessionId, mode === "fresh" ? 1 : (mine?.turns ?? 0) + 1, curPrep, r.model);
         retireReplaced(l.handle.sessionId);
-        answer = replyOf(r);
+        answer = replyOf(r); fallbackAnswer = { id: curPrep.profile.id, model: r.model ?? curPrep.profile.model };
         done = true;
         afterTurn(app, curPrep.profile);
         clearDown(app, curPrep.profile, r.model ?? curPrep.profile.model);
@@ -736,6 +736,7 @@ ${WAKE_NOTE}`
       }
       await networkStopped;
       e = networkAttempt?.error(e) ?? e;
+      if (e instanceof ModelRestrictedError) restriction.note(e);
       // A shell write may have happened without an omem tool event or receipt.
       if (prompted) throw e;
       // It ended the turn with stay_quiet and only closing the turn failed: nothing to post, nothing to redo.
@@ -743,6 +744,11 @@ ${WAKE_NOTE}`
         emit({ type: "status", text: `这一轮已经用 stay_quiet 结束，后端收尾时出错（${(e as Error).message.slice(0, 120)}），按已完成处理` });
         answer = "";
         break;
+      }
+      if (e instanceof ModelRestrictedError) {
+        if (!e.canRetry || writeCount() > writesBefore || ctx.signal.aborted || (pinned && app.config.agents.routing.pinnedFallback === "never")) throw e;
+        for (let j = chain.length - 1; j > step; j--) if (restriction.blocks(chain[j])) chain.splice(j, 1);
+        if (!hasNext(step)) throw e;
       }
       if (await stoppedMeanwhile(e, ctx.signal)) throw e;
       const used = curPrep.profile;
@@ -755,7 +761,7 @@ ${WAKE_NOTE}`
         left = "本人额度紧张";
         continue;
       }
-      const busy = isRetryableAgentError(e);
+      const busy = e instanceof ModelRestrictedError || isRetryableAgentError(e);
       // The backend broke down (crash, dropped connection, silent past the watchdog, the upstream stream
       // cut off): another one takes over, told what this attempt already wrote, and this one (or its
       // model) waits a while (capacity.ts noteFailure).
@@ -774,9 +780,9 @@ ${WAKE_NOTE}`
         carry = [carry, note].filter(Boolean).join("\n\n");
       }
       emit({ type: "status", text: why });
-      await reorder(step + 1, (e as Error).message);
+      if (!(e instanceof ModelRestrictedError)) await reorder(step + 1, (e as Error).message);
     } finally { networkAttempt?.close(); }
-  }
+  } } finally { restriction.finish(fallbackAnswer); }
   // The live session keeps curPrep's token (retargeted on reuse); non-live paths revoked theirs.
   if (answer === null) {
     revokeToolToken(curPrep.token);
