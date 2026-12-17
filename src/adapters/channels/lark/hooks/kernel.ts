@@ -27,3 +27,21 @@ extend("lark", "ownerReads", {
   reactionsSeen: ownerReactionsSeen,
   reactions: ownerReactions,
 });
+
+import type {} from "../../../../kernel/channels/citation-readers.ts";
+import { larkActing } from "../lark-cli.ts";
+
+// Read in the caller's lark-cli context as it is (a rule member's consent checks, a switched run's guard,
+// the run behind a connection prompt): asLarkUser would start a new one, so this is not `citationPositions`.
+extend("lark", "citationReaders", {
+  channel: "lark",
+  reader: () => larkActing()?.userId ?? null,
+  positions: async (_app, messageIds) => {
+    const value = await larkCli(["im", "+messages-mget", "--message-ids", messageIds.join(","), "--no-reactions", "--as", "user", "--format", "json"], 15_000);
+    const messages = (value?.data?.messages ?? value?.data?.items ?? []) as { message_id?: string; message_position?: string | number }[];
+    return messages.flatMap((message) => {
+      const position = positionOf(message);
+      return message.message_id && position !== null ? [{ messageId: message.message_id, position }] : [];
+    });
+  },
+});
