@@ -1,5 +1,6 @@
 import { one } from "../../../../core/db.ts";
-import { OWNER, larkOpenIdOf } from "../../../../core/users.ts";
+import { OWNER } from "../../../../core/users.ts";
+import { larkOpenIdOf } from "../identity/open-id.ts";
 import { HttpError, truncate } from "../../../../core/util.ts";
 import { cancelAsk, markAskSent } from "../../../../kernel/asks/asks.ts";
 import { settled } from "../../../../kernel/agent/command-gate/requests.ts";

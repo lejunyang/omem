@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
 import { createSpace, findSpace } from "./spaces.ts";
-import { can, findRole, spacesWith } from "../kernel/identity/permissions.ts";
+import { audit, can, findRole, spacesWith } from "../kernel/identity/permissions.ts";
+import { configuredChannelIdentityOf } from "../kernel/identity/channel-ids/channel-points.ts";
 import { grantLibraryReaders } from "../kernel/proposals/library-target.ts";
 import { HttpError, json, now, sameSecret, sha256, slugify } from "./util.ts";
 
@@ -25,7 +26,8 @@ export type UserStatus = "active" | "pending";
  * `larkCapture`: which of their Feishu chats omem saves in the background (channels/lark-member-capture.ts);
  * off unless they turn it on: granting “群聊消息 / 单聊消息” only lets the assistant read them when asked.
  */
-export type UserSettings = {
+// An interface so that a channel's code adds its own per-person settings (`larkDocs`, channels/lark/docs/lark-doc-filter.ts).
+export interface UserSettings {
   sessionOthers?: import("./config.ts").SessionOthers | null;
   loginAny?: boolean; featuresOff?: Record<string, string[]>;
   /**
@@ -35,8 +37,6 @@ export type UserSettings = {
   connectionSharing?: Record<string, { scope: "members" | "all"; members: string[] }>;
   /** `docs`: their recently opened documents (on when never set, as before it existed). */
   larkCapture?: { group?: boolean; p2p?: boolean; docs?: boolean };
-  /** Which documents omem leaves out when it keeps them on its own (channels/lark-doc-filter.ts). */
-  larkDocs?: import("../adapters/channels/lark/docs/lark-doc-filter.ts").DocCaptureSettings;
   /**
    * The routine work on the person's own lines, as kept before the owner's `members.assist` (core/member-assist.ts):
    * read until startup moves it there, then cleared.
@@ -45,7 +45,7 @@ export type UserSettings = {
   /** What a member switched for themselves of what the owner gives them (core/member-assist.ts): push, daily card. */
   assist?: { push?: boolean; today?: boolean };
   memberAi?: import("../kernel/agent/accounts/member-ai.ts").MemberAi;
-};
+}
 export type User = {
   id: string;
   name: string;
@@ -189,7 +189,11 @@ export function scopeFor(app: App, userId: string, requested: string[] | null): 
 
 // ---- channel identities ----------------------------------------------------
 
-/** The owner's ids from the channel configs count as identities without registration. */
+/**
+ * The owner's ids of live channel instances (and of the channels still read from core settings) count as the
+ * owner without a lookup. A channel that registers a configured identity (kernel/identity/channel-ids) has its
+ * owner's id recorded in `identities` first (`ensureConfiguredIdentity`).
+ */
 const channelOwners = new Map<string, { app: App; owner: () => string }>();
 /** Plugin channels read their owner's binding from current settings; unloading removes it. */
 export function registerChannelOwner(app: App, channel: string, owner: () => string) {
@@ -203,17 +207,48 @@ function configuredOwner(app: App, channel: string, externalId: string) {
   const owner = plugin?.app === app ? plugin.owner() : "";
   return (
     (!!owner && owner === externalId) ||
-    (channel === "lark" && !!c.lark.ownerOpenId && c.lark.ownerOpenId === externalId) ||
     (channel === "telegram" && !!c.telegram.ownerChatId && String(c.telegram.ownerChatId) === externalId) ||
     (channel === "onebot" && !!c.onebot.ownerUserId && String(c.onebot.ownerUserId) === externalId)
   );
 }
 
-/** Who sent a channel message; null for people who are not users. */
+/**
+ * The person a channel's settings name by this exact id (the owner's id written there), recorded as their
+ * identity the first time it is seen, so it stays when the settings no longer name it. `undefined`: the
+ * settings do not name it. `null`: they do, but that person cannot act (disabled, waiting), and nothing is
+ * recorded. A row someone else already holds of the id is left as it is; while the settings name the id, it
+ * still resolves to the person they name, as before. Only the row's first write is audited; later calls read.
+ */
+export function ensureConfiguredIdentity(app: App, input: { channel: string; externalId: string; ownerUserId: string }): string | null | undefined {
+  const hit = configuredChannelIdentityOf(input.channel)?.resolve(app, input.externalId, input.ownerUserId);
+  if (!hit) return undefined;
+  if (!activeUser(findUser(app, hit.userId))) return null;
+  if (identityOwner(app, input.channel, input.externalId) === null) {
+    const appId = hit.appId ?? null;
+    const added = run(
+      app.db,
+      `insert into identities(channel,external_id,user_id,created_at,kind,tenant,app_id,display,verified_at) values(?,?,?,?,?,?,?,?,?)
+       on conflict(channel,external_id) do nothing`,
+      input.channel, input.externalId, hit.userId, now(), hit.kind ?? "login", "", appId, "", now(),
+    ).changes;
+    if (added) audit(app, "system", `${input.channel}.identity.configured`, hit.userId, { externalId: input.externalId, appId });
+  }
+  return hit.userId;
+}
+
+/**
+ * Who sent a channel message; null for people who are not users. The owner is asked of the channel's
+ * settings by the owner's account: while it cannot act, the ids the settings name are nobody's.
+ */
 export function resolveIdentity(app: App, channel: string, externalId: string | number | undefined | null): string | null {
   if (externalId === undefined || externalId === null || externalId === "") return null;
   const id = String(externalId);
-  if (configuredOwner(app, channel, id)) return OWNER;
+  const owner = findUser(app, OWNER);
+  const ownerUserId = activeUser(owner) ? owner.id : null;
+  // Asked with the owner's account also while it cannot act: then the settings' id is nobody's, not whoever else holds a row of it.
+  const named = owner ? ensureConfiguredIdentity(app, { channel, externalId: id, ownerUserId: owner.id }) : undefined;
+  if (named !== undefined) return named;
+  if (configuredOwner(app, channel, id)) return ownerUserId;
   const r = one<{ user_id: string }>(app.db, "select i.user_id from identities i join users u on u.id = i.user_id where i.channel = ? and i.external_id = ? and u.disabled_at is null and u.status = 'active'", channel, id);
   return r?.user_id ?? null;
 }
@@ -241,14 +276,6 @@ export function linkIdentity(app: App, userId: string, channel: string, external
 }
 export function identitiesOf(app: App, userId: string) {
   return all<Identity>(app.db, "select * from identities where user_id = ? order by kind, created_at", userId);
-}
-/**
- * A user's open_id in the main bot's app (what the bot sends to). Aliases recorded without an app are
- * the bot's: `omem user add --lark` and the bot's own events. Other apps' open_ids do not work there.
- */
-export function larkOpenIdOf(app: App, userId: string): string | undefined {
-  const appId = app.config.lark.appId ?? null;
-  return identitiesOf(app, userId).find((i) => i.channel === "lark" && i.kind === "alias" && (!i.app_id || i.app_id === appId))?.external_id;
 }
 /** Who an identity belongs to (whatever their status), or null. */
 export function identityOwner(app: App, channel: string, externalId: string): string | null {

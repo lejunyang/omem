@@ -4,7 +4,8 @@ import { getThread } from "../../kernel/agent/session/threads.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
-import { activeUser, findUser, identityOwner, larkOpenIdOf, listUsers, nameForOthers, OWNER, userName } from "../../core/users.ts";
+import { activeUser, findUser, identityOwner, listUsers, nameForOthers, OWNER, userName } from "../../core/users.ts";
+import { channelDirectId } from "../../kernel/identity/channel-ids/channel-points.ts";
 import { actingAs, endActing, setActing } from "./acting.ts";
 import { HttpError, now } from "../../core/util.ts";
 import type { Rule } from "./types.ts";
@@ -30,7 +31,7 @@ export function runAsBlocker(app: App, userId: string): string | null {
   const u = findUser(app, userId);
   if (!activeUser(u)) return "没有可用的 omem 账号";
   if (!can(app, userId, "ask.send")) return "没有使用助手（机器人）的权限";
-  if (!larkOpenIdOf(app, userId)) return "没有关联飞书账号，机器人联系不到他";
+  if (!channelDirectId(app, "lark", userId)) return "没有关联飞书账号，机器人联系不到他";
   return null;
 }
 
@@ -244,6 +245,6 @@ export function runAsForRun(app: App, runId: string): RunAsView | null {
     anyone: !!rule.runAsAnyone,
     forMember: rule.runAsFor === "member",
     acting: actingAs(runId),
-    members: runAsOf(app, { id: rule.id, actions }).map((p) => ({ ...p, usable: consented(app, rule.id, p.userId), larkOpenId: larkOpenIdOf(app, p.userId) ?? null })),
+    members: runAsOf(app, { id: rule.id, actions }).map((p) => ({ ...p, usable: consented(app, rule.id, p.userId), larkOpenId: channelDirectId(app, "lark", p.userId) ?? null })),
   };
 }

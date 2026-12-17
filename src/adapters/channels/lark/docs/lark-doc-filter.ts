@@ -34,6 +34,12 @@ export type DocCapture = {
  * `teamHomingByAccess`: true when the ones filed keep Feishu's own permission (sources/member-homing.ts).
  */
 export type DocCaptureSettings = { skipLibrary?: boolean; exclude?: DocRule[]; teamHoming?: boolean; teamHomingByAccess?: boolean };
+declare module "../../../../core/users.ts" {
+  interface UserSettings {
+    /** Which documents omem leaves out when it keeps them on its own (this file). */
+    larkDocs?: DocCaptureSettings;
+  }
+}
 const MAX_RULES = 100;
 
 function teamHomingOf(app: App, userId: string): Pick<DocCapture, "teamHoming"> {
