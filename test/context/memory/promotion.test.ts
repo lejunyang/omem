@@ -53,7 +53,7 @@ function context(app: ReturnType<typeof testApp>, userId: string): ToolContext {
 it("只登记个人到空间的记忆晋升，provider 使用内核存储与空间管理决定", async () => {
   const { app, offer } = setup();
   expect(findProposalKind(kind.id)).toBe(kind);
-  expect(kind.promotions).toEqual([{ from: "personal", to: "space" }]);
+  expect(kind.promotions).toEqual([{ from: "personal", to: "space" }, { from: "space", to: "library" }]);
   expect(kind.store).toBe("proposals");
   const p = await offer();
   expect(p.decision).toEqual({ action: "space.manage", spaceId: "project-a" });

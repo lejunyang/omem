@@ -84,6 +84,11 @@ export type ProposalKind = {
   visibleWhere?(app: App, userId: string): { sql: string; params: SqlValue[] };
   schema?: ZodType;
   promotions?: readonly { from: Level["level"]; to: Level["level"] }[];
+  /**
+   * Its `{level:"library"}` is the shared space `members.librarySpace` (src/kernel/proposals/library-target.ts),
+   * which every member reads. Skills leave it out: their library is the skills' own (`_skills`).
+   */
+  librarySpace?: true;
   create?(app: App, input: unknown, caller: ProposalCaller): Promise<Proposal>;
   list(app: App, query: ProposalQuery, caller: ProposalCaller): Promise<ProposalPage>;
   read(app: App, id: string, caller: ProposalCaller): Promise<ProposalDetail>;

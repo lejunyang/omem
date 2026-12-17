@@ -1,30 +1,41 @@
 import { checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { mermaidIssues } from "../checks.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
+import { libraryLanding, promotionDecision } from "../../../kernel/proposals/library-target.ts";
 import { listVisibleProposals, readProposalDetail } from "../../../kernel/proposals/service.ts";
-import type { ProposalKind } from "../../../kernel/proposals/types.ts";
+import type { Level, ProposalKind } from "../../../kernel/proposals/types.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { deletePage, readPage, resolveSlug, writePage } from "../pages/storage.ts";
-import { checkedPromotion, destinationBody, promotionSource, promotionTarget, publishedExcerpt,
+import { checkedPromotion, destinationBody, promotionSource, promotionTarget, publishedExcerpt, spaceSource,
   wikiBodyVersion, wikiPromotionChange, wikiPromotionSchema } from "./promotion.ts";
 
 /** File-backed kind: write through the Wiki entry, then let the service settle the kernel record. */
 export const wikiPromotionProposalKind: ProposalKind = {
   id: "wiki.promote", label: "Wiki 页晋升", store: "proposals", schema: wikiPromotionSchema,
-  promotions: [{ from: "personal", to: "space" }],
+  promotions: [{ from: "personal", to: "space" }, { from: "space", to: "library" }], librarySpace: true,
   async create(app, input, caller) {
     const { source: ref, to, content } = wikiPromotionSchema.parse(input);
     const [, spaceId, slug] = /^page:([^/]+)\/(.+)$/.exec(ref)!;
-    const source = promotionSource(app, spaceId, slug, caller.userId);
-    if (!can(app, caller.userId, "wiki.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+    let source, from: Level, targetSpaceId: string;
+    if (to.level === "library") {
+      // Space → library: lands in the configured library space (409 without one), adopted by settings managers.
+      source = spaceSource(app, spaceId, slug, caller.userId);
+      targetSpaceId = libraryLanding(app, spaceId);
+      from = { level: "space", spaceId };
+    } else {
+      source = promotionSource(app, spaceId, slug, caller.userId);
+      if (!can(app, caller.userId, "wiki.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+      targetSpaceId = to.spaceId;
+      from = { level: "personal", userId: caller.userId, spaceId };
+    }
     const { excerpt, draft, ...inputBody } = content;
-    const body = destinationBody(app, source.spaceId, to.spaceId, inputBody);
-    const target = promotionTarget(app, to.spaceId, body.slug);
+    const body = destinationBody(app, source.spaceId, targetSpaceId, inputBody);
+    const target = promotionTarget(app, targetSpaceId, body.slug);
     body.meta = { ...body.meta, kind: body.meta.kind ?? target?.meta.kind ?? "page",
       summary: body.meta.summary ?? target?.meta.summary };
-    return { ref: { kind: this.id, id: newId("p") }, from: { level: "personal", userId: caller.userId, spaceId }, to,
-      title: `将「${body.meta.title}」${target ? "合入" : "晋升到"}团队空间`,
-      change: { body, sourceSlug: source.slug, sourceVersion: wikiBodyVersion(source), targetSpaceId: to.spaceId, excerpt,
+    return { ref: { kind: this.id, id: newId("p") }, from, to,
+      title: `将「${body.meta.title}」${target ? "合入" : "晋升到"}${to.level === "library" ? "全库" : "团队空间"}`,
+      change: { body, sourceSlug: source.slug, sourceVersion: wikiBodyVersion(source), targetSpaceId, excerpt,
         target: target ? { slug: target.slug, version: wikiBodyVersion(target), meta: target.meta, body: target.body } : null },
       origin: { type: caller.runId ? "agent" : "human", userId: caller.userId, runId: caller.runId },
       evidence: { refs: [], published: [publishedExcerpt(source, excerpt)] }, state: draft ? "draft" : "pending",
@@ -33,7 +44,7 @@ export const wikiPromotionProposalKind: ProposalKind = {
   },
   list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: "wiki.promote" }),
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: "wiki.promote", id }),
-  decision: (_app, p) => p.to?.level === "space" ? { action: "space.manage", spaceId: p.to.spaceId } : null,
+  decision: (_app, p) => promotionDecision(p.to),
   async validate(app, p, caller) {
     const { change } = checkedPromotion(app, p);
     const { slug, meta, body } = change.body;
@@ -43,7 +54,7 @@ export const wikiPromotionProposalKind: ProposalKind = {
   },
   async preview(_app, p) {
     const change = wikiPromotionChange.parse(p.change);
-    return [{ label: "团队 Wiki 页", before: change.target?.body ?? null, after: change.body.body }];
+    return [{ label: p.to?.level === "library" ? "全库 Wiki 页" : "团队 Wiki 页", before: change.target?.body ?? null, after: change.body.body }];
   },
   async adopt(app, p) {
     // Recheck immediately before the synchronous file write, after the service's async validation.

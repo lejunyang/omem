@@ -294,13 +294,16 @@ async function persist(app: App, kind: ProposalKind, created: Proposal, caller: 
 
 /**
  * A person or an agent proposes. Who proposed comes only from the caller (login or tool context):
- * the kind's schema parses the input, and the record's origin is overwritten.
+ * the kind's schema parses the input, and the record's origin is overwritten. `inScope` sees the record
+ * the kind made (its resolved source level) before anything is saved, and may refuse it.
  */
-export async function submitProposal(app: App, caller: ProposalCaller, request: { kind: string; input: unknown }): Promise<Proposal> {
+export async function submitProposal(app: App, caller: ProposalCaller, request: { kind: string; input: unknown },
+  opts: { inScope?: (created: Proposal) => void } = {}): Promise<Proposal> {
   const kind = enabledKind(request.kind);
   if (!kind.create) throw new HttpError(400, `「${kind.label}」不能经通用入口提出`);
   const input = kind.schema ? kind.schema.parse(request.input) : request.input;
   const created = await kind.create(app, input, caller);
+  opts.inScope?.(created);
   const origin = { type: caller.runId ? "agent" as const : "human" as const, userId: caller.userId, runId: caller.runId };
   return persist(app, kind, created, caller, origin, created.state === "draft");
 }

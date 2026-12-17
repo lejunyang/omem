@@ -28,7 +28,7 @@ async function propose(text = "笔记") {
 
 it("种类只给公开能力；伪造来源和名单被忽略，决定者来自目标空间", async () => {
   const kinds = (await request("reader", "/api/proposal-kinds")).json();
-  expect(kinds).toContainEqual({ id: kind.id, label: kind.label, promotions: kind.promotions, actions: ["create"] });
+  expect(kinds).toContainEqual({ id: kind.id, label: kind.label, promotions: kind.promotions, librarySpace: kind.librarySpace === true, actions: ["create"] });
   const forged = { userId: "manager", from: { userId: "stranger" }, approvers: ["stranger"], origin: { userId: "stranger" } };
   const response = await request("author", "/api/proposals", { kind: kind.id, input: { ...promotionInput(), ...forged }, ...forged });
   expect(response.statusCode).toBe(200);

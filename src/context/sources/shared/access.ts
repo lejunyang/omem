@@ -142,7 +142,7 @@ export function revokeEntry(app: App, userId: string, entryId: string, reason: s
 }
 
 /**
- * Sharing an entry onward (space → library) is checked here; nothing calls it yet. The entry must be
+ * Sharing an entry onward (space → library, promotion.ts `reshareSource`) is checked here. The entry must be
  * live and its original still shareable, the caller must manage the entry's space, and the original's
  * owner must have allowed that range when sharing (the adopted proposal's `reshare`). A space manager
  * can never widen what the owner allowed.
