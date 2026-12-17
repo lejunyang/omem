@@ -3,7 +3,7 @@ import { recordIncident, installIncidentHandlers } from "./kernel/base/diagnosti
 import "./kernel/agent/jobs.ts";
 // Registers the run handler, so a review queued before a restart still runs.
 import "./loops/improve/outcome-review.ts";
-import { scheduleNoteReview, itemDigestDue, sweepItems } from "./kernel/agent/jobs.ts";
+import { scheduleNoteReview, sweepItems } from "./kernel/agent/jobs.ts";
 import { addRunEvent, createRun, listRuns, startWorker } from "./kernel/agent/run/runs.ts";
 import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
 import { sweepWorktreeSpaces } from "./loops/coding/branch/worktree-index.ts";
@@ -34,12 +34,13 @@ registerScheduleKind("repo-sync", (app) => void import("./context/sources/code/c
 
 registerScheduleKind("note-review", (app) => scheduleNoteReview(app));
 registerScheduleKind("digest", (app) => import("./context/memory/digest.ts").then((m) => m.tickDigestJobs(app)));
+// Stays in the core while the items module is off: its item part returns nothing then (src/context/items/module.ts),
+// the coding part goes on. The item digest and the sync of external items are that module's schedules.
 registerScheduleKind("item-sweep", (app) => {
   void sweepItems(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); });
   // Coding work the owner finished outside its page (pushed by hand, or carried on by a newer delegation).
   void import("./loops/coding/branch/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); });
 });
-registerScheduleKind("item-digest", (app) => void itemDigestDue(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项清点失败：", e.message); }));
 registerScheduleKind("profile-review", (app) => {
   const reviews = import("./context/profiles/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
   // Proposals nobody answered for 14 days expire; a notice goes out two days before.
@@ -79,7 +80,6 @@ registerScheduleKind("archive-sweep", (app) => {
   import("./context/sources/intake/member-homing.ts").then((m) => m.sweepMemberHoming(app)).catch((e) => console.warn("[omem] 成员文档归入团队空间的巡检失败：", e.message));
 });
 registerScheduleKind("review-thread-sync", app => void import("./loops/coding/review/review-sync.ts").then(m => m.refreshThreads(app)).catch(e => console.warn("[omem] 讨论同步失败", e)));
-registerScheduleKind("item-provider-sync", (app) => void import("./context/items/providers.ts").then(m => m.syncItemProviders(app)).catch(e => console.warn("[omem] 事项同步失败", e)));
 registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 
 export type BootOptions = { port?: number; host?: string; quiet?: boolean; background?: boolean };

@@ -7,6 +7,7 @@ import { chatOfLines, FINDING_KIND_LABELS, parseLineRef, refsVisible, type Findi
 import { ingestReadRanges } from "../../sources/store.ts";
 import { getItem, isClosed, itemEvents, listItems, upsertItem, type Item, type ItemKind } from "../store.ts";
 import { descendantIds, lineLike } from "../tree.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 /**
  * Items close themselves, so the owner never has to tick off what they already handled, and is never
@@ -121,8 +122,9 @@ function expire(app: App, d: DueItem, by: "sweep" | "backlog" = "sweep") {
   upsertItem(app, d.item.id, { status: "expired", note: `${by === "backlog" ? "本人收尾积压" : "自动过期"}：${d.expiry.text}，最后一次进展在 ${day(app, d.lastActivity)}。有新进展会重新打开，也可以在事项页恢复。` }, "agent");
 }
 
-/** The hourly sweep: expire what is due, except the backlog the owner has not reviewed yet. */
+/** The hourly sweep: expire what is due, except the backlog the owner has not reviewed yet. Nothing while the items module is off. */
 export function expireDue(app: App, at = new Date()) {
+  if (!moduleEnabled("items")) return [];
   if (!app.config.items.expiry) return [];
   const due = dueItems(app, { at }).filter((d) => !d.backlog);
   for (const d of due) expire(app, d);
@@ -145,6 +147,7 @@ export function applyBacklog(app: App, keep: string[] = []) {
  * the item role judges each once (jobs.ts sweepItems) — still alive, put aside for later, or let go.
  */
 export function expiringForReview(app: App, opts: { at?: Date; userId?: string; limit?: number } = {}): DueItem[] {
+  if (!moduleEnabled("items")) return [];
   if (!app.config.items.expiry) return [];
   return dueItems(app, { at: opts.at, withinDays: 1, userId: opts.userId })
     .filter((d) => !d.backlog && !one(app.db, "select 1 from item_events where item_id = ? and kind = ? and at >= ?", d.item.id, REVIEWED, d.lastActivity))
@@ -314,6 +317,7 @@ function unreadOwnerLines(app: App, lines: OwnerLine[], userId: string): { unrea
  *   `maxReactionChecks` per sweep). DONE closes right away.
  */
 export async function handledCandidates(app: App, opts: { maxReactionChecks?: number; userId?: string } = {}): Promise<Candidate[]> {
+  if (!moduleEnabled("items")) return [];
   if (!app.config.items.infer) return [];
   const { ownerFollowUp, ownerReactions } = await import("../../../kernel/asks/notify-gate.ts");
   const since = expirySince(app);
@@ -408,9 +412,10 @@ export function candidatesTask(app: App, cs: Candidate[]) {
 /**
  * What closed by itself since the last digest, for one person: a record they can undo, not a question.
  * What is about to expire is not announced (the item role looked at it, expiringForReview). Nothing to
- * say → null (no notification).
+ * say → null (no notification); so while the items module is off.
  */
 export function digestFor(app: App, userId: string, at = new Date()) {
+  if (!moduleEnabled("items")) return null;
   const last = kv(app, `item_digest:${userId}`) ?? new Date(at.getTime() - DAY).toISOString();
   const closed = all<{ id: string; title: string; status: string; text: string }>(
     app.db,
@@ -426,6 +431,7 @@ export function digestFor(app: App, userId: string, at = new Date()) {
 }
 
 export function markDigestSent(app: App, userId: string, at = new Date()) {
+  if (!moduleEnabled("items")) return;
   setKv(app, `item_digest:${userId}`, at.toISOString());
 }
 

@@ -17,119 +17,19 @@ import { refExcerpt } from "../../context/items/work/evidence.ts";
 import { ITEM_KINDS, itemEvents, listItems, upsertItem } from "../../context/items/store.ts";
 import { addMaterials, materialViews, removeMaterials, type MaterialView } from "../../context/items/work/materials.ts";
 import { q, who } from "../../kernel/http/request.ts";
+import { bound } from "../../context/items/module/bound.ts";
 
+/**
+ * Routes about items that stay in the core: confirming a write-back to an external item (providers.ts, as its
+ * card item-provider-write does), requirement trees and splitting them from an item (N10c), and the platform
+ * objects on an item (flows). The item page itself is the items module's (registerItemPageRoutes below).
+ * They keep answering while that module is off: it shares the /api/items/ prefix (`routes.sharedPrefix`), so
+ * only its own routes close.
+ */
 export function registerItemRoutes(server: FastifyInstance, app: App) {
-  // -------------------------------------------------------------------- items
-  const itemBody = z.object({
-    space: z.string().optional(),
-    kind: z.enum(ITEM_KINDS).optional(),
-    parent: z.string().nullable().optional(),
-    title: z.string().optional(),
-    detail: z.string().optional(),
-    status: z.enum(["open", "waiting", "snoozed", "done", "cancelled", "expired"]).optional(),
-    priority: z.number().int().min(1).max(3).optional(),
-    dueAt: z.string().nullable().optional(),
-    remindAt: z.string().nullable().optional(),
-    waitingOn: z.string().nullable().optional(),
-    note: z.string().optional(),
-  });
-  server.get("/api/item-sync", async (req) => {
-    const user = who(req);
-    const spaces = accessibleSpaces(app, user);
-    const providers = [...itemProviders].filter(([, entry]) => !entry.spaces.length || !spaces || entry.spaces.some(s => spaces.includes(s)))
-      .map(([id, entry]) => ({ id, label: entry.def.label, statuses: entry.def.statuses, writable: !!entry.def.setStatus, targetHint: entry.def.targetHint ?? null }));
-    return { providers, targets: targetsOf(app, user) };
-  });
-  server.put("/api/item-sync", async (req) => configureTarget(app, who(req), q(targetInput, req.body)));
-  server.post("/api/item-sync/:id/pull", async (req) => syncTarget(app, who(req), (req.params as { id: string }).id));
   server.post("/api/items/:id/writeback", async (req) => {
     const b = q(z.object({ writeId: z.string(), confirm: z.boolean() }), req.body);
     return decideProviderWrite(app, who(req), (req.params as { id: string }).id, b.writeId, b.confirm);
-  });
-  server.get("/api/items", async (req) => {
-    const o = q(z.object({ space: z.string().optional(), status: z.string().optional(), kind: z.string().optional(), q: z.string().optional() }), req.query);
-    const { itemExpiry } = await import("../../context/items/changes/expiry.ts");
-    const items = listItems(app, { spaceId: o.space, status: o.status ?? "active", kind: o.kind, q: o.q, ...itemScope(app, who(req)) });
-    const flowSpaces = spacesWithCapability(app,who(req),"flows.view");
-    const flows = itemFlowSummaries(app, items.filter(i => !flowSpaces || flowSpaces.includes(i.spaceId)).map(i => i.id));
-    // A candidate shows why the assistant made it and who did (items/auto.ts).
-    const { autoInfo, creatorLabel } = await import("../../context/items/work/auto-cases.ts");
-    return items.map((item) => {
-      const i = { ...item, flow: flows.get(item.id) ?? null };
-      const a = item.status === "candidate" ? autoInfo(app, item.id) : null;
-      const e = itemExpiry(app, i);
-      return { ...i, ...(e ? { expiresAt: e.at, expiryText: e.text } : {}), ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}) };
-    });
-  });
-  // Items close themselves (src/context/items/changes/expiry.ts): the rules, the backlog waiting for review, and "keep".
-  server.get("/api/items-expiry", async (req) => {
-    const { backlogApplied, dueItems, expirySince } = await import("../../context/items/changes/expiry.ts");
-    const scope = itemScope(app, who(req));
-    const row = (d: Awaited<ReturnType<typeof dueItems>>[number]) => ({ id: d.item.id, title: d.item.title, kind: d.item.kind, spaceId: d.item.spaceId, lastActivity: d.lastActivity, expiresAt: d.expiry.at, expiryText: d.expiry.text });
-    const due = dueItems(app, { ...scope, withinDays: 3 });
-    return {
-      settings: app.config.items,
-      since: expirySince(app),
-      backlogApplied: backlogApplied(app),
-      backlog: due.filter((d) => d.backlog).map(row),
-      soon: due.filter((d) => !d.backlog).map(row),
-    };
-  });
-  server.post("/api/items-expiry/backlog", async (req) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能处理积压");
-    const b = q(z.object({ keep: z.array(z.string()).default([]) }), req.body);
-    const { applyBacklog } = await import("../../context/items/changes/expiry.ts");
-    return { expired: applyBacklog(app, b.keep) };
-  });
-  server.post("/api/items-expiry/sweep", async (req) => {
-    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能立即收尾");
-    const { sweepItems } = await import("../../kernel/agent/jobs.ts");
-    const { settleCodeWorks } = await import("../../loops/coding/branch/code-branch.ts");
-    return { ...(await sweepItems(app)), code: await settleCodeWorks(app) };
-  });
-  server.post("/api/items/:id/keep", async (req) => {
-    const id = (req.params as { id: string }).id;
-    requireItem(app, id, who(req), "operate");
-    const { keepItem } = await import("../../context/items/changes/expiry.ts");
-    checkProviderEdit(app, who(req), id);
-    return keepItem(app, id, "user");
-  });
-  // A candidate the assistant made on its own (items/auto.ts): kept (opens) or not (cancelled). The same as the daily card's buttons.
-  server.post("/api/items/:id/candidate", async (req) => {
-    const id = (req.params as { id: string }).id;
-    const b = q(z.object({ keep: z.boolean() }), req.body);
-    const { decideCandidate } = await import("../../context/items/work/auto.ts");
-    return decideCandidate(app, id, b.keep, who(req), "web");
-  });
-  // 需求 → 发现 → 方案 → 交付, read-only from the links already stored (items/chain.ts).
-  server.get("/api/items/:id/chain", async (req) => (await import("../../context/items/work/chain.ts")).itemChain(app, (req.params as { id: string }).id, who(req)));
-  server.get("/api/items/:id", async (req) => {
-    const id = (req.params as { id: string }).id;
-    const item = requireItem(app, id, who(req), "read");
-    const mine = item.userId === who(req);
-    const synced = mine ? providerState(app, who(req), id) : null;
-    const external = synced && externalView(synced);
-    // A readable excerpt per reference, only from spaces this reader may see.
-    const allowed = spacesWithCapability(app, who(req), "sources.view");
-    const excerpts: Record<string, { title: string; text: string }> = {};
-    // The timeline entries' own references get one too: the page names their originals under each entry.
-    const events = itemEvents(app, id);
-    for (const ref of new Set([...item.sourceRefs, ...events.flatMap((e) => e.sourceRefs.filter((r) => r.startsWith("src:")))])) {
-      const sourceId = /^src:([\w-]+)/.exec(ref)?.[1];
-      if (sourceId && !(await sourceReadable(app, who(req), sourceId))) continue;
-      const ex = refExcerpt(app, ref, 120, who(req));
-      if (ex && (!allowed || allowed.includes(ex.spaceId))) excerpts[ref] = { title: ex.title, text: ex.text };
-    }
-    const { listWorkFiles } = await import("../../context/sources/work.ts");
-    const files = listWorkFiles(app, { item: id, spaces: allowed, userId: who(req) });
-    const { itemExpiry } = await import("../../context/items/changes/expiry.ts");
-    // Where the work goes on and what runs for it now (items/places.ts): only for the item's own person.
-    const { itemPlaces, itemRuns } = await import("../../context/items/members/places.ts");
-    const { autoInfo, creatorLabel } = await import("../../context/items/work/auto-cases.ts");
-    const a = autoInfo(app, id);
-    // One round of a 情境 (situations/instances.ts): the page says which and links to it.
-    const situation = mine ? (await import("../../loops/situations/instances.ts")).instanceOfItem(app, who(req), id) : null;
-    return { can: { edit: itemAccess(app, who(req), item, "write"), operate: itemAccess(app, who(req), item, "operate") }, item, external, ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}), ...(situation ? { situation } : {}), events, excerpts, files, expiry: itemExpiry(app, item), materials: (await materialViews(app, id, who(req))).map(materialForPage(app, who(req))), places: mine ? itemPlaces(app, id, who(req)) : [], runs: itemRuns(app, id, who(req), !mine) };
   });
   // Requirement trees (items/requirements.ts, docs/v2/context/requirements.md): read by space, written as a
   // batch of operations by the owner (confirmed at once), split from an item by the req-splitter role.
@@ -215,6 +115,118 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
     const p = req.params as { id: string; object: string; action: string };
     return runObjectAction(app, p.id, p.object, p.action, who(req));
   });
+}
+
+/** The items module's routes (src/context/items/module.ts): the item page, expiry and the sync of external items. */
+function registerItemPageRoutes(server: FastifyInstance, app: App) {
+  // -------------------------------------------------------------------- items
+  const itemBody = z.object({
+    space: z.string().optional(),
+    kind: z.enum(ITEM_KINDS).optional(),
+    parent: z.string().nullable().optional(),
+    title: z.string().optional(),
+    detail: z.string().optional(),
+    status: z.enum(["open", "waiting", "snoozed", "done", "cancelled", "expired"]).optional(),
+    priority: z.number().int().min(1).max(3).optional(),
+    dueAt: z.string().nullable().optional(),
+    remindAt: z.string().nullable().optional(),
+    waitingOn: z.string().nullable().optional(),
+    note: z.string().optional(),
+  });
+  server.get("/api/item-sync", async (req) => {
+    const user = who(req);
+    const spaces = accessibleSpaces(app, user);
+    const providers = [...itemProviders].filter(([, entry]) => !entry.spaces.length || !spaces || entry.spaces.some(s => spaces.includes(s)))
+      .map(([id, entry]) => ({ id, label: entry.def.label, statuses: entry.def.statuses, writable: !!entry.def.setStatus, targetHint: entry.def.targetHint ?? null }));
+    return { providers, targets: targetsOf(app, user) };
+  });
+  server.put("/api/item-sync", async (req) => configureTarget(app, who(req), q(targetInput, req.body)));
+  server.post("/api/item-sync/:id/pull", async (req) => syncTarget(app, who(req), (req.params as { id: string }).id));
+  server.get("/api/items", async (req) => {
+    const o = q(z.object({ space: z.string().optional(), status: z.string().optional(), kind: z.string().optional(), q: z.string().optional() }), req.query);
+    const { itemExpiry } = await import("../../context/items/changes/expiry.ts");
+    const items = listItems(app, { spaceId: o.space, status: o.status ?? "active", kind: o.kind, q: o.q, ...itemScope(app, who(req)) });
+    const flowSpaces = spacesWithCapability(app,who(req),"flows.view");
+    const flows = itemFlowSummaries(app, items.filter(i => !flowSpaces || flowSpaces.includes(i.spaceId)).map(i => i.id));
+    // A candidate shows why the assistant made it and who did (items/auto.ts).
+    const { autoInfo, creatorLabel } = await import("../../context/items/work/auto-cases.ts");
+    return items.map((item) => {
+      const i = { ...item, flow: flows.get(item.id) ?? null };
+      const a = item.status === "candidate" ? autoInfo(app, item.id) : null;
+      const e = itemExpiry(app, i);
+      return { ...i, ...(e ? { expiresAt: e.at, expiryText: e.text } : {}), ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}) };
+    });
+  });
+  // Items close themselves (src/context/items/changes/expiry.ts): the rules, the backlog waiting for review, and "keep".
+  server.get("/api/items-expiry", async (req) => {
+    const { backlogApplied, dueItems, expirySince } = await import("../../context/items/changes/expiry.ts");
+    const scope = itemScope(app, who(req));
+    const row = (d: Awaited<ReturnType<typeof dueItems>>[number]) => ({ id: d.item.id, title: d.item.title, kind: d.item.kind, spaceId: d.item.spaceId, lastActivity: d.lastActivity, expiresAt: d.expiry.at, expiryText: d.expiry.text });
+    const due = dueItems(app, { ...scope, withinDays: 3 });
+    return {
+      settings: app.config.items,
+      since: expirySince(app),
+      backlogApplied: backlogApplied(app),
+      backlog: due.filter((d) => d.backlog).map(row),
+      soon: due.filter((d) => !d.backlog).map(row),
+    };
+  });
+  server.post("/api/items-expiry/backlog", async (req) => {
+    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能处理积压");
+    const b = q(z.object({ keep: z.array(z.string()).default([]) }), req.body);
+    const { applyBacklog } = await import("../../context/items/changes/expiry.ts");
+    return { expired: applyBacklog(app, b.keep) };
+  });
+  server.post("/api/items-expiry/sweep", async (req) => {
+    if (who(req) !== OWNER) throw new HttpError(403, "只有本人能立即收尾");
+    const { sweepItems } = await import("../../kernel/agent/jobs.ts");
+    const { settleCodeWorks } = await import("../../loops/coding/branch/code-branch.ts");
+    return { ...(await sweepItems(app)), code: await settleCodeWorks(app) };
+  });
+  server.post("/api/items/:id/keep", async (req) => {
+    const id = (req.params as { id: string }).id;
+    requireItem(app, id, who(req), "operate");
+    const { keepItem } = await import("../../context/items/changes/expiry.ts");
+    checkProviderEdit(app, who(req), id);
+    return keepItem(app, id, "user");
+  });
+  // A candidate the assistant made on its own (items/auto.ts): kept (opens) or not (cancelled). The same as the daily card's buttons.
+  server.post("/api/items/:id/candidate", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = q(z.object({ keep: z.boolean() }), req.body);
+    const { decideCandidate } = await import("../../context/items/work/auto.ts");
+    return decideCandidate(app, id, b.keep, who(req), "web");
+  });
+  // 需求 → 发现 → 方案 → 交付, read-only from the links already stored (items/chain.ts).
+  server.get("/api/items/:id/chain", async (req) => (await import("../../context/items/work/chain.ts")).itemChain(app, (req.params as { id: string }).id, who(req)));
+  server.get("/api/items/:id", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const item = requireItem(app, id, who(req), "read");
+    const mine = item.userId === who(req);
+    const synced = mine ? providerState(app, who(req), id) : null;
+    const external = synced && externalView(synced);
+    // A readable excerpt per reference, only from spaces this reader may see.
+    const allowed = spacesWithCapability(app, who(req), "sources.view");
+    const excerpts: Record<string, { title: string; text: string }> = {};
+    // The timeline entries' own references get one too: the page names their originals under each entry.
+    const events = itemEvents(app, id);
+    for (const ref of new Set([...item.sourceRefs, ...events.flatMap((e) => e.sourceRefs.filter((r) => r.startsWith("src:")))])) {
+      const sourceId = /^src:([\w-]+)/.exec(ref)?.[1];
+      if (sourceId && !(await sourceReadable(app, who(req), sourceId))) continue;
+      const ex = refExcerpt(app, ref, 120, who(req));
+      if (ex && (!allowed || allowed.includes(ex.spaceId))) excerpts[ref] = { title: ex.title, text: ex.text };
+    }
+    const { listWorkFiles } = await import("../../context/sources/work.ts");
+    const files = listWorkFiles(app, { item: id, spaces: allowed, userId: who(req) });
+    const { itemExpiry } = await import("../../context/items/changes/expiry.ts");
+    // Where the work goes on and what runs for it now (items/places.ts): only for the item's own person.
+    const { itemPlaces, itemRuns } = await import("../../context/items/members/places.ts");
+    const { autoInfo, creatorLabel } = await import("../../context/items/work/auto-cases.ts");
+    const a = autoInfo(app, id);
+    // One round of a 情境 (situations/instances.ts): the page says which and links to it.
+    const situation = mine ? (await import("../../loops/situations/instances.ts")).instanceOfItem(app, who(req), id) : null;
+    return { can: { edit: itemAccess(app, who(req), item, "write"), operate: itemAccess(app, who(req), item, "operate") }, item, external, ...(a ? { auto: { why: a.why, by: creatorLabel(a.creator), ...(a.follow ? { follow: a.follow } : {}) } } : {}), ...(situation ? { situation } : {}), events, excerpts, files, expiry: itemExpiry(app, item), materials: (await materialViews(app, id, who(req))).map(materialForPage(app, who(req))), places: mine ? itemPlaces(app, id, who(req)) : [], runs: itemRuns(app, id, who(req), !mine) };
+  });
   const materialBody = z.object({ kind: z.enum(["source", "conversation", "repo", "space", "run", "req", "object"]), ref: z.string().min(1), branch: z.string().optional(), base: z.string().optional(), label: z.string().optional(), note: z.string().optional() });
   server.post("/api/items/:id/materials", async (req) => {
     const b = q(z.object({ materials: z.array(materialBody).min(1) }), req.body);
@@ -248,6 +260,9 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
     return parent !== undefined ? setParent(app, id, parent, "user") : updated;
   });
 }
+
+// Registered by the items module while it is on (src/context/items/module/http.ts).
+bound.registerItemRoutes = registerItemPageRoutes;
 
 /** A material as the item page lists it; runs carry their kind, status and review verdict. */
 function materialForPage(app: App, userId: string) {
