@@ -103,8 +103,6 @@
     "src/kernel/asks/decision-log.ts",
     "src/kernel/asks/notify-outcome.ts",
     "src/kernel/asks/owner-notification-knowledge.ts",
-    "src/kernel/channels/citations.ts",
-    "src/kernel/identity/capture-space.ts",
     "src/loops/flows/blocker-facts.ts"
   ],
   "channelUserWrites": {}
