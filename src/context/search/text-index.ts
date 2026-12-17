@@ -5,6 +5,7 @@ import { postgresTextSwitch } from "./postgres/postgres-text-switch.ts";
 import { reindexTextBatch } from "./text-reindex.ts";
 import { readProcess, SearchTimeout } from "./read-process.ts";
 import { searchStage } from "./trace.ts";
+import type { ClassRule } from "../../kernel/modules/context-classes.ts";
 
 export type TextKind = "chunk" | "page" | "memory" | "requirement";
 /** An original a search may read through a share entry (sources/shared/search.ts); set by search() only. */
@@ -22,6 +23,11 @@ export type TextVisibility = {
   asOf?: string;
   /** Chunks only: originals readable through a share entry, searched besides `spaces` (none of the rest of their space). */
   entrySources?: EntrySource[];
+  /**
+   * Closed subclasses to leave out before the limit (search/context-off.ts): for chunks, rules on the source's
+   * kind and uri; for pages, on the page's kind and slug. Absent while every kind is on.
+   */
+  excludeClasses?: readonly ClassRule[];
 };
 export type TextQuery = { terms: string[]; spaces?: string[]; limit: number; visibility?: TextVisibility; weights?: [number, number] };
 export type TextData = {

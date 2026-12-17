@@ -13,6 +13,7 @@ import { readProcess } from "../search/read-process.ts";
 import { vectorIndex } from "../search/vectors/vectors.ts";
 import { sourceDisplaySchema } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { chatWindows, chunkSource } from "./chunk.ts";
+import { classExclusion, closedClassRules } from "../../kernel/modules/context-classes.ts";
 
 export type SourceKind = "doc" | "code" | "chat" | "note" | "web" | "image" | "conversation" | "event" | "meeting" | "activity" | "work";
 export type Source = {
@@ -395,6 +396,12 @@ export function listSources(app: App, opts: { userId?: string; spaceId?: string;
   if (opts.q) {
     where.push("(title like ? or uri like ?)");
     params.push(`%${opts.q}%`, `%${opts.q}%`);
+  }
+  // Subclasses that are off (data definitions, cases, chats… src/kernel/modules/context-classes.ts) are not listed.
+  const closed = classExclusion(closedClassRules("sources"), { kind: "kind", uri: "uri" });
+  if (closed) {
+    where.push(closed.sql);
+    params.push(...closed.params);
   }
   const sql = `select ${COLS}, length(text) - length(replace(text, char(10), '')) + 1 as line_count
     from sources ${where.length ? "where " + where.join(" and ") : ""} order by ${opts.updatedSince ? "updated_at desc" : "uri"} limit ? offset ?`;

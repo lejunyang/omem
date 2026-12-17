@@ -1,6 +1,7 @@
 import { sqliteFunction, all, type Db } from "../../../core/db.ts";
 import type { SQLInputValue } from "node:sqlite";
 import { browserHostRanges, browserHostname, normalizeBrowserUrl } from "./browser-url.ts";
+import { classExclusion, type ClassRule } from "../../../kernel/modules/context-classes.ts";
 
 import type { BrowserWatch, WatchState } from "../../../adapters/remote/watch/watches.ts";
 
@@ -17,7 +18,11 @@ export type BrowserContextGroup =
   | { id: "skills"; total: number; items: BrowserSkill[] }
   | { id: "watches"; total: number; items: BrowserWatchContext[] };
 export type BrowserContextResult = { groups: BrowserContextGroup[] };
-export type BrowserContextScope = { sources: string[] | null; pages: string[] | null; manages: string[] | null; userId: string };
+export type BrowserContextScope = {
+  sources: string[] | null; pages: string[] | null; manages: string[] | null; userId: string;
+  /** Kinds that are off (search/context-off.ts): subclasses of sources and pages left out, pages not read at all. Absent while all are on. */
+  off?: { sources: readonly ClassRule[]; pages: readonly ClassRule[]; pagesOff: boolean };
+};
 
 /** How an address matches the page: 1 the same URL, 0 the same host on another path or query, -1 another host or not a web address. */
 export function browserMatch(value: unknown, host: string, path: string, key: string): number {
@@ -45,7 +50,8 @@ export function browserSourceQuery(url: string, scope: BrowserContextScope) {
   const key = normalizeBrowserUrl(url)!;
   const host = browserHostname(key)!;
   const params: SQLInputValue[] = [key, url];
-  const fields = "id, title, kind, space_id, updated_at, visibility";
+  const closed = scope.off && classExclusion(scope.off.sources, { kind: "s.kind", uri: "s.uri" });
+  const fields = `id, title, kind, space_id, updated_at, visibility${closed ? ", uri" : ""}`;
   const candidates = [`select ${fields}, uri address from sources indexed by sources_uri where uri in (?, ?) and deleted_at is null`];
   for (const column of ["uri", "json_extract(meta, '$.pageUrl')"]) {
     for (const [lower, upper] of browserHostRanges(host)) {
@@ -70,16 +76,18 @@ export function browserSourceQuery(url: string, scope: BrowserContextScope) {
     where (? is null or s.space_id in (select value from json_each(?)))
       and (s.visibility!='restricted' or ? is null or s.space_id in (select value from json_each(?))
         or exists(select 1 from source_viewers v where v.source_id=s.id and v.user_id=?))
-      and ${larkVisible}`;
+      and ${larkVisible}${closed ? ` and ${closed.sql}` : ""}`;
+  if (closed) params.push(...closed.params);
   return { sql, params, host, path: new URL(key).pathname, key };
 }
 
 /** Wiki pages citing the matched sources: the five newest and how many there are. */
 export function browserCitedQuery(ids: string[], scope: BrowserContextScope) {
+  const closed = scope.off && classExclusion(scope.off.pages, { kind: "p.kind", slug: "p.slug" });
   return { sql: `select p.id, p.slug, p.title, p.space_id, count(*) over () total from pages p
     where p.id in (select c.page_id from page_cites c where c.source_id in (select value from json_each(?)))
-      and (? is null or p.space_id in (select value from json_each(?)))
-    order by p.updated_at desc, p.id limit 5`, params: [JSON.stringify(ids), scope.pages === null ? null : "scoped", JSON.stringify(scope.pages)] as SQLInputValue[] };
+      and (? is null or p.space_id in (select value from json_each(?)))${closed ? ` and ${closed.sql}` : ""}
+    order by p.updated_at desc, p.id limit 5`, params: [JSON.stringify(ids), scope.pages === null ? null : "scoped", JSON.stringify(scope.pages), ...(closed?.params ?? [])] as SQLInputValue[] };
 }
 
 type Candidate = { id: string; title: string; kind: string; space_id: string; updated_at: string; address: string | null };
@@ -100,7 +108,7 @@ export function queryBrowserSources(db: Db, url: string, scope: BrowserContextSc
     if (own.length) groups.push({ id, total: own.length, items: own.slice(0, 5).map(r =>
       ({ type: "source", id: r.id, ref: `src:${r.id}`, title: r.title, kind: r.kind, spaceId: r.space_id, updatedAt: r.updated_at })) });
   }
-  if (matched.length) {
+  if (matched.length && !scope.off?.pagesOff) {
     const cited = browserCitedQuery(matched.map(r => r.id), scope);
     const pages = all<{ id: string; slug: string; title: string; space_id: string; total: number }>(db, cited.sql, ...cited.params);
     if (pages.length) groups.push({ id: "wiki", total: pages[0].total, items: pages.map(p => ({ type: "page", id: p.id, slug: p.slug, title: p.title, spaceId: p.space_id })) });

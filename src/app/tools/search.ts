@@ -26,8 +26,11 @@ import { one, all } from "../../core/db.ts";
 import { storedPath } from "../../kernel/db/stored-files.ts";
 import {
   asCitedText, studyIdLabel, larkMessageSource, resolveSource, evidencePath, renderMessageSource,
-  renderMemorySource, noteRead, fmtLines, resolveEntryRef, renderEntrySource,
+  renderMemorySource, noteRead, fmtLines, resolveEntryRef, renderEntrySource, requireOpenSource,
 } from "../../context/sources/tools/resolve.ts";
+import { andNot, sourceColumns } from "../../context/search/context-off.ts";
+import { closedClassRules } from "../../kernel/modules/context-classes.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { entryResolver } from "../../context/sources/shared/access.ts";
 import { runVisibleFile } from "../../kernel/tools/files.ts";
 import { type Capability, spacesWithCapability } from "../../kernel/identity/capabilities.ts";
@@ -204,6 +207,8 @@ export function registerSourceSearchTools() {
         return text;
       }
       const location = messageId ? await larkMessageSource(ctx, messageId, a.space) : null;
+      // A Feishu message's chat material, like any id resolveSource gives: not when its subclass is off.
+      if (location) requireOpenSource(ctx.app, location.id);
       let id: string;
       try { id = location?.id ?? await resolveSource(ctx, a.source, a.space); }
       catch (e) {
@@ -307,6 +312,8 @@ export function registerSourceScanTools() {
       const sourceSpaces = within("sources.view");
       const memorySpaces = within("memories.view");
       const terms = a.terms.map((t) => t.toLowerCase());
+      // Subclasses that are off (search/context-off.ts) are not scanned, nor memories while they are off.
+      const closed = andNot(closedClassRules("sources"), sourceColumns("sources"));
       const where = [
         "deleted_at is null",
         // Everything readable: the repositories' baselines, not every branch or delegation index.
@@ -315,8 +322,8 @@ export function registerSourceScanTools() {
         a.since ? "coalesce(json_extract(meta,'$.date'), captured_at) >= ?" : "1=1",
         a.until ? "coalesce(json_extract(meta,'$.date'), captured_at) <= ?" : "1=1",
         `(${terms.map(() => "instr(lower(text), ?) > 0").join(" or ")})`,
-      ].join(" and ");
-      const params = [...(sourceSpaces ?? []), ...(a.source_kind ? [a.source_kind] : []), ...(a.since ? [a.since] : []), ...(a.until ? [a.until] : []), ...terms];
+      ].join(" and ") + closed.sql;
+      const params = [...(sourceSpaces ?? []), ...(a.source_kind ? [a.source_kind] : []), ...(a.since ? [a.since] : []), ...(a.until ? [a.until] : []), ...terms, ...closed.params];
       const view = ctx.view;
       type ScanRow = { id: string; uri: string; title: string; date: string; kind: string; captured_at: string; level: string | null; updated_at: string; text?: string; matched?: number[]; lineCount?: number; snippets?: Record<number, string> };
       const limit = a.limit ?? 150;
@@ -363,7 +370,7 @@ export function registerSourceScanTools() {
       }
       // A replay arm: memories as they stood at the question's time, minus what its variant leaves out.
       const mw = memoryWhere(view, "m");
-      const mems = all<{ id: string; kind: string; subject: string; content: string; valid_from: string | null }>(
+      const mems = !contextActive("memory") ? [] : all<{ id: string; kind: string; subject: string; content: string; valid_from: string | null }>(
         ctx.app.db,
         `select m.id, m.kind, m.subject, m.content, m.valid_from from memories m where ${view ? mw.sql : "m.status = 'active'"} ${memorySpaces ? `and m.space_id in (${memorySpaces.map(() => "?").join(",")})` : ""} and (${terms.map(() => "instr(lower(m.subject || ' ' || m.content), ?) > 0").join(" or ")}) limit 60`,
         ...(view ? mw.params : []),

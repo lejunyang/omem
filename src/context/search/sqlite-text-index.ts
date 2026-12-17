@@ -3,6 +3,7 @@ import { all, one, run, stmt, exec } from "../../core/db.ts";
 import { levelSql } from "../sources/intake/attention.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "./text-index.ts";
 import { textScope } from "./text-scope.ts";
+import { classExclusion } from "../../kernel/modules/context-classes.ts";
 
 /** A set of ids read from one JSON array parameter (source ids, ids left out, the originals a share entry opens). */
 const ID_SET = "(select value from json_each(?))";
@@ -101,6 +102,8 @@ export class SQLiteTextIndex implements TextIndexBackend {
       if (v.sourceKinds?.length) { filter += ` and s.kind in (${v.sourceKinds.map(() => "?").join(",")})`; params.push(...v.sourceKinds); }
       if (v.sourceIds) { filter += ` and c.source_id in ${ID_SET}`; params.push(JSON.stringify(v.sourceIds)); }
       filter += ` and s.deleted_at is null ${v.includeIgnored ? "" : `and coalesce(${levelSql()}, '') != 'ignore'`}`;
+      const closed = v.excludeClasses && classExclusion(v.excludeClasses, { kind: "s.kind", uri: "s.uri" });
+      if (closed) { filter += ` and ${closed.sql}`; params.push(...closed.params); }
     } else {
       join = `join ${d.map} r on r.rowid = f.rowid join ${d.main} ${a} on ${a}.id = r.${d.key}`;
       columns = kind === "page" ? "p.id,p.space_id,p.slug,p.title,p.summary,p.body,p.asks" : kind === "memory" ? "m.id,m.space_id,m.kind,m.subject,m.content,m.status,m.asks" : "q.id,q.space_id,q.kind,q.title,q.body,q.acceptance";
@@ -115,6 +118,8 @@ export class SQLiteTextIndex implements TextIndexBackend {
         if (v.ignoreRunId !== undefined) { filter += " and coalesce(m.run_id, '') != ?"; params.push(v.ignoreRunId); }
       }
       if (kind === "page" && v.asOf) { filter += " and p.updated_at <= ?"; params.push(v.asOf); }
+      const closed = kind === "page" && v.excludeClasses && classExclusion(v.excludeClasses, { kind: "p.kind", slug: "p.slug" });
+      if (closed) { filter += ` and ${closed.sql}`; params.push(...closed.params); }
       if (v.excludeIds) { filter += ` and ${a}.id not in ${ID_SET}`; params.push(JSON.stringify(v.excludeIds)); }
     }
     const weights = args.weights ?? [d.weight, 1];
