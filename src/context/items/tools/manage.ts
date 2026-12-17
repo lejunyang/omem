@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { assignedToolInput, syncAssigned, assignedInput } from "../members/assigned-sweep.ts";
 import { refs } from "../../../kernel/tools/refs.ts";
 import { requireItem } from "../access.ts";
@@ -9,6 +9,9 @@ import { validateItemRefs } from "../work/evidence.ts";
 import { upsertItem } from "../store.ts";
 import { one, all } from "../../../core/db.ts";
 import { manageSpaces } from "../../../kernel/tools/turn.ts";
+
+// The items module's tools (src/context/items/module.ts): in the registry only while it is on.
+const def = moduleDef("items");
 
 export function registerItemSyncTool() {
   def({
@@ -101,3 +104,8 @@ export function registerItemRepairTools() {
     },
   });
 }
+
+// Registered when loaded (src/app/module-code.ts), in the order the core had them.
+registerItemSyncTool();
+registerSettleItemsTool();
+registerItemRepairTools();

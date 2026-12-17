@@ -1,7 +1,7 @@
 import { cancelAsk, createAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { receive } from "../../../kernel/agent/session/inbox.ts";
 import { runRole } from "../../../kernel/agent/run/runner.ts";
-import { createRun, getRun, registerHandler, ResumeRunAt, type Run } from "../../../kernel/agent/run/runs.ts";
+import { createRun, getRun, ResumeRunAt, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { createThread } from "../../../kernel/agent/session/threads.ts";
 import { replyOf } from "../../../kernel/agent/types.ts";
 import type { App } from "../../../core/app.ts";
@@ -12,6 +12,7 @@ import { activeUser, canWrite, findUser, nameForOthers, OWNER } from "../../../c
 import { HttpError, localStamp, truncate, webLink } from "../../../core/util.ts";
 import { addLocalMaterials } from "../work/materials.ts";
 import { findItem, UTC, type Item } from "../store.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 export const DEADLINE_WINDOW_MS = 48 * 3600_000;
 const IDLE_MS = 24 * 3600_000;
@@ -50,7 +51,9 @@ function valid(app: App, item: Item | undefined, due: string | null) {
   return !!item && person(app, item.userId) && active(item) && due !== null && dueKey(item) === due && canWrite(app, item.userId, item.spaceId) && !hasFlow(app, item.id);
 }
 
+/** The heartbeat's call. Nothing while the items module is off (src/context/items/module.ts). */
 export function queueDeadlineCheck(app: App, at = new Date()): Run | null {
+  if (!moduleEnabled("items")) return null;
   if (inQuietHours(app, at)) return null;
   return withinTx(app.db, () => {
     // Do not turn a backlog into a long queue. The normal worker still enforces its background slots and model daily limits.
@@ -73,7 +76,8 @@ export function queueDeadlineCheck(app: App, at = new Date()): Run | null {
   });
 }
 
-registerHandler(KIND, async (ctx) => {
+/** The run of kind item-deadline-check: the items module's (src/context/items/module/data.ts). */
+export async function runDeadlineCheck(ctx: RunContext) {
   const { app, run: job } = ctx;
   const item = findItem(app, String(job.input.itemId));
   const due = String(job.input.deadline);
@@ -93,7 +97,7 @@ registerHandler(KIND, async (ctx) => {
     task: `预查事项 ${item.id}，截止 ${localStamp(due, app.config.timezone)}。先用 read_item 读事项及其材料，再用已有的只读查法核对原链接。查清要改什么、涉及哪里、还缺什么。只读，不做外部操作，不发消息；最后写给${who}的待处理正文：现状、已查到的（带链接或引用）、谁下一步做什么、需要${who}先定的事。没查到的直说。${known ? `\n\n${known}` : ""}`,
   });
   return { summary: truncate(replyOf(result).trim(), 3600) };
-});
+}
 
 function cardOf(app: App, runId: string) {
   return one<{ id: string }>(app.db, "select id from asks where run_id=? and json_extract(context,'$.handler')=? limit 1", runId, KIND);
@@ -117,8 +121,9 @@ function offer(app: App, item: Item, check: NonNullable<ReturnType<typeof checkO
   return true;
 }
 
-/** No explicit reminder: offer the conclusion in daytime. A scheduled reminder uses the same card at its own time. */
+/** No explicit reminder: offer the conclusion in daytime. A scheduled reminder uses the same card at its own time. Nothing while the items module is off. */
 export function offerDeadlineChecks(app: App, at = new Date()) {
+  if (!moduleEnabled("items")) return;
   for (const a of all<{ id: string; itemId: string; due: string }>(app.db, `select id,json_extract(context,'$.itemId') itemId,json_extract(context,'$.deadline') due
     from asks where status='pending' and json_extract(context,'$.handler')=?`, KIND)) {
     if (!valid(app, findItem(app, a.itemId), a.due)) cancelAsk(app, a.id, "事项已改期、结束或已有流程");

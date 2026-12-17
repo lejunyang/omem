@@ -38,7 +38,7 @@ import "../../loops/supervise/supervisor-report.ts";
 import { foldQueuedIngest, runArchive, draftArchiveRule, runIngest, runIngestShadow } from "../../context/sources/jobs/ingest.ts";
 // Work lines: the daily next-step card and the line proposals' card answer here (items/lines.ts).
 import "../../context/items/work/lines.ts";
-import { settleItems, heartbeat, brief, checkScheduledTask } from "./jobs/periodic.ts";
+import { heartbeat, brief, checkScheduledTask } from "./jobs/periodic.ts";
 import "../../context/sources/quality/audit.ts";
 // Also registers the mention handler (someone looking for the owner: triage, then maybe a handling).
 import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../../loops/mentions/mentions.ts";
@@ -569,7 +569,6 @@ registerHandler("ingest", ctx => runIngest(ctx, {
 }));
 registerHandler("ingest-shadow", runIngestShadow);
 registerHandler("note-review", reviewNotes);
-registerHandler("item-settle", settleItems);
 registerHandler("sync", syncSpace);
 registerHandler("heartbeat", ctx => heartbeat(ctx, {
   offerDeadlineChecks, queueDeadlineCheck, expireTemporaryRules, labelReplies,

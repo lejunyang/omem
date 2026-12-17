@@ -5,15 +5,26 @@ import { getSpace } from "../../core/spaces.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { listItems, upsertItem } from "../../context/items/store.ts";
 import { listMemories } from "../../context/memory/store.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { CliRuntime } from "./runtime.ts";
 
 export function workCommands(program: Command, { open, runJob }: CliRuntime) {
+  // The items module's commands (src/context/items/module.ts): refused while it is off.
+  const openItems = () => {
+    const app = open();
+    if (!moduleEnabled("items")) {
+      console.error("模块 items 已关闭");
+      app.db.close();
+      process.exit(1);
+    }
+    return app;
+  };
   program
     .command("items")
     .description("查看事项")
     .option("-a, --all", "包括已完成")
     .action(() => {
-      for (const i of listItems(open(), { status: program.commands.find((c) => c.name() === "items")!.opts().all ? "all" : "active" }))
+      for (const i of listItems(openItems(), { status: program.commands.find((c) => c.name() === "items")!.opts().all ? "all" : "active" }))
         console.log(`${i.id}  [${i.kind}/${i.status}] ${i.title}${i.dueAt ? `  截止 ${i.dueAt}` : ""}${i.remindAt ? `  提醒 ${i.remindAt}` : ""}${i.waitingOn ? `  等待 ${i.waitingOn}` : ""}`);
     });
   program
@@ -23,7 +34,7 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .option("--due <iso>", "截止时间（ISO）")
     .option("--kind <kind>", "todo | waiting | reminder | watch | decision", "todo")
     .action((title: string[], o) => {
-      const i = upsertItem(open(), undefined, { title: title.join(" "), kind: o.kind, remindAt: o.remind, dueAt: o.due }, "user");
+      const i = upsertItem(openItems(), undefined, { title: title.join(" "), kind: o.kind, remindAt: o.remind, dueAt: o.due }, "user");
       console.log(`已创建 ${i.id}`);
     });
 

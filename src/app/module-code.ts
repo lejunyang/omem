@@ -27,6 +27,10 @@ import "../context/skills/tools/library.ts";
 import "./tools/skills.ts";
 import "./http/skills.ts";
 import "../context/wiki/module/bind.ts";
+// The items module (src/context/items/module.ts): its tools register themselves, the item page's routes bind.
+import "../context/items/tools/manage.ts";
+import "../context/items/tools/proposals.ts";
+import "./http/items.ts";
 import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";
 import { registerWikiPlanTools } from "../context/wiki/tools/plan.ts";
 import { registerNominateDistillTool } from "../loops/rules/tools/wiki.ts";

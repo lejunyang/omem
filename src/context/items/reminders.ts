@@ -4,6 +4,7 @@ import { plainCitations } from "../../kernel/channels/common.ts";
 import { deadlineReminder } from "./changes/deadline-check.ts";
 import { validateItemRefs } from "./work/evidence.ts";
 import { addItemEvent, dueReminders, itemEvents, reminderSourceRefs, upsertItem, type Item } from "./store.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 /** priority 1 or a due date already past = time sensitive. */
 export function itemIsUrgent(app: App, item: Item, at = new Date()): boolean {
@@ -15,9 +16,11 @@ export function itemIsUrgent(app: App, item: Item, at = new Date()): boolean {
  * Timed reminders are scheduled by the owner (or the assistant), so their push is never
  * "unread-gated": they are wanted by definition. At night only urgent/overdue ones push;
  * the rest are marked reminded at the next daytime run instead of re-pushing for days.
+ * Nothing while the items module is off: the reminders keep their time and go out once it is on again.
  */
 export function deliverDueReminders(app: App, at = new Date()) {
   const delivered: Item[] = [];
+  if (!moduleEnabled("items")) return delivered;
   for (const item of dueReminders(app, at.toISOString())) {
     const valid: string[] = [], invalid: string[] = [];
     for (const ref of reminderSourceRefs(app, item)) {

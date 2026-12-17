@@ -10,6 +10,7 @@ import { itemProviders } from "../../kernel/modules/plugins/hooks/process-hooks.
 import type { CallContext, ExternalItem, ItemProvider } from "../../kernel/modules/plugins/types.ts";
 import { writeParent } from "./tree.ts";
 import { addItemEvent, getItem, onItemStatus, upsertItem } from "./store.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 export const targetInput = z.object({
   provider: z.string().min(1).max(128), target: z.string().trim().min(1).max(500), spaceId: z.string().min(1).max(500),
@@ -342,7 +343,12 @@ export function syncTarget(app: App, user: string, id: string) {
   });
 }
 
+/**
+ * The schedule item-provider-sync (the items module's): nothing while that module is off. A status change still
+ * asks to write back (onItemStatus above) and a confirmed one goes out; a direct one waits for the next sync.
+ */
 export async function syncItemProviders(app: App) {
+  if (!moduleEnabled("items")) return;
   for (const t of all<Target>(app.db, "select * from item_provider_targets where enabled=1")) {
     if (busy.has(lockKey(t))) continue;
     try { await syncTarget(app, t.user_id, t.id); }

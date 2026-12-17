@@ -5,13 +5,16 @@ import { scopeFor } from "../../../core/users.ts";
 import { HttpError, now, newId } from "../../../core/util.ts";
 import { writeSpace, runThread, inScope } from "../../../kernel/tools/scope.ts";
 import { validateItemRefs } from "../work/evidence.ts";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { all, one, tx, run } from "../../../core/db.ts";
 import { getItem, itemEvents } from "../store.ts";
 import { anchorItemEvent } from "../../sources/links/cite-anchors.ts";
 import { getRun, runEvents } from "../../../kernel/agent/run/runs.ts";
 import { resolveItemUpdate } from "../changes/update-proposals.ts";
 import { manageSpaces } from "../../../kernel/tools/turn.ts";
+
+// The items module's tools (src/context/items/module.ts): in the registry only while it is on.
+const def = moduleDef("items");
 
 // A cross-space discovery never gets to change the destination item itself: the host puts the note
 // and its checked references on the item's timeline, nothing else (items/update-proposals.ts).
@@ -153,3 +156,7 @@ export function registerItemProposalTools() {
     },
   });
 }
+
+// Registered when loaded (src/app/module-code.ts), after tools/manage.ts as in the core's order.
+registerProposeItemUpdateTool();
+registerItemProposalTools();
