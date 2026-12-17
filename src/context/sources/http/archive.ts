@@ -6,6 +6,7 @@ import { run } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { requirePerm } from "../../../kernel/identity/permissions.ts";
+import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 import { getSource } from "../store.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
@@ -84,6 +85,8 @@ export function registerArchiveRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     // A working file is not archived by rules; the owner may still file it under another space or path.
     const source = getSource(app, id);
+    // Not a source of a closed subclass (a data definition, a case file, a chat: kernel/modules/context-classes.ts).
+    requireOpenClass("sources", source, `挪动材料 src:${id}`);
     requirePerm(app, who(req), "sources.edit", source.spaceId);
     requirePerm(app, who(req), "sources.edit", b.space);
     if (source.kind === "work") {

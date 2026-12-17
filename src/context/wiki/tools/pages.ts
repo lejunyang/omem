@@ -22,6 +22,7 @@ import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { generateWiki } from "../generate.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
+import { closedClassOf, requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 
 // The wiki module's tools (src/context/wiki/module.ts): in the registry only while it is on. add_asks is the search's (its
 // asks are also written for memories and by asks-backfill), so it stays a core tool.
@@ -41,7 +42,8 @@ export function registerPageReadTools() {
     }),
     handler: (ctx, a) => {
       if (ctx.view?.noPages) return "（这次不看 Wiki 页面）";
-      const pages = listPages(ctx.app, space(ctx, a.space));
+      // Pages of a closed subclass (work state, person cards, case pages: src/kernel/modules/context-classes.ts) are not listed.
+      const pages = listPages(ctx.app, space(ctx, a.space)).filter((p) => !closedClassOf("pages", p));
       if (!pages.length) return "（这个空间还没有页面）";
       const asOf = ctx.view?.asOf;
       const line = (p: (typeof pages)[number]) => `- ${p.slug}「${p.title}」${p.summary ? "：" + truncate(p.summary, 100) : ""}${p.staleSources ? `（${p.staleSources} 个引用材料已变化）` : ""}${asOf && p.updatedAt > asOf ? "（提问之后改过，可能泄题）" : ""}`;
@@ -87,6 +89,7 @@ export function registerPageReadTools() {
           throw new HttpError(404, `没找到 Wiki 页面，这看起来是飞书知识库节点 token。${larkHint}`);
         throw e;
       }
+      requireOpenClass("pages", { slug: p.slug, kind: p.meta.kind ?? "page" }, `读页面 ${id}/${p.slug}`);
       // Which pages are actually used: counted for the runs that answer or act (the nightly audit looks at those first).
       if (ctx.actor === "agent" && !ctx.view && !upkeepRoles.has(ownProfile(ctx) ?? ""))
         run(ctx.app.db, "insert into page_reads(space_id, slug, day, n) values(?,?,?,1) on conflict(space_id, slug, day) do update set n = n + 1", id, p.slug, new Date().toISOString().slice(0, 10));
@@ -226,6 +229,8 @@ export function registerPageWriteTools() {
       const previous = existed ? readPage(ctx.app, id, slug) : null;
       const before = previous?.body ?? null;
       const kind = a.kind ?? previous?.meta.kind ?? "page";
+      // Neither the page as it is nor as it would be may be of a closed subclass: a person card does not become a plain page.
+      for (const k of new Set([kind, previous?.meta.kind ?? kind])) requireOpenClass("pages", { slug, kind: k }, `写页面 ${id}/${slug}`);
       if (!knownKind(id, kind) && previous?.meta.kind !== kind) throw new HttpError(400, "未注册的页面类型：" + kind);
       const checked = wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body: a.body.replace(/^#\s+.+\n+/, ""), before, readable: ctx.spaces, restoreLost: wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
       // Diagrams that will not draw (mermaid's own parser, the one the web page uses).

@@ -101,6 +101,9 @@ const coreRequests = (item: string): Request[] => [
   { method: "GET", url: `/api/items/${item}` },
   { method: "GET", url: "/api/items?space=personal" },
 ];
+/** The core's answers with the lines kind off (R2, kernel/modules/context-state.ts): the item list leaves the lines out, the rest is the same. */
+const withoutLines = (on: Awaited<ReturnType<typeof answers>>) => on.map(a => a.request.startsWith("GET /api/items?")
+  ? { ...a, body: (a.body as { kind: string }[]).filter(i => i.kind !== "line") } : a);
 const answers = async (http: Server, requests: Request[]) => {
   const out: { request: string; status: number; body: unknown }[] = [];
   for (const r of requests) {
@@ -247,7 +250,7 @@ it("全开登记同核心；/api/work/ 下逐条：只关 work 时线和核心�
       const res = await http.inject(r);
       expect([res.statusCode, res.json().error], `${r.method} ${r.url}`).toEqual([404, "模块已关闭"]);
     }
-    expect(await answers(http, coreRequests(item.id))).toEqual(coreOn);
+    expect(await answers(http, coreRequests(item.id))).toEqual(withoutLines(coreOn));
     ensureDefaultSchedules(app);
     const schedules = (await http.inject("/api/schedules")).json().schedules.map((s: { id: string }) => s.id);
     expect(schedules).toContain("work-state");
@@ -255,7 +258,7 @@ it("全开登记同核心；/api/work/ 下逐条：只关 work 时线和核心�
     // Both off: the core's under /api/work/ still answer.
     syncModules({ modules: { disabled: ["lines", "work"] } });
     for (const key of Object.keys(kept)) expect(closedModuleRoute(...reach(key)), key).toBe(false);
-    expect(await answers(http, coreRequests(item.id))).toEqual(coreOn);
+    expect(await answers(http, coreRequests(item.id))).toEqual(withoutLines(coreOn));
 
     // The items module off takes the lines with it.
     syncModules({ modules: { disabled: ["items"] } });
@@ -302,15 +305,21 @@ it("关掉后线的工具、接口、卡、巡检两项都停，父事项和事�
     expect(expandTools(["group:lines"])).toEqual([]);
     const note = await callTool(tool(app), "upsert_item", { id: s.c1, note: "线关着时记的进展" });
     expect(note.isError, note.text).toBe(false);
-    expect((await callTool(tool(app), "read_item", { item_id: s.l1 })).text).toContain("项目 A 的发布");
-    expect((await callTool(tool(app), "list_items", {})).text).toContain("项目 A 的回访");
+    // The lines themselves are neither read nor listed through the items' tools and routes (R2); their items are.
+    const line = await callTool(tool(app), "read_item", { item_id: s.l1 });
+    expect([line.isError, line.text]).toEqual([true, expect.stringContaining("工作线（lines）已关闭：模块 lines 关着")]);
+    expect((await callTool(tool(app), "read_item", { item_id: s.c1 })).isError).toBe(false);
+    const listed = (await callTool(tool(app), "list_items", {})).text;
+    expect(listed).toContain("约小王回访");
+    expect(listed).not.toContain("项目 A 的回访");
 
     // Routes: the module's are 404, the parent items and the core's answer.
     for (const key of Object.keys(moved)) expect(ROUTE_RULES[key], key).toBeUndefined();
     for (const [key, rule] of Object.entries(kept)) expect(ROUTE_RULES[key], key).toEqual(rule);
     for (const r of lineRequests(s.l1)) expect((await http.inject(r)).statusCode, `${r.method} ${r.url}`).toBe(404);
     for (const a of await answers(http, coreRequests(s.l1))) expect((a.body as { error?: string }).error, a.request).not.toBe("模块已关闭");
-    for (const id of [s.l1, s.l2, s.c1]) expect((await http.inject(`/api/items/${id}`)).statusCode, id).toBe(200);
+    for (const id of [s.l1, s.l2]) expect((await http.inject(`/api/items/${id}`)).statusCode, id).toBe(409);
+    expect((await http.inject(`/api/items/${s.c1}`)).statusCode).toBe(200);
     expect((await http.inject("/api/pending")).statusCode).toBe(200);
     expect((await http.inject("/api/work/routine")).statusCode).toBe(200);
 
@@ -332,8 +341,9 @@ it("关掉后线的工具、接口、卡、巡检两项都停，父事项和事�
     await heartbeat(app);
     expect(told).not.toHaveBeenCalled();
     expect(await sharedLinesDue(app)).toEqual({ joined: 0, told: 0 });
-    expect(lifecycleDue).toHaveBeenCalledOnce();
-    expect(lifecycleDue.mock.results[0].value).toEqual({ watching: [], ended: [], extended: [], asked: [] });
+    // The patrol leaves the lines' chores out (R2); called anyway, the lifecycle does nothing.
+    expect(lifecycleDue).not.toHaveBeenCalled();
+    expect(lifecycle.lineLifecycleDue(app)).toEqual({ watching: [], ended: [], extended: [], asked: [] });
     for (const id of [s.card, s.end, s.propose]) expect([getAsk(app, id).status, getAsk(app, id).lapsedAs], id).toEqual(["cancelled", "模块已关闭"]);
     expect(listRuns(app, { kind: "agent" }).filter(r => r.input.lineState && r.status === "queued")).toEqual([]);
 

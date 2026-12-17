@@ -10,6 +10,7 @@ import { HttpError, json, now, truncate } from "../../core/util.ts";
 import { descendantIds } from "../../context/items/tree.ts";
 import { getItem } from "../../context/items/store.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { playbookOf, playbookPath } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, listContexts, removeContext, requireContext, saveContext, type ListenContext, type ListenKnobs } from "./listen.ts";
 import { escalationsSchema } from "../situations/escalation-schema.ts";
@@ -223,6 +224,8 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
   server.get("/api/listen/shared-lines", async (req) => {
     const userId = caller(req);
     const { chats } = parse(z.object({ chats: z.string().max(8000).optional() }), req.query);
+    // None to follow while lines are off (kernel/modules/context-state.ts).
+    if (!contextActive("lines")) return { lines: [] };
     const { sharedLinesForChats } = await import("../../context/items/members/shared-lines.ts");
     return { lines: sharedLinesForChats(app, userId, (chats ?? "").split(",").map((c) => c.trim()).filter(Boolean)) };
   });

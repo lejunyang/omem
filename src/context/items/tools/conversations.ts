@@ -8,6 +8,7 @@ import { readerConversation, readerChats } from "../../../kernel/identity/chat-r
 import { recordReadMessages } from "../../../kernel/base/message-origins.ts";
 import { citeText } from "../../sources/links/cite-anchors.ts";
 import { readerOf } from "../../../kernel/tools/turn.ts";
+import { requireContextOpen } from "../../../kernel/modules/context-classes.ts";
 
 export function registerConversationTools() {
   def({
@@ -15,6 +16,8 @@ export function registerConversationTools() {
     description: "列出会话（网页、飞书私聊/群/话题、Telegram、QQ 等），带摘要。用来找“上次在哪个群/话题里聊过 X”，再用 read_conversation 读原话。",
     schema: z.object({ query: z.string().optional().describe("按标题或摘要筛选"), channel: z.string().optional(), include_archived: z.boolean().optional(), limit: z.number().int().min(1).max(50).optional() }),
     handler: (ctx, a) => {
+      // Conversations are chats (src/context/sources/context.ts): not listed or read while chats are off.
+      requireContextOpen("chats", "列会话");
       const list = listThreads(ctx.app, { query: a.query, channel: a.channel, includeArchived: a.include_archived ?? !!a.query, limit: a.limit ?? 20, userId: ctx.userId }).filter((t) => !ctx.spaces || ctx.spaces.includes(t.spaceId));
       return list.length ? list.map((t) => describeThread(t, ctx.app.config.timezone)).join("\n") : "没有找到会话。也可以用 search 搜对话内容（材料类型 conversation）。";
     },
@@ -25,6 +28,7 @@ export function registerConversationTools() {
     description: "读取一个会话的消息记录（默认最近 30 条；before 往前翻）。",
     schema: z.object({ conversation: z.string(), limit: z.number().int().min(1).max(200).optional(), before: z.string().optional().describe("只看这个时间（ISO）之前的消息") }),
     handler: (ctx, a) => {
+      requireContextOpen("chats", "读会话");
       const t = findThread(ctx.app, a.conversation.replace(/^conv:/, ""));
       if (!t) throw new HttpError(404, `会话不存在：${a.conversation}`);
       // The chat this run is answering (and its other topics) reads like the caller's own: they are in it.

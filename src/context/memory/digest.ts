@@ -16,6 +16,7 @@ import { runReadScope } from "../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { readableSourceIds, readableSourceQuery } from "../../kernel/identity/visibility.ts";
 import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
+import { classExclusion, closedClassRules } from "../../kernel/modules/context-classes.ts";
 
 /**
  * Working through material already stored, in batches, on behalf of the person who started the
@@ -111,6 +112,9 @@ function pendingSql(app: App, job: DigestJob, keepDone = false) {
     w.sql += ` and s.id in (${visible.sql})`;
     w.params.push(...visible.params);
   }
+  // Not the sources of a closed subclass (chats, data definitions, cases: kernel/modules/context-classes.ts): counted and taken only while it is on.
+  const off = classExclusion(closedClassRules("sources"), { kind: "s.kind", uri: "s.uri" });
+  if (off) { w.sql += ` and ${off.sql}`; w.params.push(...off.params); }
   const skip = job.mode === "digest" ? `(${levelSql()} is null or ${levelSql()} in ('focus'))`
     : `((s.attention_by is null or s.attention_by != 'owner')${(job.body.goal ?? "").trim() ? "" : ` and not ${BY_INGEST}`})`;
   return {
