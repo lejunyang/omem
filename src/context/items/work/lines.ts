@@ -6,6 +6,7 @@ import { HttpError, json, newId, now, truncate, zonedParts } from "../../../core
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { createAsk, cancelAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { createRun, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { CODE_STARTERS } from "../../../agents/tool-help.ts";
 import type { RefTarget } from "../changes/changes.ts";
 import { validateItemRefs } from "./evidence.ts";
@@ -206,9 +207,11 @@ export const NEXT_CHOICES = CHOICES;
 /**
  * Heartbeat with 今天 off: once a day, at its time, one card with the steps that wait for the owner made
  * since the last card, grouped by line, each 就这么做 / 不用 (one ask the host handles, `line-next`). Null
- * when it is not time yet, the card already went today, or there is nothing new.
+ * when it is not time yet, the card already went today, or there is nothing new. Null, and nothing marked,
+ * while the lines module is off (src/context/items/lines/module.ts).
  */
 export function lineNextDue(app: App, at = new Date(), userId: string) {
+  if (!moduleEnabled("lines")) return null;
   const local = zonedParts(at, app.config.timezone);
   if (local.hour * 60 + local.minute < cardMinute(app) || kv(app, CARD_DAY) === local.date) return null;
   setKv(app, CARD_DAY, local.date);
@@ -478,9 +481,11 @@ export async function createLine(app: App, p: { name: string; goal?: string; ite
 /**
  * The owner's answer on one proposed line. Lines are no longer put to the owner (proposeLines); this
  * settles a card sent before that: 建 makes it, 不用 is remembered for 14 days, 并进「…」 adds it to that
- * open line. A line of that name made meanwhile is not made twice. Returns what was done, or "".
+ * open line. A line of that name made meanwhile is not made twice. Returns what was done, or "" (always,
+ * while the lines module is off).
  */
 export async function decideProposal(app: App, p: Proposal, picked: string, lines: { id: string; label: string }[], userId: string) {
+  if (!moduleEnabled("lines")) return "";
   if (picked === "建") {
     if (openLines(app, userId).some((l) => norm(l.title) === norm(p.name))) return "";
     await createLine(app, p, userId, "user");

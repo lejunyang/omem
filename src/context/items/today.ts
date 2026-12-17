@@ -96,8 +96,8 @@ function decidePart(app: App, userId: string, fields: UiField[]) {
   }
   ctx.next = offered.map((n) => n.id);
 
-  // Line-end questions asked at night (today-time.ts holdForToday).
-  const ends = all<{ id: string; lineId: string | null }>(app.db, `select id, json_extract(context, '$.lineId') lineId from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'line-end'
+  // Line-end questions asked at night (today-time.ts holdForToday); none while the lines module is off.
+  const ends = !moduleEnabled("lines") ? [] : all<{ id: string; lineId: string | null }>(app.db, `select id, json_extract(context, '$.lineId') lineId from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'line-end'
     and json_extract(context, '$.forToday') = 1 and json_extract(context, '$.sentAt') is null order by created_at limit ?`, userId, TODAY_MAX.ends);
   for (const e of ends) {
     const t = one<{ title: string }>(app.db, "select title from items where id = ?", e.lineId ?? "")?.title ?? "这条线";
@@ -161,8 +161,9 @@ function duePart(app: App, at: Date, userId: string) {
   return `**快到期**：${shown.map((i) => `${link(app, cardLine(i.title, 24), `#/items/${i.id}`)}（${Date.parse(i.due_at) < at.getTime() ? "已过期" : md(app, i.due_at)}）`).join("、")}${list.length > shown.length ? ` 等 ${list.length} 件` : ""}`;
 }
 
-/** The lines whose state changed since the last card, a sentence each. */
+/** The lines whose state changed since the last card, a sentence each; "" while the lines module is off. */
 function linesPart(app: App, userId: string, since: string) {
+  if (!moduleEnabled("lines")) return "";
   const lines = openLines(app, userId);
   const own = tentativeAmong(app, lines.map((l) => l.id));
   const shown: string[] = [];
@@ -182,9 +183,10 @@ function linesPart(app: App, userId: string, since: string) {
 
 /**
  * Shared lines this person follows and does not keep (items/people.ts): the line's word on what is theirs
- * (“和你有关的”), when it changed since the last card. Their own lines are under 我在跟的.
+ * (“和你有关的”), when it changed since the last card. Their own lines are under 我在跟的. "" while the lines module is off.
  */
 function sharedPart(app: App, userId: string, since: string) {
+  if (!moduleEnabled("lines")) return "";
   const rows = all<{ id: string; title: string; part: string }>(app.db, `select i.id, i.title, p.part from item_people p join items i on i.id = p.item_id
     where p.user_id = ? and p.part is not null and p.part_at > ? and coalesce(i.user_id,'owner') <> ? and i.status not in ('done','cancelled','expired','candidate')
     order by p.part_at desc limit ?`, userId, since, userId, TODAY_MAX.lines + 1);

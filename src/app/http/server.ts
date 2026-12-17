@@ -270,8 +270,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // Each person's own AI accounts (docs/v2/kernel/agent-accounts.md).
   registerAgentAccountRoutes(server, app, who);
   registerFlowRoutes(server, app, who);
-  // Work lines (items/work-http.ts): the work page, a line's page, parents, next steps, refresh.
-  (await import("../../context/items/work/work-http.ts")).registerWorkRoutes(server, app, who);
+  // What waits across modules, members' routine and assistant, parents, noise (items/work-http.ts); the work page
+  // and a line's page are the lines module's (src/context/items/lines/module.ts).
+  (await import("../../context/items/work/work-http.ts")).registerWorkCoreRoutes(server, app, who);
   // 「关注」(channels/listen-http.ts): 连接 → 飞书会话.
   (await import("../../loops/intake/listen-http.ts")).registerListenRoutes(server, app, who);
   // 预查库 and 快速通道 (rules/probes-http.ts, docs/v2/loops/first-look.md).

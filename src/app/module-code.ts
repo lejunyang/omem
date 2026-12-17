@@ -31,6 +31,8 @@ import "../context/wiki/module/bind.ts";
 import "../context/items/tools/manage.ts";
 import "../context/items/tools/proposals.ts";
 import "./http/items.ts";
+// The lines module (src/context/items/lines/module.ts): its three tools register themselves.
+import "../context/items/tools/lines.ts";
 import { registerPageReadTools, registerWikiLeadTools, registerPageWriteTools, registerGenerateWikiTool } from "../context/wiki/tools/pages.ts";
 import { registerWikiPlanTools } from "../context/wiki/tools/plan.ts";
 import { registerNominateDistillTool } from "../loops/rules/tools/wiki.ts";
