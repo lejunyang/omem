@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
+import { larkConfig } from "../module/config.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { HttpError, now, localStamp } from "../../../../core/util.ts";
 import { one } from "../../../../core/db.ts";
@@ -70,7 +71,8 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   // Only ids this bot is known to use (the owner's, people it has seen): an unknown one fails the whole card.
   if (opts.waitForAction && opts.allowed?.length && "card" in content && !t.mentions?.length && !t.user_id && chat && !send.larkPrivateChat(ctx.app, chat)) {
     const main = !ctx.larkBot || ctx.larkBot === "main";
-    const known = opts.allowed.filter((id) => (main && id === ctx.app.config.lark.ownerOpenId) || !!one(ctx.app.db, `select 1 from lark_people where ${main ? "bot_open_id = ? or " : ""}user_id = ?`, ...(main ? [id, id] : [id])));
+    const ownerOpenId = main ? larkConfig(ctx.app).ownerOpenId : undefined;
+    const known = opts.allowed.filter((id) => (main && id === ownerOpenId) || !!one(ctx.app.db, `select 1 from lark_people where ${main ? "bot_open_id = ? or " : ""}user_id = ?`, ...(main ? [id, id] : [id])));
     // An `@名字` the card already writes for one of them becomes that mention, not a second one on top.
     const nameOf = (id: string) => one<{ name: string }>(ctx.app.db, `select name from lark_people where ${main ? "bot_open_id = ? or " : ""}user_id = ? limit 1`, ...(main ? [id, id] : [id]))?.name ?? "";
     const json = JSON.stringify(content.card);
@@ -125,7 +127,7 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     // Draft: the owner sees exactly what would be sent and decides. In a rule working for the member it
     // switched to (runAsFor member), that member is who confirms: the card goes to their private chat.
     const member = actingFor(ctx);
-    const ownerTarget = member ? larkOpenIdOf(ctx.app, member) : ctx.app.config.lark.ownerOpenId;
+    const ownerTarget = member ? larkOpenIdOf(ctx.app, member) : larkConfig(ctx.app).ownerOpenId;
     if (!ownerTarget) throw new HttpError(400, member ? `草稿要发给${userName(ctx.app, member)}确认，但他没有关联飞书账号` : "草稿需要知道本人的飞书 open_id（lark.ownerOpenId）");
     const preview = "markdown" in content ? content.markdown : "text" in content ? content.text : "post" in content ? content.post.markdown : "card" in content ? "（一张交互卡片，发送后可见）" : "（图片或文件）";
     const card = send.buildCard({
@@ -198,7 +200,7 @@ export function registerLarkCardTool() {
         await updateLarkCard(a.message_id, await resolveCardCitations(ctx.app, card, { runId: ctx.runId }), ctx.larkBot);
         return "已更新卡片";
       }
-      const owner = ctx.app.config.lark.ownerOpenId;
+      const owner = larkConfig(ctx.app).ownerOpenId;
       // An open_id read through lark-cli belongs to another app: store the one this bot sees, so the
       // card's @ reaches the person and the click matches (lark-actions.ts `mayAct` also maps old cards).
       const main = !ctx.larkBot || ctx.larkBot === "main";

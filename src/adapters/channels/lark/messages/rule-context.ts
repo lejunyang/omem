@@ -3,13 +3,13 @@ import { one } from "../../../../core/db.ts";
 import { messageSourceSpaces } from "../../../../kernel/identity/capture-space.ts";
 import type { ChannelEvent } from "../../../../kernel/channels/events.ts";
 import { larkCli } from "../lark-cli.ts";
+import { larkConfig } from "../module/config.ts";
 import { capturedRuleMessage, fetchMessages, ownerOpenId } from "../lark-personal.ts";
 import { flattenReplies, isApp, mentionIds, messageText, parentOf, timeMs, type LarkMessage } from "./lark-messages.ts";
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "+00:00");
 
-function said(app: App, m: LarkMessage, owner: string | undefined, topicId: string | null) {
-  const ownApp = app.config.lark.appId;
+function said(ownApp: string | undefined, m: LarkMessage, owner: string | undefined, topicId: string | null) {
   return {
     id: m.message_id, at: timeMs(m.create_time),
     who: ownApp && m.sender?.id === ownApp ? "omem 机器人" : (m.sender?.name ?? "?"),
@@ -25,9 +25,10 @@ export async function fromCli(app: App, chatId: string, topicId: string | null, 
     : ["im", "+chat-messages-list", "--chat-id", chatId, "--order", "desc", "--start", iso(sinceMs), "--end", iso(Date.now() + 60_000)];
   const v = await larkCli([...args, "--page-size", "50", "--no-reactions", "--as", "user", "--format", "json"], 60_000);
   const owner = await ownerOpenId();
+  const { appId } = larkConfig(app);
   return flattenReplies(v.data?.messages ?? [])
     .filter((m) => !m.deleted && m.msg_type !== "system")
-    .map((m) => said(app, m, owner, topicId));
+    .map((m) => said(appId, m, owner, topicId));
 }
 
 /** 保留分页时的来源快照，避免事件转换补入材料后改变原来源空间。 */
@@ -75,5 +76,6 @@ async function eventOf(app: App, m: LarkMessage, kind: "group" | "p2p", owner: s
 export async function waitMessages(app: App, chatId: string, sinceMs: number, endMs: number) {
   const owner = await ownerOpenId();
   const messages = await fetchMessages(["+chat-messages-list", "--chat-id", chatId, "--order", "asc"], sinceMs, endMs, { pages: 1 });
-  return messages.filter(m => m.msg_type !== "system").map(m => ({ ...said(app, m, owner, null), who: m.sender?.name ?? "?" }));
+  const { appId } = larkConfig(app);
+  return messages.filter(m => m.msg_type !== "system").map(m => ({ ...said(appId, m, owner, null), who: m.sender?.name ?? "?" }));
 }

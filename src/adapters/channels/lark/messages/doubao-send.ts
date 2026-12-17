@@ -3,6 +3,7 @@ import type { AgentProfile } from "../../../../core/config.ts";
 import { one } from "../../../../core/db.ts";
 import { HttpError, truncate } from "../../../../core/util.ts";
 import { checkDoubaoApp, doubaoAccessToken, doubaoAppFor, doubaoApps, readDoubaoTokens, type DoubaoApp, type DoubaoSent } from "../../../backends/doubao/api.ts";
+import { larkConfig } from "../module/config.ts";
 import { isApp, type LarkMessage } from "./lark-messages.ts";
 
 /**
@@ -203,7 +204,7 @@ export async function doubaoSelfTest(app: App) {
   if (!me?.openId) throw new HttpError(400, "读不到本人的飞书身份（lark-cli 未登录），没法给自己发");
   const to = recipientOf(app, me.openId, me.name ?? "我自己", null);
   const at = new Date().toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false });
-  const body = `omem 测试：经豆包以你的身份发私聊（${at}）\n\n${app.config.lark.commands.signature}`.trim();
+  const body = `omem 测试：经豆包以你的身份发私聊（${at}）\n\n${larkConfig(app).commands.signature}`.trim();
   const d = await sendViaDoubao(app, { body, to });
   const { audit } = await import("../../../../kernel/identity/permissions.ts");
   const { OWNER } = await import("../../../../core/users.ts");

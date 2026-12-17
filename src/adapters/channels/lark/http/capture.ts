@@ -2,6 +2,7 @@ import { spacesWithCapability } from "../../../../kernel/identity/capabilities.t
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
+import { larkConfig } from "../module/config.ts";
 import { all } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError } from "../../../../core/util.ts";
@@ -44,7 +45,7 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   server.get("/api/lark/captured", async req => {
     const { capturedChats } = await import("../lark-personal.ts");
     const user = who(req);
-    const policies = app.config.lark.capture.policies;
+    const policies = larkConfig(app).capture.policies;
     if (user === OWNER) return { chats: capturedChats(app), policies };
     const scope = spacesWithCapability(app, user, "sources.view");
     const filter = restrictedSourceFilter(app, user);

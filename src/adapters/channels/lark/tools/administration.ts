@@ -6,6 +6,7 @@ import { OWNER, requireMembershipSpace, identityOwner } from "../../../../core/u
 import { HttpError } from "../../../../core/util.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { findSpace } from "../../../../core/spaces.ts";
+import { larkConfig } from "../module/config.ts";
 
 const def = moduleDef("lark");
 
@@ -151,7 +152,7 @@ export function registerLarkAdministrationTools() {
           const existing = identityOwner(ctx.app, "lark", p.userId) ?? emailHolder(ctx.app, email)?.id ?? null;
           const user = existing ? getUser(ctx.app, existing) : createUser(ctx.app, { name: p.name, email: email ?? null });
           // An account added earlier by email takes the bot's open_id too: they are not a guest from the first message.
-          if (p.userId.startsWith("ou_") && !identityOwner(ctx.app, "lark", p.userId)) linkIdentity(ctx.app, user.id, "lark", p.userId, { kind: "alias", appId: ctx.app.config.lark.appId ?? null, display: p.name });
+          if (p.userId.startsWith("ou_") && !identityOwner(ctx.app, "lark", p.userId)) linkIdentity(ctx.app, user.id, "lark", p.userId, { kind: "alias", appId: larkConfig(ctx.app).appId ?? null, display: p.name });
           const { rememberPerson } = await import("../identity/lark-people.ts");
           rememberPerson(ctx.app, p.userId.startsWith("ou_") ? { botOpenId: p.userId, email, name: p.name } : { userId: p.userId, email, name: p.name });
           if (existing && email && !user.email && !emailHolder(ctx.app, email, user.id)) updateUser(ctx.app, user.id, { email });

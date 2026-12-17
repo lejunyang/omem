@@ -13,6 +13,7 @@ import "./intake-chats.ts";
 import { registeredExtensions } from "../../../../kernel/modules/extension-points.ts";
 import { sendLark, recordInteraction, deliverLark, type Interaction } from "../messages/lark-send.ts";
 import { createAsk } from "../../../../kernel/asks/asks.ts";
+import { larkConfig } from "../module/config.ts";
 
 export async function ownerCard(app: App, userId: string, chatId: string | null, card: Record<string, unknown>, purpose: string, payload: Record<string, unknown>, conversationId: string | null, runId: string | null) {
   const send = await import("../messages/lark-send.ts");
@@ -48,7 +49,7 @@ export async function personCard(app: App, userId: string, chatId: string | null
 
 const meetingChannel: MeetingChannel = {
   wanted(app) {
-    const l = app.config.lark;
+    const l = larkConfig(app);
     return !!(l.enabled && l.appId && l.capture.mode !== "off" && app.config.mentions.enabled);
   },
   meetingRow: (app, id) => meetings.meetingRow(app, id),
