@@ -1,15 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { callTool, toolList, type ToolContext } from "../../../src/agents/tools.ts";
 import { TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import type { App } from "../../../src/core/app.ts";
-import { all, one } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
-import { findSkill, saveSkill, spaceSkillNames } from "../../../src/kernel/agent/prompt/specs.ts";
+import { findAgentSpec, findSkill, readSkill, saveAgentSpec, saveSkill, seedBuiltinSkills, spaceSkillNames } from "../../../src/kernel/agent/prompt/specs.ts";
+import { updateRoleMeta } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
+import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { roleFile, roleGroupOf, roleNames, upkeepRoles } from "../../../src/kernel/agent/role-catalog.ts";
 import { loadRole, prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { __testHandlers, createRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -25,6 +29,11 @@ import * as agentSkills from "../../../src/context/skills/agent-skills.ts";
 import { skillsModule } from "../../../src/context/skills/module.ts";
 import { findPersonalSkill, savePersonalSkill } from "../../../src/context/skills/personal-skills.ts";
 import { notePersonalSkillRead, promoteTick } from "../../../src/context/skills/skill-promote.ts";
+import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
+import { applyProposal } from "../../../src/context/profiles/proposals/apply.ts";
+import { browserContext } from "../../../src/context/search/browser/browser-context.ts";
+import { adoptDraftSkills, adoptPendingReviewSkills, applyReviewSkill } from "../../../src/loops/improve/proposals/learning.ts";
+import { runCommand } from "../../../src/loops/chat/commands.ts";
 import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
 const closed = { modules: { disabled: ["skills"] } };
@@ -250,4 +259,145 @@ it("每分钟的收取只在后台服务里起：接管开着时收取，停掉�
     await vi.dynamicImportSettled();
     expect(organize).toHaveBeenCalledTimes(2);
   } finally { app.db.close(); }
+});
+
+it("关着时核心里对技能的直接调用停下，再开照常：播种、技能提议、复盘改技能、对话命令、账号目录的入口、启动时的两件一次性处理", async () => {
+  const home = testHome();
+  let app = testApp(home);
+  const account = mkdtempSync(join(tmpdir(), "omem-account-"));
+  mkdirSync(join(account, ".claude"));
+  saveSkill(app, { name: "handover-check", description: "交接前核对", body: "列出未完成的事。", status: "draft" }, "user");
+  const proposal = createProposal(app, { target: "researcher", kind: "skill", title: "加一个核对来源的做法", reason: "复盘里两次漏了来源",
+    content: { name: "source-check", description: "核对来源的做法", body: "每条结论配一个来源。" }, runId: null });
+  app.db.close();
+  for (const config of [closed, {}]) {
+    const off = config === closed;
+    writeHomeConfig(home, config);
+    app = testApp(home);
+    try {
+      // The built-in skills: not seeded while off; the first start with the module on catches up.
+      const seeded = seedBuiltinSkills(app, fileURLToPath(new URL("../../../", import.meta.url)));
+      expect(seeded.includes("research")).toBe(!off);
+      expect(existsSync(join(app.libraryDir, "_skills", "research", "SKILL.md"))).toBe(!off);
+
+      // The two one-offs at start: skipped while off (nothing marked done), done once it is on.
+      expect(adoptPendingReviewSkills(app) === null).toBe(off);
+      expect(adoptDraftSkills(app) === null).toBe(off);
+      for (const key of ["review_skills_direct_at", "draft_skills_direct_at"]) expect(!!one(app.db, "select 1 from kv where key = ?", key), key).toBe(!off);
+
+      // A skill proposal waits while off (not adopted, not half adopted); adopted once on.
+      if (off) expect(() => applyProposal(app, proposal, "owner")).toThrow(/技能模块已关闭/);
+      else applyProposal(app, proposal, "owner");
+      expect(one(app.db, "select status from profile_proposals where id = ?", proposal)).toEqual({ status: off ? "pending" : "applied" });
+      expect(!!findSkill(app, "source-check")).toBe(!off);
+      expect(loadRole("researcher", app).skills.includes("source-check")).toBe(!off);
+      // A review's skill change in use at once: refused while off.
+      const review = () => applyReviewSkill({ app, runId: null, actor: "agent" }, { target: "researcher", title: "补一条复盘的做法", reason: "复盘",
+        content: { name: "review-way", description: "复盘提的做法", body: "先看失败的轮次。" } });
+      if (off) expect(review).toThrow(/技能模块已关闭/);
+      else expect(review().name).toBe("review-way");
+      expect(!!findSkill(app, "review-way")).toBe(!off);
+
+      // The chat commands that list and switch on skills.
+      const thread = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
+      const say = (text: string) => runCommand(app, thread, text, { userId: "owner", text });
+      if (off) expect(await say("/skills")).toBe("技能模块已关闭。");
+      else expect(await say("/skills")).toContain("handover-check（停用）");
+      expect(await say("/approve skill handover-check")).toBe(off ? "技能模块已关闭。" : "技能 handover-check 已启用。");
+      expect(readSkill(app, "handover-check").status).toBe(off ? "draft" : "active");
+
+      // omem's entries in a new account folder while the takeover is on: none while off.
+      app.config.agentSkills.takeOver = true;
+      expect(agentSkills.writeAccountEntries(app, [account]).length > 0).toBe(!off);
+      expect(existsSync(join(account, ".claude", "skills", "omem"))).toBe(!off);
+      if (off) {
+        // Changing groups does not rewrite the agents' folders while off (never the real ones: HOME is a stand-in).
+        const fake = mkdtempSync(join(tmpdir(), "omem-home-"));
+        mkdirSync(join(fake, "skills"));
+        for (const name of ["HOME", "USERPROFILE", "CODEX_HOME", "TRAE_HOME", "CLAUDE_CONFIG_DIR"]) vi.stubEnv(name, fake);
+        agentSkills.refreshAgentEntries(app);
+        vi.unstubAllEnvs();
+        expect(readdirSync(join(fake, "skills"))).toEqual([]);
+        expect(existsSync(join(app.home, "agent-skills", "hubs"))).toBe(false);
+      }
+      app.config.agentSkills.takeOver = false;
+    } finally { app.db.close(); }
+  }
+}, 180000);
+
+it("网页旁的上下文：网站录下的技能只在技能模块开着时列出", async () => {
+  // One app, the switch flipped in the process: the search process keeps the database open, and reopening it
+  // right after closing can fail on Windows.
+  const app = testApp();
+  try {
+    saveSkill(app, { name: "refund-guide", description: "项目 A 的退款操作", body: "先查订单。" }, "user");
+    run(app.db, "insert into remote_recordings(id,kind,target,status,dir,skill,user_id,created_at) values(?,'browser',?,'done','recordings',?,?,?)",
+      "recording-1", "https://shop.example.com/refund", "refund-guide", "owner", "2026-11-29T00:00:00Z");
+    for (const config of [closed, {}]) {
+      syncModules(config);
+      const near = await browserContext(app, "owner", { url: "https://shop.example.com/page" });
+      const skills = near.groups.find(g => g.id === "skills");
+      expect(skills?.id === "skills" ? skills.items.map(i => i.name) : []).toEqual(config === closed ? [] : ["refund-guide"]);
+    }
+  } finally { app.db.close(); }
+});
+
+describe("只读通路：技能模块关着时，角色或档案自己在 skills 里点名的技能", () => {
+  const roleRun = (app: App, actor: Parameters<typeof prepareRun>[1]["actor"]) => {
+    app.baseUrl ||= "http://127.0.0.1:1";
+    return prepareRun(app, { actor, spaceId: "shop", runId: null, userId: "owner" });
+  };
+  const heading = "## 角色自带的技能";
+
+  it("researcher 读得到 research，读不到别的技能；点名只看角色和档案自己的 skills，再开回到技能目录", async () => {
+    const home = testHome();
+    let app = testApp(home);
+    fixture(app);
+    saveSkill(app, { name: "research", description: "调研公开资料的做法", body: "先列要回答的问题，再逐条找来源。" }, "user");
+    saveSkill(app, { name: "wiki-writing", description: "写 Wiki 页面的做法", body: "先列读者的三条问法。" }, "user");
+    saveSkill(app, { name: "trial-way", description: "还在试的做法", body: "草稿里的步骤。", status: "draft" }, "user");
+    saveAgentSpec(app, { name: "shop-checker", description: "核对项目 A 的交付", prompt: "按交付清单核对。", skills: ["delivery-check", "trial-way", "no-such-skill"] }, "user");
+    app.db.close();
+    for (const config of [closed, {}]) {
+      const off = config === closed;
+      writeHomeConfig(home, config);
+      app = testApp(home);
+      try {
+        const researcher = roleRun(app, { role: "researcher" });
+        for (const name of ["list_skills", "read_skill"]) expect(researcher.tools.has(name), name).toBe(!off);
+        // Its own skill: in full while off; with the module on it is in the directory, read with read_skill.
+        expect(researcher.system.includes(heading)).toBe(off);
+        expect(researcher.system.includes("### research：调研公开资料的做法\n\n先列要回答的问题，再逐条找来源。")).toBe(off);
+        if (!off) expect(researcher.system).toContain("- research：调研公开资料的做法");
+        // Nothing else: no other skill's text or entry, no directory, no personal skills.
+        for (const text of ["先列读者的三条问法。", "逐项核对。", "先列变更。", "先分项目。", "### wiki-writing", "### delivery-check", "### release-notes"])
+          expect(researcher.system, text).not.toContain(text);
+        for (const text of ["## 可用技能", "## 这个空间和仓库的技能", "## 本人自己的技能", "delivery-check", "my-weekly"])
+          expect(researcher.system.includes(text), text).toBe(!off);
+        if (off) expect((await callTool(agent(app), "read_skill", { name: "wiki-writing" })).isError).toBe(true);
+
+        // A profile names its own: the ones in use (not a draft, not a skill that is not there).
+        const checker = roleRun(app, { spec: findAgentSpec(app, "shop-checker")! });
+        expect(checker.system.includes("### delivery-check：核对项目 A 的配送验收\n\n逐项核对。")).toBe(off);
+        for (const text of ["### trial-way", "草稿里的步骤。", "no-such-skill", "### research"]) expect(checker.system, text).not.toContain(text);
+
+        // Named in the role's text but not in its `skills`: not its own (wiki-planner mentions wiki-writing).
+        const planner = roleRun(app, { role: "wiki-planner" });
+        expect(loadRole("wiki-planner", app).body).toContain("wiki-writing");
+        expect(planner.system).not.toContain(heading);
+        expect(planner.system).not.toContain("先列读者的三条问法。");
+        // The main assistant names none.
+        expect(roleRun(app, { role: "assistant" }).system).not.toContain(heading);
+
+        if (off) {
+          // The role's declaration decides, not its name: given wiki-writing instead, researcher has that one.
+          updateRoleMeta(app, "researcher", m => ({ ...m, skills: ["wiki-writing"] }), "user");
+          const changed = roleRun(app, { role: "researcher" }).system;
+          expect(changed).toContain("### wiki-writing：写 Wiki 页面的做法\n\n先列读者的三条问法。");
+          expect(changed).not.toContain("先列要回答的问题");
+          updateRoleMeta(app, "researcher", m => ({ ...m, skills: ["research"] }), "user");
+        }
+      } finally { app.db.close(); }
+    }
+  }, 180000);
 });

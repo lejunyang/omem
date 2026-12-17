@@ -47,6 +47,8 @@ const firstBatch = [
   ["skills.suggest", "task", "SkillsSuggestTaskInput"],
   ["skills.suggest", "turn", "SkillsSuggestTurnInput"],
   ["agents.index", "environment", "AgentsIndexEnvironmentInput"],
+  // 技能种类关着时角色或档案自己点名的技能（N8b），不在首批里。
+  ["agents.skills", "environment", "AgentsSkillsEnvironmentInput"],
   ["cases.focus", "turn", "CasesFocusTurnInput"],
 ] as const;
 

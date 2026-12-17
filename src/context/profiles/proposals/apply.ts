@@ -7,6 +7,7 @@ import { HttpError, now } from "../../../core/util.ts";
 import { customizeRole, isBuiltinRole, saveRoleOverride, updateRoleMeta } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { DEFAULT_SPEC_TOOLS, findAgentSpec, saveAgentSpec, saveSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { registerAskAction } from "../../../kernel/asks/handlers.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { applyShare, authorizeShare, closeShareReview, prepareShare, notifyShareRejection, shareChange, offeredVersion } from "../../skills/share/apply.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
@@ -64,6 +65,8 @@ export function applyProposalContent(app: App, target: string, kind: ProposalKin
       saveRoleOverride(app, target, `${head}\n${prompt.trim()}\n`);
     } else saveAgentSpec(app, { name: target, prompt }, "user");
   } else if (kind === "skill") {
+    // A skill's text goes into the skill catalog: with the skills module off the proposal waits, it is not half taken (profile without the skill).
+    if (!moduleEnabled("skills")) throw new HttpError(409, "技能模块已关闭：技能的提议打开技能模块后再采纳");
     const s = proposalContent.skill.parse(content);
     // The commit says it was adopted: the owner agreed to this text, they did not write it (specs.ts skillWriter).
     saveSkill(app, { name: s.name, description: s.description, body: s.body, status: "active", ...(adopted ? { adopted } : {}) }, "user");

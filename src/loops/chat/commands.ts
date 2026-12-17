@@ -34,6 +34,7 @@ import { sessionCommands } from "./commands/sessions.ts";
 import { knowledgeCommands } from "./commands/knowledge.ts";
 import { chatContextCommands } from "./commands/chat-context.ts";
 import { chatWatch, chatModelCard } from "./channel-points.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
 export { stopConversationRuns } from "./commands/sessions.ts";
 export { reviewReply } from "./commands/knowledge.ts";
@@ -45,6 +46,9 @@ export { reviewReply } from "./commands/knowledge.ts";
  * /new and /topic can return a fresh conversation with a task for the model.
  * Unknown `/words` fall through to the assistant as ordinary text.
  */
+
+/** /skills and /approve skill while the skills module is off (the skill catalog is closed). */
+const SKILLS_OFF = "技能模块已关闭。";
 
 const commands: Record<string, Command> = {
   help: {
@@ -258,6 +262,7 @@ const commands: Record<string, Command> = {
     usage: "/skills",
     help: "技能列表（含停用的）",
     run: ({ app, inb }) => {
+      if (!moduleEnabled("skills")) return SKILLS_OFF;
       const list = listSkills(app, { includeDrafts: can(app, inb.userId, "agents.manage") });
       return list.length ? list.map((s) => `- ${s.name}${s.status === "draft" ? "（停用）" : ""}：${s.description}`).join("\n") : "还没有技能。可以对助理说“把刚才的做法记成技能”。";
     },
@@ -268,6 +273,7 @@ const commands: Record<string, Command> = {
     run: ({ app, args, inb }) => {
       if (!can(app, inb.userId, "agents.manage")) return "没有管理权限，不能启用档案或技能。";
       const [kind, name] = args.trim().split(/\s+/);
+      if (kind === "skill" && !moduleEnabled("skills")) return SKILLS_OFF;
       if (kind === "skill" && name && findSkill(app, name)) return (setSkillStatus(app, name, "active", "user"), `技能 ${name} 已启用。`);
       if (kind === "agent" && name && findAgentSpec(app, name)) return (saveAgentSpec(app, { name, status: "active" }, "user"), `Agent 档案 ${name} 已启用。`);
       return "用法：/approve agent <名称> 或 /approve skill <名称>";
