@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx } from "../../core/db.ts";
+import { all, iterate, one, run, tx } from "../../core/db.ts";
+import { storedChannelSemantics } from "../channels/stored-semantics.ts";
 import { decide, decideMany, describeDecision, type DecisionOptions, type DecisionQuestion, type DecisionResult } from "./decision.ts";
 import { runClasses, type RunClass } from "../agent/run/run-classes.ts";
 import { completionRate, DECISION_SCENES, type DecisionScene, type DecisionReport, type RouteResults, type RouteClassReport } from "./decision-scenes.ts";
@@ -169,9 +170,15 @@ function labelTriageIgnore(app: App, d: DecisionRow): Verdict | null {
   // Message IDs are bounded by the run input; each lookup uses the primary key.
   const messages = (input.messageIds ?? []).flatMap((id) => one<{ create_ms: number }>(app.db, "select create_ms from lark_messages where message_id = ? and chat_id = ?", id, input.chatId!) ?? []);
   if (!messages.length) return unclear("原消息已不可用");
-  const signature = app.config.lark.commands.signature.trim();
-  const replied = messages.some((m) => one(app.db, `select 1 from lark_messages where chat_id = ? and create_ms > ? and create_ms <= ? and sender_kind = 'owner'
-    and msg_type in ('text','post') and trim(content) != '' and (? = '' or instr(content, ?) = 0) limit 1`, input.chatId!, m.create_ms, m.create_ms + DAY, signature, signature));
+  // A reply sent for the owner (it carries the signature, read as stored, the Feishu module on or off) is not theirs.
+  // The day's owner messages in this chat are read until the first one that is.
+  const stored = storedChannelSemantics("lark");
+  const replied = messages.some((m) => {
+    for (const r of iterate<{ content: string }>(app.db, `select content from lark_messages where chat_id = ? and create_ms > ? and create_ms <= ? and sender_kind = 'owner'
+      and msg_type in ('text','post') and trim(content) != ''`, input.chatId!, m.create_ms, m.create_ms + DAY))
+      if (!stored?.isSyntheticOwnerMessage(app, { text: r.content })) return true;
+    return false;
+  });
   return replied ? needed("忽略后本人在会话里回复了") : unneeded("忽略后一天内本人没有回复");
 }
 

@@ -17,3 +17,4 @@ import "./doubao.ts";
 import "./login.ts";
 import "./tools.ts";
 import "./identity.ts";
+import "./stored-semantics.ts";

@@ -1,7 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, truncate } from "../../core/util.ts";
-import { accessibleSpaces, identitiesOf, OWNER } from "../../core/users.ts";
+import { accessibleSpaces, identitiesOf } from "../../core/users.ts";
+import { storedChannelSemantics } from "../../kernel/channels/stored-semantics.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { deliveryCodeRounds } from "./delivery.ts";
 import { itemChats } from "../intake/listen-items.ts";
@@ -101,9 +102,13 @@ export function itemFacts(app: App, item: Item, since: string, through: string, 
 function chatFacts(app: App, item: Item, since: string, through: string, ownerTurns: boolean): FactRow[] {
   const chats = itemChats(app, item.id);
   if (!chats.length) return [];
+  // The item's person by their recorded Feishu ids and by the ids the bots' settings name them by (read as stored, the
+  // module on or off, whether or not they have written to a bot yet): the main bot's for the owner, each extra
+  // bot's for the user it belongs to.
+  const named = storedChannelSemantics("lark")?.ownerIds(app, item.userId);
   const ownIds = identitiesOf(app, item.userId).filter(i => i.channel.startsWith("lark")).map(i => i.external_id);
-  if (item.userId === OWNER && app.config.lark.ownerOpenId) ownIds.push(app.config.lark.ownerOpenId);
-  for (const bot of app.config.lark.bots) if ((bot.userId ?? OWNER) === item.userId && bot.ownerOpenId) ownIds.push(bot.ownerOpenId);
+  if (named?.primary) ownIds.push(named.primary);
+  ownIds.push(...named?.extra ?? []);
   return chats.flatMap(chat => all<FactRow>(app.db, `with scoped as (select *, (sender_id in (select value from json_each(?)) or (?='owner' and sender_kind='owner'
       and not exists(select 1 from identities i where i.channel like 'lark%' and i.external_id=l.sender_id and i.user_id!='owner'))) own
     from lark_messages l where chat_id=? and create_ms>? and create_ms<=?) select
