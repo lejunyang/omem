@@ -13,6 +13,7 @@ import { reqBrief, findReq, pathText, reqPath } from "./requirements.ts";
 import { addItemEvent, getItem } from "../store.ts";
 import { objectMaterialBrief } from "../../../loops/flows/plugins/objects.ts";
 import { dropFollowLines, materialChat, setMaterialChatFollow } from "./chat-follow-state.ts";
+import { entryCite, entryCiteClosed, entryCiteOpen, type EntryCite } from "../../sources/shared/cites.ts";
 
 /**
  * What an item is about, kept with it (docs/v2/loops/coding/review.md §5.1): originals (documents, chats),
@@ -29,8 +30,8 @@ export type Material = {
   kind: MaterialKind;
   ref: string;
   label: string;
-  /** repo: { space, branch, base }; source: { hash } at the time it was added; any: { note }. */
-  meta: { space?: string; branch?: string; base?: string; hash?: string; note?: string };
+  /** repo: { space, branch, base }; source: { hash, originalId? }, with a share entry kept in ref; any: { note }. */
+  meta: { space?: string; branch?: string; base?: string; hash?: string; originalId?: string; note?: string };
   addedBy: string;
   createdAt: string;
 };
@@ -54,13 +55,16 @@ function normalize(m: MaterialInput) {
 }
 
 /** What the material is and which space it belongs to; throws when it does not exist. */
-function resolve(app: App, kind: MaterialKind, ref: string): { spaceId: string | null; title: string; hash?: string; status?: string; userId?: string } {
+function resolve(app: App, kind: MaterialKind, ref: string): { spaceId: string | null; title: string; hash?: string; status?: string; userId?: string; entry?: EntryCite } {
   if (kind === "object") {
     const o = one<{ title: string; status: string }>(app.db, "select title,status from flow_objects where id=?", ref);
     if (!o) throw new HttpError(404, `对象不存在：${ref}`);
     return { spaceId: null, title: o.title, status: o.status };
   }
   if (kind === "source") {
+    const e = entryCite(app, ref);
+    if (e) return { spaceId: e.entry.spaceId, title: entryCiteClosed(e) ?? e.original!.title, hash: e.original?.hash,
+      status: e.state === "active" ? undefined : e.state === "revoked" ? "revoked" : "deleted", entry: e };
     const s = one<{ space_id: string; title: string; hash: string; deleted_at: string | null }>(app.db, "select space_id, title, hash, deleted_at from sources where id = ?", ref);
     if (!s) throw new HttpError(404, `材料不存在：${ref}`);
     return { spaceId: s.space_id, title: s.title, hash: s.hash, status: s.deleted_at ? "deleted" : undefined };
@@ -87,6 +91,13 @@ function resolve(app: App, kind: MaterialKind, ref: string): { spaceId: string |
   return { spaceId: s.id, title: kind === "repo" ? `${s.name} · ${ref.split("#")[1] || "当前检出"}` : s.name };
 }
 
+/** Read through the entry's space, keeping the original's own space private. */
+async function materialSourceReadable(app: App, userId: string, ref: string) {
+  const e = entryCite(app, ref);
+  return e ? can(app, userId, "sources.view", e.entry.spaceId) && e.state === "active" && await sourceReadable(app, userId, e.originalId, e.entry.spaceId)
+    : sourceReadable(app, userId, ref);
+}
+
 /**
  * Add materials to an item; the reader must be able to see each one (its space), and only its own
  * conversations and runs. Adding one that is there already updates its label and note.
@@ -100,7 +111,14 @@ export async function addMaterials(app: App, itemId: string, list: MaterialInput
 /** Resolve remote permissions before entering the transaction that may create the item. */
 export async function prepareMaterials(app: App, list: MaterialInput[], userId: string, by: "user" | "agent", runId?: string) {
   for (const m of list) {
-    if (m.kind === "source" && !(await sourceReadable(app, userId, normalize(m)))) throw new HttpError(403, "不能访问这份材料");
+    if (m.kind !== "source") continue;
+    const ref = normalize(m), e = entryCite(app, ref);
+    if (e) {
+      if (!can(app, userId, "sources.view", e.entry.spaceId)) throw new HttpError(403, "不能访问这份材料");
+      const closed = entryCiteClosed(e);
+      if (closed) throw new HttpError(400, `${closed}：${ref}`);
+    }
+    if (!(await materialSourceReadable(app, userId, ref))) throw new HttpError(403, "不能访问这份材料");
   }
   return (itemId: string) => withinTx(app.db, () => persistMaterials(app, itemId, list, userId, by, runId));
 }
@@ -120,11 +138,17 @@ function persistMaterials(app: App, itemId: string, list: MaterialInput[], userI
     // The group chat a run is answering (items/evidence.ts inAnsweredChat): its asker is in it, though it is filed elsewhere.
     const answered = m.kind === "conversation" && (inAnsweredChat(app, runConversation(app, runId), ref) || readerConversation(app, userId, ref));
     if (!answered && allowed && r.spaceId && !allowed.includes(r.spaceId)) throw new HttpError(403, `不能访问空间 ${r.spaceId}`);
-    if (m.kind === "source" && sourceVisible(app, userId, ref) !== true) throw new HttpError(403, "不能访问这份材料");
+    if (r.entry) {
+      if (!can(app, userId, "sources.view", r.entry.entry.spaceId)) throw new HttpError(403, "不能访问这份材料");
+      const closed = entryCiteClosed(r.entry);
+      if (closed) throw new HttpError(400, `${closed}：${ref}`);
+    }
+    if (m.kind === "source" && (r.entry ? entryCiteOpen(app, userId, r.entry) : sourceVisible(app, userId, ref)) !== true) throw new HttpError(403, "不能访问这份材料");
     if (!answered && r.userId && r.userId !== userId) throw new HttpError(403, "只能加自己的会话和运行");
     const meta: Material["meta"] = {
       ...(m.kind === "repo" ? { space: ref.split("#")[0], branch: ref.split("#")[1] || undefined, base: m.base?.trim() || undefined } : {}),
       ...(r.hash ? { hash: r.hash } : {}),
+      ...(r.entry ? { originalId: r.entry.originalId } : {}),
       ...(m.note?.trim() ? { note: m.note.trim() } : {}),
     };
     const label = m.label?.trim() || r.title;
@@ -181,10 +205,11 @@ export async function materialViews(app: App, itemId: string, userId: string): P
       const groupTalk = m.kind === "conversation" && readerConversation(app, userId, m.ref);
       const readable = (groupTalk || !allowed || !r.spaceId || allowed.includes(r.spaceId))
         && (m.kind !== "conversation" || groupTalk || userId === OWNER || one<{ user_id: string }>(app.db, "select user_id from conversations where id=?", m.ref)?.user_id === userId)
-        && (m.kind !== "source" || (can(app, userId, "sources.view", r.spaceId) && await sourceReadable(app, userId, m.ref)))
+        && (m.kind !== "source" || (can(app, userId, "sources.view", r.spaceId) && await materialSourceReadable(app, userId, m.ref)))
         && (m.kind !== "req" || can(app, userId, "requirements.view", r.spaceId))
         && (m.kind !== "run" || canReadRun(app, userId, m.ref));
-      if (readable || userId === OWNER) views.push({ ...m, spaceId: r.spaceId, title: readable ? r.title : m.label, status: r.status ?? null, readable, changed: !!(m.meta.hash && r.hash && m.meta.hash !== r.hash), missing: m.kind !== "object" && r.status === "deleted" });
+      const closedEntry = r.entry && entryCiteClosed(r.entry) && can(app, userId, "sources.view", r.spaceId);
+      if (readable || closedEntry || userId === OWNER) views.push({ ...m, spaceId: r.spaceId, title: readable || closedEntry ? r.title : m.label, status: r.status ?? null, readable, changed: !!(m.meta.hash && r.hash && m.meta.hash !== r.hash), missing: m.kind !== "object" && (r.status === "deleted" || r.status === "revoked") });
     } catch {
       if (userId === OWNER) views.push({ ...m, spaceId: null, title: m.label, status: null, readable: false, changed: false, missing: true });
     }

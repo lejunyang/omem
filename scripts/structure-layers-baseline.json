@@ -58,7 +58,6 @@
     "context:work>loops:studies": 2,
     "context:work>loops:supervise": 6,
     "kernel:agent>adapters:backends/doubao": 16,
-    "kernel:agent>adapters:channels/lark": 4,
     "kernel:agent>adapters:remote": 14,
     "kernel:agent>app:app": 2,
     "kernel:agent>context:items": 22,

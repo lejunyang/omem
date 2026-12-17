@@ -13,9 +13,6 @@
     "src/app/module-code.ts",
     "src/app/module-list.ts",
     "src/app/setup/channels.ts",
-    "src/kernel/agent/accounts/member-run-ai.ts",
-    "src/kernel/agent/commands/command-gate.ts",
-    "src/kernel/agent/credentials/credential-confirm.ts",
     "src/kernel/channels/citations.ts",
     "src/kernel/identity/visibility.ts"
   ],
