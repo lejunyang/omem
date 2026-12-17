@@ -16,6 +16,7 @@ import { ITEM_ROLE, itemRunContext } from "../../../context/items/item-role.ts";
 import { listItems, UTC } from "../../../context/items/store.ts";
 import { replyOf } from "../types.ts";
 import { extensions } from "../../modules/extension-points.ts";
+import { consumerActive, contextActive } from "../../modules/context-state.ts";
 import { createRun, runUser, type RunContext } from "../run/runs.ts";
 import { relationCandidates } from "../../identity/space-candidates.ts";
 import { sameTopicPairs } from "../../../context/memory/passive.ts";
@@ -197,11 +198,14 @@ export async function sendItemDigests(app: App, opts: { except?: string[] } = {}
 export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDeadlineCheck, expireTemporaryRules, labelReplies, deferredAsks }: HeartbeatHooks) {
   const app = ctx.app;
   const { userId, spaceId } = requireHostJob(app, ctx.run);
-  // These chores do not depend on fresh material or on the heartbeat’s model gate.
+  // These chores do not depend on fresh material or on the heartbeat’s model gate. Each runs only while its consumer
+  // (or the kind it keeps) is on in this process's snapshot (kernel/modules/context-state.ts: `modules.disabled` and
+  // `context.disabled`); what is closed is not called at all. The functions keep their own checks.
   const at = new Date();
-  offerDeadlineChecks(app, at);
-  const due = deliverDueReminders(app, at);
-  queueDeadlineCheck(app, at);
+  const items = contextActive("items");
+  if (consumerActive("item-deadline-check")) offerDeadlineChecks(app, at);
+  const due = items ? deliverDueReminders(app, at) : [];
+  if (consumerActive("item-deadline-check")) queueDeadlineCheck(app, at);
   // Expired working files go too.
   expireWorkFiles(app);
   await pruneSandboxTmp(app.home).catch(logCleanupError);
@@ -212,26 +216,25 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   // 「关注」: the owner's own answers in its groups become cases; enough new cases and listen-coach writes lessons.
   try {
     const coach = await import("../../../loops/intake/listen-coach.ts");
-    coach.collectOwnerReplies(app);
-    coach.coachDue(app);
+    if (consumerActive("intake.cases")) coach.collectOwnerReplies(app);
+    if (consumerActive("listen-coach")) coach.coachDue(app);
     // Problems a 关注 or 有人找你 is following whose time to look again came (listen-problems.ts).
-    await (await import("../../../loops/intake/listen-problems.ts")).problemsDue(app);
+    if (consumerActive("problem-follow")) await (await import("../../../loops/intake/listen-problems.ts")).problemsDue(app);
   } catch (e) {
     console.warn(`[omem] 关注的案例和经验：${(e as Error).message}`);
   }
   // Metrics (src/context/metrics/metrics.ts): scheduled ones get their collection run; omem's own use is kept day by day.
   try {
-    const data = await metricModule();
-    await data.collectDue(app);
+    if (consumerActive("metrics.collect-due")) await (await metricModule()).collectDue(app);
     // Where each line stands (channels/listen-assist.ts), and once a day one card with their next steps (items/lines.ts).
-    await (await import("../../../loops/intake/listen-assist.ts")).assistDue(app);
+    const lines = consumerActive("items.lines");
+    if (lines) await (await import("../../../loops/intake/listen-assist.ts")).assistDue(app);
     // Shared lines (items/shared-lines.ts): the same matter kept in someone's own space goes onto its line, and each line's new changes go to its people by what they care about.
-    // Nothing while the lines module is off (items/lines/heartbeat.ts).
-    try { await (await import("../../../context/items/lines/heartbeat.ts")).sharedLinesDue(app); } catch (e) { console.warn(`[omem] 共同的线：${(e as Error).message}`); }
+    if (lines) try { await (await import("../../../context/items/lines/heartbeat.ts")).sharedLinesDue(app); } catch (e) { console.warn(`[omem] 共同的线：${(e as Error).message}`); }
     // With 今天 on (items/today.ts) the next steps go on its morning card instead of a card of their own.
-    await (await import("../../../context/items/today.ts")).morningDue(app);
+    if (items) await (await import("../../../context/items/today.ts")).morningDue(app);
     // Lines that look done go into 观察 without a question; watched ones past their window end by themselves (items/lifecycle.ts).
-    (await import("../../../context/items/changes/lifecycle.ts")).lineLifecycleDue(app);
+    if (lines) (await import("../../../context/items/changes/lifecycle.ts")).lineLifecycleDue(app);
     (await import("../../../context/metrics/omem-usage.ts")).snapshotOmemUsage(app);
   } catch (e) {
     console.warn(`[omem] 指标：${(e as Error).message}`);
@@ -244,15 +247,15 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   await (await import("../../asks/notify-read.ts")).syncNotificationReads(app).catch((e: Error) => console.warn("[omem] 同步通知已读失败：", e.message));
   releaseLater(app);
   for (const instance of deferredAsks(app)) await instance.asks?.releaseDeferred?.();
-  await (await import("../../../loops/flows/engine.ts")).flowReminders(app);
+  if (consumerActive("flows.engine")) await (await import("../../../loops/flows/engine.ts")).flowReminders(app);
   labelOutcomes(app);
   labelDecisions(app, { limit: 200 });
   // Not awaited: each label asks the decision model, and the patrol does not wait for that.
-  void labelReplies(app).catch((e: Error) => console.warn("[omem] 判断回复有没有用失败：", e.message));
+  if (consumerActive("chat.reply-outcomes")) void labelReplies(app).catch((e: Error) => console.warn("[omem] 判断回复有没有用失败：", e.message));
   // The sweep reads answers a day old, one stretch at a time (agents/outcome-review.ts).
-  try { (await import("../../../loops/improve/outcome-review.ts")).scheduleOutcomeReview(app); } catch (e) { console.warn("[omem] 回扫回答排队失败：", (e as Error).message); }
+  if (consumerActive("outcome-review")) try { (await import("../../../loops/improve/outcome-review.ts")).scheduleOutcomeReview(app); } catch (e) { console.warn("[omem] 回扫回答排队失败：", (e as Error).message); }
   // What the sweep and settled items nominated is written in batches by the Wiki roles (wiki/distill.ts).
-  try { await (await import("../../../context/wiki/distill.ts")).scheduleDistill(app); } catch (e) { console.warn("[omem] 沉淀提名排队失败：", (e as Error).message); }
+  if (consumerActive("distill")) try { await (await import("../../../context/wiki/distill.ts")).scheduleDistill(app); } catch (e) { console.warn("[omem] 沉淀提名排队失败：", (e as Error).message); }
   // Work files written before results and process records were told apart: filed once (sources/work.ts).
   try { (await import("../../../context/sources/work.ts")).fileWorkRecordsOnce(app, (await import("../../../context/wiki/distill.ts")).backlogStarted(app, "files")); } catch (e) { console.warn("[omem] 工作文件归类失败：", (e as Error).message); }
   // 2. Watches and waits only need attention when new material arrived.
@@ -265,7 +268,8 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
        and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by updated_at desc limit 60`,
     last, userId,
   );
-  const watching = listItems(app, { status: "active", userId }).filter((i) => i.kind === "watch" || i.kind === "waiting");
+  // The watched items are what the agent part looks for: none while items are off, and the patrol ends after the chores.
+  const watching = items ? listItems(app, { status: "active", userId }).filter((i) => i.kind === "watch" || i.kind === "waiting") : [];
   run(app.db, "insert into kv(key,value) values('heartbeat_at', ?) on conflict(key) do update set value = excluded.value", started);
   // 3. The agent takes minutes and nearly always finds nothing to tell: the decision model screens the
   // new material first (heartbeat-gate.ts). What it screened out is looked at in the next sweep.
