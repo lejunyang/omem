@@ -51,7 +51,10 @@ export function registerSourceImportTools() {
       const from = writeSpace(ctx, s.spaceId, "sources.edit");
       const to = writeSpace(ctx, a.space ?? s.spaceId, "sources.edit");
       if (!a.path && to === from) throw new HttpError(400, "给 path 或 space：没有要改的");
-      const { moveWorkFile } = await import("../work.ts");
+      const { moveWorkFile, requireOpenWork, workUri } = await import("../work.ts");
+      // Not out of a subclass that is off, nor into one (src/kernel/modules/context-classes.ts).
+      requireOpenWork(ctx.app, s.uri);
+      if (a.path) requireOpenWork(ctx.app, workUri(a.path));
       const r = moveWorkFile(ctx.app, id, to, a.why, "manual", a.path);
       return `已挪到空间 ${r.spaceId} 的 ${r.uri.replace(/^work\//, "")}（src:${r.id}）`;
     },

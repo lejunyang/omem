@@ -2407,32 +2407,32 @@
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 30,
+      "line": 31,
       "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 31,
+      "line": 32,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 41,
+      "line": 42,
       "sql": "select rowid from ${…} where ${…} = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 50,
+      "line": 51,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 52,
+      "line": 53,
       "sql": "select rowid from ${…} where ${…} = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 55,
+      "line": 56,
       "sql": "delete from ${…} where rowid = ?"
     },
     {

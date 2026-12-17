@@ -13,6 +13,8 @@ import { queryText } from "./text-index.ts";
 import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
+import { andNot, searchOff, sourceColumns, type SearchOff } from "./context-off.ts";
+import { closedClassOf } from "../../kernel/modules/context-classes.ts";
 
 export type HitType = "chunk" | "page" | "memory" | "symbol" | "requirement";
 export type Hit = {
@@ -211,8 +213,9 @@ function correction(app: App, n: SourceNote, spaces?: string[]) {
   if ((n.kind !== "wrong" && n.kind !== "outdated") || !n.ref) return "";
   const m = /src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(n.ref);
   if (!m) return "";
-  const s = one<{ space_id: string; text: string; deleted_at: string | null }>(app.db, "select space_id, text, deleted_at from sources where id = ?", m[1]);
-  if (!s || s.deleted_at || (spaces?.length && !spaces.includes(s.space_id))) return "";
+  const s = one<{ space_id: string; text: string; deleted_at: string | null; kind: string; uri: string }>(app.db, "select space_id, text, deleted_at, kind, uri from sources where id = ?", m[1]);
+  // Nor from a subclass that is off (search/context-off.ts).
+  if (!s || s.deleted_at || (spaces?.length && !spaces.includes(s.space_id)) || closedClassOf("sources", s)) return "";
   const from = m[2] ? Number(m[2]) : 1;
   const text = s.text.split("\n").slice(from - 1, m[3] ? Number(m[3]) : from + 4).join(" ").replace(/\s+/g, " ").trim();
   return text ? ` 更正原文：“${text.slice(0, 200)}${text.length > 200 ? "…" : ""}”` : "";
@@ -248,7 +251,7 @@ function memoryHit(r: MemoryRow, query = ""): Ranked["hit"] {
 }
 
 /** Bounded primary-key reads. Source ids reuse a ranked chunk when possible, then the source/ord index. */
-async function hydrateRoute(app: App, query: string, opts: SearchOptions, route: Retrieved, best: Map<string, string>, under: Set<string> | null) {
+async function hydrateRoute(app: App, query: string, opts: SearchOptions, route: Retrieved, best: Map<string, string>, under: Set<string> | null, off: SearchOff) {
   const refs = route.refs.filter(r => route.kinds.includes(r.type === "source" ? "chunk" : r.type));
   const ids = (type: string) => refs.filter(r => r.type === type).map(r => r.id);
   const chunks = new Map(ids("source").flatMap(id => best.has(id) ? [[id, best.get(id)!] as const] : []));
@@ -264,17 +267,20 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
   };
   const chunkIds = [...ids("chunk"), ...ids("source").flatMap(id => chunks.get(id) ?? [])];
   if (chunkIds.length) {
+    // A plugin's refs into a closed subclass are not read (search/context-off.ts).
+    const closed = andNot(off.sources, sourceColumns("s"));
     const rows = await searchRows<ChunkRow>(app, "plugin.chunks",
       `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, ${levelSql()} attention, s.hash
-       from chunks c join sources s on s.id=c.source_id where c.id in (select value from json_each(?)) and s.deleted_at is null`, JSON.stringify(chunkIds));
+       from chunks c join sources s on s.id=c.source_id where c.id in (select value from json_each(?)) and s.deleted_at is null${closed.sql}`, JSON.stringify(chunkIds), ...closed.params);
     for (const r of rows) if ((!under || under.has(r.source_id)) && (!opts.sourceKinds || opts.sourceKinds.includes(r.kind)) &&
       (opts.includeIgnored || r.attention !== "ignore")) add(chunkHit(r, query));
   }
   const pages = ids("page");
   if (pages.length) {
-    const rows = await searchRows<PageRow>(app, "plugin.pages",
-      "select id,space_id,slug,title,summary,body from pages where id in (select value from json_each(?))", JSON.stringify(pages));
-    for (const r of rows) add(pageHit(r, query));
+    const rows = await searchRows<PageRow & { kind: string }>(app, "plugin.pages",
+      "select id,space_id,slug,title,summary,body,kind from pages where id in (select value from json_each(?))", JSON.stringify(pages));
+    // A plugin's refs to a page of a closed subclass are dropped here, before they are ranked (search/context-off.ts).
+    for (const r of rows) if (!off.pages.length || !closedClassOf("pages", r)) add(pageHit(r, query));
   }
   const memories = ids("memory");
   if (memories.length) {
@@ -308,6 +314,10 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const limit = opts.limit ?? 20;
   const pool = Math.max(60, limit * 4);
   const types = new Set<HitType>(opts.types ?? ["chunk", "page", "memory", "symbol", "requirement"]);
+  // Kinds that are off are not searched, and their subclasses in sources and pages are left out of every
+  // route below before candidates are read (search/context-off.ts). With everything on, nothing changes.
+  const off = searchOff();
+  for (const t of off.types) types.delete(t);
   const lists: Ranked[][] = [];
   const searchTerms = queryTerms(query);
   const match = searchTerms.length > 0;
@@ -322,7 +332,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   // Originals outside a source list would only be dropped after the queries: leave them out of the queries.
   const opened = entry ? [...entry.values()].filter(s => !inUnder || inUnder.has(s.originalId)) : undefined;
   if (match && types.has("chunk") && route.fts) {
-    const rows = (await queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}) } })).map(r => r.data);
+    const rows = (await queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}), ...(off.sources.length ? { excludeClasses: off.sources } : {}) } })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
         key: `chunk:${r.id}`,
@@ -337,15 +347,17 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     const idents = [...new Set(query.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])];
     if (idents.length) {
       const sf = spaceFilter("y.space_id", opts.spaces, ov.exclude);
+      const closed = andNot(off.sources, sourceColumns("s"));
       const rows = await searchRows<{ source_id: string; space_id: string; name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; uri: string }>(
         app, "symbol",
         `select y.source_id, y.space_id, y.name, y.qname, y.kind, y.line_start, y.line_end, y.signature, s.uri
          from symbols y join sources s on s.id = y.source_id
-         where lower(y.name) in (${idents.map(() => "?").join(",")}) ${sf.sql}${underIds ? " and y.source_id in (select value from json_each(?))" : ""} and s.deleted_at is null
+         where lower(y.name) in (${idents.map(() => "?").join(",")}) ${sf.sql}${underIds ? " and y.source_id in (select value from json_each(?))" : ""} and s.deleted_at is null${closed.sql}
          order by y.exported desc, (y.line_end - y.line_start) desc limit 30`,
         ...idents.map((i) => i.toLowerCase()),
         ...sf.params,
         ...underParams,
+        ...closed.params,
       );
       lists.push(
         rows.map((r, i) => ({
@@ -371,7 +383,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   }
 
   if (match && types.has("page")) {
-    const rows = (await queryText(app, "pages", "page", { terms: searchTerms, spaces: opts.spaces, limit: pool })).map(r => r.data);
+    const rows = (await queryText(app, "pages", "page", { terms: searchTerms, spaces: opts.spaces, limit: pool, ...(off.pages.length ? { visibility: { excludeClasses: off.pages } } : {}) })).map(r => r.data);
     lists.push(
       rows.map((r, i) => ({
         key: `page:${r.id}`,
@@ -408,14 +420,16 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   }
 
   if (types.has("chunk") && route.vector) {
-    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened).catch(() => []);
+    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, off.sources).catch(() => []);
     if (vec.length) {
       const ids = vec.map((v) => v.chunkId);
+      const closed = andNot(off.sources, sourceColumns("s"));
       const rows = await searchRows<ChunkRow & { deleted_at: string | null }>(
         app, "vector.hydrate",
         `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, s.deleted_at, ${levelSql()} attention, s.hash
-         from chunks c join sources s on s.id = c.source_id where c.id in (${ids.map(() => "?").join(",")})`,
+         from chunks c join sources s on s.id = c.source_id where c.id in (${ids.map(() => "?").join(",")})${closed.sql}`,
         ...ids,
+        ...closed.params,
       );
       const byId = new Map(rows.map((r) => [r.id, r]));
       const kinds = opts.sourceKinds ? new Set(opts.sourceKinds) : null;
@@ -440,7 +454,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     const spaces = embeddingSpaces(app, opts.spaces ?? null);
     const q = await embedQuery(app, query, "query", spaces, opts.sourceSpaces).catch(() => null);
     if (q && (!spaces || spaces.length)) {
-      const vec = await askVectorMatches(app, q, { spaces: spaces ?? undefined, types: [...types].filter(t => t === "page" || t === "memory"), limit: pool, includeHistory: opts.includeHistory }).catch(() => []);
+      const vec = await askVectorMatches(app, q, { spaces: spaces ?? undefined, types: [...types].filter(t => t === "page" || t === "memory"), limit: pool, includeHistory: opts.includeHistory, ...(off.pages.length ? { excludePageClasses: off.pages } : {}) }).catch(() => []);
       const pageIds = vec.filter(h => h.type === "page").map(h => h.id);
       const memIds = vec.filter(h => h.type === "memory").map(h => h.id);
       const byKey = new Map<string, Ranked["hit"]>();
@@ -457,7 +471,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     const existing = lists.flat().filter(r => r.hit.type === "chunk").sort((a, b) => a.rank - b.rank);
     const best = new Map<string, string>();
     for (const { hit } of existing) if (!best.has(hit.sourceId!)) best.set(hit.sourceId!, hit.id);
-    for (const route of await plugins) lists.push(await hydrateRoute(app, query, opts, route, best, inUnder));
+    for (const route of await plugins) lists.push(await hydrateRoute(app, query, opts, route, best, inUnder, off));
   }
 
   // Reciprocal rank fusion: robust, parameter-light, explains itself ("via").

@@ -129,7 +129,9 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
           else {
             const { vectorIndex } = await vectorEngine();
             await measure("vector.load", () => vectorIndex().prepare(app, job.spaces));
-            result = await measure("vector.scan", async () => vectorIndex().search(app, q, job.spaces, job.limit, job.entryOriginals));
+            // Closed subclasses (search/context-off.ts): skipped in the scan, looked up only for rows good enough for the top.
+            const skip = job.excludeSources?.length ? (await import("./context-off.ts")).chunkSkip(db, job.excludeSources) : undefined;
+            result = await measure("vector.scan", async () => vectorIndex().search(app, q, job.spaces, job.limit, job.entryOriginals, skip));
           }
         }
       }
