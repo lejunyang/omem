@@ -9,6 +9,7 @@ import { digest } from "../../../../kernel/agent/commands/operation-policy.ts";
 import { INVITE_MAX_CHATS, INVITE_MAX_MEMBERS, memberInvite, inviteHere, normalizedInvites } from "./invites.ts";
 import { ownerOnly } from "./documents.ts";
 import { held } from "../../../../kernel/tools/approval.ts";
+import { larkConfig } from "../module/config.ts";
 
 const def = moduleDef("lark");
 
@@ -55,12 +56,13 @@ export function registerLarkInviteTool() {
       let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
       allowSituationInvite(ctx.app, ctx.runId, ctx.userId, a);
       const hasPeople = resolved.some((r) => r.people.length > 0);
-      const ownAppId = ctx.app.config.lark.appId;
+      const cfg = larkConfig(ctx.app);
+      const ownAppId = cfg.appId;
       const onlySelf = !hasPeople && resolved.every((r) => r.bots.every((b) => b.appId === ownAppId));
       const direct =
         ctx.actor === "user" ||
         ctx.approved ||
-        (!hasPeople && (!ctx.app.config.lark.invite.botApproval || (onlySelf && ownerAskedThisTurn(ctx))));
+        (!hasPeople && (!cfg.invite.botApproval || (onlySelf && ownerAskedThisTurn(ctx))));
       if (!direct) {
         let prefix = "";
         const here = await inviteHere(ctx, resolved);

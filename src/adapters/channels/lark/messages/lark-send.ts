@@ -7,6 +7,7 @@ import { HttpError, json, newId, now, truncate } from "../../../../core/util.ts"
 import { currentBot } from "../bot-context.ts";
 import type { SentPurpose } from "../cards/lark-feedback.ts";
 import { larkCardMarkdown } from "../cards/lark-markdown.ts";
+import { larkConfig } from "../module/config.ts";
 import type { Tone } from "../../../../kernel/asks/ui-blocks.ts";
 
 /**
@@ -51,7 +52,8 @@ export function larkBotOpenId() {
 }
 /** The owner's open_id in the current bot's app. */
 export function larkOwnerOpenId(app: App, bot = currentBot()) {
-  return bot === "main" ? app.config.lark.ownerOpenId : app.config.lark.bots.find((b) => b.id === bot)?.ownerOpenId;
+  const cfg = larkConfig(app);
+  return bot === "main" ? cfg.ownerOpenId : cfg.bots.find((b) => b.id === bot)?.ownerOpenId;
 }
 
 /**

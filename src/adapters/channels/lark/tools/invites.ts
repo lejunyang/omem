@@ -9,6 +9,7 @@ import { HttpError } from "../../../../core/util.ts";
 import { asLarkUser, canActOnLark } from "../auth/lark-user.ts";
 import { held } from "../../../../kernel/tools/approval.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
+import { larkConfig } from "../module/config.ts";
 
 const def = moduleDef("lark");
 
@@ -95,7 +96,7 @@ async function memberInviteAsMember(ctx: ToolContext, a: InviteArgs) {
   const requester = ctx.userId;
   let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
   const hasPeople = resolved.some((r) => r.people.length > 0);
-  const direct = (ctx.approved && ctx.approvedBy === requester) || (!hasPeople && !ctx.app.config.lark.invite.botApproval && ownTurn(ctx));
+  const direct = (ctx.approved && ctx.approvedBy === requester) || (!hasPeople && !larkConfig(ctx.app).invite.botApproval && ownTurn(ctx));
   if (direct) {
     const outcomes = await inv.runInvites(ctx.app, resolved, { runId: ctx.runId, approved: !!ctx.approved, bot: ctx.larkBot, requestedBy: requester, as: requester });
     return inv.describeOutcomes(outcomes);
@@ -164,7 +165,8 @@ export function registerLarkChatCreateTool() {
     handler: async (ctx, a) => {
       // Like the other lark_* tools: omem's own runs (an outside agent over `omem mcp` has no Feishu scope), or the person themself.
       if (ctx.actor === "agent" && ctx.larkChats === undefined) throw new HttpError(403, "建群只在 omem 自己的运行里可用");
-      if (!ctx.app.config.lark.enabled || !ctx.app.config.lark.appId) throw new HttpError(400, "没有配置 omem 的飞书机器人（lark.appId），没法建群");
+      const cfg = larkConfig(ctx.app);
+      if (!cfg.enabled || !cfg.appId) throw new HttpError(400, "没有配置 omem 的飞书机器人（lark.appId），没法建群");
       const requester = ctx.userId;
       const bot = ctx.larkBot || "main";
       const inv = await import("../identity/lark-invite.ts");

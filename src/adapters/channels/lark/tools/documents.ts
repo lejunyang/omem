@@ -2,6 +2,7 @@ import { isAbsolute, extname, basename } from "node:path";
 import { z } from "zod";
 import { larkDomainFeature, featuresOf } from "../../../../kernel/identity/features.ts";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
+import { larkConfig } from "../module/config.ts";
 import { OWNER, userName } from "../../../../core/users.ts";
 import { featuresOff } from "../../../../kernel/identity/connections/connections.ts";
 import { HttpError, json, truncate } from "../../../../core/util.ts";
@@ -306,7 +307,7 @@ async function botForRequester<T>(ctx: ToolContext, doc: string, fn: () => Promi
       const link = g.grantLink(ctx.app, who);
       throw new HttpError(403, `机器人还没有这篇文档的权限。把这个授权链接写进你的回复发给${who.name || "对方"}（@他）：${link}\n他在飞书里打开点同意就行（只有他本人能完成，半小时内有效；授权会保存，以后他的文档不用再授权）。同意后 omem 用它把机器人加为这篇的可编辑协作者；他说好了以后再用 identity=bot 重试，这一轮不要换本人的身份去改。`);
     }
-    const appId = ctx.app.config.lark.appId!;
+    const appId = larkConfig(ctx.app).appId!;
     const { larkCliAs } = await import("../auth/lark-user.ts");
     await larkCliAs(ctx.app, g.guestUserId(who.openId), ["drive", "+member-add", "--as", "user", "--token", doc, "--member-type", "appid", "--member-id", appId, "--perm", "edit", "--yes"], 60_000);
     return fn();

@@ -1,6 +1,7 @@
 // The implementations behind the lark manifest's run kinds, schedules and start (module/data.ts, start.ts, bound.ts).
 // Loaded with the module's tools (tools/index.ts, through src/app/module-code.ts): wherever a data directory is opened.
 import type { App } from "../../../../core/app.ts";
+import { larkConfig } from "./config.ts";
 import { personalContextSpaces } from "../../../../kernel/identity/context-ownership.ts";
 import { hostAccount, requireHostJob } from "../../../../kernel/identity/space-jobs.ts";
 import { recordIncident } from "../../../../kernel/base/diagnostics/incidents.ts";
@@ -87,7 +88,7 @@ export async function startLark({ app, background }: { app: App; background: boo
   const every = (ms: number, tick: () => void) => { const t = setInterval(tick, ms); t.unref(); timers.push(t); };
   // The owner's commands in one-to-one chats (lark.commands; nothing happens while it is off).
   every(60_000, () => {
-    if (app.config.lark.commands.enabled)
+    if (larkConfig(app).commands.enabled)
       import("../bot/lark-commands.ts").then((m) => m.pollOwnerCommands(app)).catch((e) => console.warn("[omem] 读取私聊指令失败：", e.message));
   });
   // Documents rules watch that the bot cannot subscribe to: checked on the rule's schedule instead.
@@ -123,13 +124,13 @@ export async function startLark({ app, background }: { app: App; background: boo
     })
     .catch((e) => console.warn("[omem] 补记知识库没读到的页面失败：", e.message));
   every(60_000, () => {
-    if (app.config.lark.knowledge?.readMode !== "steady") return;
+    if (larkConfig(app).knowledge?.readMode !== "steady") return;
     import("../docs/lark-knowledge.ts").then((m) => m.tickKnowledgePace(app)).catch((e) => console.warn("[omem] 持续读飞书知识库失败：", e.message));
   });
   // The owner's lark-cli login gone (expired, dropped): a link to log in again, not only failures in the log.
   (await import("../identity/lark-auth.ts")).watchOwnerLogin(app);
   // Members read the owner by name (users.ts nameForOthers): the Feishu login's name when none was set in omem.
-  if (app.config.lark.enabled) {
+  if (larkConfig(app).enabled) {
     const { noteOwnerLarkName } = await import("../../../../core/users.ts");
     void (await import("../identity/lark-auth.ts")).cliUser().then((u) => noteOwnerLarkName(app, u?.name), () => {});
     const { startLarkBot } = await import("../bot/lark-bot.ts");
@@ -138,7 +139,7 @@ export async function startLark({ app, background }: { app: App; background: boo
       .then((b) => { bot = b; }, (e) => console.warn("[omem] 飞书机器人启动失败：", e.message))
       // src/main.ts waits for this to close the Wiki question cards still open in the chat.
       .finally(() => app.events.emit(LARK_BOT_SETTLED));
-    if (app.config.lark.bots.some((b) => b.enabled)) {
+    if (larkConfig(app).bots.some((b) => b.enabled)) {
       const { startLarkBots } = await import("../bot/lark-bots.ts");
       void startLarkBots(app);
     }
