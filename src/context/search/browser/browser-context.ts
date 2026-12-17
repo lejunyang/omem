@@ -12,6 +12,7 @@ import { readProcess } from "../read-process.ts";
 import { presentHits } from "../present.ts";
 import { search } from "../search.ts";
 import type { BrowserContextResult, BrowserRelated } from "./browser-context-query.ts";
+import { searchOff } from "../context-off.ts";
 
 export const browserContextSchema = z.object({
   url: z.string().min(1).max(2000).refine(s => normalizeBrowserUrl(s) !== null, "地址必须是 http(s) URL"),
@@ -31,8 +32,12 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
   const relatedDeadline = performance.now() + BROWSER_SEARCH_TIMEOUT_MS;
   // The recorded skills of the page's site: none while the skills module is off.
   const skills = moduleEnabled("skills");
+  // Kinds that are off (search/context-off.ts): only sent while something is off, so with all on the job is as before.
+  const off = searchOff();
+  const closed = off.sources.length || off.pages.length || off.types.includes("page")
+    ? { off: { sources: off.sources, pages: off.pages, pagesOff: off.types.includes("page") } } : {};
   const result = await readProcess(app).request<BrowserContextResult>({ op: "browser-context", url: input.url,
-    scope: { sources: scope("sources.view"), pages: scope("wiki.view"), manages: spacesWith(app, userId, "space.manage"), userId },
+    scope: { sources: scope("sources.view"), pages: scope("wiki.view"), manages: spacesWith(app, userId, "space.manage"), userId, ...closed },
     libraryDir: app.libraryDir, skills: skills && !!can(app, userId, "agents.view"),
     outsideSkills: skills ? [...skillsOutsideScope(app, undefined, accessibleSpaces(app, userId))] : [],
   });

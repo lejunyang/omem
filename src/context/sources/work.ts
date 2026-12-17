@@ -7,6 +7,19 @@ import { HttpError, json, now } from "../../core/util.ts";
 import { catalogSourceChanged } from "./catalog.ts";
 import { deleteSource, getSource, purgeSource, sourceText, upsertSource } from "./store.ts";
 import { checkDefinitionWrite, isCatalogPath, isDefinitionPath } from "../metrics/definitions.ts";
+import { requireOpenClass } from "../../kernel/modules/context-classes.ts";
+
+/**
+ * For the shared write_file and move_file: a work file of a subclass that is off (a data definition, a 关注's
+ * lessons… src/kernel/modules/context-classes.ts) is not written, moved in or out, nor tied to a line while lines
+ * are off, so those tools cannot reach it under another name. The message says which kind is off and why.
+ * The owners' own writers (and background moves) keep calling writeWorkFile / moveWorkFile directly.
+ */
+export function requireOpenWork(app: App, uri: string, links?: WorkLinks) {
+  requireOpenClass("sources", { kind: "work", uri }, `写工作文件 ${uri.slice(5)}`);
+  const item = links?.item ? one<{ kind: string }>(app.db, "select kind from items where id = ?", links.item) : undefined;
+  if (item) requireOpenClass("items", item, `把工作文件挂到 ${links!.item}`);
+}
 
 /**
  * Working files: originals an agent writes while it works — the current results of a long task
