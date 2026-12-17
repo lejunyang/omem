@@ -24,14 +24,17 @@ it("代发署名的缺省只有一个定义：字段、commands、整个 lark �
   expect(lark).not.toContain(JSON.stringify(DEFAULT_SIGNATURE));
 });
 
-it("飞书清单的配置声明用核心的 schema，入口按模块开关读", () => {
+it("飞书清单的配置声明用核心的 schema；入口给的就是核心已解析的那一段，模块关着也照读、不再校验一遍", () => {
   expect(larkModule.config).toBe(larkModuleConfig);
   expect(larkModuleConfig).toMatchObject({ section: "channels", secretEnvKeys: ["appSecretEnv"], secretEnvLiterals: ["LARKSUITE_CLI_APP_SECRET"] });
   expect(larkConfigSchema).toBe(channelsFields.lark.unwrap());
   const config = configSchema.parse({ lark: { appId: "cli_demo", commands: { signature: "（示例署名）" } } });
-  expect(larkConfig({ config })).toEqual(config.lark);
+  expect(larkConfig({ config })).toBe(config.lark);
   syncModules({ modules: { disabled: ["lark"] } });
-  expect(() => larkConfig({ config })).toThrow("模块 lark 已关闭");
+  expect(larkConfig({ config })).toBe(config.lark);
+  // A binding being set up may hold duplicate bot ids the schema refuses: read as it is, as `app.config.lark` was.
+  const pending = { ...config, lark: { ...config.lark, bots: [{ id: "b1", appId: "cli_b1" }, { id: "b1", appId: "cli_b2" }] } } as typeof config;
+  expect(larkConfig({ config: pending }).bots).toHaveLength(2);
 });
 
 it.each([{ off: [] as string[] }, { off: ["lark"] }])("飞书设置仍走核心的按字段保存，模块关着也照旧（关闭：$off）", ({ off }) => {
