@@ -4,6 +4,7 @@ import { notify } from "../../../kernel/asks/notify.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { nameForOthers, OWNER, personalSpaceId } from "../../../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { itemAccess } from "../access.ts";
 import { choiceOn, recordChoice } from "../choices.ts";
 import { hang } from "../parent.ts";
@@ -73,11 +74,20 @@ const srcIdOf = (ref: string) => /^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1] ?? null;
 const citableIn = (app: App, id: string, spaceId: string) => copyIn(app, id, spaceId) ?? entryIn(app, id, spaceId);
 
 /** Why a cited share entry cannot be read in the space: revoked, its original deleted, kept to some readers, or shared elsewhere. */
-function entryWhy(app: App, id: string, spaceId: string, label = "引用的材料"): string | null {
+function entryWhy(app: App, userId: string, id: string, spaceId: string, label = "引用的材料"): string | null {
   const e = entryCite(app, id);
   if (!e) return null;
+  if (!can(app, userId, "sources.view", e.entry.spaceId)) return `${label} ${id} 他不能经分享条目读取`;
   const closed = entryCiteClosed(e);
   return closed ? `${label} ${id} 的${closed}` : e.entry.spaceId === spaceId ? `${label} ${id} 只对部分人开放` : `${label} ${id} 是分享到别的空间的条目`;
+}
+
+/** Citations and materials need both the space's readers and the item's person to read through the entry. */
+function sourceWhy(app: App, userId: string, ref: string, spaceId: string, label: string): string | null {
+  const target = citableIn(app, ref, spaceId);
+  if (!target) return entryWhy(app, userId, ref, spaceId, label) ?? `${label} ${ref} 只在他自己的空间里`;
+  const e = entryCite(app, target);
+  return e && entryCiteOpen(app, userId, e) !== true ? `${label} ${ref} 他不能经分享条目读取` : null;
 }
 
 /** Whether everything these items cite and keep as materials can be read in the space; the first thing that cannot, as a reason. */
@@ -86,7 +96,11 @@ function readableIn(app: App, ids: string[], spaceId: string): string | null {
     const it = one<{ source_refs: string; user_id: string }>(app.db, "select source_refs, user_id from items where id = ?", id)!;
     for (const ref of json<string[]>(it?.source_refs, [])) {
       const src = srcIdOf(ref);
-      if (src) { if (!citableIn(app, src, spaceId)) return entryWhy(app, src, spaceId) ?? `引用的材料 ${src} 只在他自己的空间里`; continue; }
+      if (src) {
+        const why = sourceWhy(app, it.user_id, src, spaceId, "引用的材料");
+        if (why) return why;
+        continue;
+      }
       if (ref.startsWith("mem:")) {
         const m = one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", ref.slice(4).split("#")[0]);
         if (m?.space_id !== spaceId) return "引用了他自己的记忆";
@@ -96,10 +110,8 @@ function readableIn(app: App, ids: string[], spaceId: string): string | null {
     }
     for (const m of all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id = ?", id)) {
       if (m.kind === "source") {
-        const target = citableIn(app, m.ref, spaceId);
-        if (!target) return entryWhy(app, m.ref, spaceId, "材料") ?? `材料 ${m.ref} 只在他自己的空间里`;
-        const e = entryCite(app, target);
-        if (e && entryCiteOpen(app, it.user_id, e) !== true) return `材料 ${m.ref} 他不能经分享条目读取`;
+        const why = sourceWhy(app, it.user_id, m.ref, spaceId, "材料");
+        if (why) return why;
       }
       if (m.kind === "conversation") return "挂着他和助手的对话";
       if (m.kind === "run" && one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", m.ref)?.space_id !== spaceId) return "挂着他自己的运行";

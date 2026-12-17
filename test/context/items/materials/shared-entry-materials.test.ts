@@ -97,6 +97,21 @@ it("读不到条目的人仍不能加材料或挂线，撤销状态也不泄露�
   await expect(addMaterials(app, it.id, [{ kind: "source", ref: entry.id }], "blocked")).rejects.toThrow(/不能访问/);
 });
 
+it.each(["material", "citation"] as const)("先撤销再挂线：读不到条目空间的事项主人不会从 %s 得知状态", async kind => {
+  const { app, share, line, item } = setup();
+  const entry = share(), it = item("blocked");
+  if (kind === "material") await addMaterials(app, it.id, [{ kind: "source", ref: entry.id }], "owner");
+  else upsertItem(app, it.id, { sourceRefs: [`src:${entry.id}#L1`] }, "user");
+  const at = new Date().toISOString();
+  run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", "blocked", "sources.view", "space", "proj", "deny", at, "owner", at);
+  revokeEntry(app, "writer", entry.id, "收回");
+  setParent(app, it.id, line.id);
+  expect(getItem(app, it.id)).toMatchObject({ spaceId: personalSpaceId("blocked"), parentId: null });
+  const events = itemEvents(app, it.id).map(e => e.text).join("\n");
+  expect(events).toContain("他不能经分享条目读取");
+  expect(events).not.toContain("分享条目已撤销");
+});
+
 it("目标空间和原件限制仍生效，同一原件的不同条目分别保存", async () => {
   const { app, original, share, line, item } = setup();
   const first = share(), second = share("other"), it = item();
