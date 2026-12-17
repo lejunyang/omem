@@ -6,6 +6,7 @@ import { findUser, OWNER, updateUser } from "../../../../core/users.ts";
 import { memberHomingByAccess, memberHomingOn, memberHomingWanted, teamSpacesFor } from "../../../../context/sources/intake/member-homing.ts";
 import { larkCli } from "../lark-cli.ts";
 import { personalLibrary, wikiNode, type WikiNode } from "./lark-wiki.ts";
+import { larkConfig } from "../module/config.ts";
 
 /**
  * Which Feishu documents a person lets omem keep on its own (docs/v2/kernel/multi-user.md, “文档采集的范围”):
@@ -54,7 +55,7 @@ export function docCaptureOf(app: App, userId: string): DocCapture {
   const owner = userId === OWNER;
   return {
     // Members who connected before this switch existed keep what they had (on); the login page and the account page set it.
-    on: owner ? app.config.lark.capture.recentDocs : u?.settings.larkCapture?.docs ?? true,
+    on: owner ? larkConfig(app).capture.recentDocs : u?.settings.larkCapture?.docs ?? true,
     skipLibrary: s.skipLibrary ?? !owner,
     exclude: s.exclude ?? [],
     // A member with a team space to capture into: their own switch, the spaces, and whether it is in effect now (the owner's switches count too).

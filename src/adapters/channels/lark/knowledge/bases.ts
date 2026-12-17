@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { HttpError, json } from "../../../../core/util.ts";
+import { larkConfig } from "../module/config.ts";
 
 export const KB_STATUSES = ["new", "proposed", "later", "mapped", "ignored"] as const;
 export type KbStatus = (typeof KB_STATUSES)[number];
@@ -136,5 +137,5 @@ export function mustKb(app: App, id: string) {
 
 /** Hash of the owner's direction, so a proposal knows which direction it answered. */
 export function directionHash(app: App) {
-  return createHash("sha256").update((app.config.lark.knowledge?.direction ?? "").trim()).digest("hex").slice(0, 12);
+  return createHash("sha256").update((larkConfig(app).knowledge?.direction ?? "").trim()).digest("hex").slice(0, 12);
 }

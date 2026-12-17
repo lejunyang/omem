@@ -14,6 +14,7 @@ import { larkActing } from "../lark-cli.ts";
 import { type LarkDocMeta, normalizeDocUrl, fetchDoc, label, type Ctx, localize } from "./content.ts";
 import { newMediaCost, noteMediaCost } from "./media.ts";
 import { docLinks, childPages, findLarkDoc, rewriteLinks } from "./links.ts";
+import { larkConfig } from "../module/config.ts";
 
 const LEGACY_MISSING_KEY = "lark_doc_missing";
 export const MISSING_PREFIX = "lark_doc_missing:reader:";
@@ -90,7 +91,7 @@ export async function refreshLarkWikiLocation(app: App, id: string) {
 }
 
 export async function importLarkDocument(app: App, spaceId: string, input: string, opts: ImportOpts = {}): Promise<LarkDocResult> {
-  const cfg = app.config.lark.capture;
+  const cfg = larkConfig(app).capture;
   const given = opts.depth ?? cfg.docLinkDepth;
   const { url, origin, token, type } = normalizeDocUrl(input);
   const chain = new Set(opts.chain ?? []).add(url);
@@ -350,7 +351,7 @@ function recordMissing(app: App, reader: string, spaceId: string, parentId: stri
 }
 
 function retryNote(app: App) {
-  const { docRetryHours, docRetryMax } = app.config.lark.capture;
+  const { docRetryHours, docRetryMax } = larkConfig(app).capture;
   return docRetryMax > 0
     ? `omem 会每 ${docRetryHours} 小时重试，最多 ${docRetryMax} 次。`
     : "自动重试已关闭。";
@@ -409,7 +410,7 @@ function tellDenied(app: App, fresh: Missing[]) {
   // Everything still unread since the day's first: read from the queue, so one that was read meanwhile drops out.
   const waiting = missingList(app, MISSING_PREFIX + OWNER).filter((m) => !m.gaveUp && m.since >= since && unreadableReason(m.error) === DENIED);
   const list = [...waiting, ...fresh.filter((f) => !waiting.some((w) => w.url === f.url && w.spaceId === f.spaceId))];
-  const { docRetryHours, docRetryMax } = app.config.lark.capture;
+  const { docRetryHours, docRetryMax } = larkConfig(app).capture;
   const text = {
     title: `有 ${list.length} 篇链接的飞书文档没有权限读`,
     body: [

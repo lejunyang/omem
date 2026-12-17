@@ -6,6 +6,7 @@ import { one, run } from "../../../../core/db.ts";
 import { HttpError, truncate } from "../../../../core/util.ts";
 import { larkCli } from "../lark-cli.ts";
 import { inviteOwnBot, rememberBots } from "./lark-invite.ts";
+import { larkConfig } from "../module/config.ts";
 
 export type ChatBot = { appId?: string; name: string };
 export type ForwardTarget = { chatId: string; name: string; kind: "group" | "p2p" };
@@ -53,8 +54,8 @@ function otherOf(app: App, p2pChatId: string) {
  * bot is made once (as the owner, like /ai拉群) and used from then on.
  */
 export async function forwardGroup(app: App, label: string, to: ForwardTarget, person?: { id: string; name: string }): Promise<{ chatId: string; note: string }> {
-  const appId = app.config.lark.appId;
-  if (!appId || !app.config.lark.enabled) throw new HttpError(400, "没有配置飞书机器人（lark.appId），没法转发");
+  const { appId, enabled } = larkConfig(app);
+  if (!appId || !enabled) throw new HttpError(400, "没有配置飞书机器人（lark.appId），没法转发");
   if (to.kind === "group") {
     const bots = await chatBots(app, to.chatId);
     if (bots?.some((b) => b.appId === appId)) return { chatId: to.chatId, note: "" };

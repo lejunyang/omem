@@ -5,6 +5,7 @@ import { OWNER, userName } from "../../../../core/users.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
 import { larkCli } from "../lark-cli.ts";
 import { rememberPerson } from "./lark-people.ts";
+import { larkConfig } from "../module/config.ts";
 
 /**
  * Adding people and bots to the owner's groups. The one general way to do it (`lark_invite`): people go
@@ -61,8 +62,9 @@ export function rememberBots(app: App, bots: { appId?: string; name: string }[])
 function ownBots(app: App): (BotInvitee & { ref: string })[] {
   const name = (key: string, dflt: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? dflt;
   const out: (BotInvitee & { ref: string })[] = [];
-  if (app.config.lark.appId) out.push({ ref: "self", appId: app.config.lark.appId, name: name("lark_bot_name", "omem 的机器人") });
-  for (const b of app.config.lark.bots) out.push({ ref: b.id, appId: b.appId, name: name(`lark_bot_name:${b.id}`, b.id) });
+  const cfg = larkConfig(app);
+  if (cfg.appId) out.push({ ref: "self", appId: cfg.appId, name: name("lark_bot_name", "omem 的机器人") });
+  for (const b of cfg.bots) out.push({ ref: b.id, appId: b.appId, name: name(`lark_bot_name:${b.id}`, b.id) });
   return out;
 }
 
@@ -291,7 +293,7 @@ export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { r
     const label = new Map<string, string>([...r.people.map((p) => [p.openId, p.email ? `${p.name}（${p.email}）` : p.name] as const), ...r.bots.map((b) => [b.appId, `机器人 ${b.name}`] as const)]);
     const o: InviteOutcome = { chatId: r.chatId, chatName: r.chatName, added: [], byBot: [], invalid: [], notExisted: [], pending: [], left: [], leftOpenIds: [], ...(opts.as && opts.as !== OWNER && { as: userName(app, opts.as) }) };
     let people = r.people;
-    if (opts.bot !== null && people.length && app.config.lark.appId) {
+    if (opts.bot !== null && people.length && larkConfig(app).appId) {
       const viaBot = await addPeopleAsBot(app, opts.bot ?? "main", r.chatId, people);
       o.byBot.push(...viaBot.added);
       o.pending.push(...viaBot.pending);
@@ -391,7 +393,7 @@ async function requesterIds(app: App, bot: string, userId: string): Promise<BotI
   const { findUser } = await import("../../../../core/users.ts");
   const { larkOpenIdOf } = await import("./open-id.ts");
   const own = userId === OWNER ? larkOwnerOpenId(app, bot) : bot === "main" ? larkOpenIdOf(app, userId) : undefined;
-  const mainOpenId = userId === OWNER ? app.config.lark.ownerOpenId : larkOpenIdOf(app, userId);
+  const mainOpenId = userId === OWNER ? larkConfig(app).ownerOpenId : larkOpenIdOf(app, userId);
   let uid = mainOpenId ? one<{ user_id: string | null }>(app.db, "select user_id from lark_people where bot_open_id = ? and user_id is not null", mainOpenId)?.user_id : null;
   const email = findUser(app, userId)?.email?.trim().toLowerCase();
   if (!uid && email) {
@@ -422,7 +424,7 @@ export async function resolveNewChat(app: App, spec: NewChatSpec, requester: str
   }
   const seen = knownBots(app);
   const bots: BotInvitee[] = [];
-  const self = bot === "main" ? app.config.lark.appId : app.config.lark.bots.find((b) => b.id === bot)?.appId;
+  const self = bot === "main" ? larkConfig(app).appId : larkConfig(app).bots.find((b) => b.id === bot)?.appId;
   for (const w of spec.bots ?? []) {
     try {
       const b = resolveBot(app, w, seen);
@@ -541,7 +543,7 @@ export function describeNewChat(o: NewChatOutcome) {
  * themself: a rule's action (rules/actions.ts, rules/forward.ts).
  */
 export async function inviteOwnBot(app: App, chatId: string) {
-  const appId = app.config.lark.appId;
+  const appId = larkConfig(app).appId;
   if (!appId) throw new HttpError(400, "没有配置飞书机器人（lark.appId）");
   await addChatMembers(chatId, "app_id", [appId]);
   (await import("./forward-group.ts")).forgetChatBots(chatId);

@@ -11,6 +11,7 @@ import { asOwner } from "../identity/lark-auth.ts";
 import { larkActing, larkCli } from "../lark-cli.ts";
 import { scheduleNodeLevels } from "../../../../context/sources/intake/attention.ts";
 import { catalogWikiChanged } from "../../../../context/sources/catalog.ts";
+import { larkConfig } from "../module/config.ts";
 
 /**
  * Feishu knowledge bases (wiki) read as the owner: a node's place in the tree and its children.
@@ -402,7 +403,7 @@ export async function startCrawl(app: App, input: { spaceId: string; url: string
   const same = crawls(app).find((c) => c.root === url && c.spaceId === input.spaceId &&
     c.reader?.userId === reader?.userId && c.reader?.ruleId === reader?.ruleId && (c.status === "running" || c.status === "paused"));
   if (same) throw new HttpError(409, `这个知识库页面已经在爬取（${same.id}，${same.status === "paused" ? "已暂停，用 continue 继续" : "进行中"}）`);
-  const cfg = app.config.lark.capture;
+  const cfg = larkConfig(app).capture;
   const c: WikiCrawl = {
     id: newId("wc"),
     reader,
