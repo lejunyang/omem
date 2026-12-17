@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import { replyAnchor } from "../../../../kernel/agent/host/home.ts";
 import { isMentionRun, mentionOf } from "../../../../loops/mentions/mentions.ts";
 import { cardImages, notificationCard } from "../cards/notification-cards.ts";
@@ -16,7 +17,6 @@ import { buildCard, sendLark, type Target } from "../messages/lark-send.ts";
 import { kv } from "./messages.ts";
 
 export function larkNotificationOutlet(app: App) {
-  const cfg = app.config.lark;
   // Background work tied to a conversation goes there (its Feishu topic, through its bot), never as
   // a private DM; the rest reaches the owner through the main bot.
   const notifyConversation = (n: Notification) => {
@@ -30,6 +30,7 @@ export function larkNotificationOutlet(app: App) {
     return { chatId, inThread, replyTo: (inThread ? t.last : replyAnchor(app, n.runId, cid)) ?? undefined, bot: botOfChannel(t.channel) };
   };
   const targetOf = (n: Notification) => {
+    const cfg = larkConfig(app);
     const inThread = notifyConversation(n);
     const target = inThread
       ? (inThread.replyTo ? { replyTo: inThread.replyTo, inThread: inThread.inThread } : { chatId: inThread.chatId })
