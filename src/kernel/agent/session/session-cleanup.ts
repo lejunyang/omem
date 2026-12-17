@@ -60,7 +60,7 @@ export async function sessionCleanup(app: App, profile: AgentProfile, req: Pick<
   const acp = profile.transport === "acp";
   // A Doubao CLI with `doubao delete` deletes its own conversations, under whichever account made them.
   const cli = profile.transport === "doubao-cli" && doubaoFeatures(profile).delete;
-  const appId = acp || cli ? null : (req.doubaoAppId ?? profile.env.DOUBAO_APP_ID ?? doubaoAppFor(app.home, profile, await doubaoApps(app.home, app.config))?.appId ?? null);
+  const appId = acp || cli ? null : (req.doubaoAppId ?? profile.env.DOUBAO_APP_ID ?? doubaoAppFor(app.home, profile, await doubaoApps(app))?.appId ?? null);
   // Runtime proxy variables are derived from the network policy, not a change of backend identity.
   const configured = allProfiles(app.config).find((p) => p.id === profile.id);
   const original = configured && fingerprint(networkProfile(app, configured)) === fingerprint(profile) ? configured : profile;

@@ -9,7 +9,7 @@ export function doubaoCommands(program: Command, open: () => App) {
     .action(async () => {
       const app = open();
       const { doubaoStatus } = await import("../doubao.ts");
-      const s = await doubaoStatus(app.home, app.config);
+      const s = await doubaoStatus(app);
       for (const a of s.apps) {
         const state = a.authorized ? "已授权，可用" : a.missing.length ? `缺权限：${a.missing.join("、")}` : "有权限，未授权（omem doubao auth）";
         console.log(`${a.authorized ? "✓" : "·"} ${a.name ?? a.appId}（${a.appId}）${state}${a.error ? `  ${a.error}` : ""}`);
@@ -26,7 +26,7 @@ export function doubaoCommands(program: Command, open: () => App) {
     .action(async (o) => {
       const app = open();
       const { authorizeDoubao, checkDoubaoApp, doubaoApps } = await import("../doubao.ts");
-      const apps = await doubaoApps(app.home, app.config);
+      const apps = await doubaoApps(app);
       const target = o.app ? apps.find((a) => a.appId === o.app) : apps[0];
       if (!target) return console.log(o.app ? `omem 没有应用 ${o.app} 的 App Secret` : "omem 还没有绑定带 App Secret 的飞书应用：omem setup → 渠道 → 飞书机器人");
       const before = await checkDoubaoApp(app.home, target);

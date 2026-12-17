@@ -39,7 +39,7 @@ export function setDoubaoVerifyDelaysForTests(ms: number[] | null) {
 
 /** The app Doubao is used with: the one holding a saved token (agents/doubao.ts doubaoAppFor). */
 async function senderApp(app: App): Promise<{ app: DoubaoApp } | { reason: string; app?: DoubaoApp }> {
-  const apps = await doubaoApps(app.home, app.config);
+  const apps = await doubaoApps(app);
   if (!apps.length) return { reason: "omem 还没有绑定带 App Secret 的飞书应用（omem setup → 飞书机器人），豆包没法授权" };
   const da = doubaoAppFor(app.home, { env: {} }, apps)!;
   if (!readDoubaoTokens(app.home)[da.appId]) return { app: da, reason: "豆包还没有授权：在运行 omem 的电脑上执行 omem doubao auth" };
