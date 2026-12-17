@@ -5,8 +5,8 @@ import { matchesContextCondition, type ConditionInput } from "../../modules/cont
 import { contextActive } from "../../modules/context-state.ts";
 import { runBeneficiary } from "../../identity/run-subjects.ts";
 import type { InjectionInput, Slot } from "../../modules/context-types.ts";
-import { listAgentSpecs, mountedSkills, skillIndexEntries, skillsOutsideScope } from "../prompt/specs.ts";
-import type { AgentsIndexEnvironmentInput } from "../prompt/injection.ts";
+import { listAgentSpecs, mountedSkills, readSkill, skillIndexEntries, skillsOutsideScope } from "../prompt/specs.ts";
+import type { AgentsIndexEnvironmentInput, AgentsSkillsEnvironmentInput } from "../prompt/injection.ts";
 import { extensions } from "../../modules/extension-points.ts";
 import type { passiveForTurn, skillsForTurn } from "../session/recall.ts";
 import type { LessonSet } from "./lessons.ts";
@@ -86,11 +86,23 @@ export type EnvironmentInputs = {
   skillSpaces: readonly { name: string; settings: Record<string, unknown> }[]; namedSkills?: string[]; skillsOutside?: ReadonlySet<string>; compact: boolean;
   userId: string; guest: boolean; boardAccess: boolean; shadow: boolean; replay: boolean;
   roleName: string; spec: AgentsIndexEnvironmentInput["spec"]; agentUse: string;
+  /** The run's role's or profile's own `skills` (its declaration; none for a guest, a replay arm's hidden ones left out). */
+  roleSkills: readonly string[];
 };
 
 /**
- * environment 槽的五段，按 prepareRun 原来的位置各自拼进环境说明。目录、个人技能和档案目录仍按原入口的条件才去读；
- * mountedNames 另给技能目录排除和逐条建议的已告知集合用。
+ * The skills a role or profile names in its own `skills`, in use (as the skill index would list them: active,
+ * usable, not switched off in their group), with their text: agents.skills, while the skills kind is off.
+ */
+function roleSkillTexts(app: App, names: readonly string[]): AgentsSkillsEnvironmentInput["named"] {
+  const inUse = new Set(skillIndexEntries(app, [], new Set()).entries.map(e => e.name));
+  return [...new Set(names)].filter(name => inUse.has(name)).map(name => readSkill(app, name))
+    .map(s => ({ name: s.name, description: s.description, body: s.body, files: s.files }));
+}
+
+/**
+ * environment 槽的六段，按 prepareRun 原来的位置各自拼进环境说明。目录、个人技能和档案目录仍按原入口的条件才去读；
+ * mountedNames 另给技能目录排除和逐条建议的已告知集合用。角色自带的技能（agents.skills）只在技能种类关着时才读。
  */
 export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs) {
   const { app, tools } = base;
@@ -102,6 +114,8 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
   // The person's own skills (personal-skills.ts), in runs for them only: not a guest's turn, a borrowed device, a shadow run or a replay arm.
   const personalSkills = !tools.has("read_skill") || guest || boardAccess || shadow || replay ? "" : extensions("personalSkillLines").map(lines => lines(app, input.userId)).filter(Boolean).join("\n");
   const agents = input.roleName === "assistant" && !input.spec && input.agentUse ? listAgentSpecs(app) : [];
+  // With the skills kind off the role keeps what it names itself, in full; with it on they are in the directory above.
+  const named = contextActive("skills") || !input.roleSkills.length ? [] : roleSkillTexts(app, input.roleSkills);
   return {
     mountedNames,
     lessons: injected<"environment", LessonsEntryInput & ConditionInput>("memory.lessons", { ...env, userId: input.userId, own: input.own, told: input.told, canRecall: input.canRecall }),
@@ -109,6 +123,7 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
     skills: injected<"environment", SkillsIndexEntryInput & ConditionInput>("skills.index", { ...env, ...index, namedSkills, compact: input.compact }),
     ownSkills: injected<"environment", SkillsPersonalEntryInput & ConditionInput>("skills.personal", { ...env, personalSkills, guest, boardAccess, shadow, replay }),
     agents: injected<"environment", AgentsIndexEnvironmentInput & ConditionInput>("agents.index", { ...env, roleName: input.roleName, spec: input.spec, agentUse: input.agentUse, agents }),
+    roleSkills: injected<"environment", AgentsSkillsEnvironmentInput & ConditionInput>("agents.skills", { ...env, named }),
   };
 }
 

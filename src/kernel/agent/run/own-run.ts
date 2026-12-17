@@ -7,6 +7,7 @@ import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { listAgentSpecs } from "../prompt/specs.ts";
 import { personalSkillsDir } from "../../../context/skills/personal-skills.ts";
+import { moduleEnabled } from "../../modules/switch.ts";
 import { OWNER } from "../../../core/users.ts";
 import { listRoleStates } from "../prompt/builtin-roles.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
@@ -129,7 +130,8 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   for (const file of existing) {
     if (!statSync(file).isFile()) throw new Error("沙箱状态文件需要普通文件：" + file);
   }
-  const machineSkills = (context.userId ?? runUser(app, runId ?? null)) === OWNER && !context.restricted
+  // The skill folders for the backend's own skill loading: not while the skills module is off (its catalog is closed).
+  const machineSkills = moduleEnabled("skills") && (context.userId ?? runUser(app, runId ?? null)) === OWNER && !context.restricted
     ? [join(data, "library", "_skills"), join(data, "agent-skills", "hubs")] : [];
   if (machineSkills.length) {
     const ownSkills = personalSkillsDir(app, OWNER);

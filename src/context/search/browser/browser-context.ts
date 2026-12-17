@@ -6,6 +6,7 @@ import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import { can, isOwner, spacesWith } from "../../../kernel/identity/permissions.ts";
 import { visibleHits } from "../../../kernel/identity/visibility.ts";
 import { skillsOutsideScope } from "../../../kernel/agent/prompt/specs.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { browserContentQuery, normalizeBrowserUrl } from "./browser-url.ts";
 import { readProcess } from "../read-process.ts";
 import { presentHits } from "../present.ts";
@@ -28,10 +29,12 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
   };
   // Reuse the worker warmed by the address lookup within the original budget for related results.
   const relatedDeadline = performance.now() + BROWSER_SEARCH_TIMEOUT_MS;
+  // The recorded skills of the page's site: none while the skills module is off.
+  const skills = moduleEnabled("skills");
   const result = await readProcess(app).request<BrowserContextResult>({ op: "browser-context", url: input.url,
     scope: { sources: scope("sources.view"), pages: scope("wiki.view"), manages: spacesWith(app, userId, "space.manage"), userId },
-    libraryDir: app.libraryDir, skills: !!can(app, userId, "agents.view"),
-    outsideSkills: [...skillsOutsideScope(app, undefined, accessibleSpaces(app, userId))],
+    libraryDir: app.libraryDir, skills: skills && !!can(app, userId, "agents.view"),
+    outsideSkills: skills ? [...skillsOutsideScope(app, undefined, accessibleSpaces(app, userId))] : [],
   });
   const query = browserContentQuery(input.title, input.heading);
   const budget = relatedDeadline - performance.now();

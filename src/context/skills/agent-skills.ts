@@ -6,6 +6,7 @@ import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { commitLibrary } from "../../core/git.ts";
 import { HttpError } from "../../core/util.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { hostAccount, requireHostAccount } from "../../kernel/identity/space-jobs.ts";
 import { accountCatalog, acpCatalog } from "../../kernel/agent/backends/catalog.ts";
 import { GROUP_ID, groupTitle, loadSkillGroups, saveSkillGroups, skillEnabled, type SkillGroups } from "./skill-groups.ts";
@@ -415,10 +416,10 @@ function accountHomeDirs(app: App) {
 
 /**
  * omem's entries in these account folders now (a folder was just made; agents/accounts.ts), while the
- * owner has the takeover on. The hubs beside the data are left as they are.
+ * owner has the takeover on and the skills module is on. The hubs beside the data are left as they are.
  */
 export function writeAccountEntries(app: App, homes: string[]) {
-  if (!app.config.agentSkills.takeOver) return [];
+  if (!moduleEnabled("skills") || !app.config.agentSkills.takeOver) return [];
   const wanted = wantedEntries(app);
   return homes.flatMap((home) => writeEntriesTo(accountSkillDirs(app, home), wanted));
 }
@@ -446,9 +447,9 @@ function writeEntriesTo(dirs: SkillDir[], wanted: Map<string, Record<string, str
   return out;
 }
 
-/** After the owner or the assistant changes groups: the folders follow while the takeover is on. */
+/** After the owner or the assistant changes groups: the folders follow while the takeover is on (and the skills module). */
 export function refreshAgentEntries(app: App) {
-  if (!app.config.agentSkills.takeOver) return;
+  if (!moduleEnabled("skills") || !app.config.agentSkills.takeOver) return;
   try {
     writeAgentEntries(app);
   } catch (e) {
