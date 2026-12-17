@@ -11,6 +11,7 @@ import { hang } from "../parent.ts";
 import { addPerson, focusMatches, focusText, isSharedSpace, linePeople, mayFollow, personOn, removePerson, sharedLine, sharedRootOf, type LinePerson } from "./people.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../store.ts";
 import { descendantIds } from "../tree.ts";
+import { canonicalSourceId } from "../../sources/links/cite-anchors.ts";
 import { entryCite, entryCiteClosed, entryCiteOpen, entryIn } from "../../sources/shared/cites.ts";
 import { theirItems } from "./read-for.ts";
 
@@ -75,7 +76,12 @@ const citableIn = (app: App, id: string, spaceId: string) => copyIn(app, id, spa
 
 /** Why a cited share entry cannot be read in the space: revoked, its original deleted, kept to some readers, or shared elsewhere. */
 function entryWhy(app: App, userId: string, id: string, spaceId: string, label = "引用的材料"): string | null {
-  const e = entryCite(app, id);
+  let e = entryCite(app, id);
+  if (!e) {
+    const entry = one<{ id: string }>(app.db, `select id from source_entries where source_id = ? and space_id = ?
+      order by (revoked_at is null) desc, created_at desc, id desc limit 1`, canonicalSourceId(app, id), spaceId);
+    if (entry) e = entryCite(app, entry.id);
+  }
   if (!e) return null;
   if (!can(app, userId, "sources.view", e.entry.spaceId)) return `${label} ${id} 他不能经分享条目读取`;
   const closed = entryCiteClosed(e);

@@ -97,6 +97,74 @@ it.each(["revoked", "gone"] as const)("条目失效 %s：材料添加与共享�
   expect(await materialSpaces(app, it.id, "writer")).toEqual([]);
 });
 
+it.each([
+  ["material", "revoked"], ["material", "gone"],
+  ["citation", "revoked"], ["citation", "gone"],
+] as const)("先挂原件 %s 再分享：%s 后挂线提示具体失效原因", async (kind, state) => {
+  const { app, original, share, line, item } = setup();
+  const it = item();
+  if (kind === "material") await addMaterials(app, it.id, [{ kind: "source", ref: original.id }], "writer");
+  else upsertItem(app, it.id, { sourceRefs: [`src:${original.id}#L1`] }, "user");
+  const entry = share();
+  if (state === "revoked") revokeEntry(app, "writer", entry.id, "收回");
+  else deleteSource(app, original.id);
+  setParent(app, it.id, line.id);
+  expect(getItem(app, it.id)).toMatchObject({ spaceId: personalSpaceId("writer"), parentId: null });
+  const events = itemEvents(app, it.id).map(e => e.text).join("\n");
+  expect(events).toContain(state === "revoked" ? "分享条目已撤销" : "原材料已删除");
+  expect(events).not.toContain("只在他自己的空间里");
+});
+
+it.each(["revoked", "gone"] as const)("旧原件材料 %s 后，读不到目标空间的人仍看不到失效状态", async state => {
+  const { app, original, share, line, item } = setup();
+  const it = item("blocked");
+  await addMaterials(app, it.id, [{ kind: "source", ref: original.id }], "owner");
+  const entry = share(), at = new Date().toISOString();
+  run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", "blocked", "sources.view", "space", "proj", "deny", at, "owner", at);
+  if (state === "revoked") revokeEntry(app, "writer", entry.id, "收回");
+  else deleteSource(app, original.id);
+  setParent(app, it.id, line.id);
+  expect(getItem(app, it.id)).toMatchObject({ spaceId: personalSpaceId("blocked"), parentId: null });
+  const events = itemEvents(app, it.id).map(e => e.text).join("\n");
+  expect(events).toContain("他不能经分享条目读取");
+  expect(events).not.toMatch(/分享条目已撤销|原材料已删除/);
+});
+
+it("旧原件材料的失效原因只取目标空间的条目，活动条目优先于历史撤销", async () => {
+  const { app, original, share, line, item } = setup();
+  const it = item();
+  await addMaterials(app, it.id, [{ kind: "source", ref: original.id }], "writer");
+  const other = share("other");
+  revokeEntry(app, "writer", other.id, "收回");
+  setParent(app, it.id, line.id);
+  expect(itemEvents(app, it.id).map(e => e.text).join("\n")).not.toContain("分享条目已撤销");
+  const next = item();
+  await addMaterials(app, next.id, [{ kind: "source", ref: original.id }], "writer");
+  const first = share();
+  revokeEntry(app, "writer", first.id, "收回");
+  share();
+  setVisibility(app, original.id, "restricted");
+  setParent(app, next.id, line.id);
+  expect(getItem(app, next.id).parentId).toBeNull();
+  const events = itemEvents(app, next.id).map(e => e.text).join("\n");
+  expect(events).toContain("只对部分人开放");
+  expect(events).not.toContain("分享条目已撤销");
+});
+
+it("旧原件材料合并后按原件别名找到目标空间已撤销的条目", async () => {
+  const { app, own, original, line, item } = setup();
+  const it = item();
+  await addMaterials(app, it.id, [{ kind: "source", ref: original.id }], "writer");
+  const kept = upsertSource(app, { spaceId: own, kind: "doc", uri: "notes/合并方案.md", title: "合并后的方案", text: "先退款\n再补发" });
+  run(app.db, "insert into source_aliases(alias_id,source_id,reason,created_at) values(?,?,?,?)", original.id, kept.id, "同一份材料", new Date().toISOString());
+  deleteSource(app, original.id);
+  const entry = insertEntry(app, { spaceId: "proj", sourceId: kept.id, proposalId: null, createdBy: "writer" });
+  revokeEntry(app, "writer", entry.id, "收回");
+  setParent(app, it.id, line.id);
+  expect(getItem(app, it.id).parentId).toBeNull();
+  expect(itemEvents(app, it.id).map(e => e.text).join("\n")).toContain("分享条目已撤销");
+});
+
 it("读不到条目的人仍不能加材料或挂线，撤销状态也不泄露给他", async () => {
   const { app, share, line, item } = setup();
   const entry = share(), it = item("blocked");
