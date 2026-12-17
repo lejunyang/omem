@@ -180,6 +180,10 @@ const checks: PluginSlotBlock<Checks> = {
 - `outcomes`：旧的快捷写法，几条 JSON 字段匹配；没有 `outcome` 或它返回 `null` 时才看。
 - `replay`：可选，告诉评测怎么比对命令录像、什么时候可以重查。
 
+在凭据上可选填 `memberGoProxy`，同一台服务只能有一个。用 `origin` 指定固定的 HTTPS 源（不带路径），用 `noProxy` 和 `noSumDB` 指定 Go 的直连和免查公共校验库规则。宿主把 `noProxy` 同时设给 `GOPRIVATE` 和 `GONOPROXY`。
+
+`authorization(ctx)` 使用成员自己的只读凭据上下文，返回给该源的完整 Authorization 请求头值。没有有效登录时抛错。宿主只向通过检查的模块请求添加这个头，不把它放进 Agent 环境。
+
 `login(ctx, show)` 的每一步调 `show(step)`（类型 `CredentialStep / CredentialPrompt / CredentialShow`）：
 - **链接和验证码**：`{ url, code? }`，和以前一样。
 - **要复制的内容**：`text`，比如一段公钥；不能放秘密。

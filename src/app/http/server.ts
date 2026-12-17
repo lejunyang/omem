@@ -104,7 +104,7 @@ export const registeredRoutes = new Set<string>();
 
 /** Agents' calls to omem's tools being answered now: a restart lets them finish first (drainToolCalls). */
 let toolCallsInFlight = 0;
-const TOOL_CALL = /^\/(?:mcp|api\/(?:tools|command-gate|operation-gate))(?:\/|\?|$)/;
+const TOOL_CALL = /^\/(?:mcp|api\/(?:tools|go-modules|command-gate|operation-gate))(?:\/|\?|$)/;
 /**
  * Wait (at most `ms`) for the tool calls omem is answering to finish. On a restart the agents that live
  * on (agents/hosted.ts) already hold their new calls; this lets the ones in progress come back to them.
@@ -189,7 +189,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // So does the code change notification (its hook token, sources/code-index-http.ts).
     if (req.routeOptions.url === "/api/credentials/outcome" || req.routeOptions.url === "/api/remote/agent-browser") return; // Authenticated by gateCaller.
     // The API-key relay checks its own per-backend token (core/ai-relay.ts).
-    if (!req.url.startsWith("/api/") || /^\/api\/(tools|command-gate|operation-gate|code-index\/notify|hooks|ai\/relay)(\/|\?|$)/.test(req.url)) return;
+    if (!req.url.startsWith("/api/") || /^\/api\/(tools|go-modules|command-gate|operation-gate|code-index\/notify|hooks|ai\/relay)(\/|\?|$)/.test(req.url)) return;
     // A credential omem did not issue: an authenticator plugin checks it first (src/kernel/identity/login/authenticators.ts).
     await checkBearer(app, bearerToken(req));
     // The one read without a token: a share link (core/shares.ts) carries its own, and the route

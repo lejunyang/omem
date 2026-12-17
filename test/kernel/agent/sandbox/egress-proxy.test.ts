@@ -13,7 +13,7 @@ import { addRunEvent, createRun } from "../../../../src/kernel/agent/run/runs.ts
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { inspection } from "../../../../src/kernel/agent/egress/egress-ca.ts";
 import { browserRefusalText, egressPolicy, egressVerdict, PRIVATE_RULE, refusedBrowserUrl } from "../../../../src/kernel/agent/egress/egress-policy.ts";
-import { privateAddress, startProxy, type HostUsage, type Refusal } from "../../../../src/kernel/agent/egress/egress-proxy.ts";
+import { goModulePath, privateAddress, startProxy, type HostUsage, type Refusal } from "../../../../src/kernel/agent/egress/egress-proxy.ts";
 import { navigationUrl } from "../../../../src/kernel/agent/commands/desktop-executor.ts";
 import { auditLog } from "../../../../src/kernel/identity/permissions.ts";
 import { createUser, updateUser } from "../../../../src/core/users.ts";
@@ -180,6 +180,20 @@ it("出网状态按运行列出标题", () => {
   app.db.prepare("insert into egress_runs values(?,17,?)").run(r.id, r.createdAt);
   const status = egressStatus(app);
   for (const rows of [status.runs, status.denied]) expect(rows[0]).toMatchObject({ runId: r.id, title: r.title });
+});
+
+it("隔离网络只为当前运行的 Go 下载票据转发 GET", async () => {
+  const port = await listen(http.createServer((_req, res) => res.end("module")));
+  const origin = "http://127.0.0.1:" + port;
+  const path = socketPath();
+  const proxy = await startProxy(path, { callback: { origin, token: "this-run" },
+    needsBody: () => false, check: async () => ({ allowed: false }) });
+  cleanup.push(() => proxy.close());
+  const mod = "example.test/pkg/@v/list";
+  const url = origin + goModulePath("this-run") + mod;
+  expect((await request(path, url)).text).toBe("module");
+  expect((await request(path, url, "POST")).code).toBe(403);
+  expect((await request(path, origin + goModulePath("another-run") + mod)).code).toBe(403);
 });
 
 it("凭据命令的宿主回调经过出网代理仍能收到预检开始的通知", async () => {

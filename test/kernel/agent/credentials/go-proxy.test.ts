@@ -1,0 +1,154 @@
+import { EventEmitter, once } from "node:events";
+import { existsSync, rmSync } from "node:fs";
+import https from "node:https";
+import { join } from "node:path";
+import { PassThrough, Readable } from "node:stream";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { testApp } from "../../../helpers.ts";
+import { startServer } from "../../../../src/app/http/server.ts";
+import { run } from "../../../../src/core/db.ts";
+import { agentProfileSchema } from "../../../../src/core/config.ts";
+import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { localAccount, ensureAccountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { executorCwd } from "../../../../src/kernel/agent/commands/command-executor.ts";
+import { registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
+import { beginCommandTurn, revokeToolToken, toolContextForToken, trackCommandTurns } from "../../../../src/kernel/tools/tokens.ts";
+
+vi.mock("node:dns/promises", async importOriginal => ({
+  ...await importOriginal<typeof import("node:dns/promises")>(),
+  lookup: async () => ({ address: "192.0.2.1", family: 4 }),
+}));
+
+let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServer>>, drop: () => void;
+const tokens: string[] = [];
+const upstream = vi.fn();
+const authorize = vi.fn(async ({ userId }: { userId: string }) => "Bearer fixture-" + userId);
+function prepare(userId: string, guestTurn = false) {
+  const runId = createRun(app, { kind: "ask", title: "下载", userId, input: {} }).id;
+  const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
+  const sandbox = localAccount(app, userId, profile.id);
+  const member = { ...profile, ownAccount: sandbox };
+  const prep = prepareRun(app, { actor: { role: "assistant" }, userId, guestTurn, spaceId: personalSpaceId(userId),
+    cwd: "/tmp", runId, profile: member });
+  tokens.push(prep.token);
+  return { ...prep, sandbox, env: prep.mcp.env!, url: prep.mcp.env!.GOPROXY?.split(",")[0] };
+}
+beforeEach(async () => {
+  app = testApp();
+  app.config.token = "server-login";
+  app.config.security.egress.default = "allow";
+  server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
+  drop = registerCredential("demo", { id: "modules", name: "示例", provides: {}, login: async () => ({ user: "fixture" }),
+    memberGoProxy: { origin: "https://proxy.example.test", noProxy: "direct.example.test", noSumDB: "*.example.test", authorization: authorize } });
+  for (const id of ["first", "second"]) {
+    createUser(app, { id, name: id });
+    ensureAccountHome(app, id);
+    run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in','{}')", id, "demo:modules");
+  }
+  authorize.mockClear();
+  upstream.mockReset().mockReturnValue(200);
+  vi.spyOn(https, "get").mockImplementation(((url: URL, opts: https.RequestOptions) => {
+    const request = new EventEmitter();
+    const statusCode = upstream(url.href, opts.headers);
+    const data = url.pathname.endsWith(".info") ? '{"Version":"v1.0.0","Time":"2025-01-01T00:00:00Z"}' : "module code.example.test/sample\n";
+    queueMicrotask(() => request.emit("response", Object.assign(Readable.from([Buffer.from(data)]), { statusCode })));
+    return request;
+  }) as unknown as typeof https.get);
+});
+afterEach(async () => {
+  for (const t of tokens.splice(0)) revokeToolToken(t);
+  drop();
+  vi.restoreAllMocks();
+  await server.close();
+  app.db.close();
+  rmSync(app.home, { recursive: true, force: true });
+});
+const mod = "code.example.test/sample/@v/v1.0.0.mod";
+it("按发起人下载，访客没有入口，撤销运行或注销登录后旧地址失效", async () => {
+  const a = prepare("first"), b = prepare("second");
+  expect(prepare("first", true).url).toBeUndefined();
+  expect(a.env.GOPROXY).not.toContain(a.token);
+  expect(a.env.GONOPROXY).toBe("direct.example.test");
+  expect(a.env.GOSUMDB).toBe("sum.golang.org");
+  expect(a.env.GOAUTH).toBe("netrc");
+  for (const [turn, id] of [[a, "first"], [b, "second"]] as const) {
+    const res = await fetch(turn.url + mod, { headers: { authorization: "Bearer unrelated" } });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("module code.example.test/sample");
+    expect(upstream).toHaveBeenLastCalledWith("https://proxy.example.test/" + mod, { authorization: "Bearer fixture-" + id });
+  }
+  revokeToolToken(a.token);
+  expect((await fetch(a.url + mod)).status).toBe(403);
+  run(app.db, "update credential_holds set state='expired' where user_id='second'");
+  expect((await fetch(b.url + mod)).status).toBe(401);
+  expect(upstream).toHaveBeenCalledTimes(2);
+  expect((await fetch(b.url + "sumdb/sum.golang.org/supported")).status).toBe(401);
+});
+it("只收本轮模块请求，拒绝转发和路径穿越，不把上游错误或登录内容交给 Agent", async () => {
+  const a = prepare("first");
+  trackCommandTurns(a.token);
+  expect((await fetch(a.url + mod)).status).toBe(403);
+  const end = beginCommandTurn(a.token);
+  for (const path of ["arbitrary", "https://other.test/" + mod, "a%2f../" + mod, mod + "?x=1", "sumdb/test/admin"])
+    expect((await fetch(a.url + path)).ok, path).toBe(false);
+  expect((await fetch(a.url + mod, { headers: { "x-forwarded-for": "192.0.2.3" } })).status).toBe(403);
+  expect(authorize).not.toHaveBeenCalled();
+  for (const [status, expected] of [[401, 401], [403, 403], [404, 404], [410, 410], [302, 502]]) {
+    upstream.mockReturnValueOnce(status);
+    const res = await fetch(a.url + mod);
+    expect(res.status).toBe(expected);
+    expect(await res.text()).toBe("");
+  }
+  authorize.mockRejectedValueOnce(new Error("private-value"));
+  const res = await fetch(a.url + mod);
+  expect(res.status).toBe(401);
+  expect(await res.text()).not.toContain("private-value");
+  end!();
+  expect((await fetch(a.url + mod)).status).toBe(403);
+});
+
+it("拒绝出网时不取凭据，插件在取凭据时被停用则不发请求", async () => {
+  const a = prepare("first");
+  app.config.security.operationRules = [{ id: "deny", enabled: true, revision: 1, action: "deny", match: { kind: "http", host: "proxy.example.test" } }];
+  expect((await fetch(a.url + mod)).status).toBe(403);
+  expect(authorize).not.toHaveBeenCalled();
+  app.config.security.operationRules = [];
+  authorize.mockImplementationOnce(async () => { drop(); return "Bearer fixture"; });
+  expect((await fetch(a.url + mod)).ok).toBe(false);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it("撤销令牌会中断正在传输的压缩包", async () => {
+  const a = prepare("first");
+  const stream = Object.assign(new PassThrough(), { statusCode: 200 });
+  vi.mocked(https.get).mockImplementationOnce(((_url: URL, opts: https.RequestOptions) => {
+    const request = new EventEmitter();
+    opts.signal!.addEventListener("abort", () => request.emit("error", new Error("cancelled")), { once: true });
+    queueMicrotask(() => { request.emit("response", stream); stream.write("zip"); });
+    return request;
+  }) as unknown as typeof https.get);
+  const res = await fetch(a.url + mod.replace(".mod", ".zip"));
+  expect(res.status).toBe(200);
+  revokeToolToken(a.token);
+  expect(stream.destroyed).toBe(true);
+  await expect(res.arrayBuffer()).rejects.toThrow();
+});
+
+it.skipIf(!sandboxSupport().ok)("成员沙箱的 Go 缓存可写且 Git 执行器看得到，另一成员看不到", async () => {
+  const a = prepare("first"), b = prepare("second");
+  const scope = toolContextForToken(app, a.token)!.commandSandbox!;
+  const script = 'mkdir -p "$GOMODCACHE/cache/vcs/repo" "$GOCACHE"; if command -v go >/dev/null; then go list -m code.example.test/sample@v1.0.0; echo ran-go; fi';
+  const child = launch("/bin/sh", ["-ec", script], { cwd: "/tmp", env: a.env, workspace: a.workspace, sandbox: a.sandbox });
+  let err = "", out = "";
+  child.stdout.on("data", data => out += data);
+  child.stderr.on("data", data => err += data);
+  expect((await once(child, "close"))[0], err).toBe(0);
+  if (out.includes("ran-go")) expect(upstream).toHaveBeenCalledWith("https://proxy.example.test/code.example.test/sample/@v/v1.0.0.info", expect.anything());
+  const cwd = a.env.GOMODCACHE + "/cache/vcs/repo";
+  expect(executorCwd(scope, cwd)).toEqual({ cwd, shared: true });
+  expect(existsSync(join(b.workspace!.privateTmp!, "go-mod/cache/vcs/repo"))).toBe(false);
+});

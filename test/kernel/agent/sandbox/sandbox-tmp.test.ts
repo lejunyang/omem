@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { ensureAccountHome, localAccount } from "../../../../src/kernel/agent/accounts/accounts.ts";
@@ -90,6 +90,18 @@ it.skipIf(process.platform !== "linux")("按最近使用清理过期和超量目
   await pruneSandboxTmp(app.home, 0);
   expect(existsSync(second.path)).toBe(false);
   expect(existsSync(recent)).toBe(false);
+});
+
+it.skipIf(process.platform !== "linux")("回收含只读模块和可写下载缓存的临时目录", async () => {
+  const files = retained(job("heartbeat"));
+  for (let i = 0; i < 24; i++) {
+    const dir = join(files, "go-mod", i % 2 ? "cache" : "example.test", String(i));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "go.mod"), "module example.test/sample");
+    if (!(i % 2)) chmodSync(dir, 0o555);
+  }
+  await pruneSandboxTmp(app.home, 0);
+  expect(readdirSync(dirname(dirname(files)))).toEqual([]);
 });
 
 it.skipIf(!sandboxSupport().ok)("本人和成员自有账号在真实沙箱里按会话续用，执行器用同一个 /tmp", async () => {

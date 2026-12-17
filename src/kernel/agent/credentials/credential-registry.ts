@@ -147,6 +147,14 @@ export function registerCredential(plugin: string, def: CredentialDef, settings 
   if (!ID.test(def.id) || !def.name?.trim() || typeof def.login !== "function") throw new Error("凭据需要有效的 id、name 和 login");
   for (const name of ["ownerLogin", "refresh", "check", "logout", "provide", "precheck"] as const)
     if (def[name] !== undefined && typeof def[name] !== "function") throw new Error(`凭据 ${name} 需要回调函数`);
+  if (def.memberGoProxy) {
+    const proxy = def.memberGoProxy;
+    const url = new URL(proxy.origin);
+    if (url.protocol !== "https:" || url.origin !== proxy.origin || typeof proxy.authorization !== "function" ||
+        ![proxy.noProxy, proxy.noSumDB].every(s => typeof s === "string" && /^[a-zA-Z0-9*._,/-]{1,1024}$/.test(s)))
+      throw new Error("Go 模块代理需要固定的 HTTPS 源、认证回调和域名规则");
+    if (credentialMethods().some(m => m.memberGoProxy)) throw new Error("已有凭据提供成员的 Go 模块代理");
+  }
   const provides = providesSchema.parse(def.provides);
   for (const [i, c] of provides.commands.entries()) {
     for (const p of [...c.state, ...c.stateFiles]) stateRel(p);

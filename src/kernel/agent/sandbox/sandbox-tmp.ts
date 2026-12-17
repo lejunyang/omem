@@ -84,7 +84,10 @@ async function unlockDirectories(dir: string) {
     const pinned = "/proc/self/fd/" + handle.fd;
     await chmod(pinned, 0o700);
     for (const entry of await readdir(pinned, { withFileTypes: true })) {
-      if (entry.isDirectory()) await unlockDirectories(join(pinned, entry.name));
+      if (!entry.isDirectory()) continue;
+      // Recursive rm may still finish a writable sibling after reporting a read-only module.
+      try { await unlockDirectories(join(pinned, entry.name)); }
+      catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
     }
   } finally { await handle.close(); }
 }
