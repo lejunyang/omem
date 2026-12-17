@@ -21,6 +21,7 @@
 | P14a-1 | 检索内部接条目：内部选项 `entries`（默认关，没有入口打开），打开时条目映射在检索里按调用人现算，全文、向量、读进程放行原件的片段，命中投射成条目；联邦检索不走 | `src/context/search/{entry-hits,text-scope}.ts`、`src/context/sources/shared/search.ts` |
 | P14a-2 | 网页、Agent、聊天三个检索入口打开条目（入口写死，请求不能指定），`read_source` 认条目 id、只经条目读；聊天 `/search` 补上材料自己的可见性过滤；CLI、联邦、召回、回放等其余调用方不接条目 | `src/app/{http,tools}/search.ts`、`src/loops/chat/commands/knowledge.ts`、`src/context/sources/tools/resolve.ts` |
 | P14b-2 | 页面、记忆、事项和共享线的引用认条目 id：写的人要能经条目读到，条目被收回和原件被删分开提示 | `src/context/sources/shared/cites.ts`、`src/context/wiki/checks.ts` |
+| P5b | 档案改动提议（提示词、设置）和到期提醒发给新能力“决定档案改动提议”的持有者：能写进自定义角色，`agents.manage` 隐含它；持有人只看这一条的差异，档案其他正文不放宽；技能整篇的改动仍归 `agents.manage` | `src/context/profiles/proposals/deciders.ts`、`list.ts`、`provider.ts`、`apply.ts`、`src/loops/improve/proposals/expiry.ts` |
 
 - **现在有六种提议的适配**：技能分享、档案改动、Mock 改动、设计规范、事项更新、沉淀提名。前四种里 Mock 和设计规范已经登记；其余四种只导出，等组装那一件（P3b）统一接上。
 - **和设计不同的地方**：
@@ -30,7 +31,7 @@
 - **P13b 留给本人看的一点**：全库从空间 A 换成 B 后，成员在 A 的读者身份不自动收回（它们是普通的空间成员，空间管理者可以去掉）。
 - **没接好的**：网页搜索结果按材料 id 链接，点条目命中打不开（P15）；`read_source` 带 `as_cited` 读条目引用时仍按原件空间判断（跟引用锚点一起改）。
 - **P15 网页（已合）**：进化页的“提议”页签（待决定、我提出的、已处理，按种类筛）、统一详情抽屉、旧地址桥接和工作页去重。“提到全库”按钮和成员看档案提议详情等 P13c、P5b。列表接口还不带可做的操作，从提问查不到对应的提议，记忆也连不回晋升它的提议。
-- **还没做**：P13c 四种接全库、P5b 档案提议通知的路由（等本人定）；P16 端到端验收。
+- **还没做**：P13c 四种接全库；P16 端到端验收。
 
 ## 2. 第 5 期：渠道
 
