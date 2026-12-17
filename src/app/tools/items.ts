@@ -17,6 +17,7 @@ import { ownTurn, turnLine, notOwnersBusiness } from "../../kernel/tools/turn.ts
 import type { App } from "../../core/app.ts";
 import { citeText } from "../../context/sources/links/cite-anchors.ts";
 import { can } from "../../kernel/identity/permissions.ts";
+import { closedClassOf, requireOpenClass } from "../../kernel/modules/context-classes.ts";
 
 /**
  * upsert_item for_user: a group several people here are in, or a document several of them can read, is
@@ -106,8 +107,11 @@ export function registerItemUpdateTool() {
       }
       const onItsOwn = !ownTurn(ctx);
       const noteOnly = a.note?.trim() && Object.keys(a).every(k => ["note", "change_type", "source_refs", "space"].includes(k));
-      const line = !a.id && !onItsOwn && a.parent === undefined && a.kind !== "line"
+      const turn = !a.id && !onItsOwn && a.parent === undefined && a.kind !== "line"
         ? turnLine(ctx, noteOnly ? "items.operate" : "items.edit") : undefined;
+      // Lines off (src/kernel/modules/context-classes.ts): the turn's line takes no new item, and a note for it is refused.
+      if (turn && noteOnly) requireOpenClass("items", { kind: "line" }, "把进展记到当轮的工作线上");
+      const line = turn && !closedClassOf("items", { kind: "line" }) ? turn : undefined;
       const id = a.id ?? (noteOnly ? line?.id : undefined);
       if (a.change_type && (onItsOwn || !id || !a.note?.trim())) throw new HttpError(400, "记关键变化需要本人对话、事项和 note");
       const operation = id && Object.keys(a).every(key => ["id", "status", "note", "change_type", "space"].includes(key));
@@ -142,6 +146,10 @@ export function registerItemUpdateTool() {
       const implicit = !existing && line &&
         (!line.parent_id || ancestorIds(ctx.app, line.id).length + 2 <= MAX_DEPTH) ? line : undefined;
       const parent = a.parent === undefined ? implicit?.id : a.parent;
+      // A subclass that is off is not written through this shared tool: no line made, changed, hung under or taken out of.
+      const kindOf = (itemId: string | null | undefined) => itemId ? one<{ kind: string }>(ctx.app.db, "select kind from items where id = ?", itemId)?.kind : undefined;
+      const moved = parent !== undefined && (parent ?? null) !== (existing?.parentId ?? null) ? [existing?.parentId, parent] : [];
+      for (const kind of [a.kind, existing?.kind, ...moved.map(kindOf)]) if (kind) requireOpenClass("items", { kind }, "经 upsert_item 写这条工作线");
       for (const p of writableParents(ctx.app, userId, existing?.parentId ?? null, parent)) {
         inScope(ctx, p.spaceId, "上层事项", "items.edit");
         if (p.userId !== ctx.userId) throw new HttpError(403, "只能挂到本人自己的事项下");

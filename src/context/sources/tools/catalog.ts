@@ -17,6 +17,7 @@ import { inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
 import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { checkProfile } from "../../../kernel/tools/turn.ts";
+import { closedClassOf, closedClassRules } from "../../../kernel/modules/context-classes.ts";
 
 export function registerSourceOutlineTool() {
   def({
@@ -38,8 +39,17 @@ export function registerSourceOutlineTool() {
 
 const levelText = Object.entries(LEVEL_LABELS).map(([k, v]) => `${k}（${v}）`).join("、");
 
-/** A catalog listing for agents: one line per node, children indented. */
-export function catalogListing(ctx: ToolContext, spaceId: string, under: string, depth: number, f: TreeFilter, limit: number) {
+/**
+ * A catalog listing for agents: one line per node, children indented. Sources of a subclass that is off
+ * (src/kernel/modules/context-classes.ts) are left out like hidden ones, and folders holding only them with them.
+ */
+export function catalogListing(ctx: ToolContext, spaceId: string, under: string, depth: number, given: TreeFilter, limit: number) {
+  let f = given;
+  if (closedClassRules("sources").length) {
+    const hidden = new Set(given.hiddenSources);
+    for (const r of catalog(ctx.app, spaceId).rows.values()) if (closedClassOf("sources", r)) hidden.add(r.id);
+    f = { ...given, hiddenSources: hidden };
+  }
   const out: string[] = [];
   let total = 0;
   const walk = (key: string, level: number) => {
@@ -95,7 +105,8 @@ export function registerAttentionTools() {
       }
       const filter = { ids: a.ids, chat_id: a.chat_id, title_contains: a.title_contains, wiki_path_contains: a.wiki_path_contains, space: a.space ? space(ctx, a.space) : undefined };
       if (!a.ids?.length && !a.chat_id && !a.title_contains && !a.wiki_path_contains) throw new HttpError(400, "给出 under、ids、chat_id、title_contains 或 wiki_path_contains 之一");
-      const rows = selectSources(ctx.app, filter, ctx.writable ?? ctx.spaces ?? null);
+      // Not the sources of a subclass that is off (src/kernel/modules/context-classes.ts).
+      const rows = selectSources(ctx.app, filter, ctx.writable ?? ctx.spaces ?? null).filter((r) => !closedClassOf("sources", r));
       if (!rows.length) return "没有符合条件的材料（或不在本次能改的空间里）。";
       const r = setAttention(ctx.app, rows.map((x) => x.id), a.level, by, { reason: a.reason, runId: ctx.runId });
       if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "status", { text: `${LEVEL_LABELS[a.level]}：${rows.length} 份（${a.reason}）` });

@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-18
 ---
 
+## 2026-12-18　关掉的种类不进检索候选、共用工具也不读写（重构 B0）
+
+- 从 `src/kernel/modules/context-classes.ts`（子类端口）和 `src/context/search/context-off.ts`（检索）读起。
+- 检索：关着的种类和子类在取候选前就排掉，原来可能占满前 K 再被丢掉，或者根本没丢。
+- 共用工具：读、写、挪关着的子类返回 409，说清是哪个模块关着；后台归位和提供方自己的写入不拦。
+- 全开时不加任何条件，nDCG@10 前后都是 69.01，逐条一致。
+- 关着仍能读写的地方（Wiki 工具读工作近况页、事项接口读线、材料的 HTTP 接口等）列给 R2。
+
 ## 2026-12-18　飞书适配内部改经模块配置入口（重构 L1c-1、L1c-2）
 
 - 认证、机器人、渠道实例、文档、知识库、身份、邀请、会议和个人采集这 31 个文件不再直接读 `app.config.lark`，改用 `src/adapters/channels/lark/module/config.ts` 的 `larkConfig(app)`。行为不变。
