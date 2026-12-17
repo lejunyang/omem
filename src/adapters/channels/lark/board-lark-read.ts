@@ -40,7 +40,7 @@ export function requireBoardLarkMessages(ctx: ToolContext, ids: string[]) {
 
 function requireBoardLarkChat(ctx: ToolContext, id: string) {
   if (!/^oc_[\w-]+$/.test(id)) throw unbounded();
-  const bound = chatBinding(ctx.app, id);
+  const bound = chatBinding(ctx.app, "lark", id);
   const allowed = spaces(ctx);
   // Listing live history is chat-wide. A month archived into another space makes it ambiguous.
   const uri = `lark:${id}`;

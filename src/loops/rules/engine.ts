@@ -64,7 +64,7 @@ export function meetingFromOk(r: Pick<Rule, "trigger">, e: RuleEvent) {
  * rule with links, only those documents; an object rule, the kind and new states it names.
  */
 function inScope(app: App, r: Rule, e: RuleEvent) {
-  if (r.spaceId && e.chat && r.spaceId !== hostCaptureSpace(app, e.chat.id)) return false;
+  if (r.spaceId && e.chat && r.spaceId !== hostCaptureSpace(app, "lark", e.chat.id)) return false;
   if (r.spaceId && e.doc && e.doc.space && r.spaceId !== e.doc.space) return false;
   if (e.object) {
     // Which changes: the status (the default, and what rules before “有更新” meant), a new revision, or both.
@@ -85,7 +85,7 @@ function inScope(app: App, r: Rule, e: RuleEvent) {
 
 /** Freeze the whole incoming batch before another lookup or an earlier rule can yield. */
 export function snapshotRuleEvents(app: App, events: RuleEvent[]): RuleEvent[] {
-  const origins = messageSourceSpaces(app, events.map(e => ({ id: e.message?.id, chatId: e.chat?.id })));
+  const origins = messageSourceSpaces(app, "lark", events.map(e => ({ id: e.message?.id, chatId: e.chat?.id })));
   return events.map((e, i) => ({ ...e, sourceSpaces: origins[i] }));
 }
 
@@ -159,7 +159,7 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
     createRun(app, {
       kind: "rule-fire",
       userId,
-      spaceId: rule.spaceId ?? (e.chat ? captureSpace(app, e.chat.id, userId) : spaceId),
+      spaceId: rule.spaceId ?? (e.chat ? captureSpace(app, "lark", e.chat.id, userId) : spaceId),
       title: `规则「${rule.name}」：${rule.trigger.waitMinutes} 分钟后看有没有人回应`,
       input: { ruleId: rule.id, ruleSpaceId: rule.spaceId ?? null, key, event: e },
       notBefore: new Date(Date.now() + rule.trigger.waitMinutes * 60_000).toISOString(),
@@ -352,7 +352,7 @@ export async function testRule(app: App, userId: string, input: RuleInput, opts:
   );
   const homes = new Map<string, string>();
   const samples = !allowed && !rule.spaceId ? rows : rows.filter(r => {
-    const home = homes.get(r.chat_id) ?? captureSpace(app, r.chat_id, userId);
+    const home = homes.get(r.chat_id) ?? captureSpace(app, "lark", r.chat_id, userId);
     homes.set(r.chat_id, home);
     return (!allowed || allowed.has(home)) && (!rule.spaceId || home === rule.spaceId);
   });

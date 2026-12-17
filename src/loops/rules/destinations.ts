@@ -15,5 +15,5 @@ export function ruleGroupConversation(app: App, chatId: string) {
   const chat = ruleGroups(app).find(c => c.chat_id === chatId);
   if (!chat) throw new HttpError(400, "请选择已采集的飞书群");
   const existing = one<{ id: string }>(app.db, "select id from conversations where channel = 'lark' and external_id = ? and user_id = ? and status = 'active' order by updated_at desc limit 1", chatId, OWNER);
-  return existing ? getThread(app, existing.id) : createThread(app, { channel: "lark", key: chatId, title: chat.name || chatId, spaceId: hostCaptureSpace(app, chatId), userId: OWNER });
+  return existing ? getThread(app, existing.id) : createThread(app, { channel: "lark", key: chatId, title: chat.name || chatId, spaceId: hostCaptureSpace(app, "lark", chatId), userId: OWNER });
 }

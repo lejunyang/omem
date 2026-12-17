@@ -177,7 +177,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
 
   const pending = new Map<string, NodeJS.Timeout>();
   const lastCapture = new Map<string, string>();
-  const groupSpace = (chatId: string) => chatSpace(app, chatId);
+  const groupSpace = (chatId: string) => chatSpace(app, "lark", chatId);
   const captureGroup = (m: Inbound) => {
     const spaceId = groupSpace(m.chatId);
     const uri = `lark:${m.chatId}`;

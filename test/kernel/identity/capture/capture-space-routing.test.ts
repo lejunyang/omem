@@ -21,12 +21,12 @@ function fixture(disabled: string[] = []) {
 it("飞书开启时仅本机账号使用存在的采集默认空间", () => {
   const app = fixture();
   const member = createUser(app, { id: "member-a", name: "小林" });
-  expect(captureSpace(app, undefined, "owner")).toBe("personal");
-  expect(ownerCaptureSpaces(app, ["oc_unbound"]).get("oc_unbound")).toBe("personal");
+  expect(captureSpace(app, "lark", undefined, "owner")).toBe("personal");
+  expect(ownerCaptureSpaces(app, "lark", ["oc_unbound"]).get("oc_unbound")).toBe("personal");
   createSpace(app, { id: "project-default", name: "项目 A" });
-  expect(captureSpace(app, "oc_unbound", "owner")).toBe("project-default");
-  expect(ownerCaptureSpaces(app, ["oc_unbound"]).get("oc_unbound")).toBe("project-default");
-  expect(captureSpace(app, "oc_unbound", member.id)).toBe("personal-member-a");
+  expect(captureSpace(app, "lark", "oc_unbound", "owner")).toBe("project-default");
+  expect(ownerCaptureSpaces(app, "lark", ["oc_unbound"]).get("oc_unbound")).toBe("project-default");
+  expect(captureSpace(app, "lark", "oc_unbound", member.id)).toBe("personal-member-a");
 });
 
 it("飞书关闭时没有采集路由处理者，无绑定的会话回各自个人空间", () => {
@@ -34,13 +34,13 @@ it("飞书关闭时没有采集路由处理者，无绑定的会话回各自个�
   const member = createUser(app, { id: "member-a", name: "小林" });
   createSpace(app, { id: "project-default", name: "项目 A" });
   expect(captureRoutingOf("lark")).toBeNull();
-  expect(captureSpace(app, "oc_unbound", "owner")).toBe("personal");
-  expect(ownerCaptureSpaces(app, ["oc_unbound"]).get("oc_unbound")).toBe("personal");
-  expect(captureSpace(app, "oc_unbound", member.id)).toBe("personal-member-a");
+  expect(captureSpace(app, "lark", "oc_unbound", "owner")).toBe("personal");
+  expect(ownerCaptureSpaces(app, "lark", ["oc_unbound"]).get("oc_unbound")).toBe("personal");
+  expect(captureSpace(app, "lark", "oc_unbound", member.id)).toBe("personal-member-a");
 });
 
-it("飞书关闭时各类已有绑定及已有副本仍优先于个人空间", () => {
-  const app = fixture(["lark"]);
+it("飞书开启时各类已有绑定及已有副本优先于默认空间", () => {
+  const app = fixture();
   for (const [id, name] of [["project-default", "项目 A"], ["project-bound", "项目 B"], ["project-copy", "项目 C"]])
     createSpace(app, { id, name });
   setChatSettings(app, "lark", "oc_bound", { spaceId: "project-bound" });
@@ -58,6 +58,6 @@ it("飞书关闭时各类已有绑定及已有副本仍优先于个人空间", (
     ["oc_map", "project-bound"],
     ["oc_copy", "project-copy"],
   ]);
-  expect(ownerCaptureSpaces(app, [...routes.keys()])).toEqual(routes);
-  for (const [chat, space] of routes) expect(captureSpace(app, chat, "owner")).toBe(space);
+  expect(ownerCaptureSpaces(app, "lark", [...routes.keys()])).toEqual(routes);
+  for (const [chat, space] of routes) expect(captureSpace(app, "lark", chat, "owner")).toBe(space);
 });

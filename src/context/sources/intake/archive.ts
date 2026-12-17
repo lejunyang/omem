@@ -78,7 +78,7 @@ export function orderArchiveRules(app: App, ids: string[]) {
   });
   return listArchiveRules(app);
 }
-export function archiveChannel(input: UpsertInput): string | undefined {
+export function archiveChannel(input: Pick<UpsertInput, "uri" | "kind" | "meta">): string | undefined {
   if (input.uri.startsWith("lark:") || input.meta?.via === "lark-cli") return "lark";
   if (input.uri.startsWith("onebot:")) return "onebot";
   try { if (/(^|\.)(feishu\.cn|larkoffice\.com|larksuite\.com)$/.test(new URL(input.uri).hostname)) return "lark"; } catch {}
@@ -149,7 +149,7 @@ export function prepareArchive(app: App, input: UpsertInput): { input: UpsertInp
   }
   if (prev?.mode === "manual") return { sourceId: found?.id, input: { ...input, spaceId: found!.space_id }, mode: prev.mode, reason: prev.reason, origin };
   const chatId = typeof input.meta?.chatId === "string" ? input.meta.chatId : undefined;
-  const bound = chatId ? chatBinding(app, chatId) : undefined;
+  const bound = chatId ? chatBinding(app, archiveChannel(input) ?? "", chatId) : undefined;
   if (bound) {
     return { sourceId: found?.id, input: { ...input, spaceId: bound }, mode: "binding", reason: "来源会话的空间设置", origin };
   }
@@ -369,7 +369,7 @@ export function previewArchive(app: App, spaceId: string, limit = 100, offset = 
   return all<{ id: string }>(app.db, "select id from sources where space_id=? and deleted_at is null and kind not in ('code','conversation','activity','work') order by id limit ? offset ?", spaceId, limit, offset).map(({ id }) => {
     const s = getSource(app, id);
     const r = matchedRule(app, { ...s, text: sourceText(app, id) });
-    const pinned = ["manual", "binding"].includes(sourceRoute(app, id)?.mode ?? "") || (typeof s.meta.chatId === "string" && !!chatBinding(app, s.meta.chatId));
+    const pinned = ["manual", "binding"].includes(sourceRoute(app, id)?.mode ?? "") || (typeof s.meta.chatId === "string" && !!chatBinding(app, archiveChannel(s) ?? "", s.meta.chatId));
     return { id, title: s.title, hash: s.hash, from: s.spaceId, target: pinned ? s.spaceId : r?.target ?? s.spaceId, ruleId: pinned ? undefined : r?.id, ruleVersion: pinned || !r ? undefined : sha256(JSON.stringify(r)), reason: pinned ? "已手动指定或绑定" : r ? `归档规则：${r.name}` : "未命中规则，保留当前空间", conflict: !!r && !!one(app.db, "select 1 from sources where space_id=? and uri=? and id!=?", r.target, s.uri, id) };
   });
 }
@@ -378,7 +378,7 @@ export function applyArchivePreview(app: App, spaceId: string, entries: { id: st
     try {
       const s = getSource(app, e.id);
       if (s.spaceId !== spaceId) throw new HttpError(409, "材料空间已变化");
-      if (["manual", "binding"].includes(sourceRoute(app, e.id)?.mode ?? "") || (typeof s.meta.chatId === "string" && !!chatBinding(app, s.meta.chatId))) throw new HttpError(409, "材料已指定归属");
+      if (["manual", "binding"].includes(sourceRoute(app, e.id)?.mode ?? "") || (typeof s.meta.chatId === "string" && !!chatBinding(app, archiveChannel(s) ?? "", s.meta.chatId))) throw new HttpError(409, "材料已指定归属");
       const r = matchedRule(app, { ...s, text: sourceText(app, e.id) });
       if (!r || r.id !== e.ruleId || r.target !== e.target || sha256(JSON.stringify(r)) !== e.ruleVersion) throw new HttpError(409, "规则已变化，请重新预览");
       moveSource(app, e.id, r.target, `归档规则：${r.name}`, "rule", r.id, e.hash);
