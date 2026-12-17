@@ -3,6 +3,7 @@ import { all, one, run } from "../../../core/db.ts";
 import { HttpError, json, now, truncate, zonedParts } from "../../../core/util.ts";
 import { cancelAsk, createAsk, registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
 import { createRun, runsInLane } from "../../../kernel/agent/run/runs.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { getContext, itemContext, saveContext } from "../../../loops/intake/listen.ts";
 import { lineStateDenied } from "../../../loops/intake/listen-assist.ts";
 import { addChange } from "./changes.ts";
@@ -326,8 +327,9 @@ function lineReopened(app: App, before: Item, after: Item, actor: "agent" | "use
   addChange(app, { itemId: after.id, type: "stage", origin: "line", summary: actor === "user" ? "本人重新打开了这条线：关注和指标接着来" : "重新打开了：关注和指标接着来" });
 }
 
-/** A work item closed: a line whose items are now all closed, at least one done, goes into 观察. */
+/** A work item closed: a line whose items are now all closed, at least one done, goes into 观察. Not while the lines module is off. */
 function childClosed(app: App, child: Item) {
+  if (!moduleEnabled("lines")) return;
   const root = rootOf(app, child.id);
   if (root === child.id) return;
   const line = getItem(app, root);
@@ -356,9 +358,9 @@ onItemStatus((app, before, after, actor) => {
   else lineReopened(app, before, after, actor);
 });
 
-/** The flow of a top-level item ran to its end: with nothing open under it, 观察. (loops/flows/engine.ts end) */
+/** The flow of a top-level item ran to its end: with nothing open under it, 观察. (loops/flows/engine.ts end) Not while the lines module is off. */
 export function flowCompleted(app: App, itemId: string) {
-  if (rootOf(app, itemId) !== itemId) return null;
+  if (!moduleEnabled("lines") || rootOf(app, itemId) !== itemId) return null;
   const item = getItem(app, itemId);
   if (isClosed(item.status) || item.phase || keptAt(app, itemId) || openUnder(app, itemId)) return null;
   return enterWatching(app, itemId, { reason: "流程走完了", by: "host" });
@@ -366,8 +368,9 @@ export function flowCompleted(app: App, itemId: string) {
 
 // ------------------------------------------------------------------ the wrap-up
 
-/** One run after a line ended: it writes the closing summary (submit_line_state with `summary`). */
+/** One run after a line ended: it writes the closing summary (submit_line_state with `summary`). None while the lines module is off. */
 export function queueWrapUp(app: App, item: Item) {
+  if (!moduleEnabled("lines")) return null;
   const lane = `line-wrap:${item.id}`;
   if (runsInLane(app, lane).length) return null;
   // A member's line: only with their routine on, an account source that can take it, under their cap (items/member-routine.ts).
@@ -546,10 +549,11 @@ function readyToWatch(app: App, item: Item, at: number): string | null {
 /**
  * Heartbeat (agents/jobs.ts): lines ready for 观察 go there; watched lines past their window end
  * when nothing holds them, are watched another week when something is still happening, and are asked
- * about once when something stays open but nothing moves.
+ * about once when something stays open but nothing moves. Nothing while the lines module is off.
  */
 export function lineLifecycleDue(app: App, at = Date.now()) {
   const out = { watching: [] as string[], ended: [] as string[], extended: [] as string[], asked: [] as string[] };
+  if (!moduleEnabled("lines")) return out;
   for (const item of liveLines(app)) {
     if (keptAt(app, item.id, at)) continue;
     if (item.phase !== "watching") {

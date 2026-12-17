@@ -226,7 +226,8 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
     // Where each line stands (channels/listen-assist.ts), and once a day one card with their next steps (items/lines.ts).
     await (await import("../../../loops/intake/listen-assist.ts")).assistDue(app);
     // Shared lines (items/shared-lines.ts): the same matter kept in someone's own space goes onto its line, and each line's new changes go to its people by what they care about.
-    try { await (await import("../../../context/items/members/shared-lines.ts")).sharedLinesDue(app); } catch (e) { console.warn(`[omem] 共同的线：${(e as Error).message}`); }
+    // Nothing while the lines module is off (items/lines/heartbeat.ts).
+    try { await (await import("../../../context/items/lines/heartbeat.ts")).sharedLinesDue(app); } catch (e) { console.warn(`[omem] 共同的线：${(e as Error).message}`); }
     // With 今天 on (items/today.ts) the next steps go on its morning card instead of a card of their own.
     await (await import("../../../context/items/today.ts")).morningDue(app);
     // Lines that look done go into 观察 without a question; watched ones past their window end by themselves (items/lifecycle.ts).

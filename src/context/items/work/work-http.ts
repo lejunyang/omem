@@ -276,23 +276,18 @@ export function addNext(app: App, itemId: string, userId: string, n: { text: str
   return nextOf(app, item.id).find((x) => x.id === id)!;
 }
 
+/** Both halves, for a server without the module host (tests). The service registers each on its own. */
 export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
+  registerWorkCoreRoutes(server, app, who);
+  registerLineRoutes(server, app, who);
+}
+
+/**
+ * The core's (src/app/http/server.ts): what waits for the person across modules, the routine work and the
+ * assistant of members (flows run on the routine too), an item's parent, a change marked 对我没用.
+ */
+export function registerWorkCoreRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   server.get("/api/pending", async (req) => pendingActions(app, who(req)));
-  // Someone other than the owner: the lines they may read and their own (items/member-work.ts).
-  server.get("/api/work", async (req) => (who(req) === OWNER ? workOverview(app, OWNER) : memberOverview(app, who(req))));
-  server.get("/api/work/activities", async (req) => {
-    const q = body(z.object({ from: z.string().optional(), to: z.string().optional(), type: z.string().optional(), origin: z.string().optional(), line: z.string().optional(), noise: z.coerce.boolean().optional() }), req.query);
-    return workActivities(app, who(req), q);
-  });
-  server.get("/api/work/ended", async (req) => {
-    const q = body(z.object({ before: z.string().max(40).optional(), q: z.string().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }), req.query);
-    return who(req) === OWNER ? endedLines(app, OWNER, q) : memberEnded(app, viewerOf(app, who(req)), q);
-  });
-  // “今天” as it reads for this person now (items/today.ts), without the choices: those are on the work page.
-  server.get("/api/work/today", async (req) => {
-    const built = await buildToday(app, new Date(), who(req));
-    return { text: built ? todayText(built) : null };
-  });
   // The routine work on one's own lines (items/member-routine.ts): whether it runs and why not.
   server.get("/api/work/routine", async (req) => {
     const q = body(z.object({ user: z.string().max(100).optional() }), req.query);
@@ -332,6 +327,45 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
     setSelfAssist(app, who(req), b);
     audit(app, who(req), "member-assist.self", who(req), b);
     return assistView(app, who(req));
+  });
+  server.put("/api/items/:id/parent", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = body(z.object({ parent: z.string().nullable() }), req.body);
+    const item = requireItem(app, id, who(req), "write");
+    if (item.userId !== who(req)) throw new HttpError(403, "不能修改他人的事项");
+    writableParents(app, who(req), item.parentId, b.parent);
+    return setParent(app, id, b.parent, "user");
+  });
+  // “对我没用”: the change stays, the timeline leaves it out (and follow learns from it).
+  server.put("/api/item-changes/:id/noise", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = body(z.object({ noise: z.boolean() }), req.body);
+    const c = one<{ item_id: string }>(app.db, "select item_id from item_changes where id = ?", id);
+    if (!c) throw new HttpError(404, "没有这条变化");
+    const item = requireItem(app, c.item_id, who(req), "operate");
+    if (item.userId !== who(req)) throw new HttpError(403, "不能修改他人的事项");
+    run(app.db, "update item_changes set noise = ?, updated_at = ? where id = ?", b.noise ? 1 : 0, now(), id);
+    app.emit({ type: "changed", entity: "item", id: item.id, spaceId: item.spaceId });
+    return { id, noise: b.noise };
+  });
+}
+
+/** The lines module's (src/context/items/lines/module.ts): the work page, a line's or work item's page, its people and next steps. */
+export function registerLineRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
+  // Someone other than the owner: the lines they may read and their own (items/member-work.ts).
+  server.get("/api/work", async (req) => (who(req) === OWNER ? workOverview(app, OWNER) : memberOverview(app, who(req))));
+  server.get("/api/work/activities", async (req) => {
+    const q = body(z.object({ from: z.string().optional(), to: z.string().optional(), type: z.string().optional(), origin: z.string().optional(), line: z.string().optional(), noise: z.coerce.boolean().optional() }), req.query);
+    return workActivities(app, who(req), q);
+  });
+  server.get("/api/work/ended", async (req) => {
+    const q = body(z.object({ before: z.string().max(40).optional(), q: z.string().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }), req.query);
+    return who(req) === OWNER ? endedLines(app, OWNER, q) : memberEnded(app, viewerOf(app, who(req)), q);
+  });
+  // “今天” as it reads for this person now (items/today.ts), without the choices: those are on the work page.
+  server.get("/api/work/today", async (req) => {
+    const built = await buildToday(app, new Date(), who(req));
+    return { text: built ? todayText(built) : null };
   });
   server.get("/api/work/:id", async (req) => {
     const id = (req.params as { id: string }).id;
@@ -422,14 +456,6 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
     const b = body(z.object({ text: z.string().trim().min(1).max(300), why: z.string().max(500).optional(), kind: z.enum(NEXT_KINDS).optional() }), req.body);
     return addNext(app, (req.params as { id: string }).id, who(req), b);
   });
-  server.put("/api/items/:id/parent", async (req) => {
-    const id = (req.params as { id: string }).id;
-    const b = body(z.object({ parent: z.string().nullable() }), req.body);
-    const item = requireItem(app, id, who(req), "write");
-    if (item.userId !== who(req)) throw new HttpError(403, "不能修改他人的事项");
-    writableParents(app, who(req), item.parentId, b.parent);
-    return setParent(app, id, b.parent, "user");
-  });
   server.put("/api/item-next/:id", async (req) => {
     const b = body(z.object({ status: z.enum(["doing", "declined", "done"]) }), req.body);
     const id = (req.params as { id: string }).id;
@@ -442,17 +468,5 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
       if (problem) throw new HttpError(409, problem);
     }
     return decideNext(app, id, b.status, who(req));
-  });
-  // “对我没用”: the change stays, the timeline leaves it out (and follow learns from it).
-  server.put("/api/item-changes/:id/noise", async (req) => {
-    const id = (req.params as { id: string }).id;
-    const b = body(z.object({ noise: z.boolean() }), req.body);
-    const c = one<{ item_id: string }>(app.db, "select item_id from item_changes where id = ?", id);
-    if (!c) throw new HttpError(404, "没有这条变化");
-    const item = requireItem(app, c.item_id, who(req), "operate");
-    if (item.userId !== who(req)) throw new HttpError(403, "不能修改他人的事项");
-    run(app.db, "update item_changes set noise = ?, updated_at = ? where id = ?", b.noise ? 1 : 0, now(), id);
-    app.emit({ type: "changed", entity: "item", id: item.id, spaceId: item.spaceId });
-    return { id, noise: b.noise };
   });
 }

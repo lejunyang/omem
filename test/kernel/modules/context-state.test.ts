@@ -183,7 +183,7 @@ describe("context.disabled（真实声明）", () => {
     syncModules({ context: { disabled: ["items"] } });
     const off = contextState().off;
     expect(off).toContainEqual({ id: "items", owner: "items", reason: "config" });
-    expect(off).toContainEqual({ id: "lines", owner: "items", reason: "requires items" });
+    expect(off).toContainEqual({ id: "lines", owner: "lines", reason: "requires items" });
     expect(contextActive("lines")).toBe(false);
   });
 
