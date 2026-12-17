@@ -4,7 +4,8 @@ import { situationToday, answerSituationToday, markSituationToday } from "../../
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, truncate, webLink, zonedParts } from "../../core/util.ts";
-import { larkOpenIdOf, listUsers, OWNER } from "../../core/users.ts";
+import { listUsers, OWNER } from "../../core/users.ts";
+import { channelDirectId } from "../../kernel/identity/channel-ids/channel-points.ts";
 import { assistOn, todayAtFor } from "../../kernel/identity/member-assist.ts";
 import { answerAsk, cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk, type Ask } from "../../kernel/asks/asks.ts";
 import { applyProposal, rejectProposal } from "../profiles/proposals/apply.ts";
@@ -359,7 +360,7 @@ export async function memberTodayDue(app: App, at = new Date()): Promise<Ask[]> 
   const sent: Ask[] = [];
   for (const u of listUsers(app)) {
     if (u.id === OWNER || u.role === "owner" || u.kind !== "person" || u.disabledAt || u.status !== "active") continue;
-    if (!assistOn(app, u.id, "today") || !larkOpenIdOf(app, u.id)) continue;
+    if (!assistOn(app, u.id, "today") || !channelDirectId(app, "lark", u.id)) continue;
     const dayKey = `today_card_day:${u.id}`;
     if (minute < minuteOf(todayAtFor(app, u.id)) || kv(app, dayKey) === local.date) continue;
     setKv(app, dayKey, local.date);

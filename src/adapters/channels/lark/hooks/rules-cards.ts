@@ -5,7 +5,8 @@ import { registerProbeProposalChannel, decideProposal, type Proposal } from "../
 import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import { registerRuleScriptChannel, scriptTrigger, decideScript, type ScriptInput, type ScriptDecision } from "../../../../loops/rules/script.ts";
 import { decideCard, registerFirstLookChannel, DIRECTION_FIELD } from "../../../../loops/rules/listen/first-look.ts";
-import { larkOpenIdOf, OWNER } from "../../../../core/users.ts";
+import { OWNER } from "../../../../core/users.ts";
+import { larkOpenIdOf } from "../identity/open-id.ts";
 import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
 import { scriptCard, proposalCard, firstLookCard, firstLookQuote } from "../cards/renderers/rules-cards.ts";
 import { resolveMention } from "../identity/lark-people.ts";

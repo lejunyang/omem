@@ -2,7 +2,8 @@ import type { App } from "../../../core/app.ts";
 import { allProfiles } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
 import { ACCOUNT_USE_LABEL, assistOn, ownerAssist, ownerSaysOff, selfAssist, setAssist, todayAtFor } from "../../../kernel/identity/member-assist.ts";
-import { findUser, larkOpenIdOf, listUsers, OWNER } from "../../../core/users.ts";
+import { findUser, listUsers, OWNER } from "../../../core/users.ts";
+import { channelDirectId } from "../../../kernel/identity/channel-ids/channel-points.ts";
 import { now, zoneMidnight, zonedParts } from "../../../core/util.ts";
 import { MY_AI_ACCOUNTS, accountEntries, loggedIn, type MemberAccountUse } from "../../../kernel/agent/accounts/accounts.ts";
 import { doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
@@ -132,7 +133,7 @@ export function byHandRunInput(app: App, userId: string): { accountUses?: Member
  * daily card are on now and whether they could turn them on, where the card goes, and the routine's state.
  */
 export function assistView(app: App, userId: string) {
-  const lark = !!larkOpenIdOf(app, userId);
+  const lark = !!channelDirectId(app, "lark", userId);
   return {
     override: app.config.members.assist.people[userId] ?? {},
     effective: ownerAssist(app, userId),

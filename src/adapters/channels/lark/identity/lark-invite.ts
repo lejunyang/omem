@@ -388,7 +388,8 @@ function botIdsOf(app: App, bot: string, cliOpenId: string): BotIds {
  */
 async function requesterIds(app: App, bot: string, userId: string): Promise<BotIds> {
   const { larkOwnerOpenId, larkClientFor } = await import("../messages/lark-send.ts");
-  const { larkOpenIdOf, findUser } = await import("../../../../core/users.ts");
+  const { findUser } = await import("../../../../core/users.ts");
+  const { larkOpenIdOf } = await import("./open-id.ts");
   const own = userId === OWNER ? larkOwnerOpenId(app, bot) : bot === "main" ? larkOpenIdOf(app, userId) : undefined;
   const mainOpenId = userId === OWNER ? app.config.lark.ownerOpenId : larkOpenIdOf(app, userId);
   let uid = mainOpenId ? one<{ user_id: string | null }>(app.db, "select user_id from lark_people where bot_open_id = ? and user_id is not null", mainOpenId)?.user_id : null;

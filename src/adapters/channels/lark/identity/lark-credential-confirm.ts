@@ -1,7 +1,8 @@
 import type { App } from "../../../../core/app.ts";
 import { learnBotPerson } from "./lark-people.ts";
 import { notify } from "../../../../kernel/asks/notify.ts";
-import { OWNER, larkOpenIdOf, userName } from "../../../../core/users.ts";
+import { OWNER, userName } from "../../../../core/users.ts";
+import { larkOpenIdOf } from "./open-id.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
 import { getAsk, type Ask } from "../../../../kernel/asks/asks.ts";
 import { findThread } from "../../../../kernel/agent/session/threads.ts";

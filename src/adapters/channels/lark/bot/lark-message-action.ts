@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
-import { OWNER, larkOpenIdOf, userName } from "../../../../core/users.ts";
+import { OWNER, userName } from "../../../../core/users.ts";
+import { larkOpenIdOf } from "../identity/open-id.ts";
 import { HttpError, truncate } from "../../../../core/util.ts";
 import type { Attachment } from "../../../../kernel/agent/run/attachments.ts";
 

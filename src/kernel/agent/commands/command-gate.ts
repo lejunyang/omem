@@ -17,6 +17,7 @@ import { addRunEvent, getRun } from "../run/runs.ts";
 import { askNotice, cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../asks/asks.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { approvalOwnerId, approverByName, commandApprovals, type CommandCardState } from "./channel-points.ts";
+import { channelDirectId } from "../../identity/channel-ids/channel-points.ts";
 import { commandLine, legacyArgs, safeReason, type Approver, entryMatches, type PolicyDecision, commandPolicy, guestReadsAllowed, findMember, fence, requestLine } from "../command-gate/policy.ts";
 import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, waitDecision, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun } from "../command-gate/requests.ts";
 
@@ -49,8 +50,7 @@ async function resolveEntry(app: App, entry: string, why: string): Promise<Appro
     const u = findUser(app, id);
     if (!u || u.disabledAt) return owner(`找不到用户 ${id}，改由本人批准`);
     if (id === OWNER) return owner(why);
-    const { larkOpenIdOf } = await import("../../../core/users.ts");
-    const open = larkOpenIdOf(app, id);
+    const open = channelDirectId(app, "lark", id);
     return { userId: id, lark: open ? { id: open, idType: "open_id" } : null, name: u.name, why };
   }
   const who = entry.slice(5).trim();
