@@ -18,6 +18,7 @@ import {
 } from "./meetings/join.ts";
 import { type Row, str, resolveMeetingId, botCall, fetchEvents, ms, sample, log, findKey } from "./meetings/api.ts";
 import { linesOf, saveLines, type LineRow, lineText, writeSource } from "./meetings/transcript.ts";
+import { larkConfig } from "./module/config.ts";
 
 export {
   type MeetingPlan, type MeetingInfo, meetingRow, findMeetingRow, setMeetingAnswers, countOf, recentMeetingEvents, meetingAction, meetingCard, decideMeetingJoin,
@@ -318,7 +319,8 @@ function isDue(key: string, everyMs: number) {
 async function ownerIds(app: App) {
   const { cliUser } = await import("./identity/lark-auth.ts");
   const u = await cliUser().catch(() => null);
-  const ids = new Set([u?.openId, app.config.lark.ownerOpenId, ...app.config.lark.bots.map((b) => b.ownerOpenId)].filter((x): x is string => !!x));
+  const { ownerOpenId, bots } = larkConfig(app);
+  const ids = new Set([u?.openId, ownerOpenId, ...bots.map((b) => b.ownerOpenId)].filter((x): x is string => !!x));
   return { ids, name: u?.name ?? null };
 }
 

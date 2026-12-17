@@ -20,6 +20,7 @@ import { queueMention } from "./messages/lark-mentions.ts";
 import { emitChannelEvents, type ChannelEvent } from "../../../kernel/channels/events.ts";
 import { getSubscriptions, type ChatKind, type LarkChat, ownBotChat, listLarkChats, capturePolicyFor, setCapturePolicy, planBackfill, startBackfill, ownerOpenId } from "./personal/chats.ts";
 import { fetchMessages, cursor, saveCursor, newer, DOC_LINK } from "./personal/messages.ts";
+import { larkConfig } from "./module/config.ts";
 
 export {
   type Subscription, getSubscriptions, setSubscriptions, setSubscribed, setChatSpace, type ChatKind, CHAT_KIND_LABELS, POLICY_LABELS, type LarkChat, ownBotChat,
@@ -122,7 +123,7 @@ export async function captureChatNow(app: App, chatId: string, name: string) {
 
 async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
   const { endMs, touched, owner } = c;
-  const cfg = app.config.lark.capture;
+  const cfg = larkConfig(app).capture;
   const policy = capturePolicyFor(app, chat);
   if (policy === "skip") return 0;
   const prev = cursor(app, chat.chatId);
@@ -160,7 +161,7 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
       }
     }
     // omem's own bot speaks in chats too: its replies and cards are omem's output, not material.
-    const ownApp = app.config.lark.appId;
+    const ownApp = larkConfig(app).appId;
     const messages = [...fresh, ...replies].filter((m) => !(ownApp && m.sender?.id === ownApp)).sort((a, b) => timeMs(a.create_time) - timeMs(b.create_time));
     // A p2p chat whose other side only ever speaks as an app is a bot chat (notifications), whatever the listing said.
     let kind = chat.kind;
@@ -233,7 +234,7 @@ export async function pollLark(app: App) {
 }
 
 async function pollLarkOnce(app: App) {
-  const cfg = app.config.lark.capture;
+  const cfg = larkConfig(app).capture;
   const endMs = Date.now();
   const touched = new Map<string, Set<string>>();
   const subs = getSubscriptions(app);
@@ -323,7 +324,10 @@ const RECENT_DOCS_PER_POLL = 10;
  */
 export type CaptureFor = { userId: string; spaceId: string };
 const forKey = (key: string, who?: CaptureFor) => (who ? `${key}:${who.userId}` : key);
-const ownerSpace = (app: App) => (findSpace(app, app.config.lark.capture.space) ? app.config.lark.capture.space : "personal");
+const ownerSpace = (app: App) => {
+  const { space } = larkConfig(app).capture;
+  return findSpace(app, space) ? space : "personal";
+};
 
 /**
  * Docs the owner opened in the last `recentDocsDays` (lark-cli `drive +search --opened-since`,
@@ -331,7 +335,7 @@ const ownerSpace = (app: App) => (findSpace(app, app.config.lark.capture.space) 
  * docs check keeps it current; opening it again does not read it again.
  */
 export async function captureRecentDocs(app: App, touched: Map<string, Set<string>>, who?: CaptureFor) {
-  const cfg = app.config.lark.capture;
+  const cfg = larkConfig(app).capture;
   const spaceId = who?.spaceId ?? ownerSpace(app);
   const user = who ? who.userId : hostAccount(app).userId;
   const skip = docSkipper(app, user);
