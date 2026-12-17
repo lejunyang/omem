@@ -92,13 +92,10 @@
     "src/loops/supervise/weekly-report.ts"
   ],
   "channelConfig": [
-    "src/adapters/backends/doubao/doubao-auth.ts",
-    "src/adapters/backends/doubao/doubao.ts",
     "src/app/http/settings.ts",
     "src/app/setup/channels.ts",
     "src/context/sources/people-work.ts",
     "src/context/sources/profiles.ts",
-    "src/kernel/agent/run/own-run.ts",
     "src/kernel/asks/decision-log.ts",
     "src/kernel/asks/notify-outcome.ts",
     "src/kernel/asks/owner-notification-knowledge.ts",

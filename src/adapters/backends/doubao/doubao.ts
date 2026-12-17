@@ -10,6 +10,7 @@ import { resolveModelOption } from "../../../kernel/agent/backends/models.ts";
 import { isAgentRunError } from "../../../kernel/agent/types.ts";
 import { agentRunError, replyFromSegments, sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } from "../../../kernel/agent/types.ts";
 import { abortable, replyReader, sse, terminal, turnEnded, unpackMessage, unrepeated, waitDoubao, type Item, type Message, type MessageData } from "./doubao-stream.ts";
+import { doubaoAppSource } from "./app-points.ts";
 
 /**
  * Doubao as a model backend, through the Doubao OpenAPI (Managed Agent: sessions, events,
@@ -761,24 +762,18 @@ export function doubaoTokenExists(home: string) {
 // ---- wiring --------------------------------------------------------------------------------
 
 /**
- * Apps omem can authorize Doubao with: every Feishu app it holds a secret for (the bot first).
+ * Apps omem can authorize Doubao with: every Feishu app it holds a secret for (the bot first), as the
+ * channel module lists them (app-points.ts); none while it is off.
  * lark-cli's app is listed by `doubaoStatus` for its scopes, but its secret stays in lark-cli.
  */
-export async function doubaoApps(home: string, config: { lark: { appId?: string; appSecretEnv: string } }): Promise<DoubaoApp[]> {
-  const { readLarkSecrets, larkAppSecret } = await import("../../channels/lark/lark-setup.ts");
-  const out: DoubaoApp[] = [];
-  const bot = config.lark.appId;
-  const botSecret = larkAppSecret(home, bot, config.lark.appSecretEnv);
-  const secrets = readLarkSecrets(home);
-  if (bot && botSecret) out.push({ appId: bot, secret: botSecret, name: secrets[bot]?.name });
-  for (const [appId, v] of Object.entries(secrets)) if (appId !== bot && v.appSecret) out.push({ appId, secret: v.appSecret, name: v.name });
-  return out;
+export async function doubaoApps(app: App): Promise<DoubaoApp[]> {
+  return (await doubaoAppSource()?.apps(app)) ?? [];
 }
 
 /** Every app the owner might use, with what it lacks: the ones omem can authorize and lark-cli's own. */
-export async function doubaoStatus(home: string, config: { lark: { appId?: string; appSecretEnv: string } }) {
-  const apps = await doubaoApps(home, config);
-  const checked = await Promise.all(apps.map((a) => checkDoubaoApp(home, a)));
+export async function doubaoStatus(app: App) {
+  const apps = await doubaoApps(app);
+  const checked = await Promise.all(apps.map((a) => checkDoubaoApp(app.home, a)));
   let larkCliApp: { appId: string; granted: string[]; missing: string[]; usable: false; note: string } | null = null;
   try {
     const { larkCli } = await import("../../channels/lark/lark-cli.ts");
