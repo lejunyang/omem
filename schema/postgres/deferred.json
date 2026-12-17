@@ -1331,7 +1331,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 232,
+          "line": 234,
           "static": true
         }
       ]
@@ -1362,7 +1362,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/knowledge/reading.ts",
-          "line": 284,
+          "line": 288,
           "static": false
         }
       ]
