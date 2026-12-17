@@ -16,7 +16,7 @@ import { audit } from "../../identity/permissions.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
 import { askNotice, cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../asks/asks.ts";
 import type { ToolContext } from "../../tools/context.ts";
-import { approvalOwnerId, commandApprovals, type CommandCardState } from "./channel-points.ts";
+import { approvalOwnerId, approverByName, commandApprovals, type CommandCardState } from "./channel-points.ts";
 import { commandLine, legacyArgs, safeReason, type Approver, entryMatches, type PolicyDecision, commandPolicy, guestReadsAllowed, findMember, fence, requestLine } from "../command-gate/policy.ts";
 import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, waitDecision, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun } from "../command-gate/requests.ts";
 
@@ -55,8 +55,7 @@ async function resolveEntry(app: App, entry: string, why: string): Promise<Appro
   }
   const who = entry.slice(5).trim();
   try {
-    const { resolveMention } = await import("../../../adapters/channels/lark/identity/lark-people.ts");
-    const p = await resolveMention(app, who);
+    const p = await approverByName(app, who);
     if ("all" in p) return owner("审批人不能是所有人，改由本人批准");
     const { identityOwner } = await import("../../../core/users.ts");
     const user = identityOwner(app, "lark", p.userId);

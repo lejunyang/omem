@@ -11,9 +11,10 @@ import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 
 /**
- * A member's AI login with the Feishu module off, from member-run-ai.ts's real entry: it still calls
- * identity/lark-ai-login.ts directly, so the card is tried where it was, the timeout note goes to the same place, a
- * failed card throws the same error without waiting and falls back to the account page while waiting (as on 2af782d69).
+ * A member's AI login with the Feishu module off, from member-run-ai.ts's real entry (the owner's decision of
+ * 12-18: with the module off there is no Feishu). Nothing reaches him on Feishu, no card, no timeout note, no
+ * "无法在飞书发起": he is sent to the account page, as a member Feishu cannot reach is. ai-login-on.test.ts holds
+ * the same cases with the module on, where the card goes out as before.
  */
 let app: ReturnType<typeof testApp>;
 const sent: { api: string; a: { params?: unknown; data?: { receive_id?: string; content?: string } } }[] = [];
@@ -49,31 +50,32 @@ function memberRun() {
   return id;
 }
 
-it("飞书模块关着：成员 AI 登录照旧在私聊发授权卡，并登记等待登录", async () => {
+const notices = () => all<{ title: string; link: string | null }>(app.db, "select title, link from notifications");
+
+it("飞书模块关着：成员 AI 登录不发授权卡、不起登录、不登记等待，提醒他去账号页登录", async () => {
   const runId = memberRun();
-  await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId })).rejects.toBeInstanceOf(ResumeAfterAiLogin);
-  expect(sent).toHaveLength(1);
-  expect(sent[0].a.params).toEqual({ receive_id_type: "open_id" });
-  expect(sent[0].a.data?.receive_id).toBe("ou_ann");
-  expect(sent[0].a.data?.content).toContain("登录 示例 AI");
-  expect(sent[0].a.data?.content).toContain("DEMO-1234");
-  expect(aiLoginWait(app, runId)).toMatchObject({ userId: "ann", backend: "demo-ai", name: "示例 AI" });
+  await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId })).rejects.toThrow("成员没登录示例 AI");
+  expect(sent).toEqual([]);
+  expect(accounts.startLogin).not.toHaveBeenCalled();
+  expect(aiLoginWait(app, runId)).toBeFalsy();
+  expect(notices()).toEqual([{ title: "请登录 示例 AI", link: "#/account" }]);
 });
 
-it("飞书模块关着：授权卡发不出去时，不等登录的运行照旧报“无法在飞书发起”，等登录的退到账号页提醒", async () => {
+it("飞书模块关着：不等登录的运行不再报“无法在飞书发起”，等登录的直接退到账号页提醒并登记等待", async () => {
   fail = true;
-  await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId: memberRun() }))
-    .rejects.toThrow("无法在飞书发起 示例 AI 登录，请重发请求再试");
+  await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId: memberRun() })).rejects.toThrow("成员没登录示例 AI");
   const waiting = memberRun();
   await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId: waiting, waitForLogin: true })).rejects.toBeInstanceOf(ResumeAfterAiLogin);
-  expect(all<{ title: string; link: string | null }>(app.db, "select title, link from notifications"))
-    .toContainEqual({ title: "等待登录 示例 AI", link: "#/account" });
+  expect(notices()).toContainEqual({ title: "等待登录 示例 AI", link: "#/account" });
+  expect(aiLoginWait(app, waiting)).toMatchObject({ userId: "ann", backend: "demo-ai", name: "示例 AI" });
+  expect(sent).toEqual([]);
+  expect(accounts.startLogin).not.toHaveBeenCalled();
 });
 
-it("飞书模块关着：登录等待超时的提示照旧发到成员私聊，并记为已在渠道送达", async () => {
+it("飞书模块关着：登录等待超时的提示不发到飞书，运行不记为已在渠道送达，报错照旧", async () => {
   const runId = memberRun();
   waitForBackendLogin(app, runId, { userId: "ann", backend: "demo-ai", name: "示例 AI", pick: { profile: profile().id }, deadline: "2000-01-01T00:00:00.000Z" });
   await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId })).rejects.toThrow("示例 AI 登录等待已超时。这次运行已停止，重发请求可以重新登录。");
-  expect(sent.map((c) => [c.a.data?.receive_id, c.a.data?.content])).toEqual([["ou_ann", JSON.stringify({ text: "示例 AI 登录等待已超时。这次运行已停止，重发请求可以重新登录。" })]]);
-  expect(getRun(app, runId)?.output).toMatchObject({ channelDelivered: true });
+  expect(sent).toEqual([]);
+  expect(getRun(app, runId)?.output?.channelDelivered).toBeUndefined();
 });
