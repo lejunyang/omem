@@ -64,6 +64,20 @@ export const disabledModuleIds = () => modules().filter((m) => !moduleEnabled(m.
 /** The modules that are on. */
 export const enabledModules = () => modules().filter((m) => moduleEnabled(m.id));
 
+/**
+ * Whether a request reaches a module that is off: one of its own routes (its rules, matched on the registered
+ * route), or any path under `/api/<id>/` unless core routes share that prefix (`routes.sharedPrefix`).
+ */
+export function closedModuleRoute(method: string, route: string | undefined, path: string): boolean {
+  for (const m of modules()) {
+    if (moduleEnabled(m.id)) continue;
+    const rules = m.routes?.rules ?? {};
+    if (route && [`${method} ${route}`, `* ${route}`, ...(method === "HEAD" ? [`GET ${route}`] : [])].some(key => key in rules)) return true;
+    if (path.startsWith(`/api/${m.id}/`) && (!m.routes?.sharedPrefix || !route)) return true;
+  }
+  return false;
+}
+
 /** The handlers of the enabled modules for an extension point (extension-points.ts). */
 export { extensions };
 

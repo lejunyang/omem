@@ -48,6 +48,11 @@ export type ModuleManifest = {
     rules: Record<string, RouteRule>;
     /** Exact method and path of existing, authenticated routes outside the module prefix. */
     legacy?: string[];
+    /**
+     * Core routes live under `/api/<id>/` too (paths about one of its records, served by other parts): while
+     * the module is off only its own rules close, not the whole prefix (src/app/http/server.ts).
+     */
+    sharedPrefix?: boolean;
     spaceOf?(app: App, through: string, value: string): Promise<string | null>;
     register(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string): void | Promise<void>;
   };

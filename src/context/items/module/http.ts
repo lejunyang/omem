@@ -27,6 +27,9 @@ export const http: Partial<ModuleManifest> = {
     // 路径照旧；不在 /api/items/ 下的列为已有接口。
     legacy: Object.keys(rules).filter(key => !key.split(" ")[1].startsWith("/api/items/")),
     rules,
+    // 流程、研究、关注、运行进展、上层、回写、平台对象和拆需求的接口也在 /api/items/:id/ 下，属于核心：
+    // 关掉时只关上面这些。
+    sharedPrefix: true,
     register(server, app) {
       if (!bound.registerItemRoutes) throw new Error("事项模块的接口实现还没加载（src/app/module-code.ts）");
       bound.registerItemRoutes(server, app);
