@@ -39,30 +39,12 @@ export const workRoutes: Record<string, RouteRule> = {
   "DELETE /api/rules/:id": cap("rules.edit"),
   "POST /api/rules/draft": cap("rules.edit"),
   "POST /api/rules/test": cap("rules.edit"),
-  // Work lines (items/work-http.ts, docs/v2/status.md “工作线”): the owner's own page for now.
+  // What waits for the person across modules, an item's parent, a change marked 对我没用 (items/work/work-http.ts
+  // registerWorkCoreRoutes). The work page and a line's page are the lines module's (src/context/items/lines/http.ts).
   "GET /api/pending": "self",
-  "GET /api/work": cap("work.view", "list"),
-  "GET /api/work/activities": cap("work.view", "list"),
-  "GET /api/work/:id": cap("work.view", "list"),
-  // A member's own lines (items/member-work.ts): only their own items; the handlers check the item again.
-  "POST /api/work/:id/refresh": cap("items.operate", "item:p.id"),
-  "POST /api/work/:id/tentative": cap("items.operate", "item:p.id"),
-  // A line's lifecycle (items/lifecycle.ts): its phase, and the lines that ended.
-  "GET /api/work/ended": cap("work.view", "list"),
-  "PUT /api/work/:id/phase": cap("items.operate", "item:p.id"),
   "PUT /api/items/:id/parent": cap("items.edit", "item:p.id"),
-  "PUT /api/item-next/:id": "self",
   "PUT /api/item-changes/:id/noise": "self",
-  "POST /api/work/:id/next": cap("items.edit", "item:p.id"),
-  // A shared line's people (items/people.ts): whoever reads the line; the handlers check who may do what.
-  "POST /api/work/:id/people": cap("work.view", "list"),
-  "PATCH /api/work/:id/people/:user": cap("work.view", "list"),
-  "DELETE /api/work/:id/people/:user": cap("work.view", "list"),
-  "PUT /api/work/:id/owner": "owner",
-  // 不是同一件事 on an item put on a shared line (items/shared-lines.ts): its person; the handler checks.
-  "POST /api/line-joins/:id/undo": "self",
-  // “今天” as it reads for the person, and the routine work on their own lines (items/member-routine.ts).
-  "GET /api/work/today": "self",
+  // The routine work on a member's own lines and flows (items/member-routine.ts), and their assistant.
   "GET /api/work/routine": "self",
   "PUT /api/work/routine": "owner",
   "GET /api/me/assist": "self",

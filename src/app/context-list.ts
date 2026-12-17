@@ -18,7 +18,6 @@ import { consumers as sourcesConsumers } from "../context/sources/consumers.ts";
 import { consumers as wikiConsumers } from "../context/wiki/consumers.ts";
 import { consumers as memoryConsumers } from "../context/memory/consumers.ts";
 import { consumers as searchConsumers } from "../context/search/consumers.ts";
-import { consumers as itemsConsumers } from "../context/items/consumers.ts";
 import { consumers as workConsumers } from "../context/work/consumers.ts";
 import { consumers as chatConsumers } from "../loops/chat/consumers.ts";
 import { consumers as intakeConsumers } from "../loops/intake/consumers.ts";
@@ -33,7 +32,6 @@ import { memoryModule } from "../context/memory/module.ts";
 import { improveModule } from "../loops/improve/module.ts";
 import { workModule } from "../context/work/module.ts";
 import { wikiModule } from "../context/wiki/module.ts";
-import { itemsModule } from "../context/items/module.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "../kernel/modules/context-types.ts";
 
 const coreContexts: readonly { owner: string; declarations: readonly ContextDeclaration[] }[] = [
@@ -43,7 +41,9 @@ const coreContexts: readonly { owner: string; declarations: readonly ContextDecl
   { owner: "sources", declarations: metrics.filter(declaration => declaration.id === "definitions") },
   { owner: "metrics", declarations: metrics.filter(declaration => declaration.id === "metrics") },
   { owner: "search", declarations: search },
-  { owner: "items", declarations: items.filter(declaration => declaration.id !== "requirements") },
+  { owner: "items", declarations: items.filter(declaration => declaration.id === "items") },
+  // 工作线由 lines 模块提供（src/context/items/lines/module.ts）：它关掉时只关这一种，事项照常。
+  { owner: "lines", declarations: items.filter(declaration => declaration.id === "lines") },
   // 需求不随事项模块关：树、工具和接口留在核心（N10c 再定），照口径的做法以核心提供方登记。
   { owner: "requirements", declarations: items.filter(declaration => declaration.id === "requirements") },
   { owner: "work", declarations: work },
@@ -64,8 +64,7 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   // 材料标注复核（note-review）留在核心，其余记忆消费者由 memory 模块清单提供。
   { owner: "memory", consumers: memoryConsumers.filter(c => !memoryModule.consumers?.includes(c)) },
   { owner: "search", consumers: searchConsumers },
-  // 事项自己的收尾、临期预查、清点和外部同步由 items 模块清单提供，这里只留工作线（N10b）。
-  { owner: "items", consumers: itemsConsumers.filter(c => !itemsModule.consumers?.includes(c)) },
+  // 事项的消费者都由模块清单提供：收尾、临期预查、清点和外部同步归 items，工作线（items.lines）归 lines。
   { owner: "work", consumers: workConsumers.filter(c => !workModule.consumers?.includes(c)) },
   { owner: "chat", consumers: chatConsumers },
   { owner: "intake", consumers: intakeConsumers },
