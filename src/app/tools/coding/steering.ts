@@ -77,30 +77,31 @@ export function registerCodeSteeringTools() {
         const round = latestRound(ctx.app, a.run_id);
         steerable(ctx, round.id);
         const spaces = checkedBranchSync(ctx, (round.input.repos as string[] | undefined) ?? [round.spaceId!], a.sync);
+        const switched = await keepAI(ctx, round.id, execution, reviewExecution);
         const stage = roundStage(round);
         const { requestCodeSync } = await import("../../../loops/coding/code.ts");
         if (stage === "ended" && a.task?.trim() && (await import("../../../loops/coding/tasks/code-tasks.ts")).isTaskWork(ctx.app, round.id)) {
           queueBranchSync(ctx.app, round, spaces, a.sync);
           const task = (await import("../../../loops/coding/code-loop.ts")).ownerNote(ctx.app, round.id, a.task, by, { asTask: true });
-          return `已登记同步和 ${task?.task.title ?? "本人补充"}，接手后先同步再改（${task?.next?.id ?? round.id}）。`;
+          return `已登记同步和 ${task?.task.title ?? "本人补充"}，接手后先同步再改（${task?.next?.id ?? round.id}）。${switched}`;
         }
         const root = String(round.input.continueFrom ?? round.id);
         const before = JSON.stringify(getRun(ctx.app, root).output.branchSyncRequests);
         const next = await requestCodeSync(ctx.app, round.id, a.sync, userId);
         const duplicate = before === JSON.stringify(getRun(ctx.app, root).output.branchSyncRequests);
         const message = `${duplicate ? "同样的同步已登记，没有重复添加" : "已登记待同步请求"}（${next.id}）：${next.input.syncOnly ? "没有待做的项，只同步" : stage === "coding" ? "编码 Agent 下次调用 omem 工具时收到，先同步再做依赖它的修改" : "交给接手的编码会话，先同步再做依赖它的修改"}。`;
-        return a.task?.trim() ? `${message}\n${await messageRound(ctx, a)}` : message;
+        return [message, a.task?.trim() ? await messageRound(ctx, a) : "", switched].filter(Boolean).join("\n");
       }
-      if (a.when === "now" && (!a.sync || a.task?.trim())) return messageRound(ctx, a);
+      if (a.when === "now" && (!a.sync || a.task?.trim())) return messageRound(ctx, a, { execution, reviewExecution });
       if (a.task?.trim() && !a.sync && !a.apply_first && !a.onto_latest_target && !a.fix?.length && !a.later?.length && !a.wontfix?.length) {
         const { latestRound, roundStage } = await import("../../../loops/coding/code-steer.ts");
         const live = latestRound(ctx.app, a.run_id);
-        if (!live.input.branches && roundStage(live) !== "ended") return messageRound(ctx, a);
+        if (!live.input.branches && roundStage(live) !== "ended") return messageRound(ctx, a, { execution, reviewExecution });
       }
       const seedRun = getRun(ctx.app, a.run_id);
       const reviewOfBranch = seedRun.kind === "code" && !!(seedRun.input as { branches?: unknown }).branches;
       if (a.fix?.length || a.later?.length || a.wontfix?.length || (reviewOfBranch && a.task?.trim())) return fixFindings(ctx, a, execution, reviewExecution);
-      if (!a.task?.trim() && !a.sync && !a.onto_latest_target && !a.apply_first) return setLaterReview(ctx, a);
+      if (!a.task?.trim() && !a.sync && !a.onto_latest_target && !a.apply_first) return setLaterReview(ctx, a, { execution, reviewExecution });
       // Only a sync (sync / onto_latest_target without words for the coder): a round of Git work, nothing else.
       const gitOnly = !a.task?.trim();
       const task = a.task?.trim() || (a.onto_latest_target ? "把改动移到目标分支的最新提交上（只处理冲突，不改别的）" : "按 sync 同步工作分支（只处理冲突，不改别的）");
@@ -269,11 +270,24 @@ function revisionHandoff(made: NonNullable<ReturnType<typeof import("../../../lo
   return `已记成修改项 ${label}「${made.task.title}」${made.handedTo ? `。${followingRound(made.handedTo)}` : made.next ? `，第 ${made.next.input.round ?? 1} 轮 ${made.next.id} 开始做。` : "，下一轮做。"}`;
 }
 
+/**
+ * Another AI named on a path that starts no round of its own (a sync, words for the round going on, only
+ * review settings): task-driven work keeps it for its rounds from now on (code-loop.ts setWorkAI). Other
+ * work changes AI only when a round is started for it, so the caller hears it did not change.
+ */
+async function keepAI(ctx: ToolContext, runId: string, execution?: Execution, reviewExecution?: Execution): Promise<string> {
+  if (!execution && !reviewExecution) return "";
+  const { isTaskWork } = await import("../../../loops/coding/tasks/code-tasks.ts");
+  if (isTaskWork(ctx.app, runId)) return (await import("../../../loops/coding/code-loop.ts")).setWorkAI(ctx.app, runId, { execution, reviewExecution });
+  return "这次没有换 AI：这次交办不按修改项推进，只在开新的一轮时换。要换就去掉 when=now 和 sync，带 task 和 execution 再调用一次。";
+}
+
 /** continue_code_run with when=now: the owner's words to the round in progress (code-steer.ts addCodeNote). */
-async function messageRound(ctx: ToolContext, a: ContinueArgs) {
+async function messageRound(ctx: ToolContext, a: ContinueArgs, ai: { execution?: Execution; reviewExecution?: Execution } = {}) {
   if (!a.task?.trim()) throw new HttpError(400, "when=now 要写 task：交给编码 Agent 的话");
     const by = ctx.role === "supervisor" ? "supervisor" : beneficiaryFor(ctx);
     steerable(ctx, a.run_id);
+    const switched = await keepAI(ctx, a.run_id, ai.execution, ai.reviewExecution);
     let joinedItem: string | undefined;
     if (a.item_id) {
       const item = itemFor(ctx, a.item_id);
@@ -287,26 +301,28 @@ async function messageRound(ctx: ToolContext, a: ContinueArgs) {
     const taskWork = isTaskWork(ctx.app, a.run_id);
     if (taskWork && a.new_item) {
       const made = (await import("../../../loops/coding/code-loop.ts")).ownerNote(ctx.app, a.run_id, a.task!, by, { asTask: true, item: joinedItem })!;
-      return revisionHandoff(made, taskLabel(made.task.seq));
+      return `${revisionHandoff(made, taskLabel(made.task.seq))}${switched}`;
     }
     const { addCodeNote } = await import("../../../loops/coding/code-steer.ts");
     const r = addCodeNote(ctx.app, a.run_id, a.task!, by, joinedItem);
     if (getRun(ctx.app, r.runId).output.verdict === "awaiting-design") {
       const wait = getRun(ctx.app, r.runId).output.designWait as { designId?: string } | undefined;
-      return `交办在等方案${wait?.designId ? ` ${wait.designId}` : ""} 确认，还没开始编码：这段补充记下了，开始编码时交给编码 Agent。是对方案的意见就用 settle_design（comment）转达，写方案的会话会改一版；本人要不等方案直接改，用 continue_code_run（不带 when）。`;
+      return `${switched ? `${switched}\n` : ""}交办在等方案${wait?.designId ? ` ${wait.designId}` : ""} 确认，还没开始编码：这段补充记下了，开始编码时交给编码 Agent。是对方案的意见就用 settle_design（comment）转达，写方案的会话会改一版；本人要不等方案直接改，用 continue_code_run（不带 when）。`;
     }
-    return r.stage === "coding" || r.stage === "queued" ? followingRound(getRun(ctx.app, r.runId))
+    return [r.stage === "coding" || r.stage === "queued" ? followingRound(getRun(ctx.app, r.runId))
       : r.stage === "review" ? `${r.runId} 已经写完代码、在评审中：补充记下了，按修改项推进的交办会直接交给下一个编码回合。`
-      : `${r.runId} 这一轮已经结束：补充记下了，下一轮（continue_code_run）开始时交给编码 Agent。`;
+      : `${r.runId} 这一轮已经结束：补充记下了，下一轮（continue_code_run）开始时交给编码 Agent。`, switched].filter(Boolean).join("\n");
 }
 
 /** continue_code_run with review settings only: how the rounds from now on are reviewed, no new round (code-steer.ts). */
-async function setLaterReview(ctx: ToolContext, a: ContinueArgs) {
+async function setLaterReview(ctx: ToolContext, a: ContinueArgs, ai: { execution?: Execution; reviewExecution?: Execution } = {}) {
     steerable(ctx, a.run_id);
     const review = await roundReviewOf(ctx, a);
+    const switched = await keepAI(ctx, a.run_id, ai.execution, ai.reviewExecution);
+    if (!review && switched) return switched;
     if (!review) throw new HttpError(400, "review_checks、split、rotate_models、review_executions 至少给一个（或者写 task 开下一轮）");
     const { setRoundReview } = await import("../../../loops/coding/code-steer.ts");
     const r = setRoundReview(ctx.app, a.run_id, review);
     const what = [r.review.checks?.length ? `只做 ${r.review.checks.join("、")}` : "", r.review.split === false ? "不拆需求" : r.review.split ? "照常拆需求" : "", r.review.rotate ? "每轮换模型" : r.review.rotate === false ? "不换模型" : "", r.review.ais ? `指定了 ${Object.keys(r.review.ais).join("、")} 的 AI` : ""].filter(Boolean).join("，");
-    return `已设好评审：${what}。${r.current ? `${r.runId} 这一轮还没开始评审，就按这个来` : `${r.runId} 这一轮已经在评审，从下一轮开始`}；之后的轮次沿用。`;
+    return `已设好评审：${what}。${r.current ? `${r.runId} 这一轮还没开始评审，就按这个来` : `${r.runId} 这一轮已经在评审，从下一轮开始`}；之后的轮次沿用。${switched ? `\n${switched}` : ""}`;
 }

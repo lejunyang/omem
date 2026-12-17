@@ -364,7 +364,10 @@ export async function startFix(app: App, runId: string, req: { findingIds: numbe
         if (["done", "wontdo", "reverted"].includes(t.state)) tasks.updateTask(app, rootId, t.seq, { state: "todo", attempts: 0 }, { by: userId, kind: "owner", text: "本人要求再改" });
       }
       if (req.text?.trim()) tasks.addTask(app, rootId, { title: truncate(req.text.trim().split("\n")[0], 120), doneWhen: req.text.trim(), kind: "owner", origin: { note: req.text.trim() } }, userId);
-      const next = (await import("../code-loop.ts")).advanceWork(app, rootId, { owner: true });
+      const loop = await import("../code-loop.ts");
+      // Another AI named with the fix holds for the rounds from this one on, as on continue_code_run's own path.
+      loop.setWorkAI(app, rootId, { execution: req.execution, reviewExecution: req.reviewExecution });
+      const next = loop.advanceWork(app, rootId, { owner: true });
       return accepted(next ?? tasks.lastRound(app, rootId));
     }
     // “先应用到原分支，再接着改”: the owner gets what is done now; the next round goes on in the same worktree.

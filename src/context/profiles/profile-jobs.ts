@@ -23,6 +23,8 @@ import { casesText, playbookOf, type CaseLite } from "../../loops/intake/listen-
 import { contextOfConversation, DEFAULT_CONTEXT_ID, getContext } from "../../loops/intake/listen.ts";
 import { briefText } from "../../loops/intake/watch-trial.ts";
 import { todayOn } from "../items/today-time.ts";
+import { decidedByCapability, notifyProfileDeciders } from "./proposals/deciders.ts";
+import { profileChangeLink } from "./proposals/list.ts";
 
 /**
  * Which runs show a built-in role at work (an agent spec's are its `agent` runs). The assistant's are
@@ -237,6 +239,17 @@ export async function runProfileReview(ctx: RunContext) {
   const after = one<{ n: number }>(ctx.app.db, "select count(*) n from profile_proposals where target = ? and status = 'pending'", target)!.n;
   // With 今天 on, the proposals wait for the morning card (items/today.ts profilePart).
   if (after > before && !todayOn(ctx.app)) notify(ctx.app, { userId, runId: ctx.run.id, title: `${target} 有 ${after - before} 条改进建议待确认`, body: truncate(summary, 600), link: `#/agents?tab=agents&name=${target}`, urgency: "later" });
+  // Whoever else decides prompt and settings changes hears of this review's, whatever 今天 says: the titles and a link
+  // to the unified detail, not the review's summary or its run (the profile's learning history stays the owner's).
+  const fresh = after > before ? all<{ id: string; kind: string; title: string }>(ctx.app.db,
+    "select id, kind, title from profile_proposals where target = ? and status = 'pending' and run_id = ? order by created_at, id", target, ctx.run.id)
+    .filter((p) => decidedByCapability(p.kind)) : [];
+  if (fresh.length) notifyProfileDeciders(ctx.app, { owner: null, others: {
+    title: `${target} 有 ${fresh.length} 条档案改动提议等决定`,
+    body: [...fresh.slice(0, 12).map((p) => `- ${p.kind === "prompt" ? "提示词" : "设置"}：${p.title}`), ...(fresh.length > 12 ? [`- 另有 ${fresh.length - 12} 条`] : []),
+      "", "打开提议看改动前后的差异，再采纳或不采纳。"].join("\n"),
+    link: profileChangeLink(fresh.map((p) => p.id)), urgency: "later",
+  } });
   return { quiet: !!reason, summary };
 }
 
