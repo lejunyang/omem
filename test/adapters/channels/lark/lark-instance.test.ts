@@ -4,14 +4,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
-import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
+import * as runner from "../../../../src/kernel/agent/run/runner.ts";
+import "../../../../src/kernel/agent/jobs.ts";
 import { createThread, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { deliverToThread } from "../../../../src/kernel/agent/session/inbox.ts";
 import { notify } from "../../../../src/kernel/asks/notify.ts";
 import { channelOf, clearChannels, reach, sendTo } from "../../../../src/kernel/channels/registry.ts";
 import type { ChatAddress } from "../../../../src/kernel/channels/contract.ts";
+import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { setupLarkBot, startLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { startLarkBots } from "../../../../src/adapters/channels/lark/bot/lark-bots.ts";
+import { withBot } from "../../../../src/adapters/channels/lark/bot-context.ts";
 import { larkChannelInstance, type LarkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
 import { pendingActions } from "../../../../src/context/items/pending.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
@@ -36,7 +40,7 @@ vi.mock("@larksuiteoapi/node-sdk", async importOriginal => ({
 
 type Request = { method: string; args: any };
 /** Record application-identity calls; unsupported endpoints are empty successes. */
-function fakeClient(bot: string, requests: Request[]) {
+function fakeClient(bot: string, requests: Request[], mentionedName?: string) {
   const post = (method: string, args: any) => {
     requests.push({ method, args });
     return { code: 0, data: { message_id: `om_${bot}_${requests.length}`, chat_id: args.data?.receive_id?.startsWith("ou_") ? `oc_${args.data.receive_id}` : "oc_demo",
@@ -46,6 +50,8 @@ function fakeClient(bot: string, requests: Request[]) {
     request: async () => ({ bot: { open_id: `ou_${bot}`, app_name: `演示${bot}` } }),
     "im.message.create": async args => post("create", args),
     "im.message.reply": async args => post("reply", args),
+    "im.message.list": async args => ({ code: 0, data: { has_more: false, items: mentionedName ? [{ chat_id: args.params.container_id,
+      mentions: [{ id: `ou_${bot}_mention`, id_type: "open_id", name: mentionedName }] }] : [] } }),
     "im.message.patch": async args => { requests.push({ method: "patch", args }); return { code: 0 }; },
     "im.messageReaction.create": async args => { requests.push({ method: "react", args }); return { code: 0, data: { reaction_id: "reaction_demo" } }; },
     "im.image.create": async () => ({ code: 0, data: { image_key: "image_demo" } }),
@@ -88,6 +94,7 @@ afterEach(() => {
   for (const undo of sdk.notices.splice(0)) undo();
   setLarkBotClient("main", null); setLarkBotClient("review-bot", null);
   onLarkSent(null); setMentionResolver(null); setReplyFallback(null); setLarkCliForTests(null);
+  vi.restoreAllMocks();
   vi.unstubAllEnvs(); sdk.clients.clear(); app.db.close();
 });
 
@@ -171,6 +178,60 @@ it("sendTo 的请求与 sendLark 相同，并保留发送记录", async () => {
   expect(mainRequests[1]).toEqual(mainRequests[0]);
   expect(ref).toMatchObject({ channel: "lark", chatId: "oc_demo", messageId: "om_main_2" });
   expect(one(app.db, "select bot,purpose from lark_sent where message_id=?", ref!.messageId)).toEqual({ bot: "main", purpose: "answer" });
+});
+
+function ruleReply(bot?: string) {
+  const replyAt = { chatId: "oc_demo", messageId: "om_trigger", inThread: false };
+  const lark = { chats: [replyAt.chatId], ...(bot ? { bot } : {}) };
+  const job = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "规则回复", input: {
+    spec: "assistant", task: "回复触发消息", rule: { id: "rule_demo", name: "项目 A" }, replyAt, lark,
+    assistantScope: { userId: "owner" },
+  } });
+  const invoke = () => __testHandlers.get("agent")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+  return { job, lark, replyAt, invoke };
+}
+
+it.each([
+  { bot: "review-bot", caller: "main", sentBy: "review", name: "值班机器人" },
+  { bot: undefined, caller: "main", sentBy: "main", name: "协作机器人" },
+  { bot: "main", caller: "review-bot", sentBy: "review", name: "构建机器人" },
+])("规则回复的正文 @ 沿用正确的应用身份（指定 $bot，调用方 $caller）", async ({ bot, caller, sentBy, name }) => {
+  sdk.clients.set("cli_demo", fakeClient("main", mainRequests, name));
+  sdk.clients.set("cli_review", fakeClient("review", extraRequests, name));
+  const larkCli = vi.fn(async () => ({ data: {} }));
+  setLarkCliForTests(larkCli);
+  await start(); await start("review-bot");
+  const { job, lark, replyAt, invoke } = ruleReply(bot);
+  run(app.db, "insert into lark_messages(message_id,chat_id,create_ms) values(?,?,?)", replyAt.messageId, replyAt.chatId, 1);
+  const text = `@${name} 请确认项目 A 的发布窗口。`;
+  const model = vi.spyOn(runner, "runRole").mockResolvedValue({ text, profileId: "fake", ai: { profile: "fake" }, agent: "fake", stopReason: "end_turn" });
+  await expect(withBot(caller, invoke)).resolves.toMatchObject({ answer: text });
+
+  const sending = sentBy === "main" ? mainRequests : extraRequests;
+  const other = sentBy === "main" ? extraRequests : mainRequests;
+  expect(other).toEqual([]);
+  expect(sending).toEqual([{ method: "reply", args: { path: { message_id: replyAt.messageId }, data: {
+    msg_type: "interactive", content: expect.any(String), reply_in_thread: false,
+  } } }]);
+  expect(JSON.parse(sending[0].args.data.content).body.elements[0].content).toBe(`<at id=ou_${sentBy}_mention></at> 请确认项目 A 的发布窗口。`);
+  expect(model).toHaveBeenCalledExactlyOnceWith(app, expect.objectContaining({ runId: job.id, lark }));
+  expect(one(app.db, "select bot,chat_id,run_id,purpose from lark_sent where message_id=?", `om_${sentBy}_1`))
+    .toEqual({ bot: sentBy === "main" ? "main" : "review-bot", chat_id: replyAt.chatId, run_id: job.id, purpose: "answer" });
+  expect(larkCli.mock.calls).toEqual([]);
+});
+
+it("飞书模块关闭时，指定机器人的规则回复仍按渠道未连接报告失败", async () => {
+  syncModules({ modules: { disabled: ["lark"] } });
+  try {
+    const { job, invoke } = ruleReply("review-bot");
+    vi.spyOn(runner, "runRole").mockResolvedValue({ text: "项目 A 的发布窗口在周四。", profileId: "fake", ai: { profile: "fake" }, agent: "fake", stopReason: "end_turn" });
+    await expect(invoke()).rejects.toThrow(/未连接/);
+    expect(getRun(app, job.id).output.ruleFailure).toMatchObject({ to: "owner", summary: expect.stringMatching(/未连接/) });
+    expect(mainRequests).toEqual([]);
+    expect(extraRequests).toEqual([]);
+  } finally {
+    syncModules({ modules: { disabled: [] } });
+  }
 });
 
 it("reach 按指定用户和机器人找私聊，不把未知用户发给安装者", async () => {

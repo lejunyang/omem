@@ -501,13 +501,13 @@ async function runAgentTask(ctx: RunContext) {
     if (ctx.run.input.firstLook) await (await import("../../loops/rules/listen/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt) {
-      // A reply to the triggering message itself (the message places it and its @names), in its topic unless
-      // inThread is false; as the bot lark.bot names, else the one the run speaks as, and without switching
-      // bots first. Must arrive: not connected fails the run. `kind` places nothing for a reply under a message.
+      // Reply under the trigger, in its topic unless inThread is false. Resolve @names as the bot
+      // explicitly selected by the rule, or keep the caller's context for the default channel.
+      const bot = lark?.bot && lark.bot !== "main" ? lark.bot : undefined;
       const { resolveCitations } = await import("../channels/common.ts");
       const text = await resolveCitations(ctx.app, answer, { runId: ctx.run.id, chatId: replyAt.chatId });
-      await deliverTo(ctx.app, { channel: lark?.bot && lark.bot !== "main" ? `lark:${lark.bot}` : "lark", chatId: replyAt.chatId, kind: "group",
-        replyTo: replyAt.messageId, underMessage: { inThread: replyAt.inThread } }, text, { runId: ctx.run.id, asCaller: true });
+      await deliverTo(ctx.app, { channel: bot ? `lark:${bot}` : "lark", chatId: replyAt.chatId, kind: "group",
+        replyTo: replyAt.messageId, underMessage: { inThread: replyAt.inThread } }, text, { runId: ctx.run.id, ...(bot ? {} : { asCaller: true }) });
     }
     else notify(ctx.app, { userId: runBeneficiary(ctx.app, ctx.run.id), title: `${name}（规则「${rule.name}」）`, body: truncate(answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true });
   } else if (threadId && !agentWorkId && ctx.run.parentId && !(ctx.run.input as { wake?: boolean }).wake) {
