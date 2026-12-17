@@ -5,6 +5,20 @@ kind: reference
 updated: 2026-12-18
 ---
 
+## 2026-12-18　技能模块关着时，角色还能读自己点名的技能
+
+- 关掉技能模块后，角色或档案在自己的 `skills` 里写了的技能，全文直接写进它的环境说明，别的技能读不到。
+  - 只看 `skills` 字段，正文里提到的不算；内置角色按本人调整后的算。
+  - 草稿、停用分组里的、缺所需模型的不带。全开时没有这一节。
+- 关着时核心里这些也停了，再开时补上：
+  - 不播种内置技能；
+  - 技能的档案提议不能采纳（409，提议留着），复盘也不能直接改技能；
+  - `/skills`、`/approve skill` 回“技能模块已关闭”；
+  - 不往账号目录写技能入口，改分组不刷新 Agent 的技能目录；
+  - 网页旁的上下文不列技能，本人运行的沙箱不挂技能目录；
+  - 启动时两件一次性处理跳过。
+- 从 `src/kernel/agent/run/context-inputs.ts` 的 `roleSkillTexts` 和 `src/kernel/agent/prompt/injection.ts` 的 `agents.skills` 读起；测试在 `test/context/skills/module-skills-off.test.ts`。
+
 ## 2026-12-18　续轮时换 AI 不再被漏掉
 
 - 按修改项推进的交办，`continue_code_run` 带 `execution` 或 `review_execution` 时，新 AI 都会记进交办，之后各轮都用它。
