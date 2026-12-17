@@ -1,14 +1,14 @@
 import type { App } from "../../../../core/app.ts";
 import { identitiesOf } from "../../../../core/users.ts";
+import { rawModuleSection } from "../../../../kernel/modules/config.ts";
 
 /**
  * The main bot's two ids from the stored Feishu settings: its application and the owner's open_id in it. Read
- * from the section as it is, each field checked by hand, so the core can ask (hooks/identity.ts) while the
- * module is off; a missing or malformed field counts as not set. (The shared reader for a module's section,
- * `rawModuleSection`, is L1b-5's; this switches to it once that is in.)
+ * from the section as it is (`rawModuleSection`), each field checked by hand, so the core can ask
+ * (hooks/identity.ts) while the module is off; a missing or malformed field counts as not set.
  */
 export function larkMainIds(app: Pick<App, "config">): { appId: string | null; ownerOpenId: string | null } {
-  const raw = (app.config as Record<string, unknown>).lark;
+  const raw = rawModuleSection(app, "lark");
   const section = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const text = (v: unknown) => (typeof v === "string" && v ? v : null);
   return { appId: text(section.appId), ownerOpenId: text(section.ownerOpenId) };

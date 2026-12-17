@@ -5,6 +5,14 @@ kind: reference
 updated: 2026-12-18
 ---
 
+## 2026-12-18　沙箱挡住哪些密钥改由模块声明（重构 L1b-5）
+
+- 本人沙箱里看不到的环境变量，由各模块配置的 `secretEnvKeys`、`secretEnvLiterals` 汇总，核心不再写死飞书、Telegram、OneBot 的字段。
+- 全开时和改前逐项相同；模块关着时它的密钥照样挡住；模块清单还没加载时报错，不放行。
+- 顺带修好：向量用 API 时，`embeddings.apiKeyEnv` 现在也挡住了（以前比的是解析前的写法 `openai`，从没生效）。
+- 豆包不再读飞书配置，经 `doubaoAppSources` 拿飞书应用；飞书模块关着时豆包没有可授权的应用，本人已有的豆包令牌到期前照用。
+- 代发署名的缺省 `DEFAULT_SIGNATURE` 只留一个定义（`src/kernel/config/channels.ts`）。
+
 ## 2026-12-18　本人的飞书身份在第一次收到消息时补上（重构 L1b-10）
 
 - 核心认本人不再读 `lark.ownerOpenId`，改问飞书登记的 `configuredChannelIdentity`；飞书模块关着也照样认。
