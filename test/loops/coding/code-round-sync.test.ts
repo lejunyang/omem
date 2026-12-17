@@ -171,6 +171,21 @@ describe("synchronizing a coding round in progress", { timeout: 60_000 }, () => 
     } finally { await close(); }
   });
 
+  it("keeps the AI named with a sync and words for the coder: the round the sync starts and those after it take it", async () => {
+    app.config.agents.profiles.push({ id: "other", name: "other", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
+    const { round, caller } = setup("退款");
+    sql(app.db, "update runs set input = json_set(input, '$.taskMode', json('true'), '$.execution', json(?)) where id = ?", JSON.stringify({ profile: "mock", source: "user", reason: "本人指定" }), round.id);
+    sql(app.db, "update runs set status='failed', error='模型不可用' where id=?", round.id);
+    const said = await callTool(caller, "continue_code_run", { run_id: round.id, task: "接着做还没完成的修改项，先把 main 合进来", when: "now",
+      sync: { onto: "main", mode: "merge", fetch: false }, execution: { profile: "other", source: "user", reason: "原来的模型不可用" } });
+    expect(said).toMatchObject({ isError: false, text: expect.stringContaining("编码改用 other") });
+    const { lastRound, workState } = await import("../../../src/loops/coding/tasks/code-tasks.ts");
+    expect(workState(app, round.id).execution).toMatchObject({ profile: "other" });
+    const next = lastRound(app, round.id);
+    expect(next.id).not.toBe(round.id);
+    expect(next.input.execution).toMatchObject({ profile: "other" });
+  });
+
   it("continues a saved conflict and finishes the remaining sync steps in a later round", async () => {
     const theirs = commit(repo, "rules.txt", "theirs\n");
     sh(repo, "push", "-q", "origin", "main");

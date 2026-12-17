@@ -1,8 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { profileChanges, profileChangeKind as kindId, type ProfileChangeRow as Row } from "./list.ts";
 import { HttpError } from "../../../core/util.ts";
-import { can } from "../../../kernel/identity/permissions.ts";
 import type { Proposal, ProposalCaller, ProposalDiff, ProposalKind, ProposalQuery } from "../../../kernel/proposals/types.ts";
+import { decidedByCapability, decidesProfileChanges, decidesProfileKind, profileDecision } from "./deciders.ts";
 import { decodeProposalCursor, encodeProposalCursor, ProposalConflictError } from "../../../kernel/proposals/repository.ts";
 import { applyOverlay, isBuiltinRole, parseRoleText, roleOverlay, roleOverrideText, roleSourceText, roleTools } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { DEFAULT_SPEC_TOOLS, findAgentSpec, findSkill } from "../../../kernel/agent/prompt/specs.ts";
@@ -29,7 +29,7 @@ function proposal(row: Row, caller: ProposalCaller): Proposal {
       runId: canReadProfileDetails(caller.userId) || row.run_user === caller.userId ? row.run_id : null },
     evidence: { refs: [] }, state: row.status, nativeState: row.status,
     version: contentVersion(JSON.stringify([row.target, row.kind, row.title, row.body, row.reason, row.status, row.created_at, row.resolved_at, row.resolved_by])),
-    decision: { action: "agents.manage" }, decided: by && row.resolved_at ? { by, at: row.resolved_at } : null,
+    decision: decidedByCapability(row.kind) ? profileDecision : { action: "agents.manage" }, decided: by && row.resolved_at ? { by, at: row.resolved_at } : null,
     expiresAt: proposalExpiresAt(row.created_at), undoUntil: null,
     resultRefs: row.status === "applied" ? [row.kind === "skill" ? `skill:${content.name}` : `${isBuiltinRole(row.target) ? "role" : "agent"}:${row.target}`] : [],
     createdAt: row.created_at,
@@ -40,8 +40,23 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   const rows = profileChanges(app, caller, {
     state: query.state, cursor: query.cursor === undefined ? undefined : decodeProposalCursor(query.cursor), limit: query.limit + 1,
   });
-  const entries = rows.slice(0, query.limit).map(row => proposal(row, caller));
+  const entries = rows.slice(0, query.limit).map(row => listed(row, caller));
   return { entries, next: rows.length > query.limit ? encodeProposalCursor(entries.at(-1)!) : null };
+}
+
+/** In a list, someone who decides but does not read the profile sees the title, the state and what kind of change it is; the detail has the diff. */
+function listed(row: Row, caller: ProposalCaller): Proposal {
+  const entry = proposal(row, caller);
+  if (canReadProfileDetails(caller.userId) || !decidedByCapability(row.kind)) return entry;
+  return { ...entry, change: { target: row.target, kind: row.kind, summary: changeSummary(row) } };
+}
+function changeSummary(row: Row) {
+  if (row.kind === "prompt") return "改提示词";
+  const s = proposalContent.settings.safeParse(JSON.parse(row.body));
+  if (!s.success) return "改工具和技能设置";
+  const part = (verb: string, what: string, names: string[]) => (names.length ? [`${verb}${what} ${names.join("、")}`] : []);
+  return [...part("加", "工具", s.data.add_tools), ...part("去掉", "工具", s.data.remove_tools),
+    ...part("挂", "技能", s.data.add_skills), ...part("卸", "技能", s.data.remove_skills)].join("；") || "改工具和技能设置";
 }
 
 async function preview(app: App, entry: Proposal): Promise<ProposalDiff> {
@@ -66,7 +81,7 @@ async function validate(app: App, entry: Proposal, caller: ProposalCaller) {
   const current = proposal(readRow(app, entry.ref.id, caller), caller);
   if (current.version !== entry.version) throw new ProposalConflictError(entry.ref);
   if (current.state !== "pending") throw new HttpError(409, "这条建议已经处理过");
-  if (!can(app, caller.userId, "agents.manage")) throw new HttpError(403, "你不能决定档案提议");
+  if (!decidesProfileKind(app, caller.userId, (current.change as { kind: string }).kind)) throw new HttpError(403, "你不能决定档案提议");
 }
 
 /** Export only. The assembly registers this provider after the generic decision path is ready. */
@@ -74,8 +89,10 @@ export const profileProposalKind: ProposalKind = {
   id: kindId, label: "档案改动", list,
   async read(app, id, caller) {
     const row = readRow(app, id, caller), entry = proposal(row, caller);
-    return { proposal: entry, diff: canReadProfileDetails(caller.userId) ? await preview(app, entry) : [],
-      actions: entry.state === "pending" && can(app, caller.userId, "agents.manage") ? ["adopt", "reject"] : [],
+    // Who decides a prompt or settings change sees its diff; the profile's other text stays the owner's.
+    const diff = canReadProfileDetails(caller.userId) || (decidedByCapability(row.kind) && decidesProfileChanges(app, caller.userId));
+    return { proposal: entry, diff: diff ? await preview(app, entry) : [],
+      actions: entry.state === "pending" && decidesProfileKind(app, caller.userId, row.kind) ? ["adopt", "reject"] : [],
       originView: { target: row.target, kind: row.kind, reason: row.reason, resolution: row.resolved_by } };
   },
   decision: (_app, entry) => entry.decision, validate, preview,
