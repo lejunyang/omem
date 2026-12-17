@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-18
 ---
 
+## 2026-12-18　采集默认落点和引用位置经飞书处理者（重构 L1b-4）
+
+- 内核不再读 `lark.capture`：
+  - 采集的默认落点经 `captureRouting.defaultSpace`；
+  - 引用位置要不要补读，由飞书的 `citationReaders` 处理者判断。
+- 飞书开着时一样。飞书关着时默认落点回个人空间，按会话的绑定仍然优先。
+
 ## 2026-12-18　凭据确认、AI 登录卡、引用位置和文档权限经渠道扩展点（重构 B4c、B13b）
 
 - 内核不再直接调飞书：
@@ -329,71 +336,3 @@ updated: 2026-12-18
 - **旧数据**：存着 `mode: "chat"` 的群照旧共用一个会话（`chatContextOf`），用 `/context` 改时清掉旧值。`mode: "topic"` 本来就等于默认。
 - **在网页看**：设置 → 采集 → 飞书会话的列表里，每个会话标出非默认的回复方式、上下文规则、空闲时长和回答档案。
 - **位置**：`src/loops/chat/commands/chat-context.ts`，`src/kernel/agent/session/threads.ts`（`ChatSettings.context` / `reply`、`chatContextOf`），`src/adapters/channels/lark/bot/lark-bot.ts`（`replyInThread`），`lark-bots.ts`（`topicKeepsToItself`），`src/adapters/channels/lark/personal/chats.ts`（`capturedChats` 的 `answering`），`web/src/modules/intake/components/LarkCapturedChats.vue`。
-
-## 2026-12-14　/stop 之后为什么有两条回复，审批卡上的长 id 为什么变了，选模型卡为什么第二天早上才到？
-
-- **/stop 两条回复**：停下的那一轮自己会在原问题下回“（已停止）”（卡片尾部带运行 id），`/stop` 又回一条“已停止 1 个任务。”。现在停下的都是飞书等渠道消息发起、正等着回复的对话轮时，`/stop` 不再回话（渠道只给这条命令点个表情），停下的那一轮回“已停止”，不带括号；还有别的任务（后台、帮查）一起停时仍回“已停止 N 个任务。”。
-- **审批卡上的长 id**：卡片为遮住密钥把 JSON 参数解析后重新输出，超过 2^53 的整数（视频 id 之类）被舍入，卡上显示 `…092000`，实际执行的命令不受影响。现在 JSON 参数里没有要遮的字段时原样显示；有要遮的字段时，长整数按原文输出。
-- **审批卡的命令**：插件认出操作的那类卡（12-11 起）把命令当普通文字显示；现在都放在代码块里，这类卡不截断。
-- **选模型卡**：`/模型名` 对上几个模型时发的选择卡按普通提问处理，夜间免打扰时段延到早上才发，当时只看到一句“请选择要用的模型。”，话题删了以后卡片第二天早上出现在群里。现在这张卡标了 `answersCommand`，算作当场要答的提问，免打扰时段也立即发。
-- **位置**：`src/loops/chat/commands/sessions.ts` 的 `stop`、`answersInChannel`，`src/kernel/agent/session/inbox.ts`（`CommandTask.quiet`），`src/kernel/channels/common.ts`；`src/kernel/agent/commands/command-args.ts` 的 `shownJson`；`src/adapters/channels/lark/cards/renderers/command-cards.ts`；`src/kernel/agent/backends/ai-command.ts`、`src/kernel/asks/ask-urgency.ts`。测试在 `test/threads.test.ts`、`test/kernel/agent/commands/command-args.test.ts`、`test/adapters/channels/lark/cards/lark-asks-delivery.test.ts`。
-
-## 2026-12-14　编码评审为什么不再分“轻 / 标准 / 完整”档？
-
-- **现象**：档位按改动行数套评审项，套出来的常和改了什么对不上：搬一万多行 mock 落在“完整”档五项全跑，几行鉴权改动落在“轻”档只有功能评审；按轮推进的交办和分支评审还要先估档、再判档，“完整”档默认停下等本人确认计划。
-- **改动**：去掉 `review.tiers` 和它的条件、`maxRounds`、`lead`、`confirmPlan`、`rotateModels`，去掉编码前后判档、计划确认卡、`review_tier` / `--tier` 参数和 `GET /api/review-tiers`。两种交办都由评审负责人用 `plan_review` 定评审项，宿主只给改动事实、各评审项的采纳记录、本人点名的评审项和满足加入条件的评审项；角色说明写默认只做功能评审、小改动只做功能评审、别的要有指向文件或问题类型的理由、合并进来的别人的提交不算。本人点名的一定在内；负责人失败时只做功能评审和点名的。轮数用 `agents.autoAdvance.codeRounds`（设置 → 推进），换模型列表不为空就从第 2 轮起轮换（可关）；宿主不再强制加精简，“在修过的地方又修”作为事实交给负责人。外部 Agent 自己评审、本人指定这一轮只做哪些、续轮沿用上一轮、只改样式的交办仍不问负责人。
-- **旧数据**：配置里的 `review.tiers` 加载时丢掉、下次保存从文件里去掉；旧运行里的 `reviewTier`、`roundReview.tier`、计划里的 `tier` 等不再读；还没答的旧计划确认卡照常能答。
-- **位置**：`src/loops/coding/code-loop.ts` 的 `leadReviewPlan`、`src/loops/coding/code.ts`、`src/loops/coding/review/review.ts` 的 `fixedReviewPlan`、`src/loops/coding/loop/checks.ts` 的 `patchedAgain`、`src/loops/coding/roles/review-lead.md`、`src/core/config.ts` 的 `moveOldSettings`、`web/src/modules/coding/components/ReviewSettings.vue`；测试 `test/loops/coding/review/review-plan.test.ts`、`test/kernel/config/config-merge.test.ts`。
-## 2026-12-14　复用的分支同步了发布分支，评审为什么把别人的改动也算进来？
-
-- **现象**：在一条已经提过合并请求的分支上接着改，开工前按要求同步了发布分支。自己的改动只有 11 个文件、一百多行（生产代码 10 行），评审看到的却是 26 个文件、648 行，评审负责人因此多排了架构、规范、界面几项，评审也评了合并进来的别人的代码。
-- **原因**：复用分支的比较起点（`diffBase`）只在拉这条分支自己的 origin 时往前挪；合并别的分支（`onto`）时不动，合并进来的提交就都算成了这次的改动。
-- **改动**：同步合并或变基到别的分支时，交办在比较起点之后还没有自己的提交，起点就推进到合并后的提交。已经有提交以后再同步，起点不动（合并进来的提交会一起显示，这时分不开）。
-- **位置**：`src/loops/coding/branch/code-sync.ts` 的 `syncSteps`、`noWorkYet`；测试 `test/loops/coding/git/code-diff-base.test.ts` 第二条。
-## 2026-12-14　成员的内部命令行为什么在沙箱里“找不到”，还被记成没有权限、发了两张卡？
-
-- **现象**：成员的后台运行里，`acme-cli` 用他自己的登录一跑就报 `bwrap: execvp ~/.local/bin/acme-cli: No such file or directory`。omem 用本人的登录原样重跑成功，于是把这行输出记成“没有权限”的例子，之后同样的报错都告诉 Agent“让成员去申请权限”；本人还在两秒内收到两张“omem 沙箱里的命令出错”，其中一张的报错后面多了“是没有权限，以后直接认出”。
-- **原因**：`~/.local/bin/acme-cli` 是链接，指向 `/home/<名>/…`，而 `/home/<名>` 本身又是到真实 HOME 的链接。执行器按 PATH 上的路径运行程序，只在本人的执行器里补了 HOME 这条链接，成员的执行器里链接解析不到。本人重跑成功是两边沙箱不同，不能说明成员的登录有问题；omem 自己那条“记下了一个例子：…输出“bwrap: …”…”的状态又被当成一条新报错，引号后面的字带进了去重签名。
-- **改动**：PATH 上的程序是链接、目标经过某个链接目录时，执行器里补上同样的链接（只建链接，不多挂内容）。输出里有沙箱报错（`bwrap:`、只读文件系统）时，本人重跑成功不学例子、不记“没有访问权”、不让成员重新登录，Agent 的报告也不留；学过的例子不拿来认沙箱报错。运行问题从状态里摘报错时截到右引号。
-- **核对**：在真实机器上用同样的挂载跑 `acme-cli --help`：没有 HOME 链接时复现同样的 `execvp` 报错，补上后正常输出。
-- **位置**：`src/kernel/agent/commands/command-executor.ts` 的 `executorMounts`、`programLinks`，`src/kernel/agent/credentials/credential-execution.ts` 的 `unknownOwnerRun`，`src/loops/improve/command-learning.ts`，`src/kernel/agent/run/run-trouble.ts` 的 `sandboxFailure`、`sandboxTrouble`；测试 `test/kernel/agent/commands/channel/command-mounts.test.ts`、`test/loops/improve/command-learning.test.ts`、`test/kernel/runs/run-trouble.test.ts` 末尾各一条。
-## 2026-12-14　origin 的历史被改写后，配对设备为什么更新不了？
-
-- **现象**：清理仓库历史并强推后，各台设备的 `omem peer call <它> update` 和远程 `git pull` 都卡在 `git pull --ff-only`：本地 HEAD 不再是 origin 的祖先，每次都失败，只能登上那台手动 reset。
-- **改动**：两条命令先拉一次 origin。HEAD 和 origin 分叉、且本地至少有一个提交在 origin 上有同作者、同时间、同标题的副本时，判定为历史被改写，发卡片请本人确认：卡上写有多少个提交有副本，列出只在本地的提交和未提交的改动。点“重置”时宿主重新核对（HEAD 没变、检出干净），把原 HEAD 存到 `refs/omem/before-reset/<时间>` 再 `reset --hard`，是 `update` 发起的就接着更新、重启；点“先不动”什么都不做。只有本地提交的普通分叉照旧报 ff 失败。手动跑 `scripts/upgrade.ts` 时遇到同样的分叉，打印原因和重置命令后退出，不再去试 https。
-- **提交前的脱敏检查**：新增 `scripts/redact-check.ts` 和 `.githooks/`（`git config core.hooksPath .githooks` 后生效），提交前查新增的行和提交说明，推送前查要推的提交新增的行和说明（一次带着三百个以上远程没有的提交时直接拒绝：多半是把改写前的旧历史合了回来）：本机家目录、主机名，以及仓库外私有词表（`~/.config/omem/redact-terms.txt`，一行一个正则）里的词。
-- **位置**：`src/kernel/peers/deploy-reset.ts`、`peer-exec.ts` 的 `git` 和 `update`、`scripts/upgrade.ts`、`scripts/redact-check.ts`、`.githooks/`；测试 `test/kernel/peers/deploy-reset.test.ts`、`test/structure/redact-check.test.ts`。
-
-## 2026-12-14　成员登录时勾了豆包，为什么整次授权都失败？
-
-- **现象**：成员在浏览器登录页勾「豆包云端 AI」后点登录，直接回到登录页，提示“当前飞书应用未开通 doubao:model:read、…”。飞书应用只开通了豆包的 8 项用户权限。
-- **原因**：登录前会读应用开通了哪些权限，功能的权限只要有一项没开就整次拒绝（飞书授权页遇到未开通的权限也会整次拒绝）。豆包功能把模型、项目、会话列表这些附加权限也算成必需，而跑豆包本身用不到它们；同样的原因，只授权了 8 项的人账号页也不算授权了豆包。
-- **改动**：功能的附加权限应用没开通时不申请，缺了功能必需的权限（`requiredScopes`，豆包是 `DOUBAO_REQUIRED` 三项）才拒绝，提示写明哪项功能缺哪些权限、请主人开通、登录时也可以先不勾它。登录页和账号页提前标出应用开不了的功能（接口给功能带 `lacking`，登录页要加 `?lacking=1` 才读应用权限，免得每次打开页面都去问飞书），不能勾，写明缺哪些权限。本人的 `omem doubao auth` 设备码授权也只申请应用开通了的豆包权限，应用没有会话列表权限时不再提示重新授权。飞书网页应用免登失败改走授权页时，把飞书给的原因带给服务端写进日志（以前用户只看到飞书一闪而过的“授权失败”，日志里什么都没有）。顺手修了演示数据脚本：持续跟进的关注没写用户，`--serve` 起不来。
-- **位置**：`src/kernel/identity/http.ts` 的 `/api/auth/:provider/start` 和 `appLacks`、`src/kernel/identity/features.ts`、`src/adapters/backends/doubao/doubao.ts` 的 `authorizeDoubao`、`web/src/modules/members/views/Login.vue`、`Account.vue`、`web/src/lark/LarkApp.vue`、`scripts/doc-screens.ts`；测试 `test/kernel/identity/connections/connections.test.ts`、`test/adapters/backends/doubao/doubao.test.ts`。
-## 2026-12-14　HOME 下有挂载点时，沙箱里的 HOME 为什么整块只读？
-
-- **现象**：远程桌面的驱动器目录（`~/thinclient_drives`）一直挂着，前一天 209 轮运行的 HOME 都是只读：`osdk --yes trust` 写 `~/.config/osdk/trusted-configs.lock` 报 EROFS，npm 写缓存报 EROFS，写 `~/.cache`、`~/.config`、`~/.local` 的工具都失败。浏览器测试临时挂的文档门户（`…/doc`）也会这样。
-- **原因**：沙箱的用户命名空间里 HOME 下的挂载被锁定，内核不肯拿下面有锁定挂载的目录当 overlay 的下层（EINVAL），以前遇到就把 HOME 整块只读挂。
-- **改动**：身份层分开挂。HOME 和每个含挂载点的目录各挂一层，下层是本轮现做的桩（已有条目的名字和类型，1 MiB 以内的普通文件带内容）；其中没有挂载点的子目录各挂一层，下层是真实目录；挂载点本身、大文件和套接字只读绑定，出网隔离时不放套接字。隐藏的和计划自己挂的路径只留桩。各层的改动合回同一版身份层，格式不变，挂载点出现或消失时整块挂和分开挂可以交替。这些目录里已有的子目录不能删除或改名，超过 1 MiB 的已有文件只读，运行开头的说明写明。
-- **核对**：在真实 HOME 上起沙箱，写 `~/.config/osdk/`、`~/.cache/`、`~/.npm/`、`~/.local/` 和 HOME 根目录都成功，驱动器目录写报只读，真实 HOME 不变，同一身份下一轮读得回。
-- **位置**：`scripts/sandbox-home.py` 的 `split_home`、`merge_parts`，`src/kernel/agent/sandbox/sandbox-home.ts`，`src/kernel/agent/sandbox/mount-plan.ts` 的 `bwrapArgs`；测试 `test/kernel/agent/sandbox/sandbox-home.test.ts` 末尾两条。
-## 2026-12-14　并发检索为什么总在排队、全文结果还常被丢掉？
-
-- **现象**：12-13 一天 3644 次检索，中位 3.4 秒、慢的一成超过 8.4 秒，Agent 等检索累计约 4.3 小时；全文阶段有 295 次在 5 秒预算内没完成（约一成检索丢了全文结果），重排超时 103 次。
-- **原因**：每条读通道（SQL、重排、向量、编码）只有一个子进程，任务严格排队。二十来轮 Agent 同时检索时，排队吃掉了大半预算；SQL 通道超时还会杀掉进程，下一个任务要等它重启。
-- **改动**：SQL 通道按机器核心数开 2–4 个进程，本地重排最多开 2 个，向量和批量编码各保留 1 个。任务先给空闲进程，全忙时按需增开或排到最短的队列；排队照旧计入超时，杀掉超时的进程只影响它自己队列里的任务。重排自动线程数按进程数分摊核心，每进程最多 16 线程。诊断按通道列出 PID 和 RSS 合计。浏览器上下文先按地址查材料、再用剩下的预算查相关页面，复用已经起来的进程。
-- **核对**：6000 个片段、20 路并发的本地对照，只走 SQL 的检索 p50 / p90 从 789 / 822 毫秒降到 360 / 443 毫秒；真实重排模型在这种并发下超时从 72/80 降到 65/80，仍接近预算。T2Retrieval 全文 nDCG@10 前后都是 69.01。常驻服务器上的超时率和内存待复测。
-- **位置**：`src/context/search/read-process.ts` 的 `ReadPool`、`local-models.ts` 的 `onnxThreads`、`browser/browser-context.ts`；测试 `test/context/search/read-pool.test.ts`、`search-process.test.ts`。
-## 2026-12-14　每分钟的会话清理为什么让主线程卡半秒？交办里跑测试为什么一天两千多条 git 走到常驻服务？
-
-- **现象**：常驻服务器的错误日志每分钟一条“事件循环卡了 500–700 毫秒”，点名的是会话清理的 `json_extract(input,'$.restarted.sessionId')`，一天累计约 15 分钟。交办在沙箱里跑 omem 自己的测试时，测试从临时目录 `git fetch` / `git clone` 的命令全部经执行器在常驻服务上跑，12-13 一天 2443 条，每条都写运行事件和审计。
-- **原因**：`releaseRetainedSessions` 每分钟对整张 `runs` 表做 JSON 条件扫描（约 130 毫秒，结果几乎总是空的）；判断交办是否一周没有新运行时每个交办各扫一遍本周运行（约 30 毫秒一次，常有十来个）；找被替换的对话会话时对每条保留会话把 `conversations` 整表扫一遍（约 100 毫秒）。`remoteGit` 把所有 `fetch`、`clone`、`push` 都算远端，不看仓库是不是本机路径。
-- **改动**：重启标记只由 `markRestarted` 写，整表只在它之后和每小时找一次，其间只按 id 看上次还在跑的运行；本周运行每轮只扫一次，建成集合查；仍挂在对话上的会话先一次读出来再比对。常驻服务器数据上这一步从约 550 毫秒降到约 70 毫秒。`remoteGit` 在仓库参数是本机路径或 `file://`、命令里没有网络地址（含选项值里的）时算本地，远端名和网络地址照旧经执行器；这个函数会被沙箱的命令包装按源码嵌进去，所以用到的东西都写在函数里面。结构测试的夹具从仓库根目录改到系统临时目录，只读检出里不再报 `EROFS`。
-- **位置**：`src/kernel/agent/session/session-cleanup.ts`、`src/kernel/agent/run/runs.ts` 的 `restartMarks`、`src/kernel/agent/git/git-command.ts`；测试 `test/kernel/agent/sessions/session-cleanup.test.ts`、`test/kernel/agent/commands/command-executor.test.ts`、`test/structure/*.test.ts`、`test/kernel/db/dialect/sql-inventory.test.ts`。
-
-## 2026-12-14　重启后任务还在跑，思考气泡为什么显示任务失败？
-
-- **现象**：一轮回答正在出思考气泡时 omem 重启。Agent 宿主把这一轮接了回来（“接回重启前仍在运行的……这一轮没有中断”），任务继续改文档，飞书里的气泡却已经显示任务失败，之后的过程也不再进气泡。
-- **原因**：启动时 `closeStaleBubbles` 把 `lark_cot_open` 里记着的气泡一律以 `reason: error` 结束，不看运行是否还在。普通对话轮恢复后没有人再开气泡。
-- **改动**：记录里多存下一个思考段编号、还在转的工具行和没关的思考段（每次推送成功后有变化才写）。启动时运行还在排队或进行的，接管原气泡：先关掉旧的思考段，加一行“omem 重启了，接着处理”，之后的事件经共用的监听写进去，运行结束时照常收尾；旧工具行等到结果就结束。运行自己的进度（回答进度、后台回合气泡）之后再 `startCot` 时认领这个气泡，不另开一个，事件只走认领方。重启期间已做完的按做完结束、无话可说的撤回，失败或取消的标失败；查不到运行的才和以前一样标成中断。
-- **位置**：`src/adapters/channels/lark/cards/lark-cot.ts`；测试 `test/adapters/channels/lark/cards/lark-cot.test.ts` 末尾三条。

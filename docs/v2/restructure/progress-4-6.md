@@ -60,6 +60,7 @@
 | B4c | 凭据确认、成员 AI 登录卡、命令规则 `lark:<名字>` 审批人认人经扩展点（`credentialConfirm`、`aiLoginCards`、`commandApprovals.approverByName`）。飞书关着时：凭据提问不给“进入群聊”、不往群里提醒（也就走不到以本人身份邀请）；AI 登录不发卡，按飞书够不到成员处理；审批人仍按本地人员记录认 | `src/kernel/agent/{credentials,accounts,commands}/channel-points.ts`、`src/adapters/channels/lark/hooks/command-cards.ts` |
 | B13b | 引用位置补读经 `citationReaders`（在调用方的 lark-cli 上下文里读），文档按人权限经 `docAccess`（用本人自己的连接问飞书）。飞书关着时不补读位置，也不问飞书：成员按“还没问过”处理，读不到 | `src/kernel/channels/citation-readers.ts`、`src/kernel/identity/visibility/doc-access.ts`、`src/adapters/channels/lark/docs/doc-access.ts` |
 | S2b | 规则设了非 main 的 `lark.bot` 时，回到触发消息的答案按那个机器人查 @ 名字、找原消息；正文提及缓存按机器人分开 | `src/kernel/agent/jobs.ts`、`src/adapters/channels/lark/identity/lark-people.ts` |
+| L1b-4 | 采集的默认落点经 `captureRouting.defaultSpace`，引用位置要不要补读由飞书 `citationReaders` 处理者判断；飞书关着时默认落点回个人空间，按会话绑定仍优先 | `src/kernel/identity/capture-space.ts`、`src/kernel/channels/citations.ts`、飞书 `hooks/kernel.ts` |
 | A1 | 工具调用用谁的渠道身份、规则的 `lark:` 审批人、以那个人身份执行、对账草稿、整理引用的群是否本人的，都经 `kernel/tools/channel-points.ts` | `src/kernel/tools/channel-points.ts`、`src/adapters/channels/lark/hooks/tools.ts` |
 
 - **对用户可见的变化（Telegram）**：
@@ -73,7 +74,7 @@
   - S2 的三种边界情况和原来不同：主机器人实例没登记而另一个机器人在线时转发报“未连接”；正文超过 18000 字分条发；发送中途实例被撤下时前台另开话题报“未连接”。
 - **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 10 个（12-13 时 64 个），直接查飞书表的 75 个（83 个），读飞书配置的 15 个（43 个）；本人身份的写命令字面量都在飞书目录里。
 - **没验的**：Telegram 没连过真实的机器人；它把消息引用记在通知和提问的 `context` 里，用的 `json_set` 没在 PostgreSQL 上跑过。真实飞书上没人工走过：命令审批卡、有人找你的提醒和草稿、会议卡、规则在话题里的回复和转发重试只发一条。
-- **还没做**：L1 的其余批次（L1b-3/4/5/9/10、L1c、L1d，见 `channels-config.md` 第三节）；Z1 关飞书、开 Telegram 的端到端。
+- **还没做**：L1 的其余批次（L1b-3/5/9/10、L1c、L1d，见 `channels-config.md` 第三节）；Z1 关飞书、开 Telegram 的端到端。
 - **留给本人看的**：
   - 飞书关着时，不到一天的“可以看”缓存和全员公开链接仍让成员读得到文档（B13b 没动这几处）。
   - 飞书关着时，成员不等 AI 登录、又挂在会话里的运行只会失败，不另发账号页通知（B4c）。
