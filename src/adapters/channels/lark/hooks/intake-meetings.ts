@@ -1,7 +1,8 @@
 import type { App } from "../../../../core/app.ts";
 import { one, run } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
-import { findUser, larkOpenIdOf, userName } from "../../../../core/users.ts";
+import { findUser, userName } from "../../../../core/users.ts";
+import { larkOpenIdOf } from "../identity/open-id.ts";
 import { hostAccount, requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { intakeCardBehaviors, type MeetingChannel, type IntakeQuestion } from "../../../../loops/intake/channel-points.ts";
 import { registerLegacyCard } from "../cards/legacy-cards.ts";

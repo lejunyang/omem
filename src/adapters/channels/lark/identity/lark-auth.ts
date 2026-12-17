@@ -6,7 +6,7 @@ import { findConnection } from "../../../../kernel/identity/vault.ts";
 import { inQuietHours, notifyHost } from "../../../../kernel/asks/notify.ts";
 import { HttpError, zonedParts } from "../../../../core/util.ts";
 import { larkActing, larkActor, larkCli, LarkScopeError, onOwnerLoginMissing, OWNER_LOGIN_DOMAINS } from "../lark-cli.ts";
-import { larkOpenIdOf } from "../../../../core/users.ts";
+import { larkOpenIdOf } from "./open-id.ts";
 import { one, run } from "../../../../core/db.ts";
 
 /**

@@ -1,17 +1,22 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { getRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
+import type { App } from "../../../src/core/app.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { accessibleSpaces, addMember, createApiToken, createUser, linkIdentity, resolveIdentity } from "../../../src/core/users.ts";
+import { accessibleSpaces, addMember, createApiToken, createUser, findUser, identitiesOf, identityOwner, linkIdentity, OWNER, resolveIdentity } from "../../../src/core/users.ts";
 import { listItems } from "../../../src/context/items/store.ts";
 import { importText } from "../../../src/context/sources/import.ts";
+import { registeredExtensions } from "../../../src/kernel/modules/extension-points.ts";
+import { setDisabledModules } from "../../../src/kernel/modules/switch.ts";
+import { botSender, type LarkBot } from "../../../src/adapters/channels/lark/bot/lark-bots.ts";
 import { boot } from "../../../src/main.ts";
-import { readyHome } from "../../helpers.ts";
+import { readyHome, testApp } from "../../helpers.ts";
 
 describe("users: identities, spaces, per-user turns and API", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-users-"));
@@ -88,5 +93,95 @@ describe("users: identities, spaces, per-user turns and API", async () => {
     expect((await fetch(`${base}/api/ask`, { method: "POST", headers: h, body: JSON.stringify({ text: "hi", space: "secret" }) })).status).toBe(403);
     const convs = (await fetch(`${base}/api/conversations`, { headers: h }).then((r) => r.json())) as { user_id: string }[];
     expect(convs.every((c) => c.user_id === "wang")).toBe(true);
+  });
+});
+
+describe("users: the owner's id in a channel's settings is recorded as an identity when first seen", () => {
+  const opened: App[] = [];
+  const larkHandler = () => registeredExtensions("configuredChannelIdentity").find((r) => r.module === "lark")!.handler;
+  const audits = (app: App) => all<{ actor: string; target: string; detail: string }>(app.db, "select actor, target, detail from audit_events where action = 'lark.identity.configured'");
+  const row = (app: App, externalId: string) =>
+    one<{ user_id: string; kind: string; app_id: string | null; created_at: string; verified_at: string | null }>(app.db, "select * from identities where channel = 'lark' and external_id = ?", externalId);
+  const setup = (off: boolean) => {
+    const app = testApp();
+    opened.push(app);
+    app.config.lark.ownerOpenId = "ou_boss";
+    app.config.lark.appId = "cli_main";
+    // App.open synced the switch from its own settings; turn the module off after it.
+    setDisabledModules(off ? ["lark"] : []);
+    return app;
+  };
+  afterEach(() => {
+    setDisabledModules([]);
+    vi.restoreAllMocks();
+    for (const app of opened.splice(0)) app.db.close();
+  });
+
+  for (const off of [false, true]) {
+    it(`飞书模块${off ? "关着" : "开着"}：第一次解析主人的 ownerOpenId 先写入主人的身份行，再认成主人`, () => {
+      const app = setup(off);
+      const resolve = vi.spyOn(larkHandler(), "resolve");
+      expect(row(app, "ou_boss")).toBeUndefined();
+      expect(resolveIdentity(app, "lark", "ou_boss")).toBe("owner");
+      // The handler gets the owner's account as the core found it active.
+      const owner = findUser(app, OWNER)!;
+      expect(owner.disabledAt).toBeNull();
+      expect(resolve).toHaveBeenCalledWith(app, "ou_boss", owner.id);
+      expect(row(app, "ou_boss")).toMatchObject({ user_id: owner.id, kind: "alias", app_id: "cli_main" });
+      expect(row(app, "ou_boss")!.verified_at).toBeTruthy();
+      expect(audits(app)).toEqual([{ actor: "system", target: owner.id, detail: JSON.stringify({ externalId: "ou_boss", appId: "cli_main" }) }]);
+      // Nobody else: another id, and the same id in another channel.
+      expect(resolveIdentity(app, "lark", "ou_stranger")).toBeNull();
+      expect(resolveIdentity(app, "telegram", "ou_boss")).toBeNull();
+      expect(identitiesOf(app, owner.id).map((i) => i.external_id)).toEqual(["ou_boss"]);
+    });
+  }
+
+  it("重复解析不再写；删掉配置后历史身份还在，照样认成主人", () => {
+    const app = setup(false);
+    expect(resolveIdentity(app, "lark", "ou_boss")).toBe("owner");
+    const first = row(app, "ou_boss")!;
+    for (let i = 0; i < 3; i++) expect(resolveIdentity(app, "lark", "ou_boss")).toBe("owner");
+    expect(row(app, "ou_boss")).toEqual(first);
+    expect(audits(app)).toHaveLength(1);
+    app.config.lark.ownerOpenId = undefined;
+    expect(resolveIdentity(app, "lark", "ou_boss")).toBe("owner");
+    expect(row(app, "ou_boss")).toEqual(first);
+    expect(audits(app)).toHaveLength(1);
+  });
+
+  it("主人停用时配置的 id 解析为 null、不抛错、不写身份；别人占着同一个 id 也不归他", () => {
+    const app = setup(false);
+    run(app.db, "update users set disabled_at = ? where id = ?", new Date().toISOString(), "owner");
+    const resolve = vi.spyOn(larkHandler(), "resolve");
+    expect(() => resolveIdentity(app, "lark", "ou_boss")).not.toThrow();
+    expect(resolveIdentity(app, "lark", "ou_boss")).toBeNull();
+    expect(resolve).toHaveBeenCalled();
+    expect(row(app, "ou_boss")).toBeUndefined();
+    expect(audits(app)).toEqual([]);
+    const wang = createUser(app, { name: "小王", id: "wang" });
+    linkIdentity(app, wang.id, "lark", "ou_boss", { kind: "alias" });
+    expect(resolveIdentity(app, "lark", "ou_boss")).toBeNull();
+    // Active again: the settings still say whose id it is; the row someone else holds is left as it is.
+    run(app.db, "update users set disabled_at = null where id = ?", "owner");
+    expect(resolveIdentity(app, "lark", "ou_boss")).toBe("owner");
+    expect(identityOwner(app, "lark", "ou_boss")).toBe(wang.id);
+    expect(audits(app)).toEqual([]);
+  });
+
+  it("额外机器人：botSender 直接返回配置的用户，不问补录处理者、不写身份；它的 ownerOpenId 也不因此认成谁", () => {
+    const app = setup(false);
+    const wang = createUser(app, { name: "小王", id: "wang" });
+    const mine = { id: "helper", appId: "cli_helper", agent: "assistant", enabled: true, ownerOpenId: "ou_boss_in_helper" } as LarkBot;
+    const theirs = { id: "wang-bot", appId: "cli_wangbot", agent: "assistant", enabled: true, ownerOpenId: "ou_wang_in_bot", userId: wang.id } as LarkBot;
+    app.config.lark.bots = [mine, theirs];
+    const resolve = vi.spyOn(larkHandler(), "resolve");
+    expect(botSender(app, mine, { open_id: "ou_boss_in_helper" })).toBe("owner");
+    expect(botSender(app, theirs, { open_id: "ou_wang_in_bot" })).toBe(wang.id);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(all(app.db, "select 1 from identities")).toEqual([]);
+    expect(resolveIdentity(app, "lark", "ou_boss_in_helper")).toBeNull();
+    expect(resolveIdentity(app, "lark", "ou_wang_in_bot")).toBeNull();
+    expect(all(app.db, "select 1 from identities")).toEqual([]);
   });
 });
