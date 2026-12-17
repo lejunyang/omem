@@ -8,6 +8,7 @@ import { all } from "../../../core/db.ts";
 import { listAgentSpecs } from "../prompt/specs.ts";
 import { personalSkillsDir } from "../../../context/skills/personal-skills.ts";
 import { moduleEnabled } from "../../modules/switch.ts";
+import { moduleSecretEnv } from "../../modules/config.ts";
 import { OWNER } from "../../../core/users.ts";
 import { listRoleStates } from "../prompt/builtin-roles.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
@@ -55,6 +56,18 @@ function checkStateDirectory(path: string) {
   while (!lstatSync(dir, { throwIfNoEntry: false })) dir = dirname(dir);
   if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory())
     throw new Error("沙箱状态路径需要目录：" + dir);
+}
+
+/**
+ * Environment variables a run in the own sandbox never sees, whoever it is for: the secrets every module
+ * declares (on or off, kernel/modules/config.ts) and the core's own, today the API embeddings' key. Its provider
+ * is `api` once parsed (`openai` is the same input spelled the old way); none or local embeddings leave the
+ * variable alone. The `OMEM_*` rule of ownSandboxEnv applies on top.
+ */
+export function sandboxSecretEnv(app: Pick<App, "config">): string[] {
+  const { provider, apiKeyEnv } = app.config.embeddings;
+  const core = (provider === "api" || provider === "openai") && apiKeyEnv ? [apiKeyEnv] : [];
+  return [...new Set([...moduleSecretEnv(app), ...core])];
 }
 
 type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: string[] };
@@ -148,7 +161,7 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
     artifactDir: runId ? join(data, "artifacts", "inbox", runId) : undefined,
     runDir: runId ? join(canonical(app.runsDir), runId, "scratch") : undefined,
     readOnly, snapshot: runId ? join(canonical(app.runsDir), runId, "snap") : undefined,
-    secretEnv: [app.config.lark.appSecretEnv, app.config.telegram.tokenEnv, app.config.onebot.tokenEnv, app.config.embeddings.provider === "openai" ? app.config.embeddings.apiKeyEnv : undefined, "LARKSUITE_CLI_APP_SECRET"].filter((s): s is string => !!s) };
+    secretEnv: sandboxSecretEnv(app) };
   const dir = canonical(cwd);
   if (dir !== data && under(dir, data) && !["library", "workspaces", "runs", "repos"].some(d => dir.startsWith(join(data, d) + "/")))
     throw new Error("工作目录位于 omem 私有数据内，不能挂回沙箱");

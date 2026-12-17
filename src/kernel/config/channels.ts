@@ -7,6 +7,13 @@ export const DEFAULT_FEEDBACK_EMOJI = {
   ack: ["OK", "DONE", "Get", "CheckMark", "JIAYI", "OnIt", "Yes"],
 };
 
+/**
+ * What a message sent as the owner ends with (`lark.commands.signature`): the default of the field, of `commands`
+ * and of the whole `lark` section. Defined here only while the Feishu schema is in the core; it moves into the
+ * module with the schema (docs/v2/restructure/channels-config.md 2.4). Feishu code takes it from its module/config.ts.
+ */
+export const DEFAULT_SIGNATURE = "（此消息由 AI 代发）";
+
 export const capturePolicy = z.enum(["ingest", "involved", "store", "skip"]);
 export type CapturePolicy = z.infer<typeof capturePolicy>;
 
@@ -196,12 +203,12 @@ export const channelsFields = {
           enabled: z.boolean().default(false),
           ai: z.string().min(1).default("/ai"),
           group: z.string().min(1).default("/ai拉群"),
-          signature: z.string().default("（此消息由 AI 代发）"),
+          signature: z.string().default(DEFAULT_SIGNATURE),
           context: z.number().int().min(1).max(100).default(30),
           /** How `/ai` sends as the owner: lark-cli's user identity, or a one-off Doubao session (channels/doubao-send.ts). */
           signedVia: z.enum(["lark-cli", "doubao"]).default("lark-cli"),
         })
-        .default({ enabled: false, ai: "/ai", group: "/ai拉群", signature: "（此消息由 AI 代发）", context: 30, signedVia: "lark-cli" }),
+        .default({ enabled: false, ai: "/ai", group: "/ai拉群", signature: DEFAULT_SIGNATURE, context: 30, signedVia: "lark-cli" }),
       /**
        * Adding members to the owner's groups as the owner (`lark_invite`, src/adapters/channels/lark/identity/lark-invite.ts):
        * people always wait for the owner's OK; bots omem knows by name join directly unless `botApproval`.
@@ -270,7 +277,7 @@ export const channelsFields = {
         backfill: { days: 30, policies: ["ingest"], pagesPerMinute: 20, concurrency: 2 },
       },
       guests: { enabled: false, p2p: false, spaces: [], perHour: 20, ownerPresent: "guest", fullAccess: false },
-      commands: { enabled: false, ai: "/ai", group: "/ai拉群", signature: "（此消息由 AI 代发）", context: 30, signedVia: "lark-cli" },
+      commands: { enabled: false, ai: "/ai", group: "/ai拉群", signature: DEFAULT_SIGNATURE, context: 30, signedVia: "lark-cli" },
       invite: { botApproval: false },
       knowledge: { direction: "", autoApply: "safe", dailyDocs: 30, readMode: "nightly", steady: { minutes: 5, docs: 1 } },
     }),
