@@ -1,6 +1,6 @@
 // jobs.ts: a rule's answer replied under its triggering message (replyAt). The requests, receipts, the bot
-// @names were looked up as and the target a recalled message's fallback saw are compared with what the
-// code produced before it went through the channel instance (fixtures/rule-answer.json).
+// @names were looked up as and the target a recalled message's fallback saw are pinned in
+// fixtures/rule-answer.json, including the context switch for an explicitly selected bot.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import type { App } from "../../../../src/core/app.ts";
@@ -53,7 +53,7 @@ function instances() {
   undo.push(registerChannel(app, larkChannelInstance(app, "main")), registerChannel(app, larkChannelInstance(app, "helper")));
 }
 
-it("规则答案回到触发消息：飞书收到的请求、记录、@ 的查找和原消息撤回时的目标都和改动前相同", async () => {
+it("规则答案回到触发消息时，按规则的机器人设置查人并保留发送记录和撤回回退位置", async () => {
   const lark = fakeLark({ bots: ["main", "helper"], gone: ["om_gone"] });
   undo.push(() => lark.stop());
   instances();
