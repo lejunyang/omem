@@ -35,12 +35,16 @@ export const sectionByPath: Record<string, Section> = {
   "agents.cloudTools": "security", "agents.ownSandbox": "security", "agents.fullAccess": "security", "agents.backendFullAccess": "security",
 };
 
+// A module whose section the core tables here still split by field (Feishu's, until L1d gives the module its
+// `fields`: docs/v2/restructure/channels-config.md 3.5) stays on the core settings path: saved field by field and
+// kept while the module is off. Its config declaration only names its secrets meanwhile (kernel/modules/config.ts).
+const splitInCore = (id: string) => Object.keys(sectionByPath).some(p => p.startsWith(id + "."));
 const moduleSettings = new Map<string, NonNullable<ModuleManifest["config"]>>();
 onModuleSync((enabled) => {
   for (const id of moduleSettings.keys()) delete sectionByPath[id];
   moduleSettings.clear();
   for (const m of enabled) {
-    if (!m.config) continue;
+    if (!m.config || splitInCore(m.id)) continue;
     moduleSettings.set(m.id, m.config);
     sectionByPath[m.id] = m.config.section;
   }
@@ -274,7 +278,7 @@ export function settingsPatch(config: Config, body: unknown): Values {
   if (!object(body)) throw new HttpError(400, "设置必须是对象");
   const result = { ...config };
   for (const [key, val] of Object.entries(body)) {
-    if (modules().some(m => m.id === key && m.config) && !moduleEnabled(key)) throw new HttpError(400, `模块已关闭：${key}`);
+    if (modules().some(m => m.id === key && m.config && !splitInCore(m.id)) && !moduleEnabled(key)) throw new HttpError(400, `模块已关闭：${key}`);
     if (!Object.hasOwn(settingSections, key) && !moduleSettings.has(key)) throw new HttpError(400, `不认识的设置：${key}`);
     const setting = moduleSettings.get(key);
     if (setting) {

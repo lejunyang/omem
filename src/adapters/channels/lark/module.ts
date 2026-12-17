@@ -4,6 +4,7 @@ import { http } from "./module/http.ts";
 import { data } from "./module/data.ts";
 import { start } from "./module/start.ts";
 import { cli } from "./module/cli.ts";
+import { larkModuleConfig } from "./module/config.ts";
 
 // Names that came from the core lists unchanged (queued runs, the owner's own kb-scout text and schedule rows keep them).
 declare module "../../../kernel/agent/role-catalog.ts" {
@@ -22,5 +23,6 @@ export const larkModule: ModuleManifest = {
     schedules: ["lark-curate", "lark-docs-watch", "lark-readers", "lark-poll", "lark-kb-discover", "lark-kb-read"],
   },
   roles: [{ name: "kb-scout", file: new URL("./roles/kb-scout.md", import.meta.url), group: "intake", upkeep: true }],
+  config: larkModuleConfig,
   ...tools, ...http, ...data, ...start, ...cli,
 };

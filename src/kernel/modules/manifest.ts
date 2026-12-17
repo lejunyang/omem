@@ -14,6 +14,20 @@ import type { Schedule } from "../runs/scheduler.ts";
 import type { ExtensionPoints } from "./extension-points.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "./context-types.ts";
 
+/** A module's instance settings under the top-level key `<id>` (docs/v2/restructure/channels-config.md 2.4). */
+export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
+  schema: S;
+  section: Section;
+  /**
+   * Fields of the section whose value names an environment variable holding a secret (`appSecretEnv`): read from
+   * the section as stored, never parsed, for every module the host knows, on or off. A sandboxed run never sees them
+   * (agent/run/own-run.ts sandboxSecretEnv).
+   */
+  secretEnvKeys?: readonly string[];
+  /** Environment variables the module keeps secret whatever its settings say. Kept out of the sandbox the same way. */
+  secretEnvLiterals?: readonly string[];
+};
+
 export type ModuleManifest = {
   /** Lower-case letters and digits, as a plugin id. Names the settings key, the capability prefix and `/api/<id>/`. */
   id: string;
@@ -57,7 +71,7 @@ export type ModuleManifest = {
     register(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string): void | Promise<void>;
   };
   /** Instance settings under the top-level key `<id>`. */
-  config?: { schema: z.ZodObject; section: Section };
+  config?: ModuleConfig;
   /** The key `<id>` of a space's settings: called when the value changes, returns the cleaned value or throws. */
   spaceSettings?: { normalize(next: unknown, prev: unknown): unknown };
   /** The module's own migrations, from version 1, append only. */
