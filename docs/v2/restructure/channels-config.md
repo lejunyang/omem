@@ -260,7 +260,7 @@ export const configuredChannelIdentityOf = (
 
 `registerChannelOwner` 和 `channelOwners` 保留为活跃渠道实例的快速识别路径，飞书实例继续登记；它不再代替身份落库。`configuredOwner` 删除直接读取 `app.config.lark` 的分支，并且只在上述补录完成后执行，所以主机器人命中快速路径前已有对应的 `identities` 行。`ensureConfiguredIdentity` 只问 `configuredChannelIdentityOf(channel)`，不认识飞书字段。
 
-飞书的 `ConfiguredChannelIdentity` 处理者经 `rawModuleSection` 手工校验主应用和额外机器人的最小字段。外部 id 命中主应用 `ownerOpenId` 时返回 `ownerUserId`；命中机器人 `ownerOpenId` 时返回它明确配置的 `userId`，缺省才用传入的 `ownerUserId`，同时返回对应 `appId`。核心只补当前命中的一条，重复调用幂等；配置删除不删历史身份。存量部署在升级后第一次经过 `resolveIdentity` 时补录，模块关闭仍能完成。额外机器人的 `botSender` 命中配置主体后直接返回用户，不经过 `resolveIdentity`，因此历史读取仍以 `ownerIds` 为准，不假定这条路径会写 `identities`。
+飞书的 `ConfiguredChannelIdentity` 处理者经 `rawModuleSection` 手工校验主应用和额外机器人的最小字段。外部 id 命中主应用 `ownerOpenId` 时返回 `ownerUserId`；命中机器人 `ownerOpenId` 时返回它明确配置的 `userId`，缺省才用传入的 `ownerUserId`，同时返回对应 `appId`。（实现时没做额外机器人这一半：现在 `resolveIdentity` 不认额外机器人的 `ownerOpenId`，认了会多认一批 id，配错的机器人条目还会在主机器人上把人认成本人；`botSender` 照旧直接返回配置的用户。）核心只补当前命中的一条，重复调用幂等；配置删除不删历史身份。存量部署在升级后第一次经过 `resolveIdentity` 时补录，模块关闭仍能完成。额外机器人的 `botSender` 命中配置主体后直接返回用户，不经过 `resolveIdentity`，因此历史读取仍以 `ownerIds` 为准，不假定这条路径会写 `identities`。
 
 C 类实现和回归交给 Claude Opus。这里不复用 `approvalOwnerId`：它只服务命令审批，拿它判断材料作者会把审批约定变成通用身份来源。
 
