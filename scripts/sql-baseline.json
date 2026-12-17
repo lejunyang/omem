@@ -1351,7 +1351,7 @@
       }
     },
     "on conflict": {
-      "count": 247,
+      "count": 248,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 5,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
@@ -1438,6 +1438,7 @@
         "src/kernel/agent/accounts/state.ts": 1,
         "src/kernel/agent/backends/capacity.ts": 3,
         "src/kernel/agent/backends/cloud-tools.ts": 3,
+        "src/kernel/agent/backends/model-restriction.ts": 1,
         "src/kernel/agent/credentials/credential-access.ts": 1,
         "src/kernel/agent/credentials/credential-registry.ts": 2,
         "src/kernel/agent/credentials/credential-wait.ts": 1,
