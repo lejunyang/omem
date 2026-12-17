@@ -13,6 +13,8 @@ import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.t
 import { notifyHost } from "../../../kernel/asks/notify.ts";
 import type { Config } from "../../../core/config.ts";
 import type { EntrySource } from "../text-index.ts";
+import type { ClassRule } from "../../../kernel/modules/context-classes.ts";
+import { chunkSkip } from "../context-off.ts";
 import { untilAbort } from "../../../core/util.ts";
 
 /**
@@ -354,10 +356,11 @@ export async function embedLocally(app: App, texts: string[], kind: "query" | "p
  * their space does not.
  */
 export async function vectorSearch(app: App, query: string, spaces: string[] | undefined, limit: number, sourceSpaces?: readonly string[] | null,
-  entrySources?: readonly (EntrySource & { originalSpaceId: string })[]) {
+  entrySources?: readonly (EntrySource & { originalSpaceId: string })[], excludeSources?: readonly ClassRule[]) {
   if (app.config.embeddings.provider === "none") return [];
   let originals = entrySources?.length ? [...new Set(entrySources.map(s => s.originalId))] : [];
-  const opened = () => (originals.length ? { entryOriginals: originals } : {});
+  // Chunks of a closed subclass are skipped inside the scan, so they take none of the `limit` places (search/context-off.ts).
+  const opened = () => ({ ...(originals.length ? { entryOriginals: originals } : {}), ...(excludeSources?.length ? { excludeSources: [...excludeSources] } : {}) });
   if (app.config.embeddings.provider !== "local" && !testEmbedder) {
     const e = await getEmbedder(app);
     if (!e) return [];
@@ -382,5 +385,5 @@ export async function vectorSearch(app: App, query: string, spaces: string[] | u
   const q = await embedQuery(app, query, "query", spaces, sourceSpaces);
   if (!q) return [];
   await vectorIndex().prepare(app, spaces);
-  return vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined);
+  return vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined, chunkSkip(app.db, excludeSources));
 }

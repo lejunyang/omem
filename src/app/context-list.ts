@@ -1,5 +1,6 @@
 // 常驻声明只在这里登记；提供方文件只引入类型，不加载取数或渲染实现。
 import { registerContext, registerConsumers } from "../kernel/modules/context-registry.ts";
+import { registerContextClasses } from "../kernel/modules/context-classes.ts";
 import { contextDeclarations as sources } from "../context/sources/context.ts";
 import { contextDeclarations as wiki } from "../context/wiki/context.ts";
 import { contextDeclarations as memory } from "../context/memory/context.ts";
@@ -14,6 +15,11 @@ import { contextDeclarations as asks } from "../kernel/asks/context.ts";
 import { contextDeclarations as intake } from "../loops/intake/context.ts";
 import { contextDeclarations as coding } from "../loops/coding/context.ts";
 import { contextDeclarations as flows } from "../loops/flows/context/declarations.ts";
+import { contextClasses as sourcesClasses } from "../context/sources/classes.ts";
+import { contextClasses as metricsClasses } from "../context/metrics/classes.ts";
+import { contextClasses as itemsClasses } from "../context/items/classes.ts";
+import { contextClasses as workClasses } from "../context/work/classes.ts";
+import { contextClasses as intakeClasses } from "../loops/intake/classes.ts";
 import { consumers as sourcesConsumers } from "../context/sources/consumers.ts";
 import { consumers as wikiConsumers } from "../context/wiki/consumers.ts";
 import { consumers as memoryConsumers } from "../context/memory/consumers.ts";
@@ -78,5 +84,15 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   { owner: "improve", consumers: improveConsumers.filter(c => !improveModule.consumers?.includes(c)) },
 ];
 
+// 共用表的子类端口（src/kernel/modules/context-classes.ts）：提供方和上面登记种类时相同，种类关着也登记，好认出已有的记录。
+const coreClasses = [
+  { owner: "sources", classes: sourcesClasses },
+  { owner: "sources", classes: metricsClasses },
+  { owner: "lines", classes: itemsClasses },
+  { owner: "work", classes: workClasses },
+  { owner: "intake", classes: intakeClasses },
+];
+
 for (const { owner, declarations } of coreContexts) registerContext(owner, declarations);
+for (const { owner, classes } of coreClasses) registerContextClasses(owner, classes);
 for (const { owner, consumers } of coreConsumers) registerConsumers(owner, consumers);
