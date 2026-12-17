@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-18
 ---
 
+## 2026-12-18　采集落点按渠道查会话绑定（重构第 5 期）
+
+- `captureSpace` 一组函数都显式带渠道。会话绑定（`/space`、关注、订阅、旧的群映射）、批量查询和已有副本的 URI 由飞书的 `captureRouting` 给出，核心只查空间在不在、`capture.route` 权限和个人空间回退。
+- 飞书开着时每个调用方算出的落点和改前一样（`test/kernel/identity/capture/capture-channel-compare.test.ts`）。
+- 飞书关着时不认会话绑定和已有副本，落到个人空间；按会话固定归属的材料在这时也不算“已固定”。
+
 ## 2026-12-18　工作线做成可关模块（重构 N10b）
 
 - 新模块 `lines`，依赖事项，从 `src/context/items/lines/module.ts` 读起。

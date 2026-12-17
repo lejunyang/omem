@@ -63,6 +63,7 @@
 | L1b-4 | 采集的默认落点经 `captureRouting.defaultSpace`，引用位置要不要补读由飞书 `citationReaders` 处理者判断；飞书关着时默认落点回个人空间，按会话绑定仍优先 | `src/kernel/identity/capture-space.ts`、`src/kernel/channels/citations.ts`、飞书 `hooks/kernel.ts` |
 | L1b-10 | 配置主体懒补录：`resolveIdentity` 先问 `configuredChannelIdentity`（飞书在 `hooks/identity.ts`，模块关着也答），命中主机器人的 `ownerOpenId` 时第一次补一条本人的飞书别名并审计；`configuredOwner` 去掉飞书分支；`larkOpenIdOf` 搬进飞书适配，渠道外四处改问 `channelDirectId`。本人账号不可用时配置的 id 不认任何人（原来认成本人）。额外机器人的 `ownerOpenId` 不认（和现在一样，设计写了要认） | `src/core/users.ts`、`src/kernel/identity/channel-ids/`、飞书 `hooks/identity.ts`、`identity/open-id.ts` |
 | L1b-5 | 沙箱挡住的密钥由模块配置的 `secretEnvKeys` / `secretEnvLiterals` 汇总（关着的模块也算；模块清单没加载时报错不放行），核心只留 API 向量的密钥；`DEFAULT_SIGNATURE` 只在 `src/kernel/config/channels.ts` 定义一次；豆包经 `doubaoAppSources` 拿飞书应用，不再接收 `Config.lark`；飞书段在设置里暂按字段保存（L1d 去掉这道过渡） | `src/kernel/modules/config.ts`、`src/kernel/agent/run/own-run.ts`、`src/adapters/backends/doubao/app-points.ts`、飞书 `hooks/doubao.ts`、`module/config.ts` |
+| 采集路由结构 | `captureSpace`、`hostCaptureSpace`、`ownerCaptureSpaces`、`chatBinding`（和 `existingChatSpace`、`messageSourceSpaces`）显式带渠道；会话绑定、批量绑定、副本 URI 归飞书 `captureRouting` 处理者（`matches` 认 `lark-watch`、`lark:<机器人>`），`capture-space.ts` 不再出现飞书的表名和 URI。飞书关着时会话绑定和已有副本都不认，落个人空间 | `src/kernel/identity/capture-space.ts`、`src/kernel/channels/points.ts`、飞书 `hooks/kernel.ts` |
 | A1 | 工具调用用谁的渠道身份、规则的 `lark:` 审批人、以那个人身份执行、对账草稿、整理引用的群是否本人的，都经 `kernel/tools/channel-points.ts` | `src/kernel/tools/channel-points.ts`、`src/adapters/channels/lark/hooks/tools.ts` |
 
 - **对用户可见的变化（Telegram）**：
