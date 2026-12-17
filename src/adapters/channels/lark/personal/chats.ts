@@ -7,6 +7,7 @@ import { json, now } from "../../../../core/util.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
 import { chatContextOf, chatSettings, setChatSettings, type ChatSettings } from "../../../../kernel/agent/session/threads.ts";
 import { larkActing, larkCli } from "../lark-cli.ts";
+import { larkConfig } from "../module/config.ts";
 
 /** A chat the owner chose to always read and organize; how far it was read is in `lark_cursors`. */
 export type Subscription = { chatId: string; name: string; spaceId: string };
@@ -96,7 +97,7 @@ function policyOf(app: App, chat: { kind: ChatKind; muted: boolean }, own: Captu
   if (chat.kind === "own-bot") return "skip";
   if (own) return own;
   if (subscribed) return "ingest";
-  const policies = app.config.lark.capture.policies;
+  const policies = larkConfig(app).capture.policies;
   if (chat.muted) return policies.muted;
   return policies[chat.kind];
 }
@@ -172,7 +173,7 @@ function botChatSettings(app: App) {
 
 /** Queue history for a chat captured for the first time, per lark.capture.backfill. */
 export function planBackfill(app: App, chatId: string, policy: CapturePolicy, oldestMs: number) {
-  const b = app.config.lark.capture.backfill;
+  const b = larkConfig(app).capture.backfill;
   if (!b.days || !b.policies.includes(policy)) return;
   run(app.db, "update lark_cursors set backfill_to_ms = ?, oldest_ms = coalesce(oldest_ms, ?) where chat_id = ? and backfill_to_ms is null", oldestMs - b.days * 86400_000, oldestMs, chatId);
 }
@@ -181,21 +182,22 @@ export function planBackfill(app: App, chatId: string, policy: CapturePolicy, ol
 export function requestBackfill(app: App, chatId: string, days: number, ingest = false) {
   const c = one<{ chat_id: string; oldest_ms: number | null; last_time: number }>(app.db, "select chat_id, oldest_ms, last_time from lark_cursors where chat_id = ?", chatId);
   const target = days > 0 ? Date.now() - days * 86400_000 : Date.parse("2010-01-01");
-  if (!c)
+  if (!c) {
+    const lookback = larkConfig(app).capture.lookbackHours * 3600_000;
     run(
       app.db,
       "insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at,oldest_ms,backfill_to_ms,backfill_ingest) values(?,?,?,?,?,?,?,?,?)",
       chatId,
       chatId,
       "",
-      Date.now() - app.config.lark.capture.lookbackHours * 3600_000,
+      Date.now() - lookback,
       "[]",
       now(),
-      Date.now() - app.config.lark.capture.lookbackHours * 3600_000,
+      Date.now() - lookback,
       target,
       ingest ? 1 : 0,
     );
-  else {
+  } else {
     retryHistoryNow(app, chatId);
     const active = historyScan(app, chatId);
     if (active && active.phase !== "done" && active.target <= target) {
@@ -243,7 +245,7 @@ function pendingBackfill(app: App, due = false) {
  * archive sources. Chats whose history just finished with ingest asked for are queued for ingest.
  */
 export async function backfillTick(app: App, owner?: string) {
-  const b = app.config.lark.capture.backfill;
+  const b = larkConfig(app).capture.backfill;
   const batch = pendingBackfill(app, true).slice(0, b.concurrency);
   let rateLimited = false;
   const touched = new Map<string, Set<string>>();
@@ -283,7 +285,7 @@ export function startBackfill(app: App) {
       const r = await backfillTick(app, owner);
       if (!r.left) return;
       backfillBackoff = r.rateLimited ? Math.min(Math.max(backfillBackoff * 2, 30_000), 600_000) : 0;
-      const pace = (r.pages * 60_000) / app.config.lark.capture.backfill.pagesPerMinute - (Date.now() - started);
+      const pace = (r.pages * 60_000) / larkConfig(app).capture.backfill.pagesPerMinute - (Date.now() - started);
       await new Promise((ok) => setTimeout(ok, Math.max(backfillBackoff, pace, 200)));
     }
   })()
@@ -293,7 +295,7 @@ export function startBackfill(app: App) {
 
 /** All requested history at a glance, for the owner and the assistant. */
 export function backfillOverview(app: App) {
-  const b = app.config.lark.capture.backfill;
+  const b = larkConfig(app).capture.backfill;
   const requested = one<{ n: number }>(app.db, "select count(*) n from lark_cursors where chat_id not like 'thread:%' and backfill_to_ms is not null")!.n;
   const pending = pendingBackfill(app);
   const gaveUp = pending.filter((c) => c.scan?.gaveUp);

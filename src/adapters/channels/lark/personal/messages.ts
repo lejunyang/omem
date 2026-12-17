@@ -3,6 +3,7 @@ import { one, run } from "../../../../core/db.ts";
 import { json, now } from "../../../../core/util.ts";
 import { larkCli } from "../lark-cli.ts";
 import { flattenReplies, timeMs, type LarkMessage } from "../messages/lark-messages.ts";
+import { larkConfig } from "../module/config.ts";
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "+00:00");
 
@@ -67,7 +68,7 @@ function liveOldest(app: App, chatId: string): number {
   const c = one<{ oldest_ms: number | null; last_time: number }>(app.db, "select oldest_ms, last_time from lark_cursors where chat_id = ?", chatId);
   if (c?.oldest_ms) return c.oldest_ms;
   const src = one<{ captured_at: string }>(app.db, "select captured_at from sources where uri = ? order by captured_at limit 1", `lark:${chatId}`);
-  const lookback = app.config.lark.capture.lookbackHours * 3600_000;
+  const lookback = larkConfig(app).capture.lookbackHours * 3600_000;
   return src ? Date.parse(src.captured_at) - lookback : (c?.last_time ?? Date.now() - lookback);
 }
 /** Messages after the cursor (the boundary millisecond is shared, so ids seen there are skipped). */
