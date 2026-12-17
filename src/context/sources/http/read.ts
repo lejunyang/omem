@@ -13,6 +13,7 @@ import { getSource, listSourcePaths, readSource, resolveSourceUris, sourceOutlin
 import { anchorsOf, anchorSummary, citeView, holderCiteList } from "../links/cite-anchors.ts";
 import { parserList } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { q, who, ownerOnly, formatScope } from "../../../kernel/http/request.ts";
+import { closedClassOf, closedClassRules, requireContextOpen, requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 
 export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
   // The catalog of a space, one level at a time (sources/catalog.ts): counts and levels follow the filters.
@@ -20,8 +21,14 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     // `fold=1` (the web tree): ignored sources are counted apart, lone knowledge-base pages share one folder.
     const o = q(z.object({ space: z.string(), node: z.string().default(""), kind: z.string().optional(), level: z.enum(LEVELS).optional(), q: z.string().optional(), fold: z.string().optional() }), req.query);
     if (!(scopeFor(app, who(req), [o.space]) ?? [o.space]).includes(o.space)) throw new HttpError(403, `不能访问空间 ${o.space}`);
-    const { treeChildren } = await import("../catalog.ts");
-    return treeChildren(app, o.space, o.node, { hiddenSources: hiddenSourceIds(app, who(req), o.space), kind: o.kind, level: o.level, q: o.q, fold: o.fold === "1" });
+    const { catalog, treeChildren } = await import("../catalog.ts");
+    // Sources of a closed subclass (chats, data definitions, cases: kernel/modules/context-classes.ts) are left out like hidden ones.
+    let hidden = hiddenSourceIds(app, who(req), o.space);
+    if (closedClassRules("sources").length) {
+      hidden = new Set(hidden);
+      for (const r of catalog(app, o.space).rows.values()) if (closedClassOf("sources", r)) hidden.add(r.id);
+    }
+    return treeChildren(app, o.space, o.node, { hiddenSources: hidden, kind: o.kind, level: o.level, q: o.q, fold: o.fold === "1" });
   });
   // A level for a whole folder of the catalog (and what arrives there later).
   server.put("/api/sources/node-level", async (req) => {
@@ -50,6 +57,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     return { id };
   });
   server.get("/api/messages/:id", async (req) => {
+    requireContextOpen("chats", "读会话消息");
     const m = one<{ id: string; conversation_id: string; role: string; text: string; created_at: string }>(app.db, "select * from messages where id = ?", (req.params as { id: string }).id.replace(/^msg:/, ""));
     // A message of someone else's conversation is as missing as one that never was.
     const chat = m && one<{ user_id: string; space_id: string }>(app.db, "select user_id, space_id from conversations where id = ?", m.conversation_id);
@@ -90,6 +98,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     const r = o.window ? readSource(app, id, 1, chat ? undefined : o.window, chat ? o.window : undefined) : readSource(app, id, o.from, o.to);
     // An old id of a merged duplicate opens the copy that was kept.
     const sid = r.source.id;
+    requireOpenClass("sources", r.source, `读材料 src:${sid}`);
     // Read as one of their chats or documents (auth/routes.ts let it through): the text they see in Feishu, nothing of the space's own.
     const user = who(req);
     if (!can(app, user, "sources.view", r.source.spaceId)) {

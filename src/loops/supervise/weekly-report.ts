@@ -13,6 +13,7 @@ import { hostAccount, isHostJob, requireHostJob } from "../../kernel/identity/sp
 import { personalContextSpaces } from "../../kernel/identity/context-ownership.ts";
 import { replyOf } from "../../kernel/agent/types.ts";
 import { workStateBrief } from "../../context/work/work-state.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 
 /**
  * The weekly report (Friday afternoon, schedule `weekly-report`): the brief role in its weekly mode
@@ -179,7 +180,7 @@ export function weeklyTask(app: App, since: string, until: string, label: string
     current ? `## 这周已经有一份（src:${current.id}，可能是本人改过的）\n\n在它的基础上更新，本人写的地方原样保留：\n\n${truncate(current.text, 6000)}` : "",
     lines ? `## 本人近况（work-state 整理的这几周在推进的线；全文 read_page(space="personal", page="state/work")）\n\n${lines}` : "",
     listen.text ? listen.text.replace(/^### /, "## ") : "",
-    section("本周结束和进入观察的工作线（结束的带收尾小结）", linesEnded(app, since)),
+    contextActive("lines") ? section("本周结束和进入观察的工作线（结束的带收尾小结）", linesEnded(app, since)) : "",
     section("事项本周的变化（已结束的在前）", itemChanges(app, since, userId)),
     section("流程进展", flowProgress(app, since, userId)),
     section("安静率高的规则（过去 7 天，供本人核对，不自动改规则）", highQuietRules(app, new Date(until))),

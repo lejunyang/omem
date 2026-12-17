@@ -7,6 +7,7 @@ import { HttpError, json, newId, now, sameJson } from "../../core/util.ts";
 import { emitOmem } from "../../loops/rules/omem-events.ts";
 import { anchorItemEvent } from "../sources/links/cite-anchors.ts";
 import { noteAutoOutcome } from "./work/auto-cases.ts";
+import { classExclusion, closedClassRules } from "../../kernel/modules/context-classes.ts";
 
 /** `line`: a work line (items/lines.ts): what the owner is pushing on these weeks, with its work items hung under it. */
 export type ItemKind = "todo" | "waiting" | "reminder" | "watch" | "decision" | "line";
@@ -285,7 +286,7 @@ function fmt(v: unknown) {
   return String(v);
 }
 
-export function listItems(app: App, opts: { sharedSpaces?: string[]; spaceIds?: string[]; spaceId?: string; status?: string; kind?: string; q?: string; limit?: number; userId?: string; parentId?: string; topLevel?: boolean }) {
+export function listItems(app: App, opts: { sharedSpaces?: string[]; spaceIds?: string[]; spaceId?: string; status?: string; kind?: string; q?: string; limit?: number; userId?: string; parentId?: string; topLevel?: boolean; openClasses?: boolean }) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (opts.userId) {
@@ -305,6 +306,9 @@ export function listItems(app: App, opts: { sharedSpaces?: string[]; spaceIds?: 
   else if (opts.status && opts.status !== "all") where.push("status = ?"), params.push(opts.status);
   if (opts.kind) where.push("kind = ?"), params.push(opts.kind);
   if (opts.q) where.push("(title like ? or detail like ? or waiting_on like ?)"), params.push(`%${opts.q}%`, `%${opts.q}%`, `%${opts.q}%`);
+  // `openClasses`: rows of a closed subclass (a line while lines are off: kernel/modules/context-classes.ts) are left out before the limit.
+  const off = opts.openClasses ? classExclusion(closedClassRules("items"), { kind: "kind" }) : null;
+  if (off) where.push(off.sql), params.push(...off.params);
   return all<Row>(
     app.db,
     `select * from items ${where.length ? "where " + where.join(" and ") : ""}
