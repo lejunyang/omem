@@ -331,6 +331,8 @@ L1b-5 先把 `ModuleManifest.config` 现有的内联 `{ schema; section }` 形�
 
 模块密钥从 `src/kernel/modules/sync.ts` 的 `modules()` 返回值汇总。这个入口在宿主加载后返回全部已知模块，不受启用集合裁剪。`own-run.ts` 复用现有入口，不改 `sync.ts`，也不引入 `src/app/module-list.ts`。宿主从原始模块段读取 `secretEnvKeys` 指向的字符串，再并入 `secretEnvLiterals`；不解析关闭模块的 schema，也不启动模块代码。飞书、Telegram、OneBot 开关不影响各自密钥进入过滤清单。
 
+（实现补记：豆包拿飞书应用经新扩展点 `doubaoAppSources`，`src/adapters/backends/doubao/app-points.ts`；飞书模块挂上 `config` 之后，`settings-sections.ts` 暂时让它留在按字段保存的核心路径上，L1d 给模块加 `fields` 时去掉。）
+
 `embeddings` 是核心顶层配置，没有模块 id 或 manifest。L1b-5 保留 `own-run.ts` 的显式核心入口：配置输入 `openai` 经 schema 归一为 `api`，只在解析后的 `provider === "api"` 时读取 `config.embeddings.apiKeyEnv`。这项不放进 `ModuleConfig`，也不要求新增 embeddings 模块。
 
 `own-run.ts` 把模块密钥和核心保留密钥合并、去重后交给沙箱。模块开、关两种状态都会删除各渠道的自定义密钥名和 `LARKSUITE_CLI_APP_SECRET`。解析后的 embeddings provider 为 `api` 时再删除 `apiKeyEnv`；`none` 和 `local` 时不因 embeddings 过滤该变量。默认的 `OMEM_*` 全局过滤继续保留。
