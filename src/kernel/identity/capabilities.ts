@@ -35,6 +35,7 @@ const coreDefinitions = {
   "code.review.view": ["space", "看评审", "查看评审问题和代码差异"],
   "conversations.view": ["global", "看自己的对话", "查看自己的对话记录"],
   "agents.view": ["global", "查看技能与助手档案", "列出和读取技能，查看 Agent 档案和 AI 后端选项"],
+  "profiles.proposals.decide": ["global", "决定档案改动提议", "收到复盘提的提示词和设置改动及到期提醒，在提议详情里看这一条的前后差异、提议人和理由，采纳或不采纳；档案的其他正文和学习历史仍只给本人"],
   "ask.send": ["global", "提问", "在自己的对话里向助手提问"],
   "notifications.view": ["global", "看通知", "阅读发给自己的通知"],
   "metrics.view": ["space", "看指标", "查看空间里的指标和变化"],
@@ -69,6 +70,12 @@ onModuleSync((enabled) => {
   capabilityKeys.splice(0, capabilityKeys.length, ...Object.keys(definitions) as Capability[]);
 });
 export const isCapability = (key: string): key is Capability => Object.hasOwn(definitions, key);
+/**
+ * Who decides the prompt and settings changes reviews propose for the owner's profiles (src/context/profiles/proposals/deciders.ts):
+ * a grant of its own, held by custom roles that list it and, through `agents.manage`, by admins. It shows the proposal's
+ * diff only; the rest of a profile and its learning history stay the owner's.
+ */
+export const PROFILE_PROPOSALS_DECIDE = "profiles.proposals.decide" satisfies Capability;
 /** The definition used to validate saved grants, including modules that are off. */
 export const declaredCapability = (key: string) => declaredDefinitions.get(key);
 /** A declared module capability that the current enabled set has removed. */
@@ -78,7 +85,7 @@ export const legacyCapabilities: Record<string, Capability[]> = {
   "space.read": ["sources.view", "search.use", "wiki.view", "memories.view", "requirements.view", "designs.view", "flows.view", "metrics.view"],
   "source.write": ["sources.edit"],
   "memory.write": ["items.edit", "items.operate", "flows.operate"],
-  "agents.manage": ["rules.view", "rules.edit", "settings.assistant.view", "settings.assistant.edit", "settings.ai.view", "settings.ai.edit"],
+  "agents.manage": ["rules.view", "rules.edit", "settings.assistant.view", "settings.assistant.edit", "settings.ai.view", "settings.ai.edit", "profiles.proposals.decide"],
   "settings.manage": ["settings.ai.view", "settings.ai.edit", "settings.channels.view", "settings.channels.edit",
     "settings.knowledge.view", "settings.knowledge.edit", "settings.system.view", "settings.system.edit"],
   "code.delegate": ["code.work.view", "code.review.view"],
