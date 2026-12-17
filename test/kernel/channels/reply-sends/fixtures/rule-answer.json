@@ -129,7 +129,7 @@
           },
           "data": {
             "msg_type": "interactive",
-            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=helper_wang></at> 请确认。\"}]}}",
             "reply_in_thread": true
           }
         }
@@ -151,7 +151,7 @@
     ],
     "lookups": [
       {
-        "bot": "main",
+        "bot": "helper",
         "where": {
           "replyTo": "om_trigger"
         }
@@ -231,7 +231,7 @@
           },
           "data": {
             "msg_type": "interactive",
-            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}",
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=helper_wang></at> 请确认。\"}]}}",
             "reply_in_thread": false
           }
         }
@@ -246,7 +246,7 @@
           "data": {
             "receive_id": "oc_fallback",
             "msg_type": "interactive",
-            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=main_wang></at> 请确认。\"}]}}"
+            "content": "{\"schema\":\"2.0\",\"config\":{\"update_multi\":true,\"width_mode\":\"default\"},\"body\":{\"elements\":[{\"tag\":\"markdown\",\"content\":\"结论见[操作说明](https://tenant.larkoffice.com/docx/Guide)，<at id=helper_wang></at> 请确认。\"}]}}"
           }
         }
       }
@@ -263,7 +263,7 @@
     ],
     "lookups": [
       {
-        "bot": "main",
+        "bot": "helper",
         "where": {
           "replyTo": "om_gone"
         }
@@ -271,7 +271,7 @@
     ],
     "located": [
       {
-        "bot": "main",
+        "bot": "helper",
         "replyTo": "om_gone",
         "to": {
           "replyTo": "om_gone",
