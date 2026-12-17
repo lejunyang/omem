@@ -108,6 +108,7 @@
 | N8b | 技能第二段：关着时核心里的直接调用停下（播种、技能提议的采纳、复盘改技能、`/skills` 和 `/approve skill`、账号目录的入口和分组刷新、网页旁的技能、本人沙箱的技能目录、启动时的两件一次性处理），在被调函数入口判断，再开时补做；`prepare.ts` 关着时不再授出两个读技能工具。角色或档案自己 `skills` 里点名的技能，关着时经 `agents` 种类的新注入 `agents.skills` 把全文写进环境说明（本人 12-18 定的只读通路） | `src/kernel/agent/run/context-inputs.ts`、`src/kernel/agent/prompt/{context,injection}.ts` |
 | N11 | 工作近况（`work`，依赖 `wiki`）做成可关模块：角色、运行种类、每晚定时进清单；派活看板、工作会话和设备进展留核心；关着时对话不带近况，已有近况页照常可读（按子类过滤交 B0） | `src/context/work/module.ts` 和 `module/` |
 | N10a | 事项（`items`）做成可关模块的第一段：清单接管两种运行、两个定时、两种提问和 5 个消费者，8 个事项专用工具、15 条事项页和同步的接口随模块开关；`list_items`、`read_item`、`upsert_item`、需求、外部回写、事项更新提议留核心。关着时只关模块自己的接口，`/api/items/:id/` 下流程、课题、进度、`parent`、`writeback`、`objects`、拆需求这些核心接口照常（清单新加 `routes.sharedPrefix`） | `src/context/items/module.ts`、`module/`、`src/kernel/modules/host.ts` |
+| N10b | 工作线做成可关模块 `lines`（`requires: ["items"]`）：三个线的工具、15 条线的接口（路径和权限照旧）、三种卡（`line-next`、`line-propose`、`line-end`）、`lineState` 运行、`items.lines` 消费者和 `lines` 种类归它；巡检里共同的线、线的收尾、今日卡片里线的三块随开关。`/api/work/` 三家共用：`work` 模块清单也设 `routes.sharedPrefix`，关工作近况不再拦工作页和例行推进 | `src/context/items/lines/`、`src/context/items/work/work-http.ts`、`src/context/work/module.ts` |
 
 - **18 个种类**：材料、聊天、页面、口径、人物、记忆、指标、检索；事项、工作线、工作近况、待决、流程、需求；技能、Agent 档案、案例、仓库经验。材料、检索、待决不可关。
 - **和设计不同的地方**：
@@ -122,7 +123,7 @@
   - 评测关着时设置页“自检与复盘”和评测集页会报错（网页，等 U0）。
 - **N8a 关掉技能后的降级**：`researcher`、`distiller`、三个 Wiki 角色和界面设计的三个档案在说明里点名要读某个做法技能。N8b 按本人 12-18 的决定留了只读通路：“点名”只看角色或档案自己的 `skills` 字段（内置角色按本人调整后的），关着时把其中在用的技能全文写进环境说明；正文里提到、没写进 `skills` 的不算（`wiki-planner` 提到 wiki-writing）。
 - **N8b 关着仍保留的直接调用**：撤回助手改动时写回技能文件（本人收回自己的改动）、`PUT /api/profiles/:name/skills`（改的是档案的声明，只读通路靠它）、`/api/library-files/skill/:name`（源码编辑器，关着时本人仍要能改角色点名的技能）、分享审批。没动、留给 R2 的：插件随带技能的播种、流程阶段和浏览器回放按名字读技能、档案统计、做梦和沉淀里的技能读取。
-- **还没做**：N10b 线（工具、`/api/work*`、线的卡片和检查）、N10c 需求、B0、R2；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
+- **还没做**：N10c 需求、B0、R2（线关着仍会写线的八处见 N10b 交接）；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
 
 ## 4. 合并时固定跑的检查
 
