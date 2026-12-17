@@ -352,7 +352,7 @@ export async function realMentions(app: App, text: string, chatId: string | null
     done.add(name);
     let id: string | null = known[name] ?? null;
     const inChat = async (n: string) => {
-      const key = `${chatId}|${n}`;
+      const key = `${currentBot()}|${chatId}|${n}`;
       const hit = memberCache.get(key);
       if (hit && hit.until > Date.now()) return hit.id;
       let id: string | null = null;

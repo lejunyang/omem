@@ -220,6 +220,25 @@ it.each([
   expect(larkCli.mock.calls).toEqual([]);
 });
 
+it("同一群里两个机器人先后回复时，正文 @ 各用自己的 open_id", async () => {
+  const name = "发布机器人";
+  sdk.clients.set("cli_demo", fakeClient("main", mainRequests, name));
+  sdk.clients.set("cli_review", fakeClient("review", extraRequests, name));
+  await start(); await start("review-bot");
+  const main = ruleReply();
+  const review = ruleReply("review-bot");
+  const { messageId, chatId } = main.replyAt;
+  run(app.db, "insert into lark_messages(message_id,chat_id,create_ms) values(?,?,?)", messageId, chatId, 1);
+  const body = "请确认项目 A 的发布窗口。";
+  vi.spyOn(runner, "runRole").mockResolvedValue({ text: `@${name} ${body}`, profileId: "fake", ai: { profile: "fake" }, agent: "fake", stopReason: "end_turn" });
+
+  await withBot("main", main.invoke);
+  await withBot("main", review.invoke);
+
+  expect(JSON.parse(mainRequests[0].args.data.content).body.elements[0].content).toBe(`<at id=ou_main_mention></at> ${body}`);
+  expect(JSON.parse(extraRequests[0].args.data.content).body.elements[0].content).toBe(`<at id=ou_review_mention></at> ${body}`);
+});
+
 it("飞书模块关闭时，指定机器人的规则回复仍按渠道未连接报告失败", async () => {
   syncModules({ modules: { disabled: ["lark"] } });
   try {
