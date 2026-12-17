@@ -65,7 +65,7 @@
 | L1b-5 | 沙箱挡住的密钥由模块配置的 `secretEnvKeys` / `secretEnvLiterals` 汇总（关着的模块也算；模块清单没加载时报错不放行），核心只留 API 向量的密钥；`DEFAULT_SIGNATURE` 只在 `src/kernel/config/channels.ts` 定义一次；豆包经 `doubaoAppSources` 拿飞书应用，不再接收 `Config.lark`；飞书段在设置里暂按字段保存（L1d 去掉这道过渡） | `src/kernel/modules/config.ts`、`src/kernel/agent/run/own-run.ts`、`src/adapters/backends/doubao/app-points.ts`、飞书 `hooks/doubao.ts`、`module/config.ts` |
 | 采集路由结构 | `captureSpace`、`hostCaptureSpace`、`ownerCaptureSpaces`、`chatBinding`（和 `existingChatSpace`、`messageSourceSpaces`）显式带渠道；会话绑定、批量绑定、副本 URI 归飞书 `captureRouting` 处理者（`matches` 认 `lark-watch`、`lark:<机器人>`），`capture-space.ts` 不再出现飞书的表名和 URI。飞书关着时会话绑定和已有副本都不认，落个人空间 | `src/kernel/identity/capture-space.ts`、`src/kernel/channels/points.ts`、飞书 `hooks/kernel.ts` |
 | L1b-3 | 历史消息语义经 `StoredChannelSemantics`（`src/kernel/channels/stored-semantics.ts`，飞书处理者 `hooks/stored-semantics.ts`，模块关着也答）：`ownerSubject`、`batchPeople`、`chatFacts` 认主体，决策记录、通知结果、本人通知知识认代发消息，都不再读 `app.config.lark`。飞书开着时 24 例对照和改前一致；渠道外读飞书配置的文件 8→2 | `src/context/sources/people-work.ts`、`profiles.ts`、`src/loops/flows/blocker-facts.ts`、`src/kernel/asks/` 三个文件 |
-| L1c-1、L1c-2 | 飞书适配内部（认证、机器人、渠道实例；文档、知识库、身份、邀请、会议、个人采集，共 31 个文件）改经 `larkConfig(app)` 读配置。`scanTarget`、`larkChannelInstance` 改读 `rawModuleSection` 并手工校验（前者段不合法时拒绝更新机器人密钥）。L1c-3（消息、hooks、工具）还没做 | `src/adapters/channels/lark/{auth,bot,channel,docs,identity,knowledge,personal}/` |
+| L1c-1、L1c-2、L1c-3 | 飞书适配内部（认证、机器人、渠道实例；文档、知识库、身份、邀请、会议、个人采集，共 31 个文件）改经 `larkConfig(app)` 读配置；L1c-3 再改消息、关注、规则入口、审批、HTTP、模块启动和工具 18 个文件。`larkConfig` 在 schema 还在核心时直接返回已解析的段（不重新校验、不按模块开关拦）。`scanTarget`、`larkChannelInstance` 改读 `rawModuleSection` 并手工校验（前者段不合法时拒绝更新机器人密钥）。飞书适配里不再直接读 `app.config.lark` | `src/adapters/channels/lark/{auth,bot,channel,docs,identity,knowledge,personal}/` |
 | A1 | 工具调用用谁的渠道身份、规则的 `lark:` 审批人、以那个人身份执行、对账草稿、整理引用的群是否本人的，都经 `kernel/tools/channel-points.ts` | `src/kernel/tools/channel-points.ts`、`src/adapters/channels/lark/hooks/tools.ts` |
 
 - **对用户可见的变化（Telegram）**：
@@ -79,7 +79,7 @@
   - S2 的三种边界情况和原来不同：主机器人实例没登记而另一个机器人在线时转发报“未连接”；正文超过 18000 字分条发；发送中途实例被撤下时前台另开话题报“未连接”。
 - **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 10 个（12-13 时 64 个），直接查飞书表的 75 个（83 个），读飞书配置的 15 个（43 个）；本人身份的写命令字面量都在飞书目录里。
 - **没验的**：Telegram 没连过真实的机器人；它把消息引用记在通知和提问的 `context` 里，用的 `json_set` 没在 PostgreSQL 上跑过。真实飞书上没人工走过：命令审批卡、有人找你的提醒和草稿、会议卡、规则在话题里的回复和转发重试只发一条。
-- **还没做**：L1 的其余批次（L1b-9、L1c-3、L1d，见 `channels-config.md` 第三节）；Z1 关飞书、开 Telegram 的端到端。
+- **还没做**：L1 的其余批次（L1b-9、L1d，见 `channels-config.md` 第三节）；Z1 关飞书、开 Telegram 的端到端。
 - **留给本人看的**：
   - 飞书关着时，不到一天的“可以看”缓存和全员公开链接仍让成员读得到文档（B13b 没动这几处）。
   - 飞书关着时，成员不等 AI 登录、又挂在会话里的运行只会失败，不另发账号页通知（B4c）。
