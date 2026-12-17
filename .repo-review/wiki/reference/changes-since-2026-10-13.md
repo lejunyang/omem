@@ -5,6 +5,15 @@ kind: reference
 updated: 2026-12-18
 ---
 
+## 2026-12-18　本人的飞书身份在第一次收到消息时补上（重构 L1b-10）
+
+- 核心认本人不再读 `lark.ownerOpenId`，改问飞书登记的 `configuredChannelIdentity`；飞书模块关着也照样认。
+- 主机器人第一次收到本人的消息时，补一条本人的飞书别名（审计 `lark.identity.configured`），账号页能看到；之后删掉配置也还认得。
+- 收紧的两处：
+  - 本人账号停用或待激活时，配置里的 id 谁也不认（原来认成本人）；
+  - Telegram、OneBot 和渠道实例按配置认本人时也一样。
+- `larkOpenIdOf` 搬进 `src/adapters/channels/lark/identity/open-id.ts`；命令审批、run-as、成员的每日卡片和协助设置改问 `channelDirectId`。
+
 ## 2026-12-18　采集默认落点和引用位置经飞书处理者（重构 L1b-4）
 
 - 内核不再读 `lark.capture`：
