@@ -210,7 +210,7 @@ export type AssistantChannel = {
 export type StoredChannelSemantics = {
   channel: string;
   ownerIds(app: App, userId: string): { primary: string | null; extra: string[] };
-  isSyntheticOwnerMessage(app: App, input: { messageId?: string; text: string }): boolean;
+  isSyntheticOwnerMessage(app: App, input: { text: string; markAt?: "anywhere" | "end" }): boolean;
 };
 
 declare module "../modules/extension-points.ts" {
@@ -250,7 +250,7 @@ export const configuredChannelIdentityOf = (
 ): ConfiguredChannelIdentity | null;
 ```
 
-`storedChannelSemantics` 和 `configuredChannelIdentityOf` 都从 `registeredExtensions` 取处理者，再按 `channel` 查找；不能用会按模块开关过滤的 `extensions`。`rawModuleSection` 只返回原始对象，不解析 schema、不启动模块、不访问网络。飞书实现先看 `lark_sent` 和消息元数据；兼容旧消息时，从原始段手工校验 `commands.signature` 是字符串，否则用 `module/config.ts` 导出的 `DEFAULT_SIGNATURE`。
+`storedChannelSemantics` 和 `configuredChannelIdentityOf` 都从 `registeredExtensions` 取处理者，再按 `channel` 查找；不能用会按模块开关过滤的 `extensions`。`rawModuleSection` 只返回原始对象，不解析 schema、不启动模块、不访问网络。飞书实现从原始段手工校验 `commands.signature` 是字符串，否则用 `module/config.ts` 导出的 `DEFAULT_SIGNATURE`；`markAt` 保留两处原有的匹配（决策记录和通知结果看“包含署名”，本人通知知识看“以署名结尾”）。实现时没加“先看 `lark_sent`”：它会给决策记录和通知结果加上原来没有的排除，本人通知知识自己的 SQL 已经排除了 `lark_sent`。
 
 飞书的 `ownerIds` 也手工校验原始段。`primary` 只在 `userId === "owner"` 且主应用 `ownerOpenId` 是字符串时返回；`extra` 收集 `(bot.userId ?? "owner") === userId` 且 `bot.ownerOpenId` 是字符串的额外机器人主体。两类分开返回，调用方不会拿额外机器人主体冒充主应用主体。
 
