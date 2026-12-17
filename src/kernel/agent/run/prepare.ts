@@ -52,6 +52,7 @@ import { workspaceMounts } from "../../../loops/coding/branch/workspaces.ts";
 import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from "../sandbox/sandbox.ts";
 import { currentRules } from "../commands/operation-policy.ts";
 import { extensions } from "../../modules/extension-points.ts";
+import { moduleEnabled } from "../../modules/switch.ts";
 import type { RoleRunInput } from "./runner.ts";
 import { type LessonSet, ABOUT_CHARS, formatLessons, standingLessons, type ReplayArm } from "./lessons.ts";
 import { type Actor, recordRunAI, accountProfile } from "./profiles.ts";
@@ -233,8 +234,8 @@ export function prepareRun(
    * owner's preferences or experience.
    */
   const guest = !spec && GUEST_ROLES.includes(roleName);
-  // Skills are offered to everyone who can read them.
-  if (!guest) {
+  // Skills are offered to everyone who can read them, while the skills module is on (it defines the two tools).
+  if (!guest && moduleEnabled("skills")) {
     tools.add("list_skills");
     tools.add("read_skill");
   }
@@ -398,6 +399,8 @@ export function prepareRun(
   const namedSkills = spec ? spec.skills : roleName === "assistant" && !suggest ? undefined : role!.skills;
   // An evaluation arm whose configuration runs without some skills: they are not in its directory either.
   const hideSkills = input.replay?.view.hideSkills;
+  // What the role or profile names in its own `skills`: with the skills kind off, the only skills it gets (agents.skills).
+  const roleSkills = guest ? [] : (spec ? spec.skills : role!.skills).filter(name => !hideSkills?.includes(name));
   const skillsOutside = hideSkills?.length
     ? new Set([...(profileSkills ? skillsOutsideScope(app, profileSkills, readable) : skillsOutsideScope(app, namedSkills, [])), ...hideSkills])
     : profileSkills && skillsOutsideScope(app, profileSkills, readable);
@@ -411,8 +414,8 @@ export function prepareRun(
   const awareness = input.awarenessNote?.(tools.size > 0) ?? "";
   const scene = sceneWords({ chat: false, ...input.scene, awareness: !!(input.scene?.awareness || awareness), situation: input.scene?.situation || awareness.includes("# 正在进行的跟进\n") }, tools);
   // The sections from the registered context injections, each at its old place in the environment (context-inputs.ts).
-  const { lessons: lessonsBlock, mounted, mountedNames, skills, ownSkills, agents } = environmentBlocks(injectionBase(app, { contextBase, tools, scene, capabilities }), { told, canRecall: tools.has("recall"), own: spec?.name ?? roleName,
-    skillSpaces, namedSkills, skillsOutside, compact: suggest, userId, guest, boardAccess: !!input.boardAccess, shadow: !!input.shadow, replay: !!input.replay, roleName, spec: spec ?? undefined, agentUse });
+  const { lessons: lessonsBlock, mounted, mountedNames, skills, ownSkills, agents, roleSkills: roleSkillsBlock } = environmentBlocks(injectionBase(app, { contextBase, tools, scene, capabilities }), { told, canRecall: tools.has("recall"), own: spec?.name ?? roleName,
+    skillSpaces, namedSkills, skillsOutside, compact: suggest, userId, guest, boardAccess: !!input.boardAccess, shadow: !!input.shadow, replay: !!input.replay, roleName, spec: spec ?? undefined, agentUse, roleSkills });
   const lessons = formatLessons(told, tools.has("recall"));
   const matched: string[] = [];
   const render = (text: string) => toolSections(text, tools, capabilities.localTools, scene, matched, unavailable);
@@ -444,7 +447,7 @@ export function prepareRun(
   const member = readOnlyHere ? userName(app, userId) : "";
   const readsHere = readOnlyHere ? `\n- ${member} 在当前空间只能读，记忆、事项和页面写不进去。${ownSpace ? `${member} 自己的偏好、约定和决定写进 ta 的个人空间 ${ownSpace}（写入时 space 传它）；` : ""}团队的经验写不进时，在回答里说明，不要换空间硬写` : "";
   const outward = userId === OWNER && (scene.includes("chat") || scene.includes("front") || ["lark_send", "reply_to_asker"].some(t => tools.has(t))) ? nameForOthers(app, OWNER) : "";
-  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}；omem 的主人是 ${nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${readsHere}${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools, !readOnlyHere)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessonsBlock ? `\n\n${lessonsBlock}` : ""}${mounted ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${ownSkills ? `\n\n## ${userId === OWNER ? "本人" : userName(app, userId)}自己的技能（只在为他跑的运行里有；做对应的事之前先用 read_skill 读全文并照做）\n\n${ownSkills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;
+  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${userName(app, userId)}；omem 的主人是 ${nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${readsHere}${textOnly}${!capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools, !readOnlyHere)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessonsBlock ? `\n\n${lessonsBlock}` : ""}${mounted ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${roleSkillsBlock ? `\n\n## 角色自带的技能（全文附在下面，做对应的事照它做）\n\n${roleSkillsBlock}` : ""}${ownSkills ? `\n\n## ${userId === OWNER ? "本人" : userName(app, userId)}自己的技能（只在为他跑的运行里有；做对应的事之前先用 read_skill 读全文并照做）\n\n${ownSkills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}`;
   const system = [common, body, environment].join("\n\n---\n\n");
   const commandWork = (): WorkspaceMounts => {
     // The executor shares the run's final mounts: card-approved folders go with it too. A run on a
@@ -501,7 +504,7 @@ export function prepareRun(
     system, scene, awareness, sceneGuide: matched.join("\n\n"),
     // A replay arm answers as of the question's time.
     now: `现在：${localTime(app, input.replay?.view.asOf)}`,
-    parts: { common: common.length, role: body.length, environment: environment.length - lessons.length - skills.length - mounted.length - ownSkills.length, lessons: lessons.length, lessonCount: lessons ? lessons.split("\n").filter((l) => l.startsWith("- 偏好") || l.startsWith("- 经验")).length : 0, skills: skills.length + mounted.length + ownSkills.length },
+    parts: { common: common.length, role: body.length, environment: environment.length - lessons.length - skills.length - mounted.length - ownSkills.length - roleSkillsBlock.length, lessons: lessons.length, lessonCount: lessons ? lessons.split("\n").filter((l) => l.startsWith("- 偏好") || l.startsWith("- 经验")).length : 0, skills: skills.length + mounted.length + ownSkills.length + roleSkillsBlock.length },
     token,
     mcp: { url: `${toolBase}/mcp`, baseUrl: toolBase, token, stdio: mcpBridge(), env: {
       ...agentToolEnv(app.home, toolBase, token, gateDir),

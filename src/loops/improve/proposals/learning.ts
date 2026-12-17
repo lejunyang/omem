@@ -7,6 +7,7 @@ import { fileHistory } from "../../../core/git.ts";
 import { canAccessRun, runAudience } from "../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { notifyHost } from "../../../kernel/asks/notify.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { beforeBehavior, noteBehavior, UNDO_DAYS, type ReviewRef } from "../behavior-changes.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -25,9 +26,11 @@ export const OWNER_EDITED = "这个技能你自己改过，没有直接换，等
  * behaviour change (agents/behavior-changes.ts): what differs, why, 撤回 for some days. Not for a
  * skill whose text is the owner's own (specs.ts skillEditedByOwner): that one stays a proposal (`waits`).
  * `also`: other profiles to mount it on. `quiet`: the caller tells the owner about several at once.
+ * With the skills module off nothing is written, nor kept as a proposal: the skill catalog is closed.
  */
 export function applyReviewSkill(ctx: Actor, input: { target: string; title: string; reason: string; content: unknown; effect?: string; why?: string }, opts: { proposalId?: string; also?: string[]; quiet?: boolean } = {}) {
   const { app } = ctx;
+  if (!moduleEnabled("skills")) throw new HttpError(409, "技能模块已关闭，技能的改动不生效：打开技能模块后再提");
   if (!profileExists(app, input.target)) throw new HttpError(404, `没有 Agent 档案或内置角色 ${input.target}`);
   const s = proposalContent.skill.parse(input.content);
   const said = mayPropose(app, OWNER, "profile", proposalTarget({ ...input, kind: "skill" }), contentVersion(JSON.stringify(s)));
@@ -106,9 +109,10 @@ const ADOPTED_KEY = "review_skills_direct_at";
  * changes (not one notice each). Several for the same skill: the newest text is the one used, the
  * profiles of all of them get it. Left as proposals: a skill the owner switched off, wrote or
  * edited themselves, or that was changed after the proposal was made. Prompt and settings proposals are not touched.
+ * Skipped while the skills module is off: done at the first start with it on.
  */
 export function adoptPendingReviewSkills(app: App) {
-  if (one(app.db, "select 1 from kv where key = ?", ADOPTED_KEY)) return null;
+  if (!moduleEnabled("skills") || one(app.db, "select 1 from kv where key = ?", ADOPTED_KEY)) return null;
   const rows = all<{ id: string; target: string; title: string; reason: string; body: string; run_id: string | null; created_at: string }>(app.db,
     `select p.id, p.target, p.title, coalesce(p.reason, '') reason, p.body, p.run_id, p.created_at from profile_proposals p
      where p.kind = 'skill' and p.status = 'pending' and exists (select 1 from runs r where r.id = p.run_id and r.kind = 'profile-review') order by p.created_at, p.id`);
@@ -168,10 +172,11 @@ function draftRun(app: App, name: string) {
  * or `/approve`, are switched on, and one notice lists them. Each is a change of the run that wrote
  * it (when that is known), so it is marked as the assistant's and can be taken back. Left as they
  * are: a draft the owner switched off, one whose text is the owner's own hand, one omem or a plugin
- * put there (its source decides), one nobody can say who wrote.
+ * put there (its source decides), one nobody can say who wrote. Skipped while the skills module is off: done
+ * at the first start with it on.
  */
 export function adoptDraftSkills(app: App) {
-  if (one(app.db, "select 1 from kv where key = ?", DRAFTS_KEY)) return null;
+  if (!moduleEnabled("skills") || one(app.db, "select 1 from kv where key = ?", DRAFTS_KEY)) return null;
   const done: string[] = [], left: string[] = [];
   for (const s of listSkills(app, { includeDrafts: true })) {
     if (s.status !== "draft" || skillHeld(app, s.name)) continue;
