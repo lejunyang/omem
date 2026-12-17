@@ -1,4 +1,4 @@
-import { type RouteRule, g, s, cap, STAGE_HOLDER, AGENTS } from "./rule.ts";
+import { type RouteRule, g, s, cap, STAGE_HOLDER } from "./rule.ts";
 
 export const workRoutes: Record<string, RouteRule> = {
   // items and requirements (the handlers check whose item it is)
@@ -67,27 +67,13 @@ export const workRoutes: Record<string, RouteRule> = {
   "PUT /api/work/routine": "owner",
   "GET /api/me/assist": "self",
   "PUT /api/me/assist": "self",
-  "GET /api/item-sync": g("connector.use"),
-  "PUT /api/item-sync": g("connector.use"),
-  "POST /api/item-sync/:id/pull": g("connector.use"),
+  // The item page, its expiry and the sync of external items are the items module's (src/context/items/module/http.ts).
   "POST /api/items/:id/writeback": g("connector.use"),
-  "GET /api/items": cap("items.view", "own-list"),
-  "POST /api/items": cap("items.edit", "item-new"),
-  "GET /api/items/:id": cap("items.view", "item:p.id"),
-  "GET /api/items/:id/chain": cap("items.view", "item:p.id"),
-  "PATCH /api/items/:id": cap("items.edit", "item-update"),
-  "POST /api/items/:id/keep": cap("items.operate", "item:p.id"),
-  "POST /api/items/:id/candidate": cap("items.operate", "item:p.id"),
-  "POST /api/items/:id/materials": cap("items.edit", "item:p.id"),
   "GET /api/items/:id/objects": "self",
   "POST /api/items/:id/objects": cap("items.edit", "item:p.id"),
   "DELETE /api/items/:id/objects/:object": cap("items.edit", "item:p.id"),
   "POST /api/items/:id/objects/:object/actions/:action": cap("items.edit", "item:p.id"),
-  "DELETE /api/items/:id/materials/:mid": cap("items.edit", "item:p.id"),
   "POST /api/items/:id/split-requirements": cap("items.edit", "item:p.id"),
-  "GET /api/items-expiry": "self",
-  "POST /api/items-expiry/backlog": AGENTS,
-  "POST /api/items-expiry/sweep": AGENTS,
   "GET /api/requirements": cap("requirements.view", "q.space"),
   "GET /api/requirements/:id": cap("requirements.view", "req:p.id"),
   "POST /api/requirements": s("memory.write", "b.space"),

@@ -1,0 +1,32 @@
+// 事项模块（docs/v2/restructure/context.md，N10a）：事项自己的工具、事项页的接口、收尾和临期预查的运行、
+// 事项清点和外部事项同步两个定时、“今天”卡和临期预查卡的回答、事项自己的消费者。
+// 留在核心的：事项的存储、树、状态和时间线（store.ts 等），共用的 list_items / read_item / upsert_item，
+// 工作线（N10b）、需求（N10c，以核心提供方登记，见 src/app/context-list.ts），外部条目的回写（providers.ts
+// 的状态钩子和 item-provider-write），跨空间进展的提议种类（src/app/proposal-code.ts），item-sweep 定时
+// （它还做编码的收尾）。关着时巡检和 item-sweep 调到的事项部分在本目录的入口判断，返回空。
+// items 种类仍由 src/app/context-list.ts 登记，提供方是本模块：关掉后 lines 和流程（requires items）跟着关。
+// 部件只引入类型和常量；工具由 tools/manage.ts、tools/proposals.ts 自己登记，接口实现由
+// src/app/http/items.ts 绑定，都经 src/app/module-code.ts 加载。
+import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { consumers } from "./consumers.ts";
+import { data } from "./module/data.ts";
+import { http } from "./module/http.ts";
+
+declare module "../../kernel/agent/run/run-kinds.ts" {
+  interface ModuleRunKinds { "item-settle": true; "item-deadline-check": true }
+}
+
+// 工作线的现状、下一步和观察期（N10b）留在核心。
+const core = new Set(["items.lines"]);
+
+export const itemsModule: ModuleManifest = {
+  id: "items",
+  label: "事项",
+  description: "事项的整理、提醒、摘要、外部同步和事项页；关掉后流程也会停（流程依赖事项）",
+  // 名字都是核心原有的：存下的运行和改过的定时接着用。
+  adopts: { runKinds: ["item-settle", "item-deadline-check"], schedules: ["item-digest", "item-provider-sync"] },
+  // “今天”卡（today.ts）和临期预查卡（changes/deadline-check.ts）；外部回写的确认卡 item-provider-write 留在核心。
+  askHandlers: ["today", "item-deadline-check"],
+  consumers: consumers.filter(c => !core.has(c.id)),
+  ...data, ...http,
+};
