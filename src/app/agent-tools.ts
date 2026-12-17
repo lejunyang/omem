@@ -28,9 +28,7 @@ import {
 import { registerNoteItemChangeTool, registerFlowStageTools, registerSubmitFlowReconcileTool } from "./tools/flows.ts";
 import { registerMeetingOutcomesTool } from "../loops/improve/tools/meetings.ts";
 import { registerWorkLineTools } from "../context/items/tools/lines.ts";
-import { registerItemSyncTool, registerSettleItemsTool, registerItemRepairTools } from "../context/items/tools/manage.ts";
 import { registerItemUpdateTool, registerReadItemTool } from "./tools/items.ts";
-import { registerProposeItemUpdateTool, registerItemProposalTools } from "../context/items/tools/proposals.ts";
 import { registerFindingTools } from "../loops/flows/tools/findings.ts";
 import { registerImageTools } from "../kernel/tools/images.ts";
 import { registerMentionTools } from "../loops/mentions/tools/replies.ts";
@@ -110,14 +108,10 @@ function registerBuiltInTools() {
   registerReadFlowObjectTool();
   registerSubmitFlowReconcileTool();
   registerReadFlowReviewsTool();
-  registerItemSyncTool();
+  // 共用的事项读写留在核心；收尾、指派同步、跨空间进展和关联修复由事项模块登记（src/app/module-code.ts）。
   registerItemUpdateTool();
-  registerSettleItemsTool();
   registerReadItemTool();
-  registerItemRepairTools();
-  registerProposeItemUpdateTool();
   registerFindingTools();
-  registerItemProposalTools();
 
   // 学习、消息与指标
   registerImageTools();

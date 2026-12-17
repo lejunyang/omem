@@ -6,6 +6,7 @@ import { HttpError, localStamp, newId, truncate } from "../../../core/util.ts";
 import { AUTO_EVENT, CASE_REASONS, creatorLabel, FOLLOW_PREFIX, ITEM_OF, itemCases, WHY_PREFIX, type ItemCase } from "./auto-cases.ts";
 import { addItemEvent, getItem, upsertItem, type Item, type ItemKind } from "../store.ts";
 import { choiceOn, fingerprint, mayPropose, recordChoice } from "../choices.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 /**
  * Items the assistant makes on its own must earn their place (docs/v2/status.md “自动建的事项”), and the
@@ -218,10 +219,11 @@ export function pendingCandidates(app: App, userId: string, limit = 20): Item[] 
 /**
  * Hourly: what the assistant followed by itself and nothing came of — no word from the owner, no new
  * evidence for QUIET_DAYS, no due or reminder time still ahead, no step waiting for the owner — is put
- * down quietly. It can be restored on the items page.
+ * down quietly. It can be restored on the items page. Nothing while the items module is off.
  */
 export function sweepCandidates(app: App, at = Date.now()) {
   const out: string[] = [];
+  if (!moduleEnabled("items")) return out;
   for (const r of all<{ id: string; created_at: string; due_at: string | null; remind_at: string | null }>(app.db, "select id, created_at, due_at, remind_at from items where status = 'candidate' and created_at < ? limit 500", new Date(at - QUIET_DAYS * DAY).toISOString())) {
     const last = one<{ at: string | null }>(app.db, "select max(at) at from item_events where item_id = ? and kind not in ('reminded','reminder-failed') and (actor = 'user' or source_refs != '[]')", r.id)?.at;
     const anchor = r.due_at ?? r.remind_at;

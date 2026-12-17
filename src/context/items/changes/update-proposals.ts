@@ -8,6 +8,7 @@ import { requireItem } from "../access.ts";
 import { validateItemRefs } from "../work/evidence.ts";
 import { isClosed } from "../store.ts";
 import { anchorItemEvent } from "../../sources/links/cite-anchors.ts";
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 /**
  * Progress on an item found by a run that may read the item but not write it (`propose_item_update`,
@@ -62,9 +63,10 @@ export function submitItemUpdate(app: App, p: { itemId: string; userId: string; 
   return { id, outcome: settled ?? "pending" };
 }
 
-/** Everything still pending, oldest first (the sweep; the first one after an upgrade clears what piled up). */
+/** Everything still pending, oldest first (the sweep; the first one after an upgrade clears what piled up). Nothing while the items module is off. */
 export function settleItemUpdates(app: App, limit = 400) {
   const out = { applied: 0, rejected: 0 };
+  if (!moduleEnabled("items")) return out;
   for (const { id } of all<{ id: string }>(app.db, "select id from item_update_proposals where status = 'pending' and user_id = ? order by created_at limit ?", OWNER, limit)) {
     const r = settleItemUpdate(app, id);
     if (r === "apply") out.applied++;

@@ -1,4 +1,5 @@
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { situationToday, answerSituationToday, markSituationToday } from "../../loops/situations/teaching.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -333,8 +334,12 @@ export async function todayDue(app: App, at = new Date()): Promise<Ask | null> {
   return sendToday(app, at, OWNER);
 }
 
-/** Heartbeat: 今天 at its time when on, else the next-step card of its own (lines.ts lineNextDue), as before; then the members' own cards. */
+/**
+ * Heartbeat: 今天 at its time when on, else the next-step card of its own (lines.ts lineNextDue), as before; then the members' own cards.
+ * None while the items module is off (src/context/items/module.ts).
+ */
 export async function morningDue(app: App, at = new Date()) {
+  if (!moduleEnabled("items")) return null;
   const own = todayOn(app) ? await todayDue(app, at) : lineNextDue(app, at, hostAccount(app).userId);
   await memberTodayDue(app, at);
   return own;

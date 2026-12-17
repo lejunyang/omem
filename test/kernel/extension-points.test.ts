@@ -37,6 +37,7 @@ import { ASSIGNED_SWEEP_RULE } from "../../src/context/items/members/assigned-sw
 import { setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { wikiModule } from "../../src/context/wiki/module.ts";
+import { itemsModule } from "../../src/context/items/module.ts";
 import { pluginContext, type PluginEnv } from "../../src/kernel/modules/plugins/catalog/blocks.ts";
 import { forgetPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../src/app/http/server.ts";
@@ -57,9 +58,11 @@ const hooked: ModuleManifest = {
     reviewFacts: [{ key: "change.hooked", label: "测试事实", help: "测试模块算的事实。", compute: h.fact }],
   },
 };
-// The common role text names the Wiki's run kinds (`when: !distill-scout`), and a scene word must be some
-// module's run kind: the Wiki stays known by its run kinds alone, nothing else of it.
-setModulesForTests([{ id: wikiModule.id, label: wikiModule.label, adopts: { runKinds: wikiModule.adopts?.runKinds }, runKinds: wikiModule.runKinds }, hooked]);
+// The common role text names the Wiki's run kinds (`when: !distill-scout`), the assistant's and the item role's
+// name the items module's (`when: item-deadline-check`, `when: item-settle`), and a scene word must be some
+// module's run kind: the Wiki and the items module stay known by their run kinds alone, nothing else of them.
+const runKindsOf = (m: ModuleManifest): ModuleManifest => ({ id: m.id, label: m.label, adopts: { runKinds: m.adopts?.runKinds }, runKinds: m.runKinds });
+setModulesForTests([runKindsOf(wikiModule), runKindsOf(itemsModule), hooked]);
 afterAll(() => {
   setModulesForTests(null);
   syncModules({});

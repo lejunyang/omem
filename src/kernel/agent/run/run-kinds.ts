@@ -3,11 +3,11 @@ export const runKinds = [
   "archive-rule-draft", "ai-policy-draft", "ask", "front", "pair-scout", "pair-check", "pair-watch", "pair-second", "pair-followup", "agent", "agent-followup", "thread-summary", "ingest",
   "heartbeat",
   "code", "review", "sync", "brief",
-  "ingest-shadow", "note-review", "item-settle",
+  "ingest-shadow", "note-review",
   "rule-fire", "rule-script", "wake",
   "triage", "digest", "peer-agent",
   "req-split", "speaking-review", "mention", "quality-audit",
-  "listen-coach", "outcome-review", "asks-backfill", "problem-follow", "item-deadline-check",
+  "listen-coach", "outcome-review", "asks-backfill", "problem-follow",
   "first-look", "probe", "supervise", "tab-plan", "listen-triage",
 ] as const;
 export interface ModuleRunKinds {}
