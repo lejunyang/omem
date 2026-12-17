@@ -23,11 +23,14 @@ export function rawModuleSection(app: Pick<App, "config">, id: string): unknown 
  * The environment variables the modules keep secret (`ModuleConfig.secretEnvKeys` read from the stored
  * section, `secretEnvLiterals` as declared), of every module the host knows: one turned off still keeps them
  * out of a sandboxed run, as its section and the process environment stay. A value that is not a non-empty
- * string is left out.
+ * string is left out. Before the host has loaded the module list nobody can say which variables those are:
+ * that throws rather than let a sandboxed run see them.
  */
 export function moduleSecretEnv(app: Pick<App, "config">): string[] {
+  const known = modules();
+  if (!known.length) throw new Error("模块清单还没加载，不能确定沙箱里要挡住哪些密钥");
   const out: string[] = [];
-  for (const m of modules()) {
+  for (const m of known) {
     const config = m.config;
     if (!config?.secretEnvKeys?.length && !config?.secretEnvLiterals?.length) continue;
     const raw = rawModuleSection(app, m.id);

@@ -133,3 +133,14 @@ it.skipIf(process.platform !== "linux")("本人和成员的运行在本人沙箱
     }
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
 });
+
+it("模块清单还没加载时不给出屏蔽清单：宁可报错，也不让沙箱看到渠道密钥", async () => {
+  const sync = await import("../../../../src/kernel/modules/sync.ts");
+  const known = sync.modules();
+  expect(known.length).toBeGreaterThan(0);
+  sync.setKnownModules([]);
+  try {
+    expect(() => sandboxSecretEnv({ config: configSchema.parse({}) })).toThrow("模块清单还没加载");
+  } finally { sync.setKnownModules(known); }
+  expect(sandboxSecretEnv({ config: configSchema.parse({}) })).toEqual(expect.arrayContaining(["LARKSUITE_CLI_APP_SECRET"]));
+});
