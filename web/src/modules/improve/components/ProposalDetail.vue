@@ -4,8 +4,8 @@ import { ApiError, get, onServerEvent, post } from "../../../api";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { diffLayout, diffLayoutOptions, splitFits } from "../../../lib/diffLayout";
 import { fmtTime, relTime, state, toast } from "../../../store";
-import { ACTION, deadline, detailPath, diffFiles, kindLabel, levelText, loadKinds, open, originText, routeText, STATE,
-  type ProposalAction, type ProposalDetail, type ProposalKindInfo, type ProposalRef } from "../lib/proposals";
+import { ACTION, deadline, detailPath, diffFiles, kindLabel, levelText, loadKinds, loadLibrary, open, originText, promotesToLibrary, routeText, STATE,
+  type LibraryInfo, type ProposalAction, type ProposalDetail, type ProposalKindInfo, type ProposalRef } from "../lib/proposals";
 import ChangeBlocks from "../../../ui/diff/ChangeBlocks.vue";
 import Icon from "../../../ui/Icon.vue";
 import RichText from "../../../ui/RichText.vue";
@@ -34,6 +34,9 @@ const error = ref("");
 const conflict = ref("");
 const kinds = ref<ProposalKindInfo[]>([]);
 void loadKinds(get).then((k) => (kinds.value = k)).catch(() => {});
+/** The library's shared space (`members.librarySpace`), or that none is set: whether “提到全库” can be offered. */
+const library = ref<LibraryInfo | null>(null);
+void loadLibrary(get).then((l) => (library.value = l)).catch(() => {});
 let seq = 0;
 async function load() {
   const mine = ++seq;
@@ -121,19 +124,31 @@ const results = computed(() => (p.value?.resultRefs ?? []).map((r) => {
 }));
 
 // ---- a draft: choose where it goes, then submit it -------------------------------------------
-const promotes = computed(() => kinds.value.find((k) => k.id === props.target.kind)?.promotions ?? []);
-/** Team spaces only: the whole library waits for the owner's decision on its landing place. */
-const toSpace = computed(() => promotes.value.some((x) => x.to === "space"));
-const teamSpaces = computed(() => state.spaces.filter((s) => s.kind !== "personal").map((s) => ({ value: s.id, label: s.name, hint: s.id })));
+const kindInfo = computed(() => kinds.value.find((k) => k.id === props.target.kind));
+const promotes = computed(() => kindInfo.value?.promotions ?? []);
+/** 提给团队空间: only from the level this kind promotes from (个人 → 团队空间). */
+const toSpace = computed(() => !!p.value && promotes.value.some((x) => x.from === p.value!.from.level && x.to === "space"));
+/** 提到全库: only from a team space, for kinds that take it, and only once a shared space is set as the library. */
+const toLibrary = computed(() => !!p.value && promotesToLibrary(kindInfo.value, p.value.from.level));
+/** Not a space id: the library has none of its own here. */
+const LIBRARY = "*library";
+const libraryName = computed(() => (library.value?.configured ? library.value.name : ""));
+const targets = computed(() => [
+  ...(toSpace.value ? state.spaces.filter((s) => s.kind !== "personal").map((s) => ({ value: s.id, label: s.name, hint: s.id })) : []),
+  ...(toLibrary.value && libraryName.value ? [{ value: LIBRARY, label: "全库", hint: `共享空间「${libraryName.value}」，全体成员可读` }] : []),
+]);
 const chosen = ref("");
-watch(p, (x) => { chosen.value = x?.to?.level === "space" ? x.to.spaceId : ""; });
+watch(p, (x) => { chosen.value = x?.to?.level === "space" ? x.to.spaceId : x?.to?.level === "library" ? LIBRARY : ""; });
+/** Who decides where it goes: settings managers for the library, the space's managers otherwise. */
+const toLibraryNow = computed(() => !!kindInfo.value?.librarySpace && (p.value?.to?.level === "library" || (!p.value?.to && chosen.value === LIBRARY)));
+const decider = computed(() => (toLibraryNow.value ? "能管理设置的人" : "目标空间的管理者"));
 async function submit() {
   const x = p.value!;
-  const to = x.to ? undefined : chosen.value ? { level: "space" as const, spaceId: chosen.value } : null;
-  if (to === null) return toast("先选好提给哪个空间", "error");
+  const to = x.to ? undefined : chosen.value === LIBRARY ? { level: "library" as const } : chosen.value ? { level: "space" as const, spaceId: chosen.value } : null;
+  if (to === null) return toast("先选好提到哪里", "error");
   await run("submit", async () => {
     await post(`${base()}/submit`, { version: x.version, ...(to ? { to } : {}) });
-    toast("已提交，等目标空间的管理者决定", "ok");
+    toast(`已提交，等${decider.value}决定`, "ok");
   });
 }
 
@@ -208,6 +223,7 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
           <span class="muted">{{ routeText(p, spaceName) }}</span>
         </div>
         <h1>{{ p.title }}</h1>
+        <p v-if="p.to?.level === 'library' && kindInfo?.librarySpace && libraryName" class="muted small">全库是共享空间「{{ libraryName }}」：采纳后写进那里，全体成员都能读；由能管理设置的人决定。</p>
         <p v-if="decidedLine" class="muted small">{{ decidedLine }}</p>
         <p v-if="settledLine" class="muted small">{{ settledLine }}</p>
       </header>
@@ -220,13 +236,14 @@ async function run(what: ProposalAction | "submit", step: () => Promise<void>) {
       <div v-if="draft" class="notice draft">
         <div class="grow">
           <strong>这是你的草稿，只有你看得到</strong>
-          <p class="small">确认下面的公开内容没问题，再提交给目标空间的管理者决定；提交前不会有人收到它。</p>
+          <p class="small">确认下面的公开内容没问题，再提交给{{ decider }}决定；提交前不会有人收到它。</p>
           <div v-if="!p.to" class="pick">
-            <UiSelect v-if="toSpace" v-model="chosen" size="sm" width="220px" :options="teamSpaces" placeholder="提给哪个空间" aria-label="提给哪个空间" />
-            <span v-else class="muted small">这类草稿只能提到全库，全库的落点还没定，暂时不能从这里提交。</span>
+            <UiSelect v-if="targets.length" v-model="chosen" size="sm" width="220px" :options="targets" :placeholder="toSpace ? '提给哪个空间' : '提到全库'" aria-label="提到哪里" />
+            <span v-if="toLibrary && library && !library.configured" class="muted small">管理员还没在设置里指定全库对应的共享空间，{{ toSpace ? "现在只能提给团队空间" : "暂时不能从这里提交" }}。</span>
+            <span v-else-if="!targets.length && !toLibrary" class="muted small">这类草稿没有可以从这里提交的落点。</span>
           </div>
         </div>
-        <button v-if="p.to || toSpace" type="button" class="btn sm primary" :disabled="!!busy || (!p.to && !chosen)" @click="submit">提交</button>
+        <button v-if="p.to || targets.length" type="button" class="btn sm primary" :disabled="!!busy || (!p.to && !chosen)" @click="submit">提交</button>
       </div>
 
       <div class="row acts">

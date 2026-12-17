@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { q, who } from "../http/request.ts";
+import { libraryView } from "./library-target.ts";
 import { listProposalKinds } from "./registry.ts";
 import { decideProposal, listVisibleProposals, readProposalDetail, submitDraft, submitProposal } from "./service.ts";
 
@@ -30,9 +31,11 @@ export function registerProposalRoutes(server: FastifyInstance, app: App) {
   server.get("/api/proposal-kinds", async req => {
     who(req);
     return listProposalKinds().map(kind => ({ id: kind.id, label: kind.label,
-      promotions: kind.promotions ?? [], actions: kind.create ? ["create"] : [] }));
+      promotions: kind.promotions ?? [], librarySpace: kind.librarySpace === true, actions: kind.create ? ["create"] : [] }));
   });
   server.get("/api/proposals", async req => listVisibleProposals(app, { userId: who(req), runId: null }, q(query, req.query)));
+  // Whether "提到全库" can be offered: the library is set, and which shared space it is.
+  server.get("/api/proposals/library", async req => { who(req); return libraryView(app); });
   server.get("/api/proposals/:kind/:id", async req => {
     const expected = q(z.object({ ask: text.optional(), version: text.optional() }), req.query);
     const detail = await readProposalDetail(app, { userId: who(req), runId: null }, q(ref, req.params));

@@ -6205,9 +6205,13 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 场景 | 预期 | 怎么验 |
 | --- | --- | --- |
-| 没指定全库 | 全库判断在没指定时返回 409，提示管理员先指定（四种提议还没接到全库，P13c；现在只测判断本身） | `test/kernel/proposals/library/library-target.test.ts` |
+| 没指定全库 | 全库判断在没指定时返回 409，提示管理员先指定；记忆、Wiki、口径、材料提到全库同样 409 | `test/kernel/proposals/library/library-target.test.ts`、`library-promotions.test.ts` |
 | 指定全库 | 只有 `settings.manage` 能改 `members.librarySpace`；个人空间、交办工作区、挂着仓库的空间被拒；保存后活跃成员成为读者，待批准和停用的不补，批准或恢复时补上 | 同上、`library-readers.test.ts` |
 | 全库下挂仓库 | 经网页、命令行、编码工具把仓库挂到全库空间下都被拒，不留半建成的空间和目录 | 同上 |
+| 四种提到全库（P13c） | 团队空间的记忆、Wiki 页、口径、材料条目各提一条到全库：决定名单是有 `settings.manage` 的人，全库空间的管理者、源空间的管理者都不能采纳（看不到待决定的提议）；能管理设置的人采纳后，成果在全库空间，不在源空间的普通成员能读成果和已采纳的提议。个人内容直接提到全库被拒；读不到源空间的人提不了 | `test/kernel/proposals/library/library-promotions.test.ts` |
+| 全库提议的边界 | 全库换了空间后旧提议采纳 409；受限口径提到全库 422；材料没有原主人的 `reshare: "library"` 时 403，空间编辑（不是管理者）提不了，同一原件已在全库 409；原主人收回全库条目后经它读显示已撤销，团队空间的条目不受影响；限定空间的任务不能把它可写范围外的空间内容提到全库 | 同上 |
+| 对话里提到全库 | 本人在网页对话里让主助手把团队空间的一条记忆提到全库：主助手的工具清单里有 `propose_promotion`，提议待能管理设置的人决定，全库空间的管理者不在提问名单里；采纳后记忆在全库空间 | `test/kernel/proposals/library/library-chat.test.ts`（假 Agent） |
+| 全库只读接口与换空间提示 | `GET /api/proposals/library` 没配时只回 `{configured:false}`，配了回空间 id 和名字，观察者也能读；换全库空间时 `PUT /api/settings` 的回答带 `formerLibrary`（旧空间还剩几个读者），读者行不删；第一次指定和没换时不带 | `test/kernel/proposals/library/library-http.test.ts` |
 | 候选技能给决定人看 | 提交后详情里有描述、正文、附件，是提议人确认的那一版；之后改过只显示“需提议人重新确认” | `test/context/skills/proposals/hint-preview.test.ts` |
 | 旧技能分享卡 | 映射接口只对卡上名单里、现在有决定权的人返回引用和版本；已答、过期、被替换的卡和改过的个人技能返回 409 | `test/context/skills/proposals/share-ask-mapping.test.ts` |
 | 关掉学习、洞察 | `modules.disabled` 含 `learn` 或 `insights`：接口、定时（“学到了什么”）、远程命令不在，数据保留，再开恢复 | `test/loops/learn/module-learn-off.test.ts`、`test/loops/insights/module-insights-off.test.ts` |

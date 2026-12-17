@@ -92,7 +92,7 @@ it("成员从工具提出、管理者采纳、数据页列出新口径，源原�
   const { app, source, input } = setup(), before = getSource(app, source.id), original = sourceText(app, source.id);
   expect(findProposalKind(kind.id)).toBe(kind);
   expect(kind.commit).toBeUndefined();
-  expect(kind.promotions).toEqual([{ from: "personal", to: "space" }]);
+  expect(kind.promotions).toEqual([{ from: "personal", to: "space" }, { from: "space", to: "library" }]);
   expect(listDefinitions(app, ["project-a"])).toEqual([]);
   const offered = await callTool(context(app, "writer"), "propose_promotion", { kind: kind.id, ...input });
   expect(offered.isError).toBe(false);
