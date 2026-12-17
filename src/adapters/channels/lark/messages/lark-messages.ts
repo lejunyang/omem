@@ -663,7 +663,7 @@ function liveChatSource(app: App, input: Pick<PersistInput, "chatId" | "spaceId"
   const find = (space: string) => one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where uri=? and space_id=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`, space);
   const local = find(input.spaceId);
   if (local || input.userId) return local;
-  const other = existingChatSpace(app, input.chatId, hostAccount(app).userId);
+  const other = existingChatSpace(app, "lark", input.chatId, hostAccount(app).userId);
   return other ? find(other) : undefined;
 }
 

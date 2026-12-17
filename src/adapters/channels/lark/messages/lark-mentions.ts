@@ -115,7 +115,7 @@ const lark: MentionChannel = {
   label: "飞书",
   messages: storedMessages,
   spaceOf: (app, chatId, messageId) =>
-    one<{ space_id: string }>(app.db, "select s.space_id from lark_messages m join sources s on s.id = m.source_id where m.message_id = ? and s.deleted_at is null", messageId)?.space_id ?? hostCaptureSpace(app, chatId),
+    one<{ space_id: string }>(app.db, "select s.space_id from lark_messages m join sources s on s.id = m.source_id where m.message_id = ? and s.deleted_at is null", messageId)?.space_id ?? hostCaptureSpace(app, "lark", chatId),
   chatOf: (app, messageId) => {
     const m = one<{ chat_id: string; source_id: string | null }>(app.db, "select chat_id, source_id from lark_messages where message_id = ?", messageId);
     if (!m) return null;

@@ -405,7 +405,7 @@ function diffKnobs(k: ListenKnobs, kind: ListenKind): Partial<ListenKnobs> {
 /** The handling conversation of a 关注: made on first need, its posting scope and title kept in step. */
 function ensureConversation(app: App, ctx: ListenContext) {
   // A member's 关注 works where he may: a space its group is bound to that he captures into, else his own.
-  const spaceId = ctx.spaceId ?? (ctx.chats[0] ? captureSpace(app, ctx.chats[0], ctx.userId) : personalSpaceId(ctx.userId));
+  const spaceId = ctx.spaceId ?? (ctx.chats[0] ? captureSpace(app, "lark", ctx.chats[0], ctx.userId) : personalSpaceId(ctx.userId));
   const settings = { lark: larkScopeOf(ctx), spec: ctx.spec !== "assistant" ? ctx.spec : undefined, listen: ctx.id };
   const t = ctx.conversationId ? findThread(app, ctx.conversationId) : null;
   if (t) {
