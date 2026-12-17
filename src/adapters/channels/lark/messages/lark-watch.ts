@@ -1,5 +1,6 @@
 import { decideScene, describeScene } from "../../../../kernel/asks/decision-log.ts";
 import type { App } from "../../../../core/app.ts";
+import { larkConfig } from "../module/config.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { messageSourceSpaces } from "../../../../kernel/identity/capture-space.ts";
 import { archivedMessageSpaces, watchSourceSpaces } from "../../../../kernel/base/message-origins.ts";
@@ -111,7 +112,8 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
   const ctxs = contextsOfChat(app, chatId).filter((c) => c.kind !== "item" || c.knobs.reply !== "none");
   if (!ctxs.length) return 0;
   // Capture (lark-cli) sees people with its own ids: the owner as capture knows them.
-  const ownerIds = [opts.ownerId, app.config.lark.ownerOpenId];
+  const { ownerOpenId, appId } = larkConfig(app);
+  const ownerIds = [opts.ownerId, ownerOpenId];
   const people = new Map<string, Who>();
   const whoOf = (c: ListenContext) => {
     let w = people.get(c.userId);
@@ -128,7 +130,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
       continue;
     }
     // Never react to our own posts (the bot's open_id in real time, its app id when captured).
-    if (m.senderId && (m.senderId === opts.botOpenId || m.senderId === app.config.lark.appId)) continue;
+    if (m.senderId && (m.senderId === opts.botOpenId || m.senderId === appId)) continue;
     const at = sentMs(m.time);
     const takers = ctxs.filter((c) => takes(c, m, whoOf(c), at) && memberMayTake(app, c, chatId));
     if (!takers.length) continue;

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../../../core/app.ts";
+import { larkConfig } from "../module/config.ts";
 import { one, run } from "../../../../core/db.ts";
 import { json } from "../../../../core/util.ts";
 import { larkCli } from "../lark-cli.ts";
@@ -42,7 +43,7 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
   scan.attemptedAt = Date.now();
   save();
   if (scan.phase === "done") return scan;
-  const dir = app.config.lark.capture.attachments ? mkdtempSync(join(tmpdir(), "omem-history-")) : undefined;
+  const dir = larkConfig(app).capture.attachments ? mkdtempSync(join(tmpdir(), "omem-history-")) : undefined;
   try {
     const thread = scan.phase === "threads" ? scan.threads[scan.index] : undefined;
     // CLI truncates ISO times to seconds. Expand both edges; filter locally to the exact window.
@@ -50,7 +51,8 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
     const v = await larkCli(["im", ...args, "--page-size", "50", "--no-reactions", ...(dir ? ["--download-resources"] : []), ...(scan.token ? ["--page-token", scan.token] : []), "--as", "user", "--format", "json"], dir ? 300_000 : 90_000, dir);
     if (!Array.isArray(v.data?.messages)) throw new Error("历史分页缺少 messages，保留当前页进度");
     const raw = flattenReplies(v.data.messages) as LarkMessage[];
-    const messages = raw.filter(m => !m.deleted && timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(app.config.lark.appId && m.sender?.id === app.config.lark.appId));
+    const { appId } = larkConfig(app);
+    const messages = raw.filter(m => !m.deleted && timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(appId && m.sender?.id === appId));
     if (thread) for (const m of messages) m.thread_id = thread;
     const groups = new Map<string, LarkMessage[]>();
     for (const m of messages) { const month = monthOf(timeMs(m.create_time)); groups.set(month, [...(groups.get(month) ?? []), m]); }
