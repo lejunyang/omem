@@ -5,6 +5,7 @@ import { emailHolder, linkIdentity, normalEmail, resolveIdentity, updateUser, us
 import { audit } from "../../../../kernel/identity/permissions.ts";
 import { larkCli } from "../lark-cli.ts";
 import { learnBotPerson, learnCliPeople, rememberPerson } from "./lark-people.ts";
+import { larkConfig } from "../module/config.ts";
 
 /** How long a sender no account matched is left alone, unless the accounts change first. */
 const MISS_TTL_MS = 24 * 3600_000;
@@ -41,7 +42,7 @@ export async function claimLarkSender(app: App, client: any, sender: { openId: s
   const viaMessage = person?.email ? null : await emailFromMessage(app, sender.openId, sender.message, { name, userId });
   const email = normalEmail(person?.email ?? viaMessage);
 
-  const appId = app.config.lark.appId ?? null;
+  const appId = larkConfig(app).appId ?? null;
   const open = all<{ id: string; name: string; email: string | null }>(
     app.db,
     `select id, name, email from users u where kind = 'person' and status = 'active' and disabled_at is null and id != 'owner'
