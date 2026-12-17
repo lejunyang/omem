@@ -20,5 +20,7 @@ export const workModule: ModuleManifest = {
   adopts: { schedules: ["work-state"] },
   roles: [{ name: "work-state", file: new URL("./roles/work-state.md", import.meta.url), group: "work", upkeep: true }],
   consumers: consumers.filter(c => c.id === "work-state"),
+  // 本模块没有接口。/api/work/ 下是工作页和线的页（lines 模块）和成员的例行推进（核心）：关掉时不整段拦这个前缀。
+  routes: { rules: {}, sharedPrefix: true, register() {} },
   ...data,
 };

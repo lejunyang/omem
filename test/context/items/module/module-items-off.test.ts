@@ -134,9 +134,9 @@ it("全开：清单接管的工具、运行种类、定时、接口规则、消�
     expect(ROUTE_RULES["POST /api/items/:id/writeback"]).toEqual({ g: "connector.use" });
     expect(itemsModule.consumers).toEqual(consumers.filter(c => c.id !== "items.lines"));
     for (const id of ownConsumers) expect(contextConsumers().filter(c => c.consumer.id === id).map(c => c.owner), id).toEqual(["items"]);
-    expect(contextConsumers().filter(c => c.consumer.id === "items.lines").map(c => c.owner)).toEqual(["items"]);
+    expect(contextConsumers().filter(c => c.consumer.id === "items.lines").map(c => c.owner)).toEqual(["lines"]);
     expect(contextDeclaration("items")?.owner).toBe("items");
-    expect(contextDeclaration("lines")?.owner).toBe("items");
+    expect(contextDeclaration("lines")?.owner).toBe("lines");
     expect(contextDeclaration("requirements")?.owner).toBe("requirements");
     expect(contextState().off).toEqual([]);
     for (const handler of ["today", "item-deadline-check", "item-provider-write"]) expect(disabledAskModule(handler), handler).toBeUndefined();
@@ -196,7 +196,7 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
     // The A0 snapshot: the items module's kinds are off, flows go with them (requires items), requirements stay.
     expect(contextState().off).toEqual([
       { id: "items", owner: "items", reason: "module" },
-      { id: "lines", owner: "items", reason: "module" },
+      { id: "lines", owner: "lines", reason: "module" },
       { id: "flows", owner: "flows", reason: "requires items" },
     ]);
     expect(contextActive("requirements")).toBe(true);

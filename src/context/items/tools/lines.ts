@@ -1,10 +1,13 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { lineStateSchema, proposeSchema } from "../work/line-schemas.ts";
 import { HttpError } from "../../../core/util.ts";
 import { CHANGE_TYPES } from "../changes/changes.ts";
 import { OWNER, nameForOthers, findUser } from "../../../core/users.ts";
 import { findItem } from "../store.ts";
+
+// The lines module's tools (src/context/items/lines/module.ts): in the registry only while it is on.
+const def = moduleDef("lines");
 
 export function registerWorkLineTools() {
   def({
@@ -75,3 +78,6 @@ export function registerWorkLineTools() {
     },
   });
 }
+
+// Registered when loaded (src/app/module-code.ts).
+registerWorkLineTools();
