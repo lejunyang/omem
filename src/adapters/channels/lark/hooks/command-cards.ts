@@ -5,6 +5,7 @@ import { HttpError, truncate } from "../../../../core/util.ts";
 import { cancelAsk, markAskSent } from "../../../../kernel/asks/asks.ts";
 import { settled } from "../../../../kernel/agent/command-gate/requests.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
+import { rawModuleSection } from "../../../../kernel/modules/config.ts";
 import { onModuleSync } from "../../../../kernel/modules/sync.ts";
 import { registerApprovalOwner } from "../../../../kernel/agent/commands/channel-points.ts";
 import type {} from "../../../../kernel/agent/credentials/channel-points.ts";
@@ -14,6 +15,7 @@ import { loginDestination, sendAiLoginCard, sendAiLoginStatus } from "../identit
 import { credentialChatOf, remindHolderInGroup } from "../identity/lark-credential-confirm.ts";
 import { applyCardMentions, resolveMention } from "../identity/lark-people.ts";
 import { buildCard, closeInteraction, larkOwnerOpenId, larkPrivateChat, recordInteraction, sendLark, updateLarkCard } from "../messages/lark-send.ts";
+import { larkConfig } from "../module/config.ts";
 // Only for the load order: lark-asks.ts loads the host first, so legacy-cards.ts has finished loading before the other hooks register in it.
 import "../cards/lark-asks.ts";
 import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
@@ -24,9 +26,13 @@ import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
  * Also the credential question's way into its source group and a member's AI login card (their kernel callers ask
  * through credentials/channel-points.ts and accounts/channel-points.ts; with the module off they have no channel).
  */
-// Not gated by the module switch, as larkOwnerOpenId was read before: with the module off the web still
+// Read the stored main-bot id with the module off: the web still
 // takes an approver named lark:<owner> for the owner and offers him the wider grants.
-registerApprovalOwner((app) => larkOwnerOpenId(app, "main"));
+registerApprovalOwner((app) => {
+  const section = rawModuleSection(app, "lark");
+  const id = section && typeof section === "object" && "ownerOpenId" in section ? section.ownerOpenId : undefined;
+  return typeof id === "string" ? id : undefined;
+});
 
 extend("lark", "commandApprovals", {
   approverIds(app, userId, name, bot) {
@@ -38,7 +44,7 @@ extend("lark", "commandApprovals", {
     return { lark: main ? openId : larkUser!, larkIds: [openId, ...(larkUser ? [larkUser] : [])] };
   },
   async send(app, askId, c, runId) {
-    if (!app.config.lark?.enabled || !c.lark) return;
+    if (!larkConfig(app).enabled || !c.lark) return;
     const sent = await sendLark({ userId: c.lark.id, userIdType: c.lark.idType, bot: "main" }, { card: buildCard(commandCard(app, c, runId) as never) });
     // The approver, and the owner, may press it.
     markAskSent(app, askId);
