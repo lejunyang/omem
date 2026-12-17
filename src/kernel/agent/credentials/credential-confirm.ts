@@ -1,4 +1,3 @@
-import { cardText } from "../../../adapters/channels/lark/messages/lark-send.ts";
 import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
@@ -15,6 +14,8 @@ import { answerOperationFact, operationFactText, type DescribedOperation } from 
 import type { CredentialMethod } from "./credential-registry.ts";
 
 const handler = "credential-confirm";
+/** The escaping card text had, kept for the question the web and the cards show. */
+const markupText = (s: string) => s.replace(/[&<>*_~`#:[\]()|]/g, (c) => `&#${c.codePointAt(0)};`);
 const timeout = 600_000;
 const options = ["这一次可以", "这次任务里都可以", "不行"].map(label => ({ label }));
 
@@ -67,7 +68,7 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
   const ask = createAsk(app, { runId: null, userId: OWNER, allowText: false, options: unknown ? ownerEffectOptions : ownerWriteOptions,
     question: [
       `${userName(app, requester)}要执行一条${kind}，他自己的${methodName}没有权限。批准后用你的${methodName}执行这一次（记进审计）。`,
-      `任务：${title}${threadLine(thread)}`, operation ? cardText(operationFactText(operation)) : "",
+      `任务：${title}${threadLine(thread)}`, operation ? markupText(operationFactText(operation)) : "",
       `命令：\n\n\`\`\`\n${line.replaceAll("\`\`\`", "ʼʼʼ")}\n\`\`\``,
     ].filter(Boolean).join("\n\n"),
     ui: { head: { title: `用你的${methodName}替${userName(app, requester)}执行一条${kind}？`, tag: { text: "10 分钟内有效", tone: "warning" } } },
@@ -135,9 +136,11 @@ export async function confirmCredential(app: App, runId: string, requester: stri
     if (granted) return await waitUntilCredentialReady(app, holder, kind, ready, combined) && eligible();
     const thread = conversation ? findThread(app, conversation) : null;
     const authorizationNote = authorization?.url ? `\n还需要登录${login!.name}${authorization.code ? `（验证码 ${authorization.code}）` : ""}。登录和同意都完成后才会执行。` : "";
-    const { credentialChatOf, remindHolderInGroup } = await import("../../../adapters/channels/lark/identity/lark-credential-confirm.ts");
-    // The source group is offered, never forced: the holder presses 进入群聊 to be added (joinCredentialChat).
-    const chat = credentialChatOf(thread);
+    // Loaded here as the channel's file was before: the question is still created after this await, as it always was.
+    const channel = (await import("./channel-points.ts")).credentialConfirmChannel();
+    // The source group is offered, never forced: the holder presses 进入群聊 to be added (the channel's card action).
+    // With the channel's module off there is no channel: no 进入群聊 and no reminder in the group.
+    const chat = !!channel?.offersChat(thread);
     const ui = { ...(authorization?.url ? { links: [{ text: "登录授权", url: authorization.url }] } : {}),
       ...(chat ? { actions: [{ text: "进入群聊", action: "credential:join" }] } : {}) };
     const ask = createAsk(app, { runId: null, userId: holder, allowText: false, options,
@@ -145,7 +148,7 @@ export async function confirmCredential(app: App, runId: string, requester: stri
       ...(Object.keys(ui).length ? { ui } : {}),
       context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey, ...(chat ? { chatThread: thread!.id } : {}) } });
     const answerPending = waitDecision(ask.id, Math.max(0, deadline - Date.now()), combined);
-    if (chat) void remindHolderInGroup(app, ask, thread!, runId).catch((error: Error) =>
+    if (chat) void channel!.remindInGroup(app, ask, thread!, runId).catch((error: Error) =>
       addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id }));
     if (thread) void import("../session/inbox.ts").then(({ deliverToThread }) =>
       deliverToThread(app, thread.id, `已请 ${nameForOthers(app, holder)} 确认，等对方答复。`)).catch(() => {});
