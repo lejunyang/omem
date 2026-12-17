@@ -1,3 +1,6 @@
+import { larkConfig, type LarkConfig } from "../module/config.ts";
+import { rawModuleSection } from "../../../../kernel/modules/config.ts";
+import { larkMainIds } from "../identity/open-id.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { identitiesOf } from "../../../../core/users.ts";
@@ -20,11 +23,16 @@ export type LarkChannelInstance = ChannelInstance & { react(ref: SentRef, emoji:
 /** One application's bot identity, with the main bot's existing card outlets when it starts. */
 export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<typeof larkAskParts> & { notice: ChannelInstance["notice"] }): LarkChannelInstance {
   const id = bot === "main" ? "lark" : `lark:${bot}`;
-  const extra = app.config.lark.bots.find(b => b.id === bot);
-  const appId = bot === "main" ? app.config.lark.appId : extra?.appId;
+  // An instance without an app still describes the channel; its deep links return null.
+  const raw = rawModuleSection(app, "lark");
+  const section = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  const extra = Array.isArray(section.bots) ? section.bots.find((b): b is Pick<LarkConfig["bots"][number], "id" | "appId" | "userId"> =>
+    b && typeof b === "object" && b.id === bot && typeof b.appId === "string"
+      && (b.userId === undefined || typeof b.userId === "string")) : undefined;
+  const appId = bot === "main" ? larkMainIds(app).appId : extra?.appId;
   const ownerUserId = extra?.userId ?? "owner";
   const externalId = (userId: string) => userId === ownerUserId ? larkOwnerOpenId(app, bot)
-    : identitiesOf(app, userId).find(i => i.channel === id && i.kind === "alias" && (!i.app_id || i.app_id === (extra?.appId ?? app.config.lark.appId)))?.external_id;
+    : identitiesOf(app, userId).find(i => i.channel === id && i.kind === "alias" && (!i.app_id || i.app_id === (extra?.appId ?? larkMainIds(app).appId)))?.external_id;
   // `asCaller` on the main instance names no bot: sendLark posts as the bot in the async context.
   const botFor = (meta: SendMeta) => meta.asCaller && bot === "main" ? undefined : bot;
   const target = (to: ChatAddress, meta: SendMeta = {}): Target => {
@@ -55,7 +63,7 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
     botLink: () => appId ? `https://applink.feishu.cn/client/bot/open?appId=${encodeURIComponent(appId)}` : null,
     workLink: (path) => {
       const base = app.config.webUrl?.trim().replace(/\/+$/, "");
-      if (!app.config.lark.webApp || !appId || !base) return null;
+      if (!appId || !base || !larkConfig(app).webApp) return null;
       return `https://applink.feishu.cn/client/web_app/open?appId=${encodeURIComponent(appId)}&mode=sidebar&lk_target_url=${encodeURIComponent(`${base}/lark/${path}`)}`;
     },
     notice: false,
