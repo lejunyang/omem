@@ -24,7 +24,7 @@ export function setSubscriptions(app: App, subs: Subscription[]) {
 /** Subscribe to one chat (into `spaceId`, or where it already goes) or stop. */
 export function setSubscribed(app: App, chat: { chatId: string; name: string }, on: boolean, spaceId?: string) {
   const rest = getSubscriptions(app).filter((s) => s.chatId !== chat.chatId);
-  return setSubscriptions(app, on ? [...rest, { chatId: chat.chatId, name: chat.name, spaceId: spaceId ?? chatSpace(app, chat.chatId) }] : rest);
+  return setSubscriptions(app, on ? [...rest, { chatId: chat.chatId, name: chat.name, spaceId: spaceId ?? chatSpace(app, "lark", chat.chatId) }] : rest);
 }
 /**
  * Where one chat's capture goes from now on: the chat's own binding (the same one `/space` sets,
@@ -120,7 +120,7 @@ export function capturedChats(app: App) {
   for (const s of subs.values())
     if (!seen.has(s.chatId)) rows.push({ chat_id: s.chatId, name: s.name, chat_mode: "", kind: "", muted: 0, involved: 0, last_time: 0, oldest_ms: null, backfill_to_ms: null });
   const owns = new Map(all<{ chat_id: string; settings: string }>(app.db, "select chat_id, settings from chat_settings where channel = 'lark-capture'").map((r) => [r.chat_id, json<{ policy?: CapturePolicy }>(r.settings, {}).policy]));
-  const spaces = ownerCaptureSpaces(app, rows.map((r) => r.chat_id));
+  const spaces = ownerCaptureSpaces(app, "lark", rows.map((r) => r.chat_id));
   const answering = botChatSettings(app);
   return rows.map((r) => {
     const kind = (r.kind || (r.chat_mode === "p2p" ? "p2p" : r.chat_mode === "topic" ? "topic" : "group")) as ChatKind;
@@ -249,9 +249,9 @@ export async function backfillTick(app: App, owner?: string) {
   const touched = new Map<string, Set<string>>();
   await Promise.all(batch.map(async (c) => {
     try {
-      const scan = await historyPage(app, { chatId: c.chat_id, name: c.name, target: c.backfill_to_ms, spaceId: chatSpace(app, c.chat_id), owner, ingest: !!c.backfill_ingest });
+      const scan = await historyPage(app, { chatId: c.chat_id, name: c.name, target: c.backfill_to_ms, spaceId: chatSpace(app, "lark", c.chat_id), owner, ingest: !!c.backfill_ingest });
       if (scan.phase === "done" && c.backfill_ingest) {
-        const space = chatSpace(app, c.chat_id);
+        const space = chatSpace(app, "lark", c.chat_id);
         touched.set(space, new Set([...(touched.get(space) ?? []), ...scan.touched]));
         run(app.db, "update lark_cursors set backfill_ingest=0 where chat_id=?", c.chat_id);
       }

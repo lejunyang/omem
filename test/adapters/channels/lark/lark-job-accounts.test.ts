@@ -248,10 +248,10 @@ it("采集成员自己的附件时，解析器和后续整理都沿用该成员"
 
 it("同一群先后采进成员个人空间和团队，附件只写回最初的那一份，重放也不跨空间挂引用", async () => {
   const { app, job, handle, original, material } = attachment(personal);
-  expect(captureSpace(app, chat, member)).toBe(personal);
+  expect(captureSpace(app, "lark", chat, member)).toBe(personal);
   expect(all(app.db, "select space_id from sources where kind='chat'")).toEqual([{ space_id: personal }]);
   const capture = () => persistChatMessages(app, {
-    chatId: chat, spaceId: captureSpace(app, chat, "owner"), name: "示例商城",
+    chatId: chat, spaceId: captureSpace(app, "lark", chat, "owner"), name: "示例商城",
     messages: [{ message_id: "om_note", chat_id: chat, msg_type: "file", content: '<file key="file_note" name="refund.md"/>', create_time: "1700000000000" }],
   });
   const team = capture().id!;
@@ -273,9 +273,9 @@ it("同一群先后采进成员个人空间和团队，附件只写回最初的�
 it("没有绑定的群只有成员的个人副本时，本人采集另存一份", () => {
   const { app, job } = attachment(personal);
   setChatSettings(app, "lark", chat, { spaceId: undefined });
-  expect(captureSpace(app, chat, "owner")).toBe("personal");
-  expect(ownerCaptureSpaces(app, [chat]).get(chat)).toBe("personal");
-  expect(captureSpace(app, chat, member)).toBe(personal);
+  expect(captureSpace(app, "lark", chat, "owner")).toBe("personal");
+  expect(ownerCaptureSpaces(app, "lark", [chat]).get(chat)).toBe("personal");
+  expect(captureSpace(app, "lark", chat, member)).toBe(personal);
   expect(persistChatMessages(app, {
     chatId: chat, spaceId: "personal", name: "示例商城",
     messages: [{ message_id: "om_more", chat_id: chat, msg_type: "text", content: "新消息", create_time: "1700000000000" }],

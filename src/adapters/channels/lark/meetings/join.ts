@@ -303,7 +303,7 @@ export async function startPlan(app: App, id: string, plan: MeetingPlan, opts: {
   }
   const anyIn = joined.some((j) => j.ok);
   const listen = plan.record || !!plan.spec || (plan.answer && anyIn) || (plan.leaveWithOwner && anyIn);
-  const space = plan.space ?? (plan.spec && plan.spec !== "assistant" ? findAgentSpec(app, plan.spec)?.space : undefined) ?? plan.ruleSpace ?? hostCaptureSpace(app);
+  const space = plan.space ?? (plan.spec && plan.spec !== "assistant" ? findAgentSpec(app, plan.spec)?.space : undefined) ?? plan.ruleSpace ?? hostCaptureSpace(app, "lark");
   update(app, id, { status: listen ? "listening" : "joined", bots: JSON.stringify(joined), space_id: findSpace(app, space) ? space : "personal", error: null, ended_at: null, reader: null, page_token: null });
   const failed = joined.filter((j) => !j.ok);
   log(`会议「${row.topic}」（${id}）：${joined.map((j) => `${j.name} ${j.ok ? "已入会" : `入会失败：${j.error}`}`).join("；") || "不拉机器人"}；${listen ? "开始跟进" : "不跟进"}`);

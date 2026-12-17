@@ -22,7 +22,7 @@ type ApiMessage = {
 
 /** The space the chat's record lives in: where it already is, else where its messages go. */
 export function chatRecordSpace(app: App, chatId: string) {
-  return one<{ space_id: string }>(app.db, "select space_id from sources where uri = ? and deleted_at is null order by captured_at limit 1", `lark:${chatId}`)?.space_id ?? chatSpace(app, chatId);
+  return one<{ space_id: string }>(app.db, "select space_id from sources where uri = ? and deleted_at is null order by captured_at limit 1", `lark:${chatId}`)?.space_id ?? chatSpace(app, "lark", chatId);
 }
 
 function toMessage(app: App, chatId: string, m: ApiMessage): LarkMessage | null {
