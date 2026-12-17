@@ -55,6 +55,60 @@ function setup() {
   return { app, handle, stored, guest, model };
 }
 
+it("飞书按发送者搜索漏消息时，翻完单聊各页，只处理本人发给别人的指令一次", async () => {
+  const { app } = setup();
+  app.config.lark.commands.enabled = true;
+  run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_bot')");
+  const message = (id: string, sender: string, chatId = chat) => ({
+    message_id: id, chat_id: chatId, msg_type: "text", content: "/ai拉群 排查登录问题",
+    sender: { id: sender }, create_time: String(Date.now()),
+  });
+  const pages = [
+    [message("om_other", "ou_other")],
+    [message("om_unknown", "")],
+    [message("om_bot", "ou_local", "oc_bot")],
+    [message("om_group", "ou_local")],
+  ];
+  setLarkCliForTests(async args => {
+    if (args[0] === "auth") return { identities: { user: { openId: "ou_local" } } };
+    expect(args[args.indexOf("--chat-type") + 1]).toBe("p2p");
+    if (args.includes("--sender")) return { data: { messages: [], has_more: false } };
+    const page = args.includes("--page-token") ? Number(args[args.indexOf("--page-token") + 1]) : 0;
+    return { data: { messages: pages[page], has_more: page + 1 < pages.length, page_token: String(page + 1) } };
+  });
+  expect(await pollOwnerCommands(app)).toBe(1);
+  expect(await pollOwnerCommands(app)).toBe(0);
+  const jobs = all<{ id: string }>(app.db, "select id from runs where kind='lark-command'");
+  expect(jobs).toHaveLength(1);
+  expect(getRun(app, jobs[0]!.id).input).toMatchObject({ kind: "group", messageId: "om_group", ownerOpenId: "ou_local" });
+});
+
+it("私聊指令延迟五分钟才搜到时仍能处理，升级不扩大旧窗口，最多回看十五分钟", async () => {
+  const { app } = setup();
+  app.config.lark.commands.enabled = true;
+  const minute = 60_000;
+  const at = Math.floor(Date.now() / minute) * minute;
+  run(app.db, "insert into kv(key,value) values('lark_cmd_since_ms',?)", String(at - minute));
+  const now = vi.spyOn(Date, "now").mockReturnValue(at);
+  const starts: number[] = [];
+  setLarkCliForTests(async args => {
+    if (args[0] === "auth") return { identities: { user: { openId: "ou_local" } } };
+    const start = Date.parse(args[args.indexOf("--start") + 1]!);
+    starts.push(start);
+    const visible = Date.now() >= at + 5 * minute && start <= at;
+    return { data: { has_more: false, messages: visible ? [{
+      message_id: "om_late", chat_id: chat, msg_type: "text", content: "/ai拉群",
+      sender: { id: "ou_local" }, create_time: String(at),
+    }] : [] } };
+  });
+  for (const minutes of [0, 4, 5, 6, 16]) {
+    now.mockReturnValue(at + minutes * minute);
+    expect(await pollOwnerCommands(app)).toBe(minutes === 5 ? 1 : 0);
+  }
+  expect(starts[0]).toBe(at - 3 * minute);
+  expect(starts.at(-1)).toBe(at + minute);
+});
+
 it("私聊指令记录本人和发指令的登录，切换飞书账号后不读原来的私聊", async () => {
   const { app, model, stored, handle } = setup();
   app.config.lark.commands.enabled = true;

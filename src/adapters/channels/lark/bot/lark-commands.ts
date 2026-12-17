@@ -64,10 +64,14 @@ export async function pollOwnerCommands(app: App) {
     const owner = await ownerOpenId();
     if (!owner) return 0;
     const end = Date.now();
-    // Search lags a little behind: look back over the last window again; claims keep it once.
-    const since = Math.max(Number(kvGet(app, "lark_cmd_since_ms") ?? end - 120_000) - 120_000, end - 15 * 60_000);
-    const found = await fetchMessages(["+messages-search", "--sender", owner, "--chat-type", "p2p"], since, end, { pages: 3 });
-    kvSet(app, "lark_cmd_since_ms", String(end));
+    // Search can lag several polls. Keep the start of the window, never moving it backwards on
+    // first enable or upgrade (the old cursor held the last poll's end, with two minutes of overlap).
+    const start = kvGet(app, "lark_cmd_window_start_ms") ??
+      Number(kvGet(app, "lark_cmd_since_ms") ?? end - 120_000) - 120_000;
+    const since = Math.max(Number(start), end - 15 * 60_000);
+    // --sender can hide the owner's own messages. Read all pages in this window and check sender.id below.
+    const found = await fetchMessages(["+messages-search", "--chat-type", "p2p"], since, end, { complete: true });
+    kvSet(app, "lark_cmd_window_start_ms", String(since));
     const own = ownBotChat(app);
     let n = 0;
     for (const m of found.sort((a, b) => timeMs(a.create_time) - timeMs(b.create_time))) {
