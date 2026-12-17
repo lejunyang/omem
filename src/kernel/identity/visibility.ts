@@ -3,10 +3,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
 import { findSpace } from "../../core/spaces.ts";
-import { readLarkSecrets } from "../../adapters/channels/lark/lark-setup.ts";
-import { accessToken } from "./connections/connections.ts";
 import { can, hasAllSpaces, isOwner, spacePredicate, spacesWith } from "./permissions.ts";
-import { authFetch } from "./connections/providers.ts";
+import { docAccessOf } from "./visibility/doc-access.ts";
 
 /**
  * Who may see a source beyond its space (docs/v2/kernel/multi-user.md, “材料级可见性”):
@@ -27,9 +25,6 @@ const DAY_MS = 86400_000;
 
 type Row = { id: string; space_id: string; kind: string; visibility: string; meta: string; uri: string };
 const rowOf = (app: App, id: string) => one<Row>(app.db, "select id, space_id, kind, visibility, meta, uri from sources where id = ?", id);
-
-/** The open platform's address for this tenant's brand (Feishu or Lark). */
-export const feishuBase = (app: App) => (readLarkSecrets(app.home)[app.config.lark.appId ?? ""]?.brand === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn");
 
 /** What Feishu's permission calls want as `type` for a document: the wiki node's object type, else read off its link. */
 export function docObjType(app: App, token: string, uri: string) {
@@ -189,12 +184,10 @@ async function askFeishu(app: App, userId: string, r: Row) {
   if (Date.now() - (failedAt.get(key) ?? 0) < RETRY_MS) return false;
   let allowed: boolean | null = null;
   try {
-    const token = await accessToken(app, userId, "lark");
-    if (token) {
-      const res = await authFetch(`${feishuBase(app)}/open-apis/drive/v1/permissions/${encodeURIComponent(docToken(r)!)}/members/auth?type=${docObjType(app, docToken(r)!, r.uri)}&action=view`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
-      const v = (await res.json()) as { code?: number; data?: { auth_result?: boolean } };
-      if (v.code === 0) allowed = !!v.data?.auth_result;
-    }
+    // Asked with the person's own connection (visibility/doc-access.ts). The Feishu module off: nobody is
+    // asked, the same as no answer. Only a real true / false is an answer.
+    const answer = await docAccessOf("lark")?.canView(app, userId, docToken(r)!, docObjType(app, docToken(r)!, r.uri));
+    if (typeof answer === "boolean") allowed = answer;
   } catch {
     allowed = null;
   }

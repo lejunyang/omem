@@ -45,3 +45,8 @@ extend("lark", "citationReaders", {
     });
   },
 });
+
+import type {} from "../../../../kernel/identity/visibility/doc-access.ts";
+import { larkCanView } from "../docs/doc-access.ts";
+
+extend("lark", "docAccess", { channel: "lark", canView: larkCanView });
