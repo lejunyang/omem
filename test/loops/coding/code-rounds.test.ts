@@ -473,6 +473,59 @@ describe("a delegation driven by tasks", () => {
     }
   });
 
+  it("switches the AI also when the owner's go-on fixes review findings of task-driven work", async () => {
+    const app = testApp();
+    try {
+      for (const id of ["first", "other", "checker"]) app.config.agents.profiles.push({ id, name: id, transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
+      const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["personal"], taskMode: true, round: 1, execution: { profile: "first", source: "user", reason: "本人指定" } }, parentId: ask.id, userId: OWNER });
+      codeChainFor(app, r);
+      run(app.db, "update runs set status = 'done' where id = ?", r.id);
+      setRunOutput(app, r.id, { coderSummary: "做完了 T1" });
+      recordReview(app, { codeRunId: r.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "", findings: [
+        { severity: "major", title: "运费没有按比例退", detail: "", suggestion: "按比例退", evidence: [], confidence: "high" },
+      ] });
+      const [f] = roundFindings(app, r.id, 1);
+      const assistant: ToolContext = { app, runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: OWNER } as ToolContext;
+      // The go-on names the finding to fix and the AI to change to: the round it starts, and those after it, take that AI.
+      await callTool(assistant, "continue_code_run", { run_id: r.id, fix: [f.id], task: "原来的模型不可用了，换一个接着改", execution: { profile: "other", source: "user", reason: "原来的不可用" }, review_execution: { profile: "checker", source: "user", reason: "换个评审" } });
+      expect(workState(app, r.id)).toMatchObject({ execution: { profile: "other" }, reviewExecution: { profile: "checker" } });
+      const next = lastRound(app, r.id);
+      expect(next.id).not.toBe(r.id);
+      expect(next.input.execution).toMatchObject({ profile: "other" });
+      expect(next.input.reviewExecution).toMatchObject({ profile: "checker" });
+    } finally {
+      app.db.close();
+    }
+  });
+
+  it("keeps the AI named with words for the round going on, or named alone, for the rounds after it", async () => {
+    const app = testApp();
+    try {
+      app.config.agents.profiles.push({ id: "other", name: "other", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000 });
+      const t = createThread(app, { channel: "web", spaceId: "personal", userId: OWNER });
+      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "交办", input: { conversationId: t.id } });
+      const r = createRun(app, { kind: "code", spaceId: "personal", title: "退款", input: { task: "退款", repos: ["personal"], taskMode: true }, parentId: ask.id, userId: OWNER });
+      codeChainFor(app, r);
+      run(app.db, "update runs set status = 'running' where id = ?", r.id);
+      const assistant: ToolContext = { app, runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: OWNER } as ToolContext;
+      const execution = { profile: "other", source: "user", reason: "本人说下一轮换一个" };
+      // Words for the round coding now: they go to it, the AI to the rounds after it.
+      const said = await callTool(assistant, "continue_code_run", { run_id: r.id, task: "注意运费也要退", when: "now", execution });
+      expect(said.text).toContain("编码改用 other");
+      expect(workState(app, r.id).execution).toMatchObject({ profile: "other" });
+      // Only another review AI, nothing else: kept too, no round started.
+      const alone = await callTool(assistant, "continue_code_run", { run_id: r.id, review_execution: { profile: "other", source: "user", reason: "评审换一个" } });
+      expect(alone.isError).toBe(false);
+      expect(alone.text).toContain("评审改用 other");
+      expect(workState(app, r.id).reviewExecution).toMatchObject({ profile: "other" });
+      expect(lastRound(app, r.id).id).toBe(r.id);
+    } finally {
+      app.db.close();
+    }
+  });
+
   it("finds the item of earlier work on a branch for a new delegation there", async () => {
     const app = testApp();
     try {
