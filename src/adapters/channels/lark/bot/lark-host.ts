@@ -1,9 +1,10 @@
+import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 
 /** Default origin for links generated during knowledge-base capture. */
 export function knowledgeOrigin(app: App) {
-  const set = app.config.lark.knowledge?.origin;
+  const set = larkConfig(app).knowledge?.origin;
   if (set) return set.replace(/\/+$/, "");
   const row = one<{ origin: string }>(
     app.db,

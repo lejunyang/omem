@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
 import { one, run } from "../../../../core/db.ts";
@@ -43,7 +44,7 @@ const claim = (app: App, messageId: string) => run(app.db, "insert or ignore int
 
 /** Which command a message is, if any: `/ai拉群 x` → group "x", `/ai x` or `/ai帮我…` → ai. */
 export function parseCommand(app: App, text: string): { kind: Command["kind"]; rest: string } | null {
-  const c = app.config.lark.commands;
+  const c = larkConfig(app).commands;
   const t = text.trim();
   const after = (cmd: string) => (t.toLowerCase().startsWith(cmd.toLowerCase()) ? t.slice(cmd.length) : null);
   const g = after(c.group);
@@ -57,7 +58,7 @@ export function parseCommand(app: App, text: string): { kind: Command["kind"]; r
 let polling = false;
 /** One look for new commands: the owner's one-to-one messages since the last look. */
 export async function pollOwnerCommands(app: App) {
-  if (!app.config.lark.commands.enabled || polling) return 0;
+  if (!larkConfig(app).commands.enabled || polling) return 0;
   polling = true;
   try {
     const { userId } = hostAccount(app);
@@ -99,7 +100,7 @@ export async function pollOwnerCommands(app: App) {
 async function recentChat(app: App, c: Command, owner: string) {
   const msgs = (await fetchMessages(["+chat-messages-list", "--chat-id", c.chatId, "--order", "desc"], c.at - 7 * 86400_000, c.at + 1000, { pages: 2 }))
     .filter((m) => m.message_id !== c.messageId && m.msg_type !== "system")
-    .slice(0, app.config.lark.commands.context)
+    .slice(0, larkConfig(app).commands.context)
     .reverse();
   const other = msgs.find((m) => m.sender?.id && m.sender.id !== owner && !isApp(m))?.sender;
   const fmt = (m: LarkMessage) => {
@@ -127,8 +128,9 @@ async function aiReply(ctx: RunContext, c: Command, transcript: string, other: {
   const app = ctx.app;
   const { userId, runSpace } = requireHostRun(app, ctx.run.id);
   const name = other?.name ?? c.chatName;
-  const cfg = app.config.lark.commands;
-  const sessionKey = `lark_cmd_session:${c.ownerOpenId ?? userId}:${runSpace ?? app.config.lark.defaultSpace}:${c.chatId}`;
+  const lark = larkConfig(app);
+  const cfg = lark.commands;
+  const sessionKey = `lark_cmd_session:${c.ownerOpenId ?? userId}:${runSpace ?? lark.defaultSpace}:${c.chatId}`;
   const task = [
     `# 本人在和 ${name} 的私聊里召唤你（${cfg.ai}）`,
     "",
@@ -147,7 +149,7 @@ async function aiReply(ctx: RunContext, c: Command, transcript: string, other: {
   const r = await runRole(app, {
     role: "assistant",
     userId,
-    spaceId: runSpace ?? app.config.lark.defaultSpace,
+    spaceId: runSpace ?? lark.defaultSpace,
     task,
     runId: ctx.run.id,
     signal: ctx.signal,
@@ -189,8 +191,9 @@ async function doubaoAnswer(ctx: RunContext, c: Command, body: string, other: { 
 /** `/ai拉群`: a group of the owner, the other person and the bot; the bot carries on there. */
 async function groupUp(ctx: RunContext, c: Command, transcript: string, other: { id: string; name: string } | null) {
   const app = ctx.app;
-  const appId = app.config.lark.appId;
-  if (!appId || !app.config.lark.enabled) throw new Error("没有配置飞书机器人（lark.appId），没法拉它进群");
+  const cfg = larkConfig(app);
+  const appId = cfg.appId;
+  if (!appId || !cfg.enabled) throw new Error("没有配置飞书机器人（lark.appId），没法拉它进群");
   if (!other) throw new Error("最近的私聊里找不到对方（对方还没说过话），没法拉群");
   const name = truncate(c.text || `和${other.name}：${transcript.split("\n").at(-1)?.replace(/^\[[^\]]*\]\s*[^：]*：/, "") ?? "私聊转群"}`, 60);
   const { userId, runSpace } = await commandAccount(ctx, c);

@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { createSpace, findSpace, spaceFamily } from "../../../../core/spaces.ts";
@@ -77,7 +78,7 @@ export function setOwnerInChatForTests(chatId: string, owner: boolean, ownerOpen
 }
 
 export function guestsAllowed(app: App, chatType: "p2p" | "group") {
-  const g = app.config.lark.guests;
+  const g = larkConfig(app).guests;
   return g.enabled && (chatType === "group" || g.p2p);
 }
 
@@ -95,7 +96,7 @@ export function guestSpaces(app: App, groupSpace?: string): string[] {
   const g = groupSpace ? findSpace(app, groupSpace) : null;
   const add = (id: string) => { for (const s of spaceFamily(app, id)) if (!out.includes(s)) out.push(s); };
   if (g && g.kind !== "personal") add(g.id);
-  for (const id of app.config.lark.guests.spaces) if (findSpace(app, id)) add(id);
+  for (const id of larkConfig(app).guests.spaces) if (findSpace(app, id)) add(id);
   return out;
 }
 
@@ -112,21 +113,21 @@ export function emptyGuestSpace(app: App) {
 /** Questions from this sender in the last hour (refused and ignored ones count too). */
 export function recentAsks(app: App, senderId: string) {
   const since = new Date(Date.now() - 3600_000).toISOString();
-  const max = app.config.lark.guests.perHour;
+  const max = larkConfig(app).guests.perHour;
   return all(app.db, "select id from runs where kind='guest' and created_at>? and json_extract(input,'$.senderId')=? limit ?", since, senderId, max).length
     + all(app.db, "select message_id from situation_guest_asks where sender_id=? and at>? limit ?", senderId, since, max).length;
 }
 
 export function takeSituationGuestAsk(app: App, senderId: string, messageId: string) {
   if (one(app.db, "select 1 from situation_guest_asks where message_id=?", messageId)) return true;
-  if (recentAsks(app, senderId) >= app.config.lark.guests.perHour) return false;
+  if (recentAsks(app, senderId) >= larkConfig(app).guests.perHour) return false;
   run(app.db, "insert into situation_guest_asks(message_id,sender_id,at) values(?,?,?)", messageId, senderId, new Date().toISOString());
   return true;
 }
 
 /** Start the guest run; null when the sender is over the hourly limit. */
 export function askAsGuest(app: App, q: GuestAsk) {
-  if (recentAsks(app, q.senderId) >= app.config.lark.guests.perHour) return null;
+  if (recentAsks(app, q.senderId) >= larkConfig(app).guests.perHour) return null;
   // The bot runs the turn under the installation account. The external sender gets only guest grants.
   const { userId } = hostAccount(app);
   const spaces = guestSpaces(app, q.groupSpace);
@@ -136,7 +137,7 @@ export function askAsGuest(app: App, q: GuestAsk) {
     userId,
     spaceId: spaces[0] ?? emptyGuestSpace(app),
     title: truncate(`${q.fromApp ? "机器人" : "访客"} ${q.senderName}：${q.text.replace(/\s+/g, " ")}`, 80),
-    input: { ...q, spaces, binding, fullAccess: app.config.lark.guests.fullAccess },
+    input: { ...q, spaces, binding, fullAccess: larkConfig(app).guests.fullAccess },
   });
 }
 
@@ -189,7 +190,7 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
     "",
     q.note ?? "你最后写的文字会由机器人原样发给提问的人。",
   ].join("\n");
-  const fullAccess = q.fullAccess !== false && app.config.lark.guests.fullAccess;
+  const fullAccess = q.fullAccess !== false && larkConfig(app).guests.fullAccess;
   const r = await runRole(ctx.app, { role: "guest", userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal, lark: { chats: [] }, onEvent: (e) => ctx.event(e.type, e) });
   if (!valid()) return expired;
   return { verdict, reason, answer: replyOf(r).trim() };

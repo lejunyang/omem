@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import { recordIncident } from "../../../../kernel/base/diagnostics/incidents.ts";
 import { parseAiCommand } from "../../../../kernel/agent/backends/ai-command.ts";
 import { commandNames, expandShortcut, parseCommand } from "../../../../loops/chat/commands.ts";
@@ -60,7 +61,7 @@ export { larkNotificationOutlet } from "./notifications.ts";
  * reactions and lookups go through its own app.
  */
 export async function startLarkBot(app: App, ref: BotRef = "main") {
-  const cfg = app.config.lark;
+  const cfg = larkConfig(app);
   const extra = ref === "main" ? null : (cfg.bots.find((b) => b.id === ref && b.enabled) ?? null);
   if (ref !== "main" && !extra) throw new Error(`没有启用的飞书机器人 ${ref}`);
   const appId = extra ? extra.appId : cfg.appId;
@@ -110,7 +111,7 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
 
 /** Everything a bot does with what it receives, given its client (tests pass a fake one). */
 export async function setupLarkBot(app: App, ref: BotRef, client: any) {
-  const cfg = app.config.lark;
+  const cfg = larkConfig(app);
   const extra = ref === "main" ? null : (cfg.bots.find((b) => b.id === ref) ?? null);
   // Per bot: its conversations, its kv entries, its record of Feishu's redeliveries, the owner's id in its app.
   const channel = botChannel(ref);
@@ -321,13 +322,13 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   /** Returns true when the assistant itself should answer (a group the owner is in, `ownerPresent` gated or free). */
   const answerGuest = async (m: Inbound, ruled: Promise<void> | null): Promise<boolean> => {
     if (m.fromApp) {
-      if (m.chatType !== "group" || !app.config.lark.guests.enabled) return false;
+      if (m.chatType !== "group" || !larkConfig(app).guests.enabled) return false;
       await ruled;
       if (claimedByRule(app, `lark:${m.messageId}`)) return false;
     } else if (!guestsAllowed(app, m.chatType)) return false;
     const text = spoken(m);
     if (!text) return false;
-    const mode = app.config.lark.guests.ownerPresent;
+    const mode = larkConfig(app).guests.ownerPresent;
     const withOwner = !m.fromApp && m.chatType === "group" && mode !== "guest" && (await ownerInChat(app, m.chatId));
     if (withOwner && mode === "free") return true;
     const r = askAsGuest(app, {
