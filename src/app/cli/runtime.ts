@@ -26,10 +26,14 @@ export function cliRuntime(program: Command) {
     };
   }
 
-  /** Is an omem service already running on this library? Then let it run the job. */
+  /**
+   * Is an omem service already running on this library? Then let it run the job. Its first answer after a start
+   * loads the settings page code (most of a second on a slow disk): a closed port fails at once, so only a slow
+   * service waits the longer limit, rather than being taken for none and the job run here on the same library.
+   */
   async function runningServer(app: App) {
     try {
-      const res = await fetch(`http://127.0.0.1:${app.config.port}/api/settings`, { signal: AbortSignal.timeout(800), headers: app.config.token ? { authorization: `Bearer ${app.config.token}` } : {} });
+      const res = await fetch(`http://127.0.0.1:${app.config.port}/api/settings`, { signal: AbortSignal.timeout(3000), headers: app.config.token ? { authorization: `Bearer ${app.config.token}` } : {} });
       if (!res.ok) return null;
       const body = (await res.json()) as { home?: string };
       return body.home && resolve(body.home) === resolve(app.home) ? `http://127.0.0.1:${app.config.port}` : null;
