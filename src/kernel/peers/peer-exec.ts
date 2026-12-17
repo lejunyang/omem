@@ -217,14 +217,14 @@ export const peerCommands: Record<string, Command> = {
   "doubao-status": {
     description: "豆包 OpenAPI：各飞书应用的豆包权限与本机授权状态",
     schema: z.object({}),
-    run: async (app) => (await import("../../adapters/backends/doubao/doubao.ts")).doubaoStatus(app.home, app.config),
+    run: async (app) => (await import("../../adapters/backends/doubao/doubao.ts")).doubaoStatus(app),
   },
   "doubao-login": {
     description: "豆包 OpenAPI：以本人身份发起授权（返回设备码链接，在飞书里打开确认；授权在后台完成后通知）",
     schema: z.object({ app: z.string().regex(/^cli_[A-Za-z0-9]+$/).optional() }),
     run: async (app, a) => {
       const { authorizeDoubao, doubaoApps } = await import("../../adapters/backends/doubao/doubao.ts");
-      const apps = await doubaoApps(app.home, app.config);
+      const apps = await doubaoApps(app);
       const target = a.app ? apps.find((x) => x.appId === a.app) : apps[0];
       if (!target) throw new HttpError(400, "omem 没有这个飞书应用的 App Secret");
       return await new Promise((resolve) => {

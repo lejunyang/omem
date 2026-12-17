@@ -5,6 +5,7 @@ import { activeUser, findUser, OWNER } from "../../../core/users.ts";
 import { findConnection } from "../../../kernel/identity/vault.ts";
 import { accessToken, usableFeatures } from "../../../kernel/identity/connections/connections.ts";
 import { doubaoAccessToken, doubaoApps, readDoubaoTokens, type DoubaoCredential } from "./doubao.ts";
+import { doubaoAppSource } from "./app-points.ts";
 
 /** Selection is synchronous; refreshing is deferred until the selected backend starts. */
 export function doubaoTokenSource(app: App, userId: string, profile: Pick<AgentProfile, "env">) {
@@ -20,9 +21,9 @@ export function doubaoTokenSource(app: App, userId: string, profile: Pick<AgentP
 }
 
 function connectionSource(app: App, userId: string, wanted?: string) {
-  // Every run's fallbacks ask this of the built-in Doubao profile: without a Feishu app there is no
-  // connection to look at, and the vault is left unopened.
-  const appId = app.config.lark.appId;
+  // Every run's fallbacks ask this of the built-in Doubao profile: without a Feishu app (or with the Feishu
+  // module off, app-points.ts) there is no connection to look at, and the vault is left unopened.
+  const appId = doubaoAppSource()?.connectionApp(app);
   if (!appId || wanted && wanted !== appId) return null;
   const c = findConnection(app, userId, "lark");
   if (!c || c.status !== "active" || !usableFeatures(app, c).includes("doubao")) return null;
@@ -41,7 +42,7 @@ export async function doubaoRunCredential(app: App, userId: string, profile: Pic
     const { appId } = source;
     const saved = readDoubaoTokens(app.home)[appId];
     const fresh = Date.parse(saved.expiresAt) - Date.now() > 5 * 60_000;
-    const da = fresh ? undefined : (await doubaoApps(app.home, app.config)).find(a => a.appId === appId);
+    const da = fresh ? undefined : (await doubaoApps(app)).find(a => a.appId === appId);
     const token = fresh ? saved.accessToken : da ? await doubaoAccessToken(app.home, da, signal) : null;
     if (token) return { token, appId, userId, scope: source.scope };
     // A separate grant may be revoked before its advertised refresh deadline.
