@@ -1,7 +1,7 @@
 import { emitTelemetry } from "../../modules/plugins/telemetry/telemetry.ts";
 import { telemetryMessageScope } from "../../modules/plugins/telemetry/telemetry-context.ts";
 import { captureSpace } from "../../identity/capture-space.ts";
-import { canReadConversation, personalSpaceId } from "../../../core/users.ts";
+import { canReadConversation } from "../../../core/users.ts";
 import { plainAgentMarkup } from "../../base/agent-markup.ts";
 import { noteReply } from "../../../loops/chat/reply-outcomes.ts";
 import type { App } from "../../../core/app.ts";
@@ -287,8 +287,7 @@ export function resolveThread(app: App, addr: ThreadAddress): { thread: Thread; 
   const row = one<Row>(app.db, `select * from conversations where channel = ? and external_id = ? and status = 'active'${chatOnly} order by updated_at desc limit 1`, addr.channel, key);
   const settings: ThreadSettings = { ...(cs.spec ? { spec: cs.spec } : {}), ...(cs.lark ? { lark: cs.lark } : {}) };
   if (!row) {
-    const lark = addr.channel === "lark" || addr.channel === "lark-watch" || addr.channel.startsWith("lark:");
-    const spaceId = cs.spaceId ?? addr.spaceId ?? (lark ? captureSpace(app, addr.chatId, addr.userId) : personalSpaceId(addr.userId));
+    const spaceId = cs.spaceId ?? addr.spaceId ?? captureSpace(app, addr.channel, addr.chatId, addr.userId);
     // A pinned "/resume" may have re-attached an archived thread to this key; otherwise start fresh.
     const prev = one<Row>(app.db, `select * from conversations where channel = ? and external_id = ?${chatOnly} order by updated_at desc limit 1`, addr.channel, key);
     return { thread: createThread(app, { spaceId, channel: addr.channel, key, title: addr.title, parentId: prev?.id ?? null, settings, userId: addr.userId }), started: "new" };

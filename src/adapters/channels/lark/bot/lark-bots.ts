@@ -248,7 +248,7 @@ export function contextLines(lines: string[], topicId: string | null | undefined
 
 /** Recent lines of the chat (whoever captured it), with the topic's own when there is one. */
 export function chatContext(app: App, chatId: string, topicId?: string, channel = "lark") {
-  const s = findSourceByUri(app, chatSpace(app, chatId), `lark:${chatId}`);
+  const s = findSourceByUri(app, chatSpace(app, "lark", chatId), `lark:${chatId}`);
   if (!s) return "";
   const lines = sourceText(app, s.id).split("\n").filter(Boolean);
   return contextLines(lines, topicId, topicKeepsToItself(app, chatId, topicId, channel)).join("\n");

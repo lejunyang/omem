@@ -475,7 +475,7 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
         : "",
   ].filter((x) => x !== "").join("\n");
   // In place, the turn belongs to that group's space, as when it is captured; otherwise to the person's usual one.
-  const spaceId = h.here ? (await import("../../../../kernel/identity/capture-space.ts")).captureSpace(app, h.chatId, userId) : userId === OWNER ? app.config.lark.defaultSpace || undefined : undefined;
+  const spaceId = h.here ? (await import("../../../../kernel/identity/capture-space.ts")).captureSpace(app, "lark", h.chatId, userId) : userId === OWNER ? app.config.lark.defaultSpace || undefined : undefined;
   const r = await receive(app, {
     channel: botChannel("main"),
     chatId: h.chatId,

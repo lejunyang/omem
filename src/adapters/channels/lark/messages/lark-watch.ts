@@ -118,7 +118,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
     if (!w) people.set(c.userId, (w = { person: personOf(app, c.userId, ownerIds), botOpenId: opts.botOpenId }));
     return w;
   };
-  const origins = messageSourceSpaces(app, messages.map(m => ({ id: m.id, chatId })));
+  const origins = messageSourceSpaces(app, "lark", messages.map(m => ({ id: m.id, chatId })));
   let n = 0;
   for (const [index, m] of messages.entries()) {
     // Each message once, whichever path saw it first. Asked of the bot itself: the 关注 step aside, and say so.

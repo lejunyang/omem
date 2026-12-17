@@ -176,7 +176,7 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
 
     const finalPolicy = kind === chat.kind ? policy : capturePolicyFor(app, { ...chat, kind });
     const ingest = wantsIngest(finalPolicy, involved);
-    const spaceId = chatSpace(app, chat.chatId);
+    const spaceId = chatSpace(app, "lark", chat.chatId);
     const ids = touched.get(spaceId) ?? new Set<string>();
     const resources = dir ? await keepResources(app, spaceId, chat.chatId, messages, dir, ingest) : new Map<string, Record<string, ResourceRef>>();
     await quotedMessages(app, chat.chatId, messages, owner);
@@ -304,7 +304,7 @@ async function captureMentions(app: App, endMs: number, touched: Map<string, Set
   );
   for (const m of found) {
     if (chatSettings(app, "lark-capture", m.chat_id!).policy === "skip") continue;
-    const r = persistChatMessages(app, { chatId: m.chat_id!, spaceId: chatSpace(app, m.chat_id!), name: m.chat_name ?? m.chat_id!, messages: [m], owner });
+    const r = persistChatMessages(app, { chatId: m.chat_id!, spaceId: chatSpace(app, "lark", m.chat_id!), name: m.chat_name ?? m.chat_id!, messages: [m], owner });
     if (r.id) touched.set(r.spaceId, (touched.get(r.spaceId) ?? new Set()).add(r.id));
     // Found ahead of the read of the chat itself, which is what hands messages to the rules.
     queueMention(app, { id: m.chat_id!, name: m.chat_name ?? m.chat_id!, kind: "group" }, [m], owner, { ahead: true });
