@@ -98,7 +98,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/tools": "public",
   "POST /api/tools/:name": "public",
   // Checks a run's token and that the request comes from this machine itself (agents/command-gate.ts).
-  "GET /api/go-modules/:ticket/*": "public",
+  "GET /api/downloads/:source/:ticket/*": "public",
   "POST /api/command-gate": "public",
   "POST /api/command-gate/stream/:permit": "public",
   "POST /api/command-gate/tape": "public",

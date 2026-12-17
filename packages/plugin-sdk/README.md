@@ -180,9 +180,25 @@ const checks: PluginSlotBlock<Checks> = {
 - `outcomes`：旧的快捷写法，几条 JSON 字段匹配；没有 `outcome` 或它返回 `null` 时才看。
 - `replay`：可选，告诉评测怎么比对命令录像、什么时候可以重查。
 
-在凭据上可选填 `memberGoProxy`，同一台服务只能有一个。用 `origin` 指定固定的 HTTPS 源（不带路径），用 `noProxy` 和 `noSumDB` 指定 Go 的直连和免查公共校验库规则。宿主把 `noProxy` 同时设给 `GOPRIVATE` 和 `GONOPROXY`。
+**给成员提供下载源**。在 `api.supportsDownloads` 为真时，凭据可在 `provides.downloads` 里登记多个 `CredentialDownload`。下面的例子只允许读取一个包的索引和安装包，登录过程已经把这名成员的令牌存入 `ctx.secret`。
 
-`authorization(ctx)` 使用成员自己的只读凭据上下文，返回给该源的完整 Authorization 请求头值。没有有效登录时抛错。宿主只向通过检查的模块请求添加这个头，不把它放进 Agent 环境。
+```ts
+const source: CredentialDownload = {
+  origin: "https://packages.example.test",
+  env: { PIP_INDEX_URL: "{url}simple/" },
+  accepts: path => path === "simple/sample/" || path === "files/sample-1.0.0-py3-none-any.whl",
+  async authorization(ctx) {
+    const token = await ctx.secret.get()
+    if (!token) throw new Error("请先登录")
+    return "Bearer " + token
+  },
+}
+```
+
+- `origin` 只能是固定的 HTTPS 源，不带路径、账号或查询参数。`accepts` 同步检查解码一次的相对路径，只有返回 `true` 才能发出 GET。宿主先拒绝路径穿越、查询参数和有歧义的转义。
+- `env` 只放公开配置。宿主把 `{url}` 换成本次运行中这个源独有的回环地址，末尾带 `/`。支持 `GOPROXY`、`NPM_CONFIG_REGISTRY`、`PIP_INDEX_URL`、`UV_INDEX_URL` 和以 `_INDEX_URL`、`_REGISTRY_URL`、`_DOWNLOAD_URL` 结尾的客户端变量。两个源不能占用同一个变量。
+- `authorization(ctx)` 从成员本人的只读凭据上下文取得完整的 Authorization 值。宿主只把它发给通过出网检查的固定源。插件不能通过这条通路给沙箱设置登录变量。
+- 索引含绝对链接时，可用 `index.accepts(path)` 选出要改写的 UTF-8 JSON 或 HTML，`index.rewrite(body, urlFor)` 返回改写后的文本。先核对原链接的来源，再把相对路径传给 `urlFor`，它只为同一下载源允许的路径生成临时链接。索引最多 8 MiB，包文件默认直接传输。不要把临时链接写进锁文件或分享给别人。
 
 `login(ctx, show)` 的每一步调 `show(step)`（类型 `CredentialStep / CredentialPrompt / CredentialShow`）：
 - **链接和验证码**：`{ url, code? }`，和以前一样。

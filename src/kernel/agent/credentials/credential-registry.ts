@@ -1,12 +1,13 @@
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep, win32 } from "node:path";
 import { z } from "zod";
-import type { CredentialDef, CredentialContext, CredentialCommand, CredentialOutcome } from "../../../../packages/plugin-sdk/credential.ts";
+import type { CredentialDownload, CredentialDef, CredentialContext, CredentialCommand, CredentialOutcome } from "../../../../packages/plugin-sdk/credential.ts";
 import type { App } from "../../../core/app.ts";
 import { all, run } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { canonical, normalizeSandbox, under } from "../sandbox/own-sandbox.ts";
+import { validDownloadEnv } from "../sandbox/package-env.ts";
 import { setBackendStateCheck } from "../sandbox/sandbox.ts";
 import { commandNameSchema, configuredCommandsForHome, loginEnvSchema } from "../../base/protected-commands.ts";
 
@@ -15,7 +16,7 @@ const ID = /^[a-z][a-z0-9-]{0,31}$/;
 const registry = new Map<string, CredentialMethod>();
 export type CredentialMethod = Omit<CredentialDef, "provides"> & {
   plugin: string; kind: string;
-  provides: { backends: string[]; commands: CredentialCommand[] };
+  provides: { backends: string[]; commands: CredentialCommand[]; downloads?: CredentialDownload[] };
   settings(): Record<string, string | number | boolean | string[]>;
   /** One person's own values of the plugin's settings (plugin settings are kept per person). */
   userSettings(userId: string): Record<string, string | number | boolean | string[]>;
@@ -31,6 +32,20 @@ const outcome = z.union([
   z.object({ json: z.string().startsWith("$."), contains: z.string().min(4).max(200), credential: otherLogin }).strict(),
 ]);
 const providesSchema = z.object({
+  downloads: z.array(z.object({
+    origin: z.string().url().refine(value => {
+      if (!URL.canParse(value)) return false;
+      const url = new URL(value);
+      return url.protocol === "https:" && url.origin === value;
+    }, "下载源需要固定的 HTTPS 源"),
+    env: z.record(z.string().min(1).max(64), z.string().max(1024)).refine(validDownloadEnv, "下载源需要受支持的客户端变量和 {url}"),
+    accepts: z.custom<CredentialDownload["accepts"]>(v => typeof v === "function"),
+    index: z.object({
+      accepts: z.custom<NonNullable<CredentialDownload["index"]>["accepts"]>(v => typeof v === "function"),
+      rewrite: z.custom<NonNullable<CredentialDownload["index"]>["rewrite"]>(v => typeof v === "function"),
+    }).strict().optional(),
+    authorization: z.custom<CredentialDownload["authorization"]>(v => typeof v === "function"),
+  }).strict()).max(16).optional(),
   backends: z.array(z.string().min(1).max(100)).max(32).default([]),
   commands: z.array(z.object({
     name: commandNameSchema,
@@ -147,15 +162,14 @@ export function registerCredential(plugin: string, def: CredentialDef, settings 
   if (!ID.test(def.id) || !def.name?.trim() || typeof def.login !== "function") throw new Error("凭据需要有效的 id、name 和 login");
   for (const name of ["ownerLogin", "refresh", "check", "logout", "provide", "precheck"] as const)
     if (def[name] !== undefined && typeof def[name] !== "function") throw new Error(`凭据 ${name} 需要回调函数`);
-  if (def.memberGoProxy) {
-    const proxy = def.memberGoProxy;
-    const url = new URL(proxy.origin);
-    if (url.protocol !== "https:" || url.origin !== proxy.origin || typeof proxy.authorization !== "function" ||
-        ![proxy.noProxy, proxy.noSumDB].every(s => typeof s === "string" && /^[a-zA-Z0-9*._,/-]{1,1024}$/.test(s)))
-      throw new Error("Go 模块代理需要固定的 HTTPS 源、认证回调和域名规则");
-    if (credentialMethods().some(m => m.memberGoProxy)) throw new Error("已有凭据提供成员的 Go 模块代理");
-  }
   const provides = providesSchema.parse(def.provides);
+  if (provides.downloads?.length) {
+    const claimed = new Set(credentialMethods().flatMap(m => m.provides.downloads?.flatMap(d => Object.keys(d.env)) ?? []));
+    for (const source of provides.downloads) for (const key of Object.keys(source.env)) {
+      if (claimed.has(key)) throw new Error("下载源重复设置客户端变量：" + key);
+      claimed.add(key);
+    }
+  }
   for (const [i, c] of provides.commands.entries()) {
     for (const p of [...c.state, ...c.stateFiles]) stateRel(p);
     // Zod objects enumerate fields in schema order. Outcome precedence belongs to the declaration.
