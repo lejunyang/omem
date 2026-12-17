@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { readLarkSecrets } from "../lark-setup.ts";
 import { larkActor, larkCli, setLarkCredentials } from "../lark-cli.ts";
@@ -29,7 +30,7 @@ setLarkCredentials(async ({ app, userId, runId, ruleId }, args) => {
     throw error;
   });
   if (!token) throw authorization();
-  const appId = a.config.lark.appId;
+  const appId = larkConfig(a).appId;
   if (!appId) throw new HttpError(400, "还没有飞书机器人应用");
   return { appId, token, brand: readLarkSecrets(a.home)[appId]?.brand === "lark" ? "lark" : "feishu", rejected: () => staleToken(a, userId, "lark") };
 });

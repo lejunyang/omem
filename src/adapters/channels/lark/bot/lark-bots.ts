@@ -1,3 +1,4 @@
+import { larkConfig, type LarkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { currentBot } from "../bot-context.ts";
 import { registerChannel } from "../../../../kernel/channels/registry.ts";
@@ -28,7 +29,7 @@ import { isApp, mentionIds, type LarkMessage } from "../messages/lark-messages.t
  * does not hand one bot's post to another reliably); `lark.botRelay` bounds how many hand-offs
  * follow one another before a person speaks again.
  */
-export type LarkBot = App["config"]["lark"]["bots"][number];
+export type LarkBot = LarkConfig["bots"][number];
 /** "main" is the main bot; anything else one of lark.bots. */
 export type BotRef = "main" | string;
 
@@ -48,7 +49,7 @@ export function botRoster(app: App): { ref: BotRef; name: string; role: string }
   const out: { ref: BotRef; name: string; role: string }[] = [];
   const main = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value ?? larkBotInfo("main")?.name;
   if (main && larkBotInfo("main")) out.push({ ref: "main", name: main, role: "主助手（本人的个人助理）" });
-  for (const b of app.config.lark.bots) {
+  for (const b of larkConfig(app).bots) {
     const info = larkBotInfo(b.id);
     if (!b.enabled || !info) continue;
     const spec = b.agent === "assistant" ? null : findAgentSpec(app, b.agent);
@@ -67,7 +68,7 @@ export function rosterNote(app: App, self: BotRef) {
   return [
     `omem 在飞书里有这几个机器人${me ? `，你是「${me.name}」` : ""}：`,
     ...roster.map((r) => `- 「${r.name}」：${r.role}`),
-    `要请另一位接手或一起讨论，在回复里写「@名字」并说清楚要它做什么，omem 会把你的回复转给它；它的回复也会这样回到你。不需要它时不要 @。机器人之间连续转交最多 ${app.config.lark.botRelay} 次，之后等本人发话。`,
+    `要请另一位接手或一起讨论，在回复里写「@名字」并说清楚要它做什么，omem 会把你的回复转给它；它的回复也会这样回到你。不需要它时不要 @。机器人之间连续转交最多 ${larkConfig(app).botRelay} 次，之后等本人发话。`,
   ].join("\n");
 }
 
@@ -91,7 +92,7 @@ export function relayMentions(app: App, from: BotRef, t: { chatId: string; topic
   for (const target of roster.filter((r) => r.ref !== from && t.text.includes(`@${r.name}`))) {
     const answer = relays.get(target.ref);
     const n = hops.get(key) ?? 0;
-    if (!answer || n >= app.config.lark.botRelay) continue;
+    if (!answer || n >= larkConfig(app).botRelay) continue;
     hops.set(key, n + 1);
     answer({ chatId: t.chatId, topicId: t.topicId, replyTo: t.messageId, text: `「${sender.name}」@ 了你：\n\n${t.text}`, from })
       .catch((e) => console.warn(`[omem] 转给机器人「${target.name}」失败：`, (e as Error).message));
@@ -136,7 +137,7 @@ export function botSender(app: App, bot: LarkBot, sender: { open_id?: string; us
 /** The omem user behind a Feishu sender or card operator, as the given bot sees them. */
 export function larkUser(app: App, ids: { open_id?: string; user_id?: string }, bot: BotRef = currentBot()): string | null {
   if (bot === "main") return resolveIdentity(app, "lark", ids.open_id);
-  const b = app.config.lark.bots.find((x) => x.id === bot);
+  const b = larkConfig(app).bots.find((x) => x.id === bot);
   return b ? botSender(app, b, ids) : null;
 }
 
@@ -144,7 +145,8 @@ export function larkUser(app: App, ids: { open_id?: string; user_id?: string }, 
 export async function capturedBotMention(app: App, chatId: string, m: LarkMessage, owner: boolean) {
   const ids = mentionIds(m);
   if (!ids.length) return { mentionsBot: false };
-  const configured = [{ id: "main", appId: app.config.lark.appId }, ...app.config.lark.bots.filter(b => b.enabled)];
+  const cfg = larkConfig(app);
+  const configured = [{ id: "main", appId: cfg.appId }, ...cfg.bots.filter(b => b.enabled)];
   const human = !isApp(m);
   const person = human && m.sender?.id ? one<{ bot_open_id: string | null; user_id: string | null }>(app.db,
     "select bot_open_id,user_id from lark_people where cli_open_id=?", m.sender.id) : undefined;
@@ -189,7 +191,7 @@ export const botChannel = (bot: BotRef) => (bot === "main" ? "lark" : `lark:${bo
 /** Before a turn of one of lark.bots: its conversation answers as the bot's profile (read each time). */
 export function bindAnswerer(app: App, bot: BotRef, addr: ThreadAddress) {
   if (bot === "main") return;
-  const agent = app.config.lark.bots.find((b) => b.id === bot)?.agent ?? "assistant";
+  const agent = larkConfig(app).bots.find((b) => b.id === bot)?.agent ?? "assistant";
   const spec = agent === "assistant" ? undefined : agent;
   const { thread } = resolveThread(app, addr);
   if (thread.settings.spec !== spec) updateThread(app, thread.id, { settings: { ...thread.settings, spec } });
@@ -278,6 +280,6 @@ export function setMainMemberForTests(chatId: string, yes: boolean) {
 /** Connect every enabled bot in lark.bots (the main bot is started on its own). */
 export async function startLarkBots(app: App) {
   const { startLarkBot } = await import("./lark-bot.ts");
-  for (const bot of app.config.lark.bots.filter((b) => b.enabled))
+  for (const bot of larkConfig(app).bots.filter((b) => b.enabled))
     await startLarkBot(app, bot.id).catch((e) => console.warn(`[omem] 飞书机器人 ${bot.id} 启动失败：`, (e as Error).message));
 }
