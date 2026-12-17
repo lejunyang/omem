@@ -61,7 +61,7 @@ function moved() {
 it("另开话题：根消息、开话题的请求、新会话带的群上下文都和改动前相同", async () => {
   const lines = Array.from({ length: 30 }, (_, i) => `[小林 08:${String(i).padStart(2, "0")}] 群里第 ${i + 1} 条`);
   lines.splice(3, 0, "[小王 07:50 话题 omt_new_2] 话题的第一条", "[小王 07:51 话题 omt_new_1] 另一个话题的第一条");
-  appendToSource(app, { spaceId: chatSpace(app, "oc_project"), kind: "chat", uri: "lark:oc_project", title: "项目 A 群", lines });
+  appendToSource(app, { spaceId: chatSpace(app, "lark", "oc_project"), kind: "chat", uri: "lark:oc_project", title: "项目 A 群", lines });
   const sender = { externalId: "om_original", larkSenderId: "ou_sender" };
   const cases: Record<string, [string, string, Record<string, unknown>, boolean?]> = {
     mainFromTopic: ["lark", "oc_project#omt_old", { ...sender, larkInThread: true }],

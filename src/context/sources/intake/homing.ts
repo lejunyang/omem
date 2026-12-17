@@ -157,7 +157,7 @@ export function archiveEvidenceFor(app: App, ids: string[], reader: Reader): Map
     const token = docToken(s.uri, meta);
     // lark_doc_links (src/context/sources/links/doc-links.ts), not a scan of the messages.
     const chats = token ? chatsLinking(app, token).map((r) => {
-      const bound = chatBinding(app, r.chat_id);
+      const bound = chatBinding(app, "lark", r.chat_id);
       const chat = one<{ space_id: string; title: string }>(app.db, "select s.space_id, s.title from lark_messages m join sources s on s.id = m.source_id where m.chat_id = ? and m.source_id is not null limit 1", r.chat_id);
       return { chat: r.chat_id, title: chat?.title ?? r.chat_id, space: bound ?? chat?.space_id ?? null, bound: !!bound, messages: r.n };
     }) : [];
@@ -540,7 +540,7 @@ export function matterSpace(app: App, runId: string, current: string): { space: 
       } else if (k.kind === "conversation") {
         const c = one<{ space_id: string; title: string }>(app.db, "select space_id, title from conversations where id = ?", k.key);
         note(c?.space_id, `会话「${c?.title || k.key}」`);
-      } else if (k.kind === "chat") note(chatBinding(app, k.key), "所在群绑定的空间");
+      } else if (k.kind === "chat") note(chatBinding(app, "lark", k.key), "所在群绑定的空间");
     }
     const rule = json<{ rule?: { id?: string } }>(one<{ input: string }>(app.db, "select input from runs where id = ?", r)?.input, {}).rule?.id;
     if (rule) {

@@ -82,7 +82,7 @@ export async function pollOwnerCommands(app: App) {
       createRun(app, {
         kind: "lark-command",
         userId,
-        spaceId: chatSpace(app, m.chat_id),
+        spaceId: chatSpace(app, "lark", m.chat_id),
         title: truncate(`${cmd.kind === "ai" ? "私聊代回" : "私聊拉群"}（${input.chatName}）：${cmd.rest || "按最近的聊天处理"}`, 80),
         input,
         lane: `lark-command:${m.chat_id}`,
@@ -209,7 +209,7 @@ async function groupUp(ctx: RunContext, c: Command, transcript: string, other: {
     text: c.text || `这是本人和 ${other.name} 私聊里的事，转到了这个群。读一下私聊，接着处理：需要回答的回答，缺信息的问清楚。`,
     context: transcript,
     contextLabel: "之前的私聊里",
-    spaceId: runSpace ?? chatSpace(app, c.chatId),
+    spaceId: runSpace ?? chatSpace(app, "lark", c.chatId),
     userId,
   });
   if (answer) await sendLark({ chatId }, { markdown: answer });

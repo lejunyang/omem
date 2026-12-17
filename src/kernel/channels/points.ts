@@ -49,6 +49,12 @@ export type GuestPolicy = {
 export type CaptureRouting = {
   channel: string;
   defaultSpace(app: App, userId: string): string;
+  /** Conversation channels that share this capture route, including auxiliary bot identities. */
+  matches?(channel: string): boolean;
+  /** Ordered destination candidates; the kernel checks that each space still exists. */
+  binding?(app: App, chatId: string): (string | undefined)[];
+  bindings?(app: App, chatIds: string[]): Map<string, (string | undefined)[]>;
+  sourceUri?(chatId: string): string;
 };
 
 export type BatchScreen = {
@@ -110,7 +116,7 @@ export const guestPolicyHandlers = (): GuestPolicy[] => extensions("guestPolicy"
 export const guestPolicyOf = (channel: string): GuestPolicy | null =>
   guestPolicyHandlers().find(handler => handler.channel === channel) ?? null;
 export const captureRoutingOf = (channel: string): CaptureRouting | null =>
-  extensions("captureRouting").find(handler => handler?.channel === channel) ?? null;
+  extensions("captureRouting").find(handler => handler?.channel === channel || handler?.matches?.(channel)) ?? null;
 export const batchScreenHandlers = () => extensions("batchScreens");
 export const runBubbleHandlers = () => extensions("runBubbles");
 export const guestIdentityOf = (channel: string) => extensions("guestIdentity").find(handler => handler?.channel === channel);

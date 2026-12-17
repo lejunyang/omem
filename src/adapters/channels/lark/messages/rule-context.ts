@@ -42,7 +42,7 @@ export async function search(app: App, queries: string[], start: number, end: nu
     const addressed = (m: LarkMessage) => kind === "p2p" || mentionIds(m).includes(owner);
     const messages = await fetchMessages(args, start, end, { pages: 2, onPage(page) {
       const fresh = page.filter(m => candidate(m) && addressed(m) && !origins.has(m.message_id));
-      const spaces = messageSourceSpaces(app, fresh.map(m => ({ id: m.message_id, chatId: m.chat_id })));
+      const spaces = messageSourceSpaces(app, "lark", fresh.map(m => ({ id: m.message_id, chatId: m.chat_id })));
       fresh.forEach((m, i) => origins.set(m.message_id, spaces[i]));
     } });
     for (const m of messages) {

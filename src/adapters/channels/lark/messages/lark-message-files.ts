@@ -55,7 +55,7 @@ export async function messageFile(app: App, messageId: string, key: string | und
   // A saved message still belongs to the chat's archive, even when a member asks for it.
   const login = !row && larkActing()?.userId;
   const spaceId = may.archivedSpace ?? (row?.source_id ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", row.source_id)?.space_id : undefined)
-    ?? (login && login === may.user ? captureSpace(app, chatId!, login) : hostCaptureSpace(app, chatId!));
+    ?? (login && login === may.user ? captureSpace(app, "lark", chatId!, login) : hostCaptureSpace(app, "lark", chatId!));
   if (!may.space(spaceId) && !may.chat(chatId!) && !may.reader?.(chatId!, createMs)) throw new HttpError(403, "这条消息所在的群不在本次任务能读的范围内");
 
   const refs = json<Record<string, ResourceRef>>(row?.resources, {});
