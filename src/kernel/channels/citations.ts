@@ -1,10 +1,10 @@
 import type { App } from "../../core/app.ts";
-import { larkActing } from "../../adapters/channels/lark/lark-cli.ts";
 import { all, one, run } from "../../core/db.ts";
 import { canonicalSourceId } from "../../context/sources/links/duplicates.ts";
 import { json, webBase } from "../../core/util.ts";
 import { citationAccess, prepareShare, type ShareRef } from "../identity/shares.ts";
 import { sourceVisible } from "../identity/visibility.ts";
+import { citationReaderOf } from "./citation-readers.ts";
 
 /**
  * Citations in messages that leave omem (Feishu, Telegram, QQ). Other apps cannot open omem's own
@@ -178,7 +178,10 @@ const failedAt = new WeakMap<App, Map<string, number>>();
  * it fails. Without it those citations open the chat instead of the message.
  */
 export async function prefetchLarkPositions(app: App, mds: string[], runId?: string | null) {
-  const reader = larkActing()?.userId ?? "owner";
+  // The Feishu module off: not read, the citations open their chat as when the position is unknown.
+  const handler = citationReaderOf("lark");
+  if (!handler) return;
+  const reader = handler.reader() ?? "owner";
   if (app.config.lark.capture.mode === "off" || Date.now() - (failedAt.get(app)?.get(reader) ?? 0) < 10 * 60_000) return;
   const ids = new Set<string>();
   const allowed = citationFilter(app, runId);
@@ -199,14 +202,10 @@ export async function prefetchLarkPositions(app: App, mds: string[], runId?: str
   const missing = [...ids].slice(0, 50);
   if (!missing.length) return;
   try {
-    const { larkCli } = await import("../../adapters/channels/lark/lark-cli.ts");
-    const v = await larkCli(["im", "+messages-mget", "--message-ids", missing.join(","), "--no-reactions", "--as", "user", "--format", "json"], 15_000);
-    const { positionOf } = await import("../../adapters/channels/lark/messages/lark-messages.ts");
-    for (const msg of (v?.data?.messages ?? v?.data?.items ?? []) as { message_id?: string; message_position?: string | number }[]) {
-      const pos = positionOf(msg);
-      if (!msg.message_id || pos === null) continue;
-      run(app.db, "update lark_messages set position = ? where message_id = ?", pos, msg.message_id);
-      const own = messages.get(msg.message_id);
+    // In this context as it is: whoever it is for, with whatever checks it carries (citation-readers.ts).
+    for (const { messageId, position: pos } of await handler.positions(app, missing)) {
+      run(app.db, "update lark_messages set position = ? where message_id = ?", pos, messageId);
+      const own = messages.get(messageId);
       if (own) run(app.db, "update messages set meta = json_set(meta, '$.larkPosition', ?) where id = ?", pos, own);
     }
   } catch (e) {
