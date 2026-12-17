@@ -383,6 +383,8 @@ const peers = {
       label: "飞书",
       async run(app) {
         const { one } = await import("../../../../core/db.ts");
+        const { larkConfig } = await import("./config.ts");
+        const cfg = larkConfig(app);
         const count = (sql: string) => one<{
           n: number;
         }>(app.db, sql)?.n ?? 0;
@@ -390,8 +392,8 @@ const peers = {
           value: string;
         }>(app.db, "select value from kv where key = ?", k)?.value ?? null;
         return {
-          enabled: app.config.lark.enabled,
-          capture: { mode: app.config.lark.capture.mode, policies: app.config.lark.capture.policies, backfill: app.config.lark.capture.backfill },
+          enabled: cfg.enabled,
+          capture: { mode: cfg.capture.mode, policies: cfg.capture.policies, backfill: cfg.capture.backfill },
           chats: count("select count(*) n from lark_cursors where chat_id not like 'thread:%'"),
           backfilling: count("select count(*) n from lark_cursors where backfill_to_ms is not null and oldest_ms > backfill_to_ms"),
           lastMentionsCheck: kv("lark_mentions_since_ms") ? new Date(Number(kv("lark_mentions_since_ms"))).toISOString() : null,

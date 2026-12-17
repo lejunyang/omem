@@ -1,6 +1,7 @@
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
+import { storedChannelSemantics } from "../../../../kernel/channels/stored-semantics.ts";
 import { truncate } from "../../../../core/util.ts";
 import { addressed } from "../../../../loops/rules/store.ts";
 import { handledKey, registerMentionChannel, type MentionChannel, type MentionChat, type MentionMessage } from "../../../../loops/mentions/channel.ts";
@@ -8,6 +9,7 @@ import { queueMentions } from "../../../../loops/mentions/mentions.ts";
 import { LIMITS, localTime } from "../../../../loops/mentions/triage.ts";
 import { flattenReplies, isApp, mentionIds, messageText, timeMs, type LarkMessage } from "./lark-messages.ts";
 import { larkCli } from "../lark-cli.ts";
+import { larkConfig } from "../module/config.ts";
 import { ownerAlreadyHandled } from "../../../../kernel/asks/notify-gate.ts";
 import { contextsOfChat } from "../../../../loops/intake/listen.ts";
 import { OWNER } from "../../../../core/users.ts";
@@ -30,8 +32,8 @@ export type { MentionChat } from "../../../../loops/mentions/channel.ts";
 const FRESH_MS = 6 * 3600_000;
 
 /** Whether this message is someone (not the owner, not a bot) looking for the owner. */
-function looksForOwner(app: App, chat: MentionChat, m: LarkMessage, owner: string) {
-  if (m.msg_type === "system" || !m.sender?.id || m.sender.id === owner || isApp(m) || m.sender.id === app.config.lark.appId) return false;
+function looksForOwner(appId: string | undefined, chat: MentionChat, m: LarkMessage, owner: string) {
+  if (m.msg_type === "system" || !m.sender?.id || m.sender.id === owner || isApp(m) || m.sender.id === appId) return false;
   if (Date.now() - timeMs(m.create_time) > FRESH_MS) return false;
   return chat.kind === "p2p" ? true : mentionIds(m).includes(owner);
 }
@@ -49,7 +51,8 @@ export function queueMention(app: App, chat: MentionChat, messages: LarkMessage[
   if (messages.some((m) => m.sender?.id === owner && m.msg_type !== "system")) void settleAnsweredDrafts(app, chat.id).catch((e) => console.warn(`[omem] 看你有没有自己回时出错：${(e as Error).message}`));
   // A group in a 关注 that may reply has its own handler, which sees these messages already.
   if (repliedByContext(app, chat.id)) return null;
-  const picked = messages.filter((m) => looksForOwner(app, chat, m, owner)).map((m) => ({ id: m.message_id, topicId: m.thread_id ?? null, sender: m.sender?.name ?? "", atMs: timeMs(m.create_time) }));
+  const { appId } = larkConfig(app);
+  const picked = messages.filter((m) => looksForOwner(appId, chat, m, owner)).map((m) => ({ id: m.message_id, topicId: m.thread_id ?? null, sender: m.sender?.name ?? "", atMs: timeMs(m.create_time) }));
   return picked.length ? queueMentions(app, lark, chat, picked, opts) : null;
 }
 
@@ -156,14 +159,14 @@ const lark: MentionChannel = {
   // The owner's own messages after the ask: under it (a quote reply, the topic), or the next ones in a
   // private chat; in a group's main stream only within two hours. Signed ones were sent by omem.
   ownerSaid: (app, at, afterMs, beforeMs) => {
-    const signature = app.config.lark.commands.signature.trim();
+    const semantics = storedChannelSemantics("lark");
     const ids = at.messageIds.length ? at.messageIds : [""];
     const rows = all<{ content: string; create_ms: number; parent_id: string | null; thread_id: string | null }>(app.db,
       `select content, create_ms, parent_id, thread_id from lark_messages where chat_id = ? and sender_kind = 'owner' and create_ms > ? and create_ms < ? and msg_type in ('text', 'post') order by create_ms limit 20`,
       at.chatId, afterMs, beforeMs);
     return rows
       .filter((r) => (r.parent_id && ids.includes(r.parent_id)) || (at.topicId ? r.thread_id === at.topicId : at.chatKind === "p2p" || (!r.thread_id && r.create_ms < afterMs + 2 * 3600_000)))
-      .filter((r) => r.content.trim() && !(signature && r.content.includes(signature)))
+      .filter((r) => r.content.trim() && !semantics?.isSyntheticOwnerMessage(app, { text: r.content }))
       .slice(0, 3)
       .map((r) => ({ text: r.content, atMs: r.create_ms }));
   },

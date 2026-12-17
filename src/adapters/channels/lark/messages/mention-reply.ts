@@ -18,6 +18,7 @@ import { asLarkUser } from "../auth/lark-user.ts";
 import { forwardGroup, type ForwardTarget } from "../identity/forward-group.ts";
 import { larkMarkdown } from "../cards/lark-markdown.ts";
 import { larkCli } from "../lark-cli.ts";
+import { larkConfig } from "../module/config.ts";
 import { buildCard, cardText, decidedBlocks, larkOwnerOpenId, recordInteraction, sendLark, updateLarkCard, type CardBlock, type CardSpec } from "./lark-send.ts";
 
 /**
@@ -59,7 +60,7 @@ const viaDoubao = (app: App, m: Pick<MentionInfo, "chatKind">) => m.chatKind ===
 /** How a reply goes out, in a sentence (the handler's task, the draft card). `you`: “你” on the owner's card. */
 function replyHow(app: App, m: Pick<MentionInfo, "chatKind" | "senderName">, you = "本人") {
   if (m.chatKind === "group") return "机器人在对方那条消息的话题里回复（机器人不在群里时先用本人身份把它拉进来）";
-  const signature = app.config.lark.commands.signature;
+  const signature = larkConfig(app).commands.signature;
   if (app.config.mentions.reply.lark.p2pVia === "group") return `拉一个${you}、${m.senderName} 和机器人的群（只建一次），机器人在群里回复`;
   if (viaDoubao(app, m)) return `经豆包以${you}的身份在私聊里发，结尾带“${signature}”，发完读私聊核对`;
   return `以${you}的身份在私聊里发，结尾带“${signature}”`;
@@ -414,8 +415,8 @@ async function sendMentionReply(app: App, runId: string, text: string, by: "auto
   if (by === "auto" && m.reply !== "auto") throw new HttpError(403, "本人没有允许这次自动回复对方");
   const prev = getRun(app, runId).output.mentionReply as Partial<Replied> & { draft?: string } | undefined;
   if (prev?.via && !fromDraft) throw new HttpError(409, "这次已经回复过对方");
-  const cfg = app.config.lark;
-  if (!cfg.enabled || !cfg.appId || !moduleEnabled("lark")) throw new HttpError(400, "没有配置飞书机器人，没法回复");
+  const cfg = moduleEnabled("lark") ? larkConfig(app) : null;
+  if (!cfg?.enabled || !cfg.appId) throw new HttpError(400, "没有配置飞书机器人，没法回复");
   let r: Replied;
   let note = "";
   if (m.chatKind === "group") {
@@ -452,7 +453,7 @@ async function sendMentionReply(app: App, runId: string, text: string, by: "auto
  */
 async function doubaoReply(app: App, runId: string, m: MentionInfo, text: string, by: "auto" | "owner"): Promise<Replied & { note: string }> {
   const { sendViaDoubao, recipientOf, doubaoOutcomeLine } = await import("./doubao-send.ts");
-  const body = `${text}\n\n${app.config.lark.commands.signature}`.trim();
+  const body = `${text}\n\n${larkConfig(app).commands.signature}`.trim();
   const d = await sendViaDoubao(app, { body, to: recipientOf(app, m.senderId, m.senderName, m.chatId), runId });
   const line = doubaoOutcomeLine(d);
   const r: Replied & { ok: boolean; outcome: string; problem?: string } = {
