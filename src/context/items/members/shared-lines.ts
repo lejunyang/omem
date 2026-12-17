@@ -4,13 +4,15 @@ import { notify } from "../../../kernel/asks/notify.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { nameForOthers, OWNER, personalSpaceId } from "../../../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { itemAccess } from "../access.ts";
 import { choiceOn, recordChoice } from "../choices.ts";
 import { hang } from "../parent.ts";
 import { addPerson, focusMatches, focusText, isSharedSpace, linePeople, mayFollow, personOn, removePerson, sharedLine, sharedRootOf, type LinePerson } from "./people.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../store.ts";
 import { descendantIds } from "../tree.ts";
-import { entryCite, entryCiteClosed, entryIn } from "../../sources/shared/cites.ts";
+import { canonicalSourceId } from "../../sources/links/cite-anchors.ts";
+import { entryCite, entryCiteClosed, entryCiteOpen, entryIn } from "../../sources/shared/cites.ts";
 import { theirItems } from "./read-for.ts";
 
 /**
@@ -23,7 +25,7 @@ import { theirItems } from "./read-for.ts";
  *
  * - in the line's space (or another shared space): hung under it (`hung`);
  * - in its person's own space, when everything it cites can be read in the line's space too (a copy of the
- *   same group or document is kept there, or, for a citation, the original is shared there through a share
+ *   same group or document is kept there, or the original is shared there through a share
  *   entry its readers read) and they may keep items there: moved into that space, its citations pointed at
  *   that space's copy or entry, and hung (`moved`);
  * - otherwise it stays where it is, and the line only notes that they follow it too, with a link only
@@ -68,25 +70,43 @@ const srcIdOf = (ref: string) => /^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1] ?? null;
 /**
  * What a citation of `id` can point at in the space: a copy kept there (copyIn), else a share entry of the
  * same original standing there (sources/shared/cites.ts `entryIn`; the text stays the original's one row).
- * Only citations: an item's materials keep to copies.
+ * Citations and materials use the same rule.
  */
 const citableIn = (app: App, id: string, spaceId: string) => copyIn(app, id, spaceId) ?? entryIn(app, id, spaceId);
 
 /** Why a cited share entry cannot be read in the space: revoked, its original deleted, kept to some readers, or shared elsewhere. */
-function entryWhy(app: App, id: string, spaceId: string): string | null {
-  const e = entryCite(app, id);
+function entryWhy(app: App, userId: string, id: string, spaceId: string, label = "引用的材料"): string | null {
+  let e = entryCite(app, id);
+  if (!e) {
+    const entry = one<{ id: string }>(app.db, `select id from source_entries where source_id = ? and space_id = ?
+      order by (revoked_at is null) desc, created_at desc, id desc limit 1`, canonicalSourceId(app, id), spaceId);
+    if (entry) e = entryCite(app, entry.id);
+  }
   if (!e) return null;
+  if (!can(app, userId, "sources.view", e.entry.spaceId)) return `${label} ${id} 他不能经分享条目读取`;
   const closed = entryCiteClosed(e);
-  return closed ? `引用的材料 ${id} 的${closed}` : e.entry.spaceId === spaceId ? `引用的材料 ${id} 只对部分人开放` : `引用的材料 ${id} 是分享到别的空间的条目`;
+  return closed ? `${label} ${id} 的${closed}` : e.entry.spaceId === spaceId ? `${label} ${id} 只对部分人开放` : `${label} ${id} 是分享到别的空间的条目`;
+}
+
+/** Citations and materials need both the space's readers and the item's person to read through the entry. */
+function sourceWhy(app: App, userId: string, ref: string, spaceId: string, label: string): string | null {
+  const target = citableIn(app, ref, spaceId);
+  if (!target) return entryWhy(app, userId, ref, spaceId, label) ?? `${label} ${ref} 只在他自己的空间里`;
+  const e = entryCite(app, target);
+  return e && entryCiteOpen(app, userId, e) !== true ? `${label} ${ref} 他不能经分享条目读取` : null;
 }
 
 /** Whether everything these items cite and keep as materials can be read in the space; the first thing that cannot, as a reason. */
 function readableIn(app: App, ids: string[], spaceId: string): string | null {
   for (const id of ids) {
-    const it = one<{ source_refs: string }>(app.db, "select source_refs from items where id = ?", id);
+    const it = one<{ source_refs: string; user_id: string }>(app.db, "select source_refs, user_id from items where id = ?", id)!;
     for (const ref of json<string[]>(it?.source_refs, [])) {
       const src = srcIdOf(ref);
-      if (src) { if (!citableIn(app, src, spaceId)) return entryWhy(app, src, spaceId) ?? `引用的材料 ${src} 只在他自己的空间里`; continue; }
+      if (src) {
+        const why = sourceWhy(app, it.user_id, src, spaceId, "引用的材料");
+        if (why) return why;
+        continue;
+      }
       if (ref.startsWith("mem:")) {
         const m = one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", ref.slice(4).split("#")[0]);
         if (m?.space_id !== spaceId) return "引用了他自己的记忆";
@@ -95,7 +115,10 @@ function readableIn(app: App, ids: string[], spaceId: string): string | null {
       if (ref.startsWith("msg:")) return "引用了他和助手的对话";
     }
     for (const m of all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id = ?", id)) {
-      if (m.kind === "source" && !copyIn(app, m.ref, spaceId)) return `材料 ${m.ref} 只在他自己的空间里`;
+      if (m.kind === "source") {
+        const why = sourceWhy(app, it.user_id, m.ref, spaceId, "材料");
+        if (why) return why;
+      }
       if (m.kind === "conversation") return "挂着他和助手的对话";
       if (m.kind === "run" && one<{ space_id: string | null }>(app.db, "select space_id from runs where id = ?", m.ref)?.space_id !== spaceId) return "挂着他自己的运行";
       if ((m.kind === "space" || m.kind === "repo") && isPersonal(app, m.ref.split("#")[0])) return "挂着他的个人空间";
@@ -127,18 +150,24 @@ function refIn(app: App, ref: string, spaceId: string) {
   return a && b ? `src:${copy}#L${a}${b !== a ? `-L${b}` : ""}` : ref;
 }
 
-/** Items (one and those under it in the same space) into another space: their citations and materials go to its copies. */
+/** Items (one and those under it in the same space) into another space: their citations and materials go to its copies or entries. */
 function moveInto(app: App, ids: string[], spaceId: string, why: string) {
   const name = findSpace(app, spaceId)?.name ?? spaceId;
   for (const id of ids) {
     const it = one<{ source_refs: string }>(app.db, "select source_refs from items where id = ?", id);
     const refs = json<string[]>(it?.source_refs, []).map((r) => refIn(app, r, spaceId));
     run(app.db, "update items set space_id = ?, source_refs = ?, updated_at = ? where id = ?", spaceId, JSON.stringify(refs), now(), id);
-    for (const m of all<{ id: number; ref: string }>(app.db, "select id, ref from item_materials where item_id = ? and kind = 'source'", id)) {
-      const copy = copyIn(app, m.ref, spaceId);
+    for (const m of all<{ id: number; ref: string; meta: string }>(app.db, "select id, ref, meta from item_materials where item_id = ? and kind = 'source'", id)) {
+      const copy = citableIn(app, m.ref, spaceId);
       if (!copy || copy === m.ref) continue;
       if (one(app.db, "select 1 from item_materials where item_id = ? and kind = 'source' and ref = ?", id, copy)) run(app.db, "delete from item_materials where id = ?", m.id);
-      else run(app.db, "update item_materials set ref = ? where id = ?", copy, m.id);
+      else {
+        const e = entryCite(app, copy);
+        const meta = json<Record<string, unknown>>(m.meta, {});
+        if (e) meta.originalId = e.originalId;
+        else delete meta.originalId;
+        run(app.db, "update item_materials set ref = ?, meta = ? where id = ?", copy, JSON.stringify(meta), m.id);
+      }
     }
     addItemEvent(app, id, "updated", `移进「${name}」：${why}`, "agent");
     app.emit({ type: "changed", entity: "item", id, spaceId });
@@ -399,8 +428,12 @@ export async function sharedLinesDue(app: App) {
 /** The open shared lines tied to a group or document (by any copy): its materials, or its 关注 reading the group. */
 export function sharedLinesOf(app: App, originKey: string): Item[] {
   const out = new Map<string, Item>();
-  for (const r of all<{ item_id: string }>(app.db, `select distinct m.item_id from sources s join item_materials m on m.kind = 'source' and m.ref = s.id
-      where s.origin_key = ? and s.deleted_at is null limit 50`, originKey)) {
+  for (const r of all<{ item_id: string }>(app.db, `select distinct m.item_id from item_materials m where m.kind = 'source' and m.ref in (
+      select id from sources where origin_key = ? and deleted_at is null
+      union
+      select e.id from sources s join source_entries e on e.source_id = s.id
+      where s.origin_key = ? and s.deleted_at is null
+    ) limit 50`, originKey, originKey)) {
     const l = sharedRootOf(app, r.item_id);
     if (l && !isClosed(l.status)) out.set(l.id, l);
   }

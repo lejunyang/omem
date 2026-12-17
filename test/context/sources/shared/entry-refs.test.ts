@@ -110,6 +110,7 @@ it("挂到共同的线：引用的原件在线的空间有条目时移进去，�
   const third = cites("周五上线", [`src:${entry.id}#L3`]);
   expect(joinLine(app, line.id, third.id, { basis: "同一件事", actor: "user" }).mode).toBe("moved");
   expect(getItem(app, third.id).sourceRefs).toEqual([`src:${entry.id}#L3`]);
+  addMember(app, "other", "xl", "reader");
   const elsewhere = share("other");
   const fourth = cites("项目 B 的说法", [`src:${elsewhere.id}#L1`]);
   revokeEntry(app, "xl", entry.id, "收回");

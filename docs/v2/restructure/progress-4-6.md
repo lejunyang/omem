@@ -22,6 +22,7 @@
 | P14a-2 | 网页、Agent、聊天三个检索入口打开条目（入口写死，请求不能指定），`read_source` 认条目 id、只经条目读；聊天 `/search` 补上材料自己的可见性过滤；CLI、联邦、召回、回放等其余调用方不接条目 | `src/app/{http,tools}/search.ts`、`src/loops/chat/commands/knowledge.ts`、`src/context/sources/tools/resolve.ts` |
 | P14b-2 | 页面、记忆、事项和共享线的引用认条目 id：写的人要能经条目读到，条目被收回和原件被删分开提示 | `src/context/sources/shared/cites.ts`、`src/context/wiki/checks.ts` |
 | P5b | 档案改动提议（提示词、设置）和到期提醒发给新能力“决定档案改动提议”的持有者：能写进自定义角色，`agents.manage` 隐含它；持有人只看这一条的差异，档案其他正文不放宽；技能整篇的改动仍归 `agents.manage` | `src/context/profiles/proposals/deciders.ts`、`list.ts`、`provider.ts`、`apply.ts`、`src/loops/improve/proposals/expiry.ts` |
+| P14b-3 | 事项材料也认条目 id，保留原件关联；挂共享线与引用同权，撤销和原件删除分开提示 | `src/context/items/work/materials.ts`、`src/context/items/members/shared-lines.ts` |
 
 - **现在有六种提议的适配**：技能分享、档案改动、Mock 改动、设计规范、事项更新、沉淀提名。前四种里 Mock 和设计规范已经登记；其余四种只导出，等组装那一件（P3b）统一接上。
 - **和设计不同的地方**：
