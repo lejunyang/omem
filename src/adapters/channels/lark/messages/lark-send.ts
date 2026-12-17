@@ -52,8 +52,7 @@ export function larkBotOpenId() {
 }
 /** The owner's open_id in the current bot's app. */
 export function larkOwnerOpenId(app: App, bot = currentBot()) {
-  const cfg = larkConfig(app);
-  return bot === "main" ? cfg.ownerOpenId : cfg.bots.find((b) => b.id === bot)?.ownerOpenId;
+  return bot === "main" ? larkConfig(app).ownerOpenId : larkConfig(app).bots.find((b) => b.id === bot)?.ownerOpenId;
 }
 
 /**
