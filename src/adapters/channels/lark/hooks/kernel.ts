@@ -4,6 +4,11 @@ import { asLarkUser } from "../auth/lark-user.ts";
 import { larkCli } from "../lark-cli.ts";
 import { positionOf } from "../messages/lark-messages.ts";
 
+extend("lark", "captureRouting", {
+  channel: "lark",
+  defaultSpace: (app) => app.config.lark.capture.space,
+});
+
 extend("lark", "citationPositions", {
   channel: "lark",
   fetch: (app, userId, messageIds) => asLarkUser(app, userId, async () => {
