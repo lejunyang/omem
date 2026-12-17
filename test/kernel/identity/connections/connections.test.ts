@@ -752,12 +752,12 @@ describe("connections", async () => {
     createSpace(app, { id: "proj", name: "项目" });
     // The owner captured this private chat first, into the owner's personal space.
     app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s_p2p','personal','chat','lark:oc_shared','私聊','h','',?,?)").run(new Date().toISOString(), new Date().toISOString());
-    expect(captureSpace(app, "oc_shared", "owner")).toBe("personal");
-    expect(captureSpace(app, "oc_shared", "ann")).toBe("personal-ann");
+    expect(captureSpace(app, "lark", "oc_shared", "owner")).toBe("personal");
+    expect(captureSpace(app, "lark", "oc_shared", "ann")).toBe("personal-ann");
     app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s_grp','proj','chat','lark:oc_group','群','h','',?,?)").run(new Date().toISOString(), new Date().toISOString());
-    expect(captureSpace(app, "oc_group", "ann")).toBe("personal-ann");
+    expect(captureSpace(app, "lark", "oc_group", "ann")).toBe("personal-ann");
     addMember(app, "proj", "ann", "editor");
-    expect(captureSpace(app, "oc_group", "ann")).toBe("proj");
+    expect(captureSpace(app, "lark", "oc_group", "ann")).toBe("proj");
   });
 
   it("lets a colleague who is not a user grant their own Feishu from a link only they can complete", async () => {

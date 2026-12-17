@@ -732,7 +732,7 @@ export async function ruleFirstLook(app: App, rule: Rule, a: AgentAction, e: Rul
   };
   const r = createRun(app, {
     kind: "first-look",
-    spaceId: a.space ?? rule.spaceId ?? captureSpace(app, e.chat.id, userId),
+    spaceId: a.space ?? rule.spaceId ?? captureSpace(app, "lark", e.chat.id, userId),
     title: truncate(`帮你回复（规则「${rule.name}」）：${e.message.text.replace(/\s+/g, " ") || eventSummary(e)}`, 80),
     input,
     userId,
