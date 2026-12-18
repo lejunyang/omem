@@ -51,7 +51,7 @@ import { moduleEnabled } from "../../../src/kernel/modules/switch.ts";
 import { modulePeerCommands, peerDiagnostics } from "../../../src/kernel/peers/peer-commands.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
 import * as engine from "../../../src/loops/flows/engine.ts";
-import { flowsModule } from "../../../src/loops/flows/module.ts";
+import { moduleList } from "../../../src/app/module-list.ts";
 import * as commits from "../../../src/loops/flows/commits.ts";
 import * as follow from "../../../src/loops/flows/follow/index.ts";
 import * as signals from "../../../src/loops/flows/signals.ts";
@@ -112,7 +112,11 @@ type Registrations = ReturnType<typeof registrations>;
 
 /** The all-on tables with the modules `gone` off (those named and the ones that require them): theirs out, the rest in place and order. */
 function without(on: Registrations, gone: string[]): Registrations {
-  const ms = gone.map(id => id === "flows" ? flowsModule : manifests[id as Id]);
+  const ms = gone.map(id => {
+    const manifest = moduleList.find(m => m.id === id);
+    if (!manifest) throw new Error("缺少模块清单：" + id);
+    return manifest;
+  });
   const set = <T>(f: (m: ModuleManifest) => T[]) => new Set(ms.flatMap(f));
   const groups = set(m => (m.toolGroups ?? []).map(g => g.id)), handIn = set(m => m.toolMarks?.handIn ?? []);
   const roles = set(m => (m.roles ?? []).map(r => r.name)), kinds = set(m => Object.keys(m.runKinds ?? {}));
@@ -170,8 +174,8 @@ it("2b 的八个模块全开、单独关、两两关和全关：登记只撤自�
     const label = named.join("+");
     syncModules({ modules: { disabled: named } });
     const gone = moduleSwitch().off.map(o => o.id);
-    // Work goes with the wiki; lines and flow stages require items.
-    expect(new Set(gone), label).toEqual(new Set([...named, ...(named.includes("wiki") ? ["work"] : []), ...(named.includes("items") ? ["lines", "flows"] : [])]));
+    // Closing items also closes flows, so studies follows transitively.
+    expect(new Set(gone), label).toEqual(new Set([...named, ...(named.includes("wiki") ? ["work"] : []), ...(named.includes("items") ? ["lines", "flows", "studies"] : [])]));
     expect(registrations(), label).toEqual(without(on, gone));
     expectSnapshot(label);
     syncModules({});
