@@ -43,3 +43,13 @@ export function situationResumable(app: App, round: RoundWindow) {
   return !cutoff || Date.parse(round.startedAt) >= cutoff ||
     (Date.parse(round.windowUntil) > cutoff && (round.quietUntil === null || Date.parse(round.quietUntil) > cutoff));
 }
+
+/** Generic recovery knows no business table. This module owns persisted replies along its threads. */
+export function recoveredSituationReplyAllowed(app: App, from: { userId: string; createdAt: number; threadSettings: Readonly<Record<string, unknown>> }) {
+  const id = from.threadSettings.situation;
+  if (id === undefined) return true;
+  if (typeof id !== "string" || !situationAccepts(app, from.createdAt)) return false;
+  const round = one<RoundWindow>(app.db, "select started_at startedAt,window_until windowUntil,quiet_until quietUntil from situation_instances where id=? and user_id=? and status='active'",
+    id, from.userId);
+  return !!round && situationResumable(app, round);
+}

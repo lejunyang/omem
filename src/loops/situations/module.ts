@@ -1,4 +1,5 @@
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { recoveredSituationReplyAllowed } from "./state.ts";
 import { consumers } from "./consumers.ts";
 
 // The runtime keeps the existing ask, first-look and item-settle kinds. The two keys mark only
@@ -12,6 +13,7 @@ export const situationsModule: ModuleManifest = {
   consumers,
   askHandlers: ["situation-enable", "situation-teach", "situation-teach-edit"],
   runInputKeys: ["situation", "situationTeaching"],
+  recoveredReplyAllowed: recoveredSituationReplyAllowed,
   routes: {
     sharedPrefix: true,
     legacy: [start],

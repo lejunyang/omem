@@ -6,7 +6,7 @@ import { disabledRunModule } from "../../runs/handlers.ts";
 import { canReadRun } from "../../identity/permissions.ts";
 import { cardRunAccount } from "../../identity/run-subjects.ts";
 import { moduleEnabled } from "../../modules/switch.ts";
-import { situationCutoff } from "../../../loops/situations/state.ts";
+import { modules } from "../../modules/sync.ts";
 import type { Thread } from "./threads.ts";
 
 export function recoveryAddress(t: Thread) {
@@ -39,10 +39,9 @@ export function recoveryActor(app: App, t: Thread, entry: ReplyRecord, runId: st
     if (disabledRunModule(row, id => runFor(app, id), app, { outbound: true })) return null;
     const address = json<{ recoveryAddress?: RecoveryAddress }>(row.input, {}).recoveryAddress;
     if (address && !sameAddress(t, address)) return null;
-    if (t.settings.situation) {
-      if (!moduleEnabled("situations") || Date.parse(row.created_at) < situationCutoff(app)) return null;
-      if (!one(app.db, "select 1 from situation_instances where id=? and user_id=? and status='active'", t.settings.situation, row.user_id)) return null;
-    }
+    for (const m of modules()) if (m.recoveredReplyAllowed?.(app, {
+      userId: row.user_id, createdAt: Date.parse(row.created_at), threadSettings: { ...t.settings },
+    }) === false) return null;
     // Revalidate the original identity, scope snapshot and thread. Neither a new grant nor a changed
     // workspace should repurpose an old response to a different person or disclose a revoked source.
     if (!canReadRun(app, row.user_id, runId)) return null;
