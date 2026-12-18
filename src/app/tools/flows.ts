@@ -14,8 +14,6 @@ import { checkEvidencePaths } from "../../context/sources/tools/resolve.ts";
 import { reconcileResultSchema } from "../../loops/flows/reconcile-schema.ts";
 import { channelPost } from "../../kernel/tools/channel-points.ts";
 
-const flowDef = moduleDef("flows");
-
 /**
  * A stage handed to the caller on someone else's item (loops/flows/people.ts): they may report on that stage
  * with only read access to the item, and what they say is their own word (`person`), never the owner's.
@@ -47,7 +45,7 @@ export function registerNoteItemChangeTool() {
 }
 
 export function registerFlowStageTools() {
-  flowDef({
+  moduleDef("flows")({
     name: "stage_report", description: "交代流程里一个阶段的结果。note 和 waiting_on 是写给本人看的：直接写结论和等的人或事（waiting_on 不用以“等”开头），不写运行、提问之类的内部编号。done：做完了，至少附一项依据（材料引用、运行、交办、方案）；要直接附证据正文用 evidence_text。要本人确认或由本人承担的阶段通常要本人确认，只有对账核实普通本人阶段的结果后可直接完成。blocked：做不下去，waiting_on 写等谁或等什么；要本人在几个做法里选一个时用 choices，每个做法成为卡片上的一个按钮，note 只写现状和为什么要选，不再列做法；等本人看、改或确认某份东西（表格、文档、预览页）时，把它的地址放进 links，卡片上直接能点开；结果说不清、要不要继续定不下来时加 unsure: true，允许按这一轮的升档预算重做。skip：写原因；不能代本人跳过，只有定向对账核实本人明确说这一段这次不做，并能引用原话时，才可补记普通本人阶段的跳过，不能代过显式确认。交给某个人（by: person）的阶段：他自己说做完了就算（要本人点头的阶段再问本人），别人替他说做完了会先发卡片问他；事项不是你的、只是这一段交给了你时，你只能交这一段的 done / blocked。",
     write: true, schema: z.object({ item: z.string(), stage: z.string(), state: z.enum(["done", "blocked", "skip"]), note: z.string().trim().min(1).max(4000), evidence: z.array(z.string()).max(50).optional(), evidence_text: evidenceTextSchema, links: z.array(z.object({ label: z.string().trim().min(1).max(80).describe("一句话说是什么，如“埋点核对表”"), url: z.string().trim().max(2000).describe("http(s) 地址") })).max(10).optional().describe("要本人打开的产物：表格、文档、预览页。传了就替换这一段之前交的链接，传空数组清掉"), waiting_on: z.string().max(300).optional(), unsure: z.boolean().optional(),
       choices: z.array(z.object({ label: z.string().trim().min(1).max(16).describe("按钮上的字，16 字以内，如“按推荐改并写表”"), detail: z.string().trim().max(200).optional().describe("一行说这个做法具体做什么"), recommended: z.boolean().optional().describe("推荐的那个标 true，最多一个") })).min(2).max(4).optional()
@@ -65,7 +63,7 @@ export function registerFlowStageTools() {
     },
   });
 
-  flowDef({
+  moduleDef("flows")({
     name: "stage_reopen", description: "重开事项的一个阶段，写原因及依据；下游等开始的卡片撤回，已完成阶段变成待复核，已跳过的保持跳过。正在做的下游助手阶段先停下，等新结果再做；本人承担的阶段只标待复核。对账发现卡住的助手运行已拿到原来缺的材料，可附新依据重做。",
     write: true, schema: z.object({ item: z.string(), stage: z.string(), reason: z.string().trim().min(1).max(4000), refs: z.array(z.string()).max(50).optional() }), handler: async (ctx, a) => {
       const item = flowItem(ctx, a.item, "flow"), refs = a.refs ?? [], by = flowActor(ctx);
@@ -78,7 +76,7 @@ export function registerFlowStageTools() {
 }
 
 export function registerSubmitFlowReconcileTool() {
-  flowDef({
+  moduleDef("flows")({
     name: "submit_flow_reconcile", description: "交一行结论。目的已达成或不再成立用 finish（reason、evidence、可选 close_item），不与 steps 同交。每个卡住阶段最多一个下一步：external（等外部恢复，填 retry_at 和恢复后核对什么）、assistant（原助手能完成，action 写具体指示）、owner（只有本人有权限或需要本人决策，why_owner 写明原因，action 写最小的一步）。普通本人阶段用 external 记下次核对时间，或在计划时间至少过一小时又查不到时用 owner 在进展里问一句，不附草稿。有依据就填 evidence；其它阶段要本人代联系时可附 person、draft、关联群 chat。已有自动回复授权时机器人经关联群发。没变化不交 steps，不通知。",
     write: true, schema: reconcileResultSchema,
     handler: async (ctx, a) => {
