@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import type { Config } from "../../../core/config.ts";
-import { dbBackend, one, run, type Db } from "../../../core/db.ts";
+import { dbBackend, one, run, sqliteMainFilePath, type Db } from "../../../core/db.ts";
 import type { DecisionQuestion } from "../../asks/decision.ts";
 import { type AdmissionAuthority, type BudgetWindow, type ModelAdmissionRequest, type ModelRouteGrant, type ModelTaskPolicy } from "./budget-contract.ts";
 import { requiredBudgetKeys, reserveModelAttempt, updateBudgetReceipt, type BudgetBalance } from "./budget-receipts.ts";
@@ -50,7 +50,7 @@ function databaseIdentity(db: Db) {
     const name = one<{ name: string }>(db, "select pg_catalog.current_database() as name")?.name;
     return name ? ["postgres", name] : null;
   }
-  const path = db.location?.("main");
+  const path = sqliteMainFilePath(db);
   if (!path) return null; // anonymous or memory stores are not durable, independently provable targets
   const stat = statSync(path, { bigint: true });
   return stat.isFile() && stat.ino !== 0n ? ["sqlite", `${stat.dev}:${stat.ino}`] : null;
