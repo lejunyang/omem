@@ -83,11 +83,17 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
         syncModules({ modules: { disabled: ["intake"] } });
         const check = (input: object) => disabledRunModule({ kind: "agent", lane: "meeting:m_demo", input: JSON.stringify(input) }, () => undefined, app);
         expect(check(legacy)).toBeUndefined(); // 当前 plan 不足以认领旧任务。
-        createRun(app, { kind: "agent", userId: "owner", lane: "meeting:m_demo", title: "会后总结", input: { listenMeeting: { contextId: "ctx_demo", meetingId: "m_demo", final: true } } });
+        const src = one<{ id: string }>(app.db, "select id from sources where uri='lark:meeting:m_demo'")!.id;
+        const previous = { spec: "assistant", rule: { id: "listen:ctx_demo" }, task: `之前的完整记录在材料 ${src}（read_source 读）。`, meetingId: "m_demo" };
+        createRun(app, { kind: "agent", userId: "owner", lane: "meeting:m_demo", title: "会后总结", input: { ...previous, listenMeeting: { contextId: "ctx_demo", meetingId: "m_demo", final: true } } });
         expect(check(legacy)).toBe("intake");
         expect(check({ ...legacy, rule: { id: "other" } })).toBeUndefined();
         expect(check({ ...legacy, task: "我想自己问一下会上讨论的内容" })).toBeUndefined();
         expect(check({ ...legacy, meetingId: "m_other" })).toBeUndefined();
+        expect(check({ ...legacy, task: String(legacy.task).replace(src, "s_other") })).toBeUndefined();
+        const different = createRun(app, { kind: "agent", userId: "owner", lane: "meeting:m_demo", title: "另一条规则接手", input: { ...previous, rule: { id: "r_regular" } } });
+        run(app.db, "update runs set created_at=? where id=?", new Date(Date.now() + 1000).toISOString(), different.id);
+        expect(check(legacy)).toBeUndefined();
       }
       if (count) expect(JSON.parse(queued[0].input)).toMatchObject({ silent: true, meetingId: "m_demo", task: expect.stringContaining("meeting_outcomes") });
     } finally {
