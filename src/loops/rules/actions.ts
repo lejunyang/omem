@@ -1,3 +1,4 @@
+import { ruleCanRun } from "./module/activation.ts";
 import { consented, runAsOf } from "./run-as.ts";
 import type { App } from "../../core/app.ts";
 import { CODE_STARTERS } from "../../agents/tool-help.ts";
@@ -111,6 +112,7 @@ export function queueRuleSupplement(app: App, work: Run, triggers: RuleTrigger[]
 export const WAIT_LOOKBACK_MS = 60_000;
 
 export async function runActions(app: App, rule: Rule, e: RuleEvent, reason: string, given: Extra = {}, actions: RuleAction[] = rule.actions): Promise<ActionResult[]> {
+  if (!ruleCanRun(rule) || (actions !== rule.actions && !ruleCanRun({ ...rule, actions }))) return [];
   const { userId, spaceId: personal } = ruleAccount(app, rule);
   const out: ActionResult[] = [];
   const extra: Extra = { ...given, outputs: [...(given.outputs ?? [])] };

@@ -1,3 +1,4 @@
+import { rulesEnabled } from "./module/activation.ts";
 import { policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import type { App } from "../../core/app.ts";
 import { getSpace } from "../../core/spaces.ts";
@@ -331,6 +332,7 @@ export function addressed(app: App, key: string) {
 }
 /** Whether any rule took this event (claimed it, to act now or after a wait). */
 export function claimedByRule(app: App, key: string) {
+  if (!rulesEnabled()) return false;
   return !!one(app.db, "select 1 from rule_handled h left join rules r on r.id=h.rule_id where h.key = ? and h.rule_id != ? and coalesce(json_extract(r.origin, '$.kind'), '') != 'situation'", key, ADDRESSED);
 }
 /**
@@ -361,6 +363,7 @@ export function rulesJudging(key: string) {
  * `chatKey` (`chat:<id>`): a rule firing once per chat counts from `since` (the message's time) on.
  */
 export function ruleClaim(app: App, key: string, chatKey: string, since: string): { rule: string; waiting: boolean; failed?: boolean } | null {
+  if (!rulesEnabled()) return null;
   const fired = all<{ name: string; results: string }>(app.db,
     `select r.name, f.results from rule_firings f join rules r on r.id = f.rule_id
       where coalesce(json_extract(r.origin, '$.kind'), '') != 'situation' and (f.event_key in (?, ?) or (f.event_key = ? and f.at >= ?)) order by f.id desc limit 5`,

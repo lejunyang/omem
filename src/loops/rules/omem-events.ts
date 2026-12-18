@@ -1,3 +1,4 @@
+import { rulesEnabled } from "./module/activation.ts";
 import type { App, AppEvent } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { json, sha256, truncate } from "../../core/util.ts";
@@ -30,6 +31,7 @@ function listening(app: App) {
 
 /** Hand one of omem's events to the rules (awaited in tests; callers elsewhere let it go). */
 export async function dispatchOmemEvent(app: App, facts: OmemFacts, at = new Date(), eventId?: string) {
+  if (!rulesEnabled()) return false;
   const event: RuleEvent = { key: eventId ?? `omem:${facts.type}:${facts.id}:${at.toISOString()}`, kind: "omem", at: at.toISOString(), omem: facts, via: "omem" };
   if (facts.type === "browser.watch.changed") {
     const watch = one<{ enabled: number | null }>(app.db, `select r.enabled from browser_watches w left join rules r on r.id=w.rule_id
@@ -134,7 +136,7 @@ function askFacts(app: App, id: string, status: string): OmemFacts | null {
 
 /** Listen on the bus for the rest of the process (once per app). */
 export function attachOmemEvents(app: App) {
-  if (attached.has(app)) return;
+  if (!rulesEnabled() || attached.has(app)) return;
   attached.add(app);
   const listener = (e: AppEvent) => {
     let facts: OmemFacts | null = null;

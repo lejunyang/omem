@@ -1,3 +1,4 @@
+import { rulesEnabled } from "./module/activation.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -148,6 +149,7 @@ async function sendApprovalCard(app: App, rule: Rule, runId: string, input: Scri
 /** The approver's decision. The channel renders the receipt. */
 export function decideScript(app: App, payload: { runId: string }, approve: boolean, by: string): ScriptDecision {
   const r = getRun(app, payload.runId);
+  if (approve && !rulesEnabled()) throw new HttpError(409, "规则模块已关闭，不能批准执行");
   if (r.kind !== "rule-script") throw new HttpError(403, "这次运行不接受脚本审批");
   requireHostRun(app, r.id);
   const input = r.input as unknown as ScriptInput;
@@ -239,6 +241,7 @@ export async function execScript(app: App, o: { runId: string; spaceId: string; 
 
 /** Run kind rule-script: approved (or not needing it), run the script and keep what it printed. */
 export async function runScript(app: App, run: Run, signal?: AbortSignal) {
+  if (!rulesEnabled()) return { skipped: "规则模块已关闭，没有执行" };
   const { userId, runSpace, spaceId } = requireHostRun(app, run.id);
   const input = run.input as unknown as ScriptInput;
   if (input.approval.by !== "none" && input.approval.status !== "approved") return { skipped: input.approval.status === "declined" ? "审批人决定不执行" : "没有得到批准，没有执行" };

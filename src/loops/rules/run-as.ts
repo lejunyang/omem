@@ -1,3 +1,4 @@
+import { rulesEnabled } from "./module/activation.ts";
 import { can, audit } from "../../kernel/identity/permissions.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
 import { getThread } from "../../kernel/agent/session/threads.ts";
@@ -110,6 +111,7 @@ export function syncRunAs(app: App, rule: Rule) {
     if (r.status === "pending" && r.ask_id) cancelAsk(app, r.ask_id, "规则不再以他的身份运行");
     run(app.db, "delete from rule_run_as where rule_id = ? and user_id = ?", rule.id, r.user_id);
   }
+  if (!rulesEnabled()) return;
   for (const userId of listed) {
     const r = rowOf(app, rule.id, userId);
     if (!r || r.status === "unavailable") ask(app, rule, userId);
@@ -157,6 +159,7 @@ export function myRunAs(app: App, userId: string) {
 /** The person themselves withdraws (or, with grant, agrees from the account page to a pending ask). */
 export function decideRunAs(app: App, ruleId: string, userId: string, grant: boolean, by: string) {
   if (by !== userId) throw new HttpError(403, "只有本人能决定自己的身份给不给用");
+  if (grant && !rulesEnabled()) throw new HttpError(409, "规则模块已关闭，只能撤回同意");
   const r = rowOf(app, ruleId, userId);
   if (!r) throw new HttpError(404, "这条规则没有请你同意");
   if (r.status === "pending" && r.ask_id) cancelAsk(app, r.ask_id, grant ? "已在账号页同意" : "已在账号页拒绝");
@@ -176,8 +179,9 @@ registerAskHandler("rule-run-as", async (app, q, context) => {
   const r = rowOf(app, ruleId, userId);
   if (!r || r.ask_id !== q.id || r.status !== "pending") return;
   record(app, ruleId, userId, q.choice === 0 ? "granted" : "declined");
-}, (_app, q, context, by) => {
+}, (_app, q, context, by, answer) => {
   if (by !== context.userId || by !== q.userId) throw new HttpError(403, "只有被问的人能回答");
+  if (answer?.choice === 0 && !rulesEnabled()) throw new HttpError(409, "规则模块已关闭，只能撤回同意");
 });
 
 // ---- Who a running rule acts as ------------------------------------------------------------

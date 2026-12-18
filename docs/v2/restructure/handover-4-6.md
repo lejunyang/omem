@@ -41,7 +41,7 @@
 | 第一批 | N14a 编码模块：清单和入口判断 | `feat/module-coding` | 本机 Opus 子代理 | 600–800 |
 | 第一批 | N18a 关注模块：清单和入口判断 | `feat/module-intake` | 本机 Opus 子代理 | 600–800 |
 | 第一批 | N14c `repo.lessons` 的 task 注入 | `feat/repo-lessons-injection` | 编码 Agent | 250–350 |
-| 第一批 | N15 规则模块 | `feat/module-rules` | 编码 Agent | 450–600 |
+| 第一批 | N15 规则模块（已合入；旧登记留 R3） | `feat/module-rules` | 子代理 | 已验 |
 | 第一批 | N16 持续跟进模块 | `feat/module-situations` | 编码 Agent | 400–500 |
 | 第一批 | N17 有人找你模块 | `feat/module-mentions` | 编码 Agent | 350–500 |
 | 第二批 | N14b 编码的接口（四十多条逐条搬权限） | `feat/module-coding-routes` | 编码 Agent | 350–450，等 N14a |

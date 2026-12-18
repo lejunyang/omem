@@ -4,7 +4,7 @@ export const runKinds = [
   "heartbeat",
   "code", "review", "sync", "brief",
   "ingest-shadow", "note-review",
-  "rule-fire", "rule-script", "wake",
+  "wake",
   "triage", "digest", "peer-agent",
   "req-split", "speaking-review", "mention", "quality-audit",
   "listen-coach", "outcome-review", "asks-backfill", "problem-follow",
