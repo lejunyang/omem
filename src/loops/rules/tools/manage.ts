@@ -1,5 +1,6 @@
+import { RULES_MODULE } from "../module/activation.ts";
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import { space, canRead, writeSpace } from "../../../kernel/tools/scope.ts";
 import { OWNER, userName } from "../../../core/users.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
@@ -8,6 +9,8 @@ import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { HttpError } from "../../../core/util.ts";
 import { runUser, getRun, addRunEvent } from "../../../kernel/agent/run/runs.ts";
+
+const def = moduleDef(RULES_MODULE);
 
 export function registerListRulesTool() {
   def({
@@ -57,7 +60,7 @@ export function ruleSpace(ctx: ToolContext, requested: string) {
 }
 
 export function registerIgnoreNotificationRuleTool() {
-  def({
+  coreDef({
     name: "ignore_notification_rule",
     description:
       "记录一条本人明确给出的免提醒规则（本人引用/回复某条通知说“这类不用提醒我”时用）。规则由模型在每次推送前语义判断；只静默飞书推送，应用内通知仍保留。不要拿一次性事件当通用规则。",
@@ -77,7 +80,7 @@ export function registerIgnoreNotificationRuleTool() {
 export function registerProposeProbeTool() {
   // ---- 快速通道 (docs/v2/loops/first-look.md): probes and the first look's hand-in --------------------------
 
-  def({
+  coreDef({
     name: "propose_probe",
     description:
       "提议把一组只读查询存成预查（rules/probes.ts）：同一类消息每次都要先跑同样几条查询时用。宿主把完整代码发给本人，本人点“保存”才进预查库（以本人名义），点“不要”以后不再提同名的。代码只读；事件 JSON 从标准输入或环境变量 OMEM_EVENT 读，正则取到的值在其中的 captures（也在 OMEM_CAPTURES），不要把消息内容拼进命令。",

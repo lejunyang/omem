@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { operationRuleSchema, operationRulesSchema, type OperationRule } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { listPlugins } from "../../kernel/modules/plugins/registry.ts";
 import { commandGateDir } from "../../kernel/agent/commands/command-gate.ts";
 import { currentRules, digest, saveOperationRules } from "../../kernel/agent/commands/operation-policy.ts";
@@ -133,6 +134,7 @@ export function disableRulePack(app: App, id: string) {
 /** Bundled task rules go on the rules page, not into the security policy packs above.
  * Seed once, always off. The owner's later edit, activation or removal is theirs. */
 export function seedBundledTaskRules(app: App, root: string) {
+  if (!moduleEnabled("rules")) return;
   const marker = `rule_pack_seeded:${ASSIGNED_SWEEP_RULE}`;
   if (one(app.db, "select 1 from kv where key=?", marker)) return;
   if (!one(app.db, "select 1 from rules where id=?", ASSIGNED_SWEEP_RULE)) {

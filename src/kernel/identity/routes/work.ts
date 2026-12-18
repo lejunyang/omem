@@ -11,13 +11,6 @@ export const workRoutes: Record<string, RouteRule> = {
   "GET /api/long-tasks/:id": "self",
   "POST /api/long-tasks": "self",
   "PATCH /api/long-tasks/:id": "self",
-  "GET /api/rules": cap("rules.view"),
-  "GET /api/rules/:id": cap("rules.view"),
-  "POST /api/rules": cap("rules.edit"),
-  "PUT /api/rules/:id": cap("rules.edit"),
-  "DELETE /api/rules/:id": cap("rules.edit"),
-  "POST /api/rules/draft": cap("rules.edit"),
-  "POST /api/rules/test": cap("rules.edit"),
   // What waits for the person across modules, an item's parent, a change marked 对我没用 (items/work/work-http.ts
   // registerWorkCoreRoutes). The work page and a line's page are the lines module's (src/context/items/lines/http.ts).
   "GET /api/pending": "self",

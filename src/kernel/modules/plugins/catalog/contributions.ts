@@ -11,6 +11,7 @@ import { listMcpServers, saveMcpServer } from "../../../agent/mcp-servers.ts";
 import { listRules, saveRule } from "../../../../loops/rules/store.ts";
 import { addFlowIfMissing, flowExists } from "../../../../loops/flows/definitions.ts";
 import { ruleInputSchema } from "../../../../loops/rules/types.ts";
+import { moduleEnabled } from "../../switch.ts";
 import type { LoadedPlugin } from "../registry.ts";
 
 const secretName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/);
@@ -108,7 +109,7 @@ export function seedContributions(app: App, p: LoadedPlugin) {
   if (!p.enabled) return;
   const names = imported(app, p.manifest.id);
   const errors: Record<string, string> = {};
-  for (const file of p.manifest.rules) {
+  for (const file of moduleEnabled("rules") ? p.manifest.rules : []) {
     if (Object.hasOwn(names, file)) continue;
     try {
       const raw = YAML.parse(readFileSync(join(p.dir, "rules", `${file}.yaml`), "utf8"));

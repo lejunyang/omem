@@ -1,3 +1,4 @@
+import { rulesEnabled } from "./module/activation.ts";
 import type { App } from "../../core/app.ts";
 import { ruleAccount } from "./account.ts";
 import type { Run } from "../../kernel/agent/run/runs.ts";
@@ -15,6 +16,7 @@ import type { Condition, Rule, RuleAction, RuleEvent } from "./types.ts";
  * (rule_handled, by message id).
  */
 export async function pollFastRules(app: App) {
+  if (!rulesEnabled()) return 0;
   const { listRules } = await import("./store.ts");
   if (polling.has(app)) return 0;
   const rules = listRules(app, { enabledOnly: true }).filter(r => {
@@ -87,6 +89,7 @@ export function waitMatches(a: Pick<WaitAction, "contains" | "matches">, text: s
  * it as `awaited`.
  */
 export async function waitThenAct(app: App, input: { ruleId: string; key: string; event: RuleEvent; wait: WaitAction; actions: RuleAction[]; reason?: string; since: number }, signal?: AbortSignal, waiting?: Run) {
+  if (!rulesEnabled()) return { summary: "规则模块已关闭，没有执行" };
   const { findRule } = await import("./store.ts");
   const rule = findRule(app, input.ruleId);
   if (!rule?.enabled) return { summary: "规则已停用或删除，没有执行" };

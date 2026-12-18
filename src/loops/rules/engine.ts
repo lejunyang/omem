@@ -1,4 +1,5 @@
 import { captureSpace, hostCaptureSpace, messageSourceSpaces } from "../../kernel/identity/capture-space.ts";
+import { ruleCanRun, rulesEnabled } from "./module/activation.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
@@ -25,11 +26,12 @@ import { OMEM_TYPE_LABEL, ruleInputSchema, type Rule, type RuleEvent, type RuleI
  */
 /** `only`: the rules this event is for (the fast check reaches only rules set to it, fast.ts). */
 export async function dispatchRuleEvent(app: App, e: RuleEvent, only?: (r: Rule) => boolean) {
-  const { endSituationSignal } = await import("../situations/instances.ts");
-  const ended = await endSituationSignal(app, e);
+  const on = rulesEnabled();
+  if (!on && e.kind !== "message") return;
+  const ended = on ? await (await import("../situations/instances.ts")).endSituationSignal(app, e) : new Set<string>();
   let rules: Rule[];
   try {
-    rules = listRules(app, { enabledOnly: true }).filter((r) => r.trigger.event === e.kind && meetingFromOk(r, e) && inScope(app, r, e) && (!only || only(r)));
+    rules = listRules(app, { enabledOnly: true }).filter((r) => ruleCanRun(r) && r.trigger.event === e.kind && meetingFromOk(r, e) && inScope(app, r, e) && (!only || only(r)));
   } catch {
     return;
   }
@@ -91,7 +93,7 @@ export function snapshotRuleEvents(app: App, events: RuleEvent[]): RuleEvent[] {
 
 /** Several events (a capture batch) in order. */
 export async function dispatchRuleEvents(app: App, events: RuleEvent[]) {
-  if (!events.length || !listRules(app, { enabledOnly: true }).length) return;
+  if (!events.length || !listRules(app, { enabledOnly: true }).some(ruleCanRun)) return;
   // The whole batch is being judged from now: later events wait their turn behind the model calls of earlier ones.
   const keys = events.map((e) => e.key);
   keys.forEach(startJudging);
@@ -109,6 +111,7 @@ export async function dispatchRuleEvents(app: App, events: RuleEvent[]) {
 
 /** A schedule rule's tick (scheduler kind "rule"). */
 export async function fireScheduledRule(app: App, ruleId: string) {
+  if (!rulesEnabled()) return;
   const rule = listRules(app, { enabledOnly: true }).find((r) => r.id === ruleId);
   if (!rule || rule.trigger.event !== "schedule") return;
   const at = new Date().toISOString();
@@ -182,6 +185,7 @@ async function consider(app: App, rule: Rule, e: RuleEvent) {
  * the actions after it run now, as they were when it fired.
  */
 export async function fireAfterWait(app: App, ruleId: string, key: string, e: RuleEvent, later?: { actions: Rule["actions"]; reason?: string; discussion?: string; outputs?: import("./probes/probes.ts").StepOutput[] }, waiting?: Run) {
+  if (!rulesEnabled()) return { summary: "规则模块已关闭，没有执行" };
   const rule = listRules(app, { enabledOnly: true }).find((r) => r.id === ruleId);
   if (!rule) {
     recordBrowserWatchResult(app, e, { status: "no_rule", matched: null, reason: "没有规则处理" }, ruleId);

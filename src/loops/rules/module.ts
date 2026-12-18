@@ -1,0 +1,64 @@
+import { AGENTS, cap, type RouteRule } from "../../kernel/identity/routes/rule.ts";
+import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { RULES_MODULE } from "./module/activation.ts";
+import type { StepOutput } from "./probes/probes.ts";
+import type { RuleAction, RuleEvent } from "./types.ts";
+
+declare module "../../kernel/agent/run/run-kinds.ts" {
+  interface ModuleRunKinds { "rule-fire": true; "rule-script": true }
+}
+
+const rules: Record<string, RouteRule> = {
+  "GET /api/rules": cap("rules.view"),
+  "GET /api/rules/:id": cap("rules.view"),
+  "POST /api/rules": cap("rules.edit"),
+  "PUT /api/rules/:id": cap("rules.edit"),
+  "DELETE /api/rules/:id": cap("rules.edit"),
+  "POST /api/rules/draft": cap("rules.edit"),
+  "POST /api/rules/test": cap("rules.edit"),
+  "GET /api/rules/:id/permissions": AGENTS,
+  "GET /api/rules/:id/run-as": AGENTS,
+  "POST /api/rules/:id/run-as/:userId/ask": AGENTS,
+  "GET /api/rule-run-as-candidates": AGENTS,
+  "POST /api/rule-conversations": AGENTS,
+  "POST /api/rules/:id/to-listen": AGENTS,
+};
+
+type RuleFire = {
+  ruleId: string;
+  key: string;
+  event: RuleEvent;
+  actions?: RuleAction[];
+  reason?: string;
+  discussion?: string;
+  outputs?: StepOutput[];
+  wait?: Extract<RuleAction, { type: "wait-message" }>;
+  since?: number;
+};
+
+export const rulesModule: ModuleManifest = {
+  id: RULES_MODULE,
+  label: "规则",
+  description: "业务规则与自动触发，不影响操作审批、成员身份撤回和 Agent 的临时唤醒",
+  adopts: { runKinds: ["rule-fire", "rule-script"] },
+  runKinds: {
+    async "rule-fire"(ctx) {
+      const { ruleId, key, event, actions, reason, discussion, outputs, wait, since } = ctx.run.input as RuleFire;
+      if (wait) return (await import("./fast.ts")).waitThenAct(ctx.app, { ruleId, key, event, wait, actions: actions ?? [], reason, since: since ?? Date.now() }, ctx.signal, ctx.run);
+      return (await import("./engine.ts")).fireAfterWait(ctx.app, ruleId, key, event, actions ? { actions, reason, discussion, outputs } : undefined, ctx.run);
+    },
+    async "rule-script"(ctx) {
+      return (await import("./script.ts")).runScript(ctx.app, ctx.run, ctx.signal);
+    },
+  },
+  // First-level rule jobs can also be ordinary agent runs with the stored rule marker. Wake uses its own kind.
+  runInputKeys: ["rule"],
+  askHandlers: ["rule-enable"],
+  routes: {
+    rules,
+    sharedPrefix: true,
+    legacy: Object.keys(rules).filter(key => !key.split(" ")[1].startsWith("/api/rules/")),
+    // The existing HTTP registrar also installs core wake and consent routes; keep that shared call in server.ts.
+    register() {},
+  },
+};
