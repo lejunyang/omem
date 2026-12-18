@@ -453,10 +453,11 @@ export async function setupInteractive(app: App) {
       { value: "ffmpeg", name: "附件压缩（ffmpeg，可选）" },
       { value: "sessions", name: "会话与并发" },
       { value: "schedules", name: "定时任务（巡检、简报、做梦、同步…）" },
+      { value: "presets", name: "实例预设（最后预览，可选个人笔记、团队研发或值班）" },
     ],
   });
-  const before = JSON.stringify(config.embeddings);
-  for (const s of sections) {
+  const before = JSON.stringify(config.embeddings), beforeDb = JSON.stringify(config.database);
+  for (const s of sections.filter(section => section !== "presets")) {
     try {
       if (s === "database") await setupDatabaseSection(config, app.home, { app });
       if (s === "agents") await setupAgentsSection(config, app.home);
@@ -497,6 +498,29 @@ export async function setupInteractive(app: App) {
       out("");
     }
   }
+  // 先完成其它显式修改，再对最新书面设置预览。不能用 setup 旧的 config 对象覆盖预设窄写。
+  let presetSaved = false;
+  if (sections.includes("presets")) try {
+    if (JSON.stringify(config.database) !== beforeDb) throw new Error("本轮已改数据连接，请重新打开该库后再预览预设");
+    const { applyPreset, listPresets, previewPresetApplication } = await import("./app/preset-apply.ts");
+    const { presetPreviewText, presetReceiptText } = await import("./app/cli-presets.ts");
+    const userId = (await import("./kernel/identity/space-jobs.ts")).hostAccount(app).userId;
+    const list = listPresets(app, userId);
+    const id = await select({ message: "选一套预设（先查看改动）", default: "",
+      choices: [...list.presets.map(p => ({ name: p.label, value: p.id })), { name: "不改预设", value: "" }] });
+    if (id) {
+      const preview = previewPresetApplication(app, userId, id);
+      out(presetPreviewText(preview));
+      if (preview.status === "ready" && await confirm({ message: "按这份预览保存预设？", default: false })) {
+        const receipt = applyPreset(app, userId, id, preview.revision);
+        presetSaved = receipt.status === "saved";
+        out(presetReceiptText(receipt));
+      }
+    }
+  } catch (e) {
+    if ((e as Error).name === "ExitPromptError") throw e;
+    out(`  预设未完成：${(e as Error).message}`);
+  }
   out(`\n已保存到 ${join(app.home, "config.json")}。`);
   const { manageService, formatService } = await import("./core/service.ts");
   let running = false;
@@ -509,7 +533,7 @@ export async function setupInteractive(app: App) {
       { value: "go", name: running ? "重启" : "启动" },
       { value: "later", name: "稍后", description: "omem service start 启动；或前台运行 omem serve" },
     ],
-    default: "go",
+    default: presetSaved ? "later" : "go",
   });
   if (action === "go") {
     try {
