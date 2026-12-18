@@ -1,3 +1,4 @@
+import { pluginBackendStatus } from "./backends/catalog.ts";
 import { allCredentials, answerCredentialInput, logoutCredential, myCredentials, setCredentialSharing, startCredentialLogin } from "./credentials/credentials.ts";
 import type { RequestAuth } from "../identity/http.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -71,7 +72,7 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     const id = who(req);
     return { ...myAccounts(app, id), ...(isAiMember(app, id) ? {
       ai: memberAi(app, id),
-      profiles: allProfiles(app.config).filter(p => backendAvailable(p, app.home, app, id)).map(p => ({ id: p.id, name: p.name ?? p.id })),
+      profiles: allProfiles(app.config).filter(p => backendAvailable(p, app.home, app, id)).map(p => ({ id: p.id, name: p.name ?? p.id, pluginBackend:pluginBackendStatus(p) })),
     } : {}) };
   });
   server.put("/api/me/agent-accounts/settings", async req => setMemberAi(app, who(req), req.body));

@@ -162,6 +162,12 @@ export function registerCredential(plugin: string, def: CredentialDef, settings 
   if (!ID.test(def.id) || !def.name?.trim() || typeof def.login !== "function") throw new Error("凭据需要有效的 id、name 和 login");
   for (const name of ["ownerLogin", "refresh", "check", "logout", "provide", "precheck"] as const)
     if (def[name] !== undefined && typeof def[name] !== "function") throw new Error(`凭据 ${name} 需要回调函数`);
+  if (def.modelSource) {
+    const m = def.modelSource;
+    if (!ID.test(m.id) || !m.name?.trim() || !ID.test(m.runtimes?.codex) || !ID.test(m.runtimes?.claude) || m.runtimes.codex === m.runtimes.claude ||
+        typeof m.catalog !== "function" || typeof m.forward !== "function" || credentialMethods().some(c => c.plugin === plugin && c.modelSource?.id === m.id))
+      throw new Error("模型来源声明无效或重复");
+  }
   const provides = providesSchema.parse(def.provides);
   if (provides.downloads?.length) {
     const claimed = new Set(credentialMethods().flatMap(m => m.provides.downloads?.flatMap(d => Object.keys(d.env)) ?? []));

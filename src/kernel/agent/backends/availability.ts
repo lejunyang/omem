@@ -1,3 +1,4 @@
+import { sourceBackendEnabled } from "../credentials/member-models.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { doubaoTokenExists } from "../../../adapters/backends/doubao/doubao.ts";
 import { commandExists } from "../host/spawn.ts";
@@ -26,6 +27,7 @@ export function backendAvailable(profile: AgentProfile, home: string, ...account
     const p = pairedIn(home).find((x) => x.id === profile.peer!.id);
     return !!p && (!backOnly(p) || backOnline(home, p.id));
   }
+  if (pluginBackendStatus(profile)?.memberModelSource && (!account.length || !sourceBackendEnabled(account[0],profile.source??profile.id))) return false;
   if (pluginBackendStatus(profile)?.available === false) return false;
   if (profile.keyRef && !keyOf(profile.keyRef, home)) return false;
   if (!available.has(profile.command)) available.set(profile.command, commandExists(profile.command));

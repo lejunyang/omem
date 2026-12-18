@@ -214,7 +214,15 @@ export type CredentialDownload = {
   /** Full Authorization header value. Only the host receives it. */
   authorization(ctx: CredentialContext): Promise<string>;
 };
+export type ModelRuntime = "codex" | "claude";
+export type MemberSourceModel = {id: string; name: string; group: string; runtimes: ModelRuntime[]; efforts?: string[]; defaultEffort?: string; contextWindow?: number; maxOutputTokens?: number};
+export type MemberModelSource = {
+  id: string; name: string; runtimes: Record<ModelRuntime,string>;
+  catalog(ctx: CredentialContext): Promise<MemberSourceModel[]>;
+  forward(ctx: CredentialContext, request: {runtime: ModelRuntime; model: string; body: Record<string,unknown>; signal: AbortSignal}): Promise<Response>;
+};
 export type CredentialDef = {
+  modelSource?: MemberModelSource;
   /** Unique within the plugin; the full name is `<plugin>:<id>`. */
   id: string;
   name: string;
@@ -264,6 +272,7 @@ export type CredentialDef = {
 };
 export type CredentialApi = {
   /** Older hosts omit this flag and cannot register memberCommandEnv. */
+  supportsMemberModelSources?: true;
   supportsMemberCommandEnv?: true;
   /** Older hosts omit this flag: they reject a command's `describe` and a verdict's `askEffect`. */
   supportsCommandDescribe?: true;

@@ -190,6 +190,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     // So does the code change notification (its hook token, sources/code-index-http.ts).
     if (req.routeOptions.url === "/api/credentials/outcome" || req.routeOptions.url === "/api/remote/agent-browser") return; // Authenticated by gateCaller.
     // The API-key relay checks its own per-backend token (core/ai-relay.ts).
+    if (req.method === "POST" && req.routeOptions.url === "/api/ai/member-relay/v1/:format") return;
     if (!req.url.startsWith("/api/") || /^\/api\/(tools|downloads|command-gate|operation-gate|code-index\/notify|hooks|ai\/relay)(\/|\?|$)/.test(req.url)) return;
     // A credential omem did not issue: an authenticator plugin checks it first (src/kernel/identity/login/authenticators.ts).
     await checkBearer(app, bearerToken(req));

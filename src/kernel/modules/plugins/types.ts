@@ -326,6 +326,7 @@ export type PluginApi = import("../../../../packages/plugin-sdk/server.ts").Proc
    * refreshes it before `expiresAt`, calls `provide` and mounts what `provides` declares. A plugin in
    * the data directory declares `permissions.credential: true`; only code trusted to run inside omem.
    */
+  supportsMemberModelSources?: true;
   supportsMemberCommandEnv?: true;
   supportsCommandDescribe?: true;
   supportsDownloads?: true;

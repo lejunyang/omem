@@ -1,4 +1,4 @@
-import { computed, inject, provide, ref, type InjectionKey, type Ref } from "vue";
+import { computed, inject, provide, ref, watch, type InjectionKey, type Ref } from "vue";
 import { ownerCalled } from "../../../lib/owner-name";
 import { get, put } from "../../../api";
 import { state, toast } from "../../../store";
@@ -6,6 +6,8 @@ import { setSettingsSections, settingsSections } from "../../../lib/caps";
 import { saveRefusal, type SettingsSections } from "./settings-access";
 import { network } from "../../agent/lib/network-status";
 import { detectProbe, probes as shared, reportsModels, seedProbe, type Probe } from "../../agent/lib/probes";
+import { readCatalogue, useSources } from "../../agent/lib/member-sources";
+import { findSource, modelsFor, sourceOptions, type Catalogue } from "../../agent/lib/member-source-options";
 import { modelLabel } from "../../agent/lib/model-names";
 
 /**
@@ -13,11 +15,11 @@ import { modelLabel } from "../../agent/lib/model-names";
  * the configuration as the server returned it, the installed backends, and one way to save a part of
  * the configuration (`PUT /api/settings`, which says when a change needs a restart).
  */
-export type Profile = { id: string; name?: string; transport: string; command: string; args: string[]; model?: string; effort?: string; installed: boolean; install?: string; installable?: boolean; networkReason?: string | null; peer?: unknown; source?: string; pluginBackend?: { plugin: string; name: string; available: boolean; reason?: string };
+export type Profile = { id: string; name?: string; transport: string; command: string; args: string[]; model?: string; effort?: string; installed: boolean; install?: string; installable?: boolean; networkReason?: string | null; peer?: unknown; source?: string; pluginBackend?: { memberModelSource?: string; plugin: string; name: string; available: boolean; reason?: string };
   /** `false` for someone who may only look: `probe` is the cached result, and the backend is never asked. */
   canProbe?: boolean; probe?: Probe | null };
 /** A plugin's backend the configuration still names after the plugin went (`unavailableBackends`). */
-export type UnavailableBackend = { id: string; name?: string; pluginBackend: { plugin?: string; name: string; reason?: string } };
+export type UnavailableBackend = { id: string; name?: string; pluginBackend: { memberModelSource?: string; plugin?: string; name: string; reason?: string } };
 export type ModelSource = { via: "local" | "osdk" | "hub"; path?: string; syncing?: boolean; error?: string; osdk: boolean; known: boolean; cached?: boolean; size?: string };
 /** `rerank` of `GET /api/settings` (src/context/search/rerank.ts `rerankStatus`); for a cloud API `state` and `error` are its last call's. */
 export type RerankStatus = { enabled: boolean; model: string | null; state: "idle" | "loading" | "ready" | "failed"; error: string; calls: number; timeouts: number; lastMs: number; source?: ModelSource | null; provider?: string | null; kind?: string; lastError?: string | null };
@@ -97,6 +99,19 @@ type ProbeData = { agent: string; models: string[]; efforts: string[]; effortsBy
 /** The installed backends and what each offers (models, effort levels): the pickers of several tabs use them. */
 export function useBackends(profiles: Ref<Profile[]>) {
   const installedProfiles = computed(() => profiles.value.filter((p) => p.installed));
+  const { sources, status } = useSources();
+  const scoped = (id?: string) => !!profiles.value.find(p => p.id === id)?.pluginBackend?.memberModelSource || !!findSource(sources.value, id);
+  const catalogues = ref<Record<string, Catalogue>>({});
+  const active = computed(() => sources.value.filter(s => s.enabled && Object.values(s.runtimes).some(r => r.enabled && installedProfiles.value.some(p => p.id === r.backend))));
+  watch(() => [state.me?.id, status.value, active.value] as const, async ([user, ready, list], _, cleanup) => {
+    let current = true; cleanup(() => { current = false; }); catalogues.value = {};
+    if (!user || ready !== "ready") return;
+    await Promise.all(list.map(async s => {
+      try { const result = await readCatalogue(s.id);
+        if (current) catalogues.value[s.id] = result;
+      } catch { /* An unavailable member catalogue never falls back to a shared probe. */ }
+    }));
+  }, { immediate: true, flush: "sync" });
   const profileOptions = computed(() => installedProfiles.value.map((p) => ({ value: p.id, label: p.name ?? p.id, hint: p.networkReason ?? p.id })));
   // Shared with the profile forms (lib/probes.ts): a backend is asked once per tab unless refreshed.
   const probes = computed(() => {
@@ -110,26 +125,30 @@ export function useBackends(profiles: Ref<Profile[]>) {
   /** Effort levels for a model on a backend: per model when the probe knows them, else all levels. */
   function effortsOf(profileId: string | undefined, model?: string | null): string[] {
     const d = probes.value[profileId ?? ""]?.data;
-    if (!d) return [];
+    if (scoped(profileId) || !d) return [];
     if (d.effortsByModel && model && model in d.effortsByModel) return d.effortsByModel[model];
     return d.efforts;
   }
   function modelOptionsFor(profileId: string | undefined, key: "model" | "effort", current?: string, model?: string) {
+    if (scoped(profileId) && key === "model") {
+      const binding = findSource(sources.value, profileId);
+      return sourceOptions(binding ? modelsFor(binding, catalogues.value[binding.source.id]) : [], current, "跟随默认");
+    }
     const offered = (key === "model" ? probes.value[profileId ?? ""]?.data?.models : effortsOf(profileId, model ?? profiles.value.find((x) => x.id === profileId)?.model)) ?? [];
     const list = current && !offered.includes(current) ? [current, ...offered] : offered;
     return [{ value: "", label: "跟随默认" }, ...list.map((v) => ({ value: v, label: key === "model" ? modelLabel(v, profileId) : v }))];
   }
   /** Backends that can report their models and effort levels. */
-  const probeable = (p: Profile) => reportsModels(p.transport);
+  const probeable = (p: Profile) => !scoped(p.id) && reportsModels(p.transport);
   /**
    * Read cached probes (or probe once) for every installed ACP agent so the dropdowns can fill. Someone
    * who may only look gets the cached results with the list (`canProbe: false`): nothing is asked.
    */
   async function loadProbes() {
-    for (const p of installedProfiles.value) if (p.canProbe === false) seedProbe(p.id, p.probe);
+    for (const p of installedProfiles.value) if (!scoped(p.id) && p.canProbe === false) seedProbe(p.id, p.probe);
     await Promise.all(installedProfiles.value.filter((p) => p.canProbe !== false && probeable(p) && !probes.value[p.id]).map((p) => detectProbe(p.id, false)));
   }
-  return { installedProfiles, profileOptions, probes, effortsOf, modelOptionsFor, loadProbes };
+  return { installedProfiles, profileOptions, probes, scoped, effortsOf, modelOptionsFor, loadProbes };
 }
 
 /** A whole number typed into an input, held between `min` and `max`; `fallback` when it is not a number. */

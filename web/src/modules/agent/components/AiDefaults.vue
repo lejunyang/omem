@@ -2,14 +2,17 @@
 import { computed, watch } from "vue";
 import { detectProbe, inputsHint, probes, seedProbe, type Probe } from "../lib/probes";
 import { backendLabel, modelLabel } from "../lib/model-names";
+import MemberModelSelect from "./MemberModelSelect.vue";
+import { useSources } from "../lib/member-sources";
+import { findSource } from "../lib/member-source-options";
 import UiSelect from "../../../ui/UiSelect.vue";
 import { relTime } from "../../../store";
 
 /** `pluginBackend`: a backend a plugin declares (docs/v2/plugins.md 声明式 ACP 后端), with whether it can run now. */
-export type PluginBackend = { plugin: string; name: string; available: boolean; reason?: string };
+export type PluginBackend = { memberModelSource?: string; plugin: string; name: string; available: boolean; reason?: string };
 /** `canProbe: false`: someone who may only look (a member with view rights); `probe` is the cached result, and nothing is asked. */
 type Backend = { id: string; name: string; installed: boolean; transport?: string; model?: string; effort?: string; probe?: Probe | null; networkReason?: string | null; pluginBackend?: PluginBackend; canProbe?: boolean };
-export type UnavailableBackend = { id: string; name?: string; pluginBackend: { plugin?: string; name: string; reason?: string } };
+export type UnavailableBackend = { id: string; name?: string; pluginBackend: { memberModelSource?: string; plugin?: string; name: string; reason?: string } };
 type Choice = { agent?: string; model?: string; effort?: string };
 const props = defineProps<{ modelValue: Choice; backends: Backend[]; unavailableBackends?: UnavailableBackend[]; defaultBackend: string; cachedOnly?: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: Choice]; change: [] }>();
@@ -20,8 +23,10 @@ const backend = computed(() => props.backends.find((b) => b.id === (props.modelV
  */
 const unavailable = computed<UnavailableBackend | undefined>(() => props.unavailableBackends?.find((b) => b.id === (props.modelValue.agent || props.defaultBackend)));
 /** Only the cached result, never a request: asked to, or the reader may not probe this backend. */
+const { sources } = useSources();
+const scoped = computed(() => !!unavailable.value || !!(backend.value?.pluginBackend?.memberModelSource || findSource(sources.value, backend.value?.id)));
 const cached = computed(() => props.cachedOnly || backend.value?.canProbe === false);
-const probe = computed(() => cached.value ? backend.value?.probe : probes.data[backend.value?.id ?? ""]);
+const probe = computed(() => scoped.value ? undefined : cached.value ? backend.value?.probe : probes.data[backend.value?.id ?? ""]);
 const loading = computed(() => !cached.value && !!probes.pending[backend.value?.id ?? ""]);
 const backendOptions = computed(() => [
   { value: "", label: `跟随默认${props.defaultBackend ? `（${backendLabel(props.defaultBackend)}）` : ""}` },
@@ -52,7 +57,7 @@ function update(key: keyof Choice, value: string) {
 // Cached results come with the backend list; only a backend never detected is asked on its own.
 function detect(refresh = false) {
   const b = backend.value;
-  if (!b || cached.value) return;
+  if (!b || cached.value || scoped.value) return;
   seedProbe(b.id, b.probe);
   void detectProbe(b.id, refresh);
 }
@@ -64,7 +69,8 @@ watch(() => backend.value?.id, () => detect(), { immediate: true });
     <div class="fields">
       <div class="field"><span>后端</span><UiSelect :model-value="modelValue.agent ?? ''" :options="backendOptions" :placeholder="unavailable?.name || backendLabel(unavailable?.id)" aria-label="后端" @change="(v) => update('agent', v)" /></div>
       <div class="field"><span>模型</span>
-        <UiSelect v-if="loading || probe?.models.length" :model-value="modelValue.model ?? ''" :disabled="loading" :options="choices('model', probe?.models ?? [])" aria-label="模型" @change="(v) => update('model', v)" />
+        <MemberModelSelect v-if="scoped" :backend="backend?.id" :model-value="modelValue.model" empty="跟随默认" @change="v => update('model', v)" />
+        <UiSelect v-else-if="loading || probe?.models.length" :model-value="modelValue.model ?? ''" :disabled="loading" :options="choices('model', probe?.models ?? [])" aria-label="模型" @change="(v) => update('model', v)" />
         <!-- model-id-ok: 手填框的占位写的是要填的 ID -->
         <input v-else class="input mono" :value="modelValue.model" :placeholder="backend?.model || '未检测到可选项，可手填'" aria-label="模型" @input="update('model', ($event.target as HTMLInputElement).value)" />
       </div>
@@ -74,7 +80,7 @@ watch(() => backend.value?.id, () => detect(), { immediate: true });
       </div>
     </div>
     <p v-if="gone" class="small gone">{{ gone.name || backendLabel(gone.id) }} 现在用不了：{{ gone.pluginBackend.reason || "它的插件停用了" }}<template v-if="gone.pluginBackend.name">（来自插件 {{ gone.pluginBackend.name }}）</template>。这里仍然保存着它，没有换成别的。<RouterLink v-if="gone.pluginBackend.name" :to="{ path: '/settings', query: { tab: 'plugins', ...(gone.pluginBackend.plugin ? { plugin: gone.pluginBackend.plugin } : {}) } }">去插件页</RouterLink></p>
-    <div class="row wrap small muted"><span>{{ loading ? '正在检测模型与思考强度…' : probe?.error || `留空就跟随默认。${probe?.at ? `可选项检测于${relTime(probe.at)}。` : ''}` }}</span><button v-if="!cached" type="button" class="btn ghost sm" :disabled="loading || !backend" @click="detect(true)">重新检测</button></div>
+    <div v-if="!scoped" class="row wrap small muted"><span>{{ loading ? '正在检测模型与思考强度…' : probe?.error || `留空就跟随默认。${probe?.at ? `可选项检测于${relTime(probe.at)}。` : ''}` }}</span><button v-if="!cached" type="button" class="btn ghost sm" :disabled="loading || !backend" @click="detect(true)">重新检测</button></div>
   </div>
 </template>
 

@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { del, get, post, put } from "../../../api";
-import { fmtTime, toast } from "../../../store";
+import { fmtTime, state, toast } from "../../../store";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { credAnchor, suppliedBy, type Credential } from "../lib/security/credentials";
 import CredentialList from "./security/CredentialList.vue";
+import { stateLabel } from "../lib/security/credentials";
+import { useSourceModels, useSources } from "../lib/member-sources";
+import { findSource, runtimeNames, runtimes } from "../lib/member-source-options";
 import Markdown from "../../../ui/Markdown.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 import QuotaLoad from "./QuotaLoad.vue";
@@ -44,10 +48,18 @@ type Backend = {
   quota?: Quota | null;
 };
 type AiSettings = { profile?: string; model?: string; guidance?: string };
-type Mine = { supported: boolean; reason?: string; owner: boolean; backends: Backend[]; ai?: AiSettings; profiles?: { id: string; name: string }[] };
+type Mine = { supported: boolean; reason?: string; owner: boolean; backends: Backend[]; ai?: AiSettings; profiles?: { id: string; name: string; pluginBackend?: { memberModelSource?: string } }[] };
 
 const mine = ref<Mine | null>(null);
 const ai = ref<AiSettings | null>(null);
+let accountLoad = 0;
+const { sources: memberSources, loadSources } = useSources(true);
+const selectedSource = computed(() => findSource(memberSources.value, ai.value?.profile) || mine.value?.profiles?.find(p => p.id === ai.value?.profile)?.pluginBackend?.memberModelSource);
+const profileGone = computed(() => !!ai.value?.profile && !mine.value?.profiles?.some(p => p.id === ai.value?.profile));
+const accountProfileOptions = computed(() => [{ value: "", label: "按任务选型" }, ...(profileGone.value ? [{ value: ai.value!.profile!, label: "已保存的后端（当前不可用）", disabled: true }] : []), ...(mine.value?.profiles ?? []).map(p => ({ value: p.id, label: p.name }))]);
+const { list: memberModels, message: memberModelMessage, needsCredential, phase: cataloguePhase, binding: memberBinding, options: memberChoices, refresh: refreshMemberModels } = useSourceModels(() => ai.value?.profile);
+const selectedModelValid = computed(() => memberModels.value.some(m => m.id === ai.value?.model));
+const accountModelOptions = computed(() => memberChoices(ai.value?.model, "请选择方案和模型").map(o => o.value ? o : { ...o, disabled: true }));
 const savingAi = ref(false);
 const busy = ref<string | null>(null);
 /** The login method picked per backend (the one that logged them in, else the first). */
@@ -55,10 +67,14 @@ const picked = ref<Record<string, string>>({});
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 async function load() {
+  const n = ++accountLoad;
   try {
-    mine.value = await get<Mine>("/api/me/agent-accounts");
+    const view = await get<Mine>("/api/me/agent-accounts");
+    if (n !== accountLoad) return;
+    mine.value = view;
     if (!ai.value && mine.value.ai) ai.value = { ...mine.value.ai };
   } catch {
+    if (n !== accountLoad) return;
     mine.value = null;
   }
   for (const b of mine.value?.backends ?? []) if (!picked.value[b.id] || !b.methods.some((m) => m.id === picked.value[b.id])) picked.value[b.id] = b.methods.find((m) => m.id === b.method)?.id ?? b.methods[0]?.id ?? "";
@@ -66,18 +82,26 @@ async function load() {
   // A login in progress ends on the provider's page: look again until it does.
   if (mine.value?.backends.some((b) => b.state === "logging-in")) timer = setTimeout(load, 3000);
 }
+watch(() => state.me?.id, id => {
+  accountLoad++; clearTimeout(timer); mine.value = null; ai.value = null;
+  creds.value = []; picked.value = {}; savingAi.value = false;
+  if (id) void load();
+}, { immediate: false, flush: "sync" });
 onMounted(load);
-onBeforeUnmount(() => clearTimeout(timer));
+onBeforeUnmount(() => { accountLoad++; clearTimeout(timer); });
 
 async function saveAi() {
-  if (!ai.value) return;
+  if (!ai.value || profileGone.value || (selectedSource.value && !selectedModelValid.value)) return;
   savingAi.value = true;
   try {
     const { profile = "", model = "", guidance = "" } = ai.value;
-    ai.value = await put<AiSettings>("/api/me/agent-accounts/settings", {
+    const member = state.me?.id;
+    const saved = await put<AiSettings>("/api/me/agent-accounts/settings", {
       profile, model, guidance, ...(profile !== (mine.value?.ai?.profile ?? "") || model !== (mine.value?.ai?.model ?? "") ? { effort: "" } : {}),
     });
-    if (mine.value) mine.value.ai = { ...ai.value };
+    if (member !== state.me?.id) return;
+    ai.value = saved;
+    if (mine.value) mine.value.ai = { ...saved };
     toast("已保存个人 AI 设置", "ok");
   } catch (e) {
     toast((e as Error).message, "error");
@@ -147,6 +171,9 @@ const canLogin = (b: Backend) => b.methods.length > 0;
 // ---- the credentials above (components/CredentialList) ------------------------------------------
 const creds = ref<Credential[]>([]);
 const credList = ref<InstanceType<typeof CredentialList> | null>(null);
+const route = useRoute();
+// Navigate to the existing row without initiating authorization on behalf of the reader.
+watch(() => typeof route.query.credential === "string" && creds.value.some(c => c.kind === route.query.credential) ? route.query.credential : null, kind => { if (kind) reveal(kind); });
 const names = computed(() => Object.fromEntries((mine.value?.backends ?? []).map((b) => [b.id, b.name])));
 /** The credential that logs this backend in and out (lib/credentials.ts `suppliedBy`). */
 const source = (b: Backend) => suppliedBy(b, creds.value);
@@ -169,28 +196,43 @@ function reveal(kind: string) {
     <form class="card pad stack" @submit.prevent="saveAi">
       <label class="stack tight">
         默认后端
-        <UiSelect :model-value="ai.profile ?? ''" aria-label="默认后端" :options="[{ value: '', label: '按任务选型' }, ...mine.profiles.map(p => ({ value: p.id, label: p.name }))]" @change="(profile) => { if (ai) { ai.profile = profile; ai.model = ''; } }" />
+        <UiSelect :model-value="ai.profile ?? ''" aria-label="默认后端" :options="accountProfileOptions" @change="(profile) => { if (ai) { ai.profile = profile; ai.model = ''; } }" />
       </label>
-      <label class="stack tight">
+      <div class="stack tight">
         默认模型
-        <input v-model="ai.model" class="input" maxlength="200" placeholder="留空时用后端默认模型" spellcheck="false" />
-      </label>
+        <span v-if="profileGone" class="muted small" role="status">已保存的后端当前不可用。不会自动换用其他后端或方案。</span>
+        <template v-else-if="selectedSource">
+          <UiSelect :model-value="ai.model ?? ''" :options="accountModelOptions" :disabled="!memberModels.length" aria-label="模型" @change="v => { if (ai) ai.model = v; }" />
+          <span v-if="memberModelMessage || !memberBinding" class="small muted" role="status">{{ memberModelMessage || "模型来源暂不可用" }}</span>
+          <div class="row wrap">
+            <button v-if="memberBinding && needsCredential && creds.some(c => c.kind === memberBinding?.source.credentialKind)" type="button" class="btn ghost sm" @click="reveal(memberBinding.source.credentialKind)">去我的凭据连接</button>
+            <button v-if="memberBinding?.source.enabled && memberBinding.source.runtimes[memberBinding.runtime].enabled" type="button" class="btn ghost sm" :disabled="cataloguePhase === 'loading'" @click="refreshMemberModels">刷新我的模型</button>
+          </div>
+        </template>
+        <input v-else v-model="ai.model" class="input" maxlength="200" placeholder="留空时用后端默认模型" spellcheck="false" />
+      </div>
       <label class="stack tight">
         选型偏好
         <textarea v-model="ai.guidance" class="textarea" maxlength="2000" rows="3" placeholder="例如，整理讨论记录时优先用响应快的模型" />
       </label>
       <p class="muted small">指定后端或模型后会优先使用该选择。启用任务选型时，偏好会和 omem 主人的说明一起交给决策模型。</p>
-      <div><button class="btn primary" :disabled="savingAi">{{ savingAi ? "正在保存…" : "保存设置" }}</button></div>
+      <div><button class="btn primary" :disabled="savingAi || profileGone || (!!selectedSource && !selectedModelValid)">{{ savingAi ? "正在保存…" : "保存设置" }}</button></div>
     </form>
   </template>
-  <CredentialList ref="credList" :backend-names="names" @loaded="(l) => (creds = l)" @changed="load" />
+  <CredentialList :key="state.me?.id" ref="credList" :backend-names="names" @loaded="(l) => (creds = l)" @changed="() => { void load(); void loadSources(true); }" />
+  <div v-for="s in memberSources" :key="s.id" class="card pad stack">
+    <strong>{{ s.name }}</strong>
+    <span class="muted small">{{ !s.enabled ? "来源未启用" : runtimes.filter(r => s.runtimes[r].enabled).map(r => runtimeNames[r]).join(" · ") || "暂无可用运行方式" }}。仅使用你自己的凭据。</span>
+    <button v-if="creds.some(c => c.kind === s.credentialKind)" class="btn ghost sm" @click="reveal(s.credentialKind)">管理我的凭据（{{ stateLabel(creds.find(c => c.kind === s.credentialKind)!) }}）</button>
+    <span v-else class="muted small">此凭据暂不可用</span>
+  </div>
   <template v-if="mine?.supported">
     <h2 class="section-title">我的 AI 账号</h2>
-    <p v-if="mine.owner" class="muted small">你用运行 omem 的这台机器上已有的登录，不用在这里登录。成员没登录时借不借用你的，在 <router-link to="/settings?card=agent-accounts">设置 → 成员 → 成员的 AI 账号</router-link> 里按后端设。</p>
+    <p v-if="mine.owner" class="muted small">普通后端用运行 omem 的这台机器上已有的登录，不用在这里登录。成员没登录时借不借用你的，在 <router-link to="/settings?card=agent-accounts">设置 → 成员 → 成员的 AI 账号</router-link> 里按后端设。</p>
     <template v-else>
-      <p class="muted small">允许借用的后端会在 omem 主人的额度充足时优先使用他的登录。额度紧张时用你的登录。如果需要授权，飞书机器人会发登录卡片，授权后继续原来的运行。</p>
+      <p class="muted small">普通后端中，允许借用的会在 omem 主人的额度充足时优先使用他的登录。额度紧张时用你的登录。如果需要授权，飞书机器人会发登录卡片，授权后继续原来的运行。</p>
       <div class="list">
-        <div v-for="b in mine.backends" :key="b.id" class="card pad stack acct">
+        <div v-for="b in mine.backends.filter(b => !findSource(memberSources, b.id))" :key="b.id" class="card pad stack acct">
           <div class="row wrap head">
             <strong>{{ b.name }}</strong>
             <span class="badge" :class="{ accent: b.state === 'logged-in', danger: b.state === 'expired', warn: b.state === 'logging-in' }">{{ STATE[b.state] }}</span>

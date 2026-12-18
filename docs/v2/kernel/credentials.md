@@ -56,6 +56,12 @@ omem 给一个团队用以后，Agent 跑的命令行工具（公司内部的命
 
 **成员的 AI 后端用谁的登录**（管理员定，已有的 `agents.accounts`，补一个全局默认 `agents.accountsDefault`）：可以借（按上面的出借）/ 必须自己登录 / 自己没登录就换一个他登录过的后端。
 
+### 用本人登录提供模型
+
+受信任的凭据插件可在 `api.supportsMemberModelSources` 存在时，通过 `credential.modelSource` 提供一组后端。在 manifest 的两个 ACP 后端上填同一 `memberModelSource` 局部 ID，声明中的 `runtimes.codex`、`runtimes.claude` 指向对应后端的局部 ID。宿主只登记双向互相指向的来源。成员共享登录、共享 API key 与命令借用设置均不参与。
+
+`catalog(ctx)` 返回本人的模型行（唯一完整 `id`、`name`、`group`、支持的 `runtimes`；可选上下文和输出上限）。`forward(ctx,{runtime,model,body,signal})` 在宿主内转发至插件信任的固定供应方，返回 JSON 或 SSE，不把上游令牌交给沙箱。管理员开关默认为关。会话绑定成员、注册生命周期、具体后端及具体模型，没有默认模型代选；每次推理前重读目录、重查授权。要求 Linux 进程沙箱；独立进程 HOME 不继承使用者原有登录，不支持跨服务重启接管旧进程。
+
 ## 插件登记一种凭据
 
 ```ts

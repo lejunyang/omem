@@ -1,5 +1,11 @@
 # v2 验收清单
 
+## 插件提供的个人模型来源
+
+- 起两名测试成员、个人/团队同名模型及假供应方。来源默认关闭；非管理员的修改被拒；个人目录不读其他成员的模型。会话令牌不能换后端、协议、模型或成员。
+- Linux 上用空白进程 HOME 启动两种 ACP，假上游仅接受各自完整模型 ID；每个正常请求只发往预期账户。API key 类型的共享转发令牌不能使用此接口，模型撤销、退出、重新加载插件均不复活旧进程的授权。
+- 自动验收：`test/kernel/http/member-model-isolation.test.ts`、`test/kernel/agent/credentials/member-model-launch.test.ts`。后者的真实 ACP 用例只在无外网的临时环境，设 `OMEM_TEST_MEMBER_ACP=1` 后手动运行，不打真实供应方。
+
 ## 每次运行记下 token 数（2026-12-16）
 
 - 用 Claude、Codex（ACP）、TraeX 各问一句：运行事件最后一条带 `input` 的 `usage` 有整数 `input`、`output`、`cached`，`turn` 是这一轮的数；`input` 不小于 `cached`，和后端自己显示的这一轮用量对得上（TraeX 的 `inputTokens` 本来就含缓存，Claude、Codex 的要加上缓存读写）。
