@@ -245,9 +245,9 @@ export function previewPreset(presetId: string, current: PresetInput): PresetPla
   const status: Status = Object.values(phases).includes("blocked") ? "blocked"
     : Object.values(phases).includes("ready") ? "ready" : "unchanged";
   const larkReply = record(record(record(current.config.mentions).reply).lark);
-  const legacyLarkReply = record(record(record(current.config.lark).mentions).reply);
-  const warnings = preset.modules.includes("mentions") && [larkReply.group, larkReply.p2p, legacyLarkReply.group, legacyLarkReply.p2p].some(v => v === "auto" || v === "draft")
+  const warnings = preset.modules.includes("mentions") && [larkReply.group, larkReply.p2p].some(v => v === "auto" || v === "draft")
     ? ["existing-reply-authorization"] as const : [];
+  basis.push(warnings.length > 0);
   return {
     presetId, status, phases, requiresRestart: status === "ready" && changes.some(c => c.path !== "presetId"), configPatch, schedules: scheduleChanges, changes, conflicts,
     revision: createHash("sha256").update(JSON.stringify(basis)).digest("hex"),
