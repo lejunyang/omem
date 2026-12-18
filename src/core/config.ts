@@ -1,4 +1,5 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -159,28 +160,85 @@ export function readConfigDocument(home: string): Record<string, unknown> {
   return configObject(configBytes(configPath(home)));
 }
 
-function withConfigWriter<T>(home: string, write: (path: string) => T): T {
-  mkdirSync(home, { recursive: true });
-  const path = configPath(realpathSync(home));
-  const lock = path + ".write-lock";
-  let fd: number;
-  try { fd = openSync(lock, "wx", 0o600); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new HttpError(409, "另一进程正在保存设置，请稍后重试");
-    throw error;
-  }
-  try { return write(path); }
-  finally { try { closeSync(fd); } finally { unlinkSync(lock); } }
+/** A PID is meaningful only on this Linux boot and in this PID namespace. Be conservative elsewhere. */
+function configWriterScope() {
+  if (process.platform !== "linux") return null;
+  try { return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() + ":" + readlinkSync("/proc/self/ns/pid"); }
+  catch { return null; }
 }
 
-function writeConfigDocument(path: string, document: Record<string, unknown>) {
-  // Keep an existing symlink pointing at the same file. Stage beside the actual target for atomic rename.
-  const target = existsSync(path) ? realpathSync(path) : path;
+function absentConfigLock(lock: string) {
+  try { lstatSync(lock); return false; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+}
+
+function configLockBusy() {
+  return new HttpError(409, "另一进程正在保存设置，请稍后重试；若一直失败，请先确认没有写入进程，再检查数据目录的配置写入锁");
+}
+
+/** Remove only this exact attempt's marker, then an empty directory. The names are never reused. */
+function dropConfigLock(lock: string, claimant?: string) {
+  if (claimant) try { unlinkSync(join(lock, claimant)); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  try { rmdirSync(lock); }
+  catch (error) {
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+  }
+}
+
+function retireDeadConfigWriter(lock: string, scope: string | null) {
+  try {
+    const dir = lstatSync(lock), uid = process.getuid?.();
+    if (!dir.isDirectory() || (uid !== undefined && uid !== dir.uid)) return;
+    const names = readdirSync(lock);
+    // Publishers install a nonempty directory; only an interrupted release can leave this empty.
+    if (!names.length) { dropConfigLock(lock); return; }
+    if (!scope || names.length !== 1 || !/^owner-[0-9a-f-]+\.json$/.test(names[0])) return;
+    const claim = join(lock, names[0]), meta = lstatSync(claim);
+    if (!meta.isFile() || meta.uid !== uid) return;
+    const { pid, namespace } = JSON.parse(readFileSync(claim, "utf8")) as { pid?: unknown; namespace?: unknown };
+    if (namespace !== scope || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid < 1) return;
+    try { process.kill(pid, 0); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") dropConfigLock(lock, names[0]); }
+  } catch { /* Unreadable, foreign, or concurrently released: acquisition below still fails safely if held. */ }
+}
+
+function withConfigWriter<T>(home: string, write: (path: string) => T): T {
+  mkdirSync(home, { recursive: true });
+  const logical = configPath(realpathSync(home));
+  const path = absentConfigLock(logical) ? logical : realpathSync(logical);
+  const lock = path + ".write-lock", namespace = configWriterScope();
+  const staging = mkdtempSync(path + ".locking-");
+  const claimant = `owner-${randomUUID()}.json`;
+  let owned = false;
+  try {
+    writeFileSync(join(staging, claimant), JSON.stringify({ pid: process.pid, namespace }), { mode: 0o600 });
+    if (!absentConfigLock(lock)) retireDeadConfigWriter(lock, namespace);
+    if (!absentConfigLock(lock)) throw configLockBusy();
+    // Atomic acquisition on Unix and Windows: a competing writer's directory is always nonempty.
+    try { renameSync(staging, lock); owned = true; }
+    catch (error) { if (!absentConfigLock(lock)) throw configLockBusy(); throw error; }
+    return write(path);
+  } finally {
+    dropConfigLock(owned ? lock : staging, claimant);
+  }
+}
+
+function writeConfigDocument(target: string, document: Record<string, unknown>) {
+  // withConfigWriter resolved any existing symlink, so both the lock and atomic save cover its actual target.
+  const mode = process.platform !== "win32" && existsSync(target) ? statSync(target).mode & 0o777 : undefined;
   const temp = mkdtempSync(join(dirname(target), ".config-write-"));
   const candidate = join(temp, "config.json");
   try {
     const fd = openSync(candidate, "wx", 0o600);
-    try { writeFileSync(fd, JSON.stringify(document, null, 2) + "\n"); fsyncSync(fd); }
+    try {
+      writeFileSync(fd, JSON.stringify(document, null, 2) + "\n");
+      if (mode !== undefined) fchmodSync(fd, mode);
+      fsyncSync(fd);
+    }
     finally { closeSync(fd); }
     renameSync(candidate, target);
   } finally {
