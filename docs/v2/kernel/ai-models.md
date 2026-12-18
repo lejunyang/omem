@@ -274,11 +274,16 @@ GPT-Live 的“client 委托”（`delegation.type = "client"`，由应用自己
 
 决策模型当天额度用完时立刻提醒本人一次；其他错误（提供方出错、超时、返回不对）一小时内第三次才提醒。同一个模型一天一张卡，之后再出事只改这张卡、写第几次，最多一小时改一次；分钟限流自己会过，不提醒；欠费和 key 被拒由 API key 那条通知说。卡上写恢复时间、这期间换下一个决策模型还是改用通用模型，链到 设置 → 后端与模型 → 决策（`decision.ts` 的 `tellFailure`）。判断记录写明实际回答的提供方和模型，换过时另写“没答上，换了一个”。每行分别显示可用状态和缺少的配置。
 
-只做有边界的判断：从几个选项里选一个、是或否、按几档打分，返回每个选项的概率。
+只做有边界的判断：从几个选项里选一个、是或否，返回概率。方舟也支持同一批里的原生档位评分：返回各档概率和从零开始的档位期望，期望分不等于严重档的概率。
+
+方舟复用 API key 页中类型为“火山方舟”的条目。在“决策 → 试一下”选本次提供方、填模型或接入点，可以试通后再保存，不改变默认顺序。支持模型名的 key 留空时选官方模型；已知只接受接入点 ID 的 key，只有缓存识别出唯一匹配的接入点才自动选，否则手填。显示“可用”只说明本机配置齐备，实际权限和模型能力以试调用为准。
+
+方舟适配读取文本和结构化 JSON，使用同源 HTTPS 地址，把常规接口的 `/api/v3` 末尾替换为 `/api/v1/systemone`，添加 beta 请求头且不跟重定向。多模态输入暂不接。手动试用不更新后台决策的冷却或告警，请用虚构或脱敏材料；提供方可能按输入计费。参见[方舟公开 System One 文档](https://docs.volcengine.com/docs/ark/system-one-api?lang=zh)。
 
 | 接口 | 地址 | 默认模型 |
 | --- | --- | --- |
 | OpenAI Decisions API | `POST https://api.openai.com/v1/decisions` | `gpt-6-luna` |
+| 火山方舟（公开 System One beta） | `POST https://ark.cn-beijing.volces.com/api/v1/systemone` | `doubao-seed-2-1-lite-260915` 或已识别的接入点 |
 | Jev（TypeSafe） | `POST https://api.typesafe.ai/v1/systemone` | `jev-latest` |
 | Jev（OpenRouter） | `POST https://openrouter.ai/api/v1/systemone`（接受 `jev-latest` 这样的短名） | `jev-latest` |
 | Clef（Cloudflare Workers AI） | `POST …/accounts/<账号 ID>/ai/run/@cf/cloudflare/<模型>` | `clef-flash` |

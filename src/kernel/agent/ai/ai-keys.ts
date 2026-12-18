@@ -253,11 +253,25 @@ export async function tryBackendModel(p: Pick<Provider, "baseUrl" | "anthropicUr
 /** The kinds of provider error (core/ai-errors.ts) in a few words. */
 export const ERROR_WORD: Record<ErrorKind, string> = { rate: "限流，稍后自动恢复", daily: "今天的用量到上限了", quota: "额度用完或欠费", auth: "key 被拒绝", config: "模型或接入点不对", server: "提供方出错", input: "这次请求被拒", other: "其他错误" };
 
+/** Same-origin sibling of Ark's OpenAI-compatible API. Never guess a host or send a key over HTTP. */
+export function arkDecisionUrl(p: Pick<Provider, "kind" | "baseUrl">): string | undefined {
+  try {
+    const url = new URL(baseOf(p));
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !/\/api\/v3$/.test(url.pathname)) return;
+    url.pathname = url.pathname.replace(/\/api\/v3$/, "/api/v1/systemone");
+    return url.href;
+  } catch {
+    return;
+  }
+}
+
+export const ARK_DECISION_MODEL = "doubao-seed-2-1-lite-260915";
+
 export type Category = "voice" | "decision" | "image";
 /** Which provider kinds can serve a category. startlux (decision) is the local judge, not a provider. */
 export const CATEGORY_KINDS: Record<Category, string[]> = {
   voice: ["openai", "openai-compatible"],
-  decision: ["openai", "typesafe", "openrouter", "cloudflare"],
+  decision: ["openai", "typesafe", "openrouter", "cloudflare", "ark"],
   image: ["openai", "openai-compatible"],
 };
 /** Model a category uses when none is set, by provider kind (as of 2026-11). */
@@ -268,6 +282,7 @@ export function defaultModel(cat: Category, kind: string, api?: string) {
   if (kind === "typesafe") return "jev-latest";
   if (kind === "openrouter") return "jev-latest";
   if (kind === "cloudflare") return "clef-flash";
+  if (kind === "ark") return ARK_DECISION_MODEL;
   return "";
 }
 
@@ -341,6 +356,7 @@ function statusOf(config: Config, cat: Category, c: { provider: string; model: s
   if (!p) return { ready: false, detail: `提供方 ${c.provider} 不存在` };
   if (!CATEGORY_KINDS[cat].includes(p.kind)) return { ready: false, detail: `${p.name || p.id} 不提供这类模型` };
   if (!keyOf(p.id, home)) return { ready: false, detail: `${p.name || p.id} 还没有填写 API key` };
+  if (cat === "decision" && p.kind === "ark" && !arkDecisionUrl(p)) return { ready: false, detail: "方舟决策需要以 /api/v3 结尾的 HTTPS 接口地址" };
   if (p.kind === "cloudflare" && !baseOf(p)) return { ready: false, detail: `${p.name || p.id} 还没有填写 Cloudflare 账号 ID` };
   const field: ModelField = cat === "voice" ? (c.api === "realtime" ? "voice.realtime" : "voice.live") : cat;
   const model = c.model || (home ? modelChoices(home, p, field).default : builtinDefault(field, p.kind));
@@ -498,7 +514,7 @@ const FIELD_FILTER: Record<ModelField, (m: string, kind: string) => boolean> = {
   "voice.transcribe": (m) => /transcri|whisper/.test(m),
   "voice.delegate": (m) => isTextModel(m),
   // OpenAI's Decisions API takes gpt-6-luna only (2026-11), not its other text models.
-  decision: (m, kind) => (kind === "cloudflare" ? /^clef/.test(m) : kind === "openrouter" ? /jev|clef/i.test(m) : kind === "openai" ? /^gpt-6-luna(?:-|$)/.test(m) : isTextModel(m)),
+  decision: (m, kind) => (kind === "cloudflare" ? /^clef/.test(m) : kind === "openrouter" ? /jev|clef/i.test(m) : kind === "openai" ? /^gpt-6-luna(?:-|$)/.test(m) : kind === "ark" ? m === ARK_DECISION_MODEL || /^ep-/.test(m) : isTextModel(m)),
 };
 const isTextModel = (m: string) => /^(gpt-\d|o\d)/.test(m) && !/image|realtime|live|audio|tts|transcri|whisper|search|embed|translat/.test(m);
 
@@ -540,9 +556,16 @@ export function newestOf(models: string[], builtin: string) {
 
 /** Choices for one field of one provider: the listed models that fit, and what an empty field means. */
 export function modelChoices(home: string, p: Pick<Provider, "id" | "kind">, field: ModelField) {
-  const listed = readModelCache(home)[p.id]?.models ?? [];
-  const models = listed.filter((m) => FIELD_FILTER[field](m, p.kind));
-  return { default: newestOf(models, builtinDefault(field, p.kind)), models };
+  const entry = readModelCache(home)[p.id];
+  const models = (entry?.models ?? []).filter((m) => FIELD_FILTER[field](m, p.kind));
+  const builtin = builtinDefault(field, p.kind);
+  if (field === "decision" && p.kind === "ark") {
+    const mapped = Object.entries(entry?.endpoints ?? {}).filter(([id, model]) => /^ep-/.test(id) && model === ARK_DECISION_MODEL).map(([id]) => id);
+    // A key known to accept only endpoint IDs must not silently try a bare model name.
+    const fallback = entry?.endpointOnly ? (mapped.length === 1 ? mapped[0]! : "") : builtin;
+    return { default: fallback, models: [...new Set([...mapped, ...models])] };
+  }
+  return { default: newestOf(models, builtin), models };
 }
 
 /** The model an empty field uses for the provider a category picked. */
