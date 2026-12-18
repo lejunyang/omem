@@ -70,7 +70,7 @@ export class Report {
     const json = join(this.dir, "report.json"), md = join(this.dir, "report.md");
     writeFileSync(json, JSON.stringify({ unexecuted: this.unexecuted, env: this.env, executed, steps, counts, checks: this.checks, notes: this.notes }, null, 2));
     const lines = ["# 场景 B 端到端回执（P16）", ""];
-    if (this.unexecuted) lines.push(`**未执行：${this.unexecuted}**。执行 0 步，跳过 ${steps.length || 8} 步；场景 B 未验收，装好浏览器后重跑才算。`, "");
+    if (this.unexecuted) lines.push(`**未执行：${this.unexecuted}**。执行 0 步，跳过 ${steps.length || 8} 步；场景 B 未验收，装好浏览器、构建之后重跑才算。`, "");
     for (const [k, v] of Object.entries(this.env)) lines.push(`- ${k}：${v}`);
     lines.push("", "| 步 | 内容 | 结果 | 说明 |", "| --- | --- | --- | --- |");
     for (const s of steps) lines.push(`| ${s.n} | ${s.title} | ${s.outcome === "running" ? "未结束" : OUTCOME[s.outcome]} | ${(s.reason ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ")} |`);

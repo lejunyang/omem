@@ -31,7 +31,18 @@ function findBrowser(): { ok: true; source: string; path: string } | { ok: false
   return path && existsSync(path) ? { ok: true, source: "playwright 默认 chromium", path } : { ok: false, reason: "无可用浏览器：playwright 默认浏览器没有安装（npx playwright install chromium）" };
 }
 
-const found = findBrowser();
+/**
+ * The build the demo server and the page come from. Missing, the scenario is not run, as without a browser: `check`
+ * runs the tests before it builds, and a fresh clone with playwright's chromium would otherwise fail there.
+ */
+function findBuild(): { ok: true } | { ok: false; reason: string } {
+  const missing = ["web/dist/index.html", "dist/src/cli.js"].filter((built) => !existsSync(join(ROOT, built)));
+  return missing.length ? { ok: false, reason: `没有构建产物：${missing.join("、")}（先 pnpm run build）` } : { ok: true };
+}
+
+const browserFound = findBrowser();
+const build = findBuild();
+const found = !browserFound.ok ? browserFound : !build.ok ? build : browserFound;
 const report = new Report(artifactsDir());
 const STEPS = ["建场景", "成员提", "管理者采纳", "冲突与失权", "成员自己的审批", "成员后台任务", "四种晋升", "全库与现有部署"];
 
@@ -158,7 +169,6 @@ describe.skipIf(!found.ok)("场景 B：三人小团队，实例管理员离线",
     try { await setUp(); } catch (e) { startFailure = (e as Error).message.slice(0, 600); throw e; }
   }, 300_000);
   async function setUp() {
-    for (const built of ["web/dist/index.html", "dist/src/cli.js"]) if (!existsSync(join(ROOT, built))) throw new Error(`没有构建产物 ${built}：先 pnpm run build`);
     report.env["浏览器"] = found.ok ? found.source : "";
     report.env["演示服务"] = "node scripts/doc-screens.ts --serve --scenario=b";
     report.env["模型"] = "测试模型（test/e2e/proposals-team/agent.ts 的固定答复），不是外部真实模型；运行的队列、分派、工具和审批是真实的";
@@ -669,12 +679,12 @@ describe.skipIf(!found.ok)("场景 B：三人小团队，实例管理员离线",
   });
 });
 
-it.runIf(!found.ok)("未执行：没有可用浏览器时整组跳过，并写回执", () => {
+it.runIf(!found.ok)("未执行：没有可用浏览器或没有构建产物时整组跳过，并写回执", () => {
   report.unexecuted = found.ok ? null : found.reason;
   STEPS.forEach((t, i) => { report.begin(i + 1, t); report.end(i + 1, "skip", found.ok ? "" : found.reason); });
   const out = report.write();
   const md = readFileSync(out.md, "utf8");
-  expect(md).toContain("未执行：无可用浏览器");
+  expect(md).toContain(found.ok ? "" : `未执行：${found.reason}`);
   expect(JSON.parse(readFileSync(out.json, "utf8"))).toMatchObject({ executed: 0, steps: expect.arrayContaining([expect.objectContaining({ outcome: "skip" })]) });
   console.log(`场景 B 未执行（${found.ok ? "" : found.reason}），回执：${out.md}`);
 });
