@@ -5,12 +5,13 @@ import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { addMessage, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { watchedNote } from "../../../src/kernel/agent/session/sessions.ts";
 import { watchChat } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { contextsOfChat } from "../../../src/loops/intake/listen.ts";
+import { contextsOfChat, saveContext } from "../../../src/loops/intake/listen.ts";
 import { directExperience, recordCase, watchExperience } from "../../../src/loops/intake/watch-trial.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { demoLessonsDir, playbookPath, playbookOf } from "../../../src/loops/intake/listen-cases.ts";
+import { demoLessonsDir, playbookPath, playbookOf, readablePlaybookRow } from "../../../src/loops/intake/listen-cases.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { createUser } from "../../../src/core/users.ts";
+import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
+import { addMember, createUser } from "../../../src/core/users.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: App[] = [];
@@ -58,6 +59,26 @@ describe("关注里学到的经验也给直接 @ 机器人的那一轮", () => {
     expect(direct!.text).toContain("本组做法");
     expect(direct!.text).not.toContain("别组");
     expect(playbookOf(app, c, 4000, { readable: ["parallel"] })).toBe("");
+  });
+
+  it("访问同一共享空间不代表能读所有经验。只给被授权的实际成员正文、演示和详情材料 ID", async () => {
+    const { app } = await setup();
+    const space = "ops";
+    createSpace(app, { id: space, name: "示例共享空间" });
+    const a = createUser(app, { name: "甲" }), b = createUser(app, { name: "乙" });
+    for (const member of [a, b]) addMember(app, space, member.id, "reader");
+    const c = saveContext(app, { userId: "owner", kind: "place", name: "例行", chats: ["oc_shared"], spaceId: space });
+    for (const [path, marker] of [[playbookPath(c), "主经验"], [demoLessonsDir(c) + "/A.md", "演示正文"]]) {
+      const src = upsertSource(app, { spaceId: space, kind: "work", uri: "work/" + path, title: "演示标题", text: marker });
+      setVisibility(app, src.id, "restricted", [b.id]);
+    }
+    expect(readablePlaybookRow(app, c, a.id, [space])).toBeUndefined();
+    expect(readablePlaybookRow(app, c, b.id, [space])?.id).toBeTruthy();
+    const direct = (userId: string) => directExperience(app, { chatId: "oc_shared", text: "问题", userId, guest: false });
+    expect(await direct(a.id)).toBeNull();
+    const allowed = await direct(b.id);
+    expect(allowed!.text).toContain("主经验");
+    expect(allowed!.text).toContain("演示正文");
   });
 
   it("没有关注的群不受影响；访客不带", async () => {

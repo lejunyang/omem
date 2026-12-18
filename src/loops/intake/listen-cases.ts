@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { accessibleSpaces, personalSpaceId } from "../../core/users.ts";
+import { readableSourceQuery } from "../../kernel/identity/visibility.ts";
 import { truncate } from "../../core/util.ts";
 import type { ListenContext } from "./listen.ts";
 
@@ -36,13 +37,24 @@ export function playbookLocation(c: BookContext, demo = false) {
 }
 function visibleIn(spaces: readonly string[] | null, space: string) { return spaces === null || spaces.includes(space); }
 
+/** 已处于可见空间还不够：工作文件也可能被改为 restricted，先过滤再取正文/标题/ID。 */
+export function readablePlaybookRow(app: App, c: BookContext, userId: string, readable: readonly string[] | null) {
+  const space = playbookLocation(c);
+  if (!visibleIn(readable, space)) return;
+  const q = readableSourceQuery(app, userId, space);
+  return one<{ id: string; text: string; updated_at: string }>(app.db,
+    `select id, text, updated_at from sources where uri = ? and space_id = ? and kind = 'work' and id in (${q.sql}) limit 1`,
+    `work/${playbookPath(c)}`, space, ...q.params);
+}
+
 /** The demonstrated lessons of a 关注 (newest first), as text; empty when there are none. */
-export function demoLessonsOf(app: App, c: BookContext, max = 3000, readable = accessibleSpaces(app, c.userId)) {
+export function demoLessonsOf(app: App, c: BookContext, max = 3000, readable = accessibleSpaces(app, c.userId), userId = c.userId) {
   const space = playbookLocation(c, true);
   if (!visibleIn(readable, space)) return "";
   const prefix = `work/${demoLessonsDir(c)}/`;
   // A range on uri, not LIKE: a 关注's name may hold `_` or `%`.
-  const rows = all<{ title: string; text: string }>(app.db, "select title, text from sources where space_id = ? and uri >= ? and uri < ? and kind = 'work' and deleted_at is null order by updated_at desc limit 10", space, prefix, `${prefix}￿`);
+  const q = readableSourceQuery(app, userId, space);
+  const rows = all<{ title: string; text: string }>(app.db, `select title, text from sources where space_id = ? and uri >= ? and uri < ? and kind = 'work' and id in (${q.sql}) order by updated_at desc limit 10`, space, prefix, `${prefix}￿`, ...q.params);
   return rows.length ? truncate(rows.map((r) => `### ${r.title}\n\n${r.text.trim()}`).join("\n\n"), max) : "";
 }
 
@@ -50,12 +62,12 @@ export function demoLessonsOf(app: App, c: BookContext, max = 3000, readable = a
  * The lessons listen-coach wrote for a 关注 (its work file), as text, followed by what the owner
  * demonstrated (`demos: false` leaves those out); empty when there are none yet.
  */
-export function playbookOf(app: App, c: BookContext, max = 4000, opts: { demos?: boolean; readable?: string[] | null } = {}) {
-  const readable = opts.readable === undefined ? accessibleSpaces(app, c.userId) : opts.readable;
-  const space = playbookLocation(c);
-  const row = visibleIn(readable, space) && one<{ text: string }>(app.db, "select text from sources where space_id = ? and uri = ? and deleted_at is null order by captured_at desc limit 1", space, `work/${playbookPath(c)}`);
+export function playbookOf(app: App, c: BookContext, max = 4000, opts: { demos?: boolean; readable?: string[] | null; userId?: string } = {}) {
+  const userId = opts.userId ?? c.userId;
+  const readable = opts.readable === undefined ? accessibleSpaces(app, userId) : opts.readable;
+  const row = readablePlaybookRow(app, c, userId, readable);
   const own = row ? row.text.trim() : "";
-  const shown = opts.demos === false ? "" : demoLessonsOf(app, c, Math.max(1000, Math.floor(max / 2)), readable);
+  const shown = opts.demos === false ? "" : demoLessonsOf(app, c, Math.max(1000, Math.floor(max / 2)), readable, userId);
   const text = [own, shown ? `## 本人演示过的做法\n\n${shown}` : ""].filter(Boolean).join("\n\n");
   return text ? truncate(text, max) : "";
 }

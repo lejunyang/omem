@@ -142,10 +142,10 @@ export type WatchExperience = { cases: string; playbook: string; lessons: string
  * (WATCH_EXPERIENCE), for its own batches (loops/intake/session.ts watchedMaterial) and for someone @-ing the
  * bot in one of its groups (directExperience). `picked` is what was chosen, for the run.
  */
-export async function watchExperience(app: App, c: ListenContext, about: { text: string; askerName?: string | null; chatId?: string | null }, readable = accessibleSpaces(app, c.userId)): Promise<WatchExperience> {
+export async function watchExperience(app: App, c: ListenContext, about: { text: string; askerName?: string | null; chatId?: string | null }, readable = accessibleSpaces(app, c.userId), userId = c.userId): Promise<WatchExperience> {
   const { nearCases, casesText, playbookOf } = await import("./listen-cases.ts");
   const cases = nearCases(app, { contextId: c.id, askerName: about.askerName ?? null, chatId: about.chatId ?? null, text: about.text }, WATCH_EXPERIENCE.cases);
-  const playbook = playbookOf(app, c, WATCH_EXPERIENCE.playbook, { readable });
+  const playbook = playbookOf(app, c, WATCH_EXPERIENCE.playbook, { readable, userId });
   const lessons = lessonsText(app, c, WATCH_EXPERIENCE.lessons);
   return { cases: cases.length ? casesText(cases) : "", playbook, lessons, picked: { context: c.id, cases: cases.map((x) => x.id), playbook: !!playbook, lessons: lessons ? lessons.split("\n").length - 1 : 0 } };
 }
@@ -167,7 +167,7 @@ export async function directExperience(app: App, p: { chatId: string; text: stri
   const ctxs = contextsOfChat(app, p.chatId).filter((c) => c.kind !== "default" && (c.userId === hostAccount(app).userId || c.userId === p.userId) && (!allowed || (c.spaceId && allowed.includes(c.spaceId))))
     .sort((a, b) => Number(b.knobs.reply !== "none") - Number(a.knobs.reply !== "none"));
   for (const c of ctxs) {
-    const x = await watchExperience(app, c, { text: p.text, askerName: p.askerName, chatId: p.chatId }, allowed);
+    const x = await watchExperience(app, c, { text: p.text, askerName: p.askerName, chatId: p.chatId }, allowed, p.userId);
     if (!x.cases && !x.playbook && !x.lessons) continue;
     const text = [
       `# 关注「${c.name}」在这个群里学到的（这一轮的材料）`,
