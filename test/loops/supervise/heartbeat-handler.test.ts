@@ -235,4 +235,19 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     expect(promptLog()).toHaveLength(1);
   }, 60_000);
 
+
+  it.each(["范围", "版本"])("Agent 交回时 %s 已变，不提交旧的材料批次", async (changed) => {
+    app.config.heartbeat.gate = "off";
+    run(app.db, "update sources set updated_at=? where id=?", new Date(Date.now() - 2000).toISOString(), sourceId);
+    const mock = vi.spyOn(roles, "agent").mockImplementationOnce(async ctx => {
+      if (changed === "范围") run(app.db, "update runs set scope='[]' where id=?", ctx.run.id);
+      else run(app.db, "update sources set hash='synthetic-next-revision' where id=?", sourceId);
+      return { text: "处理了原来那一版", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
+    });
+    try { await tick(); } finally { mock.mockRestore(); }
+    const pending = one<{ value: string }>(app.db, "select value from kv where key='heartbeat_source_cursor'")?.value;
+    expect(pending).toContain("until");
+    expectStarted((await tick()).id);
+  }, 60_000);
+
 });

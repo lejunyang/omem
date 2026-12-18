@@ -156,3 +156,26 @@ it("分批推迟仍保留相同源最早待看的时间，补看后仅清已交�
   swept(app, [due.find(s => s.id === fresh[0].id)!]);
   expect(sweepDue(app).map(s => s.id)).toEqual([fresh[1].id]);
 });
+
+
+it("旧补看回执不能移除后来补进、起点变早或版本已变的材料", () => {
+  const { app, fresh } = setup();
+  const original = "2026-12-18T00:15:00.000Z";
+  const earlier = "2026-12-18T00:00:00.000Z";
+  expect(keepSkipped(app, [fresh[0]], original)).toBe(true);
+  run(app.db, "update kv set value=? where key='heartbeat_sweep_at'", new Date(Date.now() - 13 * 3600_000).toISOString());
+  const old = sweepDue(app);
+  expect(old.map(s => s.id)).toEqual([fresh[0].id]);
+  expect(keepSkipped(app, fresh, earlier)).toBe(true);
+  swept(app, old);
+  expect(sweepDue(app).map(s => s.id).sort()).toEqual(fresh.map(s => s.id).sort());
+  expect(sweepDue(app).every(s => s.since === earlier)).toBe(true);
+  const pending = sweepDue(app);
+  // An edit in the same clock millisecond can have a new hash on the same cursor tuple.
+  run(app.db, "update sources set hash='synthetic-next-revision' where id=?", fresh[0].id);
+  swept(app, pending);
+  expect(sweepDue(app).map(s => s.id)).toEqual([fresh[0].id]);
+  expect(sweepDue(app)[0].revision?.hash).toBe("synthetic-next-revision");
+  swept(app, sweepDue(app));
+  expect(sweepDue(app)).toEqual([]);
+});
