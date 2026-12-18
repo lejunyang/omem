@@ -320,3 +320,5 @@ api.credential({
 - 设置 → 安全 → 凭据的出借（`CredentialLending.vue`）。本人通过 `PUT /api/settings` 修改三项。普通成员可通过 `GET /api/settings` 读取这三项，默认观察者访问安全分区返回 403。
 - 设置 → 成员 → 成员的凭据（`CredentialHolds.vue`）：`GET /api/credentials/all` 一人一种一行，过期、快到期的排前面，多于 8 人可按名字找，替成员退出走 `DELETE /api/credentials/:user/:kind`。
 - 纯函数在 `web/src/modules/agent/lib/security/credentials.ts`（`test/kernel/agent/credentials/web-credentials.test.ts`）；文档截图 `account-credentials`。
+
+成员专用的插件后端建议写在同一个 `plugin.yaml` 的顶层 `memberBackends` 下，字段与 `backends` 相同但必须指定 `memberModelSource`。旧宿主忽略整组声明，不会误认成普通后端；新宿主合并两组并校验 ID 唯一。

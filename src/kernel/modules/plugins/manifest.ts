@@ -53,6 +53,9 @@ export const manifestSchema = z.object({
   flows: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "流程 id 只能用小写字母、数字和连字符，最长 48 字符")).default([]),
   mcp: z.record(z.string().regex(SPEC), pluginMcpSchema).default({}),
   backends: z.array(pluginBackendSchema).max(20).default([]).refine(v => new Set(v.map(e => e.id)).size === v.length, "后端 id 不能重复"),
+  // A separate top-level key keeps older hosts from treating a member-only backend as an ordinary
+  // ACP executable. Those hosts ignore this key; capable hosts validate and normalize it below.
+  memberBackends: z.array(pluginBackendSchema.required({ memberModelSource: true })).max(20).optional(),
   /** Host tools the plugin's agents may use, besides its own and the plugin tools (plugin_query, ask_user, show…). */
   tools: z.array(z.string()).default([]),
   page: z.object({ title: z.string() }).optional(),
@@ -99,7 +102,13 @@ export const manifestSchema = z.object({
       agentLogin: z.array(z.string()).default([]),
     })
     .default({ events: [], sourceParser: false, wikiPageKind: false, reviewProvider: false, itemProvider: false, metricProvider: false, ciProvider: false, deviceProvider: false, retriever: false, reranker: false, embedder: false, write: false, connectors: [], platforms: [], authenticators: [], credential: false, agentLogin: [] }),
-}).refine((m) => Object.keys(m.mcp).every((n) => /^[a-z][a-z0-9-]{0,39}$/.test(`${m.id}-${n}`)), "MCP 服务加插件前缀后最多 40 个字符")
+})
+  .transform(({ memberBackends, ...manifest }) => ({
+    ...manifest, backends: [...manifest.backends, ...(memberBackends ?? [])],
+  }))
+  .refine(m => m.backends.length <= 20 && new Set(m.backends.map(b => b.id)).size === m.backends.length,
+    { message: "最多 20 个后端，后端 id 不能重复", path: ["backends"] })
+  .refine((m) => Object.keys(m.mcp).every((n) => /^[a-z][a-z0-9-]{0,39}$/.test(`${m.id}-${n}`)), "MCP 服务加插件前缀后最多 40 个字符")
   .refine((m) => m.agents.every((n) => `${m.id}-${n}`.length <= 48), "档案加插件前缀后最多 48 个字符")
   .superRefine((m, ctx) => {
     if (m.cloudIdentity && (!m.cloudIdentity.authenticator.startsWith(m.id + "-") || !m.permissions.authenticators.includes(m.cloudIdentity.authenticator)))
