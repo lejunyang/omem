@@ -3,9 +3,10 @@ import { computed, onMounted, ref } from "vue";
 import { get, post, put } from "../../../api";
 import { fmtTime, relTime, toast } from "../../../store";
 import { setTimeZone } from "../../../lib/time";
+import { scheduleNames } from "../lib/schedule-names";
 import { cronText } from "../../runs/lib/cron-text";
 import { useSettings } from "../lib/ctx";
-import { hasPerm } from "../../../lib/caps";
+import { moduleOn, kindOn, hasPerm } from "../../../lib/caps";
 import CronEditor from "../../runs/components/CronEditor.vue";
 import Icon from "../../../ui/Icon.vue";
 import SetCard from "../components/SetCard.vue";
@@ -42,18 +43,9 @@ const jobs = computed(() => hasPerm("agents.manage"));
 onMounted(() => {
   if (!jobs.value) return;
   void loadSchedules();
-  void get<{ id: string; name: string }[]>("/api/rules").then((list) => (rules.value = Object.fromEntries(list.map((r) => [r.id, r.name])))).catch(() => {});
+  if (moduleOn("rules")) void get<{ id: string; name: string }[]>("/api/rules").then((list) => (rules.value = Object.fromEntries(list.map((r) => [r.id, r.name])))).catch(() => {});
 });
 
-/** A short name for each kind; the full description is a hover and the opened row away. */
-const SHORT: Record<string, string> = {
-  activity: "记录仓库活动", "asks-backfill": "补写问法", "archive-sweep": "个人空间材料归档", brief: "工作日早上的简报", digest: "整理存量材料", dream: "整理记忆与页面",
-  heartbeat: "巡检", "item-digest": "事项清点", "item-sweep": "事项收尾", "lark-curate": "筛选值得关注的群", "lark-docs-watch": "检查飞书文档更新",
-  "lark-kb-discover": "发现飞书知识库", "lark-kb-read": "读飞书知识库", "lark-poll": "采集飞书消息", learn: "学习卡片", "memory-organize": "整理记忆目录",
-  "memory-review": "复核新记忆", "note-review": "复核材料标注", "outcome-review": "复查回复结果", "peer-backup": "备份别的设备", "platform-sync": "同步盯着的平台",
-  "profile-review": "复盘 Agent 档案", "quality-audit": "每晚抽检", replay: "夜间复盘", "repo-sync": "同步代码仓库", "weekly-report": "周报",
-  "wiki-coverage": "重点文档补写", "wiki-resolve": "Wiki 未决问题", "work-state": "工作近况和人物卡",
-};
 const GROUPS: { id: string; label: string; kinds: string[] }[] = [
   { id: "capture", label: "采集", kinds: ["lark-poll", "lark-docs-watch", "lark-kb-discover", "lark-kb-read", "lark-curate", "platform-sync", "repo-sync", "activity"] },
   { id: "organize", label: "整理", kinds: ["digest", "dream", "memory-organize", "work-state", "wiki-coverage", "wiki-resolve", "asks-backfill", "archive-sweep"] },
@@ -71,7 +63,7 @@ const ruleId = (s: Schedule) => (s.kind === "rule" ? String(s.config.ruleId ?? "
 function nameOf(s: Schedule) {
   if (s.kind === "rule") return rules.value[ruleId(s)] ?? "规则";
   const full = labels.value[s.kind] ?? s.kind;
-  return SHORT[s.kind] ?? (full.split("：")[0].length <= 16 ? full.split("：")[0] : `${full.slice(0, 16)}…`);
+  return scheduleNames[s.kind] ?? (full.split("：")[0].length <= 16 ? full.split("：")[0] : `${full.slice(0, 16)}…`);
 }
 const fullOf = (s: Schedule) => (s.kind === "rule" ? `按规则「${nameOf(s)}」定时运行` : labels.value[s.kind] ?? s.kind);
 
@@ -269,7 +261,7 @@ async function saveIngest(key: "chatLines" | "chatChars" | "chatWaitMinutes", e:
         </div>
       </div>
     </SetCard>
-    <SetCard v-if="config?.ingest" id="set-chat-ingest" title="聊天新消息攒一批再整理" :keys="['ingest']">
+    <SetCard v-if="kindOn('chats') && config?.ingest" id="set-chat-ingest" title="聊天新消息攒一批再整理" :keys="['ingest']">
       <template #help>群聊和私聊里来了新消息，不是每来一两句就启动一次整理：零星几句短消息先等一会儿，和之后的消息一起读；没读的攒到下面的行数或字数，就在半分钟内整理。等的时候来了文档，或规则要求马上采集这个群，也不再等。</template>
       <SetRow label="攒够几行" hint="1–500">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="500" aria-label="攒够几行" :value="config.ingest.chatLines" @change="saveIngest('chatLines', $event, 500)" />

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { featureOn, moduleOn } from "../../../lib/caps";
 import { computed, onMounted, ref, watch } from "vue";
 import { get } from "../../../api";
 import SetCard from "../../settings/components/SetCard.vue";
@@ -47,6 +48,7 @@ function setTier(e: Env, v: string) { if (v) e.ai = v; else delete e.ai; touch()
  */
 const devices = ref<string[]>([]);
 onMounted(async () => {
+  if (!moduleOn("studies")) return;
   try {
     const [peers, cards] = await Promise.all([get<{ peers: { id: string }[] }>("/api/peers"), get<{ cards: { peer: string; card: { as?: string } | null }[] }>("/api/peer/cards").catch(() => ({ cards: [] }))]);
     const others = new Set(cards.cards.filter((c) => c.card?.as === "service").map((c) => c.peer));
@@ -67,7 +69,7 @@ function reset() { dirty.value = false; problem.value = ""; envs.value = (props.
 </script>
 
 <template>
-  <SetCard id="set-flow-follow" title="流程进行中，跟进群和文档">
+  <SetCard v-if="featureOn('flows')" id="set-flow-follow" title="流程进行中，跟进群和文档">
     <template #help>一件事按流程推进时，它关联的群、会话和文档里有了新内容，助手攒成一批读一遍，说清这件事变了什么。影响到已经在做或做完的阶段时先问你；只是信息的记在事项页上。文档只读新增或改过的行。读这些内容的是角色 item-follow，在 Agent 页给它选模型。</template>
     <SetRow label="流程进行中跟进它的群、会话和文档">
       <UiCheckbox :model-value="follow.enabled" switch aria-label="流程进行中跟进它的群、会话和文档" @change="(v: boolean) => saveFollow({ enabled: v }, v ? '流程进行中会跟进群和文档' : '不再跟进群和文档')" />
@@ -83,7 +85,7 @@ function reset() { dirty.value = false; problem.value = ""; envs.value = (props.
     </SetRow>
   </SetCard>
 
-  <SetCard id="set-gate-ladder" title="总是同意的关卡">
+  <SetCard v-if="featureOn('flows')" id="set-gate-ladder" title="总是同意的关卡">
     <template #help>流程里“开始前先问你”的阶段，你连着直接点“开始”到下面的次数，助手问一次：以后轮到它就直接开始吗？你同意了才改。之后你重开过这一段，或让它停下，就退回每次问你。流程定义里写了不能改的关卡（推送、上线这类）不参与。已经改成直接开始的，在流程页那份流程里能看到、能改回去。</template>
     <SetRow label="连着同意以后，问我要不要改成直接开始">
       <UiCheckbox :model-value="ladder.enabled" switch aria-label="连着同意以后，问我要不要改成直接开始" @change="(v: boolean) => saveLadder({ enabled: v }, v ? '连着同意以后会问你要不要直接开始' : '关卡一律每次问你')" />
@@ -93,7 +95,7 @@ function reset() { dirty.value = false; problem.value = ""; envs.value = (props.
     </SetRow>
   </SetCard>
 
-  <SetCard id="set-commit-claim" title="你直接做的提交挂回事项">
+  <SetCard v-if="featureOn('items')" id="set-commit-claim" title="你直接做的提交挂回事项">
     <template #help>你没经过助手、直接在仓库里写代码并提交时，助手会看这些提交是不是确定属于某件在办的事。确定的就直接挂上去：这条分支加进事项的材料，时间线记一笔，流程里还没开始的编码那一段记成已经做了；不发卡片、不通知。挂错了，在事项的材料里移掉这条分支。对不上或拿不准的什么都不做，也不会为提交新建事项。只看你自己写的、本地分支上的新提交。判断的是角色 commit-claim，在 Agent 页给它选模型；单个仓库可以在 设置 → 空间 里关掉。</template>
     <SetRow label="把我直接在仓库里做的提交挂到对得上的在办事项">
       <UiCheckbox :model-value="commits.enabled" switch aria-label="把我直接在仓库里做的提交挂到对得上的在办事项" @change="(v: boolean) => saveCommits({ enabled: v }, v ? '会看你直接做的提交' : '不再看你直接做的提交')" />
@@ -103,7 +105,7 @@ function reset() { dirty.value = false; problem.value = ""; envs.value = (props.
     </SetRow>
   </SetCard>
 
-  <SetCard id="set-study-envs" title="研究的试验在哪跑">
+  <SetCard v-if="moduleOn('studies')" id="set-study-envs" title="研究的试验在哪跑">
     <template #help>研究的每个方向写明它的试验在哪个环境里跑，只能用这里登记的。本机不用登记，它一直在：试验在给研究单独建的工作区里跑，不碰你的仓库目录；能不能在本机执行别人仓库的脚本，在每个研究自己的范围里开。别的环境（云端会话、托管的流水线）在这里登记：说明里写清怎么把文件带过去、怎么读回结果，试验的运行会照着做。选了“派给设备”的环境，试验交给你配对过的那台设备：它找到自己的那份仓库，切到方向确认时的提交，用它自己的模型跑完，把结果和证据文件送回这里。</template>
     <div class="set-pad">
     <div v-for="(e, i) in envs" :key="i" class="env">

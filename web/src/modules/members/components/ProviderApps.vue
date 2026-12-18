@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { moduleOn } from "../../../lib/caps";
 import { computed, onMounted, ref } from "vue";
 import { get, put } from "../../../api";
 import { toast } from "../../../store";
@@ -36,7 +37,7 @@ const SHOW = [
 ];
 async function load() {
   const [p, s] = await Promise.all([get<Provider[]>("/api/auth/providers"), get<{ config: { auth: Auth } }>("/api/settings")]);
-  providers.value = p;
+  providers.value = p.filter(provider => provider.id !== "lark" || moduleOn("lark"));
   auth.value = s.config.auth;
 }
 onMounted(() => void load().catch((e) => toast((e as Error).message, "error")));

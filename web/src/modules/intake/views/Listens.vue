@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { kindOn, moduleOn } from "../../../lib/caps";
 import { computed, ref } from "vue";
 import { get } from "../../../api";
 import { fmtTime, relTime, state } from "../../../store";
@@ -27,8 +28,8 @@ async function load() {
     items.value = [];
     return;
   }
-  if (owner.value) captured.value = (await get<{ chats: { chatId: string; name: string; kind: string }[] }>("/api/lark/captured").catch(() => ({ chats: [] }))).chats;
-  else chats.value = await get<ListenChats>("/api/listen/chats").catch(() => null);
+  if (owner.value && moduleOn("lark") && kindOn("chats")) captured.value = (await get<{ chats: { chatId: string; name: string; kind: string }[] }>("/api/lark/captured").catch(() => ({ chats: [] }))).chats;
+  else if (!owner.value) chats.value = await get<ListenChats>("/api/listen/chats").catch(() => null);
 }
 void load();
 

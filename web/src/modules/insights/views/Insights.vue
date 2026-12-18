@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { featureOn, moduleOn } from "../../../lib/caps";
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { authUrl, get } from "../../../api";
@@ -58,9 +59,9 @@ function ownParams(id: string): Record<string, string> {
   return Object.fromEntries(Object.entries(route.query).flatMap(([k, v]) => { const m = OWN.exec(k); return m && m[1] === id && typeof v === "string" ? [[m[2], v]] : []; }));
 }
 // A link that carries the report's filters, a section or a number means omem's; otherwise work comes first.
-const tab = computed<"work" | "omem">(() => q("tab") === "omem" || q("tab") === "work" ? q("tab") as "work" | "omem"
+const tab = computed<"work" | "omem">(() => !moduleOn("insights") ? "work" : !featureOn("metrics") ? "omem" : q("tab") === "omem" || q("tab") === "work" ? q("tab") as "work" | "omem"
   : GLOBAL.some(k => q(k)) || q("detail") || q("section") || q("health") || Object.keys(route.query).some(k => OWN.test(k)) ? "omem" : "work");
-const tabs = [{ value: "work", label: "工作数据" }, { value: "omem", label: "omem 自己" }];
+const tabs = [{ value: "work", label: "工作数据" }, { value: "omem", label: "omem 自己" }].filter(entry => entry.value === "work" ? featureOn("metrics") : moduleOn("insights"));
 function setTab(value: string) { void router.replace({ path: "/insights", query: value === "omem" ? { ...route.query, tab: value } : { tab: value } }); }
 const periods = [{ value: "7", label: "7 天" }, { value: "30", label: "30 天" }, { value: "90", label: "90 天" }, { value: "custom", label: "自定义" }];
 const period = computed(() => {
@@ -152,7 +153,7 @@ const clients = computed<Client[]>(() => [
   { id: "notify-effect", group: "notify", title: "提醒的效果", client: "notify" },
   ...(owner.value ? [{ id: "pairing", group: "answers", title: "Pair", client: "pairing" as const }] : []),
   ...activeModules().flatMap(m => { const slot = m.slots?.insights; return slot ? [{ id: `slot-${m.id}`, group: "code", title: slot.title ?? m.nav?.[0]?.label ?? m.id, client: "slot" as const, component: slot.component }] : []; }),
-  ...(owner.value ? [{ id: "personal-skills", group: "code", title: "个人技能", client: "skills" as const }] : []),
+  ...(owner.value && featureOn("skills") ? [{ id: "personal-skills", group: "code", title: "个人技能", client: "skills" as const }] : []),
   { id: "health", group: "system", title: "服务状态", client: "health" },
   { id: "long", group: "system", title: "每天存下的用量", client: "long" },
 ]);

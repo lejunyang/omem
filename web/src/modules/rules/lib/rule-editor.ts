@@ -3,7 +3,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import { del, get, onServerEvent, post, put } from "../../../api";
 import { situationBody, situationForm, type ListenDetail, type ListenView, type SituationFormValue } from "../../intake/lib/listen";
 import { confirmDialog } from "../../../lib/dialog";
-import { hasCap } from "../../../lib/caps";
+import { hasCap, hasPerm, moduleOn } from "../../../lib/caps";
 import { firstLookOptions, type FirstLookFields as FirstLook, type FirstLookOptions } from "./first-look";
 import { state, toast } from "../../../store";
 import {
@@ -199,7 +199,11 @@ export function useRuleEditor(follow: SituationFormValue) {
       return;
     }
     try {
-      const result = await Promise.all([get<Rule[]>(`/api/rules?space=${encodeURIComponent(space)}`), get<Wake[]>("/api/wakes").catch(() => []), get<Watch[]>("/api/watches").catch(() => []), get<Mentions>("/api/mentions").catch(() => null)]);
+      const result = await Promise.all([
+        get<Rule[]>(`/api/rules?space=${encodeURIComponent(space)}`), get<Wake[]>("/api/wakes").catch(() => []),
+        moduleOn("lark") && hasPerm("agents.manage") ? get<Watch[]>("/api/watches").catch(() => []) : [],
+        moduleOn("mentions") && hasCap("settings.assistant.view") ? get<Mentions>("/api/mentions").catch(() => null) : null,
+      ]);
       if (seq === listSeq && space === state.space) [rules.value, wakes.value, watches.value, mentions.value] = result;
     } finally {
       if (seq === listSeq) loading.value = false;
@@ -247,7 +251,7 @@ export function useRuleEditor(follow: SituationFormValue) {
       followNew.value = false;
       // A new one keeps its items in the space being looked at (the personal space from 全部).
       setFollow(null, { spaceId: state.spaces.some((x) => x.id === state.space) ? state.space : "personal" });
-      if (route.query.follow === "1") makeFollow();
+      if (route.query.follow === "1" && moduleOn("situations") && moduleOn("intake")) makeFollow();
       startSnap.value = startOf(form.value);
       startSnapDescription.value = null;
       dirty.value = false;
@@ -266,7 +270,7 @@ export function useRuleEditor(follow: SituationFormValue) {
       if (fo && r.description === r.name) form.value.description = "";
       if (fo) startSnapDescription.value = form.value.description;
       dirty.value = false;
-      if (fo) {
+      if (fo && moduleOn("intake")) {
         setFollow(null);
         void loadFollow(fo.contextId, current);
       }
@@ -366,7 +370,7 @@ export function useRuleEditor(follow: SituationFormValue) {
     (options.value.contexts ?? []).map((c) => ({ value: c.id, label: `${c.name}${c.kind === "item" ? "（事项）" : c.kind === "situation" ? "（持续跟进）" : `（${c.chats} 个群）`}${c.status === "active" ? "" : " · 已暂停"}` })),
   );
   /** A rule that hands a group's messages to an Agent: what a 关注 does with more context (rules/to-listen.ts). */
-  const convertible = computed(() => !!form.value && form.value.trigger.event === "message" && form.value.actions.some((a) => a.type === "agent" || a.type === "watch"));
+  const convertible = computed(() => moduleOn("intake") && !!form.value && form.value.trigger.event === "message" && form.value.actions.some((a) => a.type === "agent" || a.type === "watch"));
   async function toListen() {
     const f = form.value;
     if (!f?.id || !(await confirmDialog(`把规则「${f.name}」转成关注？`, { message: "建一个看同样几个群的关注（带上这条规则的要求），之后由它带着上下文、案例和经验处理。关注能做完规则做的全部事时规则停用，否则规则改成交给这个关注。", okText: "转成关注" }))) return;

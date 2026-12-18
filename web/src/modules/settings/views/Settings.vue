@@ -29,7 +29,7 @@ const NAV: { label: string; tabs: [Tab, string][] }[] = [
   { label: "助手", tabs: [["notify", "通知与打扰"], ["reply", "代你回复"], ["advance", "推进工作"], ["review", "自检与复盘"], ["schedules", "定时任务"]] },
   { label: "AI", tabs: [["agents", "后端与模型"]] },
   { label: "渠道与协作", tabs: [["lark", "渠道"], ["members", "成员"], ["peers", "设备"], ["shares", "分享"]] },
-  { label: "系统", tabs: [["security", "安全"], ["plugins", "插件"], ["commands", "命令"], ["about", "外观与说明"]] },
+  { label: "系统", tabs: [["context", "预设与知识种类"], ["security", "安全"], ["plugins", "插件"], ["commands", "命令"], ["about", "外观与说明"]] },
 ];
 /**
  * The configuration keys each tab's cards read and write (src/kernel/identity/settings-sections.ts says which area
@@ -39,6 +39,7 @@ const NAV: { label: string; tabs: [Tab, string][] }[] = [
  * holds the trail, which whoever manages members reads.
  */
 const TAB_KEYS: Record<Tab, { keys: string[]; legacy?: boolean }> = {
+  context: { keys: [] },
   spaces: { keys: ["wiki", "archive"], legacy: true },
   connect: { keys: ["lark.capture", "lark.knowledge", "documents"], legacy: true },
   search: { keys: ["embeddings", "rerank", "memory", "notes", "search", "citations"] },
@@ -63,6 +64,7 @@ const owner = computed(() => !state.me || state.me.role === "owner");
 // Installing backends and managing keys still require the original settings access.
 const rulesOnly = computed(() => !owner.value && !hasPerm("settings.manage"));
 function offered(t: Tab) {
+  if (t === "context") return settingsArea("system", "view");
   // Everyone who talks to the assistant uses commands: the list is theirs to read, the cards say what they may change.
   if (owner.value || t === "about" || t === "commands") return true;
   if (t === "agents" && rulesOnly.value) return settingsArea("ai", "view");
@@ -80,6 +82,7 @@ const TABS = computed(() => shownNav.value.flatMap((g) => g.tabs.map(([t]) => t)
 /** Who is using the page is known (a page opened straight at this address is set up before that). */
 const known = computed(() => !!state.me);
 const VIEWS: Partial<Record<Tab, ReturnType<typeof defineAsyncComponent>>> = {
+  context: defineAsyncComponent(() => import("./Context.vue")),
   spaces: defineAsyncComponent(() => import("../../spaces/views/Spaces.vue")),
   connect: defineAsyncComponent(() => import("./Connect.vue")),
   search: defineAsyncComponent(() => import("./Search.vue")),
@@ -102,6 +105,7 @@ const VIEWS: Partial<Record<Tab, ReturnType<typeof defineAsyncComponent>>> = {
  * Cards that moved keep working from the old links: `?tab=lark&focus=mentions` and the like.
  */
 const CARDS: Record<string, Tab> = {
+  presets: "context", context: "context",
   mentions: "reply", "first-look": "reply", others: "reply", guests: "reply", commands: "reply", invite: "reply", "reply-check": "reply", "reply-outcome": "reply",
   "notify-times": "notify", "notify-outlets": "notify", "item-push": "notify", progress: "notify",
   "auto-advance": "advance", "flow-follow": "advance", "gate-ladder": "advance", "commit-claim": "advance", design: "advance", "code-ci": "advance", "study-envs": "advance", "item-expiry": "advance", "item-sync": "advance",
@@ -200,7 +204,8 @@ function goCard(id: string) {
   tocAt.value = id;
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
-watch(tab, () => {
+const ready = ref(false);
+watch([tab, ready], () => {
   // The open category stays in sight in the narrow layout's scrolling row.
   void nextTick(() => document.querySelector(".set-nav button.on")?.scrollIntoView({ block: "nearest", inline: "center" }));
 }, { immediate: true });
@@ -211,7 +216,6 @@ onMounted(() => {
 });
 // Once it is known who this is: what they may see by area, then the part of the configuration they may
 // see (someone who may see none of it gets only the tabs that load what they need themselves).
-const ready = ref(false);
 watch(known, async (ok) => {
   if (!ok) return;
   await loadSections();
@@ -233,7 +237,8 @@ onBeforeUnmount(() => {
     <div class="page-head"><div><h1>{{ full ? "设置" : "成员与记录" }}</h1><p v-if="home" class="mono small muted">数据目录：{{ home }}</p></div></div>
     <div class="set-layout">
       <nav class="set-nav" aria-label="设置分类">
-        <div v-for="g in shownNav" :key="g.label" class="group">
+        <Skeleton v-if="!ready" :rows="4" />
+        <div v-for="g in ready ? shownNav : []" :key="g.label" class="group">
           <span>{{ g.label }}</span>
           <button v-for="[k, l] in g.tabs" :key="k" type="button" :class="{ on: tab === k }" :aria-current="tab === k ? 'page' : undefined" @click="show(k)">{{ l }}</button>
         </div>

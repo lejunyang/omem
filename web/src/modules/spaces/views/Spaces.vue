@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { featureOn, moduleOn } from "../../../lib/caps";
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { del, get, patch, post, type Space, type SpaceRelation } from "../../../api";
@@ -97,8 +98,8 @@ async function openSpace(s: Space) {
   guide.value = detail.guide;
   spaceContentOf.value = detail.content ?? [];
   if (s.rootPath && s.kind === "repo") void loadRepoBranches(s.id);
-  if (!skillOptions.value.length) skillOptions.value = (await get<{ name: string; description: string; status: string }[]>("/api/skills").catch(() => [])).map((k) => ({ value: k.name, label: k.status === "draft" ? `${k.name}（草稿）` : k.name, hint: k.description }));
-  if (s.rootPath) {
+  if (featureOn("skills") && !skillOptions.value.length) skillOptions.value = (await get<{ name: string; description: string; status: string }[]>("/api/skills").catch(() => [])).map((k) => ({ value: k.name, label: k.status === "draft" ? `${k.name}（草稿）` : k.name, hint: k.description }));
+  if (s.rootPath && moduleOn("coding")) {
     const list = await get<WorkspaceSlot[]>(`/api/spaces/${s.id}/workspaces`).catch(() => []);
     if (ticket === opening) slots.value = list;
   }
@@ -181,7 +182,7 @@ async function relink(path: string): Promise<boolean> {
     toast(`仓库目录改为 ${r.root}，正在重新导入`, "ok");
     s.rootPath = r.root;
     s.settings = (await get<Space>(`/api/spaces/${s.id}`)).settings;
-    slots.value = await get<WorkspaceSlot[]>(`/api/spaces/${s.id}/workspaces`).catch(() => []);
+    if (moduleOn("coding")) slots.value = await get<WorkspaceSlot[]>(`/api/spaces/${s.id}/workspaces`).catch(() => []);
     await loadSpaces();
     return true;
   } catch (e) {
@@ -378,7 +379,7 @@ onMounted(() => {
 
           <div class="sp-sec">
             <label class="field"><span>空间指南（SPACE.md，Agent 每次工作前都会读）</span><textarea v-model="guide" class="textarea mono" rows="8" /></label>
-            <div class="field">
+            <div v-if="featureOn('skills')" class="field">
               <span>这个空间的技能</span>
               <UiSelect v-model="spaceSkills" multiple aria-label="这个空间的技能" placeholder="不挂技能" :options="skillOptions" />
               <HelpText>这里的做法写成技能（数据目录的 library/_skills，不放进仓库），挂到空间上：在这个空间里的运行、改到这个仓库的编码和评审会先看到它，别的空间不提供。比如这个仓库怎么跑测试、用例里怎么写需求点 id、怎么把结果交给 report_tests。</HelpText>
@@ -399,23 +400,25 @@ onMounted(() => {
               </div>
               <span class="hint">现在是 <code>{{ repoBranch.current }}</code>。目录里有没提交的改动时不切换。</span>
             </div>
-            <label class="field"><span>检查命令（每轮编码后运行，结果交给评审）</span><input v-model="editing.settings.checkCommand" class="input mono" placeholder="npm test" /><span class="hint">可以用环境变量 OMEM_BASE（这次改动的起点提交），如 <code>git diff --name-only $OMEM_BASE</code> 只测改到的部分。</span></label>
-            <label class="field">
-              <span>准备命令（新工作区或锁文件变了时，编码前运行）</span>
-              <input v-model="editing.settings.setupCommand" class="input mono" placeholder="不填按锁文件自动选（pnpm / yarn / npm / bun）；填 none 不准备" />
-            </label>
-            <label v-if="editing.kind === 'repo'" class="field">
-              <span>预览命令（一行一个“名字: 命令”，只有一条可以不写名字；一条命令起几个服务时写“名字@主端口: 命令”）</span>
-              <textarea v-model="editing.settings.previewCommands" class="textarea mono" rows="3" placeholder="主站@5555: pnpm --dir apps/main dev & pnpm --dir apps/sub dev & wait&#10;H5: pnpm --dir wap/h5 dev" />
-              <HelpText>在交办的工作区里起服务，从你的电脑打开看效果。端口不用填：omem 认出命令开的端口，按同样的端口号转到你电脑上（经 omem peer open 打开 omem 时），写死 localhost 端口的项目也能用。一条命令起了几个服务（主应用加子应用）时，在名字后面写“@主端口”，打开预览和原型截图都对着它；不写时 omem 取第一个返回网页的端口，谁先编译好就是谁。同一仓库同时只开一个，没人看 30 分钟后停掉。</HelpText>
-            </label>
-            <label v-if="editing.kind === 'repo'" class="field">
-              <span>设备的外部 Agent 可以运行的命令（一行一个“名字: 命令”）</span>
-              <textarea v-model="editing.settings.peerCommands" class="textarea mono" rows="3" placeholder="test: npx vitest run&#10;lint: npx eslint" />
-              <span class="hint">它经 --peer 交办编码时用；检查和准备命令自动包含。</span>
-            </label>
+            <template v-if="moduleOn('coding')">
+              <label class="field"><span>检查命令（每轮编码后运行，结果交给评审）</span><input v-model="editing.settings.checkCommand" class="input mono" placeholder="npm test" /><span class="hint">可以用环境变量 OMEM_BASE（这次改动的起点提交），如 <code>git diff --name-only $OMEM_BASE</code> 只测改到的部分。</span></label>
+              <label class="field">
+                <span>准备命令（新工作区或锁文件变了时，编码前运行）</span>
+                <input v-model="editing.settings.setupCommand" class="input mono" placeholder="不填按锁文件自动选（pnpm / yarn / npm / bun）；填 none 不准备" />
+              </label>
+              <label v-if="editing.kind === 'repo'" class="field">
+                <span>预览命令（一行一个“名字: 命令”，只有一条可以不写名字；一条命令起几个服务时写“名字@主端口: 命令”）</span>
+                <textarea v-model="editing.settings.previewCommands" class="textarea mono" rows="3" placeholder="主站@5555: pnpm --dir apps/main dev & pnpm --dir apps/sub dev & wait&#10;H5: pnpm --dir wap/h5 dev" />
+                <HelpText>在交办的工作区里起服务，从你的电脑打开看效果。端口不用填：omem 认出命令开的端口，按同样的端口号转到你电脑上（经 omem peer open 打开 omem 时），写死 localhost 端口的项目也能用。一条命令起了几个服务（主应用加子应用）时，在名字后面写“@主端口”，打开预览和原型截图都对着它；不写时 omem 取第一个返回网页的端口，谁先编译好就是谁。同一仓库同时只开一个，没人看 30 分钟后停掉。</HelpText>
+              </label>
+              <label v-if="editing.kind === 'repo'" class="field">
+                <span>设备的外部 Agent 可以运行的命令（一行一个“名字: 命令”）</span>
+                <textarea v-model="editing.settings.peerCommands" class="textarea mono" rows="3" placeholder="test: npx vitest run&#10;lint: npx eslint" />
+                <span class="hint">它经 --peer 交办编码时用；检查和准备命令自动包含。</span>
+              </label>
+            </template>
             <CodeIndexPanel :space-id="editing.id" @config="(c) => (editing!.settings.codeIndex = c)" />
-            <div v-if="editing.kind === 'repo'" class="field">
+            <div v-if="moduleOn('coding') && editing.kind === 'repo'" class="field">
               <span>交办工作区</span>
               <span class="hint">omem 按需在数据目录里建，最多 4 个，闲着的会收回给新的交办；被忽略的文件（node_modules 等）一直保留。</span>
               <ul v-if="slots.length" class="slots">
@@ -428,7 +431,7 @@ onMounted(() => {
               </ul>
               <span v-else class="muted small">还没有，第一次交办时建。</span>
             </div>
-            <RepoLessons v-if="editing.kind === 'repo' && (!state.me || state.me.role === 'owner')" :key="editing.id" :space="editing.id" />
+            <RepoLessons v-if="featureOn('coding', 'repo-lessons') && editing.kind === 'repo' && (!state.me || state.me.role === 'owner')" :key="editing.id" :space="editing.id" />
           </div>
 
           <ModuleSlot v-if="editing.kind !== 'personal' && editing.kind !== 'worktree'" place="space-settings" v-slot="{ component, title }">
@@ -451,11 +454,11 @@ onMounted(() => {
           <div class="sp-sec">
             <h4>自动整理</h4>
             <UiCheckbox :model-value="editing.settings.autoIngest !== false && (editing.kind !== 'repo' || editing.settings.autoIngest === true)" @change="(v) => (editing!.settings.autoIngest = v)">新材料保存后让助理整理（更新记忆、事项、相关页面）</UiCheckbox>
-            <UiCheckbox :model-value="editing.settings.autoLint !== false" @change="(v) => (editing!.settings.autoLint = v)">材料变化后自动检查受影响的 Wiki 页面（稳定半小时后，一次最多 10 页）</UiCheckbox>
-            <UiCheckbox :model-value="editing.settings.autoOrganize !== false" @change="(v) => (editing!.settings.autoOrganize = v)">自动把顶层散落、挤在一起的 Wiki 页面整理进目录</UiCheckbox>
-            <UiCheckbox v-if="editing.rootPath" :model-value="editing.settings.design === 'always'" @change="(v) => (editing!.settings.design = v ? 'always' : null)">这个仓库的交办总是先写方案（不管推进工作里的“方案先行”怎么设）</UiCheckbox>
-            <UiCheckbox v-if="editing.kind === 'repo'" :model-value="editing.settings.commitClaim !== false" @change="(v) => (editing!.settings.commitClaim = v)">本人直接在这个仓库提交后，把提交挂到对得上的在办事项</UiCheckbox>
-            <UiCheckbox v-if="editing.kind !== 'personal'" :model-value="!!editing.settings.larkAccess" @change="(v) => (editing!.settings.larkAccess = v)">飞书文档按各人的飞书权限显示（成员要连接飞书，飞书说他能看的才显示全文；你不受限）</UiCheckbox>
+            <UiCheckbox v-if="featureOn('wiki', 'pages')" :model-value="editing.settings.autoLint !== false" @change="(v) => (editing!.settings.autoLint = v)">材料变化后自动检查受影响的 Wiki 页面（稳定半小时后，一次最多 10 页）</UiCheckbox>
+            <UiCheckbox v-if="featureOn('wiki', 'pages')" :model-value="editing.settings.autoOrganize !== false" @change="(v) => (editing!.settings.autoOrganize = v)">自动把顶层散落、挤在一起的 Wiki 页面整理进目录</UiCheckbox>
+            <UiCheckbox v-if="moduleOn('coding') && editing.rootPath" :model-value="editing.settings.design === 'always'" @change="(v) => (editing!.settings.design = v ? 'always' : null)">这个仓库的交办总是先写方案（不管推进工作里的“方案先行”怎么设）</UiCheckbox>
+            <UiCheckbox v-if="featureOn('items') && editing.kind === 'repo'" :model-value="editing.settings.commitClaim !== false" @change="(v) => (editing!.settings.commitClaim = v)">本人直接在这个仓库提交后，把提交挂到对得上的在办事项</UiCheckbox>
+            <UiCheckbox v-if="moduleOn('lark') && editing.kind !== 'personal'" :model-value="!!editing.settings.larkAccess" @change="(v) => (editing!.settings.larkAccess = v)">飞书文档按各人的飞书权限显示（成员要连接飞书，飞书说他能看的才显示全文；你不受限）</UiCheckbox>
           </div>
 
           <footer class="sp-foot">

@@ -3,6 +3,7 @@ import UiCheckbox from "./UiCheckbox.vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { idQuery } from "../../../src/kernel/base/id-query";
 import { useRouter } from "vue-router";
+import { pageOn } from "../modules/pages";
 import { get, post, type Hit, type IdHit } from "../api";
 import { openCitation, sourceKindLabel, state } from "../store";
 import HitText from "./HitText.vue";
@@ -81,7 +82,7 @@ const actions = computed(() => {
   const t = q.value.trim();
   const list: { label: string; icon: string; run: () => void }[] = [];
   if (t) list.push({ label: `问助理：${t}`, icon: "sparkles", run: () => askAssistant(t) });
-  for (const n of navs) if (!t || n.label.includes(t)) list.push({ label: `前往 ${n.label}`, icon: n.icon, run: () => router.push(n.to) });
+  for (const n of navs) if (state.me && pageOn(n.to) && (!t || n.label.includes(t))) list.push({ label: `前往 ${n.label}`, icon: n.icon, run: () => router.push(n.to) });
   return list;
 });
 // An exact id goes first: that is what was asked for.

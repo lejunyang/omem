@@ -34,7 +34,7 @@ import {
   byWeek, dayLabel, daysAgo, flatChildren, itemStatusLabel, nextKindLabel, readableIds, waitsForOwner, weekColumns,
   type ChangeLite, type RefTarget, type ChatActivity, type Child, type FlowLite, type LineJoin, type LineNow, type LinePeople as People, type NextLite,
 } from "../lib/work";
-import { capIn } from "../../../lib/caps";
+import { kindOn, featureOn, moduleOn, capIn } from "../../../lib/caps";
 import { itemKindLabel, relTime, state, toast } from "../../../store";
 
 /**
@@ -89,7 +89,7 @@ async function load() {
     if (n === seq) loading.value = false;
   }
   const [m, f] = await Promise.all([
-    get<unknown[]>(`/api/metrics?item=${encodeURIComponent(want)}`).catch(() => []),
+    featureOn("metrics") ? get<unknown[]>(`/api/metrics?item=${encodeURIComponent(want)}`).catch(() => []) : [],
     loadFindings({ item: want }, { limit: 1 }).catch(() => []),
   ]);
   if (n === seq) {
@@ -167,18 +167,18 @@ const tabs = computed(() => {
     ...(hasFindings.value ? [{ key: "findings" as Tab, label: "整理结果" }] : []),
     { key: "items" as Tab, label: `工作项${kids ? ` ${kids}` : ""}` },
     // Someone else's flow page reads the item and its flow: only with 看事项 and 看流程 there.
-    ...((x.flow && (!shared.value || (capIn("items.view", x.item.spaceId) && capIn("flows.view", x.item.spaceId)))) || (!isLine.value && !shared.value) ? [{ key: "flow" as Tab, label: "流程" }] : []),
+    ...(featureOn("flows") && ((x.flow && (!shared.value || (capIn("items.view", x.item.spaceId) && capIn("flows.view", x.item.spaceId)))) || (!isLine.value && !shared.value)) ? [{ key: "flow" as Tab, label: "流程" }] : []),
     // The people and groups are the owner's notes: not shared. A shared line's followers are for all on it to see.
-    ...(shared.value && !x.people ? [] : [{ key: "people" as Tab, label: x.people?.list.length ? `人和群 ${x.people.list.length}` : "人和群" }]),
-    ...(x.listen ? [{ key: "listen" as Tab, label: "关注设置" }] : []),
-    ...(!shared.value || (!x.partial && capIn("metrics.view", x.item.spaceId)) ? [{ key: "data" as Tab, label: `数据${metricCount.value ? ` ${metricCount.value}` : ""}` }] : []),
+    ...(!kindOn("people") || shared.value && !x.people ? [] : [{ key: "people" as Tab, label: x.people?.list.length ? `人和群 ${x.people.list.length}` : "人和群" }]),
+    ...(moduleOn("intake") && x.listen ? [{ key: "listen" as Tab, label: "关注设置" }] : []),
+    ...(featureOn("metrics") && (!shared.value || (!x.partial && capIn("metrics.view", x.item.spaceId))) ? [{ key: "data" as Tab, label: `数据${metricCount.value ? ` ${metricCount.value}` : ""}` }] : []),
   ];
 });
 const tab = computed<Tab>({
   get: () => {
     const want = String(route.query.tab ?? "");
     if (tabs.value.some((t) => t.key === want)) return want as Tab;
-    return d.value?.flow && !isLine.value ? "flow" : "timeline";
+    return featureOn("flows") && d.value?.flow && !isLine.value ? "flow" : "timeline";
   },
   set: (v) => void router.replace({ query: { ...route.query, tab: v } }),
 });
@@ -312,7 +312,7 @@ const captured = ref<{ chatId: string; name: string; kind: string }[]>([]);
 const addChat = ref<string | null>(null);
 const groupBusy = ref(false);
 watch([tab, () => d.value?.listen?.id], ([t, lid]) => {
-  if (t === "people" && lid && !captured.value.length) void get<{ chats: { chatId: string; name: string; kind: string }[] }>("/api/lark/captured").then((r) => (captured.value = r.chats)).catch(() => {});
+  if (moduleOn("lark") && moduleOn("intake") && kindOn("chats") && t === "people" && lid && !captured.value.length) void get<{ chats: { chatId: string; name: string; kind: string }[] }>("/api/lark/captured").then((r) => (captured.value = r.chats)).catch(() => {});
 }, { immediate: true });
 const addable = computed(() => {
   const have = new Set((d.value?.chats ?? []).map((c) => c.chatId));
@@ -421,7 +421,7 @@ const editing = ref(false);
           </div>
         </section>
 
-        <section v-if="d.flow" class="flow" aria-label="流程进度">
+        <section v-if="featureOn('flows') && d.flow" class="flow" aria-label="流程进度">
           <div class="flow-head small muted">{{ d.flow.name }}<template v-if="d.flow.current"> · 现在在「{{ d.flow.current.name }}」</template></div>
           <WorkStageTrack :flow="d.flow" :who="whose" />
           <FlowWaiting v-if="!shared" :item="{ id: item.id, title: item.title, spaceId: item.spaceId }" :editable="operable" />
@@ -438,7 +438,7 @@ const editing = ref(false);
             <nav v-if="kidsTop.length" class="threads" aria-label="下面的工作项">
               <router-link v-for="c in kidsTop" :key="c.id" :to="`/work/${c.id}`" class="thread" :class="{ mine: !shared && waitsForOwner(c) }">
                 <span class="tt">{{ c.title }}</span>
-                <WorkStageTrack v-if="c.flow" :flow="c.flow" :who="whose" mini />
+                <WorkStageTrack v-if="featureOn('flows') && c.flow" :flow="c.flow" :who="whose" mini />
               </router-link>
             </nav>
             <div class="weekcard card">
@@ -508,7 +508,7 @@ const editing = ref(false);
                 <div class="km">
                   <router-link :to="`/work/${k.child.id}`" class="kt">{{ k.child.title }}</router-link>
                   <span class="small muted">{{ kidLine(k.child) }}</span>
-                  <WorkStageTrack v-if="k.child.flow" :flow="k.child.flow" mini />
+                  <WorkStageTrack v-if="featureOn('flows') && k.child.flow" :flow="k.child.flow" mini />
                 </div>
                 <span v-if="!shared && waitsForOwner(k.child)" class="badge warn">等你</span>
                 <button v-if="k.depth === 0 && joinOf.get(k.child.id)?.mine" type="button" class="btn ghost sm" :title="joinOf.get(k.child.id)!.basis ? `挂上来的依据：${joinOf.get(k.child.id)!.basis}` : undefined" @click="undoJoin(joinOf.get(k.child.id)!, k.child.title)">不是同一件事</button>
@@ -535,17 +535,17 @@ const editing = ref(false);
                 <span class="role">{{ p.role }}</span>
               </div>
             </section>
-            <section v-if="!shared" class="sub">
+            <section v-if="!shared && kindOn('chats')" class="sub">
               <h3 class="sh">相关群聊</h3>
               <p v-if="!d.chats.length" class="muted small">{{ d.listen ? "这条线的关注还没有群：在下面加一个，或把群聊挂成资料。" : "这条线还没有群。把群聊挂成资料；点上面的“更新”会建好它的关注，之后可以在这里加群。" }}</p>
               <div v-for="c in d.chats" :key="c.chatId" class="chat">
                 <Icon name="chat" :size="16" />
                 <span class="cm"><span class="cn">{{ c.name || c.chatId }}</span><span class="small muted">消息 {{ c.total }} 条{{ c.lastAt ? ` · 最近 ${relTime(c.lastAt)}` : "" }}</span></span>
                 <Sparkline class="spark" :values="c.perDay" :label="`${c.name} 最近 14 天每天的消息：${c.perDay.join('、')}`" />
-                <button v-if="d.listen && editable" type="button" class="btn ghost sm drop" :disabled="groupBusy" :title="`这条线的关注不再读「${c.name || c.chatId}」`" @click="dropGroup(c)">不再关注</button>
+                <button v-if="moduleOn('intake') && d.listen && editable" type="button" class="btn ghost sm drop" :disabled="groupBusy" :title="`这条线的关注不再读「${c.name || c.chatId}」`" @click="dropGroup(c)">不再关注</button>
               </div>
               <p v-if="d.chats.length" class="small muted cap">{{ d.listen ? "这条线的关注读这些群。" : "" }}右边是最近 14 天每天的消息数。</p>
-              <div v-if="d.listen && editable && addable.length" class="row wrap add-group">
+              <div v-if="moduleOn('intake') && d.listen && editable && addable.length" class="row wrap add-group">
                 <UiSelect v-model="addChat" :options="addable" :search-at="0" placeholder="再关注一个群…" aria-label="再关注一个群" width="min(320px, 100%)" :disabled="groupBusy" @change="addGroup" />
               </div>
             </section>
@@ -569,7 +569,7 @@ const editing = ref(false);
       </template>
     </div>
 
-    <LineAsk v-if="askOpen && item && !shared" class="ask" :item-id="item.id" :title="item.title" :space-id="item.spaceId" :listen-id="d?.listen?.id ?? null" :line="isLine" @close="setAsk(false)" />
+    <LineAsk v-if="askOpen && item && !shared" class="ask" :item-id="item.id" :title="item.title" :space-id="item.spaceId" :listen-id="moduleOn('intake') ? d?.listen?.id ?? null : null" :line="isLine" @close="setAsk(false)" />
     <WorkSheet v-if="sheet" :change="sheet.change" :next="sheet.next" :line-title="item?.title" :readonly="!operable" @close="sheet = null" @changed="load" />
     <WorkEdit v-if="editing && item" :item="item" @close="editing = false" @saved="load" />
     <WorkPhase v-if="phasing && item" :title="item.title" :watching="d?.phase === 'watching'" @close="phasing = false" @pick="(p, days) => setPhase(p, days)" />

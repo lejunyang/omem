@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { featureOn, moduleOn } from "../../../lib/caps";
 import RichText from "../../../ui/RichText.vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -226,7 +227,7 @@ const managesSpace = (space: string) => !state.me || state.me.role === "owner" |
 /** “按飞书权限” is a Feishu document's own property (apart from its space's setting): offered for those only. */
 const visibilityOptions = (s: Source) => [
   { value: "space", label: "空间成员" },
-  ...(s.kind === "doc" && s.meta?.documentId ? [{ value: "lark-access", label: "按飞书权限" }] : []),
+  ...(moduleOn("lark") && s.kind === "doc" && s.meta?.documentId ? [{ value: "lark-access", label: "按飞书权限" }] : []),
   { value: "restricted", label: "受限" },
 ];
 async function setVisibility(v: string) {
@@ -367,7 +368,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
           <span class="spacer" />
           <!-- Secondary actions are icons in the narrow column; their words come back when the column is the whole width (≤760px). -->
           <button v-if="space?.kind !== 'repo'" class="btn ghost sm tool" title="分级、整理已入库的材料" aria-label="整理" @click="digestOpen = true"><Icon name="layers" :size="15" /><span class="lbl">整理</span></button>
-          <router-link to="/sources/kb" class="btn ghost sm tool" title="你能看到的飞书知识库：归入空间，每晚读一些" aria-label="知识库"><Icon name="book" :size="15" /><span class="lbl">知识库</span></router-link>
+          <router-link v-if="moduleOn('lark')" to="/sources/kb" class="btn ghost sm tool" title="你能看到的飞书知识库：归入空间，每晚读一些" aria-label="知识库"><Icon name="book" :size="15" /><span class="lbl">知识库</span></router-link>
           <button v-if="space?.rootPath" class="btn ghost sm icon" title="同步关联目录" aria-label="同步关联目录" @click="sync"><Icon name="refresh" :size="15" /></button>
           <button class="btn ghost sm icon" title="保存材料" aria-label="保存材料" @click="state.capture = true"><Icon name="plus" :size="15" /></button>
         </div>
@@ -440,7 +441,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <UiSegmented v-if="display" v-model="structured" size="sm" aria-label="怎么看这份材料" :options="viewOptions" />
             <button v-if="(isMarkdown || isChat) && !showStructured" class="btn ghost sm" @click="raw = !raw">{{ raw ? (isChat ? "聊天视图" : "排版视图") : "原文行号" }}</button>
             <button v-if="larkChatId" class="btn ghost sm" title="把更早的消息也读进来" @click="backfill"><Icon name="history" :size="14" />回溯历史</button>
-            <button class="btn ghost sm" @click="makeCards"><Icon name="cap" :size="14" />生成卡片</button>
+            <button v-if="moduleOn('learn')" class="btn ghost sm" @click="makeCards"><Icon name="cap" :size="14" />生成卡片</button>
             <button class="btn ghost sm icon danger" title="移除" @click="remove"><Icon name="trash" :size="14" /></button>
           </div>
           <SourceAttention v-if="!detail.source.deletedAt && !['code','conversation','activity','work'].includes(detail.source.kind)" :source="detail.source" :notes="detail.notes ?? []" @changed="attentionChanged" @go-line="(a, b) => goLine(a, b)" />
@@ -449,7 +450,7 @@ const kindIcon: Record<string, string> = { code: "code", doc: "file", chat: "cha
             <UiSegmented :model-value="(detail.source as Source & { visibility?: string }).visibility ?? 'space'" size="sm" aria-label="谁能看" :options="visibilityOptions(detail.source)" @change="setVisibility" />
             <span class="muted">{{ (detail.source as Source & { visibility?: string }).visibility === 'lark-access' ? "按飞书权限：飞书里能看这篇的人才读得到全文，其他人只看到标题；不会分享出去。" : "受限的材料只有记下的人和空间管理者能看，不会分享出去，共享空间的页面也不能引用它。" }}</span>
           </div>
-          <div v-if="detail.citedBy.length" class="cited small">
+          <div v-if="featureOn('wiki', 'pages') && detail.citedBy.length" class="cited small">
             被引用：<router-link v-for="p in detail.citedBy" :key="p.page_id" :to="`/wiki/${p.page_id.split('/')[0]}/${p.page_id.split('/').slice(1).join('/')}`" class="badge accent">{{ p.title }}</router-link>
           </div>
           <div v-if="!detail.source.deletedAt && !['code','conversation','activity'].includes(detail.source.kind)" class="archive-info small">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { featureOn } from "../../../lib/caps";
 import { nextTick, ref, watch } from "vue";
 import { patch, post, type Item } from "../../../api";
 import Icon from "../../../ui/Icon.vue";
@@ -133,7 +134,7 @@ async function addNote() {
             <div class="row top">
               <button v-if="mayTick(i)" class="check" :title="'标记完成'" @click.prevent="setStatus(i, 'done')"><Icon name="check" :size="12" /></button>
               <span class="ttl" :title="i.title">{{ i.title }}</span>
-              <span v-if="i.flow" class="badge small flow-tag">{{ i.flow.waiting ? '等你：' : '' }}{{ i.flow.name }}</span>
+              <span v-if="featureOn('flows') && i.flow" class="badge small flow-tag">{{ i.flow.waiting ? '等你：' : '' }}{{ i.flow.name }}</span>
             </div>
             <div class="sub muted small row wrap">
               <span v-if="i.remindAt" :class="{ due: new Date(i.remindAt) < new Date() }"><Icon name="bell" :size="12" /> {{ fmtTime(i.remindAt) }}</span>
@@ -240,8 +241,8 @@ async function addNote() {
           <button v-if="canEdit" class="btn sm" @click="keep(detail.item)">{{ closedStatuses.includes(detail.item.status) ? "恢复" : "保留" }}</button>
         </div>
         <ItemExternal v-if="detail.external" :item-id="detail.item.id" :external="detail.external" :editable="canEdit" @changed="loadDetail" />
-        <ItemFlow :item-id="detail.item.id" :editable="canEdit" />
-        <ItemMetrics :item-id="detail.item.id" />
+        <ItemFlow v-if="featureOn('flows')" :item-id="detail.item.id" :editable="canEdit" />
+        <ItemMetrics v-if="featureOn('metrics')" :item-id="detail.item.id" />
         <ItemListen :item-id="detail.item.id" :editable="canEdit" />
         <DemoControl v-if="canEdit" class="item-demo" :item-id="detail.item.id" :name="detail.item.title" />
         <ItemObjects :item-id="detail.item.id" :editable="canEdit" />

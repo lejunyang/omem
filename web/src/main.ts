@@ -4,9 +4,8 @@ import App from "./App.vue";
 import { setNavigation } from "./api";
 import { preloadWhenIdle, view } from "./preload";
 import { moduleRoutes } from "./modules";
-import { moduleOn } from "./lib/caps";
 import { compositionGuard } from "./lib/composition";
-import { state, toast } from "./store";
+import { toast } from "./store";
 import "./styles.css";
 
 const routes: RouteRecordRaw[] = [
@@ -20,11 +19,7 @@ const routes: RouteRecordRaw[] = [
   view("/graph/:space?", () => import("./modules/wiki/views/Graph.vue"), "/graph"),
   view("/wiki/:space?/:slug(.*)*", () => import("./modules/wiki/views/Wiki.vue"), "/wiki"),
   // An item's flow is a tab of its page under 工作 (the owner's); members keep the flow page itself.
-  {
-    ...view("/items/:id/flow", () => import("./modules/flows/views/ItemFlowPage.vue"), "/items"),
-    // Where in the flow to land (`?stage=`, `?trial=`… from the progress view) goes along.
-    beforeEnter: (to) => (!state.me || state.me.role === "owner" ? { path: `/work/${String(to.params.id)}`, query: { ...to.query, tab: "flow" }, hash: to.hash } : true),
-  } as RouteRecordRaw,
+  view("/items/:id/flow", () => import("./modules/flows/views/ItemFlowPage.vue"), "/items"),
   view("/items/:id?", () => import("./modules/items/views/Items.vue"), "/items"),
   // 编码: 交办 (delegations and branch reviews), 方案 and 需求, one tab each (components/CodeTabs.vue).
   view("/code/designs/:id?", () => import("./modules/designs/views/Designs.vue"), "/code/designs"),
@@ -82,7 +77,6 @@ const router = createRouter({
 
 // 进化 was a tab of the Agent page: its old address, in notifications and links kept from before, goes to the page.
 router.beforeEach((to) => {
-  if (typeof to.meta.module === "string" && !moduleOn(to.meta.module)) return { path: "/", replace: true };
   if (to.path !== "/agents" || to.query.tab !== "evolution") return true;
   const { tab: _tab, ...rest } = to.query;
   return { path: "/evolution", query: rest, replace: true };

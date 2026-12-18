@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { moduleOn } from "../../../lib/caps";
 import { computed, ref } from "vue";
 import { put } from "../../../api";
 import { fmtTime, relTime, state, toast } from "../../../store";
@@ -97,7 +98,7 @@ const setPolicy = (c: CapturedChat, policy: Policy | "") => call(c, "policy", { 
           <div class="chat" :class="{ on: c.subscribed }">
             <UiCheckbox switch size="sm" :model-value="c.subscribed" :aria-label="`订阅 ${oneLine(c.name)}`" @change="(v) => subscribe(c, v)" />
             <div class="main">
-              <router-link v-if="c.kind === 'group' || c.kind === 'topic'" :to="`/lark/chats/${encodeURIComponent(c.chatId)}`" class="name ellipsis" :title="`${c.name}：看它在哪些关注里、案例和记忆`">{{ oneLine(c.name) || c.chatId }}</router-link>
+              <router-link v-if="moduleOn('intake') && (c.kind === 'group' || c.kind === 'topic')" :to="`/lark/chats/${encodeURIComponent(c.chatId)}`" class="name ellipsis" :title="`${c.name}：看它在哪些关注里、案例和记忆`">{{ oneLine(c.name) || c.chatId }}</router-link>
               <div v-else class="name ellipsis" :title="c.name">{{ oneLine(c.name) || c.chatId }}</div>
               <div v-if="listens?.[c.chatId]?.length" class="in-listen">
                 <router-link v-for="l in listens[c.chatId]" :key="l.id" :to="`/listen/${encodeURIComponent(l.id)}`" class="badge" :class="{ accent: !l.paused }" :title="l.paused ? `关注「${l.name}」（已暂停）` : `在关注「${l.name}」里`">{{ l.name }}</router-link>

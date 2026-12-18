@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useRoute } from "vue-router";
 import { state } from "../../../store";
+import { pageOn } from "../../pages";
 
 /** The 流程 page's two parts: items moving through flows (the work page's 按阶段), and the flows themselves (the owner's). */
 const route = useRoute();
@@ -8,7 +9,7 @@ const route = useRoute();
 
 <template>
   <nav class="flow-tabs" aria-label="流程">
-    <router-link :to="!state.me || state.me.role === 'owner' ? '/?view=stage' : '/board'" class="tab" :class="{ on: route.path === '/' || route.path === '/board' }">进行中</router-link>
+    <router-link :to="state.me?.role === 'owner' && pageOn('/') ? '/?view=stage' : '/board'" class="tab" :class="{ on: route.path === '/' || route.path === '/board' }">进行中</router-link>
     <router-link v-if="!state.me || state.me.role === 'owner'" to="/flows" class="tab" :class="{ on: route.path === '/flows' }">流程定义</router-link>
   </nav>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { featureOn } from "../../../lib/caps";
 import { ref, watch } from "vue";
 import { aiLine } from "../../agent/lib/model-names";
 import { intIn, useBackends, useSettings, type ModelSource } from "../lib/ctx";
@@ -104,7 +105,7 @@ function removeCompare(i: number) {
 
     <SetGate :keys="['search']" owner><SearchProviders /></SetGate>
 
-    <SetCard v-if="config.memory?.passive" id="set-passive-memory" title="对话前带上相关记忆" :keys="['memory']">
+    <SetCard v-if="featureOn('memory') && config.memory?.passive" id="set-passive-memory" title="对话前带上相关记忆" :keys="['memory']">
       <template #help>你发消息时，先按这条消息找相似的记忆（事实、约定、人物、决定），相似度过了门槛的最多 {{ config.memory.passive.limit }} 条附在消息后面，助理不用先想起来去查。没过门槛就什么都不加。需要开启向量检索。门槛越高带得越少、越准：0.6 时，有相关记忆的问题约八成能带上，带上的约 96% 相关；无关的问题约一成会带上一两条（bge-small-zh，见 docs/v2/evaluation.md）。</template>
       <SetRow label="开启" hint="需要开启向量检索">
         <UiCheckbox :model-value="config.memory.passive.enabled" switch aria-label="对话前带上相关记忆" @change="(v) => savePassive({ enabled: v })" />
@@ -121,50 +122,52 @@ function removeCompare(i: number) {
       </SetRow>
     </SetCard>
 
-    <SetCard v-if="config.memory && config.agents?.skillSuggest" id="set-run-context" title="每次运行带上的经验和技能" :keys="['memory', 'agents']">
+    <SetCard v-if="config.agents?.promptLog || (featureOn('memory') && config.memory) || (featureOn('skills') && config.agents?.skillSuggest)" id="set-run-context" title="每次运行带上的经验和技能" :keys="['memory', 'agents']">
       <template #help>每次运行开始时，和它相近的偏好、经验和技能说明会放进给 Agent 的说明里，这里定多相近才带。实际带了什么，在运行页“上下文 → 看提示词”里看。需要开启向量检索：没有向量时，经验取最新的几条，技能给整份目录。</template>
-      <SetRow label="经验的相似度门槛" hint="0–0.9；后台任务和交办只带相似度过了它的偏好与经验（最多 8 条），越高带得越少，0 是不筛。对话照旧带全部偏好">
+      <SetRow v-if="featureOn('memory') && config.memory" label="经验的相似度门槛" hint="0–0.9；后台任务和交办只带相似度过了它的偏好与经验（最多 8 条），越高带得越少，0 是不筛。对话照旧带全部偏好">
         <input class="input set-num" type="number" inputmode="decimal" min="0" max="0.9" step="0.025" aria-label="经验的相似度门槛" :value="config.memory.lessonFloor" @change="saveLessonFloor" />
       </SetRow>
-      <SetRow label="技能说明按相近程度带" hint="打开后说明里只列技能名字，和这条消息或任务相近的才附上说明；关掉就每次给整份目录">
-        <UiCheckbox :model-value="config.agents.skillSuggest.enabled" switch aria-label="技能说明按相近程度带" @change="(v) => saveSkillSuggest({ enabled: v })" />
-      </SetRow>
-      <SetRow label="技能的相似度门槛" hint="0.3–0.9；越高带得越少。名字看着对得上的技能，Agent 仍可以自己去读" :off="!config.agents.skillSuggest.enabled">
-        <input class="input set-num" type="number" inputmode="decimal" min="0.3" max="0.9" step="0.025" aria-label="技能的相似度门槛" :value="config.agents.skillSuggest.threshold" @change="(e) => saveSkillSuggest({ threshold: num(e, 0.3, 0.9, 0.55) })" />
-      </SetRow>
-      <SetRow label="要比别的技能明显更近" hint="0–8；技能有 30 个以上时，分数还要比全部技能的平均分高出这么多个标准差，越高带得越少，0 是只看门槛" :off="!config.agents.skillSuggest.enabled">
-        <input class="input set-num" type="number" inputmode="decimal" min="0" max="8" step="0.25" aria-label="要比别的技能明显更近" :value="config.agents.skillSuggest.standout" @change="(e) => saveSkillSuggest({ standout: num(e, 0, 8, 3.5) })" />
-      </SetRow>
-      <SetRow label="每次最多带几个技能" hint="1–10" :off="!config.agents.skillSuggest.enabled">
-        <input class="input set-num" type="number" min="1" max="10" aria-label="每次最多带几个技能" :value="config.agents.skillSuggest.limit" @change="(e) => saveSkillSuggest({ limit: intIn(e, 1, 10, 4) })" />
-      </SetRow>
-      <template v-if="config.agents.skillPromote">
-        <SetRow label="提示该提给团队的个人技能" hint="每晚看一次：某人自己的技能用得多，问他要不要提给团队；几个人写了相近的，提醒你合成一份">
-          <UiCheckbox :model-value="config.agents.skillPromote.enabled" switch aria-label="提示该提给团队的个人技能" @change="(v) => saveSkillPromote({ enabled: v })" />
+      <template v-if="featureOn('skills') && config.agents?.skillSuggest">
+        <SetRow label="技能说明按相近程度带" hint="打开后说明里只列技能名字，和这条消息或任务相近的才附上说明；关掉就每次给整份目录">
+          <UiCheckbox :model-value="config.agents.skillSuggest.enabled" switch aria-label="技能说明按相近程度带" @change="(v) => saveSkillSuggest({ enabled: v })" />
         </SetRow>
-        <SetRow label="用了几次算多" hint="1–100；一个个人技能在这么多次运行里被读过，就问它的主人" :off="!config.agents.skillPromote.enabled">
-          <input class="input set-num" type="number" min="1" max="100" aria-label="用了几次算多" :value="config.agents.skillPromote.usedRuns" @change="(e) => saveSkillPromote({ usedRuns: intIn(e, 1, 100, 5) })" />
+        <SetRow label="技能的相似度门槛" hint="0.3–0.9；越高带得越少。名字看着对得上的技能，Agent 仍可以自己去读" :off="!config.agents.skillSuggest.enabled">
+          <input class="input set-num" type="number" inputmode="decimal" min="0.3" max="0.9" step="0.025" aria-label="技能的相似度门槛" :value="config.agents.skillSuggest.threshold" @change="(e) => saveSkillSuggest({ threshold: num(e, 0.3, 0.9, 0.55) })" />
         </SetRow>
-        <SetRow label="看最近几天" hint="1–60；只数这些天里的运行" :off="!config.agents.skillPromote.enabled">
-          <input class="input set-num" type="number" min="1" max="60" aria-label="看最近几天" :value="config.agents.skillPromote.usedDays" @change="(e) => saveSkillPromote({ usedDays: intIn(e, 1, 60, 14) })" />
+        <SetRow label="要比别的技能明显更近" hint="0–8；技能有 30 个以上时，分数还要比全部技能的平均分高出这么多个标准差，越高带得越少，0 是只看门槛" :off="!config.agents.skillSuggest.enabled">
+          <input class="input set-num" type="number" inputmode="decimal" min="0" max="8" step="0.25" aria-label="要比别的技能明显更近" :value="config.agents.skillSuggest.standout" @change="(e) => saveSkillSuggest({ standout: num(e, 0, 8, 3.5) })" />
         </SetRow>
-        <SetRow label="个人技能的相似度门槛" hint="0.5–0.99；两个技能说明的相似度过了它，算写的是同一件事，越高提示得越少" :off="!config.agents.skillPromote.enabled">
-          <input class="input set-num" type="number" inputmode="decimal" min="0.5" max="0.99" step="0.01" aria-label="个人技能的相似度门槛" :value="config.agents.skillPromote.alike" @change="(e) => saveSkillPromote({ alike: num(e, 0.5, 0.99, 0.86) })" />
+        <SetRow label="每次最多带几个技能" hint="1–10" :off="!config.agents.skillSuggest.enabled">
+          <input class="input set-num" type="number" min="1" max="10" aria-label="每次最多带几个技能" :value="config.agents.skillSuggest.limit" @change="(e) => saveSkillSuggest({ limit: intIn(e, 1, 10, 4) })" />
         </SetRow>
+        <template v-if="config.agents.skillPromote">
+          <SetRow label="提示该提给团队的个人技能" hint="每晚看一次：某人自己的技能用得多，问他要不要提给团队；几个人写了相近的，提醒你合成一份">
+            <UiCheckbox :model-value="config.agents.skillPromote.enabled" switch aria-label="提示该提给团队的个人技能" @change="(v) => saveSkillPromote({ enabled: v })" />
+          </SetRow>
+          <SetRow label="用了几次算多" hint="1–100；一个个人技能在这么多次运行里被读过，就问它的主人" :off="!config.agents.skillPromote.enabled">
+            <input class="input set-num" type="number" min="1" max="100" aria-label="用了几次算多" :value="config.agents.skillPromote.usedRuns" @change="(e) => saveSkillPromote({ usedRuns: intIn(e, 1, 100, 5) })" />
+          </SetRow>
+          <SetRow label="看最近几天" hint="1–60；只数这些天里的运行" :off="!config.agents.skillPromote.enabled">
+            <input class="input set-num" type="number" min="1" max="60" aria-label="看最近几天" :value="config.agents.skillPromote.usedDays" @change="(e) => saveSkillPromote({ usedDays: intIn(e, 1, 60, 14) })" />
+          </SetRow>
+          <SetRow label="个人技能的相似度门槛" hint="0.5–0.99；两个技能说明的相似度过了它，算写的是同一件事，越高提示得越少" :off="!config.agents.skillPromote.enabled">
+            <input class="input set-num" type="number" inputmode="decimal" min="0.5" max="0.99" step="0.01" aria-label="个人技能的相似度门槛" :value="config.agents.skillPromote.alike" @change="(e) => saveSkillPromote({ alike: num(e, 0.5, 0.99, 0.86) })" />
+          </SetRow>
+        </template>
       </template>
-      <SetRow label="保留提示词原文" hint="运行页“看提示词”要用；只存在这台机器上，同一份说明只存一次">
+      <SetRow v-if="config.agents?.promptLog" label="保留提示词原文" hint="运行页“看提示词”要用；只存在这台机器上，同一份说明只存一次">
         <UiCheckbox :model-value="config.agents.promptLog.enabled" switch aria-label="保留提示词原文" @change="(v) => savePromptLog({ enabled: v })" />
       </SetRow>
-      <SetRow label="原文保留天数" hint="1–365；这么多天没再用到的清掉" :off="!config.agents.promptLog.enabled">
+      <SetRow v-if="config.agents?.promptLog" label="原文保留天数" hint="1–365；这么多天没再用到的清掉" :off="!config.agents.promptLog.enabled">
         <input class="input set-num" type="number" min="1" max="365" aria-label="原文保留天数" :value="config.agents.promptLog.days" @change="(e) => savePromptLog({ days: intIn(e, 1, 365, 14) })" />
       </SetRow>
     </SetCard>
 
-    <SetGate :keys="['memory']" owner><AsksBackfillSettings /></SetGate>
+    <SetGate v-if="featureOn('memory')" :keys="['memory']" owner><AsksBackfillSettings /></SetGate>
 
-    <DistillLimitsSettings />
+    <DistillLimitsSettings v-if="featureOn('wiki', 'pages')" />
 
-    <SetCard v-if="config.memory" id="set-memory-quality" title="记忆质量" :keys="['memory', 'notes']">
+    <SetCard v-if="featureOn('memory') && config.memory" id="set-memory-quality" title="记忆质量" :keys="['memory', 'notes']">
       <template #help>新记忆写入前会先过一遍规则检查（免责式、超长（400 字以上）、转述材料、事件复述、无来源、重复），不合格的退回给模型并说明原因。之后由复核模型逐条保留、改写或撤回（每小时看一次，一个空间攒够一批或等满一段时间才复核，在“定时任务 → 复核新记忆”里改）；复核模型最好和写入的不是同一个，避免一个模型的习惯由它自己评判。结果在“记忆 → 质量”里按模型统计。</template>
       <SetRow label="复核新记忆" hint="只有复核保留或本人写的经验、偏好才会放进每次运行的提示里">
         <UiCheckbox :model-value="config.memory.review.enabled" switch aria-label="复核新记忆" @change="(v) => saveReview({ enabled: v })" />
