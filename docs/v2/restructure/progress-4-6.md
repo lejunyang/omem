@@ -147,6 +147,8 @@
 
 **2c · 组合验收**：本地对 7 个模块核对了 21 对停用组合、全关及重新开启，并以同一个演示库做三个独立进程启动。已验证旧队列不复活，普通问题可经实际 HTTP 交给假 Agent，事项、记忆、Wiki、材料的成员权限不变。仍须在 R3 最终合并点重跑分层与启动；没有真实信道或外部模型用量结论。
 
+**Q0 / Q1 后端已合入**：支持逐个知识种类开关，分别返回运行状态、配置意图和重启后生效状态；支持三套预设先预览、核对同一版本再保存，定时只在启动时消费一次，不追补预设启用前的窗口。场景包可以推荐内置预设并提示依赖，安装不应用预设。U0 网页单独交本机 Codex 6.3 Astra；Z0 的真实问答和网页验收还没做。未部署。
+
 ## 4. 合并时固定跑的检查
 
 每件合进 main 前在合并用的检出里跑：类型检查；`test/structure/`、`test/esm.test.ts` 和这一件点名的测试；动了运行种类或角色归属的（第 6 期的模块化）再加 `test/context/declarations/` 和 `test/kernel/extension-points.test.ts`（它们按核心和模块的运行种类核对）；带 SQL 的再加 `test/kernel/db/dialect/sql-inventory.test.ts` 和 `test/kernel/db/postgres/sql-pg-check.test.ts`；五份生成物重新生成（分层、结构清单、context 守卫、SQL 清点的 `--update-baseline`，加 `scripts/sql-pg-schema.ts`）。基线确实要涨的写进提交说明。全量测试、构建和 PostgreSQL 上的用例没有在本机跑（PostgreSQL 的由交办在它的环境里跑）。
