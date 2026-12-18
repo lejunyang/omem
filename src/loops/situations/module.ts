@@ -6,6 +6,7 @@ import { consumers } from "./consumers.ts";
 const start = "POST /api/listen/:id/start";
 export const situationsModule: ModuleManifest = {
   id: "situations",
+  requires: ["rules", "intake"],
   label: "持续跟进",
   description: "持续跟进的开始、会话认领、观察、升级和学习；不影响历史记录及手动结束",
   consumers,
