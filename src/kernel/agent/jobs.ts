@@ -128,6 +128,8 @@ async function answerTurn(ctx: RunContext) {
   const posting = ctx.run.input.postAnswer === true;
   const passedAddress = passed || separated || posting ? { ...replyAddress(msgs.filter(m => originalIds.includes(m.id))), ...(ctx.run.input.recoverReply ? { recoverReply: true } : {}) } : {};
   const coordinate = (ctx.run.input as { coordinate?: { workId: string; sourceRunIds?: string[] } }).coordinate;
+  if (coordinate?.sourceRunIds?.length && (await import("../../context/work/agent-work.ts")).supersededWorkReports(ctx.app, coordinate.sourceRunIds))
+    return { answer: "", quiet: true, skipped: "发起人已有新补充，旧尝试不再用于验收" };
   // A coding round's result handed to the assistant, already told by a turn about the same work that
   // ended after it (a wake-up it set for the round): not a second report of the same result.
   const handedOff = (ctx.run.input as { handoff?: { kind: string; runId?: string; workId?: string } }).handoff;
