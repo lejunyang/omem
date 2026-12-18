@@ -9,6 +9,7 @@ import { registerItemsFocusInjection } from "../context/items/injection.ts";
 import { registerMetricsFocusInjection } from "../context/metrics/focus-injection.ts";
 import { registerCasesFocusInjection } from "../loops/intake/focus-injection.ts";
 import { bindRepoLessonsInjection } from "../loops/coding/injection.ts";
+import { registerCaseInjections } from "../loops/intake/injection.ts";
 import { sealContextBindings } from "../kernel/modules/context-registry.ts";
 
 bindMemoryInjections();
@@ -20,4 +21,5 @@ registerItemsFocusInjection();
 registerMetricsFocusInjection();
 registerCasesFocusInjection();
 bindRepoLessonsInjection();
+registerCaseInjections();
 sealContextBindings();

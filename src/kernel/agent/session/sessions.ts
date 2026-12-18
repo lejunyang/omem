@@ -336,9 +336,9 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const seenKey = `${threadId}\n${person ?? ""}`;
   const hits = await passiveForTurn(app, ctx.run.id, seenKey, prep, said, continuing);
   const skillHits = await skillsForTurn(app, ctx.run.id, seenKey, prep, said, continuing);
-  const watchedText = watched && !promptOverride && !situation ? await watchedMaterial(app, messages, resolved, loadWatch) : null;
+  const watchedText = watched && !promptOverride && !situation ? await watchedMaterial(app, messages, resolved, loadWatch, { runId: ctx.run.id, userId, readable: prep.contextBase.readable }) : null;
   const asked = !watched && !coordinate && !handoff && !woken && !promptOverride && chatId
-    ? await directWatchExperience(ctx, chatId, messages, userId)
+    ? await directWatchExperience(ctx, chatId, messages, userId, prep.contextBase.readable)
     : null;
   const earlier = !watched && !coordinate && !handoff && !woken && !promptOverride && chatId && personalTurn && ctx.run.kind !== "guest"
     ? (await import("../../../loops/rules/listen/first-look-material.ts")).earlierLooksContext(app, chatId, channelThread?.lookedAbout?.(chatId, messages) ?? [], userId) : "";
