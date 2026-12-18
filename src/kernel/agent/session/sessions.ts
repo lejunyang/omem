@@ -1,3 +1,4 @@
+import { memberSpend,requireMemberSpend,sameMemberSpend } from "../backends/member-spend.ts";
 import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model-restriction.ts";
 import { backendEligibilityReason } from "../backends/backend-eligibility.ts";
 import { PAIR_LABELS } from "../../../loops/chat/pair/pair-labels.ts";
@@ -236,6 +237,8 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const scene = { kind: ctx.run.kind, chat: !coordinate && !handoff && !woken && !watched, awareness: !promptOverride, situation: awareness.includes("# 正在进行的跟进\n") };
   const profileArgs = { actor, userId, profileId: choice.profile ?? auto?.profile, model: choice.model ?? auto?.model, effort: choice.effort ?? auto?.effort };
   let raw = resolveRunProfile(app, profileArgs);
+  const spend=memberSpend(profileArgs.profileId?{id:profileArgs.profileId,model:profileArgs.model??raw.model}:undefined)??memberSpend(raw);
+  requireMemberSpend(spend,raw);
   const conflict = policyReason(scope, raw);
   const named = pinned && !member && userId === "owner" && !guestTurn && !ctx.run.input.ai && (turnAi || t.settings.ownerNamedAi) && !messages.some(m => m.meta.speaker);
   if (conflict && named) ctx.event("status", { text: "本人点名，越过了「" + conflict + "」" });
@@ -250,14 +253,14 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     if (!next) throw new Error(reason);
     // The AI this person kept in the conversation cannot be used now: say why it changes.
     if (auto && !chosen) ctx.event("status", { text: `${who}在本会话用的 ${aiLabel(auto)} 这一轮不能用（${reason}），改用 ${aiLabel({ profile: next.id, model: next.model, effort: next.effort })}` });
-    raw = next;
+    requireMemberSpend(spend,next);raw = next;
     Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
   }
   if (steerCommands && !runsProtectedCommands(raw, app, userId, !ctx.run.input.protectedCommandWrite)) {
     const next = distinctProfiles([...(chosen?.order ?? []), ...failoverProfiles(app, actor, raw, own, userId, scope ?? null)]).find(commandsReady);
     if (next) {
       ctx.event("status", { text: `本次需要内部命令行，${aiLabel(pickOf(raw))} 执行不了，改用 ${aiLabel(pickOf(next))}` });
-      raw = next;
+      requireMemberSpend(spend,next);raw = next;
       Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
       // Kept for the later turns, so they do not choose again each time.
       if (auto) {
@@ -270,7 +273,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     const next = scopedProfiles(app, scope, [], false, userId).find(p => accepts(p) && hasRoom(app, p) && !excluded(app, p) && backendAvailable(p, app.home, app, userId));
     if (!next) await waitForPolicy(app, scope, ctx.run.id);
     if (next) {
-      raw = next;
+      requireMemberSpend(spend,next);raw = next;
       Object.assign(profileArgs, { profileId: raw.id, model: raw.model, effort: raw.effort });
     }
   }
@@ -281,6 +284,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     alternatives: memberFallback || (specified && app.config.agents.routing.pinnedFallback === "never") ? [] :
       failoverProfiles(app, actor, raw, own, userId, scope ?? null).filter(p => accepts(p) && (p.id !== raw.id || p.model !== raw.model)),
   }) : undefined;
+  if (profile) requireMemberSpend(spend,profile);
   const prep = prepareRun(app, { ...profileArgs, profile, scene, browser, spaceId: space, runId: ctx.run.id, userId, lark, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
   if (!promptOverride) {
     const pair = pairSettings(app, t, ctx.run.kind, ctx.run.input, messages, userId);
@@ -434,7 +438,9 @@ ${WAKE_NOTE}`
   }), memberOptions);
   const canSwitchAccount = (p: AgentProfile) => member && selectedMemberAccount(p)?.holder === "owner" && selectedMemberAccount(p)?.use !== "shared" && !ctx.signal.aborted && !promptOverride && !writeCount();
   const fallback = chainOrder ? memberOrderCandidates(app, userId, chainOrder) : failoverProfiles(app, actor, prep.profile, own, userId, scope ?? null);
+  const lockedSpend=spend??memberSpend(prep.profile);
   const chain = distinctProfiles([prep.profile, ...(chosen?.order ?? []), ...fallback]).flatMap((p, i) => {
+    if(!sameMemberSpend(lockedSpend,p)) return [];
     if (eligibility(p)) return [];
     if (i === 0) return [p];
     if (!accepts(p) || policyReason(scope, p)) return [];
@@ -566,7 +572,7 @@ ${WAKE_NOTE}`
     writesBefore = writeCount();
     quietBefore = quietSet(app, ctx.run.id);
     if (step > 0) {
-      const candidate = chain[step];
+      const candidate = chain[step];requireMemberSpend(lockedSpend,candidate);
       release(threadId);
       revokeToolToken(curPrep.token);
       curPrep = prepareRun(app, { actor, scene, browser, spaceId: space, runId: ctx.run.id, profile: member ? candidate : undefined, profileId: candidate.id, userId, lark, model: candidate.model, effort: candidate.effort, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
@@ -752,6 +758,7 @@ ${WAKE_NOTE}`
       }
       if (await stoppedMeanwhile(e, ctx.signal)) throw e;
       const used = curPrep.profile;
+      if (memberSpend(used)) throw e;
       noteRefused(e);
       const spent = noteQuota(app, used, e, emit);
       if ((spent || e instanceof MemberOwnerQuotaChanged) && canSwitchAccount(used)) {

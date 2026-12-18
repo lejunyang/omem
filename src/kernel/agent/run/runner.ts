@@ -1,3 +1,4 @@
+import { memberSpend,requireMemberSpend,sameMemberSpend } from "../backends/member-spend.ts";
 import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model-restriction.ts";
 import { loadRole } from "../load-role.ts";
 import { workRepos, backendEligibilityReason } from "../backends/backend-eligibility.ts";
@@ -239,6 +240,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   input = { ...input, ...executionArgs(execution) };
   if (login) input = { ...input, profileId: login.pick.profile, model: login.pick.model, effort: login.pick.effort, resumeSessionId: undefined };
   else if (!execution && specified) input = { ...input, profileId: personal.profile, model: personal.model, effort: personal.effort };
+  // Capture the named spending decision before any coding resume, quota avoidance or account selection can replace it.
+  const requestedSpend=memberSpend(input.selectedProfile ?? (input.profileId ? {id:input.profileId,model:input.model} : undefined));
   const tiers = ["cheap", "standard", "strong"] as const;
   // Capability comes from every configured member, regardless of its current availability.
   const tierMembers = coding ? tiers.map(tier => groupProfiles(app, tier).filter(p => !policyReason(scope, p))) : [];
@@ -266,6 +269,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       const back = { type: "status" as const, text: `上一轮的会话在 ${aiLabel({ profile, model, effort })} 上（当时 ${aiLabel(execution!)} 没空），这一轮回到本人指定的 AI，开新会话从工作分支接着做` };
       if (input.onEvent) input.onEvent(back); else if (input.runId) addRunEvent(app, input.runId, "status", back);
     }
+    if (requestedSpend && !sameMemberSpend(requestedSpend,{id:profile,model:model??undefined})) usable=false;
     input = usable ? { ...input, ...resumed } : { ...input, resumeSessionId: undefined };
   }
   const declared = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : loadRole(input.role, app).tools;
@@ -364,6 +368,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     : member && raw && !supervising ? failoverProfiles(app, actor, raw, own, input.userId, scope ?? null).filter(p => p !== raw && supports(p) && meetsFloor(p)) : [];
   // A role's AI this run's AI policy leaves out is not one to ask a member to log in to: an allowed failover leads.
   const memberRaw = raw && policyReason(scope, raw) ? memberAlternatives.find(p => !policyReason(scope, p)) ?? raw : raw;
+  if (memberRaw) requireMemberSpend(requestedSpend ?? memberSpend(raw),memberRaw);
   const memberOptions = { userId: input.userId, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising, uses, waitForLogin: supervising, signal: input.signal, order: memberOrder ?? routineOrder, fallbackOrder: memberFallback, quiet: !!runKind && QUIET_MEMBER_KINDS.has(runKind) };
   const primary = input.selectedProfile ?? (borrowed ? peerProfile({
     id: `peer:${borrowed.device}:${borrowed.backend}`, peer: { id: borrowed.device, agent: borrowed.backend },
@@ -400,7 +405,9 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     ...(routineOrder ?? []).map(i => i.profile), ...failoverProfiles(app, actor, primary, own, input.userId, scope ?? null),
     ...tierProfiles.filter((p): p is AgentProfile => !!p && backendAvailable(p, app.home, app, input.userId)),
   ];
-  const list = distinctProfiles([primary, ...(single ? [] : chosen?.order ?? []), ...fallbacks]);
+  const spend = requestedSpend ?? memberSpend(raw) ?? memberSpend(primary);
+  requireMemberSpend(spend,primary);
+  const list = distinctProfiles([primary, ...(single ? [] : chosen?.order ?? []), ...fallbacks]).filter(p=>sameMemberSpend(spend,p));
   const hostable = needsHost && !single ? list.filter(workspaceBackend) : list;
   const allowed = memberOrder ? hostable : supervising || memberFallback ? hostable.filter(p => !policyReason(scope, p)) : scopedProfiles(app, scope, hostable, !single, input.userId);
   const options = input.selectedProfile ? allowed.filter(p => p.id === primary.id && p.model === primary.model && p.effort === primary.effort) : chosen && !single ? distinctProfiles([...list.filter(p => !policyReason(scope, p)), ...allowed]) : allowed;
@@ -461,6 +468,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     spare = spare.filter(p => !lentByOthers(app, p));
   }
   const chain = candidates.filter(p => {
+    if (!sameMemberSpend(spend,p)) return false;
     if (codeReview && !reviewProfileAllowed(p, app.config.review.excludedModels)) {
       say(`按编码评审的模型限制跳过 ${p.id} · ${modelLabel(p.model, p.id) || "默认模型"}`);
       return false;
@@ -472,7 +480,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   });
   if (steerCommands && !single) chain.splice(0, chain.length, ...protectedFirst(chain, app, input.userId, !commandWrite));
   // The strongest tier first among what is kept aside (the order they came in within a tier; in no tier, last).
-  spare = spare.filter(supports);
+  spare = spare.filter(p=>sameMemberSpend(spend,p) && supports(p));
   if (recovery) spare.sort((a, b) => recovery.codingTierRank(b, tierMembers) - recovery.codingTierRank(a, tierMembers));
   const keptAside = [...spare];
   // The long task owns the queue deadline and reports timeouts in its work topic.
@@ -578,6 +586,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   let commandsMissingSaid = false; const restriction = modelRestrictionNotices(app, input.userId, input.runId, !input.shadow && !input.replay && !input.guestTurn);
   try {
     for (let i = 0; i < chain.length; i++) {
+      requireMemberSpend(spend,chain[i]);
       const retry = retrySame?.index === i ? retrySame : undefined;
       retrySame = undefined;
       // The named AI is out of quota or past the owner's daily cap: go straight to the next.
@@ -728,6 +737,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         return { ...result, profileId: prep.profile.id, ai };
       } catch (e) {
         revokeToolToken(prep.token);
+        if (memberSpend(prep.profile)) throw e;
         if (e instanceof ModelRestrictedError) {
           restriction.note(e);
           if (!e.canRetry || acted || writes() > writesBefore || input.signal?.aborted) throw e;
