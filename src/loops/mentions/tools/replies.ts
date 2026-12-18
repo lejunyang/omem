@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
+
+const def = moduleDef("mentions");
 
 export function registerMentionTools() {
   def({

@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { larkConfig } from "../module/config.ts";
 import { recordIncident } from "../../../../kernel/base/diagnostics/incidents.ts";
 import { parseAiCommand } from "../../../../kernel/agent/backends/ai-command.ts";
@@ -417,7 +418,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const keeps = await keepsRecords(ref, m.chatId);
       // Capture may wake a search-ahead mention before we finish routing the message to rules.
       const key = `lark:${m.messageId}`;
-      const holdsMention = keeps && app.config.mentions.enabled && !m.fromApp && !m.mentionsBot && m.mentions.includes(ownerOpenId() ?? "");
+      const holdsMention = keeps && moduleEnabled("mentions") && app.config.mentions.enabled && !m.fromApp && !m.mentionsBot && m.mentions.includes(ownerOpenId() ?? "");
       if (holdsMention) startJudging(key);
       try {
         if (keeps) captureGroup(m);

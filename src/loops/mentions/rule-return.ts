@@ -2,6 +2,7 @@ import type { App, AppEvent } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { mentionChannel } from "./channel.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { queueReturned, type MentionRunInput } from "./mentions.ts";
 
 /**
@@ -84,7 +85,7 @@ export function returnFromRule(app: App, runId: string) {
 const attached = new WeakSet<App>();
 /** Listen for runs ending (main.ts, once per process). */
 export function attachRuleReturns(app: App) {
-  if (attached.has(app)) return;
+  if (!moduleEnabled("mentions") || attached.has(app)) return;
   attached.add(app);
   const listener = (e: AppEvent) => {
     if (e.type !== "run" || (e.status !== "failed" && e.status !== "cancelled")) return;

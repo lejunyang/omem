@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../../../kernel/modules/switch.ts";
 import { run } from "../../../../../core/db.ts";
 import { rawCard, safeJson, type CardActionContext, type CardActionHandlers } from "./shared.ts";
 import { closeInteraction } from "../../messages/lark-send.ts";
@@ -8,6 +9,7 @@ export const actionHandlers = {
 } satisfies CardActionHandlers;
 
 async function handleMentionReply(context: CardActionContext) {
+  if (!moduleEnabled("mentions")) return { toast: { type: "info", content: "有人找你已关闭，卡片已失效" } };
   const { app, inter, operator, messageId, action, value, opName } = context;
   // A draft card from before drafts were questions that could not be rebound (cards/legacy-cards.ts):
   // decided as the question is (mention-reply.ts decideMentionReply); the owner sends it (maybe edited) or not.
@@ -35,6 +37,7 @@ async function handleMentionReply(context: CardActionContext) {
 }
 
 async function handleMentionReplyRest(context: CardActionContext) {
+  if (!moduleEnabled("mentions")) return { toast: { type: "info", content: "有人找你已关闭，卡片已失效" } };
   const { app, inter, operator } = context;
   // 还是继续拟 from before it was a question that could not be rebound (cards/legacy-cards.ts): drafts
   // again for that kind of chat, as the question does (mention-reply.ts keepDrafting).

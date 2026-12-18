@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { cancelAsk, createAsk, lapseAsk, registerAskAction, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { summarizeAnswers, type UiField } from "../../kernel/asks/ui-blocks.ts";
@@ -125,6 +126,7 @@ export function dropEffect(app: App, m: MentionInfo, reason: string | null, note
  * Returns the draft card's id and message id.
  */
 export async function draftMentionReply(app: App, runId: string, m: MentionInfo, text: string, head?: DraftHead, to?: Record<string, unknown>) {
+  if (!moduleEnabled("mentions")) throw new HttpError(409, "有人找你已关闭，草稿已失效");
   const drafts = draftsOf(m);
   const draft = { runId, text, ...(head ? { head } : {}) };
   const ask = createAsk(app, draftAsk(m, draft, runUser(app, runId)));
@@ -209,6 +211,7 @@ registerAskAction(REST_HANDLER, () => "照常拟回复");
 
 /** 还是继续拟 on the card that said drafting rests: drafts again for that kind of chat. Returns the card to show. */
 export async function keepDrafting(app: App, payload: { channel?: string; kind?: string; card?: unknown }) {
+  if (!moduleEnabled("mentions")) throw new HttpError(409, "有人找你已关闭，卡片已失效");
   const kind = payload.kind === "p2p" ? "p2p" : "group";
   const ended = endReplyRest(app, payload.channel, kind);
   return draftsOf(payload).restEnded(app, { kind, card: payload.card }, ended);
@@ -220,6 +223,7 @@ export async function keepDrafting(app: App, payload: { channel?: string; kind?:
  * `shown`: where the draft's card is (a result that comes later goes onto it).
  */
 export async function decideMentionReply(app: App, payload: DraftPayload, send: boolean, edited: string | null, by: string, reason: string | null = null, shown?: { messageId: string; bot?: string | null }, note: string | null = null) {
+  if (!moduleEnabled("mentions")) throw new HttpError(409, "有人找你已关闭，草稿已失效");
   const m = mentionOf(app, payload.runId);
   const text = (edited ?? payload.text).trim();
   const decided: Decided = { by, at: new Date().toISOString(), timeZone: app.config.timezone };
@@ -259,6 +263,7 @@ const OPEN_DRAFT_MS = 2 * 86400_000;
  * that chat. Returns how many were settled.
  */
 export async function settleAnsweredDrafts(app: App, chatId?: string) {
+  if (!moduleEnabled("mentions")) return 0;
   const since = new Date(Date.now() - OPEN_DRAFT_MS).toISOString();
   let settled = 0;
   for (const channel of mentionChannels()) {
