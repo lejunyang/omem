@@ -3,8 +3,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import type { App } from "../../core/app.ts";
 import { addRunEvent } from "../../kernel/agent/run/runs.ts";
+import { activeRunId as searchRun } from "../../kernel/runs/active-run.ts";
 
-export const searchRun = new AsyncLocalStorage<string>();
+export { searchRun };
 type Stage = { ms: number; rows?: number; status: "ok" | "timeout" | "error" };
 type Trace = { id: string; query: string; queryHash: string; spaces: number | "all"; totalMs: number; stages: Record<string, Stage>; partial: boolean };
 const current = new AsyncLocalStorage<Trace>();
