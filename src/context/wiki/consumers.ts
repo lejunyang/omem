@@ -231,4 +231,13 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [],
     files: ["publication-dry-run.ts"],
   },
+  // 仅合成宿主调用的正式提交路径。试点没有生产入口。
+  {
+    id: "wiki.publication-commit",
+    roles: [],
+    runs: [],
+    reads: [{ kind: "sources", required: true }, { kind: "pages", required: true }],
+    writes: [{ kind: "pages", required: true }],
+    files: ["publication-commit.ts"],
+  },
 ];

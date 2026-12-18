@@ -48,7 +48,7 @@ export function wikiPublicationDraftVersion(draft: WikiPublicationDraft): string
 }
 
 /**
- * Isolated read-side decision for one proposed local team Wiki publication. Not wired to any publisher.
+ * Isolated read-side decision for one proposed local team Wiki publication. Not wired to any production publisher.
  * Neither the review nor allowed is a lease: the eventual publisher must obtain this proof from the
  * host, enforce other checks, and apply a fresh gate to the actual destination and approved bytes.
  */
@@ -59,6 +59,13 @@ export function dryRunWikiPublication(app: App, actorId: string, draft: WikiPubl
     // An unavailable source or permission read cannot turn into a pass or expose underlying details.
     return blocked("proof-unavailable");
   }
+}
+
+/** The bounded authenticated Wiki audience for this local space, not a caller-supplied subset. */
+export function localWikiPublicationAudience(app: App, spaceId: string): string[] | null {
+  const active = all<{ id: string }>(app.db, "select id from users where status='active' and disabled_at is null order by id limit ?", MAX_ACTIVE_ACCOUNTS + 1);
+  if (active.length > MAX_ACTIVE_ACCOUNTS) return null;
+  return active.filter(row => can(app, row.id, "wiki.view", spaceId)).map(row => row.id);
 }
 
 function decide(app: App, actorId: string, draft: WikiPublicationDraft, review: WikiPublicationReview | null): WikiPublicationDryRun {
@@ -80,9 +87,8 @@ function decide(app: App, actorId: string, draft: WikiPublicationDraft, review: 
   if (!expected.length || expected.length > MAX_ACTIVE_ACCOUNTS) return blocked("audience-unknown");
   const expectedIds = new Set(expected);
   if (expectedIds.size !== expected.length || expected.some(id => typeof id !== "string" || !id.trim())) return blocked("audience-unknown");
-  const active = all<{ id: string }>(app.db, "select id from users where status='active' and disabled_at is null order by id limit ?", MAX_ACTIVE_ACCOUNTS + 1);
-  if (active.length > MAX_ACTIVE_ACCOUNTS) return blocked("audience-unknown");
-  const readers = active.filter(row => can(app, row.id, "wiki.view", draft.spaceId)).map(row => row.id);
+  const readers = localWikiPublicationAudience(app, draft.spaceId);
+  if (!readers) return blocked("audience-unknown");
   if (readers.length !== expected.length || readers.some(id => !expectedIds.has(id))) return blocked("audience-changed");
 
   if (review.lineage.kind !== "verified") return blocked("lineage-unknown");
