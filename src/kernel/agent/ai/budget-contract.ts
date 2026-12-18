@@ -2,8 +2,8 @@
 export type ModelPriority = "P0" | "P1" | "P2" | "P3";
 export type ModelOrigin = "interactive" | "event" | "schedule";
 export type ModelStage = "decision-request" | "utility-turn" | "agent-turn" | "relay-request";
-export type DegradeMode = "run" | "hold" | "skip";
-type MinimumDelivery = "none" | "private-notice" | "pending";
+type DegradeMode = "run" | "hold" | "skip";
+type AuthorityStatus = "allowed" | "denied" | "unknown" | "disabled";
 
 export type ModelTaskPolicy = {
   taskId: string;
@@ -12,154 +12,143 @@ export type ModelTaskPolicy = {
   priority: ModelPriority;
   onLightUnavailable: DegradeMode;
   onCapacityUnavailable: "hold" | "skip";
-  /** Next non-light stage approved by the task declaration, not an account fallback. */
   fallbackStage?: "utility-turn" | "agent-turn";
 };
-
-export type BudgetSubject = Readonly<{
-  taskId: string;
+/** Host-created, durable root. Do not reconstruct this from a child request or model reply. */
+export type BudgetRoot = Readonly<{
+  instanceId: string;
   rootId: string;
+  taskId: string;
   forUserId: string;
-  actorId: string;
-  payerId: string;
-  /** Scope-bound grant stamp: actual subject, resource scope, actor and rights, not a global revision number. */
-  grantVersion: string;
-  policyVersion: string;
-}>;
-export type ModelAdmissionRequest = {
-  subject: BudgetSubject;
-  /** Trusted cause of the root, inherited by children and retries. */
   origin: ModelOrigin;
   deadline: number;
+  protection?: { factId: string; until: number; privateTarget?: string };
+}>;
+export type ModelAdmissionRequest = {
+  rootId: string;
+  invocationId: string;
+  attemptId: string;
   stage: ModelStage;
-  protection: "none" | "verified";
 };
-export type AdmissionAuthority = {
-  subject: BudgetSubject;
-  status: "allowed" | "denied" | "unknown" | "disabled";
+export type BudgetWindow = Readonly<{ id: string; from: number; until: number }>;
+export type ModelRouteGrant = Readonly<{
+  status: AuthorityStatus;
+  /** Current grant for the actual model sender and resource scope. */
+  grantStamp: string;
+  policyVersion: string;
+  senderId: string;
+  payerId: string;
+  /** Host-normalized account, not the caller's provider alias or a credential. */
+  accountBucket: string;
+  windows: Readonly<{ payer: BudgetWindow; account: BudgetWindow; instance: BudgetWindow }>;
   stages: readonly ModelStage[];
-  privateNotice: boolean;
-  pending: boolean;
-};
-type Readiness = "ready" | "light-unavailable" | "no-capacity";
+}>;
+type DeliveryGrant = Readonly<{ status: AuthorityStatus; target: string; stamp: string; until: number }>;
+/** Trusted snapshot selected by the host for this invocation, read again inside reservation/arm. */
+export type AdmissionAuthority = Readonly<{
+  root: BudgetRoot;
+  /** Stable business invocation, not the ID of a physical retry. */
+  invocationId: string;
+  scope: Readonly<{ status: AuthorityStatus; stamp: string }>;
+  model?: ModelRouteGrant;
+  delivery?: Readonly<{ notice?: DeliveryGrant; pending?: DeliveryGrant }>;
+}>;
+
+type MinimumKind = "private-notice" | "pending";
+export type ProtectionIntent = Readonly<{
+  actionKey: string;
+  kind: MinimumKind;
+  target: string;
+  scopeStamp: string;
+  deliveryStamp: string;
+  until: number;
+}>;
+export type Readiness = "ready" | "light-unavailable" | "no-capacity";
 export type ReservationPlan = Readonly<{
   next: "reserve";
-  subject: BudgetSubject;
   stage: ModelStage;
   priority: ModelPriority;
   origin: ModelOrigin;
   deadline: number;
+  minimum: ProtectionIntent | null;
 }>;
 export type AdmissionPlan = ReservationPlan
-  | { next: "deny"; reason: "unknown-task" | "policy" | "authority" | "stage"; minimum: "none" }
-  | { next: "hold" | "skip" | "expired"; reason: "deadline" | "light-unavailable" | "capacity"; minimum: MinimumDelivery };
+  | { next: "deny"; reason: "unknown-root" | "unknown-task" | "policy" | "authority" | "stage"; minimum: ProtectionIntent | null }
+  | { next: "hold" | "skip" | "expired"; reason: "deadline" | "light-unavailable" | "capacity" | "window"; minimum: ProtectionIntent | null };
 
-function validId(value: string) { return typeof value === "string" && value.trim() !== ""; }
-function subjectReady(s: BudgetSubject) {
-  return [s.taskId, s.rootId, s.forUserId, s.actorId, s.payerId, s.grantVersion, s.policyVersion].every(validId);
-}
-function sameSubject(a: BudgetSubject, b: BudgetSubject) {
-  return a.taskId === b.taskId && a.rootId === b.rootId && a.forUserId === b.forUserId
-    && a.actorId === b.actorId && a.payerId === b.payerId && a.grantVersion === b.grantVersion && a.policyVersion === b.policyVersion;
-}
-function withinDeadline(now: number, deadline: number) {
+export const budgetId = (value: string) => typeof value === "string" && value.trim() !== "";
+export function beforeDeadline(now: number, deadline: number) {
   return Number.isSafeInteger(now) && Number.isSafeInteger(deadline) && now < deadline;
 }
-function allowed(subject: BudgetSubject, authority: AdmissionAuthority) {
-  return authority.status === "allowed" && subjectReady(subject) && sameSubject(subject, authority.subject);
+export function currentBudgetWindow(window: BudgetWindow | undefined, now: number) {
+  return !!window && budgetId(window.id) && Number.isSafeInteger(window.from) && window.from <= now && beforeDeadline(now, window.until);
+}
+export function scopedInvocation(request: ModelAdmissionRequest, authority: AdmissionAuthority) {
+  const { root, scope, invocationId } = authority;
+  return scope.status === "allowed" && [root.instanceId, root.rootId, root.taskId, root.forUserId, scope.stamp, invocationId, request.attemptId].every(budgetId)
+    && request.rootId === root.rootId && request.invocationId === invocationId;
 }
 
-/** "reserve" alone never permits I/O. Handle rejections from the eventual store as no-capacity. */
-export function planModelAdmission(
-  task: ModelTaskPolicy | undefined,
-  request: ModelAdmissionRequest,
-  authority: AdmissionAuthority,
-  readiness: Readiness,
-  now: number,
-): AdmissionPlan {
-  if (!task || task.taskId !== request.subject.taskId || !task.origins.includes(request.origin))
-    return { next: "deny", reason: "unknown-task", minimum: "none" };
-  if (task.version !== request.subject.policyVersion) return { next: "deny", reason: "policy", minimum: "none" };
-  if (!allowed(request.subject, authority)) return { next: "deny", reason: "authority", minimum: "none" };
-  if (!authority.stages.includes(request.stage)) return { next: "deny", reason: "stage", minimum: "none" };
+function protectionRoute(authority: AdmissionAuthority, now: number, kind: MinimumKind): ProtectionIntent | null {
+  const { root, scope, delivery } = authority;
+  const fact = root.protection;
+  if (scope.status !== "allowed" || ![root.instanceId, root.rootId, root.forUserId, scope.stamp].every(budgetId)
+    || !fact || !budgetId(fact.factId) || !beforeDeadline(now, fact.until)) return null;
+  const expectedTarget = kind === "private-notice" ? fact.privateTarget : root.forUserId;
+  const grant = kind === "private-notice" ? delivery?.notice : delivery?.pending;
+  if (!expectedTarget || grant?.status !== "allowed" || grant.target !== expectedTarget
+    || !budgetId(grant.stamp) || !beforeDeadline(now, grant.until)) return null;
+  // Identity of the minimum delivery is independent of model account, retries, and model deadline.
+  return { kind, target: expectedTarget, actionKey: JSON.stringify([root.instanceId, root.rootId, fact.factId, kind, expectedTarget]),
+    scopeStamp: scope.stamp, deliveryStamp: grant.stamp, until: Math.min(grant.until, fact.until) };
+}
 
-  const protectedSignal = request.protection === "verified";
-  const minimum: MinimumDelivery = !protectedSignal ? "none"
-    : authority.privateNotice ? "private-notice" : authority.pending ? "pending" : "none";
-  if (!withinDeadline(now, request.deadline))
-    return { next: "expired", reason: "deadline", minimum: protectedSignal && authority.pending ? "pending" : "none" };
-  if (readiness === "no-capacity") return { next: protectedSignal ? "hold" : task.onCapacityUnavailable, reason: "capacity", minimum };
+export function minimumDelivery(authority: AdmissionAuthority, now: number): ProtectionIntent | null {
+  return protectionRoute(authority, now, "private-notice") ?? protectionRoute(authority, now, "pending");
+}
+
+/** Recheck before delivery, using the target sealed in the root. An expired/revoked route cannot move groups. */
+export function mayDeliverMinimum(intent: ProtectionIntent, authority: AdmissionAuthority, now: number): boolean {
+  const current = protectionRoute(authority, now, intent.kind);
+  return !!current && current.actionKey === intent.actionKey && current.target === intent.target
+    && current.scopeStamp === intent.scopeStamp && current.deliveryStamp === intent.deliveryStamp && beforeDeadline(now, intent.until);
+}
+
+export function usableModelRoute(authority: AdmissionAuthority, stage: ModelStage) {
+  const model = authority.model;
+  return model?.status === "allowed" && model.stages.includes(stage)
+    && [model.grantStamp, model.policyVersion, model.senderId, model.payerId, model.accountBucket].every(budgetId) ? model : null;
+}
+export const currentModelWindows = (route: ModelRouteGrant, now: number) =>
+  [route.windows?.payer, route.windows?.account, route.windows?.instance].every(w => currentBudgetWindow(w, now));
+
+/** Plans alone never permit I/O. Preserve the independent minimum intent even when a model step is approved. */
+export function planModelAdmission(task: ModelTaskPolicy | undefined, request: ModelAdmissionRequest, authority: AdmissionAuthority,
+  readiness: Readiness, now: number): AdmissionPlan {
+  if (!scopedInvocation(request, authority)) return { next: "deny", reason: "unknown-root", minimum: null };
+  const { root, model } = authority;
+  const minimum = minimumDelivery(authority, now);
+  if (!task || task.taskId !== root.taskId || !task.origins.includes(root.origin)) return { next: "deny", reason: "unknown-task", minimum };
+  if (!beforeDeadline(now, root.deadline)) return { next: "expired", reason: "deadline", minimum };
+  if (!model || model.status !== "allowed") return { next: "deny", reason: "authority", minimum };
+  if (task.version !== model.policyVersion) return { next: "deny", reason: "policy", minimum };
+  if (!usableModelRoute(authority, request.stage)) return { next: "deny", reason: "stage", minimum };
+
+  const protectedSignal = !!root.protection && budgetId(root.protection.factId) && beforeDeadline(now, root.protection.until);
+  const unavailable = (reason: "capacity" | "window"): AdmissionPlan =>
+    ({ next: protectedSignal ? "hold" : task.onCapacityUnavailable, reason, minimum });
+  if (!currentModelWindows(model, now)) return unavailable("window");
+  if (readiness === "no-capacity") return unavailable("capacity");
 
   let stage = request.stage;
   if (readiness === "light-unavailable" && stage === "decision-request") {
-    if (task.onLightUnavailable === "run" && task.fallbackStage && authority.stages.includes(task.fallbackStage))
-      stage = task.fallbackStage;
+    if (task.onLightUnavailable === "run" && task.fallbackStage && usableModelRoute(authority, task.fallbackStage)) stage = task.fallbackStage;
     else return { next: !protectedSignal && task.onLightUnavailable === "skip" ? "skip" : "hold", reason: "light-unavailable", minimum };
   }
-  return { next: "reserve", stage, priority: task.priority, origin: request.origin, deadline: request.deadline,
-    subject: { taskId: request.subject.taskId, rootId: request.subject.rootId, forUserId: request.subject.forUserId,
-      actorId: request.subject.actorId, payerId: request.subject.payerId, grantVersion: request.subject.grantVersion, policyVersion: request.subject.policyVersion } };
+  return { next: "reserve", stage, priority: task.priority, origin: root.origin, deadline: root.deadline, minimum };
 }
 
 export type AttemptCharge = "provider-request" | "agent-turn-start";
 export function attemptCharge(stage: ModelStage): AttemptCharge {
   return stage === "decision-request" || stage === "relay-request" ? "provider-request" : "agent-turn-start";
-}
-
-/** Pure all-or-none reference for one durable reservation transaction. Not a storage engine. */
-export type BudgetBalance = { key: string; limit: number; used: number };
-export type BudgetDemand = { key: string; amount: number };
-export function reserveTogether(balances: readonly BudgetBalance[], demand: readonly BudgetDemand[]): BudgetBalance[] | null {
-  if (!demand.length || new Set(balances.map(b => b.key)).size !== balances.length) return null;
-  const held = new Map<string, number>();
-  for (const { key, amount } of demand) {
-    if (!validId(key) || !Number.isSafeInteger(amount) || amount <= 0) return null;
-    const next = (held.get(key) ?? 0) + amount;
-    if (!Number.isSafeInteger(next)) return null;
-    held.set(key, next);
-  }
-  if ([...held.keys()].some(key => !balances.some(b => b.key === key))) return null;
-  const nextBalances: BudgetBalance[] = [];
-  for (const { key, limit, used } of balances) {
-    if (!Number.isSafeInteger(limit) || limit < 0 || !Number.isSafeInteger(used) || used < 0) return null;
-    const next = used + (held.get(key) ?? 0);
-    if (!Number.isSafeInteger(next) || held.has(key) && next > limit) return null;
-    nextBalances.push({ key, limit, used: next });
-  }
-  return nextBalances;
-}
-
-export type ReceiptPhase = "reserved" | "may-have-started" | "started" | "released";
-export type AccountWindow = Readonly<{ accountBucket: string; windowId: string }>;
-export type BudgetReceipt = {
-  /** Canonical attempt under the root, not a task/run total or a provider name. */
-  attemptId: string;
-  plan: ReservationPlan;
-  account: AccountWindow;
-  phase: ReceiptPhase;
-};
-export type ReceiptEvent =
-  | { kind: "arm"; authority: AdmissionAuthority; account: AccountWindow; sendWindow: "allowed" | "blocked" | "unknown"; now: number }
-  | { kind: "abandon-before-arm" }
-  | { kind: "transport-started" }
-  | { kind: "transport-proved-not-started" }
-  | { kind: "completion-unknown" };
-
-/** Null means no transition and no permission to send. A non-null transition still needs an atomic commit. */
-export function transitionBudgetReceipt(receipt: BudgetReceipt, event: ReceiptEvent): ReceiptPhase | null {
-  switch (event.kind) {
-    case "arm":
-      return receipt.phase === "reserved" && event.sendWindow === "allowed" && allowed(receipt.plan.subject, event.authority)
-        && validId(receipt.account.accountBucket) && validId(receipt.account.windowId)
-        && receipt.account.accountBucket === event.account.accountBucket && receipt.account.windowId === event.account.windowId
-        && event.authority.stages.includes(receipt.plan.stage) && withinDeadline(event.now, receipt.plan.deadline) ? "may-have-started" : null;
-    case "abandon-before-arm":
-      return receipt.phase === "reserved" ? "released" : null;
-    case "transport-started":
-      return receipt.phase === "may-have-started" ? "started" : null;
-    case "transport-proved-not-started":
-      return receipt.phase === "may-have-started" ? "released" : null;
-    case "completion-unknown":
-      return null; // Keep the reservation; neither absent receipts nor an expired lease prove no send.
-  }
 }
