@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-  attemptCharge, mayDeliverMinimum, minimumDelivery, planModelAdmission,
-  type AdmissionAuthority, type BudgetRoot, type ModelAdmissionRequest, type ModelTaskPolicy, type ProtectionIntent,
+  attemptCharge, keepProtectionIntent, mayDeliverMinimum, minimumDelivery, planModelAdmission, transitionProtection,
+  type AdmissionAuthority, type BudgetRoot, type ModelAdmissionRequest, type ModelTaskPolicy, type ProtectionEvent, type ProtectionIntent, type ProtectionReceipt, type ProtectionRepresentation,
 } from "../../../src/kernel/agent/ai/budget-contract.ts";
 import {
   requiredBudgetKeys, reserveModelAttempt, updateBudgetReceipt, type BudgetBook, type BudgetReceipt, type ReceiptEvent,
 } from "../../../src/kernel/agent/ai/budget-receipts.ts";
 
 const NOW = 1000;
-const root: BudgetRoot = { instanceId: "test-instance", rootId: "fixture-root", forUserId: "fixture-member", taskId: "fixture.rule",
+const root: BudgetRoot = { instanceId: "test-instance", rootId: "fixture-root", forUserId: "fixture-member", payerId: "fixture-payer", taskId: "fixture.rule",
   origin: "event", deadline: 1100 };
 const protectedRoot: BudgetRoot = { ...root, protection: { factId: "fixture-verified", until: 1300, privateTarget: "fixture-private" } };
 const policy: ModelTaskPolicy = { taskId: root.taskId, version: "v1", origins: ["event", "interactive"], priority: "P2",
@@ -101,7 +101,7 @@ describe("当前可信根，而不是调用方报出的任务信息", () => {
   });
 });
 
-type State = { version: number; book: BudgetBook; outbox: { intent: ProtectionIntent; done: boolean }[] };
+type State = { version: number; book: BudgetBook; outbox: ProtectionReceipt[] };
 /** One serialized fake commit per version. Reopening it simulates durable records, not database locking. */
 class Journal {
   state: State;
@@ -110,9 +110,9 @@ class Journal {
     let outbox = this.state.outbox;
     if (minimum) {
       const previous = outbox.find(row => row.intent.obligationKey === minimum.obligationKey);
-      if (!previous) outbox = [...outbox, { intent: minimum, done: false }];
-      else if (!previous.done && JSON.stringify(previous.intent) !== JSON.stringify(minimum))
-        outbox = outbox.map(row => row === previous ? { ...row, intent: minimum } : row);
+      const next = keepProtectionIntent(previous, minimum);
+      if (!previous) outbox = [...outbox, next];
+      else if (next !== previous) outbox = outbox.map(row => row === previous ? next : row);
     }
     if (book !== this.state.book || outbox !== this.state.outbox) this.state = { version: this.state.version + 1, book, outbox };
   }
@@ -130,12 +130,22 @@ class Journal {
   }
   recover() { return new Journal(JSON.parse(JSON.stringify(this.state)) as State); }
   refreshProtection(authority: AdmissionAuthority, now = NOW) { this.commit(this.state.book, minimumDelivery(authority, now)); }
-  deliver(authority: AdmissionAuthority, now = NOW) {
-    const row = this.state.outbox.find(x => !x.done && mayDeliverMinimum(x.intent, authority, now));
-    if (!row) return null;
-    this.state = { ...this.state, version: this.state.version + 1,
-      outbox: this.state.outbox.map(x => x === row ? { ...x, done: true } : x) };
-    return row.intent.target;
+  protect(view: number, obligation: string, event: ProtectionEvent) {
+    if (view !== this.state.version) return "conflict";
+    const row = this.state.outbox.find(x => x.intent.obligationKey === obligation);
+    const next = row && transitionProtection(row, event);
+    if (!next) return null;
+    this.state = { ...this.state, version: this.state.version + 1, outbox: this.state.outbox.map(x => x === row ? next : x) };
+    return next;
+  }
+  deliver(authority: AdmissionAuthority, now = NOW, representation: ProtectionRepresentation = "minimum") {
+    const pending = this.state.outbox.find(x => x.phase === "pending" && mayDeliverMinimum(x.intent, authority, now));
+    if (!pending) return null;
+    const { intent } = pending;
+    const armed = this.protect(this.state.version, intent.obligationKey, { kind: "arm", authority, now, representation });
+    if (!armed || armed === "conflict") return null;
+    this.protect(this.state.version, intent.obligationKey, { kind: "delivered", actionKey: intent.actionKey, generation: armed.generation });
+    return intent.target;
   }
 }
 const journal = (balances = caps()) => new Journal({ version: 0, book: { balances, receipts: [] }, outbox: [] });
@@ -188,6 +198,60 @@ describe("合成事务：由同一可信视图扣全部桶，恢复后区分逻�
     expect(recovered.deliver(pendingOnly)).toBe(root.forUserId);
     recovered.refreshProtection(urgent);
     expect(recovered.deliver(urgent)).toBeNull();
+  });
+
+  it("丰富结论占同一义务：武装后结果未知，额度还有、授权仍在，重启不得重发或换待办", () => {
+    const j = journal(caps([3, 3, 3, 3]));
+    expect(j.request(0, request, urgent)).toBe("reserved");
+    const { intent } = j.state.outbox[0];
+    const event = { kind: "arm" as const, authority: urgent, now: NOW, representation: "result" as const };
+    expect(j.protect(1, intent.obligationKey, event)).toMatchObject({ phase: "may-have-delivered", generation: 1, representation: "result" });
+    expect(j.protect(1, intent.obligationKey, event)).toBe("conflict");
+    const recovered = j.recover();
+    recovered.refreshProtection(urgent);
+    expect(recovered.deliver(urgent)).toBeNull();
+    const pendingOnly = { ...urgent, delivery: { pending: urgent.delivery?.pending } };
+    recovered.refreshProtection(pendingOnly);
+    expect(recovered.deliver(pendingOnly)).toBeNull();
+    expect(recovered.state.outbox).toEqual(j.state.outbox);
+    expect(recovered.state.book.balances.map(b => b.used)).toEqual([1, 1, 1, 1]);
+    expect(recovered.protect(2, intent.obligationKey, { kind: "completion-unknown", actionKey: intent.actionKey, generation: 1 })).toBeNull();
+  });
+
+  it("确认旧私信未送才重验并改走仍获准的待办；迟到回执不污染新武装", () => {
+    const j = journal(caps([2, 2, 2, 2]));
+    expect(j.request(0, request, urgent)).toBe("reserved");
+    const old = j.state.outbox[0].intent;
+    const armOld = { kind: "arm" as const, authority: urgent, now: NOW, representation: "minimum" as const };
+    expect(j.protect(1, old.obligationKey, armOld)).toMatchObject({ phase: "may-have-delivered", generation: 1 });
+    const recovered = j.recover();
+    expect(recovered.protect(2, old.obligationKey, { kind: "proved-not-delivered", actionKey: "wrong-target", generation: 1 })).toBeNull();
+    expect(recovered.protect(2, old.obligationKey, { kind: "proved-not-delivered", actionKey: old.actionKey, generation: 1 }))
+      .toMatchObject({ phase: "pending", generation: 1 });
+    const pendingOnly = { ...urgent, delivery: { pending: urgent.delivery?.pending } };
+    expect(recovered.protect(3, old.obligationKey, { ...armOld, authority: pendingOnly })).toBeNull();
+    expect(recovered.protect(3, old.obligationKey, { ...armOld, now: 1200 })).toBeNull();
+    recovered.refreshProtection(pendingOnly);
+    const next = recovered.state.outbox[0].intent;
+    expect(next).toMatchObject({ kind: "pending", obligationKey: old.obligationKey });
+    expect(recovered.protect(4, old.obligationKey, { ...armOld, authority: pendingOnly })).toMatchObject({ phase: "may-have-delivered", generation: 2 });
+    expect(recovered.protect(5, old.obligationKey, { kind: "delivered", actionKey: old.actionKey, generation: 1 })).toBeNull();
+    expect(recovered.protect(5, old.obligationKey, { kind: "delivered", actionKey: next.actionKey, generation: 2 })).toMatchObject({ phase: "delivered" });
+    expect(recovered.deliver(pendingOnly)).toBeNull();
+  });
+
+  it("重试同一目标也换武装代次，之前未送或送达的回执不能释放新尝试", () => {
+    const j = journal();
+    expect(j.request(0, request, urgent)).toBe("reserved");
+    const { intent } = j.state.outbox[0];
+    const armNotice = { kind: "arm" as const, authority: urgent, now: NOW, representation: "minimum" as const };
+    expect(j.protect(1, intent.obligationKey, armNotice)).toMatchObject({ generation: 1 });
+    const oldProof = { kind: "proved-not-delivered" as const, actionKey: intent.actionKey, generation: 1 };
+    expect(j.protect(2, intent.obligationKey, oldProof)).toMatchObject({ phase: "pending" });
+    expect(j.protect(3, intent.obligationKey, armNotice)).toMatchObject({ generation: 2 });
+    expect(j.protect(4, intent.obligationKey, oldProof)).toBeNull();
+    expect(j.protect(4, intent.obligationKey, { ...oldProof, kind: "delivered" })).toBeNull();
+    expect(j.state.outbox[0]).toMatchObject({ phase: "may-have-delivered", generation: 2 });
   });
 
   it("账本缺桶而不是调用方少报：拒绝预留，不产生部分写", () => {
@@ -243,6 +307,22 @@ describe("合成事务：由同一可信视图扣全部桶，恢复后区分逻�
     expect(fallback.keys[0]).toEqual(receipt.keys[0]); // Same root cap/deadline, old windows not refunded.
     expect(j.state.book.balances.map(b => b.used)).toEqual([2, 1, 1, 1, 1, 1, 1]);
     expect(j.apply(4, fallback, arm(fresh, 1100))).toBeNull();
+  });
+
+  it("可信终局失败后，候选后端即使显示已授权也不能暗换根任务付费人", () => {
+    const fallback = { ...model, payerId: "another-payer", accountBucket: "another-account" };
+    const alternateKeys = [JSON.stringify(["payer", root.instanceId, fallback.payerId, fallback.windows.payer.id]),
+      JSON.stringify(["account", root.instanceId, fallback.accountBucket, fallback.windows.account.id])];
+    const j = journal([...caps([3, 3, 3, 3]), ...caps([3, 3], alternateKeys)]);
+    expect(j.request(0, request, urgent)).toBe("reserved");
+    const [receipt] = j.state.book.receipts;
+    expect(j.apply(1, receipt, arm(urgent))).toBe("may-have-started");
+    expect(j.apply(2, receipt, { kind: "confirmed-retryable-failure", binding: receipt.binding })).toBe("failed-retryable");
+    const changed = { ...urgent, model: fallback };
+    expect(j.request(3, follow("another-payer", "utility-turn"), changed)).toBe("deny");
+    expect(j.request(3, follow("rewritten-root", "utility-turn"), { ...changed, root: { ...urgent.root, payerId: fallback.payerId } })).toBe("deny");
+    expect(j.state.book.balances.map(b => b.used)).toEqual([1, 1, 1, 1, 0, 0]);
+    expect(j.deliver(changed)).toBe("fixture-private");
   });
 
   it("旧账号、旧窗口、旧 sender、旧策略和熔断都不能武装，但保持独立最低交付", () => {
