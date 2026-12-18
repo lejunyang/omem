@@ -2,6 +2,8 @@
 
 代码：`src/loops/mentions/mentions.ts`（预筛、调度、兜底、回复对方的检查）、`src/loops/mentions/triage.ts`（分诊的材料和判断）、`src/loops/mentions/channel.ts`（渠道接口）；飞书的实现在 `src/adapters/channels/lark/messages/lark-mentions.ts`（哪些消息算找本人、读消息和上下文、已读）和 `src/loops/mentions/mention-reply.ts`（在飞书上回复对方）、`src/adapters/channels/lark/messages/doubao-send.ts`（经豆包以本人身份发私聊）；`src/loops/mentions/roles/mention-triage.md`（分诊标准）。设置：`mentions`（设置 → 代你回复 → 有人找你），回复方式按渠道放在 `mentions.reply.<渠道>`（现在只有 `mentions.reply.lark`）。
 
+模块清单是 `src/loops/mentions/module.ts`。在 `modules.disabled` 加入 `mentions` 并重启后，不再分诊、替答或发草稿；消息仍由原采集和规则入口处理。已有排队运行和未决卡片失效，再开时不补跑停用期间的消息。
+
 ## 目标
 
 别的群里有人 @ 本人，或同事私聊本人，本人一时没看。提醒不该只是“某某 @ 了你”：要说清是什么事、现在什么状态、怎么回，能推进的先推进。同时这类消息很多，大多不值得调一个带工具的 Agent，所以按成本分三段，前一段说值得才进下一段。

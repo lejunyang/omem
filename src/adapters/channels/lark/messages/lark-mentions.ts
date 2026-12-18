@@ -5,6 +5,7 @@ import { storedChannelSemantics } from "../../../../kernel/channels/stored-seman
 import { truncate } from "../../../../core/util.ts";
 import { addressed } from "../../../../loops/rules/store.ts";
 import { handledKey, registerMentionChannel, type MentionChannel, type MentionChat, type MentionMessage } from "../../../../loops/mentions/channel.ts";
+import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { queueMentions } from "../../../../loops/mentions/mentions.ts";
 import { LIMITS, localTime } from "../../../../loops/mentions/triage.ts";
 import { flattenReplies, isApp, mentionIds, messageText, timeMs, type LarkMessage } from "./lark-messages.ts";
@@ -46,7 +47,7 @@ function looksForOwner(appId: string | undefined, chat: MentionChat, m: LarkMess
  * rules too, and the run waits for that (mentions.ts) instead of starting on what a rule is about to take.
  */
 export function queueMention(app: App, chat: MentionChat, messages: LarkMessage[], owner: string | undefined, opts: { ahead?: boolean } = {}) {
-  if (!app.config.mentions.enabled || !owner) return null;
+  if (!moduleEnabled("mentions") || !app.config.mentions.enabled || !owner) return null;
   // The owner wrote here: a draft card waiting on a message here may be one they answered themselves (mention-reply.ts).
   if (messages.some((m) => m.sender?.id === owner && m.msg_type !== "system")) void settleAnsweredDrafts(app, chat.id).catch((e) => console.warn(`[omem] 看你有没有自己回时出错：${(e as Error).message}`));
   // A group in a 关注 that may reply has its own handler, which sees these messages already.

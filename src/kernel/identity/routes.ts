@@ -311,8 +311,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/plugins/telemetry/reload": "owner",
   "PUT /api/plugins/:id/icon": cap("settings.ai.edit"),
   "GET /api/agents": cap("agents.view"),
-  "GET /api/mentions": cap("settings.assistant.view"),
-  "POST /api/mentions/reply-rest/end": "owner",
   "GET /api/schedules": cap("settings.assistant.view"),
   "PUT /api/schedules/:id": cap("settings.assistant.edit"),
   "GET /api/search/providers": cap("settings.knowledge.view"),

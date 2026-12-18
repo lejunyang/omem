@@ -136,6 +136,8 @@
 
 **2c · N15 规则模块已合入**：关掉后不执行普通规则、脚本和已有规则运行；纯临时消息唤醒、通用审批与成员查看/收回代跑同意仍可用。共享清单与周期旧登记由 R3 清理。
 
+**2c · N17 有人找你已合入**：关闭后不再唤醒分诊，不再推送旧草稿或接收旧卡动作；原始聊天照采集，重开按截止时间过滤关闭期间的旧候选。网页隐藏和共享登记留 U0 / R3。
+
 ## 4. 合并时固定跑的检查
 
 每件合进 main 前在合并用的检出里跑：类型检查；`test/structure/`、`test/esm.test.ts` 和这一件点名的测试；动了运行种类或角色归属的（第 6 期的模块化）再加 `test/context/declarations/` 和 `test/kernel/extension-points.test.ts`（它们按核心和模块的运行种类核对）；带 SQL 的再加 `test/kernel/db/dialect/sql-inventory.test.ts` 和 `test/kernel/db/postgres/sql-pg-check.test.ts`；五份生成物重新生成（分层、结构清单、context 守卫、SQL 清点的 `--update-baseline`，加 `scripts/sql-pg-schema.ts`）。基线确实要涨的写进提交说明。全量测试、构建和 PostgreSQL 上的用例没有在本机跑（PostgreSQL 的由交办在它的环境里跑）。

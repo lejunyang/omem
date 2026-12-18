@@ -409,7 +409,7 @@
       }
     },
     "json_extract": {
-      "count": 724,
+      "count": 725,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -699,6 +699,7 @@
         "src/loops/mentions/handling.ts": 2,
         "src/loops/mentions/mentions.ts": 3,
         "src/loops/mentions/rule-return.ts": 1,
+        "src/loops/mentions/state.ts": 1,
         "src/loops/mentions/triage.ts": 1,
         "src/loops/mocks/conversation.ts": 1,
         "src/loops/mocks/sites.ts": 1,
@@ -928,10 +929,10 @@
       }
     },
     "json_set": {
-      "count": 91,
+      "count": 92,
       "files": {
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
-        "src/adapters/channels/lark/bot/lark-bot.ts": 1,
+        "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/adapters/channels/lark/bot/replies.ts": 3,
         "src/adapters/channels/lark/cards/lark-asks.ts": 2,
         "src/adapters/channels/lark/cards/lark-code-progress.ts": 2,
@@ -980,6 +981,7 @@
         "src/loops/flows/engine/execution.ts": 2,
         "src/loops/flows/objects.ts": 1,
         "src/loops/improve/behavior-changes.ts": 2,
+        "src/loops/mentions/state.ts": 1,
         "src/loops/situations/schema.ts": 1,
         "src/loops/situations/teaching.ts": 1,
         "src/loops/studies/service.ts": 1
@@ -1011,7 +1013,7 @@
       "files": {}
     },
     "json_remove": {
-      "count": 16,
+      "count": 17,
       "files": {
         "src/adapters/channels/lark/bot/lark-bot.ts": 1,
         "src/context/items/today.ts": 1,
@@ -1022,6 +1024,7 @@
         "src/kernel/db/migrations/0026-0065.ts": 2,
         "src/loops/flows/engine/advance.ts": 1,
         "src/loops/improve/behavior-changes.ts": 2,
+        "src/loops/mentions/state.ts": 1,
         "src/loops/supervise/long-tasks.ts": 1
       }
     },
@@ -1270,7 +1273,7 @@
       "files": {}
     },
     "insert or ignore": {
-      "count": 57,
+      "count": 58,
       "files": {
         "src/adapters/channels/lark/bot/lark-commands.ts": 1,
         "src/adapters/channels/lark/bot/messages.ts": 1,
@@ -1308,6 +1311,7 @@
         "src/loops/intake/watch-trial.ts": 1,
         "src/loops/mentions/mentions.ts": 1,
         "src/loops/mentions/rule-return.ts": 1,
+        "src/loops/mentions/state.ts": 1,
         "src/loops/rules/actions.ts": 1,
         "src/loops/rules/store.ts": 1,
         "src/loops/situations/awareness.ts": 1,
@@ -1318,7 +1322,7 @@
       }
     },
     "insert or replace": {
-      "count": 33,
+      "count": 34,
       "files": {
         "src/context/search/vectors/embedding-index.ts": 3,
         "src/context/search/vectors/embeddings.ts": 1,
@@ -1345,7 +1349,8 @@
         "src/loops/flows/plugins/gates.ts": 1,
         "src/loops/flows/plugins/objects.ts": 1,
         "src/loops/flows/signals.ts": 2,
-        "src/loops/improve/outcome-review.ts": 2
+        "src/loops/improve/outcome-review.ts": 2,
+        "src/loops/mentions/state.ts": 1
       }
     },
     "on conflict": {
@@ -1354,7 +1359,6 @@
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 5,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
         "src/adapters/channels/lark/bot/lark-commands.ts": 1,
-        "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/adapters/channels/lark/cards/lark-cot.ts": 1,
         "src/adapters/channels/lark/cards/lark-feedback.ts": 3,
         "src/adapters/channels/lark/docs/import.ts": 2,
@@ -1428,6 +1432,7 @@
         "src/context/wiki/upkeep.ts": 1,
         "src/context/wiki/verify.ts": 2,
         "src/context/work/work-state-job.ts": 2,
+        "src/core/db.ts": 1,
         "src/core/spaces.ts": 2,
         "src/core/users.ts": 4,
         "src/kernel/agent/accounts/machine-login.ts": 1,
@@ -1764,7 +1769,7 @@
       }
     },
     "other-sqlite": {
-      "count": 107,
+      "count": 108,
       "files": {
         "src/app/migrate-v1.ts": 1,
         "src/context/items/provider-schema.ts": 1,
@@ -1822,6 +1827,7 @@
         "src/loops/improve/meeting-outcomes.ts": 1,
         "src/loops/improve/outcome-review.ts": 2,
         "src/loops/improve/replay-skills.ts": 1,
+        "src/loops/mentions/state.ts": 1,
         "src/loops/mocks/sites.ts": 1
       }
     }

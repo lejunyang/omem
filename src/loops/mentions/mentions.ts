@@ -4,7 +4,9 @@ import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts
 import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { chatMessagesOf, notify } from "../../kernel/asks/notify.ts";
 import { now, truncate } from "../../core/util.ts";
-import { createRun, getRun, queuedInLane, registerHandler, registerRequeueHook, ResumeRunAt, setRunOutput, updateQueuedRun, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, queuedInLane, registerRequeueHook, ResumeRunAt, setRunOutput, updateQueuedRun, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { mentionCutoff, mentionsEnabled, syncMentionStartup } from "./state.ts";
 import { quietReason } from "../chat/quiet.ts";
 import { larkBy } from "../../kernel/runs/run-trigger.ts";
 import { ruleClaim, rulesJudging } from "../rules/store.ts";
@@ -44,6 +46,9 @@ function noteWithRules(channel: MentionChannel, ids: string[]) {
  * again with them, and hand them to the rules — the run waits for that (a few minutes at most).
  */
 export function queueMentions(app: App, channel: MentionChannel, chat: MentionChat, messages: PickedMessage[], opts: { ahead?: boolean; found?: Found } = {}) {
+  if (!moduleEnabled("mentions")) return null;
+  const cutoff = mentionCutoff(app);
+  if (cutoff) messages = messages.filter(m => m.atMs >= cutoff);
   const cfg = app.config.mentions;
   if (!opts.ahead && messages.length) {
     const ids = messages.map((m) => m.id);
@@ -104,11 +109,12 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
  */
 export async function handFound(app: App, f: { refs: string[]; what: string; itemId?: string; by: string }): Promise<{ run: string } | { already: string } | null> {
   const cfg = app.config.mentions;
-  if (!cfg.enabled) return null;
+  if (!mentionsEnabled(app)) return null;
+  const cutoff = mentionCutoff(app);
   const ids = chatMessagesOf(app, f.refs);
   if (!ids.length) return null;
   for (const channel of mentionChannels()) {
-    const stored = channel.messages(app, ids);
+    const stored = channel.messages(app, ids).filter(m => m.atMs >= cutoff);
     const newest = stored.at(-1);
     const chat = newest && channel.chatOf?.(app, newest.id);
     if (!newest || !chat) continue;
@@ -131,8 +137,10 @@ export async function handFound(app: App, f: { refs: string[]; what: string; ite
  * step aside for that rule again. The free checks still apply — read or answered meanwhile, it ends.
  */
 export function queueReturned(app: App, channel: MentionChannel, chat: Pick<MentionRunInput, "chatId" | "chatName" | "chatKind" | "topicId">, ids: string[], returned: { rule: string; why: string }) {
-  const found = channel.messages(app, ids);
-  if (!found.length || !app.config.mentions.enabled) return null;
+  if (!mentionsEnabled(app)) return null;
+  const cutoff = mentionCutoff(app);
+  const found = channel.messages(app, ids).filter(m => m.atMs >= cutoff);
+  if (!found.length) return null;
   const { userId } = hostAccount(app);
   const who = [...new Set(found.map((m) => m.sender))].join("、");
   return createRun(app, {
@@ -196,6 +204,8 @@ function wakeWaitingMentions(app: App, kind: MentionWait["kind"], matches: (wait
 }
 
 registerRequeueHook((app) => {
+  syncMentionStartup(app);
+  if (!moduleEnabled("mentions")) return;
   const wake = (kind: "ingest" | "rules", key?: string) => {
     if (!app.db.isOpen) return;
     try {
@@ -255,7 +265,7 @@ async function nudgeIfUnanswered(app: App, channel: MentionChannel, runId: strin
   return { summary: `${input.nudge!.summary}；过了 ${minutes} 分钟你还没回，发了简短提醒。` };
 }
 
-registerHandler("mention", async (ctx: RunContext) => {
+export async function runMention(ctx: RunContext) {
   const { app } = ctx;
   requireHostRun(app, ctx.run.id);
   const input = ctx.run.input as MentionRunInput;
@@ -384,7 +394,7 @@ registerHandler("mention", async (ctx: RunContext) => {
   }
   const r = startHandling(app, channel, ctx.run, input, open, t, null, material);
   return { summary: triageSummary(t, `已交给${t.handler === "assistant" ? "主助手" : t.handler}：它查了什么、结论是什么，看下面“后续任务”里的那次运行。`), triage: t, handleRun: r.id };
-});
+}
 
 /** The rule that took one of a handling's messages since it was queued (rules come first, whenever they come). */
 export function ruleTook(app: App, m: Pick<MentionInfo, "channel" | "chatId" | "messageIds">) {
@@ -528,7 +538,7 @@ export function isMentionRun(app: App, runId: string | null | undefined) {
 
 /** Lines of these sources handed to this flow lately (the ingest run leaves their notification to it). */
 export function handedToMentions(app: App, sourceIds: string[]): string[] {
-  if (!sourceIds.length || !app.config.mentions.enabled) return [];
+  if (!sourceIds.length || !mentionsEnabled(app)) return [];
   const since = new Date(Date.now() - HANDED_MS).toISOString();
   return mentionChannels().flatMap((c) => c.handedLines(app, sourceIds, since));
 }

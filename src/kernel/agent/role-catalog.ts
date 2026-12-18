@@ -38,7 +38,6 @@ const coreRoles = [
   ["review-lead", "loops/coding"],
   ["req-splitter", "loops/coding"],
   ["business-analyst", "loops/coding"],
-  ["mention-triage", "loops/mentions"],
   ["listen-coach", "loops/intake"],
   ["outcome-reviewer", "loops/improve"],
   ["first-look", "loops/rules"],
@@ -58,7 +57,7 @@ export const roleNames: RoleName[] = [...coreNames];
  */
 const coreGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
   { id: "research", title: "调研", roles: ["researcher"] },
-  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "mention-triage", "listen-triage", "summarizer", "tab-organizer"] },
+  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "listen-triage", "summarizer", "tab-organizer"] },
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "commit-claim", "supervisor"] },
   { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
