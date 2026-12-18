@@ -56,6 +56,8 @@ export type AdmissionAuthority = Readonly<{
 
 type MinimumKind = "private-notice" | "pending";
 export type ProtectionIntent = Readonly<{
+  /** Private notice and pending are alternate ways to meet the same obligation. */
+  obligationKey: string;
   actionKey: string;
   kind: MinimumKind;
   target: string;
@@ -99,7 +101,8 @@ function protectionRoute(authority: AdmissionAuthority, now: number, kind: Minim
   if (!expectedTarget || grant?.status !== "allowed" || grant.target !== expectedTarget
     || !budgetId(grant.stamp) || !beforeDeadline(now, grant.until)) return null;
   // Identity of the minimum delivery is independent of model account, retries, and model deadline.
-  return { kind, target: expectedTarget, actionKey: JSON.stringify([root.instanceId, root.rootId, fact.factId, kind, expectedTarget]),
+  const obligationKey = JSON.stringify([root.instanceId, root.rootId, root.forUserId, fact.factId]);
+  return { kind, target: expectedTarget, obligationKey, actionKey: JSON.stringify([obligationKey, kind, expectedTarget]),
     scopeStamp: scope.stamp, deliveryStamp: grant.stamp, until: Math.min(grant.until, fact.until) };
 }
 
@@ -110,7 +113,7 @@ export function minimumDelivery(authority: AdmissionAuthority, now: number): Pro
 /** Recheck before delivery, using the target sealed in the root. An expired/revoked route cannot move groups. */
 export function mayDeliverMinimum(intent: ProtectionIntent, authority: AdmissionAuthority, now: number): boolean {
   const current = protectionRoute(authority, now, intent.kind);
-  return !!current && current.actionKey === intent.actionKey && current.target === intent.target
+  return !!current && current.obligationKey === intent.obligationKey && current.actionKey === intent.actionKey && current.target === intent.target
     && current.scopeStamp === intent.scopeStamp && current.deliveryStamp === intent.deliveryStamp && beforeDeadline(now, intent.until);
 }
 

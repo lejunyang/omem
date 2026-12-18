@@ -109,7 +109,7 @@ class Journal {
   private commit(book: BudgetBook, minimum: ProtectionIntent | null) {
     let outbox = this.state.outbox;
     if (minimum) {
-      const previous = outbox.find(row => row.intent.actionKey === minimum.actionKey);
+      const previous = outbox.find(row => row.intent.obligationKey === minimum.obligationKey);
       if (!previous) outbox = [...outbox, { intent: minimum, done: false }];
       else if (!previous.done && JSON.stringify(previous.intent) !== JSON.stringify(minimum))
         outbox = outbox.map(row => row === previous ? { ...row, intent: minimum } : row);
@@ -129,6 +129,7 @@ class Journal {
     return result.phase;
   }
   recover() { return new Journal(JSON.parse(JSON.stringify(this.state)) as State); }
+  refreshProtection(authority: AdmissionAuthority, now = NOW) { this.commit(this.state.book, minimumDelivery(authority, now)); }
   deliver(authority: AdmissionAuthority, now = NOW) {
     const row = this.state.outbox.find(x => !x.done && mayDeliverMinimum(x.intent, authority, now));
     if (!row) return null;
@@ -158,6 +159,35 @@ describe("合成事务：由同一可信视图扣全部桶，恢复后区分逻�
     expect(requiredBudgetKeys(alias, alias.model)).toEqual(fixtureKeys);
     expect(j.request(0, request, alias)).toBe("hold");
     expect(j.state.book.balances.map(b => b.used)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("模型阶段被拒且无预算收据时，独立保护义务仍可重启送达", () => {
+    const denied = { ...urgent, model: { ...model, stages: ["agent-turn" as const] } };
+    const j = journal(caps([0, 0, 0, 0]));
+    expect(j.request(0, request, denied)).toBe("deny");
+    expect(j.state.book.receipts).toEqual([]);
+    expect(j.state.book.balances.map(b => b.used)).toEqual([0, 0, 0, 0]);
+    const recovered = j.recover();
+    expect(recovered.deliver(denied)).toBe("fixture-private");
+    const pendingOnly = { ...denied, delivery: { pending: denied.delivery?.pending } };
+    recovered.refreshProtection(pendingOnly);
+    expect(recovered.deliver(pendingOnly)).toBeNull(); // The same obligation was already met by the private notice.
+  });
+
+  it("尚未送达的私有模板失权后，独立恢复只留仍获准的待办", () => {
+    const j = journal(caps([0, 0, 0, 0]));
+    expect(j.request(0, request, urgent)).toBe("hold");
+    const old = j.state.outbox[0].intent;
+    const recovered = j.recover();
+    const pendingOnly = { ...urgent, delivery: { pending: urgent.delivery?.pending } };
+    expect(recovered.deliver(pendingOnly)).toBeNull(); // Do not redirect the queued old notice.
+    recovered.refreshProtection(pendingOnly);
+    const next = recovered.state.outbox[0].intent;
+    expect(next).toMatchObject({ kind: "pending", target: root.forUserId, obligationKey: old.obligationKey });
+    expect(next.actionKey).not.toBe(old.actionKey);
+    expect(recovered.deliver(pendingOnly)).toBe(root.forUserId);
+    recovered.refreshProtection(urgent);
+    expect(recovered.deliver(urgent)).toBeNull();
   });
 
   it("账本缺桶而不是调用方少报：拒绝预留，不产生部分写", () => {
