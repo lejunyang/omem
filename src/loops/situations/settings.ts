@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { findSpace } from "../../core/spaces.ts";
 import type { App } from "../../core/app.ts";
 import { all, withinTx } from "../../core/db.ts";
@@ -66,6 +67,7 @@ function validate(app: App, userId: string, proposed: SituationInput) {
  * `regenerate`. The host, not the compiler, picks the action. Everything is staged before either row is written.
  */
 export async function saveSituation(app: App, userId: string, input: SituationInput, opts: { currentChat?: string | null; confirmation?: { runId: string; conversationId: string } } = {}) {
+  if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   const { before, name, note, recognize, spaceId } = validate(app, userId, input);
   const id = before?.id ?? newId("ctx");
   const ruleId = situationRuleId(id);
@@ -163,6 +165,7 @@ export async function saveSituationAsRule(app: App, userId: string, contextId: s
  * the rounds work for the owner as before. sessions.ts switches each round to them (rules/acting.ts).
  */
 export function situationMember(app: App, contextId: string): string | null {
+  if (!moduleEnabled("situations")) return null;
   const member = getContext(app, contextId)?.knobs.forMember;
   return member && consented(app, situationRuleId(contextId), member) ? member : null;
 }

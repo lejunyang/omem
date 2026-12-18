@@ -27,6 +27,7 @@ async function escalationTargets(app: App, people: string[], chatId?: string) {
 
 /** Use the bot's directory identity; names and capture-side open ids are never passed to the SDK. */
 export async function inviteEscalationPeople(app: App, i: SituationInstance, people: string[], runId: string) {
+  if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   const allowed = requireSituation(app, OWNER, i.contextId).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
   if (!people.every(p => allowed.includes(p))) throw new HttpError(403, "只能用机器人邀请升级场景名单中的人");
   requireEscalationChannel();
@@ -42,6 +43,7 @@ async function inviteTargets(app: App, i: SituationInstance, targets: Target[], 
 }
 
 export async function escalateSituation(app: App, i: SituationInstance, scene: string, note: string, runId: string, at = Date.now()) {
+  if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   const fresh = requireInstance(app, OWNER, i.id), c = requireSituation(app, OWNER, i.contextId);
   if (fresh.status !== "active" || fresh.closingRun) throw new HttpError(409, "这一次已在收尾");
   if (!fresh.chatId) throw new HttpError(400, "先绑定这一次的群");
@@ -83,6 +85,7 @@ async function executeStep(app: App, p: Pending, i: SituationInstance, at: numbe
 
 /** A named person spoke or entered the group; command steps may discover whoever the ticket bot brought in. */
 export function noteEscalationPresence(app: App, chatId: string, people: { id: string; name: string }[], at = Date.now(), joined = false) {
+  if (!moduleEnabled("situations")) return;
   const rows = all<Pending>(app.db, `select e.* from situation_instances s join situation_escalations e on e.instance_id=s.id
     where s.chat_id=? and s.status='active' and s.chat_id is not null and e.status='waiting' limit 100`, chatId);
   for (const p of rows) {
@@ -102,6 +105,7 @@ export function noteEscalationPresence(app: App, chatId: string, people: { id: s
 }
 
 export async function tickEscalations(app: App, at = Date.now()) {
+  if (!moduleEnabled("situations")) return;
   const rows = all<Pending>(app.db, "select * from situation_escalations where status='waiting' and due_at<=? order by due_at limit 30", iso(at));
   for (const p of rows) {
     const i = requireInstance(app, OWNER, p.instance_id);

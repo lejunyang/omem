@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, now, truncate } from "../../core/util.ts";
@@ -53,6 +54,7 @@ const loaded = new WeakSet<App>();
 
 /** The rounds watching something now; empty (and nothing scanned) when none is. */
 export function watchedRounds(app: App): Watched[] {
+  if (!moduleEnabled("situations")) return [];
   const hit = cache.get(app);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.list;
   const list = all<{ id: string; contextId: string; startedAt: string; watch: string }>(app.db,
@@ -103,6 +105,7 @@ export function noteCapturedMessages(app: App, batch: () => { id: string; text: 
 
 /** Messages stored since the round began (bounded to the latest rows) that name what it now watches. */
 export function backfillWatch(app: App, w: Pick<Watched, "id" | "startedMs" | "watch">) {
+  if (!moduleEnabled("situations")) return 0;
   if (!w.watch.length) return 0;
   const top = one<{ n: number | null }>(app.db, "select max(rowid) n from lark_messages")?.n ?? 0;
   const rows = all<{ id: string; text: string }>(app.db, `select message_id id,content text from lark_messages
@@ -120,6 +123,7 @@ export async function flushWatchSignals(app: App) {
   p.timer = undefined;
   const batch = [...p.ids];
   p.ids.clear();
+  if (!moduleEnabled("situations")) return 0;
   let sent = 0;
   for (const [instanceId, ids] of batch) {
     try {

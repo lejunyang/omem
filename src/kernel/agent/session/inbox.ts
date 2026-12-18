@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../modules/switch.ts";
 import { consumeDoubleRequest } from "../../../loops/chat/pair/pair-double-request.ts";
 import type { App } from "../../../core/app.ts";
 import { requireReadableItem } from "../../../context/items/store.ts";
@@ -114,6 +115,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
     thread = createThread(app, { spaceId: inb.spaceId ?? personalSpaceId(userId), channel: inb.channel ?? "web", userId });
     started = "new";
   }
+  if (thread.settings.situation && !moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   if (thread.settings.conversationReview && (userId !== OWNER || (inb.channel && inb.channel !== "web") || inb.asker || inb.speaker))
     throw new HttpError(403, "复盘会话只能由本人在网页里继续。");
   if (inb.externalMessageId) thread = updateThread(app, thread.id, { settings: { ...thread.settings, lastMessageId: inb.externalMessageId, ...(inb.chatId ? { lastTopicId: inb.topicId ?? null } : {}), ...(inb.chatId && inb.isGroup !== undefined ? { group: inb.isGroup } : {}) } });
@@ -343,7 +345,8 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
   const queued = createRun(app, {
     kind, lane, userId, trigger, spaceId: turnSpaceFor(app, userId, thread.spaceId), title: title(""),
     input: { conversationId: thread.id, messageIds: ids, ...(userId === OWNER ? {} : { userId }), ...answer,
-      ...(workingRunId ? { workingRunId, workingRunIds, frontPerson: messagePerson(messages) } : thread.settings.situation && thread.settings.itemId ? { itemId: thread.settings.itemId } : {}), ...input },
+      ...(workingRunId ? { workingRunId, workingRunIds, frontPerson: messagePerson(messages) } : thread.settings.situation && thread.settings.itemId ? { itemId: thread.settings.itemId } : {}), ...input,
+      ...(thread.settings.situation ? { situation: thread.settings.situation } : {}) },
     notBefore: mergeMs ? notBefore : null,
   });
   bind(queued.id);

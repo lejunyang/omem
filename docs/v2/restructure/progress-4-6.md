@@ -138,6 +138,8 @@
 
 **2c · N17 有人找你已合入**：关闭后不再唤醒分诊，不再推送旧草稿或接收旧卡动作；原始聊天照采集，重开按截止时间过滤关闭期间的旧候选。网页隐藏和共享登记留 U0 / R3。
 
+**2c · N16 持续跟进已合入**：关闭后不认领新消息、不启动或续跑、不发升级；历史读取和已授权的手动结束保留。重开能新建跟进，停用期间的积压不补发仍须 R3 单独验收。
+
 ## 4. 合并时固定跑的检查
 
 每件合进 main 前在合并用的检出里跑：类型检查；`test/structure/`、`test/esm.test.ts` 和这一件点名的测试；动了运行种类或角色归属的（第 6 期的模块化）再加 `test/context/declarations/` 和 `test/kernel/extension-points.test.ts`（它们按核心和模块的运行种类核对）；带 SQL 的再加 `test/kernel/db/dialect/sql-inventory.test.ts` 和 `test/kernel/db/postgres/sql-pg-check.test.ts`；五份生成物重新生成（分层、结构清单、context 守卫、SQL 清点的 `--update-baseline`，加 `scripts/sql-pg-schema.ts`）。基线确实要涨的写进提交说明。全量测试、构建和 PostgreSQL 上的用例没有在本机跑（PostgreSQL 的由交办在它的环境里跑）。

@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../modules/switch.ts";
 import { memberSpend,requireMemberSpend,sameMemberSpend } from "../backends/member-spend.ts";
 import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model-restriction.ts";
 import { backendEligibilityReason } from "../backends/backend-eligibility.ts";
@@ -92,8 +93,9 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const app = ctx.app;
   await refreshForRun(app);
   const t = getThread(app, threadId);
-  if (!promptOverride) stopPair(app, threadId, undefined, ctx.run.id);
   const situation = t.channel === "listen" && userId === "owner" ? instanceOfThread(app, t.id) : null;
+  if (situation && !moduleEnabled("situations")) throw new Error("持续跟进模块已关闭");
+  if (!promptOverride) stopPair(app, threadId, undefined, ctx.run.id);
   const situationClosing = !!situation && messages.some(m => m.meta.situationClose);
   // A 持续跟进 that works for a member who agreed (knobs.forMember): the round works for them, like a
   // rule's run after act_as with runAsFor member (rules/acting.ts) — drafts, notices and cards go to them.

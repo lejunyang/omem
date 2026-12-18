@@ -1,4 +1,3 @@
-import { registerSituationRoutes } from "../situations/http.ts";
 import { deleteSituation, saveSituation, situationRuleId } from "../situations/settings.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -192,7 +191,6 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     if (b.knobs) b.knobs = memberKnobs(b.knobs);
   };
 
-  registerSituationRoutes(server, app, who);
   /**
    * A 持续跟进 rule's start, set on the rules page next to its settings: trigger, conditions and judging
    * (checked against the rule schema when saved), whether they are what “生成条件” gave unchanged, and

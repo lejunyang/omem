@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { escalationsSchema, type Escalation } from "../situations/escalation-schema.ts";
 import { conditionSchema, type Condition } from "../rules/types.ts";
 import { instanceOfThread } from "../situations/instances.ts";
@@ -494,7 +495,8 @@ export function releaseAdopted(app: App, at = Date.now()) {
 
 /** 关注 past their time stop (heartbeat); the person whose 关注 it is is told. */
 export async function expireContexts(app: App, at = now()) {
-  const due = listContexts(app).filter((c) => c.status === "active" && c.expiresAt && c.expiresAt <= at);
+  const due = listContexts(app).filter((c) => c.status === "active" && c.expiresAt && c.expiresAt <= at &&
+    (c.kind !== "situation" || moduleEnabled("situations")));
   if (!due.length) return 0;
   const { notify } = await import("../../kernel/asks/notify.ts");
   const { localStamp } = await import("../../core/util.ts");

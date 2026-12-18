@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { decide, decisionReady } from "../../kernel/asks/decision.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -43,6 +44,7 @@ export function teachingSteps(app: App, item: Item) {
 }
 
 export function queueSituationTeaching(app: App, item: Item) {
+  if (!moduleEnabled("situations")) return null;
   if (item.status !== "done" || teachingSteps(app, item).length < MIN_STEPS) return null;
   const lane = `situation-teaching:${item.id}`;
   if (one(app.db, "select 1 from runs where lane=? limit 1", lane)) return null;
@@ -60,6 +62,7 @@ function checkTeaching(app: App, runId: string, item: Item) {
 }
 
 export function teachingTask(app: App, item: Item, runId: string) {
+  if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   const userId = checkTeaching(app, runId, item);
   const steps = teachingSteps(app, item);
   if (steps.length < MIN_STEPS) return "";
@@ -89,6 +92,7 @@ export function teachQuestion(itemTitle: string, input: { note: string; recogniz
 }
 
 export async function proposeSituation(app: App, itemId: string, runId: string, input: { name: string; note: string; recognize: string; steps: string[]; until: string; gist?: string }) {
+  if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   const item = getItem(app, itemId);
   const userId = checkTeaching(app, runId, item);
   if (teachingSteps(app, item).length < MIN_STEPS) throw new HttpError(409, "事项已在持续跟进，或没有三轮本人指挥助手的记录");
@@ -156,6 +160,7 @@ function ownerOnly(app: App, ask: Ask, _context: Record<string, unknown>, by: st
  * waits on the work page and lapses with the other unanswered questions (agents/ask-expiry.ts).
  */
 export function situationToday(app: App, userId: string, room: number) {
+  if (!moduleEnabled("situations")) return { ids: [] as string[], fields: [] as UiField[], asks: [] as { id: string; text: string }[] };
   if (userId !== hostAccount(app).userId || room <= 0) return { ids: [] as string[], fields: [] as UiField[], asks: [] as { id: string; text: string }[] };
   const rows = all<{ id: string; question: string }>(app.db, `select id,question from asks
     where user_id=? and status='pending' and json_extract(context,'$.handler')='situation-teach' and json_extract(context,'$.todayShown') is null order by created_at limit ?`, userId, Math.min(room, 2));
@@ -166,6 +171,7 @@ export function markSituationToday(app: App, ids: string[]) {
   for (const id of ids) run(app.db, "update asks set context=json_set(context,'$.todayShown',1) where id=?", id);
 }
 export async function answerSituationToday(app: App, id: string, label: string, by: string) {
+  if (!moduleEnabled("situations")) return false;
   const choice = (TEACH_CHOICES as readonly string[]).indexOf(label);
   if (choice < 0 || !one(app.db, `select 1 from asks where id=? and user_id=? and status='pending' and json_extract(context,'$.handler')='situation-teach'`, id, by)) return false;
   await answerAsk(app, id, { choice, by });
