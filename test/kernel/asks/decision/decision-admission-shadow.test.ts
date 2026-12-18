@@ -51,13 +51,14 @@ const absentAuthority = [
 type Sample = Readonly<{
   legacy: "entered-send";
   stage: "decision-request";
-  strictCoverage: "not-eligible";
-  missing: typeof absentAuthority;
+  strictCoverage: "not-eligible" | "outside-pilot";
+  missing: typeof absentAuthority | readonly [];
   physicalPostWitnesses: number;
   extraPostsInsideTransport: number;
   redirect: "reject-in-old-path" | "follow-possible" | "follow-observed";
 }>;
-function compareInTest(transport: DecisionTransport, samples: Sample[]): DecisionTransport {
+// Route is declared by the fixture exercising a specific host branch, never inferred from URL or data.
+function compareInTest(transport: DecisionTransport, samples: Sample[], route: "cloud" | "local-judge" = "cloud"): DecisionTransport {
   return async (url, init, sent) => {
     let posts = 0, redirected = false;
     try {
@@ -66,8 +67,8 @@ function compareInTest(transport: DecisionTransport, samples: Sample[]): Decisio
       return response; // No extra call, no read of the response stream.
     } finally {
       samples.push({
-        legacy: "entered-send", stage: "decision-request", strictCoverage: "not-eligible", missing: absentAuthority,
-        physicalPostWitnesses: posts, extraPostsInsideTransport: Math.max(0, posts - 1),
+        legacy: "entered-send", stage: "decision-request", strictCoverage: route === "cloud" ? "not-eligible" : "outside-pilot",
+        missing: route === "cloud" ? absentAuthority : [], physicalPostWitnesses: posts, extraPostsInsideTransport: Math.max(0, posts - 1),
         redirect: init.redirect === "error" ? "reject-in-old-path" : redirected ? "follow-observed" : "follow-possible",
       });
     }
@@ -101,6 +102,23 @@ it("only the explicitly wrapped fixture compares; old fallbacks, answers and tra
   expect(samples).toEqual([{ ...fact, redirect: "reject-in-old-path" }, { ...fact, redirect: "follow-possible" }]);
   expect(JSON.stringify(samples)).not.toContain("fixture-");
   expect(JSON.stringify(samples)).not.toContain(job.id);
+});
+
+it("StartLux reaches the same closure but stays outside the cloud trial even with the cloud minute queue full", async () => {
+  const { app, ark } = setup(), samples: Sample[] = [];
+  app.config.guard.provider = "startlux";
+  app.config.guard.url = "https://judge.example.invalid/";
+  app.config.ai.providers[0].limits = { rpm: 1 };
+  await aiRateLimit(app, app.config.ai.providers[0], ark.model)!.acquire(1, { signal: new AbortController().signal });
+
+  const fake: DecisionTransport = async (_url, _init, sent) => {
+    sent();
+    return Response.json({ answers: { q: { type: "choice", probabilities: { yes: .8, no: .2 } } } });
+  };
+  setDecisionTransportForTests(compareInTest(fake, samples, "local-judge"));
+  await expect(decide(app, material, q, { only: { provider: "startlux", model: "" }, timeoutMs: 5000, probe: true }))
+    .resolves.toMatchObject({ choice: "yes", by: "StartLux-Decision（本机）" });
+  expect(samples).toMatchObject([{ legacy: "entered-send", strictCoverage: "outside-pilot", missing: [], physicalPostWitnesses: 1 }]);
 });
 
 it("observes each re-entry caused by the old minute retry, never a queued wait", async () => {
