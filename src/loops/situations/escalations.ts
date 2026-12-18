@@ -47,7 +47,7 @@ async function inviteTargets(app: App, i: SituationInstance, targets: Target[], 
 /** Recheck after directory lookups and every outgoing step. A detached group is not a destination. */
 function liveTarget(app: App, i: SituationInstance, p?: Pending) {
   if (!moduleEnabled("situations") || !moduleEnabled("lark") || !i.chatId) return false;
-  const fresh = requireInstance(app, OWNER, i.id);
+  const fresh = requireInstance(app, i.userId, i.id);
   if (fresh.status !== "active" || fresh.closingRun || fresh.chatId !== i.chatId || !situationResumable(app, fresh)) return false;
   if (p && (!situationAccepts(app, Date.parse(p.started_at)) || !one(app.db,
     "select 1 from situation_escalations where id=? and step=? and status='waiting'", p.id, p.step))) return false;

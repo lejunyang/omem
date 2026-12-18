@@ -11,9 +11,11 @@ import { larkOwnerOpenId } from "../messages/lark-send.ts";
 import type { BotRef } from "./lark-bots.ts";
 import { larkConfig } from "../module/config.ts";
 
+const installationPrincipal = OWNER;
+
 /** A failed thread send grants no right to disclose its text to the instance owner. */
 export function ownerReplyDestination(app: App, threadId: string, meta: Record<string, unknown>, binding?: string) {
-  const user = OWNER, owner = larkConfig(app).ownerOpenId;
+  const user = installationPrincipal, owner = larkConfig(app).ownerOpenId;
   const t = findThread(app, threadId);
   if (!owner || owner !== binding || !t || t.parentId || t.settings.separatedFrom || t.status !== "active" || t.userId !== user || t.channel !== "lark"
     || !activeUser(findUser(app, user))) return null;
@@ -68,7 +70,7 @@ export function ownerReplyDestination(app: App, threadId: string, meta: Record<s
 
 /** The saved incoming turn proves which current bot identity originally spoke in this private chat. */
 export function samePrivateRecoveryRecipient(app: App, threadId: string, runId: string | null, userId: string, ref: BotRef) {
-  const target = userId === OWNER ? larkOwnerOpenId(app, ref) : ref === "main" ? larkOpenIdOf(app, userId) : undefined;
+  const target = userId === installationPrincipal ? larkOwnerOpenId(app, ref) : ref === "main" ? larkOpenIdOf(app, userId) : undefined;
   if (!runId || !target) return false;
   const row = one<{ input: string }>(app.db, "select input from runs where id=?", runId);
   const ids = row && json<{ messageIds?: unknown }>(row.input, {}).messageIds;
