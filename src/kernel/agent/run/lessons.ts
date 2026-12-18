@@ -67,11 +67,11 @@ export function formatLessons(told: LessonSet, canRecall: boolean): string {
 const STANDING_PREFS = 60;
 /**
  * A profile's own experience is told whole while there is this little of it. Past that a run gets
- * the closest to its task (a conversation, having no task yet, the newest few); the rest it looks up
- * by folder, or passive recall brings it when a message or task is close to it.
+ * this many: the closest to its task, or for a conversation, having no task yet, the newest. One
+ * number for both, so a profile that learns a thirteenth thing is not told fewer than before. The
+ * rest it looks up by folder, or passive recall brings it when a message or task is close to it.
  */
 const OWN_WHOLE = 12;
-const OWN_RECENT = 6;
 const OWN_PREFS = 16;
 /**
  * Shared preferences and experience a task run is told: the closest to the task, at most this many,
@@ -99,7 +99,7 @@ export function standingLessons(app: App, spaceId: string, userId: string, own: 
   const rows = lessonRows(app, spaceId, userId, own);
   const prefs = rows.filter((r) => r.kind === "preference").slice(0, STANDING_PREFS);
   const exp = rows.filter((r) => r.kind === "experience" && r.agent);
-  const shown = exp.length <= OWN_WHOLE ? exp : exp.slice(0, OWN_RECENT);
+  const shown = exp.slice(0, OWN_WHOLE);
   return lessonSet(app, [...prefs, ...shown], own, exp.length - shown.length, canRecall, userId);
 }
 

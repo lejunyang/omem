@@ -11,10 +11,10 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
         {
           id: "memory.lessons", slots: ["environment"], inputs: { environment: "LessonsInput" }, order: 10,
           condition: { predicate: "memory.lessonsAvailable" },
-          // 对话：偏好 60、专属经验全带阈值 12/超限取 6；任务：专属偏好 16、经验 12、共享 8。
+          // 对话：偏好 60、专属经验最多 12（超过取最新的 12）；任务：专属偏好 16、经验 12、共享 8。
           // lessonsOfTask 用任务前 2000 字挑选；lessonFloor 保留在原实现，不是输出字符预算。
           budgets: [
-            { unit: "items", max: 60 }, { unit: "items", max: 12 }, { unit: "items", max: 6 },
+            { unit: "items", max: 60 }, { unit: "items", max: 12 },
             { unit: "items", max: 16 }, { unit: "items", max: 12 }, { unit: "items", max: 8 },
           ],
         },
