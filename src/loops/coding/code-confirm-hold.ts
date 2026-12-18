@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { heldAsks, releaseAsk } from "../../kernel/asks/asks.ts";
@@ -46,6 +47,7 @@ const timers = new WeakMap<App, Set<string>>();
 
 /** Send the held confirm cards nobody is settling any more (called when a run ends, at startup, and when the hold runs out). */
 export async function releaseHeldConfirms(app: App): Promise<number> {
+  if (!moduleEnabled("coding")) return 0;
   let shown = 0;
   for (const ask of heldAsks(app)) {
     if (ask.handler !== "review-done") continue;

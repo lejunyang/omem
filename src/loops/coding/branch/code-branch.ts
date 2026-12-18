@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { renameMemberGit } from "../../../kernel/agent/git/member-git.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
@@ -72,6 +73,7 @@ export function branchStatus(app: App, runId: string) {
 
 /** Called only by the round's lead coder, for the temporary branch assigned by the host. */
 export function nameCodingBranch(app: App, actor: string, space: string, name: string) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const run = getRun(app, actor);
   if (run.kind !== "code" || run.status !== "running") throw new HttpError(409, "只能由进行中的主编码命名分支");
   const first = String(run.input.continueFrom ?? actor);
@@ -97,6 +99,7 @@ export function nameCodingBranch(app: App, actor: string, space: string, name: s
 
 /** Rename the work branch (everywhere it is checked out too). */
 export function renameWorkBranch(app: App, runId: string, space: string, name: string) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const t = targetOf(app, runId, space);
   const next = name.trim().replace(/^refs\/heads\//, "");
   if (!next || !git(t.root, ["check-ref-format", `refs/heads/${next}`]).ok) throw new HttpError(400, `分支名不合法：${name}`);
@@ -111,6 +114,7 @@ export function renameWorkBranch(app: App, runId: string, space: string, name: s
 
 /** Check the work branch out in the repository's own directory, so the owner runs it there; later rounds fast-forward it. */
 export function checkoutInMain(app: App, runId: string, space: string) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const t = targetOf(app, runId, space);
   if (!tipOf(t.root, t.wt.branch)) throw new HttpError(404, `分支 ${t.wt.branch} 不在了`);
   const at = git(t.root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).stdout.trim();
@@ -133,6 +137,7 @@ function squashRange(t: Target) {
 
 /** Squash the work branch into one commit on top of where its changes start. */
 export function squashWorkBranch(app: App, runId: string, space: string, message: string) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const t = targetOf(app, runId, space);
   if (!message.trim()) throw new HttpError(400, "填写压缩后的提交信息");
   const { base, tip } = squashRange(t);
@@ -219,6 +224,7 @@ async function onePush<T>(first: string, work: () => Promise<T>): Promise<T> {
  * branch tips when no round is coding.
  */
 export function deliverBranchWork(app: App, runId: string, opts: { force?: boolean; heads?: Record<string, string>; exact?: boolean; bases?: Record<string, string> } = {}) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const first = String(getRun(app, runId).input.continueFrom ?? runId);
   return onePush(first, () => deliverBranchWorkNow(app, runId, first, opts));
 }
@@ -337,6 +343,7 @@ export function behindLanding(app: App, runId: string, spaces?: string[]): { spa
  * `spaces`: only these repositories are squashed and pushed; the others' branches stay exactly as they are (kept, not pushed).
  */
 export function confirmBranchRun(app: App, runId: string, opts: { squash?: string; force?: boolean; push?: boolean; spaces?: string[] } = {}) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const first = String(getRun(app, runId).input.continueFrom ?? runId);
   return onePush(first, () => confirmBranchRunNow(app, runId, opts));
 }

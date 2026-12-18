@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
@@ -10,7 +10,7 @@ import { readCodeGit, codeGitActionSchema, actCodeGit } from "../branch/code-git
 import { lessonInput, proposeLesson } from "../code-lessons.ts";
 
 export function registerCodeWorkspaceTools() {
-  def({
+  moduleDef("coding")({
     name: "apply_code_run",
     description: "本人明确要求确认 / 推送 / 合入时用。本人要先推上去验证、之后还要接着改时传 keep_going：只把工作分支推到 origin，交办和工作区留着，之后的修改接着提交在同一分支。工作分支上的交办：可先压缩成一个提交（squash_message），把每个仓库的工作分支推到 origin 的同名分支并设为上游（本人只要推其中几个仓库时传 spaces，其余不动），然后归还工作区，分支保留；远端有本地没有的提交时拒绝，本人同意覆盖才传 force。这次改动之前开始的旧交办：把改动应用到原目标分支的工作区（未提交的修改），之后可用 code_git_action 提交。",
     write: true,
@@ -47,7 +47,7 @@ export function registerCodeWorkspaceTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "name_work_branch",
     description: "主编码给本轮在指定仓库自动分配的临时分支命名。宿主和成员私有 Git 同步改名，已有分支不能覆盖。",
     write: true,
@@ -61,7 +61,7 @@ export function registerCodeWorkspaceTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "code_branch",
     description:
       "交办工作分支上的操作（只对本人，本人要求时用；进行中的交办先等这一轮结束）：status 列出每个仓库的工作分支、切出点、提交、推送状态和检出位置；rename 改分支名；checkout_main 把仓库目录切到这条分支（目录要干净），之后每轮的提交会快进到那里，本人可以在仓库目录直接运行验证；squash 把分支压缩成一个提交。把另一个分支合并（或变基）进来用 continue_code_run 的 sync（不写 task 就只做同步）；确认推送用 apply_code_run。",
@@ -88,7 +88,7 @@ export function registerCodeWorkspaceTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "clean_code_runs",
     description:
       "本人要求清理交办留下的东西时用：丢弃没应用的交办（删掉它的工作区；复用工作区和仓库主目录会重置回去，改动不再保留）、删掉已应用交办的接收工作区（receivers: true，里面没提交的改动一起删掉）、删掉已经没有对应交办的遗留工作区。进行中的交办不动（先 stop_code_run）。先不带 confirm 调一次，把清单（每项的交办、仓库、目录、改了几个文件）给本人看；本人同意后带 confirm: true 和要清理的 run_ids 再调，只处理这些。",
@@ -115,7 +115,7 @@ export function registerCodeWorkspaceTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "set_code_workspaces",
     description:
       "本人要求时设置仓库空间交办用的准备命令（在新工作区或锁文件变了时运行，如 pnpm install；不设时按锁文件自动选 pnpm / yarn / npm / bun，传 none 表示不准备），并列出 omem 自建工作区的状态。工作区的个数和借还由 omem 自动管，不用设。",
@@ -139,7 +139,7 @@ export function registerCodeWorkspaceTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "code_git_status",
     description: "读取已应用编码运行的接收工作区 Git 状态、已暂存 diff、未暂存文件、提交/推送记录。按 run_id 和仓库 space 定位，不接受任意目录。远端领先/落后数来自本地缓存，不会 fetch。提交只包含暂存区；先检查这些内容，再用返回的 state 调用 code_git_action。",
     schema: z.object({ run_id: z.string(), space: z.string() }),
@@ -150,7 +150,7 @@ export function registerCodeWorkspaceTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "code_git_action",
     description: "本人明确要求后，提交已应用工作区的暂存修改（commit）、提交并推送（commit_push），或仅推送已有提交（push）。须先 code_git_status 检查并传 expected_state；commit 需 message。不自动暂存，不拉取；默认推送到 origin 的原目标分支（包含分支上尚未推送的提交），branch 可推到别的分支（如新建一个合并请求用的分支）；force 只在本人明确同意时用（变基后远端分叉），按上次拉取的远端状态做 lease 保护。多仓库逐个操作；推送失败保留已完成的提交，刷新状态后用 push 重试。返回 ok/error，不能把失败说成成功。",
     write: true,
@@ -162,7 +162,7 @@ export function registerCodeWorkspaceTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "code_ci",
     description: "推送之后的 CI（宿主在交办推送后自动盯，结果也写在交办的运行事件和 read_run 里）。按 run_id（交办的任一轮）或 space + branch 定位。action：status 看现在的状态、各项检查和失败摘要；recheck 马上再查一次（没盯上的推送开始盯）；stop 不再盯；fix 失败后再交回去修一轮（交办开着就加修改项，已确认推送就在同一分支发起修复交办）。fix 和 stop 只在本人要求，或你负责跟进这次交办时用。",
     write: true,
@@ -190,7 +190,7 @@ export function registerCodeWorkspaceTools() {
 }
 
 export function registerCodeReviewTaskTools() {
-  def({
+  moduleDef("coding")({
     name: "code_workspace",
     description:
       "设备的外部 Agent 用：在自己用 delegate_code 交办的编码里写代码。action：brief（任务、事项材料、工作分支、本人允许运行的命令、各轮状态）、list（文件）、read（path，from 起 400 行）、grep（pattern 正则，path 限定目录）、write（path + content 整个文件）、edit（path + old + new，old 要唯一，或 replace_all）、delete、run（command 写允许的命令名，args 追加参数如测试文件；最多等 wait 秒，没跑完用 output 取）、output（job）、git（git=status / diff / log / commit + message；merge + ref 把另一条分支合并进来，冲突留在文件里由你改好再 commit，merge-abort 放弃）、import（from_run：把另一次没应用的交办保存的改动导入工作区，先 merge 它基于的提交）、finish（summary：改了什么、怎么验证、还差什么；这台机器提交剩下的改动、运行检查命令，再按 review 交给评审：peer 你自己评审，here 这台机器的评审 Agent）、attach（path + caption：把工作区里的截图、录屏、报告目录交给这次交办，本人在页面上看；run 的命令写到 $OMEM_ARTIFACTS 的文件也会自动收下）。几个仓库时 path 写成 仓库空间id/路径。",
@@ -223,7 +223,7 @@ export function registerCodeReviewTaskTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "review_task",
     description: "设备的外部 Agent 用：取自己用 review_branch 发起的分支评审的材料——需求、检查结果、改动统计、各评审项的要求和提交方式（part=brief，默认）；完整 diff 用 part=diff 按 offset 分页取。评审还在准备时会说明，稍后再取。",
     schema: z.object({
@@ -238,7 +238,7 @@ export function registerCodeReviewTaskTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "propose_repo_lesson",
     description: "把评审里反复采纳的同类问题提炼成这个仓库的约定。宿主不判断是否同类：请先对照依据；能机械检查才给无标志的正则源码 pattern 和逗号分隔的 paths glob。两次不同交办的证据默认自动启用；本人关闭过的不重新启用。",
     write: true,

@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { checkTaskDuration } from "../../improve/drift.ts";
 import { workBudgetStop, longTaskForRun, signalCodeWork } from "../../supervise/supervisor-code.ts";
 import type { App } from "../../../core/app.ts";
@@ -215,6 +216,7 @@ export function askDeliver(app: App, rootId: string, run: Run, todo: CodeTask[])
  * codes, what goes out is the checkpoint the last stage review saw, not the round's half-done commits.
  */
 export async function deliverWork(app: App, rootId: string, opts: { force?: boolean; checkpoint?: number } = {}) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const { deliverBranchWork } = await import("../branch/code-branch.ts");
   const { offeredHeads } = await import("../code-delivery.ts");
   const w = workState(app, rootId);
@@ -344,6 +346,7 @@ function queueRound(app: App, rootId: string, last: Run, label?: string): Run | 
  * round is running, the next one starts now. Returns the round that started, if any.
  */
 export function advanceWork(app: App, rootId: string, opts: { owner?: boolean } = {}): Run | null {
+  if (!moduleEnabled("coding")) return null;
   const last = lastRound(app, rootId);
   const rounds = all(app.db, "select output from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?)", rootId, rootId) as { output: string }[];
   if (rounds.some((r) => { const o = JSON.parse(r.output); return o.appliedAt || o.discardedAt; })) throw new HttpError(409, "这次交办已经确认或丢弃了，新的要求请重新交办");
@@ -523,6 +526,7 @@ function watchTaskDurations(app: App) {
 }
 
 export function reconcileWaiting(app: App) {
+  if (!moduleEnabled("coding")) return { closed: 0, woken: 0, moved: 0 };
   watchTaskDurations(app);
   // Confirm cards held back when the process stopped go out, or wait out what is left of their hold.
   void releaseHeldConfirms(app).catch((e) => console.warn("[omem] 确认卡没能发出：", (e as Error).message));
@@ -574,6 +578,7 @@ export function reconcileWaiting(app: App) {
  * to code runs it on what changed since. Its findings become tasks as usual.
  */
 export function reviewAgain(app: App, rootId: string, opts: { from?: number } = {}): Run {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const latest = listCheckpoints(app, rootId).at(-1)?.seq ?? 0;
   if (!latest) throw new HttpError(409, "还没有可以评审的改动");
   const last = lastRound(app, rootId);

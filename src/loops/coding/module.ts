@@ -1,0 +1,30 @@
+import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { consumers } from "./consumers.ts";
+
+const roles = ["req-splitter", "business-analyst", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] as const;
+type CodingRole = (typeof roles)[number];
+
+declare module "../../kernel/agent/role-catalog.ts" {
+  interface ModuleRoles extends Record<CodingRole, true> {}
+}
+declare module "../../kernel/agent/run/run-kinds.ts" {
+  interface ModuleRunKinds { code: true; review: true; "req-split": true }
+}
+
+export const codingModule: ModuleManifest = {
+  id: "coding",
+  label: "编码与评审",
+  description: "编码交办、需求拆分、评审、工作区和 CI；关闭后保留历史、材料和需求读取",
+  adopts: { roles, runKinds: ["code", "review", "req-split"] },
+  roles: roles.map(name => ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "code", upkeep: name === "req-splitter" })),
+  runKinds: {
+    code: async ctx => (await import("./code.ts")).runCodeTask(ctx),
+    review: async ctx => (await import("./review/review-chain.ts")).runCodeReview(ctx),
+    "req-split": async ctx => (await import("./tasks/req-split.ts")).runReqSplit(ctx),
+  },
+  askHandlers: [
+    "code-question", "code-stop-retry", "code-ci", "code-sync", "work-deliver", "code-task",
+    "review-plan", "review-retry", "review-done", "review-escalation", "review-publish", "review-resolve",
+  ],
+  consumers,
+};

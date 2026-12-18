@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../../core/util.ts";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { one } from "../../../core/db.ts";
 import { artifactRoots } from "../../../kernel/tools/files.ts";
 import { briefSchema } from "../checks/pre-check.ts";
@@ -26,7 +26,7 @@ export async function taskRound(ctx: ToolContext, tool: string) {
 }
 
 export function registerAttachArtifactTool() {
-  def({
+  moduleDef("coding")({
     name: "attach_artifact",
     description:
       "把截图、录屏、测试报告、日志交给这次运行：本人在交办页面上按修改项看，评审和逐项验证也拿得到。path 写工作区里的文件或目录（带 index.html 的目录作为一份报告，其他目录逐个文件收；几个仓库时带上仓库目录名），或 $OMEM_ARTIFACTS 下的文件。也可以不调用它，直接把文件放进 $OMEM_ARTIFACTS（放在 T<编号>/ 子目录里就归到那一项），宿主在 finish_task 和这一轮结束时收走。",
@@ -51,7 +51,7 @@ export function registerAttachArtifactTool() {
 }
 
 export function registerSubmitBriefTool() {
-  def({
+  moduleDef("coding")({
     name: "submit_brief",
     description: "编码前检查交结果：这次改动会碰到什么（要顾及的现有功能、调用方、接口）、这里以前出过什么问题（带依据）、可以直接用的已有实现（reuse：做什么、在哪、怎么用、还差什么，最多 20 项）、改完要回归什么（有自动化测试的写命令，没有的写人工步骤）、还没查清的。只调用一次；再调用会整份替换。",
     schema: briefSchema,
@@ -67,7 +67,7 @@ export function registerSubmitBriefTool() {
 }
 
 export function registerTaskDispatchTools() {
-  def({
+  moduleDef("coding")({
     name: "dispatch_tasks",
     description: "编码负责人把这一轮几组互不相干的修改项分给编码助手，它们在各自的工作区里同时做（每组一个助手）。分出去后接着做自己的项；这一轮结束时宿主把它们的提交合进工作分支，有冲突会让你解决。项少、或者都改同一处时不要分。",
     schema: z.object({
@@ -86,7 +86,7 @@ export function registerTaskDispatchTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "ask_reviewer",
     description: "编码 Agent 对一个来自评审问题的修改项有疑问（说的是哪条路径、要改到什么程度、和需求是不是冲突）时，问提出它的评审项并等回答（同步，通常一两分钟）。它记得当初为什么提，问答也记在这一项上。对需求本身的疑问用 report_task 交给本人。",
     schema: z.object({
@@ -103,7 +103,7 @@ export function registerTaskDispatchTools() {
 }
 
 export function registerReviewPlanTools() {
-  def({
+  moduleDef("coding")({
     name: "verify_tasks",
     description: "评审项验证自己提出的问题有没有改好（只在按修改项推进的交办的验证里可用）：每项 fixed / not_fixed / regressed / withdrawn，除了 fixed 都要写 note。",
     schema: z.object({
@@ -125,7 +125,7 @@ export function registerReviewPlanTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "plan_review",
     description: "评审负责人决定这次评审看什么：哪些评审项参加、各看什么，没选的写理由。",
     schema: z.object({

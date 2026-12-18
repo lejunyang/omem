@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { createCodeRound } from "../../supervise/supervisor-code.ts";
 import { requireReviewModel } from "../../../kernel/agent/backends/models.ts";
 import type { BranchSync } from "../branch/code-round-sync.ts";
@@ -5,7 +6,7 @@ import type { Execution } from "../../../kernel/agent/execution.ts";
 import type { App } from "../../../core/app.ts";
 import { git } from "../../../core/git.ts";
 import { findSpace } from "../../../core/spaces.ts";
-import { truncate } from "../../../core/util.ts";
+import { HttpError, truncate } from "../../../core/util.ts";
 import { setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
 import { linkRunToItem, workItem } from "../../../context/items/work/materials.ts";
@@ -161,6 +162,7 @@ export type BranchReviewRequest = {
 
 /** Queue a review of existing branches: a `code` run without the coding round (runCodeTask). */
 export function createBranchReview(app: App, req: BranchReviewRequest, parentId: string | null | undefined, userId: string) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   if (req.peerReviewer) requireReviewModel(req.peerReviewer.model, app.config.review.excludedModels);
   const ids = [...new Set(req.repos)];
   const scoped = workItem(app, req.itemId, ids);

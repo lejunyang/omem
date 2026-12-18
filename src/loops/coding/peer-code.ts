@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { requireReviewModel } from "../../kernel/agent/backends/models.ts";
 import { lessonsText } from "./code-lessons.ts";
 import { spawn } from "node:child_process";
@@ -154,6 +155,7 @@ export type WorkspaceAction = {
 
 /** Where an outside Agent's delegation takes hand-ins (report_tests): the current round and the folders it may hand in from. */
 export async function peerHandIn(app: App, runId: string, caller: string) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const work = peerWork(app, runId, caller);
   const art = await import("../../kernel/agent/run/artifacts.ts");
   const round = work.last.id;
@@ -163,6 +165,7 @@ export async function peerHandIn(app: App, runId: string, caller: string) {
 }
 
 export async function peerWorkspace(app: App, runId: string, caller: string, a: WorkspaceAction): Promise<string> {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const work = peerWork(app, runId, caller);
   const { root, worktrees } = work;
   const multi = worktrees.length > 1;

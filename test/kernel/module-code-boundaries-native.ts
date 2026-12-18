@@ -8,6 +8,7 @@ import { createThread } from "../../src/kernel/agent/session/threads.ts";
 import { saveAgentSpec } from "../../src/kernel/agent/prompt/specs.ts";
 import { startHandling } from "../../src/loops/mentions/mentions.ts";
 import { registerMentionChannel, type MentionChannel, type MentionMessage } from "../../src/loops/mentions/channel.ts";
+import { handlers } from "../../src/kernel/runs/handlers.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
 import { all } from "../../src/core/db.ts";
 import { testApp } from "../helpers.ts";
@@ -33,6 +34,14 @@ function checkRun(r: Run, handler: string, state: string) {
   for (const tool of coding) if (prepared.tools.has(tool)) errors.push(`${state} ${r.title} 漏拦 ${tool}`);
 }
 try {
+  for (const off of [false, true, false]) {
+    syncModules({ modules: { disabled: off ? ["coding"] : [] } });
+    for (const kind of ["code", "review", "req-split"]) assert.equal(handlers.has(kind), !off, kind);
+    for (const tool of ["delegate_code", "code_ci", "code_workspace"]) {
+      assert.equal(toolList().some(t => t.name === tool && t.module === "coding"), !off, tool);
+    }
+    assert(toolList().some(t => t.name === "req_tree"));
+  }
   for (const [state, disabled] of [["开启", []], ["关闭", ["uidesign"]], ["重开", []]] as const) {
     syncModules({ modules: { disabled: [...disabled] } });
     for (const handler of ["assistant", "design-reader"]) {

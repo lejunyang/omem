@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { abortBranchSync, activeBranchSync, checkSyncBranch, queueBranchSync, type BranchSync } from "../branch/code-round-sync.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
@@ -95,6 +96,7 @@ function abortStoppedSync(app: App, r: Run, pending?: CodeSyncConflict[]) {
 
 /** Only the assistant of the exact stopped round can act, and only within the normal round budget. */
 export async function settleCodeSync(app: App, args: { runId: string; callerId: string | null; userId: string; action: "sync_abort" | "sync_retry" | "sync_owner"; note: string; resume?: boolean }, checkSpace: (id: string) => unknown) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const { codeAssistantIn, maxCodeRounds, queueNextCodeRound, saveCodeChain } = await import("../tasks/code-chain.ts");
   const { isTaskWork, workState } = await import("../tasks/code-tasks.ts");
   const outcome = withinTx(app.db, () => {
@@ -184,6 +186,7 @@ registerAskHandler("code-sync", async (app, ask, ctx) => {
 
 /** Queue a round that moves the unapplied work onto the target branch's latest commit. */
 export async function queueMoveToTarget(app: App, runId: string, userId: string, mode: "merge" | "rebase" = "merge") {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const run = latestRound(app, runId);
   if (isBranchReview(run)) throw new HttpError(400, "分支评审没有要移动的改动");
   const tasks = await import("../tasks/code-tasks.ts");
@@ -194,10 +197,12 @@ export async function queueMoveToTarget(app: App, runId: string, userId: string,
 
 /** Queue a round that merges or rebases the work branch onto another branch (conflicts to the coding Agent). */
 export async function queueSyncRound(app: App, runId: string, sync: { onto: string; mode: "merge" | "rebase" }, userId: string) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   return requestCodeSync(app, runId, sync, userId);
 }
 
 export async function requestCodeSync(app: App, runId: string, sync: BranchSync, userId: string) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const run = latestRound(app, runId);
   if (isBranchReview(run)) throw new HttpError(400, "分支评审没有工作分支");
   const root = String(run.input.continueFrom ?? run.id);

@@ -17,7 +17,7 @@ import {
 import { runRole, type Actor } from "../../../kernel/agent/run/runner.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
 import { thirdFixText, workRootOf, workTitle } from "../tasks/code-tasks.ts";
-import { createRun, getRun, runUser, registerHandler, reviveReviewedRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
+import { createRun, getRun, runUser, type RunContext, reviveReviewedRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { replyOf } from "../../../kernel/agent/types.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
@@ -379,7 +379,7 @@ registerAskHandler("review-done", (app, ask, ctx) => onDoneAnswer(app, ask, ctx 
 registerAskHandler("review-escalation",(app, ask, ctx) => onEscalationAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }), guardReviewAnswer);
 
 // A confirmed plan reviews in a run of its own; the coding run it reviews keeps the results.
-registerHandler("review", async (ctx) => {
+export async function runCodeReview(ctx: RunContext) {
   const { codeRunId, note, splitOnly, revise, only, execution } = ctx.run.input as { codeRunId: string; note?: string; splitOnly?: boolean; revise?: boolean; only?: string[]; execution?: Execution };
   requireCodeUser(ctx.app, getRun(ctx.app, codeRunId), runUser(ctx.app, ctx.run.id));
   if (splitOnly) {
@@ -395,4 +395,4 @@ registerHandler("review", async (ctx) => {
     return revived(await taskReview(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }));
   }
   return revived(await reviewRound(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }, { note, only }));
-});
+}

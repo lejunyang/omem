@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { one, withinTx } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
@@ -48,6 +49,7 @@ type CodeRoundRequest = Omit<Parameters<typeof createRun>[1], "kind" | "userId">
 
 /** Count and enqueue under one write lock, including the first round and retries. */
 export function createCodeRound(app: App, request: CodeRoundRequest) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   return withinTx(app.db, () => {
     const { userId } = request;
     if (!userId) throw new HttpError(400, "编码交办需要指定用户");

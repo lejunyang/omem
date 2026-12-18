@@ -4,7 +4,7 @@ import { type BranchSync, checkSyncBranch, syncBranchTool } from "../branch/code
 import { HttpError, truncate } from "../../../core/util.ts";
 import { codeSpace, space } from "../../../kernel/tools/scope.ts";
 import { findSpace } from "../../../core/spaces.ts";
-import { def } from "../../../kernel/tools/registry.ts";
+import { def, moduleDef } from "../../../kernel/tools/registry.ts";
 import { runUser, getRun } from "../../../kernel/agent/run/runs.ts";
 import { executionSchema, type Execution, validateExecution } from "../../../kernel/agent/execution.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
@@ -36,7 +36,7 @@ export function checkedBranchSync(ctx: ToolContext, repos: string[], request: Br
 }
 
 export function registerSyncBranchTool() {
-  def({
+  moduleDef("coding")({
     name: "sync_branch",
     description: "主编码 Agent 请宿主拉取、合并或变基此次交办的工作分支，不推送。本人有待同步请求时用 request_id。冲突改完用 continue: true；删文件或二进制冲突需宿主暂存时在 resolved 里列出。解决不了用 abort: true 恢复同步前，不要做依赖这次同步的修改。",
     write: true,
@@ -93,7 +93,7 @@ export async function validateReviewChecks(ctx: ToolContext, checks?: string[]) 
 }
 
 export function registerShareReviewTool() {
-  def({
+  moduleDef("coding")({
     name: "share_review",
     description: "只在用户明确要求分享评审时用。生成只读链接，拿到链接的人无需登录就能看结论、评审总结、每个问题和处理决定，也能看权限范围内随附的代码和材料片段。链接不含评审过程，发起分享的人可在设置 → 分享里撤销。",
     write: true,

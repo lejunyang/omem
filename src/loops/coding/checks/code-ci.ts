@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
@@ -130,6 +131,7 @@ export type Pushed = { space: string; branch: string; head: string; remote?: str
  * a failure is told, not fixed. Nothing is watched when no provider takes the remote.
  */
 export async function watchPush(app: App, input: { userId: string; runId?: string | null; pushed: Pushed[]; manual?: boolean }): Promise<CiWatch[]> {
+  if (!moduleEnabled("coding")) return [];
   const cfg = app.config.agents.codeCi;
   if (!cfg.enabled) return [];
   const rootId = input.manual ? null : rootOf(app, input.runId);
@@ -169,6 +171,7 @@ const notConnected = (e: unknown) => (e as { code?: string })?.code === "CI_NOT_
 
 /** One look at a watch's commit: its state moves on, and what changed is written back. */
 export async function checkWatch(app: App, id: string): Promise<CiWatch> {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   let w = getWatch(app, id);
   if (w.state !== "watching") return w;
   const cfg = app.config.agents.codeCi;
@@ -299,6 +302,7 @@ const isApplied = (app: App, rootId: string) =>
  * the code_ci tool): either way the round limit does not apply to a request.
  */
 export async function fixWatch(app: App, id: string, opts: { by: string }): Promise<{ mode: "task" | "delegation"; runId: string | null; text: string }> {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const w = getWatch(app, id);
   if (w.state !== "failed" || !w.failure && !w.checks.some((c) => c.state === "failure")) throw new HttpError(409, `这条 CI 现在是「${STATE_TEXT[w.state]}」，没有要修的失败`);
   if (!w.rootRunId) throw new HttpError(409, "这次推送不是交办推的，没有可以接着修的交办");
@@ -359,6 +363,7 @@ export async function fixWatch(app: App, id: string, opts: { by: string }): Prom
 /** What is watched now, for the tick: due ones first, a few at a time. */
 let ticking = false;
 export async function tickCiWatches(app: App) {
+  if (!moduleEnabled("coding")) return;
   if (ticking) return 0;
   ticking = true;
   try {
@@ -374,6 +379,7 @@ export async function tickCiWatches(app: App) {
 }
 
 export function startCiWatch(app: App) {
+  if (!moduleEnabled("coding")) return;
   const tick = () => void tickCiWatches(app).catch((e) => console.warn(`[omem] 盯 CI 失败：${(e as Error).message}`));
   setTimeout(tick, 10_000).unref();
   setInterval(tick, 30_000).unref();
@@ -395,6 +401,7 @@ export function autoConfirms(app: App, rootId: string): boolean {
 }
 
 export async function afterWorkCompleted(app: App, rootId: string, waitMs = 600_000) {
+  if (!moduleEnabled("coding")) return null;
   const cfg = app.config.agents.codeCi;
   if (!cfg.enabled || cfg.redeliver !== "auto") return null;
   const root = getRun(app, rootId);
@@ -460,6 +467,7 @@ export function describeWatch(w: CiWatch) {
  * the pushed branches start being watched. stop: stop watching. fix: hand the latest failure back once more.
  */
 export async function ciAction(app: App, userId: string, target: CiTarget, action: "recheck" | "stop" | "fix", spaces: string[] | null, watchId?: string): Promise<{ watches: CiWatch[]; text: string }> {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const seen = ciWatchesFor(app, userId, target, spaces);
   if ("runId" in target && userId !== OWNER && !canAccessRun(app, userId, target.runId, "runs.operate")) throw new HttpError(403, "只能操作自己的交办");
   const picked = watchId ? seen.filter((w) => w.id === watchId) : seen;
