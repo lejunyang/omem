@@ -53,6 +53,8 @@ export type ModuleManifest = {
   runInputKeys?: string[];
   /** Exact persisted provenance for queued work written before the input marker existed. Checked only when off. */
   ownsLegacyRun?: (app: App, row: { kind: string; lane?: string | null }, input: Record<string, unknown>) => boolean;
+  /** Veto a saved outbound reply owned by this module, even after restart. Non-owned replies must pass. */
+  recoveredReplyAllowed?: (app: App, from: { userId: string; createdAt: number; threadSettings: Readonly<Record<string, unknown>> }) => boolean;
   roles?: { name: string; file: URL; group: string; upkeep?: boolean }[];
   runKinds?: Record<string, RunHandler>;
   schedules?: { id: string; kind: string; cron: string; enabled: boolean; label: string; run(app: App, s: Schedule): unknown }[];
