@@ -6,7 +6,7 @@ import { chatMessagesOf, notify } from "../../kernel/asks/notify.ts";
 import { now, truncate } from "../../core/util.ts";
 import { createRun, getRun, queuedInLane, registerRequeueHook, ResumeRunAt, setRunOutput, updateQueuedRun, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
-import { mentionCutoff, mentionsEnabled, syncMentionStartup } from "./state.ts";
+import { mentionCutoff, mentionsEnabled } from "./state.ts";
 import { quietReason } from "../chat/quiet.ts";
 import { larkBy } from "../../kernel/runs/run-trigger.ts";
 import { ruleClaim, rulesJudging } from "../rules/store.ts";
@@ -204,7 +204,6 @@ function wakeWaitingMentions(app: App, kind: MentionWait["kind"], matches: (wait
 }
 
 registerRequeueHook((app) => {
-  syncMentionStartup(app);
   if (!moduleEnabled("mentions")) return;
   const wake = (kind: "ingest" | "rules", key?: string) => {
     if (!app.db.isOpen) return;

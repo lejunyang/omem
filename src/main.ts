@@ -89,6 +89,8 @@ export type BootOptions = { port?: number; host?: string; quiet?: boolean; backg
 
 export async function boot(home?: string, opts: BootOptions = {}) {
   const app = App.open(home);
+  // Settle the disabled interval and old drafts before any listener can process a message or release a notification.
+  (await import("./loops/mentions/state.ts")).syncMentionStartup(app);
   installIncidentHandlers(app);
   useProcessZone(app.config.timezone);
   ensurePersonalSpace(app);
