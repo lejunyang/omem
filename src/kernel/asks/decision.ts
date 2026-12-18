@@ -120,7 +120,8 @@ export async function decideRegisteredArk(app: App, pilot: DecisionPilot, ref: P
   const { key, model, material, question, provider } = ready.packet;
   const answers = await systemOne(ready.url, { authorization: `Bearer ${key}`, "ark-beta-systemone-api": "true" },
     model, material, [["q", question]], combined, { single: true, ark: true,
-      rate: { app, model, provider, deadline: Math.min(ready.deadline, Date.now() + 30_000), arm: ready.arm } });
+      rate: { app, model, provider, deadline: Math.min(ready.deadline, Date.now() + 30_000),
+        pilot: { arm: ready.arm, registeredAccount: ready.registeredAccount } } });
   return { ...answers.q, by: modelLabel(model) };
 }
 
@@ -239,7 +240,7 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   return { answers: await systemOne(url, { authorization: `Bearer ${key}` }, model, material, questions, signal, { single, media, rate }), by };
 }
 
-type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number; meter?: DecisionCandidate; arm?: (signal: AbortSignal) => void };
+type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number; meter?: DecisionCandidate; pilot?: Pick<ReturnType<DecisionPilot["prepare"]>, "registeredAccount" | "arm"> };
 async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate?: RateContext, ark = false) {
   const encoded = JSON.stringify(body);
   let wire: DecisionWire | undefined;
@@ -251,14 +252,14 @@ async function post(url: string, headers: Record<string, string>, body: Record<s
     try {
       const init: RequestInit = { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) };
       const sent: DecisionSent = () => wire = rate?.meter?.sent(retry, signal);
-      if (rate?.arm) {
+      if (rate?.pilot) {
         signal.throwIfAborted();
         if (Date.now() >= rate.deadline) throw new DecisionPilotDenied();
-        rate.arm(signal); // Durable reserve + arm commit synchronously before touching the transport.
+        rate.pilot.arm(signal); // Durable reserve + arm commit synchronously before touching the transport.
         if (Date.now() >= rate.deadline) throw new DecisionPilotDenied();
         signal.throwIfAborted();
       }
-      const transport = syntheticTransport ?? (rate?.arm ? singleHopDecisionTransport : nativeDecisionTransport);
+      const transport = syntheticTransport ?? (rate?.pilot ? singleHopDecisionTransport : nativeDecisionTransport);
       const response = await transport(url, init, sent);
       // A fake transport can omit headers; real Undici already reports them per request (including redirects).
       currentWire()?.headers(response.status);
@@ -266,7 +267,7 @@ async function post(url: string, headers: Record<string, string>, body: Record<s
     } catch (e) { currentWire()?.failed(); throw e; }
   };
   const { response: r, errorText, settle, minuteRetriesExhausted } = rate
-    ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline, ...(rate.arm ? { singleAttempt: true } : {}) }, send)
+    ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline, ...(rate.pilot ? { singleAttempt: true, registeredAccount: rate.pilot.registeredAccount } : {}) }, send)
     : { response: await send() };
   let text: string;
   try { text = errorText ?? await r.text(); }

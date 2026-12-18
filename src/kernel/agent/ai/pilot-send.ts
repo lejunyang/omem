@@ -1,6 +1,7 @@
+import { statSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import type { Config } from "../../../core/config.ts";
-import { dbBackend, one, run, sqliteFilePath, type Db } from "../../../core/db.ts";
+import { dbBackend, one, run, type Db } from "../../../core/db.ts";
 import type { DecisionQuestion } from "../../asks/decision.ts";
 import { type AdmissionAuthority, type BudgetWindow, type ModelAdmissionRequest, type ModelRouteGrant, type ModelTaskPolicy } from "./budget-contract.ts";
 import { requiredBudgetKeys, reserveModelAttempt, updateBudgetReceipt, type BudgetBalance } from "./budget-receipts.ts";
@@ -35,9 +36,32 @@ const evidenceKeys = [
   "connectionRef", "connectionVersion", "routeRef", "routeVersion", "issuer", "quotaKind", "quotaAccountRef", "accountProofRef",
   "payerRef", "beneficiaryRef", "senderRef", "resourceRef", "scopeGrantRef", "fundingProofRef",
 ] as const satisfies readonly (keyof PilotHostPacket["evidence"])[];
+const quotaAccount = (row: PilotRegistration) => JSON.stringify([row.issuer, row.quotaKind, row.quotaAccountRef]);
 const healthyTime = (n: number) => Number.isSafeInteger(n) && n >= 0;
 export class DecisionPilotDenied extends Error {
   constructor() { super("决策试点未获当前发送许可"); this.name = "DecisionPilotDenied"; }
+}
+
+function databaseIdentity(db: Db) {
+  if (!db.isOpen) return null;
+  if (dbBackend(db) === "postgres") {
+    // Compare the server-observed name, not connection strings that can alias the same database.
+    // Two legitimate databases with the same name on separate clusters are conservatively denied.
+    const name = one<{ name: string }>(db, "select pg_catalog.current_database() as name")?.name;
+    return name ? ["postgres", name] : null;
+  }
+  const path = db.location?.("main");
+  if (!path) return null; // anonymous or memory stores are not durable, independently provable targets
+  const stat = statSync(path, { bigint: true });
+  return stat.isFile() && stat.ino !== 0n ? ["sqlite", `${stat.dev}:${stat.ino}`] : null;
+}
+
+function separateLedger(ledger: Db, application: Db) {
+  if (ledger === application) return false;
+  try {
+    const a = databaseIdentity(ledger), b = databaseIdentity(application);
+    return !!a && !!b && (a[0] !== b[0] || a[1] !== b[1]);
+  } catch { return false; }
 }
 
 function checked(row: PilotRegistration, packet: PilotHostPacket | null, now: number) {
@@ -56,7 +80,7 @@ function authority(row: PilotRegistration, packet: PilotHostPacket): AdmissionAu
       origin: "schedule", deadline: row.deadline },
     scope: { status: "allowed", stamp: row.scopeGrantRef },
     model: { status: "allowed", grantStamp: JSON.stringify(evidenceKeys.map(field => row[field])), policyVersion: packet.policyVersion,
-      senderId: row.senderRef, payerId: row.payerRef, accountBucket: JSON.stringify([row.issuer, row.quotaKind, row.quotaAccountRef]),
+      senderId: row.senderRef, payerId: row.payerRef, accountBucket: quotaAccount(row),
       windows: packet.windows, stages: ["decision-request"] },
   };
 }
@@ -125,17 +149,16 @@ class PilotController {
   }
   /** Creates no receipt and holds no budget while the old minute queue waits. */
   prepare(app: Pick<App, "db">, ref: PilotReadInput) {
-    const ledgerPath = sqliteFilePath(this.#db);
-    if (this.#db === app.db || ledgerPath !== null && ledgerPath === sqliteFilePath(app.db) || this.#stop.signal.aborted) throw new DecisionPilotDenied();
+    if (this.#stop.signal.aborted || !separateLedger(this.#db, app.db)) throw new DecisionPilotDenied();
     const row = this.#registry.read(ref), at = this.#clock(), found = row && checked(row, this.#host(ref), at);
     if (!row || !found || !validWindows(found.packet.windows, at)) throw new DecisionPilotDenied();
     const packet = structuredClone(found.packet), url = found.url;
     // Capture a copy because callers cannot widen the packet while it waits.
     const refCopy = { instanceId: row.instanceId, rootId: row.rootId, invocationId: row.invocationId };
     return {
-      url, packet, signal: this.#stop.signal, deadline: Math.min(row.deadline, packet.validUntil),
+      url, packet, registeredAccount: JSON.stringify([row.instanceId, quotaAccount(row)]), signal: this.#stop.signal, deadline: Math.min(row.deadline, packet.validUntil),
       arm: (signal: AbortSignal) => {
-        if (signal.aborted || this.#stop.signal.aborted) throw new DecisionPilotDenied();
+        if (signal.aborted || this.#stop.signal.aborted || !separateLedger(this.#db, app.db)) throw new DecisionPilotDenied();
         const mayStartUntil = this.#claim(refCopy, packet, url, signal);
         // Commit can also be delayed. Withhold a now-expired send, but never undo the durable arm.
         if (typeof mayStartUntil !== "number" || this.#clock() >= mayStartUntil || signal.aborted || this.#stop.signal.aborted) throw new DecisionPilotDenied();
