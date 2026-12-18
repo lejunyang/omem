@@ -65,6 +65,17 @@ const DIGEST_CHARS = 150_000;
 const DIGEST_MAX = 40;
 const MAX_FAILURES = 3;
 const MAX_BATCH_INPUT = 300;
+/** Fixed, parameterized windows use ordinary IN in both stores; no extra JSON table functions. */
+const ID_WINDOW = 64;
+function idWindows(ids: readonly string[]) {
+  const result: (string | null)[][] = [];
+  for (let i = 0; i < ids.length; i += ID_WINDOW) {
+    const chunk: (string | null)[] = ids.slice(i, i + ID_WINDOW);
+    while (chunk.length < ID_WINDOW) chunk.push(null);
+    result.push(chunk);
+  }
+  return result;
+}
 type SourceVersion = [id: string, hash: string, updatedAt: string];
 type SourceStamp = { hash: string; updated_at: string };
 const matchesVersion = (a: SourceStamp | undefined, b: SourceStamp | undefined) => !!a && !!b && a.hash === b.hash && a.updated_at === b.updated_at;
@@ -214,14 +225,24 @@ function currentBatches(app: App, job: DigestJob) {
  * The next sources of a job, leaving out those other batches took: focus first, then the most recently updated.
  * A normal level is null, so the focus test is a case rather than a bare comparison (null sorts differently per database).
  */
-function nextBatch(app: App, job: DigestJob, taken: Set<string>) {
+function pendingRows<T>(app: App, job: DigestJob, limit: number, scopedIds?: readonly string[]) {
+  if (scopedIds && !scopedIds.length) return [];
   const q = pendingSql(app, job);
-  const rows = all<{ id: string; size: number } & SourceStamp>(
-    app.db,
-    `select s.id, s.hash, s.updated_at, length(s.text) size ${q.from} and (d.source_id is null or d.hash != s.hash) order by case when ${levelSql()} = 'focus' then 0 else 1 end, s.updated_at desc, s.id limit ?`,
-    ...q.params,
-    400 + taken.size,
-  ).filter((r) => !taken.has(r.id));
+  const cols = scopedIds
+    ? "s.id,s.hash,s.kind,s.title,s.uri,s.meta,s.attention,s.attention_by,s.attention_run,s.node_level,s.node_level_by,s.updated_at,s.text"
+    : "s.id,s.hash,s.updated_at,length(s.text) size";
+  const windows = scopedIds ? idWindows(scopedIds) : [[]];
+  const scope = scopedIds ? "s.id in (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" : "1=1";
+  return windows.flatMap(ids => all<T>(app.db,
+    `select ${cols} ${q.from} and (d.source_id is null or d.hash!=s.hash)
+       and ${scope}
+       order by case when ${levelSql()} = 'focus' then 0 else 1 end, s.updated_at desc, s.id limit ?`,
+    ...q.params, ...ids, limit));
+}
+
+function nextBatch(app: App, job: DigestJob, taken: Set<string>) {
+  const rows = pendingRows<{ id: string; size: number } & SourceStamp>(app, job, 400 + taken.size)
+    .filter(row => !taken.has(row.id));
   if (job.mode === "triage") return rows.slice(0, job.body.batch ?? TRIAGE_BATCH).map((r): SourceVersion => [r.id, r.hash, r.updated_at]);
   const max = job.body.batch ?? DIGEST_MAX;
   const budget = job.body.chars ?? DIGEST_CHARS;
@@ -448,9 +469,10 @@ function requireBatchUser(ctx: RunContext, job: DigestJob, live = true) {
 /** An id saved in a queued batch is not permission to send its body to a model. */
 function batchSources(app: App, userId: string, spaceId: string, ids: string[]) {
   const allowed = isOwner(app, userId) ? null : readableSourceIds(app, userId, ids, spaceId);
-  const rows = all<BatchSource>(app.db,
-    "select id,hash,updated_at,attention_by,attention_run from sources where space_id=? and deleted_at is null and id in (select value from json_each(?))",
-    spaceId, JSON.stringify(allowed ? [...allowed] : ids));
+  const rows = idWindows(allowed ? [...allowed] : ids).flatMap(window => all<BatchSource>(app.db,
+    `select id,hash,updated_at,attention_by,attention_run from sources where space_id=? and deleted_at is null
+       and id in (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    spaceId, ...window));
   return new Map(rows.map(row => [row.id, row]));
 }
 
@@ -461,9 +483,9 @@ function receiptIds(app: App, mode: DigestJob["mode"], spaceId: string, runId: s
     return new Set(candidates.filter(r => r.attention_run === runId && r.attention_by === "agent").map(r => r.id));
   if (!candidates.length) return new Set<string>();
 
-  const ids = new Set(all<{ source_id: string }>(app.db,
-    `select source_id from source_notes where source_id in (select value from json_each(?))
-      and run_id=? and status in ('pending','confirmed')`, JSON.stringify(candidates.map(row => row.id)), runId).map(r => r.source_id));
+  const ids = new Set(idWindows(candidates.map(row => row.id)).flatMap(window => all<{ source_id: string }>(app.db,
+    `select source_id from source_notes where run_id=? and status in ('pending','confirmed')
+       and source_id in (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, runId, ...window)).map(r => r.source_id));
   for (const { source_refs } of all<{ source_refs: string }>(app.db,
     "select source_refs from memories where space_id=? and run_id=? and status='active'", spaceId, runId)) {
     const refs = json<unknown>(source_refs, []);
@@ -479,11 +501,7 @@ function receiptIds(app: App, mode: DigestJob["mode"], spaceId: string, runId: s
 }
 
 function currentPinnedSources(app: App, job: DigestJob, requested: Map<string, SourceStamp>) {
-  const q = pendingSql(app, job);
-  const eligible = all<BatchMaterial>(app.db,
-    `select s.id,s.hash,s.kind,s.title,s.uri,s.meta,s.attention,s.attention_by,s.attention_run,s.node_level,s.node_level_by,s.updated_at,s.text
-       ${q.from} and (d.source_id is null or d.hash!=s.hash) and s.id in (select value from json_each(?))`,
-    ...q.params, JSON.stringify([...requested.keys()]));
+  const eligible = pendingRows<BatchMaterial>(app, job, ID_WINDOW, [...requested.keys()]);
   const rows = new Map(eligible.filter(row => matchesVersion(requested.get(row.id), row)).map(row => [row.id, row]));
   // Both the header and body are built from this one checked snapshot, not a later unscoped read.
   return [...requested.keys()].flatMap(id => { const row = rows.get(id); return row ? [row] : []; });

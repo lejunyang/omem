@@ -184,3 +184,18 @@ it("已有登录等待沿用同一批，不把等待记成失败也不再排另�
   expect(getDigestJob(app, job.id)).toMatchObject({ status: "active", body: { failures: 0 } });
   expect(all(app.db, "select id from runs where kind='digest'")).toEqual([{ id: batch.id }]);
 });
+
+it("跨绑定窗口的两头都可以回执，未处理的多份资料不能被带成完成", async () => {
+  const { app, doc, ack, done, handle } = fixture();
+  for (let i = 0; i < 66; i++) doc(`跨窗资料 ${i}`);
+  const job = createDigestJob(app, owner, { space, mode: "digest", batch: 70 }), batch = getRun(app, job.runId!);
+  const selected = batch.input.sourceIds as string[], targets = [selected[0], selected.at(-1)!];
+  expect(selected).toHaveLength(66);
+  vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
+    for (const source of targets) ack(source, input.runId!);
+    return normal;
+  });
+  expect(await handle(batch)).toMatchObject({ digestBatch: { selected: 66, admitted: 66, dispatched: 66, verified: 2, unverified: 64 } });
+  expect(done(job.id)).toEqual(targets.toSorted());
+  expect(getRun(app, getDigestJob(app, job.id).runId!).input.sourceIds).toHaveLength(64);
+});
