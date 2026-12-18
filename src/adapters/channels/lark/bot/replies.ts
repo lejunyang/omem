@@ -70,7 +70,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       if (!to) throw e;
       const line = homeOf(app, runId);
       const lead = `（${line ? `「${truncateTitle(line.title)}」的后续` : "后续消息"}：原来的${keyTopic || thread.settings.lastTopicId ? "话题" : "群"}发不进去了，改发在这里）\n\n`;
-      const markdown = await resolveCitations(app, text, { runId, chatId: "chatId" in to ? to.chatId : undefined });
+      const markdown = await resolveCitations(app, text, { ...citationScope(meta, runId), chatId: "chatId" in to ? to.chatId : undefined });
       const posted = await sendLark({ ...to, bot: "main", purpose: "answer", runId, conversationId: thread.id }, { markdown: lead + markdown });
       run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?, '$.fallback', 'owner-chat') where id = ?", posted.messageId, omemId);
     }
@@ -99,7 +99,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       if (folded) return sent(folded);
     }
     // Internal citations and paths on this machine mean nothing in Feishu.
-    const cite = { runId, chatId };
+    const cite = { ...citationScope(meta, runId), chatId };
     const markdown = await resolveCitations(app, raw, cite);
     if (meta.interim === true) {
       // Everything the turn said on the way sits on one card, appended in place: only the first
@@ -118,7 +118,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       if (runId) setTurnCard(app, runId, posted.messageId);
       return sent(posted.messageId);
     }
-    const note = answerNote(app, cite.runId);
+    const note = answerNote(app, runId);
     // Retry the saved result on its original progress card. This never starts a new AI turn.
     if (typeof meta.progressMessageId === "string" && runId) {
       const head = markdown.slice(0, 18000);
@@ -193,6 +193,11 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
   }
 
   return { nameOf, reply, lookups };
+}
+
+/** A failed view falls back to text with the same access, without finishing the turn a second time. */
+function citationScope(meta: Record<string, unknown>, runId: string | null) {
+  return typeof meta.viewRunId === "string" ? { runId: meta.viewRunId, directOnly: true, keepLabel: true } : { runId };
 }
 
 /** Convert the link appended by the ask or view's text fallback. */

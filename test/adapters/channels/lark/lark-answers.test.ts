@@ -156,6 +156,15 @@ describe("answers in groups and where thinking bubbles go", async () => {
     await send(attachment({ id: "om_pic_elsewhere", chat: "oc_quiet", sender: "ou_owner" }));
     expect(answerTo("om_pic_other")).toBeUndefined();
     expect(answerTo("om_pic_elsewhere")).toBeUndefined();
+    // A second attachment is still part of the request, even if someone else posted in between.
+    await send(attachment({ id: "om_more", chat: "oc_pics", sender: "ou_owner", file: true }));
+    expect(said("om_more")).toContain("订单.csv");
+    const other = event({ id: "om_switch", chat: "oc_pics", sender: "ou_owner", text: "@_user_2 你在用哪个版本", atBot: false });
+    other.message.mentions.push({ key: "@_user_2", name: "小李", id: { open_id: "ou_li" } });
+    await send(other);
+    await send(attachment({ id: "om_unrelated", chat: "oc_pics", sender: "ou_owner" }));
+    expect(said("om_unrelated")).toBe("");
+    expect(answerTo("om_unrelated")).toBeUndefined();
     await send(attachment({ id: "om_dm_csv", chat: "oc_dm", type: "p2p", sender: "ou_owner", file: true }));
     expect(answerTo("om_dm_csv")?.content).toContain("订单.csv");
     expect(said("om_dm_csv")).toContain("file_key=file_v3_csv");

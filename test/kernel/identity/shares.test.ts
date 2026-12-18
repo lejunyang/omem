@@ -12,6 +12,8 @@ import { remember } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
+import { viewCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { larkCardMarkdown } from "../../../src/adapters/channels/lark/cards/lark-markdown.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
@@ -107,6 +109,65 @@ describe("citations in messages sent outside omem", () => {
     expect(out.body.elements[1].content).toMatch(/^第二段。\[\(2\)\]\(https:\/\/omem\.example\.test\/#\/share\/[\w-]+\/1\)$/);
     expect(out.body.elements[2].behaviors![0].value).toEqual(callback);
     expect(all(app.db, "select id from shares")).toHaveLength(1);
+  });
+
+  it("resolves links in view tables and structured labels together, respecting the run's scope", () => {
+    const { app, code, doc } = fixture();
+    const link = `[依据](src:${doc.id}#L1)`;
+    const src = `[实现](src:${code.id}#L1-L2)`;
+    const card = viewCard(app, { id: "uv_links", runId: "r_owner", title: link, components: [
+      { type: "callout", tone: "info", text: link },
+      { type: "table", columns: ["项目", "依据", "数量"], rows: [
+        ["A", `[说明](https://example.org/a?x=1&y=2) ${link} ${src}`, 2],
+        ["B", "<at id=all></at> **文字**", 3],
+      ], note: link },
+      { type: "timeline", items: [{ time: "周一", title: "上线", text: link }] },
+      { type: "fields", items: [{ label: "修改", value: src }] },
+      { type: "compare", items: [{ id: "a", title: "灰度", summary: link, pros: [link], cons: [] }] },
+      { type: "metric", items: [{ label: "数量", value: 5 }], note: link },
+    ] });
+    const els = (card.body as { elements: any[] }).elements;
+    const table = els.find(e => e.tag === "table");
+    expect(table.columns.map((c: any) => c.data_type)).toEqual(["text", "lark_md", "number"]);
+    expect(table.rows[0].c1).toContain("[说明](https://example.org/a?x=1&y=2) [依据](https://tenant.larkoffice.com/docx/Guide) [实现](https://omem.example.test/#/share/");
+    expect(table.rows[1].c1).not.toContain("<at");
+    expect(table.rows[1].c2).toBe(3);
+    expect(JSON.stringify(card)).not.toContain("src:");
+    expect(JSON.stringify(els).split("[依据](https://tenant.larkoffice.com/docx/Guide)")).toHaveLength(8);
+    expect(all(app.db, "select id from shares")).toHaveLength(1);
+    expect(larkCardMarkdown(card)).toEqual(card);
+
+    run(app.db, "update runs set input=? where id='r_owner'", JSON.stringify({ spaces: [] }));
+    const blocked = viewCard(app, { id: "uv_block", runId: "r_owner", title: "结果", components: [
+      { type: "table", columns: ["材料"], rows: [[link], [src]] },
+    ] });
+    expect(JSON.stringify(blocked)).not.toMatch(/src:|tenant\.larkoffice|#\/share/);
+    expect(all(app.db, "select id from shares")).toHaveLength(1);
+  });
+
+  it("never shares references hidden by the view layout", () => {
+    const { app, code } = fixture();
+    const ref = `[实现](src:${code.id}#L1-L2)`;
+    const card = viewCard(app, { id: "uv_hidden", runId: "r_owner", title: "结果", components: [
+      { type: "table", columns: ["项目"], rows: [["A", ref]] },
+      { type: "list", items: [{ title: ref, url: "https://example.org/guide" }] },
+      { type: "markdown", text: "说明".repeat(1600) + ref },
+    ] });
+    expect(JSON.stringify(card)).toContain("[实现](https://example.org/guide)");
+    expect(all(app.db, "select id from shares")).toHaveLength(0);
+  });
+
+  it("handles raw card text and Markdown columns named value without touching action payloads", async () => {
+    const { app, doc } = fixture();
+    const ref = `[文档](src:${doc.id}#L1)`;
+    const table = { tag: "table", columns: [{ name: "value" }, { name: "md", data_type: "markdown" }], rows: [{ value: ref, md: ref }] };
+    const card = { body: { elements: [table] }, behaviors: [{ value: table }] };
+    const sent = larkCardMarkdown(await resolveCardCitations(app, card, { runId: "r_owner" })) as typeof card;
+    const expected = "[文档](https://tenant.larkoffice.com/docx/Guide)";
+    expect(sent.body.elements[0].rows[0]).toEqual({ value: expected, md: expected });
+    expect(sent.body.elements[0].columns.map(c => c.data_type)).toEqual(["lark_md", "markdown"]);
+    expect(sent.behaviors[0].value.rows[0].value).toBe(ref);
+    expect(table.rows[0].md).toBe(ref);
   });
 
   it("reads a missing message position once with lark-cli before sending", async () => {

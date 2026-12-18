@@ -1,3 +1,5 @@
+import { linkTable, plainLabel } from "./card-links.ts";
+
 /**
  * Markdown as Feishu renders it. Card Markdown (and the `md` of a post) follows CommonMark's rule for
  * `**`: a closing `**` right after punctuation only closes when whitespace or punctuation follows it, and
@@ -96,8 +98,16 @@ export function larkCardMarkdown<T>(card: T): T {
     if (Array.isArray(value)) return value.map(walk);
     if (!value || typeof value !== "object") return value;
     const node = value as Record<string, unknown>;
+    if (node.tag === "table") return linkTable(node);
+    if (node.tag === "plain_text" && typeof node.content === "string") return { ...node, content: plainLabel(node.content) };
     const text = node.tag === "markdown" || node.tag === "lark_md";
-    return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, text && k === "content" && typeof v === "string" ? larkMarkdown(v) : k === "value" ? v : walk(v)]));
+    return Object.fromEntries(Object.entries(node).map(([k, v]) => {
+      if (k === "value" || k === "behaviors") return [k, v];
+      if (text && k === "content" && typeof v === "string") return [k, larkMarkdown(v)];
+      if (k === "summary" && v && typeof v === "object" && "content" in v && typeof v.content === "string")
+        return [k, { ...v, content: plainLabel(v.content) }];
+      return [k, walk(v)];
+    }));
   };
   return walk(card) as T;
 }

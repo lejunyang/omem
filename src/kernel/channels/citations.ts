@@ -36,6 +36,10 @@ export type CiteOptions = {
    * that tells the owner something (an item notice), a row of (1) (2) says nothing about what is cited.
    */
   named?: boolean;
+  /** Re-renderable cards still check access but must not publish a new snapshot on each render. */
+  directOnly?: boolean;
+  /** A named link can be the entire content of a cell. Keep its label even without a destination. */
+  keepLabel?: boolean | ReadonlySet<number>;
 };
 
 const CITE =
@@ -258,7 +262,7 @@ export function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions =
   const allowed = citationFilter(app, opts.runId);
   const pieces = mds.map((md) => splitCode(md ?? ""));
   // Pass 1: find citations, decide trailing or inline, and where each goes.
-  const perPiece: Entry[][][] = pieces.map((segs) =>
+  const perPiece: Entry[][][] = pieces.map((segs, pi) =>
     segs.map((seg, si) => {
       if (seg.code) return [];
       const out: Entry[] = [];
@@ -269,7 +273,9 @@ export function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions =
         const label = m[1] !== undefined ? m[1].trim() || null : m[3] !== undefined ? (m[4] ?? m[3].split(/[:/]/).pop() ?? m[3]).trim() : null;
         const ref = normalize(raw!);
         const t = allowed(ref) ? target(app, ref, opts.chatId) : { url: null, shareable: false };
-        out.push({ seg: si, start, end, ref, label, trailing: isTrailing(seg.text, start, end, label, out.at(-1) ?? null), url: t.url, shareable: t.shareable });
+        const keep = opts.keepLabel === true || (opts.keepLabel && opts.keepLabel.has(pi));
+        const trailing = !(keep && label) && isTrailing(seg.text, start, end, label, out.at(-1) ?? null);
+        out.push({ seg: si, start, end, ref, label, trailing, url: t.url, shareable: t.shareable });
       }
       return out;
     }),
@@ -280,7 +286,7 @@ export function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions =
   for (const e of flat) if (e.shareable && !wanted.some((w) => w.ref === e.ref)) wanted.push({ ref: e.ref, label: e.label ?? "" });
   // Only what a run sends gets a share (an answer, an agent's message); notifications and cards
   // without a run keep to direct links.
-  const share = wanted.length && opts.runId ? prepareShare(app, { refs: wanted, runId: opts.runId, origin: originOf(app, opts.chatId) }) : null;
+  const share = wanted.length && opts.runId && !opts.directOnly ? prepareShare(app, { refs: wanted, runId: opts.runId, origin: originOf(app, opts.chatId) }) : null;
   for (const e of flat) if (e.shareable && share) e.url = share.link(e.ref);
   // Numbers for the trailing ones that open something, in reading order; the same target keeps its number.
   const marks = new Map<string, number>();
@@ -322,30 +328,41 @@ export async function resolveCitations(app: App, md: string, opts: CiteOptions =
   return resolveCitationsNow(app, [md], opts)[0];
 }
 
-/** A card's Markdown blocks, numbered together; callback values and other protocol data stay intact. */
+/** Plain titles, chart labels and notification summaries cannot display a clickable citation. */
+export function citationLabel(text: string) {
+  return text.replace(CITE, (_, label, _ref, wiki, alias) => label ?? alias ?? wiki?.split(/[:/]/).pop() ?? "");
+}
+
+/** A card's Markdown and table cells, numbered together. Never descend into callback values. */
 export async function resolveCardCitations(app: App, card: Record<string, unknown>, opts: CiteOptions = {}): Promise<Record<string, unknown>> {
   const texts: string[] = [];
-  const isText = (node: Record<string, unknown>, key: string, child: unknown) => key === "content" && typeof child === "string" && (node.tag === "markdown" || node.tag === "lark_md");
-  const collect = (value: unknown): void => {
-    if (Array.isArray(value)) return value.forEach(collect);
-    if (!value || typeof value !== "object") return;
-    const node = value as Record<string, unknown>;
-    for (const [key, child] of Object.entries(node)) {
-      if (isText(node, key, child)) texts.push(child as string);
-      else if (key !== "value") collect(child);
-    }
-  };
-  collect(card);
-  await prefetchLarkPositions(app, texts, opts.runId);
-  const done = resolveCitationsNow(app, texts, opts);
-  let i = 0;
-  const rebuild = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(rebuild);
+  const cells = new Set<number>();
+  const map = (value: unknown, replace: (text: string, cell?: boolean) => string): unknown => {
+    if (Array.isArray(value)) return value.map(child => map(child, replace));
     if (!value || typeof value !== "object") return value;
     const node = value as Record<string, unknown>;
-    return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, isText(node, key, child) ? done[i++] : key === "value" ? child : rebuild(child)]));
+    if (node.tag === "table" && Array.isArray(node.columns) && Array.isArray(node.rows)) {
+      // "value" here can be a column name. Only touch declared text columns, never person ids or option tags.
+      const keys = new Set(node.columns.filter(c => typeof c?.name === "string" && ["text", "markdown", "lark_md"].includes(c.data_type ?? "text")).map(c => c.name));
+      const rows = node.rows.map(row => row && typeof row === "object" ? Object.fromEntries(Object.entries(row).map(([key, v]) =>
+        [key, keys.has(key) && typeof v === "string" ? replace(v, true) : v])) : row);
+      return { ...node, rows };
+    }
+    return Object.fromEntries(Object.entries(node).map(([key, child]) => {
+      if (key === "value" || key === "behaviors") return [key, child];
+      if (key === "content" && typeof child === "string" && (node.tag === "markdown" || node.tag === "lark_md")) return [key, replace(child)];
+      return [key, map(child, replace)];
+    }));
   };
-  return rebuild(card) as Record<string, unknown>;
+  map(card, (text, cell) => {
+    if (cell) cells.add(texts.length);
+    texts.push(text);
+    return text;
+  });
+  await prefetchLarkPositions(app, texts, opts.runId);
+  const done = resolveCitationsNow(app, texts, { ...opts, keepLabel: opts.keepLabel ?? cells });
+  let index = 0;
+  return map(card, () => done[index++]) as Record<string, unknown>;
 }
 
 /**
@@ -354,6 +371,7 @@ export async function resolveCardCitations(app: App, card: Record<string, unknow
  * keeps its label and file name as plain text; real files are meant to go as attachments.
  */
 export function localPathLinks(app: App, md: string) {
+  if (!/\]\((?:file:\/\/)?(?:\/|[A-Za-z]:[\\/])/.test(md)) return md;
   const repos = all<{ name: string; root_path: string }>(app.db, "select name, root_path from spaces where root_path is not null and root_path != ''")
     .map((r) => ({ name: r.name, root: r.root_path.replace(/[\\/]+$/, "") }))
     .sort((a, b) => b.root.length - a.root.length);

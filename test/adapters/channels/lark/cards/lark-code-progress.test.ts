@@ -1,3 +1,4 @@
+import { upsertSource } from "../../../../../src/context/sources/store.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../../../../src/core/app.ts";
 import { testApp } from "../../../../helpers.ts";
@@ -48,7 +49,8 @@ it("persists sanitized creation failure, retries the same topic with a stable UU
 it("recovers a failed terminal update on restart and deduplicates completed snapshots", async () => {
   const { ask, code } = fixture();
   await flushCodeProgress(app, ask.id);
-  setRunOutput(app, code.id, { review: "结论：要求修改。还有两处问题", verdict: "changes-requested" });
+  const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/Guide", title: "退款说明", text: "先审核" });
+  setRunOutput(app, code.id, { review: `结论：要求修改。还有两处问题。 [依据](src:${doc.id}#L1)`, verdict: "changes-requested" });
   run(app.db, "update runs set status='done' where id=?", code.id);
   patch.mockRejectedValueOnce(Object.assign(new Error("secret"), { code: 230001 }));
   await flushCodeProgress(app, ask.id);
@@ -59,6 +61,7 @@ it("recovers a failed terminal update on restart and deduplicates completed snap
   await flushCodeProgress(app, ask.id);
   expect(patch).toHaveBeenCalledTimes(2);
   expect(patch.mock.calls[1][0].data.content).toContain("还有两处问题");
+  expect(patch.mock.calls[1][0].data.content).toContain("[依据](https://tenant.larkoffice.com/docx/Guide)");
   await flushCodeProgress(app, ask.id);
   expect(patch).toHaveBeenCalledTimes(2);
   expect(reply).toHaveBeenCalledTimes(1);

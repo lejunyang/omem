@@ -1,3 +1,4 @@
+import { cardText } from "../cards/card-links.ts";
 import { createReadStream, statSync } from "node:fs";
 import { basename, extname } from "node:path";
 import type { App } from "../../../../core/app.ts";
@@ -115,9 +116,7 @@ export type CardSpec = {
 const plain = (content: string) => ({ tag: "plain_text", content });
 
 /** Text shown as is in card Markdown: its special characters only stay literal as HTML entities (a backslash would show). */
-export function cardText(s: string) {
-  return s.replace(/[&<>*_~`#:[\]()|]/g, (c) => `&#${c.codePointAt(0)};`);
-}
+export { cardText } from "../cards/card-links.ts";
 
 /** Display width for laying out buttons: CJK and other wide characters take two units. */
 export function textWidth(s: string) {
