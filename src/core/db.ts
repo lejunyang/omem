@@ -378,3 +378,7 @@ export function run(db: Db, sql: string, ...params: SqlParams) {
   }
   finally { noteSync(sqlName(sql), start, walDetail(db, start)); }
 }
+
+export function setKv(db: Db, key: string, value: string) {
+  run(db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, value);
+}

@@ -114,11 +114,7 @@ export type RoleRunInput = {
   reuseSession?: boolean;
   /** A second role inside someone else's run (a Wiki page's checker): its own role's AI, not the run's `ai` nor a chooser's pick. */
   ownAI?: boolean;
-  /**
-   * Only this role's own AI, never another: for a judge whose readings are compared over time (the sweep of
-   * answers), a different model is a different yardstick. No chooser, no fallbacks; when that AI cannot take
-   * the run, the run fails and its caller tries again later.
-   */
+  /** Keep the same judge across sweeps. The caller retries later if that AI is unavailable. */
   fixedAI?: boolean;
   /** Comparison run: writes are recorded, not applied; no fallback. */
   shadow?: { parentRunId: string | null };
@@ -391,11 +387,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     awarenessNote: internal ? undefined : withTools => awarenessNote(app, input.runId, withTools),
   });
   if (execution && primary.id === execution.profile) validateExecution(app, { ...execution, model: primary.model, effort: primary.effort }, input.userId, !!coding, scope ?? null);
-  // A run (a role's or an Agent 档案's) may move to its other configured backends when its model is
-  // full, and to the fallbacks when the backend is busy, out of quota, or breaks down (failoverProfiles).
-  // An AI the owner or the assistant named for this run is used first and alone while it can take the
-  // run (a full model waits for it, a nearly spent account is still used); only when it cannot —
-  // busy, out of quota, broke down — does the run move on, unless the owner set `pinnedFallback: never`.
+  // A named AI waits for capacity and uses even a nearly spent account. On failure, busy or exhausted
+  // accounts, failoverProfiles offers other configured backends unless pinnedFallback is never.
 
   // The order to move on in: the chooser's ranking by the owner's routing notes when it ran, then the
   // static order (the role's other backends, the fallbacks, the candidates) for whatever it did not rank.
@@ -514,11 +507,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   if (!primaryKept && !input.shadow) recordRunAI(app, input.runId, base.profile, runKind !== "code" || !(input.reviewCheck || input.reviewLead));
   let orderBy: OrderSource = chosen ? chosen.by : chainOrder ? "member" : "static";
   let orderReason = chosen?.reason ?? "";
-  /**
-   * A run the chooser did not rank (its AI was named, choosing is off, no decision model for it):
-   * the first time it has to move on, the decision model ranks what is left by the routing notes
-   * (cached per kind of run and set of options, fallbackOrder), else the static order stays.
-   */
+  // On first failover of an unranked run, ask the decision model to rank the remaining options.
+  // fallbackOrder caches by run kind and options. Keep the static order if ranking is unavailable.
   let ordered = !!chosen || single || !!chainOrder;
   const reorder = async (from: number, why: string) => {
     if (ordered || chain.length - from < 2) return;

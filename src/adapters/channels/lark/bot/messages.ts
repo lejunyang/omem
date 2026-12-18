@@ -3,7 +3,7 @@ import { backendLabel, modelLabel } from "../../../../kernel/agent/ai/model-name
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, setKv } from "../../../../core/db.ts";
 import { resolveCitations } from "../../../../kernel/channels/common.ts";
 import { sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
 import { type Target, updateLarkCard } from "../messages/lark-send.ts";
@@ -240,6 +240,6 @@ export function goneReplyPlace(app: App, replyTo: string, to: Target): GoneReply
 
 export function kv(app: App, key: string, value?: string) {
   if (value === undefined) return one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value;
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, value);
+  setKv(app.db, key, value);
   return value;
 }

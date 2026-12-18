@@ -116,11 +116,8 @@ function save(app: App, userId: string, kind: string, hold: Hold) {
 export function usableCredential(app: App, id: string, kind: string, s: Pick<Hold, "state" | "expiresAt"> = credentialHold(app, id, kind)) {
   return s.state === "logged-in" && (s.expiresAt === undefined || s.expiresAt > Date.now()) && (id === OWNER || existsSync(accountHome(app, id)));
 }
-/**
- * The owner's hold is this machine's own login, which runs were borrowing before credentials existed:
- * only a check that says so (`missing` / `expired`) makes it unusable. Never checked, or a check that
- * failed (`none`, the error kept on the hold), leaves it as it was.
- */
+// The owner can still use this machine’s login after a failed or missing check.
+// Only an explicit missing or expired result disables it.
 export function availableLogin(app: App, id: string, kind: string, hold = credentialHold(app, id, kind)) {
   return (id === OWNER && hold.state === "none") || usableCredential(app, id, kind, hold);
 }
@@ -224,12 +221,8 @@ async function timed<T>(m: CredentialMethod, ms: number, work: (signal: AbortSig
   try { return await untilAbort(signal, () => work(signal)); }
   finally { clearTimeout(timer); ctrl.abort(); }
 }
-/**
- * Who a precheck asks about, beyond the omem id (which a resource service does not know): the account
- * this person last logged in with for this credential (from the plugin's verified login or check) and
- * the email omem has for them (their sign-in, or as the owner added them). Either is left out when
- * unknown; the plugin maps them to the principal its service checks.
- */
+// Plugins map a verified login account and the member’s sign-in or owner-supplied email to a
+// resource principal for prechecks. Omit either identifier when unknown.
 function precheckSubject(app: App, user: string, kind: string) {
   const account = credentialHold(app, user, kind).user;
   const email = findUser(app, user)?.email ?? undefined;
