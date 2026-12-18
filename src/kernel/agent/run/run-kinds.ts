@@ -2,11 +2,11 @@ export const runKinds = [
   "commit-claim", "item-follow", "item-takeover", "study-trial", "peer-work", "archive",
   "archive-rule-draft", "ai-policy-draft", "ask", "front", "pair-scout", "pair-check", "pair-watch", "pair-second", "pair-followup", "agent", "agent-followup", "thread-summary", "ingest",
   "heartbeat",
-  "code", "review", "sync", "brief",
+  "sync", "brief",
   "ingest-shadow", "note-review",
   "wake",
   "triage", "digest", "peer-agent",
-  "req-split", "speaking-review", "quality-audit",
+  "speaking-review", "quality-audit",
   "listen-coach", "outcome-review", "asks-backfill", "problem-follow",
   "first-look", "probe", "supervise", "tab-plan", "listen-triage",
 ] as const;

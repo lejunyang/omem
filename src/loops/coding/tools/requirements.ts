@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";
 
 export function registerSplitRequirementsTool() {
-  def({
+  moduleDef("coding")({
     name: "split_requirements",
     description: "让拆需求的角色（req-splitter，本人可在 Agent 页改它的说明、模型和挂的技能）读一个事项的材料，把需求点和测试点写进业务空间的需求树（后台运行，写的节点待本人确认，涉及的最上层节点自动挂到事项上）。先用 upsert_item 把需求文档、讨论等材料挂好。返回运行 id。",
     write: true,

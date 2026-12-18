@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
@@ -109,6 +110,7 @@ function mutate(path: string, args: string[]): Promise<{ ok: boolean; error: str
 }
 
 export async function actCodeGit(app: App, runId: string, input: Action, actor = "user") {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const a = codeGitActionSchema.parse(input);
   const t = targetOf(app, runId, a.space);
   if (busy.has(t.common)) throw new HttpError(409, "这个仓库正在提交或推送，请稍后刷新状态");

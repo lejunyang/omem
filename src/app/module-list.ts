@@ -27,7 +27,9 @@ import { onebotModule } from "../adapters/channels/onebot/module.ts";
 
 import { flowsModule } from "../loops/flows/module.ts";
 
-export const moduleList: readonly ModuleManifest[] = [skillsModule, memoryModule, wikiModule, workModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, larkModule, telegramModule, onebotModule, metricsModule, itemsModule, linesModule, flowsModule, rulesModule, mentionsModule, situationsModule];
+import { codingModule } from "../loops/coding/module.ts";
+
+export const moduleList: readonly ModuleManifest[] = [skillsModule, memoryModule, wikiModule, workModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, larkModule, telegramModule, onebotModule, metricsModule, itemsModule, linesModule, flowsModule, rulesModule, mentionsModule, situationsModule, codingModule];
 
 // Whichever loads first, this list or the host: the host takes the list from here once both are loaded.
 announceModules(moduleList);

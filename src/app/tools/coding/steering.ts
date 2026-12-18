@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { executionSchema, validateExecution, type Execution } from "../../../kernel/agent/execution.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -16,7 +16,7 @@ import { getItem } from "../../../context/items/store.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";
 
 export function registerCodeSteeringTools() {
-  def({
+  moduleDef("coding")({
     name: "continue_code_run",
     description:
       "接着一次编码交办或分支评审往下做，一个工具几种用法（run_id 都是交办或评审的任一运行 id，也可以是最初发起交办的 ask 运行 id）：\n- 开下一轮（默认）：评审要求修改，或本人看了结果要调整。复用同一次交办的工作区和编码 Agent 会话，不要重新 delegate_code。task 写这一轮要做的事。\n- 按评审结论改：fix 写要改的问题编号（read_run 的评审问题 #编号），later / wontfix 同时把问题标成暂不改或不改（不改要写业务理由，之后的评审不再提），task 写本人补充的要求。交办编码续在原工作区；分支评审基于该分支交办编码（只出意见的评审本身不能续轮）。只在本人明确要改时用。\n- 交给正在跑的这一轮（when=now）：本人在交办进行中说了新要求、纠正或补充，原话为主；编码 Agent 下一次调用 omem 工具时收到，已经在评审时随下一轮交给它。\n- 只改之后的评审（不写 task，只写 review_checks / split / rotate_models / review_executions）：本人说“后面从简 / 别再拆需求 / 这轮只要功能评审 / 业务评审换个模型”时用，不开新的一轮，还没开始评审的这一轮就按新的来，之后沿用。",
@@ -148,7 +148,7 @@ export function registerCodeSteeringTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "revise_finding",
     description:
       "改编码交办或分支评审里的一条问题，两种用法：\n- 重新描述：本人说看不懂、描述不清时，先读相关代码（迁移的话也读源实现），再按“每条问题怎么写”重写标题和正文（现在的实现、源实现、触发条件、问题，引用写在正文里）。评审原来的写法会保留在网页上。只改描述，不改严重级别和本人的决定；结论变了（其实没问题、是别的问题）就在正文里写明。\n- 登记评论（comment）：把这条问题发到评审平台（合并请求的评论）以后记下是哪条评论，或更新评论的状态（resolve 了、作者回复了、过期了）。复审时旧问题带着它，已修且登记过的会列出来提醒去 resolve。",
@@ -188,7 +188,7 @@ export function registerCodeSteeringTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "stop_code_run",
     description: "停下一次编码交办正在进行的一轮（编码或评审）和排队中的评审，不再自动续轮；工作区和已经改的代码保留，之后可以 continue_code_run 接着做、apply_code_run 应用或丢弃。本人说“先停 / 别做了 / 这轮不要了”时用。",
     write: true,
@@ -207,7 +207,7 @@ export function registerCodeSteeringTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "resplit_change_points",
     description:
       "重新整理已有评审的需求拆分（网页“变更”里的变更点），不重跑整个评审：本人说“按页面重新分组”“C3 拆细一点”“把需求点重新整理一遍”时用。在原来的变更点上按要求调整，没提到的保持；评审没有拆分时就新拆一份。交办编码或分支评审都可以，传任一轮的运行 id。返回拆分运行 id，完成后在运行页“变更”里看。",

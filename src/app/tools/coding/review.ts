@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { findReq, recordReqStatus } from "../../../context/items/work/requirements.ts";
 import { setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { longTaskForRun } from "../../../loops/supervise/supervisor-code.ts";
 
 export function registerCodeReviewTools() {
-  def({
+  moduleDef("coding")({
     name: "submit_review",
     description: "评审项提交这一轮的结论和问题清单（只在交办编码的评审里可用）。每条问题写清严重级别、文件和行、问题、建议和依据；没有问题时 findings 传空数组。提交后再用文字写结论。",
     schema: z.object({
@@ -77,7 +77,7 @@ export function registerCodeReviewTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "submit_change_points",
     description: "提交需求拆分（只在交办编码 / 分支评审的评审会话里可用）。分支评审对照方案时：传 decisions，把这条分支改到的文件归到方案的各个决定上（不改方案正文，归不上的文件自动算方案之外）。其他时候传 change_points：需求拆成的变更点和各自的实现位置，网页“变更”视图按它把需求和代码对上。再次提交覆盖这一轮之前的。",
     schema: z.object({
@@ -125,7 +125,7 @@ export function registerCodeReviewTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "rule_review",
     description: "评审负责人提交这一轮的裁决：每条问题接受 / 驳回 / 合并（合到这一轮的另一条，或按修改项推进时合到已有的修改项）/ 以后再做（按修改项推进时：问题成立，但和这次的需求与实际用法关系不大），结论（approve 通过 / revise 再改一轮 / escalate 交给本人），修改单和下一轮要重新评审的评审项。只在交办编码的评审负责人运行里可用。",
     schema: z.object({

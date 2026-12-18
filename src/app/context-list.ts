@@ -27,7 +27,6 @@ import { consumers as searchConsumers } from "../context/search/consumers.ts";
 import { consumers as workConsumers } from "../context/work/consumers.ts";
 import { consumers as chatConsumers } from "../loops/chat/consumers.ts";
 import { consumers as intakeConsumers } from "../loops/intake/consumers.ts";
-import { consumers as codingConsumers } from "../loops/coding/consumers.ts";
 import { flowsModule } from "../loops/flows/module.ts";
 import { consumers as flowsConsumers } from "../loops/flows/context/consumers.ts";
 import { consumers as rulesConsumers } from "../loops/rules/consumers.ts";
@@ -73,7 +72,6 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   { owner: "work", consumers: workConsumers.filter(c => !workModule.consumers?.includes(c)) },
   { owner: "chat", consumers: chatConsumers },
   { owner: "intake", consumers: intakeConsumers },
-  { owner: "coding", consumers: codingConsumers },
   { owner: "flows", consumers: flowsConsumers.filter(c => !flowsModule.consumers?.includes(c)) },
   { owner: "rules", consumers: rulesConsumers },
   { owner: "supervise", consumers: superviseConsumers },

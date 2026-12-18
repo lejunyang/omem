@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { tx, one } from "../../../core/db.ts";
 import { longTaskForRun, checkSupervisorBasis } from "../../../loops/supervise/supervisor-code.ts";
@@ -16,7 +16,7 @@ import { checkBrief } from "../../../loops/supervise/brief.ts";
 import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";
 
 export function registerTaskPlanTools() {
-  def({
+  moduleDef("coding")({
     name: "plan_tasks",
     description: "编码 Agent 拆分修改项，交给当前编码会话；写预计路径供独立分组，回合还有待做项时直接接着做。",
     schema: z.object({
@@ -58,7 +58,7 @@ export function registerTaskPlanTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "finish_task",
     description: "编码 Agent 交单项结果（task、summary），或用 checkpoint 把本轮已完成、分别验证的一批交给本人确认推送。本轮继续，不自行推送。",
     schema: z.object({
@@ -119,7 +119,7 @@ export function registerTaskPlanTools() {
 }
 
 export function registerReportTestsTool() {
-  def({
+  moduleDef("coding")({
     name: "report_tests",
     description:
       "交这一轮跑过的测试结果：每个用例对应哪个需求点或测试点（req，任务里“需求点”一节或 req_read 的 id）、结果、怎么跑的，可带截图、录屏、报告的路径。需求页上每个点显示最近的结果和产物，评审和下一轮拿得到。怎么跑测试、从哪里读结果按这个项目的技能或空间说明；跑一批交一次，重跑后再交一次（按时间取最新）。同一个测试只保留最近 3 次结果的产物。",
@@ -204,7 +204,7 @@ export function registerReportTestsTool() {
 }
 
 export function registerTaskReportTools() {
-  def({
+  moduleDef("coding")({
     name: "report_task",
     description: "编码 Agent 把一个修改项交出去，然后接着做别的项：owner = 认为要本人在业务或功能上取舍（写 question 和两三个 options，缺了会被拒绝；有发起交办的助手时先交给它，它定不了才问本人）；disputed = 认为评审的问题不成立（写理由，交提出它的评审项再看）；blocked = 被权限、环境、外部依赖挡住了，或缺别的团队给的字段、接口（写清楚是什么），交给发起交办的助手处理。",
     schema: z.object({
@@ -261,7 +261,7 @@ export function registerTaskReportTools() {
     },
   });
 
-  def({
+  moduleDef("coding")({
     name: "settle_code_task",
     description: "发起交办的助手处理修改项。「等助手处理」的项（编码被挡住、改了几次没过、几轮没轮到、评审负责人没裁决、同一处修了几层，编码 Agent 或评审负责人认为要本人定的）由你处理：retry 写清这次怎么做（每项最多 2 次）、skip 写理由（不合理的评审改动、等别的团队、缺外部字段）、later 记成以后再做（问题成立但和这次要的关系不大：不挡交付，同一分支下一次交办会接上）、owner 只在要本人在业务或功能上取舍、要新的授权或越出原需求时，写 question 和两三个 options。评审提的待做项（还没做的）也可以直接 skip 驳回或 later 放下，写清理由；同一处你放下两次后再被提出，会直接问本人。add 新增一项（不填 task，写 title 和 note 作完成标准）：需求要求了却没有哪一项在做、或评审漏了的必要修复。「等你决定」的项（卡片已经发给本人）只在本人这一轮回答了才转达（retry / skip），本人回答前不动它。retry 和 add 在自动推进的轮数内接着开下一轮。已发的卡片随之关闭。编码 Agent 的提问：answer_question 用 ask_id 和 note 回答；ask_owner 用 ask_id 和改写后的 question 转交本人。Git 同步冲突（run_id 填停在冲突的那一轮）：sync_abort 放弃同步（resume=true 可在原预算内继续原任务），sync_retry 用 note 写做法再试一轮，sync_owner 用 note 写为什么需要本人处理并发卡片。",
     write: true,
@@ -334,7 +334,7 @@ function checkCodeOwnerQuestion(text: string | undefined, what: string) {
 }
 
 export function registerRuleDisputeTool() {
-  def({
+  moduleDef("coding")({
     name: "rule_dispute",
     description: "评审负责人裁决一个有分歧的修改项（只在按修改项推进的交办里可用）：评审项看过编码 Agent 的异议后仍坚持，编码 Agent 还是认为问题不成立。coder = 异议成立，这一项不做；reviewer = 照评审的意见改；owner = 其实是需求或业务上没定的事，交给本人。",
     schema: z.object({

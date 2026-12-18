@@ -465,8 +465,12 @@ function watchStalls(app: App) {
   }
 }
 
+export function disabledModuleForRun(app: App, row: Pick<Row, "kind" | "input">) {
+  return disabledRunModule(row, id => one<Pick<Row, "kind" | "input">>(app.db, "select kind, input from runs where id = ?", id));
+}
+
 function cancelIfDisabled(app: App, row: Pick<Row, "id" | "kind" | "input">) {
-  const off = disabledRunModule(row, id => one<Pick<Row, "kind" | "input">>(app.db, "select kind, input from runs where id = ?", id));
+  const off = disabledModuleForRun(app, row);
   if (off) finishQueued(app, getRun(app, row.id), "cancelled", `模块 ${off} 已关闭`);
   return !!off;
 }

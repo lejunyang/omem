@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { workBudgetStop, createCodeRound, longTaskForRun, signalCodeWork } from "../../supervise/supervisor-code.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
 import type { App } from "../../../core/app.ts";
@@ -122,6 +123,7 @@ export function queueNextCodeRound(
   task: string,
   opts: { resumeSessionId?: string; manual?: boolean; handOffBy?: string; execution?: Execution; reviewExecution?: Execution; reviewExecutions?: Record<string, Execution>; reviewOnly?: string[]; roundReview?: RoundReview; extraInput?: Record<string, unknown>; afterSyncStop?: { maxRounds: number } } = {},
 ): { run: Run; chain: CodeChain; handedOff?: true } | null {
+  if (!moduleEnabled("coding")) return null;
   // Round 1 + automatic continuations up to maxCodeRounds; further rounds need continue_code_run.
   // Reload under a write lock: stale callers and separate MCP processes cannot queue duplicates.
   const expectedLastRunId = chain.lastCodeRunId;

@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { ensureAutoFollow } from "../supervise/auto-follow.ts";
@@ -9,6 +10,7 @@ import { longTaskForRun } from "../supervise/supervisor-code.ts";
 
 /** A split can arrive in batches. Only an explicit round estimate/budget is evidence of size. */
 export function followCodePlan(app: App, rootId: string, additionalTasks = 0, estimate = 0) {
+  if (!moduleEnabled("coding")) return null;
   const auto = app.config.longTasks.auto;
   if (!auto.code) return null;
   const root = getRun(app, rootId);
@@ -56,6 +58,7 @@ export function followAgentWork(app: App, work: AgentWork, goal: string) {
 
 /** Only look at live work on restart. Finished history stays history. */
 export function backfillCodeFollow(app: App) {
+  if (!moduleEnabled("coding")) return;
   const auto = app.config.longTasks.auto;
   if (auto.code) {
     const roots = all<{ id: string }>(app.db, `select coalesce(json_extract(c.input,'$.continueFrom'),c.id) id

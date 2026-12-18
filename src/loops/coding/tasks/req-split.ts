@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
@@ -5,7 +6,7 @@ import { materialSpaces, materialsBrief } from "../../../context/items/work/mate
 import { ownerCorrections, reqTree } from "../../../context/items/work/requirements.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { runRole } from "../../../kernel/agent/run/runner.ts";
-import { createRun, registerHandler, runUser } from "../../../kernel/agent/run/runs.ts";
+import { createRun, type RunContext, runUser } from "../../../kernel/agent/run/runs.ts";
 
 /**
  * “拆需求点” (docs/v2/context/requirements.md): the req-splitter role reads an item's materials and writes the
@@ -14,6 +15,7 @@ import { createRun, registerHandler, runUser } from "../../../kernel/agent/run/r
  * also creates the test cases on an internal test platform), so the host only gives it the item.
  */
 export function startReqSplit(app: App, opts: { itemId: string; space?: string; note?: string; userId: string; parentId?: string | null }) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const item = getItem(app, opts.itemId);
   if (item.userId !== opts.userId) throw new HttpError(403, "只能拆自己的事项");
   return createRun(app, {
@@ -26,7 +28,7 @@ export function startReqSplit(app: App, opts: { itemId: string; space?: string; 
   });
 }
 
-registerHandler("req-split", async (ctx) => {
+export async function runReqSplit(ctx: RunContext) {
   const { itemId, note } = ctx.run.input as { itemId: string; note?: string };
   const user = runUser(ctx.app, ctx.run.id);
   const spaceId = ctx.run.spaceId!;
@@ -54,7 +56,7 @@ registerHandler("req-split", async (ctx) => {
   run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   const scoped = await scopeItem(ctx.app, ctx.run.id, itemId, user);
   return { summary: r.text.trim(), scoped };
-});
+}
 
 /** The topmost nodes this run created or changed (in its own space) become the item's `req` materials. */
 async function scopeItem(app: App, runId: string, itemId: string, userId: string) {

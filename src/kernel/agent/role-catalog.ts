@@ -14,8 +14,6 @@ const coreRoles = [
   ["ai-policy-writer", "kernel/agent"],
   ["wiki-checker", "context/wiki"],
   ["heartbeat", "loops/supervise"],
-  ["coder", "loops/coding"],
-  ["reviewer", "loops/coding"],
   ["brief", "loops/supervise"],
   ["curator", "loops/intake"],
   ["triager", "context/sources"],
@@ -30,14 +28,6 @@ const coreRoles = [
   ["pair-checker", "loops/chat"],
   ["pair-watcher", "loops/chat"],
   ["guest", "loops/chat"],
-  ["review-business", "loops/coding"],
-  ["review-arch", "loops/coding"],
-  ["review-style", "loops/coding"],
-  ["review-history", "loops/coding"],
-  ["review-simplify", "loops/coding"],
-  ["review-lead", "loops/coding"],
-  ["req-splitter", "loops/coding"],
-  ["business-analyst", "loops/coding"],
   ["listen-coach", "loops/intake"],
   ["outcome-reviewer", "loops/improve"],
   ["first-look", "loops/rules"],
@@ -59,7 +49,7 @@ const coreGroups: readonly { id: string; title: string; roles: readonly RoleName
   { id: "research", title: "调研", roles: ["researcher"] },
   { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "listen-triage", "summarizer", "tab-organizer"] },
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "commit-claim", "supervisor"] },
-  { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
+  { id: "code", title: "编码与评审", roles: [] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
   { id: "wiki", title: "Wiki", roles: ["wiki-checker", "distiller", "asks-writer"] },
   { id: "memory", title: "记忆与技能", roles: [] },
@@ -77,7 +67,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
 const coreUpkeep: ReadonlySet<string> = new Set<RoleName>([
   "ingest", "archivist", "archive-rule-writer", "wiki-checker",
   "asks-writer", "curator", "triager", "distiller", "summarizer", "note-reviewer", "item-follow", "coach",
-  "req-splitter", "pair-scout", "pair-checker", "pair-watcher",
+  "pair-scout", "pair-checker", "pair-watcher",
 ]);
 
 

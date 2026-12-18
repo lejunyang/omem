@@ -1,6 +1,6 @@
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
@@ -15,7 +15,7 @@ import { readableDesign } from "../../../loops/designs/tools/read.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 
 export function registerDelegateCodeTool() {
-  def({
+  moduleDef("coding")({
     name: "delegate_code",
     description:
       "交办编码任务：每个涉及的代码仓库空间各有一条工作分支（新建的从仓库目录当前的提交切出，或接着已有分支），在 omem 自动管理的工作区里由同一个编码 Agent 一起实现并按功能提交，分别运行检查，再由评审负责人按改动定评审项（默认只有功能评审，改动落在别的角度上才加业务、架构、规范、历史、精简或本人建的专项），各自独立审查。之后的轮次在同一条分支上接着提交；分支在仓库目录检出时每轮结束会快进过去。最后本人确认时推送（apply_code_run）。返回运行 id，可用 read_run 查看进度。仅在用户明确要求实现/修改代码时使用。",
@@ -110,7 +110,7 @@ export function registerDelegateCodeTool() {
 }
 
 export function registerReviewBranchTool() {
-  def({
+  moduleDef("coding")({
     name: "review_branch",
     description:
       "评审已有的分支（本人或同事写的需求分支，不是 omem 交办产生的）：每个仓库把分支检出到独立工作区，取它从基线分叉以来的全部改动，由评审负责人按改动定评审项（默认只有功能评审，改动落在别的角度上才加业务、架构、规范、历史等），各评审项独立审查，负责人汇总。只出评审意见，不改代码、不能应用；要按意见修改再用 delegate_code 传 from_branch。分支改过的文件在工作区存在期间可检索。返回运行 id，用 read_run 看进度和结论。\n\n复审：分支有了新提交、作者回复了意见、本人有补充时，传 rereview_of=上一次评审的运行 id（仓库、分支、事项、方案、评审项和指定的 AI 都沿用，不用再写；写了的覆盖）。评审项拿到上次以后的增量 diff 和上次没结的问题，逐条判已修 / 仍在 / 不再适用，新问题照常提；结论里列出已修且登记过评论的，可以去评审平台 resolve。",

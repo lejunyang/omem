@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
@@ -172,6 +173,7 @@ async function removeWorktreesAsync(app: App, runId: string, opts: { applied?: b
  * apply) hold only what came after.
  */
 export async function applyCodeRun(app: App, runId: string, opts: { keepWorking?: boolean; squash?: string; force?: boolean; spaces?: string[] } = {}) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const r = getRun(app, runId);
   if (isBranchWork(worktreesOf(app, String(r.input.continueFrom ?? r.id)))) {
     // The commits are on the branch already (and in the main directory when it has the branch).

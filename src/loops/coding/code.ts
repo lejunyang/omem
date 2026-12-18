@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { requireCodeUser } from "./review-decisions.ts";
 import { receiveMemberGit } from "../../kernel/agent/git/member-git.ts";
 import { activeBranchSync, hasBranchSyncRequests, openBranchSyncRound, queueBranchSync, roundSyncReport, runQueuedBranchSync, takeBranchSyncSteering, type BranchSync } from "./branch/code-round-sync.ts";
@@ -12,7 +13,7 @@ import { notify } from "../../kernel/asks/notify.ts";
 import type { CodeSyncConflict } from "./tasks/code-chain.ts";
 import { codeQuestionAnswers } from "./code-questions.ts";
 import { findSpace, type Space } from "../../core/spaces.ts";
-import { localStamp, truncate } from "../../core/util.ts";
+import { HttpError, localStamp, truncate } from "../../core/util.ts";
 import { resolveRunProfile, runRole } from "../../kernel/agent/run/runner.ts";
 import type { ReviewPlan } from "./review/review.ts";
 import { getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
@@ -50,6 +51,7 @@ const fence = (lang: string, body: string) => "```" + lang + "\n" + body + "\n``
  * worktrees exist, the files they changed are indexed in temporary spaces (worktree-index.ts).
  */
 export async function runCodeTask(ctx: RunContext) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const { app, run } = ctx;
   const input = run.input as CodeInput;
   const owner = requireCodeUser(app, run);
