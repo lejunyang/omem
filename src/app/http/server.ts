@@ -75,6 +75,7 @@ import { registerQualityRoutes } from "./quality.ts";
 import { registerSearchProviderRoutes } from "../../context/search/http/providers.ts";
 import { registerContextRoutes } from "./context.ts";
 import { registerPresetRoutes } from "./presets.ts";
+import { presets } from "../presets.ts";
 import { registerSettingsRoutes } from "./settings.ts";
 import { authOf, who } from "../../kernel/http/request.ts";
 import { registerProposalRoutes } from "../../kernel/proposals/http.ts";
@@ -304,7 +305,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerPresetRoutes(server, app);
 
   // ---------------------------------------------------------------- plugins
-  registerPluginRoutes(server, app, who);
+  registerPluginRoutes(server, app, who, id => presets.some(p => p.id === id));
 
   // -------------------------------------------------------------------- web
   const dist = webDist();

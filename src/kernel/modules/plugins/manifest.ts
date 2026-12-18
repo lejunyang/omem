@@ -22,10 +22,20 @@ import type { PluginBlock } from "./types.ts";
 const ID = /^[a-z][a-z0-9]{1,23}$/;
 const SPEC = /^[a-z0-9][a-z0-9-]{0,30}$/;
 
+export const PRESET_FILE = "preset.json";
+export const sceneIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, "只接受场景预设和依赖的 ID");
+export const sceneIdsSchema = z.array(sceneIdSchema).max(100).transform(values => [...new Set(values)]);
+export const scenarioMetadataSchema = z.strictObject({
+  preset: z.literal(PRESET_FILE).optional(),
+  requires: z.strictObject({ modules: sceneIdsSchema.optional(), context: sceneIdsSchema.optional() }).optional(),
+});
+
 export const manifestSchema = z.object({
   id: z.string().regex(ID, "插件 id 只能用小写字母和数字，字母开头，2–24 个字符"),
   name: z.string().min(1),
   description: z.string().default(""),
+  /** No capabilities: only reports missing instance dependencies and names a host preset to consider. */
+  scenario: scenarioMetadataSchema.optional(),
   /** Shown in settings → 插件; an installed package's own version wins (install.ts). */
   version: z.string().optional(),
   /**

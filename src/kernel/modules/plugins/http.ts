@@ -21,6 +21,7 @@ import { BuildNeeded, installInfo, installPlugin, removeInstalled } from "./inst
 import { unlinkPlugin } from "./catalog/links.ts";
 import { loadSlot, slotsAt } from "./catalog/slots.ts";
 import { packChoices, packPlugin, packSchema } from "./pack.ts";
+import type { PresetLookup } from "./scenario-metadata.ts";
 import { setTrust } from "./trust.ts";
 import { ensureService, serviceStatus, stopService, streamUse } from "./services/services.ts";
 import { publicSettings, savePluginSettings, settingsFields } from "./settings.ts";
@@ -47,7 +48,7 @@ const TYPES: Record<string, string> = {
 };
 
 /** The plugin API (docs/v2/plugins.md). Pages reach it only through the shell, which forwards these paths. */
-export function registerPluginRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
+export function registerPluginRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string, presetExists?: PresetLookup) {
   const parse = <T extends z.ZodTypeAny>(schema: T, value: unknown): z.infer<T> => {
     const r = schema.safeParse(value ?? {});
     if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
@@ -79,7 +80,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     return loadSlot(app, who(req), { ...parse(slotQuery, req.query), plugin: p.plugin, block: p.block });
   });
   server.get("/api/plugins/pack", async () => packChoices(app));
-  server.post("/api/plugins/pack", async (req) => packPlugin(app, parse(packSchema, req.body)));
+  server.post("/api/plugins/pack", async (req) => packPlugin(app, parse(packSchema, req.body), presetExists));
   // CLI pulls save revocations on disk; the running service must apply them before the command returns.
   server.post("/api/plugins/telemetry/reload", async () => {
     app.config.plugins.telemetry = loadConfig(app.home).plugins.telemetry;
@@ -217,7 +218,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   // once the owner confirms, calls again with `build: plan.key`.
   const install = async (source: string, build: unknown) => {
     try {
-      const r = await installPlugin(app, source, { build: typeof build === "string" ? build : undefined });
+      const r = await installPlugin(app, source, { build: typeof build === "string" ? build : undefined, presetExists });
       return { ...r, plugin: await reloadPlugin(app, r.id) };
     } catch (e) {
       if (e instanceof BuildNeeded) return { build: e.plan };

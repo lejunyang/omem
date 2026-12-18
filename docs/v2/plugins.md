@@ -217,6 +217,17 @@ omem plugin install ./projecta-pack
 
 `POST /api/plugins/pack` 接受 `id`、`name`、`description`、`spaces`（空间 id 数组）、`agents`、`skills`、`rules`、`flows`、`mcp`、`out`、`allow`，列表字段用数组，返回 `{ dir, warnings }`。`GET /api/plugins/pack` 给表单列选择项（含可打包的 `spaces`）。两个接口都只给本人，网页与 CLI 共用打包检查。装到别处后，场景包无代码时不需要信任；带命令 MCP 时仍需先看命令、确认信任。
 
+
+场景包也可以声明内置预设和接收方需要的能力：
+
+```bash
+omem plugin pack --id projecta --name "项目 A" --preset team-development --requires-modules flows,coding --requires-context pages,items
+```
+
+- `--preset <id>` 是可选的内置预设 ID；不写时也可单列依赖。两个 `--requires-*` 用逗号分隔并去重。API 对应可选 `presetId`、`requireModules`、`requireContext`。仅接受本版本识别的 ID，不从当前实例复制配置。
+- 清单的 `scenario.preset` 只能引用包根下固定的普通文件 `preset.json`，其中只有 `schemaVersion: 1` 和 `presetId`。依赖写在 `scenario.requires.modules`、`scenario.requires.context`。这些新增信息不携带用户、连接、机器路径、设置或密钥；上文档案、技能等旧附件的脱敏规则不变。
+- 安装时只报告缺少或未启用的依赖，及可选的内置预设。未知依赖不拦安装；格式非法的场景声明会被拒绝。安装、更新或重启不会应用预设、开启依赖、改变权限或连接。需要应用时，由本人另行走实例的预设预览和确认；没有 `scenario` 的旧包照常安装。
+
 ## 服务端代码
 
 `server.ts` 默认导出 `register(api)`：
