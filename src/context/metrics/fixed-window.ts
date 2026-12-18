@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { CallContext } from "../../../packages/plugin-sdk/server.ts";
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { canWrite } from "../../core/users.ts";
@@ -24,7 +25,7 @@ const dims = z.record(z.string().min(1).max(40), z.string().max(120)).refine(x =
 const sample = z.strictObject({ value: z.number().finite(), dims: dims.optional() });
 const rev = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const resultSchema = z.discriminatedUnion("status", [
-  z.strictObject({ status: z.literal("complete"), revision: rev, coveredThrough: z.iso.datetime({ offset: true }),
+  z.strictObject({ status: z.literal("complete"), revision: rev, coveredFrom: z.iso.datetime({ offset: true }), coveredThrough: z.iso.datetime({ offset: true }),
     dataAt: z.iso.datetime({ offset: true }), samples: z.array(sample).min(1).max(120) }),
   z.strictObject({ status: z.literal("partial"), revision: rev }),
   z.strictObject({ status: z.literal("missing"), revision: rev }),
@@ -135,18 +136,27 @@ export async function collectFixedWindow(app: App, m: Metric, entry: Entry, at: 
     const ctx = entry.context(app, m.providerUserId!, m.spaceId, signal);
     const granted = new Map<string, string>();
     let changedConnection = false;
-    const readContext = { ...ctx, async connection(id: string) {
+    const readContext: CallContext = { userId: ctx.userId, spaceId: ctx.spaceId, signal: ctx.signal, async connection(id: string) {
       ctx.signal.throwIfAborted();
       const c = await ctx.connection(id);
       if (!c) { changedConnection = true; return null; }
       const stamp = connectionStamp(c);
       if (granted.has(id) && granted.get(id) !== stamp) { changedConnection = true; return null; }
       granted.set(id, stamp);
-      return { ...c, fetch(path: string, init?: RequestInit) {
-        if (!["GET", "HEAD"].includes((init?.method ?? "GET").toUpperCase())) throw new Error("固定取数只允许通过连接 GET / HEAD");
-        ctx.signal.throwIfAborted();
-        return c.fetch(path, init);
-      } };
+      return {
+        account: c.account, scopes: [...c.scopes], features: c.features ? [...c.features] : undefined, base: c.base,
+        async fetch(path: string, init?: RequestInit) {
+          const method = (init?.method ?? "GET").toUpperCase(), headers = new Headers(init?.headers);
+          if (!["GET", "HEAD"].includes(method) || init?.body != null ||
+            ["x-http-method-override", "x-http-method", "x-method-override"].some(key => headers.has(key)))
+            throw new Error("固定取数只允许通过连接 GET / HEAD");
+          ctx.signal.throwIfAborted();
+          const response = await c.fetch(path, { ...init, method, headers, redirect: "manual" });
+          // The connection adapter does not follow a redirect to another endpoint.
+          if (response.status >= 300 && response.status < 400) throw new Error("固定取数不跟随连接重定向");
+          return response;
+        },
+      };
     } };
     const metrics = [{ id: m.id, query: def.querySchema.parse(m.providerQuery) }];
     const read = async (w: Window) => {
@@ -158,8 +168,9 @@ export async function collectFixedWindow(app: App, m: Metric, entry: Entry, at: 
       const parsed = resultSchema.safeParse(value);
       if (!parsed.success) return null;
       if (parsed.data.status !== "complete") return parsed.data;
-      const { coveredThrough, dataAt } = parsed.data;
-      if (Date.parse(coveredThrough) !== Date.parse(w.to) || Date.parse(dataAt) < Date.parse(w.from) || Date.parse(dataAt) > Date.parse(w.to)) return null;
+      const { coveredFrom, coveredThrough, dataAt } = parsed.data;
+      if (Date.parse(coveredFrom) !== Date.parse(w.from) || Date.parse(coveredThrough) !== Date.parse(w.to)
+        || Date.parse(dataAt) < Date.parse(w.from) || Date.parse(dataAt) > Date.parse(w.to)) return null;
       const samples = new Map<string, z.infer<typeof sample>>();
       for (const p of parsed.data.samples) {
         const dim = stableJson(p.dims ?? {});

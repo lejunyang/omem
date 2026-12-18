@@ -20,7 +20,7 @@ const iso = (at: number) => new Date(at).toISOString();
 const range = (from: number, to: number) => ({ from: iso(from), to: iso(to) });
 type Request = { metrics: readonly { id: string; query: unknown }[]; from: string; to: string };
 const done = (r: Request, revision = 1, value = 0): MetricWindowResult => ({
-  status: "complete", revision, coveredThrough: r.to, dataAt: r.from, samples: [{ value }],
+  status: "complete", revision, coveredFrom: r.from, coveredThrough: r.to, dataAt: r.from, samples: [{ value }],
 });
 const apps = new Set<App>();
 const hooks: (() => void)[] = [];
@@ -112,8 +112,8 @@ it("坏覆盖、缺少实际点以及低版本重放均不前移；失败诊断�
   const app = setup();
   const collect = vi.fn(async (_ctx: CallContext, r: Request): Promise<MetricWindowResult> => {
     switch (collect.mock.calls.length) {
-      case 1: return { status: "complete", revision: 1, coveredThrough: r.from, dataAt: r.from, samples: [{ value: 100 }] };
-      case 2: return { status: "complete", revision: 2, coveredThrough: r.to, dataAt: r.from, samples: [] };
+      case 1: return { status: "complete", revision: 1, coveredFrom: iso(Date.parse(r.from) + minute), coveredThrough: r.to, dataAt: r.from, samples: [{ value: 100 }] };
+      case 2: return { status: "complete", revision: 2, coveredFrom: r.from, coveredThrough: r.to, dataAt: r.from, samples: [] };
       case 3: return { status: "partial", revision: 3 };
       case 4: return done(r, 2, 0);
       default: throw new Error("opaque-upstream-secret-fixture");
@@ -166,11 +166,15 @@ it("口径版本变更须重绑定；卸载、撤回、关闭和任务中途暂�
 it("使用现成连接时只读；窗口提交前再次校验连接，不写已撤回账户的值", async () => {
   const app = setup();
   let authorized = true;
-  const fetch = vi.fn(async () => Response.json({ value: 19 }));
+  const fetch = vi.fn(async (path: string) => path === "/redirect" ? Response.redirect("https://example.test/never", 302) : Response.json({ value: 19 }));
   const collect = vi.fn(async (ctx: CallContext, r: Request) => {
+    expect(ctx).not.toHaveProperty("idempotencyKey");
     const c = await ctx.connection("fixture");
     expect(c).toBeTruthy();
-    await expect(Promise.resolve().then(() => c!.fetch("/never", { method: "POST" }))).rejects.toThrow("GET / HEAD");
+    expect(c).not.toHaveProperty("shared");
+    await expect(c!.fetch("/never", { method: "POST" })).rejects.toThrow("GET / HEAD");
+    await expect(c!.fetch("/never", { headers: { "x-http-method-override": "POST" } })).rejects.toThrow("GET / HEAD");
+    await expect(c!.fetch("/redirect", { redirect: "follow" })).rejects.toThrow("不跟随连接重定向");
     await c!.fetch("/read");
     authorized = false;
     return done(r, 1, 19);
@@ -179,14 +183,16 @@ it("使用现成连接时只读；窗口提交前再次校验连接，不写已�
   const entry = metricProviders.get(providerId)!;
   metricProviders.set(providerId, {
     ...entry, context: (_app, userId, spaceId, signal) => ({
-      userId, spaceId, signal,
-      async connection() { return authorized ? { account: "fake-account", scopes: ["read"], base: null, fetch } : null; },
+      userId, spaceId, signal, idempotencyKey: "not-a-read-capability",
+      async connection() { return authorized ? { account: "fake-account", scopes: ["read"], base: null, fetch,
+        shared: { owner: "owner", ownerName: "演示", for: "owner", forName: "演示" } } : null; },
     }),
   });
   const m = metric(app);
   await collectDue(app, at);
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(fetch).toHaveBeenCalledWith("/read", undefined);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenNthCalledWith(1, "/redirect", expect.objectContaining({ redirect: "manual", method: "GET" }));
+  expect(fetch).toHaveBeenNthCalledWith(2, "/read", expect.objectContaining({ redirect: "manual", method: "GET" }));
   expect(state(app, m.id)).toMatchObject({ status: "blocked", coveredThrough: null, latestComplete: null });
 });
 
