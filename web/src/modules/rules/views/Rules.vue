@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { moduleOn } from "../../../lib/caps";
 import RichText from "../../../ui/RichText.vue";
 import { reactive } from "vue";
 import Icon from "../../../ui/Icon.vue";
@@ -191,7 +192,7 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
         </div>
         <div class="row wrap empty-acts">
           <button class="btn" @click="go({ new: '1' })"><Icon name="plus" :size="14" />新建规则</button>
-          <button class="btn ghost" :title="SITUATION_WHAT" @click="go({ new: '1', follow: '1' })"><Icon name="plus" :size="14" />新建持续跟进的规则</button>
+          <button v-if="moduleOn('situations') && moduleOn('intake')" class="btn ghost" :title="SITUATION_WHAT" @click="go({ new: '1', follow: '1' })"><Icon name="plus" :size="14" />新建持续跟进的规则</button>
         </div>
       </div>
 

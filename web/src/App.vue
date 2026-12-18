@@ -13,7 +13,8 @@ import { get, setLiveEvents } from "./api";
 import { loadSpaces, refreshUnread, state } from "./store";
 import { canShowRemote, type RemoteAvailability } from "./modules/remote/lib/devices";
 import { spaceOptions } from "./modules/spaces/lib/spaces";
-import { capAnywhere, hasCap, hasPerm, moduleOn, settingsAnywhere, settingsArea } from "./lib/caps";
+import { capAnywhere, contextSettings, hasCap, hasPerm, moduleOn, runningModules, settingsAnywhere, settingsArea, type ContextSettings, type RuntimeModule } from "./lib/caps";
+import { pageOn, visibleCodeTabs } from "./modules/pages";
 import { preloadRoute, preloadWhenIdle } from "./preload";
 import { activeModules, withModuleNav } from "./modules";
 import type { NavEntry } from "./modules/types";
@@ -115,38 +116,52 @@ function onKey(e: KeyboardEvent) {
     state.capture = true;
   }
 }
-const owner = computed(() => !state.me || state.me.role === "owner");
+const owner = computed(() => state.me?.role === "owner");
 /** The settings page: any area of the settings (lib/caps.ts), or the members and the trail for whoever manages members. */
-const settingsEntry = computed(() => owner.value || settingsAnywhere() || hasPerm("users.manage"));
+const settingsEntry = computed(() => !!state.me && (owner.value || settingsAnywhere() || hasPerm("users.manage")));
 const settingsLabel = computed(() => (owner.value || ["knowledge", "assistant", "ai", "channels", "system"].some((a) => settingsArea(a as "ai", "view")) ? "设置" : "成员与记录"));
 const allowed = (n: NavEntry) =>
   owner.value || !!n.member || (!!n.cap && hasCap(n.cap)) || (!!n.caps && n.caps.some((c) => hasCap(c))) || (!!n.space && capAnywhere(n.space, { own: n.own })) || (!!n.spaces && n.spaces.some((c) => capAnywhere(c, { own: n.own }))) || (!!n.perm && hasPerm(n.perm));
 // The owner finds the flow board on the work page (按阶段); everyone else in the nav.
-const shownNav = computed(() => (state.me ? withModuleNav(nav.value) : nav.value)
-  .flatMap(n => n.to === "/agents" && !hasPerm("agents.manage") ? [skillsEntry, reviewEntry] : [n])
-  .filter(allowed).filter(n => !((n.to === "/board" || n.to === "/listen") && owner.value)));
+const shownNav = computed(() => (state.me ? withModuleNav(nav.value) : [])
+  .flatMap(n => n.to === "/agents" && (!hasPerm("agents.manage") || !pageOn(n.to)) ? [skillsEntry, reviewEntry] : [n])
+  .map(entry => {
+    if (entry.to !== "/code") return entry;
+    const tabs = visibleCodeTabs();
+    return { ...entry, to: tabs[0]?.to ?? entry.to, label: tabs.length === 1 && tabs[0].id !== "work" ? tabs[0].label : entry.label };
+  })
+  .filter(entry => {
+    const target = router.resolve(entry.to);
+    return pageOn(target.path, target.query.tab) && allowed(entry);
+  })
+  .filter(entry => !(owner.value && pageOn("/") && (entry.to === "/board" || entry.to === "/listen"))));
 // A page of a module that is off (an old link, a bookmark) goes to the start page, for the owner too.
-const moduleOff = computed(() => typeof route.meta.module === "string" && !moduleOn(route.meta.module));
+const moduleOff = computed(() => !!state.me && routed.value && (!pageOn(route.path, route.query.tab) || (typeof route.meta.module === "string" && !moduleOn(route.meta.module))));
 // Pages someone other than the owner may open: the nav they see, a line's page under 工作, the graph (Wiki), their account,
 // and a question or view sent to them (`#/ui/<id>`, a notice's link: /api/ui/:id answers only its recipients; a
 // proposal's card goes on to the unified detail on 进化).
-const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), "/graph", "/account", "/ui", ...(settingsEntry.value ? ["/settings"] : []),
+const open = computed(() => [...shownNav.value.map((n) => n.to), ...(shownNav.value.some((n) => n.to === "/") ? ["/work"] : []), ...(capAnywhere("wiki.view") ? ["/graph"] : []), "/account", "/ui", ...(settingsEntry.value ? ["/settings"] : []),
   // 远程 joins the nav only after asking whether this machine has it: a link opened straight at it is judged before that.
-  ...(hasPerm("desktop.control") || hasCap("remote.browser") || hasCap("remote.view") || hasCap("remote.operate") ? ["/remote"] : [])]);
+  ...(hasPerm("desktop.control") || hasCap("remote.browser") || hasCap("remote.view") || hasCap("remote.operate") ? ["/remote"] : []),
+  ...visibleCodeTabs().map(entry => entry.to),
+  ...(hasCap("rules.view") ? ["/rules/archive"] : []),
+]);
 // Landing on a page they cannot use (the start page, an old link) goes to 问答, without drawing it first
 // (its requests would only come back refused).
 // Until the router has resolved the address the page was opened at (its view loads on demand), the path
 // still reads "/": judging then would send a member's deep link to 问答.
-const routed = ref(false);
-void router.isReady().then(() => (routed.value = true));
-const pathOpen = computed(() => !moduleOff.value && (owner.value || !state.me || !routed.value || bare.value || (reviewTab.value
-  ? allowed(reviewEntry) : skillsTab.value && !hasPerm("agents.manage") ? allowed(skillsEntry) : open.value.some((p) => route.path === p || route.path.startsWith(p + "/")))));
-watch(pathOpen, (ok) => {
-  if (!ok) void router.replace(moduleOff.value ? "/" : "/ask");
-}, { immediate: true });
 // A share link is opened by people without a token, the login page before logging in: no frame, nothing else loaded.
 const BARE = ["#/share/", "#/login"];
 const bare = computed(() => route.path.startsWith("/share/") || route.path === "/login" || route.path === "/cli-login" || (!route.matched.length && [...BARE, "#/cli-login"].some((b) => location.hash.startsWith(b))));
+const routed = ref(!!route.matched.length);
+void router.isReady().then(() => (routed.value = true));
+const pathOpen = computed(() => !moduleOff.value && (owner.value || !state.me || !routed.value || bare.value || (reviewTab.value
+  ? allowed(reviewEntry) : skillsTab.value && !hasPerm("agents.manage") ? allowed(skillsEntry) : open.value.some((p) => route.path === p || route.path.startsWith(p + "/")))));
+const workFlow = computed(() => owner.value && /^\/items\/[^/]+\/flow$/.test(route.path) && pageOn("/"));
+watch([pathOpen, workFlow], ([ok, redirect]) => {
+  if (!ok) void router.replace(route.path === "/code" && visibleCodeTabs().length ? visibleCodeTabs()[0].to : "/ask");
+  else if (redirect) void router.replace({ path: `/work/${encodeURIComponent(String(route.params.id))}`, query: { ...route.query, tab: "flow" }, hash: route.hash });
+}, { immediate: true });
 // Live events only with the app frame: a share link is read once, the login pages have nothing to follow.
 watch(bare, (b) => setLiveEvents(!b), { immediate: true });
 // One remote session on a page of its own (Remote.vue): no sidebar, still logged in, dialogs and toasts.
@@ -155,7 +170,20 @@ onMounted(async () => {
   if (BARE.some((b) => location.hash.startsWith(b))) return;
   window.addEventListener("keydown", onKey);
   try {
-    state.me = await get("/api/me");
+    const me = await get<NonNullable<typeof state.me>>("/api/me");
+    const [modules, context] = await Promise.all([
+      get<RuntimeModule[]>("/api/modules").catch(error => {
+        if (error.status === 404) return null;
+        throw error;
+      }),
+      hasCap("settings.system.view", me) ? get<ContextSettings>("/api/context").catch(error => {
+        if ([403, 404, 409].includes(error.status)) return null;
+        throw error;
+      }) : null,
+    ]);
+    runningModules.value = modules;
+    contextSettings.value = context;
+    state.me = me;
     setTimeZone(state.me?.timezone);
     void router.isReady().then(() => preloadWhenIdle(activeModules().flatMap(m => m.preload ?? [])));
     await loadSpaces();
@@ -229,7 +257,7 @@ const cycleTheme = () => (state.theme = state.theme === "auto" ? "dark" : state.
       </div>
       <div v-if="loadError" class="page"><div class="card pad err">无法连接 omem 服务：{{ loadError }}</div></div>
       <!-- A page whose path names the space (/wiki/<space>, /graph/<space>) follows the path: picking a space pushes the new path first. -->
-      <router-view v-else-if="state.spaces.length && pathOpen" :key="route.path.split('/')[1] + String(route.params.space || state.space)" />
+      <router-view v-else-if="routed && state.me && state.spaces.length && pathOpen && !workFlow" :key="route.path.split('/')[1] + String(route.params.space || state.space)" />
       <div v-else class="page"><Skeleton variant="text" :rows="8" /></div>
     </main>
 

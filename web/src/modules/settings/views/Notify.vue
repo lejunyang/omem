@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { featureOn, moduleOn } from "../../../lib/caps";
 import { computed } from "vue";
 import { state } from "../../../store";
 import { useSettings } from "../lib/ctx";
@@ -28,9 +29,9 @@ async function saveProgress(patch: { messages?: string; thinking?: string }) {
   <Skeleton v-if="!config" :rows="5" />
   <div v-else class="stack">
     <NotificationSettings v-if="config.notify" :keys="['notify']" :config="config" :save="saveConfig" />
-    <ItemPushSettings v-if="owner && config.notify" :config="config" :save="saveConfig" />
+    <ItemPushSettings v-if="featureOn('items') && owner && config.notify" :config="config" :save="saveConfig" />
     <NotifyOutlets />
-    <SetCard id="set-progress" title="过程消息" :keys="['agents.progress']">
+    <SetCard v-if="moduleOn('lark')" id="set-progress" title="过程消息" :keys="['agents.progress']">
       <template #help>Agent 干活时飞书里能看到多少过程。过程都留在网页的运行页和工作会话里，这里只决定发不发到飞书。</template>
       <SetRow label="多 Agent 工作的话题里">
         <template #hint>{{ (config.agents?.progress?.messages ?? 'milestones') === 'all' ? "主助手每轮看完报告的回复都发出来" : "只有一张原地更新的进度卡；做完、要你决定、卡住或回答你时才发消息" }}</template>
@@ -41,7 +42,7 @@ async function saveProgress(patch: { messages?: string; thinking?: string }) {
         <UiSegmented :model-value="config.agents?.progress?.thinking ?? 'own'" size="sm" aria-label="思考气泡" :options="[{ value: 'own', label: '只在回答我时' }, { value: 'all', label: '全部' }, { value: 'off', label: '关' }]" @change="(v) => saveProgress({ thinking: v })" />
       </SetRow>
     </SetCard>
-    <div v-if="owner" class="card set-link">
+    <div v-if="owner && moduleOn('insights')" class="card set-link">
       <span class="grow">提醒有没有用：发了多少、处理了多少、哪些会话总是没人看</span>
       <RouterLink to="/insights?tab=omem">在数据页看</RouterLink>
     </div>

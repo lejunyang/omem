@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { moduleOn } from "../../../lib/caps";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { state } from "../../../store";
@@ -29,7 +30,7 @@ const owner = computed(() => state.me?.role === "owner");
 const FEED_KEYS = ["change", "entry", "profile", "skill", "state", "by", "type", "days"];
 const tab = computed<Tab>(() => {
   if (!owner.value) return "proposals";
-  if (route.query.tab === "evals") return "evals";
+  if (moduleOn("improve") && route.query.tab === "evals") return "evals";
   if (route.query.tab === "changes" || FEED_KEYS.some((k) => typeof route.query[k] === "string")) return "changes";
   return "proposals";
 });
@@ -37,7 +38,7 @@ const tab = computed<Tab>(() => {
 watch([() => route.query, owner], ([q]) => {
   if (owner.value && route.path === "/evolution" && q.tab === undefined && FEED_KEYS.some((k) => typeof q[k] === "string")) void router.replace({ query: { ...q, tab: "changes" } });
 }, { immediate: true });
-const tabs = [{ value: "proposals" as const, label: "提议" }, { value: "changes" as const, label: "变化记录" }, { value: "evals" as const, label: "评测集" }];
+const tabs = [{ value: "proposals" as const, label: "提议" }, { value: "changes" as const, label: "变化记录" }, { value: "evals" as const, label: "评测集" }].filter(entry => entry.value !== "evals" || moduleOn("improve"));
 const one = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 const profile = computed(() => one(route.query.profile));
 const skill = computed(() => one(route.query.skill));

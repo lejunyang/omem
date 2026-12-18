@@ -4,7 +4,7 @@ import { useSettings } from "../lib/ctx";
 import ModuleSlot from "../../ModuleSlot.vue";
 import FlowSettings from "../../flows/components/FlowSettings.vue";
 import SetGate from "../components/SetGate.vue";
-import { hasPerm } from "../../../lib/caps";
+import { featureOn, moduleOn, hasPerm } from "../../../lib/caps";
 import ItemSyncSettings from "../../items/components/ItemSyncSettings.vue";
 import SetCard from "../components/SetCard.vue";
 import SetRow from "../components/SetRow.vue";
@@ -86,27 +86,27 @@ async function saveItemDays(kind: string, raw: string) {
       <SetRow :keys="['agents.autoAdvance']" label="多 Agent 工作最多自动交办几次" hint="从你上次说话算起，0–50；0 表示每轮都先问你">
         <input class="input set-num" type="number" inputmode="numeric" min="0" max="50" aria-label="多 Agent 工作最多自动交办几次" :value="config.agents?.autoAdvance?.turns ?? 6" @change="saveAutoAdvance('turns', ($event.target as HTMLInputElement).value)" />
       </SetRow>
-      <SetRow :keys="['agents.autoAdvance']" label="编码交办自动改到第几轮" hint="评审要求修改时，1–20">
+      <SetRow v-if="moduleOn('coding')" :keys="['agents.autoAdvance']" label="编码交办自动改到第几轮" hint="评审要求修改时，1–20">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="20" aria-label="编码交办自动改到第几轮" :value="config.agents?.autoAdvance?.codeRounds ?? 3" @change="saveAutoAdvance('codeRounds', ($event.target as HTMLInputElement).value)" />
       </SetRow>
-      <SetRow :keys="['agents.autoAdvance']" label="编码时 AI 额度用完或排不上">
+      <SetRow v-if="moduleOn('coding')" :keys="['agents.autoAdvance']" label="编码时 AI 额度用完或排不上">
         <template #hint>{{ ON_QUOTA[config.agents?.autoAdvance?.codeOnQuota ?? 'switch'].hint }}</template>
         <UiSegmented :model-value="config.agents?.autoAdvance?.codeOnQuota ?? 'switch'" size="sm" aria-label="编码时 AI 额度用完或排不上" :options="Object.entries(ON_QUOTA).map(([value, o]) => ({ value, label: o.label }))" @change="saveOnQuota" />
       </SetRow>
-      <SetRow :keys="['flows']" label="会自己开始下一轮的流程，连着自己做几段后新一轮先问你" hint="只管循环的流程；一轮里的阶段按定义走，不因为段数问你。1–20">
+      <SetRow v-if="featureOn('flows')" :keys="['flows']" label="会自己开始下一轮的流程，连着自己做几段后新一轮先问你" hint="只管循环的流程；一轮里的阶段按定义走，不因为段数问你。1–20">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="20" aria-label="会自己开始下一轮的流程，连着自己做几段后新一轮先问你" :value="config.flows?.autoAdvance ?? 3" @change="saveFlows('autoAdvance', ($event.target as HTMLInputElement).value)" />
       </SetRow>
-      <SetRow :keys="['flows']" label="流程停在等你的阶段，几天后提醒" hint="1–365，之后每次间隔加倍">
+      <SetRow v-if="featureOn('flows')" :keys="['flows']" label="流程停在等你的阶段，几天后提醒" hint="1–365，之后每次间隔加倍">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="365" aria-label="停在等你的阶段过几天提醒" :value="config.flows?.staleDays ?? 2" @change="saveFlows('staleDays', ($event.target as HTMLInputElement).value)" />
       </SetRow>
-      <SetRow :keys="['agents.autoAdvance']" label="编码前检查" hint="新交办开始编码前，先查会碰到什么、以前出过什么问题、改完要回归什么">
+      <SetRow v-if="moduleOn('coding')" :keys="['agents.autoAdvance']" label="编码前检查" hint="新交办开始编码前，先查会碰到什么、以前出过什么问题、改完要回归什么">
         <UiCheckbox :model-value="config.agents?.autoAdvance?.preCheck !== false" switch aria-label="编码前检查" @change="savePreCheck" />
       </SetRow>
     </SetCard>
 
     <SetGate :keys="['flows', 'studies']"><FlowSettings :flows="config.flows" :studies="config.studies" @save="(partial, note) => saveConfig(partial, note).then(() => load())" /></SetGate>
 
-    <SetCard id="set-design" title="方案先行" :keys="['agents.design']">
+    <SetCard v-if="moduleOn('coding')" id="set-design" title="方案先行" :keys="['agents.design']">
       <template #help>值得的交办在编码前先写一份方案：几个决定，每个说清改什么、为什么、不选什么，有要你定的就问你。你确认后编码 Agent 照它做，评审也对照它看。写方案的是角色“写方案”，在 Agent 页给它选最强的模型。仓库空间的设置里也可以让某个仓库总是先写；你对助手说“不用方案，直接改”时这次不写。</template>
       <SetRow label="什么时候先写方案">
         <template #hint>{{ (config.agents?.design?.mode ?? 'auto') === 'auto' ? "要改现有分工或接口、有两种以上说得通的做法、或要求重构时" : config.agents?.design?.mode === 'always' ? "每次交办都先写" : "都不写" }}</template>
@@ -117,7 +117,7 @@ async function saveItemDays(kind: string, raw: string) {
       </SetRow>
     </SetCard>
 
-    <SetCard id="set-code-ci" title="推送后盯 CI" :keys="['agents.codeCi']">
+    <SetCard v-if="moduleOn('coding')" id="set-code-ci" title="推送后盯 CI" :keys="['agents.codeCi']">
       <template #help>交办的分支推上去以后，omem 隔一会儿查一次这个提交的 CI（要有认得这个仓库的插件，比如 GitHub，并且你连接过）。没过就把失败的检查和日志交回那次交办接着修；看起来不是代码的问题、同一处修了还失败、或到了轮数上限时先问你。</template>
       <SetRow label="推送后盯 CI">
         <UiCheckbox :model-value="config.agents?.codeCi?.enabled !== false" switch aria-label="推送后盯 CI" @change="(v) => saveCi({ enabled: v }, v ? '推送后盯 CI' : '推送后不再盯 CI')" />
@@ -135,7 +135,7 @@ async function saveItemDays(kind: string, raw: string) {
 
     <ModuleSlot place="settings:advance" />
 
-    <SetCard v-if="config.items" id="set-item-expiry" title="事项自动收尾" :keys="['items']">
+    <SetCard v-if="featureOn('items') && config.items" id="set-item-expiry" title="事项自动收尾" :keys="['items']">
       <template #help>做完的事不用回来点完成。一件事项在下面的天数里没有新进展（你改动它、或有新的材料记进来），就标为“过期”；截止或提醒时间还没到的不会过期，提醒在时间过后一天过期。过期不算完成，有新进展会自动重新打开。每天的“事项清点”卡片里可以逐条保留或恢复。</template>
       <SetRow label="没有进展的事项按期限自动过期">
         <UiCheckbox :model-value="config.items.expiry" switch aria-label="没有进展的事项按期限自动过期" @change="(v) => saveItems({ expiry: v })" />
@@ -153,7 +153,7 @@ async function saveItemDays(kind: string, raw: string) {
       </SetRow>
     </SetCard>
 
-    <ItemSyncSettings v-if="hasPerm('connector.use')" />
+    <ItemSyncSettings v-if="featureOn('items') && hasPerm('connector.use')" />
   </div>
 </template>
 

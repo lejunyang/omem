@@ -27,10 +27,24 @@ export function followMe(get: () => Who) {
 
 const isOwner = (me: Who) => !me || me.role === "owner";
 
-/** Is this built-in module on? Its nav entry, pages and settings cards show only then, for the owner too. */
+export type RuntimeModule = { id: string; label: string; description: string };
+export type ContextKind = {
+  id: string; label: string; owner: string; switchable: boolean; requires: string[];
+  configuredEnabled: boolean; effectiveEnabled: boolean; effectiveReason: string | null;
+  nextEnabled: boolean; nextReason: string | null; blockedBy?: string;
+};
+export type ContextSettings = {
+  kinds: ContextKind[]; restartRequired: boolean; unknown: string[]; refused: { id: string; reason: string }[];
+};
+export const runningModules = shallowRef<RuntimeModule[] | null>(null);
+export const contextSettings = shallowRef<ContextSettings | null>(null);
+
 export function moduleOn(id: string, me: Who = current()) {
-  return !me?.modulesOff?.includes(id);
+  return runningModules.value?.some(entry => entry.id === id) ?? !me?.modulesOff?.includes(id);
 }
+
+export const kindOn = (id: string) => contextSettings.value?.kinds.find(kind => kind.id === id)?.effectiveEnabled ?? true;
+export const featureOn = (id: string, kind = id) => moduleOn(id) && kindOn(kind);
 
 /** Before capabilities: what a member could open (the nav's `member: true` pages) and the old permissions. */
 function legacy(me: Me, cap: string, space?: string) {

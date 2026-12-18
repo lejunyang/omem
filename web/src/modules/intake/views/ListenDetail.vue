@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { featureOn, kindOn, moduleOn } from "../../../lib/caps";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { del, get, put } from "../../../api";
@@ -87,7 +88,7 @@ type Captured = { chatId: string; name: string; kind: string; lastMessageAt?: st
 const captured = ref<Captured[]>([]);
 // A member picks from the groups he may watch (his captured ones, the bot's groups he is in).
 const observable = ref<ListenChats | null>(null);
-if (!props.embedded && owner.value) void get<{ chats: Captured[] }>("/api/lark/captured").then((r) => (captured.value = r.chats)).catch(() => {});
+if (!props.embedded && owner.value && moduleOn("lark") && kindOn("chats")) void get<{ chats: Captured[] }>("/api/lark/captured").then((r) => (captured.value = r.chats)).catch(() => {});
 if (!props.embedded && !owner.value) void get<ListenChats>("/api/listen/chats").then((r) => (observable.value = r)).catch(() => {});
 const allListens = ref<ListenView[]>([]);
 watch(chatId, (id) => id && void get<ListenView[]>("/api/listen").then((r) => (allListens.value = r)).catch(() => {}), { immediate: true });
@@ -112,7 +113,7 @@ type Tab = "summary" | "lessons" | "memories" | "handling" | "settings" | "cases
 const cases = computed(() => detail.value?.cases ?? chat.value?.cases ?? []);
 const memories = computed<ListenMemory[]>(() => detail.value?.memories ?? chat.value?.memories ?? []);
 const num = (n: number) => (n ? ` ${n}` : "");
-const tabs = computed<{ key: Tab; label: string }[]>(() => {
+const allTabs = computed<{ key: Tab; label: string }[]>(() => {
   if (chat.value) return [{ key: "cases", label: `案例${num(cases.value.length)}` }, { key: "memories", label: `记忆${num(memories.value.length)}` }];
   if (!c.value) return [];
   const lessons = { key: "lessons" as Tab, label: `经验和案例${num(cases.value.length)}` };
@@ -128,6 +129,11 @@ const tabs = computed<{ key: Tab; label: string }[]>(() => {
   ];
 });
 // The page keeps its tab in the address; inside a line's page (which has its own tabs there) it keeps it here.
+const tabs = computed(() => allTabs.value.filter(entry => {
+  if (entry.key === "memories") return featureOn("memory");
+  if (entry.key === "cases" || entry.key === "lessons") return kindOn("cases");
+  return true;
+}));
 const innerTab = ref<Tab | "">("");
 const tab = computed<Tab>({
   get: () => {
@@ -237,10 +243,10 @@ const outcomeTone = { handled: "ok", quiet: "", screened: "" } as const;
           <button v-if="groupRows.length > 1" type="button" class="groups-toggle small" :aria-expanded="groupsOpen" aria-controls="ls-groups" @click="groupsOpen = !groupsOpen">
             {{ groupRows.length }} 个群<Icon name="down" :size="14" class="caret" :class="{ open: groupsOpen }" />
           </button>
-          <span v-else class="small muted one-group">1 个群：<router-link v-if="owner" :to="`/lark/chats/${encodeURIComponent(groupRows[0].id)}`">{{ groupRows[0].name }}</router-link><template v-else>{{ groupRows[0].name }}</template></span>
+          <span v-else class="small muted one-group">1 个群：<router-link v-if="owner && moduleOn('lark') && kindOn('chats')" :to="`/lark/chats/${encodeURIComponent(groupRows[0].id)}`">{{ groupRows[0].name }}</router-link><template v-else>{{ groupRows[0].name }}</template></span>
           <ul v-if="groupsOpen && groupRows.length > 1" id="ls-groups" class="group-list">
             <li v-for="g in groupRows" :key="g.id">
-              <router-link v-if="owner" :to="`/lark/chats/${encodeURIComponent(g.id)}`" class="gname" :title="g.name">{{ g.name }}</router-link>
+              <router-link v-if="owner && moduleOn('lark') && kindOn('chats')" :to="`/lark/chats/${encodeURIComponent(g.id)}`" class="gname" :title="g.name">{{ g.name }}</router-link>
               <span v-else class="gname" :title="g.name">{{ g.name }}</span>
               <span v-if="owner" class="small muted gwhen" :title="g.lastAt ? fmtTime(g.lastAt) : ''">{{ g.lastAt ? `最近一条 ${relTime(g.lastAt)}` : "还没采集到消息" }}</span>
             </li>

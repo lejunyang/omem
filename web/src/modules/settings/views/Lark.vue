@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { moduleOn } from "../../../lib/caps";
 import { computed, ref } from "vue";
 import { get } from "../../../api";
 import LarkBotScan from "../components/LarkBotScan.vue";
@@ -62,10 +63,10 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
 <template>
   <Skeleton v-if="!config" :rows="6" />
   <div v-else class="stack">
-    <SetCard v-if="config.lark" id="set-lark-bot" title="飞书机器人">
+    <SetCard v-if="moduleOn('lark') && config.lark" id="set-lark-bot" title="飞书机器人">
       <template #help>飞书机器人是日常指挥入口：私聊可以提问、交代事项、交办任务；机器人所在的群聊会被保存为聊天材料并交给助理整理。通知也会发到私聊。在终端运行 <span class="mono">omem setup</span> → 渠道 → 飞书机器人：扫码创建新机器人，或绑定 lark-cli 里已有的应用；权限、长连接事件和卡片回调一并申请，不用复制 App Secret。密钥只存在本机 <span class="mono">secrets/lark.json</span>（环境变量 {{ config.lark.appSecretEnv }} 可覆盖）。</template>
       <template #aside>
-        <span v-if="config.lark.appId" class="badge" :class="{ ok: config.lark.ownerOpenId }" :title="config.lark.appId">{{ config.lark.ownerOpenId ? "已绑定 · 本人已确认" : "已绑定 · 待确认本人" }}</span>
+        <span v-if="moduleOn('lark') && config.lark.appId" class="badge" :class="{ ok: config.lark.ownerOpenId }" :title="config.lark.appId">{{ config.lark.ownerOpenId ? "已绑定 · 本人已确认" : "已绑定 · 待确认本人" }}</span>
         <span v-else class="badge">未绑定</span>
       </template>
       <SetRow label="启用飞书机器人">
@@ -89,7 +90,7 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
       </SetRow>
     </SetCard>
 
-    <SetCard v-if="config.lark?.appId" id="set-lark-check" title="机器人权限与事件">
+    <SetCard v-if="moduleOn('lark') && config.lark?.appId" id="set-lark-check" title="机器人权限与事件">
       <template #help>omem 用到的应用权限（机器人的、成员连接飞书的）、事件订阅和卡片回调。主机器人由实例主人扫码更新。成员的助手由成员在账号页扫码。之后在开发者后台发布新版本才生效，再点“检查”看结果。在后台手动加的权限同样要发布新版本才算开通。</template>
       <template #aside><button class="btn sm" :disabled="botChecking" @click="checkBots">{{ botChecking ? "检查中…" : "检查" }}</button></template>
       <div v-for="b in botCheck ?? []" :key="b.ref" class="set-pad bot">
@@ -148,13 +149,13 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
       </div>
     </SetCard>
 
-    <AssistantsSettings />
+    <AssistantsSettings v-if="moduleOn('lark')" />
 
-    <SetCard v-if="config.lark" title="机器人在群里">
+    <SetCard v-if="moduleOn('lark') && config.lark" title="机器人在群里">
       <SetRow label="机器人之间连续转交最多" hint="之后等有人发话">
         <UiSelect :model-value="String(config.lark.botRelay ?? 4)" size="sm" width="96px" aria-label="机器人之间连续转交上限" :options="['0', '1', '2', '4', '6', '10'].map((v) => ({ value: v, label: `${v} 次` }))" @change="(v) => saveConfig({ lark: { ...config.lark, botRelay: Number(v) } }, `机器人之间连续转交最多 ${v} 次`)" />
       </SetRow>
-      <SetRow label="盯着的群，每批消息先筛一遍">
+      <SetRow v-if="moduleOn('intake')" label="盯着的群，每批消息先筛一遍">
         <template #hint><HelpText>助手盯着的群每攒一批消息交给它看一次。打开后每批先由决策模型判断有没有助手能介入的事：只是闲聊、“稍等”“收到”、进度播报的就不交给助手，省下一次完整运行；@ 你或 @ 机器人的消息不筛，判断出错时照常交给助手。单个群可以让助手按你的话单独开关。</HelpText></template>
         <UiCheckbox :model-value="config.lark.watchPrefilter !== false" switch aria-label="盯着的群每批消息先由决策模型筛一遍" @change="(v) => saveConfig({ lark: { ...config.lark, watchPrefilter: v } }, v ? '盯群的每批消息先由决策模型筛一遍' : '盯群的每批消息都交给助手看')" />
       </SetRow>
@@ -162,7 +163,7 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
 
     <PluginChannels />
 
-    <SetCard v-if="config.telegram" id="set-telegram" title="Telegram 机器人">
+    <SetCard v-if="moduleOn('telegram') && config.telegram" id="set-telegram" title="Telegram 机器人">
       <template #help>用 @BotFather 创建机器人，把 token 放在环境变量 <span class="mono">{{ config.telegram.tokenEnv }}</span>。首次给机器人发消息会回复你的 chat id。</template>
       <SetRow label="启用">
         <UiCheckbox :model-value="config.telegram.enabled" switch aria-label="启用 Telegram 机器人" @change="(v) => saveConfig({ telegram: { ...config.telegram, enabled: v } })" />
@@ -172,7 +173,7 @@ const optional = (b: BotCheck) => b.events.missing.filter((e) => e.optional);
       </SetRow>
     </SetCard>
 
-    <SetCard v-if="config.onebot" id="set-onebot" title="QQ / 微信机器人">
+    <SetCard v-if="moduleOn('onebot') && config.onebot" id="set-onebot" title="QQ / 微信机器人">
       <template #help>连接 NapCat、LLOneBot、Lagrange 等 OneBot v11 实现（正向 WebSocket）。私聊里只有本人能指挥助理；群消息保存为聊天材料并交给助理整理。</template>
       <SetRow label="启用">
         <UiCheckbox :model-value="config.onebot.enabled" switch aria-label="启用 QQ / 微信机器人" @change="(v) => saveConfig({ onebot: { ...config.onebot, enabled: v } })" />

@@ -3,7 +3,7 @@ import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { followMe, type Me } from "../../../../web/src/lib/caps.ts";
+import { followMe, runningModules, type Me } from "../../../../web/src/lib/caps.ts";
 import App from "../../../../web/src/App.vue";
 import Agents from "../../../../web/src/modules/agent/views/Agents.vue";
 
@@ -38,6 +38,7 @@ afterEach(() => {
   get.mockReset();
   put.mockReset();
   followMe(() => null);
+  runningModules.value = null;
 });
 
 it.each([false, true])("opens review settings from the member's sidebar and an old tier deep link (edit=%s)", async edit => {
@@ -48,6 +49,7 @@ it.each([false, true])("opens review settings from the member's sidebar and an o
   vi.stubGlobal("window", { addEventListener: vi.fn() });
   const responses: Record<string, unknown> = {
     "/api/me": me, "/api/plugins": [],
+    "/api/modules": [{ id: "coding" }, { id: "skills" }],
     "/api/review-settings": { rereviewAllEvery: 2, codeRounds: 3, checks: [], specs: [] },
     "/api/review-options": { fields: {}, descriptions: {}, ops: [] },
     "/api/settings?section=assistant": { agents: [] },

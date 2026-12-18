@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { featureOn, kindOn, moduleOn } from "../../../lib/caps";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { get, post, put } from "../../../api";
@@ -23,16 +24,18 @@ import UiSelect from "../../../ui/UiSelect.vue";
  */
 const { config, saveConfig } = useSettings();
 /** The owner's own Feishu (lark-cli): someone else managing settings sees only the shared rows; their own documents are on their account page. */
+const lark = computed(() => moduleOn("lark") && !!config.value?.lark?.capture);
 const isOwner = computed(() => !state.me || state.me.role === "owner");
 type Sub = "docs" | "capture" | "platforms";
 const SUBS: { value: Sub; label: string }[] = [
   { value: "docs", label: "飞书文档" },
-  { value: "capture", label: "消息采集" },
+  ...(kindOn("chats") ? [{ value: "capture" as const, label: "消息采集" }] : []),
   { value: "platforms", label: "其他平台" },
 ];
 const route = useRoute();
 const fromCard: Record<string, Sub> = { "lark-docs": "docs", "lark-recent-docs": "docs", "lark-kb": "docs", "lark-capture": "capture", platforms: "platforms", "source-parsers": "platforms" };
-const sub = ref<Sub>(fromCard[String(route.query.card ?? "")] ?? (SUBS.some((s) => s.value === route.query.sub) ? (route.query.sub as Sub) : "docs"));
+const requested = fromCard[String(route.query.card ?? "")] ?? (SUBS.some((s) => s.value === route.query.sub) ? (route.query.sub as Sub) : "docs");
+const sub = ref<Sub>(SUBS.some(entry => entry.value === requested) ? requested : "docs");
 
 // 关注: only how many there are, and where they live now.
 const listens = ref<ListenView[] | null>(null);
@@ -177,26 +180,29 @@ async function grantPerms() {
   }
 }
 
-watch(() => !!config.value?.lark?.capture, available => {
-  if (available) { void loadCaptured(); void loadCrawls(); }
+watch(lark, available => {
+  if (available) {
+    if (kindOn("chats")) void loadCaptured();
+    void loadCrawls();
+  }
 }, { immediate: true });
 
 onMounted(() => {
-  void get<ListenView[]>("/api/listen").then((l) => (listens.value = l)).catch(() => (listens.value = []));
+  if (moduleOn("intake")) void get<ListenView[]>("/api/listen").then((l) => (listens.value = l)).catch(() => (listens.value = []));
 });
 </script>
 
 <template>
   <Skeleton v-if="!config" :rows="6" />
   <div v-else class="stack">
-    <HelpText lead>omem 从哪些平台读内容：你本人的飞书（lark-cli 的个人登录，只读），以及成员各自连接的 Notion、GitHub、Google、钉钉等平台。机器人和聊天渠道在“渠道”里，谁能登录在“成员”里。</HelpText>
-    <div class="card set-link">
-      <span class="grow">关注：{{ listens === null ? "…" : activeListens ? `在关注 ${activeListens} 件事` : "还没有关注" }}。看着哪些群和事、怎么回，在工作页里看和改</span>
-      <RouterLink to="/">去工作页看</RouterLink>
+    <HelpText lead>在这里管理<template v-if="lark">飞书采集和</template>成员可连接的平台。机器人和聊天渠道在“渠道”里，谁能登录在“成员”里。</HelpText>
+    <div v-if="moduleOn('intake')" class="card set-link">
+      <span class="grow">关注：{{ listens === null ? "…" : activeListens ? `在关注 ${activeListens} 件事` : "还没有关注" }}</span>
+      <RouterLink :to="featureOn('lines') ? '/' : '/listen'">查看关注</RouterLink>
     </div>
-    <UiSegmented v-if="config.lark?.capture" v-model="sub" size="sm" aria-label="采集分类" :options="SUBS" />
+    <UiSegmented v-if="lark" v-model="sub" size="sm" aria-label="采集分类" :options="SUBS" />
 
-    <template v-if="config.lark?.capture && sub === 'docs'">
+    <template v-if="lark && sub === 'docs'">
       <SetCard id="set-lark-docs" title="导入飞书文档">
         <template #help>读飞书文档时，它链接的文档和它在知识库里的子页面一起导入，层数从最先给的那篇算起（不是每篇子文档各算一遍）。整个知识库或很大的目录交给助理用“知识库爬取”分批读，进度存在库里，可以配合定时规则每天读一批。</template>
         <SetRow label="跟随层数" hint="0–5，0 = 只读这一篇">
@@ -281,7 +287,7 @@ onMounted(() => {
       </SetCard>
     </template>
 
-    <template v-else-if="config.lark?.capture && sub === 'capture'">
+    <template v-else-if="lark && sub === 'capture'">
       <SetCard id="set-lark-capture" title="个人消息采集">
         <template #help>使用本机 lark-cli 的个人登录读取会话；除了你亲手发出的私聊指令和规则里的“拉机器人进群”，从不以你的身份发消息或操作；定时采集在“定时任务”里开。omem 机器人自己的私聊和它在群里发的消息不会被采集。</template>
         <template #aside><button class="btn ghost sm" @click="pollNow">立即采集</button></template>

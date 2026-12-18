@@ -18,7 +18,7 @@ import RunAsConsents from "../../rules/components/RunAsConsents.vue";
 import MonoLine from "../../../ui/MonoLine.vue";
 import { fmtTime, state, toast } from "../../../store";
 import { confirmDialog } from "../../../lib/dialog";
-import { capAnywhere } from "../../../lib/caps";
+import { featureOn as active, kindOn, moduleOn, capAnywhere } from "../../../lib/caps";
 import { OTHERS, othersLabel, spaceOthersOptions, type Others } from "../../../lib/session-others";
 import { ownerCalled } from "../../../lib/owner-name";
 import { selfHint, SWITCH_LABEL, usesText, type AssistView } from "../lib/member-assist";
@@ -45,6 +45,7 @@ type Account = {
 
 const route = useRoute();
 const acc = ref<Account | null>(null);
+const loginProviders = computed(() => acc.value?.providers.filter(provider => provider.id !== "lark" || moduleOn("lark")) ?? []);
 // Spaces this person manages (space.manage): their members, by user id. The owner does this in 设置 → 成员.
 type Member = { id: string; name: string; spaceRole: string };
 const managed = computed(() => (state.me && state.me.role !== "owner" ? state.spaces.filter((s) => s.kind !== "personal" && (state.me!.manages ?? []).includes(s.id)) : []));
@@ -97,10 +98,10 @@ type Connections = { connections: Conn[]; available: Available[]; may: boolean; 
 const conns = ref<Connections | null>(null);
 const picked = ref<Record<string, string[]>>({});
 // A call ran into a missing scope (a link from a notification): ask for just that one.
-const askScopes = computed(() => (route.query.connect === "lark" && typeof route.query.scopes === "string" ? route.query.scopes : ""));
+const askScopes = computed(() => (moduleOn("lark") && route.query.connect === "lark" && typeof route.query.scopes === "string" ? route.query.scopes : ""));
 // The owner reads and writes Feishu through lark-cli's own login (设置 → 渠道), not a connection here.
 const connQuery = ref("");
-const offeredProviders = computed(() => (conns.value?.available ?? []).filter((p) => !(state.me?.role === "owner" && p.id === "lark")));
+const offeredProviders = computed(() => (conns.value?.available ?? []).filter((p) => p.id !== "lark" || (moduleOn("lark") && state.me?.role !== "owner")));
 // Connected ones first; a search box once there are more than a few.
 const shownProviders = computed(() => {
   const q = connQuery.value.trim().toLowerCase();
@@ -294,7 +295,7 @@ async function signOut(s: Session) {
  */
 const assist = ref<AssistView | null>(null);
 async function loadAssist() {
-  if (!state.me || state.me.role === "owner" || state.me.role === "observer" || !capAnywhere("items.edit")) return;
+  if (!state.me || state.me.role === "owner" || state.me.role === "observer" || !active("items") || !capAnywhere("items.edit")) return;
   assist.value = await get<AssistView>("/api/me/assist").catch(() => null);
 }
 const routine = computed(() => assist.value?.routine ?? null);
@@ -376,7 +377,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
 
       <h2 class="section-title">登录方式</h2>
       <div class="list">
-        <div v-for="p in acc.providers" :key="p.id" class="card pad row wrap">
+        <div v-for="p in loginProviders" :key="p.id" class="card pad row wrap">
           <strong>{{ p.label }}</strong>
           <span v-if="p.primary" class="badge accent">主要登录方</span>
           <span class="spacer" />
@@ -388,11 +389,11 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
           </template>
           <button v-else class="btn sm" :disabled="!!p.unavailable" :title="p.unavailable ?? ''" @click="bind(p)">绑定</button>
         </div>
-        <p v-if="!acc.providers.length" class="muted small">还没有打开任何登录方式。</p>
+        <p v-if="!loginProviders.length" class="muted small">还没有打开任何登录方式。</p>
       </div>
       <p v-if="aliases.length" class="muted small aliases"><span>渠道里的身份（机器人靠它认出你）：</span><span v-for="a in aliases" :key="`${a.provider}:${a.externalId}`" class="alias">{{ a.provider }} <MonoLine :text="a.externalId" copy /></span></p>
 
-      <AssistantsSettings own />
+      <AssistantsSettings v-if="moduleOn('lark')" own />
 
       <h2 class="section-title">已连接的应用</h2>
       <div v-if="askScopes" class="card pad stack warn-box">
@@ -458,13 +459,13 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
         </div>
         <div v-if="p.id === 'lark' && connOf('lark')?.capture" class="stack tight capture">
           <strong class="small">采集到 omem</strong>
-          <p class="muted small">授权消息只让助手在你让它看时读。要把聊天保存到你的个人空间（之后能检索、整理），在这里打开；默认不采集。每次读最近活跃的 30 个会话，已经在共享空间里的群不再存一份。文档是你最近打开过的，连同它们链接的文档。</p>
-          <div class="row wrap feature">
+          <p v-if="kindOn('chats')" class="muted small">授权消息只让助手在你让它看时读。要把聊天保存到你的个人空间（之后能检索、整理），在这里打开；默认不采集。每次读最近活跃的 30 个会话，已经在共享空间里的群不再存一份。文档是你最近打开过的，连同它们链接的文档。</p>
+          <div v-if="kindOn('chats')" class="row wrap feature">
             <div class="stack tight"><span>群聊</span><span class="muted small">{{ featureOn(connOf('lark')!, "messages") ? "你所在的群" : "先授权“群聊消息”" }}</span></div>
             <span class="spacer" />
             <UiCheckbox :model-value="connOf('lark')!.capture!.group" switch size="sm" :disabled="!featureOn(connOf('lark')!, 'messages')" aria-label="采集群聊" @change="(v) => setCapture({ group: v })" />
           </div>
-          <div class="row wrap feature">
+          <div v-if="kindOn('chats')" class="row wrap feature">
             <div class="stack tight"><span>单聊</span><span class="muted small">{{ featureOn(connOf('lark')!, "messages-p2p") ? "你和别人的私聊" : "先授权“单聊消息”" }}</span></div>
             <span class="spacer" />
             <UiCheckbox :model-value="connOf('lark')!.capture!.p2p" switch size="sm" :disabled="!featureOn(connOf('lark')!, 'messages-p2p')" aria-label="采集单聊" @change="(v) => setCapture({ p2p: v })" />
@@ -514,19 +515,19 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
         <h2 class="section-title">助手替我做的事</h2>
         <p class="muted small sec-note">{{ ownerName }}给你开了哪些、现在能不能跑。推到飞书和每天的事项卡你可以自己关；例行推进和用谁的 AI 要花钱，只有{{ ownerName }}能开。</p>
         <div class="card pad stack assist">
-          <div class="row wrap feature">
+          <div v-if="active('lines')" class="row wrap feature">
             <div class="stack tight">
               <span>{{ SWITCH_LABEL.routine }}<span class="badge" :class="routine.on ? (routine.ready ? 'accent' : 'warn') : ''">{{ routine.on ? (routine.ready ? "开着" : "开着，现在不跑") : "没开" }}</span></span>
               <span class="muted small">{{ routineHint }}</span>
             </div>
           </div>
-          <div v-if="routine.on" class="stack tight small">
+          <div v-if="active('lines') && routine.on" class="stack tight small">
             <span class="muted">用谁的 AI：{{ usesText(assist.effective.uses) }}</span>
             <ul class="sources">
               <li v-for="s in routine.sources ?? []" :key="s.use"><span :class="s.ok ? 'ok-text' : 'muted'">{{ s.ok ? "能用" : "用不了" }}</span> {{ s.label }}<template v-if="!s.ok && s.reason">：{{ s.reason }}</template></li>
             </ul>
           </div>
-          <div class="row wrap feature">
+          <div v-if="active('flows')" class="row wrap feature">
             <div class="stack tight">
               <span>{{ SWITCH_LABEL.flowReview }}<span class="badge" :class="assist.effective.flowReview ? 'accent' : ''">{{ assist.effective.flowReview ? "开着" : "没开" }}</span></span>
               <span class="muted small">你事项上的流程走完或停下时，把写好的回顾发给你。{{ ownerName }}给你开的。</span>
@@ -540,7 +541,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
             <span class="spacer" />
             <UiCheckbox :model-value="assist.today.on" switch size="sm" :disabled="assist.today.locked" aria-label="每天一张我的事项卡" @change="(v) => setSelf('today', v)" />
           </div>
-          <div class="row wrap feature">
+          <div v-if="moduleOn('lark')" class="row wrap feature">
             <div class="stack tight">
               <span>{{ SWITCH_LABEL.push }}</span>
               <span class="muted small">{{ selfHint("push", assist, ownerName) }}</span>
@@ -615,7 +616,7 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
           <div class="row wrap">
             <strong>{{ sp.name }}</strong>
             <span class="spacer" />
-            <UiCheckbox :model-value="!!sp.settings?.larkAccess" size="sm" @change="(v) => setLarkAccess(sp.id, v)">飞书文档按各人的飞书权限显示</UiCheckbox>
+            <UiCheckbox v-if="moduleOn('lark')" :model-value="!!sp.settings?.larkAccess" size="sm" @change="(v) => setLarkAccess(sp.id, v)">飞书文档按各人的飞书权限显示</UiCheckbox>
           </div>
           <div class="row wrap feature">
             <div class="stack tight grow">

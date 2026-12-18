@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hasCap, moduleOn, settingsArea } from "../../../lib/caps";
 import { computed, onMounted, ref } from "vue";
 import { aiLine } from "../../agent/lib/model-names";
 import { get, post } from "../../../api";
@@ -45,13 +46,17 @@ async function endRest(kind: "group" | "p2p") {
   }
 }
 const reasonText = (r: Record<string, number>) => Object.entries(r).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${REASON[k] ?? k} ${n}`).join("、");
-onMounted(() => void get<{ replies: ReplyStats | null }>("/api/mentions").then((r) => (replyStats.value = r.replies)).catch(() => {}));
+onMounted(() => {
+  if (moduleOn("mentions") && settingsArea("assistant", "view")) void get<{ replies: ReplyStats | null }>("/api/mentions").then((r) => (replyStats.value = r.replies)).catch(() => {});
+});
 
 const off = computed(() => config.value?.mentions?.enabled === false);
 
 // 快速通道 (docs/v2/loops/first-look.md): where a first look's first message goes by default, and which AI looks.
 const fl = ref<FirstLookOptions | null>(null);
-onMounted(() => void firstLookOptions(true).then((o) => (fl.value = o)).catch(() => {}));
+onMounted(() => {
+  if (hasCap("rules.view") && (moduleOn("rules") || moduleOn("intake") || moduleOn("mentions"))) void firstLookOptions(true).then((o) => (fl.value = o)).catch(() => {});
+});
 const FIRST_TO: { value: FirstTo; label: string }[] = [{ value: "dm", label: "私聊发给我" }, { value: "ephemeral", label: "群里只有我看得到" }, { value: "chat", label: "发到群里" }];
 const firstTo = computed<FirstTo>(() => config.value?.firstLook?.to ?? fl.value?.to ?? "dm");
 function saveFirstTo(v: FirstTo) {
@@ -160,7 +165,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
 <template>
   <Skeleton v-if="!config" :rows="6" />
   <div v-else class="stack">
-    <SetCard id="set-mentions" title="有人找你" :keys="['mentions']">
+    <SetCard v-if="moduleOn('mentions')" id="set-mentions" title="有人找你" :keys="['mentions']">
       <template #help>有人在群里 @ 你或私聊你，过几分钟你还没处理时，先由一次很小的判断看是什么事：不用管、简短提醒你，还是值得先查；值得查的交给主助手以你的身份读上下文、查资料，再提醒你结论和建议的回复。你回复那条提醒就接着聊。它排在所有规则之后：规则在这条消息上触发过或正等着处理，这里就不管。分诊的标准是“有人找你·分诊”角色，在 Agent 页可以改。</template>
       <SetRow label="有人找你时先分诊再提醒">
         <UiCheckbox :model-value="!off" switch aria-label="有人找你时先分诊再提醒" @change="(v) => saveMentions({ enabled: v }, v ? '有人找你时先分诊再提醒' : '已关闭：有人找你时不再分诊')" />
@@ -171,7 +176,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       <SetRow label="等几分钟再开始" hint="0–240，给你自己先看的时间" :off="off">
         <input class="input set-num" type="number" inputmode="numeric" min="0" max="240" aria-label="消息发出后等几分钟再开始" :disabled="off" :value="config.mentions?.delayMinutes ?? 3" @change="saveMentions({ delayMinutes: Math.max(0, Math.min(240, Math.round(Number(($event.target as HTMLInputElement).value)) || 0)) })" />
       </SetRow>
-      <SetRow :keys="['mentions.to']" label="群里的提醒发到" hint="发在原来的群里时只有你看得到，不能引用回复接着聊，用卡片上的按钮或网页；你或机器人不在那个群、发不出时改发私聊。附了回复草稿的提醒仍发私聊" :off="off">
+      <SetRow v-if="moduleOn('lark')" :keys="['mentions.to']" label="群里的提醒发到" hint="发在原来的群里时只有你看得到，不能引用回复接着聊，用卡片上的按钮或网页；你或机器人不在那个群、发不出时改发私聊。附了回复草稿的提醒仍发私聊" :off="off">
         <UiSegmented size="sm" aria-label="群里的提醒发到" :model-value="config.mentions?.to ?? 'ephemeral'" :options="[{ value: 'ephemeral', label: '原来的群，只有你看得到' }, { value: 'dm', label: '和机器人的私聊' }]" @change="(v: string) => saveMentions({ to: v }, v === 'dm' ? '群里的提醒改发私聊' : '群里的提醒发在原来的群，只有你看得到')" />
       </SetRow>
       <SetRow label="你做了这些就算处理过" hint="都不勾时，只要没有规则接手，过了上面的时间就分诊" :off="off">
@@ -181,32 +186,34 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
         <textarea class="textarea" rows="3" aria-label="分诊说明" :disabled="off" :value="config.mentions?.guidance ?? ''" placeholder="例如：项目 A 群里问接口和数据口径的都先查；行政通知、团建不用提醒；小王找我的一律提醒" @change="saveMentions({ guidance: ($event.target as HTMLTextAreaElement).value.trim() })" />
       </SetRow>
 
-      <SetRow label="替你回复对方">
-        <template #hint>
-          <HelpText>草稿：拟好的回复附在提醒下面，你改了再点发送，不发时选个原因；你已经在那里自己回了，卡片自己变灰，不用再点。自动：分诊也认为不用你拍板时直接回，回了什么写在提醒里，每次都记进审计；拿不准时仍是草稿。飞书群里由机器人在对方那条消息的话题里回（机器人不在群里时用你的身份把它拉进来）。草稿连续照发到设定次数后会问你一次要不要改成自动，你点了才改；自动回复被你回了不满意的表情，这一类立刻改回草稿；一类会话的草稿连续 5 次被你自己回掉或说不用回，这一类先停 7 天不拟，只提醒你。</HelpText>
-        </template>
-      </SetRow>
-      <SetRow :keys="['mentions.reply']" label="飞书群里" :off="off">
-        <template v-if="restHint('group')" #hint>{{ restHint('group') }} <button type="button" class="btn ghost sm" @click="endRest('group')">还是继续拟</button></template>
-        <UiSegmented size="sm" aria-label="群里回复对方" :model-value="config.mentions?.reply?.lark?.group ?? 'off'" :options="REPLY_MODES" @change="(v: string) => saveMentionReply({ group: v })" />
-      </SetRow>
-      <SetRow :keys="['mentions.reply']" label="飞书私聊" :off="off">
-        <template v-if="restHint('p2p')" #hint>{{ restHint('p2p') }} <button type="button" class="btn ghost sm" @click="endRest('p2p')">还是继续拟</button></template>
-        <UiSegmented size="sm" aria-label="私聊回复对方" :model-value="config.mentions?.reply?.lark?.p2p ?? 'off'" :options="REPLY_MODES" @change="(v: string) => saveMentionReply({ p2p: v })" />
-      </SetRow>
-      <SetRow v-if="p2pReply" :keys="['mentions.reply']" label="私聊怎么回" :off="off">
-        <UiSegmented size="sm" aria-label="私聊怎么回" :model-value="config.mentions?.reply?.lark?.p2pVia ?? 'group'" :options="[{ value: 'group', label: '拉你、对方和机器人的群' }, { value: 'signed', label: '以你的身份，带署名' }]" @change="(v: string) => saveMentionReply({ p2pVia: v })" />
-      </SetRow>
-      <template v-if="p2pReply && config.mentions?.reply?.lark?.p2pVia === 'signed'">
-        <SetRow :keys="['mentions.reply']" label="以你的身份怎么发" :off="off">
-          <template v-if="config.mentions?.reply?.lark?.signedVia === 'doubao'" #hint><HelpText>企业不让 lark-cli 以你的身份发私聊时用这个：每条回复建一个新的豆包会话，只交给它定稿的回复和对方是谁（姓名、邮箱、id），让它原样发出，用完删除会话；发完用 lark-cli 读那个私聊核对。没核对上或没发出都会单独告诉你，不算回复成功。</HelpText></template>
-          <UiSegmented size="sm" aria-label="以你的身份怎么发" :model-value="config.mentions?.reply?.lark?.signedVia ?? 'lark-cli'" :options="[{ value: 'lark-cli', label: '用 lark-cli 发' }, { value: 'doubao', label: '经豆包发送' }]" @change="(v: string) => saveMentionReply({ signedVia: v })" />
+      <template v-if="moduleOn('lark')">
+        <SetRow label="替你回复对方">
+          <template #hint>
+            <HelpText>草稿：拟好的回复附在提醒下面，你改了再点发送，不发时选个原因；你已经在那里自己回了，卡片自己变灰，不用再点。自动：分诊也认为不用你拍板时直接回，回了什么写在提醒里，每次都记进审计；拿不准时仍是草稿。飞书群里由机器人在对方那条消息的话题里回（机器人不在群里时用你的身份把它拉进来）。草稿连续照发到设定次数后会问你一次要不要改成自动，你点了才改；自动回复被你回了不满意的表情，这一类立刻改回草稿；一类会话的草稿连续 5 次被你自己回掉或说不用回，这一类先停 7 天不拟，只提醒你。</HelpText>
+          </template>
         </SetRow>
-        <div v-if="config.mentions?.reply?.lark?.signedVia === 'doubao'" class="set-pad"><DoubaoSendStatus /></div>
+        <SetRow :keys="['mentions.reply']" label="飞书群里" :off="off">
+          <template v-if="restHint('group')" #hint>{{ restHint('group') }} <button type="button" class="btn ghost sm" @click="endRest('group')">还是继续拟</button></template>
+          <UiSegmented size="sm" aria-label="群里回复对方" :model-value="config.mentions?.reply?.lark?.group ?? 'off'" :options="REPLY_MODES" @change="(v: string) => saveMentionReply({ group: v })" />
+        </SetRow>
+        <SetRow :keys="['mentions.reply']" label="飞书私聊" :off="off">
+          <template v-if="restHint('p2p')" #hint>{{ restHint('p2p') }} <button type="button" class="btn ghost sm" @click="endRest('p2p')">还是继续拟</button></template>
+          <UiSegmented size="sm" aria-label="私聊回复对方" :model-value="config.mentions?.reply?.lark?.p2p ?? 'off'" :options="REPLY_MODES" @change="(v: string) => saveMentionReply({ p2p: v })" />
+        </SetRow>
+        <SetRow v-if="p2pReply" :keys="['mentions.reply']" label="私聊怎么回" :off="off">
+          <UiSegmented size="sm" aria-label="私聊怎么回" :model-value="config.mentions?.reply?.lark?.p2pVia ?? 'group'" :options="[{ value: 'group', label: '拉你、对方和机器人的群' }, { value: 'signed', label: '以你的身份，带署名' }]" @change="(v: string) => saveMentionReply({ p2pVia: v })" />
+        </SetRow>
+        <template v-if="p2pReply && config.mentions?.reply?.lark?.p2pVia === 'signed'">
+          <SetRow :keys="['mentions.reply']" label="以你的身份怎么发" :off="off">
+            <template v-if="config.mentions?.reply?.lark?.signedVia === 'doubao'" #hint><HelpText>企业不让 lark-cli 以你的身份发私聊时用这个：每条回复建一个新的豆包会话，只交给它定稿的回复和对方是谁（姓名、邮箱、id），让它原样发出，用完删除会话；发完用 lark-cli 读那个私聊核对。没核对上或没发出都会单独告诉你，不算回复成功。</HelpText></template>
+            <UiSegmented size="sm" aria-label="以你的身份怎么发" :model-value="config.mentions?.reply?.lark?.signedVia ?? 'lark-cli'" :options="[{ value: 'lark-cli', label: '用 lark-cli 发' }, { value: 'doubao', label: '经豆包发送' }]" @change="(v: string) => saveMentionReply({ signedVia: v })" />
+          </SetRow>
+          <div v-if="config.mentions?.reply?.lark?.signedVia === 'doubao'" class="set-pad"><DoubaoSendStatus /></div>
+        </template>
+        <SetRow v-if="replyOn" :keys="['mentions.reply']" label="连续照发几次草稿后问我要不要改成自动" hint="0 = 不问；群里和私聊分开数" :off="off">
+          <input class="input set-num" type="number" inputmode="numeric" min="0" max="100" aria-label="连续照发多少次草稿后问要不要改成自动" :value="config.mentions?.reply?.promoteAfter ?? 10" @change="saveMentions({ reply: { ...(config.mentions?.reply ?? {}), promoteAfter: Math.max(0, Math.min(100, Math.round(Number(($event.target as HTMLInputElement).value)) || 0)) } })" />
+        </SetRow>
       </template>
-      <SetRow v-if="replyOn" :keys="['mentions.reply']" label="连续照发几次草稿后问我要不要改成自动" hint="0 = 不问；群里和私聊分开数" :off="off">
-        <input class="input set-num" type="number" inputmode="numeric" min="0" max="100" aria-label="连续照发多少次草稿后问要不要改成自动" :value="config.mentions?.reply?.promoteAfter ?? 10" @change="saveMentions({ reply: { ...(config.mentions?.reply ?? {}), promoteAfter: Math.max(0, Math.min(100, Math.round(Number(($event.target as HTMLInputElement).value)) || 0)) } })" />
-      </SetRow>
       <div v-if="replyStats?.samples" class="set-pad small muted">
         <p>近 60 天 {{ replyStats.samples }} 条找你的消息：<template v-if="replyStats.drafts">拟了 {{ replyStats.drafts }} 条回复，照发 {{ replyStats.sent }}、改后发 {{ replyStats.edited }}、没发 {{ replyStats.dropped }}<template v-if="reasonText(replyStats.reasons)">（{{ reasonText(replyStats.reasons) }}）</template><template v-if="replyStats.preempted">，草稿还没到你就自己回了 {{ replyStats.preempted }} 条</template>；</template>你自己回了 {{ replyStats.ownReplies }} 条<template v-if="replyStats.typicalLength">，通常 {{ replyStats.typicalLength }} 字左右</template>，没回 {{ replyStats.noReply }} 条。之后的分诊和草稿会参照这些。</p>
       </div>
@@ -246,7 +253,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </template>
     </SetCard>
 
-    <SetCard id="set-first-look" title="快速通道" :keys="['firstLook']">
+    <SetCard v-if="moduleOn('rules') || moduleOn('intake') || moduleOn('mentions')" id="set-first-look" title="快速通道" :keys="['firstLook']">
       <template #help>规则或关注打开“帮你回复”后，消息一来先跑选的预查，再让快模型在 {{ fl?.budgetSec ?? 90 }} 秒内看一眼：答完了、要接着查、要你定。只有要接着查才起深查。这里定第一条消息默认发到哪，每条规则和每个关注可以自己改。有人找你用上面的“先帮你回复”，结论总是作为提醒发给你。</template>
       <SetRow label="第一条消息默认发到哪" block>
         <UiSegmented :model-value="firstTo" size="sm" :options="FIRST_TO" aria-label="第一条消息默认发到哪" @change="(v) => saveFirstTo(v as FirstTo)" />
@@ -260,7 +267,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
         </div>
         <template v-if="fastAI" #hint>{{ fastAI.from }}。和其他内置角色一样，在 Agent 页的“帮你回复”角色里改后端、模型和思考强度。</template>
       </SetRow>
-      <SetRow v-if="fl" label="预查库" :hint="fl.probes.length ? `${fl.probes.length} 个预查：${fl.probes.slice(0, 3).map((p) => p.name).join('、')}${fl.probes.length > 3 ? ' 等' : ''}` : '还没有预查'">
+      <SetRow v-if="fl && moduleOn('rules')" label="预查库" :hint="fl.probes.length ? `${fl.probes.length} 个预查：${fl.probes.slice(0, 3).map((p) => p.name).join('、')}${fl.probes.length > 3 ? ' 等' : ''}` : '还没有预查'">
         <router-link to="/rules/probes" class="btn sm">管理预查</router-link>
       </SetRow>
     </SetCard>
@@ -272,7 +279,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </SetRow>
     </SetCard>
 
-    <SetCard v-if="config.lark?.guests" id="set-guests" title="访客提问" :keys="['lark.guests']">
+    <SetCard v-if="moduleOn('lark') && config.lark?.guests" id="set-guests" title="访客提问" :keys="['lark.guests']">
       <template #help>没有登记为 omem 用户的同事在群里 @ 机器人，或别的机器人 @ 它时：先由“访客提问把关”角色判断该回答、拒绝还是不理（要它执行命令、查私人信息、问无关或敏感的事一律拒绝），再由“回答访客”角色只读这个群的空间（不读任何个人空间）和下面列出的空间作答。两个角色的模型在 Agent 页设置；把关建议用快的小模型，回答访客建议用不带本机命令行的后端。</template>
       <SetRow label="回答未登记的人和别的机器人">
         <UiCheckbox :model-value="!guestsOff" switch aria-label="回答未登记的人和别的机器人" @change="(v) => saveGuests({ enabled: v }, v ? '已开启访客提问' : '已关闭访客提问')" />
@@ -318,7 +325,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </SetRow>
     </SetCard>
 
-    <SetCard v-if="config.lark?.commands" id="set-commands" title="私聊指令" :keys="['lark.commands']">
+    <SetCard v-if="moduleOn('lark') && config.lark?.commands" id="set-commands" title="私聊指令" :keys="['lark.commands']">
       <template #help>在你和别人的私聊里输入指令（每分钟用 lark-cli 读一次你发的私聊消息）。只有你亲手发出指令时，omem 才会以你的身份在那个私聊里发一条消息，结尾带上署名。</template>
       <SetRow label="开启私聊指令">
         <UiCheckbox :model-value="!commandsOff" switch aria-label="开启私聊指令" @change="(v) => saveCommands({ enabled: v }, v ? '已开启私聊指令' : '已关闭私聊指令')" />
@@ -342,7 +349,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </SetRow>
     </SetCard>
 
-    <SetCard v-if="config.lark?.invite" id="set-invite" title="拉人进群" :keys="['lark.invite']">
+    <SetCard v-if="moduleOn('lark') && config.lark?.invite" id="set-invite" title="拉人进群" :keys="['lark.invite']">
       <template #help>助手可以用你的身份把人或机器人拉进你所在的群。拉人每次都要你批准，卡片上列出每个群和每个人；拉机器人（omem 自己的，或在你的群里见过、认得出名字的）默认直接拉，事后在回复里告诉你。</template>
       <SetRow label="拉机器人进群也要我批准">
         <UiCheckbox :model-value="!!config.lark.invite?.botApproval" switch aria-label="拉机器人进群也要我批准" @change="(v) => saveConfig({ lark: { ...config.lark, invite: { ...(config.lark.invite ?? {}), botApproval: v } } }, v ? '拉机器人进群也要你批准' : '拉机器人进群不用批准')" />

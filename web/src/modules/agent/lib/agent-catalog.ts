@@ -1,4 +1,4 @@
-import { hasCap, hasPerm } from "../../../lib/caps";
+import { featureOn, kindOn, hasCap, hasPerm } from "../../../lib/caps";
 import { fullAccessHint } from "./probes";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -50,6 +50,7 @@ export function useAgentCatalog(go: (query: Record<string, string>) => Promise<v
   const mine = ref<MySkillsAnswer | null>(null);
   let mineSeq = 0;
   async function loadMine() {
+    if (!featureOn("skills")) return;
     const seq = ++mineSeq;
     try {
       const r = await get<MySkillsAnswer>("/api/my/skills");
@@ -93,7 +94,12 @@ export function useAgentCatalog(go: (query: Record<string, string>) => Promise<v
       const mcp = owner.value
         ? get<{ servers: McpServer[] }>("/api/mcp").then(r => ({ servers: r.servers, error: "" })).catch(e => ({ servers: [], error: (e as Error).message }))
         : { servers: [], error: "" };
-      const result = await Promise.all([get<SpecRow[]>("/api/agents"), get<RoleRow[]>("/api/roles"), get<Skill[]>("/api/skills"), mcp, get<{ groups: SkillGroup[] }>("/api/skill-groups").then((r) => r.groups).catch(() => [] as SkillGroup[])]);
+      const result = await Promise.all([
+        kindOn("agents") ? get<SpecRow[]>("/api/agents") : [],
+        kindOn("agents") ? get<RoleRow[]>("/api/roles") : [],
+        featureOn("skills") ? get<Skill[]>("/api/skills") : [], mcp,
+        featureOn("skills") ? get<{ groups: SkillGroup[] }>("/api/skill-groups").then(result => result.groups).catch(() => []) : [],
+      ]);
       if (seq === listSeq) {
         [specs.value, roles.value, skills.value] = result;
         skillGroups.value = result[4];

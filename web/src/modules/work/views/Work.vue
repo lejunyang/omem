@@ -18,7 +18,7 @@ import { loadWaitingProposals, mergeWaiting, type WaitingProposal } from "../../
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import { dayKey, fmt } from "../../../lib/time";
 import { byMonth, dayKeyLabel, dayLabel, endedLine, ORIGIN_FILTERS, TYPE_FILTERS, type ChangeLite, type EndedLine, type ItemLite, type Line, type NextLite, type Place } from "../lib/work";
-import { capAnywhere, capIn, hasCap } from "../../../lib/caps";
+import { featureOn, moduleOn, capAnywhere, capIn, hasCap } from "../../../lib/caps";
 import { fmtTime, itemKindLabel, relTime, runKindLabel, runStatusText, state, toast } from "../../../store";
 
 /**
@@ -37,10 +37,10 @@ type HomeBits = { runs: Run[]; study: { total: number; due: number; reviewedToda
 const route = useRoute(), router = useRouter();
 const view = computed<View>({
   // Someone else reading the owner's lines has only 按工作线.
-  get: () => (state.me && state.me.role !== "owner" ? "lines" : ["time", "stage"].includes(String(route.query.view)) ? (route.query.view as View) : "lines"),
+  get: () => (state.me && state.me.role !== "owner" ? "lines" : views.some(entry => entry.value === route.query.view) ? (route.query.view as View) : "lines"),
   set: (v) => void router.replace({ path: "/", query: v === "lines" ? {} : { view: v } }),
 });
-const views = [{ value: "lines" as View, label: "按工作线" }, { value: "time" as View, label: "按时间" }, { value: "stage" as View, label: "按阶段" }];
+const views = [{ value: "lines" as View, label: "按工作线" }, { value: "time" as View, label: "按时间" }, { value: "stage" as View, label: "按阶段" }].filter(entry => entry.value !== "stage" || featureOn("flows"));
 
 const data = ref<Overview | null>(null), error = ref("");
 const home = ref<HomeBits | null>(null);
@@ -461,7 +461,7 @@ async function ask(text = question.value) {
         <Skeleton v-if="!data" variant="list" :rows="4" />
         <WorkWaiting v-else :waiting="data.waiting" :pending="data.pending" :merged="waitingMerged" @changed="load" @change="openChange" />
         <PluginSlots v-if="!shared" at="today" />
-        <section v-if="data?.places.length" class="places">
+        <section v-if="moduleOn('intake') && data?.places.length" class="places">
           <h2 class="section-title">在跟的问题</h2>
           <router-link v-for="p in data.places" :key="p.id" :to="`/listen/${p.id}`" class="place">
             <Icon name="eye" :size="15" />
@@ -470,7 +470,7 @@ async function ask(text = question.value) {
           </router-link>
         </section>
         <SituationList v-if="!shared && data" />
-        <router-link v-if="home?.study.due" to="/learn" class="card pad study"><Icon name="cap" :size="16" /><span><strong>{{ home.study.due }} 张卡片待复习</strong><span class="muted small"> · 今天已复习 {{ home.study.reviewedToday }} 张</span></span></router-link>
+        <router-link v-if="moduleOn('learn') && home?.study.due" to="/learn" class="card pad study"><Icon name="cap" :size="16" /><span><strong>{{ home.study.due }} 张卡片待复习</strong><span class="muted small"> · 今天已复习 {{ home.study.reviewedToday }} 张</span></span></router-link>
       </aside>
     </div>
 

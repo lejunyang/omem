@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { moduleOn } from "../../../lib/caps";
 import { useRoute } from "vue-router";
 
 /**
@@ -10,9 +11,9 @@ const route = useRoute();
 
 <template>
   <nav class="rule-tabs" aria-label="规则类型">
-    <router-link to="/rules" class="tab" :class="{ on: route.path === '/rules' }">任务规则</router-link>
+    <router-link v-if="moduleOn('rules')" to="/rules" class="tab" :class="{ on: route.path === '/rules' }">任务规则</router-link>
     <router-link to="/rules/archive" class="tab" :class="{ on: route.path === '/rules/archive' }">归档规则</router-link>
-    <router-link to="/rules/probes" class="tab" :class="{ on: route.path === '/rules/probes' }">预查</router-link>
+    <router-link v-if="moduleOn('rules')" to="/rules/probes" class="tab" :class="{ on: route.path === '/rules/probes' }">预查</router-link>
   </nav>
 </template>
 

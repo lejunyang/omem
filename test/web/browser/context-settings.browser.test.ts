@@ -1,0 +1,186 @@
+import { chromium, type Page } from "playwright";
+import { expect, it } from "vitest";
+import { overflowIssues } from "../../../scripts/overflow-check.ts";
+
+const origin = "http://fixture.invalid";
+const presets = [{ id: "personal-notes", label: "个人笔记" }, { id: "team-development", label: "团队研发" }, { id: "on-call", label: "值班" }];
+const revision = (version: number) => String(version).repeat(64);
+const kind = (id: string, label: string) => ({
+  id, label, owner: id, requires: [], switchable: true, configuredEnabled: true,
+  effectiveEnabled: true, effectiveReason: null, nextEnabled: true, nextReason: null,
+});
+
+async function fixture(page: Page, access: "owner" | "edit" | "view" | "none") {
+  const calls: string[] = [], writes: unknown[] = [], errors: string[] = [];
+  const view = access !== "none", edit = access === "owner" || access === "edit";
+  let enabled = false, version = 1, presetId: string | null = null;
+  const context = () => ({
+    restartRequired: enabled, unknown: [], refused: [], kinds: [
+      { ...kind("sources", "材料"), switchable: false },
+      { ...kind("memory", "记忆"), configuredEnabled: enabled, effectiveEnabled: false, effectiveReason: "config", nextEnabled: enabled, nextReason: enabled ? null : "config" },
+      { ...kind("pages", "页面"), owner: "wiki" },
+      { ...kind("items", "事项"), effectiveEnabled: false, effectiveReason: "module", nextEnabled: false, nextReason: "module", blockedBy: "items" },
+      { ...kind("lines", "工作线"), effectiveEnabled: false, effectiveReason: "requires items", nextEnabled: false, nextReason: "requires items", requires: ["items"] },
+    ],
+  });
+  const data: Record<string, unknown> = {
+    "/api/me": { id: "demo", role: access === "owner" ? "owner" : "member", spaces: null, perms: [], modulesOff: [],
+      caps: [...(view ? ["settings.system.view"] : []), ...(edit ? ["settings.system.edit"] : [])], spaceCaps: { "wiki.view": "*" } },
+    "/api/modules": ["memory", "wiki", "lines", "telegram", "onebot", "metrics"].map(id => ({ id, label: id })),
+    "/api/spaces": [{ id: "personal", kind: "personal", name: "个人空间", settings: {} }],
+    "/api/spaces/personal": { guide: "", content: [] }, "/api/access/roles": { roles: [] },
+    "/api/auth/account": { user: { id: "demo", role: "owner", name: "小林" }, via: "local", identities: [], sessions: [],
+      providers: [{ id: "lark", label: "飞书登录" }, { id: "sample", label: "示例登录" }] },
+    "/api/auth/connections": { available: [], connections: [], may: true }, "/api/auth/watches": { watches: [] },
+    "/api/auth/tokens": { tokens: [] }, "/api/me/sessions/settings": null,
+    "/api/credentials": { credentials: [] }, "/api/me/agent-accounts": { supported: false, owner: true, backends: [] },
+    "/api/ai/member-sources": { sources: [] },
+    "/api/settings/sections": { keys: {}, ownerOnly: [], sections: { system: { view, edit } } },
+    "/api/settings": { config: { auth: {}, telegram: {}, onebot: {}, lark: { capture: {}, guests: {}, commands: {}, invite: {} }, mentions: {}, agents: {}, replies: {} } },
+    "/api/notifications": { unread: 0 }, "/api/remote": null, "/api/requirements": { nodes: [] },
+  };
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error" && /TypeError|ReferenceError/.test(message.text())) errors.push(message.text()); });
+  page.setDefaultTimeout(6000);
+  await page.route("**/*", async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    const path = url.pathname;
+    if (path === "/" || path.startsWith("/assets/")) return route.fulfill({ path: `web/dist${path === "/" ? "/index.html" : path}` });
+    if (path === "/api/events") return route.fulfill({ status: 204 });
+    calls.push(path);
+    const json = (body: unknown, status = 200) => route.fulfill({ json: body, status });
+    if (request.method() !== "GET") writes.push([path, request.postDataJSON()]);
+    if (path === "/api/context") {
+      if (request.method() === "PUT") enabled = request.postDataJSON().enabled;
+      return json(context());
+    }
+    if (path === "/api/presets") return json({ presets, presetId, pendingSchedules: !!presetId });
+    if (path.endsWith("/preview")) {
+      const id = path.split("/")[3], blocking = id === "personal-notes";
+      return json({ presetId: id, revision: revision(version), status: blocking ? "blocked" : "ready", requiresRestart: true,
+        changes: [{ phase: "config", path: "context.memory", previous: false, next: true }, { phase: "schedules", path: "memory-review", previous: null, next: false }],
+        conflicts: [{ phase: "config", path: "context.memory", code: blocking ? "unavailable" : "override", blocking }],
+        warnings: ["existing-reply-authorization"], channels: [{ id: "lark", connected: false }],
+      });
+    }
+    if (path.endsWith("/apply")) {
+      if (version++ === 1) return json({ error: "预设涉及的设置已变化，请重新预览" }, 409);
+      presetId = path.split("/")[3];
+      return json({ status: "saved", requiresRestart: true, pendingSchedules: true });
+    }
+    return json(path in data ? data[path] : []);
+  });
+  return { calls, writes, errors };
+}
+
+const built = it.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1");
+built.each([1440, 390])("知识开关、预设确认、关闭态与直达（%i）", async width => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  try {
+    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    const { calls, writes, errors } = await fixture(page, "owner");
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/modules", async route => { await waiting; await route.fallback(); }, { times: 1 });
+    const loading = page.waitForRequest("**/api/modules");
+    await page.goto(`${origin}/#/settings?tab=context`);
+    await loading;
+    expect(await page.locator(".side a[href='#/memory'], #set-context, #set-presets").count()).toBe(0);
+    release();
+    const control = page.getByRole("switch", { name: "记忆", exact: true });
+    await control.waitFor();
+    expect(await page.getByRole("switch", { name: "材料" }).getAttribute("aria-disabled")).toBe("true");
+    expect(await page.locator("#set-context").innerText()).toContain("需要事项");
+    expect(await page.locator(".side a[href='#/memory']").count()).toBe(0);
+    expect(await page.locator(".side a[href='#/wiki']").count()).toBe(1);
+    await control.click();
+    await page.locator("#set-context [role=status]").waitFor();
+    expect(await control.getAttribute("aria-checked")).toBe("true");
+    expect(await page.locator(".side a[href='#/memory']").count()).toBe(0);
+    await control.click();
+    await page.locator("#set-context [role=status]").waitFor({ state: "detached" });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("预览差异").click();
+    await page.getByText("以下冲突", { exact: false }).waitFor();
+    expect(await button("保存预设").isDisabled()).toBe(true);
+    await page.getByRole("radio", { name: "团队研发" }).click();
+    await button("预览差异").click();
+    await page.getByText("覆盖已有设置").waitFor();
+    await page.getByRole("radio", { name: "值班" }).click();
+    expect(await button("保存预设").count()).toBe(0);
+    await button("预览差异").click();
+    await button("保存预设").waitFor();
+    expect(await overflowIssues(page)).toEqual([]);
+    for (const version of [1, 2]) {
+      await button("保存预设").click();
+      await page.getByRole("alertdialog").waitFor();
+      expect(await page.getByRole("alertdialog").innerText()).toContain(revision(version).slice(0, 12));
+      await button("确认保存").click();
+      if (version === 1) {
+        await page.getByText(/设置已变化/).waitFor();
+        expect(await button("保存预设").count()).toBe(0);
+        await button("重新预览").click();
+      }
+    }
+    await page.getByText(/定时任务等待重启/).waitFor();
+    expect(await overflowIssues(page)).toEqual([]);
+    for (const [tab, card] of [["connect", "platforms"], ["lark", "telegram"], ["reply", "others"]]) {
+      await page.goto(`${origin}/#/settings?tab=${tab}`);
+      await page.locator(`#set-${card}`).waitFor({ state: "attached" });
+      expect(await page.locator("#set-lark-docs, #set-lark-bot, #set-guests, #set-mentions, #set-commands, #set-invite").count()).toBe(0);
+      if (tab === "lark") expect(await page.locator("#set-onebot").count()).toBe(1);
+      expect(await overflowIssues(page)).toEqual([]);
+    }
+    await page.goto(`${origin}/#/settings?tab=spaces&space=personal`);
+    await page.getByText(/材料变化后自动检查/).waitFor({ state: "attached" });
+    expect(await page.getByLabel("这个空间的技能").count()).toBe(0);
+    expect(calls).not.toContain("/api/skills");
+    await page.goto(`${origin}/#/account?connect=lark&scopes=demo`);
+    await page.getByText("示例登录").waitFor();
+    expect(await page.getByText(/飞书登录|去飞书授权/).count()).toBe(0);
+    for (const path of ["/memory", "/work/demo", "/rules", "/uidesign/specs", "/listen/demo", "/flows", "/items/demo/flow", "/sources/kb", "/code/demo"]) {
+      await page.goto(`${origin}/?cold=${encodeURIComponent(path)}#${path}`);
+      await page.waitForURL(url => url.hash === "#/ask");
+    }
+    await page.goto(`${origin}/#/insights?tab=omem`);
+    await page.getByRole("radio", { name: "工作数据" }).waitFor();
+    expect(await page.getByRole("radio", { name: "omem 自己" }).count()).toBe(0);
+    expect(calls.filter(path => /^\/api\/(lark|mentions|listen|rules|work|flows|memories|uidesign|insights)(\/|$)/.test(path))).toEqual([]);
+    expect(writes).toEqual([
+      ["/api/context", { id: "memory", enabled: true }], ["/api/context", { id: "memory", enabled: false }],
+      ["/api/presets/personal-notes/preview", {}], ["/api/presets/team-development/preview", {}],
+      ...[1, 2].flatMap(version => [["/api/presets/on-call/preview", {}], ["/api/presets/on-call/apply", { revision: revision(version) }]]),
+    ]);
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 90_000);
+
+built.each(["none", "view", "edit"] as const)("成员的系统设置权限：%s", async access => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  try {
+    const page = await browser.newPage();
+    const { calls, writes, errors } = await fixture(page, access);
+    let release!: () => void;
+    const promise = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/settings/sections", async route => { await promise; await route.fallback(); });
+    const loading = access === "none" ? null : page.waitForRequest("**/api/settings/sections");
+    await page.goto(`${origin}/#/settings?tab=context`);
+    await loading;
+    expect(await page.locator("#set-context, #set-presets").count()).toBe(0);
+    release();
+    if (access === "none") {
+      await page.waitForURL(url => url.hash === "#/ask");
+      expect(calls).not.toContain("/api/context");
+    } else {
+      const control = page.getByRole("switch", { name: "记忆", exact: true });
+      await control.waitFor();
+      expect(await control.getAttribute("aria-disabled")).toBe(access === "view" ? "true" : null);
+      await control.press("Space");
+      if (access === "edit") await page.locator("#set-context [role=status]").waitFor();
+    }
+    expect(writes).toEqual(access === "edit" ? [["/api/context", { id: "memory", enabled: true }]] : []);
+    expect(calls).not.toContain("/api/presets");
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 30_000);

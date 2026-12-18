@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { aiLine } from "../lib/model-names";
-import { hasCap, hasPerm } from "../../../lib/caps";
+import { featureOn, kindOn, moduleOn, hasCap, hasPerm } from "../../../lib/caps";
 import { computed, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import { del, get, post, put } from "../../../api";
@@ -349,7 +349,7 @@ onMounted(async () => {
   void loadMine();
   if (!manager.value) {
     // The team's skills, names and descriptions only (GET /api/skills answers 查看技能与助手档案).
-    if (teamVisible.value) skills.value = await get<Skill[]>("/api/skills").catch(() => []);
+    if (teamVisible.value && featureOn("skills")) skills.value = await get<Skill[]>("/api/skills").catch(() => []);
     loading.value = false;
     return;
   }
@@ -382,8 +382,8 @@ async function takeBack() {
   <ReviewSettings v-if="tab === 'review'">
     <template #tabs>
       <div v-if="hasPerm('agents.manage')" class="head row wrap">
-        <button class="tab" @click="go({ tab: 'agents' })">Agent 档案</button>
-        <button class="tab" @click="go({ tab: 'skills' })">技能</button>
+        <button v-if="kindOn('agents')" class="tab" @click="go({ tab: 'agents' })">Agent 档案</button>
+        <button v-if="featureOn('skills')" class="tab" @click="go({ tab: 'skills' })">技能</button>
         <button v-if="owner" class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
         <button class="tab on">评审</button>
       </div>
@@ -391,20 +391,20 @@ async function takeBack() {
   </ReviewSettings>
   <div v-else-if="tab === 'mcp'">
     <div class="head row wrap">
-      <button class="tab" @click="go({ tab: 'agents' })">Agent 档案</button>
-      <button class="tab" @click="go({ tab: 'skills' })">技能</button>
+      <button v-if="kindOn('agents')" class="tab" @click="go({ tab: 'agents' })">Agent 档案</button>
+      <button v-if="featureOn('skills')" class="tab" @click="go({ tab: 'skills' })">技能</button>
       <button class="tab on">MCP 服务</button>
-      <button v-if="hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
+      <button v-if="moduleOn('coding') && hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
     </div>
     <McpServices :servers="mcpServers" :loading="loading" :error="mcpError" @changed="loadLists" @dirty="(on) => dirty = on" />
   </div>
   <div v-else class="agents">
     <aside class="list-col">
       <div class="head row wrap">
-        <button v-if="manager" class="tab" :class="{ on: tab === 'agents' }" @click="go({ tab: 'agents' })">Agent 档案</button>
-        <button class="tab" :class="{ on: tab === 'skills' }" @click="go({ tab: 'skills' })">技能</button>
+        <button v-if="manager && kindOn('agents')" class="tab" :class="{ on: tab === 'agents' }" @click="go({ tab: 'agents' })">Agent 档案</button>
+        <button v-if="featureOn('skills')" class="tab" :class="{ on: tab === 'skills' }" @click="go({ tab: 'skills' })">技能</button>
         <button v-if="owner" class="tab" @click="go({ tab: 'mcp' })">MCP 服务</button>
-        <button v-if="hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
+        <button v-if="moduleOn('coding') && hasCap('settings.assistant.view')" class="tab" @click="go({ tab: 'review' })">评审</button>
       </div>
       <div v-if="tab === 'skills' && teamVisible" class="seg">
         <UiSegmented :model-value="segment" :options="segments" size="sm" aria-label="团队的技能还是我的" @update:model-value="setSegment" />
@@ -505,7 +505,7 @@ async function takeBack() {
         <p v-else>可复用的做法（SKILL.md）。挂到档案上，它做对应的事之前会先读全文照做。停用的技能不出现在目录里。</p>
         <button v-if="tab === 'skills' ? manager : owner" class="btn" @click="go({ tab, new: '1' })"><Icon name="plus" :size="14" />{{ tab === "agents" ? "新建 Agent 档案" : "新建技能" }}</button>
         <FeedbackStats v-if="tab === 'agents'" class="feedback" />
-        <ReplayList v-if="tab === 'agents'" class="feedback" />
+        <ReplayList v-if="moduleOn('improve') && tab === 'agents'" class="feedback" />
         <AgentSkillsPanel v-if="tab === 'skills' && manager" @changed="loadLists" />
       </div>
       <div v-else-if="detailLoading" class="pad"><Skeleton variant="lines" :rows="14" /></div>
@@ -605,7 +605,7 @@ async function takeBack() {
           </template>
         </div>
 
-        <ProfileLearning v-if="fullSpec && !creating" :name="specName!" :detail="fullSpec" :current-prompt="fullSpec.prompt" @changed="loadSpec(true)" />
+        <ProfileLearning v-if="moduleOn('profiles') && fullSpec && !creating" :name="specName!" :detail="fullSpec" :current-prompt="fullSpec.prompt" @changed="loadSpec(true)" />
       </div>
 
       <!-- built-in role -->
@@ -668,7 +668,7 @@ async function takeBack() {
           <p v-if="!sourceDiff.some((l) => l.op === '+' || l.op === '-')" class="muted small pad">和源码一样。</p>
         </div>
         <textarea v-else v-model="roleText" class="editor mono raw" spellcheck="false" aria-label="角色原文" @input="dirty = true" />
-        <ProfileLearning :name="roleName!" :detail="roleDetail" :current-prompt="roleDetail.body" @changed="loadRole(true)" />
+        <ProfileLearning v-if="moduleOn('profiles')" :name="roleName!" :detail="roleDetail" :current-prompt="roleDetail.body" @changed="loadRole(true)" />
       </div>
       <div v-else-if="tab === 'agents' && selectedRole" class="page">
         <header class="dh row"><h2 class="mono">{{ selectedRole.name }}</h2><span class="badge">内置</span></header>
