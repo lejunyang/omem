@@ -2,7 +2,7 @@
 // dedupe key and posting as the caller were added: each request, receipt, the bot @names were looked up as
 // and the whole target a recalled reply carried are the ones taken before (fixtures/instance-target.json).
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { run } from "../../../../src/core/db.ts";
 import type { ChatAddress, SendMeta } from "../../../../src/kernel/channels/contract.ts";
@@ -13,7 +13,7 @@ import { fakeLark, matchesFixture } from "./lark-fake.ts";
 let app: App;
 beforeEach(() => {
   app = testApp();
-  app.config.lark.bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
+  testLarkConfig(app).bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
   const message = "insert into lark_messages(message_id, chat_id, thread_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms, mentions) values(?,?,?,'ou_wang','小王','user','text','在吗',?,'[]')";
   run(app.db, message, "om_topic_old", "oc_demo", "omt_t", 1);
   run(app.db, message, "om_topic_new", "oc_demo", "omt_t", 2);

@@ -9,7 +9,7 @@ import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { OWNER } from "../../../src/core/users.ts";
 import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const lark: (() => void)[] = [];
 afterEach(() => { for (const stop of lark.splice(0)) stop(); setLarkClient(null); setLarkCliForTests(null); });
@@ -24,7 +24,7 @@ const event = (over: Partial<RuleEvent> = {}): RuleEvent => ({
 
 function setup() {
   const app = testApp();
-  app.config.lark.enabled = true; app.config.lark.appId = "cli_bot";
+  testLarkConfig(app).enabled = true; testLarkConfig(app).appId = "cli_bot";
   const sent: { chat: string; text: string; uuid?: string }[] = [];
   const cli: string[][] = [];
   setLarkClient({ im: { message: { create: async ({ data }: any) => { sent.push({ chat: data.receive_id, text: data.content, uuid: data.uuid }); return { code: 0, data: { message_id: `om_${sent.length}` } }; } } } });

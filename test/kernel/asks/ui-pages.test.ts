@@ -11,7 +11,7 @@ import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts"
 import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 function working(channel = "web") {
   const app = testApp();
@@ -89,7 +89,7 @@ describe("interactive pages", () => {
     expect(card).not.toContain("交互页“原型”");
     expect(card).toContain(`https://omem.example.test/#/ui/${ask.id}`);
     expect(card).toContain("打开交互页");
-    Object.assign(app.config.lark, { appId: "cli_test", webApp: true });
+    Object.assign(testLarkConfig(app), { appId: "cli_test", webApp: true });
     const unregister = registerChannel(app, larkChannelInstance(app, "main"));
     try {
       const linked = JSON.stringify(askCard(app, ask)).replaceAll(ask.id, "ask1");

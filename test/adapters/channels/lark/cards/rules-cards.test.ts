@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { listAsks } from "../../../../../src/kernel/asks/asks.ts";
@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-13T11:00:00Z"));
   app = testApp();
   app.config.timezone = "Asia/Shanghai";
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   sent.length = 0;
   const send = async (args: unknown) => { sent.push(args); return { code: 0, data: { message_id: `om_card_${sent.length}` } }; };
   setLarkClient({ im: { message: { create: send, patch: async () => ({ code: 0 }) } } });

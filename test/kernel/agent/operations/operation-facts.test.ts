@@ -15,7 +15,7 @@ import { recordInteraction } from "../../../../src/adapters/channels/lark/messag
 import { run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser, OWNER } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const plugin = "fixture:account";
 const name = "acme";
@@ -166,7 +166,7 @@ it.each([
   const ask = await card();
   expect(ask.options.map(o => o.label)).toEqual(["只这一次", "只读，以后这类不用问", "是写操作"]);
   if (op === "delete") {
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     recordInteraction(app, { messageId: "om_fact", chatId: null, conversationId: null, runId, purpose: "command-gate", allowed: ["ou_owner"], payload: { askId: ask.id } });
     const response = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_fact" }, action: { tag: "button", value: { action: "effect-read" } } });
     expect(response).toMatchObject({ toast: { type: "success" } });

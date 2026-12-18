@@ -12,7 +12,7 @@ import { FEATURES } from "../../../../../src/kernel/identity/features.ts";
 import { onLarkSent, sendLark, setLarkBotClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { ownerReactions, reactionsBy } from "../../../../../src/adapters/channels/lark/cards/owner-reads.ts";
 import { shortcomings, shortcomingsText } from "../../../../../src/context/memory/gaps.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 /** A bot client: records posts; any other SDK call answers with an empty success. */
 function fakeClient(sent: string[]) {
@@ -52,7 +52,7 @@ afterEach(() => {
 describe("reaction feedback", () => {
   it("records what the bot sends, and everyone's reactions on it, by run, profile and model", async () => {
     const app = testApp();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     const sent: string[] = [];
     const bot = await setupLarkBot(app, "main", fakeClient(sent));
 

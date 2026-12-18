@@ -8,7 +8,7 @@ import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.t
 import { settleMeetingAnswersForTests } from "../../../../src/loops/intake/meeting-answers.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { saveRule } from "../../../../src/loops/rules/store.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 describe("answering in the meeting", () => {
   // Guest runs a test left unanswered: end them, so nothing waits on a closed database.
@@ -362,7 +362,7 @@ describe("permissions for meeting rules", () => {
   it("a rule about group meetings also needs the bot to see all group messages and find a meeting by its number", async () => {
     const { app } = setup();
     setLarkCliForTests(async () => ({ ok: true, data: {} }));
-    const env = app.config.lark.appSecretEnv;
+    const env = testLarkConfig(app).appSecretEnv;
     process.env[env] = "secret";
     let scopes = ["vc:meeting.bot.join:write", "vc:meeting.meetingevent:read"];
     vi.stubGlobal("fetch", async (url: string) => ({

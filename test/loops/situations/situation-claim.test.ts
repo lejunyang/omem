@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { saveSituation } from "../../../src/loops/situations/settings.ts";
 import { listSituations, routeSituation } from "../../../src/loops/situations/instances.ts";
@@ -20,8 +20,8 @@ vi.mock("../../../src/kernel/agent/session/inbox.ts", () => ({ registerThreadSen
 }) }));
 const setup = async () => {
   const app = testApp();
-  app.config.lark.appId = "cli_demo";
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).appId = "cli_demo";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   const c = (await saveSituation(app, "owner", { name: "项目 A", note: "调查问题", rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "问题" } }, knobs: { instanceKey: "chat", claimChat: true, reply: "auto", batchMinutes: 0 } })).context;
   await routeSituation(app, c, { key: "start", kind: "message", at: new Date().toISOString(), via: "test", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, sender: { kind: "user", name: "小王" }, message: { id: "om_start", type: "text", text: "问题", mentionsBot: false, mentionsOwner: false } }, "rule");
   return { app, c, i: listSituations(app, "owner", { contextId: c.id })[0] };
@@ -31,7 +31,7 @@ afterEach(() => { vi.clearAllMocks(); setLarkClient(null); });
 describe("绑定群 claimChat", () => {
   it("本人、成员、访客同会话，标注身份，关闭后不接管；访客合用小时上限", async () => {
     const { app, c, i } = await setup();
-    app.config.lark.guests.perHour = 1;
+    testLarkConfig(app).guests.perHour = 1;
     for (const [userId, sender] of [["owner", "本人"], ["member", "小林"], [null, "小王"]] as const) {
       expect(await claimSituationQuestion(app, { chatId: "oc_demo", messageId: `om_${sender}`, senderId: `ou_${sender}`, senderName: sender, userId, text: "看一下", bot: "main" })).toBe(true);
     }

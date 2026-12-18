@@ -9,7 +9,7 @@ import { prefilterBatch } from "../../../src/adapters/channels/lark/messages/lar
 import { watchChannel, type WatchChannel } from "../../../src/loops/intake/channel-points.ts";
 import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { queueTriage, runListenTriage, setListenTriageForTests } from "../../../src/loops/intake/listen-triage.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { setDecisionFetchForTests(null); for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });
@@ -17,7 +17,7 @@ afterEach(() => { setDecisionFetchForTests(null); for (const app of apps.splice(
 it("uses the current prefilter default in joint triage and batch screening for existing watches", async () => {
   const app = testApp(); apps.push(app);
   const chat = { id: "oc_prefilter", name: "项目 A 值班群" };
-  app.config.lark.watchPrefilter = false;
+  testLarkConfig(app).watchPrefilter = false;
   const watches = [undefined, true, false].map((prefilter, i) => saveContext(app, {
     userId: "owner", kind: "place", name: `项目 A 关注 ${i + 1}`, chats: [chat.id],
     knobs: { listen: "relevant", reply: "none", prefilter },
@@ -53,9 +53,9 @@ it("uses the current prefilter default in joint triage and batch screening for e
 
   try {
     await check("om_default_off", false);
-    app.config.lark.watchPrefilter = true;
+    testLarkConfig(app).watchPrefilter = true;
     await check("om_default_on", true);
-    app.config.lark.watchPrefilter = false;
+    testLarkConfig(app).watchPrefilter = false;
     await check("om_default_off_again", false);
     syncModules({ modules: { disabled: ["lark"] } });
     await check("om_module_off", true, true);
@@ -90,10 +90,10 @@ it("screens a watched group's batch with the decision model: chatter is skipped,
   saveContext(app, { id: ctx.id, kind: "place", knobs: { prefilter: false } });
   expect(await prefilterBatch(app, conv.id, chatter)).toBeNull();
   saveContext(app, { id: ctx.id, kind: "place", knobs: { prefilter: undefined } });
-  app.config.lark.watchPrefilter = false;
+  testLarkConfig(app).watchPrefilter = false;
   expect(await prefilterBatch(app, conv.id, chatter)).toBeNull();
   // A failing model hands the batch over.
-  app.config.lark.watchPrefilter = true;
+  testLarkConfig(app).watchPrefilter = true;
   setDecisionFetchForTests((async () => new Response("{}", { status: 500 })) as unknown as typeof fetch);
   expect(await prefilterBatch(app, conv.id, chatter)).toBeNull();
 });

@@ -7,7 +7,7 @@ import { run } from "../../../../../src/core/db.ts";
 import { registerLarkAsks } from "../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { rememberPerson } from "../../../../../src/adapters/channels/lark/identity/lark-people.ts";
 import { buildCard, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => {
@@ -17,7 +17,7 @@ afterEach(() => {
 function fresh() {
   const app = testApp();
   apps.push(app);
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   return app;
 }
 /** A bot client that records the cards it posts. */

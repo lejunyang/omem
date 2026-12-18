@@ -6,7 +6,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser, updateUser } from "../../../../src/core/users.ts";
 import { createAssistant } from "../../../../src/loops/chat/assistants.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(async () => {
@@ -21,13 +21,13 @@ function fixture() {
   createUser(app, { id: "author", name: "小林", role: "member" });
   createUser(app, { id: "admin", name: "小王", role: "admin" });
   createUser(app, { id: "reader", name: "观察者", role: "observer" });
-  app.config.lark.appId = "cli_main";
-  app.config.lark.bots = [
+  testLarkConfig(app).appId = "cli_main";
+  testLarkConfig(app).bots = [
     { id: "extra", appId: "cli_extra", agent: "assistant", enabled: true },
     { id: "mine", appId: "cli_mine", agent: "assistant", enabled: true, userId: "author" },
     { id: "view", appId: "cli_view", agent: "assistant", enabled: true, userId: "reader" },
   ];
-  const bot = app.config.lark.bots[1];
+  const bot = testLarkConfig(app).bots[1];
   const qr = "https://tenant.larkoffice.com/scan";
   const register = vi.spyOn(setup, "registerLarkBot").mockImplementation(async opts => {
     opts.onQr(qr, 600);
@@ -83,7 +83,7 @@ it("重复的引用、共用应用、停用的助手都不能更新", () => {
   expect(target()).toBeNull();
   expect(scanTarget(app, "main", "owner")).toBeNull();
   bot.appId = "cli_mine";
-  app.config.lark.bots.push({ ...bot, appId: "cli_another", enabled: false });
+  testLarkConfig(app).bots.push({ ...bot, appId: "cli_another", enabled: false });
   expect(target()).toBeNull();
 });
 
@@ -113,7 +113,7 @@ it.each(["换人", "换应用", "停用账号", "停用助手", "移除助手"])
   if (change === "换应用") bot.appId = "cli_new";
   if (change === "停用账号") updateUser(app, "author", { disabled: true });
   if (change === "停用助手") bot.enabled = false;
-  if (change === "移除助手") app.config.lark.bots = [];
+  if (change === "移除助手") testLarkConfig(app).bots = [];
   finish();
   await setImmediate();
   expect(secrets()).toEqual({});
@@ -124,7 +124,7 @@ it("未通过飞书校验的应用不能抢占绑定", async () => {
   const { app, check, secrets } = fixture();
   check.mockResolvedValueOnce({ missingScopes: [], error: "应用不可用" });
   await expect(createAssistant(app, "author", { appId: "cli_new", appSecret: "discard" })).rejects.toThrow(/验证飞书应用/);
-  expect(app.config.lark.bots.some(b => b.appId === "cli_new")).toBe(false);
+  expect(testLarkConfig(app).bots.some(b => b.appId === "cli_new")).toBe(false);
   expect(secrets()).toEqual({});
 });
 

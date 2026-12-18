@@ -13,7 +13,7 @@ import { claimSituationQuestion } from "../../../src/loops/situations/chat.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
-import { testApp, testHome } from "../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../helpers.ts";
 
 let app: App;
 beforeEach(() => {
@@ -34,7 +34,7 @@ const event = (id: string): RuleEvent => ({ key: id, kind: "message", at: new Da
   message: { id, text: "查一下", type: "text", mentionsBot: true, mentionsOwner: false } });
 async function setup(claimChat = false, disabled = false) {
   app = disabled ? testApp(testHome({ modules: { disabled: ["lark"] } })) : testApp();
-  app.config.lark.guests.enabled = false;
+  testLarkConfig(app).guests.enabled = false;
   const context = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题", spec: "assistant",
     knobs: { instanceKey: "chat", claimChat, reply: "auto", batchMinutes: 0 } });
   const start = event("om_start");
@@ -61,7 +61,7 @@ describe("持续跟进的群提问归属经渠道策略", () => {
     ["访客关闭", false, null, false], ["访客开启", true, null, true],
   ] as const)("%s 与原访客判断相同", async (_label, guests, userId, yielded) => {
     const { context } = await setup();
-    app.config.lark.guests.enabled = guests;
+    testLarkConfig(app).guests.enabled = guests;
     const e = event("om_question");
     if (userId === "owner") e.sender!.kind = "owner";
     if (userId === "member") {
@@ -76,7 +76,7 @@ describe("持续跟进的群提问归属经渠道策略", () => {
   it("额外机器人的主人经飞书侧身份解析，其他应用的已登记身份仍是访客", async () => {
     const { context } = await setup();
     createUser(app, { id: "member-a", name: "小林" });
-    app.config.lark.bots.push({ id: "helper", enabled: true, appId: "cli_demo", agent: "assistant",
+    testLarkConfig(app).bots.push({ id: "helper", enabled: true, appId: "cli_demo", agent: "assistant",
       ownerOpenId: "ou_helper_owner", userId: "member-a" });
     linkIdentity(app, "member-a", "lark", "ou_other_app");
     const identity = vi.spyOn(guestIdentityOf("lark")!, "userOf");

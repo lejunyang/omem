@@ -5,7 +5,7 @@ import { cachedProbe, fitEffort, renamedModel, saveProbe } from "../../../../src
 import { run } from "../../../../src/core/db.ts";
 import { linkIdentity } from "../../../../src/core/users.ts";
 import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 describe("renamed models", () => {
   it("suggests a model under another name without taking word subsets as the same", () => {
@@ -151,7 +151,7 @@ describe("feishu item reminder cards", () => {
     const { upsertItem, getItem } = await import("../../../../src/context/items/store.ts");
     const { recordInteraction } = await import("../../../../src/adapters/channels/lark/messages/lark-send.ts");
     const app = testApp();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     const item = upsertItem(app, undefined, { title: "核对行程安排" });
     recordInteraction(app, { messageId: "om_item", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: item.id } });
     const r = (await handleCardAction(app, {

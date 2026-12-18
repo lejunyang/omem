@@ -18,7 +18,7 @@ import { addNotificationSink, listNotifications, notificationHistory } from "../
 import { linkIdentity } from "../../../src/core/users.ts";
 import { zonedParts } from "../../../src/core/util.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const BRIEF = "把退款回调改成异步。\n\n## 背景\n" + "回调现在同步等下游，超时会重复入账。".repeat(40);
 const base = reportSchema.parse({
@@ -144,7 +144,7 @@ describe("长任务发给本人的卡片", () => {
     expect(JSON.stringify(card)).toContain("暂停这件长任务");
     expect(JSON.stringify(card)).toContain(`"action":"long-task:pause:${task.id}"`);
 
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     linkIdentity(app, "owner", "lark", "ou_owner");
     recordInteraction(app, { messageId: "om_ask_1", chatId: null, conversationId: task.threadId, runId: null, purpose: "ask", allowed: [], payload: { askId: ask.id } });
     const click = (open_id: string, action: string) => handleCardAction(app, { operator: { open_id }, context: { open_message_id: "om_ask_1" }, action: { value: { action } } });
@@ -388,7 +388,7 @@ describe("长任务发给本人的卡片", () => {
 describe("长任务卡片在飞书上", () => {
   async function onLark() {
     const { app, task } = setup();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     app.config.webUrl = "https://omem.example.com";
     linkIdentity(app, "owner", "lark", "ou_owner");
     let sent = 0;

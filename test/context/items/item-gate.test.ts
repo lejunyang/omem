@@ -22,7 +22,7 @@ import { getItem, itemEvents, listItems, upsertItem } from "../../../src/context
 import { replyStats } from "../../../src/loops/mentions/reply-learn.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const apps: App[] = [];
 const servers: FastifyInstance[] = [];
@@ -35,7 +35,7 @@ afterEach(async () => {
 
 function fixture() {
   const app = testApp(); apps.push(app);
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   return app;
 }
 const ctxFor = (app: App, runId: string) => toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;

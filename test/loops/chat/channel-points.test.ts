@@ -3,7 +3,7 @@ import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { assistantChannel, assistantChannels } from "../../../src/loops/chat/channel-points.ts";
 import { setLarkBotClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { readLarkSecrets, setRegisterAppForTests } from "../../../src/adapters/channels/lark/lark-setup.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import "../../../src/adapters/channels/lark/hooks/chat.ts";
 
 const start = vi.hoisted(() => vi.fn(async () => {}));
@@ -30,15 +30,15 @@ it("飞书助手处理者随模块关闭消失，重新打开恢复同一处理�
 it("飞书助手处理者提供主应用和额外助手配置，并经同一入口保存", () => {
   const app = testApp();
   try {
-    app.config.lark.enabled = true;
-    app.config.lark.appId = "cli_main";
-    app.config.lark.bots = [{ id: "project", appId: "cli_project", agent: "assistant", enabled: true }];
+    testLarkConfig(app).enabled = true;
+    testLarkConfig(app).appId = "cli_main";
+    testLarkConfig(app).bots = [{ id: "project", appId: "cli_project", agent: "assistant", enabled: true }];
     const channel = assistantChannel("lark")!;
     expect(channel.enabled(app)).toBe(true);
     expect(channel.main(app)).toEqual({ appId: "cli_main", enabled: true });
-    expect(channel.bindings(app)).toEqual(app.config.lark.bots);
+    expect(channel.bindings(app)).toEqual(testLarkConfig(app).bots);
     channel.saveBindings(app, [{ id: "writing", appId: "cli_writing", agent: "assistant", enabled: false }]);
-    expect(app.config.lark.bots).toEqual([{ id: "writing", appId: "cli_writing", agent: "assistant", enabled: false }]);
+    expect(testLarkConfig(app).bots).toEqual([{ id: "writing", appId: "cli_writing", agent: "assistant", enabled: false }]);
   } finally { app.db.close(); }
 });
 

@@ -10,7 +10,7 @@ import { doubaoRunCredential, doubaoTokenSource } from "../../../../src/adapters
 import { doubaoAppSource } from "../../../../src/adapters/backends/doubao/app-points.ts";
 import { closeVault, storeConnection } from "../../../../src/kernel/identity/vault.ts";
 import { setDisabledModules } from "../../../../src/kernel/modules/switch.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
 const apps: App[] = [];
@@ -23,10 +23,10 @@ afterEach(() => {
 const setup = () => { const app = testApp(); apps.push(app); app.config.agents.doubao.project = ""; return app; };
 
 /** 改前 doubao.ts 的 doubaoApps（直接读 config.lark），原样抄来做对照。 */
-function before(home: string, config: { lark: { appId?: string; appSecretEnv: string } }) {
+function before(home: string, config: Pick<App, "config">) {
   const out: { appId: string; secret: string; name?: string }[] = [];
-  const bot = config.lark.appId;
-  const botSecret = larkAppSecret(home, bot, config.lark.appSecretEnv);
+  const bot = testLarkConfig(config).appId;
+  const botSecret = larkAppSecret(home, bot, testLarkConfig(config).appSecretEnv);
   const secrets = readLarkSecrets(home);
   if (bot && botSecret) out.push({ appId: bot, secret: botSecret, name: secrets[bot]?.name });
   for (const [appId, v] of Object.entries(secrets)) if (appId !== bot && v.appSecret) out.push({ appId, secret: v.appSecret, name: v.name });
@@ -35,26 +35,26 @@ function before(home: string, config: { lark: { appId?: string; appSecretEnv: st
 
 it("飞书模块开着：可授权的应用和改前逐项相同，主机器人在前", async () => {
   const app = setup();
-  const same = async () => expect(await doubaoApps(app)).toEqual(before(app.home, app.config));
+  const same = async () => expect(await doubaoApps(app)).toEqual(before(app.home, app));
   await same();
   saveLarkSecret(app.home, { appId: "cli_extra", appSecret: "extra-secret", name: "项目 A 助手" });
   await same();
-  app.config.lark.appId = "cli_main";
+  testLarkConfig(app).appId = "cli_main";
   await same(); // 主机器人没有凭据：只列密钥文件里的
   saveLarkSecret(app.home, { appId: "cli_main", appSecret: "file-secret", name: "主机器人" });
   await same();
-  app.config.lark.appSecretEnv = "DEMO_LARK_APPKEY";
+  testLarkConfig(app).appSecretEnv = "DEMO_LARK_APPKEY";
   vi.stubEnv("DEMO_LARK_APPKEY", "env-secret");
   await same();
   expect((await doubaoApps(app)).map(a => [a.appId, a.secret])).toEqual([["cli_main", "env-secret"], ["cli_extra", "extra-secret"]]);
   expect(doubaoAppSource()?.connectionApp(app)).toBe("cli_main");
-  app.config.lark.appId = undefined;
+  testLarkConfig(app).appId = undefined;
   expect(doubaoAppSource()?.connectionApp(app)).toBeNull();
 });
 
 it("飞书模块关着：没有可授权的应用，成员的飞书连接不给豆包用；本人单独授权的有效令牌照用", async () => {
   const app = setup();
-  app.config.lark.appId = "demo";
+  testLarkConfig(app).appId = "demo";
   saveLarkSecret(app.home, { appId: "demo", appSecret: "file-secret" });
   const member = createUser(app, { id: "member-a", name: "小王" });
   storeConnection(app, { userId: member.id, provider: "lark", accountId: member.id, accountName: "小王", scopes: DOUBAO_SCOPES, accessToken: "member-token", expiresIn: 7200 });

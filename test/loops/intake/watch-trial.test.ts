@@ -11,7 +11,7 @@ import { contextsOfChat, getContext } from "../../../src/loops/intake/listen.ts"
 import { CHECKED_MAX, checkedLine, checkedNames, checkedOf, correctionsSinceBrief, lessonsText, noteQuiet, shortenCheckedOnce } from "../../../src/loops/intake/watch-trial.ts";
 import { addRunEvent } from "../../../src/kernel/agent/run/runs.ts";
 import { run } from "../../../src/core/db.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 /** Records what the bot would post; every message gets the next om_<n>. */
 function fakeClient() {
@@ -42,7 +42,7 @@ const ctxOf = (app: ReturnType<typeof testApp>) => contextsOfChat(app, "oc_oncal
 describe("a 关注 learns before it replies by itself", () => {
   it("drafts the brief for the owner, trials replies as drafts, then asks about going direct", async () => {
     const app = testApp();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     const client = fakeClient();
     setLarkClient(client);
     const ask = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
@@ -108,7 +108,7 @@ describe("a 关注 learns before it replies by itself", () => {
 
   it("keeps why a draft was not sent, and asks for a new brief after a few corrections", async () => {
     const app = testApp();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     const client = fakeClient();
     setLarkClient(client);
     const ask = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });

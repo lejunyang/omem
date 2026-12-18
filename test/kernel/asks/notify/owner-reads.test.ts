@@ -12,7 +12,7 @@ import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import * as cli from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 let app: ReturnType<typeof testApp>;
 let clock = Date.UTC(2030, 3, 3, 2);
@@ -123,7 +123,7 @@ describe("notification owner reads extension", () => {
   });
 
   it("syncs event reactions, quoted replies and read cards through the reader", async () => {
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     unregister = registerChannel(app, larkChannelInstance(app, "main"));
     const reacted = card("om_reacted"), replied = card("om_replied"), read = card("om_read"), unknown = card("om_unknown");
     reaction("om_reacted");
@@ -141,7 +141,7 @@ describe("notification owner reads extension", () => {
   });
 
   it.each([false, true])("leaves unread cards alone with no running bot (enabled=%s)", async enabled => {
-    app.config.lark.enabled = enabled;
+    testLarkConfig(app).enabled = enabled;
     const n = card("om_unread");
     const ids = vi.spyOn(ownerReadsOf("lark"), "readIds");
     expect(await syncNotificationReads(app)).toBe(0);
@@ -153,7 +153,7 @@ describe("notification owner reads extension", () => {
   it("leaves notifications open without a reader and resumes the reader when re-enabled", async () => {
     const refs = source();
     reaction("om_trigger");
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     app.config.notify.onlyUnread = true;
     app.config.modules.disabled = ["lark"];
     syncModules(app.config);

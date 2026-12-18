@@ -11,7 +11,7 @@ import { rememberPerson } from "../../../../src/adapters/channels/lark/identity/
 import { doubaoSelfTest, doubaoSendStatus, parseDoubaoReport, sendViaDoubao, setDoubaoVerifyDelaysForTests } from "../../../../src/adapters/channels/lark/messages/doubao-send.ts";
 import { decideMentionReply } from "../../../../src/loops/mentions/mention-reply.ts";
 import { replyToAsker, type MentionInfo } from "../../../../src/loops/mentions/mentions.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const ok = (data: unknown) => new Response(JSON.stringify({ code: 0, msg: "success", data }), { headers: { "content-type": "application/json" } });
 const stream = (text: string) =>
@@ -40,8 +40,8 @@ let deliver: ((body: string) => string | null) | null = (b) => b;
 
 function setup() {
   const app = testApp();
-  app.config.lark.appId = "cli_bot";
-  app.config.lark.enabled = true;
+  testLarkConfig(app).appId = "cli_bot";
+  testLarkConfig(app).enabled = true;
   saveLarkSecret(app.home, { appId: "cli_bot", appSecret: "s" });
   saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u-1", expiresAt: future(), savedAt: "" });
   rememberPerson(app, { name: "小王", email: "wang@example.com", cliOpenId: "ou_wang", userId: "u_wang" });
@@ -178,7 +178,7 @@ describe("sending a private message as the owner through Doubao", () => {
     expect(doubao.prompts[0]).toContain("omem 测试");
     expect(one(app.db, "select 1 from audit_events where action = 'lark.doubao-send.test' and json_extract(detail, '$.outcome') = 'verified'")).toBeTruthy();
     expect(configSchema.parse({}).mentions.reply.lark.signedVia).toBe("lark-cli");
-    expect(configSchema.parse({}).lark.commands.signedVia).toBe("lark-cli");
+    expect(testLarkConfig({ config: configSchema.parse({}) }).commands.signedVia).toBe("lark-cli");
   });
 });
 
@@ -194,7 +194,7 @@ describe("有人找你 answering a private chat through Doubao", () => {
     viaDoubao(app);
     const id = handling(app, "auto");
     expect(await replyToAsker(app, id, "周四可以上线。")).toContain("经豆包");
-    expect(doubao.prompts[0]).toContain(`周四可以上线。\n\n${app.config.lark.commands.signature}`);
+    expect(doubao.prompts[0]).toContain(`周四可以上线。\n\n${testLarkConfig(app).commands.signature}`);
     expect(getRun(app, id).output.mentionReply).toMatchObject({ via: "doubao", by: "auto", ok: true, outcome: "verified", messageId: "om_d1" });
     const a = one<{ actor: string; detail: string }>(app.db, "select actor, detail from audit_events where action = 'lark.mention-reply'")!;
     expect(a.actor).toBe("agent");

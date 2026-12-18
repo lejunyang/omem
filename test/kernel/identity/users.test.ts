@@ -16,7 +16,7 @@ import { registeredExtensions } from "../../../src/kernel/modules/extension-poin
 import { setDisabledModules } from "../../../src/kernel/modules/switch.ts";
 import { botSender, type LarkBot } from "../../../src/adapters/channels/lark/bot/lark-bots.ts";
 import { boot } from "../../../src/main.ts";
-import { readyHome, testApp } from "../../helpers.ts";
+import { readyHome, testApp, testLarkConfig } from "../../helpers.ts";
 
 describe("users: identities, spaces, per-user turns and API", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-users-"));
@@ -105,8 +105,8 @@ describe("users: the owner's id in a channel's settings is recorded as an identi
   const setup = (off: boolean) => {
     const app = testApp();
     opened.push(app);
-    app.config.lark.ownerOpenId = "ou_boss";
-    app.config.lark.appId = "cli_main";
+    testLarkConfig(app).ownerOpenId = "ou_boss";
+    testLarkConfig(app).appId = "cli_main";
     // App.open synced the switch from its own settings; turn the module off after it.
     setDisabledModules(off ? ["lark"] : []);
     return app;
@@ -144,7 +144,7 @@ describe("users: the owner's id in a channel's settings is recorded as an identi
     for (let i = 0; i < 3; i++) expect(resolveIdentity(app, "lark", "ou_boss")).toBe("owner");
     expect(row(app, "ou_boss")).toEqual(first);
     expect(audits(app)).toHaveLength(1);
-    app.config.lark.ownerOpenId = undefined;
+    testLarkConfig(app).ownerOpenId = undefined;
     expect(resolveIdentity(app, "lark", "ou_boss")).toBe("owner");
     expect(row(app, "ou_boss")).toEqual(first);
     expect(audits(app)).toHaveLength(1);
@@ -174,7 +174,7 @@ describe("users: the owner's id in a channel's settings is recorded as an identi
     const wang = createUser(app, { name: "小王", id: "wang" });
     const mine = { id: "helper", appId: "cli_helper", agent: "assistant", enabled: true, ownerOpenId: "ou_boss_in_helper" } as LarkBot;
     const theirs = { id: "wang-bot", appId: "cli_wangbot", agent: "assistant", enabled: true, ownerOpenId: "ou_wang_in_bot", userId: wang.id } as LarkBot;
-    app.config.lark.bots = [mine, theirs];
+    testLarkConfig(app).bots = [mine, theirs];
     const resolve = vi.spyOn(larkHandler(), "resolve");
     expect(botSender(app, mine, { open_id: "ou_boss_in_helper" })).toBe("owner");
     expect(botSender(app, theirs, { open_id: "ou_wang_in_bot" })).toBe(wang.id);

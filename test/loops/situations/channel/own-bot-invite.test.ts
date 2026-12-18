@@ -10,7 +10,7 @@ import { larkChannelInstance } from "../../../../src/adapters/channels/lark/chan
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { allowSituationInvite } from "../../../../src/loops/situations/chat.ts";
 import { startSituation } from "../../../../src/loops/situations/instances.ts";
-import { testApp, testHome } from "../../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../../helpers.ts";
 
 let app: App;
 let runId: string;
@@ -30,8 +30,8 @@ afterEach(() => new Promise<void>(resolve => setImmediate(resolve)));
 
 async function setup(main: boolean, disabled = false) {
   app = testApp(testHome({ modules: { disabled: disabled ? ["lark"] : [] } }));
-  app.config.lark.appId = "cli_main";
-  app.config.lark.bots.push({ id: "helper", enabled: true, appId: "cli_helper", agent: "assistant" });
+  testLarkConfig(app).appId = "cli_main";
+  testLarkConfig(app).bots.push({ id: "helper", enabled: true, appId: "cli_helper", agent: "assistant" });
   if (main) undos.push(registerChannel(app, larkChannelInstance(app, "main")));
   if (!disabled) undos.push(registerChannel(app, larkChannelInstance(app, "helper")));
   const context = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "检查进度", knobs: { reply: "auto", firstLook: false } });

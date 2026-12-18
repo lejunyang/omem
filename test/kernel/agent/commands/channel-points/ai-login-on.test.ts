@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { all, run } from "../../../../../src/core/db.ts";
 import { allProfiles } from "../../../../../src/core/config.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
@@ -23,8 +23,8 @@ let fail = false;
 const entry = { id: "demo-ai", name: "示例 AI", account: { login: { args: ["login"] } } } as unknown as accounts.AccountEntry;
 beforeEach(() => {
   app = testApp();
-  app.config.lark.enabled = true;
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   syncModules(app.config);
   app.config.agents.members = { ...app.config.agents.members, login: "wait" };
   createUser(app, { id: "ann", name: "小安" });

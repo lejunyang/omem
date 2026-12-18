@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import type { App } from "../../../../../src/core/app.ts";
 import { run } from "../../../../../src/core/db.ts";
 import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
@@ -45,7 +45,7 @@ async function now(app: App, channel: string, own: boolean) {
 it.each([["lark", true], ["lark", false], ["lark:helper", true]] as const)("分开话题的回复进度：%s、回答本人=%s 时经实例和原来直接调用的飞书请求相同", async (channel, own) => {
   const app = testApp();
   app.config.agents.progress.thinking = "own";
-  app.config.lark.bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
+  testLarkConfig(app).bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
   const requests: { bot: string; kind: string; args: unknown }[] = [];
   const client = (bot: string) => ({ im: { messageReaction: {
     create: async (args: unknown) => { requests.push({ bot, kind: "reaction", args }); return { code: 0, data: { reaction_id: "reaction-demo" } }; },

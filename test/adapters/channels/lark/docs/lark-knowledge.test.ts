@@ -15,7 +15,7 @@ import { configSchema } from "../../../../../src/core/config.ts";
 import { listNotifications } from "../../../../../src/kernel/asks/notify.ts";
 import { runPeerCommand } from "../../../../../src/kernel/peers/peer-exec.ts";
 import { createSpace, findSpace } from "../../../../../src/core/spaces.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 const ORIGIN = "https://tenant.larkoffice.com";
 const LIBRARY = "7100000000000000009";
@@ -161,9 +161,9 @@ describe("feishu knowledge bases: discovery", () => {
 
 describe("feishu knowledge bases: proposals and decisions", () => {
   it("loads legacy booleans and defaults new libraries to safe", () => {
-    expect(configSchema.parse({}).lark.knowledge.autoApply).toBe("safe");
-    expect(configSchema.parse({ lark: { knowledge: { autoApply: true } } }).lark.knowledge.autoApply).toBe("all");
-    expect(configSchema.parse({ lark: { knowledge: { autoApply: false } } }).lark.knowledge.autoApply).toBe("off");
+    expect(testLarkConfig({ config: configSchema.parse({}) }).knowledge.autoApply).toBe("safe");
+    expect(testLarkConfig({ config: configSchema.parse({ lark: { knowledge: { autoApply: true } } }) }).knowledge.autoApply).toBe("all");
+    expect(testLarkConfig({ config: configSchema.parse({ lark: { knowledge: { autoApply: false } } }) }).knowledge.autoApply).toBe("off");
   });
 
   it("safe applies maps and ignores, holds creates, records later and reports mixed outcomes; applied decisions can reset", async () => {
@@ -192,7 +192,7 @@ describe("feishu knowledge bases: proposals and decisions", () => {
 
   it("lets only the scout propose, for the knowledge bases of its run and the spaces it may write", async () => {
     const app = testApp();
-    app.config.lark.knowledge.autoApply = "off";
+    testLarkConfig(app).knowledge.autoApply = "off";
     createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     createSpace(app, { id: "taken", name: "别的空间" });
     fakeLark({ kbs: [{ id: "kb-a", name: "退款组手册" }, { id: "kb-b", name: "行政通知" }], nodes: docs("a", "kb-a", 1) });
@@ -250,7 +250,7 @@ describe("feishu knowledge bases: proposals and decisions", () => {
 
   it("with autoApply, a proposal takes effect at once and one notification lists what was done", async () => {
     const app = testApp();
-    app.config.lark.knowledge.autoApply = "all";
+    testLarkConfig(app).knowledge.autoApply = "all";
     fakeLark({ kbs: [{ id: "kb-a", name: "退款组手册" }, { id: "kb-c", name: "退款排查案例" }], nodes: { ...docs("a", "kb-a", 1), ...docs("c", "kb-c", 1) } });
     await discoverKnowledgeBases(app);
     const ctx = scout(app, ["kb-a", "kb-c"]);
@@ -335,12 +335,12 @@ describe("feishu knowledge bases: reading and digesting", () => {
     fakeLark({ kbs: [{ id: "kb-a", name: "项目 A 手册" }], nodes: docs("a", "kb-a", 5) });
     await discoverKnowledgeBases(app);
     await kbAction(app, "kb-a", { action: "map", space: "project-a" });
-    app.config.lark.knowledge = { ...app.config.lark.knowledge, dailyDocs: 2 };
+    testLarkConfig(app).knowledge = { ...testLarkConfig(app).knowledge, dailyDocs: 2 };
     const first = await knowledgeNightly(app);
     expect(first.read).toMatchObject({ read: 2 });
     expect(first.digest).toMatchObject({ handed: 2, left: 0 });
     run(app.db, "update runs set status = 'done' where kind = 'ingest'");
-    app.config.lark.knowledge = { ...app.config.lark.knowledge, digestDocs: 0 };
+    testLarkConfig(app).knowledge = { ...testLarkConfig(app).knowledge, digestDocs: 0 };
     const second = await knowledgeNightly(app);
     expect(second.read).toMatchObject({ read: 2 });
     expect(second.digest).toMatchObject({ handed: 0, left: 2 });
@@ -364,7 +364,7 @@ describe("feishu knowledge bases: reading and digesting", () => {
     const t0 = Date.now();
     // Nightly mode: the ticker does nothing.
     expect(await tickKnowledgePace(app, t0)).toBeNull();
-    app.config.lark.knowledge = { ...app.config.lark.knowledge, readMode: "steady", steady: { minutes: 5, docs: 2 } };
+    testLarkConfig(app).knowledge = { ...testLarkConfig(app).knowledge, readMode: "steady", steady: { minutes: 5, docs: 2 } };
     const first = await tickKnowledgePace(app, t0);
     expect(first!.read).toBe(2);
     expect(first!.results.map((x) => x.kb).sort()).toEqual(["kb-a", "kb-b"]);

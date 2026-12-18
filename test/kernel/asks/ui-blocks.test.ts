@@ -13,7 +13,7 @@ import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 /** A conversation on `channel` with an agent run working in it. */
 function working(channel = "web") {
@@ -33,7 +33,7 @@ const plan: UiField[] = [
 ];
 
 function withWebApp(app: ReturnType<typeof testApp>, draw: () => Record<string, unknown>) {
-  Object.assign(app.config.lark, { appId: "cli_test", webApp: true });
+  Object.assign(testLarkConfig(app), { appId: "cli_test", webApp: true });
   const unregister = registerChannel(app, larkChannelInstance(app, "main"));
   try { return JSON.stringify(draw()); } finally { unregister(); }
 }
@@ -176,7 +176,7 @@ describe("component blocks", () => {
 
     const lark = working("lark");
     lark.app.config.webUrl = "https://omem.example.test";
-    Object.assign(lark.app.config.lark, { appId: "cli_test", webApp: true });
+    Object.assign(testLarkConfig(lark.app), { appId: "cli_test", webApp: true });
     await callTool(lark.ctx, "show", { title: "对比", components: [{ type: "table", columns: ["方案", "风险"], rows: [["A", "低"], ["B", "高|中"]] }] });
     await showSuggestions(lark.app, lark.runId);
     await showSuggestions(lark.app, lark.runId);

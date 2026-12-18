@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { sessionCleanup, recoverSessionCleanup } from "../../../../src/kernel/agent/session/session-cleanup.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
-import { sqliteOnly, testApp } from "../../../helpers.ts";
+import { sqliteOnly, testApp, testLarkConfig } from "../../../helpers.ts";
 import { agentProfileSchema, saveConfig } from "../../../../src/core/config.ts";
 import { keepSession } from "../../../../src/loops/coding/branch/code-overlap.ts";
 import { createRun, markRestarted, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
@@ -23,7 +23,7 @@ const pending = (app: App) => all<{ session_id: string; ready: number; app_id: s
 const due = (app: App) => run(app.db, "update session_cleanup set retry_at = ''");
 function authorized() {
   const app = testApp(); opened.push(app);
-  app.config.lark.appId = "cli_bot";
+  testLarkConfig(app).appId = "cli_bot";
   // The subprocess loads its own config, which must select the same application.
   saveLarkSecret(app.home, { appId: "cli_bot", appSecret: "s" });
   saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "user-token", expiresAt: new Date(Date.now() + 3600_000).toISOString(), savedAt: "" });
@@ -98,7 +98,7 @@ describe("durable Doubao cleanup", () => {
     expect(messages.some(m => m.includes("稍后重试"))).toBe(true);
     expect(pending(app)).toMatchObject([{ session_id: "retry", ready: 1 }]);
     saveLarkSecret(app.home, { appId: "cli_other", appSecret: "other" });
-    app.config.lark.appId = "cli_other";
+    testLarkConfig(app).appId = "cli_other";
     saveDoubaoToken(app.home, { appId: "cli_other", accessToken: "other-token", expiresAt: new Date(Date.now() + 3600_000).toISOString(), savedAt: "" });
     const auth: string[] = [];
     setDoubaoFetchForTests(async (_input, init) => {

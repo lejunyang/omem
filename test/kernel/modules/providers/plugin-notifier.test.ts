@@ -13,7 +13,7 @@ import { createApiToken, createUser, linkIdentity } from "../../../../src/core/u
 import { answerFromOutlet, drainOutlets, startNotifierOutlets } from "../../../../src/kernel/modules/plugins/services/notifier.ts";
 import { forgetPlugin, loadPlugins, setPluginEnabled, trustPlugin, untrustPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const outlet = "localnotice:file";
 const user = { provider: "local-demo", subject: "operator" };
@@ -125,7 +125,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
 
   it.each(["成功", "失败"])("飞书首张卡%s时，交错的补送按通知接手", async outcome => {
     const lark = larkNotificationOutlet(app);
-    app.config.lark.ownerOpenId = "ou_demo";
+    testLarkConfig(app).ownerOpenId = "ou_demo";
     app.config.notify.quietStart = 22;
     app.config.notify.quietEnd = 9;
     let release!: () => void;
@@ -172,7 +172,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
 
   it("插件补送失败后飞书接手，插件重试沿用飞书回执", async () => {
     const lark = larkNotificationOutlet(app);
-    app.config.lark.ownerOpenId = "ou_demo";
+    testLarkConfig(app).ownerOpenId = "ou_demo";
     app.config.notify.quietStart = 22;
     app.config.notify.quietEnd = 9;
     const create = vi.fn(async () => ({ code: 0, data: { message_id: "demo-receipt" } }));

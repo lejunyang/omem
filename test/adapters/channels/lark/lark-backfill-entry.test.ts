@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
@@ -16,8 +16,8 @@ afterEach(() => setLarkCliForTests(null));
 describe("main official set_lark_backfill entry", () => {
   it.each(["main", "threads"] as const)("restores files and ingest intent from %s phase without losing checkpoint or other 39 queued chats", async (phase) => {
     const app = testApp();
-    Object.assign(app.config.lark.capture, { mode: "subscribed", attachments: false, docs: false, calendar: false, minutes: false });
-    app.config.lark.capture.backfill = { days: 0, policies: [], pagesPerMinute: 60, concurrency: 1 };
+    Object.assign(testLarkConfig(app).capture, { mode: "subscribed", attachments: false, docs: false, calendar: false, minutes: false });
+    testLarkConfig(app).capture.backfill = { days: 0, policies: [], pagesPerMinute: 60, concurrency: 1 };
     const chats = [selected, ...Array.from({ length: 39 }, (_, i) => `oc_resume_other_${i}`)];
     for (const chat of chats) requestBackfill(app, chat, 0);
     run(app.db, "update lark_cursors set oldest_ms=backfill_to_ms"); // Simulate the old false-completion defect.

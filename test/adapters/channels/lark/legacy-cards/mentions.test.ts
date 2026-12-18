@@ -19,7 +19,7 @@ import { addressedAsk, answerAsk, createAsk, getAsk } from "../../../../../src/k
 import type { MentionInfo } from "../../../../../src/loops/mentions/channel.ts";
 import { draftAsk, draftMentionReply, restAsk, settleAnsweredDrafts } from "../../../../../src/loops/mentions/mention-reply.ts";
 import * as ladder from "../../../../../src/loops/mentions/reply-ladder.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 /** The cards the code before the move made (test/…/cards/fixtures): a rebound card answers with the same. */
 const before = JSON.parse(readFileSync(new URL("../cards/fixtures/mention-reply-cards.json", import.meta.url), "utf8")) as Record<string, { card: Record<string, unknown> }>;
@@ -67,7 +67,7 @@ function setup() {
   const app = testApp();
   apps.push(app);
   Object.assign(app.config, { webUrl: "https://omem.example.com", timezone: "Asia/Shanghai" });
-  Object.assign(app.config.lark, { enabled: true, appId: "cli_demo", ownerOpenId: "ou_owner" });
+  Object.assign(testLarkConfig(app), { enabled: true, appId: "cli_demo", ownerOpenId: "ou_owner" });
   Object.assign(app.config.mentions.reply.lark, { group: "draft", p2p: "draft" });
   linkIdentity(app, "owner", "lark", "ou_owner", { kind: "alias" });
   createUser(app, { id: "xiaolin", name: "小林" });

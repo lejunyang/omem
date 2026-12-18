@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { createUser } from "../../../../src/core/users.ts";
 import { all } from "../../../../src/core/db.ts";
 import { closeVault, storeConnection } from "../../../../src/kernel/identity/vault.ts";
@@ -12,7 +12,7 @@ afterEach(() => { for (const app of apps.splice(0)) { closeVault(app.home); app.
 
 function setup() {
   const app = testApp(); apps.push(app);
-  app.config.lark.appId = "demo";
+  testLarkConfig(app).appId = "demo";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" })];
   createUser(app, { id: "user-a", name: "用户 A" });
   createUser(app, { id: "user-b", name: "用户 B" });

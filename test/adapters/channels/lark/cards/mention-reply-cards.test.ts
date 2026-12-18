@@ -17,7 +17,7 @@ import { replyMode, replyToAsker } from "../../../../../src/loops/mentions/handl
 import { decideMentionReply, draftAsk, draftMentionReply, keepDrafting } from "../../../../../src/loops/mentions/mention-reply.ts";
 import { replyRest } from "../../../../../src/loops/mentions/reply-ladder.ts";
 import { noteAsk, noteHandling } from "../../../../../src/loops/mentions/reply-learn.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 /** The cards the code before the move made for the same input (generated from it, test/…/fixtures). */
 const before = JSON.parse(readFileSync(new URL("./fixtures/mention-reply-cards.json", import.meta.url), "utf8")) as Record<string, {
@@ -69,7 +69,7 @@ function setup(cfg: Record<string, string> = {}) {
   const app = testApp();
   apps.push(app);
   Object.assign(app.config, { webUrl: "https://omem.example.com", timezone: "Asia/Shanghai" });
-  Object.assign(app.config.lark, { enabled: true, appId: "cli_demo", ownerOpenId: "ou_owner" });
+  Object.assign(testLarkConfig(app), { enabled: true, appId: "cli_demo", ownerOpenId: "ou_owner" });
   Object.assign(app.config.mentions.reply.lark, cfg);
   run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner')");
   linkIdentity(app, "owner", "lark", "ou_owner", { kind: "alias" });

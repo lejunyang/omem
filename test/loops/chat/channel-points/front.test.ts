@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace, findSpace } from "../../../../src/core/spaces.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
@@ -59,7 +59,7 @@ it("没有访客可读空间时经 emptySpace 创建和原入口相同的占位�
 
 it("模块关闭时没有访客策略：访客什么都读不到，只落在空的占位空间里", async () => {
   createSpace(app, { id: "project", name: "项目 A", kind: "project" });
-  app.config.lark.guests.spaces = ["project"];
+  testLarkConfig(app).guests.spaces = ["project"];
   syncModules({ modules: { disabled: ["lark"] } });
   await runFront(front());
   expect(findSpace(app, "guest")).toMatchObject({ name: "访客（空）", kind: "topic" });

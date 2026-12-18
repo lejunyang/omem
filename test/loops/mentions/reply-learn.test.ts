@@ -3,7 +3,7 @@ import "../../../src/adapters/channels/lark/messages/lark-mentions.ts";
 import { one as getOne, run } from "../../../src/core/db.ts";
 import { mentionChannel, type MentionMessage } from "../../../src/loops/mentions/channel.ts";
 import { DROP_REASONS, habitLine, noteAsk, noteDecision, noteDraft, noteHandling, noteOwnerAnswered, ownerAnswered, replyHabits, replyStats, settleSamples, typicalReplyLength, wrongDrafts } from "../../../src/loops/mentions/reply-learn.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const HOUR = 3600_000;
 const one = (app: ReturnType<typeof testApp>, handleRun: string) => getOne<Record<string, unknown>>(app.db, "select * from reply_samples where handle_run = ?", handleRun);
@@ -100,7 +100,7 @@ describe("learning how the owner answers people who look for them", () => {
     noteDraft(app, "h1", "在，什么事？");
     noteDecision(app, "h1", "sent", "在，什么事？", null);
     // The sent draft shows up in the chat as the owner's message, with the signature.
-    ownerSays(app, "oc_wang", "om_s", `在，什么事？\n\n${app.config.lark.commands.signature}`, now - HOUR + 60_000);
+    ownerSays(app, "oc_wang", "om_s", `在，什么事？\n\n${testLarkConfig(app).commands.signature}`, now - HOUR + 60_000);
     noteAsk(app, "m2", lark, chat("oc_zhang", "小张", "p2p"), [msg("om_2", "小张", "ou_zhang", "收到请回复", now - HOUR)]);
     settleSamples(app);
     expect(replyStats(app)).toMatchObject({ samples: 2, sent: 1, ownReplies: 0, noReply: 0 });

@@ -8,7 +8,7 @@ import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
 import { triageMaterial } from "../../../../src/loops/mentions/triage.ts";
 import type { MentionChannel } from "../../../../src/loops/mentions/channel.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { queryPlan } from "../../../db-backends.ts";
 import { listNotifications, setNotificationCard } from "../../../../src/kernel/asks/notify.ts";
 import { handleNegativeNotification } from "../../../../src/kernel/asks/notify-reactions.ts";
@@ -105,7 +105,7 @@ it("user item events and the owner's source-chat messages within 24 hours count"
 });
 
 it("signed automatic replies, late reactions, and agent item changes are not owner actions", () => {
-  app.config.lark.commands.signature = "由助理代回";
+  testLarkConfig(app).commands.signature = "由助理代回";
   const source = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_signed", title: "项目 B", text: "排期" });
   const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "核对排期" }, "agent");
   const at = n("automatic", { sourceRefs: [`src:${source.id}#L1`], larkMessageId: "late-ack", entityId: item.id });

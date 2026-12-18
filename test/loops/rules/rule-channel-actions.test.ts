@@ -19,7 +19,7 @@ import { larkRulePermissions } from "../../../src/adapters/channels/lark/identit
 import { actionSchema, type Rule, type RuleAction, type RuleEvent } from "../../../src/loops/rules/types.ts";
 import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 let app: App;
 const lark: (() => void)[] = [];
@@ -41,8 +41,8 @@ const ruleWith = (...actions: unknown[]): Rule => ({
 
 beforeEach(() => {
   app = testApp();
-  app.config.lark.enabled = true;
-  app.config.lark.appId = "cli_project";
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).appId = "cli_project";
   mkdirSync(join(app.libraryDir, "_agents"), { recursive: true });
   writeFileSync(join(app.libraryDir, "_agents", "qa.md"), "---\ndescription: 回答项目 A 的问题\n---\n回答问题。\n");
 });

@@ -13,7 +13,7 @@ import { setupLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bo
 import { setLarkClient, setLarkBotClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { channelList, clearChannels, registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
-import { testApp, testHome } from "../../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../../helpers.ts";
 
 type App = ReturnType<typeof testApp>;
 const apps: App[] = [];
@@ -38,8 +38,8 @@ async function patrol(app: App) {
 it.each(["single", "multiple", "disconnected", "disabled"])("%s：心跳补发的卡、目标和机器人与改前一致", async mode => {
   const app = testApp(testHome({ modules: { disabled: mode === "disabled" ? ["lark"] : [] } })); apps.push(app);
   app.config.timezone = "Asia/Shanghai";
-  app.config.lark.ownerOpenId = "ou_primary";
-  app.config.lark.bots = [{ id: "helper", enabled: true, appId: "app-helper", ownerOpenId: "ou_helper", agent: "assistant", userId: "owner" }];
+  testLarkConfig(app).ownerOpenId = "ou_primary";
+  testLarkConfig(app).bots = [{ id: "helper", enabled: true, appId: "app-helper", ownerOpenId: "ou_helper", agent: "assistant", userId: "owner" }];
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-04-01T02:00:00+08:00"));
   const serial = new Map<string, number>();
@@ -56,7 +56,7 @@ it.each(["single", "multiple", "disconnected", "disabled"])("%s：心跳补发�
       patch: async () => ({ code: 0 }),
     } },
   });
-  const parts = mode === "disabled" ? undefined : larkAskParts(app, () => app.config.lark.ownerOpenId);
+  const parts = mode === "disabled" ? undefined : larkAskParts(app, () => testLarkConfig(app).ownerOpenId);
   if (parts) stops.push(parts.unregister);
   const connected = mode === "single" || mode === "multiple";
   if (connected) {

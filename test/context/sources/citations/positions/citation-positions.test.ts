@@ -11,7 +11,7 @@ import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { asLarkUser } from "../../../../../src/adapters/channels/lark/auth/lark-user.ts";
 import * as cli from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 import { upsertSource } from "../../../../../src/context/sources/store.ts";
-import { testApp, testHome } from "../../../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../../../helpers.ts";
 
 // Missing chat positions of cited Feishu messages (kernel/channels/citations.ts prefetchLarkPositions),
 // read through the Feishu module's `citationReaders`. The expected arguments, identities and writes are
@@ -33,7 +33,7 @@ afterEach(async () => {
 function fixture(app = testApp()) {
   apps.push(app);
   // A member's lark-cli call needs the app id with their token (auth/lark-user.ts).
-  app.config.lark.appId = "cli_test";
+  testLarkConfig(app).appId = "cli_test";
   const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: `lark:${CHAT}`, title: "退款改造群", text: "[2026-10-29 09:00] 小王: 退款失败了 (om_a1)\n[2026-10-29 09:01] 小李: 我看看 (om_a2)" });
   run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms, source_id, line) values('om_a2', ?, '我看看', 2, ?, 2)", CHAT, chat.id);
   // A message the bot's own chat holds: no lark_messages row, the position goes on the omem message.

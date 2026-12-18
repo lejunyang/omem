@@ -18,7 +18,7 @@ import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { claimSituationQuestion } from "../../../src/loops/situations/chat.ts";
 import { listSituations } from "../../../src/loops/situations/instances.ts";
 import { saveSituation, situationRuleId } from "../../../src/loops/situations/settings.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 vi.mock("../../../src/kernel/channels/common.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../../../src/kernel/channels/common.ts")>(),
@@ -46,11 +46,11 @@ const signal = (id: string, text = "项目 A 的进展", kind: "owner" | "user" 
 async function setup(knobs: { batchMinutes?: number; claimChat?: boolean; probes?: string[]; perDay?: number } = {}) {
   const app = testApp();
   apps.push(app);
-  app.config.lark.appId = "cli_bot";
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).appId = "cli_bot";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   app.config.sessions.mergeMs = 0;
-  Object.assign(app.config.lark.capture, { attachments: false, docs: false });
-  app.config.lark.capture.backfill.days = 0;
+  Object.assign(testLarkConfig(app).capture, { attachments: false, docs: false });
+  testLarkConfig(app).capture.backfill.days = 0;
   const { context: c } = await saveSituation(app, "owner", {
     name: "项目 A 跟进", note: "核对进展", knobs: { instanceKey: "chat", batchMinutes: 0, ...knobs },
     rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "项目 A" } },
@@ -113,8 +113,8 @@ describe("持续跟进的规则信号让给当场回答", () => {
       createUser(app, { id: "member", name: "小王" });
       linkIdentity(app, "member", "lark", "ou_member");
     } else if (!claimChat) {
-      app.config.lark.guests.enabled = true;
-      app.config.lark.guests.ownerPresent = "free";
+      testLarkConfig(app).guests.enabled = true;
+      testLarkConfig(app).guests.ownerPresent = "free";
       setOwnerInChatForTests(chat.id, true);
     }
     const id = "om_question";
@@ -145,7 +145,7 @@ describe("持续跟进的规则信号让给当场回答", () => {
     ["@ 同名的人", true, false, true],
   ] as const)("仍作为信号：%s", async (_label, guests, fromApp, sameName) => {
     const { app, c, i, turns } = await setup();
-    app.config.lark.guests.enabled = guests;
+    testLarkConfig(app).guests.enabled = guests;
     const id = "om_not_answered";
     const fixture = await mentionFixture(app, id, { fromApp, sameName });
     await fixture.capture(situationRuleId(c.id));

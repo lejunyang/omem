@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { one, run } from "../../../../../src/core/db.ts";
 import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../../../src/kernel/agent/session/threads.ts";
@@ -65,10 +65,10 @@ beforeEach(() => {
   app = testApp(); requests = []; extraRequests = [];
   app.config.timezone = "Asia/Shanghai";
   app.config.notify.quietStart = app.config.notify.quietEnd = 0;
-  app.config.lark.appId = "cli_demo"; app.config.lark.ownerOpenId = "ou_owner";
-  app.config.lark.bots = [{ id: "extra", appId: "cli_extra", agent: "assistant", enabled: true, ownerOpenId: "ou_extra_owner" }];
+  testLarkConfig(app).appId = "cli_demo"; testLarkConfig(app).ownerOpenId = "ou_owner";
+  testLarkConfig(app).bots = [{ id: "extra", appId: "cli_extra", agent: "assistant", enabled: true, ownerOpenId: "ou_extra_owner" }];
   sdk.clients.set("cli_demo", fakeClient("main", requests)); sdk.clients.set("cli_extra", fakeClient("extra", extraRequests)); sdk.fail = false;
-  vi.stubEnv(app.config.lark.appSecretEnv, "demo-secret"); vi.stubEnv("OMEM_LARK_APP_SECRET_EXTRA", "demo-secret");
+  vi.stubEnv(testLarkConfig(app).appSecretEnv, "demo-secret"); vi.stubEnv("OMEM_LARK_APP_SECRET_EXTRA", "demo-secret");
   setLarkCliForTests(async () => ({ data: {} }));
   // Capture the existing five-minute deferred notification timer, without waiting in real time.
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });

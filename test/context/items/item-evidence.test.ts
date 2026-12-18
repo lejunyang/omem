@@ -14,13 +14,13 @@ import { notificationOrigins } from "../../../src/kernel/channels/common.ts";
 import { itemDigestCard, itemNotificationCard } from "../../../src/adapters/channels/lark/cards/notification-cards.ts";
 import { getInteraction, recordInteraction, setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { setLarkClient(null); for (const a of apps.splice(0)) a.db.close(); });
 function fixture() {
   const app = testApp(); apps.push(app);
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   createSpace(app, { id: "project-a", name: "项目 A" });
   const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://example.com/plan", title: "计划", text: "第一行\n第二行\n第三行" });
   const later = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://example.com/schema", title: "接口约定", text: "新的接口交付\n截止周五" });

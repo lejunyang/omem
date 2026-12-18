@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import { answerAsk, getAsk } from "../../../../../src/kernel/asks/asks.ts";
 import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
@@ -18,8 +18,8 @@ let app: ReturnType<typeof testApp>;
 const sent: unknown[] = [];
 beforeEach(() => {
   app = testApp();
-  app.config.lark.enabled = true;
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   app.config.modules.disabled = ["lark"];
   syncModules(app.config);
   sent.length = 0;

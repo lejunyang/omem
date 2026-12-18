@@ -10,7 +10,7 @@ import { one, run } from "../../../../src/core/db.ts";
 import { addNotificationSink, listNotifications, markPushed, notify, setNotificationCard } from "../../../../src/kernel/asks/notify.ts";
 import { handleNegativeNotification } from "../../../../src/kernel/asks/notify-reactions.ts";
 import { listIgnoreRules } from "../../../../src/kernel/asks/notify-lessons.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 // A spy on the loaded module, not a vi.mock factory: the factory loads the original module first, and what that
 // load reaches (the channel modules' code, and through it the lesson path) would keep the unreplaced askModel.
@@ -113,7 +113,7 @@ it.each(["urgent", "off", "member", "guest", "positive", "deleted", "other-user"
 });
 
 it("an explicit ignore and a later negative reaction share the same per-notification lesson", async () => {
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   const item = upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "项目 A 进展" }, "agent");
   const n = notify(app, { userId: "owner", title: "项目 A 今天的进展", entityId: item.id });
   const newer = notify(app, { userId: "owner", title: "项目 A 明天的安排", entityId: item.id });

@@ -1,3 +1,4 @@
+import { testLarkConfig } from "../../helpers.ts";
 import { describe, expect, it, vi } from "vitest";
 import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { cancelRun, createRun, getRun, stopRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -378,7 +379,7 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
   it("the settings moved from lark.mentions to mentions (the old file is carried over)", () => {
     // This test's config.json still has them under lark.mentions.
     expect(app.config.mentions.enabled).toBe(true);
-    expect((app.config.lark as Record<string, unknown>).mentions).toBeUndefined();
+    expect((testLarkConfig(app) as Record<string, unknown>).mentions).toBeUndefined();
     const raw = { lark: { appId: "cli_x", mentions: { enabled: false, guidance: "小王找我的都提醒", reply: { group: "draft", p2p: "off", p2pVia: "signed" } } } };
     expect(moveOldSettings(raw)).toEqual({ lark: { appId: "cli_x" }, mentions: { enabled: false, guidance: "小王找我的都提醒", reply: { lark: { group: "draft", p2p: "off", p2pVia: "signed" } } } });
     // Already in the new place: the new one stands, the old one goes.

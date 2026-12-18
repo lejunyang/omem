@@ -13,12 +13,12 @@ import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/
 import { moduleSecretEnv } from "../../../../src/kernel/modules/config.ts";
 import { modules, setModulesForTests, syncModules } from "../../../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../../../src/kernel/modules/manifest.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 afterEach(() => { syncModules({}); vi.unstubAllEnvs(); setSandboxSupportForTests(undefined); });
 
 /** 改前 own-run.ts planRun 里的写法，原样抄来做对照。 */
-const before = (config: Config) => [config.lark.appSecretEnv, config.telegram.tokenEnv, config.onebot.tokenEnv,
+const before = (config: Config) => [testLarkConfig({ config }).appSecretEnv, config.telegram.tokenEnv, config.onebot.tokenEnv,
   config.embeddings.provider === "openai" ? config.embeddings.apiKeyEnv : undefined, "LARKSUITE_CLI_APP_SECRET"].filter((s): s is string => !!s);
 const after = (config: Config) => sandboxSecretEnv({ config });
 const set = (names: string[]) => [...new Set(names)].sort();
@@ -118,7 +118,7 @@ it.skipIf(process.platform !== "linux")("本人和成员的运行在本人沙箱
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
   try {
-    Object.assign(app.config.lark, custom.lark);
+    Object.assign(testLarkConfig(app), custom.lark);
     Object.assign(app.config.telegram, custom.telegram);
     Object.assign(app.config.onebot, custom.onebot);
     const member = createUser(app, { id: "member-a", name: "小王" });

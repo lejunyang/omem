@@ -13,7 +13,7 @@ import { correctionsSinceBrief } from "../../../src/loops/intake/watch-trial.ts"
 import { resetMeetingAnswersForTests } from "../../../src/loops/intake/meeting-answers.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => {
@@ -38,9 +38,9 @@ const BRIEF = { handle: ["线上报错和回滚"], skip: ["闲聊"], valid: "有
 function setup() {
   const app = testApp();
   apps.push(app);
-  app.config.lark.enabled = true;
-  app.config.lark.appId = "cli_main";
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).appId = "cli_main";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   const calls: { method: string; url: string; data?: any; params?: any }[] = [];
   const cards: any[] = [];
   const botEvents: any[][] = [];

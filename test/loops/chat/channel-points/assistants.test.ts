@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { createUser } from "../../../../src/core/users.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { assistantChannel } from "../../../../src/loops/chat/channel-points.ts";
@@ -15,7 +15,7 @@ beforeEach(() => { app = testApp(); syncModules({ modules: { disabled: [] } }); 
 afterEach(() => { vi.restoreAllMocks(); setLarkBotClient("project", null); syncModules({ modules: { disabled: [] } }); app.db.close(); });
 
 it("列表通过扩展点取机器人名，未连接时保留配置名和 connected=false", async () => {
-  app.config.lark.bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: true }];
+  testLarkConfig(app).bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: true }];
   setLarkBotClient("project", {}, "ou_bot", "项目 A 助手");
   const info = vi.spyOn(assistantChannel("lark")!, "botInfo");
   expect(await listAssistants(app)).toMatchObject([{ name: "项目 A 助手", connected: true }]);
@@ -26,7 +26,7 @@ it("列表通过扩展点取机器人名，未连接时保留配置名和 connec
 
 it("创建助手通过扩展点验证凭据、保存密钥并启动成员自己的机器人", async () => {
   const userId = createUser(app, { name: "小王" }).id;
-  app.config.lark.enabled = true;
+  testLarkConfig(app).enabled = true;
   const channel = assistantChannel("lark")!;
   const check = vi.spyOn(channel, "checkApp").mockResolvedValue({ missingScopes: [], error: "应用不可用" });
   await expect(createAssistant(app, userId, input)).rejects.toThrow("无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
@@ -43,8 +43,8 @@ it("创建助手通过扩展点验证凭据、保存密钥并启动成员自己�
 });
 
 it("重新启用助手经同一扩展点启动，失败仍返回已保存且未连接的助手", async () => {
-  app.config.lark.enabled = true;
-  app.config.lark.bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: false }];
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: false }];
   const start = vi.spyOn(assistantChannel("lark")!, "startBot").mockRejectedValue(new Error("连接失败"));
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   expect(await updateAssistant(app, "owner", "project", { enabled: true })).toMatchObject({ enabled: true, connected: false });
@@ -69,7 +69,7 @@ it("扫码注册经扩展点保留链接、有效期和后续绑定", async () =
 
 it("模块关闭时目录为空，重新启用后恢复原目录", async () => {
   const channel = assistantChannel("lark")!;
-  app.config.lark.bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: false }];
+  testLarkConfig(app).bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: false }];
   syncModules({ modules: { disabled: ["lark"] } });
   expect(await listAssistants(app)).toEqual([]);
   syncModules({ modules: { disabled: [] } });
@@ -77,8 +77,8 @@ it("模块关闭时目录为空，重新启用后恢复原目录", async () => {
 });
 
 it("模块关闭时助手 HTTP 目录为空，增删改和扫码创建返回 503", async () => {
-  app.config.lark.enabled = true;
-  app.config.lark.bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: true }];
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).bots = [{ id: "project", appId: input.appId, agent: "assistant", enabled: true }];
   app.config.modules.disabled = ["lark"];
   syncModules(app.config);
   const server = await startServer(app, { port: 0, quiet: true });

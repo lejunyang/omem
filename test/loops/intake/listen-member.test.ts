@@ -18,7 +18,7 @@ import { all, one, run } from "../../../src/core/db.ts";
 import { setAssist } from "../../../src/kernel/identity/member-assist.ts";
 import { createApiToken, createUser, linkIdentity, OWNER, personalSpaceId } from "../../../src/core/users.ts";
 import { routineToday } from "../../../src/context/items/members/member-routine.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 /**
  * Team work, phase 2 (docs/v2/context/team-work.md 第 3、6 节): a member's own 关注 — who may have one, which
@@ -30,8 +30,8 @@ describe("成员的观察，同一个群只分诊一次", () => {
   // A backend without a per-person login: a shared one, so a member's runs have an account source here.
   writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "alternate", profiles: [{ id: "alternate", transport: "acp", command: process.execPath, args: ["-e", ""], model: "m1" }] } }));
   const app = testApp(home);
-  app.config.lark.ownerOpenId = "ou_owner";
-  app.config.lark.appId = "cli_test";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
+  testLarkConfig(app).appId = "cli_test";
   createUser(app, { id: "ann", name: "小安" });
   createUser(app, { id: "bob", name: "小周" });
   linkIdentity(app, "ann", "lark", "ou_ann");

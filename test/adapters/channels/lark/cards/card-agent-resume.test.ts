@@ -3,7 +3,7 @@ import { createRun, getRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { all, dbBackend } from "../../../../../src/core/db.ts";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { recordInteraction } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { resumeExecution, validateExecution, type Execution } from "../../../../../src/kernel/agent/execution.ts";
 import { saveProbe } from "../../../../../src/loops/improve/probe.ts";
 import { ruleAI } from "../../../../../src/loops/rules/actions.ts";
@@ -16,7 +16,7 @@ const oldExecution: Execution = { profile: "first", model: "old-model", effort: 
 const replyAt = { chatId: "oc_ops", messageId: "om_request", inThread: true };
 function fixture() {
   const app = testApp(); apps.push(app);
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   app.config.agents.profiles.push({ id: "first", name: "first", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 60000, model: "current-model" });
   saveProbe(app, "first", { at: new Date().toISOString(), agent: "first", models: ["current-model"], efforts: [], effortsByModel: { "current-model": [] } });
   return app;
@@ -140,7 +140,7 @@ it("does not treat an empty detection result or a missing backend as a removed m
 
 it("a card a rule's agent posted outside any conversation starts that agent again with the click, however late", async () => {
   const app = testApp(); apps.push(app);
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   const replyAt = { chatId: "oc_ops", messageId: "om_request", inThread: true };
   const first = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "核验", input: { spec: "assistant", task: "核验这位员工号并请本人确认", replyAt, rule: { id: "rule1", name: "未过审核验" }, triggers: [{ messageId: "om_request" }] } });
   recordInteraction(app, { messageId: "om_card", chatId: "oc_ops", conversationId: null, runId: first.id, purpose: "agent", allowed: ["ou_owner"], payload: {} });

@@ -12,7 +12,7 @@ import { listNotifications } from "../../../../../src/kernel/asks/notify.ts";
 import { addMember, createUser, personalSpaceId } from "../../../../../src/core/users.ts";
 import { createSpace } from "../../../../../src/core/spaces.ts";
 import { upsertSource } from "../../../../../src/context/sources/store.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const ORIGIN = "https://example.feishu.cn";
@@ -164,7 +164,7 @@ describe("feishu docs as originals", () => {
 
   it("keeps linked-document failures and retries separate by reader, even in a shared space", async () => {
     const app = testApp();
-    app.config.lark.appId = "cli_test";
+    testLarkConfig(app).appId = "cli_test";
     const reader = createUser(app, { id: "member", name: "小王" });
     const connect = () => storeConnection(app, { userId: reader.id, provider: "lark", accountId: "member_lark", accountName: reader.name, scopes: scopesFor("lark", ["docs"]), accessToken: "test-token" });
     const connection = connect();
@@ -196,7 +196,7 @@ describe("feishu docs as originals", () => {
 
   it("moves legacy failures to their recorded reader and parks entries with conflicting evidence", async () => {
     const app = testApp();
-    app.config.lark.appId = "cli_test";
+    testLarkConfig(app).appId = "cli_test";
     const member = createUser(app, { id: "member", name: "小王" });
     storeConnection(app, { userId: member.id, provider: "lark", accountId: "member_lark", accountName: member.name, scopes: scopesFor("lark", ["docs"]), accessToken: "test-token" });
     const personal = personalSpaceId(member.id);
@@ -221,7 +221,7 @@ describe("feishu docs as originals", () => {
 
   it("uses the stored reader for update checks and refreshes of member documents", async () => {
     const app = testApp();
-    app.config.lark.appId = "cli_test";
+    testLarkConfig(app).appId = "cli_test";
     const member = createUser(app, { id: "member", name: "小王" });
     const connection = storeConnection(app, { userId: member.id, provider: "lark", accountId: "member_lark", accountName: member.name, scopes: scopesFor("lark", ["docs"]), accessToken: "test-token" });
     const spaceId = personalSpaceId(member.id);
@@ -300,7 +300,7 @@ describe("feishu docs as originals", () => {
 
   it("takes the media size limit and link depth from the config", async () => {
     const app = testApp();
-    app.config.lark.capture = { ...app.config.lark.capture, docMediaMaxMB: 1, docLinkDepth: 0 };
+    testLarkConfig(app).capture = { ...testLarkConfig(app).capture, docMediaMaxMB: 1, docLinkDepth: 0 };
     fakeCli({ Main: { title: "周报", content: `<source name="a.mp4" mime="video/mp4" size="2097152" token="V"/> ${ORIGIN}/docx/Other` }, Other: { title: "另一篇", content: "x" } });
     const r = await importLarkDocument(app, "personal", `${ORIGIN}/docx/Main`);
     const text = one<{ text: string }>(app.db, "select text from sources where id = ?", r.id)!.text;
@@ -311,7 +311,7 @@ describe("feishu docs as originals", () => {
 
   it("gives up on unreadable docs after the configured tries, or when told to", async () => {
     const app = testApp();
-    app.config.lark.capture = { ...app.config.lark.capture, docRetryMax: 2, docRetryHours: 1 };
+    testLarkConfig(app).capture = { ...testLarkConfig(app).capture, docRetryMax: 2, docRetryHours: 1 };
     fakeCli({ Main: { title: "周报", content: `${ORIGIN}/docx/A ${ORIGIN}/docx/B` }, A: "denied", B: "denied" });
     await importLarkDocument(app, "personal", `${ORIGIN}/docx/Main`);
     expect(missingDocs(app)).toHaveLength(2);

@@ -25,9 +25,9 @@ import { batchPeople, personKey } from "../../../src/context/sources/profiles.ts
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { addMaterials } from "../../../src/context/items/work/materials.ts";
 import { itemFacts } from "../../../src/loops/flows/blocker-facts.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig, type TestLarkConfig } from "../../helpers.ts";
 
-type Bot = App["config"]["lark"]["bots"][number];
+type Bot = TestLarkConfig["bots"][number];
 const bot = (id: string, extra: Partial<Bot>): Bot => ({ id, appId: `cli_${id.replace(/-/g, "")}`, agent: "assistant", enabled: true, ...extra });
 const BOTS = [bot("helper", { ownerOpenId: "ou_boss_helper" }), bot("wang-bot", { ownerOpenId: "ou_wang_bot", userId: "wang" })];
 const MODES = [["开", []], ["关", ["lark"]]] as const;
@@ -53,16 +53,16 @@ describe.each(MODES)("配置主体（飞书模块%s）", (_mode, modules) => {
     const app = setup(modules);
     expect(one(app.db, "select 1 from identities where channel like 'lark%'")).toBeUndefined();
     // Before: `kv || app.config.lark?.ownerOpenId`.
-    app.config.lark.ownerOpenId = "ou_boss";
+    testLarkConfig(app).ownerOpenId = "ou_boss";
     expect(ownerSubject(app)).toBe(`person:${personKey(app, "ou_boss")}`);
-    app.config.lark.bots = BOTS;
-    app.config.lark.ownerOpenId = undefined;
+    testLarkConfig(app).bots = BOTS;
+    testLarkConfig(app).ownerOpenId = undefined;
     expect(ownerSubject(app)).toBeNull();
-    app.config.lark.ownerOpenId = "";
+    testLarkConfig(app).ownerOpenId = "";
     expect(ownerSubject(app)).toBeNull();
     noteOwnerId(app, "ou_seen");
     expect(ownerSubject(app)).toBe(`person:${personKey(app, "ou_seen")}`);
-    app.config.lark.ownerOpenId = "ou_boss";
+    testLarkConfig(app).ownerOpenId = "ou_boss";
     expect(ownerSubject(app)).toBe(`person:${personKey(app, "ou_seen")}`);
   });
 
@@ -75,10 +75,10 @@ describe.each(MODES)("配置主体（飞书模块%s）", (_mode, modules) => {
     const people = () => batchPeople(app, source.id, 1, { userId: "owner" }).map((p) => p.id);
     // Before: `[app.config.lark?.ownerOpenId, ...owner-kind senders]` left out.
     expect(people()).toEqual(["ou_boss", "ou_wang", "ou_boss_helper"]);
-    app.config.lark.ownerOpenId = "ou_boss";
-    app.config.lark.bots = BOTS;
+    testLarkConfig(app).ownerOpenId = "ou_boss";
+    testLarkConfig(app).bots = BOTS;
     expect(people()).toEqual(["ou_wang", "ou_boss_helper"]);
-    app.config.lark.ownerOpenId = undefined;
+    testLarkConfig(app).ownerOpenId = undefined;
     expect(people()).toEqual(["ou_boss", "ou_wang", "ou_boss_helper"]);
   });
 
@@ -87,7 +87,7 @@ describe.each(MODES)("配置主体（飞书模块%s）", (_mode, modules) => {
     createUser(app, { name: "小王", id: "wang" });
     createSpace(app, { id: "proj", name: "项目 A" });
     addMember(app, "proj", "wang", "editor");
-    app.config.lark.bots = BOTS;
+    testLarkConfig(app).bots = BOTS;
     const since = new Date(Date.now() - DAY).toISOString();
     const chat = async (space: string, chatId: string, userId: string) => {
       const source = upsertSource(app, { spaceId: space, kind: "chat", uri: `lark:${chatId}`, title: `群 ${chatId}`, text: "虚构会话" });
@@ -103,12 +103,12 @@ describe.each(MODES)("配置主体（飞书模块%s）", (_mode, modules) => {
     const wangs = await chat("proj", "oc_proj", "wang");
     // Before: identities, then `ownerOpenId` for the owner's items, then each bot whose `userId ?? OWNER` is the item's user.
     expect(owners()).toEqual(["助手机器人里的本人说的", "标成本人的"].sort());
-    app.config.lark.ownerOpenId = "ou_boss";
+    testLarkConfig(app).ownerOpenId = "ou_boss";
     expect(owners()).toEqual(["主应用主体说的", "助手机器人里的本人说的", "标成本人的"].sort());
     expect(wangs()).toEqual(["小王在他的机器人里说的"]);
     linkIdentity(app, "wang", "lark", "ou_wang_main", { kind: "alias" });
     expect(wangs()).toEqual(["小王在他的机器人里说的", "小王用主机器人的身份说的"].sort());
-    app.config.lark.bots = [];
+    testLarkConfig(app).bots = [];
     expect(owners()).toEqual(["主应用主体说的", "标成本人的"].sort());
     expect(wangs()).toEqual(["小王用主机器人的身份说的"]);
   });
@@ -141,7 +141,7 @@ const SIGNATURES: [string, string, Case[]][] = [
 describe.each(MODES)("代发署名（飞书模块%s）", (_mode, modules) => {
   it.each(SIGNATURES)("decision-log 分诊忽略：一天内本人亲手回复才算（%s）", (_name, sig, cases) => {
     const app = setup(modules);
-    app.config.lark.commands.signature = sig;
+    testLarkConfig(app).commands.signature = sig;
     for (const [i, c] of cases.entries()) {
       const chat = `oc_ignore_${i}`, ms = Date.now() - 3 * DAY;
       run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,content) values(?,?,?,'虚构提问')", `ask_${i}`, chat, ms);
@@ -157,7 +157,7 @@ describe.each(MODES)("代发署名（飞书模块%s）", (_mode, modules) => {
 
   it.each(SIGNATURES)("notify-outcome：通知后一天内本人在来源群亲手发言才算处理了（%s）", (_name, sig, cases) => {
     const app = setup(modules);
-    app.config.lark.commands.signature = sig;
+    testLarkConfig(app).commands.signature = sig;
     const at = new Date(Date.now() - 72 * 3600_000).toISOString();
     for (const [i, c] of cases.entries()) {
       const source = upsertSource(app, { spaceId: "personal", kind: "chat", uri: `lark:oc_outcome_${i}`, title: `群 ${i}`, text: "排期" });
@@ -171,7 +171,7 @@ describe.each(MODES)("代发署名（飞书模块%s）", (_mode, modules) => {
 
   it.each(SIGNATURES)("owner-notification-knowledge：末尾带署名的本人消息不当作本人说的（%s）", async (_name, sig, cases) => {
     const app = setup(modules);
-    app.config.lark.commands.signature = sig;
+    testLarkConfig(app).commands.signature = sig;
     app.config.notify.quietStart = app.config.notify.quietEnd = 0;
     app.config.ai.providers = [{ id: "example", name: "测试决策", kind: "openai", backends: [] }];
     app.config.ai.decision = { provider: "example", model: "", fallback: "general", gatekeeper: true };
@@ -195,7 +195,7 @@ describe.each(MODES)("代发署名（飞书模块%s）", (_mode, modules) => {
 describe.each(MODES)("原始段缺失或写错（飞书模块%s）", (_mode, modules) => {
   it("六处都不抛错：主体当没配，署名用默认，不多认人", async () => {
     const app = setup(modules);
-    const config = app.config as unknown as Record<string, unknown>;
+    const raw = app.config as unknown as Record<string, unknown>;
     const source = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_raw", title: "项目 A", text: "虚构会话" });
     const item = upsertItem(app, undefined, { title: "本人的事项", spaceId: "personal", userId: "owner" }, "user");
     await addMaterials(app, item.id, [{ kind: "source", ref: source.id }], "owner");
@@ -219,8 +219,8 @@ describe.each(MODES)("原始段缺失或写错（飞书模块%s）", (_mode, mod
     const background = notify(app, { userId: "owner", title: "项目 A 已恢复", body: "登录检查 APP-12399 已通过。", runId: createRun(app, { userId: "owner", kind: "heartbeat", title: "后台巡检" }).id, agentInitiated: true }, { push: false });
     const since = new Date(Date.now() - DAY).toISOString();
     for (const value of [undefined, null, 42, "ou_boss", ["ou_boss"], { ownerOpenId: 42, bots: "ou_boss_helper", commands: { signature: 7 } }, { bots: [null, { ownerOpenId: "ou_boss_helper", userId: 3 }], commands: "x" }]) {
-      if (value === undefined) delete config.lark;
-      else config.lark = value;
+      if (value === undefined) delete raw.lark;
+      else raw.lark = value;
       expect(ownerSubject(app)).toBeNull();
       expect(batchPeople(app, source.id, 1, { userId: "owner" }).map((p) => p.id)).toEqual(["ou_boss", "ou_boss_helper"]);
       expect(itemFacts(app, item, since, new Date().toISOString()).filter((f) => f.summary.startsWith("本人在关联群说："))).toEqual([]);

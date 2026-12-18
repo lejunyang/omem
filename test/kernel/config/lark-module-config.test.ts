@@ -8,7 +8,7 @@ import { DEFAULT_SIGNATURE as larkSignature, larkConfig, larkConfigSchema, larkM
 import { larkModule } from "../../../src/adapters/channels/lark/module.ts";
 import { sectionByPath, settingsPatch, settingsView } from "../../../src/kernel/identity/settings-sections.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
-import "../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../helpers.ts";
 
 afterEach(() => { syncModules({}); });
 
@@ -51,4 +51,23 @@ it("没被核心按字段拆开的模块设置仍走模块的路径：Telegram �
   syncModules({ modules: { disabled: ["telegram"] } });
   expect(sectionByPath).not.toHaveProperty("telegram");
   expect(() => settingsPatch(configSchema.parse({}), { telegram: { enabled: true } })).toThrow("模块已关闭：telegram");
+});
+
+it("测试助手在模块关闭时补全默认值并保持可写配置引用", () => {
+  const app = testApp(testHome({ modules: { disabled: ["lark"] } }));
+  try {
+    syncModules(app.config);
+    const raw = app.config as unknown as Record<string, unknown>;
+    delete raw.lark;
+    const first = testLarkConfig(app);
+    expect(first.commands.signature).toBe(DEFAULT_SIGNATURE);
+    expect(first.enabled).toBe(false);
+    expect(raw.lark).toBe(first);
+    first.commands.signature = "（测试署名）";
+    expect(testLarkConfig(app)).toBe(first);
+    expect(testLarkConfig(app).commands.signature).toBe("（测试署名）");
+    raw.lark = { appId: "cli_replacement" };
+    expect(testLarkConfig(app)).not.toBe(first);
+    expect(testLarkConfig(app)).toMatchObject({ appId: "cli_replacement", commands: { signature: DEFAULT_SIGNATURE } });
+  } finally { app.db.close(); }
 });

@@ -6,7 +6,7 @@ import { notify } from "../../../../src/kernel/asks/notify.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const fresh = () => { const app = testApp(); apps.push(app); return app; };
@@ -107,7 +107,7 @@ it("lets a later notification stand for an earlier one: the earlier card is the 
 
 it("updates the first authorization card even when the second requirement arrives before it was sent", async () => {
   const app = fresh();
-  app.config.lark.ownerOpenId = "ou_example";
+  testLarkConfig(app).ownerOpenId = "ou_example";
   app.config.notify.quietStart = app.config.notify.quietEnd = 0;
   let release!: () => void;
   const paused = new Promise<void>(resolve => { release = resolve; });
@@ -145,7 +145,7 @@ it("an update about an item (a suggestion, a metric, a moved deadline) offers no
 
 it("never sends an in-app-only notification to Feishu, by day or by night; as the newer state of a card it only edits that card", async () => {
   const app = fresh();
-  app.config.lark.ownerOpenId = "ou_example";
+  testLarkConfig(app).ownerOpenId = "ou_example";
   // No quiet hours at all: it is the urgency that keeps it in the app, not the hour.
   app.config.notify.quietStart = app.config.notify.quietEnd = 0;
   const create = vi.fn().mockResolvedValue({ code: 0, data: { message_id: "om_card" } });
@@ -180,7 +180,7 @@ it("folds what happens again for the same cause into the card first sent: a coun
   const { notifyRecurring } = await import("../../../../src/kernel/asks/notify.ts");
   const { one, run } = await import("../../../../src/core/db.ts");
   const app = fresh();
-  app.config.lark.ownerOpenId = "ou_example";
+  testLarkConfig(app).ownerOpenId = "ou_example";
   app.config.notify.quietStart = app.config.notify.quietEnd = 0;
   const create = vi.fn().mockResolvedValue({ code: 0, data: { message_id: "om_failed" } });
   const patch = vi.fn().mockResolvedValue({ code: 0 });
@@ -218,7 +218,7 @@ it("folds what happens again for the same cause into the card first sent: a coun
 
 it("a reminder of someone @-ing the owner in a group goes into that group, only the owner sees it; the private chat when set so or when it cannot be sent there", async () => {
   const app = fresh();
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   app.config.notify.quietStart = app.config.notify.quietEnd = 0;
   run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner')");
   const sent: string[] = [];

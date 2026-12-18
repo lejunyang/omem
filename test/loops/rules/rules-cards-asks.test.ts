@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import { all } from "../../../src/core/db.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
@@ -9,7 +9,7 @@ import { buildCard, setLarkClient } from "../../../src/adapters/channels/lark/me
 import "../../../src/adapters/channels/lark/hooks/rules-cards.ts";
 
 let app: ReturnType<typeof testApp>;
-beforeEach(() => { app = testApp(); app.config.lark.ownerOpenId = "ou_owner"; });
+beforeEach(() => { app = testApp(); testLarkConfig(app).ownerOpenId = "ou_owner"; });
 afterEach(() => { syncModules({}); setLarkClient(null); app.db.close(); });
 it("先看一眼保留的按钮、表单和状态卡逐字段等于改造前 JSON", () => {
   const fixtures = JSON.parse(readFileSync(new URL("../../adapters/channels/lark/cards/rules-card-fixtures/looks.json", import.meta.url), "utf8"));

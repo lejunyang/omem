@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createUser, personalSpaceId, updateUser } from "../../../../src/core/users.ts";
@@ -109,7 +109,7 @@ it.each(["other", "missing environment"])("does not promote an incomplete or wro
 
 it("gives a member the owner's confirmed level once they authorized Doubao, without probing themselves", async () => {
   const app = await cloudP2App();
-  app.config.lark.appId = "demo";
+  testLarkConfig(app).appId = "demo";
   // Not authorized yet: no level, whatever the owner confirmed.
   const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt), "owner");
   confirmProbe(app, profile.id, result.id, "owner");
@@ -296,7 +296,7 @@ it("derives role tools, default classes and read-only command candidates from th
 it("gives the owner's L2 cloud runs run_protected_command for reads, and tells them so; not a member's, not without declared commands", async () => {
   const { app, id } = await confirmedP2();
   app.baseUrl = "http://127.0.0.1:4317";
-  app.config.lark.appId = "demo";
+  testLarkConfig(app).appId = "demo";
   storeConnection(app, { userId: "other", provider: "lark", accountId: "other", accountName: "示例成员", scopes: DOUBAO_SCOPES, accessToken: "other-token", expiresIn: 7200 });
   const memberRun = createRun(app, { kind: "ask", title: "示例成员的云端运行", userId: "other" }).id;
   const prep = (userId?: string) => prepareRun(app, { actor: { role: "assistant" }, profileId: profile.id, runId: userId ? memberRun : id, spaceId: userId ? personalSpaceId(userId) : "personal", ...(userId ? { userId } : {}) });

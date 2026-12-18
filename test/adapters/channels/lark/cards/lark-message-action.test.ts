@@ -16,7 +16,7 @@ import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { boot } from "../../../../../src/main.ts";
 import { addressed } from "../../../../../src/loops/rules/store.ts";
 import { handlingOf } from "../../../../../src/kernel/runs/handling.ts";
-import { testApp, writeHomeConfig } from "../../../../helpers.ts";
+import { testApp, writeHomeConfig, testLarkConfig } from "../../../../helpers.ts";
 
 const OWNER_OPEN = `ou_${"o".repeat(32)}`;
 const WANG = `ou_${"a".repeat(32)}`;
@@ -60,10 +60,10 @@ function fakeBot(calls: Call[], opts: { ticket?: string; deny?: boolean; botIn?:
 
 function configure(app: App) {
   app.config.webUrl = "https://omem.example.test/";
-  app.config.lark.enabled = true;
-  app.config.lark.appId = "cli_test";
-  app.config.lark.webApp = true;
-  app.config.lark.ownerOpenId = OWNER_OPEN;
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).appId = "cli_test";
+  testLarkConfig(app).webApp = true;
+  testLarkConfig(app).ownerOpenId = OWNER_OPEN;
 }
 
 const picked = [
@@ -100,7 +100,7 @@ describe("Feishu message action", () => {
     await jsapiSignature(app, url);
     expect(calls.filter((c) => c.what.includes("ticket"))).toHaveLength(1);
     await expect(jsapiSignature(app, "https://evil.example.test/lark/")).rejects.toThrow(/只给 omem 自己的页面签名/);
-    app.config.lark.webApp = false;
+    testLarkConfig(app).webApp = false;
     await expect(jsapiSignature(app, url)).rejects.toThrow(/没有打开飞书网页应用/);
   });
 

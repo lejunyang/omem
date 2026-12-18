@@ -13,7 +13,7 @@ import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-a
 import { onLarkSent, setLarkClient, setMentionResolver } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { setChatSettings } from "../../../src/kernel/agent/session/threads.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const opened: App[] = [];
 function setup() {
@@ -94,7 +94,7 @@ it("各类开关独立，保存单项设置保留其余门槛和跟进 AI", () =
 
 it("飞书原群的退出按钮核对发起人，也接受本人不带 @ 的明确退出词", async () => {
   const { app, source } = setup();
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   const chatId = "oc_project";
   const thread = createThread(app, { userId: "owner", spaceId: source.spaceId, channel: "lark", key: chatId });
   setChatSettings(app, "lark", chatId, { mode: "chat", spaceId: source.spaceId });

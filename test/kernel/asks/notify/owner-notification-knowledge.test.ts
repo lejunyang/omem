@@ -11,7 +11,7 @@ import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../.
 import { labelOutcomes } from "../../../../src/kernel/asks/notify-outcome.ts";
 import { addNotificationSink, listNotifications, notify, QUIET_HANDLED, releaseLater } from "../../../../src/kernel/asks/notify.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 describe("background Feishu notifications about what the owner already knows", () => {
   let app: ReturnType<typeof testApp>;
@@ -23,7 +23,7 @@ describe("background Feishu notifications about what the owner already knows", (
 
   beforeEach(() => {
     app = testApp();
-    app.config.lark.ownerOpenId = "ou_example";
+    testLarkConfig(app).ownerOpenId = "ou_example";
     app.config.notify.quietStart = app.config.notify.quietEnd = 0;
     app.config.ai.providers = [{ id: "example", name: "测试决策", kind: "openai", backends: [] }];
     app.config.ai.decision = { provider: "example", model: "", fallback: "general", gatekeeper: true };

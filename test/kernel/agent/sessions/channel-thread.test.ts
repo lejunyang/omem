@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import "../../../../src/main.ts";
-import { testApp, testHome } from "../../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../../helpers.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
@@ -79,7 +79,7 @@ it("飞书模块关闭后会话保持无群提示、无平台调查上下文的�
 it.each(["lark", "listen", "web"].flatMap(channel => [false, true].map(disabled => ({ channel, disabled }))))("转交访客消息经 guestPolicy 限定可见空间，渠道=$channel，模块关闭=$disabled", ({ channel, disabled }) => {
   const { app, t, job } = setup(disabled, channel);
   createSpace(app, { id: "project-a", name: "项目 A" });
-  app.config.lark.guests.spaces = ["project-a"];
+  testLarkConfig(app).guests.spaces = ["project-a"];
   const note = othersNote(app, job, "guest:demo", "material", { asker: "小王" });
   const hidden = note.split("对方看不到的空间：")[1];
   expect(hidden.includes("project-a")).toBe(disabled);

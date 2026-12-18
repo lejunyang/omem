@@ -8,7 +8,7 @@ import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { threadTurn } from "../../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, getThread, threadMessages } from "../../../../src/kernel/agent/session/threads.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const profile = agentProfileSchema.parse({ id: "doubao", transport: "doubao", command: "doubao-openapi", idleTimeoutMs: 5000 });
 const botApp = { appId: "cli_bot", secret: "s" };
@@ -22,7 +22,7 @@ afterEach(() => setDoubaoFetchForTests(null));
 function authorizedApp() {
   const app = testApp();
   saveLarkSecret(app.home, { appId: botApp.appId, appSecret: botApp.secret });
-  app.config.lark.appId = botApp.appId;
+  testLarkConfig(app).appId = botApp.appId;
   saveDoubaoToken(app.home, { appId: botApp.appId, accessToken: "u-1", expiresAt: future(), savedAt: "" });
   return app;
 }

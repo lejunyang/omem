@@ -10,7 +10,7 @@ import { all, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { storeConnection } from "../../../../src/kernel/identity/vault.ts";
 import { DOUBAO_SCOPES } from "../../../../src/adapters/backends/doubao/doubao.ts";
 
@@ -29,7 +29,7 @@ it.each(["header", "url"] as const)("binds %s grants to one member, scope and tu
   createUser(app, { id: "reader", name: "用户" });
   addMember(app, "team", "reader", "reader");
   // The member authorized Doubao: the owner's confirmation applies to them (no probe of their own).
-  app.config.lark.appId = "demo";
+  testLarkConfig(app).appId = "demo";
   storeConnection(app, { userId: "reader", provider: "lark", accountId: "reader", accountName: "示例成员", scopes: DOUBAO_SCOPES, accessToken: "reader-token", expiresIn: 7200 });
   const id = createRun(app, { kind: "ask", title: "测试", userId: "reader" }).id;
   run(app.db, "update runs set status='running' where id=?", id);

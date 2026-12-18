@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { run, one } from "../../../../../src/core/db.ts";
 import { setupLarkBot } from "../../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { buildCard, onLarkSent, sendLark, setLarkBotClient, setReplyFallback } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 type Post = { to: string; inThread: boolean; text: string; id: string };
 
@@ -38,7 +38,7 @@ afterEach(() => {
 
 async function setup(gone: string[]) {
   const app = testApp();
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
   const posts: Post[] = [];
   await setupLarkBot(app, "main", fakeClient(posts, new Set(gone)));

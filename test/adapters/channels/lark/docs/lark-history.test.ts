@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 import { historyPage, historyScan } from "../../../../../src/adapters/channels/lark/messages/lark-history.ts";
@@ -12,8 +12,8 @@ const at = Date.now()-10*86400_000;
 const msg = (id:string, time=at):LarkMessage => ({message_id:id,chat_id:"oc_history",msg_type:"text",content:id,create_time:String(time),sender:{id:"ou_other",name:"小王"}});
 const setup = () => {
   const app = testApp();
-  Object.assign(app.config.lark.capture,{mode:"subscribed",attachments:false,docs:false,calendar:false,minutes:false});
-  app.config.lark.capture.backfill = {days:0,policies:[],pagesPerMinute:60,concurrency:1};
+  Object.assign(testLarkConfig(app).capture,{mode:"subscribed",attachments:false,docs:false,calendar:false,minutes:false});
+  testLarkConfig(app).capture.backfill = {days:0,policies:[],pagesPerMinute:60,concurrency:1};
   requestBackfill(app,"oc_history",0);
   const input = {chatId:"oc_history",name:"历史群",spaceId:"personal",target:Date.parse("2010-01-01"),ingest:false};
   return {app,input};
@@ -105,7 +105,7 @@ describe("remote-evidence history traversal",()=>{
 
   it("fills resources on known IDs, preserves legacy text lines and does not checkpoint a failed attachment",async()=>{
     const {app,input}=setup();
-    app.config.lark.capture.attachments=true;
+    testLarkConfig(app).capture.attachments=true;
     const src=upsertSource(app,{spaceId:"personal",kind:"chat",uri:"lark:oc_history",title:"历史群",text:"[旧行] 小王: 图片 (om_known_image)"});
     let fail=true;
     setLarkCliForTests(async(_args,cwd)=>{
@@ -141,7 +141,7 @@ describe("remote-evidence history traversal",()=>{
     expect(await backfillTick(app)).toMatchObject({pages:1,rateLimited:false,left:2});
     expect(await backfillTick(app)).toMatchObject({pages:1,left:2});
     expect(reads).toEqual(["oc_live","oc_history","oc_second"]);
-    app.config.lark.capture.backfill.concurrency=2;
+    testLarkConfig(app).capture.backfill.concurrency=2;
     await backfillTick(app);
     expect(reads.slice(3).sort()).toEqual(["oc_history","oc_second"]);
     expect(backfillStatus(app,"oc_history").pending).toBe(true);
@@ -183,7 +183,7 @@ describe("remote-evidence history traversal",()=>{
     const { callTool } = await import("../../../../../src/agents/tools.ts");
     const r=await callTool({userId: "owner", app,runId:null,spaceId:"personal",spaces:null,tools:null,actor:"user"},"set_lark_backfill",{pages_per_minute:120,concurrency:4});
     expect(r.isError).toBe(false);
-    expect(app.config.lark.capture.backfill).toMatchObject({pagesPerMinute:120,concurrency:4});
+    expect(testLarkConfig(app).capture.backfill).toMatchObject({pagesPerMinute:120,concurrency:4});
     expect(r.text).toContain("要回溯 1 个会话");
     expect(r.text).toContain("未开始 1");
   });
@@ -263,7 +263,7 @@ describe("remote-evidence history traversal",()=>{
 
   it("keeps a permanent attachment denial observable and incomplete across attempts",async()=>{
     const {app,input}=setup();
-    app.config.lark.capture.attachments=true;
+    testLarkConfig(app).capture.attachments=true;
     setLarkCliForTests(async()=>({data:{messages:[{...msg("om_denied"),resources:[{key:"img_denied",type:"image",error:true}]}],has_more:false}}));
     for(let attempt=0;attempt<3;attempt++) {
       await expect(historyPage(app,input)).rejects.toThrow("附件下载未完成");

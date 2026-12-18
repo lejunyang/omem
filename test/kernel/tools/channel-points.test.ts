@@ -23,7 +23,7 @@ import { saveRule } from "../../../src/loops/rules/store.ts";
 import type { OperationRule } from "../../../src/core/config.ts";
 import { all, run } from "../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../src/core/users.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const member = "ann";
 const group = "oc_sample";
@@ -34,8 +34,8 @@ const ruleRuns: string[] = [];
 beforeEach(() => {
   app = testApp();
   app.config.approvals.waitSeconds = 0;
-  app.config.lark.appId = "cli_example";
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).appId = "cli_example";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   resetLarkAuthForTests();
   clearRiskCache();
   createUser(app, { id: member, name: "小安" });

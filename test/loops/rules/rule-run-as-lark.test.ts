@@ -23,7 +23,7 @@ import { addMember, createUser, linkIdentity, personalSpaceId, removeMember } fr
 import { assignRun } from "../../../src/kernel/identity/run-subjects.ts";
 import { decideRunAs, endActing } from "../../../src/loops/rules/run-as.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const origin = "https://tenant.larkoffice.com";
 const doc = `${origin}/docx/MemberDoc`;
@@ -44,8 +44,8 @@ function connect() {
 beforeEach(() => {
   app = testApp();
   app.config.approvals.waitSeconds = 0;
-  app.config.lark.appId = "cli_example";
-  app.config.lark.ownerOpenId = ownerOpenId;
+  testLarkConfig(app).appId = "cli_example";
+  testLarkConfig(app).ownerOpenId = ownerOpenId;
   resetLarkAuthForTests();
   clearRiskCache();
   createUser(app, { id: member, name: "小安" });

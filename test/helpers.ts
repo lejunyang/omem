@@ -1,12 +1,29 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { z } from "zod";
+import { channelsFields } from "../src/kernel/config/channels.ts";
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { one } from "../src/core/db.ts";
 import { pgMode, recopyTestDatabase, usePostgresHome } from "./postgres-test-db.ts";
 /** `describe.skipIf(sqliteOnly("…"))` for tests of what only a SQLite file has; see test/postgres-test-db.ts. */
 export { pgMode, sqliteOnly } from "./postgres-test-db.ts";
+
+export type TestLarkConfig = z.infer<typeof channelsFields.lark>;
+const testLarkConfigs = new WeakMap<Pick<App, "config">, TestLarkConfig>();
+
+/** Parse fixtures independently of whether the Lark module is active. Return a writable section
+ * installed back into the config so adapters see the same mutations. */
+export function testLarkConfig(app: Pick<App, "config">): TestLarkConfig {
+  const raw = app.config as unknown as Record<string, unknown>;
+  const cached = testLarkConfigs.get(app);
+  if (cached && cached === raw.lark) return cached;
+  const parsed = channelsFields.lark.parse(raw.lark ?? {});
+  raw.lark = parsed;
+  testLarkConfigs.set(app, parsed);
+  return parsed;
+}
 
 export function testApp(at?: string) { return openTestApp(at, pgMode ? "postgres" : "sqlite"); }
 /** A SQLite app also when the run is on PostgreSQL: for tests that compare the two backends or test the SQLite file itself. */

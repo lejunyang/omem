@@ -16,7 +16,7 @@ import { listFirings, saveRule } from "../../../../src/loops/rules/store.ts";
 import { listSituations, requireInstance, routeSituation } from "../../../../src/loops/situations/instances.ts";
 import { saveSituation } from "../../../../src/loops/situations/settings.ts";
 import { ruleInputSchema, type RuleEvent, type RuleInput } from "../../../../src/loops/rules/types.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 let app: App;
 const at = Date.UTC(2026, 0, 15, 12);
@@ -39,7 +39,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(at);
   app = testApp();
-  app.config.lark.appId = "cli_project";
+  testLarkConfig(app).appId = "cli_project";
   groups.forgetChatBots(chatId);
   // Every CLI read in these tests uses a fake client, including unexpected reads.
   setLarkCliForTests(async () => { throw new Error("没有安排这次读取"); });
@@ -267,7 +267,7 @@ it.each([true, false])("持续跟进结束条件经扩展点读群机器人，�
 });
 
 it("自有应用处理者只认主应用，额外机器人及缺少应用 id 都不命中", async () => {
-  app.config.lark.bots.push({ id: "helper", enabled: true, appId: "cli_helper", agent: "assistant" });
+  testLarkConfig(app).bots.push({ id: "helper", enabled: true, appId: "cli_helper", agent: "assistant" });
   const own = vi.spyOn(channel(), "isOwnApp");
   const bots = vi.spyOn(channel(), "chatBots");
   const rule = { id: "r_own", ...input({ conditions: { field: "chat.hasOwnBot", op: "is", value: true } }) };
@@ -280,7 +280,7 @@ it("自有应用处理者只认主应用，额外机器人及缺少应用 id 都
 });
 
 it("没配主机器人的应用时，群里有没有自己的机器人保持未知，机器人送达事件仍命中", async () => {
-  app.config.lark.appId = undefined;
+  testLarkConfig(app).appId = undefined;
   const bots = vi.spyOn(channel(), "chatBots").mockResolvedValue([{ appId: "cli_other", name: "其它机器人" }]);
   const own = vi.spyOn(channel(), "isOwnApp");
   for (const value of [true, false]) {
@@ -318,7 +318,7 @@ it("规则处理者缺少 isOwnApp 时保持未知，机器人送达事件仍命
 
 it.each([true, false])("持续跟进结束只认主应用，额外应用不结束，模块关闭 %s", async disabled => {
   vi.spyOn(inbox, "receive").mockResolvedValue({ runId: null } as Awaited<ReturnType<typeof inbox.receive>>);
-  app.config.lark.bots.push({ id: "helper", enabled: true, appId: "cli_helper", agent: "assistant" });
+  testLarkConfig(app).bots.push({ id: "helper", enabled: true, appId: "cli_helper", agent: "assistant" });
   const { context } = await saveSituation(app, "owner", {
     name: "项目 A 跟进", note: "主机器人入群后结束", knobs: { instanceKey: "chat", firstLook: false,
       endWhen: { field: "chat.hasOwnBot", op: "is", value: true } },

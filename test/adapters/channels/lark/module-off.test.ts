@@ -6,7 +6,7 @@ import { toolCapability } from "../../../../src/kernel/identity/tools.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { parseRoleText, saveRoleOverride } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { readAgentSpec, saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
-import { testApp, testHome, writeHomeConfig } from "../../../helpers.ts";
+import { testApp, testHome, writeHomeConfig, testLarkConfig } from "../../../helpers.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { App } from "../../../../src/core/app.ts";
 import * as httpServer from "../../../../src/app/http/server.ts";
@@ -343,8 +343,8 @@ it("开着时经真实的模块 start 先换绑旧卡再建长连接，停止时
   const app = testApp();
   const undo = fakeConverter();
   setLarkCliForTests(async () => ({}));
-  vi.stubEnv(app.config.lark.appSecretEnv, "demo-secret");
-  Object.assign(app.config.lark, { enabled: true, appId: "cli_demo", ownerOpenId: "ou_owner", bots: [] });
+  vi.stubEnv(testLarkConfig(app).appSecretEnv, "demo-secret");
+  Object.assign(testLarkConfig(app), { enabled: true, appId: "cli_demo", ownerOpenId: "ou_owner", bots: [] });
   sdk.order.length = sdk.sockets.length = sdk.atConnect.length = 0;
   const intervals = vi.spyOn(globalThis, "setInterval");
   const cleared = vi.spyOn(globalThis, "clearInterval");
@@ -385,7 +385,7 @@ it.each([
   { name: "机器人未启用", background: true, backup: false, enabled: false },
 ])("$name时模块 start 发一次完成事件，不建机器人连接", async ({ background, backup, enabled }) => {
   const app = testApp(testHome({ node: { mode: backup ? "backup" : "full" } }));
-  Object.assign(app.config.lark, { enabled, appId: "cli_demo", bots: [] });
+  Object.assign(testLarkConfig(app), { enabled, appId: "cli_demo", bots: [] });
   sdk.order.length = sdk.sockets.length = sdk.atConnect.length = 0;
   setLarkCliForTests(async () => ({}));
   const settled = vi.fn(() => sdk.order.push("settled"));

@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { __testHandlers, createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -78,13 +78,13 @@ async function start(bot: string = "main") { const started = await startLarkBot(
 beforeEach(() => {
   restoreChannels = clearChannels();
   app = testApp(); mainRequests = []; extraRequests = []; stops = [];
-  app.config.lark.appId = "cli_demo";
-  app.config.lark.ownerOpenId = "ou_owner";
-  app.config.lark.bots = [{ id: "review-bot", appId: "cli_review", agent: "assistant", enabled: true, ownerOpenId: "ou_owner_review" }];
+  testLarkConfig(app).appId = "cli_demo";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
+  testLarkConfig(app).bots = [{ id: "review-bot", appId: "cli_review", agent: "assistant", enabled: true, ownerOpenId: "ou_owner_review" }];
   sdk.clients.set("cli_demo", fakeClient("main", mainRequests));
   sdk.clients.set("cli_review", fakeClient("review", extraRequests));
   sdk.sockets.length = 0; sdk.fail = false;
-  vi.stubEnv(app.config.lark.appSecretEnv, "demo-secret");
+  vi.stubEnv(testLarkConfig(app).appSecretEnv, "demo-secret");
   vi.stubEnv("OMEM_LARK_APP_SECRET_REVIEW_BOT", "demo-secret");
   setLarkCliForTests(async () => ({ data: {} }));
 });
@@ -123,7 +123,7 @@ it("主实例和额外实例只识别各自的应用，机器人深链使用各�
 });
 
 it("网页应用未启用时，待处理草稿仍打开已启动的主机器人", async () => {
-  app.config.lark.webApp = false;
+  testLarkConfig(app).webApp = false;
   app.config.webUrl = undefined;
   await start(); await start("review-bot");
   run(app.db, "insert into card_interactions(id,purpose,created_at) values('draft-link','draft',?)", new Date().toISOString());
@@ -134,8 +134,8 @@ it("网页应用未启用时，待处理草稿仍打开已启动的主机器人"
 it("各实例网页入口补齐 lark 路径，任一配置缺失时返回 null", () => {
   const path = "#/ui/ask%201";
   for (const bot of ["main", "review-bot"] as const) {
-    Object.assign(app.config.lark, { webApp: true, appId: "cli_demo" });
-    app.config.lark.bots[0].appId = "cli_review";
+    Object.assign(testLarkConfig(app), { webApp: true, appId: "cli_demo" });
+    testLarkConfig(app).bots[0].appId = "cli_review";
     app.config.webUrl = "https://omem.example.test/";
     const own = larkChannelInstance(app, bot);
     const url = new URL(own.workLink!(path)!);
@@ -144,14 +144,14 @@ it("各实例网页入口补齐 lark 路径，任一配置缺失时返回 null",
       appId: bot === "main" ? "cli_demo" : "cli_review", mode: "sidebar",
       lk_target_url: `https://omem.example.test/lark/${path}`,
     });
-    app.config.lark.webApp = false;
+    testLarkConfig(app).webApp = false;
     expect(own.workLink!(path)).toBeNull();
-    app.config.lark.webApp = true;
+    testLarkConfig(app).webApp = true;
     app.config.webUrl = undefined;
     expect(own.workLink!(path)).toBeNull();
     app.config.webUrl = "https://omem.example.test";
-    if (bot === "main") app.config.lark.appId = undefined;
-    else app.config.lark.bots[0].appId = "";
+    if (bot === "main") testLarkConfig(app).appId = undefined;
+    else testLarkConfig(app).bots[0].appId = "";
     const missing = larkChannelInstance(app, bot);
     expect(missing.workLink!(path)).toBeNull();
     expect(missing.botLink!()).toBeNull();
@@ -317,8 +317,8 @@ it("话题、编辑、表情和文件继续用对应机器人的应用身份", a
 
 it("成员自己的机器人按配置找该成员，私聊话题保持私聊类型", async () => {
   const member = createUser(app, { name: "小林", id: "member" });
-  app.config.lark.bots[0].userId = member.id;
-  app.config.lark.bots[0].ownerOpenId = "ou_member_review";
+  testLarkConfig(app).bots[0].userId = member.id;
+  testLarkConfig(app).bots[0].ownerOpenId = "ou_member_review";
   await start("review-bot");
   const extra = channelOf(app, "lark:review-bot")!;
   expect(extra.owner!()).toBeUndefined();

@@ -6,7 +6,7 @@ import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/la
 import { persistChatMessages, type ResourceRef } from "../../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { one } from "../../../../../src/core/db.ts";
 import { createSpace } from "../../../../../src/core/spaces.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 afterEach(() => setLarkCliForTests(null));
 
@@ -135,7 +135,7 @@ it("saves an unarchived file fetched with a member's login in their own collecti
     const { storeConnection } = await import("../../../../../src/kernel/identity/vault.ts");
     const { scopesFor } = await import("../../../../../src/kernel/identity/features.ts");
     const user = createUser(app, { id: "member", name: "项目成员" }).id;
-    app.config.lark.appId = "cli_example";
+    testLarkConfig(app).appId = "cli_example";
     storeConnection(app, { userId: user, provider: "lark", accountId: "fixture", accountName: "项目成员",
       scopes: scopesFor("lark", ["messages"]), accessToken: "sample-token", expiresIn: 7200 });
     const own = personalSpaceId(user);
