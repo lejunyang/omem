@@ -19,7 +19,7 @@ const scopedRows = (db: Db) =>
 
 function seed(db: Db, id: string, enabled: number) {
   run(db, "insert into schedules(id,kind,cron,space_id,config,enabled,last_run_at) values(?,?,?,?,?,?,?)",
-    id, id, "17 8 * * 1", "personal", '{"note":"演示字段不进入计划"}', enabled, former);
+    id, id, "17 8 * * 1", null, '{"note":"演示字段不进入计划"}', enabled, former);
 }
 
 it("新库先应用计划再播种；预设关闭的默认定时不被播种反开", () => {
