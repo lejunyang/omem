@@ -6,7 +6,7 @@ import { readSettingsRecord } from "../modules/plugins/store.ts";
 import { changedTelemetryDestination } from "../modules/plugins/telemetry/telemetry-destinations.ts";
 import { OWNER } from "../../core/users.ts";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -24,6 +24,7 @@ import { columns, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pu
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
+import { peerLocalDiagnosticTables, scrubReplacementDiagnostics } from "./pull-snapshot.ts";
 export { fetchRemote, fetchPeer, snapshotStream, filesStream, parseParts, PULL_PARTS, PULL_PART_LABELS, type Fetched, type PullPart, type PullSelection } from "./pull-transfer.ts";
 
 /** Pull is a one-way merge of business data, library files, originals, repositories and run artifacts.
@@ -117,7 +118,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   // What omem learned from failed commands (agents/command-learning.ts): about this device's plugins, logins and repositories.
   deviceTables.push("command_trouble_reports", "learned_command_troubles", "command_trouble_proposals", "operation_facts");
   // Sandbox mount grants name paths on this machine's filesystem, so they stay with the device like the learned troubles.
-  deviceTables.push("sandbox_grants");
+  deviceTables.push("sandbox_grants", ...peerLocalDiagnosticTables);
   const deviceData = new Map<string, Row[]>();
   if (existsSync(join(home, "omem.db"))) {
     const old = openDb(join(home, "omem.db"));
@@ -132,7 +133,13 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
     for (const name of ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos"])
       if (existsSync(join(home, name))) { renameSync(join(home, name), join(backup, name)); moved.push(name); }
     replacing = true;
-    cpSync(join(dir, "omem.db"), join(home, "omem.db"));
+    const staging = mkdtempSync(join(home, ".pull-db-"));
+    try {
+      const candidate = join(staging, "omem.db");
+      cpSync(join(dir, "omem.db"), candidate);
+      scrubReplacementDiagnostics(staging);
+      renameSync(candidate, join(home, "omem.db"));
+    } finally { rmSync(staging, { recursive: true, force: true }); }
     if (existsSync(lib)) cpSync(lib, join(home, "library"), { recursive: true });
     sanitizeLibrary(join(home, "library"));
     mkdirSync(join(home, "files"), { recursive: true });
