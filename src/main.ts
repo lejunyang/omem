@@ -89,8 +89,10 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   try {
     const preset = consumePresetScheduleIntent(app.db, configPresetScheduleIntent(app.config), presetScheduleDefinition);
     if (preset?.applied.length) console.log(`[omem] 预设定时已应用：${preset.applied.join("、")}`);
-    if (preset?.skipped.length) console.warn(`[omem] 预设定时未改动：${preset.skipped.map(({ id, reason }) =>
-      `${id}（${reason === "manual-change" ? "保存预设后已修改" : "当前版本的定时定义已变化"}）`).join("、")}`);
+    if (preset?.skipped.length) {
+      const why = { "manual-change": "保存预设后已修改", "definition-changed": "当前版本的定时定义已变化", "space-scoped": "仅用于特定空间" };
+      console.warn(`[omem] 预设定时未改动：${preset.skipped.map(({ id, reason }) => `${id}（${why[reason]}）`).join("、")}`);
+    }
   } catch (e) {
     app.db.close();
     throw e;

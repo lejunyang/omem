@@ -22,7 +22,7 @@ export type PresetScheduleChange = { id: string; kind: string; expectedEnabled: 
 const resultSchema = z.object({
   generation: z.number().int().nonnegative(),
   applied: z.array(name),
-  skipped: z.array(z.object({ id: name, reason: z.enum(["manual-change", "definition-changed"]) })),
+  skipped: z.array(z.object({ id: name, reason: z.enum(["manual-change", "definition-changed", "space-scoped"]) })),
   floors: z.record(name, z.number().nonnegative()),
 });
 type StoredReceipt = z.infer<typeof resultSchema>;
@@ -57,6 +57,7 @@ export function stagePresetScheduleIntent(db: Db, raw: Record<string, unknown>, 
   const steps: Intent["steps"] = [];
   for (const { id, kind, expectedEnabled, nextEnabled } of changes) {
     const row = find(db, id);
+    if (row && row.space_id !== null) throw new HttpError(409, `定时任务 ${id} 仅用于特定空间，实例预设不会覆盖`);
     if ((row ? !!row.enabled : null) !== expectedEnabled || (row && row.kind !== kind))
       throw new HttpError(409, `定时任务 ${id} 已变更，请重新预览预设`);
     if (expectedEnabled !== nextEnabled) steps.push({ id, kind, enabled: nextEnabled, expected: fingerprint(row) });
@@ -83,12 +84,14 @@ export function consumePresetScheduleIntent(db: Db, raw: unknown, definition: (i
       const def = definition(step.id);
       if (!def || def.kind !== step.kind) { skipped.push({ id: step.id, reason: "definition-changed" }); continue; }
       const row = find(db, step.id);
+      // Older pending intents could fingerprint a row already scoped to a space. Reject them too.
+      if (row && row.space_id !== null) { skipped.push({ id: step.id, reason: "space-scoped" }); continue; }
       if (fingerprint(row) !== step.expected) { skipped.push({ id: step.id, reason: "manual-change" }); continue; }
       const value = step.enabled ? 1 : 0;
       const changed = row
         ? run(db, `update schedules set enabled=? where id=? and kind=? and enabled=? and cron=? and config=?
-            and (space_id=? or (space_id is null and cast(? as text) is null))`,
-          value, step.id, row.kind, row.enabled, row.cron, row.config, row.space_id, row.space_id).changes
+            and space_id is null`,
+          value, step.id, row.kind, row.enabled, row.cron, row.config).changes
         : run(db, "insert into schedules(id,kind,cron,config,enabled) values(?,?,?,?,?) on conflict(id) do nothing",
           step.id, step.kind, def.cron, "{}", value).changes;
       if (!changed) { skipped.push({ id: step.id, reason: "manual-change" }); continue; }

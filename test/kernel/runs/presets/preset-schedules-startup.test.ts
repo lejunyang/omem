@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
 import { expect, it } from "vitest";
 import { presetScheduleDefinition } from "../../../../src/app/presets.ts";
@@ -84,3 +85,40 @@ it("真正的补跑只跳过预设开启前错过的 cron，不影响一直启�
     expect(fired).toEqual(["item-sweep", "heartbeat"]);
   } finally { app.db.close(); }
 });
+
+it("冷启拒绝旧版本暂存的空间任务，默认 cron 和仓库同步迁移也不动该行", async () => {
+  const home = testHome({ modules: { disabled: ["lark", "telegram", "onebot"] } });
+  try {
+    const before = testApp(home);
+    const rows = () => [
+      { id: "heartbeat", cron: "*/15 * * * *", space: "fixture-private-space", config: '{"fixture":"kept"}', enabled: 1 },
+      { id: "repo-sync", cron: "0 * * * *", space: "fixture-private-space", config: '{"fixture":"kept"}', enabled: 0 },
+    ];
+    try {
+      for (const row of rows()) run(before.db, "insert into schedules(id,kind,cron,space_id,config,enabled) values(?,?,?,?,?,?)",
+        row.id, row.id, row.cron, row.space, row.config, row.enabled);
+      const raw: Record<string, unknown> = {};
+      expect(() => stagePresetScheduleIntent(before.db, raw, [change("heartbeat", true, false)])).toThrow("仅用于特定空间");
+      expect(raw).not.toHaveProperty(presetScheduleIntentKey);
+      // 旧版本会记录 scope 作为指纹的一部分，且会匹配这两行；不是只测指纹无效的情况。
+      editConfigDocument(home, doc => {
+        doc[presetScheduleIntentKey] = { generation: 1, steps: rows().map(row => ({
+          id: row.id, kind: row.id, enabled: !row.enabled,
+          expected: createHash("sha256").update(JSON.stringify([row.id, row.enabled, row.cron, row.config, row.space])).digest("hex"),
+        })) };
+        return { changed: true, result: null };
+      });
+    } finally { before.db.close(); }
+
+    const { app, server } = await boot(home, bootOptions);
+    try {
+      for (const row of rows()) expect(one(app.db, "select * from schedules where id=?", row.id)).toEqual({
+        id: row.id, kind: row.id, space_id: row.space, cron: row.cron, enabled: row.enabled, config: row.config, last_run_at: null,
+      });
+      const response = await server.inject({ url: "/api/presets" });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ pendingSchedules: false, receipt: { applied: [], skipped: rows().map(row => ({ id: row.id, reason: "space-scoped" })) } });
+      expect(response.body).not.toMatch(/fixture-private-space|fixture|\*\/15/);
+    } finally { stopWorker(); await server.close(); app.db.close(); }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 30_000);

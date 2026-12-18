@@ -89,14 +89,14 @@ export type PresetConfigPatch = PresetSettings & { presetId?: string; modules?: 
 export type PresetScheduleChange = { id: string; kind: string; expectedEnabled: boolean | null; nextEnabled: boolean };
 export type PresetInput = {
   config: Record<string, unknown>;
-  schedules: readonly { id: string; kind: string; enabled: boolean }[];
+  schedules: readonly { id: string; kind: string; enabled: boolean; scoped?: boolean }[];
   connectedChannels?: readonly string[];
 };
 type Phase = "config" | "schedules";
 type Status = "ready" | "unchanged" | "blocked";
 type Value = string | boolean | null;
 type Change = { phase: Phase; path: string; previous: Value; next: Value };
-type Conflict = { phase: Phase; path: string; code: "override" | "invalid-config" | "unavailable" | "schedule-kind"; blocking: boolean };
+type Conflict = { phase: Phase; path: string; code: "override" | "invalid-config" | "unavailable" | "schedule-kind" | "schedule-space"; blocking: boolean };
 
 export type PresetPlan = {
   presetId: string;
@@ -230,6 +230,11 @@ export function previewPreset(presetId: string, current: PresetInput): PresetPla
     if (matches.length > 1 || matches.some(row => row.kind !== s.kind)) {
       blocked("schedules", s.id, "schedule-kind");
       basis.push([s.id, "conflict"]);
+      continue;
+    }
+    if (matches[0]?.scoped) {
+      blocked("schedules", s.id, "schedule-space");
+      basis.push([s.id, "scope-conflict"]);
       continue;
     }
     const expected = matches[0]?.enabled ?? null;

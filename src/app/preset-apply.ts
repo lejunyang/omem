@@ -37,8 +37,9 @@ function calculate(app: App, presetId: string, config: Record<string, unknown>) 
     throw new HttpError(409, "数据连接设置已变化，重新打开该库后再预览预设");
 
   // The normal schedule view omits rows owned by disabled modules. Include them without reading cron or configuration.
-  const schedules = all<{ id: string; kind: string; enabled: number }>(app.db, "select id,kind,enabled from schedules order by id")
-    .map(row => ({ ...row, enabled: !!row.enabled }));
+  const schedules = all<{ id: string; kind: string; enabled: number; scoped: number }>(app.db,
+    "select id,kind,enabled,case when space_id is null then 0 else 1 end as scoped from schedules order by id")
+    .map(({ id, kind, enabled, scoped }) => ({ id, kind, enabled: !!enabled, scoped: !!scoped }));
   // No connection attempt, token lookup or configuration changes just to generate a setup hint.
   const connectedChannels = channelList(app).map(c => c.provider);
   return previewPreset(presetId, { config: moveOldSettings(structuredClone(config)), schedules, connectedChannels });

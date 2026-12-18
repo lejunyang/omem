@@ -248,7 +248,7 @@ export async function repoSyncTick(app: App) {
 export function adoptRepoSyncDefault(app: App) {
   if (one(app.db, "select 1 from kv where key = 'repo_sync_default_on'")) return false;
   run(app.db, "insert into kv(key,value) values('repo_sync_default_on', ?)", now());
-  return run(app.db, "update schedules set enabled = 1 where id = 'repo-sync' and enabled = 0 and last_run_at is null").changes > 0;
+  return run(app.db, "update schedules set enabled = 1 where id = 'repo-sync' and kind = 'repo-sync' and space_id is null and enabled = 0 and last_run_at is null").changes > 0;
 }
 
 // ------------------------------------------------------------------ provenance

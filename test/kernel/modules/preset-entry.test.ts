@@ -132,3 +132,22 @@ it("只把旧授权的通用提醒纳入预览，不迁移、不回显授权配�
     expect(() => previewPresetApplication(app, "owner", "on-call")).toThrow("重新打开该库");
   } finally { app.db.close(); }
 });
+
+it("同名同类的空间定时阻止整个预设，只回显标准任务 ID 和冲突类型", () => {
+  const home = testHome();
+  const app = testApp(home);
+  try {
+    run(app.db, "insert into schedules(id,kind,cron,space_id,config,enabled) values(?,?,?,?,?,?)",
+      "heartbeat", "heartbeat", "3 7 * * *", "demo-private-space", '{"note":"fixture-private-value"}', 1);
+    const before = readFileSync(configPath(home), "utf8");
+    const prior = one(app.db, "select * from schedules where id='heartbeat'");
+    const plan = previewPresetApplication(app, "owner", "personal-notes");
+    expect(plan.status).toBe("blocked");
+    expect(plan.conflicts).toContainEqual({ phase: "schedules", path: "heartbeat", code: "schedule-space", blocking: true });
+    expect(plan.changes.some(change => change.phase === "schedules" && change.path === "heartbeat")).toBe(false);
+    expect(JSON.stringify(plan)).not.toMatch(/demo-private-space|fixture-private-value|3 7 \*/);
+    expect(() => applyPreset(app, "owner", "personal-notes", plan.revision)).toThrow("存在阻止应用的冲突");
+    expect(one(app.db, "select * from schedules where id='heartbeat'")).toEqual(prior);
+    expect(readFileSync(configPath(home), "utf8")).toBe(before);
+  } finally { app.db.close(); }
+});

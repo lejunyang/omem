@@ -46,7 +46,7 @@ export function ensureDefaultSchedules(app: App) {
   for (const d of DEFAULTS) {
     run(app.db, "insert or ignore into schedules(id,kind,cron,config,enabled) values(?,?,?,?,?)", d.id, d.kind, d.cron, "{}", d.enabled ? 1 : 0);
     // Only the cron moves; enabled, config and last run stay as they are.
-    for (const old of d.previous ?? []) run(app.db, "update schedules set cron = ? where id = ? and kind = ? and cron = ?", d.cron, d.id, d.kind, old);
+    for (const old of d.previous ?? []) run(app.db, "update schedules set cron = ? where id = ? and kind = ? and cron = ? and space_id is null", d.cron, d.id, d.kind, old);
   }
 }
 
@@ -207,7 +207,7 @@ export function catchUpSchedules(app: App, at = new Date()): string[] {
     // Frequent tasks (every few minutes) just wait for their next time.
     if (!due || (next && next.getTime() - at.getTime() < CATCH_UP_SKIP_NEXT_MS)) continue;
     const late = at.getTime() - due.getTime();
-    if (late < CATCH_UP_AFTER_MS || late > CATCH_UP_WITHIN_MS || Date.parse(s.lastRunAt) >= due.getTime() || due.getTime() < Math.max(zoneChangedAt, presetFloors[s.id] ?? 0)) continue;
+    if (late < CATCH_UP_AFTER_MS || late > CATCH_UP_WITHIN_MS || Date.parse(s.lastRunAt) >= due.getTime() || due.getTime() < Math.max(zoneChangedAt, s.spaceId === null ? (presetFloors[s.id] ?? 0) : 0)) continue;
     console.warn(`[omem] 定时任务 ${s.id} 错过了 ${due.toISOString()} 的时间点（上次 ${s.lastRunAt}），现在补跑`);
     fire(app, s, runner);
     fired.push(s.id);
