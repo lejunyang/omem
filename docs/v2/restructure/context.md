@@ -665,11 +665,11 @@ R3 独占 app/context-code.ts 的绑定加载与 seal，将已验证的后续绑
 
 ### 3.4 最后一波：网页、预设与启动验收
 
-网页由用户或其指定的 Opus 子代理实现，单列 U0；后端交办不编辑 web。网页任务等待有效集合接口，先定字段再实现，不能依赖反复增长的硬编码模块名单。
+网页单列 U0，由本机 Codex 6.3 Astra 成批处理；后端交办不编辑 web。网页任务等待有效集合接口，先定字段再实现，不能依赖反复增长的硬编码模块名单。
 
 | 交办 / 预计行数 | 目标、只动文件 | 不动哪些 | 验收、依赖 |
 | --- | --- | --- | --- |
-| U0 / 450–800 | `web/src/modules`、各模块导航/设置清单、caps 和路由守卫；设置页加入预设选择、差异预览和种类逐项开关（调用 Q0 的 context HTTP 入口） | 不改 src/HTTP schema、身份/权限和模块业务页；不把实现细节写进用户流 | 模块与种类关后无内容导航/业务卡，管理开关仍可恢复种类；逐项保存、核心项禁用、依赖原因与重启提示；直达安全返回、加载状态正确；旧 web 测试，uidesign_lint、演示数据 1440/390 截图与溢出检查；依赖 A0/Q0 的接口；界面交给用户或 Opus |
+| U0 / 450–800 | `web/src/modules`、各模块导航/设置清单、caps 和路由守卫；设置页加入预设选择、差异预览和种类逐项开关（调用 Q0 的 context HTTP 入口） | 不改 src/HTTP schema、身份/权限和模块业务页；不把实现细节写进用户流 | 模块与种类关后无内容导航/业务卡，管理开关仍可恢复种类；逐项保存、核心项禁用、依赖原因与重启提示；直达安全返回、加载状态正确；旧 web 测试，uidesign_lint、演示数据 1440/390 截图与溢出检查；依赖 A0/Q0 的接口；界面交给本机 Codex 6.3 Astra |
 | Q0 / 400–750 | `src/app/presets.ts`、`setup.ts` 安装选项、新 CLI/HTTP 预设入口；新 `app/cli-context.ts`、`app/http/context.ts`，在 `cli-main.ts`、`app/http/server.ts` 登记；`kernel/identity/routes.ts` 只加新入口的实例设置权限规则；提供 context enable/disable 和 GET/PUT 种类接口，共用校验/保存函数 | 不改各模块逻辑/网页、密钥和身份策略；不覆盖未列出的设置；不改 A0 的有效集合算法 | 新 preset-config 测试：三套新库、旧库冲突、原值保留、channels 缺省无提示/缺连接有提示，应用不写连接令牌或自动启用渠道；新 context-settings 通过正式 CLI/HTTP 验证单项开关、未知/核心 ID 拒绝、依赖原因、其他种类不变、预设后单独修改、重启一致、权限隔离；原 module-config、设置层级测试；依赖 A0/R3/主体设置定稿、第 5 期渠道清单稳定 |
 | Q1 / 300–600 | `kernel/modules/plugins/pack.ts`、对应 manifest schema 与 `docs/v2/plugins.md` 的场景包说明 | 不新增 PluginContext 的实例管理权限、不导出用户/连接/路径/密钥 | 原插件 pack 测试；新 preset-pack 验证声明携带、缺依赖提示、安装不会自动应用、旧包兼容；依赖 Q0/第 4 期插件字段稳定 |
 | Z0 / 350–750 | 新 `test/kernel/context-presets.test.ts`、`scripts/restructure/context-acceptance.ts`；只组织已有真实入口和回执，不修改实现 | 不改生产逻辑、不用 mock 查询结果替代真实启动结论、不安装新截图工具 | 三套各建隔离演示库、启动服务、从网页/CLI 原入口问一次并读工具记录/引用；验证无未启用功能运行/导航/配置错误；全开再跑原 check；依赖 Q0/Q1/U0/第 5 期 |
