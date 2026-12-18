@@ -409,6 +409,7 @@ function codeQuestionsText(app: App, ids: string[]) {
 
 /** Queue or extend the same assistant turn while the code is in flight. A terminal round carries its own list. */
 export function wakeAssistantForCodeQuestions(app: App, rootId: string) {
+  if (!moduleEnabled("coding")) return;
   return withinTx(app.db, () => {
     const chain = getRun(app, rootId).output.codeChain as CodeChain | undefined;
     if (!chain?.lastCodeRunId) return;
@@ -477,6 +478,7 @@ export function followOwner(app: App, runId: string, conversationId: string | un
  * unless it passes a question on. One turn per work at a time: a later one picks up what came since.
  */
 export function wakeAssistantForTasks(app: App, rootId: string): string | null {
+  if (!moduleEnabled("coding")) return null;
   return withinTx(app.db, () => {
     const last = one<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc limit 1", rootId, rootId);
     if (!last) return null;
@@ -508,6 +510,7 @@ export function wakeAssistantForTasks(app: App, rootId: string): string | null {
  * automatic round limit). The progress card still shows the details. Once per final round.
  */
 function wakeAssistantForCodeResult(app: App, runId: string) {
+  if (!moduleEnabled("coding")) return;
   const r = getRun(app, runId);
   const chain = r.output.codeChain ? codeChainFor(app, r) : null;
   const messageId = r.output.codeResultMessageId as string | undefined;

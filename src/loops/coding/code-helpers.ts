@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { commitWorktree, receivedMemberHead, inspectUnreceivedMemberGit } from "../../kernel/agent/git/member-git.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -62,6 +63,7 @@ export function registerRound(app: App, runId: string, ctx: RoundContext) {
 
 /** A helper's callback is rebuilt from its saved scope; its own host holds the coding turn. */
 export async function resumeHelper(ctx: RunContext) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const r = getRun(ctx.app, ctx.run.id), parentId = String(r.input.helperOf);
   const saved = r.output.helperContext as HelperContext;
   const parent = getRun(ctx.app, parentId);
@@ -125,6 +127,7 @@ export function parallelTaskHint(app: App, runId: string, tasks: CodeTask[], rep
  * being coded, the groups do not share a task, and the limit holds. Returns what to tell the lead.
  */
 export function dispatchTasks(app: App, roundRunId: string, groups: { tasks: number[]; note?: string }[]): string {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const round = rounds.get(roundRunId);
   if (!round) throw new HttpError(409, "这一轮已经不在编码了，不能再分给编码助手");
   const limit = helperLimit(app);
