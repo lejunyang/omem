@@ -3,9 +3,13 @@ import { all, one } from "../../../../core/db.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { storedChannelSemantics } from "../../../../kernel/channels/stored-semantics.ts";
 import { truncate } from "../../../../core/util.ts";
-import { addressed } from "../../../../loops/rules/store.ts";
+import { addressed, ruleClaim, rulesJudging } from "../../../../loops/rules/store.ts";
 import { handledKey, registerMentionChannel, type MentionChannel, type MentionChat, type MentionMessage } from "../../../../loops/mentions/channel.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
+import { attentionPrecheck, type AttentionKey, type AttentionPrecheck } from "../../../../loops/mentions/attention-claim.ts";
+import { FOLLOW_WAIT_MS } from "../../../../loops/mentions/handling.ts";
+import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
+import { larkWatchAttentionClaim } from "./lark-mention-claim.ts";
 import { queueMentions } from "../../../../loops/mentions/mentions.ts";
 import { LIMITS, localTime } from "../../../../loops/mentions/triage.ts";
 import { flattenReplies, isApp, mentionIds, messageText, timeMs, type LarkMessage } from "./lark-messages.ts";
@@ -14,9 +18,6 @@ import { larkConfig } from "../module/config.ts";
 import { ownerAlreadyHandled } from "../../../../kernel/asks/notify-gate.ts";
 import { contextsOfChat } from "../../../../loops/intake/listen.ts";
 import { OWNER } from "../../../../core/users.ts";
-
-/** A 关注 that may reply reads this group: it handles the messages for the owner there (one that only reads leaves them to this path). */
-const repliedByContext = (app: App, chatId: string) => moduleEnabled("intake") && contextsOfChat(app, chatId, OWNER).some((c) => c.knobs.reply !== "none");
 import { resolveCitationsSync } from "../../../../kernel/channels/citations.ts";
 import { larkReply, settleAnsweredDrafts } from "./mention-reply.ts";
 import { buildCard, type CardBlock, type CardButton } from "./lark-send.ts";
@@ -32,11 +33,52 @@ export type { MentionChat } from "../../../../loops/mentions/channel.ts";
 /** Messages older than this when first seen (a chat read for the first time) are history, not someone waiting. */
 const FRESH_MS = 6 * 3600_000;
 
+/** Current group-wide heuristic, kept for live behavior and the replay comparison. */
+const repliedByContext = (app: App, chatId: string) => moduleEnabled("intake") && contextsOfChat(app, chatId, OWNER).some((c) => c.knobs.reply !== "none");
+const legacyWatchRow = (app: App, messageId: string) => !!one(app.db,
+  "select 1 from handled_messages where message_id = ? and channel = 'lark' and coalesce(rule, '') not like 'read:%'", messageId);
+
 /** Whether this message is someone (not the owner, not a bot) looking for the owner. */
-function looksForOwner(appId: string | undefined, chat: MentionChat, m: LarkMessage, owner: string) {
+function looksForOwner(appId: string | undefined, chat: MentionChat, m: LarkMessage, owner: string, nowMs = Date.now()) {
   if (m.msg_type === "system" || !m.sender?.id || m.sender.id === owner || isApp(m) || m.sender.id === appId) return false;
-  if (Date.now() - timeMs(m.create_time) > FRESH_MS) return false;
+  if (nowMs - timeMs(m.create_time) > FRESH_MS) return false;
   return chat.kind === "p2p" ? true : mentionIds(m).includes(owner);
+}
+
+/**
+ * Explicit replay entry for a captured group batch, after storage and watch routing.
+ * Not called from live capture, the bot or search-ahead: no writes, scheduling, model or sends.
+ * The caller supplies the trusted capture identity (bot and CLI IDs differ). Bot / rule priority
+ * remains external to watch evidence; this reports rather than consumes their existing claim.
+ */
+export function previewLarkMentionClaims(app: App, chat: MentionChat, messages: LarkMessage[], owner: string | undefined,
+  opts: { nowMs?: number; waitStartedAtMs?: number } = {}) {
+  const verdicts: { eventId: string; legacyWatchSuppresses: boolean; precheck: AttentionPrecheck | { action: "defer"; reason: "bot-addressed" | "rules-judging" | "rule-claim" } }[] = [];
+  if (!moduleEnabled("mentions") || !app.config.mentions.enabled || !owner || chat.kind !== "group") return verdicts;
+  const { userId } = hostAccount(app);
+  const { appId } = larkConfig(app);
+  const nowMs = opts.nowMs ?? Date.now();
+  const legacyGroup = repliedByContext(app, chat.id);
+  const seen = new Set<string>();
+  for (const m of messages) {
+    const occurredAtMs = timeMs(m.create_time);
+    if (!m.message_id || seen.has(m.message_id) || m.deleted || (m.chat_id && m.chat_id !== chat.id) ||
+        !Number.isSafeInteger(occurredAtMs) || occurredAtMs > nowMs || !looksForOwner(appId, chat, m, owner, nowMs)) continue;
+    seen.add(m.message_id);
+    const eventId = m.message_id;
+    const ruleKey = `lark:${eventId}`;
+    const legacyWatchSuppresses = legacyGroup || legacyWatchRow(app, eventId);
+    const rule = ruleClaim(app, ruleKey, `chat:${chat.id}`, new Date(occurredAtMs).toISOString());
+    const priority = rulesJudging(ruleKey) ? "rules-judging" : rule && !rule.failed ? "rule-claim" : addressed(app, ruleKey) ? "bot-addressed" : null;
+    if (priority) {
+      verdicts.push({ eventId, legacyWatchSuppresses, precheck: { action: "defer", reason: priority } });
+      continue;
+    }
+    const key: AttentionKey = { channel: "lark", eventId, chatId: chat.id, topicId: m.thread_id ?? null, occurredAtMs, beneficiaryId: userId, effect: "private-attention" };
+    const proof = larkWatchAttentionClaim(app, key, nowMs);
+    verdicts.push({ eventId, legacyWatchSuppresses, precheck: attentionPrecheck(key, proof, { nowMs, waitMs: FOLLOW_WAIT_MS, startedAtMs: opts.waitStartedAtMs }) });
+  }
+  return verdicts;
 }
 
 /**
@@ -143,7 +185,7 @@ const lark: MentionChannel = {
   },
   // A watch's handler (channel `lark` in handled_messages, lark-watch.ts; the bots' own rows only record
   // delivery), or the bot answering someone who @-ed it (rules/store.ts markAddressed).
-  takenElsewhere: (app, chatId, m) => repliedByContext(app, chatId) || !!one(app.db, "select 1 from handled_messages where message_id = ? and channel = 'lark' and coalesce(rule, '') not like 'read:%'", m.id) || addressed(app, `lark:${m.id}`),
+  takenElsewhere: (app, chatId, m) => repliedByContext(app, chatId) || legacyWatchRow(app, m.id) || addressed(app, `lark:${m.id}`),
   ruleKey: (id) => `lark:${id}`,
   talkAround,
   senderLine,
