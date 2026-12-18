@@ -17,7 +17,7 @@ import { ingestRead } from "../../context/sources/store.ts";
 
 const LIMITS = { findings: 20, perSource: 6, context: 2000, chats: 4 };
 
-export type FreshSource = { id: string; space_id: string; uri: string; title: string; kind: string };
+export type FreshSource = { id: string; space_id: string; uri: string; title: string; kind: string; since?: string };
 type NewLines = { from: number; to: number; read: [number, number][] };
 
 /** The lines of a chat source captured since `since` (by message time), and which of them 整理 read. */
@@ -35,7 +35,7 @@ const span = (ranges: [number, number][]) => ranges.map(([a, b]) => (a === b ? `
 export function freshLine(app: App, s: FreshSource, since: string, findings: number, userId: string): string {
   const head = `- ${s.id} ${s.space_id}:${s.uri}「${s.title}」(${s.kind})`;
   if (s.kind !== "chat") return head;
-  const n = newChatLines(app, s.id, since, userId);
+  const n = newChatLines(app, s.id, s.since ?? since, userId);
   if (!n) return head;
   const read = n.read.length ? `，整理读过其中第 ${span(n.read)} 行${findings ? `（整理结果 ${findings} 条，见下）` : "，没写成整理结果的是整理认为没什么要记的"}` : "，整理还没读";
   return `${head}：新内容在第 ${n.from === n.to ? n.from : `${n.from}–${n.to}`} 行${read}`;
@@ -48,7 +48,7 @@ export function freshLine(app: App, s: FreshSource, since: string, findings: num
 export function patrolMaterial(app: App, fresh: FreshSource[], since: string, itemIds: string[], reader: ContextReader) {
   const found = new Map<string, ReturnType<typeof listFindings>>();
   for (const s of fresh) if (s.kind === "chat") {
-    const f = listFindings(app, reader.userId, { source: s.id, since, limit: LIMITS.perSource, scope: reader.scope ?? null });
+    const f = listFindings(app, reader.userId, { source: s.id, since: s.since ?? since, limit: LIMITS.perSource, scope: reader.scope ?? null });
     if (f.length) found.set(s.id, f);
   }
   const list = fresh.map((s) => freshLine(app, s, since, found.get(s.id)?.length ?? 0, reader.userId)).join("\n");
@@ -59,7 +59,7 @@ export function patrolMaterial(app: App, fresh: FreshSource[], since: string, it
   const ofItems = subjectsOfItems(app, itemIds);
   const chats = [...ofItems.chats.filter((c) => freshChats.includes(c)), ...freshChats].slice(0, LIMITS.chats);
   const speakers: Who[] = fresh.filter((s) => s.kind === "chat").flatMap((s) => {
-    const n = newChatLines(app, s.id, since, reader.userId);
+    const n = newChatLines(app, s.id, s.since ?? since, reader.userId);
     return n ? speakersOfLines(app, s.id, n.from, n.to, 4) : [];
   });
   const context = peopleChatsContext(app, mergeSubjects({ chats, items: itemIds }, { people: speakers }), reader, { maxChars: LIMITS.context });
