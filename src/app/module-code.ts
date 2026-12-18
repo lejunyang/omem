@@ -3,6 +3,7 @@
 // Loaded wherever a data directory is opened (core/app.ts) and wherever the tools are (agents/tools.ts),
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import "./context-code.ts";
+import "../loops/flows/ports/item-heartbeat.ts";
 import "../loops/supervise/bind.ts";
 import "./proposal-code.ts";
 import "../loops/intake/tools/metrics.ts";

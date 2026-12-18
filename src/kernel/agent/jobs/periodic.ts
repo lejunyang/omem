@@ -15,7 +15,7 @@ import { deliverDueReminders } from "../../../context/items/reminders.ts";
 import { ITEM_ROLE, itemRunContext } from "../../../context/items/item-role.ts";
 import { listItems, UTC } from "../../../context/items/store.ts";
 import { replyOf } from "../types.ts";
-import { extensions } from "../../modules/extension-points.ts";
+import { extensions, workHeartbeatPhases } from "../../modules/extension-points.ts";
 import { consumerActive, contextActive } from "../../modules/context-state.ts";
 import { closedClassOf, closedClassRules } from "../../modules/context-classes.ts";
 import { createRun, runUser, type RunContext } from "../run/runs.ts";
@@ -248,18 +248,10 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   await (await import("../../asks/notify-read.ts")).syncNotificationReads(app).catch((e: Error) => console.warn("[omem] 同步通知已读失败：", e.message));
   releaseLater(app);
   for (const instance of deferredAsks(app)) await instance.asks?.releaseDeferred?.();
-  // Poll stage evidence, then attribute commits and follow new material, before queuing stage reconciliation.
-  // Ordinary item tracking and repository commit attribution do not require a flow.
-  const followAt = new Date();
-  const stages = consumerActive("flows.engine") ? await import("../../../loops/flows/engine.ts") : null;
-  if (stages) {
-    stages.attachFlows(app);
-    await (await import("../../../loops/flows/signals.ts")).checkStageGitSignals(app);
-  }
-  if (consumerActive("commit-claim")) await (await import("../../../loops/flows/commits.ts")).checkUnclaimedCommits(app);
-  if (stages) await (await import("../../../loops/flows/plugins/objects.ts")).pollObjects(app, followAt);
-  if (consumerActive("item-follow")) await (await import("../../../loops/flows/follow/index.ts")).followContexts(app, followAt);
-  if (stages) await stages.flowReminders(app, followAt);
+  // 普通事项/提交与阶段各有开关，同一轮用同一时点，不因模块登记顺序改动。
+  const followAt = new Date(), work = extensions("workHeartbeat");
+  for (const phase of workHeartbeatPhases) for (const step of work)
+    if (step.phase === phase && consumerActive(step.consumer)) await step.run(app, followAt);
   labelOutcomes(app);
   labelDecisions(app, { limit: 200 });
   // Not awaited: each label asks the decision model, and the patrol does not wait for that.
@@ -483,8 +475,6 @@ async function finishDream(ctx: RunContext, task: string, consolidate: ReturnTyp
 // -------------------------------------------------------------------- brief
 
 export async function brief(ctx: RunContext, readsSince: (app: App, since: string) => string) {
-  // The weekly report is the same role on the week's material (agents/weekly-report.ts).
-  if ((ctx.run.input as { mode?: string }).mode === "weekly") return (await import("../../../loops/supervise/weekly-report.ts")).weeklyReport(ctx);
   const app = ctx.app;
   const { userId, spaceId } = requireHostJob(app, ctx.run);
   const until = now();

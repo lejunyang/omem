@@ -16,13 +16,21 @@ export const codingModule: ModuleManifest = {
   id: "coding",
   label: "编码与评审",
   description: "编码交办、需求拆分、评审、工作区和 CI；关闭后保留历史、材料和需求读取",
-  adopts: { roles, runKinds: ["code", "review", "req-split"] },
+  adopts: { roles, runKinds: ["code", "review", "req-split"], schedules: ["review-thread-sync"] },
   roles: roles.map(name => ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "code", upkeep: name === "req-splitter" })),
   runKinds: {
     code: async ctx => (await import("./code.ts")).runCodeTask(ctx),
     review: async ctx => (await import("./review/review-chain.ts")).runCodeReview(ctx),
     "req-split": async ctx => (await import("./tasks/req-split.ts")).runReqSplit(ctx),
   },
+  schedules: [{
+    id: "review-thread-sync", kind: "review-thread-sync", cron: "4-59/5 * * * *", previous: ["*/5 * * * *"],
+    enabled: true, label: "读回平台上的评审讨论",
+    async run(app) {
+      try { await (await import("./review/review-sync.ts")).refreshThreads(app); }
+      catch (e) { console.warn("[omem] 讨论同步失败", e); }
+    },
+  }],
   // 旧并行编码助手和第二意见都是通用 agent 运行，分别靠这两个专用输入恢复。
   runInputKeys: ["helperOf", "secondLookOf"],
   askHandlers: [

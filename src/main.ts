@@ -6,7 +6,7 @@ import "./loops/improve/outcome-review.ts";
 import { scheduleNoteReview, sweepItems } from "./kernel/agent/jobs.ts";
 import { addRunEvent, createRun, listRuns, startWorker } from "./kernel/agent/run/runs.ts";
 import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
-import { sweepWorktreeSpaces } from "./loops/coding/branch/worktree-index.ts";
+import { extensions } from "./kernel/modules/extension-points.ts";
 import { App } from "./core/app.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./kernel/runs/scheduler.ts";
 import { hostAccount, isHostJob } from "./kernel/identity/space-jobs.ts";
@@ -40,7 +40,7 @@ registerScheduleKind("digest", (app) => import("./context/memory/digest.ts").the
 registerScheduleKind("item-sweep", (app) => {
   if (consumerActive("items.sweep")) void sweepItems(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); });
   // Coding work the owner finished outside its page (pushed by hand, or carried on by a newer delegation).
-  void import("./loops/coding/branch/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); });
+  if (moduleEnabled("coding")) void import("./loops/coding/branch/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); });
 });
 registerScheduleKind("profile-review", (app) => {
   const reviews = import("./context/profiles/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
@@ -56,13 +56,6 @@ registerScheduleKind("rule", (app, s) => import("./loops/rules/engine.ts").then(
 registerScheduleKind("activity", (app) => {
   import("./context/sources/activity.ts").then((m) => m.recordCodeActivity(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 记录代码活动失败：", e.message); });
 });
-registerScheduleKind("brief", (app) => {
-  const { userId, spaceId } = hostAccount(app);
-  return createRun(app, { kind: "brief", userId, spaceId, title: "简报" });
-});
-// The weekly report: the brief role on the week's material, written to a work file (agents/weekly-report.ts).
-registerScheduleKind("weekly-report", (app) => void import("./loops/supervise/weekly-report.ts").then((m) => m.scheduleWeeklyReport(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 周报排队失败：${(e as Error).message}`); }));
-
 // Other servers' spaces this one mirrors (core/federation.ts).
 registerScheduleKind("peer-backup", (app) => {
   if (!app.config.backups.length) return;
@@ -80,7 +73,6 @@ registerScheduleKind("archive-sweep", (app) => {
   // Members' documents from before filing into team spaces was on (sources/member-homing.ts): a bounded batch a night.
   import("./context/sources/intake/member-homing.ts").then((m) => m.sweepMemberHoming(app)).catch((e) => console.warn("[omem] 成员文档归入团队空间的巡检失败：", e.message));
 });
-registerScheduleKind("review-thread-sync", app => void import("./loops/coding/review/review-sync.ts").then(m => m.refreshThreads(app)).catch(e => console.warn("[omem] 讨论同步失败", e)));
 registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => m.syncWatches(app)).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 
 export type BootOptions = { port?: number; host?: string; quiet?: boolean; background?: boolean };
@@ -115,7 +107,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   if (opts.background === false || backupOnly(app) || !moduleEnabled("lark")) await retireWikiForms();
   // The lark module says when its bot's start succeeded or failed (adapters/channels/lark/module/bound.ts LARK_BOT_SETTLED).
   else app.events.once("lark-bot-settled", () => void retireWikiForms().catch((e) => console.warn("[omem] 关掉旧的 Wiki 问题卡片失败：", e.message)));
-  await sweepWorktreeSpaces(app);
+  if (moduleEnabled("coding")) await (await import("./loops/coding/branch/worktree-index.ts")).sweepWorktreeSpaces(app);
   // Snapshots an earlier process kept for a puller (core/pull-held.ts): gigabytes nobody can ask for any more.
   (await import("./kernel/peers/pull-held.ts")).clearHeldSnapshots(app);
   {
@@ -181,17 +173,14 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     const adopted = adoptPending(app, 0);
     if (adopted) console.log(`[omem] ${adopted} 份待判断归属的材料没有整理会读，交给归属判断`);
   }
-  {
+  if (moduleEnabled("coding")) {
     const { sweepRoundAsks } = await import("./loops/coding/review/review-fix.ts");
     const n = sweepRoundAsks(app);
     if (n) console.log(`[omem] ${n} 个交办或评审已经有了新的一轮（或已应用、丢弃），关掉它们旧的待处理卡片`);
   }
-  {
-    const { backfillAutoFollow } = await import("./loops/supervise/auto-follow.ts");
-    if (consumerActive("supervise.long-tasks")) await backfillAutoFollow(app);
-    const { sweepRepeatedQuestions } = await import("./loops/supervise/supervisor-report.ts");
-    const repeated = sweepRepeatedQuestions(app);
-    if (repeated) console.log(`[omem] 长任务：关掉 ${repeated} 张重复提问的旧卡片，同一个问题只留最新的一张`);
+  // 模块先认领旧工作，之后才恢复普通交办、失效提问和运行队列。
+  for (const recover of extensions("beforeWorkRecovery")) await recover(app);
+  if (moduleEnabled("coding")) {
     const { reconcileWaiting } = await import("./loops/coding/code-loop.ts");
     const r = reconcileWaiting(app);
     if (r.closed || r.woken || r.moved) console.log(`[omem] 修改项：关掉 ${r.closed} 张已经不等本人的卡片，为 ${r.woken} 个交办叫醒发起的助手，${r.moved} 个没有助手的交办交给本人`);

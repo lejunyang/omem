@@ -20,6 +20,7 @@ export const superviseModule: ModuleManifest = {
   runKinds: {
     supervise: async ctx => (await import("./supervisor.ts")).runSupervisor(ctx),
     brief: async ctx => {
+      if (ctx.run.input.mode === "weekly") return (await import("./weekly-report.ts")).weeklyReport(ctx);
       const { brief } = await import("../../kernel/agent/jobs/periodic.ts");
       const { knowledgeReadHandlers } = await import("../../kernel/channels/points.ts");
       return brief(ctx, (app, since) => knowledgeReadHandlers().map(h => h?.readsSince(app, since) ?? "").filter(Boolean).join("；"));
@@ -33,9 +34,16 @@ export const superviseModule: ModuleManifest = {
     rules: { "POST /api/long-tasks": "self" },
     async register(server, app, who) { (await import("./long-tasks-http.ts")).registerLongTaskCreate(server, app, who); },
   },
+  extends: { beforeWorkRecovery: [async app => (await import("./state.ts")).recoverLongTasks(app)] },
   toolMarks: { handIn: ["supervise_report"] },
   schedules: [
     { id: "brief", kind: "brief", cron: "45 8 * * 1-5", enabled: false, label: "工作日早上的简报：今天最要紧的、替你备好的、清单里没有的变化；早上的“今天”开着时是那张卡的开头一段，不单独发", run: app => superviseJobs.queueBrief!(app) },
-    { id: "weekly-report", kind: "weekly-report", cron: "0 17 * * 5", enabled: true, label: "周报：每周五下午把这周的关注、事项和流程、编码、会议、指标和本人近况写成个人空间里的 周报/<年>-W<周>.md，发一条不急的通知；本人在文件里改过的地方，下周照着写", run: async app => (await import("./weekly-report.ts")).scheduledWeeklyReport(app) },
+    { id: "weekly-report", kind: "weekly-report", cron: "0 17 * * 5", enabled: true, label: "周报：每周五下午把这周的关注、事项和流程、编码、会议、指标和本人近况写成个人空间里的 周报/<年>-W<周>.md，发一条不急的通知；本人在文件里改过的地方，下周照着写", async run(app) {
+      try { return (await import("./weekly-report.ts")).scheduledWeeklyReport(app); }
+      catch (e) {
+        (await import("../../kernel/base/diagnostics/incidents.ts")).recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) });
+        console.warn(`[omem] 周报排队失败：${(e as Error).message}`);
+      }
+    } },
   ],
 };

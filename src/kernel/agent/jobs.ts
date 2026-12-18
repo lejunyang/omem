@@ -1,4 +1,4 @@
-import { batchScreenHandlers, guestPolicyHandlers, knowledgeReadHandlers, runBubbleHandlers, withinChannel } from "../channels/points.ts";
+import { batchScreenHandlers, guestPolicyHandlers, runBubbleHandlers, withinChannel } from "../channels/points.ts";
 import { channelList, channelOf, deliverTo } from "../channels/registry.ts";
 import { cardRunAccount, runBeneficiary } from "../identity/run-subjects.ts";
 import { can } from "../identity/permissions.ts";
@@ -17,7 +17,6 @@ import { notify } from "../asks/notify.ts";
 import { sameJson, sha256, newId, truncate, localStamp } from "../../core/util.ts";
 import { offerDeadlineChecks, queueDeadlineCheck } from "../../context/items/changes/deadline-check.ts";
 import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from "../../context/items/members/assigned-sweep.ts";
-import { runCodeTask } from "../../loops/coding/code.ts";
 import { deliverToThread, receive, replyAddress } from "./session/inbox.ts";
 import { homeFor } from "./host/home.ts";
 import { resolveRunProfile, runRole } from "./run/runner.ts";
@@ -38,7 +37,7 @@ import "../../loops/supervise/supervisor-report.ts";
 import { foldQueuedIngest, runArchive, draftArchiveRule, runIngest, runIngestShadow } from "../../context/sources/jobs/ingest.ts";
 // Work lines: the daily next-step card and the line proposals' card answer here (items/lines.ts).
 import "../../context/items/work/lines.ts";
-import { heartbeat, brief, checkScheduledTask } from "./jobs/periodic.ts";
+import { heartbeat, checkScheduledTask } from "./jobs/periodic.ts";
 import "../../context/sources/quality/audit.ts";
 // Also registers the mention handler (someone looking for the owner: triage, then maybe a handling).
 import { handedToMentions, mentionTools, runMentionHandling, type MentionInfo } from "../../loops/mentions/mentions.ts";
@@ -58,7 +57,6 @@ export { stalePages, staleBrief, syncSubmodules, scheduleSpaceSync, type PageBri
 
 registerHandler("tab-plan", async ctx => (await import("../../adapters/remote/browser/browser-tabs-plan.ts")).runTabPlan(ctx));
 
-registerHandler("supervise", async ctx => (await import("../../loops/supervise/supervisor.ts")).runSupervisor(ctx));
 
 // ---------------------------------------------------------------- conversations
 
@@ -574,23 +572,6 @@ registerHandler("heartbeat", ctx => heartbeat(ctx, {
   offerDeadlineChecks, queueDeadlineCheck, expireTemporaryRules, labelReplies,
   deferredAsks: channelList,
 }));
-registerHandler("brief", ctx => brief(ctx, (app, since) => knowledgeReadHandlers().map(h => h?.readsSince(app, since) ?? "").filter(Boolean).join("；")));
-
-
-registerHandler("code", runCodeTask);
-
-// A rule that waits to see whether anyone responds: its time is up (rules/engine.ts).
-registerHandler("rule-fire", async (ctx) => {
-  const { ruleId, key, event, actions, reason, discussion, outputs, wait, since } = ctx.run.input as { ruleId: string; key: string; event: import("../../loops/rules/types.ts").RuleEvent; actions?: import("../../loops/rules/types.ts").RuleAction[]; reason?: string; discussion?: string; outputs?: import("../../loops/rules/probes/probes.ts").StepOutput[]; wait?: Extract<import("../../loops/rules/types.ts").RuleAction, { type: "wait-message" }>; since?: number };
-  // A “wait for a message” step: read that chat until the message comes, then the actions after it.
-  if (wait) return (await import("../../loops/rules/fast.ts")).waitThenAct(ctx.app, { ruleId, key, event, wait, actions: actions ?? [], reason, since: since ?? Date.now() }, ctx.signal, ctx.run);
-  const { fireAfterWait } = await import("../../loops/rules/engine.ts");
-  // `actions`: what followed a delay in the rule (rules/actions.ts); otherwise a wait for a response.
-  return fireAfterWait(ctx.app, ruleId, key, event, actions ? { actions, reason, discussion, outputs } : undefined, ctx.run);
-});
-
-// A rule's script (rules/script.ts): approved on its card, or not needing approval.
-registerHandler("rule-script", async (ctx) => (await import("../../loops/rules/script.ts")).runScript(ctx.app, ctx.run, ctx.signal));
 
 // 快速通道 (rules/first-look.ts): probes, the fast first look, and a deep run only when it asks for one.
 registerHandler("first-look", async (ctx) => (await import("../../loops/rules/listen/first-look.ts")).firstLookRun(ctx));
