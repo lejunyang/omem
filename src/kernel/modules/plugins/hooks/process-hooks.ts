@@ -4,7 +4,7 @@ import { z } from "zod";
 import { run } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { pluginConnection } from "../../../identity/connections/connections.ts";
-import type { StageGate, StageRunner, FlowSignal, Notifier, CallContext, ItemProvider, MetricProvider, EmbedderProvider, Retriever, Reranker, ReviewProvider, ProcessApi, Subscription, CiProvider, DeviceProvider } from "../../../../../packages/plugin-sdk/server.ts";
+import type { StageGate, StageRunner, FlowSignal, Notifier, CallContext, ItemProvider, MetricProvider, WindowMetricProvider, EmbedderProvider, Retriever, Reranker, ReviewProvider, ProcessApi, Subscription, CiProvider, DeviceProvider } from "../../../../../packages/plugin-sdk/server.ts";
 import type { PluginManifest } from "../registry.ts";
 
 import { registerFormats } from "../catalog/formats.ts";
@@ -39,7 +39,7 @@ export const retrievers = new Map<string, Entry<Retriever>>();
 export const embedders = new Map<string, Entry<EmbedderProvider>>();
 export type RegisteredReranker = Entry<Reranker>;
 export const rerankers = new Map<string, RegisteredReranker>();
-export const metricProviders = new Map<string, Entry<MetricProvider>>();
+export const metricProviders = new Map<string, Entry<MetricProvider | WindowMetricProvider>>();
 /** CI on pushed commits (agents/code-ci.ts), keyed `plugin:id`. */
 export const ciProviders = new Map<string, Entry<CiProvider>>();
 export const deviceProviders = new Map<string, Entry<DeviceProvider> & {
@@ -156,6 +156,9 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
     },
     metricProvider(def) {
       if (!manifest.permissions.metricProvider) throw new Error("缺少 permissions.metricProvider");
+      if (def.fixedWindow !== undefined) z.strictObject({
+        readOnly: z.literal(true), sourceVersion: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/),
+      }).parse(def.fixedWindow);
       add(metricProviders, def);
     },
     ciProvider(def) {
