@@ -14,15 +14,17 @@ import { markLarkSent } from "../cards/lark-feedback.ts";
 import { CHAT_GONE, larkErrorText } from "../messages/lark-send.ts";
 import { endTurnCard, answerNote, type ContentLookups, kv } from "./messages.ts";
 import { larkUiLink } from "../ui-link.ts";
+import { HttpError } from "../../../../core/util.ts";
+import { holderChat, inChat } from "../identity/lark-credential-confirm.ts";
 import { larkConfig } from "../module/config.ts";
-import { ownerReplyDestination } from "./reply-destination.ts";
+import { ownerReplyDestination, samePrivateRecoveryRecipient } from "./reply-destination.ts";
 
 export function registerBotReplies(app: App, ref: BotRef, client: any, channel: string, cfg: { ownerOpenId?: string }) {
   const boundOwner = cfg.ownerOpenId, boundApp = larkConfig(app).appId;
   const nameOf = larkSenderNames(app, client);
 
   /** `rec`: the run and conversation the message answers for (lark-feedback.ts). */
-  type Rec = { runId?: string | null; conversationId?: string | null; uuid?: string };
+  type Rec = { runId?: string | null; conversationId?: string | null; uuid?: string; onReplyGone?: "chat" | "fail" };
   const reply = (chatId: string, markdown: string, replyTo?: string, inThread = false, note?: string, rec: Rec = {}) =>
     sendLark(replyTo ? { replyTo, inThread, chatId, ...rec } : { chatId, ...rec }, { markdown, ...(note ? { note } : {}) });
 
@@ -59,16 +61,33 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
 
 
   // Later results for a thread (delegated agents…) go back to the same chat, inside the topic when there is one.
-  registerThreadSender(channel, (thread, raw, meta, omemId) => withBot(ref, async () => {
+  registerThreadSender(channel, (thread, raw, meta, omemId, recovery) => withBot(ref, async () => {
     const [chatId, keyTopic] = (thread.key ?? "").split("#");
     if (!chatId) return;
     const runId = typeof meta.runId === "string" ? meta.runId : null;
+    const assertRecovery = () => {
+      if (recovery && (!recovery.recheck() || larkConfig(app).appId !== boundApp || larkConfig(app).ownerOpenId !== boundOwner))
+        throw new HttpError(403, "恢复回复时原收件授权已失效");
+    };
+    if (recovery) {
+      assertRecovery();
+      if (thread.settings.group === true) {
+        const where = await holderChat(app, recovery.userId, thread);
+        if (!where || !await inChat(where.bot, where.chatId, where.target, where.type))
+          throw new HttpError(403, "恢复回复时，原发起人已不是群成员或无法辨认");
+      } else if (thread.settings.group !== false || thread.userId !== recovery.userId
+        || !samePrivateRecoveryRecipient(app, thread.id, runId, recovery.userId, ref)) {
+        throw new HttpError(403, "无法确认保存回复的私聊归属");
+      }
+      assertRecovery();
+    }
     const text = uiReplyText(app, raw, meta);
     try {
-      await postToThread(thread, chatId, keyTopic, text, meta, omemId, runId);
+      await postToThread(thread, chatId, keyTopic, text, meta, omemId, runId, assertRecovery);
     } catch (e) {
       // The topic or chat is gone for the bot (deleted, bot removed): the owner's private chat, saying what it follows up.
-      if (meta.interim === true || !CHAT_GONE.test(larkErrorText(e)) || ownerPrivateChat(chatId)) throw e;
+      if (recovery && CHAT_GONE.test(larkErrorText(e))) throw new HttpError(403, "恢复回复的原群或话题已失效");
+      if (recovery || meta.interim === true || !CHAT_GONE.test(larkErrorText(e)) || ownerPrivateChat(chatId)) throw e;
       // A different recipient is a new disclosure, even for a retry. Never trust a cached chat id.
       const target = () => ref === "main" && boundApp && larkConfig(app).appId === boundApp ? ownerReplyDestination(app, thread.id, meta, boundOwner) : null;
       const owner = target();
@@ -88,8 +107,10 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
   const ownerPrivateChat = (chatId: string) => chatId === kv(app, "lark_owner_chat");
   const truncateTitle = (t: string) => (t.length > 40 ? `${t.slice(0, 40)}…` : t);
 
-  async function postToThread(thread: Thread, chatId: string, keyTopic: string | undefined, raw: string, meta: Record<string, unknown>, omemId: string, runId: string | null) {
+  async function postToThread(thread: Thread, chatId: string, keyTopic: string | undefined, raw: string, meta: Record<string, unknown>, omemId: string, runId: string | null, assertRecovery: () => void) {
     const topic = thread.settings.lastTopicId ?? keyTopic;
+    const inThread = meta.recoverReply && topic ? true : typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic;
+    if (meta.recoverReply && (meta.topLevel || meta.openTopicFrom)) throw new HttpError(403, "恢复回复不能切到群消息或新话题");
     // What it became in Feishu: a later citation of it (`msg:`) opens the chat at it; in the work's
     // home it is what the work's next post replies to (agents/home.ts).
     const sent = async (id: string | undefined) => {
@@ -100,7 +121,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       if (runId) await showSuggestions(app, runId).catch((e) => console.warn("[omem] 回答后的确认卡片发送失败：", (e as Error).message));
     };
     // It asked the owner on a card here and the answer only says that again: into the card, not a second message.
-    if (runId && meta.interim !== true) {
+    if (runId && meta.interim !== true && !meta.recoverReply) {
       const { foldIntoAsk } = await import("../cards/lark-asks.ts");
       const folded = await foldIntoAsk(app, runId, chatId, raw).catch((e) => void console.warn(`[omem] 回答并进提问卡片失败，照常发出：${(e as Error).message}`));
       if (folded) return sent(folded);
@@ -108,6 +129,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     // Internal citations and paths on this machine mean nothing in Feishu.
     const cite = { ...citationScope(meta, runId), chatId };
     const markdown = await resolveCitations(app, raw, cite);
+    assertRecovery();
     if (meta.interim === true) {
       // Everything the turn said on the way sits on one card, appended in place: only the first
       // line posts a message. The turn's answer replaces the card (below, and where the bot replies).
@@ -130,7 +152,10 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     if (typeof meta.progressMessageId === "string" && runId) {
       const head = markdown.slice(0, 18000);
       await updateLarkCard(meta.progressMessageId, buildCard({ blocks: [{ markdown: head || "（没有回答）" }, ...(note ? [{ note }] : [])] }));
-      if (markdown.length > 18000) await sendLark({ replyTo: typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : meta.progressMessageId, inThread: typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic, runId, uuid: `reply-tail-${runId}` }, { markdown: markdown.slice(18000) });
+      if (markdown.length > 18000) {
+        assertRecovery();
+        await sendLark({ replyTo: typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : meta.progressMessageId, inThread: inThread, runId, uuid: `reply-tail-${runId}`, ...(meta.recoverReply ? { onReplyGone: "fail" as const } : {}) }, { markdown: markdown.slice(18000) });
+      }
       markLarkSent(app, meta.progressMessageId, { purpose: "answer", runId, chatId, bot: ref });
       setTurnCard(app, runId, null);
       await sent(meta.progressMessageId);
@@ -143,7 +168,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     if (spoken && runId) {
       setTurnCard(app, runId, null);
       const anchor = typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : spoken;
-      const holder = await answerOnCard(spoken, { messageId: anchor, inThread: typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic }, runId, markdown, note);
+      const holder = await answerOnCard(spoken, { messageId: anchor, inThread: inThread }, runId, markdown, note);
       markLarkSent(app, holder, { purpose: "answer", runId, chatId, bot: ref });
       await sent(holder);
       return;
@@ -152,10 +177,12 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     // so it quotes only this work's own latest message there, or nothing — never whatever the chat
     // said last (a meeting's conclusion, another task's request).
     const quote = typeof meta.larkReplyTo === "string" ? meta.larkReplyTo : topic ? thread.settings.lastMessageId : replyAnchor(app, runId, thread.id) ?? undefined;
+    if (meta.recoverReply && topic && !quote) throw new HttpError(403, "恢复回复找不到原话题的入口");
     if (typeof meta.autoFollowId === "string") {
       const { recordInteraction } = await import("../messages/lark-send.ts");
       const card = buildCard({ blocks: [{ markdown }, { buttons: [{ text: "不用跟进", value: "detach" }] }] });
       const to = quote ? { replyTo: quote, inThread: !!topic, chatId } : { chatId };
+      assertRecovery();
       const result = await sendLark({ ...to, conversationId: thread.id, purpose: "progress", uuid: `follow-${omemId}` }, { card });
       recordInteraction(app, { messageId: result.messageId, chatId, conversationId: thread.id, runId: null,
         purpose: "supervisor", allowed: [], payload: { longTaskId: meta.autoFollowId } });
@@ -193,10 +220,11 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       const { buildCard } = await import("../messages/lark-send.ts");
       const card = buildCard({ wide: true, blocks: [{ markdown }, { fold: { title: String(meta.detailsTitle ?? "完整记录"), markdown: await resolveCitations(app, details, cite) } }, ...(note ? [{ note }] : [])] });
       const to = quote ? { replyTo: quote, inThread: !!topic, chatId } : { chatId };
-      await sent((await sendLark({ ...to, purpose: "answer", runId: cite.runId, conversationId: thread.id }, { card })).messageId);
+      assertRecovery();
+      await sent((await sendLark({ ...to, purpose: "answer", runId: cite.runId, conversationId: thread.id, ...(meta.recoverReply ? { onReplyGone: "fail" as const } : {}) }, { card })).messageId);
       return;
     }
-    await sent((await reply(chatId, markdown, quote, typeof meta.larkInThread === "boolean" ? meta.larkInThread : !!topic, note, { runId: cite.runId, conversationId: thread.id, ...(meta.recoverReply ? { uuid: `reply-${runId ?? omemId}` } : {}) })).messageId);
+    await sent((await reply(chatId, markdown, quote, inThread, note, { runId: cite.runId, conversationId: thread.id, ...(meta.recoverReply ? { uuid: `reply-${runId ?? omemId}`, onReplyGone: "fail" as const } : {}) })).messageId);
   }
 
   return { nameOf, reply, lookups };
