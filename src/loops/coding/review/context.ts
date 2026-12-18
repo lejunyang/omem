@@ -1,6 +1,6 @@
 import { codeChainFor } from "../tasks/code-chain.ts";
 import { groupItems, policyScope, policyReason } from "../../../kernel/agent/prompt/ai-policy.ts";
-import { lessonsText } from "../code-lessons.ts";
+import { repoLessonsForTask } from "../injection.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles } from "../../../core/config.ts";
 import { one } from "../../../core/db.ts";
@@ -143,7 +143,7 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
     `## 检查结果\n\n${checkText}`,
     checked ? preCheckText(checked, "review") : "",
     designText,
-    lessonsText(app, worktrees.map(w => w.space)),
+    repoLessonsForTask(app, run, { repos: worktrees.map(w => w.space) }),
     tests.length ? `## 测试结果\n\n编码 Agent 用 report_tests 交的（每个测试取最近一次；是它自己报的，和检查结果、diff 对照着看）：\n\n${rt.testsText(app, tests, { artifactPath: (id) => shotPath.get(id) ?? null })}` : "",
     shots.length ? `## 截图、录屏和报告\n\n编码 Agent 和检查命令交的（T 编号是对应的修改项），文件在这台机器上，需要时打开看：\n\n${art.artifactsText(app, shots)}` : "",
     ignored ? `## 提交了被忽略的文件\n\n仓库的 .gitignore 忽略这些文件（生成代码、依赖、构建产物），改动却把它们加进了提交：\n\n${ignored}\n\n重新安装或生成时它们会被覆盖；除非任务要求入库，这是要改的问题。` : "",

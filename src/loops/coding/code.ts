@@ -2,7 +2,8 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { requireCodeUser } from "./review-decisions.ts";
 import { receiveMemberGit } from "../../kernel/agent/git/member-git.ts";
 import { activeBranchSync, hasBranchSyncRequests, openBranchSyncRound, queueBranchSync, roundSyncReport, runQueuedBranchSync, takeBranchSyncSteering, type BranchSync } from "./branch/code-round-sync.ts";
-import { checkLessons, lessonsText } from "./code-lessons.ts";
+import { checkLessons } from "./code-lessons.ts";
+import { repoLessonsForTask } from "./injection.ts";
 import { executionArgs } from "../../kernel/agent/execution.ts";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -447,7 +448,7 @@ ${input.task}
         execution: input.execution,
         spaceId: run.spaceId!,
         spaces,
-        task: [conflictTask(wt, files, label, String(getRun(app, rootRunId).input.task ?? input.task)), ...conflictContext(), lessonsText(app, [wt.space])].filter(Boolean).join("\n\n"),
+        task: [conflictTask(wt, files, label, String(getRun(app, rootRunId).input.task ?? input.task)), ...conflictContext(), repoLessonsForTask(app, run, { repos: [wt.space] })].filter(Boolean).join("\n\n"),
         runId: run.id,
         cwd: workDirOf(wt),
         worktrees: [wt],
@@ -532,7 +533,7 @@ ${input.task}
       ctx.output({ coderProgress: truncate(replyOf(result), 3500), ...(result.sessionId ? { coderAttempt: { ai: result.ai, sessionId: result.sessionId } } : {}) });
       return result;
     };
-    const withLessons = (text: string) => [text, lessonsText(app, repos.map(r => r.id))].filter(Boolean).join("\n\n");
+    const withLessons = (text: string) => [text, repoLessonsForTask(app, run, { repos: repos.map(r => r.id) })].filter(Boolean).join("\n\n");
     const withAnswers = (text: string) => [text, codeQuestionAnswers(app, rootRunId, run.id)].filter(Boolean).join("\n\n");
     // A new session on a later round has not seen the original task: give it along with this round's.
     const first = continueFrom && !retried ? String(getRun(app, rootRunId).input.task ?? "") : "";
@@ -560,7 +561,7 @@ ${input.task}
       spaces,
       where: (dir, wt) => {
         const command = commandFor(repos.find((r) => r.id === wt.space)!);
-        return `## 工作区\n\n${wt.space}：${dir}（独立的 worktree）${command ? `\n检查命令：${command}` : ""}\n\n${lessonsText(app, [wt.space])}`;
+        return `## 工作区\n\n${wt.space}：${dir}（独立的 worktree）${command ? `\n检查命令：${command}` : ""}\n\n${repoLessonsForTask(app, run, { repos: [wt.space] })}`;
       },
     });
     // …and its tasks are verified while it codes on, what is not fixed coming back to it (code-overlap.ts).

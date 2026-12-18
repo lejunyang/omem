@@ -6,7 +6,6 @@
     "declaration | <tool-mapping> | read | <unmapped> | src/adapters/channels/lark/tools/sending.ts | lark_send_file | 知识工具 lark_send_file 未映射到种类": 1,
     "declaration | <tool-mapping> | read | <unmapped> | src/app/tools/coding/tasks.ts | finish_task | 知识工具 finish_task 未映射到种类": 1,
     "declaration | <tool-mapping> | read | <unmapped> | src/app/tools/coding/tasks.ts | report_task | 知识工具 report_task 未映射到种类": 1,
-    "declaration | <tool-mapping> | read | <unmapped> | src/loops/coding/tools/workspace.ts | code_workspace | 知识工具 code_workspace 未映射到种类": 1,
     "declaration | <tool-mapping> | write | <unmapped> | src/app/tools/coding/review.ts | submit_review | 知识工具 submit_review 未映射到种类": 1,
     "declaration | <tool-mapping> | write | <unmapped> | src/app/tools/intake.ts | stay_quiet | 知识工具 stay_quiet 未映射到种类": 1,
     "declaration | brief | write | flows | src/loops/supervise/roles/brief.md | notify | 工具 notify 映射 flows": 1,

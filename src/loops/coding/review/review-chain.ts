@@ -1,5 +1,5 @@
 import { requireCodeUser } from "../review-decisions.ts";
-import { previousLessonMaterial } from "../code-lessons.ts";
+import { repoLessonsForTask } from "../injection.ts";
 import type { App } from "../../../core/app.ts";
 import { citeFinding } from "../../../context/sources/links/cite-anchors.ts";
 import type { RoleName } from "../../../core/config.ts";
@@ -336,7 +336,7 @@ export function leadTask(app: App, run: Run, plan: ReviewPlan, reviewTask: strin
     independenceWarnings(app, run.id, round),
     `## 这一轮的问题\n\n${now.map(fmt).join("\n") || "（没有问题）"}`,
     "采纳的问题能提炼成这个仓库可复用的约定时，用 propose_repo_lesson 提议并带上 findings；是否同类由你判断，能机械表达才给 pattern 和 paths。",
-    ...worktreesOf(app, String(run.input.continueFrom ?? run.id)).map(w => previousLessonMaterial(app, w.space, String(run.input.continueFrom ?? run.id), now)),
+    repoLessonsForTask(app, run, { repos: () => worktreesOf(app, String(run.input.continueFrom ?? run.id)).map(w => w.space), root: String(run.input.continueFrom ?? run.id), findings: now }),
     earlier.length ? `## 之前的轮次\n\n${earlier.join("\n\n")}\n\n同一个问题修过还在报时，判断是没修好还是评审要求不合理；连续僵持说明该交给本人（escalate）。` : "",
     tasks !== undefined ? `## 已有的修改项\n\n${tasks || "（没有）"}\n\n${TASK_RULING}` : `## 评审项（下一轮可选择只复审其中受影响的）\n\n${plan.checks.map((n) => `- ${n}（${infos.get(n)?.label ?? n}）：${SEVERITY_LABEL[infos.get(n)?.blocks ?? "major"]}及以上阻塞`).join("\n")}`,
     tasks !== undefined ? thirdFixText(app, workRootOf(app, run.id)) : "",

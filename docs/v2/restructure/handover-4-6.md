@@ -40,7 +40,7 @@
 | 第一批 | N13 流程模块（已合入；周期调度拆分留 R3） | `feat/n13-flows-module` | 子代理 | 已验 |
 | 第一批 | N14a 编码模块：清单、入口与通用重试检查（已合入） | `feat/n14a-coding-module` | 子代理 | 已验 |
 | 第一批 | N18a 关注模块：清单、入口与晚到妙记检查（已合入） | `feat/module-intake` | 子代理 | 已验 |
-| 第一批 | N14c `repo.lessons` 的 task 注入 | `feat/repo-lessons-injection` | 编码 Agent | 250–350 |
+| 第一批 | N14c `repo.lessons` 的 task 注入（已合入） | `feat/repo-lessons-injection` | 子代理 | 已验 |
 | 第一批 | N15 规则模块（已合入；旧登记留 R3） | `feat/module-rules` | 子代理 | 已验 |
 | 第一批 | N16 持续跟进模块（已合入；停用期间积压的处理留 R3） | `feat/module-situations` | 子代理 | 已验 |
 | 第一批 | N17 有人找你模块（已合入；共享登记留 R3） | `feat/n17-mentions-module` | 子代理 | 已验 |
