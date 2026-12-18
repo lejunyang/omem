@@ -1,4 +1,5 @@
 import type { App } from "../../core/app.ts";
+import { extend, extensions } from "../../kernel/modules/extension-points.ts";
 import type { Notification } from "../../kernel/asks/notify.ts";
 import type { Decided, DraftPayload, DropEffect, OpenDraft } from "./mention-reply.ts";
 
@@ -148,22 +149,24 @@ export type MentionChannel = {
   };
 };
 
-const channels = new Map<string, MentionChannel>();
+declare module "../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints { mentionChannels: MentionChannel }
+}
 
-/** A channel registers itself when its module loads. */
+/** Declared by a channel module (same id as its channel); its adapter is reachable only when that module is on. */
 export function registerMentionChannel(c: MentionChannel) {
-  channels.set(c.id, c);
+  extend(c.id, "mentionChannels", c);
 }
 
 export function mentionChannel(id: string | undefined): MentionChannel {
   // Runs and handlings from before the channels were split carry no channel: they are Feishu's.
-  const c = channels.get(id ?? "lark");
-  if (!c) throw new Error(`“有人找你”没有渠道 ${id}`);
+  const c = mentionChannels().find(c => c.id === (id ?? "lark"));
+  if (!c) throw new Error(`“有人找你”没有渠道 ${id ?? "lark"}`);
   return c;
 }
 
 export function mentionChannels() {
-  return [...channels.values()];
+  return extensions("mentionChannels");
 }
 
 /** The channel's key in handled_messages. */
