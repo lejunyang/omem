@@ -1,4 +1,4 @@
-import { consumeWorkSupplements, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
+import { consumeWorkSupplements, supersededWorkReports, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
 import { autoFollowFor } from "../../loops/supervise/auto-follow.ts";
 import { wakeSupervisor } from "../../loops/supervise/supervisor.ts";
 import { workAgentSpec, workCommand, type BoardDevice, type Destination } from "./work-device.ts";
@@ -172,6 +172,7 @@ export function reviewBoard(app: App, workId: string, decisions: Decision[], by:
     for (const d of decisions) {
       const t = one<TaskRow>(app.db, "select * from agent_work_tasks where work_id=? and id=?", workId, d.task);
       if (!t || !["done","failed","cancelled"].includes(t.status)) throw new HttpError(400, "只能验收本板已结束的块");
+      if (d.decision === "accept" && supersededWorkReports(app, [t.run_id])) throw new HttpError(409, "这份报告早于发起人的补充，等相关块复核后再验收");
       const at = now();
       const verdict: Verdict = { by, at, decision: d.decision, note: d.note ?? "" };
       const status = { redo: "rejected", block: "blocked", accept: "accepted" }[d.decision];

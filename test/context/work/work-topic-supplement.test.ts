@@ -7,7 +7,7 @@ import { receive, registerThreadSender } from "../../../src/kernel/agent/session
 import { createRun, getRun, setRunOutput, type RunContext } from "../../../src/kernel/agent/run/runs.ts";
 import { userBy } from "../../../src/kernel/runs/run-trigger.ts";
 import { createAgentWork, workContext, type AssistantScope } from "../../../src/context/work/agent-work.ts";
-import { dispatchBoard, settleBoardRun } from "../../../src/context/work/work-board.ts";
+import { dispatchBoard, reviewBoard, settleBoardRun } from "../../../src/context/work/work-board.ts";
 import { coordinateWorkSupplement, supersededWorkReports, waitingWorkSupplements } from "../../../src/context/work/work-supplement.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -60,6 +60,10 @@ it("无引用的同话题补充只进入原工作一次；不向三个活跃块�
     app.db.close();
     app = App.open(home);
     run(app.db, "update runs set status='done', output=? where id=?", JSON.stringify({ answer: "旧报告" }), attempts[1]);
+    // Simulate an old assessor arriving before the settlement hook registers the replacement.
+    run(app.db, "update agent_work_tasks set status='done' where id=?", blocks[1]);
+    expect(() => reviewBoard(app, work.askRunId, [{ task: blocks[1], decision: "accept" }], coord.run.id)).toThrow(/早于发起人的补充/);
+    run(app.db, "update agent_work_tasks set status='running' where id=?", blocks[1]);
     settleBoardRun(app, getRun(app, attempts[1]));
     const updated = one<{ run_id: string; attempts: string }>(app.db, "select run_id,attempts from agent_work_tasks where id=?", blocks[1])!;
     expect(updated.run_id).not.toBe(attempts[1]);
