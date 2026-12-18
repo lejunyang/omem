@@ -1,3 +1,4 @@
+import { usesMemberModels } from "./backends/member-spend.ts";
 import { groupPick, policyScope, policyReason, type PolicyScope } from "./prompt/ai-policy.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -24,7 +25,8 @@ export type Execution = z.infer<typeof executionSchema>;
 function executionContext(app: App, backend: AgentProfile, e: Execution, userId: string, ownAccountOnly = false) {
   const candidate = { ...backend, model: e.model ?? backend.model };
   const plan = isAiMember(app, userId) ? memberAccountPlan(app, userId, candidate, ownAccountOnly) : null;
-  const probe = plan ? plan.kind === "ready" ? probeFor(app, plan.profile, userId) : null : userProbe(app, userId, e.profile);
+  // Never canonicalize a plan-qualified billing ID against a native/stale probe. The session validates the exact ID.
+  const probe = usesMemberModels(backend) ? null : plan ? plan.kind === "ready" ? probeFor(app, plan.profile, userId) : null : userProbe(app, userId, e.profile);
   const listed = e.model && probe?.models.length ? resolveModelOption(e.model, probe.models) : { matched: true, value: e.model };
   // A model the backend has renamed since is listed under its new ID.
   const renamed = !listed.matched && e.model && probe ? renamedModel(app, probe, e.model, probe.models) : null;

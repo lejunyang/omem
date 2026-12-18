@@ -1,3 +1,4 @@
+import { memberSpend } from "../backends/member-spend.ts";
 import { policyScope, roleGroupProfiles, scopedProfiles, type PolicyScope } from "../prompt/ai-policy.ts";
 import { modelDisplayName } from "../ai/ai-keys.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -222,6 +223,7 @@ export function actorScope(app: App, actor: Actor, kind?: string, declared?: Run
 }
 
 export function failoverProfiles(app: App, actor: Actor, first: AgentProfile, own: AgentProfile | undefined, userId: string, scope: PolicyScope | null = actorScope(app, actor) ?? null): AgentProfile[] {
+  if (memberSpend(first)) return [first];
   const role = "spec" in actor ? "assistant" : (actor as { role: RoleName }).role;
   const list = [first, ...(own ? [own] : []), ...("spec" in actor ? [] : roleGroupProfiles(app, role, userId)), ...roleAlternatives(app, role, first, userId), ...fallbackProfiles(app, actor, first.id, undefined, userId, null).slice(1), ...candidateProfiles(app, undefined, userId).map(({ when: _, ...p }) => p as AgentProfile)];
   return scopedProfiles(app, scope ?? undefined, distinctProfiles(list).filter((p, i) => i === 0 || userId !== OWNER || !excluded(app, p)), false, userId);

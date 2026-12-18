@@ -1,3 +1,4 @@
+import { memberSpend } from "../backends/member-spend.ts";
 import type { App } from "../../../core/app.ts";
 import { MEMBER_ACCOUNT_USES, allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { ACCOUNT_USE_LABEL } from "../../identity/member-assist.ts";
@@ -192,6 +193,14 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   const { userId, runId } = o;
   if (!isAiMember(app, userId)) return raw;
   o.signal?.throwIfAborted();
+  if (memberSpend(raw)) {
+    // No login prompt for an alternate account and no pre-emptive switch when this member's quota is low.
+    if ((o.uses?.length && !o.uses.includes("own")) || (o.accountUse && o.accountUse!=="own"))
+      throw new Error("成员模型来源只允许本人账号，不会借用其他账号");
+    const plan=memberAccountPlan(app,userId,raw,true,false,"own");
+    if(plan.kind!=="ready") throw new Error(plan.reason);
+    return plan.profile;
+  }
   if (o.uses?.length) return routineMemberAccount(app, raw, o, o.uses);
   if (o.quiet) return quietMemberAccount(app, raw, o);
   const waiting = aiLoginWait(app, runId);

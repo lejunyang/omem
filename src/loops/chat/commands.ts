@@ -1,3 +1,4 @@
+import { usesMemberModels } from "../../kernel/agent/backends/member-spend.ts";
 import { PAIR_LABELS, PAIR_COMMAND_ALIASES, pairUsage } from "./pair/pair-labels.ts";
 import { doubleRequestAllowed } from "./pair/pair-double-request.ts";
 import { aiLine, backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
@@ -109,7 +110,7 @@ const commands: Record<string, Command> = {
         const personal = memberAi(app, userId);
         const local = memberThreadAi(app, thread, userId);
         const profile = resolveRunProfile(app, { userId, actor: threadActor(app, thread).actor, profileId: local.profile ?? thread.settings.profile });
-        const probe = cachedProbeSync(app, profile.id, userId);
+        const probe = usesMemberModels(profile) ? null : cachedProbeSync(app, profile.id, userId);
         if (!text) return [
           `当前后端：${backendLabel(profile.id)} · ${modelLabel(local.model ?? thread.settings.model ?? profile.model, profile.id) || "默认模型"}`,
           probe?.models.length ? `可选模型：${probe.models.map((m) => idAndName(m, profile.id)).join("、")}` : "",
@@ -126,7 +127,7 @@ const commands: Record<string, Command> = {
         const save = text.startsWith("save ");
         const { model, effort } = parseModelArgs(save ? text.slice(5) : text);
         if (!model && !effort) return refuse("用法：/model 模型名 effort=low|medium|high");
-        const target = save && personal.profile ? cachedProbeSync(app, personal.profile, userId) : probe;
+        const target = save && personal.profile ? (usesMemberModels({id:personal.profile}) ? null : cachedProbeSync(app, personal.profile, userId)) : probe;
         const named = model && target?.models.length ? resolveModelOption(model, target.models).value : model;
         if (save) setMemberAi(app, userId, { model: named ?? personal.model ?? "", effort: effort ?? "" });
         else setMemberThreadAi(app, thread.id, userId, { model: named, effort });
@@ -134,7 +135,7 @@ const commands: Record<string, Command> = {
       }
       const profileId = thread.settings.profile ?? app.config.agents.roles.assistant ?? app.config.agents.default ?? profiles[0]?.id;
       const profile = profiles.find((p) => p.id === profileId);
-      const probe = cachedProbeSync(app, profileId, thread.userId);
+      const probe = usesMemberModels(profile) ? null : cachedProbeSync(app, profileId, thread.userId);
       if (!text) {
         // In Feishu the bare command opens the interactive model card; elsewhere, and among other commands, text.
         if (inb.channel === "lark" && !chained) {
