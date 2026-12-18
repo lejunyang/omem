@@ -9,6 +9,7 @@ import { configPath, configPresetScheduleIntent, editConfigDocument, loadConfig,
 import { one } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { contextActive } from "../../../src/kernel/modules/context-state.ts";
+import { clearContextRegistryForTests } from "../../../src/kernel/modules/context-registry.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { testApp, testHome } from "../../helpers.ts";
 
@@ -83,14 +84,36 @@ it("HTTP 依照系统设置权限，返回当前及重启后的种类；未知�
   };
   const headers = { authorization: "Bearer test-api-owner-token" };
   await start();
-  const actor = (id: string) => {
-    createUser(app!, { id, name: id, role: "observer" });
+  const actor = (id: string, role = "observer") => {
+    createUser(app!, { id, name: id, role });
     return { authorization: `Bearer ${createApiToken(app!, id, "test")}` };
   };
   const member = actor("observer-member");
+  const regular = actor("regular-member", "member");
   const viewOnly = actor("observer-view");
   const put = (data: Record<string, unknown>, as = headers) => server!.inject({ method: "PUT", url: "/api/context", headers: as, payload: data });
   const get = (as = headers) => server!.inject({ method: "GET", url: "/api/context", headers: as });
+  const active = (as = headers) => server!.inject({ method: "GET", url: "/api/modules/context", headers: as });
+  for (const method of ["GET", "HEAD"] as const)
+    expect((await server!.inject({ method, url: "/api/modules/context" })).statusCode).toBe(401);
+  const memberActive = await active(member), ownerActive = await active();
+  expect(memberActive.statusCode, memberActive.body).toBe(200);
+  expect(memberActive.json()).toEqual(ownerActive.json());
+  const regularActive = await active(regular);
+  expect(regularActive.statusCode, regularActive.body).toBe(200);
+  expect(regularActive.json()).toEqual(ownerActive.json());
+  expect(memberActive.headers["cache-control"]).toBe("no-store");
+  expect(Object.keys(memberActive.json())).toEqual(["activeContextIds"]);
+  expect(memberActive.json().activeContextIds).toEqual(expect.arrayContaining(["items", "lines", "requirements"]));
+  expect(memberActive.json().activeContextIds).not.toContain("old-kind");
+  expect((await server!.inject({ method: "HEAD", url: "/api/modules/context", headers: member })).statusCode).toBe(200);
+  const legacyModules = (await server!.inject({ url: "/api/modules", headers: member })).json();
+  expect(Array.isArray(legacyModules)).toBe(true);
+  expect(Object.hasOwn(legacyModules, "activeContextIds")).toBe(false);
+  // The empty projection is still an available endpoint; it is not an absent field or legacy response.
+  const restoreRegistry = clearContextRegistryForTests();
+  try { expect((await active(member)).json()).toEqual({ activeContextIds: [] }); }
+  finally { restoreRegistry(); }
   expect((await server!.inject("/api/context")).statusCode).toBe(401);
   expect((await get(member)).statusCode).toBe(403);
   expect((await put({ id: "items", enabled: false }, member)).statusCode).toBe(403);
@@ -112,6 +135,7 @@ it("HTTP 依照系统设置权限，返回当前及重启后的种类；未知�
   expect(kind(response.json(), "lines")).toMatchObject({ configuredEnabled: true, effectiveEnabled: true, nextEnabled: false, nextReason: "requires items" });
   expect(kind(response.json(), "requirements")).toMatchObject({ configuredEnabled: true, effectiveEnabled: true, nextEnabled: true });
   expect(contextActive("items")).toBe(true);
+  expect((await active(member)).json()).toEqual(memberActive.json());
   const audit = () => one<{ count: number }>(app!.db, "select count(*) count from audit_events where action=? and target=?", "context.update", "items")?.count;
   expect(audit()).toBe(1);
   expect((await put({ id: "items", enabled: false })).json().changed).toBe(false);
@@ -121,6 +145,16 @@ it("HTTP 依照系统设置权限，返回当前及重启后的种类；未知�
   expect(actual.restartRequired).toBe(false);
   expect(kind(actual, "lines")).toMatchObject({ effectiveEnabled: false, effectiveReason: "requires items", nextEnabled: false });
   expect(contextActive("items")).toBe(false);
+  const after = (await active(member)).json();
+  expect(after).toEqual((await active()).json());
+  expect(after.activeContextIds).toContain("requirements");
+  expect(after.activeContextIds).not.toContain("items");
+  expect(after.activeContextIds).not.toContain("lines");
+  expect((await get(member)).statusCode).toBe(403);
+  expect((await get(regular)).statusCode).toBe(403);
+  expect((await active(regular)).json()).toEqual(after);
+  expect((await put({ id: "items", enabled: true }, member)).statusCode).toBe(403);
+  expect((await server!.inject({ url: "/api/settings?section=system", headers: member })).statusCode).toBe(403);
   const restored = await put({ id: "items", enabled: true });
   expect(restored.json()).toMatchObject({ changed: true, restartRequired: true });
   expect(kind(restored.json(), "lines")).toMatchObject({ effectiveEnabled: false, nextEnabled: true });

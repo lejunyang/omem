@@ -1,4 +1,6 @@
 import { closedModuleRoute, enabledModules } from "../../kernel/modules/host.ts";
+import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { modulePublicRoutes, routeKey } from "../../kernel/identity/routes.ts";
 import { stopNetworkPolicies } from "../../kernel/agent/egress/network-policy.ts";
 import { existsSync } from "node:fs";
@@ -221,6 +223,11 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerAuthRoutes(server, app, who, authOf);
   registerProposalRoutes(server, app);
   server.get("/api/modules", async () => enabledModules().map(({ id, label, description }) => ({ id, label, description })));
+  // Navigation needs only the current feature set, not the owner's saved config or disable reasons.
+  server.get("/api/modules/context", async (_req, reply) => {
+    reply.header("cache-control", "no-store");
+    return { activeContextIds: contextDeclarations().map(({ declaration }) => declaration.id).filter(contextActive) };
+  });
   server.post("/api/auth/whoami", async (req, reply) => {
     reply.header("cache-control", "no-store");
     const body = z.object({ probe: z.string().uuid().optional() }).parse(req.body ?? {});
