@@ -1,7 +1,8 @@
+import { consumerActive } from "../../kernel/modules/context-state.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import type { App } from "../../core/app.ts";
 import { followAgentWork } from "../../loops/coding/code-auto-follow.ts";
-import { autoFollowFor } from "../../loops/supervise/auto-follow.ts";
+import { recordedAutoFollow } from "../../loops/supervise/auto-follow.ts";
 import { getLongTask } from "../../loops/supervise/long-tasks.ts";
 import { wakeSupervisor } from "../../loops/supervise/supervisor.ts";
 import { longTaskForRun, workBudgetStop } from "../../loops/supervise/supervisor-code.ts";
@@ -182,7 +183,7 @@ export function queueAgentRound(app: App, work: AgentWork, a: AgentRoundInput, l
   return withinTx(app.db, () => {
     work = refreshWork(app, work.askRunId) ?? work;
     if (work.runs >= MAX_AGENT_WORK_RUNS) throw new Error(`多 Agent 循环已达上限 ${MAX_AGENT_WORK_RUNS} 轮`);
-    const task = longTaskId ? getLongTask(app, longTaskId) : autoFollowFor(app, "agentWork", work.askRunId);
+    const task = longTaskId ? getLongTask(app, longTaskId) : recordedAutoFollow(app, "agentWork", work.askRunId);
     if (task) {
       const stop = workBudgetStop(app, task);
       if (stop) throw new AgentWorkBudgetError(task.id, stop);
@@ -302,7 +303,7 @@ export function onWorkRunSettled(app: App, run: Run): { work: AgentWork; coordin
   markRound(app, work, run.id, status);
   // Rounds of an older version's digest step are bookkeeping only; cancelled rounds wait for the owner.
   if ((run.input as { role?: string }).role || run.status === "cancelled") return { work };
-  const task = longTaskForRun(app, run.id);
+  const task = consumerActive("supervise.long-tasks") ? longTaskForRun(app, run.id) : null;
   if (task) {
     const note = `工作运行 ${run.id} ${status === "done" ? "已完成" : "失败"}：${truncate(String(run.output.answer ?? run.error ?? ""), 2000)}`;
     addWorkMessage(app, work, { role: "assistant", text: note, runId: run.id, meta: { record: true } });

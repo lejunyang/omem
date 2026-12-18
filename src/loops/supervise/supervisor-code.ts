@@ -1,3 +1,4 @@
+import { longTasksActive, requireLongTasks } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { one, withinTx } from "../../core/db.ts";
@@ -8,7 +9,7 @@ import { getLongTask, longTaskInThread, type LongTask } from "./long-tasks.ts";
 import { OPTION_LABEL_MAX, fieldsText } from "../../kernel/asks/ui-blocks.ts";
 import { createRun, runUser } from "../../kernel/agent/run/runs.ts";
 import { followCodePlan } from "../coding/code-auto-follow.ts";
-import { autoFollowFor } from "./auto-follow.ts";
+import { recordedAutoFollow } from "./auto-follow.ts";
 import { supervisorHours, supervisorRounds, wakeSupervisor } from "./supervisor.ts";
 
 /** Helpers and review runs inherit the work of their parent. A continuation belongs to its original delegation. */
@@ -22,11 +23,11 @@ export function longTaskForRun(app: App, runId: string | null): LongTask | null 
     if (!row) break;
     const input = JSON.parse(row.input);
     if (input.longTaskId) return owned(getLongTask(app, input.longTaskId));
-    const adopted = row.kind === "code" ? autoFollowFor(app, "code", input.continueFrom ?? runId)
-      : input.agentWorkId ? autoFollowFor(app, "agentWork", input.agentWorkId) : null;
+    const adopted = row.kind === "code" ? recordedAutoFollow(app, "code", input.continueFrom ?? runId)
+      : input.agentWorkId ? recordedAutoFollow(app, "agentWork", input.agentWorkId) : null;
     if (adopted) return owned(adopted);
     // A study's fix delegations carry the study's item: they belong to the study's follow-up, not one each.
-    const study = row.kind === "code" && typeof input.itemId === "string" ? autoFollowFor(app, "study", input.itemId) : null;
+    const study = row.kind === "code" && typeof input.itemId === "string" ? recordedAutoFollow(app, "study", input.itemId) : null;
     if (study) return owned(study);
     const thread = input.threadId ?? input.conversationId;
     const task = thread && longTaskInThread(app, thread);
@@ -79,6 +80,7 @@ export function createCodeRound(app: App, request: CodeRoundRequest) {
 }
 
 export function signalCodeWork(app: App, runId: string, note: string, drift = false) {
+  if (!longTasksActive()) return null;
   const task = longTaskForRun(app, runId);
   if (task) wakeSupervisor(app, task.id, `交办 ${runId} · ${note}`, { immediate: drift, drift });
   return task?.id ?? null;
@@ -86,6 +88,7 @@ export function signalCodeWork(app: App, runId: string, note: string, drift = fa
 
 /** A verbatim brief/supplement entry, or a run of this task that contains the cited observation. */
 export function checkSupervisorBasis(app: App, caller: string | null, target: string, basis?: string) {
+  requireLongTasks();
   const task = longTaskForRun(app, caller);
   if (!task || task.id !== longTaskForRun(app, target)?.id) throw new HttpError(403, "只能调整自己长任务的交办");
   if (task.status !== "active") throw new HttpError(409, "只有推进中的长任务可以调整交办");
@@ -100,7 +103,7 @@ export function checkSupervisorBasis(app: App, caller: string | null, target: st
 }
 
 export function createWorkerAsk(app: App, input: Parameters<typeof createAsk>[1]) {
-  const supervisor = longTaskForRun(app, input.runId);
+  const supervisor = longTasksActive() ? longTaskForRun(app, input.runId) : null;
   if (!supervisor) return routeCodeQuestion(app, input) ?? createAsk(app, input);
   if ((input.kind && input.kind !== "question") || (input.context?.handler && input.context.handler !== "review-escalation"))
     throw new HttpError(400, "只有工作者的问题和评审分歧可以交给助手跟进");
@@ -126,6 +129,7 @@ const settleWord = (answer: string) => SETTLE_WORDS[answer.trim().replace(/[。.
  * with `basis` as the reason (it used to become “redo, with the instruction ‘later’”).
  */
 export async function answerWorkerQuestion(app: App, taskId: string, questionId: string, answer: string, ownerId?: string, basis?: string) {
+  requireLongTasks();
   const taskQuestion = /^task:(\d+):(.+)$/.exec(questionId);
   if (taskQuestion) {
     const { answerTask, settleTask } = await import("../coding/code-loop.ts");

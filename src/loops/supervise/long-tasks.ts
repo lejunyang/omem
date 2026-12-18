@@ -1,3 +1,4 @@
+import { requireLongTasks } from "./state.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { allProfiles, supervisorAiSchema } from "../../core/config.ts";
@@ -126,6 +127,7 @@ function supervisorAi(app: App, userId: string, ai?: SupervisorAi): SupervisorAi
 }
 
 export function startLongTask(app: App, input: z.input<typeof startLongTaskSchema> & { userId: string }, source?: { kind: FollowKind; id: string; generation?: number }): LongTask {
+  requireLongTasks();
   const { userId, ...args } = input;
   const { spaceId, threadId, goal, ...settings } = parse(startLongTaskSchema, args);
   requireTaskWrite(app, { userId, spaceId });
@@ -191,6 +193,7 @@ function saveLongTaskChange(app: App, id: string, command: LongTaskCommand): Lon
   return withinTx(app.db, () => {
     const task = getLongTask(app, id);
     requireTaskWrite(app, task);
+    if (c.action !== "end" && c.action !== "pause" && c.action !== "detach") requireLongTasks();
     if (c.action === "detach" && task.sourceKind && task.status === "ended") return task;
     requireOpen(task);
     const at = now();
@@ -255,6 +258,7 @@ function saveLongTaskChange(app: App, id: string, command: LongTaskCommand): Lon
 
 /** Apply only the fields accepted on the owner's confirmation card. Drafts stay inert until there is a completion criterion. */
 export function confirmLongTaskBrief(app: App, id: string, changes: Partial<Brief>, budget?: Budget): LongTask {
+  requireLongTasks();
   const patch = parse(briefSchema.partial(), changes);
   return withinTx(app.db, () => {
     const task = getLongTask(app, id);

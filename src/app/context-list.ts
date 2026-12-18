@@ -30,6 +30,7 @@ import { consumers as intakeConsumers } from "../loops/intake/consumers.ts";
 import { flowsModule } from "../loops/flows/module.ts";
 import { consumers as flowsConsumers } from "../loops/flows/context/consumers.ts";
 import { consumers as rulesConsumers } from "../loops/rules/consumers.ts";
+import { superviseModule } from "../loops/supervise/module.ts";
 import { consumers as superviseConsumers } from "../loops/supervise/consumers.ts";
 import { consumers as improveConsumers } from "../loops/improve/consumers.ts";
 import { memoryModule } from "../context/memory/module.ts";
@@ -74,7 +75,7 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   { owner: "intake", consumers: intakeConsumers },
   { owner: "flows", consumers: flowsConsumers.filter(c => !flowsModule.consumers?.includes(c)) },
   { owner: "rules", consumers: rulesConsumers },
-  { owner: "supervise", consumers: superviseConsumers },
+  { owner: "supervise", consumers: superviseConsumers.filter(c => !superviseModule.consumers?.includes(c)) },
   // 评测和夜间复盘的消费者由 improve 模块的清单提供，这里只留 coach、回扫回答、AI 规则草稿和助手改动的撤回。
   { owner: "improve", consumers: improveConsumers.filter(c => !improveModule.consumers?.includes(c)) },
 ];

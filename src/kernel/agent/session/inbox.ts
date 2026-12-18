@@ -1,3 +1,4 @@
+import { consumerActive } from "../../modules/context-state.ts";
 import { moduleEnabled } from "../../modules/switch.ts";
 import { consumeDoubleRequest } from "../../../loops/chat/pair/pair-double-request.ts";
 import type { App } from "../../../core/app.ts";
@@ -204,7 +205,7 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
         return { thread, messageId, runId: null, merged: false, reply, started };
       }
     }
-    if (task && !["ended", "done"].includes(task.status)) {
+    if (task && consumerActive("supervise.long-tasks") && !["ended", "done"].includes(task.status)) {
       const messageId = addMessage(app, thread.id, "user", inb.text, null,
         { ...ownerOrigin, ...(inb.externalMessageId ? { externalId: inb.externalMessageId } : {}) });
       await changeLongTask(app, task.id, { action: "supplement", text: inb.text });

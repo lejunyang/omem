@@ -1,3 +1,4 @@
+import { longTasksActive } from "./state.ts";
 import type { App } from "../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../core/config.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
@@ -60,6 +61,7 @@ const stopped = (task: LongTask) => ["paused", "ended", "done"].includes(task.st
 
 /** `owner`: the owner did this to the task themselves, which also starts a follow-up again whose AI could not run. */
 export function wakeSupervisor(app: App, id: string, note: string, options: { immediate?: boolean; drift?: boolean; owner?: boolean } = {}) {
+  if (!longTasksActive()) return;
   return withinTx(app.db, () => {
     const task = getLongTask(app, id);
     if (task.status === "ended" || task.status === "done") return;
@@ -105,6 +107,7 @@ export function wakeSupervisor(app: App, id: string, note: string, options: { im
 
 /** `check`: look for new facts while the task runs. `push`: what waited for quiet hours to end. */
 export function scheduleSupervisorTimer(app: App, task: LongTask, purpose: "check" | "push", at: string) {
+  if (!longTasksActive()) return;
   const lane = `${laneOf(task.id)}:${purpose}`;
   if (queuedInLane(app, lane, "wake")) return;
   createRun(app, { kind: "wake", title: purpose === "check" ? "检查长任务的新进展" : "免打扰结束后的长任务提醒",
@@ -213,6 +216,7 @@ export function supervisorFacts(app: App, task: LongTask) {
 }
 
 export async function checkSupervisorTimer(app: App, id: string, purpose: string) {
+  if (!longTasksActive()) return { quiet: true };
   const task = getLongTask(app, id);
   if (purpose === "push") {
     (await import("./supervisor-report.ts")).flushSupervisorPush(app, task);
@@ -362,6 +366,7 @@ export function wakesToday(app: App, task: LongTask) {
  * one of the day's wakes: the limit is on rounds that followed the work, and a provider's queue gave the owner none.
  */
 export async function runSupervisor(ctx: RunContext) {
+  if (!longTasksActive()) return { quiet: true };
   try { return await followRound(ctx); }
   catch (error) {
     if (!(error instanceof ResumeRunAt)) refundWake(ctx);

@@ -1,3 +1,4 @@
+import { longTasksActive, requireLongTasks } from "./state.ts";
 import type { SupervisorReport as Report } from "./supervisor-schema.ts";
 import { returnChildReport } from "./wakes.ts";
 import type { App } from "../../core/app.ts";
@@ -184,6 +185,7 @@ function lastReport(app: App, id: string) {
  * that has gone out as a card its newer states wait in its place.
  */
 export function tellOwner(app: App, id: string) {
+  if (!longTasksActive()) return;
   try {
     const task = getLongTask(app, id);
     const state = supervisorState(app, id);
@@ -273,6 +275,7 @@ async function queueCardUpdate(app: App, task: LongTask, text: string, runId: st
 
 /** The task changed outside a report (the owner's controls, a plan card sent or answered): both cards follow. */
 export async function refreshSupervisorCard(app: App, id: string) {
+  if (!longTasksActive()) return;
   tellOwner(app, id);
   const { lastReport } = supervisorState(app, id);
   if (!lastReport) return;
@@ -315,6 +318,7 @@ function offerOwnerQuestions(app: App, task: LongTask, runId: string, asked: Rep
  * again finds nothing. Returns how many were closed.
  */
 export function sweepRepeatedQuestions(app: App): number {
+  if (!longTasksActive()) return 0;
   const open = all<{ id: string; task: string; questions: string }>(app.db, `select id, json_extract(context,'$.longTaskId') task, json_extract(context,'$.questions') questions
     from asks where status='pending' and json_extract(context,'$.handler')='supervisor-questions' order by created_at desc, id desc`);
   const kept = new Map<string, Report["askOwner"]>();
@@ -381,6 +385,7 @@ registerAskHandler("supervisor-questions", async (app, ask, context) => {
 }, supervisorAnswerer);
 
 export async function submitSupervisorReport(app: App, runId: string, report: Report) {
+  requireLongTasks();
   const round = getRun(app, runId);
   if (round.kind !== "supervise" || round.status !== "running") throw new HttpError(403, "只有正在推进这一轮的助手能交报告");
   const task = getLongTask(app, String(round.input.longTaskId));
@@ -458,6 +463,7 @@ type Proposal = Partial<LongTask["brief"]>;
 const briefLabels = { doneWhen: "怎么算完成", outOfScope: "不做的", scope: "范围（每行一个目录或文件）", constraints: "约束", mustAsk: "必须问本人的事" } as const;
 
 export function editAutoBrief(app: App, task: LongTask) {
+  requireLongTasks();
   if (!task.sourceKind || !task.confirmedAt || ["done", "ended"].includes(task.status))
     throw new HttpError(409, "当前没有可编辑的自动跟进任务书");
   proposeBrief(app, task, null, task.brief);
@@ -506,6 +512,7 @@ registerAskHandler("supervisor-brief", async (app, ask, context) => {
 
 /** Ask the owner, in the task's own conversation, which AI follows it from here (answered by supervisor-ai). */
 export function askFollowAi(app: App, task: LongTask) {
+  requireLongTasks();
   createAsk(app, { conversationId: task.threadId, runId: null, userId: task.userId, decision: { action: "identity.use", ownerId: task.userId }, question: "这件长任务接下来由哪个 AI 跟进？",
     context: { handler: "supervisor-ai", longTaskId: task.id }, allowText: false,
     ui: { submitLabel: "更换跟进的 AI", fields: [
