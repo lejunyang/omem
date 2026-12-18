@@ -15,7 +15,7 @@ import { operationRuleSchema } from "../../../../src/core/config.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 /**
  * request_command_approval (src/kernel/agent/commands/command-gate.ts): one host-made card in the business chat, approved by
@@ -33,7 +33,7 @@ beforeEach(async () => {
   vi.stubEnv("HOME", ownerHome);
   vi.stubEnv("USERPROFILE", ownerHome);
   app = testApp();
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   cwd = app.home;
   createUser(app, { id: "xiaowang", name: "小王" });
   linkIdentity(app, "xiaowang", "lark", "ou_wang");

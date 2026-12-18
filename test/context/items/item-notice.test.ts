@@ -15,7 +15,7 @@ import { itemNotificationCard } from "../../../src/adapters/channels/lark/cards/
 import { recordInteraction, setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { nextRunDone } from "../../../src/context/items/work/lines.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => { setLarkClient(null); for (const a of apps.splice(0)) a.db.close(); });
@@ -163,7 +163,7 @@ describe("卡片：结论、要你做、助手已经做了、具名引用、反�
 
   it("点选项：助手接着做，结果回来作为这张卡片的结果；反馈记成结果，办完了关掉事项；旧按钮照常", async () => {
     const { app, item, ref } = fixture();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     const n = notify(app, { userId: "owner", title: "周三上线要你点头", body: "小王在等", entity: "item", entityId: item.id, sourceRefs: [ref("om_a")], need: "decide", ask: "周三上线要你点头", did: "核对了计划", options: [{ label: "可以上", then: "回复小王周三可以上线" }, { label: "先不上" }] });
     recordInteraction(app, { messageId: "om_card", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: item.id, notificationId: n.id, userId: "owner" } });
     const press = (action: Record<string, unknown>) => handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_card" }, action } as never);
@@ -203,7 +203,7 @@ describe("卡片：结论、要你做、助手已经做了、具名引用、反�
 
   it("结论不对：记成负面结果并写到事项时间线", async () => {
     const { app, item } = fixture();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     const n = notify(app, { userId: "owner", title: "上线推迟到周五", body: "小王说推迟", entity: "item", entityId: item.id, need: "result", did: "查了群消息" });
     recordInteraction(app, { messageId: "om_c", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: item.id, notificationId: n.id, userId: "owner" } });
     const r = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_c" }, action: { name: "submit", form_value: { feedback: "wrong" } } } as never);

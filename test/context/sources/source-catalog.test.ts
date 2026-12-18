@@ -11,7 +11,7 @@ import { applyNodeLevels, levelCounts, levelOf, reviewNodeLevel, setAttention, s
 import { catalog, catalogChanged, chainOf, sourcesUnder, treeChildren } from "../../../src/context/sources/catalog.ts";
 import { appendToSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { writeWorkFile } from "../../../src/context/sources/work.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const ORIGIN = "https://tenant.larkoffice.com";
 const KB = "7000000000000000002";
@@ -65,7 +65,7 @@ describe("the catalog of a space", () => {
     createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
     clearWikiLocationCache(app);
     fakeLark(NODES, { dxlinked: "接口说明", dxdirect: "周会纪要" });
-    app.config.lark.capture.docWikiChildren = 0;
+    testLarkConfig(app).capture.docWikiChildren = 0;
     const plan = await importLarkDocument(app, "proj", `${ORIGIN}/wiki/wplan`, { depth: 0 });
     // A drive doc linked from the plan, and one given directly.
     const linked = upsertSource(app, { spaceId: "proj", kind: "doc", uri: `${ORIGIN}/docx/dxlinked`, title: "接口说明", text: "接口", meta: { via: "lark-cli", url: `${ORIGIN}/docx/dxlinked`, parentUrl: `${ORIGIN}/wiki/wplan` } }).id;

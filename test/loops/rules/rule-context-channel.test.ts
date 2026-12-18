@@ -13,7 +13,7 @@ import { pollFastRules } from "../../../src/loops/rules/fast.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import * as engine from "../../../src/loops/rules/engine.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 let app: App;
 const identity: RuleChannelIdentity = { userId: "owner", loginUserId: "owner", decisionUserId: "owner" };
@@ -24,7 +24,7 @@ const event: RuleEvent = { key: "lark:om_trigger", kind: "message", at: new Date
 const message = (id: string, text: string, sender = "ou_wang", time = at) => ({ message_id: id, chat_id: "oc_project", msg_type: "text",
   create_time: String(time), sender: { id: sender, name: sender === "ou_owner" ? "本人" : "小王", sender_type: "user" }, content: JSON.stringify({ text }) });
 
-beforeEach(() => { app = testApp(); app.config.lark.appId = "cli_project"; });
+beforeEach(() => { app = testApp(); testLarkConfig(app).appId = "cli_project"; });
 afterEach(() => {
   vi.restoreAllMocks(); setLarkCliForTests(null); syncModules({ modules: { disabled: [] } });
   app.db.close(); rmSync(app.home, { recursive: true, force: true });

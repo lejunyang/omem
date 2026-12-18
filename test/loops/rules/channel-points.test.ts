@@ -14,7 +14,7 @@ import {
   type RuleChannelIdentity, type RuleMeetingRequest,
 } from "../../../src/loops/rules/channel-points.ts";
 import { actionSchema, type RuleAction, type RuleEvent } from "../../../src/loops/rules/types.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import "../../../src/adapters/channels/lark/hooks/rules-actions.ts";
 import "../../../src/adapters/channels/lark/hooks/rules-context.ts";
 
@@ -31,10 +31,10 @@ const request = (confirm: boolean): RuleMeetingRequest => ({
 
 beforeEach(() => {
   app = testApp();
-  app.config.lark.enabled = true;
-  app.config.lark.appId = "cli_project";
-  app.config.lark.ownerOpenId = "ou_owner";
-  app.config.lark.capture.attachments = false;
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).appId = "cli_project";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
+  testLarkConfig(app).capture.attachments = false;
 });
 afterEach(() => {
   setLarkCliForTests(null);
@@ -174,7 +174,7 @@ it("显式登录身份覆盖环境里的成员身份，结束后恢复原环境"
 });
 
 it("包装保留原函数的配置和事件错误", async () => {
-  app.config.lark.appId = "";
+  testLarkConfig(app).appId = "";
   await expect(ruleAction("lark", "invite-bot")!.execute(app, identity, "oc_project")).rejects.toThrow("没有配置飞书机器人");
   await expect(ruleAction("lark", "meeting-bot")!.execute(app, identity, request(false), { ...event, meeting: undefined })).rejects.toThrow("这次触发没有会议");
 });

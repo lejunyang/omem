@@ -12,7 +12,7 @@ import { registeredExtensions } from "../../../../src/kernel/modules/extension-p
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 // Documents shown “by Feishu permission” (kernel/identity/visibility.ts): Feishu is asked, as the person,
 // through the Feishu module's `docAccess`. With the module on, every answer is what it was before the
@@ -33,7 +33,7 @@ afterEach(async () => {
 function fixture() {
   const app = testApp();
   apps.push(app);
-  app.config.lark.appId = "cli_test";
+  testLarkConfig(app).appId = "cli_test";
   createSpace(app, { id: "proj", name: "项目 A" });
   updateSpace(app, "proj", { settings: { larkAccess: true } });
   for (const id of ["ann", "bob"]) {

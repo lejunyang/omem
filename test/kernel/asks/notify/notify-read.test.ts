@@ -7,7 +7,7 @@ import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { run } from "../../../../src/core/db.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const unreadOf = (app: ReturnType<typeof testApp>) => listNotifications(app, "owner", 50).filter((n) => n.unread).map((n) => n.title).sort();
 const readAt = (app: ReturnType<typeof testApp>, id: string) => (app.db.prepare("select read_at from notifications where id = ?").get(id) as { read_at: string | null }).read_at;
@@ -66,7 +66,7 @@ describe("web notifications follow Feishu", () => {
 
   it("read state of the cards comes in one batch, not a request per notification", async () => {
     const app = testApp();
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     const unregister = registerChannel(app, larkChannelInstance(app, "main"));
     const calls: string[][] = [];
     try {

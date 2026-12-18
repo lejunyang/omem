@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
@@ -16,7 +16,7 @@ vi.mock("../../../src/kernel/agent/session/inbox.ts", () => ({ receive: vi.fn(as
 afterEach(() => setLarkClient(null));
 async function setup() {
   const app = testApp();
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   const c = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查", knobs: { instanceKey: "chat", reply: "shadow", batchMinutes: 0 } });
   await routeSituation(app, c, { key: "first", kind: "message", at: new Date().toISOString(), via: "test", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, message: { id: "first", type: "text", text: "问题", mentionsBot: false, mentionsOwner: false } }, "rule");
   const i = listSituations(app, "owner", { contextId: c.id })[0];
@@ -44,7 +44,7 @@ describe("影子回复和按单记录", () => {
     expect(send).not.toHaveBeenCalled();
     expect(all(app.db, "select seq from situation_marks where kind='shadow'")).toHaveLength(2);
     // What only the owner can decide still reaches him in shadow (only him, never the group), and is no shadow.
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     const request = vi.fn(async () => ({ code: 0, data: { message_id: "om_eph" } }));
     setLarkClient({ im: { message: { create: send, reply: send } }, request } as never);
     const ask = await deliverFirst(app, fast, { source: "situation", userId: "owner", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, messages: [{ id: "om_q", text: "要不要现在清退？", sender: "小王", topicId: null, at: new Date().toISOString() }], brief: "", probes: [], to: "ephemeral", direct: false, situation: { instanceId: i.id, contextId: c.id, name: "项目 A", text: "", event: {} } }, [{ id: "om_q", text: "要不要现在清退？", sender: "小王", topicId: null, at: new Date().toISOString() }], { outcome: "owner", text: "要不要现在清退？", evidence: "查到残留", by: "model" });

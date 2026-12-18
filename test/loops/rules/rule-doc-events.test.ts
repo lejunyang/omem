@@ -14,7 +14,7 @@ import { rulePermissions } from "../../../src/loops/rules/permissions.ts";
 import { runScript } from "../../../src/loops/rules/script.ts";
 import { listFirings, saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleInput } from "../../../src/loops/rules/types.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const askModel = vi.spyOn(oneshot, "askModel").mockResolvedValue(null);
 
@@ -33,8 +33,8 @@ const LINK = "https://tenant.larkoffice.com/docx/DocToken123";
 function setup(markdown: string[]) {
   const app = testApp();
   apps.push(app);
-  app.config.lark.appId = "cli_main";
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).appId = "cli_main";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   const calls: { method: string; url: string; data?: any; params?: any }[] = [];
   const cards: any[] = [];
   setLarkClient(

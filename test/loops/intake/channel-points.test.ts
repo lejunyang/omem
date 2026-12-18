@@ -7,14 +7,14 @@ import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli
 import { watchChannel, watchChannels } from "../../../src/loops/intake/channel-points.ts";
 import { getContext } from "../../../src/loops/intake/listen.ts";
 import * as sessions from "../../../src/kernel/agent/session/sessions.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import "../../../src/adapters/channels/lark/hooks/intake-chats.ts";
 
 let app: App;
 beforeEach(() => {
   app = testApp();
-  app.config.lark.enabled = true;
-  app.config.lark.capture.attachments = false;
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).capture.attachments = false;
   vi.spyOn(sessions, "maybeSummarize").mockImplementation(() => null);
 });
 afterEach(() => {

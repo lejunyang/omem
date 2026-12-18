@@ -23,7 +23,7 @@ import { run } from "../../../src/core/db.ts";
 import { addMember, createApiToken, createUser, updateUser } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { boot } from "../../../src/main.ts";
-import { readyHome } from "../../helpers.ts";
+import { readyHome, testLarkConfig } from "../../helpers.ts";
 
 const future = new Date(Date.now() + 3600_000).toISOString();
 const FRONT_ANSWER = "已经核对退款记录，正在复查差异。";
@@ -778,10 +778,10 @@ describe("front desk during a live ask", async () => {
   it.each([false, true])("applies guest execution access to a front turn (module disabled: %s)", async disabled => {
     const key = `guest-front-${disabled}`;
     const work = await held(key);
-    const config = app.config.lark.guests;
+    const config = testLarkConfig(app).guests;
     const runRole = vi.spyOn(runner, "runRole");
     try {
-      app.config.lark.guests = { ...config, fullAccess: true };
+      testLarkConfig(app).guests = { ...config, fullAccess: true };
       syncModules({ modules: { disabled: disabled ? ["lark"] : [] } });
       const front = await receive(app, { userId: "owner", ...channel(key), text: "项目 A 的退款进展怎样？", asker: "小王", askerId: "ou_guest" });
       const done = await waitForRun(app, front.runId!);
@@ -791,7 +791,7 @@ describe("front desk during a live ask", async () => {
       expect(request?.fullAccess).toBe(!disabled);
     } finally {
       syncModules({});
-      app.config.lark.guests = config;
+      testLarkConfig(app).guests = config;
       runRole.mockRestore();
       work.unlock();
       await waitForRun(app, work.id);

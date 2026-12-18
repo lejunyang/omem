@@ -4,13 +4,13 @@ import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { botSender } from "../../../src/adapters/channels/lark/bot/lark-bots.ts";
 import { run } from "../../../src/core/db.ts";
 import { createUser } from "../../../src/core/users.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 /** The owner's second bot and a member's assistant, as the settings keep them. */
 function setup() {
   const app = testApp();
   const wang = createUser(app, { name: "小王" }).id;
-  app.config.lark.bots = [
+  testLarkConfig(app).bots = [
     { id: "oncall", appId: "cli_a1", agent: "assistant", enabled: true, ownerOpenId: "ou_owner_in_a1" },
     { id: "wang-helper", appId: "cli_b2", agent: "assistant", enabled: true, ownerOpenId: "ou_wang_in_b2", userId: wang, name: "小王的写作助手", description: "帮小王改周报", dailyRuns: 2 },
   ];
@@ -20,7 +20,7 @@ function setup() {
 describe("assistants: each bot is someone's", () => {
   it("a member's assistant knows its maker as that member, and says whose it is", async () => {
     const { app, wang } = setup();
-    const [mine, theirs] = app.config.lark.bots;
+    const [mine, theirs] = testLarkConfig(app).bots;
     expect(botSender(app, mine, { open_id: "ou_owner_in_a1" })).toBe("owner");
     expect(botSender(app, theirs, { open_id: "ou_wang_in_b2" })).toBe(wang);
     expect(botSender(app, theirs, { open_id: "ou_someone_else" })).toBeNull();
@@ -39,7 +39,7 @@ describe("assistants: each bot is someone's", () => {
     expect(await updateAssistant(app, wang, "wang-helper", { ownerOpenId: "ou_new" })).toMatchObject({ ownerOpenId: "ou_new" });
     expect(() => removeAssistant(app, wang, "oncall")).toThrow(/只能管理自己的助手/);
     removeAssistant(app, wang, "wang-helper");
-    expect(app.config.lark.bots.map((b) => b.id)).toEqual(["oncall"]);
+    expect(testLarkConfig(app).bots.map((b) => b.id)).toEqual(["oncall"]);
   });
 
   it("past its daily limit a turn does not run and the sender is told", async () => {

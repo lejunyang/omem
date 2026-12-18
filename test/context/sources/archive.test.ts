@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { importFile } from "../../../src/context/sources/import.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { adoptPending, compactArchiveQueue, queueArchive, listArchiveRules, orderArchiveRules, matchesArchive, applyArchivePreview, archiveHistory, moveSource, previewArchive, saveArchiveRule, sourceRoute } from "../../../src/context/sources/intake/archive.ts";
@@ -225,7 +225,7 @@ describe("source archiving", () => {
 
   it("reimports moved linked documents by alias without duplicating their identity", async () => {
     const app = setup();
-    app.config.lark.capture.docLinkDepth = 0;
+    testLarkConfig(app).capture.docLinkDepth = 0;
     let rev = 1;
     setLarkCliForTests(async () => ({ data: { document: { content: `<title>项目 A 设计</title>\n第 ${rev} 版`, revision_id: String(rev) } } }));
     const url = "https://tenant.larkoffice.com/docx/Example";

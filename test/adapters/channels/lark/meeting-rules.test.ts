@@ -1,3 +1,4 @@
+import { testLarkConfig } from "../../../helpers.ts";
 import { at, joined, confirmAt30, setup } from "./meeting-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
@@ -41,7 +42,7 @@ describe("meeting rule conditions", () => {
 
   it("模块关闭时保留规则里的机器人 id，重新启用后恢复目录校验", () => {
     const { app } = setup();
-    app.config.lark.bots = [{ id: "project", appId: "cli_project", agent: "assistant", enabled: true }];
+    testLarkConfig(app).bots = [{ id: "project", appId: "cli_project", agent: "assistant", enabled: true }];
     const saved = saveRule(app, { name: "项目会议", description: "项目会议", trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["project"] }] });
     try {
       syncModules({ modules: { disabled: ["lark"] } });
@@ -50,7 +51,7 @@ describe("meeting rule conditions", () => {
       expect(getRule(app, saved.id).actions[0]).toMatchObject({ type: "meeting-bot", bots: ["project"] });
       syncModules({ modules: { disabled: [] } });
       expect(saveRule(app, { ...updated, description: "重新启用后仍有效", temporary: undefined }).actions[0]).toMatchObject({ type: "meeting-bot", bots: ["project"] });
-      app.config.lark.bots = [];
+      testLarkConfig(app).bots = [];
       expect(() => saveRule(app, { ...updated, description: "目录已经移除", temporary: undefined })).toThrow(/没有这些飞书机器人/);
     } finally {
       syncModules({ modules: { disabled: [] } });

@@ -10,12 +10,12 @@ import { addMember, createUser } from "../../../../src/core/users.ts";
 import { outcomeStats } from "../../../../src/kernel/asks/notify-outcome.ts";
 import { itemLessons } from "../../../../src/context/items/work/auto.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const apps: App[] = [];
 const setup = () => {
   const app = testApp(); apps.push(app);
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   // Tools are handed out as for a running service; nothing listens there.
   app.baseUrl = "http://127.0.0.1:1";
   createUser(app, { id: "ann", name: "小安" });

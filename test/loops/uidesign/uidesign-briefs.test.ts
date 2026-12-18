@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import "../../../src/kernel/agent/jobs.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { one } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
@@ -35,8 +35,8 @@ beforeAll(async () => {
   app.config.agents.default = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath,
     args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "uidesign" } })];
-  app.config.lark.appId = "cli_omem";
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).appId = "cli_omem";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   // Cards go out at once whatever the hour the test runs at (no quiet hours).
   app.config.notify.quietStart = 0;
   app.config.notify.quietEnd = 0;

@@ -4,13 +4,13 @@ import { addMessage, createThread } from "../../../src/kernel/agent/session/thre
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { setOwnerInChatForTests } from "../../../src/adapters/channels/lark/bot/lark-guest.ts";
 import { all, run } from "../../../src/core/db.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const ctxFor = (app: ReturnType<typeof testApp>, runId: string) => toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
 
 it("keeps other people's business out of the owner's items", async () => {
   const app = testApp();
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   const now = new Date().toISOString();
   for (const [id, chat] of [["s_oncall", "oc_oncall"], ["s_team", "oc_team"]])
     run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,meta,captured_at,updated_at) values(?,'personal','chat',?,?,'h','[11-16 15:16] 小周: @助手 帮查一下这个账号','{}',?,?)", id, `lark:${chat}`, id, now, now);

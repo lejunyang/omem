@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 import { historyPage, historyScan } from "../../../../../src/adapters/channels/lark/messages/lark-history.ts";
 import { keepResources, missingResources, persistChatMessages, storeMessages, type LarkMessage } from "../../../../../src/adapters/channels/lark/messages/lark-messages.ts";
@@ -19,7 +19,7 @@ const message = (id: string): LarkMessage => ({ message_id: id, chat_id: "oc_his
 const context = (app: ReturnType<typeof testApp>, id: string): RunContext => ({ app, run: getRun(app, id), signal: new AbortController().signal, event() {}, output() {} });
 
 it("advances history after saving a spreadsheet, persists parse errors and retries the saved file independently", async () => {
-  const app = fresh(); app.config.lark.capture.attachments = true;
+  const app = fresh(); testLarkConfig(app).capture.attachments = true;
   const converter = join(app.home, "converter.cjs");
   writeFileSync(converter, 'console.error("parser unavailable"); process.exit(2)');
   app.config.documents = { engines: [], converter: `"${process.execPath}" "${converter}" {file}` };

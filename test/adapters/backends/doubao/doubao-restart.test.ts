@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { addRunEvent, createRun, flushRunText, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { all, run } from "../../../../src/core/db.ts";
@@ -25,7 +25,7 @@ it.each([false, true])("continues a cloud reply by saved IDs (reply ID known: %s
   first.config.agents.profiles = [profile];
   first.config.agents.default = "cloud";
   first.config.agents.doubao.project = "";
-  first.config.lark.appId = "example-app";
+  testLarkConfig(first).appId = "example-app";
   saveLarkSecret(home, { appId: "example-app", appSecret: "example-secret" });
   saveDoubaoToken(home, { appId: "example-app", accessToken: "example-token", scope: DOUBAO_SCOPES.join(" "), savedAt: "", expiresAt: new Date(Date.now() + 3600_000).toISOString() });
   const r = createRun(first, { userId: "owner", kind: "agent", spaceId: "personal", title: "读材料" });
@@ -55,7 +55,7 @@ it.each([false, true])("continues a cloud reply by saved IDs (reply ID known: %s
   const next = testApp(home);
   next.config.agents.profiles = [profile];
   next.config.agents.default = "missing";
-  next.config.lark.appId = "example-app";
+  testLarkConfig(next).appId = "example-app";
   const reads: string[] = [];
   setDoubaoFetchForTests(async input => {
     const url = String(input); reads.push(url);
@@ -84,7 +84,7 @@ it.each(["conversation", "conversation/recheck", "conversation/revise"])("recove
   first.config.agents.default = primary.id;
   first.config.agents.fallback = [{ profile: cloud.id }];
   first.config.agents.doubao.project = "";
-  first.config.lark.appId = "example-app";
+  testLarkConfig(first).appId = "example-app";
   saveLarkSecret(home, { appId: "example-app", appSecret: "example-secret" });
   saveDoubaoToken(home, { appId: "example-app", accessToken: "example-token", savedAt: "", expiresAt: new Date(Date.now() + 3600_000).toISOString() });
   const thread = createThread(first, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: primary.id } });
@@ -120,7 +120,7 @@ it.each(["conversation", "conversation/recheck", "conversation/revise"])("recove
   next.config.agents.profiles = [primary, cloud];
   next.config.agents.default = primary.id;
   next.config.agents.fallback = [];
-  next.config.lark.appId = "example-app";
+  testLarkConfig(next).appId = "example-app";
   primaryTurn.mockClear().mockResolvedValue({ text: "主后端的新回复", stopReason: "end_turn", agent: primary.id });
   const reads: string[] = [];
   setDoubaoFetchForTests(async (input, init) => {
@@ -143,7 +143,7 @@ it.each(["conversation", "conversation/recheck", "conversation/revise"])("recove
 it("resumes a member's saved reply with their credential and records its artifacts", async () => {
   const first = testApp(), home = first.home;
   const profile = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "cloud" });
-  first.config.lark.appId = "example-app";
+  testLarkConfig(first).appId = "example-app";
   createUser(first, { id: "user-a", name: "用户 A" });
   storeConnection(first, { userId: "user-a", provider: "lark", accountId: "user-a", accountName: "用户 A", scopes: DOUBAO_SCOPES, accessToken: "member-token", expiresIn: 7200 });
   saveDoubaoToken(home, { appId: "example-app", accessToken: "owner-token", savedAt: "", expiresAt: new Date(Date.now() + 3600_000).toISOString() });
@@ -154,7 +154,7 @@ it("resumes a member's saved reply with their credential and records its artifac
   closeVault(home);
   first.db.close();
   const next = testApp(home);
-  next.config.lark.appId = "example-app";
+  testLarkConfig(next).appId = "example-app";
   next.config.agents.profiles = [profile];
   const url = "https://tenant.larkoffice.com/docx/demo";
   setDoubaoFetchForTests(async (input, init) => {
@@ -180,7 +180,7 @@ it("resumes a member's saved reply with their credential and records its artifac
 it("keeps only the sessions of pending cloud replies during restart cleanup", async () => {
   const first = testApp(), home = first.home;
   const profile = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "cloud" });
-  first.config.lark.appId = "example-app";
+  testLarkConfig(first).appId = "example-app";
   saveLarkSecret(home, { appId: "example-app", appSecret: "example-secret" });
   saveDoubaoToken(home, { appId: "example-app", accessToken: "example-token", savedAt: "", expiresAt: new Date(Date.now() + 3600_000).toISOString() });
   const r = createRun(first, { userId: "owner", kind: "agent", title: "读材料" });
@@ -194,7 +194,7 @@ it("keeps only the sessions of pending cloud replies during restart cleanup", as
   run(first.db, "update session_cleanup set ready = 1, retry_at = ''");
   first.db.close();
   const next = testApp(home);
-  next.config.lark.appId = "example-app";
+  testLarkConfig(next).appId = "example-app";
   const deleted: string[] = [];
   setDoubaoFetchForTests(async (input, init) => {
     if (init?.method === "DELETE") deleted.push(String(input).split("/").at(-1)!);

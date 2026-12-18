@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { one, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { getAsk } from "../../../../../src/kernel/asks/asks.ts";
@@ -24,8 +24,8 @@ const client = () => ({ im: { message: { create: async (a: unknown) => (sent.pus
   contact: { user: { batchGetId } } });
 beforeEach(() => {
   app = testApp();
-  app.config.lark.enabled = true;
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   syncModules(app.config);
   sent.length = 0;
   batchGetId.mockReset();

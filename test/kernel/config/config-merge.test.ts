@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { configSchema, loadConfig, mergeConfig, saveConfig } from "../../../src/core/config.ts";
 import { groupItems } from "../../../src/kernel/agent/prompt/ai-policy.ts";
 import { settingsPatch } from "../../../src/kernel/identity/settings-sections.ts";
+import { testLarkConfig } from "../../helpers.ts";
 
 it("merges only what changed since loading", () => {
   const base = { a: 1, b: { c: 2, d: [1] }, e: { f: 1 } };
@@ -79,7 +80,7 @@ it("a save from a process that loaded earlier keeps what another hand wrote sinc
   expect(onDisk.notify).toEqual({ quietStart: 22, quietEnd: 9 });
   expect(onDisk.lark).toEqual({ enabled: true, appId: "cli_demo" });
   // The saved object is the merged config, so the caller's copy picks up the other change too.
-  expect(next.lark.appId).toBe("cli_demo");
+  expect(testLarkConfig({ config: next }).appId).toBe("cli_demo");
   expect(loadConfig(home).notify.quietStart).toBe(22);
 });
 

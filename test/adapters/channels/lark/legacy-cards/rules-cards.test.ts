@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { all, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { createRun, getRun } from "../../../../../src/kernel/agent/run/runs.ts";
@@ -23,7 +23,7 @@ let app: ReturnType<typeof testApp>;
 const requests: string[] = [];
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-13T11:00:00Z"));
-  app = testApp(); app.config.timezone = "Asia/Shanghai"; app.config.lark.enabled = true; app.config.lark.ownerOpenId = "ou_owner";
+  app = testApp(); app.config.timezone = "Asia/Shanghai"; testLarkConfig(app).enabled = true; testLarkConfig(app).ownerOpenId = "ou_owner";
   createUser(app, { id: "reader", name: "小王" }); linkIdentity(app, "reader", "lark", "ou_reader", { kind: "alias" });
   requests.length = 0;
   setLarkClient({ im: { message: { create: async () => { requests.push("create"); return { code: 0 }; }, patch: async () => { requests.push("patch"); return { code: 0 }; } } } });

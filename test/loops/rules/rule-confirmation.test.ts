@@ -13,7 +13,7 @@ import { interactionForMessage, setLarkClient } from "../../../src/adapters/chan
 import { confirmRule } from "../../../src/loops/rules/confirmation.ts";
 import { getRule, listRules, saveRule } from "../../../src/loops/rules/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 let registered = false;
 const apps: ReturnType<typeof testApp>[] = [];
@@ -21,7 +21,7 @@ afterEach(() => { setLarkClient(null); vi.useRealTimers(); for (const app of app
 function fixture() {
   const app = testApp(); apps.push(app);
   app.config.notify.quietStart = app.config.notify.quietEnd;
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   if (!registered) { registerLarkAsks(app, () => "ou_owner"); registered = true; }
   const thread = createThread(app, { channel: "lark", key: "oc_test", spaceId: "personal", userId: "owner" });
   const task = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "创建规则", input: { conversationId: thread.id } });

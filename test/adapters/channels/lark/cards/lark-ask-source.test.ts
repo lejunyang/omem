@@ -9,14 +9,14 @@ import { recordInteraction, setLarkClient } from "../../../../../src/adapters/ch
 import { one, run } from "../../../../../src/core/db.ts";
 import { createSpace } from "../../../../../src/core/spaces.ts";
 import { addMember, createUser, removeMember } from "../../../../../src/core/users.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 const app = testApp();
 const members = vi.fn(), invite = vi.fn(), post = vi.fn();
 const outside = { data: { items: [], has_more: false } };
 
 beforeAll(() => {
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   app.config.webUrl = "https://omem.example.test";
   createSpace(app, { id: "refund", name: "退款改造", kind: "project" });
   // A captured chat's name can carry the markup of its first message.

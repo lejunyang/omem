@@ -16,7 +16,7 @@ import { botInGroup, cannotObserve, observableChats, setBotInChatForTests, still
 import { prepareListen, queueListenLook } from "../../../src/loops/intake/listen-first-look.ts";
 import { queueTriage, runListenTriage } from "../../../src/loops/intake/listen-triage.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 let app: App;
 let server: ReturnType<typeof Fastify>;
@@ -127,7 +127,7 @@ it("入群处理者仍把失败和缺失状态判为未入群，关闭模块后�
 });
 
 it("飞书关闭时关注接口仍可创建，空采集列表和群 id 与没配飞书时相同", async () => {
-  app.config.lark.enabled = false;
+  testLarkConfig(app).enabled = false;
   const before = await server.inject({ method: "GET", url: "/api/listen/chats" });
   const seed = vi.spyOn(watchChannel("lark")!, "seedContext");
   syncModules({ modules: { disabled: ["lark"] } });

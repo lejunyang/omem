@@ -14,7 +14,7 @@ import { createApiToken, createUser, linkIdentity, personalSpaceId, updateUser }
 import { refExcerpt, refName, validateItemRefs } from "../../../../src/context/items/work/evidence.ts";
 import { boot } from "../../../../src/main.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
-import { testApp, readyHome } from "../../../helpers.ts";
+import { testApp, readyHome, testLarkConfig } from "../../../helpers.ts";
 
 const HOUR = 3_600_000;
 const msg = (id: string, at: number, who: [string, string], t: string) => ({ message_id: id, create_time: String(at), msg_type: "text", content: JSON.stringify({ text: t }), sender: { id: who[0], name: who[1] } });
@@ -42,7 +42,7 @@ describe("a member reads what they can see in Feishu, though it is filed in the 
 
   beforeAll(() => {
     app = testApp();
-    app.config.lark.appId = "cli_test";
+    testLarkConfig(app).appId = "cli_test";
     createUser(app, { id: "u2", name: "小王" });
     createUser(app, { id: "u3", name: "小周" });
     linkIdentity(app, "u2", "lark", "ou_wang");
@@ -137,7 +137,7 @@ describe("a member reads what they can see in Feishu, though it is filed in the 
 describe("where someone's history starts, when their own Feishu says", () => {
   it("a newcomer whose Feishu shows them only later talk reads from there, and searches only that", async () => {
     const app = testApp();
-    app.config.lark.appId = "cli_test";
+    testLarkConfig(app).appId = "cli_test";
     try {
       createUser(app, { id: "u2", name: "小王" });
       linkIdentity(app, "u2", "lark", "ou_wang");
@@ -243,7 +243,7 @@ describe("documents not open to all, asked as each person with their own Feishu"
 describe("who a listed member is", () => {
   it("knows them by lark-cli's id through the people Feishu told about, by email or the bot's id for them", async () => {
     const app = testApp();
-    app.config.lark.appId = "cli_test";
+    testLarkConfig(app).appId = "cli_test";
     try {
       createUser(app, { id: "u2", name: "小王", email: "wang@example.com" });
       createUser(app, { id: "u3", name: "小林" });

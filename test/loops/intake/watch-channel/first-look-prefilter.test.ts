@@ -10,7 +10,7 @@ import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { firstLookRun } from "../../../../src/loops/rules/listen/first-look.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 let app: App;
 const chat = "oc_project";
@@ -21,7 +21,7 @@ beforeEach(() => {
   app = testApp();
   app.config.agents.roles["first-look"] = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] })];
-  app.config.lark.ownerOpenId = "ou_demo";
+  testLarkConfig(app).ownerOpenId = "ou_demo";
   vi.stubEnv("TZ", "Asia/Tokyo");
   const time = new Date();
   time.setHours(1, 0, 0, 0);

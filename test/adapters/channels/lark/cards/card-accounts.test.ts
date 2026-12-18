@@ -13,7 +13,7 @@ import { claimSteering } from "../../../../../src/loops/chat/steer.ts";
 import { assignRun, releaseAssignment, runSubjects, runUser } from "../../../../../src/kernel/identity/run-subjects.ts";
 import { handleCardAction } from "../../../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { recordInteraction } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const member = "writer";
@@ -28,7 +28,7 @@ afterEach(async () => {
 function fixture() {
   const app = testApp();
   apps.push(app);
-  app.config.lark.ownerOpenId = operator;
+  testLarkConfig(app).ownerOpenId = operator;
   createUser(app, { id: member, name: "小林" });
   createSpace(app, { id: project, name: "示例商城" });
   addMember(app, project, member, "editor");

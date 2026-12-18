@@ -14,7 +14,7 @@ import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { forgetChatBots } from "../../../../src/adapters/channels/lark/identity/forward-group.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const id = (c: string) => `ou_${c.repeat(32)}`;
 const WANG = id("a");
@@ -71,7 +71,7 @@ function fakeCli() {
 function setup() {
   const app = testApp();
   app.config.approvals.waitSeconds = 0;
-  app.config.lark.appId = "cli_omem";
+  testLarkConfig(app).appId = "cli_omem";
   run(app.db, "insert into kv(key,value) values('lark_bot_name','omem 助手')");
   return app;
 }
@@ -248,7 +248,7 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
 
   it("with botApproval, bots wait too, except omem's own bot in a turn the owner asked for", async () => {
     const app = setup();
-    app.config.lark.invite.botApproval = true;
+    testLarkConfig(app).invite.botApproval = true;
     const cli = fakeCli();
     expect((await callTool(turn(app, { ownerAsked: false }), "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["self"] }], reason: "回复群里的问题" })).text).toContain("需要本人批准");
     expect(cli.creates()).toHaveLength(0);
@@ -414,8 +414,8 @@ describe("lark_chat_create: a new group made by omem's bot, owned by whoever ask
 
   function groupApp() {
     const app = setup();
-    app.config.lark.enabled = true;
-    app.config.lark.ownerOpenId = "ou_bot_owner";
+    testLarkConfig(app).enabled = true;
+    testLarkConfig(app).ownerOpenId = "ou_bot_owner";
     rememberPerson(app, { botOpenId: "ou_bot_owner", userId: "u_owner", name: "本人" });
     return app;
   }

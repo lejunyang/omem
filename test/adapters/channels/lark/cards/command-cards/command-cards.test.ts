@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../../helpers.ts";
 import { all, run } from "../../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../../src/core/users.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../../../src/kernel/asks/asks.ts";
@@ -49,8 +49,8 @@ beforeEach(() => {
   ids.clear();
   app = testApp();
   app.config.timezone = "Asia/Shanghai";
-  app.config.lark.enabled = true;
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   createUser(app, { id: "xiaowang", name: "小王" });
   linkIdentity(app, "xiaowang", "lark", "ou_wang");
   createUser(app, { id: "xiaolin", name: "小林" });

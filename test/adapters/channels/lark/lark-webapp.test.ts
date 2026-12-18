@@ -8,7 +8,7 @@ import { larkChannelInstance } from "../../../../src/adapters/channels/lark/chan
 import { larkUiLink } from "../../../../src/adapters/channels/lark/ui-link.ts";
 import { setAuthFetchForTests } from "../../../../src/kernel/identity/connections/providers.ts";
 import { boot } from "../../../../src/main.ts";
-import { readyHome } from "../../../helpers.ts";
+import { readyHome, testLarkConfig } from "../../../helpers.ts";
 
 /** Feishu as the fake sees it: a requestAccess code, exchanged without redirect_uri or PKCE. */
 const people: Record<string, { open_id: string; union_id: string; name: string }> = {
@@ -58,10 +58,10 @@ describe("the Feishu web app", async () => {
           target: `https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=${encodeURIComponent(`https://omem.example.test/lark/${path}`)}`,
         });
       }
-      app.config.lark.webApp = false;
+      testLarkConfig(app).webApp = false;
       expect(larkUiLink(app, "ask1")).toEqual({ web, target: web });
     } finally {
-      app.config.lark.webApp = true;
+      testLarkConfig(app).webApp = true;
       unregister();
     }
   });
@@ -88,7 +88,7 @@ describe("the Feishu web app", async () => {
     const ok = await post(base, "a_owner");
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ ok: true, userId: "owner" });
-    single.app.config.lark.webApp = false;
+    testLarkConfig(single.app).webApp = false;
     expect((await post(base, "a_owner")).status).toBe(403);
     expect((await (await fetch(`${base}/api/auth/session`)).json()).appLogin).toEqual({});
   });

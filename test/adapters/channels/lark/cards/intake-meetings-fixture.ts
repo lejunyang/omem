@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { afterEach, vi } from "vitest";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { one, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { saveContext } from "../../../../../src/loops/intake/listen.ts";
@@ -25,9 +25,9 @@ export function setup() {
   const app = testApp();
   apps.push(app);
   app.config.timezone = "Asia/Shanghai";
-  app.config.lark.enabled = true;
-  app.config.lark.appId = "cli_main";
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).appId = "cli_main";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   createUser(app, { id: "member", name: "小林" });
   createUser(app, { id: "other", name: "小李" });
   linkIdentity(app, "member", "lark", "ou_member");

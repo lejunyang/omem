@@ -10,7 +10,7 @@ import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { listSituations, routeSituation } from "../../../src/loops/situations/instances.ts";
 import { claimSituationQuestion, claimingSituation } from "../../../src/loops/situations/chat.ts";
 import { askAsGuest } from "../../../src/adapters/channels/lark/bot/lark-guest.ts";
-import { testApp, testHome } from "../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../helpers.ts";
 
 let app: App;
 beforeEach(() => {
@@ -65,7 +65,7 @@ describe("持续跟进绑定群的访客策略", () => {
 
   it("重复提问只接收一次，绑定群与普通访客合用小时额度", async () => {
     await setup();
-    app.config.lark.guests.perHour = 1;
+    testLarkConfig(app).guests.perHour = 1;
     expect(await claimSituationQuestion(app, question("om_first"))).toBe(true);
     expect(await claimSituationQuestion(app, question("om_first"))).toBe(true);
     expect(await claimSituationQuestion(app, question("om_second"))).toBe(true);

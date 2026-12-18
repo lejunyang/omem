@@ -22,7 +22,7 @@ import { getThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { boot } from "../../../../src/main.ts";
 import type { App } from "../../../../src/core/app.ts";
 import type { AgentEvent } from "../../../../src/kernel/agent/types.ts";
-import { testApp, readyHome } from "../../../helpers.ts";
+import { testApp, readyHome, testLarkConfig } from "../../../helpers.ts";
 
 afterEach(() => setDecisionFetchForTests(null));
 
@@ -48,7 +48,7 @@ describe("choosing the AI before a run", () => {
     try {
       const first = fakeAgent("local-first"), current = fakeAgent("local-current");
       const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
-      app.config.lark.appId = "demo";
+      testLarkConfig(app).appId = "demo";
       if (mode === "group-feature-off") {
         storeConnection(app, { userId: "owner", provider: "lark", accountId: "owner", accountName: "用户 A", scopes: DOUBAO_SCOPES, accessToken: "fake-owner-token", expiresIn: 7200 });
         setFeatureOff(app, "owner", "lark", "doubao", true);
@@ -78,7 +78,7 @@ describe("choosing the AI before a run", () => {
     try {
       const current = fakeAgent("local");
       const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
-      app.config.lark.appId = "demo";
+      testLarkConfig(app).appId = "demo";
       if (why !== "authorization") saveDoubaoToken(app.home, { appId: "demo", accessToken: "fake", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
       app.config.agents.profiles = [current, cloud];
       app.config.agents.routing.automatic = true;
@@ -103,7 +103,7 @@ describe("choosing the AI before a run", () => {
     try {
       const current = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
       const local = fakeAgent("local");
-      app.config.lark.appId = "demo";
+      testLarkConfig(app).appId = "demo";
       saveDoubaoToken(app.home, { appId: "demo", accessToken: "fake", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
       app.config.agents.profiles = [current, local];
       app.config.agents.routing.automatic = true;

@@ -10,7 +10,7 @@ import { startTelegram } from "../../../../src/adapters/channels/telegram/telegr
 import { startOneBot } from "../../../../src/adapters/channels/onebot/onebot.ts";
 import { withBot } from "../../../../src/adapters/channels/lark/bot-context.ts";
 import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
-import { testApp, testHome } from "../../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../../helpers.ts";
 import { fakeLark } from "./lark-fake.ts";
 
 const apps: App[] = [], undo: (() => void | Promise<void>)[] = [];
@@ -59,7 +59,7 @@ it("飞书：回在消息下不带群 id、默认进话题；去重键是 uuid�
 
 it("飞书：asCaller 在主实例上以调用方所在的机器人发、回执记那个机器人；在别的实例上仍用它自己的机器人，但 @ 按调用方查", async () => {
   const app = open();
-  app.config.lark.bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
+  testLarkConfig(app).bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
   const lark = fakeLark({ bots: ["main", "helper"] });
   undo.push(() => lark.stop());
   const main = larkChannelInstance(app, "main"), helper = larkChannelInstance(app, "helper");

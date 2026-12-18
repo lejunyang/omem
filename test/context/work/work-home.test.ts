@@ -7,7 +7,7 @@ import { fireWake, type WakeInput } from "../../../src/loops/supervise/wakes.ts"
 import { one, run } from "../../../src/core/db.ts";
 import { setupLarkBot } from "../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { onLarkSent, setLarkBotClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 type Post = { to: string; inThread: boolean; text: string; id: string };
 
@@ -48,7 +48,7 @@ afterEach(() => {
 
 async function setup(gone?: Set<string>, removed?: Set<string>) {
   const app = testApp();
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
   const posts: Post[] = [];
   await setupLarkBot(app, "main", fakeClient(posts, gone, removed));

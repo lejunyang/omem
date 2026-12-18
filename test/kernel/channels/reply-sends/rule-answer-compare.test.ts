@@ -2,7 +2,7 @@
 // @names were looked up as and the target a recalled message's fallback saw are pinned in
 // fixtures/rule-answer.json, including the context switch for an explicitly selected bot.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { run } from "../../../../src/core/db.ts";
 import { __testHandlers, createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -23,7 +23,7 @@ const undo: (() => void)[] = [];
 beforeEach(() => {
   app = testApp();
   syncModules({});
-  app.config.lark.bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
+  testLarkConfig(app).bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
   saveAgentSpec(app, { name: "topic-helper", description: "话题回复", prompt: "按材料回答" }, "user");
 });
 afterEach(() => {

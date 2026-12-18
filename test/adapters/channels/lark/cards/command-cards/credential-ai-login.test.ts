@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../../helpers.ts";
 import { one } from "../../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../../src/core/users.ts";
 import { answerAsk, listAsks } from "../../../../../../src/kernel/asks/asks.ts";
@@ -42,7 +42,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-12-13T11:00:00Z"));
   app = testApp();
   app.config.timezone = "Asia/Shanghai";
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   createUser(app, { id: "holder", name: "持有人甲" });
   linkIdentity(app, "holder", "lark", "ou_holder");
   rememberPerson(app, { botOpenId: "ou_holder", cliOpenId: "ou_cli_holder", name: "持有人甲" });

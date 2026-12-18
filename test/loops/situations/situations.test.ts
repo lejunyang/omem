@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
@@ -97,7 +97,7 @@ describe("持续跟进的规则", () => {
     const lookOf = (lane: string) => listRuns(app, { kind: "first-look" }).filter(r => r.lane === lane);
     const promptsOf = () => readFileSync(prompts, "utf8").trim().split("\n").map(line => JSON.parse(line) as string);
     beforeAll(() => {
-      app.config.lark.ownerOpenId = "ou_owner";
+      testLarkConfig(app).ownerOpenId = "ou_owner";
       app.config.agents.profiles.push(agentProfileSchema.parse({ id: "fake-look", transport: "acp", command: process.execPath,
         args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "first-look", FAKE_PROMPT_LOG: prompts } }));
       app.config.agents.roles["first-look"] = "fake-look";

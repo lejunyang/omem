@@ -7,7 +7,7 @@ import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setu
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
 import { seedBuiltinSkills } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { runRole } from "../../../../src/kernel/agent/run/runner.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 it("sends space material and drops unreachable directories from the first OpenAPI message", async () => {
   const app = testApp();
@@ -16,7 +16,7 @@ it("sends space material and drops unreachable directories from the first OpenAP
   app.config.agents.default = "cloud";
   seedBuiltinSkills(app, process.cwd());
   createSpace(app, { id: "project-a", name: "项目 A" });
-  app.config.lark.appId = "cli_test";
+  testLarkConfig(app).appId = "cli_test";
   saveLarkSecret(app.home, { appId: "cli_test", appSecret: "test" });
   saveDoubaoToken(app.home, { appId: "cli_test", accessToken: "test", expiresAt: new Date(Date.now() + 3600000).toISOString(), savedAt: "" });
   let message = "";

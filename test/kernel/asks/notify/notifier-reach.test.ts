@@ -9,7 +9,7 @@ import { setLarkBotClient } from "../../../../src/adapters/channels/lark/message
 import { notify } from "../../../../src/kernel/asks/notify.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 let app: ReturnType<typeof testApp>;
 let undo: (() => void)[];
@@ -31,7 +31,7 @@ it.each([
   { name: "成员未绑定", connected: true, owner: false, chat: false, member: true, bound: false, outlet: false, registry: false },
 ])("compares the unchanged outlet and registry: $name", async row => {
   const userId = row.member ? createUser(app, { id: "member-a", name: "小王" }).id : "owner";
-  app.config.lark.ownerOpenId = row.owner ? "ou_owner" : undefined;
+  testLarkConfig(app).ownerOpenId = row.owner ? "ou_owner" : undefined;
   if (row.chat) run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_private')");
   if (row.bound) linkIdentity(app, userId, "lark", "ou_member");
   if (row.connected) {
@@ -51,7 +51,7 @@ it("keeps the Feishu row unreachable when reach falls back to another channel", 
 });
 
 it("keeps the web notification pending when the Feishu module is disabled", async () => {
-  Object.assign(app.config.lark, { enabled: true, ownerOpenId: "ou_owner" });
+  Object.assign(testLarkConfig(app), { enabled: true, ownerOpenId: "ou_owner" });
   app.config.modules.disabled = ["lark"];
   syncModules(app.config);
   const send = vi.fn();

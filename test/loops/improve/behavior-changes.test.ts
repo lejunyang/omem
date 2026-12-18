@@ -27,7 +27,7 @@ import { pendingActions, pendingProfileProposals } from "../../../src/context/it
 import { all, run } from "../../../src/core/db.ts";
 import { createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 describe("Agent behavior changes", () => {
   let app: ReturnType<typeof testApp>;
@@ -200,7 +200,7 @@ describe("Agent behavior changes", () => {
 
   it("names where a long text changed without counting paragraphs, links the full comparison, and serves it only to the owner", async () => {
     app.config.webUrl = "https://omem.example.test";
-    Object.assign(app.config.lark, { appId: "cli_test", webApp: true });
+    Object.assign(testLarkConfig(app), { appId: "cli_test", webApp: true });
     const section = (i: number, word: string) => `## 第 ${i} 节\n\n${Array.from({ length: 6 }, (_, k) => `- **要点 ${i}.${k}**：${word}这一条的说明写得足够长，看得出是同一段话被改写了`).join("\n\n")}`;
     const doc = (word: string) => Array.from({ length: 9 }, (_, i) => section(i + 1, word)).join("\n\n");
     saveSkill(app, { name: "long-notes", description: "做法", body: `${doc("原先")}\n\ntoken: sk-old-secret`, files: {} }, "user");
@@ -248,7 +248,7 @@ describe("Agent behavior changes", () => {
 
   it("renders comparison links in pending cards and in both answered card layouts", async () => {
     app.config.webUrl = "https://omem.example.test";
-    Object.assign(app.config.lark, { appId: "cli_test", webApp: true });
+    Object.assign(testLarkConfig(app), { appId: "cli_test", webApp: true });
     const unregister = registerChannel(app, larkChannelInstance(app, "main"));
     try {
       await tool(ctxFor(), "save_skill", { name: "project-a", description: "做法", body: "先核对。", attach: false });
@@ -588,7 +588,7 @@ describe("Agent behavior changes", () => {
   });
 
   it("sends one Feishu card with 撤回 only, redraws it for a write within the hour, and starts a new notice after that", async () => {
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     app.config.notify.quietStart = app.config.notify.quietEnd;
     const cards: string[] = [], redrawn: string[] = [];
     setLarkClient({ im: { message: {

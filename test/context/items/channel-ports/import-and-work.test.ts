@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { testApp, testHome } from "../../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../../helpers.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
@@ -38,7 +38,7 @@ function setup(disabled: string[] = []) {
 
 it("材料导入走调用者的飞书登录，原样带入深度、归档与跳过参数", async () => {
   const app = setup();
-  app.config.lark.appId = "cli_example";
+  testLarkConfig(app).appId = "cli_example";
   const user = createUser(app, { id: "member", name: "小王" });
   const space = createSpace(app, { id: "project-a", name: "项目 A" });
   addMember(app, space.id, user.id, "editor");

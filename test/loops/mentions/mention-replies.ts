@@ -1,3 +1,4 @@
+import { testLarkConfig } from "../../helpers.ts";
 import { expect, it, vi } from "vitest";
 import { getRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { coldContext } from "../../../src/kernel/agent/session/sessions.ts";
@@ -17,7 +18,7 @@ export function registerReplyCases(fixture: MentionFixture) {
   const { app, decision, useDecision, cli, bot, sent, msg, store, group, handlingOf, notifiedBy, handling } = fixture;
 
   it("answering the asker: off refuses; in a group the bot replies in the topic, brought in when missing; audited", async () => {
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     await expect(replyToAsker(app, handling({ reply: "off" }), "好的")).rejects.toThrow(/没有打开/);
     bot.inChat = false;
     forgetChatBots("oc_team");
@@ -36,7 +37,7 @@ export function registerReplyCases(fixture: MentionFixture) {
   });
 
   it("a private chat: a group of the owner, them and the bot (made once), or the owner's own signed reply", async () => {
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     const p2p = { chatId: "oc_p2p2", chatKind: "p2p" as const, chatName: "小王", reply: "auto" as const };
     app.config.mentions.reply.lark.p2pVia = "group";
     await replyToAsker(app, handling(p2p), "我看一下");
@@ -52,13 +53,13 @@ export function registerReplyCases(fixture: MentionFixture) {
     await replyToAsker(app, id, "下午给你结论");
     const send = cli.find((a) => a.includes("+messages-send"))!;
     expect(send).toEqual(expect.arrayContaining(["--as", "user", "--chat-id", "oc_p2p2"]));
-    expect(send[send.indexOf("--markdown") + 1]).toContain(app.config.lark.commands.signature);
+    expect(send[send.indexOf("--markdown") + 1]).toContain(testLarkConfig(app).commands.signature);
     expect(getRun(app, id).output.mentionReply).toMatchObject({ via: "signed" });
     app.config.mentions.reply.lark.p2pVia = "group";
   });
 
   it("draft: held until the handling ends, then one card with the reminder; sent edited, or dropped", async () => {
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
     bot.inChat = true;
     forgetChatBots("oc_team");
@@ -110,7 +111,7 @@ export function registerReplyCases(fixture: MentionFixture) {
   const sample = (id: string) => one<{ decision: string | null; reason: string | null; note: string | null; owner_reply: string | null }>(app.db, "select decision, reason, note, owner_reply from reply_samples where handle_run = ?", id)!;
 
   it("draft card: 不发 says why in a dropdown with a sentence, says what it does from now on; old drop:<reason> buttons still work", async () => {
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     app.config.mentions.reply.lark.group = "draft";
     run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
     freshLadder();
@@ -146,7 +147,7 @@ export function registerReplyCases(fixture: MentionFixture) {
   });
 
   it("the owner answered there themselves while the draft card waited: the card turns grey by itself, nothing to click; five in a row rest drafts, 还是继续拟 undoes it", async () => {
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     app.config.mentions.reply.lark.group = "draft";
     run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
     freshLadder();
@@ -187,7 +188,7 @@ export function registerReplyCases(fixture: MentionFixture) {
   });
 
   it("the owner answered there before the handling ended: no draft card, what it found waits for the day's summary", async () => {
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     bot.inChat = true;
     forgetChatBots("oc_team");
     useDecision(true);
@@ -217,7 +218,7 @@ export function registerReplyCases(fixture: MentionFixture) {
   }, 90000);
 
   it("a drafted reply rides on the reminder; staying quiet drops it", async () => {
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     bot.inChat = true;
     forgetChatBots("oc_team");
     useDecision(true);
@@ -296,7 +297,7 @@ export function registerReplyCases(fixture: MentionFixture) {
   }, 120000);
 
   it("a handling replies through the tool; auto without the triage's go-ahead becomes a draft", async () => {
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     bot.inChat = true;
     forgetChatBots("oc_team");
     useDecision(true);

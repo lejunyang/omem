@@ -18,7 +18,7 @@ import { askCard } from "../../../../../src/adapters/channels/lark/cards/lark-as
 import { createSpace } from "../../../../../src/core/spaces.ts";
 import { matchesArchive, saveArchiveRule } from "../../../../../src/context/sources/intake/archive.ts";
 import { getSource, sourceText } from "../../../../../src/context/sources/store.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 const ORIGIN = "https://tenant.larkoffice.com";
 const PERSONAL = "7000000000000000001";
@@ -186,7 +186,7 @@ describe("feishu knowledge bases", () => {
     expect(root).toMatch(/\[上手\]\(src:/);
     // One import reads at most docMaxPerImport docs in all.
     const small = testApp();
-    small.config.lark.capture.docMaxPerImport = 1;
+    testLarkConfig(small).capture.docMaxPerImport = 1;
     fakeWiki(TREE);
     await importLarkDocument(small, "personal", `${ORIGIN}/wiki/Root`);
     expect(titles(small)).toHaveLength(2);
@@ -356,7 +356,7 @@ describe("feishu docs written as the owner", () => {
     const { addMessage } = await import("../../../../../src/kernel/agent/session/threads.ts");
     const app = testApp();
     app.config.approvals.waitSeconds = 0;
-    app.config.lark.appId = "cli_own_bot";
+    testLarkConfig(app).appId = "cli_own_bot";
     app.config.webUrl = "http://omem.test";
     process.env.OMEM_LARK_APP_SECRET = "test-secret";
     const thread = createThread(app, { spaceId: "personal", channel: "lark", userId: "owner" });
@@ -392,7 +392,7 @@ describe("feishu docs written as the owner", () => {
 
   it("edits a doc someone shared with the bot as the bot, when the owner has no access to it", async () => {
     const { app, ctx } = task();
-    app.config.lark.appId = "cli_own_bot";
+    testLarkConfig(app).appId = "cli_own_bot";
     process.env.OMEM_LARK_APP_SECRET = "test-secret";
     const seen: { args: string[]; as?: string }[] = [];
     let botShared = false;

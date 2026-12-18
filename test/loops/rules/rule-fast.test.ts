@@ -8,7 +8,7 @@ import { runActions, WAIT_LOOKBACK_MS } from "../../../src/loops/rules/actions.t
 import { OWNER } from "../../../src/core/users.ts";
 import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const lark: (() => void)[] = [];
 afterEach(() => { for (const stop of lark.splice(0)) stop(); setLarkClient(null); setLarkCliForTests(null); });
@@ -17,7 +17,7 @@ const at = (ms: number) => new Date(ms).toISOString();
 
 it("asked for a code in a private chat, waits for the code bot and sends the new code back in a group with the asker", async () => {
   const app = testApp();
-  app.config.lark.enabled = true; app.config.lark.appId = "cli_bot";
+  testLarkConfig(app).enabled = true; testLarkConfig(app).appId = "cli_bot";
   run(app.db, "insert into lark_cursors(chat_id, name, chat_mode) values('oc_codes','虚拟号通知','p2p')");
   const t0 = Date.now();
   const cli: string[][] = [];

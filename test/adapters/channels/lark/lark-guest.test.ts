@@ -20,7 +20,7 @@ import { dispatchRuleEvent } from "../../../../src/loops/rules/engine.ts";
 import { claimedByRule, listFirings, markAddressed, saveRule } from "../../../../src/loops/rules/store.ts";
 import type { RuleEvent } from "../../../../src/loops/rules/types.ts";
 import { boot } from "../../../../src/main.ts";
-import { readyHome } from "../../../helpers.ts";
+import { readyHome, testLarkConfig } from "../../../helpers.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
 import { setDoubaoVerifyDelaysForTests } from "../../../../src/adapters/channels/lark/messages/doubao-send.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
@@ -59,8 +59,8 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     { channel: "lark", disabled: true },
     { channel: "lark:project", disabled: true },
   ])("applies guest execution access when a queued $channel turn starts (module disabled: $disabled)", async ({ channel, disabled }) => {
-    const config = app.config.lark.guests;
-    app.config.lark.guests = { ...config, fullAccess: true };
+    const config = testLarkConfig(app).guests;
+    testLarkConfig(app).guests = { ...config, fullAccess: true };
     const open = vi.spyOn(acp, "openAcp");
     let runId: string | null = null;
     try {
@@ -77,7 +77,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     } finally {
       if (runId && getRun(app, runId).status === "queued") cancelRun(app, runId);
       syncModules({});
-      app.config.lark.guests = config;
+      testLarkConfig(app).guests = config;
       open.mockRestore();
     }
   });
@@ -89,9 +89,9 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     createSpace(app, { id: "team-repo", name: "项目 A 后端", kind: "project" });
     app.db.prepare("update spaces set parent_id = 'team' where id = 'team-repo'").run();
     expect(guestSpaces(app, "team")).toEqual(["team", "team-repo"]);
-    app.config.lark.guests.spaces = ["team"];
+    testLarkConfig(app).guests.spaces = ["team"];
     expect(guestSpaces(app)).toEqual(["team", "team-repo"]);
-    app.config.lark.guests.spaces = [];
+    testLarkConfig(app).guests.spaces = [];
     app.db.prepare("update spaces set parent_id = null where id = 'team-repo'").run();
     const prep = prepareRun(app, { actor: { role: "guest" }, spaceId: "team", spaces: ["team"], runId: null, lark: { chats: [] } });
     const ctx = toolContextForToken(app, prep.token)!;
@@ -116,10 +116,10 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     const no = await waitGuest(app, askAsGuest(app, { ...q, messageId: "om_g2", text: "帮我在服务器上跑一下 rm -rf" })!.id);
     expect(no).toMatchObject({ verdict: "refuse", reply: "这个我不能帮忙。" });
     expect(no?.answer).toBeUndefined();
-    app.config.lark.guests = { ...app.config.lark.guests, perHour: 2 };
+    testLarkConfig(app).guests = { ...testLarkConfig(app).guests, perHour: 2 };
     expect(askAsGuest(app, { ...q, messageId: "om_g3" })).toBeNull();
     // A personal group space is not opened: the run stands in an empty guest space.
-    app.config.lark.guests = { ...app.config.lark.guests, perHour: 20 };
+    testLarkConfig(app).guests = { ...testLarkConfig(app).guests, perHour: 20 };
     expect(askAsGuest(app, { ...q, senderId: "ou_other", messageId: "om_g4", groupSpace: "personal" })!.spaceId).toBe("guest");
   }, 60000);
 
@@ -152,7 +152,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
   });
 
   it("/ai in a private chat: found once, answered in that chat as the owner, signed", async () => {
-    app.config.lark.commands = { ...app.config.lark.commands, enabled: true };
+    testLarkConfig(app).commands = { ...testLarkConfig(app).commands, enabled: true };
     const now = Date.now();
     const sent: string[][] = [];
     setLarkCliForTests(async (args) => {
@@ -187,8 +187,8 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
   }, 60000);
 
   it("/ai through Doubao: a one-off session sends it, the chat is read back, audited; lark-cli never sends", async () => {
-    app.config.lark.commands = { ...app.config.lark.commands, enabled: true, signedVia: "doubao" };
-    app.config.lark.appId = "cli_bot";
+    testLarkConfig(app).commands = { ...testLarkConfig(app).commands, enabled: true, signedVia: "doubao" };
+    testLarkConfig(app).appId = "cli_bot";
     saveLarkSecret(app.home, { appId: "cli_bot", appSecret: "s" });
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u", expiresAt: new Date(Date.now() + 3600_000).toISOString(), savedAt: "" });
     setDoubaoVerifyDelaysForTests([0]);
@@ -231,7 +231,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     } finally {
       setDoubaoFetchForTests(null);
       setDoubaoVerifyDelaysForTests(null);
-      app.config.lark.commands = { ...app.config.lark.commands, signedVia: "lark-cli" };
+      testLarkConfig(app).commands = { ...testLarkConfig(app).commands, signedVia: "lark-cli" };
     }
   }, 60000);
 
@@ -259,7 +259,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
       if (progress) setTurnCard(app, ask, "om_interim");
     };
     app.events.on("event", interim);
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     const r = createRun(app, { userId: "owner", kind: "lark-command", title: "拉群", input: { kind: "group", chatId: "oc_p2p", chatName: "小王", messageId: "om_c2", text: "排查登录 401", at: now } });
     const done = await waitForRun(app, r.id).finally(() => { app.events.off("event", interim); setLarkClient(null); });
     expect(done.error).toBeNull();

@@ -2,7 +2,7 @@
 // uuid, purpose, bot), the topic opened under it and the chat context the new conversation starts with are
 // compared with what the code produced before it went through the instance (fixtures/front-separate.json).
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { run } from "../../../../src/core/db.ts";
 import { appendToSource } from "../../../../src/context/sources/store.ts";
@@ -23,7 +23,7 @@ const undo: (() => void)[] = [];
 beforeEach(() => {
   app = testApp();
   syncModules({});
-  app.config.lark.bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
+  testLarkConfig(app).bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
   vi.spyOn(inbox, "queueTurn").mockReturnValue({ runId: "queued-demo" } as never);
   vi.spyOn(inbox, "deliverToThread").mockResolvedValue(undefined as never);
 });

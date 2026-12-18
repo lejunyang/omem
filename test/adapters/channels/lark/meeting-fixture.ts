@@ -5,7 +5,7 @@ import { resetMeetingsForTests, setMeetingConsumerForTests } from "../../../../s
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { resetMeetingAnswersForTests } from "../../../../src/loops/intake/meeting-answers.ts";
 import type { Condition } from "../../../../src/loops/rules/types.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 export const apps: ReturnType<typeof testApp>[] = [];
 afterEach(() => {
@@ -25,8 +25,8 @@ export const confirmAt30: Condition = { field: "meeting.participantCount", op: "
 export function setup() {
   const app = testApp();
   apps.push(app);
-  app.config.lark.appId = "cli_main";
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).appId = "cli_main";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   const calls: { method: string; url: string; data?: any; params?: any }[] = [];
   const cards: any[] = [];
   const botEvents: any[][] = [];

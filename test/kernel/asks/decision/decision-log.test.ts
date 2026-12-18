@@ -17,7 +17,7 @@ import { triage } from "../../../../src/loops/mentions/triage.ts";
 import { decisionCommands } from "../../../../src/app/cli/decision.ts";
 import { configSchema } from "../../../../src/core/config.ts";
 import { peerCommands } from "../../../../src/kernel/peers/peer-exec.ts";
-import { openHome } from "../../../helpers.ts";
+import { openHome, testLarkConfig } from "../../../helpers.ts";
 import { queryPlan } from "../../../db-backends.ts";
 
 const apps: App[] = [];
@@ -190,7 +190,7 @@ describe("按结果标注", () => {
   it.each(["owner", "none", "late", "signed"])("分诊忽略：48 小时后看本人在消息后一天内是否回复（%s）", async (reply) => {
     const app = setup(), ms = Date.now() - 3 * DAY;
     run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,content) values('ask','chat-demo',?,'虚构提问')", ms);
-    if (reply !== "none") run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,sender_kind,content) values('reply','chat-demo',?,'owner',?)", ms + (reply === "late" ? 2 * DAY : 3600_000), reply === "signed" ? `答复${app.config.lark.commands.signature}` : "本人答复");
+    if (reply !== "none") run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,sender_kind,content) values('reply','chat-demo',?,'owner',?)", ms + (reply === "late" ? 2 * DAY : 3600_000), reply === "signed" ? `答复${testLarkConfig(app).commands.signature}` : "本人答复");
     const r = await record(app, "triage", "ignore", { ignore: 0.9 }, ended(app, { channel: "lark", chatId: "chat-demo", messageIds: ["ask"] }));
     labelDecisions(app); expect(row(app, r.id).label).toBeNull(); age(app, r.id, 2.1);
     labelDecisions(app); expect(row(app, r.id).label).toBe(reply === "owner" ? "needed" : "unneeded");

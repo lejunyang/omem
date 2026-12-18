@@ -9,7 +9,7 @@ import { agentRunError, type AgentEvent } from "../../../../src/kernel/agent/typ
 import { doubaoToolNames, runBackend } from "../../../../src/kernel/agent/run/dispatch.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { all } from "../../../../src/core/db.ts";
 import { backendLabel } from "../../../../src/kernel/agent/ai/model-names.ts";
 import { saveProbe } from "../../../../src/loops/improve/probe.ts";
@@ -264,7 +264,7 @@ describe("doubao cli", () => {
   it.each(["direct", "fallback"])("records the launched approval once for a guest answered by the assistant (%s)", async route => {
     const app = testApp();
     app.baseUrl = "http://127.0.0.1:1";
-    app.config.lark.guests.fullAccess = true;
+    testLarkConfig(app).guests.fullAccess = true;
     app.config.agents.fullAccess = "sandboxed";
     const cli = { ...fake, env: { FAKE_PERMISSION: "1" } };
     const primary = { ...fake, id: "busy", transport: "acp" as const };
@@ -350,7 +350,7 @@ describe("doubao cli", () => {
   it("deletes a one-off turn's conversation through the OpenAPI, and keeps a thread's", async () => {
     const app = testApp();
     saveLarkSecret(app.home, { appId: "cli_bot", appSecret: "s" });
-    app.config.lark.appId = "cli_bot";
+    testLarkConfig(app).appId = "cli_bot";
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u-1", expiresAt: new Date(Date.now() + 3600_000).toISOString(), savedAt: "" });
     const deleted: string[] = [];
     setDoubaoFetchForTests(async (input, init) => {

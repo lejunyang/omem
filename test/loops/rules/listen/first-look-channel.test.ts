@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
@@ -15,7 +15,7 @@ const input: FirstLookInput = { source: "rule", userId: "owner", brief: "核对�
   chat: { id: "oc_example", name: "项目 A", kind: "group" }, messages: [{ id: "om_question", text: "导出失败", sender: "小王", at: "2026-12-14T11:00:00Z" }] };
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(input.messages[0].at));
-  app = testApp(); app.config.timezone = "Asia/Shanghai"; app.config.lark.ownerOpenId = "ou_owner"; calls = [];
+  app = testApp(); app.config.timezone = "Asia/Shanghai"; testLarkConfig(app).ownerOpenId = "ou_owner"; calls = [];
   const send = async (args: unknown) => { calls.push(args); throw new Error("不应发送"); };
   setLarkClient({ request: send, im: { message: { create: send, reply: send, patch: send } } });
 });

@@ -1,3 +1,4 @@
+import { testLarkConfig } from "../../helpers.ts";
 import { expect, it } from "vitest";
 import { cancelRun, createRun, getRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { all, one, run } from "../../../src/core/db.ts";
@@ -234,7 +235,7 @@ export function registerHandlingCases(fixture: MentionFixture) {
   }, 90000);
 
   it("what is the owner's to decide: a card with the choices as buttons; a choice with something after it starts the handling again, one without settles it", async () => {
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     bot.inChat = true;
     forgetChatBots("oc_team");
     useDecision(true);
@@ -377,7 +378,7 @@ export function registerHandlingCases(fixture: MentionFixture) {
     const other = createRun(app, { userId: "owner", kind: "agent", title: "别的", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "" } }).id;
     expect(JSON.stringify(notificationCard(app, notify(app, { userId: "owner", title: "别的事", body: "…", runId: other }, { push: false })))).not.toContain("打开原消息");
     // The draft card: the same link, apart from its buttons.
-    app.config.lark.enabled = true;
+    testLarkConfig(app).enabled = true;
     run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
     await draftMentionReply(app, id, mention, "周四下午可以上线。", { title: "小王 在「项目 A 讨论群」找你：问上线时间", markdown: "周四下午能上。" }, { chatId: "oc_owner" });
     expect(sent.at(-1)!.content).toContain("打开原消息 →");

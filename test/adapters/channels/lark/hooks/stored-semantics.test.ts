@@ -9,20 +9,20 @@ import { extensions, registeredExtensions } from "../../../../../src/kernel/modu
 import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts";
 import { storedChannelSemantics } from "../../../../../src/kernel/channels/stored-semantics.ts";
 import "../../../../../src/adapters/channels/lark/hooks/stored-semantics.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig, type TestLarkConfig } from "../../../../helpers.ts";
 
-type Bot = App["config"]["lark"]["bots"][number];
+type Bot = TestLarkConfig["bots"][number];
 const bot = (id: string, extra: Partial<Bot>): Bot => ({ id, appId: `cli_${id.replace(/-/g, "")}`, agent: "assistant", enabled: true, ...extra });
 
 // What chatFacts (blocker-facts.ts) did before: the main bot's owner for the owner's items, each extra bot's for its user.
 const beforeIds = (app: App, userId: string) => ({
-  primary: userId === "owner" && app.config.lark.ownerOpenId ? app.config.lark.ownerOpenId : null,
-  extra: app.config.lark.bots.filter((b) => (b.userId ?? "owner") === userId && b.ownerOpenId).map((b) => b.ownerOpenId!),
+  primary: userId === "owner" && testLarkConfig(app).ownerOpenId ? testLarkConfig(app).ownerOpenId : null,
+  extra: testLarkConfig(app).bots.filter((b) => (b.userId ?? "owner") === userId && b.ownerOpenId).map((b) => b.ownerOpenId!),
 });
 // What the signature readers did before: decision-log / notify-outcome in SQL (`? = '' or instr(content, ?) = 0`),
 // owner-notification-knowledge in JS (`!signature || !text.trimEnd().endsWith(signature)`); true = left out as not the owner's.
 const beforeSigned = (app: App, text: string, markAt: "anywhere" | "end") => {
-  const signature = app.config.lark.commands.signature.trim();
+  const signature = testLarkConfig(app).commands.signature.trim();
   return markAt === "end" ? !!signature && text.trimEnd().endsWith(signature) : signature !== "" && text.includes(signature);
 };
 
@@ -61,19 +61,19 @@ describe("ownerIds：主应用主体和额外机器人主体", () => {
     for (const off of [false, true]) {
       setDisabledModules(off ? ["lark"] : []);
       for (const main of mains) for (const bots of botSets) {
-        app.config.lark.ownerOpenId = main;
-        app.config.lark.bots = bots;
+        testLarkConfig(app).ownerOpenId = main;
+        testLarkConfig(app).bots = bots;
         for (const user of users) expect(handler().ownerIds(app, user), `${off ? "关" : "开"} ${main} ${bots.map((b) => b.id)} ${user}`).toEqual(beforeIds(app, user));
       }
     }
   });
 
   it("额外机器人主体归它配置的用户，缺省是本人；缺主应用主体时 primary 为空，不拿额外机器人主体顶替", () => {
-    app.config.lark.ownerOpenId = undefined;
-    app.config.lark.bots = [bot("helper", { ownerOpenId: "ou_boss_helper" }), bot("wang-bot", { ownerOpenId: "ou_wang_bot", userId: "wang" })];
+    testLarkConfig(app).ownerOpenId = undefined;
+    testLarkConfig(app).bots = [bot("helper", { ownerOpenId: "ou_boss_helper" }), bot("wang-bot", { ownerOpenId: "ou_wang_bot", userId: "wang" })];
     expect(handler().ownerIds(app, "owner")).toEqual({ primary: null, extra: ["ou_boss_helper"] });
     expect(handler().ownerIds(app, "wang")).toEqual({ primary: null, extra: ["ou_wang_bot"] });
-    app.config.lark.ownerOpenId = "ou_boss";
+    testLarkConfig(app).ownerOpenId = "ou_boss";
     expect(handler().ownerIds(app, "owner")).toEqual({ primary: "ou_boss", extra: ["ou_boss_helper"] });
     expect(handler().ownerIds(app, "wang")).toEqual({ primary: null, extra: ["ou_wang_bot"] });
   });
@@ -105,7 +105,7 @@ describe("isSyntheticOwnerMessage：代发署名", () => {
     for (const off of [false, true]) {
       setDisabledModules(off ? ["lark"] : []);
       for (const sig of signatures) {
-        app.config.lark.commands.signature = sig;
+        testLarkConfig(app).commands.signature = sig;
         for (const text of texts(sig)) for (const markAt of ["anywhere", "end"] as const) {
           const expected = beforeSigned(app, text, markAt);
           expect(handler().isSyntheticOwnerMessage(app, { text, markAt }), `${off ? "关" : "开"} ${JSON.stringify(sig)} ${JSON.stringify(text)} ${markAt}`).toBe(expected);
@@ -116,10 +116,10 @@ describe("isSyntheticOwnerMessage：代发署名", () => {
   });
 
   it("配置了非默认署名后按配置的署名，旧的默认署名不再算代发；署名设成空就都不算", () => {
-    app.config.lark.commands.signature = "由助理代回";
+    testLarkConfig(app).commands.signature = "由助理代回";
     expect(handler().isSyntheticOwnerMessage(app, { text: "已收到，由助理代回" })).toBe(true);
     expect(handler().isSyntheticOwnerMessage(app, { text: `已收到\n\n${DEFAULT_SIGNATURE}` })).toBe(false);
-    app.config.lark.commands.signature = "";
+    testLarkConfig(app).commands.signature = "";
     expect(handler().isSyntheticOwnerMessage(app, { text: `已收到\n\n${DEFAULT_SIGNATURE}`, markAt: "end" })).toBe(false);
   });
 

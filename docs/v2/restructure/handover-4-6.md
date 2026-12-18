@@ -9,7 +9,7 @@
 | 期 | 状态 | 剩下的 |
 | --- | --- | --- |
 | 4 提议与晋升 | 主链做完了 | P16 用测试模型通过浏览器八步；真实渠道、成员实际计费及部分旧卡/引用收尾另列，不计作通过。 |
-| 5 渠道 | L1c 三批和 L1b-9 已合入；核心不再直接读飞书配置 | L1d-0、L1d、Z1；飞书目录里还有约 20 处直接读 `app.config.lark`（见第 2 节） |
+| 5 渠道 | L1c 三批和 L1b-9 已合入；核心不再直接读飞书配置；L1d-0 已收口测试夹具 | L1d、Z1；飞书目录里还有约 20 处直接读 `app.config.lark`（见第 2 节） |
 | 6 context 契约 | 2a、2b（N6–N12、A0、B0）和 R2 已合入；`context.disabled` 进了设置 | 2c 的七个环节模块和 R3；最后一波的 Q0、Q1、U0、Z0 |
 
 12-18 这一天合进 main 的：
@@ -64,7 +64,7 @@
 
 - **L1b-9 已合入**：飞书模块接管安装向导、重启提示和仅实例主人可见的私聊命令设置。模块关闭时不探测飞书登录、不进设置向导，核心命令接口不返回 `privateChat`。原字段权限和现有配置格式不变。
 - **剩下的直接读取**：`hooks/{chat,doubao,intake-chats,kernel,sessions}.ts`、`module/{cli,http}.ts`、`docs/doc-access.ts`、`tools/administration.ts` 里约 20 处还读 `app.config.lark`，不在 L1c 的三批里。L1d 搬 schema 之前要一起改成 `larkConfig`。
-- **L1d-0**：测试里的 `config.lark` 访问改经 helper 的入口（开工时用 `grep -rl "config\.lark" test` 重新数）。等 L1b 全部合入。
+- **L1d-0 已合入**：测试夹具统一经 `testLarkConfig` 获取可写的模块段。核心旧 schema 的形状断言和故意构造的原始异常输入不改，由 L1d 单独迁移或保留。
 - **L1d**：飞书 schema 和 `DEFAULT_SIGNATURE` 搬进 `src/adapters/channels/lark/module/config.ts`。到那时 `larkConfig` 改成模块加载时解析一次；现在它直接返回核心解析的段（`a1dffe3a0`）。
 - **Z1**：关飞书、开 Telegram 的端到端。等 L1 收尾。
 

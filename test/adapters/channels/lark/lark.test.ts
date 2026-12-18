@@ -20,7 +20,7 @@ import { listWatches, routeWatchedMessages, watchChat } from "../../../../src/ad
 import { expireContexts } from "../../../../src/loops/intake/listen.ts";
 import { recordCodeActivity } from "../../../../src/context/sources/activity.ts";
 import { appendToSource, upsertSource } from "../../../../src/context/sources/store.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 
@@ -93,7 +93,7 @@ describe("feishu bot messaging", () => {
     expect(updated.body.elements[0].text.content).toBe(expected);
     expect(updated.body.elements[1].behaviors[0].value).toEqual(callback);
     expect(raw.body.elements[0].text?.content).toBe(md);
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     expect((await callTool({ ...ctx, larkDraft: true }, "lark_send", { chat_id: "oc_g", markdown: md })).text).toContain("草稿");
     expect(client.calls.at(-1)!.args.data.content).toContain(expected);
     const pending = all<{ payload: string }>(app.db, "select payload from card_interactions where purpose='draft'");
@@ -193,7 +193,7 @@ describe("feishu bot messaging", () => {
 
   it("tells the people a card waits on when someone else clicks it", async () => {
     const app = testApp();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     const { rememberPerson } = await import("../../../../src/adapters/channels/lark/identity/lark-people.ts");
     const { createAsk, getAsk } = await import("../../../../src/kernel/asks/asks.ts");
     const { listNotifications } = await import("../../../../src/kernel/asks/notify.ts");
@@ -265,7 +265,7 @@ describe("feishu bot messaging", () => {
 
   it("turns posts into drafts the owner approves", async () => {
     const app = testApp();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     const client = fakeClient();
     setLarkClient(client);
     const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"], larkDraft: true }))!;
@@ -317,7 +317,7 @@ describe("watched chats", () => {
 
   it("lets the assistant watch a group in batches, in one context, until a time", async () => {
     const app = testApp();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     // Bringing the bot in is lark_invite's (test/adapters/channels/lark/lark-invite.test.ts); set_chat_watch only sets the watch.
     const ask = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: "c_none", messageIds: [] }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
     const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
@@ -347,7 +347,7 @@ describe("watched chats", () => {
 describe("feishu capture (lark-cli)", () => {
   it("reads every active chat incrementally, follows topics, and captures calendar and minutes", async () => {
     const app = testApp();
-    app.config.lark.capture = { ...app.config.lark.capture, mode: "all", attachments: false, docs: false, quietStop: 2 };
+    testLarkConfig(app).capture = { ...testLarkConfig(app).capture, mode: "all", attachments: false, docs: false, quietStop: 2 };
     const t0 = Date.now() - 3600_000;
     const msgs: Record<string, any[]> = {
       oc_a: [
@@ -395,8 +395,8 @@ describe("feishu capture (lark-cli)", () => {
 describe("feishu capture policies by kind of chat", () => {
   it("skips omem's own bot and muted chats, keeps bot chats searchable, and ingests groups only when the owner is involved", async () => {
     const app = testApp();
-    app.config.lark.appId = "cli_omem";
-    app.config.lark.capture = { ...app.config.lark.capture, mode: "all", attachments: false, docs: false, calendar: false, minutes: false, quietStop: 10 };
+    testLarkConfig(app).appId = "cli_omem";
+    testLarkConfig(app).capture = { ...testLarkConfig(app).capture, mode: "all", attachments: false, docs: false, calendar: false, minutes: false, quietStop: 10 };
     runSql(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_ownbot')");
     const t0 = Date.now() - 3600_000;
     const text = (t: string) => JSON.stringify({ text: t });
@@ -485,7 +485,7 @@ describe("feishu capture policies by kind of chat", () => {
 describe("feishu messages as a chat", () => {
   it("keeps quotes, thread replies and images, and backfills history into monthly archives", async () => {
     const app = testApp();
-    app.config.lark.capture = { ...app.config.lark.capture, mode: "all", attachments: true, docs: false, calendar: false, minutes: false, backfill: { days: 0, policies: [], pagesPerMinute: 60, concurrency: 4 } };
+    testLarkConfig(app).capture = { ...testLarkConfig(app).capture, mode: "all", attachments: true, docs: false, calendar: false, minutes: false, backfill: { days: 0, policies: [], pagesPerMinute: 60, concurrency: 4 } };
     const t0 = Date.now() - 3600_000;
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
     const live = [
@@ -543,7 +543,7 @@ describe("feishu messages as a chat", () => {
 
   it("does not repeat messages the bot already wrote into the chat", async () => {
     const app = testApp();
-    app.config.lark.capture = { ...app.config.lark.capture, mode: "all", attachments: false, docs: false, calendar: false, minutes: false };
+    testLarkConfig(app).capture = { ...testLarkConfig(app).capture, mode: "all", attachments: false, docs: false, calendar: false, minutes: false };
     const t0 = Date.now() - 3600_000;
     // The bot is in the group and wrote the first message as it arrived.
     appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_g", title: "项目群", lines: ["[2026-10-20 10:00] 小王: 发布好了吗 (om_1)"] });

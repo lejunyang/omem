@@ -19,7 +19,7 @@ import { getKb } from "../../../../src/adapters/channels/lark/knowledge/bases.ts
 import { scheduleScout } from "../../../../src/adapters/channels/lark/docs/lark-knowledge.ts";
 import { persistChatMessages, sourceMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { captureSpace, ownerCaptureSpaces } from "../../../../src/kernel/identity/capture-space.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const member = "writer";
@@ -51,13 +51,13 @@ function setup() {
     text: "退款多久到账", fromApp: false, groupSpace,
   })!;
   app.config.ai.decision.gatekeeper = false;
-  app.config.lark.guests.spaces = [];
+  testLarkConfig(app).guests.spaces = [];
   return { app, handle, stored, guest, model };
 }
 
 it("飞书按发送者搜索漏消息时，翻完单聊各页，只处理本人发给别人的指令一次", async () => {
   const { app } = setup();
-  app.config.lark.commands.enabled = true;
+  testLarkConfig(app).commands.enabled = true;
   run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_bot')");
   const message = (id: string, sender: string, chatId = chat) => ({
     message_id: id, chat_id: chatId, msg_type: "text", content: "/ai拉群 排查登录问题",
@@ -85,7 +85,7 @@ it("飞书按发送者搜索漏消息时，翻完单聊各页，只处理本人�
 
 it("私聊指令延迟五分钟才搜到时仍能处理，升级不扩大旧窗口，最多回看十五分钟", async () => {
   const { app } = setup();
-  app.config.lark.commands.enabled = true;
+  testLarkConfig(app).commands.enabled = true;
   const minute = 60_000;
   const at = Math.floor(Date.now() / minute) * minute;
   run(app.db, "insert into kv(key,value) values('lark_cmd_since_ms',?)", String(at - minute));
@@ -111,7 +111,7 @@ it("私聊指令延迟五分钟才搜到时仍能处理，升级不扩大旧窗�
 
 it("私聊指令记录本人和发指令的登录，切换飞书账号后不读原来的私聊", async () => {
   const { app, model, stored, handle } = setup();
-  app.config.lark.commands.enabled = true;
+  testLarkConfig(app).commands.enabled = true;
   let login = "ou_local";
   const calls: string[][] = [];
   setLarkCliForTests(async args => {
@@ -153,11 +153,11 @@ it("私聊指令生成回复期间换登录，不能再以新账号发出", asyn
 
 it("访客用机器人的账号处理，门卫和回答者都只能读排队时已开放的空间", async () => {
   const { app, model, stored, guest, handle } = setup();
-  app.config.lark.guests.fullAccess = false;
+  testLarkConfig(app).guests.fullAccess = false;
   const job = guest("om_q", shop);
   expect(stored(job)).toEqual({ user_id: "owner", space_id: shop });
-  app.config.lark.guests.spaces = [later];
-  app.config.lark.guests.fullAccess = true;
+  testLarkConfig(app).guests.spaces = [later];
+  testLarkConfig(app).guests.fullAccess = true;
   model.mockResolvedValueOnce(answer('{"verdict":"answer"}'));
   await expect(handle(job)).resolves.toMatchObject({ verdict: "answer" });
   for (const role of ["gatekeeper", "guest"]) expect(model).toHaveBeenCalledWith(app, expect.objectContaining({
@@ -171,9 +171,9 @@ it("群换空间、撤销开放或有人把访客任务换成成员账号，都�
   const group = guest("om_g", shop);
   setChatSettings(app, "lark", chat, { spaceId: later });
   await expect(handle(group)).resolves.toMatchObject({ verdict: "ignore" });
-  app.config.lark.guests.spaces = [shop];
+  testLarkConfig(app).guests.spaces = [shop];
   const direct = guest("om_d");
-  app.config.lark.guests.spaces = [];
+  testLarkConfig(app).guests.spaces = [];
   await expect(handle(direct)).resolves.toMatchObject({ verdict: "ignore" });
   run(app.db, "update runs set user_id=? where id=?", member, direct.id);
   await expect(handle(direct)).rejects.toThrow("主人");
@@ -182,10 +182,10 @@ it("群换空间、撤销开放或有人把访客任务换成成员账号，都�
 
 it("访客回答生成后发现空间已关闭，不返回答案", async () => {
   const { app, guest, model, handle } = setup();
-  app.config.lark.guests.spaces = [shop];
+  testLarkConfig(app).guests.spaces = [shop];
   const job = guest("om_reply");
   model.mockResolvedValueOnce(answer('{"verdict":"answer"}')).mockImplementationOnce(async () => {
-    app.config.lark.guests.spaces = [];
+    testLarkConfig(app).guests.spaces = [];
     return answer("仅供测试的材料");
   });
   const result = await handle(job);
@@ -196,7 +196,7 @@ it("访客回答生成后发现空间已关闭，不返回答案", async () => {
 
 it("知识库建议只认本人的全库任务，错误的排队记录不能挡住新任务", async () => {
   const { app, handle, stored, model } = setup();
-  app.config.lark.knowledge.autoApply = "off";
+  testLarkConfig(app).knowledge.autoApply = "off";
   run(app.db, "insert into wiki_spaces(id,name,status,discovered_at) values('kb-a','退款说明','new',?)", new Date().toISOString());
   const old = createRun(app, { kind: "kb-scout", userId: member, spaceId: personal, title: "旧任务", input: { kbIds: ["kb-a"] } });
   const limited = createRun(app, { kind: "kb-scout", userId: "owner", spaceId: "personal", title: "只看商城", input: { spaces: [shop], kbIds: ["kb-a"] } });

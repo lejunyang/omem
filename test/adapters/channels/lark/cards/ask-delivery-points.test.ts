@@ -12,7 +12,7 @@ import { deliverToThread, registerThreadSender } from "../../../../../src/kernel
 import { registerPluginChannel } from "../../../../../src/kernel/modules/plugins/catalog/channels.ts";
 import type { LoadedPlugin } from "../../../../../src/kernel/modules/plugins/registry.ts";
 import { all, run } from "../../../../../src/core/db.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 describe("建议回退声明", () => {
   const app = testApp();
@@ -192,7 +192,7 @@ describe("按渠道实例退化提问", () => {
 
   it("飞书网页应用开启时，其他渠道的表单仍使用普通网页链接", async () => {
     app.config.webUrl = "https://omem.example.test";
-    Object.assign(app.config.lark, { appId: "cli_test", webApp: true });
+    Object.assign(testLarkConfig(app), { appId: "cli_test", webApp: true });
     const inst = instance("example-text");
     undo.push(registerChannel(app, larkChannelInstance(app, "main")), registerChannel(app, inst));
     const thread = createThread(app, { userId: "owner", channel: inst.id, key: "example-room", spaceId: "personal" });
@@ -254,7 +254,7 @@ describe("飞书的网页文字回退", () => {
   it("提问在线程发送，展示失败时改发主人私聊", async () => {
     const app = testApp();
     app.config.webUrl = "https://omem.example.test";
-    Object.assign(app.config.lark, { appId: "cli_test", webApp: true, ownerOpenId: "ou_owner" });
+    Object.assign(testLarkConfig(app), { appId: "cli_test", webApp: true, ownerOpenId: "ou_owner" });
     const inst = larkChannelInstance(app, "main");
     const unregister = registerChannel(app, inst);
     const post = vi.fn(async (req: { data: { receive_id: string; content: string } }) => {
@@ -263,7 +263,7 @@ describe("飞书的网页文字回退", () => {
     });
     const client = { im: { message: { create: post } } };
     setLarkClient(client);
-    registerBotReplies(app, "main", client, "lark", app.config.lark);
+    registerBotReplies(app, "main", client, "lark", testLarkConfig(app));
     try {
       const thread = (key: string) => createThread(app, { userId: "owner", channel: "lark", key, spaceId: "personal" });
       const original = thread("oc_project");

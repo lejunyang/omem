@@ -23,14 +23,14 @@ import { getProbe, listProbes, matchProbe, runProbes, saveProbe } from "../../..
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 /**
  * 快速通道 (docs/v2/loops/first-look.md) through the real ACP + MCP path: the first look is the fake agent in
  * FAKE_MODE=first-look (test/fake-acp-agent.ts), handing in with first_look_outcome over the bridge.
  */
 const app = testApp();
-app.config.lark.ownerOpenId = "ou_owner";
+testLarkConfig(app).ownerOpenId = "ou_owner";
 app.config.agents.routing.choose.rules = "off";
 const fake = (id: string) => agentProfileSchema.parse({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "first-look" }, idleTimeoutMs: 60000 });
 app.config.agents.default = "fake";

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import { linkIdentity } from "../../../../../src/core/users.ts";
 import { createRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
@@ -27,7 +27,7 @@ afterEach(() => { for (const stop of stops.splice(0)) stop(); vi.restoreAllMocks
 
 function fixture(allowed = ["ou_owner"]) {
   const app = testApp(); apps.push(app);
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   app.config.agents.profiles.push({ id: "stub", transport: "acp", command: process.execPath, args: ["test/fake-acp-agent.ts"], env: {}, idleTimeoutMs: 60000 });
   linkIdentity(app, "owner", "lark", "ou_owner");
   const task = startLongTask(app, { userId: "owner", spaceId: "personal", goal: "核对项目 A", ai: { profile: "stub" } });
@@ -44,7 +44,7 @@ function fixture(allowed = ["ou_owner"]) {
 const asks = (app: ReturnType<typeof testApp>, id: string) => all<{ id: string }>(app.db, "select id from asks where json_extract(context,'$.legacyCard')=?", id);
 const click = (app: ReturnType<typeof testApp>, action: string, user = "ou_owner") => handleCardAction(app, { operator: { open_id: user }, context: { open_message_id: "om_old", open_chat_id: "oc_example" }, action: { value: { action } } });
 async function start(app: ReturnType<typeof testApp>) {
-  app.config.lark.enabled = true;
+  testLarkConfig(app).enabled = true;
   setLarkCliForTests(async () => ({ data: {} }));
   vi.spyOn(bot, "startLarkBot").mockResolvedValue({ stop() {} } as Awaited<ReturnType<typeof bot.startLarkBot>>);
   stops.push(await startLark({ app, background: true }));

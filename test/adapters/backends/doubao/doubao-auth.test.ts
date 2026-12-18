@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import { createUser, OWNER } from "../../../../src/core/users.ts";
 import { storeConnection, closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { setFeatureOff } from "../../../../src/kernel/identity/connections/connections.ts";
@@ -29,7 +29,7 @@ const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", comma
 const local = agentProfileSchema.parse({ id: "local", transport: "acp", command: process.execPath });
 const ok = (data: unknown) => new Response(JSON.stringify({ code: 0, data }));
 const apps: ReturnType<typeof testApp>[] = [];
-const setup = () => { const app = testApp(); apps.push(app); app.config.lark.appId = "demo"; app.config.agents.doubao.project = ""; return app; };
+const setup = () => { const app = testApp(); apps.push(app); testLarkConfig(app).appId = "demo"; app.config.agents.doubao.project = ""; return app; };
 const connect = (app: ReturnType<typeof testApp>, userId: string, token = "member-token") => storeConnection(app, { userId, provider: "lark", accountId: userId, accountName: "用户 A", scopes: DOUBAO_SCOPES, accessToken: token, expiresIn: 7200 });
 const ownerToken = (app: ReturnType<typeof testApp>) => saveDoubaoToken(app.home, { appId: "demo", accessToken: "owner-token", expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
 afterEach(() => { vi.restoreAllMocks(); setDoubaoFetchForTests(null); for (const app of apps.splice(0)) { closeVault(app.home); app.db.close(); } });

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { all, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { createRun, getRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
@@ -25,8 +25,8 @@ const chat = { id: "oc_example", name: "项目 A", kind: "group" as const };
 const outcome: Outcome = { outcome: "answered", text: "模板需要更新。", evidence: "任务记录已核对。", next: "核对模板版本", by: "model" };
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-14T11:00:00Z"));
-  app = testApp(); app.config.timezone = "Asia/Shanghai"; app.config.lark.ownerOpenId = "ou_owner";
-  app.config.lark.bots = [{ id: "helper", ownerOpenId: "ou_helper_owner" }] as never;
+  app = testApp(); app.config.timezone = "Asia/Shanghai"; testLarkConfig(app).ownerOpenId = "ou_owner";
+  testLarkConfig(app).bots = [{ id: "helper", ownerOpenId: "ou_helper_owner" }] as never;
   calls = []; aliases = new Map(); failEphemeral = false;
   onLarkSent(s => { run(app.db, "insert into lark_sent(message_id,chat_id,run_id,conversation_id,purpose,bot,at) values (?,?,?,?,?,?,?)", s.messageId, s.chatId, s.runId, s.conversationId, s.purpose, s.bot, new Date().toISOString()); });
   for (const bot of ["main", "helper"]) {
@@ -95,8 +95,8 @@ it.each([true, false, null])("本人在群三态 %s", async known => {
   const { d } = await look("ephemeral", outcome, { bot: "helper" }); check(`membership/${known}`, d);
 });
 it("ephemeral 失败改私聊", async () => { failEphemeral = true; const { d } = await look("ephemeral"); check("fallback/failure", d); });
-it("机器人下没有用户 id 改私聊", async () => { delete app.config.lark.bots[0].ownerOpenId; const { d } = await look("ephemeral", outcome, { bot: "helper" }); check("fallback/id", d); });
-it("主机器人没有私聊目标发通知", async () => { app.config.lark.ownerOpenId = undefined; const { d } = await look("dm"); check("fallback/notification", d); });
+it("机器人下没有用户 id 改私聊", async () => { delete testLarkConfig(app).bots[0].ownerOpenId; const { d } = await look("ephemeral", outcome, { bot: "helper" }); check("fallback/id", d); });
+it("主机器人没有私聊目标发通知", async () => { testLarkConfig(app).ownerOpenId = undefined; const { d } = await look("dm"); check("fallback/notification", d); });
 it("已知私聊会话用主机器人", async () => { run(app.db, "insert into kv(key,value) values ('lark_owner_chat','oc_private')"); const { d } = await look("dm", outcome, { bot: "helper" }); check("dm/chat", d); });
 it.each(["main", "helper"])("成员在 %s 下的 id", async bot => {
   createUser(app, { id: "member", name: "小林" }); linkIdentity(app, "member", "lark", "ou_member", { kind: "alias" });

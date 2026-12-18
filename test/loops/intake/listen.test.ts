@@ -11,7 +11,7 @@ import { chatListened, contextsOfChat, getContext, migrateWatches, saveContext }
 import { casesText, nearCases, playbookOf } from "../../../src/loops/intake/listen-cases.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 afterEach(() => setLarkClient(null));
 
@@ -51,7 +51,7 @@ describe("「关注」", () => {
 
   it("gives a group's message to every 关注 it is in, and only the most specific one replies", async () => {
     const app = testApp();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     setLarkClient(fakeClient());
     const place = saveContext(app, { userId: "owner", kind: "place", name: "值班群", chats: ["oc_ops"], brief: { handle: ["报错"], skip: [], valid: "有依据", at: new Date().toISOString() } });
     const a = upsertItem(app, undefined, { userId: "owner", title: "事项 A", spaceId: "personal" }, "user");

@@ -6,13 +6,13 @@ import { setDisabledModules } from "../../../../../src/kernel/modules/switch.ts"
 import { channelDirectId, configuredChannelIdentityOf } from "../../../../../src/kernel/identity/channel-ids/channel-points.ts";
 import { larkOpenIdOf } from "../../../../../src/adapters/channels/lark/identity/open-id.ts";
 import "../../../../../src/adapters/channels/lark/hooks/identity.ts";
-import { testApp } from "../../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 let app: App;
 beforeEach(() => {
   app = testApp();
-  app.config.lark.ownerOpenId = "ou_boss";
-  app.config.lark.appId = "cli_main";
+  testLarkConfig(app).ownerOpenId = "ou_boss";
+  testLarkConfig(app).appId = "cli_main";
 });
 afterEach(() => {
   setDisabledModules([]);
@@ -37,7 +37,7 @@ it("只认主应用 ownerOpenId 本身，返回调用方给的主人账号；别
   const handler = configuredChannelIdentityOf("lark")!;
   expect(handler.resolve(app, "ou_boss", "someone")).toEqual({ userId: "someone", appId: "cli_main", kind: "alias" });
   for (const id of ["ou_other", " ou_boss", "OU_BOSS", "ou_bos", ""]) expect(handler.resolve(app, id, "owner")).toBeNull();
-  app.config.lark.bots = [{ id: "helper", appId: "cli_helper", agent: "assistant", enabled: true, ownerOpenId: "ou_boss_in_helper" }];
+  testLarkConfig(app).bots = [{ id: "helper", appId: "cli_helper", agent: "assistant", enabled: true, ownerOpenId: "ou_boss_in_helper" }];
   expect(handler.resolve(app, "ou_boss_in_helper", "owner")).toBeNull();
 });
 

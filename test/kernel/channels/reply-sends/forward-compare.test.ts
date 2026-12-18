@@ -2,7 +2,7 @@
 // in as the owner, the group of three made once) is untouched; only the last send changed. What Feishu got,
 // with which bot and uuid, is compared with what the code produced before (fixtures/forward.json).
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig } from "../../../helpers.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { run } from "../../../../src/core/db.ts";
 import { OWNER } from "../../../../src/core/users.ts";
@@ -29,9 +29,9 @@ beforeEach(() => {
   app = testApp();
   rules = 0;
   syncModules({});
-  app.config.lark.enabled = true;
-  app.config.lark.appId = "cli_bot";
-  app.config.lark.bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
+  testLarkConfig(app).enabled = true;
+  testLarkConfig(app).appId = "cli_bot";
+  testLarkConfig(app).bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
   setLarkCliForTests(async (args) => {
     cli.push(args);
     if (args.includes("+chat-members-list")) return { data: { bots: [{ app_id: "cli_bot", name: "omem" }] } };

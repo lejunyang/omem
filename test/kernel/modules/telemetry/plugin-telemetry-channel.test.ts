@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, testLarkConfig, type TestLarkConfig } from "../../../helpers.ts";
 import { all } from "../../../../src/core/db.ts";
 import { startLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
@@ -16,7 +16,7 @@ it("records disconnect, reconnect and errors from the SDK callbacks", async () =
   const app = testApp();
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
-  app.config.lark.bots.push({ id: "probe", appId: "cli_fixture", enabled: true, agent: "assistant" } as typeof app.config.lark.bots[number]);
+  testLarkConfig(app).bots.push({ id: "probe", appId: "cli_fixture", enabled: true, agent: "assistant" } as TestLarkConfig["bots"][number]);
   saveLarkSecret(app.home, { appId: "cli_fixture", appSecret: "FAKE_SECRET_MARKER" });
   try {
     await startLarkBot(app, "probe");

@@ -4,7 +4,7 @@ import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { registerLoginProvider, setAuthFetchForTests } from "../../../../../src/kernel/identity/connections/providers.ts";
 import { findConnection } from "../../../../../src/kernel/identity/vault.ts";
 import { grantLink, guestUserId, hasGrant } from "../../../../../src/adapters/channels/lark/identity/grants.ts";
-import { testApp, testHome } from "../../../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../../../helpers.ts";
 
 /**
  * The Feishu web app login and a colleague's grant link after the kernel took them over by `:provider`
@@ -101,7 +101,7 @@ describe("with the Feishu module on", () => {
       expect(owner.json()).toMatchObject({ ok: true, userId: "owner", restricted: false });
       expect(one<{ via: string }>(app.db, "select via from auth_sessions where user_id = 'owner' order by created_at desc limit 1")!.via).toBe("lark-app");
       // The web app turned off: not in the session, and the address refuses.
-      app.config.lark.webApp = false;
+      testLarkConfig(app).webApp = false;
       expect((await server.inject({ ...REMOTE, url: "/api/auth/session" })).json().appLogin).toEqual({});
       const off = await server.inject({ ...REMOTE, method: "POST", url: "/api/auth/lark/app", payload: { code: "c_owner" } });
       expect(off.statusCode).toBe(403);

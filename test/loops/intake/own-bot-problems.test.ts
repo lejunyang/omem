@@ -6,7 +6,7 @@ import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel/instance.ts";
 import { followProblemMessages, trackProblem } from "../../../src/loops/intake/listen-problems.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
-import { testApp, testHome } from "../../helpers.ts";
+import { testApp, testHome, testLarkConfig } from "../../helpers.ts";
 
 let app: App;
 const undos: (() => void)[] = [];
@@ -19,8 +19,8 @@ afterEach(() => new Promise<void>(resolve => setImmediate(resolve)));
 
 async function setup(main: boolean, disabled = false) {
   app = testApp(testHome({ modules: { disabled: disabled ? ["lark"] : [] } }));
-  app.config.lark.appId = "cli_main";
-  app.config.lark.bots.push({ id: "helper", enabled: true, appId: "cli_helper", agent: "assistant" });
+  testLarkConfig(app).appId = "cli_main";
+  testLarkConfig(app).bots.push({ id: "helper", enabled: true, appId: "cli_helper", agent: "assistant" });
   if (main) undos.push(registerChannel(app, larkChannelInstance(app, "main")));
   if (!disabled) undos.push(registerChannel(app, larkChannelInstance(app, "helper")));
   const handling = createRun(app, { userId: "owner", kind: "agent", title: "项目 A 问题", input: { spec: "assistant", task: "检查项目 A", mention: { chatId: "oc_project" } } });

@@ -24,7 +24,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity } from "../../../src/core/users.ts";
 import { run, all, one } from "../../../src/core/db.ts";
 import { zonedParts } from "../../../src/core/util.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 import { policySchema } from "../../../src/kernel/agent/ai/ai-policy-schema.ts";
 import * as dispatch from "../../../src/kernel/agent/run/dispatch.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
@@ -214,7 +214,7 @@ describe("长任务跟进", () => {
 
   it("群话题直接补充立即唤醒助手，命令、HTTP 和按钮操作同一任务，附件单独采集", async () => {
     const app = testApp();
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     app.config.agents.profiles.push({ id: "claude", model: "opus", transport: "acp", command: process.execPath, args: ["test/fake-acp-agent.ts"], env: {}, idleTimeoutMs: 60000 });
     createSpace(app, { id: "docs", name: "项目文档" });
     createUser(app, { id: "editor", name: "编辑" });
@@ -234,7 +234,7 @@ describe("长任务跟进", () => {
       },
     });
     const bot = await setupLarkBot(app, "main", client("ou_bot"));
-    app.config.lark.bots.push({ id: "other", appId: "cli_other", agent: "assistant", enabled: true, userId: "editor", ownerOpenId: "ou_editor_other" });
+    testLarkConfig(app).bots.push({ id: "other", appId: "cli_other", agent: "assistant", enabled: true, userId: "editor", ownerOpenId: "ou_editor_other" });
     const otherBot = await setupLarkBot(app, "other", client("ou_other"));
     const server = Fastify();
     registerLongTaskRoutes(server, app, () => "editor");

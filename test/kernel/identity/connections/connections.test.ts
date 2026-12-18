@@ -17,7 +17,7 @@ import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
-import { readyHome } from "../../../helpers.ts";
+import { readyHome, testLarkConfig } from "../../../helpers.ts";
 
 let refreshCalls = 0;
 let flakyCalls = 0;
@@ -725,7 +725,7 @@ describe("connections", async () => {
   it("marks whom a space is read for as “本人”: the member in their own space, the owner in a team space", async () => {
     const { captureForMember } = await import("../../../../src/adapters/channels/lark/lark-member-capture.ts");
     const { setChatCapture } = await import("../../../../src/kernel/identity/connections/connections.ts");
-    app.config.lark.ownerOpenId = "ou_owner";
+    testLarkConfig(app).ownerOpenId = "ou_owner";
     createSpace(app, { id: "proj-b", name: "项目 B" });
     addMember(app, "proj-b", "ann", "editor");
     run(app.db, "insert into kv(key, value) values('lark_subscriptions', ?) on conflict(key) do update set value = excluded.value", JSON.stringify([{ chatId: "oc_proj", spaceId: "proj-b" }]));

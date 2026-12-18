@@ -19,7 +19,7 @@ import { saveRule } from "../../../src/loops/rules/store.ts";
 import { saveSituation } from "../../../src/loops/situations/settings.ts";
 import { startSituation } from "../../../src/loops/situations/instances.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 let app: ReturnType<typeof testApp>;
 const sent: { op: string; content: string }[] = [];
@@ -28,7 +28,7 @@ const outcome: Outcome = { outcome: "answered", text: "导出用了旧模板。"
 
 beforeEach(() => {
   app = testApp();
-  app.config.lark.ownerOpenId = "ou_owner";
+  testLarkConfig(app).ownerOpenId = "ou_owner";
   sent.length = 0;
   const send = (op: string) => async (args: unknown) => {
     sent.push({ op, content: JSON.stringify(args) });
