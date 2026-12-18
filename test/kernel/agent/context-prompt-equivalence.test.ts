@@ -52,8 +52,8 @@ it.each(branches)("旧提示词按字节一致：%s", async (branch: Branch) => 
     expect(last.message).toContain("## 本会话到目前为止的摘要");
     expect(last.message).toContain("## 最近的对话");
   }
-  if (branch === "experience-over-threshold") expect(first.system.match(/^- 经验 mem:/gm)).toHaveLength(6);
-  if (branch === "experience-over-threshold") expect(first.system).toContain("还有 7 条没列在这里");
+  if (branch === "experience-over-threshold") expect(first.system.match(/^- 经验 mem:/gm)).toHaveLength(12);
+  if (branch === "experience-over-threshold") expect(first.system).toContain("还有 1 条没列在这里");
   if (branch === "task-experience-over-threshold") expect(first.system.match(/^- 经验 mem:/gm)).toHaveLength(13);
   if (branch === "with-vectors") expect(first.message).toContain("项目 A 的普通配送时限为七天。");
   if (branch === "without-vectors") expect(first.message).not.toContain("项目 A 的普通配送时限为七天。");

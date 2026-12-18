@@ -56,7 +56,7 @@
 | 共同说明、角色正文、AGENTS.md | `toolSections` 按工具、本地能力和场景删小节；没有统一 token 配额，预算测试检查整个 system 字符数 | `prepare.ts:410–418`、`prompt/instruction-sections.ts` → 内核角色渲染；专项小节随种类声明过滤 |
 | 当前空间、SPACE.md、工作目录 | 空间必须存在；本地工具后端才带目录；正文 `.trim()`，无统一截断 | `prepare.ts:378–384,436` → 空间/运行内核；目录不是材料全文 |
 | 仓库说明、相关空间 | 工作仓库由运行关联取出；相关空间按可读范围，访客不联查；列出检索工具名 | `prepare.ts:380–385` 和前面的 readable/related 计算 → 空间内核 + 材料相关说明 |
-| 偏好、专属经验、剩余经验目录 | 对话最多 60 条偏好；专属经验 ≤12 全带，否则最新 6。任务最多 16 条专属偏好、12 条专属经验、8 条共享相关项；任务前 2000 字用于挑选，无向量取较新项，向量有 lessonFloor=0.55 | `run/lessons.ts:65–159` 的 `standingLessons/lessonsOfTask` → 记忆 |
+| 偏好、专属经验、剩余经验目录 | 对话最多 60 条偏好；专属经验最多 12 条，超过取最新的 12 条。任务最多 16 条专属偏好、12 条专属经验、8 条共享相关项；任务前 2000 字用于挑选，无向量取较新项，向量有 lessonFloor=0.55 | `run/lessons.ts:65–159` 的 `standingLessons/lessonsOfTask` → 记忆 |
 | 每轮相关记忆 | `memory.passive.enabled`，缺向量返回空；默认 cosine≥0.6，最多 5；重排可另设门槛，等待 3 秒。任务只给 recallPurpose=answer 的角色，upkeep 角色不被动带；会话按 session 去重 | `memory/passive.ts` 的 `nearMemories/passiveRecall`；`run/runner.ts:540–555`；`session/recall.ts:30–57` → 记忆 |
 | 空间挂载技能 | 有 `read_skill`；当前空间、父空间和工作仓库，过滤可读范围；挂载技能说明及名字由 spaceSkillsText 生成 | `prepare.ts:382–385`；`prompt/specs.ts` 的 `spaceSkillsText` → 技能 |
 | 技能目录、相近技能 | 有 `read_skill`；建议开且所有技能已有向量才压缩目录，否则沿用完整目录。建议最多 4，threshold=0.55，standout=3.5；描述最多 120 字。回放禁用自动建议，hideSkills 影响目录 | `prepare.ts:393–402,561–570`；`context/skills/skill-suggest.ts:80–104,154–199` → 技能 |
