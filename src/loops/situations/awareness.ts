@@ -1,3 +1,4 @@
+import { situationCutoff, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -23,13 +24,14 @@ export function activeSituationsNote(app: App, userId: string, conversationId?: 
 
 type Move = { key: string; at: string; text: string; where: string; local: boolean };
 export function situationOwnerMoves(app: App, i: SituationInstance, limit = 30): Move[] {
+  const cutoff = Math.max(Date.parse(i.startedAt), situationCutoff(app));
   const conv = all<{ id: string; ext: string | null; text: string; created_at: string; title: string; conversation_id: string; linked: number }>(app.db,
     `select m.id,json_extract(m.meta,'$.externalId') ext,m.text,m.created_at,c.title,m.conversation_id,
       exists(select 1 from item_materials where item_id=? and kind='conversation' and ref=c.id) linked
       from messages m join conversations c on c.id=m.conversation_id
       where c.user_id=? and m.created_at>=? and c.id!=? and ${OWNER_WORDS}
       and not exists(select 1 from situation_seen where context_id=? and key=case when json_extract(m.meta,'$.externalId') is null then 'msg:'||m.id else 'lark:'||json_extract(m.meta,'$.externalId') end)
-      order by m.created_at,m.id limit ?`, i.itemId, i.userId, i.startedAt, i.conversationId, i.id, limit);
+      order by m.created_at,m.id limit ?`, i.itemId, i.userId, new Date(cutoff).toISOString(), i.conversationId, i.id, limit);
   const lark = all<{ message_id: string; chat_id: string; content: string; create_ms: number; linked: number }>(app.db,
     `select message_id,m.chat_id,content,create_ms,exists(select 1 from item_materials im
        left join sources s on im.kind='source' and s.id=im.ref and s.kind='chat' and s.deleted_at is null
@@ -41,7 +43,7 @@ export function situationOwnerMoves(app: App, i: SituationInstance, limit = 30):
      from lark_messages m where sender_kind='owner' and create_ms>=? and not exists(select 1 from situation_seen where context_id=? and key='lark:'||m.message_id)
        and not exists(select 1 from lark_sent where message_id=m.message_id)
        and not exists(select 1 from messages where conversation_id=? and json_extract(meta,'$.situationEvent')='lark:'||m.message_id)
-     order by create_ms,m.message_id limit ?`, i.userId, i.itemId, i.conversationId, Date.parse(i.startedAt), i.id, i.conversationId, limit);
+     order by create_ms,m.message_id limit ?`, i.userId, i.itemId, i.conversationId, cutoff, i.id, i.conversationId, limit);
   const byKey = new Map<string, Move>();
   for (const m of conv) {
     const key = m.ext ? `lark:${m.ext}` : `msg:${m.id}`;
@@ -100,7 +102,7 @@ export async function tickSituations(app: App) {
   try {
     await (await import("./escalations.ts")).tickEscalations(app);
     await closeDueSituations(app);
-    const active = listSituations(app, OWNER, { status: "active", limit: 1000 });
+    const active = listSituations(app, OWNER, { status: "active", limit: 1000 }).filter(i => situationResumable(app, i));
     // Cap simultaneous model work across instances; no active situations means no message scans.
     for (let k = 0; k < active.length; k += 3) await Promise.all(active.slice(k, k + 3).map(async i => {
       try {

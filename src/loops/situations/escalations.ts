@@ -1,3 +1,4 @@
+import { situationAccepts, situationResumable, situationCutoff } from "./state.ts";
 import { recordSituationMark, noteSituationHuman } from "./marks.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -32,6 +33,7 @@ export async function inviteEscalationPeople(app: App, i: SituationInstance, peo
   if (!people.every(p => allowed.includes(p))) throw new HttpError(403, "只能用机器人邀请升级场景名单中的人");
   requireEscalationChannel();
   const targets = await escalationTargets(app, people);
+  if (!liveTarget(app, i)) throw new HttpError(409, "持续跟进已结束、停用或换群，没有发出邀请");
   await inviteTargets(app, i, targets, runId);
   return targets;
 }
@@ -42,10 +44,20 @@ async function inviteTargets(app: App, i: SituationInstance, targets: Target[], 
   }
 }
 
+/** Recheck after directory lookups and every outgoing step. A detached group is not a destination. */
+function liveTarget(app: App, i: SituationInstance, p?: Pending) {
+  if (!moduleEnabled("situations") || !moduleEnabled("lark") || !i.chatId) return false;
+  const fresh = requireInstance(app, OWNER, i.id);
+  if (fresh.status !== "active" || fresh.closingRun || fresh.chatId !== i.chatId || !situationResumable(app, fresh)) return false;
+  if (p && (!situationAccepts(app, Date.parse(p.started_at)) || !one(app.db,
+    "select 1 from situation_escalations where id=? and step=? and status='waiting'", p.id, p.step))) return false;
+  return true;
+}
+
 export async function escalateSituation(app: App, i: SituationInstance, scene: string, note: string, runId: string, at = Date.now()) {
   if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   const fresh = requireInstance(app, OWNER, i.id), c = requireSituation(app, OWNER, i.contextId);
-  if (fresh.status !== "active" || fresh.closingRun) throw new HttpError(409, "这一次已在收尾");
+  if (!situationAccepts(app, at) || fresh.status !== "active" || fresh.closingRun || !situationResumable(app, fresh)) throw new HttpError(409, "这一次已在收尾或属于停用前的跟进");
   if (!fresh.chatId) throw new HttpError(400, "先绑定这一次的群");
   const selected = c.knobs.escalations?.find(e => e.id === scene);
   if (!selected) throw new HttpError(400, "没有这个升级场景，请按本人的名单选择");
@@ -66,6 +78,7 @@ async function executeStep(app: App, p: Pending, i: SituationInstance, at: numbe
     requireEscalationChannel();
     if (step.kind !== "command") targets = await escalationTargets(app, step.people, step.kind === "mention" ? i.chatId! : undefined);
   } catch (e) { error = (e as Error).message; }
+  if (!liveTarget(app, i, p)) return;
   // Persist recipients and the wait before writing outward; live events can arrive during the request.
   run(app.db, "update situation_escalations set step_at=?,due_at=?,targets=? where id=?", iso(at), iso(at + scene.waitMinutes * 60_000), JSON.stringify(targets), p.id);
   try {
@@ -75,6 +88,7 @@ async function executeStep(app: App, p: Pending, i: SituationInstance, at: numbe
     if (step.kind === "command") await deliverTo(app, to, step.text, { runId: p.run_id, conversationId: i.conversationId, plain: true });
     else if (step.kind === "invite") {
       await inviteTargets(app, i, targets, p.run_id);
+      if (!liveTarget(app, i, p)) return;
       await deliverTo(app, to, p.note, { runId: p.run_id });
     } else await deliverTo(app, to, `${targets.map(t => `<at id=${t.id}></at>`).join(" ")} ${p.note}`, { runId: p.run_id });
   } catch (e) { error = (e as Error).message; }
@@ -85,7 +99,7 @@ async function executeStep(app: App, p: Pending, i: SituationInstance, at: numbe
 
 /** A named person spoke or entered the group; command steps may discover whoever the ticket bot brought in. */
 export function noteEscalationPresence(app: App, chatId: string, people: { id: string; name: string }[], at = Date.now(), joined = false) {
-  if (!moduleEnabled("situations")) return;
+  if (!situationAccepts(app, at)) return;
   const rows = all<Pending>(app.db, `select e.* from situation_instances s join situation_escalations e on e.instance_id=s.id
     where s.chat_id=? and s.status='active' and s.chat_id is not null and e.status='waiting' limit 100`, chatId);
   for (const p of rows) {
@@ -106,13 +120,15 @@ export function noteEscalationPresence(app: App, chatId: string, people: { id: s
 
 export async function tickEscalations(app: App, at = Date.now()) {
   if (!moduleEnabled("situations")) return;
+  situationCutoff(app); // Complete an off/on transition before querying the waiting rows.
   const rows = all<Pending>(app.db, "select * from situation_escalations where status='waiting' and due_at<=? order by due_at limit 30", iso(at));
   for (const p of rows) {
     const i = requireInstance(app, OWNER, p.instance_id);
-    if (i.status !== "active" || i.closingRun) {
+    if (i.status !== "active" || i.closingRun || !situationResumable(app, i)) {
       run(app.db, "update situation_escalations set status='cancelled' where id=?", p.id);
       continue;
     }
+    if (!liveTarget(app, i, p)) continue;
     const targets: { id: string; name: string; ids?: string[] }[] = JSON.parse(p.targets);
     const ids = targets.flatMap(t => t.ids ?? [t.id]);
     const response = one<{ sender_id: string; sender_name: string; create_ms: number }>(app.db, `select sender_id,sender_name,create_ms from lark_messages

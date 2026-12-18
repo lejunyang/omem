@@ -436,7 +436,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
         }
         if (asksBot && !reviewCommand && !m.fromApp) {
           const { claimSituationQuestion } = await import("../../../../loops/situations/chat.ts");
-          if (await claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref })) {
+          if (await claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref, at: Number(m.createTime) })) {
             markAddressed(app, `lark:${m.messageId}`);
             if (keeps) answeredDirectly(app, m.chatId, m.messageId);
             return;

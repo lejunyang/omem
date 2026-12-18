@@ -1,3 +1,4 @@
+import { situationCutoff, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -57,9 +58,9 @@ export function watchedRounds(app: App): Watched[] {
   if (!moduleEnabled("situations")) return [];
   const hit = cache.get(app);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.list;
-  const list = all<{ id: string; contextId: string; startedAt: string; watch: string }>(app.db,
-    `select id,context_id contextId,started_at startedAt,watch from situation_instances
-     where status='active' and closing_run is null and watch!='[]'`).map(r => ({ id: r.id, contextId: r.contextId, startedMs: Date.parse(r.startedAt), watch: watchOf(r.watch) }))
+  const list = all<{ id: string; contextId: string; startedAt: string; watch: string; windowUntil: string; quietUntil: string | null }>(app.db,
+    `select id,context_id contextId,started_at startedAt,watch,window_until windowUntil,quiet_until quietUntil from situation_instances
+     where status='active' and closing_run is null and watch!='[]'`).filter(r => situationResumable(app, r)).map(r => ({ id: r.id, contextId: r.contextId, startedMs: Date.parse(r.startedAt), watch: watchOf(r.watch) }))
     .filter(r => r.watch.length);
   cache.set(app, { at: Date.now(), list });
   // After a restart: what came in while the process was down is looked for once.
@@ -109,7 +110,7 @@ export function backfillWatch(app: App, w: Pick<Watched, "id" | "startedMs" | "w
   if (!w.watch.length) return 0;
   const top = one<{ n: number | null }>(app.db, "select max(rowid) n from lark_messages")?.n ?? 0;
   const rows = all<{ id: string; text: string }>(app.db, `select message_id id,content text from lark_messages
-    where rowid>? and create_ms>=? and sender_kind not in ('system','owner')`, top - BACKFILL_ROWS, w.startedMs - GRACE_MS);
+    where rowid>? and create_ms>=? and sender_kind not in ('system','owner')`, top - BACKFILL_ROWS, Math.max(w.startedMs - GRACE_MS, situationCutoff(app)));
   let n = 0;
   for (const m of rows) if (w.watch.some(id => mentions(m.text, id))) { queue(app, w.id, m.id); n++; }
   return n;
@@ -159,7 +160,7 @@ async function deliverHits(app: App, instanceId: string, ids: string[]) {
   if (!row) return 0;
   return serialSituation(app, row.contextId, async () => {
     const i = (() => { try { return requireInstance(app, row.userId, instanceId); } catch { return null; } })();
-    if (!i || i.status !== "active" || i.closingRun) return 0;
+    if (!i || i.status !== "active" || i.closingRun || !situationResumable(app, i)) return 0;
     const { getContext } = await import("../intake/listen.ts");
     const c = getContext(app, i.contextId);
     if (!c || c.kind !== "situation" || c.userId !== i.userId) return 0;
@@ -168,7 +169,7 @@ async function deliverHits(app: App, instanceId: string, ids: string[]) {
       from lark_messages m where m.message_id in (select value from json_each(?)) and m.create_ms>=? and m.sender_kind not in ('system','owner')
         and not exists(select 1 from lark_sent s where s.message_id=m.message_id)
         and not exists(select 1 from situation_seen where context_id in (?,?) and key='lark:'||m.message_id)
-      order by m.create_ms,m.message_id`, JSON.stringify(ids), Date.parse(i.startedAt) - GRACE_MS, i.id, c.id);
+      order by m.create_ms,m.message_id`, JSON.stringify(ids), Math.max(Date.parse(i.startedAt) - GRACE_MS, situationCutoff(app)), i.id, c.id);
     const hits: Hit[] = [];
     for (const r of rows) {
       if (!watch.some(id => mentions(r.content, id))) continue;

@@ -1,3 +1,4 @@
+import { situationAccepts, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { noteSituationHuman, recordSituationMark } from "./marks.ts";
 import type { App } from "../../core/app.ts";
@@ -74,7 +75,7 @@ function makeInstance(app: App, c: ListenContext, about: string, refs: string[],
     const recent = all<{ started_at: string }>(app.db, `select started_at from situation_instances where user_id=? and context_id=? and started_at>=? order by started_at desc limit ?`, userId, c.id, dayStartBound, HARD_PER_DAY * 2);
     if (recent.filter(r => zonedParts(new Date(r.started_at), app.config.timezone).date === day).length >= Math.min(c.knobs.maxPerDay ?? MAX_PER_DAY, HARD_PER_DAY)) throw new HttpError(429, "这条规则今天开始跟进的次数已到上限");
     const maxActive = Math.min(c.knobs.maxActive ?? MAX_ACTIVE, HARD_ACTIVE);
-    if (listSituations(app, userId, { contextId: c.id, status: "active", limit: maxActive }).length >= maxActive) throw new HttpError(429, "这条规则同时进行的跟进已到上限");
+    if (listSituations(app, userId, { contextId: c.id, status: "active", limit: 1000 }).filter(i => situationResumable(app, i)).length >= maxActive) throw new HttpError(429, "这条规则同时进行的跟进已到上限");
     const boundChat = c.knobs.instanceKey === "chat" ? chatId ?? null : null;
     const title = `${c.name}：${truncate(about.trim(), 180)}`;
     const item = upsertItem(app, undefined, { userId, spaceId, kind: "todo", title, detail: about, sourceRefs: refs }, "agent", sourceRun);
@@ -95,7 +96,7 @@ export async function deliverSituation(app: App, i: SituationInstance, c: Listen
   if (!moduleEnabled("situations")) return null;
   const { receive } = await import("../../kernel/agent/session/inbox.ts");
   const current = requireInstance(app, i.userId, i.id);
-  if (current.status !== "active" || (!closing && current.closingRun)) return null;
+  if (current.status !== "active" || !situationResumable(app, current) || (!closing && current.closingRun)) return null;
   const t = findThread(app, i.conversationId);
   if (!t || !findItem(app, i.itemId)) return null;
   if ((t.settings.spec ?? "assistant") !== c.spec) updateThread(app, t.id, { settings: { ...t.settings, spec: c.spec === "assistant" ? undefined : c.spec } });
@@ -167,6 +168,7 @@ async function yieldsToGroupQuestion(app: App, e: RuleEvent, key: string) {
 export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId: string) {
   return serial(app, c.id, async (): Promise<{ detail: string; runId?: string; yielded?: boolean }> => {
     if (!moduleEnabled("situations")) return { detail: "持续跟进模块已关闭", yielded: true };
+    if (!situationAccepts(app, Date.parse(e.at))) return { detail: "停用时段的旧信号不再处理", yielded: true };
     const live = requireSituation(app, c.userId, c.id);
     if (!activeSituation(live)) return { detail: "持续跟进已停用" };
     const key = e.message ? `lark:${e.message.id}` : e.key;
@@ -184,8 +186,8 @@ export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId:
     const text = eventSummary(e), refs = eventRefs(app, e);
     const byChat = live.knobs.instanceKey === "chat" && e.chat;
     const candidates = byChat
-      ? all<SituationInstance>(app.db, `select ${columns} from situation_instances where chat_id=? and context_id=? and status='active' and chat_id is not null order by started_at desc limit 1`, e.chat!.id, c.id)
-      : listSituations(app, c.userId, { contextId: c.id, status: "active" }).filter(i => !i.closingRun && i.windowUntil > now());
+      ? all<SituationInstance>(app.db, `select ${columns} from situation_instances where chat_id=? and context_id=? and status='active' and chat_id is not null order by started_at desc limit 30`, e.chat!.id, c.id).filter(r => situationResumable(app, r)).slice(0, 1)
+      : listSituations(app, c.userId, { contextId: c.id, status: "active" }).filter(i => !i.closingRun && i.windowUntil > now() && situationResumable(app, i));
     let i: SituationInstance | undefined = candidates[0];
     let starts = !i;
     if (candidates.length && !byChat) {
@@ -304,11 +306,12 @@ export function updateSituation(app: App, i: SituationInstance, patch: { current
 export async function endSituationSignal(app: App, e: RuleEvent) {
   if (!moduleEnabled("situations")) return new Set<string>();
   const ended = new Set<string>();
-  if (!e.chat) return ended;
+  if (!e.chat || !situationAccepts(app, Date.parse(e.at))) return ended;
   if (e.message && e.sender && e.sender.kind !== "bot") (await import("./escalations.ts")).noteEscalationPresence(app, e.chat.id, [{ id: e.sender.id ?? "", name: e.sender.name }], Date.parse(e.at));
   const rows = all<SituationInstance>(app.db, `select ${columns} from situation_instances where chat_id=? and status='active' and chat_id is not null and user_id=? order by started_at desc limit 100`, e.chat.id, OWNER);
   for (const i of rows) await serial(app, i.contextId, async () => {
     const fresh = requireInstance(app, OWNER, i.id), c = getContext(app, i.contextId);
+    if (!situationResumable(app, fresh)) return;
     if (e.message && e.sender && e.sender.kind !== "bot") noteSituationHuman(app, fresh, { id: e.sender.id ?? "", name: e.sender.name }, Date.parse(e.at), e.sender.kind === "owner");
     if (c?.knobs.quietDays && e.message && e.sender?.kind !== "bot") run(app.db, "update situation_instances set quiet_until=max(coalesce(quiet_until,''),?) where id=? and status='active'", iso(Date.parse(e.at) + c.knobs.quietDays * 86400_000), i.id);
     if (c?.knobs.endWhen) {
@@ -353,7 +356,7 @@ export async function closeDueSituations(app: App, at = Date.now()) {
   for (const i of candidates.values()) await serial(app, i.contextId, async () => {
     const fresh = requireInstance(app, i.userId, i.id);
     const quietDue = fresh.quietUntil !== null && fresh.quietUntil <= iso(at);
-    if (fresh.status !== "active" || (!quietDue && fresh.windowUntil > iso(at))) return;
+    if (fresh.status !== "active" || !situationResumable(app, fresh) || (!quietDue && fresh.windowUntil > iso(at))) return;
     await queueClose(app, fresh, getContext(app, i.contextId), quietDue ? "这一次的群已到安静结束期限。" : "这一次跟进的窗口已到。", at);
   });
 }
