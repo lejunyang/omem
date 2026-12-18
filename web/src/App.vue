@@ -13,7 +13,7 @@ import { get, setLiveEvents } from "./api";
 import { loadSpaces, refreshUnread, state } from "./store";
 import { canShowRemote, type RemoteAvailability } from "./modules/remote/lib/devices";
 import { spaceOptions } from "./modules/spaces/lib/spaces";
-import { capAnywhere, contextSettings, hasCap, hasPerm, moduleOn, runningModules, settingsAnywhere, settingsArea, type ContextSettings, type RuntimeModule } from "./lib/caps";
+import { activeContextIds, capAnywhere, hasCap, hasPerm, moduleOn, runningModules, settingsAnywhere, settingsArea, type RuntimeModule } from "./lib/caps";
 import { pageOn, visibleCodeTabs } from "./modules/pages";
 import { preloadRoute, preloadWhenIdle } from "./preload";
 import { activeModules, withModuleNav } from "./modules";
@@ -166,24 +166,32 @@ watch([pathOpen, workFlow], ([ok, redirect]) => {
 watch(bare, (b) => setLiveEvents(!b), { immediate: true });
 // One remote session on a page of its own (Remote.vue): no sidebar, still logged in, dialogs and toasts.
 const solo = computed(() => /^\/remote\/[^/]+/.test(route.path));
+async function runtimeInfo<T>(path: string) {
+  try { return await get<T>(path); }
+  catch (error) {
+    if ((error as { status?: number }).status === 404) return undefined;
+    throw error;
+  }
+}
 onMounted(async () => {
   if (BARE.some((b) => location.hash.startsWith(b))) return;
   window.addEventListener("keydown", onKey);
   try {
-    const me = await get<NonNullable<typeof state.me>>("/api/me");
-    const [modules, context] = await Promise.all([
-      get<RuntimeModule[]>("/api/modules").catch(error => {
-        if (error.status === 404) return null;
-        throw error;
-      }),
-      hasCap("settings.system.view", me) ? get<ContextSettings>("/api/context").catch(error => {
-        if ([403, 404, 409].includes(error.status)) return null;
-        throw error;
-      }) : null,
-    ]);
-    runningModules.value = modules;
-    contextSettings.value = context;
-    state.me = me;
+    // Publishing me enables both the nav and deep links. Wait for both runtime lists first.
+    if (!state.me) {
+      const me = await get<NonNullable<typeof state.me>>("/api/me");
+      const [modules, context] = await Promise.all([
+        runtimeInfo<RuntimeModule[]>("/api/modules"),
+        runtimeInfo<{ activeContextIds: string[] }>("/api/modules/context"),
+      ]);
+      if (modules !== undefined && !Array.isArray(modules)) throw new Error("模块列表格式有误");
+      if (context !== undefined && (!Array.isArray(context?.activeContextIds) || !context.activeContextIds.every(id => typeof id === "string"))) {
+        throw new Error("生效的知识种类列表格式有误");
+      }
+      runningModules.value = modules ?? null;
+      activeContextIds.value = context ? new Set(context.activeContextIds) : null;
+      state.me = me;
+    }
     setTimeZone(state.me?.timezone);
     void router.isReady().then(() => preloadWhenIdle(activeModules().flatMap(m => m.preload ?? [])));
     await loadSpaces();
