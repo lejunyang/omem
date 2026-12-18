@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { telemetryGrant } from "../modules/plugins/telemetry/telemetry-schema.ts";
 import { modulesSchema } from "../modules/switch.ts";
+import { contextSchema } from "../modules/context-state.ts";
 import { systemZone, validZone } from "../../core/util.ts";
 import { databaseSchema } from "../db/sql-driver/config.ts";
 
@@ -202,6 +203,11 @@ export const systemFields = {
   }).default({ idleMinutes: 30 }),
   /** Built-in modules turned off on this instance (kernel/modules/switch.ts). */
   modules: modulesSchema,
+  /**
+   * Context kinds turned off on this instance while their modules stay on (kernel/modules/context-state.ts): read with
+   * `modules.disabled` when the data directory is opened, into the same snapshot; a change takes a restart.
+   */
+  context: contextSchema,
   /** This instance among its peers (`omem peer`): defaults to the host name. */
   node: z.object({
     id: z.string().optional(),

@@ -275,6 +275,7 @@ export function registerReadItemTool() {
       events_before: z.number().int().positive().optional().describe("往前翻时间线：只看 id 小于它的那些（填上次返回的 earlierEvents.before）") }),
     handler: async (ctx, a) => {
       const item = requireItem(ctx.app, a.item_id, ctx.userId, "read");
+      requireOpenClass("items", item, `读工作线 ${item.id}`);
       const readable = itemScope(ctx.app, ctx.userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
       if (readable && !readable.includes(item.spaceId)) throw new HttpError(403, "不能读取该事项");
       const { listWorkFiles } = await import("../../context/sources/work.ts");

@@ -10,6 +10,7 @@ import { routeItemProgress } from "../../../context/items/tools/proposals.ts";
 import { findItem } from "../../../context/items/store.ts";
 import { one } from "../../../core/db.ts";
 import { def } from "../../../kernel/tools/registry.ts";
+import { requireContextOpen } from "../../../kernel/modules/context-classes.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { citeText } from "../../../context/sources/links/cite-anchors.ts";
 import { CHAT_ASPECTS, PERSON_ASPECTS, currentFact, retractProfileFact, writeProfileFact, readProfile } from "../../../context/sources/profiles.ts";
@@ -161,6 +162,8 @@ export function registerFindingTools() {
       reason: z.string().trim().max(500).optional(),
     }),
     handler: async (ctx, a) => {
+      // Profiles of people and groups are the people kind (src/context/sources/context.ts): not written while it is off.
+      requireContextOpen("people", "写画像");
       writeSpace(ctx);
       const w = findingWriter(ctx);
       if ((a.revises || a.retract) && !a.reason) throw new HttpError(400, "修订或标有误要写 reason（依据）");
@@ -181,6 +184,7 @@ export function registerFindingTools() {
     description: "读群或人的画像：subject 写 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用材料的事实。过期的默认不给（include_stale 时带上并标出）：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。",
     schema: z.object({ subject: z.string().trim().min(1), include_stale: z.boolean().optional() }),
     handler: (ctx, a) => {
+      requireContextOpen("people", "读画像");
       const p = readProfile(ctx.app, ctx.userId, a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
       const head = `${p.subject}${p.name ? `「${p.name}」` : ""}`;
       if (!p.facts.length) return `${head}：还没有你能看到的画像事实。`;

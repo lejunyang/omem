@@ -114,6 +114,7 @@ export function checkEvidencePaths(ctx: ToolContext, refs: string[]) {
 export async function resolveSource(ctx: ToolContext, ref: string, spaceId?: string | null) {
   const id = await findSource(ctx, ref, spaceId);
   if (id.startsWith("__mem__:")) requireContextOpen("memory", `读记忆 ${id.replace(/^__mem__:/, "mem:")}`);
+  else if (id.startsWith("__msg__:")) requireContextOpen("chats", `读会话消息 ${id.replace(/^__msg__:/, "msg:")}`);
   else if (!id.startsWith("__")) requireOpenSource(ctx.app, id);
   return id;
 }

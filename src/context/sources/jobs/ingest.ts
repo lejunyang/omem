@@ -1,4 +1,5 @@
 import { can, isOwner, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { runReadScope, runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
 import { requireSpaceJob, spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
@@ -556,7 +557,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput & { copySkips?: Rec
   // (readOnce): who they are and their items tied to it, for what is theirs (items/read-for.ts).
   const groupNote = (await import("../../items/members/read-for.ts")).readForTask(ctx.app, user, groupUsers ?? {});
   // Shared lines already on this material (items/shared-lines.ts): what is theirs goes on them, not into another line.
-  const sharedNote = (await import("../../items/members/shared-lines.ts")).sharedLinesTask(ctx.app, user, sourceIds, groupUsers ?? {});
+  const sharedNote = contextActive("lines") ? (await import("../../items/members/shared-lines.ts")).sharedLinesTask(ctx.app, user, sourceIds, groupUsers ?? {}) : "";
   const task = `新进入的材料：\n${lines.join("\n")}${noteText}${whoNote}${groupNote}${sharedNote}${mentions}${outsideNote}${chatsBefore}${judging.section}${known}${lessons ? `\n\n${lessons}` : ""}`;
   checkIngestPrompt(ctx, user, !!batch.spaceJob, sourceIds, spaces);
   // Comparison: the same material through other backends/models; their writes are only recorded.

@@ -1,5 +1,5 @@
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { situationToday, answerSituationToday, markSituationToday } from "../../loops/situations/teaching.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -87,7 +87,8 @@ function decidePart(app: App, userId: string, fields: UiField[]) {
   const ctx: Record<string, unknown> = {};
   const where = new Map<string, string>();
   // Steps: the ones that carry a question first.
-  const steps = newNextSteps(app, userId).sort((a, b) => Number(needsOwner(b)) - Number(needsOwner(a)));
+  // Next steps are a line's (items/work/lines.ts): none while lines are off.
+  const steps = (contextActive("lines") ? newNextSteps(app, userId) : []).sort((a, b) => Number(needsOwner(b)) - Number(needsOwner(a)));
   const offered = steps.slice(0, TODAY_MAX.decide);
   for (const n of offered) {
     const root = rootOf(app, n.item_id);
@@ -98,7 +99,7 @@ function decidePart(app: App, userId: string, fields: UiField[]) {
   ctx.next = offered.map((n) => n.id);
 
   // Line-end questions asked at night (today-time.ts holdForToday); none while the lines module is off.
-  const ends = !moduleEnabled("lines") ? [] : all<{ id: string; lineId: string | null }>(app.db, `select id, json_extract(context, '$.lineId') lineId from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'line-end'
+  const ends = !contextActive("lines") ? [] : all<{ id: string; lineId: string | null }>(app.db, `select id, json_extract(context, '$.lineId') lineId from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'line-end'
     and json_extract(context, '$.forToday') = 1 and json_extract(context, '$.sentAt') is null order by created_at limit ?`, userId, TODAY_MAX.ends);
   for (const e of ends) {
     const t = one<{ title: string }>(app.db, "select title from items where id = ?", e.lineId ?? "")?.title ?? "这条线";
@@ -164,7 +165,7 @@ function duePart(app: App, at: Date, userId: string) {
 
 /** The lines whose state changed since the last card, a sentence each; "" while the lines module is off. */
 function linesPart(app: App, userId: string, since: string) {
-  if (!moduleEnabled("lines")) return "";
+  if (!contextActive("lines")) return "";
   const lines = openLines(app, userId);
   const own = tentativeAmong(app, lines.map((l) => l.id));
   const shown: string[] = [];
@@ -187,7 +188,7 @@ function linesPart(app: App, userId: string, since: string) {
  * (“和你有关的”), when it changed since the last card. Their own lines are under 我在跟的. "" while the lines module is off.
  */
 function sharedPart(app: App, userId: string, since: string) {
-  if (!moduleEnabled("lines")) return "";
+  if (!contextActive("lines")) return "";
   const rows = all<{ id: string; title: string; part: string }>(app.db, `select i.id, i.title, p.part from item_people p join items i on i.id = p.item_id
     where p.user_id = ? and p.part is not null and p.part_at > ? and coalesce(i.user_id,'owner') <> ? and i.status not in ('done','cancelled','expired','candidate')
     order by p.part_at desc limit ?`, userId, since, userId, TODAY_MAX.lines + 1);
@@ -342,7 +343,7 @@ export async function todayDue(app: App, at = new Date()): Promise<Ask | null> {
  * None while the items module is off (src/context/items/module.ts).
  */
 export async function morningDue(app: App, at = new Date()) {
-  if (!moduleEnabled("items")) return null;
+  if (!contextActive("items")) return null;
   const own = todayOn(app) ? await todayDue(app, at) : lineNextDue(app, at, hostAccount(app).userId);
   await memberTodayDue(app, at);
   return own;

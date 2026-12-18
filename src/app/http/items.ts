@@ -18,6 +18,7 @@ import { ITEM_KINDS, itemEvents, listItems, upsertItem } from "../../context/ite
 import { addMaterials, materialViews, removeMaterials, type MaterialView } from "../../context/items/work/materials.ts";
 import { q, who } from "../../kernel/http/request.ts";
 import { bound } from "../../context/items/module/bound.ts";
+import { requireOpenClass } from "../../kernel/modules/context-classes.ts";
 
 /**
  * Routes about items that stay in the core: confirming a write-back to an external item (providers.ts, as its
@@ -145,7 +146,7 @@ function registerItemPageRoutes(server: FastifyInstance, app: App) {
   server.get("/api/items", async (req) => {
     const o = q(z.object({ space: z.string().optional(), status: z.string().optional(), kind: z.string().optional(), q: z.string().optional() }), req.query);
     const { itemExpiry } = await import("../../context/items/changes/expiry.ts");
-    const items = listItems(app, { spaceId: o.space, status: o.status ?? "active", kind: o.kind, q: o.q, ...itemScope(app, who(req)) });
+    const items = listItems(app, { spaceId: o.space, status: o.status ?? "active", kind: o.kind, q: o.q, ...itemScope(app, who(req)), openClasses: true });
     const flowSpaces = spacesWithCapability(app,who(req),"flows.view");
     const flows = itemFlowSummaries(app, items.filter(i => !flowSpaces || flowSpaces.includes(i.spaceId)).map(i => i.id));
     // A candidate shows why the assistant made it and who did (items/auto.ts).
@@ -202,6 +203,7 @@ function registerItemPageRoutes(server: FastifyInstance, app: App) {
   server.get("/api/items/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     const item = requireItem(app, id, who(req), "read");
+    requireOpenClass("items", item, `读工作线 ${id}`);
     const mine = item.userId === who(req);
     const synced = mine ? providerState(app, who(req), id) : null;
     const external = synced && externalView(synced);
@@ -240,6 +242,7 @@ function registerItemPageRoutes(server: FastifyInstance, app: App) {
     const { parent, ...b } = q(itemBody, req.body);
     // Hung under a line from the start: items/tree.ts checks it is the same person's and the levels.
     const userId = who(req), spaceId = b.space ?? personalSpaceId(userId);
+    requireOpenClass("items", { kind: b.kind }, "建工作线");
     if (!itemAccess(app, userId, { userId, spaceId }, "write")) throw new HttpError(403, "不能在这个空间创建事项");
     writableParents(app, userId, null, parent);
     const made = upsertItem(app, undefined, { ...b, spaceId, userId }, "user");
@@ -253,6 +256,7 @@ function registerItemPageRoutes(server: FastifyInstance, app: App) {
     const { setParent } = await import("../../context/items/parent.ts");
     const content = Object.keys(b).some(key => !["status", "note"].includes(key)) || parent !== undefined;
     const before = requireItem(app, id, who(req), content ? "write" : "operate");
+    for (const kind of new Set([before.kind, b.kind ?? before.kind])) requireOpenClass("items", { kind }, `改工作线 ${id}`);
     if (content && (b.status || b.note)) requireItem(app, id, who(req), "operate");
     writableParents(app, who(req), before.parentId, parent);
     if (parent) checkParent(app, id, parent);

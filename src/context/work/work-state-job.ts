@@ -9,6 +9,7 @@ import { pageExists, readPage } from "../wiki/store.ts";
 import { listCodeWorks } from "../../loops/coding/tasks/code-works.ts";
 import { chatName } from "../../loops/chat/owner-now.ts";
 import type { RunContext } from "../../kernel/agent/run/runs.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
 import { mergePersonCards, OWNER_SECTION, personSlug, sectionOf, WORK_STATE_PAGE, WORK_STATE_SPACE } from "./work-state.ts";
@@ -287,7 +288,7 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[],
     "",
     workFactsText(app, facts),
     "",
-    linesText(app),
+    contextActive("lines") ? linesText(app) : "",
     "",
     ownerSubject ? `# 本人的共享画像（subject ${ownerSubject}）\n${ownerFacts.length ? ownerFacts.join("\n") : "（还没有）"}` : "",
     "",

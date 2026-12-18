@@ -13,6 +13,8 @@ import { caseQuestions } from "../improve/evals/turns.ts";
 import { loadSkillGroups, skillEnabled } from "../../context/skills/skill-groups.ts";
 import { listSkills, skillUsable } from "../../kernel/agent/prompt/specs.ts";
 import { createThread, findThread } from "../../kernel/agent/session/threads.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
+import { closedClassOf } from "../../kernel/modules/context-classes.ts";
 
 export type ConversationReview = { conversationId: string; runIds: string[] };
 export type ReviewRange = { runId?: string; from?: string; to?: string };
@@ -120,13 +122,14 @@ function missedKnowledge(app: App, query: string, asOf: string, spaces: string[]
   const searchTerms = queryTerms(query);
   if (!searchTerms.length || spaces?.length === 0) return [];
   const ids = (field: "memories" | "pages") => [...new Set(evidence.flatMap(e => [...e[field]]))];
-  const memories = textIndex(app).query("memory", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("memories") } }).map(r => r.data);
-  const pages = textIndex(app).query("page", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("pages") } }).map(r => r.data);
+  // Only the kinds that are on (kernel/modules/context-state.ts); a page of a closed subclass (work state, person card, case) is not named.
+  const memories = !contextActive("memory") ? [] : textIndex(app).query("memory", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("memories") } }).map(r => r.data);
+  const pages = !contextActive("pages") ? [] : textIndex(app).query("page", { terms: searchTerms, spaces: spaces ?? undefined, limit: 4, visibility: { asOf, excludeIds: ids("pages") } }).map(r => r.data).filter(p => !closedClassOf("pages", { slug: p.slug }));
   const seen = new Set(evidence.flatMap(e => [...e.skills, ...e.suggested]));
   const matchingTerms = new Set(searchTerms);
   const groups = loadSkillGroups(app);
   const overlap = (s: string) => [...new Set(terms(s))].filter(t => matchingTerms.has(t)).length;
-  const skills = spaces && !spaces.includes("personal") ? [] : listSkills(app, { exclude: seen }).filter(s => {
+  const skills = !contextActive("skills") || (spaces && !spaces.includes("personal")) ? [] : listSkills(app, { exclude: seen }).filter(s => {
     if (!skillEnabled(groups, s.name) || !skillUsable(app, s)) return false;
     // The editable library exposes only today's skill file. If it changed later, don't present it as evidence.
     try { return statSync(join(s.dir, "SKILL.md")).mtimeMs <= Date.parse(asOf); } catch { return false; }

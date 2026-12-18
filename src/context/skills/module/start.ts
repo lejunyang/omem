@@ -5,12 +5,14 @@ export const start: Partial<ModuleManifest> = {
   // backup-only instance; nothing is taken in while the takeover is off.
   async start({ app, background }) {
     if (!background || (await import("../../../kernel/base/node-mode.ts")).backupOnly(app)) return;
+    // With the module on but the skills kind off (`context.disabled`), neither consumer runs (kernel/modules/context-state.ts).
+    const { consumerActive } = await import("../../../kernel/modules/context-state.ts");
     let last = 0;
     const tick = () => {
       // Skills that arrived or changed go to the skill organizer once they settle (agentSkills.autoOrganize).
-      import("../agent-skills.ts").then((m) => m.scheduleSkillOrganize(app)).catch((e) => console.warn("[omem] 安排整理技能分组失败：", e.message));
+      if (consumerActive("skill-organize")) import("../agent-skills.ts").then((m) => m.scheduleSkillOrganize(app)).catch((e) => console.warn("[omem] 安排整理技能分组失败：", e.message));
       const every = app.config.agentSkills.everyMinutes * 60_000;
-      if (!app.config.agentSkills.takeOver || Date.now() - last < every - 5_000) return;
+      if (!consumerActive("skills.agent-skills") || !app.config.agentSkills.takeOver || Date.now() - last < every - 5_000) return;
       last = Date.now();
       import("../agent-skills.ts").then((m) => m.tickAgentSkills(app)).catch((e) => console.warn("[omem] 收取 Agent 自带的技能失败：", e.message));
     };

@@ -7,6 +7,7 @@ import { changeOf, describeChange, listMetrics } from "../../../context/metrics/
 import { descendantIds } from "../../../context/items/tree.ts";
 import { casesFocusText, declaredBudget, itemsFocusText, metricsFocusText, type InjectionBase } from "../run/context-inputs.ts";
 import type { itemFocus } from "./turn-context.ts";
+import { contextActive } from "../../modules/context-state.ts";
 
 type Focus = ReturnType<typeof itemFocus>;
 type Change = { at: string; type: string; summary: string; status: string; due: string | null };
@@ -39,7 +40,9 @@ function flaggedOnLine(app: App, ids: string[], spaces: string[] | null) {
 }
 
 export function focusBlock(app: App, focus: Focus, userId: string) {
-  const { item, line, stage, listen, context } = focus;
+  const { item, stage, listen, context } = focus;
+  // The line part (its state, next steps, the family under it) only while lines are on (kernel/modules/context-state.ts).
+  const line = contextActive("lines") ? focus.line : null;
   const date = (at: string) => localStamp(at, app.config.timezone).slice(0, 10);
   const head = "# 这一轮在说的事";
   const tail = `要更多就 read_item(${item.id})。${line ? "这一轮新建的相关事项、变化默认挂在这条线下。" : ""}`;
