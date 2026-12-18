@@ -28,6 +28,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "chats", required: false }, { kind: "asks", required: false }],
     writes: [{ kind: "chats", required: false }],
-    files: ["agent-work.ts", "work-board.ts"],
+    files: ["agent-work.ts", "work-board.ts", "work-supplement.ts"],
   },
 ];
