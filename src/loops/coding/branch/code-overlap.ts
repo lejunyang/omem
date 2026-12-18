@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { listLessons } from "../code-lessons.ts";
 import { repoLessonsForTask } from "../injection.ts";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
@@ -437,6 +438,7 @@ export function planLook(app: App, rootId: string, run: Run, plan: ReviewPlan, s
 
 /** The second look recorded on the work, started unless it runs already; null when there is none. */
 export function startLook(app: App, rootId: string): Promise<void> | null {
+  if (!moduleEnabled("coding")) return null;
   const running = looking.get(rootId);
   if (running) return running;
   const look = workState(app, rootId).look;
@@ -448,6 +450,7 @@ export function startLook(app: App, rootId: string): Promise<void> | null {
 export const lookRunning = (rootId: string) => looking.get(rootId) ?? null;
 
 export async function resumeLook(ctx: RunContext) {
+  if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const rootId = String(ctx.run.input.workId);
   await startLook(ctx.app, rootId);
   const r = getRun(ctx.app, ctx.run.id);

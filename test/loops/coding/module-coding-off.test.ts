@@ -3,6 +3,9 @@ import { afterEach, expect, it } from "vitest";
 import { toolList } from "../../../src/agents/tools.ts";
 import { roleNames, upkeepRoles } from "../../../src/kernel/agent/role-catalog.ts";
 import { cancelRun, createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { dispatchTasks, resumeHelper } from "../../../src/loops/coding/code-helpers.ts";
+import { resumeLook, startLook } from "../../../src/loops/coding/branch/code-overlap.ts";
+import { wakeAssistantForCodeQuestions, wakeAssistantForTasks } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { retryRun } from "../../../src/kernel/agent/run/retry.ts";
 import { one } from "../../../src/core/db.ts";
 import { createAsk, answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
@@ -77,10 +80,24 @@ it("关闭后重试不能提前唤醒额度等待，也不能复制评审或需�
     const split = createRun(app, { kind: "req-split", title: "拆分", userId: "owner" });
     cancelRun(app, review.id);
     cancelRun(app, split.id);
+    const helpers = [
+      createRun(app, { kind: "agent", title: "编码助手", userId: "owner", input: { role: "coder", helperOf: code.id } }),
+      createRun(app, { kind: "agent", title: "第二意见", userId: "owner", input: { role: "reviewer", secondLookOf: review.id, workId: code.id } }),
+    ];
     const count = () => one<{ n: number }>(app.db, "select count(*) n from runs")!.n;
     const before = count();
     syncModules({ modules: { disabled: ["coding"] } });
-    for (const r of [code, review, split]) await expect(retryRun(app, r.id)).rejects.toThrow("模块 coding 已关闭");
+    for (const r of helpers) expect(disabledRunModule({ kind: r.kind, input: JSON.stringify(r.input) }, () => undefined)).toBe("coding");
+    for (const input of [{ role: "reviewer" }, { consultOf: code.id }, { workId: code.id }, {}])
+      expect(disabledRunModule({ kind: "agent", input: JSON.stringify(input) }, () => undefined)).toBeUndefined();
+    expect(startLook(app, code.id)).toBeNull();
+    expect(() => dispatchTasks(app, code.id, [])).toThrow("模块 coding 已关闭");
+    for (const [i, resume] of [resumeHelper, resumeLook].entries()) {
+      await expect(resume({ app, run: helpers[i], signal: new AbortController().signal, event() {}, output() {} })).rejects.toThrow("模块 coding 已关闭");
+    }
+    expect(wakeAssistantForCodeQuestions(app, code.id)).toBeUndefined();
+    expect(wakeAssistantForTasks(app, code.id)).toBeNull();
+    for (const r of [code, review, split, ...helpers]) await expect(retryRun(app, r.id)).rejects.toThrow("模块 coding 已关闭");
     expect(one<{ at: string }>(app.db, "select not_before as at from runs where id=?", code.id)?.at).toBe(until);
     expect(getRun(app, code.id).output.quotaWait).toEqual({ until });
     expect(count()).toBe(before);

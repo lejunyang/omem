@@ -22,6 +22,8 @@ export const codingModule: ModuleManifest = {
     review: async ctx => (await import("./review/review-chain.ts")).runCodeReview(ctx),
     "req-split": async ctx => (await import("./tasks/req-split.ts")).runReqSplit(ctx),
   },
+  // 旧并行编码助手和第二意见都是通用 agent 运行，分别靠这两个专用输入恢复。
+  runInputKeys: ["helperOf", "secondLookOf"],
   askHandlers: [
     "code-question", "code-stop-retry", "code-ci", "code-sync", "work-deliver", "code-task",
     "review-plan", "review-retry", "review-done", "review-escalation", "review-publish", "review-resolve",
