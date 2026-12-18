@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
+import { applyPreset, previewPresetApplication } from "../../../../src/app/preset-apply.ts";
 import { expect, it } from "vitest";
 import { presetScheduleDefinition } from "../../../../src/app/presets.ts";
 import { configPresetScheduleIntent, editConfigDocument } from "../../../../src/core/config.ts";
@@ -119,6 +120,45 @@ it("冷启拒绝旧版本暂存的空间任务，默认 cron 和仓库同步迁�
       expect(response.statusCode, response.body).toBe(200);
       expect(response.json()).toMatchObject({ pendingSchedules: false, receipt: { applied: [], skipped: rows().map(row => ({ id: row.id, reason: "space-scoped" })) } });
       expect(response.body).not.toMatch(/fixture-private-space|fixture|\*\/15/);
+    } finally { stopWorker(); await server.close(); app.db.close(); }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 30_000);
+
+it.each([0, 1])("预设关闭仓库同步后，旧默认迁移不能反开从未运行的定时（原值 %s）", async enabled => {
+  const home = testHome({ modules: { disabled: ["lark", "telegram", "onebot"] } });
+  try {
+    const before = testApp(home);
+    try {
+      run(before.db, "insert into schedules(id,kind,cron,config,enabled) values(?,?,?,?,?)",
+        "repo-sync", "repo-sync", "13 8 * * *", '{"preserve":"演示"}', enabled);
+      const preview = previewPresetApplication(before, "owner", "personal-notes");
+      expect(applyPreset(before, "owner", "personal-notes", preview.revision).status).toBe("saved");
+      expect(one(before.db, "select enabled,last_run_at from schedules where id='repo-sync'")).toEqual({ enabled, last_run_at: null });
+    } finally { before.db.close(); }
+    const { app, server } = await boot(home, bootOptions);
+    try {
+      expect(one(app.db, "select enabled,cron,config,last_run_at from schedules where id='repo-sync'")).toEqual({
+        enabled: 0, cron: "13 8 * * *", config: '{"preserve":"演示"}', last_run_at: null,
+      });
+      expect(one(app.db, "select value from kv where key='repo_sync_default_on'")).toBeDefined();
+    } finally { stopWorker(); await server.close(); app.db.close(); }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 30_000);
+
+it("只预览不应用，并不改变旧库原有的仓库同步迁移", async () => {
+  const home = testHome({ modules: { disabled: ["lark", "telegram", "onebot"] } });
+  try {
+    const before = testApp(home);
+    try {
+      run(before.db, "insert into schedules(id,kind,cron,enabled) values(?,?,?,?)", "repo-sync", "repo-sync", "13 8 * * *", 0);
+      expect(previewPresetApplication(before, "owner", "personal-notes").status).toBe("ready");
+      expect(one(before.db, "select value from kv where key='repo_sync_default_on'")).toBeUndefined();
+    } finally { before.db.close(); }
+    const { app, server } = await boot(home, bootOptions);
+    try {
+      expect(one(app.db, "select enabled,cron,last_run_at from schedules where id='repo-sync'")).toEqual({
+        enabled: 1, cron: "13 8 * * *", last_run_at: null,
+      });
     } finally { stopWorker(); await server.close(); app.db.close(); }
   } finally { rmSync(home, { recursive: true, force: true }); }
 }, 30_000);

@@ -9,7 +9,7 @@ import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
 import { extensions } from "./kernel/modules/extension-points.ts";
 import { App } from "./core/app.ts";
 import { configPresetScheduleIntent } from "./core/config.ts";
-import { presetScheduleDefinition } from "./app/presets.ts";
+import { presets, presetScheduleDefinition } from "./app/presets.ts";
 import { consumePresetScheduleIntent } from "./kernel/runs/preset-schedules.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./kernel/runs/scheduler.ts";
 import { hostAccount, isHostJob } from "./kernel/identity/space-jobs.ts";
@@ -129,7 +129,10 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   {
     // repo-sync on for libraries that never ran it; overlays left from before they expired go now.
     const ci = await import("./context/sources/code/code-index.ts");
-    if (consumerActive("sources.repo-sync") && ci.adoptRepoSyncDefault(app)) console.log("[omem] 打开了每小时同步代码仓库（之前关着、从没运行过）");
+    const presetId = (app.config as Record<string, unknown>).presetId;
+    const presetManagesSync = presets.find(p => p.id === presetId)?.schedules.some(s => s.id === "repo-sync");
+    if (consumerActive("sources.repo-sync") && ci.adoptRepoSyncDefault(app, presetManagesSync))
+      console.log("[omem] 打开了每小时同步代码仓库（之前关着、从没运行过）");
     void ci.expireOverlays(app).then((r) => r.dropped.length && console.log(`[omem] 清理了 ${r.dropped.length} 个过期的分支或交办索引`)).catch((e) => console.warn(`[omem] 清理分支索引失败：${(e as Error).message}`));
   }
   const { seedBuiltinSkills } = await import("./kernel/agent/prompt/specs.ts");
