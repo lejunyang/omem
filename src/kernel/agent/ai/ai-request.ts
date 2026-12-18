@@ -24,13 +24,13 @@ export async function requestWithAiLimit(
   provider: Provider,
   model: string,
   estimate: () => number,
-  options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; onWait?: (ms: number) => void; priority?: number },
+  options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; singleAttempt?: boolean; onWait?: (ms: number) => void; priority?: number },
   send: () => Promise<Response>,
 ): Promise<Result> {
   const queue = aiRateLimit(app, provider, model);
   if (!queue) return { response: await send() };
   const tokens = estimate();
-  const { retryUntil, ...rest } = options;
+  const { retryUntil, singleAttempt, ...rest } = options;
   const wait = { ...rest, priority: aiPriority(options.priority), signal: options.signal ?? new AbortController().signal };
   for (let retry = 0; ; retry++) {
     const settle = await queue.acquire(tokens, wait);
@@ -40,6 +40,10 @@ export async function requestWithAiLimit(
     const errorText = await response.text().catch(() => "");
     wait.signal.throwIfAborted();
     if (!isMinuteRateLimit(classifyError(provider.kind, response.status, errorText))) return { response, errorText };
+    if (singleAttempt) {
+      settle(0);
+      return { response, errorText };
+    }
     // Another minute would pass the caller's deadline, or the retries (and the time allowed for more) are used up.
     const late = wait.deadline !== undefined && Date.now() + AI_MINUTE >= wait.deadline;
     if (late || (retry >= MINUTE_RETRIES && !(retryUntil && Date.now() + AI_MINUTE < retryUntil))) {
