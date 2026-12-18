@@ -40,9 +40,10 @@ export async function verifyPortableSqlitePackage(dir: string, expected: Portabl
   const manifest = join(dir, "pull-manifest.json");
   const metadata = lstatSync(manifest, { throwIfNoEntry: false });
   if (!metadata?.isFile() || metadata.size > 32 * 1024) throw invalid();
-  let marker: Marker | undefined;
-  try { marker = (JSON.parse(readFileSync(manifest, "utf8")) as { portableV2?: Marker })?.portableV2; } catch { throw invalid(); }
-  const checked = checkedFile(dir, marker, expected);
+  let proof: { version?: unknown; portableV2?: Marker; repositories?: unknown };
+  try { proof = JSON.parse(readFileSync(manifest, "utf8")) as typeof proof; } catch { throw invalid(); }
+  if (proof?.version !== 2 || !Array.isArray(proof.repositories) || proof.repositories.length) throw invalid();
+  const checked = checkedFile(dir, proof.portableV2, expected);
   const hash = createHash("sha256");
   for await (const bytes of createReadStream(checked.file, { signal })) hash.update(bytes as Buffer);
   signal?.throwIfAborted();
@@ -53,7 +54,7 @@ export async function verifyPortableSqlitePackage(dir: string, expected: Portabl
  * Regular legacy manifests are unchanged. The synchronous merge has not opened the file yet. */
 export function assertPortableApplyMode(dir: string, mode: "preview" | "merge" | "overwrite"): boolean {
   const manifest = readManifest(dir);
-  if (!manifest || !Object.hasOwn(manifest, "portableV2")) return false;
+  if (!manifest || manifest.version === 1) return false;
   if (mode === "overwrite") throw new Error("SQLite portable v2 只包含数据库，不能覆盖整库数据目录");
   const checked = checkedFile(dir, manifest.portableV2 as Marker | undefined);
   if (mode === "merge" && checked.scope.dryRun) throw new Error("SQLite portable v2 预览包不能写入");

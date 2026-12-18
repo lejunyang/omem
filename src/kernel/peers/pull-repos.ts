@@ -34,7 +34,9 @@ export function readManifest(dir: string): PullManifest | null {
   const file = join(dir, "pull-manifest.json");
   if (!existsSync(file)) return null; // Older peers send only the database and library.
   const m = JSON.parse(readFileSync(file, "utf8")) as PullManifest;
-  if (m.version !== 1 || !Array.isArray(m.repositories)) throw new Error("不支持的拉取快照版本");
+  const hasV2 = !!m && Object.hasOwn(m, "portableV2");
+  if (!m || !Array.isArray(m.repositories) || (m.version === 1 ? hasV2
+    : m.version !== 2 || !hasV2 || m.repositories.length !== 0)) throw new Error("不支持的拉取快照版本");
   return m;
 }
 
