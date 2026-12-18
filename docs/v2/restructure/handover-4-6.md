@@ -63,10 +63,8 @@
 ### 第 5 期收尾
 
 - **L1b-9 已合入**：飞书模块接管安装向导、重启提示和仅实例主人可见的私聊命令设置。模块关闭时不探测飞书登录、不进设置向导，核心命令接口不返回 `privateChat`。原字段权限和现有配置格式不变。
-- **剩下的直接读取**：`hooks/{chat,doubao,intake-chats,kernel,sessions}.ts`、`module/{cli,http}.ts`、`docs/doc-access.ts`、`tools/administration.ts` 里约 20 处还读 `app.config.lark`，不在 L1c 的三批里。L1d 搬 schema 之前要一起改成 `larkConfig`。
-- **L1d-0 已合入**：测试夹具统一经 `testLarkConfig` 获取可写的模块段。核心旧 schema 的形状断言和故意构造的原始异常输入不改，由 L1d 单独迁移或保留。
-- **L1d**：飞书 schema 和 `DEFAULT_SIGNATURE` 搬进 `src/adapters/channels/lark/module/config.ts`。到那时 `larkConfig` 改成模块加载时解析一次；现在它直接返回核心解析的段（`a1dffe3a0`）。
-- **Z1**：关飞书、开 Telegram 的端到端。等 L1 收尾。
+- **L1d 已合入**：类型化测试访问统一经 `testLarkConfig`。飞书适配剩余的配置读取已通过 `larkConfig`，配置结构、默认值和字段权限由模块清单声明；模块关闭时保留原始配置而不解析，仍把默认及自定义飞书密钥排除出成员运行环境。飞书关闭时三处设置页保留其他渠道入口。
+- **Z1 已合入、正在做合并后验收**：独立浏览器检查以飞书关、Telegram 开启动两次（有效和故意无效的飞书配置）。只用假 Telegram 和假 Agent；远程流水线及真实飞书仍未验证。
 
 ### 不做的
 
@@ -104,7 +102,7 @@ N10c（需求做成模块）：本人 12-18 定了需求留在核心，以核心
 
 | 问题 | 推荐 |
 | --- | --- |
-| 流程关着时事项跟进停不停 | R3 拆开 `flowReminders` 后照常跟进；在那之前和今天一样跟着停 |
+| 流程关着时事项跟进停不停 | R3a 已拆开周期门控；关掉流程不再停止普通事项跟进和提交归属 |
 | 哪些规则算业务规则（规则模块关着时停） | 只留 Agent 的临时叫醒；持续跟进、插件、网页观察、内置巡检的规则都停 |
 | 模块之间的 `requires` | 持续跟进依赖规则和关注；研究依赖流程；方案、研究、界面设计依赖编码 |
 | N14c、N18b 动 `context-code.ts` | 各加两行，R3 正式化 |
