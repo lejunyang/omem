@@ -79,6 +79,8 @@ import { writeProfileFact } from "../src/context/sources/profiles.ts";
 import { overflowIssues, overflowReport } from "./overflow-check.ts";
 
 const serveOnly = process.argv.includes("--serve");
+// With --serve: also the small team of 场景 B and its receipt (seedScenarioB, before the capture section).
+const scenarioB = serveOnly && process.argv.includes("--scenario=b");
 // --only=a,b: capture just these (the others keep their files).
 const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",");
 const out = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? "site/public/screens");
@@ -2577,6 +2579,97 @@ for (const a of [{ type: "doc", name: "退款分摊评审意见", url: "https://
 const uidesignDemo = seedUiDesign(app, { space: "shop", itemId: item.id, designer: xiaolin.id, asker: "客服小周" });
 await seedUiDesignShots(app, uidesignDemo.protoId);
 
+// ---- 场景 B (docs/v2/restructure/proposals.md §3.4; test/e2e/proposals-team.test.ts starts `--serve --scenario=b`) ----
+// A small team on its own: in 周报小组 小王 (an editor) proposes and 小陈 (its manager) decides; 小赵 is an editor
+// whom 小陈 makes a manager later in the test. The owner is the instance administrator and stays offline: nobody
+// opens a page or a channel as the owner until the test says so. 团队知识 is the library (`members.librarySpace`).
+// 小王's own skills, memory, page, definition and materials are what he proposes; one skill offer has waited
+// 13 days and the nightly sweep already reminded 小陈 of it. With SCENARIO_B_AGENT (a path to an ACP agent the
+// test brings) runs go to that agent and the run queue is started, so a member's chat turn and the background
+// task it asks for run for real; without it nothing runs. The receipt is one line, `[scenario-b] {json}`: the
+// address, the data directory and the demo tokens, which work for this throwaway directory only.
+async function seedScenarioB() {
+  const { savePersonalSkill } = await import("../src/context/skills/personal-skills.ts");
+  const { proposeShare } = await import("../src/context/skills/skill-share.ts");
+  const { expireProposals } = await import("../src/loops/improve/proposals/expiry.ts");
+  const { grantLibraryReaders } = await import("../src/kernel/proposals/library-target.ts");
+  const { personalSpaceId } = await import("../src/core/users.ts");
+  const team = "weekly", library = "team-kb";
+  createSpace(app, { id: team, name: "周报小组", description: "场景 B：成员提议，空间管理者决定" });
+  createSpace(app, { id: library, name: "团队知识", description: "场景 B 的全库落点" });
+  const wang = createUser(app, { id: "xiaowang", name: "小王", role: "member" }).id;
+  const chen = createUser(app, { id: "xiaochen", name: "小陈", role: "member" }).id;
+  const zhao = createUser(app, { id: "xiaozhao", name: "小赵", role: "member" }).id;
+  addMember(app, team, wang, "editor");
+  addMember(app, team, chen, "manager");
+  addMember(app, team, zhao, "editor");
+  app.config.members.librarySpace = library;
+  grantLibraryReaders(app);
+  app.config.members.assist.people[wang] = { ...app.config.members.assist.people[wang], skills: true };
+
+  // His skills: the one offered in the page, the one that waited, and two for the conflict steps. The private
+  // marker is in his own text only; the team versions are written fresh, so it must never reach 小陈.
+  const PRIVATE = "（只给自己看的原稿）";
+  savePersonalSkill(app, wang, { name: "week-summary", description: "整理每周周报", body: `${PRIVATE}只写我这一周：做完的、卡住的、下周的。`, files: { "references/格式.md": "每段不超过三行，卡住的写清在等谁。" } }, "user");
+  savePersonalSkill(app, wang, { name: "retro-notes", description: "整理复盘", body: `${PRIVATE}复盘只记我自己的。` }, "user");
+  savePersonalSkill(app, wang, { name: "risk-list", description: "列项目风险", body: `${PRIVATE}风险只列我负责的。`, files: { "references/例子.md": "延期：接口联调晚两天。" } }, "user");
+  savePersonalSkill(app, wang, { name: "handoff-notes", description: "写交接说明", body: `${PRIVATE}交接只写我手上的。` }, "user");
+  const expiring = proposeShare(app, wang, { to: team, source: "retro-notes", body: "团队复盘先写结论，再写原因和下一步。" }, null).id!;
+  run(app.db, "update profile_proposals set created_at=? where id=?", new Date(Date.now() - 13 * 86400_000).toISOString(), expiring);
+  await expireProposals(app);
+
+  // The four other kinds, from his personal space: `wide` may go on to the library, `material` and `meeting` only
+  // to the team (one to take back, one to try widening); `secret` stays private (a link to it must be refused).
+  const personal = personalSpaceId(wang);
+  const memory = remember(app, { spaceId: personal, kind: "preference", subject: "周报习惯", content: "周报先写结论，再列依据。", userId: wang, agent: "assistant", createdBy: "user" });
+  const page = writePage(app, personal, "notes/weekly-format", { meta: { title: "周报格式", kind: "guide" }, body: "周报分三段：做完的、卡住的、下周的。\n" }, { actor: "user" });
+  const metricPath = "数据/口径/示例系统/周报条目.md";
+  const metricText = "# 周报条目\n\n- 系统：示例系统\n- 种类：表\n- 别名：weekly_items\n- 最近确认：2026-12-13\n\n## 字段和取值\nitem_id：条目号。";
+  const metric = writeWorkFile(app, { spaceId: personal, path: metricPath, text: metricText });
+  const material = upsertSource(app, { spaceId: personal, kind: "note", uri: "note:weekly-plan", title: "下周排期草稿", text: "第一行：先定范围\n第二行：再排人" });
+  const wide = upsertSource(app, { spaceId: personal, kind: "note", uri: "note:weekly-glossary", title: "周报用词表", text: "进展：本周做完的\n风险：可能延期的" });
+  const meeting = upsertSource(app, { spaceId: personal, kind: "note", uri: "note:meeting-notes", title: "周会纪要模板", text: "先写结论" });
+  const secret = upsertSource(app, { spaceId: personal, kind: "note", uri: "note:private-diary", title: "私人记事", text: "只给自己看的一行" });
+
+  // Runs, when the test brings its agent: every run goes to it and to nothing else — the demo's AI groups name
+  // real backends, so the groups, rules and roles are replaced by that one profile and every catalog backend is
+  // denied (no real model is ever started). Saving a note waits for the approval of whoever the run is for;
+  // 周报核对 is the background task a member starts with `/as`. The demo's queued and running runs are there
+  // to be looked at, not run: they are cancelled before the queue starts.
+  const agent = process.env.SCENARIO_B_AGENT ?? "";
+  if (agent) {
+    const { agentProfileSchema } = await import("../src/kernel/config/agent.ts");
+    const { acpCatalog, accountOnlyCatalog } = await import("../src/kernel/agent/backends/catalog.ts");
+    const { runClasses } = await import("../src/kernel/agent/run/run-classes.ts");
+    app.config.agents.profiles.push(agentProfileSchema.parse({ id: "scenario-b", transport: "acp", command: process.execPath, args: [agent] }));
+    app.config.agents.default = "scenario-b";
+    app.config.agents.groups = [{ id: "scenario", name: "场景 B 测试 Agent", items: [{ profile: "scenario-b" }] }];
+    app.config.agents.tiers = {};
+    app.config.agents.roles = {};
+    app.config.agents.routing.candidates = [];
+    app.config.agents.policy = { deny: [...new Set([...acpCatalog, ...accountOnlyCatalog].map((e) => `backend:${e.id}`))],
+      classes: Object.fromEntries(Object.keys(runClasses).map((c) => [c, { use: ["scenario"], deny: [], order: "fixed" as const, strict: true, said: [] }])) };
+    app.config.approvals.tools = ["save_note"];
+    app.config.approvals.waitSeconds = 0;
+    saveAgentSpec(app, { name: "weekly-check", description: "核对周报小组本周的进度", prompt: "核对周报小组本周的进度，把结论交回来。", status: "active", space: team }, "user");
+    run(app.db, "update runs set status='cancelled', finished_at=? where status in ('queued','running')", new Date().toISOString());
+    await import("../src/kernel/agent/jobs.ts");
+    (await import("../src/kernel/agent/run/runs.ts")).startWorker(app);
+  }
+  const token = (id: string) => createApiToken(app, id, "演示");
+  return {
+    url, home, startedAt: new Date().toISOString(), agent: agent ? "scenario-b" : null,
+    spaces: { team, library, personal },
+    users: { member: wang, manager: chen, second: zhao, admin: "owner" },
+    tokens: { member: token(wang), manager: token(chen), second: token(zhao), admin: ownerToken },
+    skills: { offered: "week-summary", expiring: "retro-notes", conflict: "risk-list", handover: "handoff-notes" },
+    proposals: { expiring },
+    private: { marker: PRIVATE, secret: secret.id },
+    sources: { memory: memory.id, page: page.id, metric: metric.id, metricPath, metricText, material: material.id, wide: wide.id, meeting: meeting.id },
+    spec: "weekly-check",
+  };
+}
+
 // ---- capture ----------------------------------------------------------------------------------
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
@@ -2613,6 +2706,7 @@ if (serveOnly) {
   console.log(`在豆包云端跑的一轮（交换仓库、产物）：${url}/#/runs/${cloudRun.id}；云端级别（本人带令牌）${url}/?token=${ownerToken}#/settings?card=cloud-tools、小林的账号页 ${url}/?token=${xiaolinToken}#/account`);
   console.log(`向量和重排的假云端接口：${fakeApiUrl}（模型名写 missing-model 会失败）`);
   console.log(`以别人的身份看（演示令牌）：小周（只读观察者）${url}/?token=${xiaozhouToken}；小林（成员，另设几项）${url}/?token=${xiaolinToken}；小吴（成员）${url}/?token=${xiaowuToken}；本人带令牌（云端工具要它）${url}/?token=${ownerToken}`);
+  if (scenarioB) console.log(`[scenario-b] ${JSON.stringify(await seedScenarioB())}`);
   const cleanup = async () => { await server.close(); for (const id of ["stagekit", "helperkit", "acmeauth"]) forgetPlugin(id); app.events.emit("close"); app.db.close(); closeVault(home); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); process.exit(); };
   process.once("SIGINT", cleanup); process.once("SIGTERM", cleanup);
   await new Promise(() => {});
