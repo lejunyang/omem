@@ -1,4 +1,3 @@
-import { DECISION_SEND_ACTION } from "../asks/decision-scenes.ts";
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
@@ -272,5 +271,5 @@ export function audit(app: App, actor: string, action: string, target: string, d
   emitTelemetry(app, "audit.recorded", () => ({ userId: actor, fields: { metrics: { action }, meta: { target } } }));
 }
 export function auditLog(app: App, limit = 200) {
-  return all<{ id: number; at: string; actor: string; action: string; target: string; detail: string }>(app.db, "select * from audit_events where action <> ? order by id desc limit ?", DECISION_SEND_ACTION, limit).map((r) => ({ ...r, detail: json<Record<string, unknown>>(r.detail, {}) }));
+  return all<{ id: number; at: string; actor: string; action: string; target: string; detail: string }>(app.db, "select * from audit_events order by id desc limit ?", limit).map((r) => ({ ...r, detail: json<Record<string, unknown>>(r.detail, {}) }));
 }
