@@ -1,3 +1,4 @@
+export { takeWorkTopicSupplement } from "../../context/work/agent-work.ts";
 import { PAIR_LABELS } from "./pair/pair-labels.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
