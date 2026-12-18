@@ -29,6 +29,8 @@ const firstBindings: readonly (readonly [string, Slot, string])[] = [
   // 技能种类关着时角色或档案自己点名的技能（N8b），不在首批里。
   ["agents.skills", "environment", "AgentsSkillsEnvironmentInput"],
   ["cases.focus", "turn", "CasesFocusTurnInput"],
+  ["cases.near", "task", "CasesNearTaskInput"], ["cases.near", "turn", "CasesNearTurnInput"],
+  ["cases.playbook", "task", "CasesPlaybookTaskInput"], ["cases.playbook", "turn", "CasesPlaybookTurnInput"],
 ];
 const kinds = [
   "sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search",

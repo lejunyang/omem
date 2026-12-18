@@ -1,9 +1,10 @@
+import { caseInputsOn, caseSite } from "./injection.ts";
 import { intakeEnabled, requireIntake } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
-import { accessibleSpaces, userName } from "../../core/users.ts";
+import { accessibleSpaces, personalSpaceId, userName } from "../../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { addMessage, type WatchBrief } from "../../kernel/agent/session/threads.ts";
 import { WATCH_DROP_REASONS, type IntakeContent as Content, type IntakeDelivery as Delivery, type IntakeTarget as Target } from "./channel-points.ts";
@@ -142,12 +143,16 @@ export type WatchExperience = { cases: string; playbook: string; lessons: string
  * (WATCH_EXPERIENCE), for its own batches (loops/intake/session.ts watchedMaterial) and for someone @-ing the
  * bot in one of its groups (directExperience). `picked` is what was chosen, for the run.
  */
-export async function watchExperience(app: App, c: ListenContext, about: { text: string; askerName?: string | null; chatId?: string | null }, readable = accessibleSpaces(app, c.userId), userId = c.userId): Promise<WatchExperience> {
-  const { nearCases, casesText, playbookOf } = await import("./listen-cases.ts");
-  const cases = nearCases(app, { contextId: c.id, askerName: about.askerName ?? null, chatId: about.chatId ?? null, text: about.text }, WATCH_EXPERIENCE.cases);
-  const playbook = playbookOf(app, c, WATCH_EXPERIENCE.playbook, { readable, userId });
+export async function watchExperience(app: App, c: ListenContext, about: { text: string; askerName?: string | null; chatId?: string | null }, reader?: { userId: string; readable: readonly string[] | null; runId?: string | null }): Promise<WatchExperience> {
+  const empty = { cases: "", playbook: "", lessons: "", picked: { context: c.id, cases: [], playbook: false, lessons: 0 } };
+  if (!caseInputsOn()) return empty;
+  const readable = reader ? reader.readable : accessibleSpaces(app, c.userId);
+  if (readable && !readable.includes(c.spaceId ?? personalSpaceId(c.userId))) return empty;
+  const site = caseSite(app, reader?.userId ?? c.userId, c.spaceId, readable, reader?.runId);
+  const cases = site.turnNear({ contextId: c.id, askerName: about.askerName ?? null, chatId: about.chatId ?? null, text: about.text });
+  const playbook = site.turnBook(c);
   const lessons = lessonsText(app, c, WATCH_EXPERIENCE.lessons);
-  return { cases: cases.length ? casesText(cases) : "", playbook, lessons, picked: { context: c.id, cases: cases.map((x) => x.id), playbook: !!playbook, lessons: lessons ? lessons.split("\n").length - 1 : 0 } };
+  return { cases: cases.text, playbook, lessons, picked: { context: c.id, cases: cases.ids, playbook: !!playbook, lessons: lessons ? lessons.split("\n").length - 1 : 0 } };
 }
 
 /**
@@ -157,17 +162,17 @@ export async function watchExperience(app: App, c: ListenContext, about: { text:
  * and how they talk to people, which a guest's turn never gets (AGENTS.md 访客模式). A member gets it only
  * for a 关注 in a space they can read. Null when there is none, or nothing learned yet.
  */
-export async function directExperience(app: App, p: { chatId: string; text: string; askerName?: string | null; userId: string; guest: boolean }): Promise<{ text: string; picked: WatchExperience["picked"] & { why: string } } | null> {
-  if (!intakeEnabled()) return null;
+export async function directExperience(app: App, p: { chatId: string; text: string; askerName?: string | null; userId: string; guest: boolean; runId?: string; readable?: readonly string[] | null }): Promise<{ text: string; picked: WatchExperience["picked"] & { why: string } } | null> {
+  if (!caseInputsOn()) return null;
   if (p.guest || !p.chatId) return null;
   const { contextsOfChat } = await import("./listen.ts");
-  const allowed = accessibleSpaces(app, p.userId);
+  const allowed = p.readable === undefined ? accessibleSpaces(app, p.userId) : p.readable;
   // The one that answers in the group first (as for a message's lead), then the others.
   // The owner's 关注, and the asker's own: what a member's 关注 learned from his drafts is his.
   const ctxs = contextsOfChat(app, p.chatId).filter((c) => c.kind !== "default" && (c.userId === hostAccount(app).userId || c.userId === p.userId) && (!allowed || (c.spaceId && allowed.includes(c.spaceId))))
     .sort((a, b) => Number(b.knobs.reply !== "none") - Number(a.knobs.reply !== "none"));
   for (const c of ctxs) {
-    const x = await watchExperience(app, c, { text: p.text, askerName: p.askerName, chatId: p.chatId }, allowed, p.userId);
+    const x = await watchExperience(app, c, { text: p.text, askerName: p.askerName, chatId: p.chatId }, { userId: p.userId, readable: allowed, runId: p.runId });
     if (!x.cases && !x.playbook && !x.lessons) continue;
     const text = [
       `# 关注「${c.name}」在这个群里学到的（这一轮的材料）`,

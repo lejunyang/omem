@@ -7,9 +7,9 @@ import type { RuleAction } from "../rules/types.ts";
 import { registerAskHandler, type createAsk, type Ask } from "../../kernel/asks/asks.ts";
 import { requireAnswerer } from "../../kernel/asks/recipients.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { userName } from "../../core/users.ts";
+import { accessibleSpaces, userName } from "../../core/users.ts";
 import { intakeCardBehaviors, watchChannels, type IntakeCardBehavior, type MeetingRow } from "./channel-points.ts";
-import { playbookOf } from "./listen-cases.ts";
+import { caseInputsOn, caseSite } from "./injection.ts";
 import { contextsOfChat, defaultContext, getContext, noteInContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
 
@@ -166,7 +166,7 @@ export function listenMeetingHead(app: App, contextId: string, ownerAway: boolea
   const c = getContext(app, contextId);
   if (!c) return [];
   const summary = c.conversationId ? (findThread(app, c.conversationId)?.summary ?? "").trim() : "";
-  const playbook = playbookOf(app, c, 3000);
+  const playbook = caseInputsOn() ? caseSite(app, c.userId, c.spaceId, accessibleSpaces(app, c.userId)).taskBook("meeting", () => c) : "";
   const brief = briefText(c);
   return [
     `你在替本人关注「${c.name}」（${KIND_LABEL[c.kind]}）。这场会${c.kind === "default" ? "是本人加入的" : "是在这个关注的群里开的"}${ownerAway ? "，本人不在会上" : ""}。`,

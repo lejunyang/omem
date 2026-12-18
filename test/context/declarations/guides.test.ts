@@ -66,7 +66,7 @@ describe("H0 指南声明", () => {
   it("注入按逻辑 ID 唯一声明，案例和仓库经验保留种类元信息", () => {
     expect(Object.fromEntries(guides.map(d => [d.id, d.read.injections.map(i => i.id)]))).toEqual({
       skills: ["skills.mounted", "skills.index", "skills.personal", "skills.suggest"],
-      agents: ["agents.index", "agents.skills"], cases: ["cases.focus"], "repo-lessons": ["repo.lessons"],
+      agents: ["agents.index", "agents.skills"], cases: ["cases.focus", "cases.near", "cases.playbook"], "repo-lessons": ["repo.lessons"],
     });
     expect(new Set(injections.map(i => i.id)).size).toBe(injections.length);
     expect(skills[0].read.injections.map(i => [i.slots, i.inputs])).toEqual([
@@ -213,7 +213,7 @@ describe("H0 指南声明", () => {
   });
 
   it("cases.focus 保留关注组合的槽、条件和 200 字预算", () => {
-    expect(cases[0].read.injections).toEqual([{
+    expect(cases[0].read.injections.filter(i => i.id === "cases.focus")).toEqual([{
       id: "cases.focus", slots: ["turn"], inputs: { turn: "CasesFocusTurnInput" }, order: 20,
       condition: { when: [["chat"]], predicate: "cases.focus" }, group: "focus",
       budgets: [{ unit: "chars", max: 200 }],
