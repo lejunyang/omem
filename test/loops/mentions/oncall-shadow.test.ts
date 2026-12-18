@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  classifyOncallShadow, ONCALL_SHADOW_RULESET, type OncallShadowInput, type OncallShadowPlan,
+  classifyOncallShadow, oncallShadowClaimEvent, ONCALL_SHADOW_RULESET, type OncallShadowInput, type OncallShadowPlan,
   type ShadowCase, type ShadowClaim, type ShadowEvent, type ShadowGrant, type ShadowScope,
 } from "../../../src/loops/mentions/oncall-shadow.ts";
 
@@ -18,8 +18,11 @@ const evidence = (ref: typeof oldRef): ShadowEvent["evidence"][number] => ({ kin
 const snapshot: ShadowCase = { ...stamp, ...key, phase: "open", observedAt: NOW - 1, state: { ref: status, validUntil: NOW + 1 }, knownEvidence: [oldRef] };
 const baseEvent: ShadowEvent = { scope, accessVersion: stamp.accessVersion, id: "synthetic-event", version: "v1", binding: bound, mention: "none",
   request: "none", progress: "none", ack: "none", evidence: [], changes: [] };
-const claim: ShadowClaim = { ...stamp, event: { id: baseEvent.id, version: baseEvent.version, binding: baseEvent.binding }, phase: "done", from: NOW - 1, validUntil: NOW + 1 };
 const explicit = { request: "verified" as const };
+const claimFor = (event: Partial<ShadowEvent> = {}): ShadowClaim => ({
+  ...stamp, event: oncallShadowClaimEvent({ ...baseEvent, ...event }), phase: "done", from: NOW - 1, validUntil: NOW + 1,
+});
+const claim = claimFor(explicit);
 const ack = { ack: "verified" as const };
 const first = { binding: { kind: "unbound" as const }, mention: "direct" as const, request: "unknown" as const };
 const progress = { progress: "verified" as const };
@@ -55,15 +58,33 @@ const claims: Row[] = [
   ["旧认领来自别的群", make(explicit, { claim: { ...claim, scope: { ...scope, room: "synthetic-other-room" } } }), { action: "deep", reason: "explicit-request" }],
   ["旧认领来自别的话题", make(explicit, { claim: { ...claim, scope: { ...scope, topic: "synthetic-other-topic" } } }), { action: "deep", reason: "explicit-request" }],
   ["旧认领的空间比当前多一个，仍不得复用", make(explicit, { claim: { ...claim, scope: { ...scope, spaces: [...scope.spaces, "synthetic-extra"] } } }), { action: "deep", reason: "explicit-request" }],
-  ["认领到期不影响首次直 @", make(first, { claim: { ...claim, event: { ...claim.event, binding: first.binding }, validUntil: NOW } }), { action: "deep", reason: "unresolved-direct-mention" }],
+  ["认领到期不影响首次直 @", make(first, { claim: { ...claimFor(first), validUntil: NOW } }), { action: "deep", reason: "unresolved-direct-mention" }],
   ["不能用未来认领静默过去的求助", make(explicit, { claim: { ...claim, from: NOW + 1, validUntil: NOW + 2 } }), { action: "deep", reason: "explicit-request" }],
   ["未经版本确认的事件不能自动去重", make({ ...explicit, version: "" }, { claim }), { action: "review", reason: "unverified-signal" }],
+  ["同版 ACK 已处理，但后来核实了截止变化", make({ ...ack, changes: ["deadline"] }, { claim: claimFor(ack) }), { action: "deep", reason: "deadline-change" }],
+  ["同版待处理 ACK 不能挂起后来核实的恶化", make({ ...ack, changes: ["deterioration"] }, { claim: { ...claimFor(ack), phase: "pending" } }), { action: "deep", reason: "deterioration" }],
+  ["同版已回复进度，后来核实的新证据仍补查", make({ ...progress, evidence: [evidence(newRef)] }, { claim: claimFor(progress) }), { action: "delta", reason: "new-verified-evidence", evidence: [newRef], status }],
+  ["同版未知绑定也不能用旧 ACK 静默后来确认的首次分派", make({ ...first, ...explicit }, { claim: claimFor({ ...first, ...ack }) }), { action: "deep", reason: "explicit-request" }],
+  ["同一事实换入口或调整证据顺序、重复携带仍合并", make({ ...progress, changes: ["deadline", "deterioration"], evidence: [evidence(oldRef), evidence(newRef), evidence(oldRef)] },
+    { claim: claimFor({ ...progress, binding: { ...bound, via: "ticket" }, changes: ["deterioration", "deadline"], evidence: [evidence(newRef), evidence(oldRef)] }) }),
+  { action: "quiet", reason: "handled-current-event" }],
 ];
 
 const signalChecks: Row[] = [
   ["首次可信分派", make({ ...first, ...explicit }), { action: "deep", reason: "explicit-request" }],
   ["首次直 @ 但尚未识别请求", make(first), { action: "deep", reason: "unresolved-direct-mention" }],
   ["首次不明直 @ 即使伴随 ACK 也不静默", make({ ...first, ...ack }), { action: "deep", reason: "unresolved-direct-mention" }],
+  ["已有事项但没有该成员被触达的证明，首次不明直 @ 仍深查", make({ mention: "direct", request: "unknown" }), { action: "deep", reason: "unresolved-direct-mention" }],
+  ["初次直 @ 只贴了已知附件，附件并非已触达证明", make({ mention: "direct", evidence: [evidence(oldRef)] }), { action: "deep", reason: "unresolved-direct-mention" }],
+  ["已知同轮事项中的可信新附件加直 @ 走明确增量", make({ mention: "direct", evidence: [evidence(newRef)] }), { action: "delta", reason: "new-verified-evidence", evidence: [newRef] }],
+  ["已有当前轮仍有效的触达证明，不明续报进入待核", make({ mention: "direct", request: "unknown" },
+    { caseSnapshot: { ...snapshot, directContact: { eventId: "synthetic-earlier-contact", observedAt: NOW - 1, validUntil: NOW + 1 } } }), { action: "review", reason: "unverified-signal" }],
+  ["当前消息即使先入库，也不是此前触达的证明", make({ mention: "direct", request: "unknown" },
+    { caseSnapshot: { ...snapshot, directContact: { eventId: baseEvent.id, observedAt: NOW - 1, validUntil: NOW + 1 } } }), { action: "deep", reason: "unresolved-direct-mention" }],
+  ["过期触达证明不能吞掉直 @", make({ mention: "direct", request: "unknown" },
+    { caseSnapshot: { ...snapshot, directContact: { eventId: "synthetic-earlier-contact", observedAt: NOW - 1, validUntil: NOW } } }), { action: "deep", reason: "unresolved-direct-mention" }],
+  ["旧轮触达不压住关单后的不明直 @，也不返回旧状态", make({ mention: "direct", request: "unknown", ...progress },
+    { caseSnapshot: { ...snapshot, phase: "closed", directContact: { eventId: "synthetic-earlier-contact", observedAt: NOW - 1, validUntil: NOW + 1 } } }), { action: "deep", reason: "unresolved-direct-mention" }],
   ["只有经过确认的 ACK 可静默", make(ack), { action: "quiet", reason: "ack-only" }],
   ["直接点名但明确只有 ACK", make({ ...first, ...ack, request: "none" }), { action: "quiet", reason: "ack-only" }],
   ["可信本人接手，无其他动作", make({ ack: "self-handled" }), { action: "quiet", reason: "self-handled" }],
@@ -95,8 +116,22 @@ describe("单个合成值班群：逐事件回放", () => {
     expect(classifyOncallShadow(value)).toEqual(expected);
   });
 
+  it("输出的状态和证据按字段定形，不暴露输入多余字段或共享对象", () => {
+    const stateWithExtra = { ...status, raw: "synthetic-private-state" };
+    const evidenceWithExtra = { ...newRef, raw: "synthetic-private-evidence" };
+    const input = make({ ...progress, evidence: [evidence(evidenceWithExtra)] },
+      { caseSnapshot: { ...snapshot, state: { ref: stateWithExtra, validUntil: NOW + 1 } } });
+    const outcome = classifyOncallShadow(input);
+    expect(oncallShadowClaimEvent(input.event)).toEqual(oncallShadowClaimEvent(make({ ...progress, evidence: [evidence(newRef)] }).event));
+    stateWithExtra.version = "synthetic-later-state";
+    evidenceWithExtra.version = "synthetic-later-evidence";
+    expect(outcome).toEqual({ action: "delta", reason: "new-verified-evidence", evidence: [newRef], status });
+    expect(classifyOncallShadow({ ...input, grant: { ...allowed, accessVersion: "acl-2" } }))
+      .toEqual({ action: "blocked", reason: "stale-access" });
+  });
+
   it("同一轮完整回放：首次保护、重复投递、补证据、进度、恶化、撤权各自隔离", () => {
-    const firstClaim: ShadowClaim = { ...claim, event: { ...claim.event, binding: first.binding } };
+    const firstClaim = claimFor(first);
     const replay: OncallShadowInput[] = [
       make(first, { caseSnapshot: undefined }),
       make(first, { caseSnapshot: undefined, claim: { ...firstClaim, phase: "pending" } }),
