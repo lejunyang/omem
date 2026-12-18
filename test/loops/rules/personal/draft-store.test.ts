@@ -1,16 +1,16 @@
 import { rmSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { afterEach, expect, it } from "vitest";
-import { App } from "../../../src/core/app.ts";
-import { all, dbBackend, exec, one, run, tx } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser, linkIdentity, updateUser } from "../../../src/core/users.ts";
-import { can } from "../../../src/kernel/identity/permissions.ts";
-import { readerChats } from "../../../src/kernel/identity/chat-readers.ts";
-import { listRules, persistRule } from "../../../src/loops/rules/store.ts";
-import { PERSONAL_RULE_DRAFT_TRIAL_DDL } from "../../../src/loops/rules/personal/draft-schema.ts";
-import { personalRuleDraft, type PersonalRuleDraftResult } from "../../../src/loops/rules/personal/draft-store.ts";
-import { testApp } from "../../helpers.ts";
+import { App } from "../../../../src/core/app.ts";
+import { all, dbBackend, exec, one, run, tx } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser, linkIdentity, updateUser } from "../../../../src/core/users.ts";
+import { can } from "../../../../src/kernel/identity/permissions.ts";
+import { readerChats } from "../../../../src/kernel/identity/chat-readers.ts";
+import { listRules, persistRule } from "../../../../src/loops/rules/store.ts";
+import { PERSONAL_RULE_DRAFT_TRIAL_DDL } from "../../../../src/loops/rules/personal/draft-schema.ts";
+import { personalRuleDraft, type PersonalRuleDraftResult } from "../../../../src/loops/rules/personal/draft-store.ts";
+import { testApp } from "../../../helpers.ts";
 
 const apps: App[] = [];
 const workers: Worker[] = [];
@@ -115,7 +115,7 @@ it("复用同一个请求主体也会重新检查本机授权和停用；两种�
 });
 
 function worker(app: App, control: Int32Array, request: unknown) {
-  const job = new Worker(new URL("./fixtures/personal-draft-worker.ts", import.meta.url), {
+  const job = new Worker(new URL("./draft-worker.ts", import.meta.url), {
     workerData: { home: app.home, userId: alice, request, signal: control.buffer },
   });
   workers.push(job);
