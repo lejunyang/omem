@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { acpCatalog, catalogProfile, referencedPluginProfiles, upgradeProfileArgs } from "../kernel/agent/backends/catalog.ts";
 import { omemHome } from "./home.ts";
+import { HttpError } from "./util.ts";
 import { markSecretsChanged } from "../kernel/base/secret-revision.ts";
 import { databaseSelection } from "../kernel/db/sql-driver/config.ts";
 import { decisionThresholdDefaults } from "../kernel/asks/decision-scenes.ts";
@@ -137,6 +138,74 @@ export function configPath(home = omemHome()) {
   return join(home, "config.json");
 }
 
+function configBytes(path: string): string | undefined {
+  try { return readFileSync(path, "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+function configObject(text: string | undefined): Record<string, unknown> {
+  try {
+    const value: unknown = text === undefined ? {} : JSON.parse(text);
+    if (isObject(value)) return value;
+  } catch { /* Do not quote malformed settings: they can contain credentials. */ }
+  throw new HttpError(409, "设置文件格式有误，请先修复再保存");
+}
+
+/** Read the persisted document without defaults, migration, or replacing a process's saved baseline. */
+export function readConfigDocument(home: string): Record<string, unknown> {
+  return configObject(configBytes(configPath(home)));
+}
+
+function withConfigWriter<T>(home: string, write: (path: string) => T): T {
+  mkdirSync(home, { recursive: true });
+  const path = configPath(realpathSync(home));
+  const lock = path + ".write-lock";
+  let fd: number;
+  try { fd = openSync(lock, "wx", 0o600); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new HttpError(409, "另一进程正在保存设置，请稍后重试");
+    throw error;
+  }
+  try { return write(path); }
+  finally { try { closeSync(fd); } finally { unlinkSync(lock); } }
+}
+
+function writeConfigDocument(path: string, document: Record<string, unknown>) {
+  // Keep an existing symlink pointing at the same file. Stage beside the actual target for atomic rename.
+  const target = existsSync(path) ? realpathSync(path) : path;
+  const temp = mkdtempSync(join(dirname(target), ".config-write-"));
+  const candidate = join(temp, "config.json");
+  try {
+    const fd = openSync(candidate, "wx", 0o600);
+    try { writeFileSync(fd, JSON.stringify(document, null, 2) + "\n"); fsyncSync(fd); }
+    finally { closeSync(fd); }
+    renameSync(candidate, target);
+  } finally {
+    if (existsSync(candidate)) unlinkSync(candidate);
+    rmdirSync(temp);
+  }
+}
+
+/** Apply an already-authorized, synchronous change to the latest persisted fields, leaving other fields alone. */
+export function editConfigDocument<T>(home: string, edit: (raw: Record<string, unknown>) => { changed: boolean; result: T }): T {
+  return withConfigWriter(home, path => {
+    const raw = configObject(configBytes(path));
+    const { changed, result } = edit(raw);
+    if (changed) {
+      writeConfigDocument(path, raw);
+      markSecretsChanged(home);
+    }
+    return result;
+  });
+}
+
+const presetScheduleIntents = new WeakMap<Config, unknown>();
+/** Private value captured alongside the same config snapshot. Consumer validates it before use. */
+export const configPresetScheduleIntent = (config: Config): unknown => presetScheduleIntents.get(config);
+
 export function loadConfig(home = omemHome()): Config {
   mkdirSync(home, { recursive: true });
   const path = configPath(home);
@@ -146,7 +215,9 @@ export function loadConfig(home = omemHome()): Config {
   // keep it local now.
   if (raw.host === "127.0.0.1") delete raw.host;
   moveOldSettings(raw);
-  const config = configSchema.parse(raw);
+  const { _presetScheduleIntent, ...settings } = raw;
+  const config = configSchema.parse(settings);
+  if (_presetScheduleIntent !== undefined) presetScheduleIntents.set(config, _presetScheduleIntent);
   config.ai.decision.thresholds ??= decisionThresholdDefaults();
   if (process.env.OMEM_PORT) config.port = Number(process.env.OMEM_PORT);
   config.database = databaseSelection(config.database);
@@ -242,14 +313,17 @@ export function saveConfig<T>(config: Config, home = omemHome(), validate?: (can
 export function prepareConfigSave(config: Config, home: string) {
   const path = configPath(home);
   const base = loadedAs.get(resolve(home));
+  const before = configBytes(path);
   let theirs: unknown;
   try {
-    theirs = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+    theirs = before === undefined ? undefined : JSON.parse(before);
     // The file may still have settings in their old place: merged as they are now, or they would come back.
     if (isObject(theirs)) moveOldSettings(theirs);
   } catch {
     theirs = undefined;
   }
+  const intent = isObject(theirs) ? theirs._presetScheduleIntent : undefined;
+  if (isObject(theirs)) delete theirs._presetScheduleIntent;
   let merged = base && isObject(theirs) ? mergeConfig(base, config, theirs) : config;
   let parsed: Config | undefined;
   if (merged !== config) {
@@ -261,11 +335,15 @@ export function prepareConfigSave(config: Config, home: string) {
   if (parsed && process.env.OMEM_PORT) parsed.port = Number(process.env.OMEM_PORT);
   const candidate = parsed ?? config;
   function write() {
-    mkdirSync(home, { recursive: true });
     const security = candidate.security;
-    const persisted = { ...(merged as Config), security: { egress: security.egress, operationRules: security.operationRules,
+    const persisted: Record<string, unknown> = { ...(merged as Config), security: { egress: security.egress, operationRules: security.operationRules,
       ...(security.protectedCommands.length > 0 && { protectedCommands: security.protectedCommands }) } };
-    writeFileSync(path, JSON.stringify(persisted, null, 2) + "\n");
+    delete persisted._presetScheduleIntent;
+    if (intent !== undefined) persisted._presetScheduleIntent = intent;
+    withConfigWriter(home, target => {
+      if (configBytes(target) !== before) throw new HttpError(409, "设置已在别处修改，请重新读取后再保存");
+      writeConfigDocument(target, persisted);
+    });
     if (parsed) {
       // Only the sections the file changed are replaced: others keep their objects (some are held by reference).
       for (const k of Object.keys(parsed) as (keyof Config)[]) if (!same(config[k], parsed[k])) (config as Record<string, unknown>)[k] = parsed[k];
