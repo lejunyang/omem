@@ -122,7 +122,10 @@ function tune(app: App) {
   app.config.notify.quietStart = app.config.notify.quietEnd = 0;
   return app;
 }
-const late = () => { const d = new Date(); d.setUTCHours(23, 30, 0, 0); return d; };
+// One instant for the whole file: computed per call, a run that crosses midnight UTC moved the last card's time
+// past the step made for the next one, and the next card came out empty.
+const LATE = (() => { const d = new Date(); d.setUTCHours(23, 30, 0, 0); return d.getTime(); })();
+const late = () => new Date(LATE);
 const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
 
 type Seeded = { l1: string; l2: string; c1: string; x: string; card: string; end: string; propose: string };
