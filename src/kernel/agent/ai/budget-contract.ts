@@ -20,6 +20,7 @@ export type BudgetRoot = Readonly<{
   rootId: string;
   taskId: string;
   forUserId: string;
+  payerId: string;
   origin: ModelOrigin;
   deadline: number;
   protection?: { factId: string; until: number; privateTarget?: string };
@@ -119,7 +120,7 @@ export function mayDeliverMinimum(intent: ProtectionIntent, authority: Admission
 
 export function usableModelRoute(authority: AdmissionAuthority, stage: ModelStage) {
   const model = authority.model;
-  return model?.status === "allowed" && model.stages.includes(stage)
+  return model?.status === "allowed" && model.payerId === authority.root.payerId && model.stages.includes(stage)
     && [model.grantStamp, model.policyVersion, model.senderId, model.payerId, model.accountBucket].every(budgetId) ? model : null;
 }
 export const currentModelWindows = (route: ModelRouteGrant, now: number) =>
@@ -133,7 +134,7 @@ export function planModelAdmission(task: ModelTaskPolicy | undefined, request: M
   const minimum = minimumDelivery(authority, now);
   if (!task || task.taskId !== root.taskId || !task.origins.includes(root.origin)) return { next: "deny", reason: "unknown-task", minimum };
   if (!beforeDeadline(now, root.deadline)) return { next: "expired", reason: "deadline", minimum };
-  if (!model || model.status !== "allowed") return { next: "deny", reason: "authority", minimum };
+  if (!model || model.status !== "allowed" || model.payerId !== root.payerId) return { next: "deny", reason: "authority", minimum };
   if (task.version !== model.policyVersion) return { next: "deny", reason: "policy", minimum };
   if (!usableModelRoute(authority, request.stage)) return { next: "deny", reason: "stage", minimum };
 
@@ -154,4 +155,37 @@ export function planModelAdmission(task: ModelTaskPolicy | undefined, request: M
 export type AttemptCharge = "provider-request" | "agent-turn-start";
 export function attemptCharge(stage: ModelStage): AttemptCharge {
   return stage === "decision-request" || stage === "relay-request" ? "provider-request" : "agent-turn-start";
+}
+
+/** Rich replies and the minimum delivery use the very same protection outbox record. */
+export type ProtectionRepresentation = "minimum" | "result";
+export type ProtectionReceipt =
+  | { phase: "pending"; intent: ProtectionIntent; generation: number }
+  | { phase: "may-have-delivered" | "delivered"; intent: ProtectionIntent; generation: number; representation: ProtectionRepresentation };
+
+export function keepProtectionIntent(previous: ProtectionReceipt | undefined, intent: ProtectionIntent): ProtectionReceipt {
+  if (!previous) return { phase: "pending", intent, generation: 0 };
+  if (previous.phase !== "pending" || previous.intent.obligationKey !== intent.obligationKey) return previous;
+  const old = previous.intent;
+  if (old.actionKey === intent.actionKey && old.scopeStamp === intent.scopeStamp && old.deliveryStamp === intent.deliveryStamp && old.until === intent.until)
+    return previous;
+  return { ...previous, intent };
+}
+
+export type ProtectionEvent =
+  | { kind: "arm"; authority: AdmissionAuthority; now: number; representation: ProtectionRepresentation }
+  | { kind: "delivered" | "proved-not-delivered" | "completion-unknown"; actionKey: string; generation: number };
+
+/** Only commit of a new arm before touching I/O permits delivery; unknown never clears it. */
+export function transitionProtection(receipt: ProtectionReceipt, event: ProtectionEvent): ProtectionReceipt | null {
+  if (event.kind === "arm") {
+    const generation = receipt.generation + 1;
+    if (receipt.phase !== "pending" || !Number.isSafeInteger(generation) || generation < 1
+      || !mayDeliverMinimum(receipt.intent, event.authority, event.now)) return null;
+    return { phase: "may-have-delivered", intent: receipt.intent, generation, representation: event.representation };
+  }
+  if (receipt.phase !== "may-have-delivered" || event.actionKey !== receipt.intent.actionKey || event.generation !== receipt.generation) return null;
+  if (event.kind === "delivered") return { ...receipt, phase: "delivered" };
+  if (event.kind === "proved-not-delivered") return { phase: "pending", intent: receipt.intent, generation: receipt.generation };
+  return null; // A lost response or restart is not evidence that the recipient did not see it.
 }

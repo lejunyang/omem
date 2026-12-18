@@ -21,16 +21,16 @@ export type BudgetBook = { balances: readonly BudgetBalance[]; receipts: readonl
 const wireKey = (...parts: string[]) => JSON.stringify(parts);
 const rootStamp = (authority: AdmissionAuthority) => {
   const { root } = authority;
-  return JSON.stringify([root.instanceId, root.rootId, root.taskId, root.forUserId, root.origin, root.deadline,
+  return JSON.stringify([root.instanceId, root.rootId, root.taskId, root.forUserId, root.payerId, root.origin, root.deadline,
     root.protection?.factId ?? null, root.protection?.until ?? null, root.protection?.privateTarget ?? null]);
 };
 
 /** Fixed required dimensions derived from the authoritative route, never a subset supplied with a request. */
 export function requiredBudgetKeys(authority: AdmissionAuthority, route: ModelRouteGrant) {
-  const { instanceId, rootId } = authority.root;
+  const { instanceId, rootId, payerId } = authority.root;
   return [
     wireKey("root", instanceId, rootId),
-    wireKey("payer", instanceId, route.payerId, route.windows.payer.id),
+    wireKey("payer", instanceId, payerId, route.windows.payer.id),
     wireKey("account", instanceId, route.accountBucket, route.windows.account.id),
     wireKey("instance", instanceId, route.windows.instance.id),
   ];
@@ -58,17 +58,16 @@ type ReservationResult =
   | { state: "known" | "invocation-not-retryable"; minimum: ProtectionIntent | null }
   | { state: "reserved"; book: BudgetBook; receipt: BudgetReceipt; minimum: ProtectionIntent | null };
 
-function sameInvocation(receipt: BudgetReceipt, request: ModelAdmissionRequest, authority: AdmissionAuthority) {
-  return receipt.instanceId === authority.root.instanceId && receipt.request.rootId === request.rootId
-    && receipt.request.invocationId === request.invocationId;
-}
 
 /** Only the current book + authoritative root/route may create a receipt; no caller-supplied cost or plan. */
 export function reserveModelAttempt(book: BudgetBook, task: ModelTaskPolicy | undefined, request: ModelAdmissionRequest,
   authority: AdmissionAuthority, readiness: Readiness, now: number): ReservationResult {
   const plan = planModelAdmission(task, request, authority, readiness, now);
   if (plan.next !== "reserve") return { state: "planned", plan };
-  const lineage = book.receipts.filter(r => sameInvocation(r, request, authority));
+  const rootReceipts = book.receipts.filter(r => r.instanceId === authority.root.instanceId && r.request.rootId === request.rootId);
+  if (rootReceipts.some(r => r.rootStamp !== rootStamp(authority)))
+    return { state: "planned", plan: { next: "deny", reason: "unknown-root", minimum: null } };
+  const lineage = rootReceipts.filter(r => r.request.invocationId === request.invocationId);
   if (lineage.some(r => r.request.attemptId === request.attemptId)) return { state: "known", minimum: plan.minimum };
   // Missing transport outcome is not a retryable failure; a new attempt ID cannot bypass this.
   if (lineage.some(r => r.phase !== "failed-retryable" && r.phase !== "released-retryable"))
