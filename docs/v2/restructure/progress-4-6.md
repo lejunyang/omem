@@ -16,7 +16,7 @@
 | P7 | 事项更新提议、沉淀提名接到统一契约 | `src/context/items/changes/proposal-provider.ts`、`src/context/wiki/distill/proposal-provider.ts` |
 | P3a–P12、P13a | 通用决定、接口和组装、AI 规则与历史来源、记忆 / Wiki / 口径 / 材料的晋升、材料分享条目（`source_entries`）、技能的全库落点（12-14 前合入，逐件见变更记录） | `src/kernel/proposals/`、`src/app/proposal-code.ts`、`src/context/sources/shared/` |
 | P4b | 技能分享旧卡映射到统一提议（`GET /api/skills/share-asks/:askId/proposal`，只回引用和版本）；候选技能提交后，决定人在详情里看到提议人确认的那一版描述、正文和附件 | `src/context/skills/share/review.ts`、`src/context/skills/proposals/hints.ts` |
-| P13b | 全库空间：设置 `members.librarySpace` 指向一个共享空间，活跃成员自动成为它的读者；“没指定时 409”“采纳人是能管理设置的人”两条判断已写好，四种提议接到全库是 P13c（等本人定），现在只在测试里调用 | `src/kernel/proposals/library-target.ts`、`src/core/{users,spaces}.ts`、`src/app/http/settings.ts` |
+| P13b | 全库空间：设置 `members.librarySpace` 指向一个共享空间，活跃成员自动成为它的读者；“没指定时 409”“采纳人是能管理设置的人”两条判断已写好，四种提议已由下方 P13c 接到全库 | `src/kernel/proposals/library-target.ts`、`src/core/{users,spaces}.ts`、`src/app/http/settings.ts` |
 | P14b-1 | `page_cites.entry_id` 列（迁移第 284 版）；材料分享条目参加拉取，原件和条目两套 id 分别映射 | `src/kernel/db/migrations/0284.ts`、`src/kernel/peers/pull-data.ts` |
 | P14a-1 | 检索内部接条目：内部选项 `entries`（默认关，没有入口打开），打开时条目映射在检索里按调用人现算，全文、向量、读进程放行原件的片段，命中投射成条目；联邦检索不走 | `src/context/search/{entry-hits,text-scope}.ts`、`src/context/sources/shared/search.ts` |
 | P14a-2 | 网页、Agent、聊天三个检索入口打开条目（入口写死，请求不能指定），`read_source` 认条目 id、只经条目读；聊天 `/search` 补上材料自己的可见性过滤；CLI、联邦、召回、回放等其余调用方不接条目 | `src/app/{http,tools}/search.ts`、`src/loops/chat/commands/knowledge.ts`、`src/context/sources/tools/resolve.ts` |
@@ -25,14 +25,14 @@
 | P14b-3 | 事项材料也认条目 id，保留原件关联；挂共享线与引用同权，撤销和原件删除分开提示 | `src/context/items/work/materials.ts`、`src/context/items/members/shared-lines.ts` |
 | P13c | 记忆、Wiki、口径、材料从团队空间提到全库：只开“团队空间 → 全库”，落在 `members.librarySpace` 指的共享空间，采纳人是能管理设置的人；材料要原主人给过 `reshare: "library"`；主助手的工具加 `group:proposals`；设置页换全库空间时提示旧空间还剩几个读者 | `src/kernel/proposals/library-target.ts`、四种的 `promotion.ts` / `provider.ts`、`src/kernel/proposals/tools.ts` |
 
-- **现在有六种提议的适配**：技能分享、档案改动、Mock 改动、设计规范、事项更新、沉淀提名。前四种里 Mock 和设计规范已经登记；其余四种只导出，等组装那一件（P3b）统一接上。
+- **原六种适配已完成组装**：技能分享、档案改动、Mock 改动、设计规范、事项更新、沉淀提名。AI 规则、历史及新的晋升种类也已有登记，分别见 `src/app/proposal-code.ts` 和模块清单。
 - **和设计不同的地方**：
-  - 各适配的 `decision` 现在都返回 `null`，谁能采纳仍由原来的能力检查拦。统一的“按能力找决定人”“资源主人决定”在通用决定那一件（P3a）里加。
-  - 通知里的链接没有改：统一详情的网页还没有，改了会指向不存在的页面。
+  - 统一决定服务已合入；适配旧提议时仍可由原有能力检查约束谁能采纳。不扩大旧审批权限。
+  - 原通知地址仍保留。源码已有统一详情，P15 提供旧地址桥接；跳转仍有待办首屏扫描问题。
   - P7 验收里“扩大读者必须经材料主人确认”依赖通用流程，这一期没测。
 - **P13b 留给本人看的一点**：全库从空间 A 换成 B 后，成员在 A 的读者身份不自动收回（它们是普通的空间成员，空间管理者可以去掉）。
-- **没接好的**：网页搜索结果按材料 id 链接，点条目命中打不开（P15）；`read_source` 带 `as_cited` 读条目引用时仍按原件空间判断（跟引用锚点一起改）。
-- **P15 网页（已合）**：进化页的“提议”页签（待决定、我提出的、已处理，按种类筛）、统一详情抽屉、旧地址桥接和工作页去重。“提到全库”按钮和成员看档案提议详情等 P13c、P5b。列表接口还不带可做的操作，从提问查不到对应的提议，记忆也连不回晋升它的提议。
+- **没接好的**：普通条目读取和引用抽屉支持条目 ID；P16 核对检索 API 命中与撤销，不涵盖所有前端点击路径。`read_source` 带 `as_cited` 读条目引用时仍按原件空间判断，留给引用锚点收尾。
+- **P15 网页（已合）**：进化页的“提议”页签（待决定、我提出的、已处理，按种类筛）、统一详情抽屉、旧地址桥接和工作页去重。团队提到全库与档案提议的成员决定权限已有 P13c、P5b。遗留是通用列表没带可做的操作、没有通用的提问号直查（旧卡补查有首屏上限）、记忆缺晋升反链。
 - **P16 场景 B 端到端（已合，2026-12-18，本机 Opus）**：`test/e2e/proposals-team.test.ts` 起 `scripts/doc-screens.ts --serve --scenario=b`，三个人各自登录、实例管理员离线，在真实服务和浏览器里走完设计 3.4 的八步，都通过。模型是测试 Agent 的固定答复，队列、分派、工具和审批是真的；所以不算真实模型验收，也没走真实飞书。没有浏览器或没有构建产物时整组跳过，回执写“未执行”（流水线不装浏览器，在那里是跳过）。
 - **P16 看到的**：通知链接仍指 `#/ui/<askId>`，网页桥接到统一详情；采纳后旧卡显示“已经失效”而不是“已回答”（设计允许）；`metric.promote` 是常驻种类，不跟模块开关，所以模块关闭那步用 Wiki 测。成员用自己账号付费没在 Linux 沙箱里测。
 
@@ -80,7 +80,7 @@
   - S2 的三种边界情况和原来不同：主机器人实例没登记而另一个机器人在线时转发报“未连接”；正文超过 18000 字分条发；发送中途实例被撤下时前台另开话题报“未连接”。
 - **现在的基线**（之后每一批以它为准，只减不增）：渠道之外直接引入飞书实现的文件 10 个（12-13 时 64 个），直接查飞书表的 75 个（83 个），读飞书配置的 15 个（43 个）；本人身份的写命令字面量都在飞书目录里。
 - **没验的**：Telegram 没连过真实的机器人；它把消息引用记在通知和提问的 `context` 里，用的 `json_set` 没在 PostgreSQL 上跑过。真实飞书上没人工走过：命令审批卡、有人找你的提醒和草稿、会议卡、规则在话题里的回复和转发重试只发一条。
-- **还没做**：L1 的其余批次（L1b-9、L1d，见 `channels-config.md` 第三节）；Z1 关飞书、开 Telegram 的端到端。
+- **还没做**：L1b-9、L1d-0、L1d（见 `channels-config.md` 第三节）；L1c 后仍剩约 20 处飞书适配内的直接配置读取，详见交接。Z1 关飞书、开 Telegram 的端到端尚未验收。
 - **留给本人看的**：
   - 飞书关着时，不到一天的“可以看”缓存和全员公开链接仍让成员读得到文档（B13b 没动这几处）。
   - 飞书关着时，成员不等 AI 登录、又挂在会话里的运行只会失败，不另发账号页通知（B4c）。
