@@ -10,6 +10,8 @@ import { directExperience, recordCase, watchExperience } from "../../../src/loop
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { demoLessonsDir, playbookPath, playbookOf, readablePlaybookRow } from "../../../src/loops/intake/listen-cases.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
+import { run } from "../../../src/core/db.ts";
+import { can } from "../../../src/kernel/identity/permissions.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { testApp } from "../../helpers.ts";
@@ -74,6 +76,12 @@ describe("关注里学到的经验也给直接 @ 机器人的那一轮", () => {
     }
     expect(readablePlaybookRow(app, c, a.id, [space])).toBeUndefined();
     expect(readablePlaybookRow(app, c, b.id, [space])?.id).toBeTruthy();
+    const noFiles = createUser(app, { name: "只见空间" });
+    addMember(app, space, noFiles.id, "reader");
+    run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'sources.view','space',?,'deny',current_timestamp,'owner')", noFiles.id, space);
+    expect(can(app, noFiles.id, "space.read", space)).toBe(true);
+    expect(can(app, noFiles.id, "sources.view", space)).toBe(false);
+    expect(readablePlaybookRow(app, c, noFiles.id, [space])).toBeUndefined();
     const direct = (userId: string) => directExperience(app, { chatId: "oc_shared", text: "问题", userId, guest: false });
     expect(await direct(a.id)).toBeNull();
     const allowed = await direct(b.id);

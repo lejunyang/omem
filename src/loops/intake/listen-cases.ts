@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { accessibleSpaces, personalSpaceId } from "../../core/users.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { readableSourceQuery } from "../../kernel/identity/visibility.ts";
 import { truncate } from "../../core/util.ts";
 import type { ListenContext } from "./listen.ts";
@@ -40,17 +41,17 @@ function visibleIn(spaces: readonly string[] | null, space: string) { return spa
 /** 已处于可见空间还不够：工作文件也可能被改为 restricted，先过滤再取正文/标题/ID。 */
 export function readablePlaybookRow(app: App, c: BookContext, userId: string, readable: readonly string[] | null) {
   const space = playbookLocation(c);
-  if (!visibleIn(readable, space)) return;
+  if (!visibleIn(readable, space) || !can(app, userId, "sources.view", space)) return;
   const q = readableSourceQuery(app, userId, space);
   return one<{ id: string; text: string; updated_at: string }>(app.db,
-    `select id, text, updated_at from sources where uri = ? and space_id = ? and kind = 'work' and id in (${q.sql}) limit 1`,
+    `select id, text, updated_at from sources where uri = ? and space_id = ? and id in (${q.sql}) limit 1`,
     `work/${playbookPath(c)}`, space, ...q.params);
 }
 
 /** The demonstrated lessons of a 关注 (newest first), as text; empty when there are none. */
 export function demoLessonsOf(app: App, c: BookContext, max = 3000, readable = accessibleSpaces(app, c.userId), userId = c.userId) {
   const space = playbookLocation(c, true);
-  if (!visibleIn(readable, space)) return "";
+  if (!visibleIn(readable, space) || !can(app, userId, "sources.view", space)) return "";
   const prefix = `work/${demoLessonsDir(c)}/`;
   // A range on uri, not LIKE: a 关注's name may hold `_` or `%`.
   const q = readableSourceQuery(app, userId, space);
