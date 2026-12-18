@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { CallContext } from "../../../packages/plugin-sdk/server.ts";
 import type { App } from "../../core/app.ts";
-import { one, run } from "../../core/db.ts";
+import { one, run, setKv } from "../../core/db.ts";
 import { canWrite } from "../../core/users.ts";
 import { json, stableJson } from "../../core/util.ts";
 import { can } from "../../kernel/identity/permissions.ts";
@@ -59,12 +59,11 @@ function stateOf(raw: string | null, bind: string): State {
 }
 function replace(app: App, id: string, expected: string | null, state: State, metricVersion?: string) {
   const encoded = JSON.stringify(state);
-  const result = expected === null
-    ? run(app.db, "insert or ignore into kv(key,value) values(?,?)", key(id), encoded)
-    : metricVersion === undefined
-      ? run(app.db, "update kv set value=? where key=? and value=?", encoded, key(id), expected)
-      : run(app.db, "update kv set value=? where key=? and value=? and exists(select 1 from metrics where id=? and updated_at=?)",
-        encoded, key(id), expected, id, metricVersion);
+  if (expected === null) return setKv(app.db, key(id), encoded, false) ? encoded : null;
+  const result = metricVersion === undefined
+    ? run(app.db, "update kv set value=? where key=? and value=?", encoded, key(id), expected)
+    : run(app.db, "update kv set value=? where key=? and value=? and exists(select 1 from metrics where id=? and updated_at=?)",
+      encoded, key(id), expected, id, metricVersion);
   return result.changes === 1 ? encoded : null;
 }
 function target(m: Metric, state: State, at: number): Window | null {
