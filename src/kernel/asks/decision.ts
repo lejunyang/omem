@@ -6,7 +6,7 @@ import { noteProviderError, resumeAt } from "../agent/ai/ai-relay.ts";
 import { AI_MINUTE, AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../agent/ai/ai-request.ts";
 import type { Config } from "../../core/config.ts";
-import { baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, type CategoryStatus, type DecisionChoice, type DecisionMedia, keyOf } from "../agent/ai/ai-keys.ts";
+import { arkDecisionUrl, baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, type CategoryStatus, type DecisionChoice, type DecisionMedia, keyOf } from "../agent/ai/ai-keys.ts";
 
 /**
  * The decision model (docs/v2/kernel/ai-models.md): bounded judgments — one of a few options, or yes/no —
@@ -21,6 +21,7 @@ import { baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, ty
  *   `model` is the short selector (clef-flash / clef / clef-omni), the answer may come wrapped in
  *   Cloudflare's `{result, success}`. Clef and Clef-flash also read `images`; Clef-omni `audio` and
  *   `videos` too (data URLs, `DecisionInput.media`).
+ * - Ark System One (beta): same text/JSON questions plus ordered scoring, at its own URL/header.
  * - StartLux-Decision (the local judge, same shape as Jev): yes/no asked as a two-way choice, which
  *   the evaluation found more reliable for it (docs/v2/context/judge-models.md).
  *
@@ -28,8 +29,9 @@ import { baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, ty
  */
 export type DecisionQuestion =
   | { type: "choice"; instructions: string; options: Record<string, string> }
-  | { type: "yesno"; instructions: string; yes?: string; no?: string };
-export type DecisionResult = { choice: string; probabilities: Record<string, number>; confidence: number | null; by: string };
+  | { type: "yesno"; instructions: string; yes?: string; no?: string }
+  | { type: "score"; instructions: string; levels: readonly string[] };
+export type DecisionResult = { choice: string; probabilities: Record<string, number>; confidence: number | null; score?: number; by: string };
 export class DecisionRefused extends Error {}
 /** Pictures, sound or video to judge along with the material: data URLs (`data:image/png;base64,…`). */
 export type DecisionMediaInput = Partial<Record<DecisionMedia, string[]>>;
@@ -53,7 +55,7 @@ type Usable = CategoryStatus & DecisionChoice;
 type Material = string | Record<string, unknown>;
 type Questions = [string, DecisionQuestion][];
 type Answer = Omit<DecisionResult, "by">;
-export type DecisionOptions = { timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice };
+export type DecisionOptions = { timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean };
 const MAX_QUESTIONS = 8;
 
 /** A decision model that just failed is asked after the others for this long, not first on every call. */
@@ -112,7 +114,10 @@ async function decideQuestions(app: App, material: Material, questions: Question
   const media = Object.fromEntries(Object.entries(opts.media ?? {}).filter(([, v]) => v?.length)) as DecisionMediaInput;
   // Judging without the picture would answer a different question: only the ones that read it are asked.
   const wanted = Object.keys(media) as DecisionMedia[];
-  const able = order.filter((s) => wanted.every((k) => s.media?.includes(k)));
+  const score = questions.some(([, q]) => q.type === "score");
+  const capable = score ? order.filter((s) => app.config.ai.providers.some((p) => p.id === s.provider && p.kind === "ark")) : order;
+  if (!capable.length) throw new Error("已配置的决策模型不支持档位评分");
+  const able = capable.filter((s) => wanted.every((k) => s.media?.includes(k)));
   if (!able.length) throw new Error(`决策模型（${order.map((s) => s.detail).join("、")}）不读${wanted.filter((k) => !order.some((s) => s.media?.includes(k))).map((k) => MEDIA_LABEL[k]).join("、") || wanted.map((k) => MEDIA_LABEL[k]).join("、")}`);
   // With others to fall back on, a hung one is not waited out in full.
   const each = able.length > 1 ? Math.min(opts.timeoutMs ?? 30_000, 15_000) : (opts.timeoutMs ?? 30_000);
@@ -122,7 +127,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
     try {
       const deadline = Date.now() + each;
       const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline);
-      down.delete(choiceKey(s));
+      if (!opts.probe) down.delete(choiceKey(s));
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
       return Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, { ...answer, by: via }]));
     } catch (e) {
@@ -133,7 +138,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
       // A refusal is about this question; anything else about the model: keep it out of the way for a
       // while, as long as the kind of error says (a per-minute limit a minute, a daily one till midnight,
       // spent credit a day or until the key is checked again; core/ai-errors.ts).
-      if (!(e instanceof DecisionRefused)) {
+      if (!opts.probe && !(e instanceof DecisionRefused)) {
         down.set(choiceKey(s), pauseAfter(app, s, e));
         tellFailure(app, s, e, able.length > 1);
       }
@@ -183,7 +188,7 @@ function pauseAfter(app: App, s: Usable, e: unknown) {
   if (!status || !p) return now + COOL_MS;
   const c = classifyError(p.kind, status, body ?? "");
   if (minuteRetriesExhausted) c.message = `${c.message} ${MINUTE_LIMIT_EXHAUSTED}`.trim();
-  noteProviderError(app, p.id, status, c);
+  noteProviderError(app, p.id, status, p.kind === "ark" ? { ...c, code: /^[A-Za-z0-9_.-]{1,80}$/.test(c.code ?? "") ? c.code : "", message: "方舟决策请求未成功" } : c);
   return pauseFor(c.kind, now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS;
 }
 
@@ -195,27 +200,33 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   const model = p.kind === "cloudflare" ? clefModel(s.model) : s.model;
   const rate = { app, provider: p, model, deadline };
   if (p.kind === "openai") return { answers: await openaiDecide(baseOf(p), key, model, material, questions, signal, single, rate), by };
+  if (p.kind === "ark") {
+    const url = arkDecisionUrl(p);
+    if (!url) throw new Error("方舟决策接口地址无效");
+    return { answers: await systemOne(url, { authorization: `Bearer ${key}`, "ark-beta-systemone-api": "true" },
+      model, material, questions, signal, { single, rate, ark: true }), by };
+  }
   const url = p.kind === "cloudflare" ? `${baseOf(p)}/run/@cf/cloudflare/${model}` : `${baseOf(p)}/v1/systemone`;
   return { answers: await systemOne(url, { authorization: `Bearer ${key}` }, model, material, questions, signal, { single, media, rate }), by };
 }
 
 type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number };
-async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate?: RateContext) {
+async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate?: RateContext, ark = false) {
   const encoded = JSON.stringify(body);
-  const send = () => fetcher(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal });
+  const send = () => fetcher(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) });
   const { response: r, errorText, settle, minuteRetriesExhausted } = rate
     ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline }, send)
     : { response: await send() };
   const text = errorText ?? await r.text();
   // Refused for the minute with no minute left before the deadline: skipped like a wait that would not fit, not set aside.
   if (!r.ok && minuteRetriesExhausted && rate && Date.now() + AI_MINUTE >= rate.deadline) throw new AiRateLimitWaitExpired();
-  if (!r.ok) throw Object.assign(new Error(`决策模型返回 ${r.status}：${text.slice(0, 300)}`), { status: r.status, body: text, minuteRetriesExhausted });
+  if (!r.ok) throw Object.assign(new Error(ark ? `方舟决策接口返回 ${r.status}` : `决策模型返回 ${r.status}：${text.slice(0, 300)}`), { status: r.status, body: text, minuteRetriesExhausted });
   try {
     const payload = JSON.parse(text);
     settleAiUsage(settle, payload);
     return payload;
   } catch {
-    throw new Error(`决策模型返回的不是 JSON：${text.slice(0, 200)}`);
+    throw new Error(ark ? "方舟决策接口返回的不是 JSON" : `决策模型返回的不是 JSON：${text.slice(0, 200)}`);
   }
 }
 
@@ -244,9 +255,12 @@ function readYesNo(probability: unknown): Answer {
 type OpenAIAnswer = { name?: string; type?: string; probability?: number; choice?: string; probabilities?: { value: string; probability: number }[]; confidence?: number };
 async function openaiDecide(base: string, key: string, model: string, material: Material, questions: Questions, signal: AbortSignal, single: boolean, rate: RateContext) {
   const input = typeof material === "string" ? material : [{ role: "user", content: [{ type: "input_json", data: material }] }];
-  const items = questions.map(([name, q]) => q.type === "yesno"
+  const items = questions.map(([name, q]) => {
+    if (q.type === "score") throw new Error("该决策接口不支持档位评分");
+    return q.type === "yesno"
     ? { type: "predicate", name, instructions: q.instructions }
-    : { type: "choice", name, instructions: q.instructions, choices: Object.entries(q.options).map(([value, description]) => ({ value, description })) });
+    : { type: "choice", name, instructions: q.instructions, choices: Object.entries(q.options).map(([value, description]) => ({ value, description })) };
+  });
   const body = await post(`${base}/decisions`, { authorization: `Bearer ${key}` }, { model, input, questions: items }, signal, rate);
   const answers = (body.answers ?? []) as OpenAIAnswer[];
   if (!Array.isArray(answers)) throw new Error("决策模型的答案不是数组");
@@ -257,22 +271,48 @@ async function openaiDecide(base: string, key: string, model: string, material: 
   });
 }
 
-type SystemOneAnswer = { type?: string; noul?: number; choice?: string; probabilities?: Record<string, number>; confidence?: number };
+type SystemOneAnswer = { type?: string; noul?: number; choice?: string; probabilities?: Record<string, number>; confidence?: number; score?: number };
+const isProbability = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+function readArkAnswer(a: SystemOneAnswer, q: DecisionQuestion): Answer {
+  const invalid = () => new Error("方舟决策返回无效的答案类型或概率分布");
+  if (q.type === "yesno") {
+    if (a.type !== "noul" || !isProbability(a.noul)) throw invalid();
+    return readYesNo(a.noul);
+  }
+  if (a.type !== q.type || !a.probabilities || typeof a.probabilities !== "object") throw invalid();
+  const options = q.type === "choice" ? Object.keys(q.options) : q.levels.map((_, i) => String(i));
+  const probs = a.probabilities;
+  if (Object.keys(probs).length !== options.length || options.some((k) => !Object.hasOwn(probs, k) || !isProbability(probs[k]))
+      || Math.abs(Object.values(probs).reduce((sum, p) => sum + p, 0) - 1) > 0.01) throw invalid();
+  const confidence = isProbability(a.confidence) ? a.confidence : null;
+  if (q.type === "choice") {
+    if (typeof a.choice !== "string" || !Object.hasOwn(probs, a.choice) || probs[best(probs)] - probs[a.choice] > 1e-6) throw invalid();
+    return { choice: a.choice, probabilities: probs, confidence };
+  }
+  const expected = options.reduce((sum, k) => sum + Number(k) * probs[k], 0);
+  if (typeof a.score !== "number" || !Number.isFinite(a.score) || a.score < 0 || a.score > options.length - 1 || Math.abs(a.score - expected) > 0.05) throw invalid();
+  return { choice: best(probs), probabilities: probs, confidence, score: a.score };
+}
 /** Jev's System One shape (TypeSafe, OpenRouter, Clef, StartLux). `model` empty for StartLux. */
 async function systemOne(url: string, headers: Record<string, string>, model: string, material: Material, questions: Questions, signal: AbortSignal,
-  { single, yesNoAsChoice = false, media = {}, rate }: { single: boolean; yesNoAsChoice?: boolean; media?: DecisionMediaInput; rate?: RateContext }) {
+  { single, yesNoAsChoice = false, media = {}, rate, ark = false }: { single: boolean; yesNoAsChoice?: boolean; media?: DecisionMediaInput; rate?: RateContext; ark?: boolean }) {
   const items = Object.fromEntries(questions.map(([name, q]) => {
     if (q.type === "choice") return [name, { type: "choice", instructions: q.instructions, criteria: q.options }];
+    if (q.type === "score") {
+      if (!ark || q.levels.length < 2 || q.levels.length > 10 || q.levels.some((l) => !l.trim())) throw new Error("方舟档位评分需要 2–10 档非空说明");
+      return [name, { type: "score", instructions: q.instructions, criteria: q.levels }];
+    }
     const o = yesNoOptions(q);
     return [name, yesNoAsChoice
       ? { type: "choice", instructions: q.instructions, criteria: o }
       : { type: "noul", instructions: q.instructions, criteria: { true: o.yes, false: o.no } }];
   }));
-  const raw = await post(url, headers, { ...(model ? { model } : {}), state: material, ...media, questions: items }, signal, rate);
+  const raw = await post(url, headers, { ...(model ? { model } : {}), state: material, ...media, questions: items }, signal, rate, ark);
   // Cloudflare's REST API wraps the body in {result, success, errors}.
   const body = raw?.answers ? raw : (raw?.result ?? raw);
   const answers = (body?.answers ?? {}) as Record<string, SystemOneAnswer>;
-  return readAnswers(questions, single, (name) => Object.hasOwn(answers, name) ? answers[name] : undefined, (a) => {
+  return readAnswers(questions, single, (name) => Object.hasOwn(answers, name) ? answers[name] : undefined, (a, q) => {
+    if (ark) return readArkAnswer(a, q);
     if (a.type === "noul") return readYesNo(a.noul);
     const probabilities = Object.fromEntries(Object.entries(a.probabilities ?? {}).map(([k, v]) => [k, Number(v)]));
     return { choice: String(a.choice ?? best(probabilities)), probabilities, confidence: typeof a.confidence === "number" ? a.confidence : null };

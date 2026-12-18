@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/core/config.ts";
 import { setKey } from "../../src/kernel/agent/ai/ai-keys.ts";
@@ -32,6 +34,38 @@ describe("PUT /api/settings", () => {
       expect(waiting.body).toContain("API key 限额的等待时间超过本次调用时限");
       expect((await tryDecision("first", "m-first")).statusCode).toBe(400);
       expect(app.config.ai.decision).toEqual(decision);
+    } finally {
+      setDecisionFetchForTests(null);
+      await server.close();
+      app.db.close();
+    }
+  });
+  it("方舟出现在决策提供方中，试跑未保存的接入点不换默认", async () => {
+    const app = testApp();
+    const server = await startServer(app, { port: 0, quiet: true });
+    const before = structuredClone(app.config.ai.decision);
+    try {
+      app.config.ai.providers = [{ id: "ark-trial", kind: "ark", name: "方舟", backends: [] }];
+      setKey(app.home, "ark-trial", "test-key");
+      mkdirSync(join(app.home, "cache"), { recursive: true });
+      writeFileSync(join(app.home, "cache", "ai-models.json"), JSON.stringify({
+        "ark-trial": { at: Date.now(), models: ["doubao-seed-2-1-lite-260915"] },
+      }));
+      const view = (await server.inject({ url: "/api/ai" })).json();
+      expect(view.kinds.decision).toContain("ark");
+      expect(view.choices["ark-trial"].decision.default).toBe("doubao-seed-2-1-lite-260915");
+      setDecisionFetchForTests(async (url, init) => {
+        expect(String(url)).toBe("https://ark.cn-beijing.volces.com/api/v1/systemone");
+        expect(new Headers(init?.headers).get("ark-beta-systemone-api")).toBe("true");
+        expect(JSON.parse(String(init?.body)).model).toBe("ep-synthetic");
+        return Response.json({ answers: { q: { type: "choice", choice: "已恢复", probabilities: { 已恢复: 0.9, 故障: 0.1 } } } });
+      });
+      const res = await server.inject({ method: "POST", url: "/api/ai/decision/test", payload: {
+        provider: "ark-trial", model: "ep-synthetic", material: "项目甲已恢复。", question: "目前状态？", options: ["已恢复", "故障"],
+      } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ choice: "已恢复", probabilities: { 已恢复: 0.9, 故障: 0.1 } });
+      expect(app.config.ai.decision).toEqual(before);
     } finally {
       setDecisionFetchForTests(null);
       await server.close();

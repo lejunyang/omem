@@ -3704,6 +3704,7 @@ TraeX 与其他 ACP 的清理补验：
 | decision-multi-settings | 保存两个决策模型和随机模式，刷新设置 | 顺序、模型、随机模式保留，各行分别显示状态；一个缺 key 时另一个仍可用 | `test/app/settings-restart.test.ts` |
 | decision-multi-order | 上下移动模型，在顺序与随机之间切换；让先问的返回错误或拒答 | 顺序模式先问首个可用的，随机模式随机先问；失败自动换下一个，调用出错后 5 分钟排到最后；记录写回答者与换用情况 | 核心专项测试；真实模型待验 |
 | decision-multi-trial | 试用接口指定提供方和模型 | 只测试指定模型，不改变保存的列表 | `test/app/settings-restart.test.ts` |
+| decision-ark | 复用方舟 key，用虚构文字试一个未保存的接入点；假接口混合是非、选择和评分，乱序/漏答/无效概率 | 按题 ID 读结果；待选档与期望分分开；缺失或错误返回失败，试用不改默认或后台冷却；只走同源 HTTPS，不跟重定向。 |
 | decision-batch | 同一份材料一次问是 / 否和选择题；先问的模型漏一题；有些题带场景 | 两种接口都按题名取答案；漏答则换模型重问整批；仅有场景的题单独套门槛、写记录并截短材料；超过 8 题不发请求 | `test/kernel/asks/decision/decision-batch.test.ts` |
 
 

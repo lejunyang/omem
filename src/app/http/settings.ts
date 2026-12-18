@@ -290,7 +290,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     return { runId: startPolicyDraft(app, text, who(req)).id };
   });
 
-  // Settings → AI → 决策: try a question on the configured decision model.
+  // Settings → AI → 决策: the explicitly selected trial, or a question on the configured model.
   server.post("/api/ai/decision/test", async (req) => {
     const b = q(z.object({ provider: z.string().min(1).optional(), model: z.string().default(""), material: z.string().trim().min(1).max(20_000), question: z.string().trim().min(1).max(2000), options: z.array(z.string().trim().min(1).max(200)).max(20).default([]) }), req.body);
     const { decide } = await import("../../kernel/asks/decision.ts");
@@ -301,7 +301,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     try {
       // One of the listed models tried on its own, or whichever the settings would ask.
       const only = b.provider ? { provider: b.provider, model: b.model } : undefined;
-      const r = await decide(app, b.material, question, { only });
+      const r = await decide(app, b.material, question, { only, probe: true });
       if (!r) throw new HttpError(400, (only ? decisionStatus(app.config, only, app.home) : categoryStatus(app.config, "decision", app.home)).detail);
       return { ...r, ms: Date.now() - started };
     } catch (e) {

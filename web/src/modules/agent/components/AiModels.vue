@@ -51,7 +51,7 @@ const KIND_USES: Record<Kind, string> = {
   typesafe: "决策（Jev）",
   openrouter: "决策（Jev 等）",
   cloudflare: "决策（Clef 系列）",
-  ark: "Codex、Claude Code、OpenCode 后端",
+  ark: "Codex、Claude Code、OpenCode 后端，决策（System One）",
   "openai-compatible": "Codex、Claude Code、OpenCode 后端（各家代理、自建的兼容服务）",
 };
 const BACKEND_LABEL: Record<string, string> = { claude: "Claude Code（ACP）", "claude-cli": "Claude Code（命令行）", codex: "Codex（ACP）", "codex-cli": "Codex（命令行）", opencode: "OpenCode" };
@@ -317,7 +317,8 @@ function moveDecisionRow(i: number, step: number) {
   saveDecisionRows(rows);
 }
 // Try the decision model on a question (yes/no, or a choice with 2+ options, one per line).
-const trial = ref({ material: "", question: "", options: "", busy: false, result: null as null | { choice: string; probabilities: Record<string, number>; by: string; ms: number }, error: "" });
+const trial = ref({ provider: "", model: "", material: "", question: "", options: "", busy: false, result: null as null | { choice: string; probabilities: Record<string, number>; by: string; ms: number }, error: "" });
+const trialProviders = computed(() => [{ value: "", label: "按当前设置" }, ...providerOptions.value.filter((p) => p.value)]);
 async function tryDecision() {
   const t = trial.value;
   t.busy = true;
@@ -325,7 +326,7 @@ async function tryDecision() {
   t.result = null;
   try {
     const options = t.options.split("\n").map((s) => s.trim()).filter(Boolean);
-    t.result = await post("/api/ai/decision/test", { material: t.material, question: t.question, options });
+    t.result = await post("/api/ai/decision/test", { ...(t.provider ? { provider: t.provider, model: t.model } : {}), material: t.material, question: t.question, options });
   } catch (e) {
     t.error = (e as Error).message;
   } finally {
@@ -480,6 +481,7 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
         </div>
       </div>
       <template v-if="cat === 'decision'">
+        <HelpText>使用火山方舟时，填支持 System One 的模型名或接入点 ID。列表中的接入点不一定都支持决策；检查 API key 可用不等于 System One 已开通。</HelpText>
         <HelpText>可以配置多个决策模型；按顺序时先问第一个，随机时每次任选一个可用的；被问到的那个不可用或出错时自动换下一个，刚出过错的 5 分钟内排到最后；判断记录里会写是哪一个回答的。</HelpText>
         <div v-for="(r, i) in decisionRows" :key="i" class="stack decision-row">
           <div class="grid2">
@@ -522,10 +524,15 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
     <DecisionCalibration v-if="cat === 'decision'" :thresholds="catValue.thresholds" @save="(thresholds) => setCat({ thresholds })" />
     <form v-if="cat === 'decision'" class="card pad stack" @submit.prevent="tryDecision">
       <div class="section-title">试一下</div>
+      <HelpText>这里只试这次，不保存为默认配置。实际调用可能计费用量，测试时请用虚构或脱敏材料。</HelpText>
+      <div class="grid2">
+        <div class="field"><span>试用提供方</span><UiSelect :model-value="trial.provider" aria-label="试用决策提供方" :options="trialProviders" @change="(v) => { trial.provider = v; trial.model = '' }" /></div>
+        <div v-if="trial.provider && trial.provider !== 'startlux'" class="field"><span>试用模型或接入点</span><AiModelPick :key="trial.provider" :model-value="trial.model" :choice="view?.choices[trial.provider]?.decision" label="试用决策模型" @change="(v) => { trial.model = v }" /></div>
+      </div>
       <label class="field"><span>材料</span><textarea v-model="trial.material" class="textarea" rows="4" required placeholder="例如一条群消息：线上下单页白屏了，用户点支付没反应，两个浏览器都试过" /></label>
       <label class="field"><span>问题</span><input v-model="trial.question" class="input" required placeholder="例如：这是不是需要马上处理的线上故障？" /></label>
       <label class="field"><span>选项（一行一个；不填就是 是 / 否）</span><textarea v-model="trial.options" class="textarea" rows="3" placeholder="回答&#10;拒绝&#10;不理" /></label>
-      <div class="row"><span v-if="trial.error" class="small err-text">{{ trial.error }}</span><span class="spacer" /><button class="btn primary sm" :disabled="trial.busy || !status?.ready">{{ trial.busy ? "判断中…" : "判断" }}</button></div>
+      <div class="row"><span v-if="trial.error" class="small err-text">{{ trial.error }}</span><span class="spacer" /><button class="btn primary sm" :disabled="trial.busy || (!trial.provider && !status?.ready)">{{ trial.busy ? "判断中…" : "判断" }}</button></div>
       <div v-if="trial.result" class="stack small">
         <div><strong>{{ trial.result.choice === "yes" ? "是" : trial.result.choice === "no" ? "否" : trial.result.choice }}</strong> <span class="muted">· {{ trial.result.by }} · {{ trial.result.ms }} ms</span></div>
         <div v-for="[k, p] in sortedProbs" :key="k" class="prob-row">
