@@ -133,7 +133,7 @@ export function larkUiLink(app: App, id: string): LarkUiLink;
 
 `src/adapters/channels/lark/cards/lark-asks.ts` 的 `askCard` 交互页按钮、表单各分支的网页按钮和 `viewCard` 网页按钮直接使用 `target`，是否显示仍取决于它是不是绝对地址。行为变更只把 `web` 的完整地址精确换成 `target`：待回答的 `questionBlocks` 处理 `ui.body`，回答后的 `answeredCard` 同时处理带标题时的问句折叠和无标题时的直接正文。其它链接不改；`web` 不是绝对地址时仍不生成“看完整对照”。
 
-`src/adapters/channels/lark/bot/replies.ts` 的线程发送入口用 `meta.ask` 或 `meta.view` 取 id，按同一对 `web`、`target` 精确替换正文。转换在调用 `postToThread` 前完成；群或话题失效后的主人私聊回退复用转换后的正文。通用 `messages/lark-send.ts` 不承担 UI 语义。
+`src/adapters/channels/lark/bot/replies.ts` 的线程发送入口用 `meta.ask` 或 `meta.view` 取 id，按同一对 `web`、`target` 精确替换正文。转换在调用 `postToThread` 前完成；原群或话题失效时，仅经当前收件权限复核的本人个人会话可回退到主机器人绑定的本人私聊，复用转换后的正文。成员或归属不明时保留记录，不改投。通用 `messages/lark-send.ts` 不承担 UI 语义。
 
 `src/loops/improve/behavior-changes.ts` 改为把普通绝对地址存进渠道无关的 `ui.body`。当前在 `webApp` 开启且应用 id、网页地址齐备时存的是 AppLink；L1b-8 后新记录才存普通地址。旧卡不迁移，已经存下的 AppLink 按原值渲染。网页不读取这份卡面正文：`GET /api/ui/:id` 用 `behaviorChangeView` 返回结构化 `change`，完整网页转到进化页，飞书网页应用在 `UiItem.vue` 渲染 `BehaviorChange`。
 

@@ -14,8 +14,11 @@ import { markLarkSent } from "../cards/lark-feedback.ts";
 import { CHAT_GONE, larkErrorText } from "../messages/lark-send.ts";
 import { endTurnCard, answerNote, type ContentLookups, kv } from "./messages.ts";
 import { larkUiLink } from "../ui-link.ts";
+import { larkConfig } from "../module/config.ts";
+import { ownerReplyDestination } from "./reply-destination.ts";
 
 export function registerBotReplies(app: App, ref: BotRef, client: any, channel: string, cfg: { ownerOpenId?: string }) {
+  const boundOwner = cfg.ownerOpenId, boundApp = larkConfig(app).appId;
   const nameOf = larkSenderNames(app, client);
 
   /** `rec`: the run and conversation the message answers for (lark-feedback.ts). */
@@ -66,12 +69,16 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     } catch (e) {
       // The topic or chat is gone for the bot (deleted, bot removed): the owner's private chat, saying what it follows up.
       if (meta.interim === true || !CHAT_GONE.test(larkErrorText(e)) || ownerPrivateChat(chatId)) throw e;
-      const to = kv(app, "lark_owner_chat") ? { chatId: kv(app, "lark_owner_chat")! } : cfg.ownerOpenId ? { userId: cfg.ownerOpenId } : null;
-      if (!to) throw e;
+      // A different recipient is a new disclosure, even for a retry. Never trust a cached chat id.
+      const target = () => ref === "main" && boundApp && larkConfig(app).appId === boundApp ? ownerReplyDestination(app, thread.id, meta, boundOwner) : null;
+      const owner = target();
+      if (!owner) throw e;
       const line = homeOf(app, runId);
       const lead = `（${line ? `「${truncateTitle(line.title)}」的后续` : "后续消息"}：原来的${keyTopic || thread.settings.lastTopicId ? "话题" : "群"}发不进去了，改发在这里）\n\n`;
-      const markdown = await resolveCitations(app, text, { ...citationScope(meta, runId), chatId: "chatId" in to ? to.chatId : undefined });
-      const posted = await sendLark({ ...to, bot: "main", purpose: "answer", runId, conversationId: thread.id }, { markdown: lead + markdown });
+      // Moving to a direct message must not widen how citations from the original chat are rendered.
+      const markdown = await resolveCitations(app, text, { ...citationScope(meta, runId), chatId });
+      if (target() !== owner) throw e;
+      const posted = await sendLark({ userId: owner, bot: "main", purpose: "answer", runId, conversationId: thread.id }, { markdown: lead + markdown });
       run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?, '$.fallback', 'owner-chat') where id = ?", posted.messageId, omemId);
     }
   }));
