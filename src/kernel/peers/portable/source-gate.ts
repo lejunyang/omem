@@ -61,7 +61,7 @@ const tickets = new WeakMap<object, BoundV2<unknown>>();
 /** Local host installation point AFTER actual verification, not itself a verifier. HTTP must verify
  * the prepared origin/peer; SSH must verify the account/host key and pin the v2 program. Again using
  * the legacy or rerouting peer transport from the supplied closure would violate this contract.
- * No production code currently installs a ticket or provides a strict option. */
+ * The explicit HTTP helper installs this only after live HTTPS pairing and negotiation. */
 export function bindHostVerifiedPortableV2<T>(host: object, verified: {
   target: PortableTarget; identity: PortableSourceIdentity; selection: Selection; dryRun?: boolean;
   verifiedBy: Verification; fetchV2Only: FetchOnly<T>;

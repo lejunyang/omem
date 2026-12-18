@@ -125,6 +125,8 @@ export const ownerControls: Record<string, string[]> = {
     "POST /api/peer/tool",
     "GET /api/peer/snapshot",
     "POST /api/peer/snapshot",
+    "POST /api/peer/portable-v2/prepare",
+    "POST /api/peer/portable-v2/database",
     "GET /api/peer/snapshot/:id",
     "GET /api/peer/snapshot/:id/data",
     "DELETE /api/peer/snapshot/:id",

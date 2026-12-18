@@ -37,7 +37,7 @@ export type PullSelection = { parts: PullPart[]; strip?: boolean; since?: string
  * first wait before asking again, and between looks at a snapshot being made (tests shorten them).
  */
 export type FetchOptions = { selection?: PullSelection; log?: (s: string) => void; dryRun?: boolean; haveFile?: (name: string) => boolean; stallMs?: number; chunkBytes?: number; retryMs?: number; pollMs?: number;
-  /** Internal opt-in only. No CLI, config, HTTP request or peer announcement sets this. */
+  /** Internal opt-in only. Strict HTTP verifies the pairing first; ordinary callers do not set this. */
   portableV2?: RequiredPortableV2<Fetched>;
 };
 
@@ -162,8 +162,7 @@ async function fetchVerifiedSqlite(
   app: App, target: PortableTarget, selection: PullSelection, dryRun: boolean | undefined, required: RequiredPortableV2<Fetched>,
 ) {
   const scope = portableScope(selection, dryRun);
-  // The protected transport can only provide SQLite data at present. No trusted network adapter
-  // is installed; the check lives at both existing pull entry points.
+  // The protected transport can only provide SQLite data. Both existing pull entry points use this gate.
   if (!scope || scope.parts.length) return pullVerifiedPortableV2(app, target, null, required);
   const fetched = await pullVerifiedPortableV2(app, target, scope, required);
   await verifyPortableSqlitePackage(fetched.dbDir, scope, required.signal);
