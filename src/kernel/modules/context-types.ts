@@ -88,6 +88,8 @@ export type InjectionPort<I extends InjectionInput = InjectionInput> = {
   mode: I["slot"] extends "environment" | "cold" ? "sync" : "sync" | "async";
   render: (input: I) => I["slot"] extends "environment" | "cold"
     ? string : string | Promise<string>;
+  /** Optional exact count of rendered domain items, from already selected inputs only. */
+  renderedItems?: (input: I) => number | undefined;
 };
 
 export type InjectionPredicate<I extends InjectionInput = InjectionInput> = (input: I) => boolean;

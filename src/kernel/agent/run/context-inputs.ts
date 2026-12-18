@@ -3,6 +3,7 @@ import type { App } from "../../../core/app.ts";
 import { contextDeclarations, contextInjection } from "../../modules/context-registry.ts";
 import { matchesContextCondition, type ConditionInput } from "../../modules/context-conditions.ts";
 import { contextActive } from "../../modules/context-state.ts";
+import { observeInjectionRender } from "../../base/diagnostics/injection-observability.ts";
 import { runBeneficiary } from "../../identity/run-subjects.ts";
 import type { InjectionInput, Slot } from "../../modules/context-types.ts";
 import { listAgentSpecs, mountedSkills, readSkill, skillIndexEntries, skillsOutsideScope } from "../prompt/specs.ts";
@@ -71,7 +72,15 @@ export function injected<S extends Slot, I extends InjectionInput<S> & Condition
   const binding = contextInjection<S, I>(id, input.slot);
   if (!binding) throw new Error(`context 注入 ${id} 槽 ${input.slot} 没有登记实现`);
   if (binding.value.mode === "async") throw new Error(`context 注入 ${id} 槽 ${input.slot} 是 async 端口，运行和会话入口同步拼接`);
-  return matchesContextCondition(injection.condition ?? {}, input.slot, input) ? binding.value.render(input) as string : "";
+  if (!matchesContextCondition(injection.condition ?? {}, input.slot, input)) return "";
+  const rendered = binding.value.render(input) as string;
+  if (typeof rendered === "string" && rendered.length) {
+    // Observation is outside the renderer/permission checks and cannot change their result.
+    let items: number | undefined;
+    try { items = binding.value.renderedItems?.(input); } catch { /* unavailable item count */ }
+    observeInjectionRender(input.app, injection.id, input.slot, rendered.length, items);
+  }
+  return rendered;
 }
 
 /** 声明里该段的字数预算（焦点子段的份额）。 */
