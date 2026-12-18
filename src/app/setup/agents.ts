@@ -9,7 +9,6 @@ import { aiLine, modelLabel } from "../../kernel/agent/ai/model-names.ts";
 
 // ---- agents ---------------------------------------------------------------
 const QUICK_ROLES = ["assistant", "ingest", "heartbeat", "summarizer", "brief", "curator", "memory-organizer", "skill-organizer", "item-follow"];
-const DEEP_ROLES = roleNames.filter((r) => !QUICK_ROLES.includes(r));
 
 export async function setupAgentsSection(config: Config, home: string) {
   const profileMap = () => {
@@ -39,10 +38,12 @@ export async function setupAgentsSection(config: Config, home: string) {
   const def = await select({ message: "默认 Agent", choices: installed.map((p) => ({ value: p.id, name: `${p.id} · ${p.name ?? p.command}` })), default: installed.some((p) => p.id === config.agents.default) ? config.agents.default : installed[0].id });
   config.agents.default = def;
   if (await confirm({ message: "按任务分开指定？（日常问答与整理用快的，Wiki、编码、评审、做梦用强的）", default: false })) {
-    const quick = await pick(`日常（${QUICK_ROLES.join("、")}）`, config.agents.roles.assistant);
-    const deep = await pick(`深度（${DEEP_ROLES.join("、")}）`, config.agents.roles["wiki-writer"]);
-    for (const r of QUICK_ROLES) quick ? (config.agents.roles[r] = quick) : delete config.agents.roles[r];
-    for (const r of DEEP_ROLES) deep ? (config.agents.roles[r] = deep) : delete config.agents.roles[r];
+    const quickRoles = QUICK_ROLES.filter(r => roleNames.some(name => name === r));
+    const deepRoles = roleNames.filter(r => !QUICK_ROLES.includes(r));
+    const quick = await pick(`日常（${quickRoles.join("、")}）`, config.agents.roles.assistant);
+    const deep = await pick(`深度（${deepRoles.join("、")}）`, config.agents.roles["wiki-writer"]);
+    for (const r of quickRoles) quick ? (config.agents.roles[r] = quick) : delete config.agents.roles[r];
+    for (const r of deepRoles) deep ? (config.agents.roles[r] = deep) : delete config.agents.roles[r];
   }
   if (await confirm({ message: "修改某个后端的模型或 effort？", default: false })) {
     const id = await select({ message: "哪个", choices: installed.map((p) => ({ value: p.id, name: p.id })) });

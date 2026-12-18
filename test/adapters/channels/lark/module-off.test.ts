@@ -3,6 +3,7 @@ import { toolList } from "../../../../src/agents/tools.ts";
 import { CORE_TOOLS, expandTools, TOOL_GROUPS } from "../../../../src/agents/tool-help.ts";
 import { tools } from "../../../../src/kernel/tools/registry.ts";
 import { toolCapability } from "../../../../src/kernel/identity/tools.ts";
+import { consumerActive, contextState } from "../../../../src/kernel/modules/context-state.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { parseRoleText, saveRoleOverride } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { readAgentSpec, saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
@@ -13,6 +14,7 @@ import * as httpServer from "../../../../src/app/http/server.ts";
 import { now } from "../../../../src/core/util.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
+import { scheduleScout } from "../../../../src/adapters/channels/lark/docs/lark-knowledge.ts";
 import { larkModule } from "../../../../src/adapters/channels/lark/module.ts";
 import { LARK_BOT_SETTLED } from "../../../../src/adapters/channels/lark/module/bound.ts";
 import type { ModuleManifest } from "../../../../src/kernel/modules/manifest.ts";
@@ -442,12 +444,14 @@ it.each([
   }
 }, 30_000);
 
-it("关着重启：六种定时不列出、模块 start 不调、旧名的排队运行取消、改过的 kb-scout 报模块已关闭；重开后照常", async () => {
+it("关着重启：六种定时不列出、模块 start 不调、旧名的排队运行取消、两个角色都报模块已关闭；重开后照常", async () => {
   const home = testHome();
   const prepared = testApp(home);
   ensureDefaultSchedules(prepared);
   expect(listSchedules(prepared).map(s => s.id)).toEqual(expect.arrayContaining(larkSchedules));
   run(prepared.db, "update schedules set cron = '*/7 * * * *', enabled = 1 where id = 'lark-poll'");
+  run(prepared.db, "insert into wiki_spaces(id,name,discovered_at,updated_at) values(?,?,?,?)", "kb-example", "示例知识库", now(), now());
+  saveRoleOverride(prepared, "curator", "---\ndescription: 自定义群筛选\ntools: [search]\n---\n只筛选有待决事项的群。\n");
   saveRoleOverride(prepared, "kb-scout", "---\ndescription: 给飞书知识库提归属建议\ntools: [search]\n---\n只按本人写的方向提建议。\n");
   const undo = fakeConverter();
   const card = oldCard(prepared);
@@ -458,7 +462,7 @@ it("关着重启：六种定时不列出、模块 start 不调、旧名的排队
       id, kind, spaceId, "queued", "升级前排队的任务", JSON.stringify(input), now(), "owner", "owner", "owner");
     return id;
   };
-  const queued = larkKinds.map(kind => insertOld(prepared, kind));
+  const queued = larkKinds.map(kind => insertOld(prepared, kind, kind === "curate" ? { direction: "示例方向" } : kind === "kb-scout" ? { kbIds: ["kb-example"] } : {}));
   prepared.db.close();
   writeHomeConfig(home, { modules: { disabled: ["lark"] } });
   // `start` is optional on the manifest type; spy on it as required so the mock keeps its type.
@@ -476,15 +480,31 @@ it("关着重启：六种定时不列出、模块 start 不调、旧名的排队
       expect(defaultSchedule(id)).toBeUndefined();
       expect(triggerSchedule(app, id)).toBe(false);
     }
+    expect(() => loadRole("curator", app)).toThrow(/模块 lark 已关闭/);
     expect(() => loadRole("kb-scout", app)).toThrow(/模块 lark 已关闭/);
+    for (const id of ["curate", "kb-scout"]) {
+      expect(contextState().stopped).toContainEqual({ id, owner: "lark", reasons: ["module"] });
+    }
+    expect(consumerActive("listen-triage")).toBe(true);
+    expect(consumerActive("problem-follow")).toBe(true);
+    expect(scheduleScout(app)).toBeNull(); // A populated candidate cannot queue through the raw helper.
+    expect(all(app.db, "select id from runs where kind in ('curate','kb-scout')").map((r: { id?: string }) => r.id).sort())
+      .toEqual(queued.filter(id => id.startsWith("old-curate-") || id.startsWith("old-kb-scout-")).sort());
+    expect(TOOL_GROUPS.some(g => g.id === "curate")).toBe(true); // The shared space/Wiki tool group is not Feishu's role.
     expect(roleGroupOf("kb-scout")).toBeUndefined();
     expect(listRoleStates(app).some(r => r.name === "kb-scout")).toBe(false);
 
+    // Fly independently from the portable attention module.
+    syncModules({ modules: { disabled: ["intake"] } });
+    expect(["curate", "kb-scout"].map(consumerActive)).toEqual([true, true]);
     syncModules({});
     ensureDefaultSchedules(app);
     expect(ids()).toEqual(expect.arrayContaining(larkSchedules));
     expect(listSchedules(app).find(s => s.id === "lark-poll")).toMatchObject({ cron: "*/7 * * * *", enabled: true });
     expect(loadRole("kb-scout", app)).toMatchObject({ customized: true, body: expect.stringContaining("只按本人写的方向提建议") });
+    expect(loadRole("curator", app)).toMatchObject({ customized: true, body: expect.stringContaining("只筛选有待决事项的群") });
+    expect(upkeepRoles.has("curator")).toBe(true);
+    expect(roleGroupOf("curator")?.id).toBe("intake");
     expect(roleGroupOf("kb-scout")).toMatchObject({ id: "intake", title: "采集与归档" });
     expect(upkeepRoles.has("kb-scout")).toBe(true);
     expect(listRoleStates(app).filter(r => r.name === "kb-scout")).toMatchObject([{ customized: true }]);

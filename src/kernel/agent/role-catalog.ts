@@ -13,7 +13,6 @@ const coreRoles = [
   ["ai-policy-writer", "kernel/agent"],
   ["wiki-checker", "context/wiki"],
   ["heartbeat", "loops/supervise"],
-  ["curator", "loops/intake"],
   ["triager", "context/sources"],
   ["distiller", "context/wiki"],
   ["asks-writer", "context/search"],
@@ -46,7 +45,7 @@ const coreGroups: readonly { id: string; title: string; roles: readonly RoleName
   { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "summarizer", "tab-organizer"] },
   { id: "work", title: "事项与流程", roles: ["heartbeat", "item-follow", "commit-claim"] },
   { id: "code", title: "编码与评审", roles: [] },
-  { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
+  { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "note-reviewer"] },
   { id: "wiki", title: "Wiki", roles: ["wiki-checker", "distiller", "asks-writer"] },
   { id: "memory", title: "记忆与技能", roles: [] },
   { id: "improve", title: "复盘与改进", roles: ["coach", "outcome-reviewer", "ai-policy-writer"] },
@@ -62,7 +61,7 @@ export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as 
  */
 const coreUpkeep: ReadonlySet<string> = new Set<RoleName>([
   "ingest", "archivist", "archive-rule-writer", "wiki-checker",
-  "asks-writer", "curator", "triager", "distiller", "summarizer", "note-reviewer", "item-follow", "coach",
+  "asks-writer", "triager", "distiller", "summarizer", "note-reviewer", "item-follow", "coach",
   "pair-scout", "pair-checker", "pair-watcher",
 ]);
 
