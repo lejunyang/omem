@@ -154,11 +154,14 @@ it("干净收件也不能覆盖已有本机草稿、许可和批准，不碰目�
   const candidate = snapshotAt(root, remote.home, false);
   assertCleanFile(dbFile(candidate));
   const before = readdirSync(root).sort();
-  const localFiles = [dbFile(local.home), dbFile(local.home) + "-wal"].filter(existsSync);
-  const originalBytes = localFiles.map(file => readFileSync(file));
+  const localFiles = [dbFile(local.home), dbFile(local.home) + "-wal"];
+  const originalBytes = localFiles.map(file => existsSync(file) ? readFileSync(file) : null);
   expect(() => guardedTrialOverwrite(local.home, candidate)).toThrow(/私人记录，未覆盖/);
   expect(readdirSync(root).sort()).toEqual(before);
-  expect(localFiles.map(file => readFileSync(file))).toEqual(originalBytes);
+  for (const [i, file] of localFiles.entries()) {
+    const original = originalBytes[i];
+    expect(original ? existsSync(file) && readFileSync(file).equals(original) : !existsSync(file)).toBe(true);
+  }
   expect(one(local.db, "select description from personal_rule_drafts where personal_owner_id=?", userId)).toEqual({ description: privateDraft });
   expect(one(local.db, "select allowed from personal_rule_storage_grants where personal_owner_id=?", userId)).toEqual({ allowed: 1 });
   expect(one(local.db, "select id from decision_pilot_approvals where id=?", ref(9))).toEqual({ id: ref(9) });
