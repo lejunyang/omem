@@ -8,11 +8,9 @@ import { cardRunAccount } from "../../identity/run-subjects.ts";
 import { moduleEnabled } from "../../modules/switch.ts";
 import { modules } from "../../modules/sync.ts";
 import type { Thread } from "./threads.ts";
+import { recoveryAddress, type RecoveryAddress } from "./thread-senders.ts";
+export { recoveryAddress, type RecoveryAddress } from "./thread-senders.ts";
 
-export function recoveryAddress(t: Thread) {
-  return { channel: t.channel, spaceId: t.spaceId, threadOwner: t.userId, key: t.key, topic: t.settings.lastTopicId ?? null, group: t.settings.group ?? null };
-}
-export type RecoveryAddress = ReturnType<typeof recoveryAddress>;
 export type ReplyRecord = { threadId: string; messageId: string; at?: string; address?: RecoveryAddress };
 function sameAddress(t: Thread, address: RecoveryAddress) {
   const current = recoveryAddress(t);

@@ -7,20 +7,33 @@ import { withBot } from "../bot-context.ts";
 import { resolveCitations } from "../../../../kernel/channels/common.ts";
 import { showSuggestions } from "../../../../kernel/asks/asks.ts";
 import { answerOnCard, sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
-import { buildCard, sendLark, updateLarkCard } from "../messages/lark-send.ts";
+import { buildCard, larkBotInfo, sendLark, updateLarkCard } from "../messages/lark-send.ts";
 import type { BotRef } from "./lark-bots.ts";
 import { larkSenderNames } from "../identity/lark-sender.ts";
 import { markLarkSent } from "../cards/lark-feedback.ts";
-import { CHAT_GONE, larkErrorText } from "../messages/lark-send.ts";
+import { CHAT_GONE, larkErrorText, replyTargetGone } from "../messages/lark-send.ts";
 import { endTurnCard, answerNote, type ContentLookups, kv } from "./messages.ts";
 import { larkUiLink } from "../ui-link.ts";
-import { HttpError } from "../../../../core/util.ts";
+import { HttpError, sha256 } from "../../../../core/util.ts";
+import { identityOwner, OWNER } from "../../../../core/users.ts";
+import { larkOpenIdOf } from "../identity/open-id.ts";
 import { holderChat, inChat } from "../identity/lark-credential-confirm.ts";
 import { larkConfig } from "../module/config.ts";
 import { ownerReplyDestination, samePrivateRecoveryRecipient } from "./reply-destination.ts";
 
 export function registerBotReplies(app: App, ref: BotRef, client: any, channel: string, cfg: { ownerOpenId?: string }) {
   const boundOwner = cfg.ownerOpenId, boundApp = larkConfig(app).appId;
+  const boundBot = larkBotInfo(ref)?.openId;
+  const noticeBinding = (source: App, userId: string) => {
+    const current = larkBotInfo(ref);
+    if (source !== app || ref !== "main" || !boundApp || !boundBot || !boundOwner || !current || current.client !== client || current.openId !== boundBot
+      || larkConfig(app).appId !== boundApp || larkConfig(app).ownerOpenId !== boundOwner) return null;
+    const person = userId === OWNER ? boundOwner : larkOpenIdOf(app, userId);
+    if (!person) return null;
+    const mapped = identityOwner(app, "lark", person);
+    if (mapped !== userId && !(userId === OWNER && mapped === null)) return null;
+    return sha256(JSON.stringify([boundApp, boundBot, boundOwner, userId, person]));
+  };
   const nameOf = larkSenderNames(app, client);
 
   /** `rec`: the run and conversation the message answers for (lark-feedback.ts). */
@@ -86,7 +99,8 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       await postToThread(thread, chatId, keyTopic, text, meta, omemId, runId, assertRecovery);
     } catch (e) {
       // The topic or chat is gone for the bot (deleted, bot removed): the owner's private chat, saying what it follows up.
-      if (recovery && CHAT_GONE.test(larkErrorText(e))) throw new HttpError(403, "恢复回复的原群或话题已失效");
+      if (recovery && (CHAT_GONE.test(larkErrorText(e)) || (typeof meta.autoFollowId === "string" && replyTargetGone(e))))
+        throw new HttpError(403, "原群、话题或通知锚点已失效");
       if (recovery || meta.interim === true || !CHAT_GONE.test(larkErrorText(e)) || ownerPrivateChat(chatId)) throw e;
       // A different recipient is a new disclosure, even for a retry. Never trust a cached chat id.
       const target = () => ref === "main" && boundApp && larkConfig(app).appId === boundApp ? ownerReplyDestination(app, thread.id, meta, boundOwner) : null;
@@ -100,7 +114,7 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       const posted = await sendLark({ userId: owner, bot: "main", purpose: "answer", runId, conversationId: thread.id }, { markdown: lead + markdown });
       run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?, '$.fallback', 'owner-chat') where id = ?", posted.messageId, omemId);
     }
-  }));
+  }), noticeBinding);
 
   // Only the chat or topic itself being gone (CHAT_GONE) moves a result to the owner's private chat: a
   // recalled message it replied to is handled by sendLark, which posts in the same chat instead.
@@ -183,7 +197,8 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       const card = buildCard({ blocks: [{ markdown }, { buttons: [{ text: "不用跟进", value: "detach" }] }] });
       const to = quote ? { replyTo: quote, inThread: !!topic, chatId } : { chatId };
       assertRecovery();
-      const result = await sendLark({ ...to, conversationId: thread.id, purpose: "progress", uuid: `follow-${omemId}` }, { card });
+      const result = await sendLark({ ...to, conversationId: thread.id, purpose: "progress", uuid: `follow-${omemId}`,
+        ...(meta.recoverReply ? { onReplyGone: "fail" as const, beforeSend: assertRecovery } : {}) }, { card });
       recordInteraction(app, { messageId: result.messageId, chatId, conversationId: thread.id, runId: null,
         purpose: "supervisor", allowed: [], payload: { longTaskId: meta.autoFollowId } });
       return sent(result.messageId);

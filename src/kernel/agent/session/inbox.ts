@@ -1,6 +1,7 @@
 import { consumerActive } from "../../modules/context-state.ts";
 import { recoveredEntry, recoveryActor, recoveryAddress, type ReplyRecord } from "./recovery-policy.ts";
 import { moduleEnabled } from "../../modules/switch.ts";
+import { threadSender, threadSenderBinding, type BoundGroupNotice } from "./thread-senders.ts";
 import { consumeDoubleRequest } from "../../../loops/chat/pair/pair-double-request.ts";
 import type { App } from "../../../core/app.ts";
 import { requireReadableItem } from "../../../context/items/store.ts";
@@ -390,16 +391,33 @@ export function replyAddress(messages: Pick<ThreadMessage, "meta">[]) {
 
 // ---- delivering to threads -------------------------------------------------
 
-/** `messageId`: the omem message being sent, for channels that note what it became on their side. */
-type Sender = (thread: Thread, markdown: string, meta: Record<string, unknown>, messageId: string, recovery?: {
-  userId: string; recheck: () => boolean;
-}) => Promise<void>;
-const senders = new Map<string, Sender>();
+// Loaded without the rest of the inbox by producers that need the current transport binding.
+export { registerThreadSender } from "./thread-senders.ts";
 
-/** Channels register how to post into one of their threads (chat, topic). */
-export function registerThreadSender(channel: string, send: Sender) {
-  senders.set(channel, send);
-  return () => { if (senders.get(channel) === send) senders.delete(channel); };
+/** The caller already claimed this persisted host notice exactly once. It is never a recovered run. */
+export async function sendBoundGroupNotice(app: App, id: string, threadId: string, bound: BoundGroupNotice, authorize: () => boolean) {
+  const t = findThread(app, threadId);
+  const send = t && threadSender(t.channel);
+  const saved = t && savedAssistantMessage(app, t.id, id);
+  const meta = saved && json<Record<string, unknown> | null>(saved.meta, null);
+  if (!t || !send || !saved || saved.run_id !== null || !meta || meta.command !== true || typeof meta.autoFollowId !== "string"
+    || meta.deliveredAt || meta.larkMessageId || meta.recoverSuppressed) return false;
+  const recheck = () => {
+    const current = findThread(app, threadId);
+    return !!current && current.status === "active" && current.channel === "lark" && moduleEnabled("lark")
+      && current.settings.group === true && threadSender(current.channel) === send
+      && sameJson(recoveryAddress(current), bound.address)
+      && threadSenderBinding(send)?.(app, current.userId) === bound.senderBinding && authorize();
+  };
+  if (!recheck()) return false;
+  // Only these host-produced fields travel; never copy routing fields from editable text or metadata.
+  await send(t, saved.text, { autoFollowId: meta.autoFollowId, recoverReply: true,
+    ...(bound.replyTo ? { larkReplyTo: bound.replyTo, larkInThread: true } : {}) }, id, { userId: t.userId, recheck });
+  const acknowledged = savedAssistantMessage(app, t.id, id);
+  const channelId = acknowledged && json<{ larkMessageId?: unknown }>(acknowledged.meta, {}).larkMessageId;
+  if (typeof channelId !== "string" || !channelId) throw new HttpError(502, "原群未返回可验证的消息 ID");
+  markThreadDelivered(app, id);
+  return true;
 }
 
 /**
@@ -419,7 +437,7 @@ export async function deliverToThread(app: App, threadId: string, markdown: stri
     const saved = one<{ meta: string }>(app.db, "select meta from messages where id=?", id);
     return !!(saved && json<{ deliveredAt?: string }>(saved.meta, {}).deliveredAt);
   }
-  const send = senders.get(t.channel);
+  const send = threadSender(t.channel);
   if (!send) return false;
   try {
     await send(t, markdown, meta, id);
@@ -428,6 +446,10 @@ export async function deliverToThread(app: App, threadId: string, markdown: stri
     console.warn(`[omem] 发送到会话 ${t.id} 失败：${(e as Error).message}`);
     return false;
   }
+}
+
+function markThreadDelivered(app: App, id: string) {
+  run(app.db, "update messages set meta = json_set(meta, '$.deliveredAt', ?) where id = ?", now(), id);
 }
 
 const recoveringReplies = new Set<string>();
@@ -444,12 +466,16 @@ export function retryChannelReply(app: App, runId: string, at: { progressMessage
   return true;
 }
 
+function savedAssistantMessage(app: App, threadId: string, messageId: string) {
+  return one<{ text: string; meta: string; run_id: string | null }>(app.db,
+    "select text,meta,run_id from messages where id=? and conversation_id=? and role='assistant'", messageId, threadId);
+}
+
 function savedReply(app: App, value: string) {
   const entry = recoveredEntry(value);
   if (!entry || typeof entry.threadId !== "string" || typeof entry.messageId !== "string") return null;
   const t = findThread(app, entry.threadId);
-  const message = t && one<{ text: string; meta: string; run_id: string | null }>(app.db,
-    "select text,meta,run_id from messages where id=? and conversation_id=? and role='assistant'", entry.messageId, t.id);
+  const message = t && savedAssistantMessage(app, t.id, entry.messageId);
   const meta = message && json<Record<string, unknown> | null>(message.meta, null);
   return t && message && meta ? { t, entry, message, meta } : null;
 }
@@ -493,17 +519,17 @@ export async function flushRecoveredReplies(app: App) {
     }
     const user = recoveryActor(app, t, entry, message.run_id, meta);
     if (!user) { retireReply(app, row.key, entry, "no-current-authority"); continue; }
-    const send = senders.get(t.channel);
+    const send = threadSender(t.channel);
     if (!send) continue;
     recoveringReplies.add(lock);
     try {
       await send(t, message.text, meta, entry.messageId, { userId: user, recheck: () => {
         const current = one<{ value: string }>(app.db, "select value from kv where key=?", row.key);
         const next = current && savedReply(app, current.value);
-        return !!next && senders.get(next.t.channel) === send
+        return !!next && threadSender(next.t.channel) === send
           && recoveryActor(app, next.t, next.entry, next.message.run_id, next.meta) === user;
       } });
-      run(app.db, "update messages set meta = json_set(meta, '$.deliveredAt', ?) where id = ?", now(), entry.messageId);
+      markThreadDelivered(app, entry.messageId);
       run(app.db, "delete from kv where key = ?", row.key);
     } catch (e) {
       if (e instanceof HttpError && e.status === 403) retireReply(app, row.key, entry, "destination-not-authorized");

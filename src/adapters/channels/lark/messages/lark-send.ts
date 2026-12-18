@@ -408,6 +408,8 @@ export type Target = {
    * need the reply itself (opening a topic under that message) or recover on their own.
    */
   onReplyGone?: "chat" | "fail";
+  /** A host-only final guard, after rendering but before the SDK receives the outbound request. */
+  beforeSend?: () => void;
 };
 
 /**
@@ -500,6 +502,7 @@ export async function sendLark(to: Target, content: Content): Promise<{ messageI
   }
   if ("card" in content && (to.chatId || to.replyTo)) content = { ...content, card: (await cardWithMentions(content.card, where)) as Record<string, unknown> };
   const p = payload(content);
+  to.beforeSend?.();
   let d;
   if (to.replyTo) {
     try {
