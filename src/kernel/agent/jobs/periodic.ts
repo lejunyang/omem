@@ -17,6 +17,7 @@ import { listItems, UTC } from "../../../context/items/store.ts";
 import { replyOf } from "../types.ts";
 import { extensions } from "../../modules/extension-points.ts";
 import { consumerActive, contextActive } from "../../modules/context-state.ts";
+import { closedClassOf, closedClassRules } from "../../modules/context-classes.ts";
 import { createRun, runUser, type RunContext } from "../run/runs.ts";
 import { relationCandidates } from "../../identity/space-candidates.ts";
 import { sameTopicPairs } from "../../../context/memory/passive.ts";
@@ -262,19 +263,22 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   const last = one<{ value: string }>(app.db, "select value from kv where key = 'heartbeat_at'")?.value ?? new Date(Date.now() - 86400_000).toISOString();
   const started = now();
   const spaces = personalContextSpaces(app, userId);
+  // Not the sources of a closed subclass (kernel/modules/context-classes.ts): chats, the one these kinds can be, are left
+  // out before the limit; the rest of a closed subclass after it.
+  const off = closedClassRules("sources").length > 0;
   let fresh = all<{ id: string; space_id: string; uri: string; title: string; kind: string }>(
     app.db,
     `select id, space_id, uri, title, kind from sources where updated_at > ? and deleted_at is null and kind in ('chat','doc','note','web')
-       and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by updated_at desc limit 60`,
-    last, userId,
-  );
+       and (? = 1 or kind <> 'chat') and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by updated_at desc limit 60`,
+    last, contextActive("chats") ? 1 : 0, userId,
+  ).filter((s) => !off || !closedClassOf("sources", s));
   // The watched items are what the agent part looks for: none while items are off, and the patrol ends after the chores.
   const watching = items ? listItems(app, { status: "active", userId }).filter((i) => i.kind === "watch" || i.kind === "waiting") : [];
   run(app.db, "insert into kv(key,value) values('heartbeat_at', ?) on conflict(key) do update set value = excluded.value", started);
   // 3. The agent takes minutes and nearly always finds nothing to tell: the decision model screens the
   // new material first (heartbeat-gate.ts). What it screened out is looked at in the next sweep.
   const gate = await import("../../../loops/supervise/heartbeat-gate.ts");
-  const sweep = watching.length ? gate.sweepDue(app) : [];
+  const sweep = watching.length ? gate.sweepDue(app).filter((s) => !off || !closedClassOf("sources", s)) : [];
   // A tick hands the agent 60 sources at most: what of the skipped ones does not fit waits for the next tick.
   let handed: typeof sweep = [];
   if (sweep.length) {
