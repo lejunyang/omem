@@ -3158,6 +3158,16 @@ TraeX 与其他 ACP 的清理补验：
 - 完整 CLI 与轻量 CLI 的 `git-credential get` 只输出 `username=omem` 和 `OMEM_RUN_TICKET`，`store` / `erase` 不输出、不保存；没有票时不借用 `OMEM_TOKEN`。用轻量 CLI 的真实凭据助手完成 clone 和 push。
 - 验证：`test/kernel/runs/git/run-git.test.ts`、`test/kernel/runs/git/run-git-http.test.ts`、`test/kernel/agent/credentials/git-credential.test.ts`，真实 Git、HTTP 与 CLI；未安装 Git 时只跳过 Git 用例。
 
+## 团队重构收尾验收
+
+| 场景 | 退出标准 / 已有证据 |
+| --- | --- |
+| A：网页与 Telegram，不开飞书 | 待 Z1。真实构建启动独立示例数据目录，测会话、提问和通知。飞书不登记、不连外网、不读取启动配置；被授权的离线历史读取如保留，要单列。模块清单本身被静态加载不算启动。 |
+| B：三人协作 | P16 已用实际浏览器、测试 Agent 核对八步。后续 CI 安装浏览器并明确失败条件；另用获准的测试账户核对真实审批身份、成员计费和通知接收方。没有真机测试记录不得标成已验。 |
+| C：全开兼容；2c / R3 与预设 | 候选切片保持工具权限、定时任务标识和全开提示词。单关、两两关和全关后检查网页、工具、定时任务、排队任务、发送前复检；重新打开不补发旧通知。三套预设用各自的临时目录真正启动并问一轮，记录已构建 commit、测试账户类型、通过/跳过和原因。 |
+
+先按 [交接清单](restructure/handover-4-6.md) 完成渠道与 2c / R3 后再上预设。共用检索已有 B0/R2 覆盖；关闭入口的遗留不包含在已有通过项内。真实外部渠道验证只能用已授权的测试账号与目标。
+
 ## 角色与权限（2026-11-05，docs/v2/kernel/multi-user.md 第 2 期）
 
 用 `pnpm exec vitest run test/kernel/run-identities.test.ts test/kernel/wake-identities.test.ts test/kernel/retry-identities.test.ts` 核对运行归属、成员能看到的范围、整理续轮和共享会话中的唤醒。
