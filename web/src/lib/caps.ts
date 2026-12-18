@@ -37,13 +37,20 @@ export type ContextSettings = {
   kinds: ContextKind[]; restartRequired: boolean; unknown: string[]; refused: { id: string; reason: string }[];
 };
 export const runningModules = shallowRef<RuntimeModule[] | null>(null);
+/** After sign-in, null means an older server without /api/modules/context. An empty set is authoritative. */
+export const activeContextIds = shallowRef<ReadonlySet<string> | null>(null);
 export const contextSettings = shallowRef<ContextSettings | null>(null);
 
 export function moduleOn(id: string, me: Who = current()) {
   return runningModules.value?.some(entry => entry.id === id) ?? !me?.modulesOff?.includes(id);
 }
 
-export const kindOn = (id: string) => contextSettings.value?.kinds.find(kind => kind.id === id)?.effectiveEnabled ?? true;
+export function kindOn(id: string) {
+  if (!current()) return false;
+  if (activeContextIds.value) return activeContextIds.value.has(id);
+  // Older servers: keep module and permission checks, plus any effective flags already loaded in settings.
+  return contextSettings.value?.kinds.find(kind => kind.id === id)?.effectiveEnabled ?? true;
+}
 export const featureOn = (id: string, kind = id) => moduleOn(id) && kindOn(kind);
 
 /** Before capabilities: what a member could open (the nav's `member: true` pages) and the old permissions. */

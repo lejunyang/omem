@@ -10,7 +10,8 @@ const kind = (id: string, label: string) => ({
   effectiveEnabled: true, effectiveReason: null, nextEnabled: true, nextReason: null,
 });
 
-async function fixture(page: Page, access: "owner" | "edit" | "view" | "none") {
+const active = { status: 200, body: { activeContextIds: ["sources", "pages", "metrics"] } };
+async function fixture(page: Page, access: "owner" | "edit" | "view" | "none", runtime: { status: number; body: unknown } = active) {
   const calls: string[] = [], writes: unknown[] = [], errors: string[] = [];
   const view = access !== "none", edit = access === "owner" || access === "edit";
   let enabled = false, version = 1, presetId: string | null = null;
@@ -25,8 +26,11 @@ async function fixture(page: Page, access: "owner" | "edit" | "view" | "none") {
   });
   const data: Record<string, unknown> = {
     "/api/me": { id: "demo", role: access === "owner" ? "owner" : "member", spaces: null, perms: [], modulesOff: [],
-      caps: [...(view ? ["settings.system.view"] : []), ...(edit ? ["settings.system.edit"] : [])], spaceCaps: { "wiki.view": "*" } },
+      caps: [...(view ? ["settings.system.view"] : []), ...(edit ? ["settings.system.edit"] : [])],
+      spaceCaps: { "wiki.view": "*", "memories.view": "*", "items.view": "*" } },
     "/api/modules": ["memory", "wiki", "lines", "telegram", "onebot", "metrics"].map(id => ({ id, label: id })),
+    "/api/memory-folders": { folders: [], unfiled: {} },
+    "/api/wiki/personal": { nav: [], pages: [], aliases: [], stalePages: [] }, "/api/runs": { runs: [] },
     "/api/spaces": [{ id: "personal", kind: "personal", name: "个人空间", settings: {} }],
     "/api/spaces/personal": { guide: "", content: [] }, "/api/access/roles": { roles: [] },
     "/api/auth/account": { user: { id: "demo", role: "owner", name: "小林" }, via: "local", identities: [], sessions: [],
@@ -51,6 +55,7 @@ async function fixture(page: Page, access: "owner" | "edit" | "view" | "none") {
     calls.push(path);
     const json = (body: unknown, status = 200) => route.fulfill({ json: body, status });
     if (request.method() !== "GET") writes.push([path, request.postDataJSON()]);
+    if (path === "/api/modules/context") return json(runtime.body, runtime.status);
     if (path === "/api/context") {
       if (request.method() === "PUT") enabled = request.postDataJSON().enabled;
       return json(context());
@@ -75,6 +80,77 @@ async function fixture(page: Page, access: "owner" | "edit" | "view" | "none") {
 }
 
 const built = it.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1");
+built.each([1440, 390])("普通成员有记忆和 Wiki 权限，模块都开，仅记忆种类关闭（%i）", async width => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  try {
+    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    const { calls, writes, errors } = await fixture(page, "none");
+    const memory = ".side a[href='#/memory']";
+    await page.addInitScript(selector => {
+      new MutationObserver(() => {
+        if (document.querySelector(selector)) document.documentElement.dataset.memoryShown = "yes";
+      }).observe(document, { childList: true, subtree: true });
+    }, memory);
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/modules/context", async route => { await waiting; await route.fallback(); }, { times: 1 });
+    const pending = page.waitForRequest("**/api/modules/context");
+    const modules = page.waitForResponse("**/api/modules");
+    await page.goto(`${origin}/#/memory`);
+    await pending;
+    await (await modules).finished();
+    await page.getByRole("status", { name: "加载中" }).waitFor();
+    expect(await page.locator(".side nav a, main h1").count()).toBe(0);
+    expect(new URL(page.url()).hash).toBe("#/memory");
+    release();
+    await page.waitForURL(url => url.hash === "#/ask");
+    const wiki = page.locator(".side a[href='#/wiki']");
+    await wiki.waitFor({ state: "attached" });
+    if (width === 390) await page.getByRole("button", { name: "打开菜单" }).click();
+    await wiki.click();
+    await page.getByText(/还没有 Wiki/).waitFor();
+    expect(await page.locator("html").getAttribute("data-memory-shown")).toBeNull();
+    expect(calls.filter(path => path === "/api/modules/context")).toHaveLength(1);
+    expect(calls).toContain("/api/wiki/personal");
+    expect(calls.filter(path => /^\/api\/(memories|memory-|settings|presets|context)/.test(path))).toEqual([]);
+    expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 30_000);
+
+built.each([
+  { name: "记忆开启", status: 200, body: { activeContextIds: [...active.body.activeContextIds, "memory"] }, outcome: "open" },
+  { name: "旧后端", status: 404, body: { error: "未找到接口" }, outcome: "open" },
+  { name: "生效列表为空", status: 200, body: { activeContextIds: [] }, outcome: "redirect" },
+  { name: "读取被拒", status: 403, body: { error: "无权读取" }, outcome: "error" },
+  { name: "读取失败", status: 503, body: { error: "暂时不可用" }, outcome: "error" },
+  { name: "响应缺少列表", status: 200, body: {}, outcome: "error" },
+])("普通成员冷启动直达记忆：$name", async runtime => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  try {
+    const page = await browser.newPage();
+    const { calls, writes, errors } = await fixture(page, "none", runtime);
+    await page.goto(`${origin}/#/memory`);
+    if (runtime.outcome === "open") {
+      await page.getByRole("heading", { name: "记忆", exact: true }).waitFor();
+      await expect.poll(() => calls).toContain("/api/memories");
+    } else if (runtime.outcome === "redirect") {
+      await page.waitForURL(url => url.hash === "#/ask");
+      await page.locator(".side a[href='#/ask']").waitFor();
+    } else {
+      await page.locator("main .err").waitFor();
+      expect(await page.locator(".side nav a").count()).toBe(0);
+    }
+    expect(await page.locator(".side a[href='#/memory'], .side a[href='#/wiki']").count()).toBe(runtime.outcome === "open" ? 2 : 0);
+    expect(await page.locator(".side a[href='#/items'], .side a[href='#/settings']").count()).toBe(0);
+    if (runtime.outcome !== "open") expect(calls).not.toContain("/api/memories");
+    expect(calls).toContain("/api/modules/context");
+    expect(calls).not.toContain("/api/context");
+    expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 30_000);
+
 built.each([1440, 390])("知识开关、预设确认、关闭态与直达（%i）", async width => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
   try {
@@ -168,6 +244,7 @@ built.each(["none", "view", "edit"] as const)("成员的系统设置权限：%s"
     await page.goto(`${origin}/#/settings?tab=context`);
     await loading;
     expect(await page.locator("#set-context, #set-presets").count()).toBe(0);
+    expect(calls).not.toContain("/api/context");
     release();
     if (access === "none") {
       await page.waitForURL(url => url.hash === "#/ask");
