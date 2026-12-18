@@ -6,6 +6,9 @@ import { findThread } from "../../../../kernel/agent/session/threads.ts";
 import { addressedTo, requireAnswerer } from "../../../../kernel/asks/recipients.ts";
 import { spaceHome } from "../../../../kernel/identity/context-ownership.ts";
 import { cardRunAccount } from "../../../../kernel/identity/run-subjects.ts";
+import { larkOpenIdOf } from "../identity/open-id.ts";
+import { larkOwnerOpenId } from "../messages/lark-send.ts";
+import type { BotRef } from "./lark-bots.ts";
 import { larkConfig } from "../module/config.ts";
 
 /** A failed thread send grants no right to disclose its text to the instance owner. */
@@ -61,4 +64,17 @@ export function ownerReplyDestination(app: App, threadId: string, meta: Record<s
   const r = one(app.db, `select 1 from runs where id=? and user_id=? and identity_id=? and beneficiary_id=? and
     trigger_by=? and space_id=? and parent_id is null and kind in ('ask','front')`, id, user, user, user, `user:${user}`, t.spaceId);
   return r && cardRunAccount(app, id, t)?.userId === user ? owner : null;
+}
+
+/** The saved incoming turn proves which current bot identity originally spoke in this private chat. */
+export function samePrivateRecoveryRecipient(app: App, threadId: string, runId: string | null, userId: string, ref: BotRef) {
+  const target = userId === OWNER ? larkOwnerOpenId(app, ref) : ref === "main" ? larkOpenIdOf(app, userId) : undefined;
+  if (!runId || !target) return false;
+  const row = one<{ input: string }>(app.db, "select input from runs where id=?", runId);
+  const ids = row && json<{ messageIds?: unknown }>(row.input, {}).messageIds;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 64 || !ids.every(id => typeof id === "string")) return false;
+  return ids.every(id => {
+    const m = one<{ meta: string }>(app.db, "select meta from messages where id=? and conversation_id=? and role='user'", id, threadId);
+    return !!m && json<{ larkSenderId?: string }>(m.meta, {}).larkSenderId === target;
+  });
 }

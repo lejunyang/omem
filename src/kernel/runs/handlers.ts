@@ -58,13 +58,13 @@ export const hasDisabledRuns = () => disabledKeys.size > 0 || disabledKinds.size
 
 /** A module's run cannot fall through to the ordinary agent or coding handler when it is off.
  * A resumed coding turn and its review can carry the guard's marker only on the first turn. */
-export function disabledRunModule(row: Queued, lookup: (id: string) => Queued | undefined, app?: App): string | undefined {
+export function disabledRunModule(row: Queued, lookup: (id: string) => Queued | undefined, app?: App, opts?: { outbound?: boolean }): string | undefined {
   if (!hasDisabledRuns()) return;
   const seen = new Set<string>();
   let current: Queued | undefined = row;
   while (current) {
     const input = JSON.parse(current.input) as Record<string, unknown>;
-    if (current === row && (input.boardDevice as { mode?: string } | undefined)?.mode === "remote") return;
+    if (!opts?.outbound && current === row && (input.boardDevice as { mode?: string } | undefined)?.mode === "remote") return;
     const owner = disabledKinds.get(current.kind);
     if (owner) return owner;
     for (const [key, id] of disabledKeys) if (Object.hasOwn(input, key)) return id;

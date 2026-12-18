@@ -66,7 +66,7 @@ export async function startSeparate(app: App, front: Run, rawTitle: string) {
     const moveReply = `这是另一件事，在[${label}](${link})里处理。`;
     setRunOutput(app, front.id, { handedTo: queued.runId, movedTo, moveReply });
     await deliverToThread(app, thread.id, moveReply, {
-      front: true, movedTo, replyTo: messages.map(m => m.id), ...address,
+      front: true, runId: front.id, movedTo, replyTo: messages.map(m => m.id), ...address,
       ...(opened ? { recoverReply: true } : {}),
     });
     return `已转到${label}，指路消息已留在原会话。`;
