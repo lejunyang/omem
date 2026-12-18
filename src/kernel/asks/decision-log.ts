@@ -58,7 +58,7 @@ type RouteDecision = {
 export async function decideScene(app: App, scene: DecisionScene, material: Material, question: DecisionQuestion,
   opts: DecisionOptions & SceneContext & { route?: RouteDecision } = {}): Promise<SceneResult | null> {
   const { ref, sources, route, ...ask } = opts;
-  const request = () => decide(app, material, question, ask);
+  const request = () => decide(app, material, question, { ...ask, meter: { scenes: [scene], runRef: ref } });
   if (!route) {
     const answer = await request();
     return answer ? recordDecision(app, scene, question, capMaterial(material), answer, { ref, sources }) : null;
@@ -80,7 +80,9 @@ export async function decideSceneMany<T extends Record<string, SceneQuestion>>(a
   opts: DecisionOptions & SceneContext = {}): Promise<SceneAnswers<T> | null> {
   const { ref, sources, ...ask } = opts;
   const entries = Object.entries(questions);
-  const results = await decideMany(app, material, Object.fromEntries(entries.map(([name, q]) => [name, q.question])), ask);
+  const scenes = entries.flatMap(([, q]) => q.scene ? [q.scene] : []);
+  const results = await decideMany(app, material, Object.fromEntries(entries.map(([name, q]) => [name, q.question])),
+    { ...ask, meter: { scenes, runRef: ref } });
   if (!results) return null;
   const recorded = entries.filter(([, q]) => q.scene !== undefined);
   if (recorded.length) {

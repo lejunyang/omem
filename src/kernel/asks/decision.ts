@@ -6,6 +6,8 @@ import { noteProviderError, resumeAt } from "../agent/ai/ai-relay.ts";
 import { AI_MINUTE, AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../agent/ai/ai-request.ts";
 import type { Config } from "../../core/config.ts";
+import { decisionMeter, type DecisionCandidate, type DecisionMeterContext, type DecisionWire } from "./decision-meter.ts";
+import { nativeDecisionTransport, type DecisionTransport } from "./decision-transport.ts";
 import { arkDecisionUrl, baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, type CategoryStatus, type DecisionChoice, type DecisionMedia, keyOf } from "../agent/ai/ai-keys.ts";
 
 /**
@@ -37,10 +39,14 @@ export class DecisionRefused extends Error {}
 export type DecisionMediaInput = Partial<Record<DecisionMedia, string[]>>;
 
 type Fetch = typeof fetch;
-let fetcher: Fetch = (...a) => fetch(...a);
+let transport = nativeDecisionTransport;
 /** Tests replace the network. */
 export function setDecisionFetchForTests(f: Fetch | null) {
-  fetcher = f ?? ((...a) => fetch(...a));
+  transport = f ? (url, init) => f(url, init) : nativeDecisionTransport;
+}
+/** Tests with a synthetic transport explicitly say when a body went out, not when a promise started. */
+export function setDecisionTransportForTests(f: DecisionTransport | null) {
+  transport = f ?? nativeDecisionTransport;
 }
 
 /** Whether a decision model is configured and usable now. */
@@ -55,7 +61,7 @@ type Usable = CategoryStatus & DecisionChoice;
 type Material = string | Record<string, unknown>;
 type Questions = [string, DecisionQuestion][];
 type Answer = Omit<DecisionResult, "by">;
-export type DecisionOptions = { timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean };
+export type DecisionOptions = { timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean; meter?: DecisionMeterContext };
 const MAX_QUESTIONS = 8;
 
 /** A decision model that just failed is asked after the others for this long, not first on every call. */
@@ -123,15 +129,20 @@ async function decideQuestions(app: App, material: Material, questions: Question
   const each = able.length > 1 ? Math.min(opts.timeoutMs ?? 30_000, 15_000) : (opts.timeoutMs ?? 30_000);
   const passed: string[] = [];
   let last: unknown;
-  for (const s of able) {
+  const meter = decisionMeter(app, questions.length, opts.meter, opts.probe);
+  for (const [index, s] of able.entries()) {
+    let attempt: DecisionCandidate | undefined;
+    const provider = app.config.ai.providers.find(p => p.id === s.provider);
+    if (provider && s.provider !== "startlux") attempt = meter(provider.kind, index + 1);
     try {
       const deadline = Date.now() + each;
-      const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline);
+      const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, attempt);
       if (!opts.probe) down.delete(choiceKey(s));
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
       return Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, { ...answer, by: via }]));
     } catch (e) {
       if (opts.signal?.aborted) throw e;
+      attempt?.rejected(e instanceof DecisionRefused ? "refused" : "invalid-reply");
       passed.push(s.detail);
       if (e instanceof AiRateLimitWaitExpired) continue;
       last = e;
@@ -192,13 +203,13 @@ function pauseAfter(app: App, s: Usable, e: unknown) {
   return pauseFor(c.kind, now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS;
 }
 
-async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number) {
+async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number, meter?: DecisionCandidate) {
   if (s.provider === "startlux") return startlux(app, material, questions, signal, single);
   const p = app.config.ai.providers.find((x) => x.id === s.provider)!;
   const key = keyOf(p.id, app.home);
   const by = `${p.name || p.id} · ${modelLabel(s.model)}`;
   const model = p.kind === "cloudflare" ? clefModel(s.model) : s.model;
-  const rate = { app, provider: p, model, deadline };
+  const rate = { app, provider: p, model, deadline, meter };
   if (p.kind === "openai") return { answers: await openaiDecide(baseOf(p), key, model, material, questions, signal, single, rate), by };
   if (p.kind === "ark") {
     const url = arkDecisionUrl(p);
@@ -210,20 +221,36 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   return { answers: await systemOne(url, { authorization: `Bearer ${key}` }, model, material, questions, signal, { single, media, rate }), by };
 }
 
-type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number };
+type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number; meter?: DecisionCandidate };
 async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate?: RateContext, ark = false) {
   const encoded = JSON.stringify(body);
-  const send = () => fetcher(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) });
+  let wire: DecisionWire | undefined;
+  const currentWire = () => wire;
+  let sentCalls = 0;
+  const send = async () => {
+    const retry = sentCalls++;
+    wire = undefined;
+    try {
+      const response = await transport(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) },
+        () => wire = rate?.meter?.sent(retry, signal));
+      // A fake transport can omit headers; real Undici already reports them per request (including redirects).
+      currentWire()?.headers(response.status);
+      return response;
+    } catch (e) { currentWire()?.failed(); throw e; }
+  };
   const { response: r, errorText, settle, minuteRetriesExhausted } = rate
     ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline }, send)
     : { response: await send() };
-  const text = errorText ?? await r.text();
+  let text: string;
+  try { text = errorText ?? await r.text(); }
+  catch (e) { currentWire()?.failed(); throw e; }
   // Refused for the minute with no minute left before the deadline: skipped like a wait that would not fit, not set aside.
   if (!r.ok && minuteRetriesExhausted && rate && Date.now() + AI_MINUTE >= rate.deadline) throw new AiRateLimitWaitExpired();
   if (!r.ok) throw Object.assign(new Error(ark ? `方舟决策接口返回 ${r.status}` : `决策模型返回 ${r.status}：${text.slice(0, 300)}`), { status: r.status, body: text, minuteRetriesExhausted });
   try {
     const payload = JSON.parse(text);
     settleAiUsage(settle, payload);
+    currentWire()?.usage(payload);
     return payload;
   } catch {
     throw new Error(ark ? "方舟决策接口返回的不是 JSON" : `决策模型返回的不是 JSON：${text.slice(0, 200)}`);
