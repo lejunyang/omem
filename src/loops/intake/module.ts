@@ -52,9 +52,10 @@ export const intakeModule: ModuleManifest = {
     if (!plan?.contextId || plan.spec !== input.spec || !meeting?.source_id ||
         !input.task.startsWith(`会后补到了妙记。读材料 ${meeting.source_id} 的“妙记”一节，结合会中记录，只整理补到的决定、待办和待定问题。\n\n`)) return false;
     // 按已入队且不可变的会后总结交叉验证，不只看可变的当前 plan。
-    return !!one(app.db, `select 1 from runs where lane = ? and kind = 'agent'
-      and json_extract(input, '$.listenMeeting.meetingId') = ? and json_extract(input, '$.listenMeeting.contextId') = ?
-      and json_extract(input, '$.listenMeeting.final') = 1 limit 1`, row.lane, id, plan.contextId);
+    const prior = one<{ input: string }>(app.db, `select input from runs where lane = ? and kind = 'agent'
+      and input like '%"listenMeeting":{%' order by created_at desc, id desc limit 1`, row.lane);
+    const final = json<{ listenMeeting?: { meetingId?: string; contextId?: string; final?: boolean } }>(prior?.input, {}).listenMeeting;
+    return final?.final === true && final.meetingId === id && final.contextId === plan.contextId;
   },
   askHandlers: ["listen-meeting", "watch-brief", "watch-draft", "watch-promote"],
   // Implementations still register in server.ts: listen-http imports other loops. The ACL and off gate are here.
