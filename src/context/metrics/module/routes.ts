@@ -102,12 +102,14 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     }).filter((f) => !under || (f.itemId !== null && under.has(f.itemId)));
   });
 
-  server.get("/api/metrics/:id", async (req) => {
+  server.get("/api/metrics/:id", async (req, reply) => {
+    const viewerUserId = who(req);
     const m = requireMetric(app, (req.params as { id: string }).id);
-    const spaces = readable(req);
+    const spaces = spacesWithCapability(app, viewerUserId, "metrics.view");
     if (spaces && !spaces.includes(m.spaceId)) throw new HttpError(404, "没有这个指标");
     const q = z.object({ days: z.coerce.number().int().min(1).max(365).optional() }).parse(req.query ?? {});
-    return readMetric(app, m.id, { days: q.days });
+    reply.header("Cache-Control", "private, no-store");
+    return readMetric(app, m.id, { days: q.days, viewerUserId });
   });
 
   // Several proposals decided at once (a group, or all of them): kept, or dropped with an optional word why.

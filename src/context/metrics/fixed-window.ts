@@ -5,6 +5,7 @@ import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { canWrite } from "../../core/users.ts";
 import { json, stableJson } from "../../core/util.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { nodeId } from "../../kernel/peers/peers.ts";
@@ -80,8 +81,10 @@ function allowed(app: App, m: Metric, entry: Entry) {
   return !!m.providerUserId && (!entry.spaces.length || entry.spaces.includes(m.spaceId)) && canWrite(app, m.providerUserId, m.spaceId);
 }
 
-export function fixedWindowStatus(app: App, m: Metric) {
-  if (!m.providerId) return;
+export function fixedWindowStatus(app: App, m: Metric, viewerUserId: string | undefined) {
+  // A shared metric can be backed by a private connection. Space visibility (including Owner)
+  // does not share its samples or diagnostics, and an internal query has no implicit viewer.
+  if (!m.providerId || !viewerUserId || viewerUserId !== m.providerUserId || !can(app, viewerUserId, "metrics.view", m.spaceId)) return;
   const entry = metricProviders.get(m.providerId);
   if (!entry?.def.fixedWindow) return m.fixedWindowVersion ? { status: "blocked" as const, reason: "provider-unavailable" as const } : undefined;
   if (entry.def.fixedWindow.sourceVersion !== m.fixedWindowVersion) return { status: "blocked" as const, reason: "source-version" as const };
