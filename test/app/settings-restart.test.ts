@@ -5,7 +5,7 @@ import { loadConfig } from "../../src/core/config.ts";
 import { setKey } from "../../src/kernel/agent/ai/ai-keys.ts";
 import { setDecisionFetchForTests } from "../../src/kernel/asks/decision.ts";
 import { startServer } from "../../src/app/http/server.ts";
-import { testApp } from "../helpers.ts";
+import { testApp, testHome } from "../helpers.ts";
 
 describe("PUT /api/settings", () => {
   it("round-trips several decision models and their individual readiness", async () => {
@@ -100,6 +100,27 @@ describe("PUT /api/settings", () => {
       expect(same.json().restart).toEqual([]);
       const changed = await server.inject({ method: "PUT", url: "/api/settings", payload: { port: app.config.port + 1, lark: { ...app.config.lark, enabled: !app.config.lark.enabled } } });
       expect(changed.json().restart).toEqual(["监听地址和端口", "飞书机器人的开关和应用"]);
+    } finally {
+      await server.close();
+      app.db.close();
+    }
+  });
+});
+
+describe("channel-owned settings", () => {
+  it.each([false, true])("lists the owner's private chat commands only if the channel module is enabled (%s)", async (off) => {
+    const app = testApp(testHome({ modules: { disabled: off ? ["lark"] : [] } }));
+    const server = await startServer(app, { port: 0, quiet: true });
+    try {
+      const commands = await server.inject({ url: "/api/commands" });
+      expect(commands.statusCode).toBe(200);
+      expect(commands.json().privateChat).toEqual(off ? undefined : {
+        enabled: app.config.lark.commands.enabled,
+        ai: app.config.lark.commands.ai, group: app.config.lark.commands.group,
+      });
+      const saved = await server.inject({ method: "PUT", url: "/api/settings", payload: { port: app.config.port + 1 } });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json().restart).toEqual(["监听地址和端口"]);
     } finally {
       await server.close();
       app.db.close();

@@ -1,3 +1,4 @@
+import { larkConfig } from "./config.ts";
 import type { ModuleManifest } from "../../../../kernel/modules/manifest.ts";
 import type { Command } from "commander";
 import type { App } from "../../../../core/app.ts";
@@ -122,7 +123,7 @@ export function larkCommands(program: Command, open: () => App) {
     .action(async (o) => {
       const app = open();
       const { checkLarkApp, larkAppSecret, larkScopeLink, LARK_BOT_ADDONS, registerLarkBot, saveLarkSecret } = await import("../lark-setup.ts");
-      const cfg = app.config.lark;
+      const cfg = larkConfig(app);
       const secret = larkAppSecret(app.home, cfg.appId, cfg.appSecretEnv);
       if (!cfg.appId || !secret) return console.error("还没有绑定飞书机器人：运行 omem setup → 渠道 → 飞书机器人");
       const check = await checkLarkApp(cfg.appId, secret);
@@ -183,7 +184,7 @@ export function larkCommands(program: Command, open: () => App) {
       if (o.stop) return show(w.stopCrawl(app, o.stop));
       let id: string | undefined;
       if (o.continue) id = w.continueCrawl(app, o.continue, { batch: n(o.batch), background: false }).id;
-      else if (url) id = (await w.startCrawl(app, { spaceId: o.space ?? app.config.lark.capture.space, url, depth: n(o.depth), maxDocs: n(o.max), batch: n(o.batch) ?? null, by: "cli" }, { background: false })).id;
+      else if (url) id = (await w.startCrawl(app, { spaceId: o.space ?? larkConfig(app).capture.space, url, depth: n(o.depth), maxDocs: n(o.max), batch: n(o.batch) ?? null, by: "cli" }, { background: false })).id;
       if (!id) {
         const list = w.listCrawls(app);
         return list.length ? list.forEach(show) : console.log("还没有知识库爬取");

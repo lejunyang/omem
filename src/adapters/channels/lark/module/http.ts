@@ -1,8 +1,22 @@
+import { larkConfig } from "./config.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../../core/app.ts";
 import type { ModuleManifest } from "../../../../kernel/modules/manifest.ts";
 
 export const http = {
+  channelSettings: {
+    restart: {
+      label: "飞书机器人的开关和应用",
+      snapshot(config) {
+        const { enabled, appId, appSecretEnv, bots } = larkConfig({ config });
+        return [enabled, appId, appSecretEnv, bots.map((b) => [b.id, b.appId, b.enabled])];
+      },
+    },
+    privateChat(app) {
+      const { enabled, ai, group } = larkConfig(app).commands;
+      return { enabled, ai, group };
+    },
+  },
   routes: {
     rules: {
       "GET /api/sources/:id/messages": { cap: "sources.view", at: "src:p.id" },
@@ -174,8 +188,8 @@ export async function registerRuleOptionsRoutes(server: FastifyInstance, app: Ap
       omemTypes: (await import("../../../../loops/rules/types.ts")).OMEM_TYPES.map((t) => ({ type: t, label: OMEM_TYPE_LABELS[t] })),
       // omem's bots a meeting rule can bring in ("main" and lark.bots).
       bots: [
-        ...(app.config.lark.appId ? [{ id: "main", name: one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value ?? larkBotInfo("main")?.name ?? "主机器人" }] : []),
-        ...app.config.lark.bots.filter((b) => b.enabled).map((b) => ({ id: b.id, name: larkBotInfo(b.id)?.name ?? b.id })),
+        ...(larkConfig(app).appId ? [{ id: "main", name: one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value ?? larkBotInfo("main")?.name ?? "主机器人" }] : []),
+        ...larkConfig(app).bots.filter((b) => b.enabled).map((b) => ({ id: b.id, name: larkBotInfo(b.id)?.name ?? b.id })),
       ],
       // `agent`: the backend each one runs on when a rule does not pick one (shown as the default).
       specs: [
@@ -186,7 +200,7 @@ export async function registerRuleOptionsRoutes(server: FastifyInstance, app: Ap
       backends: listAgentProfiles(app, who(req)).map((p) => ({ id: p.id, name: p.name ?? p.id, installed: p.installed, transport: p.transport, model: p.model, effort: p.effort, pluginBackend: p.pluginBackend, probe: userProbe(app, who(req), p.id) })),
       chats: all<{ chat_id: string; name: string; chat_mode: string | null }>(app.db, "select chat_id, name, chat_mode from lark_cursors where chat_id like 'oc_%' and name != '' order by updated_at desc limit 300"),
       conversations: all(app.db, "select id,title,channel,space_id,external_id from conversations where user_id = ? order by updated_at desc limit 300", owner),
-      botReady: !!app.config.lark.appId,
+      botReady: !!larkConfig(app).appId,
       groups: ruleGroups(app),
       // 「关注」 a rule can hand its events to (交给关注, action `context`): places and matters, paused ones too.
       contexts: (await import("../../../../loops/intake/listen.ts")).listContexts(app, { userId: owner }).filter((c) => c.kind !== "default")
@@ -269,15 +283,16 @@ export async function registerLarkKnowledgeRoutes(server: FastifyInstance, app: 
       // null: follow what a night reads.
       digestDocs: z.number().int().min(0).max(5000).nullable().optional(),
     }), req.body ?? {});
-    const changed = b.direction !== undefined && b.direction.trim() !== (app.config.lark.knowledge?.direction ?? "").trim();
+    const changed = b.direction !== undefined && b.direction.trim() !== (larkConfig(app).knowledge?.direction ?? "").trim();
     const next = structuredClone(app.config);
-    next.lark.knowledge = { ...next.lark.knowledge, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined && v !== null)) };
-    if (b.digestDocs === null) delete next.lark.knowledge.digestDocs;
+    const config = larkConfig({ config: next });
+    config.knowledge = { ...config.knowledge, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined && v !== null)) };
+    if (b.digestDocs === null) delete config.knowledge.digestDocs;
     saveConfig(next, app.home);
     Object.assign(app.config, next);
     // A changed direction brings the knowledge bases put aside back to the scout.
     if (changed) (await import("../docs/lark-knowledge.ts")).directionChanged(app);
-    return { settings: app.config.lark.knowledge };
+    return { settings: larkConfig(app).knowledge };
   });
   // What was read and waits goes to understanding now (all of it, or `limit`; one knowledge base with `kb`).
   server.post("/api/lark/kb/digest", async (req) => {

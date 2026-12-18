@@ -9,6 +9,7 @@ import type { RunHandler } from "../agent/run/runs.ts";
 import type { RouteRule } from "../identity/routes.ts";
 import type { Section } from "../identity/settings-sections.ts";
 import type { App } from "../../core/app.ts";
+import type { Config } from "../../core/config.ts";
 import type { Table } from "../peers/pull-data.ts";
 import type { Schedule } from "../runs/scheduler.ts";
 import type { ExtensionPoints } from "./extension-points.ts";
@@ -89,6 +90,13 @@ export type ModuleManifest = {
   extends?: { [K in keyof ExtensionPoints]?: ExtensionPoints[K][] };
   /** Called once after start-up, before runs begin; awaited when asynchronous; the returned function runs at shutdown. */
   start?(ctx: { app: App; background: boolean }): void | (() => void) | Promise<void | (() => void)>;
+  /** Setup wizard entry for an enabled built-in channel. */
+  channelSetup?(app: App, out: (line: string) => void): Promise<{ label: string; enabled: boolean; configure(enabled: boolean): Promise<void> }>;
+  channelSettings?: {
+    restart?: { label: string; snapshot(config: Config): unknown };
+    /** Legacy private-chat command settings, shown only to the owner. */
+    privateChat?(app: App): { enabled: boolean; ai: string; group: string };
+  };
   /** Sub-commands of the omem command line. */
   cli?(program: Command, open: () => App): void;
 };
