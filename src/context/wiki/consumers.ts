@@ -222,4 +222,13 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [],
     files: ["coverage.ts", "upkeep.ts"],
   },
+  // 未接线的只读发布预审，只核对候选引用的原件版本，不读取或写入页面。
+  {
+    id: "wiki.publication-dry-run",
+    roles: [],
+    runs: [],
+    reads: [{ kind: "sources", required: true }],
+    writes: [],
+    files: ["publication-dry-run.ts"],
+  },
 ];
