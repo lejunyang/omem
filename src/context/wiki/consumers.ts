@@ -238,6 +238,14 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [{ kind: "sources", required: true }, { kind: "pages", required: true }],
     writes: [{ kind: "pages", required: true }],
-    files: ["publication-commit.ts"],
+    files: ["publication-commit.ts", "verified-note.ts"],
+  },
+  {
+    id: "wiki.publication-current-read",
+    roles: [],
+    runs: [],
+    reads: [{ kind: "sources", required: true }, { kind: "pages", required: true }],
+    writes: [],
+    files: ["publication-read.ts"],
   },
 ];
