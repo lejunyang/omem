@@ -11,7 +11,7 @@ import { descendantIds } from "../../context/items/tree.ts";
 import { getItem } from "../../context/items/store.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
-import { playbookOf, playbookPath } from "./listen-cases.ts";
+import { playbookOf, playbookLocation, playbookPath } from "./listen-cases.ts";
 import { contextsOfChat, defaultContext, getContext, listContexts, removeContext, requireContext, saveContext, type ListenContext, type ListenKnobs } from "./listen.ts";
 import { escalationsSchema } from "../situations/escalation-schema.ts";
 import { conditionSchema } from "../rules/types.ts";
@@ -241,13 +241,15 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     const { userId, c } = readable(req, (req.params as { id: string }).id);
     const t = c.conversationId ? findThread(app, c.conversationId) : null;
     const path = playbookPath(c);
-    const playbookSource = one<{ id: string; updated_at: string }>(app.db, "select id, updated_at from sources where uri = ? and deleted_at is null order by captured_at desc limit 1", `work/${path}`);
+    const readableSpaces = accessibleSpaces(app, userId);
+    const bookSpace = playbookLocation(c);
+    const playbookSource = (!readableSpaces || readableSpaces.includes(bookSpace)) ? one<{ id: string; updated_at: string }>(app.db, "select id, updated_at from sources where space_id = ? and uri = ? and deleted_at is null order by captured_at desc limit 1", bookSpace, `work/${path}`) : null;
     return {
       context: view(app, c, userId),
       // An item's 关注 has no summary of its own until its handler has spoken in its groups; the line's
       // current state (what the routine and the follow keep up to date) is what it is about.
       summary: t?.summary || (c.kind === "item" && c.itemId ? lineNowText(app, c.itemId) : ""),
-      playbook: { text: playbookOf(app, c, 20000), path, sourceId: playbookSource?.id ?? null, updatedAt: playbookSource?.updated_at ?? null },
+      playbook: { text: playbookOf(app, c, 20000, { readable: readableSpaces }), path, sourceId: playbookSource?.id ?? null, updatedAt: playbookSource?.updated_at ?? null },
       cases: casesOf(app, { contextId: c.id }),
       memories: memoriesFrom(app, c.chats, c.userId),
       handling: handlingOf(app, c),

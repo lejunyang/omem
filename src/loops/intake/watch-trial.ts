@@ -3,7 +3,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
-import { userName } from "../../core/users.ts";
+import { accessibleSpaces, userName } from "../../core/users.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { addMessage, type WatchBrief } from "../../kernel/agent/session/threads.ts";
 import { WATCH_DROP_REASONS, type IntakeContent as Content, type IntakeDelivery as Delivery, type IntakeTarget as Target } from "./channel-points.ts";
@@ -142,10 +142,10 @@ export type WatchExperience = { cases: string; playbook: string; lessons: string
  * (WATCH_EXPERIENCE), for its own batches (loops/intake/session.ts watchedMaterial) and for someone @-ing the
  * bot in one of its groups (directExperience). `picked` is what was chosen, for the run.
  */
-export async function watchExperience(app: App, c: ListenContext, about: { text: string; askerName?: string | null; chatId?: string | null }): Promise<WatchExperience> {
-  const { nearCases, casesText } = await import("./listen-cases.ts");
+export async function watchExperience(app: App, c: ListenContext, about: { text: string; askerName?: string | null; chatId?: string | null }, readable = accessibleSpaces(app, c.userId)): Promise<WatchExperience> {
+  const { nearCases, casesText, playbookOf } = await import("./listen-cases.ts");
   const cases = nearCases(app, { contextId: c.id, askerName: about.askerName ?? null, chatId: about.chatId ?? null, text: about.text }, WATCH_EXPERIENCE.cases);
-  const playbook = await playbookText(app, c, about.text, WATCH_EXPERIENCE.playbook);
+  const playbook = playbookOf(app, c, WATCH_EXPERIENCE.playbook, { readable });
   const lessons = lessonsText(app, c, WATCH_EXPERIENCE.lessons);
   return { cases: cases.length ? casesText(cases) : "", playbook, lessons, picked: { context: c.id, cases: cases.map((x) => x.id), playbook: !!playbook, lessons: lessons ? lessons.split("\n").length - 1 : 0 } };
 }
@@ -161,14 +161,13 @@ export async function directExperience(app: App, p: { chatId: string; text: stri
   if (!intakeEnabled()) return null;
   if (p.guest || !p.chatId) return null;
   const { contextsOfChat } = await import("./listen.ts");
-  const { accessibleSpaces } = await import("../../core/users.ts");
   const allowed = accessibleSpaces(app, p.userId);
   // The one that answers in the group first (as for a message's lead), then the others.
   // The owner's 关注, and the asker's own: what a member's 关注 learned from his drafts is his.
   const ctxs = contextsOfChat(app, p.chatId).filter((c) => c.kind !== "default" && (c.userId === hostAccount(app).userId || c.userId === p.userId) && (!allowed || (c.spaceId && allowed.includes(c.spaceId))))
     .sort((a, b) => Number(b.knobs.reply !== "none") - Number(a.knobs.reply !== "none"));
   for (const c of ctxs) {
-    const x = await watchExperience(app, c, { text: p.text, askerName: p.askerName, chatId: p.chatId });
+    const x = await watchExperience(app, c, { text: p.text, askerName: p.askerName, chatId: p.chatId }, allowed);
     if (!x.cases && !x.playbook && !x.lessons) continue;
     const text = [
       `# 关注「${c.name}」在这个群里学到的（这一轮的材料）`,

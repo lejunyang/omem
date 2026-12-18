@@ -7,6 +7,8 @@ import { watchedNote } from "../../../src/kernel/agent/session/sessions.ts";
 import { watchChat } from "../../../src/adapters/channels/lark/messages/lark-watch.ts";
 import { contextsOfChat } from "../../../src/loops/intake/listen.ts";
 import { directExperience, recordCase, watchExperience } from "../../../src/loops/intake/watch-trial.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { demoLessonsDir, playbookPath, playbookOf } from "../../../src/loops/intake/listen-cases.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { testApp } from "../../helpers.ts";
@@ -41,6 +43,21 @@ describe("关注里学到的经验也给直接 @ 机器人的那一轮", () => {
     addMessage(app, c.conversationId!, "user", text, null, { speaker: "小王", chatId: "oc_team" });
     const note = await watchedNote(app, { id: c.conversationId!, userId: "owner" } as never, threadMessages(app, c.conversationId!));
     expect(note).toContain(batch.cases);
+  });
+
+  it("同一路径在两个空间分别保存：只读当前关注的经验和演示，目标不可读时不回退", async () => {
+    const { app, c } = await setup();
+    const space = c.spaceId ?? "personal";
+    createSpace(app, { id: "parallel", name: "另一个空间" });
+    for (const [spaceId, marker] of [[space, "本组"], ["parallel", "别组"]]) {
+      upsertSource(app, { spaceId, kind: "work", uri: `work/${playbookPath(c)}`, title: "经验", text: marker + "经验" });
+      upsertSource(app, { spaceId, kind: "work", uri: `work/${demoLessonsDir(c)}/例.md`, title: "例", text: marker + "做法" });
+    }
+    const direct = await directExperience(app, { chatId: "oc_team", text: "接口联调", userId: "owner", guest: false });
+    expect(direct!.text).toContain("本组经验");
+    expect(direct!.text).toContain("本组做法");
+    expect(direct!.text).not.toContain("别组");
+    expect(playbookOf(app, c, 4000, { readable: ["parallel"] })).toBe("");
   });
 
   it("没有关注的群不受影响；访客不带", async () => {
