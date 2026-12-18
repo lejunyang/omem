@@ -1,7 +1,8 @@
+import "../../../src/adapters/channels/lark/hooks/situations.ts";
 import { expect, it, vi } from "vitest";
 import { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { createUser } from "../../../src/core/users.ts";
+import { createUser, linkIdentity, unlinkIdentity } from "../../../src/core/users.ts";
 import { createThread, addMessage, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { receive, registerThreadSender } from "../../../src/kernel/agent/session/inbox.ts";
 import { createRun, getRun, setRunOutput, type RunContext } from "../../../src/kernel/agent/run/runs.ts";
@@ -41,6 +42,7 @@ it("无引用的同话题补充只进入原工作一次；不向三个活跃块�
   const send = vi.fn(async (_thread: unknown, _text: string, _meta: Record<string, unknown>) => {});
   const unsub = registerThreadSender("lark", send);
   try {
+    linkIdentity(app, "owner", "lark", larkSenderId, { kind: "alias", verified: true });
     const { work, root, blocks, attempts } = openWork(app);
     const first = await receive(app, inbound());
     expect(first.reply).toContain("原工作");
@@ -82,6 +84,7 @@ it("无引用的同话题补充只进入原工作一次；不向三个活跃块�
 it("同话题多项活跃要求澄清；授权的明确引用优先，错人、错群、错话题不接入", async () => {
   const app = testApp();
   try {
+    linkIdentity(app, "owner", "lark", larkSenderId, { kind: "alias", verified: true });
     const a = openWork(app);
     const b = openWork(app, a.root);
     const many = await receive(app, inbound());
@@ -102,9 +105,51 @@ it("同话题多项活跃要求澄清；授权的明确引用优先，错人、�
     expect(coordinators(app, a.work.askRunId)).toHaveLength(1);
     expect(coordinators(app, b.work.askRunId)).toEqual([]);
     // Revocation after arrival, before classification, also blocks the recorded round.
-    run(app.db, "update users set disabled_at=? where id='owner'", new Date().toISOString());
+    unlinkIdentity(app, "lark", larkSenderId);
+    linkIdentity(app, member.id, "lark", larkSenderId, { kind: "alias", verified: true });
     const result = await coordinateWorkSupplement(context(app, coordinators(app, a.work.askRunId)[0]));
     expect(result).toMatchObject({ quiet: true });
     expect(a.attempts.map(id => waitingWorkSupplements(app, getRun(app, id)).length)).toEqual([0, 0, 0]);
+  } finally { app.db.close(); }
+});
+
+it("已结束的同话题工作不挡普通新 @，旧历史不会稀释唯一活跃工作", async () => {
+  const app = testApp();
+  try {
+    linkIdentity(app, "owner", "lark", larkSenderId, { kind: "alias", verified: true });
+    const old = openWork(app);
+    for (const id of old.attempts) run(app.db, "update runs set status='done' where id=?", id);
+    const fresh = await receive(app, inbound({ externalMessageId: "ordinary-new", text: "这是一件新事" }));
+    expect(fresh.reply).toBeNull();
+    expect(fresh.runId).toBeTruthy();
+    expect(getRun(app, fresh.runId!).input.workSupplement).toBeUndefined();
+    // Old finished asks may be numerous; only the one with indexed live children is a candidate.
+    for (let i = 0; i < 40; i++) {
+      const id = createRun(app, { kind: "ask", title: "早已回答", userId: "owner", lane: old.root.id,
+        spaceId: "personal", input: { conversationId: old.root.id } }).id;
+      run(app.db, "update runs set status='done' where id=?", id);
+    }
+    const active = openWork(app, old.root);
+    expect((await receive(app, inbound({ externalMessageId: "only-live" }))).reply).toContain("原工作");
+    expect(coordinators(app, old.work.askRunId)).toHaveLength(0);
+    expect(coordinators(app, active.work.askRunId)).toHaveLength(1);
+  } finally { app.db.close(); }
+});
+
+it("补查已登记后飞书身份换绑，旧任务结束也不能消费这条补充", async () => {
+  const app = testApp();
+  try {
+    linkIdentity(app, "owner", "lark", larkSenderId, { kind: "alias", verified: true });
+    const { work, attempts, blocks } = openWork(app);
+    await receive(app, inbound({ externalMessageId: "before-alias-change" }));
+    await coordinateWorkSupplement(context(app, coordinators(app, work.askRunId)[0]));
+    expect(waitingWorkSupplements(app, getRun(app, attempts[1]))).toHaveLength(1);
+    const other = createUser(app, { name: "小王", id: "member-y" });
+    unlinkIdentity(app, "lark", larkSenderId);
+    linkIdentity(app, other.id, "lark", larkSenderId, { kind: "alias", verified: true });
+    run(app.db, "update runs set status='done' where id=?", attempts[1]);
+    settleBoardRun(app, getRun(app, attempts[1]));
+    expect(one<{ run_id: string }>(app.db, "select run_id from agent_work_tasks where id=?", blocks[1])?.run_id).toBe(attempts[1]);
+    expect(waitingWorkSupplements(app, getRun(app, attempts[1]))).toEqual([]);
   } finally { app.db.close(); }
 });
