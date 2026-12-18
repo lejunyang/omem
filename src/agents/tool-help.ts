@@ -155,6 +155,13 @@ export function expandTools(list: string[]): string[] {
   return [...out];
 }
 
+/** Tools known to a stored definition, including a module's group when that module is off.
+ * For actual tool expansion and grants use the active TOOL_GROUPS, never this declaration. */
+export function declaredGroupTools(id: string): readonly string[] {
+  return modules().flatMap(m => m.toolGroups ?? []).find(g => g.id === id)?.tools
+    ?? TOOL_GROUPS.find(g => g.id === id)?.tools ?? [];
+}
+
 /** `group:<id>` entries that name no group. */
 /** A group of a module that is off is still a known name (it expands to nothing): roles and profiles that name it keep parsing and saving. */
 const moduleGroup = (id: string) => modules().some((m) => m.toolGroups?.some((g) => g.id === id));

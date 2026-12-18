@@ -14,7 +14,7 @@ import { findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { getItem, type Item } from "../../../context/items/store.ts";
 import { addLocalMaterials, materialsBrief } from "../../../context/items/work/materials.ts";
 import { itemPlaces } from "../../../context/items/members/places.ts";
-import { runnerApproved, type FlowStage, describeStage, ordinaryOwnerTurn } from "../definitions.ts";
+import { requireStudyStageAvailable, runnerApproved, type FlowStage, describeStage, ordinaryOwnerTurn } from "../definitions.ts";
 import { stageTiming, nextRoundAt, timeLabel } from "../timing.ts";
 import { findObject, latestCodeWork, objectKind, objectStage } from "../objects.ts";
 import { checkStageGitSignals, inspectGitSignal, recordGitSignal } from "../signals.ts";
@@ -166,6 +166,7 @@ export function deadlineAt(entered: string, stage: FlowStage) {
   return stage.budget?.minutes === undefined ? undefined : Date.parse(entered) + stage.budget.minutes * 60_000;
 }
 export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRow, confirmed = false, current = new Date()) {
+  requireStudyStageAvailable([d]);
   const at = current.toISOString();
   s = { ...s, control: { ...s.control, grantedGate: !confirmed && !s.control.rework && gateGranted(app, f.id, d, item.userId) } };
   if (d.tools?.includes("propose_directions")) {
@@ -311,11 +312,12 @@ export async function prepareStage(ctx: Parameters<Parameters<typeof registerHan
     if (flow.endedAt || current.control.runId !== ctx.run.id || current.state !== "doing") return false;
     // Enqueue may wake a worker while the item queue is still preparing its workspace.
     Object.assign(input, getRun(ctx.app, ctx.run.id).input);
-    const held = (await import("../../../kernel/agent/host/hosted.ts")).heldHost(ctx.app, { runId: ctx.run.id, slot: "flow/agent" });
-    const cloud = (await import("../../../kernel/agent/run/dispatch.ts")).pendingCloudTurn(ctx.app, ctx.run.id, "flow/agent");
-    if (held || cloud || (getRun(ctx.app, ctx.run.id).output.stageResults as Record<string, unknown> | undefined)?.["flow/agent"]) return true;
     const d = definition(flow, stageId), at = new Date();
     try {
+      requireStudyStageAvailable([d]);
+      const held = (await import("../../../kernel/agent/host/hosted.ts")).heldHost(ctx.app, { runId: ctx.run.id, slot: "flow/agent" });
+      const cloud = (await import("../../../kernel/agent/run/dispatch.ts")).pendingCloudTurn(ctx.app, ctx.run.id, "flow/agent");
+      if (held || cloud || (getRun(ctx.app, ctx.run.id).output.stageResults as Record<string, unknown> | undefined)?.["flow/agent"]) return true;
       const timing = stageTiming(at, ctx.app.config.timezone, d, new Date(flow.roundStartedAt));
       // A run a driven stage made (a trial) goes by the model its driver gives it.
       const driver = ctx.run.kind === "study-trial" ? requireDriver(d) : null;
