@@ -6,8 +6,10 @@ import { noteProviderError, resumeAt } from "../agent/ai/ai-relay.ts";
 import { AI_MINUTE, AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../agent/ai/ai-request.ts";
 import type { Config } from "../../core/config.ts";
+import { DecisionPilotDenied, type DecisionPilot } from "../agent/ai/pilot-send.ts";
+import type { PilotReadInput } from "../agent/ai/pilot-registry.ts";
 import { decisionMeter, type DecisionCandidate, type DecisionMeterContext, type DecisionWire } from "./decision-meter.ts";
-import { nativeDecisionTransport, type DecisionSent, type DecisionTransport } from "./decision-transport.ts";
+import { nativeDecisionTransport, singleHopDecisionTransport, type DecisionSent, type DecisionTransport } from "./decision-transport.ts";
 import { arkDecisionUrl, baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, type CategoryStatus, type DecisionChoice, type DecisionMedia, keyOf } from "../agent/ai/ai-keys.ts";
 
 /**
@@ -104,6 +106,22 @@ export function decisionOrder(app: App, rand: () => number = Math.random): Usabl
  */
 export async function decide(app: App, material: Material, q: DecisionQuestion, opts: DecisionOptions = {}): Promise<DecisionResult | null> {
   return (await decideQuestions(app, material, [["q", q]], opts, true))?.q ?? null;
+}
+
+/**
+ * Opt-in trusted host entry. The approved packet and credential both come from that host, never
+ * from caller material, the global decision defaults, or a historical run. No automatic fallback.
+ */
+export async function decideRegisteredArk(app: App, pilot: DecisionPilot, ref: PilotReadInput, signal?: AbortSignal): Promise<DecisionResult> {
+  const ready = pilot.prepare(app, ref);
+  const remaining = ready.deadline - Date.now();
+  if (remaining <= 0) throw new DecisionPilotDenied();
+  const combined = AbortSignal.any([ready.signal, AbortSignal.timeout(Math.min(remaining, 30_000)), ...(signal ? [signal] : [])]);
+  const { key, model, material, question, provider } = ready.packet;
+  const answers = await systemOne(ready.url, { authorization: `Bearer ${key}`, "ark-beta-systemone-api": "true" },
+    model, material, [["q", question]], combined, { single: true, ark: true,
+      rate: { app, model, provider, deadline: Math.min(ready.deadline, Date.now() + 30_000), arm: ready.arm } });
+  return { ...answers.q, by: modelLabel(model) };
 }
 
 /** Ask every named question against the same material. Never mix answers from different models. */
@@ -221,7 +239,7 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   return { answers: await systemOne(url, { authorization: `Bearer ${key}` }, model, material, questions, signal, { single, media, rate }), by };
 }
 
-type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number; meter?: DecisionCandidate };
+type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number; meter?: DecisionCandidate; arm?: (signal: AbortSignal) => void };
 async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate?: RateContext, ark = false) {
   const encoded = JSON.stringify(body);
   let wire: DecisionWire | undefined;
@@ -233,14 +251,22 @@ async function post(url: string, headers: Record<string, string>, body: Record<s
     try {
       const init: RequestInit = { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) };
       const sent: DecisionSent = () => wire = rate?.meter?.sent(retry, signal);
-      const response = syntheticTransport ? await syntheticTransport(url, init, sent) : await nativeDecisionTransport(url, init, sent);
+      if (rate?.arm) {
+        signal.throwIfAborted();
+        if (Date.now() >= rate.deadline) throw new DecisionPilotDenied();
+        rate.arm(signal); // Durable reserve + arm commit synchronously before touching the transport.
+        if (Date.now() >= rate.deadline) throw new DecisionPilotDenied();
+        signal.throwIfAborted();
+      }
+      const transport = syntheticTransport ?? (rate?.arm ? singleHopDecisionTransport : nativeDecisionTransport);
+      const response = await transport(url, init, sent);
       // A fake transport can omit headers; real Undici already reports them per request (including redirects).
       currentWire()?.headers(response.status);
       return response;
     } catch (e) { currentWire()?.failed(); throw e; }
   };
   const { response: r, errorText, settle, minuteRetriesExhausted } = rate
-    ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline }, send)
+    ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline, ...(rate.arm ? { singleAttempt: true } : {}) }, send)
     : { response: await send() };
   let text: string;
   try { text = errorText ?? await r.text(); }

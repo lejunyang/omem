@@ -152,6 +152,27 @@ function readPilotRegistration(db: Db, entry: string, input: PilotReadInput, clo
   };
 }
 
+// Keep A5's approval/binding/root valid until a dependent receipt commits in the same private DB.
+// The root's references are immutable; the first unlocked read is only to learn the lock order.
+function withLockedPilotRegistration<T>(db: Db, entry: string, input: PilotReadInput, clock: () => number, work: (row: PilotRegistration) => T): T | null {
+  const ref = readInput.parse(input);
+  return transaction(db, () => {
+    const args = [ref.instanceId, ref.rootId, ref.invocationId, entry] as const;
+    const route = one<Pick<RootRow, "binding_id" | "approval_id">>(db,
+      "select binding_id,approval_id from decision_pilot_roots where instance_id=? and id=? and invocation_id=? and entry=?", ...args);
+    if (!route || !lockedBinding(db, ref.instanceId, route.binding_id) || !lockedApproval(db, ref.instanceId, route.approval_id)) return null;
+    const root = dbBackend(db) === "postgres"
+      ? one(db, "select id from decision_pilot_roots where instance_id=? and id=? and invocation_id=? and entry=? for update", ...args)
+      : one(db, "select id from decision_pilot_roots where instance_id=? and id=? and invocation_id=? and entry=?", ...args);
+    if (!root) return null;
+    const current = readPilotRegistration(db, entry, ref, clock);
+    if (!current) return null;
+    const result = work(current);
+    if (result instanceof Promise) throw new Error("pilot transaction callback must be synchronous");
+    return result;
+  });
+}
+
 /** Revocation is terminal. Do not delete or recycle references; fresh approval uses a new reference.
  * Caller must already be authorized to revoke the named object. */
 function revokePilotRegistration(db: Db, entry: string, kind: "binding" | "approval" | "root", input: PilotRevokeInput, clock: () => number = Date.now) {
@@ -173,6 +194,7 @@ export function decisionPilotRegistry(db: Db, declaration: { readonly id: string
     installApproval: (input: PilotApprovalInput) => installPilotApproval(db, entry, input, clock),
     register: (input: PilotRootInput) => registerPilotInvocation(db, entry, input, clock),
     read: (input: PilotReadInput) => readPilotRegistration(db, entry, input, clock),
+    withLockedRead: <T>(input: PilotReadInput, work: (row: PilotRegistration) => T) => withLockedPilotRegistration(db, entry, input, clock, work),
     revoke: (kind: "binding" | "approval" | "root", input: PilotRevokeInput) => revokePilotRegistration(db, entry, kind, input, clock),
   };
 }
