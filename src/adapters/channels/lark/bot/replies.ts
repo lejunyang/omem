@@ -15,11 +15,9 @@ import { CHAT_GONE, larkErrorText, replyTargetGone } from "../messages/lark-send
 import { endTurnCard, answerNote, type ContentLookups, kv } from "./messages.ts";
 import { larkUiLink } from "../ui-link.ts";
 import { HttpError, sha256 } from "../../../../core/util.ts";
-import { identityOwner, OWNER } from "../../../../core/users.ts";
-import { larkOpenIdOf } from "../identity/open-id.ts";
 import { holderChat, inChat } from "../identity/lark-credential-confirm.ts";
 import { larkConfig } from "../module/config.ts";
-import { ownerReplyDestination, samePrivateRecoveryRecipient } from "./reply-destination.ts";
+import { boundNoticePerson, ownerReplyDestination, samePrivateRecoveryRecipient } from "./reply-destination.ts";
 
 export function registerBotReplies(app: App, ref: BotRef, client: any, channel: string, cfg: { ownerOpenId?: string }) {
   const boundOwner = cfg.ownerOpenId, boundApp = larkConfig(app).appId;
@@ -28,11 +26,8 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
     const current = larkBotInfo(ref);
     if (source !== app || ref !== "main" || !boundApp || !boundBot || !boundOwner || !current || current.client !== client || current.openId !== boundBot
       || larkConfig(app).appId !== boundApp || larkConfig(app).ownerOpenId !== boundOwner) return null;
-    const person = userId === OWNER ? boundOwner : larkOpenIdOf(app, userId);
-    if (!person) return null;
-    const mapped = identityOwner(app, "lark", person);
-    if (mapped !== userId && !(userId === OWNER && mapped === null)) return null;
-    return sha256(JSON.stringify([boundApp, boundBot, boundOwner, userId, person]));
+    const person = boundNoticePerson(app, userId, boundOwner);
+    return person ? sha256(JSON.stringify([boundApp, boundBot, boundOwner, userId, person])) : null;
   };
   const nameOf = larkSenderNames(app, client);
 
@@ -197,8 +192,8 @@ export function registerBotReplies(app: App, ref: BotRef, client: any, channel: 
       const card = buildCard({ blocks: [{ markdown }, { buttons: [{ text: "不用跟进", value: "detach" }] }] });
       const to = quote ? { replyTo: quote, inThread: !!topic, chatId } : { chatId };
       assertRecovery();
-      const result = await sendLark({ ...to, conversationId: thread.id, purpose: "progress", uuid: `follow-${omemId}`,
-        ...(meta.recoverReply ? { onReplyGone: "fail" as const, beforeSend: assertRecovery } : {}) }, { card });
+      const result = await sendLark({ ...to, conversationId: thread.id, purpose: "progress", uuid: `follow-${omemId}` },
+        { card }, meta.recoverReply ? assertRecovery : undefined);
       recordInteraction(app, { messageId: result.messageId, chatId, conversationId: thread.id, runId: null,
         purpose: "supervisor", allowed: [], payload: { longTaskId: meta.autoFollowId } });
       return sent(result.messageId);

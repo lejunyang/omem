@@ -13,6 +13,15 @@ import { larkConfig } from "../module/config.ts";
 
 const installationPrincipal = OWNER;
 
+/** A main-bot host notice needs this exact person's current alias; a role or group membership cannot supply it. */
+export function boundNoticePerson(app: App, userId: string, configuredOwnerId: string) {
+  const installationOwner = userId === installationPrincipal;
+  const person = installationOwner ? configuredOwnerId : larkOpenIdOf(app, userId);
+  if (!person) return null;
+  const mapped = identityOwner(app, "lark", person);
+  return mapped === userId || (installationOwner && mapped === null) ? person : null;
+}
+
 /** A failed thread send grants no right to disclose its text to the instance owner. */
 export function ownerReplyDestination(app: App, threadId: string, meta: Record<string, unknown>, binding?: string) {
   const user = installationPrincipal, owner = larkConfig(app).ownerOpenId;
