@@ -8,8 +8,10 @@ import { HttpError } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { bearerToken as bearer } from "../../identity/http.ts";
 import { q, who } from "../../http/request.ts";
+import { registerPortableSource } from "../portable/http-source.ts";
 
 export async function registerPeerRoutes(server: FastifyInstance, app: App) {
+  registerPortableSource(server, app);
   server.get("/api/peer/commands", async () => {
     const { peerCommands } = await import("../peer-exec.ts");
     return Object.fromEntries(Object.entries(peerCommands).map(([k, c]) => [k, c.description]));

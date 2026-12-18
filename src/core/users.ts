@@ -367,6 +367,14 @@ export function revokePairedToken(app: App, id: string) {
   return !!r;
 }
 
+/** An active, exact device-pairing binding. Keep the digest on the host; never send it on the wire. */
+export function pairedTokenBinding(app: App, userId: string, token: string) {
+  if (!/^om_[A-Za-z0-9_-]{32}$/.test(token)) return null;
+  const hash = sha256(token);
+  return one(app.db, "select 1 from api_tokens t join users u on u.id = t.user_id where t.token_hash = ? and t.user_id = ? and t.label like 'peer:%' and u.status = 'active' and u.disabled_at is null", hash, userId)
+    ? hash : null;
+}
+
 /** Revoke the token itself (a paired device unpairing, `/api/peer/unpair`); true when it existed. */
 export function revokeTokenValue(app: App, token: string) {
   const n = all(app.db, "select 1 from api_tokens where token_hash = ?", sha256(token)).length;
