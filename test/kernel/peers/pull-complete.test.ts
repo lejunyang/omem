@@ -21,6 +21,7 @@ import { git } from "../../../src/core/git.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { backfillPulledRepositories } from "../../../src/kernel/peers/pull-repos.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
+import { peerLocalDiagnosticTables } from "../../../src/kernel/peers/pull-snapshot.ts";
 import { modules } from "../../../src/kernel/modules/host.ts";
 import { createSpace, getSpace } from "../../../src/core/spaces.ts";
 import { remember } from "../../../src/context/memory/store.ts";
@@ -94,7 +95,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // Subscriptions and pending external writes are tied to this device's connections.
       "item_provider_targets", "external_item_links", "item_provider_writes",
       // Decision material and the source-to-sweep links remain private to this device.
-      "decisions", "decision_sweeps",
+      "decisions", "decision_sweeps", ...peerLocalDiagnosticTables,
       // Which messages link which document (sources/doc-links.ts): rebuilt from lark_messages.
       "lark_doc_links",
       // Who can see what in Feishu (auth/lark-readers-sync.ts): kept up by this device's own background listing.

@@ -1,16 +1,54 @@
+import { spawnSync } from "node:child_process";
 import { providerDeviceTables } from "../../context/items/provider-schema.ts";
 
 // Older SSH hosts use the original mapping table. Clear either name before the target it references.
 const snapshotProviderTables = providerDeviceTables.flatMap(t => t === "external_item_links" ? [t, "item_provider_links"] : [t]);
 
+// Keep these opaque, bounded diagnostics on the device even on a full overwrite.
+export const peerLocalDiagnosticTables = ["decision_send_samples"] as const;
+
+// This runs only on a new snapshot/candidate file, not the live source or a supplied backup.
+// Full snapshots were already compacted by VACUUM INTO; secure_delete also wipes the payloads
+// (including overflow pages) released by the following deletes. Don't leave an old WAL image
+// beside the file that the snapshot tar would include.
+const diagnosticScrub = String.raw`
+const LOCAL_DIAGNOSTICS = ${JSON.stringify(peerLocalDiagnosticTables)};
+function scrubLocalDiagnostics(db) {
+  const exists = db.prepare("select 1 from sqlite_master where type='table' and name=?");
+  const tables = LOCAL_DIAGNOSTICS.filter(name => exists.get(name));
+  if (!tables.length) return;
+  if (db.prepare('pragma journal_mode=delete').get().journal_mode !== 'delete' ||
+      db.prepare('pragma secure_delete=on').get().secure_delete !== 1)
+    throw new Error('快照无法安全清理本机决策诊断');
+  db.exec('begin');
+  try {
+    for (const name of tables) db.exec('delete from ' + name);
+    // ANALYZE can retain index keys in sqlite_stat4 on a build that supports it.
+    for (const stats of ['sqlite_stat1', 'sqlite_stat4']) if (exists.get(stats))
+      for (const name of tables) db.prepare('delete from ' + stats + ' where tbl=?').run(name);
+    db.exec('commit');
+  } catch (error) { db.exec('rollback'); throw error; }
+}
+`;
+
+/** An older sender may have left its own observations in the fetched DB. Scrub only the disposable
+ * replacement copy, before it becomes this device's live database. */
+export function scrubReplacementDiagnostics(directory: string) {
+  // An internal extra argument, never part of the HTTP/SSH pull selection.
+  const child = spawnSync(process.execPath, ["--no-warnings", "-e", snapshotScript, "", directory, "{}", "scrub-replacement"], { stdio: "ignore" });
+  if (child.error || child.status !== 0) throw new Error("替换前无法安全清理快照中的本机决策诊断");
+}
+
 /** The same standalone program runs locally for HTTP snapshots and on the SSH host.
  * Only data and Git objects travel: repository hooks, credentials and ignored files stay put. */
 export const snapshotScript = String.raw`
+${diagnosticScrub}
 const fs = process.getBuiltinModule('node:fs');
 const path = process.getBuiltinModule('node:path');
 const { spawnSync } = process.getBuiltinModule('node:child_process');
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-const [home, dest, optJson] = process.argv.slice(1);
+const [home, dest, optJson, mode] = process.argv.slice(1);
+const scrubReplacement = mode === 'scrub-replacement';
 // What the puller asked for (pull-transfer.ts PullSelection); an older puller passes nothing: everything.
 const opt = optJson ? JSON.parse(optJson) : {};
 const parts = Array.isArray(opt.parts) ? opt.parts : ['library', 'files', 'repos', 'runs'];
@@ -27,7 +65,7 @@ const takenAt = new Date().toISOString();
 const since = opt.strip && typeof opt.since === 'string' && !Number.isNaN(Date.parse(opt.since)) ? new Date(opt.since).toISOString() : null;
 const CHANGED = { sources: 'updated_at', run_events: 'at' };
 let snap;
-if (opt.strip) {
+if (opt.strip && !scrubReplacement) {
   // Table by table into a new file, inside one read of the live database: the derived tables are most
   // of it (vectors alone are gigabytes), and copying everything first only to delete them wrote all of
   // that to disk on every pull.
@@ -42,7 +80,7 @@ if (opt.strip) {
   for (const r of master) {
     if (r.type !== 'table' || shadowOf(r.name)) continue;
     snap.exec(r.sql);
-    if (virtual.includes(r.name) || DEVICE.includes(r.name) || DERIVED.includes(r.name) || r.name === 'vector_log') continue;
+    if (virtual.includes(r.name) || DEVICE.includes(r.name) || LOCAL_DIAGNOSTICS.includes(r.name) || DERIVED.includes(r.name) || r.name === 'vector_log') continue;
     const col = since && CHANGED[r.name];
     if (col) snap.prepare('insert into main.' + q(r.name) + ' select * from src.' + q(r.name) + ' where ' + col + ' > ?').run(since);
     else snap.exec('insert into main.' + q(r.name) + ' select * from src.' + q(r.name));
@@ -65,15 +103,22 @@ if (opt.strip) {
   snap.exec('commit');
   snap.exec('detach database src');
 } else {
-  const db = new DatabaseSync(path.join(home, 'omem.db'), { readOnly: true });
-  db.prepare('vacuum into ?').run(path.join(dest, 'omem.db'));
-  db.close();
+  if (!scrubReplacement) {
+    const db = new DatabaseSync(path.join(home, 'omem.db'), { readOnly: true });
+    db.prepare('vacuum into ?').run(path.join(dest, 'omem.db'));
+    db.close();
+  }
   snap = new DatabaseSync(path.join(dest, 'omem.db'));
+  if (scrubReplacement) {
+    try { scrubLocalDiagnostics(snap); } finally { snap.close(); }
+    process.exit(0);
+  }
   const has = (table) => !!snap.prepare("select 1 from sqlite_master where name=?").get(table);
   // The vector change log belongs to this device's search process: drop it and its triggers.
   for (const t of VECTOR_TRIGGERS) snap.exec('drop trigger if exists ' + t);
   if (has('vector_log')) snap.exec('delete from vector_log');
   for (const table of DEVICE) if (has(table)) snap.exec('delete from ' + table);
+  scrubLocalDiagnostics(snap);
 }
 const manifest = { version: 1, home, parts, repositories: [], takenAt, since };
 const seen = new Map();
