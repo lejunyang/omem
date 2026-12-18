@@ -51,6 +51,11 @@ import { moduleEnabled } from "../../../src/kernel/modules/switch.ts";
 import { modulePeerCommands, peerDiagnostics } from "../../../src/kernel/peers/peer-commands.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
 import * as engine from "../../../src/loops/flows/engine.ts";
+import { flowsModule } from "../../../src/loops/flows/module.ts";
+import * as commits from "../../../src/loops/flows/commits.ts";
+import * as follow from "../../../src/loops/flows/follow/index.ts";
+import * as signals from "../../../src/loops/flows/signals.ts";
+import * as flowObjects from "../../../src/loops/flows/plugins/objects.ts";
 import * as replyOutcomes from "../../../src/loops/chat/reply-outcomes.ts";
 import * as outcomeReview from "../../../src/loops/improve/outcome-review.ts";
 import * as listenAssist from "../../../src/loops/intake/listen-assist.ts";
@@ -107,7 +112,7 @@ type Registrations = ReturnType<typeof registrations>;
 
 /** The all-on tables with the modules `gone` off (those named and the ones that require them): theirs out, the rest in place and order. */
 function without(on: Registrations, gone: string[]): Registrations {
-  const ms = gone.map(id => manifests[id as Id]);
+  const ms = gone.map(id => id === "flows" ? flowsModule : manifests[id as Id]);
   const set = <T>(f: (m: ModuleManifest) => T[]) => new Set(ms.flatMap(f));
   const groups = set(m => (m.toolGroups ?? []).map(g => g.id)), handIn = set(m => m.toolMarks?.handIn ?? []);
   const roles = set(m => (m.roles ?? []).map(r => r.name)), kinds = set(m => Object.keys(m.runKinds ?? {}));
@@ -165,8 +170,8 @@ it("2b 的八个模块全开、单独关、两两关和全关：登记只撤自�
     const label = named.join("+");
     syncModules({ modules: { disabled: named } });
     const gone = moduleSwitch().off.map(o => o.id);
-    // Work goes with the wiki, lines with the items.
-    expect(new Set(gone), label).toEqual(new Set([...named, ...(named.includes("wiki") ? ["work"] : []), ...(named.includes("items") ? ["lines"] : [])]));
+    // Work goes with the wiki; lines and flow stages require items.
+    expect(new Set(gone), label).toEqual(new Set([...named, ...(named.includes("wiki") ? ["work"] : []), ...(named.includes("items") ? ["lines", "flows"] : [])]));
     expect(registrations(), label).toEqual(without(on, gone));
     expectSnapshot(label);
     syncModules({});
@@ -211,13 +216,18 @@ it("巡检按快照拆分：模块关、种类关都不调关着的杂事，其�
     sharedLinesDue: vi.spyOn(linesHeartbeat, "sharedLinesDue"),
     morningDue: vi.spyOn(today, "morningDue"),
     lineLifecycleDue: vi.spyOn(lifecycle, "lineLifecycleDue"),
+    checkStageGitSignals: vi.spyOn(signals, "checkStageGitSignals"),
+    pollObjects: vi.spyOn(flowObjects, "pollObjects"),
     flowReminders: vi.spyOn(engine, "flowReminders"),
+    checkUnclaimedCommits: vi.spyOn(commits, "checkUnclaimedCommits"),
+    followContexts: vi.spyOn(follow, "followContexts"),
     labelReplies: vi.spyOn(replyOutcomes, "labelReplies"),
     scheduleOutcomeReview: vi.spyOn(outcomeReview, "scheduleOutcomeReview"),
     scheduleDistill: vi.spyOn(distill, "scheduleDistill"),
   };
   type Chore = keyof typeof chores;
-  const items: Chore[] = ["offerDeadlineChecks", "queueDeadlineCheck", "deliverDueReminders", "morningDue", "flowReminders"];
+  const stages: Chore[] = ["checkStageGitSignals", "pollObjects", "flowReminders"];
+  const items: Chore[] = ["offerDeadlineChecks", "queueDeadlineCheck", "deliverDueReminders", "morningDue", "followContexts", "checkUnclaimedCommits", ...stages];
   const lines: Chore[] = ["assistDue", "sharedLinesDue", "lineLifecycleDue"];
   // What each setting leaves out; everything else is called. With the switch and the snapshot both saying so.
   const cases: [string, Parameters<typeof syncModules>[0], Chore[]][] = [
@@ -227,6 +237,8 @@ it("巡检按快照拆分：模块关、种类关都不调关着的杂事，其�
       items: [...items, ...lines], lines,
     }[id] as Chore[]] as [string, Parameters<typeof syncModules>[0], Chore[]]),
     ["八个全关", { modules: { disabled: EIGHT } }, ["scheduleDistill", "collectDue", ...items, ...lines]],
+    ["关闭流程模块", { modules: { disabled: ["flows"] } }, stages],
+    ["只关闭流程种类", { context: { disabled: ["flows"] } }, stages],
     ["context.disabled 关线", { context: { disabled: ["lines"] } }, lines],
     ["context.disabled 关事项", { context: { disabled: ["items"] } }, [...items, ...lines]],
     // The owner's answers become cases, problems are followed up, replies labelled and answers swept only from chats.

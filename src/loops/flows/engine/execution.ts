@@ -17,7 +17,7 @@ import { itemPlaces } from "../../../context/items/members/places.ts";
 import { runnerApproved, type FlowStage, describeStage, ordinaryOwnerTurn } from "../definitions.ts";
 import { stageTiming, nextRoundAt, timeLabel } from "../timing.ts";
 import { findObject, latestCodeWork, objectKind, objectStage } from "../objects.ts";
-import { checkGitSignals, inspectGitSignal, recordGitSignal } from "../signals.ts";
+import { checkStageGitSignals, inspectGitSignal, recordGitSignal } from "../signals.ts";
 import { gateGranted } from "../gates.ts";
 import { drivenStage, ledger, requireDriver, requireLedger } from "../ports/ledger-ports.ts";
 import { changesBrief } from "../follow/index.ts";
@@ -285,7 +285,7 @@ export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: 
       // A stage a push or merge completes may already be done (the owner pushed before the flow got
       // here): look first, and only ask when the signal is not there yet.
       const attempt = s.attempt + 1, startedAt = f.startedAt;
-      setImmediate(() => void checkGitSignals(app).catch(() => undefined).then(() => serial(app, item.id, async () => askOwnerNow(app, item.id, d.id, startedAt, attempt))));
+      setImmediate(() => void checkStageGitSignals(app).catch(() => undefined).then(() => serial(app, item.id, async () => askOwnerNow(app, item.id, d.id, startedAt, attempt))));
     }
     return true;
   }

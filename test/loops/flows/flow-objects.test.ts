@@ -13,7 +13,7 @@ import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { materialsBrief, materialViews } from "../../../src/context/items/work/materials.ts";
 import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { describeStage, parseFlow, saveFlow } from "../../../src/loops/flows/definitions.ts";
-import { advance, flowReminders, flowView, ownerAction, startFlow } from "../../../src/loops/flows/engine.ts";
+import { advance, flowView, ownerAction, startFlow } from "../../../src/loops/flows/engine.ts";
 import { getStage, stageLog } from "../../../src/loops/flows/store.ts";
 import { attachObject, detachObject, itemObjects, pollObjects } from "../../../src/loops/flows/plugins/objects.ts";
 import { pluginContext } from "../../../src/kernel/modules/plugins/catalog/blocks.ts";
@@ -221,7 +221,7 @@ describe("对象巡检与信号", () => {
     const obj = await attachObject(app, a.id, url(), "owner"); await attachObject(app, b.id, url(), "owner");
     const objectSignals = () => all<{ type: string; keys: string }>(app.db, "select * from flow_signals where type like ?", `object.${kind}.%`);
     oldChecks(); await pollObjects(app); expect(objectSignals()).toHaveLength(0);
-    set("1", { status: "merged" }); oldChecks(); await flowReminders(app);
+    set("1", { status: "merged" }); oldChecks(); await pollObjects(app);
     const signals = objectSignals();
     expect(signals).toHaveLength(1); expect(signals[0].type).toBe(`object.${kind}.merged`); expect(JSON.parse(signals[0].keys)).toEqual({ object: obj.id, items: [a.id, b.id] });
     for (const i of [a, b]) {
@@ -229,7 +229,7 @@ describe("对象巡检与信号", () => {
       expect(itemEvents(app, i.id).filter((e) => e.text.includes("进行中 → 已合并"))).toHaveLength(1);
       expect(stageLog(app, i.id).filter((s) => s.stageId === "merge" && s.toState === "done")).toHaveLength(1);
     }
-    await flowReminders(app); expect(objectSignals()).toHaveLength(1);
+    await pollObjects(app); expect(objectSignals()).toHaveLength(1);
   });
   it("ctx.emit 只记 plugin 前缀信号；keys 与 payload 分别限制 4000 字符", async () => {
     const context = pluginContext(app, getPlugin("objectprobe").env, { userId: "owner", spaceId: "personal", runId: null, actor: "user" });

@@ -17,8 +17,8 @@ import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts"
 import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { describeStage, parseFlow, saveFlow } from "../../../src/loops/flows/definitions.ts";
-import { advance, flowReminders, flowView, ownerAction, reopenStage, reportStage, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
-import { checkGitSignals, type GitSignal } from "../../../src/loops/flows/signals.ts";
+import { advance, flowView, ownerAction, reopenStage, reportStage, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
+import { checkGitSignals, checkStageGitSignals, type GitSignal } from "../../../src/loops/flows/signals.ts";
 import { getStage, stageLog } from "../../../src/loops/flows/store.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -210,7 +210,7 @@ describe("Git 完成信号", () => {
     // Only the fetch goes to the network; the local containment checks also run through gitAsync.
     const fetches = () => network.mock.calls.filter((c) => (c[1] as string[]).includes("fetch")).length;
     const calls = fetches(); expect(calls).toBe(1);
-    await flowReminders(t.app); expect(fetches()).toBe(calls);
+    await checkStageGitSignals(t.app); expect(fetches()).toBe(calls);
     expect(t.s().state).toBe("doing"); expect(signals(t.app).filter(s => s.type !== "reconcile")).toHaveLength(1);
     run(t.app.db, "update kv set value=? where key like 'flow-git-checked:%'", new Date(Date.now() - 601_000).toISOString());
     await checkGitSignals(t.app); expect(fetches()).toBeGreaterThan(calls);

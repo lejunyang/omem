@@ -248,7 +248,18 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   await (await import("../../asks/notify-read.ts")).syncNotificationReads(app).catch((e: Error) => console.warn("[omem] 同步通知已读失败：", e.message));
   releaseLater(app);
   for (const instance of deferredAsks(app)) await instance.asks?.releaseDeferred?.();
-  if (consumerActive("flows.engine")) await (await import("../../../loops/flows/engine.ts")).flowReminders(app);
+  // Poll stage evidence, then attribute commits and follow new material, before queuing stage reconciliation.
+  // Ordinary item tracking and repository commit attribution do not require a flow.
+  const followAt = new Date();
+  const stages = consumerActive("flows.engine") ? await import("../../../loops/flows/engine.ts") : null;
+  if (stages) {
+    stages.attachFlows(app);
+    await (await import("../../../loops/flows/signals.ts")).checkStageGitSignals(app);
+  }
+  if (consumerActive("commit-claim")) await (await import("../../../loops/flows/commits.ts")).checkUnclaimedCommits(app);
+  if (stages) await (await import("../../../loops/flows/plugins/objects.ts")).pollObjects(app, followAt);
+  if (consumerActive("item-follow")) await (await import("../../../loops/flows/follow/index.ts")).followContexts(app, followAt);
+  if (stages) await stages.flowReminders(app, followAt);
   labelOutcomes(app);
   labelDecisions(app, { limit: 200 });
   // Not awaited: each label asks the decision model, and the patrol does not wait for that.
