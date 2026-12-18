@@ -172,7 +172,7 @@ describe("事实种类声明", () => {
 
   it("注入预算与现有常量和设置默认值一致", () => {
     const lessons = readFileSync("src/kernel/agent/run/lessons.ts", "utf8");
-    const limits = ["STANDING_PREFS", "OWN_WHOLE", "OWN_RECENT", "OWN_PREFS", "OWN_WHOLE", "TASK_LESSONS"]
+    const limits = ["STANDING_PREFS", "OWN_WHOLE", "OWN_PREFS", "OWN_WHOLE", "TASK_LESSONS"]
       .map(name => Number(new RegExp(`const ${name} = (\\d+);`).exec(lessons)![1]));
     expect(memory[0].read.injections.find(injection => injection.id === "memory.lessons")?.budgets?.map(budget => budget.max)).toEqual(limits);
     for (const injection of memory[0].read.injections.filter(injection => injection.id === "memory.passive"))

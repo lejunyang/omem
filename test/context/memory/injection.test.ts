@@ -131,7 +131,7 @@ describe("memory injection bindings", () => {
       bytes(actual, old);
       expect(contextPredicate<"environment", LessonsInput>("memory.lessonsAvailable", "environment")!.value(payload)).toBe(!!old);
       if (scenario === "replay") expect(told.ids).not.toContain(ids[0]);
-      if (scenario === "conversation") expect(old).toContain("还有 7 条没列在这里");
+      if (scenario === "conversation") expect(old).toContain("还有 1 条没列在这里");
       if (scenario === "without-recall") expect(old).not.toContain("没列在这里");
       if (scenario === "guest") expect(actual).toBe("");
     });
