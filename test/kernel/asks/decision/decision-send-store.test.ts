@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, expect, it } from "vitest";
 import { all, dbBackend, migrations, one, openDb, run, setKv, tx, type Db } from "../../../../src/core/db.ts";
-import { DECISION_SEND_MAX_ROWS, DECISION_SEND_RETENTION_MS, pruneDecisionSends, recordDecisionSend, updateDecisionSend } from "../../../../src/kernel/base/diagnostics/decision-send-store.ts";
+import { DECISION_SEND_MAX_ROWS, DECISION_SEND_RETENTION_MS, pruneDecisionSends, writeDecisionSends } from "../../../../src/kernel/base/diagnostics/decision-send-store.ts";
 import { databaseTarget } from "../../../../src/kernel/db/database.ts";
 import { v285 } from "../../../../src/kernel/db/migrations/0285.ts";
 import { postgresDriver } from "../../../../src/kernel/db/sql-driver/open.ts";
@@ -22,24 +22,29 @@ const fixture = () => { const app = testApp(); apps.push(app); return app; };
 const count = (db: ReturnType<typeof fixture>["db"]) =>
   Number(one<{ n: number }>(db, "select count(*) n from decision_send_samples")!.n);
 const sample = (n: number) => JSON.stringify({ sample: n });
-const record = (db: Db, n: number, at: number) => recordDecisionSend(db, `sample:${n}`, sample(n), at);
+function record(db: Db, n: number, at: number) {
+  const key = `sample:${n}`;
+  if (writeDecisionSends(db, [{ key, detail: sample(n), at, insert: true }], at))
+    return one<{ id: number }>(db, "select id from decision_send_samples where sample_key=?", key)?.id;
+}
+const update = (db: Db, key: string, detail: string, at: number) => writeDecisionSends(db, [{ key, at, detail, insert: false }], at);
 
 function fill(app: ReturnType<typeof fixture>, n: number, at: number) {
   run(app.db, `with recursive seed(n) as (select 1 union all select n+1 from seed where n<?)
-    insert into decision_send_samples(sample_key,at,detail) select 'seed', ?, '{}' from seed`, n, at);
+    insert into decision_send_samples(sample_key,at,detail) select cast(n as text), ?, '{}' from seed`, n, at);
 }
 
 it("空闲清理与首次计量只移除十天前的专用样本，审计行完整保留", () => {
   const app = fixture(), { db } = app, at = 1_800_000_000_000;
   const expired = at - DECISION_SEND_RETENTION_MS - 1;
-  const old = record(db, 1, expired)!;
+  record(db, 1, expired);
   record(db, 2, expired + 1);
   audit(app, "system", "test.security", "fixture");
   const before = all(db, "select * from audit_events");
   expect(count(db)).toBe(2);
   expect(pruneDecisionSends(db, at)).toBe(true); // Same entry as the hourly service maintenance.
   expect(all(db, "select detail from decision_send_samples")).toEqual([{ detail: sample(2) }]);
-  updateDecisionSend(db, old, "sample:1", sample(3)); // An in-flight request cannot resurrect an expired sample.
+  update(db, "sample:1", sample(3), at); // An in-flight request cannot resurrect an expired sample.
   expect(count(db)).toBe(1);
 
   run(db, "insert into decision_send_samples(sample_key,at,detail) values(?,?,?)", "sample:4", expired, sample(4));
@@ -65,7 +70,7 @@ it("淘汰失败原子放弃新样本；已有事务不被诊断读写污染", (
   tx(db, () => {
     expect(record(db, 2, at)).toBeUndefined();
     expect(pruneDecisionSends(db, at)).toBe(false);
-    updateDecisionSend(db, 1, "seed", sample(2));
+    expect(update(db, "1", sample(2), at)).toBe(false);
     setKv(db, "fixture", "preserved");
   });
   expect(one(db, "select value from kv where key='fixture'")).toEqual({ value: "preserved" });
@@ -78,15 +83,15 @@ it("淘汰失败原子放弃新样本；已有事务不被诊断读写污染", (
 
 const writer = `
 const { parentPort, workerData: f } = require("node:worker_threads");
-Promise.all([import(f.db), import(f.store)]).then(([{ openDatabase }, { recordDecisionSend }]) => {
+Promise.all([import(f.db), import(f.store), import(f.core)]).then(([{ openDatabase }, { writeDecisionSends }, { all }]) => {
   const db = openDatabase(f.target.home, f.target);
   const start = new Int32Array(f.gate);
   parentPort.postMessage("ready");
   Atomics.wait(start, 0, 0);
   try {
-    const ids = [];
-    for (let n = 0; n < 8; n++) ids.push(recordDecisionSend(db, f.lane + ":" + n, JSON.stringify({ lane: f.lane, n }), f.at));
-    parentPort.postMessage(ids);
+    const samples = Array.from({ length: 8 }, (_, n) => ({ key: f.lane + ":" + n, detail: JSON.stringify({ lane: f.lane, n }), at: f.at, insert: true }));
+    if (!writeDecisionSends(db, samples)) throw Error("fixture batch storage failed");
+    parentPort.postMessage(all(db, "select id from decision_send_samples where sample_key like ? order by id", f.lane + ":%").map(x => x.id));
   } finally { db.close(); }
 });
 `;
@@ -97,7 +102,8 @@ it("两个连接抢同一库：每个请求各记一条，并发下始终只保�
   const target = databaseTarget(app);
   const db = new URL("../../../../src/kernel/db/database.ts", import.meta.url).href;
   const store = new URL("../../../../src/kernel/base/diagnostics/decision-send-store.ts", import.meta.url).href;
-  const workers = ["a", "b"].map(lane => new Worker(writer, { eval: true, workerData: { gate, target, at, lane, db, store } }));
+  const core = new URL("../../../../src/core/db.ts", import.meta.url).href;
+  const workers = ["a", "b"].map(lane => new Worker(writer, { eval: true, workerData: { gate, target, at, lane, db, store, core } }));
   try {
     expect((await Promise.all(workers.map(w => once(w, "message")))).flat()).toEqual(["ready", "ready"]);
     const pending = Promise.all(workers.map(w => once(w, "message")));
@@ -120,7 +126,7 @@ it("SQLite 复用空表的 rowid 也不会把迟来的旧响应记到新发送�
   expect(pruneDecisionSends(db, at + DECISION_SEND_RETENTION_MS + 1)).toBe(true);
   const second = record(db, 2, at + DECISION_SEND_RETENTION_MS + 1);
   if (dbBackend(db) === "sqlite") expect(second).toBe(first);
-  updateDecisionSend(db, first, "sample:1", "fixture obsolete");
+  update(db, "sample:1", "fixture obsolete", at + DECISION_SEND_RETENTION_MS + 1);
   expect(all(db, "select detail from decision_send_samples")).toEqual([{ detail: sample(2) }]);
 });
 
