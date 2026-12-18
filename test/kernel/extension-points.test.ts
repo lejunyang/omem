@@ -24,7 +24,7 @@ import { queueCodeWork } from "../../src/loops/coding/code-delegate.ts";
 import { reviewMetrics } from "../../src/loops/coding/code.ts";
 import "../../src/kernel/agent/jobs.ts";
 import { REVIEW_FIELDS, REVIEW_FIELD_HELP, matchesReview, reviewCondition, type ReviewMetrics } from "../../src/loops/coding/review/review.ts";
-import { __testHandlers, getRun, startWorker, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, createRun, getRun, startWorker, stopWorker, waitForRun } from "../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../src/kernel/agent/session/sessions.ts";
 import { callTool } from "../../src/agents/tools.ts";
 import { setupLarkBot } from "../../src/adapters/channels/lark/bot/lark-bot.ts";
@@ -39,6 +39,7 @@ import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { wikiModule } from "../../src/context/wiki/module.ts";
 import { itemsModule } from "../../src/context/items/module.ts";
 import { flowsModule } from "../../src/loops/flows/module.ts";
+import { codingModule } from "../../src/loops/coding/module.ts";
 import { pluginContext, type PluginEnv } from "../../src/kernel/modules/plugins/catalog/blocks.ts";
 import { forgetPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../src/app/http/server.ts";
@@ -62,8 +63,9 @@ const hooked: ModuleManifest = {
 // The common role text names the Wiki's run kinds (`when: !distill-scout`), the assistant's and the item role's
 // name the items module's (`when: item-deadline-check`, `when: item-settle`), and a scene word must be some
 // module's run kind. The common role also names flow-stage; these three modules supply only run kinds.
+// These fixture rounds also exercise the real coding module, which owns both their handlers and roles.
 const runKindsOf = (m: ModuleManifest): ModuleManifest => ({ id: m.id, label: m.label, adopts: { runKinds: m.adopts?.runKinds }, runKinds: m.runKinds });
-setModulesForTests([runKindsOf(wikiModule), runKindsOf(itemsModule), runKindsOf(flowsModule), hooked]);
+setModulesForTests([runKindsOf(wikiModule), runKindsOf(itemsModule), runKindsOf(flowsModule), codingModule, hooked]);
 afterAll(() => {
   setModulesForTests(null);
   syncModules({});
@@ -296,11 +298,12 @@ describe("codeTurnGuards：编码轮的守卫", () => {
   });
 
   /** One delegated round marked for the guard, coded by the fake ACP coder, the lightest review once. */
-  const round = (n: number) => waitForRun(codeApp, queueCodeWork(codeApp, {
+  const request = (n: number) => ({
     spaceId: "shop-web", title: `改撤回按钮的颜色 ${n}`,
     input: { task: `撤回按钮的颜色用 token。${script(turn, turn)}`, repos: ["shop-web"], taskMode: false, preCheck: false, design: "never", reviewTier: "light", hookedFix: true },
     userId: "owner",
-  }).id);
+  });
+  const round = (n: number) => waitForRun(codeApp, queueCodeWork(codeApp, request(n)).id);
 
   it("开着：每轮开始记、结束查，查出问题就在同一会话重做", async () => {
     h.after.mockResolvedValueOnce({ status: "越界了，回退重做", retry: "这一轮作废了，再来一次" });
@@ -322,7 +325,7 @@ describe("codeTurnGuards：编码轮的守卫", () => {
     expect(getRun(codeApp, failed.id).output.coderSummary).toBeUndefined();
   }, 180_000);
 
-  it("关着：不记不查，按普通编码轮做完", async () => {
+  it("只关扩展点所属模块：不记不查，普通编码轮仍能做完", async () => {
     off();
     const done = await round(3);
     expect(done.status, String(done.error ?? "")).toBe("done");
@@ -330,4 +333,16 @@ describe("codeTurnGuards：编码轮的守卫", () => {
     expect(h.after).not.toHaveBeenCalled();
     expect(String(done.output.coderSummary)).not.toContain("回退后重做");
   }, 180_000);
+
+  it("只关编码模块：拒绝新交办，并取消绕过入口留下的旧队列", async () => {
+    syncModules({ modules: { disabled: ["coding"] } });
+    expect(__testHandlers.has("code")).toBe(false);
+    expect(() => queueCodeWork(codeApp, request(4))).toThrow("模块 coding 已关闭");
+    // Bypass the enqueue guard to model a row already persisted before the module was closed.
+    const old = createRun(codeApp, { kind: "code", ...request(4) });
+    const stopped = await waitForRun(codeApp, old.id);
+    expect(stopped).toMatchObject({ status: "cancelled", error: "模块 coding 已关闭" });
+    expect(h.start).not.toHaveBeenCalled();
+    expect(h.after).not.toHaveBeenCalled();
+  }, 10_000);
 });
