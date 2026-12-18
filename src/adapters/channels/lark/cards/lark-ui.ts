@@ -2,7 +2,8 @@ import type { App } from "../../../../core/app.ts";
 import { truncate } from "../../../../core/util.ts";
 import { readFileSync } from "node:fs";
 import { changeText, LOCAL_HOST, metricTone, viewText, type Tone, type ViewComponent } from "../../../../kernel/asks/ui-blocks.ts";
-import { resolveCitationsSync } from "../../../../kernel/channels/common.ts";
+import type { CiteOptions } from "../../../../kernel/channels/citations.ts";
+import { linkedText, linkTable, plainLabel, resolveView } from "./card-links.ts";
 import { botOfChannel } from "../bot-context.ts";
 import { cardText, larkClientFor, type CardBlock, type Target } from "../messages/lark-send.ts";
 import { one } from "../../../../core/db.ts";
@@ -53,7 +54,7 @@ const md = (content: string, more: Record<string, unknown> = {}) => ({ tag: "mar
 
 /** A short section title above a block (a table's, a chart's, a group of metrics'). */
 function caption(title: string, unit?: string): CardBlock {
-  return { element: md(`**${cardText(title)}**${unit ? ` ${grey(`（${cardText(unit)}）`)}` : ""}`, { margin: "8px 0px 0px 0px" }) };
+  return { element: md(`**${linkedText(title)}**${unit ? ` ${grey(`（${linkedText(unit)}）`)}` : ""}`, { margin: "8px 0px 0px 0px" }) };
 }
 
 function table(c: Extract<ViewComponent, { type: "table" }>): Record<string, unknown> {
@@ -171,8 +172,8 @@ function metrics(c: Extract<ViewComponent, { type: "metric" }>): CardBlock[] {
         columns: row.map((m) => {
           const value = `${m.value}`;
           const tone = metricTone(m);
-          const change = m.change ? `<font color='${tone === "good" ? "green" : tone === "bad" ? "red" : "grey"}'>${cardText(changeText(m))}</font>` : "";
-          const foot = [change, m.note ? grey(cardText(m.note)) : ""].filter(Boolean).join(" ");
+          const change = m.change ? `<font color='${tone === "good" ? "green" : tone === "bad" ? "red" : "grey"}'>${linkedText(changeText(m))}</font>` : "";
+          const foot = [change, m.note ? grey(linkedText(m.note)) : ""].filter(Boolean).join(" ");
           return {
             tag: "column",
             width: "weighted",
@@ -182,8 +183,8 @@ function metrics(c: Extract<ViewComponent, { type: "metric" }>): CardBlock[] {
             vertical_spacing: "2px",
             vertical_align: "top",
             elements: [
-              md(grey(cardText(m.label)), { text_size: "notation" }),
-              md(`**${cardText(value)}**${m.unit ? ` ${grey(cardText(m.unit.trim()))}` : ""}`, { text_size: valueSize(value + (m.unit ?? "")) }),
+              md(grey(linkedText(m.label)), { text_size: "notation" }),
+              md(`**${linkedText(value)}**${m.unit ? ` ${grey(linkedText(m.unit.trim()))}` : ""}`, { text_size: valueSize(value + (m.unit ?? "")) }),
               ...(foot ? [md(foot, { text_size: "notation" })] : []),
             ],
           };
@@ -191,13 +192,13 @@ function metrics(c: Extract<ViewComponent, { type: "metric" }>): CardBlock[] {
       },
     });
   }
-  if (c.note) out.push({ note: cardText(c.note) });
+  if (c.note) out.push({ note: linkedText(c.note) });
   return out;
 }
 
-function callout(app: App, c: Extract<ViewComponent, { type: "callout" }>): CardBlock {
+function callout(c: Extract<ViewComponent, { type: "callout" }>): CardBlock {
   const t = TONE[c.tone];
-  const text = resolveCitationsSync(app, truncate(c.text, 2000));
+  const text = c.text;
   return {
     element: {
       tag: "interactive_container",
@@ -211,7 +212,7 @@ function callout(app: App, c: Extract<ViewComponent, { type: "callout" }>): Card
       vertical_spacing: "4px",
       margin: "4px 0px 0px 0px",
       elements: c.title
-        ? [md(`**${cardText(c.title)}**`, { icon: { tag: "standard_icon", token: t.icon, color: t.color } }), md(text)]
+        ? [md(`**${linkedText(c.title)}**`, { icon: { tag: "standard_icon", token: t.icon, color: t.color } }), md(text)]
         : [md(text, { icon: { tag: "standard_icon", token: t.icon, color: t.color } })],
     },
   };
@@ -238,10 +239,10 @@ function compare(c: Extract<ViewComponent, { type: "compare" }>): CardBlock[] {
           vertical_spacing: "4px",
           vertical_align: "top",
           elements: [
-            md(`**${cardText(it.title)}**`),
-            ...(it.summary ? [md(cardText(it.summary), { text_size: "notation" })] : []),
-            ...(it.pros.length ? [md(it.pros.map((p) => `<font color='green'>＋</font> ${cardText(p)}`).join("\n"), { text_size: "notation" })] : []),
-            ...(it.cons.length ? [md(it.cons.map((p) => `<font color='red'>－</font> ${cardText(p)}`).join("\n"), { text_size: "notation" })] : []),
+            md(`**${linkedText(it.title)}**`),
+            ...(it.summary ? [md(linkedText(it.summary), { text_size: "notation" })] : []),
+            ...(it.pros.length ? [md(it.pros.map((p) => `<font color='green'>＋</font> ${linkedText(p)}`).join("\n"), { text_size: "notation" })] : []),
+            ...(it.cons.length ? [md(it.cons.map((p) => `<font color='red'>－</font> ${linkedText(p)}`).join("\n"), { text_size: "notation" })] : []),
           ],
         })),
       },
@@ -252,22 +253,22 @@ function compare(c: Extract<ViewComponent, { type: "compare" }>): CardBlock[] {
 
 /** Feishu's `text_tag` colours inside card Markdown, by tone. */
 const TAG: Record<Tone, string> = { info: "blue", success: "green", warning: "orange", danger: "red", neutral: "neutral" };
-const tagMd = (text: string, tone: Tone = "neutral") => `<text_tag color='${TAG[tone]}'>${cardText(text.slice(0, 12))}</text_tag>`;
+const tagMd = (text: string, tone: Tone = "neutral") => `<text_tag color='${TAG[tone]}'>${linkedText(text.slice(0, 12))}</text_tag>`;
 
 /**
  * Entries one under another: the tag, then the title in bold (a link when it opens somewhere), the
  * line under it in grey. Short entries share one Markdown element; entries with a line each take one,
  * on hairlines, so they read as separate items on a phone.
  */
-function list(app: App, c: Extract<ViewComponent, { type: "list" }>): CardBlock[] {
+function list(c: Extract<ViewComponent, { type: "list" }>): CardBlock[] {
   const line = (i: (typeof c.items)[number]) => {
-    const title = `**${i.url ? `[${cardText(i.title)}](${i.url})` : cardText(i.title)}**`;
+    const title = `**${i.url ? `[${cardText(plainLabel(i.title))}](${i.url})` : linkedText(i.title)}**`;
     return `${i.tag ? `${tagMd(i.tag, i.tone)} ` : ""}${title}`;
   };
   const out: CardBlock[] = c.title ? [caption(c.title)] : [];
   if (!c.items.some((i) => i.text)) return [...out, { element: md(c.items.map(line).join("\n")) }];
   c.items.forEach((i, n) => {
-    const text = i.text ? `\n${grey(resolveCitationsSync(app, truncate(i.text, 1000)))}` : "";
+    const text = i.text ? `\n${grey(i.text)}` : "";
     out.push({ element: md(`${line(i)}${text}`, n ? { margin: "4px 0px 0px 0px" } : {}) });
   });
   return out;
@@ -340,7 +341,7 @@ async function uploadImage(url: string, bot?: string | null, app?: App): Promise
  */
 function image(c: Extract<ViewComponent, { type: "image" }>, keys?: Map<string, CardImage>): CardBlock[] {
   const got = c.url ? keys?.get(c.url) : undefined;
-  if (got && "key" in got) return [{ image: got.key, alt: c.alt ?? c.caption }, ...(c.caption ? [{ note: cardText(c.caption) }] : [])];
+  if (got && "key" in got) return [{ image: got.key, alt: c.alt ?? (c.caption && plainLabel(c.caption)) }, ...(c.caption ? [{ note: linkedText(c.caption) }] : [])];
   const error = got && "error" in got ? got.error : null;
   const what = c.caption ?? c.alt;
   // A web address others can open stays a link, unless it could not even be downloaded.
@@ -348,8 +349,25 @@ function image(c: Extract<ViewComponent, { type: "image" }>, keys?: Map<string, 
   try {
     open = !!c.url && /^https?:$/.test(new URL(c.url).protocol) && !LOCAL_HOST.test(new URL(c.url).hostname) && !error?.startsWith("下载");
   } catch { /* not an address */ }
-  const label = open ? `[${cardText(what ?? "看图片")}](${c.url})` : what ? cardText(what) : "";
+  const label = open ? `[${cardText(plainLabel(what ?? "看图片"))}](${c.url})` : what ? linkedText(what) : "";
   return [{ markdown: `${grey(`图片没传上来${error ? `（${cardText(error)}）` : ""}`)}${label ? `\n${label}` : ""}` }];
+}
+
+/** Decide what the card can show before resolving references. Hidden cells must not join a share. */
+function visibleComponents(view: ViewComponent[], linked?: boolean) {
+  let tables = 0, charts = 0;
+  const shown: ViewComponent[] = [];
+  for (const c of view) {
+    if (c.type === "page" && linked) continue;
+    if (c.type === "markdown" || c.type === "page" || (c.type === "table" && ++tables > MAX_PER_CARD) || (c.type === "chart" && ++charts > MAX_PER_CARD)) {
+      shown.push({ type: "markdown", text: truncate(viewText([c]), 3000) });
+    } else if (c.type === "table") {
+      shown.push({ ...c, rows: c.rows.map(row => row.slice(0, c.columns.length)) });
+    } else if (c.type === "list") {
+      shown.push({ ...c, items: c.items.map(i => i.url ? { ...i, title: plainLabel(i.title) } : i) });
+    } else shown.push(c);
+  }
+  return shown;
 }
 
 /**
@@ -357,33 +375,28 @@ function image(c: Extract<ViewComponent, { type: "image" }>, keys?: Map<string, 
  * (`linked`, the caller adds the button) the page is left out, otherwise it is named in a line.
  * `images`: the `img_key` of each image's address (`cardImages`).
  */
-export function viewCardBlocks(app: App, view: ViewComponent[], opts: { linked?: boolean; images?: Map<string, CardImage> } = {}): CardBlock[] {
+export function viewCardBlocks(app: App, view: ViewComponent[], opts: { linked?: boolean; images?: Map<string, CardImage>; cite?: CiteOptions } = {}): CardBlock[] {
   const out: CardBlock[] = [];
-  let tables = 0, charts = 0;
-  for (const c of view) {
-    if (c.type === "table" && tables < MAX_PER_CARD) {
-      tables++;
+  for (const c of resolveView(app, visibleComponents(view, opts.linked), opts.cite ?? {})) {
+    if (c.type === "table") {
       if (c.title) out.push(caption(c.title));
-      out.push({ element: table(c) });
-      if (c.note) out.push({ note: cardText(c.note) });
-    } else if (c.type === "page" && opts.linked) {
-      continue;
-    } else if (c.type === "chart" && charts < MAX_PER_CARD) {
-      charts++;
+      out.push({ element: linkTable(table(c)) });
+      if (c.note) out.push({ note: linkedText(c.note) });
+    } else if (c.type === "chart") {
       out.push(caption(c.title, c.unit));
       out.push({ element: chart(c) });
-      if (c.note) out.push({ note: cardText(c.note) });
+      if (c.note) out.push({ note: linkedText(c.note) });
     } else if (c.type === "metric") out.push(...metrics(c));
-    else if (c.type === "callout") out.push(callout(app, c));
+    else if (c.type === "callout") out.push(callout(c));
     else if (c.type === "compare") out.push(...compare(c));
-    else if (c.type === "heading") out.push({ element: md(`**${cardText(c.text)}**`, { text_size: "heading", margin: "8px 0px 0px 0px" }) });
+    else if (c.type === "heading") out.push({ element: md(`**${linkedText(c.text)}**`, { text_size: "heading", margin: "8px 0px 0px 0px" }) });
     else if (c.type === "timeline")
-      out.push({ markdown: c.items.map((i) => `${grey(cardText(i.time))}　**${cardText(i.title)}**${i.text ? `\n${cardText(i.text)}` : ""}`).join("\n") });
-    else if (c.type === "list") out.push(...list(app, c));
-    else if (c.type === "fields") out.push({ fields: c.items.map((f) => ({ label: cardText(f.label), value: cardText(f.value) })) });
-    else if (c.type === "fold") out.push({ fold: { title: cardText(c.title), markdown: resolveCitationsSync(app, truncate(c.text, 6000)), open: c.open } });
+      out.push({ markdown: c.items.map((i) => `${grey(linkedText(i.time))}　**${linkedText(i.title)}**${i.text ? `\n${linkedText(i.text)}` : ""}`).join("\n") });
+    else if (c.type === "list") out.push(...list(c));
+    else if (c.type === "fields") out.push({ fields: c.items.map((f) => ({ label: linkedText(f.label), value: linkedText(f.value) })) });
+    else if (c.type === "fold") out.push({ fold: { title: linkedText(c.title), markdown: c.text, open: c.open } });
     else if (c.type === "image") out.push(...image(c, opts.images));
-    else out.push({ markdown: resolveCitationsSync(app, truncate(viewText([c]), 3000)) });
+    else if (c.type === "markdown") out.push({ markdown: c.text });
   }
   return out;
 }
@@ -415,7 +428,7 @@ export function viewColor(view: ViewComponent[]): string {
 export function viewSummary(title: string, view: ViewComponent[]): string | undefined {
   const first = view.find((c) => c.type === "callout" || c.type === "metric");
   const lead = first?.type === "callout" ? (first.title ?? first.text) : first?.type === "metric" ? `${first.items[0].label} ${first.items[0].value}${first.items[0].unit?.trim() ?? ""}` : "";
-  const s = [title, lead.replace(/\s+/g, " ").trim()].filter(Boolean).join("：");
+  const s = [title, plainLabel(lead).replace(/\s+/g, " ").trim()].filter(Boolean).join("：");
   return s ? truncate(s, 60) : undefined;
 }
 

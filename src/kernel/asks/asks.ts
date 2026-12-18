@@ -337,7 +337,7 @@ export async function showSuggestions(app: App, runId: string) {
  * get them as text with a link to the drawn one, once the reply has gone out.
  */
 /** Channels that draw a view themselves (the Feishu bot posts a card); text otherwise. */
-export type ShownView = { id: string; conversationId: string; title: string; components: ViewComponent[] };
+export type ShownView = { id: string; runId: string; conversationId: string; title: string; components: ViewComponent[] };
 type ViewSink = (app: App, view: ShownView) => Promise<boolean>;
 const viewSinks: ViewSink[] = [];
 export function addViewSink(s: ViewSink) {
@@ -350,7 +350,7 @@ async function deliverViews(app: App, runId: string) {
     if (!run(app.db, "update ui_views set delivered_at = ? where id = ? and delivered_at is null", now(), v.id).changes) continue;
     const channel = v.conversation_id ? one<{ channel: string }>(app.db, "select channel from conversations where id = ?", v.conversation_id)?.channel : null;
     if (!channel || channel === "web" || channel === "cli" || channel.startsWith("plugin:")) continue;
-    const shown: ShownView = { id: v.id, conversationId: v.conversation_id!, title: v.title, components: JSON.parse(v.components) };
+    const shown: ShownView = { id: v.id, runId, conversationId: v.conversation_id!, title: v.title, components: JSON.parse(v.components) };
     let drawn = false;
     for (const s of viewSinks) {
       drawn = await s(app, shown).catch((e: Error) => (console.warn(`[omem] 展示块 ${v.id} 发卡片失败，改发文字：${e.message}`), false));
@@ -359,7 +359,7 @@ async function deliverViews(app: App, runId: string) {
     if (drawn) continue;
     const { deliverToThread } = await import("../agent/session/inbox.ts");
     const text = `${shown.title ? `**${shown.title}**\n\n` : ""}${viewText(shown.components)}\n\n[在网页上查看](${uiLink(app, shown.id)})`;
-    await deliverToThread(app, v.conversation_id!, text, { view: v.id }).catch((e: Error) => console.warn(`[omem] 展示块 ${v.id} 发送失败：${e.message}`));
+    await deliverToThread(app, v.conversation_id!, text, { view: v.id, viewRunId: runId }).catch((e: Error) => console.warn(`[omem] 展示块 ${v.id} 发送失败：${e.message}`));
   }
 }
 

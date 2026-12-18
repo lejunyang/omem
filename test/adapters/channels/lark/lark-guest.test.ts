@@ -6,6 +6,7 @@ import * as acp from "../../../../src/kernel/agent/acp/acp.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { all, one } from "../../../../src/core/db.ts";
 import { cancelRun, createRun, getRun, updateQueuedRun, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { setTurnCard, turnCard } from "../../../../src/adapters/channels/lark/cards/lark-progress.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { receive } from "../../../../src/kernel/agent/session/inbox.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
@@ -234,7 +235,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     }
   }, 60000);
 
-  it("/ai拉群: a group of the owner, the other person and the bot, where the bot carries on", async () => {
+  it.each([false, true])("/ai拉群: the bot answers once in the new group (progress card: %s)", async (progress) => {
     const now = Date.now();
     const cli: string[][] = [];
     setLarkCliForTests(async (args) => {
@@ -246,20 +247,33 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
       throw new Error(`unexpected ${args.join(" ")}`);
     });
     const posted: any[] = [];
-    setLarkClient({ im: { message: { create: async (a: any) => (posted.push(a), { code: 0, data: { message_id: `om_b${posted.length}` } }) } } });
+    const patches: any[] = [];
+    setLarkClient({ im: { message: {
+      create: async (a: any) => (posted.push(a), { code: 0, data: { message_id: `om_b${posted.length}` } }),
+      patch: async (a: any) => (patches.push(a), { code: 0 }),
+    } } });
+    let ask = "";
+    const interim = (e: { type: string; status: string; runId: string }) => {
+      if (e.type !== "run" || e.status !== "running" || getRun(app, e.runId).kind !== "ask") return;
+      ask = e.runId;
+      if (progress) setTurnCard(app, ask, "om_interim");
+    };
+    app.events.on("event", interim);
     app.config.lark.enabled = true;
     const r = createRun(app, { userId: "owner", kind: "lark-command", title: "拉群", input: { kind: "group", chatId: "oc_p2p", chatName: "小王", messageId: "om_c2", text: "排查登录 401", at: now } });
-    const done = await waitForRun(app, r.id);
-    setLarkClient(null);
+    const done = await waitForRun(app, r.id).finally(() => { app.events.off("event", interim); setLarkClient(null); });
     expect(done.error).toBeNull();
     const create = cli.find((a) => a.includes("+chat-create"))!;
     expect(create[create.indexOf("--users") + 1]).toBe("ou_wang");
     expect(create[create.indexOf("--bots") + 1]).toBe("cli_bot");
     expect(create[create.indexOf("--name") + 1]).toBe("排查登录 401");
     // The bot speaks in the new group: an opening line, then the assistant's answer.
-    expect(posted.map((p) => p.data.receive_id)).toEqual(["oc_new", "oc_new"]);
+    expect(posted.map((p) => p.data.receive_id)).toEqual(progress ? ["oc_new"] : ["oc_new", "oc_new"]);
+    expect(patches.map(p => p.path.message_id)).toEqual(progress ? ["om_interim"] : []);
+    expect(turnCard(app, ask)).toBeNull();
+    expect(one(app.db, "select purpose, run_id from lark_sent where message_id=?", progress ? "om_interim" : "om_b2")).toMatchObject({ purpose: "answer", run_id: ask });
     // The private chat went in as context (the fake agent reports seeing it).
-    expect(posted[1].data.content).toContain(String.raw`\"context\":true`);
+    expect((progress ? patches[0] : posted[1]).data.content).toContain(String.raw`\"context\":true`);
     expect(cli.some((a) => a.includes("+messages-send"))).toBe(false);
   }, 60000);
 });

@@ -1,3 +1,5 @@
+import { resolveCitationsSync } from "../../../../kernel/channels/citations.ts";
+import { plainLabel } from "./card-links.ts";
 import { createHash } from "node:crypto";
 import { botOfChannel, withBot } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
@@ -97,10 +99,10 @@ const interrupted = (error: string | null | undefined) => !!error && /服务重�
 function cardOf(app: App, work: AgentWork) {
   const v = workProgressView(app, work);
   return buildCard({
-    title: truncate(`进度 · ${work.title}`, 60),
+    title: truncate(`进度 · ${plainLabel(work.title)}`, 60),
     color: v.live ? "wathet" : "green",
     blocks: [
-      { markdown: v.lines.join("\n") },
+      { markdown: resolveCitationsSync(app, v.lines.join("\n"), { runId: work.askRunId, directOnly: true, keepLabel: true }) },
       { note: `${v.link && webBase(app) ? `[在网页看各次的报告和过程](${v.link}) · ` : ""}这里只在做完、要你决定或卡住时发消息` },
     ],
   });

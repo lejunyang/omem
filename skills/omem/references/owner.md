@@ -22,7 +22,7 @@
   - `callout`（`tone`：info 结论 / success 达成 / warning 需要关注 / danger 故障或严重风险 / neutral；`title` 一句话结论；`text` Markdown 写依据、影响或下一步）。飞书卡片头的颜色跟着第一个 callout。
   - `metric`（`title?`、`items`、`note?`）：每项 `label`、`value`、`unit?`、`change?`（如 +12%、-0.4 天）、`trend?`（up / down / flat，不给按 change 开头的 + / - 判断）、`good?`（哪个方向是好事：默认 up；成本、故障、耗时、退款率写 down；不分好坏写 none）、`note?`（对比基准，如 较上周）、`spark?`（最近的走势，按时间先后，网页上画小折线）。变化按好坏显示绿或红，并带箭头。
   - `chart`（`title`、`kind`、`labels`、`series`（最多 4 组，每组值和 labels 一样多）、`unit?`、`stack?`、`goal?`、`highlight?`、`note?`）。`kind` 按数据关系选：随时间的变化 `line`，看累计的量 `area`，几项比大小 `bar`，排行或名字长 `hbar`（按名次给），构成 `pie`（只用第一组，最多 8 块，6 块以内最好读，小的并成“其他”）。几组要看合计和构成时 `stack: true`；有目标值写 `goal`。要让人先看某一项（异常的那天、要讨论的那一类）时写 `highlight`，值和 labels 里的一项一字不差；不写时折线自动标出最高点和最后一点。图上会写出关键的数，正文不用再逐个复述。量级不同的两个指标分成两张图，不要一张图里两个纵轴。
-  - `table`（columns、rows，最多 200 行，数字列按数字排序、右对齐）、`compare`（方案对比：id、title、summary、pros、cons）、`timeline`、`heading`、`markdown`。
+  - `table`（columns、rows，最多 200 行，数字列按数字排序、右对齐，飞书单元格里的依据可写成 `[说明](https://…)` 或 `[依据](src:材料id#L1-L3)`）、`compare`（方案对比：id、title、summary、pros、cons）、`timeline`、`heading`、`markdown`。
   - `list`（`title?`、`items`：每条 `title`、`text?`（标题下一两句）、`tag?`（标题前的短标签，如 新增、要你定、通过、P1，12 字以内）、`tone?`（标签颜色，同 callout 的五种，默认 neutral）、`url?`（点标题打开））：决定、发现、文件和产物、方向、待办这类一条一行的东西。
   - `fields`（`items`：`label`、`value`，最多 12 对）：状态、负责人、分支、轮次这类成对的值，排成几列。
   - `fold`（`title`、`text`、`open?`）：收起的细节，依据、完整记录、长日志放这里，先看结论的人不用读。`text` 是 Markdown，里面的表格在飞书卡片上每页 5 行，手机上每列约 125px 宽，第三列起要横着滑才看得到：放进 fold 的明细一项一行写（`**名字**　状态 · 谁在做：说明`），或只留两三列短字段；列多的明细放成 fold 外的 `table`。

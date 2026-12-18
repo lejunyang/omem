@@ -1,3 +1,5 @@
+import { resolveCitationsSync } from "../../../../kernel/channels/citations.ts";
+import { plainLabel } from "./card-links.ts";
 import { botOfChannel, withBot } from "../bot-context.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
@@ -116,7 +118,7 @@ function landedKey(app: App, rootId: string) {
 
 /** The card's title: what the work is, not only that it is one. */
 function titleOf(root: ReturnType<typeof getRun>, branchReview: boolean) {
-  const name = root.title.replace(/^(交办第 \d+ 轮[：:]|编码交办[：:])\s*/, "").trim();
+  const name = plainLabel(root.title).replace(/^(交办第 \d+ 轮[：:]|编码交办[：:])\s*/, "").trim();
   return truncate(`${branchReview ? "分支评审" : "编码"}${name ? ` · ${name}` : ""}`, 48);
 }
 /** The footer: where the process and the change are on the web, and the delegation's id (also how a lost card is found again). */
@@ -159,6 +161,8 @@ function taskStatus(app: App, rootId: string, latest: ReturnType<typeof getRun>,
 
 export function snapshot(app: App, chain: CodeChain) {
   const latest = getRun(app, chain.lastCodeRunId!);
+  // A progress card is rebuilt on every change. Never create a new share just to refresh it.
+  const linked = (text: string, runId = latest.id) => resolveCitationsSync(app, text, { runId, directOnly: true, keepLabel: true });
   const root = getRun(app, chain.rounds[0]);
   const branchReview = !!root.input.branches;
   const othersReview = branchReview && !!(root.input.othersWork ?? root.output.othersWork);
@@ -172,8 +176,8 @@ export function snapshot(app: App, chain: CodeChain) {
     // The card shows states and titles only, never commits: the stored tasks, read once, without
     // the Git lookups `listTasks` makes to filter commits (that ran a dozen `spawnSync` per card).
     const tasks = recordedTasks(app, rootId);
-    const lines = taskLines(tasks);
-    const review = reviewLines(app, latest.id);
+    const lines = linked(taskLines(tasks));
+    const review = linked(reviewLines(app, latest.id));
     const status = !live && landed ? landed : taskStatus(app, rootId, latest, tasks);
     const repos = latest.output.repos as RepoCheck[] | undefined;
     const checks = live ? "" : checkLines(app, repos);
@@ -206,7 +210,7 @@ export function snapshot(app: App, chain: CodeChain) {
     : latest.status === "queued" ? quotaWaitText(app, latest) || (branchReview ? "排队中" : "已安排下一轮（复用原工作区和编码会话）") : branchReview ? "评审中" : "进行中";
   // The card is the state (round, status, review, result); the process goes in the thinking bubbles.
   const blocks: CardBlock[] = [{ markdown: `**${status}**${round}` }];
-  const review = reviewLines(app, latest.id);
+  const review = linked(reviewLines(app, latest.id));
   if (review) blocks.push({ markdown: review });
   // Runs from before multi-repository delegation only have `check`.
   const repos = (latest.output.repos as RepoCheck[] | undefined) ?? (latest.output.check ? [{ space: "", check: latest.output.check as RepoCheck["check"] }] : undefined);
@@ -215,10 +219,10 @@ export function snapshot(app: App, chain: CodeChain) {
   for (const id of chain.rounds.slice(-3)) {
     const r = getRun(app, id);
     const verdict = String(r.output.verdict ?? "");
-    if (r.output.review) blocks.push({ fold: { title: `${branchReview ? "评审意见" : `第 ${r.input.round ?? 1} 轮评审意见`}${verdict ? ` · ${VERDICT_WORD[verdict] ?? verdict}` : ""}`, markdown: String(r.output.review).slice(0, 2000) } });
+    if (r.output.review) blocks.push({ fold: { title: `${branchReview ? "评审意见" : `第 ${r.input.round ?? 1} 轮评审意见`}${verdict ? ` · ${VERDICT_WORD[verdict] ?? verdict}` : ""}`, markdown: truncate(linked(String(r.output.review), r.id), 2000) } });
   }
   if (chain.rounds.length > 3) blocks.push({ note: `更早 ${chain.rounds.length - 3} 轮评审保存在运行记录中。` });
-  if (terminal && !branchReview && latest.output.coderSummary) blocks.push({ fold: { title: "编码说明", markdown: String(latest.output.coderSummary).slice(0, 2000) } });
+  if (terminal && !branchReview && latest.output.coderSummary) blocks.push({ fold: { title: "编码说明", markdown: truncate(linked(String(latest.output.coderSummary)), 2000) } });
   blocks.push(footerOf(app, chain, latest.id));
   return buildCard({ title, color: terminal ? approved || landed ? "green" : "orange" : "wathet", blocks });
 }

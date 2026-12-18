@@ -1,3 +1,6 @@
+import { currentBot } from "../bot-context.ts";
+import { markLarkSent } from "../cards/lark-feedback.ts";
+import { attachShareMessage } from "../../../../kernel/identity/shares.ts";
 import { pairingLine, type PairDisplay } from "../../../../loops/chat/pair/pair-labels.ts";
 import { backendLabel, modelLabel } from "../../../../kernel/agent/ai/model-names.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
@@ -5,8 +8,8 @@ import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, setKv } from "../../../../core/db.ts";
 import { resolveCitations } from "../../../../kernel/channels/common.ts";
-import { sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
-import { type Target, updateLarkCard } from "../messages/lark-send.ts";
+import { answerOnCard, sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
+import { type Target, sendLark, updateLarkCard } from "../messages/lark-send.ts";
 import { larkPrivateChat, type GoneReplyPlace } from "../messages/lark-send.ts";
 
 /** Events apps often subscribe to that omem reads another way; seen on a real bot during meetings and group changes. */
@@ -53,6 +56,33 @@ export async function endTurnCard(app: App, runId: string, chatId: string) {
   if (!said.length) return;
   const lines = await Promise.all(said.map(async (m) => ({ at: m.created_at, markdown: await resolveCitations(app, m.text, { runId, chatId }) })));
   await updateLarkCard(card, sayCard(lines, app.config.timezone, true)).catch(() => {});
+}
+
+/** A replacement run finishes the same message, even when the turn started outside the bot inbox. */
+export function transferTurnCard(app: App, previous: string | null, next: string) {
+  if (!previous || previous === next) return;
+  const card = turnCard(app, previous);
+  if (card) { setTurnCard(app, previous, null); setTurnCard(app, next, card); }
+}
+
+/** Finish a bot reply, including turns started by a private-chat command or another bot. */
+export async function postBotAnswer(app: App, runId: string | null, to: { chatId: string; replyTo?: string; inThread?: boolean }, markdown: string, note?: string) {
+  if (runId && getRun(app, runId).status !== "done") await endTurnCard(app, runId, to.chatId);
+  const card = runId && turnCard(app, runId);
+  if (card && runId) {
+    const holder = await answerOnCard(card, { messageId: to.replyTo ?? card, inThread: !!to.inThread }, runId, markdown, note);
+    setTurnCard(app, runId, null);
+    return holder;
+  }
+  return (await sendLark({ ...to, runId, ...(runId ? { uuid: `reply-${runId}` } : {}) }, { markdown, note })).messageId;
+}
+
+/** Feedback, quotes and share links must point to the message that actually holds the answer. */
+export function rememberBotAnswer(app: App, runId: string | null, chatId: string, messageId: string) {
+  markLarkSent(app, messageId, { purpose: "answer", runId, chatId, bot: currentBot() });
+  if (!runId) return;
+  run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?) where run_id = ? and role = 'assistant'", messageId, runId);
+  attachShareMessage(app, runId, messageId);
 }
 
 export function answerNote(app: App, runId: string | null) {
@@ -196,7 +226,26 @@ export function attachmentNote(msg: { messageId: string; type: string | undefine
  * 1 h…). The first delivery wins, also across restarts; repeats would otherwise become new turns.
  */
 /** How long after asking the bot in a group an image or file from the same person still belongs to that request. */
-export const FOLLOW_ASK_MS = 2 * 60_000;
+const FOLLOW_ASK_MS = 2 * 60_000;
+export type AttachmentRequest = { at: number; id: string; root?: string; conversation?: string };
+
+/** Called in delivery order, before asynchronous lookups. A person's next non-attachment ends their batch. */
+export function attachmentRequests() {
+  const recent = new Map<string, AttachmentRequest>();
+  return (msg: { chat_id: string; thread_id?: string; message_id: string; parent_id?: string; root_id?: string }, sender: string, mentionsBot: boolean, attachment: boolean) => {
+    const key = `${msg.chat_id}|${msg.thread_id || ""}|${sender}`;
+    if (mentionsBot) {
+      const request = { at: Date.now(), id: msg.message_id };
+      recent.set(key, request);
+      return request;
+    }
+    const prev = recent.get(key);
+    if (!prev) return;
+    const same = !msg.parent_id || msg.parent_id === prev.id || (msg.thread_id && msg.parent_id === msg.root_id);
+    if (attachment && same && prev.at > Date.now() - FOLLOW_ASK_MS) return prev;
+    recent.delete(key);
+  };
+}
 
 /** A message event arriving this long after it was sent is logged (normally it takes a second or two). */
 export const LATE_DELIVERY_MS = 60_000;

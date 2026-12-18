@@ -1,3 +1,6 @@
+import { plainLabel, viewReferences } from "./card-links.ts";
+import { prefetchLarkPositions } from "../../../../kernel/channels/citations.ts";
+import { attachShareMessage } from "../../../../kernel/identity/shares.ts";
 import { askUrgency } from "../../../../kernel/asks/ask-urgency.ts";
 import { briefParts } from "../../../../loops/supervise/brief.ts";
 import { addAskSink, addViewSink, answerAsk, getAsk, isImmediateAsk, LARK_SUGGESTION_FALLBACK_MS, markAskSent, type Ask } from "../../../../kernel/asks/asks.ts";
@@ -155,7 +158,7 @@ export function askCard(app: App, ask: Ask, opts: AskRenderOptions & { groupAcce
     // An interactive page is used on the web: the card only links to the question's page.
     const { target: link } = larkUiLink(app, ask.id);
     const web = /^https?:/.test(link);
-    blocks.push(...viewCardBlocks(app, ask.ui.view, { linked: web, images: opts.images }));
+    blocks.push(...viewCardBlocks(app, ask.ui.view, { linked: web, images: opts.images, cite: { runId: ask.runId, directOnly: true } }));
     if (web && ask.ui.view.some((c) => c.type === "page")) blocks.push({ buttons: [{ text: "打开交互页", url: link, style: "primary" }] });
   }
   // Pages to open are a line of links, kept apart from the buttons that answer.
@@ -308,12 +311,13 @@ function larkUserIdOf(app: App, userId: string) {
  * A view shown under a reply (`show`), as a card of its own after the reply. The web page is linked only
  * when it shows more than the card (an interactive page, what a card cuts or could not upload).
  */
-export function viewCard(app: App, view: { id: string; title: string; components: Parameters<typeof viewCardBlocks>[1] }, images?: Map<string, CardImage>) {
+export function viewCard(app: App, view: { id: string; runId?: string; chatId?: string; title: string; components: Parameters<typeof viewCardBlocks>[1] }, images?: Map<string, CardImage>) {
   const { target: link } = larkUiLink(app, view.id);
   const web = /^https?:/.test(link) && !viewFullyDrawn(view.components, images);
   const page = view.components.some((c) => c.type === "page");
-  const summary = viewSummary(view.title, view.components);
-  return buildCard({ ...(view.title ? { title: view.title } : {}), color: viewColor(view.components), ...(summary ? { summary } : {}), blocks: [...viewCardBlocks(app, view.components, { linked: web, images }), ...(web ? [{ buttons: [page ? { text: "打开交互页", url: link, style: "primary" as const } : { text: "在网页上查看", url: link }] }] : [])] });
+  const title = plainLabel(view.title);
+  const summary = viewSummary(title, view.components);
+  return buildCard({ ...(title ? { title } : {}), color: viewColor(view.components), ...(summary ? { summary } : {}), blocks: [...viewCardBlocks(app, view.components, { linked: web, images, cite: { runId: view.runId, chatId: view.chatId } }), ...(web ? [{ buttons: [page ? { text: "打开交互页", url: link, style: "primary" as const } : { text: "在网页上查看", url: link }] }] : [])] });
 }
 
 /** Who may answer, in the posting bot's ids (the owner's open_id there; others by their main-bot id or user_id). */
@@ -462,7 +466,10 @@ export function larkAskParts(app: App, ownerOpenId: () => string | undefined) {
   const view: Parameters<typeof addViewSink>[0] = async (app, view) => {
     const to = viewTarget(app, view.conversationId);
     if (!to) return false;
-    await sendLark(to, { card: viewCard(app, view, await cardImages(view.components, to.bot, app)) });
+    await prefetchLarkPositions(app, viewReferences(view.components), view.runId);
+    const card = viewCard(app, { ...view, chatId: to.chatId }, await cardImages(view.components, to.bot, app));
+    const sent = await sendLark({ ...to, runId: view.runId }, { card });
+    if (sent.messageId) attachShareMessage(app, view.runId, sent.messageId);
     return true;
   };
   const asks = {

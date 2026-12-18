@@ -24,7 +24,7 @@ import { answerFromChannel, resolveCitations } from "../../../../kernel/channels
 import { registerCodeProgress } from "../cards/lark-code-progress.ts";
 import { larkAskParts } from "../cards/lark-asks.ts";
 import { showSuggestions } from "../../../../kernel/asks/asks.ts";
-import { answerOnCard, setTurnCard, startReplyProgress, turnCard } from "../cards/lark-progress.ts";
+import { startReplyProgress } from "../cards/lark-progress.ts";
 import { closeStaleBubbles, finishCot } from "../cards/lark-cot.ts";
 import { showThinking, watchAgentBubbles } from "../cards/lark-agent-cot.ts";
 import { watchWorkProgress } from "../cards/lark-work-progress.ts";
@@ -39,13 +39,13 @@ import { larkAppSecret } from "../lark-setup.ts";
 import { answeredDirectly, routeWatchedMessages, watchPurpose } from "../messages/lark-watch.ts";
 import { answersHumanGroupAsk, askAsGuest, guestApprovalCard, guestsAllowed, onGuestApproved, ownerInChat, waitGuest, type GuestApproval } from "./lark-guest.ts";
 import { claimedByRule, endJudging, markAddressed, startJudging } from "../../../../loops/rules/store.ts";
-import { markLarkSent, onLarkReaction, recordLarkSent } from "../cards/lark-feedback.ts";
+import { onLarkReaction, recordLarkSent } from "../cards/lark-feedback.ts";
 import { DOC_EVENTS, onDocEvent } from "../docs/lark-doc-events.ts";
 import { realMentions } from "../identity/lark-people.ts";
 import { larkPrivateChat, setMentionResolver, setReplyFallback } from "../messages/lark-send.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import {
-  QUIET_EVENTS, sdkLogger, endTurnCard, answerNote, type Inbound, CONTENT_ONLY_TYPES, describeLarkContent, attachmentNote, FOLLOW_ASK_MS, LATE_DELIVERY_MS,
+  QUIET_EVENTS, sdkLogger, postBotAnswer, transferTurnCard, answerNote, type Inbound, CONTENT_ONLY_TYPES, describeLarkContent, attachmentNote, attachmentRequests, type AttachmentRequest, rememberBotAnswer, LATE_DELIVERY_MS,
   firstDelivery, goneReplyPlace, kv,
 } from "./messages.ts";
 import { larkNotificationOutlet } from "./notifications.ts";
@@ -397,7 +397,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   };
 
   /** `approved`: the owner let a refused guest through (its records were kept the first time). */
-  const handle = async (m: Inbound, approved?: { by: string }) => {
+  const handle = async (m: Inbound, approved?: { by: string }, request?: AttachmentRequest) => {
     let ruled: Promise<void> | null = null;
     let supervisorThreadId: string | undefined;
     // A quoted /复盘 is addressed to the bot even without an @. It must skip rule-driven answers.
@@ -482,15 +482,14 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const isOwner = userId === OWNER;
     if (m.chatType === "p2p" && isOwner) kv(app, key("lark_owner_chat"), m.chatId);
     const text = spoken(m, !!supervisorThreadId);
-    const recent = m.followsAsk ? recentAsks.get(askKey(m)) : undefined;
+    const recent = m.followsAsk ? request : undefined;
     const anchor = recent?.root ?? m.messageId;
     let topicId = m.topicId;
     if (m.chatType === "group" && !supervisorThreadId && !topicId && !text.trimStart().startsWith("/")) {
       topicId = answerTopic(app, channel, m.chatId, anchor);
       if (topicId && recent?.conversation) topicId = findThread(app, recent.conversation)?.settings.lastTopicId ?? topicId;
     }
-    const request = { at: Date.now(), root: topicId ? anchor : undefined, conversation: recent?.conversation };
-    if (m.chatType === "group" && asksBot && !asker) recentAsks.set(askKey(m), request);
+    if (request && topicId) request.root = anchor;
     const context = [
       approved ? `本人看过门卫拦下的这条请求，同意让 ${m.senderName} 这次使用你：照常处理，结果回在群里。` : "",
       ...(m.chatType === "group" ? [rosterNote(app, ref), watchPurpose(app, m.chatId), await groupContext(m, topicId)] : []),
@@ -543,11 +542,10 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
               finishCot(app, runId, true, true);
               await presentation?.close();
               // The card the old run spoke on goes with the turn: the new run's words and answer land there.
-              const card = turnCard(app, runId);
-              if (card) { setTurnCard(app, runId, null); setTurnCard(app, id, card); }
+              transferTurnCard(app, runId, id);
             }
             runId = id;
-            if (request.root) request.conversation = getRun(app, id).input.conversationId as string | undefined;
+            if (request?.root) request.conversation = getRun(app, id).input.conversationId as string | undefined;
             // settings → 思考气泡: by default only the owner's own message gets one.
             presentation = startReplyProgress(app, { chatId: m.chatId, messageId: replyMessageId, inThread: replyInThread }, id, { bubble: getRun(app, id).kind !== "front" && showThinking(app, isOwner && !asker && !m.fromApp) });
           },
@@ -581,24 +579,14 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const shown = await toAsker(m, renderBotMentions(app, ref, answer));
       // Read the recorded AI after completion so fallbacks show the backend that answered.
       const note = answerNote(app, runId);
-      // What it said on the way sits on a card: the answer replaces that card, nothing else is posted.
-      // A failure or a stop is not the turn's answer: it goes out as a reply of its own.
-      if (!p && runId && getRun(app, runId).status !== "done") await endTurnCard(app, runId, m.chatId);
-      const spoken = !p && runId ? turnCard(app, runId) : null;
-      if (spoken && runId) setTurnCard(app, runId, null);
       const sentId = p ? (await p.finish(shown, note), p.messageId)
-        : spoken && runId ? await answerOnCard(spoken, { messageId: replyMessageId, inThread: replyInThread }, runId, shown, note)
-        : (await reply(m.chatId, shown, replyMessageId, replyInThread, note, { runId, ...(runId ? { uuid: `reply-${runId}` } : {}) })).messageId;
+        : await postBotAnswer(app, runId, { chatId: m.chatId, replyTo: replyMessageId, inThread: replyInThread }, shown, note);
       delivered = true;
       // The progress card became the answer: reactions on it are about this run.
-      if (sentId) markLarkSent(app, sentId, { purpose: "answer", runId, chatId: m.chatId, bot: ref });
+      if (sentId) rememberBotAnswer(app, runId, m.chatId, sentId);
       // It @-ed another omem bot: that one takes it from here.
       if (m.chatType === "group" && sentId) relayMentions(app, ref, { chatId: m.chatId, topicId: m.topicId, messageId: sentId, text: answer });
       if (runId && !p) await reactLark(m.messageId, "DONE").catch(() => {});
-      // A later quote of this reply reads back as an empty card; this maps it to the answer.
-      if (runId && sentId) run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?) where run_id = ? and role = 'assistant'", sentId, runId);
-      // The share its citations link to records which message it belongs to (settings → 分享链接).
-      if (runId && sentId) (await import("../../../../kernel/identity/shares.ts")).attachShareMessage(app, runId, sentId);
       // Next steps the agent offered go right under its reply.
       if (runId) await showSuggestions(app, runId).catch((e) => console.warn("[omem] 下一步按钮发送失败：", (e as Error).message));
     } catch (e) {
@@ -615,9 +603,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     }
   };
 
-  /** When each person last asked the bot in a chat (or topic): their attachments right after go with it. */
-  const recentAsks = new Map<string, { at: number; root?: string; conversation?: string }>();
-  const askKey = (m: Inbound) => `${m.chatId}|${m.topicId ?? ""}|${m.senderId}`;
+  const attachmentRequest = attachmentRequests();
 
   const chatNames = new Map<string, string>();
   const groupName = (chatId: string) => chatNames.get(chatId) ?? chatId;
@@ -637,6 +623,10 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const senderId = data.sender?.sender_id?.open_id ?? "";
     const fromApp = isApp({ sender: data.sender });
     const mentions = ((msg.mentions ?? []) as { id?: { open_id?: string } }[]).map((x) => x.id?.open_id ?? "").filter(Boolean);
+    // Track consecutive messages before name/quote lookups can reorder them. Only a fresh @ starts the clock.
+    const attachment = msg.message_type === "image" || msg.message_type === "file";
+    const mentionsBot = !!botOpenId && mentions.includes(botOpenId);
+    const request = msg.chat_type !== "p2p" && !fromApp && senderId ? attachmentRequest(msg, senderId, mentionsBot, attachment) : undefined;
     if (msg.chat_type !== "p2p") await learnName(msg.chat_id);
     void learnPeopleFromEvent(data).catch(() => {});
     learnPeerIds(app, ref, msg.mentions ?? []);
@@ -649,7 +639,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       senderName: await nameOf(senderId, { id: msg.message_id, chatId: msg.chat_id, fromApp }),
       text: await describeLarkContent(app, { messageId: msg.message_id, type: msg.message_type, content: msg.content }, lookups),
       mentions,
-      mentionsBot: !!botOpenId && mentions.includes(botOpenId),
+      mentionsBot,
       createTime: msg.create_time,
       topicId: msg.thread_id || undefined,
       type: msg.message_type,
@@ -678,10 +668,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
         return;
       }
     }
-    // Feishu sends an image or file as a message of its own (it cannot carry an @): in a private chat it
-    // is part of the conversation; in a group, when its sender asked the bot here moments ago, of that request.
-    const attachment = msg.message_type === "image" || msg.message_type === "file";
-    if (attachment && m.chatType === "group" && who(m) && (recentAsks.get(askKey(m))?.at ?? 0) > Date.now() - FOLLOW_ASK_MS) m.followsAsk = true;
+    if (attachment && request && who(m)) m.followsAsk = true;
     if (!attachment || (m.chatType === "p2p" ? !!who(m) : m.followsAsk)) {
       // What a reply points at ("看下这个问题" under someone's report): the owner's replies as before, and
       // anyone's that ask the bot (a member or a colleague @-ing it). It is a message of this same chat.
@@ -694,7 +681,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
         );
         if (m.quote?.sender && m.quote.senderId && m.quote.senderId !== botOpenId) m.people[m.quote.sender] = m.quote.senderId;
       }
-      await handle(m);
+      await handle(m, undefined, request);
     } else if (m.chatType === "group" && keeps) captureGroup(m);
   };
 
@@ -705,13 +692,15 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     bindAnswerer(app, ref, { channel, chatId: t.chatId, topicId: t.topicId, isGroup: true, spaceId, userId: OWNER });
     const working = await reactLark(t.replyTo, "OnIt").catch(() => undefined);
     try {
+      let runId: string | null = null;
       const answer = await answerFromChannel(app, {
         channel, chatId: t.chatId, topicId: t.topicId, isGroup: true, text: t.text, asker: `机器人「${from}」`, spaceId,
         context: [rosterNote(app, ref), chatContext(app, t.chatId, t.topicId)].filter(Boolean).join("\n\n"), contextLabel: t.topicId ? "话题里" : "群里", externalMessageId: t.replyTo, userId: OWNER,
-      });
+      }, { onStart(id) { transferTurnCard(app, runId, id); runId = id; } });
       if (answer === null) return;
-      const sent = await reply(t.chatId, renderBotMentions(app, ref, answer), t.replyTo, !!t.topicId);
-      if (sent.messageId) relayMentions(app, ref, { chatId: t.chatId, topicId: t.topicId, messageId: sent.messageId, text: answer });
+      const messageId = await postBotAnswer(app, runId, { chatId: t.chatId, replyTo: t.replyTo, inThread: !!t.topicId }, renderBotMentions(app, ref, answer));
+      if (messageId) rememberBotAnswer(app, runId, t.chatId, messageId);
+      if (messageId) relayMentions(app, ref, { chatId: t.chatId, topicId: t.topicId, messageId, text: answer });
     } finally {
       if (working) await unreactLark(t.replyTo, working);
     }

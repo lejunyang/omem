@@ -204,6 +204,8 @@ async function groupUp(ctx: RunContext, c: Command, transcript: string, other: {
   const { sendLark } = await import("../messages/lark-send.ts");
   const { answerFromChannel } = await import("../../../../kernel/channels/common.ts");
   await sendLark({ chatId }, { markdown: `这个群由私聊转来，我先根据之前的私聊看一下${c.text ? `：${c.text}` : ""}。` });
+  const { postBotAnswer, transferTurnCard, rememberBotAnswer } = await import("./messages.ts");
+  let runId: string | null = null;
   const answer = await answerFromChannel(app, {
     channel: "lark",
     chatId,
@@ -214,7 +216,10 @@ async function groupUp(ctx: RunContext, c: Command, transcript: string, other: {
     contextLabel: "之前的私聊里",
     spaceId: runSpace ?? chatSpace(app, "lark", c.chatId),
     userId,
-  });
-  if (answer) await sendLark({ chatId }, { markdown: answer });
+  }, { onStart(id) { transferTurnCard(app, runId, id); runId = id; } });
+  if (answer !== null) {
+    const messageId = await postBotAnswer(app, runId, { chatId }, answer);
+    if (messageId) rememberBotAnswer(app, runId, chatId, messageId);
+  }
   return { chatId, name, answer };
 }
