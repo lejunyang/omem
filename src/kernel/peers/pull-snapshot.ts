@@ -14,6 +14,7 @@ export const peerLocalDiagnosticTables = ["decision_send_samples"] as const;
 // Children precede parents when removing them from the disposable full copy.
 export const peerLocalControlTables = [
   "personal_rule_drafts", "personal_rule_storage_grants",
+  "decision_pilot_claims", "decision_pilot_balances",
   "decision_pilot_roots", "decision_pilot_approvals", "decision_pilot_bindings",
 ] as const;
 const localControlReference = `(?:^|[^a-z0-9_])(?:${peerLocalControlTables.join("|")})(?:$|[^a-z0-9_])`;
@@ -183,7 +184,7 @@ if (opt.strip && !scrubReplacement) {
   for (const sql of clear) snap.exec(sql);
   scrubLocalDiagnostics(snap);
 }
-const manifest = { version: 1, home, parts, repositories: [], takenAt, since };
+const manifest = { version: opt.portableV2 ? 2 : 1, home, parts, repositories: [], takenAt, since };
 const seen = new Map();
 function git(root, args, binary = false) {
   const r = spawnSync('git', ['--literal-pathspecs', '-C', root, ...args], {

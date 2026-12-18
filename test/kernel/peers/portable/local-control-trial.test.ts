@@ -24,10 +24,21 @@ import { sqliteTestApp } from "../../../helpers.ts";
 const userId = "fixture-snapshot-member";
 const privateDraft = "SYNTHETIC_PRIVATE_DRAFT_REFERENCE_49731";
 const ordinaryText = "SYNTHETIC_ORDINARY_SOURCE_81103 合成值班规则";
-const localControlCount = ["personal_rule_drafts", "personal_rule_storage_grants", "decision_pilot_roots", "decision_pilot_approvals", "decision_pilot_bindings"];
+const localControlCount = ["personal_rule_drafts", "personal_rule_storage_grants", "decision_pilot_roots", "decision_pilot_approvals", "decision_pilot_bindings", "decision_pilot_balances", "decision_pilot_claims"];
 const ref = (n: number) => `7a555555-2296-4800-8000-${String(n).padStart(12, "0")}`;
 const at = 1798000000000;
 const privateCanaries = [privateDraft, ref(3), ref(8), ref(9), ref(15), ref(16)];
+const a6Canary = "SYNTHETIC_LOCAL_BUDGET_PAYER_REFERENCE_29173";
+function syntheticA6(app: App, populate: boolean) {
+  // Same private class and FK order as A6, without registering its runtime.
+  exec(app.db, `create table decision_pilot_balances(id text primary key);
+    create table decision_pilot_claims(id text primary key, instance_id text, root_id text,
+      foreign key(instance_id,root_id) references decision_pilot_roots(instance_id,id))`);
+  if (populate) {
+    run(app.db, "insert into decision_pilot_balances values(?)", a6Canary);
+    run(app.db, "insert into decision_pilot_claims select ?,instance_id,id from decision_pilot_roots", a6Canary + "_CLAIM");
+  }
+}
 const roots: string[] = [];
 const apps = new Set<App>();
 const dbFile = (home: string) => join(home, "omem.db");
@@ -89,7 +100,7 @@ function assertCleanFile(file: string) {
     expect(localControlCount.every(name => !tables.includes(name))).toBe(true);
   });
   const bytes = readFileSync(file);
-  for (const canary of privateCanaries) expect(bytes.includes(Buffer.from(canary))).toBe(false);
+  for (const canary of [...privateCanaries, a6Canary]) expect(bytes.includes(Buffer.from(canary))).toBe(false);
 }
 
 it("同一干净物理输入可生成精简与整包，两份 raw SQLite 都没有草稿、许可和 A5 引用，普通数据仍在", () => {
@@ -187,6 +198,7 @@ it("发现未声明的普通结构依赖时不猜修复，失败不留下任何�
 it.each([true, false])("生产共用脚本直接生成干净的数据库包：strip=%s，不需要试验副本", async strip => {
   const root = fixtureRoot(), remote = appAt(root, "protected-remote");
   installSyntheticLocalControls(remote);
+  syntheticA6(remote, true);
   const ordinary = upsertSource(remote, { spaceId: "personal", uri: "note:last-commit", kind: "note", title: "最后一条普通材料", text: ordinaryText });
   // The regular generator now protects snapshots even when the receiver still expects version 1.
   const legacy = await buildSnapshot(remote, { parts: [], strip }, root);
@@ -214,6 +226,7 @@ it("已证明本机适配器的结果仍需可信 v2 范围与物理摘要；旧
   expect(observed(dbFile(built.dir), db => all(db, "select id from sources order by id"))).toEqual([{ id: after.id }]);
   const manifestPath = join(built.dir, "pull-manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  expect(manifest.version).toBe(2);
   const target = { transport: "http", peerId: "fixture-source" } as const;
   const identity = { transport: "http", origin: "https://fixture.example.invalid", peerIdentity: "fixture-id" } as const;
   const fetched = { dbDir: built.dir, libraryDir: join(built.dir, "library"), filesDir: join(built.dir, "files"), fetchedFiles: [], parts: [] };
@@ -221,6 +234,10 @@ it("已证明本机适配器的结果仍需可信 v2 范围与物理摘要；旧
     fetchV2Only: async () => fetched });
   const fetch = () => fetchPeer(local, target.peerId, { selection, portableV2: { expectedIdentity: identity, ticket } });
   await expect(fetch()).resolves.toEqual(fetched);
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, version: 1 }));
+  await expect(fetch()).rejects.toThrow(/范围或内容/);
+  expect(() => mergeLibrary(local, built.dir)).toThrow(/不支持的拉取快照版本/);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
   await expect(verifyPortableSqlitePackage(built.dir, { ...scope, strip: false })).rejects.toThrow(/范围或内容/);
   writeFileSync(manifestPath, JSON.stringify({ ...manifest, portableV2: { ...manifest.portableV2, sha256: "0".repeat(64) } }));
   await expect(fetch()).rejects.toThrow(/范围或内容/);
@@ -253,4 +270,15 @@ it.each([true, false])("生产快照在未提交写入期间取已提交的一�
   expect(observed(dbFile(exported), db => one(db, "select text from sources where id=?", original.id)))
     .toEqual({ text: ordinaryText });
   expect(one(remote.db, "select text from sources where id=?", original.id)).toEqual({ text: "尚未提交的合成内容" });
+});
+
+
+it("只有 A6 本机空表也不能进来件或被整库覆盖", async () => {
+  const root = fixtureRoot(), local = appAt(root, "a6-local"), ordinary = appAt(root, "ordinary-v1");
+  syntheticA6(local, false);
+  expect(() => assertIncomingPortableDb(local.home)).toThrow(/不可携带/);
+  expect(() => mergeLibrary(ordinary, local.home)).toThrow(/不可携带/);
+  const clean = await buildSnapshot(ordinary, { parts: [] }, root);
+  expect(() => overwriteLocal(local.home, clean.dir)).toThrow(/私人记录，未覆盖/);
+  expect(one(local.db, "select count(*) n from decision_pilot_balances")).toEqual({ n: 0 });
 });
