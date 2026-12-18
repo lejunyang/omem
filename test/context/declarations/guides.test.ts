@@ -63,10 +63,10 @@ describe("H0 指南声明", () => {
     expect(guides.every(d => d.switchable)).toBe(true);
   });
 
-  it("首批注入按逻辑 ID 唯一声明，后续案例和仓库经验保留种类元信息", () => {
+  it("注入按逻辑 ID 唯一声明，案例和仓库经验保留种类元信息", () => {
     expect(Object.fromEntries(guides.map(d => [d.id, d.read.injections.map(i => i.id)]))).toEqual({
       skills: ["skills.mounted", "skills.index", "skills.personal", "skills.suggest"],
-      agents: ["agents.index", "agents.skills"], cases: ["cases.focus"], "repo-lessons": [],
+      agents: ["agents.index", "agents.skills"], cases: ["cases.focus"], "repo-lessons": ["repo.lessons"],
     });
     expect(new Set(injections.map(i => i.id)).size).toBe(injections.length);
     expect(skills[0].read.injections.map(i => [i.slots, i.inputs])).toEqual([
@@ -90,7 +90,7 @@ describe("H0 指南声明", () => {
       if (i.condition?.predicate) expect(i.condition.predicate).toMatch(new RegExp(`^${d.id}\\.`));
     }
     expect(repoLessons[0]).toMatchObject({
-      storage: { tables: ["repo_lessons"] }, read: { tools: ["review_task"], search: false, injections: [] },
+      storage: { tables: ["repo_lessons"] }, read: { tools: ["review_task"], search: false },
       write: { tools: ["propose_repo_lesson"] },
     });
     expect(cases[0].write.tools).toEqual(["write_page", "write_file", "submit_playbook", "reply_to_asker"]);
@@ -205,6 +205,13 @@ describe("H0 指南声明", () => {
     expect(skillBlock([{ name: "sample", description: "字".repeat(chars + 1), score: 1 }])).toContain(`- sample：${"字".repeat(chars)}…`);
   });
 
+  it("repo.lessons 只在任务正文按原预算登记", () => {
+    expect(repoLessons[0].read.injections).toEqual([{
+      id: "repo.lessons", slots: ["task"], inputs: { task: "RepoLessonsTaskInput" }, order: 30,
+      budgets: [{ unit: "items", max: 30, setting: "review.lessons.max" }],
+    }]);
+  });
+
   it("cases.focus 保留关注组合的槽、条件和 200 字预算", () => {
     expect(cases[0].read.injections).toEqual([{
       id: "cases.focus", slots: ["turn"], inputs: { turn: "CasesFocusTurnInput" }, order: 20,
@@ -213,7 +220,6 @@ describe("H0 指南声明", () => {
     }]);
     const focus = readFileSync("src/kernel/agent/session/turn-focus.ts", "utf8");
     expect(focus).toMatch(/block\("关注",[\s\S]+?, 200\);/);
-    expect(repoLessons[0].read.injections).toEqual([]);
   });
 
   it.each(providers)("$file 只有类型导入与 contextDeclarations 声明", ({ file }) => {

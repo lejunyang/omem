@@ -1,4 +1,5 @@
-import { lessonsText, listLessons, previousLessonMaterial } from "../code-lessons.ts";
+import { listLessons } from "../code-lessons.ts";
+import { repoLessonsForTask } from "../injection.ts";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
@@ -110,7 +111,7 @@ export function runCheck(app: App, rootId: string, check: string, t: CheckTurn) 
       spaceId: t.run.spaceId!,
       spaces: t.spaces,
       alsoRead: t.indexed,
-      task: [t.task, lessonsText(app, worktrees.map(w => w.space))].filter(Boolean).join("\n\n"),
+      task: [t.task, repoLessonsForTask(app, t.run, { repos: worktrees.map(w => w.space) })].filter(Boolean).join("\n\n"),
       runId: t.runId,
       ...reviewWorkspace(app, rootId, worktrees, t.cwd),
       signal: t.signal,
@@ -576,7 +577,7 @@ async function lookRuling(app: App, rootId: string, reviewed: Run, round: number
       spaceId: reviewed.spaceId!,
       spaces: scope.spaces,
       ...scope.workspace,
-      task: [LOOK_RULING, `## 复看所用模型\n\n${models}`, independenceWarnings(app, reviewed.id, round), `## 已有的修改项\n\n${taskList(app, rootId) || "（没有）"}`, thirdFixText(app, rootId), `## 复看提的问题\n\n${fresh.map(fmt).join("\n")}`, TASK_RULING, ...worktreesOf(app, rootId).map(w => previousLessonMaterial(app, w.space, rootId, fresh)), reviewTask].filter(Boolean).join("\n\n"),
+      task: [LOOK_RULING, `## 复看所用模型\n\n${models}`, independenceWarnings(app, reviewed.id, round), `## 已有的修改项\n\n${taskList(app, rootId) || "（没有）"}`, thirdFixText(app, rootId), `## 复看提的问题\n\n${fresh.map(fmt).join("\n")}`, TASK_RULING, repoLessonsForTask(app, reviewed, { repos: () => worktreesOf(app, rootId).map(w => w.space), root: rootId, findings: fresh }), reviewTask].filter(Boolean).join("\n\n"),
       runId,
       signal,
       onEvent: (e) => event(e.type, { ...e, phase: "lead" }),

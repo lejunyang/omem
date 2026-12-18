@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
 import { checkLessons, lessonHits, lessonsText, listLessons, previousLessonMaterial, proposeLesson, removeLesson, saveLesson, titleCloseness } from "../../../src/loops/coding/code-lessons.ts";
+import { repoLessonsForTask } from "../../../src/loops/coding/injection.ts";
+import { settleContextState } from "../../../src/kernel/modules/context-state.ts";
 import { reviewContext, leadTask } from "../../../src/loops/coding/review/review-chain.ts";
 import { recordReview, roundFindings } from "../../../src/loops/coding/review/review.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
@@ -110,6 +112,13 @@ describe("repository lessons", () => {
     const rejectedRun = code(app), rejected = finding(app, rejectedRun.id, "查询材料时没有限定空间", "rejected");
     const currentFinding = roundFindings(app, current.id, 1);
     const material = previousLessonMaterial(app, "demo", current.id, currentFinding);
+    const review = getRun(app, current.id), scope = ["other", "demo", "demo"];
+    let reads = 0;
+    const oldSections = scope.map(repo => previousLessonMaterial(app, repo, current.id, currentFinding));
+    expect(repoLessonsForTask(app, review, { repos: () => { reads++; return scope; }, root: current.id, findings: currentFinding }))
+      .toBe(oldSections.filter(Boolean).join("\n\n"));
+    expect(reads).toBe(1);
+    expect(repoLessonsForTask(app, review, { repos: () => ["demo"], root: current.id, findings: currentFinding })).toBe(material);
     expect(material).toContain(`#${accepted}：`); expect(material).not.toContain(`#${nowId}：`); expect(material).not.toContain(`#${foreign}：`); expect(material).not.toContain(`#${rejected}：`);
     expect(titleCloseness("查询材料时没有限定空间", "查询材料时没有限定空间")).toBe(1);
     expect(titleCloseness("查询缺少空间范围", "查询缺少空间条件", "src/a.ts", "src/b.ts")).toBeGreaterThan(titleCloseness("查询缺少空间范围", "查询缺少空间条件"));
@@ -189,7 +198,43 @@ describe("repository lessons", () => {
     expect(lessonsText(app, ["demo"])).toContain(a.id); expect(lessonsText(app, ["demo"])).not.toContain(b.id);
     const wt = { space: "demo", path: r.dir, base: r.base, branch: "main", commits: true };
     setRunOutput(app, root.id, { worktrees: [wt], repos: [{ space: "demo", diffStat: "", diffBytes: 0, check: null }] });
-    expect((await reviewContext(app, root.id)).reviewTask).toContain(`lesson:${a.id}`);
+    const work = getRun(app, root.id);
+    const repos = ["demo", "personal", "demo"];
+    const oldBlock = lessonsText(app, repos);
+    expect(repoLessonsForTask(app, work, { repos })).toBe(oldBlock);
+    const enabled = (await reviewContext(app, root.id)).reviewTask;
+    expect(enabled).toContain(oldBlock);
+    expect(enabled).not.toContain(`lesson:${foreign.id}`);
+    settleContextState({ modules: [], off: [], disabled: ["repo-lessons"] });
+    try {
+      expect(repoLessonsForTask(app, work, { repos })).toBe("");
+      // The original history function would throw before querying findings for a missing repository.
+      expect(() => previousLessonMaterial(app, "missing", root.id, [])).toThrow();
+      expect(repoLessonsForTask(app, work, { repos: () => ["missing"], root: root.id, findings: [] })).toBe("");
+      expect((await reviewContext(app, root.id)).reviewTask).toBe(enabled.replace(`${oldBlock}\n\n`, ""));
+    } finally {
+      settleContextState({ modules: [], off: [], disabled: [] });
+    }
+    expect((await reviewContext(app, root.id)).reviewTask).toBe(enabled);
+  });
+  it("never touches storage for either task block while the kind or its module is off", () => {
+    const app = appFor(), work = code(app);
+    // Catch even an eager lookup of the run identity or repository before the renderer is selected.
+    const noStorage = new Proxy(app, { get(target, key, receiver) {
+      if (key === "db") throw new Error("unexpected storage read");
+      return Reflect.get(target, key, receiver);
+    } });
+    const modules = [{ id: "coding", label: "编码" }];
+    try {
+      for (const [off, disabled] of [[[], ["repo-lessons"]], [["coding"], []]]) {
+        settleContextState({ modules, off, disabled });
+        expect(repoLessonsForTask(noStorage, work, { repos: ["demo"] })).toBe("");
+        expect(repoLessonsForTask(noStorage, work, { repos: () => { throw new Error("unexpected worktree lookup"); }, root: work.id, findings: [] })).toBe("");
+      }
+    } finally {
+      settleContextState({ modules: [], off: [], disabled: [] });
+    }
+    expect(() => repoLessonsForTask(noStorage, work, { repos: ["demo"] })).toThrow("unexpected storage read");
   });
   it("carries a lesson failure through taskReview to the next coder task", async () => {
     const app = appFor(), r = repo(app), root = code(app, "demo", { taskMode: true, maxRounds: 1 });
