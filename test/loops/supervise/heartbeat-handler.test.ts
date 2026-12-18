@@ -1,7 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import * as roles from "../../../src/kernel/agent/jobs/role.ts";
 import { createRun, runEvents, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { addNotificationSink, notify } from "../../../src/kernel/asks/notify.ts";
@@ -49,7 +50,7 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     run(app.db, "delete from kv where key = 'notify_later_slot'");
     probability = 0.1;
     app.config.heartbeat.gate = "decision";
-    run(app.db, "delete from kv where key in ('heartbeat_at', 'heartbeat_skipped', 'heartbeat_sweep_at')");
+    run(app.db, "delete from kv where key in ('heartbeat_at', 'heartbeat_skipped', 'heartbeat_sweep_at', 'heartbeat_skipped_since', 'heartbeat_source_cursor')");
     run(app.db, "update sources set deleted_at = ?", new Date().toISOString());
     run(app.db, "update items set status = 'done'");
     writeFileSync(prompts, "");
@@ -169,4 +170,69 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     // A batch limit may defer sources, but must retain those not included in the task.
     expect(ids.filter((id) => !task.includes(id) && !pending.includes(id))).toEqual([]);
   }, 60_000);
+
+  it("76 同时到的材料按更新时间和 ID 跨批，先读到的下一轮不重读", async () => {
+    app.config.heartbeat.gate = "off";
+    const ids = [sourceId];
+    for (let i = 0; i < 75; i++) ids.push(upsertSource(app, {
+      spaceId: "personal", kind: "doc", uri: `doc:burst-${i}`, title: `新材料 ${i}`, text: "待查看。",
+    }).id);
+    run(app.db, "update sources set updated_at = ? where deleted_at is null", new Date(Date.now() - 10_000).toISOString());
+    ids.sort();
+    await tick(); await tick(); await tick();
+    const logs = promptLog();
+    expect(logs).toHaveLength(2);
+    const listed = (task: string) => ids.filter(x => task.includes(`- ${x} personal:`));
+    expect(listed(logs[0])).toEqual(ids.slice(0, 60));
+    expect(listed(logs[1])).toEqual(ids.slice(60));
+    expect(asked).toBe(0);
+  }, 60_000);
+
+  it("新材料和到期补看同时积压时，每轮都能处理两边", async () => {
+    const at = Date.now();
+    const seed = (label: string, age: number, n: number) => Array.from({ length: n }, (_, i) => {
+      const { id } = upsertSource(app, { spaceId: "personal", kind: "doc", uri: `doc:mixed-${label}-${i}`, title: `${label}${i}`, text: "待看。" });
+      run(app.db, "update sources set updated_at=? where id=?", new Date(at - age).toISOString(), id);
+      return id;
+    });
+    const newIds = [sourceId, ...seed("新材料", 1000, 30)];
+    const deferredIds = seed("到期补看", 60_000, 35);
+    for (const [key, value] of [
+      ["heartbeat_at", new Date(at - 5000).toISOString()],
+      ["heartbeat_sweep_at", new Date(at - 13 * 3600_000).toISOString()],
+      ["heartbeat_skipped", JSON.stringify(deferredIds)],
+    ]) run(app.db, "insert into kv(key,value) values(?,?)", key, value);
+    await tick(); await tick();
+    const [first, second] = promptLog();
+    const count = (task: string, ids: string[]) => ids.filter(id => task.includes(`- ${id} personal:`)).length;
+    expect([count(first, newIds), count(first, deferredIds)]).toEqual([30, 30]);
+    expect([count(second, newIds), count(second, deferredIds)]).toEqual([1, 5]);
+    expect(skipped()).toEqual([]);
+    expect(asked).toBe(0);
+  }, 60_000);
+
+  it("Agent 失败或提前截断不确认材料；旧诊断时钟更新也不影响下轮接着处理", async () => {
+    app.config.heartbeat.gate = "off";
+    run(app.db, "update sources set updated_at=? where id=?", new Date(Date.now() - 20_000).toISOString(), sourceId);
+    const stopped = vi.spyOn(roles, "agent").mockRejectedValueOnce(new Error("合成失败")).mockResolvedValueOnce({
+      text: "只处理了部分", stopReason: "max_tokens", agent: "fake", profileId: "fake", ai: { profile: "fake" },
+    });
+    try {
+      const first = createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" });
+      await expect(waitForRun(app, first.id)).resolves.toMatchObject({ status: "failed", error: "合成失败" });
+      const point = () => one<{ value: string }>(app.db, "select value from kv where key='heartbeat_source_cursor'")?.value;
+      const pending = point();
+      expect(pending).toContain("until");
+      const incomplete = await tick();
+      expect(incomplete.output.summary).toContain("保留本批");
+      expect(point()).toEqual(pending);
+      expect(stopped.mock.calls.at(-1)?.[3]).toContain(sourceId);
+      expect(promptLog()).toEqual([]);
+    } finally { stopped.mockRestore(); }
+    const done = await tick();
+    expectStarted(done.id);
+    await tick();
+    expect(promptLog()).toHaveLength(1);
+  }, 60_000);
+
 });

@@ -3,13 +3,13 @@ import { afterEach, expect, it } from "vitest";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
-import { gateMaterial, heartbeatGate, keepSkipped, sweepDue, swept, type Fresh } from "../../../src/loops/supervise/heartbeat-gate.ts";
+import { commitFresh, freshPage, gateMaterial, heartbeatGate, keepSkipped, sweepDue, swept, type Fresh } from "../../../src/loops/supervise/heartbeat-gate.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { testApp } from "../../helpers.ts";
+import { openHome, testApp } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
-afterEach(() => { setDecisionFetchForTests(null); for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });
+afterEach(() => { setDecisionFetchForTests(null); for (const app of apps.splice(0)) { if (app.db.isOpen) app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });
 
 function setup() {
   const app = testApp(); apps.push(app);
@@ -99,4 +99,60 @@ it("keeps what was skipped for a sweep after sweepHours, and forgets it once swe
   swept(app, sweepDue(app));
   expect(sweepDue(app)).toEqual([]);
   expect(one<{ value: string }>(app.db, "select value from kv where key = 'heartbeat_skipped'")?.value).toBe("[]");
+});
+
+
+it("持久化半开扫描窗口，同一毫秒后来写入的材料下一窗再读，旧提交不能退游标", () => {
+  const { app, fresh } = setup();
+  const old = "2026-12-18T00:00:00.000Z";
+  const cut = "2026-12-18T00:15:00.000Z";
+  const next = "2026-12-18T00:30:00.000Z";
+  const ids = fresh.map(s => s.id).sort();
+  run(app.db, "update sources set updated_at=?", old);
+  const first = freshPage(app, "owner", old, cut, 1);
+  expect(first.sources.map(s => s.id)).toEqual(ids.slice(0, 1));
+  const later = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "doc:boundary", title: "恰好在采样时间", text: "新内容。" });
+  run(app.db, "update sources set updated_at=? where id=?", cut, later.id);
+  // The pending first page did not reach a model or the deferred queue before restart.
+  app.db.close();
+  const reopened = openHome(app.home);
+  try {
+    const retry = freshPage(reopened, "owner", next, next, 1);
+    expect(retry.sources.map(s => s.id)).toEqual(ids.slice(0, 1));
+    expect(commitFresh(reopened, retry)).toBe("committed");
+    expect(commitFresh(reopened, first)).toBe("stale");
+    const drain = freshPage(reopened, "owner", next, next, 60);
+    expect(drain.since).toBe(old);
+    expect(drain.sources.map(s => s.id)).toEqual(ids.slice(1));
+    expect(commitFresh(reopened, drain)).toBe("committed");
+    const newWindow = freshPage(reopened, "owner", next, next, 60);
+    expect(newWindow.since).toBe(cut);
+    expect(newWindow.sources.map(s => s.id)).toEqual([later.id]);
+  } finally { reopened.db.close(); }
+});
+
+it("补看队列满时既不挤掉旧材料，也不确认新材料", () => {
+  const { app, fresh } = setup();
+  const old = "2026-12-18T00:00:00.000Z";
+  const cut = "2026-12-18T00:15:00.000Z";
+  run(app.db, "update sources set updated_at=?", old);
+  const oldIds = Array.from({ length: 200 }, (_, i) => ({ ...fresh[0], id: `s_past_${i}` }));
+  expect(keepSkipped(app, oldIds)).toBe(true);
+  const attempted = freshPage(app, "owner", old, cut, 60);
+  expect(commitFresh(app, attempted, attempted.sources)).toBe("full");
+  expect(freshPage(app, "owner", cut, cut, 60).sources.map(s => s.id)).toEqual(attempted.sources.map(s => s.id));
+  const still = one<{ value: string }>(app.db, "select value from kv where key='heartbeat_skipped'")?.value;
+  expect(JSON.parse(still ?? "[]")).toEqual(oldIds.map(s => s.id));
+});
+
+it("分批推迟仍保留相同源最早待看的时间，补看后仅清已交材料", () => {
+  const { app, fresh } = setup();
+  const old = "2026-12-18T00:00:00.000Z";
+  expect(keepSkipped(app, [fresh[0]], old)).toBe(true);
+  expect(keepSkipped(app, fresh, "2026-12-18T00:15:00.000Z")).toBe(true);
+  run(app.db, "update kv set value=? where key='heartbeat_sweep_at'", new Date(Date.now() - 13 * 3600_000).toISOString());
+  const due = sweepDue(app);
+  expect(due.find(s => s.id === fresh[0].id)?.since).toBe(old);
+  swept(app, [due.find(s => s.id === fresh[0].id)!]);
+  expect(sweepDue(app).map(s => s.id)).toEqual([fresh[1].id]);
 });

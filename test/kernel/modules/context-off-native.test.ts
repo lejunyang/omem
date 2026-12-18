@@ -272,6 +272,8 @@ it("巡检交给预筛的新材料不带关着的聊天，再开照带", async (
   const handed = async (config: Parameters<typeof syncModules>[0]) => {
     syncModules(config);
     gate.mockClear();
+    // Each snapshot tests admission of the same fresh fixture, not resuming completed patrol pages.
+    run(app.db, "delete from kv where key='heartbeat_source_cursor'");
     run(app.db, "insert into kv(key,value) values('heartbeat_at', ?) on conflict(key) do update set value = excluded.value", new Date(Date.now() - 3600_000).toISOString());
     await heartbeat(app);
     return gate.mock.calls.flatMap(c => c[2].map(f => f.id)).sort();

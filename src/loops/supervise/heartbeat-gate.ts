@@ -1,8 +1,12 @@
 import { decideScene, describeScene, recordDecisionSweep } from "../../kernel/asks/decision-log.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
-import { now } from "../../core/util.ts";
+import { all, one, run, setKv, tx } from "../../core/db.ts";
+import { json, now } from "../../core/util.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { sourceVisible } from "../../kernel/identity/visibility.ts";
+import { closedClassOf } from "../../kernel/modules/context-classes.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
+import type { FreshSource } from "./heartbeat-material.ts";
 import type { Item } from "../../context/items/store.ts";
 import { ownerContextParts } from "../chat/owner-now.ts";
 
@@ -17,18 +21,79 @@ import { ownerContextParts } from "../chat/owner-now.ts";
  * notice, it does not drop it. Without a decision model, with the gate off, with more new material
  * than the gate can be shown, or when the model fails, the agent runs as before.
  */
-export type Fresh = { id: string; space_id: string; uri: string; title: string; kind: string };
+export type Fresh = FreshSource;
 
 /** New sources the gate can be shown; past it nothing is skipped unseen. */
 const MAX_FRESH = 30;
 const SNIPPET = 160;
 const SKIPPED = "heartbeat_skipped";
 const SWEEP_AT = "heartbeat_sweep_at";
+const SKIPPED_SINCE = "heartbeat_skipped_since";
+const SOURCE_CURSOR = "heartbeat_source_cursor";
+export const PATROL_BATCH = 60;
 /** Skipped sources remembered for the next sweep. */
 const KEEP = 200;
 
 const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value;
-const setKv = (app: App, key: string, value: string) => run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", key, value);
+
+type SourceCursor = { since: string; last?: { at: string; id: string }; until?: string };
+type Page = { sources: Fresh[]; since: string; prior: string; next: SourceCursor };
+
+export function patrolReadable(app: App, userId: string, spaces: string[], sources: Fresh[]): Fresh[] {
+  const allowed = new Set(spaces);
+  return sources.filter(s => allowed.has(s.space_id) && (s.kind !== "chat" || contextActive("chats")) &&
+    !closedClassOf("sources", s) &&
+    !!one(app.db, "select 1 from sources where id=? and space_id=? and kind=? and uri=? and deleted_at is null", s.id, s.space_id, s.kind, s.uri) &&
+    sourceVisible(app, userId, s.id) === true);
+}
+
+/** Read one bounded page of a frozen, half-open window. The legacy last-patrol time is used only
+ * on first start; unlike that timestamp, this cursor says what actually reached its next stage. */
+export function freshPage(app: App, userId: string, since: string, at: string, limit: number): Page {
+  // Pin the window before advancing the diagnostic timestamp or starting a fallible stage.
+  // Use a conditional update so a second worker cannot reopen or overwrite a newer window.
+  const { prior, cursor } = tx(app.db, () => {
+    for (let tries = 0; tries < 3; tries++) {
+      const previous = kv(app, SOURCE_CURSOR);
+      const saved = json<SourceCursor | null>(previous ?? "", null);
+      if (previous && saved?.until) return { prior: previous, cursor: { ...saved, until: saved.until } };
+      const cursor = { since: saved?.since ?? since, until: at };
+      const prior = JSON.stringify(cursor);
+      const written = previous === undefined
+        ? setKv(app.db, SOURCE_CURSOR, prior, false)
+        : !!run(app.db, "update kv set value=? where key=? and value=?", prior, SOURCE_CURSOR, previous).changes;
+      if (written) return { prior, cursor: { ...cursor, last: undefined } };
+    }
+    throw new Error("巡检材料窗口正在更新，请等下一轮");
+  });
+  since = cursor.since;
+  const { until, last } = cursor;
+  // Leave the boundary millisecond to the next window, even across a restart. Never move back.
+  if (until <= since) return { sources: [], since, prior, next: { since } };
+  const rows = all<Fresh & { updated_at: string }>(app.db,
+    `select id,space_id,uri,title,kind,updated_at from sources
+      where updated_at>=? and updated_at<? and (updated_at>? or (updated_at=? and id>?))
+        and deleted_at is null and kind in ('chat','doc','note','web')
+        and (?=1 or kind<>'chat')
+        and space_id in (select id from spaces where kind<>'personal' or owner_id=?)
+      order by updated_at,id limit ?`,
+    since, until, last?.at ?? since, last?.at ?? since, last?.id ?? "", Number(contextActive("chats")), userId, limit + 1);
+  const sources = rows.slice(0, limit);
+  const tail = sources.at(-1);
+  const next = rows.length > limit && tail ? { since, until, last: { at: tail.updated_at, id: tail.id } } : { since: until };
+  return { sources, since, prior, next };
+}
+
+/** Only a successful Agent turn or a durable deferral may move this page's checkpoint. */
+export function commitFresh(app: App, page: Page, skipped?: Fresh[]): "committed" | "stale" | "full" {
+  return tx(app.db, () => {
+    if (kv(app, SOURCE_CURSOR) !== page.prior) return "stale";
+    if (skipped && skippedWith(app, skipped).length > KEEP) return "full";
+    if (!run(app.db, "update kv set value=? where key=? and value=?", JSON.stringify(page.next), SOURCE_CURSOR, page.prior).changes) return "stale";
+    if (skipped && !keepSkipped(app, skipped, page.since)) throw new Error("巡检补看队列已满");
+    return "committed";
+  });
+}
 
 /** The sources an item's refs name ("src:<id>#L1-L4" or a bare id). */
 const refIds = (refs: string[]) => refs.map((r) => r.replace(/^src:/, "").split("#")[0]);
@@ -86,11 +151,22 @@ export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], 
 }
 
 /** Remember what a "no" skipped, for the next sweep. */
-export function keepSkipped(app: App, fresh: Fresh[]) {
-  const ids = [...new Set([...skippedIds(app), ...fresh.map((s) => s.id)])].slice(-KEEP);
-  setKv(app, SKIPPED, JSON.stringify(ids));
-  if (!kv(app, SWEEP_AT)) setKv(app, SWEEP_AT, now());
+export function keepSkipped(app: App, fresh: Fresh[], since?: string): boolean {
+  const ids = skippedWith(app, fresh);
+  // Never silently evict a deferred source. If full, read the current page now or retry it later.
+  if (ids.length > KEEP) return false;
+  setKv(app.db, SKIPPED, JSON.stringify(ids));
+  if (since) {
+    const starts = skippedSince(app);
+    for (const s of fresh) if (!starts[s.id] || since < starts[s.id]) starts[s.id] = since;
+    setKv(app.db, SKIPPED_SINCE, JSON.stringify(starts));
+  }
+  if (!kv(app, SWEEP_AT)) setKv(app.db, SWEEP_AT, now());
+  return true;
 }
+
+const skippedWith = (app: App, fresh: Fresh[]) => [...new Set([...skippedIds(app), ...fresh.map(s => s.id)])];
+const skippedSince = (app: App) => json<Record<string, string>>(kv(app, SKIPPED_SINCE) ?? "", {});
 
 function skippedIds(app: App): string[] {
   try {
@@ -110,7 +186,8 @@ export function sweepDue(app: App): Fresh[] {
   if (!ids.length) return [];
   const since = Date.parse(kv(app, SWEEP_AT) ?? "");
   if (Number.isFinite(since) && Date.now() - since < app.config.heartbeat.sweepHours * 3600_000) return [];
-  return liveSources(app, ids).map(({ snip: _snip, ...s }) => s);
+  const starts = skippedSince(app);
+  return liveSources(app, ids).map(({ snip: _snip, ...s }) => ({ ...s, ...(starts[s.id] ? { since: starts[s.id] } : {}) }));
 }
 
 /**
@@ -124,6 +201,10 @@ export function swept(app: App, handed: Fresh[], ref?: string) {
   const ids = skippedIds(app).filter((id) => !done.has(id));
   const live = new Set(liveSources(app, ids).map(r => r.id));
   const left = ids.filter((id) => live.has(id));
-  setKv(app, SKIPPED, JSON.stringify(left));
-  if (!left.length) setKv(app, SWEEP_AT, now());
+  tx(app.db, () => {
+    const starts = skippedSince(app);
+    setKv(app.db, SKIPPED, JSON.stringify(left));
+    setKv(app.db, SKIPPED_SINCE, JSON.stringify(Object.fromEntries(left.filter(id => starts[id]).map(id => [id, starts[id]]))));
+    if (!left.length) setKv(app.db, SWEEP_AT, now());
+  });
 }
