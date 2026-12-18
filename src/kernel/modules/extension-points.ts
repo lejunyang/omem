@@ -11,7 +11,13 @@ import type { App } from "../../core/app.ts";
 import { modules } from "./sync.ts";
 import { moduleEnabled } from "./switch.ts";
 
+/** 次序是旧巡检契约：先收阶段证据与归属，再用新材料跟进，最后排对账。 */
+export const workHeartbeatPhases = ["stage-git", "commit-claim", "stage-objects", "item-follow", "stage-reconcile"] as const;
+
 export interface ExtensionPoints {
+  workHeartbeat: { phase: (typeof workHeartbeatPhases)[number]; consumer: string; run(app: App, at: Date): Promise<void> };
+  /** 内置模块的旧工作认领：在启动的禁用期结算后，普通编码交办与 worker 恢复前。不是外部插件钩子。 */
+  beforeWorkRecovery: (app: App) => void | Promise<void>;
   /** The lines of a person's own skills in a run for them (agent/run/context-inputs.ts); none while the skills module is off. */
   personalSkillLines: (app: App, userId: string) => string;
 }

@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx, stmt } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -178,6 +179,7 @@ function saveThread(app: App, row: ThreadRow, ext: ReviewExternal, update: Parti
 }
 
 export async function refreshThreads(app: App, filter: { object?: string; runId?: string; viewer?: string } = {}) {
+  if (!moduleEnabled("coding")) return { refreshed: 0, failed: 0 };
   const condition = filter.object ? "json_extract(f.external,'$.object')=?" : filter.runId
     ? "f.id in (select x.id from review_findings x join reviews v on v.id=x.review_id where v.code_run_id=? union select id from review_findings where checked_run=?)"
     : lastCheck + "<?";

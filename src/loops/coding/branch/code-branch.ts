@@ -495,6 +495,7 @@ const SETTLE_ASKS = [...ROUND_ASKS, "work-deliver", "code-task", "code-sync"];
  * Only work idle for an hour, with no round running and no Git operation stopped half way.
  */
 export async function settleCodeWorks(app: App) {
+  if (!moduleEnabled("coding")) return { pushed: [], superseded: [] };
   const since = new Date(Date.now() - 60 * 86400_000).toISOString();
   const roots = all<{ id: string; created_at: string; open: number }>(app.db, `select id, created_at,
       (json_extract(output, '$.appliedAt') is null and json_extract(output, '$.discardedAt') is null and json_extract(output, '$.supersededBy') is null) open

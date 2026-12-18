@@ -54,6 +54,18 @@ export const flowsModule: ModuleManifest = {
   // 本地试验仍用 study-trial；与某一轮阶段绑定的旧队列也不能在流程关闭后跑。
   runInputKeys: ["flowStartedAt"],
   consumers: consumers.filter(c => c.id.startsWith("flow-") || c.id === "flows.engine"),
+  extends: { workHeartbeat: [
+    { phase: "stage-git", consumer: "flows.engine", async run(app) {
+      (await import("./engine.ts")).attachFlows(app);
+      await (await import("./signals.ts")).checkStageGitSignals(app);
+    } },
+    { phase: "stage-objects", consumer: "flows.engine", async run(app, at) {
+      await (await import("./plugins/objects.ts")).pollObjects(app, at);
+    } },
+    { phase: "stage-reconcile", consumer: "flows.engine", async run(app, at) {
+      await (await import("./engine.ts")).flowReminders(app, at);
+    } },
+  ] },
   routes: {
     legacy: Object.keys(rules).filter(key => key === "GET /api/flows" || key.includes(" /api/items/")),
     rules,

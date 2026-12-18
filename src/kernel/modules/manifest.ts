@@ -57,7 +57,7 @@ export type ModuleManifest = {
   recoveredReplyAllowed?: (app: App, from: { userId: string; createdAt: number; threadSettings: Readonly<Record<string, unknown>> }) => boolean;
   roles?: { name: string; file: URL; group: string; upkeep?: boolean }[];
   runKinds?: Record<string, RunHandler>;
-  schedules?: { id: string; kind: string; cron: string; enabled: boolean; label: string; run(app: App, s: Schedule): unknown }[];
+  schedules?: { id: string; kind: string; cron: string; previous?: readonly string[]; enabled: boolean; label: string; run(app: App, s: Schedule): unknown }[];
   /** The groups its tools are in (tool-help.ts TOOL_GROUPS): `capability` is a capability or permission name, `doc` the page skills/omem/references/<doc>.md. */
   toolGroups?: { id: string; label: string; capability: string; doc: string; tools: string[] }[];
   /** Hand-in tools are only granted directly. Starters can launch coding or review. Review checks may use the tools marked for review. */

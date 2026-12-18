@@ -23,7 +23,7 @@ const toSchedule = (r: Row): Schedule => ({ id: r.id, kind: r.kind, cron: r.cron
  * default used to have; a stored row still holding one of them was never changed by the owner and is
  * moved to the new default, any other value is the owner's and stays.
  */
-const DEFAULTS: { id: string; kind: string; cron: string; previous?: string[]; enabled: boolean; label: string }[] = [
+const DEFAULTS: { id: string; kind: string; cron: string; previous?: readonly string[]; enabled: boolean; label: string }[] = [
   { id: "holiday-refresh", kind: "holiday-refresh", cron: "0 1 * * *", enabled: true, label: "每天刷新工作时间口径的公开节假日来源；失败时保留上次数据" },
   { id: "heartbeat", kind: "heartbeat", cron: "2-59/15 * * * *", previous: ["*/15 * * * *"], enabled: true, label: "巡检：到期提醒、等待回复与关注事项" },
   { id: "activity", kind: "activity", cron: "22-59/30 * * * *", previous: ["*/30 * * * *"], enabled: true, label: "记录代码仓库的活动：新提交和未提交的改动（只读本机 Git）" },
@@ -35,7 +35,6 @@ const DEFAULTS: { id: string; kind: string; cron: string; previous?: string[]; e
   { id: "outcome-review", kind: "outcome-review", cron: "20 5 * * *", enabled: true, label: "回扫回答：发出满一天的回答由 outcome-reviewer 带着整段对话再读一遍，分成一件件事，判每次回答的结果、每件的类型，记下查数记录；只在设定的时段里排（默认凌晨 0–7 点），一段交完接着排下一段；本人标的和按表情记的不碰（时段和每天条数在设置 → 代你回复 里改）" },
   { id: "repo-sync", kind: "repo-sync", cron: "5 * * * *", previous: ["0 * * * *"], enabled: true, label: "每小时同步代码仓库：拉取远端（只 fetch，不动工作目录），基线或工作目录有变化才重读变了的文件，刷新跟着的分支，清理过期的分支和交办索引，并检查受影响页面（没有变化时只问一次远端各分支的位置，不拉取）" },
   { id: "digest", kind: "digest", cron: "1-59/10 * * * *", previous: ["*/10 * * * *"], enabled: true, label: "整理存量材料：按本人开的整理任务，一批一批地给材料分级、把重点材料提炼成知识页和记忆（没有进行中的整理任务时什么都不做）" },
-  { id: "review-thread-sync", kind: "review-thread-sync", cron: "4-59/5 * * * *", previous: ["*/5 * * * *"], enabled: true, label: "读回平台上的评审讨论" },
   { id: "platform-sync", kind: "platform-sync", cron: "10-59/20 * * * *", previous: ["*/20 * * * *"], enabled: true, label: "同步盯着的平台内容：Figma、Notion、GitHub 等平台上你让助手盯着的文件、页面、仓库，改过的重新存成材料（以盯的人的连接读；没有盯着的东西时什么都不做）" },
   { id: "archive-sweep", kind: "archive-sweep", cron: "40 1 * * *", enabled: true, label: "每晚把该归到业务空间的材料从个人空间移走：挂在业务事项或规则上的工作文件跟过去；被业务页面、事项或记忆引用、同目录文档已归档、空间或归档规则有变化的个人空间材料，按预算交给归档判断（预算在归档规则页改；没有待判的什么都不做）" },
   { id: "peer-backup", kind: "peer-backup", cron: "15-59/20 * * * *", previous: ["*/20 * * * *"], enabled: true, label: "备份别的设备的数据：到期的备份看一眼那台设备连不连得上（直连或经别的设备），连得上就把它的数据拉进设定的目录；没有设置备份时什么都不做（omem peer backup）" },
