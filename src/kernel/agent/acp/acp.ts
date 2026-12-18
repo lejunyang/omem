@@ -1,3 +1,5 @@
+import { modelLaunchInfo,materializeModelLaunch } from "../credentials/member-model-launch.ts";
+import { pluginBackendStatus } from "../backends/catalog.ts";
 import { isTraeModelRestriction, modelRestriction, noteModelRestriction, sourceOf } from "../backends/model-restriction.ts";
 import { modelDisplayName } from "../ai/ai-keys.ts";
 import { keyedModelEnv } from "../../../core/config.ts";
@@ -98,6 +100,10 @@ function distinctModels(p: ProbeInfo) {
  */
 export async function openAcp(profile: AgentProfile, opts: AcpOpenOptions, emitSetup: (e: AgentEvent) => void = () => {}): Promise<AcpHandle> {
   profile = { ...profile, idleTimeoutMs: idleTimeoutFor(profile) };
+  if (pluginBackendStatus(profile)?.memberModelSource) {
+    if (!opts.app || !modelLaunchInfo(profile) || opts.probe || opts.attached) throw new Error("成员模型需从本人选定模型的会话启动");
+    return openAcpOnce(profile,{...opts,host:undefined,strictSelection:{...opts.strictSelection,model:true}},emitSetup);
+  }
   const named = !!(opts.strictSelection?.model || opts.strictSelection?.effort);
   const waits = named ? catalogRetryMs.named : catalogRetryMs.other;
   let redetected = false;
@@ -135,7 +141,7 @@ export async function openAcp(profile: AgentProfile, opts: AcpOpenOptions, emitS
 async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { tolerateCatalog?: boolean }, emitSetup: (e: AgentEvent) => void = () => {}): Promise<AcpHandle> {
   if (opts.signal?.aborted) throw new Error("CANCELLED");
   // What this backend listed the last time it was probed (probe.ts): what it is known to have.
-  const probes = opts.app && !opts.probe ? await import("../../../loops/improve/probe.ts") : null;
+  const probes = !modelLaunchInfo(profile) && opts.app && !opts.probe ? await import("../../../loops/improve/probe.ts") : null;
   const known = probes ? probes.cachedProbe(opts.app!, profile.id, accountOf(profile)?.userId) : null;
   // The model and level go in at launch where the backend takes them (catalog.ts launchConfig): the session then
   // runs on them even while its catalog lists neither. A level the backend is known not to have for the model is left out.
@@ -172,7 +178,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     emit({ type: "status", text });
   }, relayOptions) : undefined;
   if (hostLaunch && relay) hostLaunch.relayToken = relay.token;
-  const overrides = { ...atLaunch, ...opts.mcp?.env, ...opts.env };
+  const memberLaunch = modelLaunchInfo(profile) && opts.app ? await materializeModelLaunch(opts.app,profile) : undefined;
+  const overrides = { ...atLaunch, ...opts.mcp?.env, ...opts.env, ...memberLaunch?.env };
   const env = { ...profile.env, ...overrides };
   const child = taken ? taken.child as unknown as ReturnType<typeof launch> : await (await import("../egress/egress-run.ts")).launchRun(profile, { ...opts, hostLaunch: hostLaunch ?? undefined }, (sandbox, ownSandbox) => {
     requirePluginBackend(profile);
@@ -182,13 +189,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     const writable = extraWritableArgs(profile, [...(ownSandbox?.plan.work.rw ?? opts.workspace?.rw ?? []), launchEnv.OMEM_ARTIFACTS, launchEnv.OMEM_RUN_DIR]);
     return launch(profile.command, [...profile.args, ...memoryOff.args, ...writable], { cwd: opts.cwd, env: codexAcpEnv(profile, launchEnv), workspace: opts.workspace, ownSandbox, sandbox, host: hostLaunch ?? undefined });
   }).catch((error) => {
-    relay?.close();
+    memberLaunch?.close();relay?.close();
     throw error;
   });
   const guardedToken = env.OMEM_COMMAND_GATE && env.OMEM_TOKEN === opts.mcp?.token ? opts.mcp?.token : undefined;
   if (guardedToken) (await import("../../../agents/tools.ts")).trackCommandTurns(guardedToken);
   const stopped = new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.once("error", () => resolve()); });
-  void stopped.then(() => relay?.close());
+  void stopped.then(() => { memberLaunch?.close();relay?.close(); });
   if (hosted && child instanceof hosted.HostedChild) await hosted.configureHost(opts.app!, child, profile, opts.mcp?.token, text => { touch(); emit({ type: "status", text }); }, opts.signal, taken ?? undefined, relayOptions);
   let stderr = "";
   child.stderr.on("data", (d: Buffer) => {
@@ -510,6 +517,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     // A model asked for by an ID the backend has since renamed (the last probe's display name for it, or a
     // rename a later probe saw) is the same model under its new ID: use that, and say so.
     const pickModel = (value: string, values: string[], names: Map<string, string>) => {
+      if (memberLaunch) return {value,matched:values.includes(value),renamed:false};
       const chosen = resolveModelChoice(value, values, names, opts.strictSelection?.excludedModels);
       const to = chosen.matched || !probes ? null : probes.renamedModel(opts.app!, known, value, values);
       if (!to) return { ...chosen, renamed: false };

@@ -1,3 +1,4 @@
+import { ownModelProfile } from "../credentials/member-model-launch.ts";
 import { loadRole, roleFromText } from "../load-role.ts";
 import { workRepos } from "../backends/backend-eligibility.ts";
 import { sandboxPackageEnv } from "../credentials/downloads.ts";
@@ -222,7 +223,7 @@ export function prepareRun(
   // A member's run uses their own account of the backend when they logged in to it (agents/accounts.ts);
   // not logged in to one that must be their own, it may move on in the run's fallback order (`own-or-other`).
   // A keyed Codex / Claude Code keeps a member's sessions in a config directory of their own (core/ai-keys.ts).
-  const profile = withKeyedUser(input.profile ?? accountProfile(app, { ...input, userId }), userId, OWNER);
+  const profile = ownModelProfile(app,withKeyedUser(input.profile ?? accountProfile(app, { ...input, userId }), userId, OWNER),userId);
   if (!input.shadow) recordRunAI(app, input.runId, profile, false);
   if (role && input.runId && !input.shadow) run(app.db, "update runs set roles = coalesce(roles, '|') || ? || '|' where id = ? and instr(coalesce(roles, ''), ?) = 0", roleName, input.runId, `|${roleName}|`);
   if (!app.baseUrl) throw new Error("omem 服务尚未启动，无法为 Agent 提供工具");

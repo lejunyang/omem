@@ -263,6 +263,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       p.connectors.push(registerAgentLogin(manifest.id, def, () => pluginSettings(app, manifest.id, manifest.settings, OWNER)));
       p.logins.push(`${def.backend}:${def.id}`);
     },
+    supportsMemberModelSources: true,
     supportsMemberCommandEnv: true,
     supportsCommandDescribe: true,
     supportsDownloads: true,

@@ -13,6 +13,7 @@ export const pluginBackendSchema = z.object({
   npm: text.optional(), install: text.optional(), model: text.optional(), effort: text.optional(),
   skills: z.object({ read: z.array(text).max(20), write: text }).strict().optional(),
   launchConfig: z.object({ env: envName, model: text.optional(), effort: text.optional() }).strict().optional(),
+  memberModelSource: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
   egressHosts: z.array(z.string().regex(/^(?:\*\.)?[a-zA-Z0-9.-]+$/)).max(50).optional(),
   /** A read-only adapter printing normalized quota windows as JSON; covered by backend trust. */
   quota: quotaCommandSchema.optional(),

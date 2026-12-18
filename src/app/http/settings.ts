@@ -1,3 +1,4 @@
+import { registerMemberModelRoutes } from "../../kernel/agent/http/member-models.ts";
 import { groupsSchema, policySchema } from "../../kernel/agent/ai/ai-policy-schema.ts";
 import { policyBackends, policyUsage, validatePolicy } from "../../kernel/agent/prompt/ai-policy.ts";
 import { classIds, runClasses } from "../../kernel/agent/run/run-classes.ts";
@@ -29,6 +30,7 @@ import { backendNameTable, modelNameTable } from "../../kernel/agent/ai/model-na
 import { q, authOf, who } from "../../kernel/http/request.ts";
 
 export async function registerSettingsRoutes(server: FastifyInstance, app: App) {
+  registerMemberModelRoutes(server,app);
   const settingsAccess = (req: FastifyRequest) => {
     const access = capabilityAccess(app, who(req), null);
     return {

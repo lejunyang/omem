@@ -139,7 +139,7 @@ export async function startProxy(listen: string | { host: string; port: number }
     if (url.username || url.password || (inside ? inside.origin !== url.origin : url.protocol !== "http:") || (raw.startsWith("/") && !inside && !callback)) throw new Refused("请求地址无效");
     const source = callback && req.method === "GET" && /^\/api\/downloads\/([a-f0-9]{64})\//.exec(url.pathname)?.[1];
     const download = source && url.pathname.startsWith(downloadPath(opts.callback!.token, source));
-    if (callback && !download && !relayPath.test(url.pathname) && (!callbackPath.test(url.pathname) || req.headers.authorization !== "Bearer " + opts.callback!.token)) throw new Refused("需要本次运行的入口与令牌");
+    if (callback && !download && !relayPath.test(url.pathname) && !(req.method==="POST" && /^\/api\/ai\/member-relay\/v1\/(responses|messages)$/.test(url.pathname)) && (!callbackPath.test(url.pathname) || req.headers.authorization !== "Bearer " + opts.callback!.token)) throw new Refused("需要本次运行的入口与令牌");
     if (callback && opts.callback?.target) {
       const target = new URL(opts.callback.target);
       url.host = target.host;

@@ -13,6 +13,7 @@ import { commandExists } from "../host/spawn.ts";
  * ACP registry (`omem agents registry`) or by hand in config.agents.profiles.
  */
 export type CatalogEntry = {
+  memberModelSource?: string;
   /** Writable state of the local login beyond its session history and skill directory. */
   statePaths?: string[];
   stateFiles?: string[];
@@ -265,7 +266,7 @@ export function pluginBackendStatus(profile: Pick<AgentProfile, "id" | "source" 
   const id = profile.source ?? profile.id, e = pluginDeclarations.get(id);
   if (!e && !profile.plugin) return undefined;
   const available = !!e && acpCatalog.some(c => c.id === id && c.plugin === e.plugin);
-  return { plugin: e?.plugin ?? profile.plugin!, name: e?.pluginName ?? profile.plugin!, available, ...(!available && { reason: "这个后端来自已停用或未信任的插件" }) };
+  return { ...(e?.memberModelSource && {memberModelSource:e.plugin+":"+e.memberModelSource}), plugin: e?.plugin ?? profile.plugin!, name: e?.pluginName ?? profile.plugin!, available, ...(!available && { reason: "这个后端来自已停用或未信任的插件" }) };
 }
 export class PluginBackendUnavailable extends Error {}
 export function requirePluginBackend(profile: Pick<AgentProfile, "id" | "source" | "plugin" | "peer">) {

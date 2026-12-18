@@ -19,7 +19,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
 
 /** 设置 → 知识 → 检索与记忆: vectors, reranking, memories brought into a conversation, and checking what gets written as memory. */
 const { config, profiles, saveConfig } = useSettings();
-const { profileOptions, probes, effortsOf, modelOptionsFor, loadProbes } = useBackends(profiles);
+const { profileOptions, probes, scoped, effortsOf, modelOptionsFor, loadProbes } = useBackends(profiles);
 watch(() => profiles.value.length, (n) => { if (n) void loadProbes(); }, { immediate: true });
 
 /** Where a local model comes from, in the owner's words (search/local-models.ts: osdk first, then its own download). */
@@ -195,7 +195,7 @@ function removeCompare(i: number) {
         </div>
         <div class="pick3">
           <UiSelect v-model="compareDraft.profile" size="sm" width="200px" aria-label="对比后端" placeholder="选择后端" :options="profileOptions" />
-          <UiSelect v-if="(probes[compareDraft.profile]?.data?.models.length ?? 0) > 0" v-model="compareDraft.model" size="sm" width="180px" aria-label="对比模型" :options="modelOptionsFor(compareDraft.profile, 'model')" />
+          <UiSelect v-if="scoped(compareDraft.profile) || (probes[compareDraft.profile]?.data?.models.length ?? 0) > 0" v-model="compareDraft.model" size="sm" width="180px" aria-label="对比模型" :options="modelOptionsFor(compareDraft.profile, 'model')" />
           <input v-else v-model="compareDraft.model" class="input sm" style="width: 160px" placeholder="模型（可选）" aria-label="对比模型" />
           <UiSelect v-if="effortsOf(compareDraft.profile, compareDraft.model || undefined).length" v-model="compareDraft.effort" size="sm" width="120px" aria-label="对比强度" :options="modelOptionsFor(compareDraft.profile, 'effort', undefined, compareDraft.model || undefined)" />
           <input v-else v-model="compareDraft.effort" class="input sm" style="width: 110px" placeholder="强度（可选）" aria-label="对比强度" />

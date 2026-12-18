@@ -93,7 +93,18 @@ export function credentialHold(app: App, userId: string, kind: string): Hold {
   const r = one<Row>(app.db, "select * from credential_holds where user_id=? and kind=?", userId, kind);
   return r ? fromRow(r) : emptyHold(userId);
 }
+// A fresh login must not resurrect capabilities minted by an earlier login of the same member.
+const modelLogins = new WeakMap<App,Map<string,AbortController>>();
+export function modelLoginLifetime(app:App,member:string,kind:string) {
+  const keys=modelLogins.get(app)??new Map<string,AbortController>(),key=JSON.stringify([member,kind]);
+  const current=keys.get(key)??new AbortController();keys.set(key,current);modelLogins.set(app,keys);
+  return current.signal;
+}
+function revokeModelLogin(app:App,id:string,kind:string) {
+  const keys=modelLogins.get(app),key=JSON.stringify([id,kind]);keys?.get(key)?.abort();keys?.delete(key);
+}
 function save(app: App, userId: string, kind: string, hold: Hold) {
+  if (hold.state!=="logged-in") revokeModelLogin(app,userId,kind);
   run(app.db, `insert into credential_holds(user_id,kind,state,account_name,expires_at,refresh_at,check_day,checked_at,sharing,notified,last_used_at,error,provision,supplied_backends)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(user_id,kind) do update set state=excluded.state,account_name=excluded.account_name,
     expires_at=excluded.expires_at,refresh_at=excluded.refresh_at,check_day=excluded.check_day,checked_at=excluded.checked_at,
@@ -190,6 +201,12 @@ function context(app: App, id: string, m: CredentialMethod, signal: AbortSignal,
       storeConnection(app, { userId: id, provider, accountId: m.kind, accountName: m.name, scopes: [], accessToken: value });
     },
   } };
+}
+
+/** Host-only model callbacks always use the requester, never credential selection/lending. */
+export function ownModelContext(app: App, id: string, m: CredentialMethod, signal: AbortSignal) {
+  if (!m.modelSource || m.signal.aborted || !activeUser(findUser(app,id)) || !usableCredential(app,id,m.kind)) return null;
+  return context(app,id,m,AbortSignal.any([m.signal,signal]),"check");
 }
 
 // All lifecycle operations for one hold serialize, including cancellation before logout.
@@ -421,6 +438,7 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
   const abort = new AbortController();
   let resolve!: (v: LoginReply) => void, reject!: (e: unknown) => void;
   const p: Pending = { method: m, abort, reply: new Promise((yes, no) => { resolve = yes; reject = no; }) };
+  revokeModelLogin(app,id,kind);
   logins.set(key, p);
   let replied = false;
   const answer = (fn: () => void) => { if (!replied) { replied = true; clearTimeout(first); fn(); } };
@@ -658,6 +676,7 @@ export function suppliedCredentialKind(app: App, id: string, backend: string, ha
 export function logoutCredential(app: App, id: string, kind: string, actor = id) {
   if (id === OWNER) throw new HttpError(400, "用的是这台机器上已有的登录，请在本机退出");
   const key = keyOf(app, id, kind);
+  revokeModelLogin(app,id,kind);
   logins.get(key)?.abort.abort();
   return serial(key, async () => {
     const row = one(app.db, "select 1 from credential_kinds where kind=?", kind);

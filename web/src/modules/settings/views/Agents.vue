@@ -9,6 +9,9 @@ import { aiPolicy, aiText, effectiveGroups, loadAiPolicy, proposalText } from ".
 import { network } from "../../agent/lib/network-status";
 import { useBackends, useSettings, type Profile } from "../lib/ctx";
 import AiBackend, { type AgentLoad } from "../../agent/components/AiBackend.vue";
+import { useSources } from "../../agent/lib/member-sources";
+import { findSource } from "../../agent/lib/member-source-options";
+import MemberSourceCard from "../../agent/components/MemberSourceCard.vue";
 import AiCapacity from "../../agent/components/AiCapacity.vue";
 import AiModels from "../../agent/components/AiModels.vue";
 import AiNetworkConditions from "../../agent/components/AiNetworkConditions.vue";
@@ -128,9 +131,11 @@ async function saveAgents(patch: Record<string, unknown>, note: string) {
   if (patch.profiles) void loadAiPolicy(true);
 }
 /** The installed backends by account: an ACP agent and its CLI fallback are one (their `source`), ACP first. */
+const { sources: memberSources, status: sourceStatus, loadSources } = useSources(true);
+const isMemberSource = (p: Profile) => !!p.pluginBackend?.memberModelSource || !!findSource(memberSources.value, p.id);
 const backendGroups = computed(() => {
   const groups = new Map<string, Profile[]>();
-  for (const p of installedProfiles.value) {
+  for (const p of installedProfiles.value.filter(p => !isMemberSource(p))) {
     const key = p.source ?? p.id;
     groups.set(key, [...(groups.get(key) ?? []), p]);
   }
@@ -146,7 +151,7 @@ async function loadAgentLoad() {
   agentLoad.value = await get<AgentLoad>("/api/agents/load").catch(() => null);
 }
 onMounted(loadAgentLoad);
-const missingProfiles = computed(() => profiles.value.filter((p) => !p.installed));
+const missingProfiles = computed(() => profiles.value.filter((p) => !p.installed && !isMemberSource(p)));
 
 // ---- installing a catalog npm package from the page (src/kernel/agent/backends/adapter.ts): a job on the server, followed here.
 const isOwner = computed(() => state.me?.role === "owner" || !state.me);
@@ -253,11 +258,13 @@ async function saveEdit() {
     <AiModels v-else-if="aiSection !== 'general'" :section="aiSection" :config="config" @save="(ai, note) => saveConfig({ ai }, note)" @changed="load" />
     <template v-else>
       <HelpText lead>理解、写作和编码交给 Agent：你已安装并登录的，或用 API key 生成的（在“API key”里添加）。同一个账号的 ACP 和命令行合在一起，点开设置默认模型、命令别名、网络条件和用量。</HelpText>
+      <MemberSourceCard v-for="s in memberSources" :key="s.id" :source="s" @saved="load" />
+      <p v-if="sourceStatus === 'error'" class="small muted" role="status">插件模型来源暂时不可用。<button type="button" class="btn ghost sm" @click="loadSources(true)">重试</button></p>
       <section id="set-backends" class="card set-card backends">
         <header class="set-card-head"><h3 class="set-title">后端</h3></header>
         <div class="set-card-body">
           <AiBackend v-for="g in backendGroups" :key="g.source" :source="g.source" :profiles="g.profiles" :all="profiles" :config="config" :load="agentLoad" @save="saveAgents" @reload="loadAgentLoad" @changed="() => { void load(); void loadAgentLoad(); }" @network="(v) => (config.agents.networkPolicies = v)" />
-          <div v-if="!backendGroups.length" class="set-pad muted">还没有可用的 Agent，从下面任选一个安装。</div>
+          <div v-if="!backendGroups.length && !memberSources.length" class="set-pad muted">还没有可用的 Agent，从下面任选一个安装。</div>
           <div v-if="orphanNetwork.length" class="set-pad">
             <div class="small muted">没装的后端上还有网络条件：</div>
             <AiNetworkConditions :scope="orphanNetwork" :backends="profiles" no-add @saved="(v) => (config.agents.networkPolicies = v)" />

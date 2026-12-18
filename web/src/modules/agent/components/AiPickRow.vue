@@ -3,6 +3,9 @@ import { computed, watch } from "vue";
 import { detectProbe, probes, reportsModels, seedProbe, type Probe } from "../lib/probes";
 import { backendLabel, modelLabel } from "../lib/model-names";
 import type { AiPick, PolicyBackend } from "../lib/ai-policy";
+import MemberModelSelect from "./MemberModelSelect.vue";
+import { useSources } from "../lib/member-sources";
+import { findSource } from "../lib/member-source-options";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
@@ -11,12 +14,14 @@ import UiSelect from "../../../ui/UiSelect.vue";
  * it (a key's models, `policy`); a backend not detected yet is asked once, as the other pickers do.
  * `empty` names what an empty model or effort means here (the backend's own, or every one).
  */
-type Backend = { id: string; name?: string; installed: boolean; transport?: string; model?: string; effort?: string; canProbe?: boolean; probe?: Probe | null; networkReason?: string | null };
+type Backend = { pluginBackend?: { memberModelSource?: string }; id: string; name?: string; installed: boolean; transport?: string; model?: string; effort?: string; canProbe?: boolean; probe?: Probe | null; networkReason?: string | null };
 const props = defineProps<{ modelValue: AiPick; backends: Backend[]; policy?: PolicyBackend[]; empty?: { model: string; effort: string }; label?: string }>();
 const emit = defineEmits<{ "update:modelValue": [value: AiPick] }>();
 const plain = (name: string) => name.replace(/\s*[(（](ACP|CLI|命令行)[)）]\s*$/i, "");
 const backend = computed(() => props.backends.find((b) => b.id === props.modelValue.profile));
-const probe = computed(() => probes.data[props.modelValue.profile] ?? backend.value?.probe ?? undefined);
+const { sources } = useSources();
+const scoped = computed(() => (!!props.modelValue.profile && !backend.value) || !!(backend.value?.pluginBackend?.memberModelSource || findSource(sources.value, props.modelValue.profile)));
+const probe = computed(() => scoped.value ? undefined : probes.data[props.modelValue.profile] ?? backend.value?.probe ?? undefined);
 const known = computed(() => props.policy?.find((b) => b.id === props.modelValue.profile));
 const backendOptions = computed(() => [
   ...[...props.backends].sort((a, b) => Number(b.installed) - Number(a.installed) || Number(b.transport === "acp") - Number(a.transport === "acp")).map((b) => ({ value: b.id, label: plain(b.name ?? b.id), hint: b.installed ? b.networkReason ?? undefined : "未安装" })),
@@ -46,7 +51,7 @@ function set(key: keyof AiPick, v: string) {
 const probeable = (b: Backend) => reportsModels(b.transport);
 watch(() => backend.value?.id, () => {
   const b = backend.value;
-  if (!b) return;
+  if (!b || scoped.value) return;
   seedProbe(b.id, b.probe);
   if (b.installed && probeable(b) && b.canProbe !== false) void detectProbe(b.id);
 }, { immediate: true });
@@ -55,7 +60,8 @@ watch(() => backend.value?.id, () => {
 <template>
   <div class="ai-pick" role="group" :aria-label="label ?? 'AI'">
     <UiSelect :model-value="modelValue.profile" size="sm" :options="backendOptions" placeholder="选后端" aria-label="后端" @change="(v) => set('profile', v)" />
-    <UiSelect :model-value="modelValue.model ?? ''" size="sm" :disabled="!modelValue.profile" :options="modelOptions" aria-label="模型" @change="(v) => set('model', v)" />
+    <MemberModelSelect v-if="scoped" :backend="modelValue.profile" :model-value="modelValue.model" :empty="emptyLabel.model" size="sm" @change="v => set('model', v)" />
+    <UiSelect v-else :model-value="modelValue.model ?? ''" size="sm" :disabled="!modelValue.profile" :options="modelOptions" aria-label="模型" @change="(v) => set('model', v)" />
     <UiSelect :model-value="modelValue.effort ?? ''" size="sm" :disabled="!modelValue.profile" :options="effortOptions" aria-label="思考强度" @change="(v) => set('effort', v)" />
   </div>
 </template>

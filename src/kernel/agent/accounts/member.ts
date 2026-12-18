@@ -1,3 +1,4 @@
+import { memberBackend,sourceBackendEnabled } from "../credentials/member-models.ts";
 import { doubaoAuthorizationReason, doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
@@ -163,6 +164,7 @@ export type AccountPlan<P> = { kind: "ready"; profile: P; reason?: string } | { 
  * `owner` the owner's login on a backend people log in to. Null: someone else's lent login.
  */
 export function memberAccountUseOf(app: App, userId: string, p: AgentProfile): MemberAccountUse | null {
+  if (memberBackend(p.source??p.id)) return "own";
   const chosen = selectedMemberAccount(p)?.use;
   if (chosen) return chosen;
   if (p.transport === "doubao") return "own";
@@ -176,6 +178,8 @@ export function memberAccountUseOf(app: App, userId: string, p: AgentProfile): M
 
 /** Resolve before checking capacity. The owner's spent marks must not hide a member's own account. */
 export function memberAccountPlan<P extends AgentProfile>(app: App, userId: string, p: P, ownOnly = false, waitForLogin = false, use: MemberAccountUse | undefined = selectedMemberAccount(p)?.use): AccountPlan<P> {
+  if (memberBackend(p.source??p.id)) return sourceBackendEnabled(app,p.source??p.id) && (!use || use==="own")
+    ? {kind:"ready",profile:p,reason:"仅使用本人的账号授权"} : {kind:"blocked",reason:"此来源未启用或不允许借用账号"};
   if (p.transport === "doubao") return doubaoTokenSource(app, userId, p)
     ? { kind: "ready", profile: p, reason: "使用自己的豆包云端授权" }
     : { kind: "blocked", reason: doubaoAuthorizationReason(app, userId) };
