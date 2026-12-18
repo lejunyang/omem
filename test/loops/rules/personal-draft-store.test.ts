@@ -4,8 +4,9 @@ import { afterEach, expect, it } from "vitest";
 import { App } from "../../../src/core/app.ts";
 import { all, dbBackend, exec, one, run, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser, updateUser } from "../../../src/core/users.ts";
+import { addMember, createUser, linkIdentity, updateUser } from "../../../src/core/users.ts";
 import { can } from "../../../src/kernel/identity/permissions.ts";
+import { readerChats } from "../../../src/kernel/identity/chat-readers.ts";
 import { listRules, persistRule } from "../../../src/loops/rules/store.ts";
 import { PERSONAL_RULE_DRAFT_TRIAL_DDL } from "../../../src/loops/rules/personal/draft-schema.ts";
 import { personalRuleDraft, type PersonalRuleDraftResult } from "../../../src/loops/rules/personal/draft-store.ts";
@@ -54,6 +55,12 @@ it("同组成员、管理员和旧库使用独立数据；草稿可跨连接重�
   }, "user", "owner").rule;
   const oldRules = listRules(app);
   const oldSchedules = all(app.db, "select id from schedules order by id");
+  const group = "oc_fixture_shared_intake";
+  for (const userId of [alice, bob]) {
+    linkIdentity(app, userId, "lark", "ou_fixture_" + userId);
+    run(app.db, "insert into lark_chat_members(chat_id,user_id,listed_at) values(?,?,?)", group, userId, "2026-01-01T00:00:00.000Z");
+    expect(readerChats(app, userId, { fresh: true }).has(group)).toBe(true);
+  }
   const a = created(app), b = created(app, bob);
   for (const [userId, foreign] of [[alice, b.id], [bob, a.id]]) {
     expect(personalRuleDraft(app, actor(userId), { op: "read", ruleId: foreign })).toEqual({ outcome: "not-found" });
