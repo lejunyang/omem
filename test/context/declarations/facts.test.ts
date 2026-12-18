@@ -52,6 +52,7 @@ const firstBatch = [
   ["cases.focus", "turn", "CasesFocusTurnInput"],
   ["cases.near", "task", "CasesNearTaskInput"], ["cases.near", "turn", "CasesNearTurnInput"],
   ["cases.playbook", "task", "CasesPlaybookTaskInput"], ["cases.playbook", "turn", "CasesPlaybookTurnInput"],
+  ["repo.lessons", "task", "RepoLessonsTaskInput"],
 ] as const;
 
 
