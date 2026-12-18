@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-18
 ---
 
+## 2026-12-18　场景 B 浏览器端到端测试（重构 P16）
+
+- `test/e2e/proposals-team.test.ts`：三个人各自登录、实例管理员离线，在真实服务和浏览器里走提议、采纳、冲突与失权、成员自己的审批和后台任务、四种晋升、全库八步。
+- 演示数据由 `node scripts/doc-screens.ts --serve --scenario=b` 建；模型是 `test/e2e/proposals-team/agent.ts` 的固定答复，不是真实模型。
+- 没有浏览器或没有构建产物时整组跳过并写“未执行”回执；回执和截图在 `$OMEM_ARTIFACTS/P16/`。
+
 ## 2026-12-18　关掉的种类在调用方原生生效，设置新增 `context.disabled`（重构 R2）
 
 - 从 `src/kernel/modules/context-state.ts`（快照：`contextActive`、`consumerActive`）和 `src/kernel/agent/jobs/periodic.ts`、`src/main.ts` 读起。
