@@ -137,15 +137,16 @@ for (const backend of ["sqlite", "postgres"] as const) describe.skipIf(backend =
     return handle;
   }
 
-  async function assertWaiting(child: ReturnType<typeof launch>, differentFrom?: number) {
+  async function assertWaiting(child: ReturnType<typeof launch>, holder: { pid: number; backendPid?: number }) {
     const identity = await child.ready();
     expect(identity.pid).not.toBe(process.pid);
-    if (differentFrom !== undefined) expect(identity.pid).not.toBe(differentFrom);
+    expect(identity.pid).not.toBe(holder.pid);
     if (backend === "postgres") {
       const end = Date.now() + 4000;
       for (;;) {
-        const waited = one<{ wait_event_type: string }>(db, "select wait_event_type from pg_stat_activity where pid=?", identity.backendPid!);
-        if (waited?.wait_event_type === "Lock") break;
+        const waited = one<{ wait_event_type: string; blocked_by_holder: number }>(db,
+          "select wait_event_type, ? = any(pg_blocking_pids(pid)) as blocked_by_holder from pg_stat_activity where pid=?", holder.backendPid!, identity.backendPid!);
+        if (waited?.wait_event_type === "Lock" && waited.blocked_by_holder === 1) break;
         if (child.ended || Date.now() >= end) throw new Error("PostgreSQL 子进程没有等待被占用的行锁");
         await delay(15);
       }
@@ -163,7 +164,7 @@ for (const backend of ["sqlite", "postgres"] as const) describe.skipIf(backend =
     const first = launch({ kind: "reserve", attempt: attemptFor(left) }, "before-commit");
     await first.waitFor("held");
     const second = launch({ kind: "reserve", attempt: attemptFor(right) });
-    await assertWaiting(second, (await first.ready()).pid);
+    await assertWaiting(second, await first.ready());
     expect(counts().receipts).toEqual([]);
     first.release();
     expect(await first.result()).toMatchObject({ state: "reserved" });
@@ -227,7 +228,7 @@ for (const backend of ["sqlite", "postgres"] as const) describe.skipIf(backend =
     const first = launch(command, "before-commit");
     await first.waitFor("held");
     const second = launch(command);
-    await assertWaiting(second, (await first.ready()).pid);
+    await assertWaiting(second, await first.ready());
     expect(counts().receipts).toEqual(["reserved"]);
     first.release();
     expect(await first.result()).toEqual({ phase: "may-have-started" });
@@ -245,7 +246,7 @@ for (const backend of ["sqlite", "postgres"] as const) describe.skipIf(backend =
     const writer = launch({ kind: "change-grant", attempt, grant: updated }, "before-commit");
     await writer.waitFor("held");
     const armer = launch({ kind: "arm", attempt, binding });
-    await assertWaiting(armer, (await writer.ready()).pid);
+    await assertWaiting(armer, await writer.ready());
     writer.release(); await writer.result();
     expect(await armer.result()).toEqual({ phase: null });
     expect(counts()).toMatchObject({ receipts: ["reserved"], protection: [{ phase: "pending", intent: {
@@ -265,7 +266,7 @@ for (const backend of ["sqlite", "postgres"] as const) describe.skipIf(backend =
     const hold = launch({ kind: "change-grant", attempt, grant }, "before-commit");
     await hold.waitFor("held");
     const armer = launch({ kind: "arm", attempt, binding });
-    await assertWaiting(armer, (await hold.ready()).pid);
+    await assertWaiting(armer, await hold.ready());
     setClock(windowOne.until);
     hold.release(); await hold.result();
     expect(await armer.result()).toEqual({ phase: null });
@@ -275,10 +276,14 @@ for (const backend of ["sqlite", "postgres"] as const) describe.skipIf(backend =
     replaceGrant(db, attempt, nextWindow);
     expect(reconcileModel(db, attempt, { kind: "release-before-arm", binding, retryable: true })).toEqual({ phase: "released-retryable" });
     expect(keysFor(root, grant).map(used)).toEqual([0, 0, 0, 0]);
-    expect(await launch({ kind: "reserve", attempt: attemptFor(root, "business-1", "physical-2") }).result()).toMatchObject({ state: "reserved" });
+    const retry = attemptFor(root, "business-1", "physical-2");
+    const newWindow = await launch({ kind: "reserve", attempt: retry }).result() as ReturnType<typeof reserve>;
+    const newBinding = reserved(newWindow);
     expect(keysFor(root, nextWindow).map(used)).toEqual([1, 1, 1, 1]);
     expect(keysFor(root, grant).map(used)).toEqual([1, 0, 0, 0]); // Only the same all-time root bucket is shared.
     setClock(root.deadline);
+    // The new account window is still open; the distinct root deadline alone prevents arming.
+    expect(await launch({ kind: "arm", attempt: retry, binding: newBinding }).result()).toEqual({ phase: null });
     expect(syncProtection(db, attempt, now)).toMatchObject({ intent: { kind: "private-notice" } }); // Different lifetime.
   });
 
