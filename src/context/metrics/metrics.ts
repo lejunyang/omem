@@ -530,7 +530,7 @@ export function nextTake(m: Metric): string | null {
 }
 
 /** Points and figures of a metric for a reply or a report: series, newest against the baseline, and the charts its view draws. */
-export function readMetric(app: App, idOrName: string, opts: { days?: number; dims?: Record<string, string> } = {}) {
+export function readMetric(app: App, idOrName: string, opts: { days?: number; dims?: Record<string, string>; viewerUserId?: string } = {}) {
   const m = requireMetric(app, idOrName);
   const since = new Date(Date.now() - (opts.days ?? 30) * 86400_000).toISOString();
   // Up to a few thousand points: a metric split many ways has dozens a day.
@@ -543,7 +543,7 @@ export function readMetric(app: App, idOrName: string, opts: { days?: number; di
   const table = metricTable(m, points);
   const { kind, chart, charts } = metricCharts(m, table);
   const changes = [...bySeries.entries()].map(([k, ps]) => ({ dims: json<Record<string, string>>(k, {}), change: changeOf(m, ps) }));
-  const fixedCollection = fixedWindowStatus(app, m);
+  const fixedCollection = fixedWindowStatus(app, m, opts.viewerUserId);
   return { metric: m, points, changes, kind, chart, charts, table, latest: latestOf(table), ...(fixedCollection ? { fixedCollection } : {}) };
 }
 
@@ -551,7 +551,8 @@ const STATUS_TEXT: Record<MetricStatus, string> = { active: "在看", paused: "�
 
 /** Text for an agent: the definition, the latest figures and chart blocks a report can embed. */
 export function metricText(app: App, idOrName: string, opts: { days?: number; dims?: Record<string, string>; chart?: boolean } = {}) {
-  const r = readMetric(app, idOrName, opts);
+  // Agent reports and tool transcripts are not private collector diagnostics.
+  const r = readMetric(app, idOrName, { days: opts.days, dims: opts.dims });
   const m = r.metric;
   const head = [
     `## ${m.name}（${m.id}）`,

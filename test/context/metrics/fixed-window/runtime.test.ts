@@ -4,8 +4,15 @@ import { z } from "zod";
 import type { CallContext, MetricWindowResult } from "../../../../packages/plugin-sdk/server.ts";
 import "../../../../src/main.ts"; // registers the real heartbeat schedule without starting a service
 import { App } from "../../../../src/core/app.ts";
+import { callTool, issueToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
+import { startServer } from "../../../../src/app/http/server.ts";
 import { one } from "../../../../src/core/db.ts";
-import { collectDue, defineMetric, getMetric, metricPoints, readMetric } from "../../../../src/context/metrics/metrics.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
+import { upsertItem } from "../../../../src/context/items/store.ts";
+import { collectDue, defineMetric, getMetric, metricPoints, readMetric, recordPoints } from "../../../../src/context/metrics/metrics.ts";
+import { itemFocus } from "../../../../src/kernel/agent/session/turn-context.ts";
+import { focusBlock } from "../../../../src/kernel/agent/session/turn-focus.ts";
 import { __testHandlers, listRuns } from "../../../../src/kernel/agent/run/runs.ts";
 import { ensureDefaultSchedules, triggerSchedule } from "../../../../src/kernel/runs/scheduler.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
@@ -39,7 +46,7 @@ function register(collect: (ctx: CallContext, r: Request) => Promise<MetricWindo
 function metric(app: App) {
   return defineMetric(app, { name: "虚构工作指标", providerId, providerQuery: { env: "sample" }, unit: "次", schedule: "hourly" });
 }
-const state = (app: App, id: string) => readMetric(app, id).fixedCollection;
+const state = (app: App, id: string) => readMetric(app, id, { viewerUserId: "owner" }).fixedCollection;
 afterEach(() => {
   for (const close of hooks.splice(0)) close();
   for (const app of apps) if (app.db.isOpen) app.db.close();
@@ -70,6 +77,7 @@ it("真实指标定时：UTC 有界窗、缺测和半窗保留未知，晚到才
     lastAttemptAt: iso(at + hour + minute), lastSuccessAt: iso(at + hour + minute),
     latestComplete: { samples: [{ value: 0, dims: {} }], revision: 3 },
   });
+  expect(readMetric(app, m.id)).not.toHaveProperty("fixedCollection");
   expect(metricPoints(app, m.id)).toEqual([]);
   expect(getMetric(app, m.id)!.lastAt).toBeNull();
   expect(one(app.db, "select 1 from notifications limit 1")).toBeUndefined();
@@ -214,3 +222,94 @@ it("现有定时入口调用固定只读能力，不需要分配模型或新作�
     expect(metricPoints(app, m.id)).toEqual([]);
   } finally { network.mockRestore(); }
 });
+
+it("共享指标的固定取数只给绑定账户，不给同空间读者、Owner 或 Agent；原指标点照旧", async () => {
+  const app = setup();
+  const spaceId = "team", collector = "collector", reader = "reader";
+  createSpace(app, { id: spaceId, name: "合成项目" });
+  createUser(app, { id: collector, name: "采集成员" });
+  createUser(app, { id: reader, name: "另一成员" });
+  addMember(app, spaceId, collector, "editor");
+  addMember(app, spaceId, reader, "reader");
+  const item = upsertItem(app, undefined, { title: "合成事项", spaceId, userId: collector }, "user");
+  const publicDims = { group: "shared-point-fixture" }, secret = "private-dimension-fixture", privateValue = 718495;
+  const unseal = vi.fn(async (ctx: CallContext, r: Request) => {
+    const conn = await ctx.connection("fixture");
+    expect(conn?.account).toBe("fake-member-account");
+    const data = await (await conn!.fetch("/read")).json() as { value: number };
+    return { ...done(r, 1, data.value), samples: [{ value: data.value, dims: { group: secret } }] };
+  });
+  register(unseal);
+  const entry = metricProviders.get(providerId)!;
+  metricProviders.set(providerId, { ...entry, context: (_app, userId, spaceId, signal) => ({
+    userId, spaceId, signal, async connection() {
+      return userId === collector
+        ? { account: "fake-member-account", scopes: ["read"], base: null, fetch: async () => Response.json({ value: privateValue }) }
+        : null;
+    },
+  }) });
+  const m = defineMetric(app, { name: "共享事项指标", spaceId, itemId: item.id, providerId, providerQuery: { env: "sample" },
+    unit: "次", baseline: 10, schedule: "hourly" }, { by: "owner", userId: collector });
+  await recordPoints(app, m.id, [{ value: 22, dims: publicDims }]);
+  await collectDue(app, at);
+  expect(unseal).toHaveBeenCalledOnce();
+  expect(unseal.mock.calls[0][0]).toMatchObject({ userId: collector, spaceId });
+  const withoutShadow = (body: unknown) => {
+    expect(body).not.toHaveProperty("fixedCollection");
+    const text = JSON.stringify(body);
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(String(privateValue));
+    expect(text).not.toContain("authorization");
+  };
+
+  const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+  try {
+    const credentials = new Map([collector, reader, "owner"].map(userId => [
+      userId, { authorization: "Bearer " + createApiToken(app, userId, "指标回归") },
+    ]));
+    const detail = async (userId: string) => {
+      const response = await server.inject({ url: `/api/metrics/${m.id}?viewerUserId=${collector}`, headers: credentials.get(userId) });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+      const body = response.json();
+      expect(body.points).toMatchObject([{ value: 22, dims: publicDims }]);
+      return body;
+    };
+    expect((await detail(collector)).fixedCollection).toMatchObject({ status: "complete",
+      latestComplete: { samples: [{ value: privateValue, dims: { group: secret } }] } });
+    withoutShadow(await detail(reader));
+    withoutShadow(await detail("owner"));
+    withoutShadow(readMetric(app, m.id));
+    withoutShadow(readMetric(app, m.id, { viewerUserId: "owner" }));
+
+    for (const userId of [collector, reader, "owner"]) {
+      const list = await server.inject({ url: "/api/metrics", headers: credentials.get(userId) });
+      expect(list.statusCode).toBe(200);
+      const row = (list.json() as { id: string }[]).find(row => row.id === m.id);
+      expect(row).toMatchObject({ latest: { values: [{ value: 22 }] } });
+      withoutShadow(row);
+      const ctx = toolContextForToken(app, issueToolToken({ userId, runId: null, spaceId, spaces: [spaceId], tools: null, actor: "agent" }))!;
+      const out = await callTool(ctx, "metric_read", { metric: m.id, chart: true });
+      expect(out.isError, out.text).toBe(false);
+      expect(out.text).toContain("22次");
+      withoutShadow(out);
+      const focus = focusBlock(app, itemFocus(app, item, "explicit"), userId);
+      if (userId === collector) expect(focus.text).toContain("22次");
+      withoutShadow(focus);
+    }
+
+    // Loss of collection authorisation does not turn retained samples into shared history.
+    addMember(app, spaceId, collector, "reader");
+    expect((await detail(collector)).fixedCollection).toEqual({ status: "blocked", reason: "authorization" });
+    withoutShadow(await detail(reader));
+    withoutShadow(await detail("owner"));
+
+    // An Owner can change the shared definition, but rebinding it cannot adopt the former member's receipt.
+    const edit = await server.inject({ method: "PUT", url: `/api/metrics/${m.id}`, headers: credentials.get("owner"),
+      payload: { providerQuery: { env: "another" } } });
+    expect(edit.statusCode, edit.body).toBe(200);
+    expect(edit.json().providerUserId).toBe("owner");
+    expect((await detail("owner")).fixedCollection).toMatchObject({ status: "waiting", latestComplete: null, coveredThrough: null });
+    withoutShadow(await detail(collector));
+  } finally { await server.close(); }
+}, 30000);
