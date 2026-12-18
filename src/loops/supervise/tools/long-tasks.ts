@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { def, moduleDef } from "../../../kernel/tools/registry.ts";
 import { reportSchema as supervisorReportSchema } from "../supervisor-schema.ts";
 import { HttpError } from "../../../core/util.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -11,8 +11,10 @@ import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { longTaskText } from "../supervisor-command.ts";
 import { ownTurn } from "../../../kernel/tools/turn.ts";
 
+const superviseTool = moduleDef("supervise");
+
 export function registerSuperviseReportTool() {
-  def({
+  superviseTool({
     name: "supervise_report", description: "长任务跟进每轮最后提交任务书建议、目标核对、决定及依据、进度和本人问题。",
     schema: supervisorReportSchema, write: true,
     handler: async (ctx, report) => {
@@ -37,7 +39,7 @@ function supervisorTask(ctx: ToolContext, id: string | undefined, write: boolean
 }
 
 export function registerLongTaskTools() {
-  def({
+  superviseTool({
     name: "start_long_task", write: true,
     description: "本人要求持续跟进一件长任务时，按原话创建目标和工作话题。返回编号与话题，助手会起草任务书请本人确认。",
     schema: startLongTaskSchema.omit({ spaceId: true, threadId: true }).extend({ space: z.string().optional() }),
@@ -53,7 +55,7 @@ export function registerLongTaskTools() {
     },
   });
 
-  def({
+  superviseTool({
     name: "message_supervisor", write: true,
     description: "向指定长任务转达本人的补充原话，唤醒助手跟进。在任务自己的话题里可以省略 task_id。",
     schema: z.object({ task_id: z.string().optional(), text: z.string().min(1) }),

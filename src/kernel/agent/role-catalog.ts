@@ -3,7 +3,6 @@ import { HttpError } from "../../core/util.ts";
 
 // 角色的登记顺序不随目录调整。这里只定位常驻角色，可关闭模块的角色仍由清单提供。
 const coreRoles = [
-  ["supervisor", "loops/supervise"],
   ["commit-claim", "loops/flows"],
   ["item-follow", "loops/flows"],
   ["assistant", "loops/chat"],
@@ -14,7 +13,6 @@ const coreRoles = [
   ["ai-policy-writer", "kernel/agent"],
   ["wiki-checker", "context/wiki"],
   ["heartbeat", "loops/supervise"],
-  ["brief", "loops/supervise"],
   ["curator", "loops/intake"],
   ["triager", "context/sources"],
   ["distiller", "context/wiki"],
@@ -46,7 +44,7 @@ export const roleNames: RoleName[] = [...coreNames];
 const coreGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
   { id: "research", title: "调研", roles: ["researcher"] },
   { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "summarizer", "tab-organizer"] },
-  { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "commit-claim", "supervisor"] },
+  { id: "work", title: "事项与流程", roles: ["heartbeat", "item-follow", "commit-claim"] },
   { id: "code", title: "编码与评审", roles: [] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
   { id: "wiki", title: "Wiki", roles: ["wiki-checker", "distiller", "asks-writer"] },

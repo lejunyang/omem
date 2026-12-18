@@ -35,8 +35,7 @@ export const WEB_TOOL_NAMES = ["web_search", "web_read", "web_research", "web_re
 
 export const ROLE_TOOLS = ["pair_progress", "pair_note", "pair_verdict", "pair_look", "pair_merge","submit_tab_plan", "name_work_branch", "claim_commits", "note_item_change", "submit_item_step", "describe_source", "classify_source", "propose_archive_rule", "review_notes", "review_memories", "settle_items", "submit_review", "submit_change_points", "review_task", "code_workspace", "rule_review", "propose_knowledge_mapping", "plan_tasks", "finish_task", "report_task", "ask_reviewer", "dispatch_tasks", "verify_tasks", "plan_review", "rule_dispute", "attach_artifact", "report_tests", "submit_brief", "meeting_suggest", "submit_playbook", "review_reply_outcomes", "submit_line_state", "propose_lines", "meeting_outcomes", "read_flow_object", "submit_flow_reconcile", "update_situation", "escalate_situation", "mark_situation", "read_situation_review", "propose_situation", "sync_assigned_item", "first_look_outcome", "listen_triage"];
 for (const t of ROLE_TOOLS) CORE_TOOLS.add(t);
-ROLE_TOOLS.push("supervise_report", "record_follow_trial");
-CORE_TOOLS.add("supervise_report");
+ROLE_TOOLS.push("record_follow_trial");
 ROLE_TOOLS.push("pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login");
 for (const t of ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login"]) CORE_TOOLS.add(t);
 ROLE_TOOLS.push("sync_branch");

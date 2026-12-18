@@ -38,12 +38,6 @@ export function registerLongTaskRoutes(server: FastifyInstance, app: App, who: (
       order by updated_at desc,id limit ? offset ?`, ...params, limit, offset);
     return { tasks };
   });
-  server.post("/api/long-tasks", async req => {
-    const body = createBody.safeParse(req.body);
-    if (!body.success) throw new HttpError(400, body.error.message);
-    const { space, ...fields } = body.data, userId = who(req);
-    return startLongTask(app, { ...fields, spaceId: space ?? personalSpaceId(userId), userId });
-  });
   server.get("/api/long-tasks/:id", async req => {
     const task = getLongTask(app, (req.params as { id: string }).id);
     if (!itemAccess(app, who(req), task, "read")) throw new HttpError(404, "没有这个长任务");
@@ -62,5 +56,15 @@ export function registerLongTaskRoutes(server: FastifyInstance, app: App, who: (
     const command = longTaskCommandSchema.safeParse(req.body);
     if (!command.success) throw new HttpError(400, command.error.message);
     return changeLongTask(app, task.id, command.data);
+  });
+}
+
+// 新建随模块关停；列表、历史详情和发起人的退出仍使用原权限。
+export function registerLongTaskCreate(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
+  server.post("/api/long-tasks", async req => {
+    const body = createBody.safeParse(req.body);
+    if (!body.success) throw new HttpError(400, body.error.message);
+    const { space, ...fields } = body.data, userId = who(req);
+    return startLongTask(app, { ...fields, spaceId: space ?? personalSpaceId(userId), userId });
   });
 }

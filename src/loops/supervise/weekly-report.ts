@@ -2,7 +2,7 @@ import { highQuietRules } from "../rules/quiet-stats.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
-import { json, localStamp, now, truncate } from "../../core/util.ts";
+import { HttpError, json, localStamp, now, truncate } from "../../core/util.ts";
 import { listMetrics, metricsSummary } from "../../context/metrics/metrics.ts";
 import { workUri } from "../../context/sources/work.ts";
 import { listCodeWorks } from "../coding/tasks/code-works.ts";
@@ -13,7 +13,7 @@ import { hostAccount, isHostJob, requireHostJob } from "../../kernel/identity/sp
 import { personalContextSpaces } from "../../kernel/identity/context-ownership.ts";
 import { replyOf } from "../../kernel/agent/types.ts";
 import { workStateBrief } from "../../context/work/work-state.ts";
-import { contextActive } from "../../kernel/modules/context-state.ts";
+import { consumerActive, contextActive } from "../../kernel/modules/context-state.ts";
 
 /**
  * The weekly report (Friday afternoon, schedule `weekly-report`): the brief role in its weekly mode
@@ -38,8 +38,14 @@ export function weekLabel(app: App, at = new Date()): string {
   return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
+/** 定时入口没有必需的写目标时安静跳过；显式排队仍给调用者具体错误。 */
+export function scheduledWeeklyReport(app: App) {
+  if (consumerActive("supervise.weekly-report")) return scheduleWeeklyReport(app);
+}
+
 /** Queue the weekly report unless one is waiting or running. */
 export function scheduleWeeklyReport(app: App) {
+  if (!consumerActive("supervise.weekly-report")) throw new HttpError(409, "周报未启用");
   const { userId, spaceId } = hostAccount(app);
   const busy = ["queued", "running"].flatMap(status => listRuns(app, { kind: "brief", status, spaceId }))
     .find(r => r.input.mode === "weekly" && isHostJob(app, r));
@@ -196,6 +202,7 @@ export function weeklyTask(app: App, since: string, until: string, label: string
 
 /** The weekly mode of the brief run (agents/jobs.ts hands it here). */
 export async function weeklyReport(ctx: RunContext) {
+  if (!consumerActive("supervise.weekly-report")) return { quiet: true };
   const app = ctx.app;
   const { userId, spaceId } = requireHostJob(app, ctx.run);
   const spaces = personalContextSpaces(app, userId);

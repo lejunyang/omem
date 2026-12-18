@@ -1,3 +1,4 @@
+import { longTasksActive, requireLongTasks } from "./state.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
@@ -18,10 +19,19 @@ function open(task: LongTask | null) {
 }
 
 export function autoFollowFor(app: App, kind: FollowKind, id: string) {
+  return longTasksActive() ? recordedAutoFollow(app, kind, id) : null;
+}
+
+/** 工作预算和身份校验用原关联，不随是否向跟进助手转达而变化。 */
+export function recordedAutoFollow(app: App, kind: FollowKind, id: string) {
   return open(sourceTask(app, kind, id));
 }
 
 export function ensureAutoFollow(app: App, source: Source): LongTask | null {
+  if (!longTasksActive()) {
+    if (source.explicit) requireLongTasks();
+    return null;
+  }
   return withinTx(app.db, () => {
     const existing = sourceTask(app, source.kind, source.sourceId);
     // A new research round can follow a completed one. An owner opt-out stays attached as "ended" until the owner asks again.
@@ -70,6 +80,7 @@ export function autoFollowInOrigin(app: App, threadId: string, userId: string) {
 
 /** Adopt active work once at service start, before its ordinary handoff cards are reconciled. */
 export async function backfillAutoFollow(app: App) {
+  if (!longTasksActive()) return;
   const { backfillCodeFollow } = await import("../coding/code-auto-follow.ts");
   const { backfillStudyFollow } = await import("../studies/auto-follow.ts");
   backfillCodeFollow(app);
