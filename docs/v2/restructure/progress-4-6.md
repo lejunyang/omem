@@ -132,6 +132,8 @@
 - **R2 留下的**：只由 `context.disabled` 关掉的模块自有种类（页面、记忆、技能、指标、事项、工作近况、案例），模块自己的工具和接口还按模块开关判断，要先把声明里的“自有工具”收窄；已排队的运行不在执行时取消；记忆关着时被动召回的预取没拦；聊天关着时飞书的读工具（`lark_chat_history`、`lark_read`、`lark_message_file`、`set_lark_backfill`）和 `read_situation_review`、`update_situation`、`trial_report` 不拦；事项关着时已在跑的流程的阶段工具不拦；改 `context` 或 `modules` 的设置不提示要重启。
 - **还没做**：N10c 需求（本人 12-18 定的需求留核心，不做）；2c 其余环节；网页 U0、预设 Q0 和三套启动验收。
 
+**2c · N13 流程模块已合入**：流程阶段的工具、路由、角色、卡处理和运行登记归模块。关闭后不启动或推进旧阶段；普通事项跟进和完成记录仍可用。R3 仍需拆分周期入口，确保流程关闭时事项跟进照常排程。本机假模型测试核对关闭、权限、代码信号和提示词兼容。
+
 ## 4. 合并时固定跑的检查
 
 每件合进 main 前在合并用的检出里跑：类型检查；`test/structure/`、`test/esm.test.ts` 和这一件点名的测试；动了运行种类或角色归属的（第 6 期的模块化）再加 `test/context/declarations/` 和 `test/kernel/extension-points.test.ts`（它们按核心和模块的运行种类核对）；带 SQL 的再加 `test/kernel/db/dialect/sql-inventory.test.ts` 和 `test/kernel/db/postgres/sql-pg-check.test.ts`；五份生成物重新生成（分层、结构清单、context 守卫、SQL 清点的 `--update-baseline`，加 `scripts/sql-pg-schema.ts`）。基线确实要涨的写进提交说明。全量测试、构建和 PostgreSQL 上的用例没有在本机跑（PostgreSQL 的由交办在它的环境里跑）。

@@ -459,8 +459,8 @@ async function applyChoice(app: App, itemId: string, c: ChangeRow, choice: numbe
     return;
   }
   if (choice === 0) return withFollowEvidence(app, item.userId, async () => {
-    const f = itemFlow(app, itemId);
-    if (!f || f.endedAt) throw new HttpError(409, "这件事没有在走的流程，不能并进");
+    const f = followAnchor(app, itemId)?.flow;
+    if (!f) throw new HttpError(409, "这件事没有在走的流程，不能并进");
     const affected = json<string[]>(c.stages, []);
     const stage = f.definition.stages.find((s) => affected.includes(s.id));
     if (!stage) throw new HttpError(409, "这条变化没有写影响哪一段，不能并进");

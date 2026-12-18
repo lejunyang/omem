@@ -38,6 +38,7 @@ import { setModulesForTests, syncModules } from "../../src/kernel/modules/host.t
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { wikiModule } from "../../src/context/wiki/module.ts";
 import { itemsModule } from "../../src/context/items/module.ts";
+import { flowsModule } from "../../src/loops/flows/module.ts";
 import { pluginContext, type PluginEnv } from "../../src/kernel/modules/plugins/catalog/blocks.ts";
 import { forgetPlugin, loadPlugins, trustPlugin, untrustPlugin } from "../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../src/app/http/server.ts";
@@ -60,9 +61,9 @@ const hooked: ModuleManifest = {
 };
 // The common role text names the Wiki's run kinds (`when: !distill-scout`), the assistant's and the item role's
 // name the items module's (`when: item-deadline-check`, `when: item-settle`), and a scene word must be some
-// module's run kind: the Wiki and the items module stay known by their run kinds alone, nothing else of them.
+// module's run kind. The common role also names flow-stage; these three modules supply only run kinds.
 const runKindsOf = (m: ModuleManifest): ModuleManifest => ({ id: m.id, label: m.label, adopts: { runKinds: m.adopts?.runKinds }, runKinds: m.runKinds });
-setModulesForTests([runKindsOf(wikiModule), runKindsOf(itemsModule), hooked]);
+setModulesForTests([runKindsOf(wikiModule), runKindsOf(itemsModule), runKindsOf(flowsModule), hooked]);
 afterAll(() => {
   setModulesForTests(null);
   syncModules({});

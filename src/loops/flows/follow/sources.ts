@@ -1,3 +1,4 @@
+import { contextActive } from "../../../kernel/modules/context-state.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, now, truncate } from "../../../core/util.ts";
@@ -218,7 +219,7 @@ function tail(app: App, s: Source) {
  * with the flow. `startedAt` keys the cursors and batches, so a new anchor starts from the current end.
  */
 export function followAnchor(app: App, id: string, at = now()): { startedAt: string; flow: ItemFlow | null } | null {
-  const f = itemFlow(app, id);
+  const f = contextActive("flows") ? itemFlow(app, id) : null;
   if (f && !f.endedAt) return { startedAt: f.startedAt, flow: f };
   const c = itemContext(app, id);
   if (!c || c.byFlow || c.status !== "active" || (c.expiresAt && c.expiresAt <= at)) return null;

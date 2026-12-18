@@ -1,0 +1,64 @@
+// N13: stage execution belongs to flows; generic item follow-up and takeover do not.
+import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { cap, STAGE_HOLDER, type RouteRule } from "../../kernel/identity/routes/rule.ts";
+import { consumers } from "./context/consumers.ts";
+
+declare module "../../kernel/agent/role-catalog.ts" {
+  interface ModuleRoles { "flow-reconcile": true }
+}
+declare module "../../kernel/agent/run/run-kinds.ts" {
+  interface ModuleRunKinds {
+    "flow-stage": true; "flow-runner": true; "flow-reconcile": true; "flow-blocker-check": true; "flow-review": true;
+  }
+}
+
+const rules: Record<string, RouteRule> = {
+  "GET /api/flows": cap("flows.view", "list"),
+  "GET /api/flows/board": cap("flows.view", "list"),
+  "PUT /api/flows/:id/checks": "owner",
+  "DELETE /api/flows/:id/gates/:stage": "self",
+  "POST /api/flows/validate": "owner",
+  "PUT /api/flows/:id": "owner",
+  "DELETE /api/flows/:id": "owner",
+  "GET /api/items/:id/flow": cap("flows.view", "item:p.id"),
+  "POST /api/items/:id/flow/changes/:change": cap("flows.operate", "item:p.id"),
+  "POST /api/items/:id/flow": cap("flows.operate", "item:p.id"),
+  "DELETE /api/items/:id/flow": cap("flows.operate", "item:p.id"),
+  "POST /api/items/:id/flow/stages/:stage/confirm": STAGE_HOLDER,
+  "POST /api/items/:id/flow/stages/:stage/hold": STAGE_HOLDER,
+  "POST /api/items/:id/flow/stages/:stage/skip": cap("flows.operate", "item:p.id"),
+  "POST /api/items/:id/flow/stages/:stage/done": STAGE_HOLDER,
+  "POST /api/items/:id/flow/stages/:stage/reopen": cap("flows.operate", "item:p.id"),
+  "POST /api/items/:id/flow/stages/:stage/record": STAGE_HOLDER,
+  "POST /api/items/:id/flow/stages/:stage/tests/:test": cap("flows.operate", "item:p.id"),
+  "POST /api/items/:id/flow/round": cap("flows.operate", "item:p.id"),
+  "POST /api/items/:id/flow/follow": cap("flows.operate", "item:p.id"),
+  "POST /api/items/:id/flow/stages/:stage/budget": cap("flows.operate", "item:p.id"),
+};
+
+export const flowsModule: ModuleManifest = {
+  id: "flows",
+  label: "流程",
+  description: "流程模板、阶段、关卡和对账；关闭后保留已有数据和普通事项",
+  requires: ["items"],
+  adopts: { roles: ["flow-reconcile"], runKinds: ["flow-stage", "flow-runner", "flow-reconcile", "flow-blocker-check", "flow-review"] },
+  roles: [{ name: "flow-reconcile", file: new URL("./roles/flow-reconcile.md", import.meta.url), group: "work" }],
+  runKinds: {
+    "flow-stage": async ctx => (await import("./engine.ts")).runFlowStage(ctx),
+    "flow-runner": async ctx => (await import("./plugins/runner.ts")).runPluginStage(ctx),
+    "flow-reconcile": async ctx => (await import("./reconcile.ts")).runFlowReconcile(ctx),
+    "flow-blocker-check": async ctx => (await import("./blocker-review.ts")).runFlowBlockerCheck(ctx),
+    "flow-review": async ctx => (await import("./review.ts")).runFlowReview(ctx),
+  },
+  askHandlers: ["flow-stage", "flow-plugin-gate", "flow-save", "flow-reconcile-step"],
+  // 本地试验仍用 study-trial；与某一轮阶段绑定的旧队列也不能在流程关闭后跑。
+  runInputKeys: ["flowStartedAt"],
+  consumers: consumers.filter(c => c.id.startsWith("flow-") || c.id === "flows.engine"),
+  routes: {
+    legacy: Object.keys(rules).filter(key => key === "GET /api/flows" || key.includes(" /api/items/")),
+    rules,
+    async register(server, app, who) {
+      (await import("./http.ts")).registerFlowRoutes(server, app, who);
+    },
+  },
+};

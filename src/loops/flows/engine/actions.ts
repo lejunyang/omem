@@ -1,3 +1,4 @@
+import { requireContextOpen } from "../../../kernel/modules/context-classes.ts";
 import { ledgerOf, requireLedger, stageDriver } from "../ports/ledger-ports.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { finishStage } from "../plugins/gates.ts";
@@ -88,6 +89,7 @@ export async function advanceFlowNow(app: App, id: string) {
 
 /** `note`: what the owner wants this round to look at; the stages of the round read it as the owner's words. */
 export function startRound(app: App, itemId: string, by: FlowActor, at = new Date(), note = "") {
+  requireContextOpen("flows", "开始下一轮流程");
   return serial(app, itemId, async () => {
     if (getItem(app, itemId).userId !== by.userId) throw new HttpError(403, "只有事项本人能开始下一轮");
     const f = running(app, itemId);
@@ -272,6 +274,7 @@ export async function actionNow(app: App, itemId: string, stageId: string, actio
 }
 
 export function reopenStage(app: App, itemId: string, stageId: string, reason: string, refs: string[], by: FlowActor, opts: { feedback?: boolean; startedAt?: string } = {}) {
+  requireContextOpen("flows", "重开流程阶段");
   return serial(app, itemId, async () => {
     if (opts.startedAt && (itemFlow(app, itemId)?.startedAt !== opts.startedAt || itemFlow(app, itemId)?.endedAt)) throw new HttpError(409, "流程已有新的状态");
     if (!reason.trim()) throw new HttpError(400, "重开需要原因");

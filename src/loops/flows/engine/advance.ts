@@ -1,3 +1,4 @@
+import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { drivenStage, ledger, ledgerOf, requireDriver, stageDriver, stageDrivers, wrapsUp } from "../ports/ledger-ports.ts";
 import { finishStage } from "../plugins/gates.ts";
 import { pollFlowSignal } from "../plugins/signals.ts";
@@ -81,7 +82,7 @@ export function advance(app: App, itemId: string, cause = "状态变化") {
   return serial(app, itemId, () => advanceNow(app, itemId, cause));
 }
 export async function advanceNow(app: App, itemId: string, _cause: string, at = new Date()) {
-  if (!itemFlow(app, itemId) || itemFlow(app, itemId)!.endedAt) return;
+  if (!contextActive("flows") || !itemFlow(app, itemId) || itemFlow(app, itemId)!.endedAt) return;
   const item = getItem(app, itemId);
   if (isClosed(item.status)) { await end(app, itemId, "事项已关闭", "closed"); return; }
   for (let pass = 0; pass < 20; pass++) {

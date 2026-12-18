@@ -36,6 +36,7 @@ import { question, blockerCard } from "./engine/questions.ts";
 import { localStage, type StageItem, batchTask, prepareStage } from "./engine/execution.ts";
 import { roundNow, advance, advanceNow, reportStage, RECONCILED_DONE, loadItemListeners } from "./engine/advance.ts";
 import { flowView } from "./engine/view.ts";
+import { contextActive, consumerActive } from "../../kernel/modules/context-state.ts";
 import { requireContextOpen } from "../../kernel/modules/context-classes.ts";
 
 export { flowOperation } from "./engine/state.ts";
@@ -53,6 +54,7 @@ registerAskHandler("study-next-round", async (app, ask, ctx) => {
   run(app.db, "update item_stages set ask_id=null where item_id=? and stage_id=?", f.itemId, s.id);
   if (ask.choice === 0) roundNow(app, f, by, new Date());
 }, (app, ask, ctx, by, answer) => {
+  requireContextOpen("flows", "答研究的下一轮卡");
   const f = requireLedger().checkGate(app, ask, ctx, by, answer.choice, answer.choice === 0);
   if (answer.choice === null || !f.roundClosedAt || !roundComplete(app, f)) throw new HttpError(409, "请在本轮完成后选择是否开始下一轮");
 }, (app, ctx, answer) => studyOperation(app, String(ctx.itemId), answer));
@@ -195,6 +197,10 @@ registerAskHandler("flow-save", async (app, ask, ctx) => {
 });
 
 export async function flowReminders(app: App, at = new Date()) {
+  if (!contextActive("flows")) {
+    if (consumerActive("item-follow")) await followContexts(app, at);
+    return;
+  }
   attachFlows(app);
   await checkGitSignals(app);
   await pollObjects(app, at);
@@ -226,11 +232,12 @@ export async function flowReminders(app: App, at = new Date()) {
 
 const attached = new WeakSet<App>();
 export function attachFlows(app: App) {
-  if (attached.has(app)) return;
+  if (!contextActive("flows") || attached.has(app)) return;
   attached.add(app);
   attachLedgers(app);
   attachBlockerReviews(app);
   const listener = (e: AppEvent) => {
+    if (!contextActive("flows")) return;
     if (e.type === "changed" && e.entity === "item") {
       const f = itemFlow(app, e.id);
       if (f && !f.endedAt && isClosed(getItem(app, e.id).status)) void advance(app, e.id, "事项关闭").catch((err) => console.warn(`[omem] 事项关闭时结束流程失败：${(err as Error).message}`));
@@ -263,7 +270,7 @@ export function attachFlows(app: App) {
   // Due jobs are taken directly from the deadline index even when every background slot is busy.
   let sweeping = false;
   const deadlines = setInterval(async () => {
-    if (sweeping) return;
+    if (!contextActive("flows") || sweeping) return;
     sweeping = true;
     mark("定时：流程期限");
     try {
@@ -279,7 +286,8 @@ export function attachFlows(app: App) {
   app.events.once("close", () => { app.events.off("event", listener); attached.delete(app); });
 }
 
-const runFlowStage: Parameters<typeof registerHandler>[1] = async (ctx) => {
+export const runFlowStage: Parameters<typeof registerHandler>[1] = async (ctx) => {
+  if (!contextActive("flows")) return { quiet: true, summary: "流程已关闭，不执行阶段" };
   const input = ctx.run.input;
   Object.assign(input, getRun(ctx.app, ctx.run.id).input);
   const stageId = String(input.stageId);
@@ -330,6 +338,4 @@ async function runStageAgent(ctx: Parameters<Parameters<typeof registerHandler>[
   const result = await runRole(ctx.app, { role, spec: spec ?? undefined, stageKey: "flow/agent", execution: input.execution as Execution | undefined, ownAI: input.ownAI === true, spaceId: item.spaceId, requiredTools, requiresLocal: localStage(d), spaces: ctx.run.kind === "study-trial" ? input.spaces as string[] : stageSpaces, cwd: typeof input.cwd === "string" ? input.cwd : undefined, task, runId: ctx.run.id, userId: item.userId, signal: ctx.signal, addTools, denyTools: planner ? ["study_push", "read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "read_item", "read_run", "list_runs", "stage_report"] : ctx.run.kind === "study-trial" ? ["read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "read_item", "read_run", "list_runs", "stage_report", "delegate_code", ...(canPush ? [] : ["study_push"])] : ["study_push", "revise_study_finding", "queue_study_fixes"], artifacts: true, onEvent: (e) => ctx.event(e.type, e) });
   return { text: result.text, ai: result.ai, sessionId: result.sessionId };
 }
-registerHandler("flow-stage", runFlowStage);
 registerHandler("study-trial", runFlowStage);
-registerHandler("flow-runner", async ctx => (await import("./plugins/runner.ts")).runPluginStage(ctx));

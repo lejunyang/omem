@@ -37,7 +37,7 @@
 
 | 批 | 件 | 分支 | 建议谁做 | 预计行数 |
 | --- | --- | --- | --- | --- |
-| 第一批 | N13 流程模块 | `feat/module-flows` | 本机 Opus 子代理 | 550–750 |
+| 第一批 | N13 流程模块（已合入；周期调度拆分留 R3） | `feat/n13-flows-module` | 子代理 | 已验 |
 | 第一批 | N14a 编码模块：清单和入口判断 | `feat/module-coding` | 本机 Opus 子代理 | 600–800 |
 | 第一批 | N18a 关注模块：清单和入口判断 | `feat/module-intake` | 本机 Opus 子代理 | 600–800 |
 | 第一批 | N14c `repo.lessons` 的 task 注入 | `feat/repo-lessons-injection` | 编码 Agent | 250–350 |
