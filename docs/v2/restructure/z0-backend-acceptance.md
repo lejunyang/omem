@@ -5,7 +5,7 @@
 ```sh
 node scripts/restructure/context-acceptance.ts
 node scripts/restructure/context-acceptance.ts --preset personal-notes
-pnpm exec vitest run test/kernel/context-presets.test.ts
+pnpm exec vitest run test/scenarios/context-presets.test.ts
 ```
 
 - 每套由新建临时根目录启动，结束后删除，不接受现有库目录。不会复用主服务端口、登录 HOME、连接或凭据。三套均在夹具里显式关闭飞书等外部接入；团队研发、值班保留“需另配飞书”的预览提示。默认 ACP 是离线脚本，不消耗模型额度。
