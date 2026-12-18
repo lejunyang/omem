@@ -93,7 +93,6 @@ const coreConfigSchema = z.object({
   documents: knowledgeFields.documents,
   ai: providersFields.ai,
   guard: providersFields.guard,
-  lark: channelsFields.lark,
   telegram: channelsFields.telegram,
   mentions: channelsFields.mentions,
   notify: channelsFields.notify,

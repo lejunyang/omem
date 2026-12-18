@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import { registerAssistantChannel, registerChatWatch, registerChatModelCard } from "../../../../loops/chat/channel-points.ts";
 import { saveConfig } from "../../../../core/config.ts";
 import { one } from "../../../../core/db.ts";
@@ -12,12 +13,15 @@ import { registerLegacyCard, type LegacyCard } from "../cards/legacy-cards.ts";
 registerAssistantChannel("lark", {
   id: "lark",
   label: "飞书",
-  enabled: app => app.config.lark.enabled,
-  main: app => app.config.lark.appId ? { appId: app.config.lark.appId, enabled: app.config.lark.enabled } : null,
-  bindings: app => structuredClone(app.config.lark.bots),
+  enabled: app => larkConfig(app).enabled,
+  main: app => {
+    const { appId, enabled } = larkConfig(app);
+    return appId ? { appId, enabled } : null;
+  },
+  bindings: app => structuredClone(larkConfig(app).bots),
   saveBindings(app, bindings) {
     const next = structuredClone(app.config);
-    next.lark.bots = bindings;
+    Object.assign(next, { lark: { ...larkConfig(app), bots: bindings } });
     saveConfig(next, app.home);
     Object.assign(app.config, next);
   },

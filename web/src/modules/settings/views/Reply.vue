@@ -272,7 +272,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </SetRow>
     </SetCard>
 
-    <SetCard id="set-guests" title="访客提问" :keys="['lark.guests']">
+    <SetCard v-if="config.lark?.guests" id="set-guests" title="访客提问" :keys="['lark.guests']">
       <template #help>没有登记为 omem 用户的同事在群里 @ 机器人，或别的机器人 @ 它时：先由“访客提问把关”角色判断该回答、拒绝还是不理（要它执行命令、查私人信息、问无关或敏感的事一律拒绝），再由“回答访客”角色只读这个群的空间（不读任何个人空间）和下面列出的空间作答。两个角色的模型在 Agent 页设置；把关建议用快的小模型，回答访客建议用不带本机命令行的后端。</template>
       <SetRow label="回答未登记的人和别的机器人">
         <UiCheckbox :model-value="!guestsOff" switch aria-label="回答未登记的人和别的机器人" @change="(v) => saveGuests({ enabled: v }, v ? '已开启访客提问' : '已关闭访客提问')" />
@@ -318,7 +318,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </SetRow>
     </SetCard>
 
-    <SetCard id="set-commands" title="私聊指令" :keys="['lark.commands']">
+    <SetCard v-if="config.lark?.commands" id="set-commands" title="私聊指令" :keys="['lark.commands']">
       <template #help>在你和别人的私聊里输入指令（每分钟用 lark-cli 读一次你发的私聊消息）。只有你亲手发出指令时，omem 才会以你的身份在那个私聊里发一条消息，结尾带上署名。</template>
       <SetRow label="开启私聊指令">
         <UiCheckbox :model-value="!commandsOff" switch aria-label="开启私聊指令" @change="(v) => saveCommands({ enabled: v }, v ? '已开启私聊指令' : '已关闭私聊指令')" />
@@ -342,7 +342,7 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
       </SetRow>
     </SetCard>
 
-    <SetCard id="set-invite" title="拉人进群" :keys="['lark.invite']">
+    <SetCard v-if="config.lark?.invite" id="set-invite" title="拉人进群" :keys="['lark.invite']">
       <template #help>助手可以用你的身份把人或机器人拉进你所在的群。拉人每次都要你批准，卡片上列出每个群和每个人；拉机器人（omem 自己的，或在你的群里见过、认得出名字的）默认直接拉，事后在回复里告诉你。</template>
       <SetRow label="拉机器人进群也要我批准">
         <UiCheckbox :model-value="!!config.lark.invite?.botApproval" switch aria-label="拉机器人进群也要我批准" @change="(v) => saveConfig({ lark: { ...config.lark, invite: { ...(config.lark.invite ?? {}), botApproval: v } } }, v ? '拉机器人进群也要你批准' : '拉机器人进群不用批准')" />

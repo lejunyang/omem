@@ -124,9 +124,9 @@ function saveCapture(patch: Record<string, unknown>, note = "已保存") {
 
 // Feishu knowledge bases: how they are read and digested (the list itself is on 材料 → 知识库).
 type KbSettings = { direction: string; autoApply: "off" | "safe" | "all"; dailyDocs: number; readMode: "nightly" | "steady"; steady: { minutes: number; docs: number }; digestDocs?: number };
-const kb = computed<KbSettings>(() => ({ readMode: "nightly", steady: { minutes: 5, docs: 1 }, ...config.value.lark.knowledge }));
+const kb = computed<KbSettings>(() => ({ readMode: "nightly", steady: { minutes: 5, docs: 1 }, ...config.value?.lark?.knowledge }));
 const kbDirection = ref("");
-watch(() => config.value?.lark.knowledge?.direction, (d) => (kbDirection.value = d ?? ""), { immediate: true });
+watch(() => config.value?.lark?.knowledge?.direction, (d) => (kbDirection.value = d ?? ""), { immediate: true });
 /** Through the knowledge-base interface, not the whole configuration: a changed direction sends the ones put aside back to the scout. */
 async function saveKb(patch: Record<string, unknown>, note = "已保存") {
   try {
@@ -177,9 +177,11 @@ async function grantPerms() {
   }
 }
 
+watch(() => !!config.value?.lark?.capture, available => {
+  if (available) { void loadCaptured(); void loadCrawls(); }
+}, { immediate: true });
+
 onMounted(() => {
-  void loadCaptured();
-  void loadCrawls();
   void get<ListenView[]>("/api/listen").then((l) => (listens.value = l)).catch(() => (listens.value = []));
 });
 </script>
@@ -192,9 +194,9 @@ onMounted(() => {
       <span class="grow">关注：{{ listens === null ? "…" : activeListens ? `在关注 ${activeListens} 件事` : "还没有关注" }}。看着哪些群和事、怎么回，在工作页里看和改</span>
       <RouterLink to="/">去工作页看</RouterLink>
     </div>
-    <UiSegmented v-model="sub" size="sm" aria-label="采集分类" :options="SUBS" />
+    <UiSegmented v-if="config.lark?.capture" v-model="sub" size="sm" aria-label="采集分类" :options="SUBS" />
 
-    <template v-if="sub === 'docs'">
+    <template v-if="config.lark?.capture && sub === 'docs'">
       <SetCard id="set-lark-docs" title="导入飞书文档">
         <template #help>读飞书文档时，它链接的文档和它在知识库里的子页面一起导入，层数从最先给的那篇算起（不是每篇子文档各算一遍）。整个知识库或很大的目录交给助理用“知识库爬取”分批读，进度存在库里，可以配合定时规则每天读一批。</template>
         <SetRow label="跟随层数" hint="0–5，0 = 只读这一篇">
@@ -279,7 +281,7 @@ onMounted(() => {
       </SetCard>
     </template>
 
-    <template v-else-if="sub === 'capture'">
+    <template v-else-if="config.lark?.capture && sub === 'capture'">
       <SetCard id="set-lark-capture" title="个人消息采集">
         <template #help>使用本机 lark-cli 的个人登录读取会话；除了你亲手发出的私聊指令和规则里的“拉机器人进群”，从不以你的身份发消息或操作；定时采集在“定时任务”里开。omem 机器人自己的私聊和它在群里发的消息不会被采集。</template>
         <template #aside><button class="btn ghost sm" @click="pollNow">立即采集</button></template>

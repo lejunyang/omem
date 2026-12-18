@@ -51,7 +51,7 @@ export function registerLarkAdministrationTools() {
       const out: string[] = [];
       if (pace) {
         const { saveConfig } = await import("../../../../core/config.ts");
-        const b = ctx.app.config.lark.capture.backfill;
+        const b = larkConfig(ctx.app).capture.backfill;
         if (a.pages_per_minute !== undefined) b.pagesPerMinute = a.pages_per_minute;
         if (a.concurrency !== undefined) b.concurrency = a.concurrency;
         saveConfig(ctx.app.config, ctx.app.home);

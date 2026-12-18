@@ -91,9 +91,6 @@
     "src/loops/supervise/heartbeat-material.ts",
     "src/loops/supervise/weekly-report.ts"
   ],
-  "channelConfig": [
-    "src/app/http/settings.ts",
-    "src/app/setup/channels.ts"
-  ],
+  "channelConfig": [],
   "channelUserWrites": {}
 }

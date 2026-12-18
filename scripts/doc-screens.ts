@@ -10,6 +10,7 @@
  * Uses the installed Edge or Chrome (CHROMIUM=path to override). With `--serve` it only serves the
  * demo data and prints the address, to look around by hand; `--only=name,name` captures just those.
  */
+import { larkConfig } from "../src/adapters/channels/lark/module/config.ts";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -496,8 +497,8 @@ const rule = saveRule(app, {
 } as never);
 
 // A meeting rule with conditional confirmation; all bot and meeting data here is fictional.
-app.config.lark.appId = "cli_demo_meeting";
-app.config.lark.appSecretEnv = "OMEM_DEMO_UNUSED_SECRET";
+larkConfig(app).appId = "cli_demo_meeting";
+larkConfig(app).appSecretEnv = "OMEM_DEMO_UNUSED_SECRET";
 run(app.db, "insert or replace into kv(key, value) values('lark_bot_name', '会议助手')");
 const meetingRule = saveRule(app, {
   spaceId: "shop", name: "入会时按人数确认",

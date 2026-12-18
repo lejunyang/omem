@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
@@ -37,7 +38,7 @@ function captureBindings(app: App, chatIds: string[]): Map<string, (string | und
 
 extend("lark", "captureRouting", {
   channel: "lark",
-  defaultSpace: (app) => app.config.lark.capture.space,
+  defaultSpace: (app) => larkConfig(app).capture.space,
   matches: channel => channel === "lark-watch" || channel.startsWith("lark:"),
   binding: captureBinding,
   bindings: captureBindings,
@@ -77,7 +78,7 @@ extend("lark", "citationReaders", {
   channel: "lark",
   reader: () => larkActing()?.userId ?? null,
   positions: async (app, messageIds) => {
-    if (app.config.lark.capture.mode === "off") return [];
+    if (larkConfig(app).capture.mode === "off") return [];
     const value = await larkCli(["im", "+messages-mget", "--message-ids", messageIds.join(","), "--no-reactions", "--as", "user", "--format", "json"], 15_000);
     const messages = (value?.data?.messages ?? value?.data?.items ?? []) as { message_id?: string; message_position?: string | number }[];
     return messages.flatMap((message) => {

@@ -35,8 +35,11 @@ export function moduleSecretEnv(app: Pick<App, "config">): string[] {
     if (!config?.secretEnvKeys?.length && !config?.secretEnvLiterals?.length) continue;
     const raw = rawModuleSection(app, m.id);
     const section = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-    for (const key of config.secretEnvKeys ?? []) {
-      const name = section[key];
+    for (const field of config.secretEnvKeys ?? []) {
+      const key = typeof field === "string" ? field : field.key;
+      const stored = section[key];
+      // A raw section can be absent. Never parse a disabled module to recover its declared default.
+      const name = typeof stored === "string" || typeof field === "string" ? stored : field.defaultName;
       if (typeof name === "string" && name) out.push(name);
     }
     for (const name of config.secretEnvLiterals ?? []) if (name) out.push(name);

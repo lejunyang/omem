@@ -41,7 +41,18 @@ it("projects sections, rejects mixed writes atomically and audits changed keys w
       app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('reader',?,'global','','allow','0','owner','0')").run(capability);
     }
     expect((await get("/api/settings/sections")).json().sections.assistant).toEqual({ view: true, edit: true });
+    for (const patch of [{ ownerOpenId: "ou_example" }, { capture: { space: "example" } }, { knowledge: { direction: "示例" } }]) {
+      const denied = await put({ lark: patch });
+      expect(denied.statusCode, denied.body).toBe(403);
+    }
+    const mixed = await put({ lark: { enabled: true }, port: app.config.port + 1 });
+    expect(mixed.statusCode, mixed.body).toBe(403);
+    expect((await server.inject({ url: "/api/settings?section=channels" })).json().config.lark.enabled).toBe(false);
     const view = (await get("/api/settings?section=assistant")).json();
+    expect(view.config).toHaveProperty("lark.commands");
+    for (const field of ["ownerOpenId", "appSecretEnv", "bots", "capture", "knowledge"]) {
+      expect(view.config.lark).not.toHaveProperty(field);
+    }
     expect(view.config.agents.autoAdvance).toEqual(app.config.agents.autoAdvance);
     expect(view.config.agents.accounts).toBeUndefined();
     expect(view.config.security).toBeUndefined();

@@ -1,6 +1,7 @@
 // 飞书给豆包适配和远程适配登记的处理者。
 // 扩展点声明在 adapters/backends/doubao/send-points.ts、app-points.ts 和 adapters/remote/demo-points.ts：
 // 适配之间不直接引入，这里不引入它们，声明经整份程序（tsconfig 的 src/**）对 ExtensionPoints 生效。
+import { larkConfig } from "../module/config.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
 import { doubaoSelfTest } from "../messages/doubao-send.ts";
 import { groupName } from "../messages/lark-watch.ts";
@@ -15,12 +16,12 @@ extend("lark", "doubaoSenders", {
 // 能发起授权的是 omem 有 App Secret 的应用，主机器人在前，其余按密钥文件的顺序。
 extend("lark", "doubaoAppSources", {
   channel: "lark",
-  connectionApp: (app) => app.config.lark.appId ?? null,
+  connectionApp: (app) => larkConfig(app).appId ?? null,
   async apps(app) {
     const { readLarkSecrets, larkAppSecret } = await import("../lark-setup.ts");
     const out: { appId: string; secret: string; name?: string }[] = [];
-    const bot = app.config.lark.appId;
-    const botSecret = larkAppSecret(app.home, bot, app.config.lark.appSecretEnv);
+    const bot = larkConfig(app).appId;
+    const botSecret = larkAppSecret(app.home, bot, larkConfig(app).appSecretEnv);
     const secrets = readLarkSecrets(app.home);
     if (bot && botSecret) out.push({ appId: bot, secret: botSecret, name: secrets[bot]?.name });
     for (const [appId, v] of Object.entries(secrets)) if (appId !== bot && v.appSecret) out.push({ appId, secret: v.appSecret, name: v.name });
