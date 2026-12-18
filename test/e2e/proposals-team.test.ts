@@ -4,7 +4,7 @@
  * 记忆、Wiki、口径、材料四种晋升在同一列表决定；全库只有管理员恢复后按源范围采纳。
  *
  * 演示服务是 `node scripts/doc-screens.ts --serve --scenario=b`（先 `pnpm run build`），由这里起停和清理；浏览器按
- * scripts/screens.ts 选（CHROMIUM，否则 playwright 自带的 chromium），没有可用浏览器时整组跳过并写回执。浏览器的请求
+ * scripts/screens.ts 选（CHROMIUM，否则 playwright 自带的 chromium），本机缺浏览器或构建时跳过并写回执；CI 必须执行。浏览器的请求
  * 都走真实服务，不伪造接口；运行走真实的队列和工具，只有模型是 test/e2e/proposals-team/agent.ts 的固定答复。
  * 回执、截图在 `$OMEM_ARTIFACTS/P16/`（没有就在系统临时目录），report.ts 按网页 / HTTP / 真实调度 / 测试模型分别计数。
  */
@@ -43,6 +43,7 @@ function findBuild(): { ok: true } | { ok: false; reason: string } {
 const browserFound = findBrowser();
 const build = findBuild();
 const found = !browserFound.ok ? browserFound : !build.ok ? build : browserFound;
+const mustRun = process.env.OMEM_REQUIRE_TEAM_BROWSER === "1";
 const report = new Report(artifactsDir());
 const STEPS = ["建场景", "成员提", "管理者采纳", "冲突与失权", "成员自己的审批", "成员后台任务", "四种晋升", "全库与现有部署"];
 
@@ -687,4 +688,5 @@ it.runIf(!found.ok)("未执行：没有可用浏览器或没有构建产物时�
   expect(md).toContain(found.ok ? "" : `未执行：${found.reason}`);
   expect(JSON.parse(readFileSync(out.json, "utf8"))).toMatchObject({ executed: 0, steps: expect.arrayContaining([expect.objectContaining({ outcome: "skip" })]) });
   console.log(`场景 B 未执行（${found.ok ? "" : found.reason}），回执：${out.md}`);
+  if (mustRun && !found.ok) throw new Error(`场景 B 必须执行：${found.reason}`);
 });

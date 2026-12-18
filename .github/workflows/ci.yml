@@ -1,5 +1,5 @@
 # Checks on every push and every pull request: the typecheck, the tests under test/, and the Chrome
-# extension's check (types, unit tests, build). A pull request from a branch of this repository is
+# extension's check (types, unit tests, build), plus the team's browser scenario. A pull request from a branch of this repository is
 # already checked by the push, so pull_request runs only for pull requests from forks.
 # publish.yml calls this workflow (workflow_call) and publishes nothing unless it passes.
 # The root tests import code from chrome/ and the extension imports contracts from src/, so every job
@@ -82,7 +82,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --version
           bwrap --ro-bind / / --dev /dev --proc /proc --overlay-src /tmp --tmp-overlay /tmp true
-      - run: pnpm exec vitest run --shard=${{ matrix.shard }}/4
+      - run: pnpm exec vitest run --shard=${{ matrix.shard }}/4 --exclude test/e2e/proposals-team.test.ts
 
   chrome:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
@@ -99,3 +99,24 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
       - run: pnpm --filter omem-chrome run check
+
+  team-browser:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
+      - run: pnpm exec playwright install --with-deps chromium
+      # No build artifacts are reused: both the demo page and the restarted CLI come from this checkout.
+      - run: pnpm run build
+      - run: pnpm exec vitest run test/e2e/proposals-team.test.ts
+        env:
+          OMEM_REQUIRE_TEAM_BROWSER: '1'
