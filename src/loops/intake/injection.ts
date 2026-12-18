@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { personalSpaceId } from "../../core/users.ts";
+import { hasAllSpaces } from "../../kernel/identity/permissions.ts";
 import { runBeneficiary } from "../../kernel/identity/run-subjects.ts";
 import { injected } from "../../kernel/agent/run/context-inputs.ts";
 import { registerContextInjection } from "../../kernel/modules/context-registry.ts";
@@ -18,9 +19,13 @@ export type CasesPlaybookTaskInput = CaseBase<"task"> & { site: "triage" | "hand
 export type CasesPlaybookTurnInput = CaseBase<"turn"> & { context: () => ListenContext };
 export const caseInputsOn = () => intakeEnabled() && contextActive("cases");
 
+/** 老案例没有完整的、不可变的原始材料范围。能读这个群或某个关注，不等于能读全实例的草稿/个人反应。 */
+export const globalCaseHistory = (app: App, userId: string, readable: Subject["readable"]) =>
+  caseInputsOn() && readable === null && hasAllSpaces(app, userId);
+
 export function registerCaseInjections() {
   registerContextInjection<"task", CasesNearTaskInput>("intake", "cases.near", "task", "CasesNearTaskInput", {
-    mode: "sync", render: i => i.target ? casesText(nearCases(i.app, i.target, 12).filter(c => c.chat_kind !== "item").slice(0, 6)) : "",
+    mode: "sync", render: i => i.target && globalCaseHistory(i.app, i.userId, i.readable) ? casesText(nearCases(i.app, i.target, 12).filter(c => c.chat_kind !== "item").slice(0, 6)) : "",
   });
   registerContextInjection<"turn", CasesNearTurnInput>("intake", "cases.near", "turn", "CasesNearTurnInput", {
     mode: "sync", render(i) {
