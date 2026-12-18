@@ -1,6 +1,7 @@
+import { situationAccepts, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
-import { one, run } from "../../core/db.ts";
+import { all, one, run } from "../../core/db.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { updateThread } from "../../kernel/agent/session/threads.ts";
@@ -15,16 +16,17 @@ import { requireSituation } from "./settings.ts";
 export function claimingSituation(app: App, chatId: string) {
   if (!moduleEnabled("situations")) return;
   if (!guestPolicyHandlers().some(policy => policy.channel === "lark")) return;
-  return one<{ id: string }>(app.db, `select s.id from situation_instances s join listen_contexts c on c.id=s.context_id
+  return all<{ id: string; startedAt: string; windowUntil: string; quietUntil: string | null }>(app.db, `select s.id,s.started_at startedAt,s.window_until windowUntil,s.quiet_until quietUntil from situation_instances s join listen_contexts c on c.id=s.context_id
     where s.chat_id=? and s.status='active' and s.chat_id is not null and s.user_id=? and s.closing_run is null
       and c.kind='situation' and c.user_id=? and c.status='active' and (c.expires_at is null or c.expires_at>?)
-      and json_extract(c.settings,'$.knobs.claimChat')=1 order by s.started_at desc limit 1`, chatId, OWNER, OWNER, new Date().toISOString());
+      and json_extract(c.settings,'$.knobs.claimChat')=1 order by s.started_at desc limit 30`, chatId, OWNER, OWNER, new Date().toISOString()).find(i => situationResumable(app, i));
 }
 
-export async function claimSituationQuestion(app: App, q: { chatId: string; messageId: string; senderId: string; senderName: string; userId: string | null; text: string; topicId?: string; bot: string }) {
+export async function claimSituationQuestion(app: App, q: { chatId: string; messageId: string; senderId: string; senderName: string; userId: string | null; text: string; topicId?: string; bot: string; at?: number }) {
   const row = claimingSituation(app, q.chatId);
   const instance = row && requireInstance(app, OWNER, row.id);
-  if (!instance) return false;
+  if (!instance || !situationResumable(app, instance)) return false;
+  if (q.at !== undefined && !situationAccepts(app, q.at)) return false;
   if (!q.userId) {
     const policy = guestPolicyHandlers().find(policy => policy.channel === "lark")!;
     if (!policy.takeAsk(app, q.senderId, q.messageId)) return true;

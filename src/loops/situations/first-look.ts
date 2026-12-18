@@ -1,3 +1,4 @@
+import { situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
@@ -36,7 +37,9 @@ function probeEvent(text: string, e?: RuleEvent): Record<string, unknown> {
 
 export function lookStillNeeded(app: App, instanceId: string) {
   if (!moduleEnabled("situations")) return false;
-  return !!one(app.db, "select 1 from situation_instances where id=? and status='active' and closing_run is null", instanceId);
+  const row = one<{ startedAt: string; windowUntil: string; quietUntil: string | null }>(app.db,
+    "select started_at startedAt,window_until windowUntil,quiet_until quietUntil from situation_instances where id=? and status='active' and closing_run is null", instanceId);
+  return !!row && situationResumable(app, row);
 }
 
 /**
