@@ -20,35 +20,21 @@ export const settingSections = {
   security: "security", credentials: "security", ide: "system", preview: "system", node: "channels", backups: "channels",
   wiki: "knowledge", replies: "assistant", notes: "knowledge", citations: "knowledge", memory: "knowledge", embeddings: "knowledge",
   web: "ai", search: "knowledge", rerank: "knowledge", documents: "knowledge", ai: "ai", guard: "security",
-  lark: "channels", telegram: "channels", mentions: "assistant", notify: "assistant", mcp: "ai",
+  telegram: "channels", mentions: "assistant", notify: "assistant", mcp: "ai",
   quality: "assistant", heartbeat: "assistant", feedback: "assistant", agentSkills: "ai",
   replay: "assistant", items: "assistant", studies: "assistant", flows: "assistant", workLines: "assistant",
   workState: "assistant", media: "knowledge", diag: "system", onebot: "channels", ingest: "knowledge",
   firstLook: "assistant", longTasks: "assistant", workHours: "assistant", commands: "ai",
   pairing: "assistant", members: "members", modules: "system", context: "system",
 } satisfies Record<keyof Config, Section>;
-export const sectionByPath: Record<string, Section> = {
+const coreSectionByPath: Record<string, Section> = {
   ...settingSections, "longTasks.auto": "assistant", "agents.accounts": "members", "agents.accountReminders": "members", "agents.members": "members", "agents.accountsDefault": "security", "agents.accountIsolation": "members",
   "agents.progress": "assistant", "agents.design": "assistant", "agents.autoAdvance": "assistant", "agents.codeCi": "assistant",
-  "agents.workBoard": "assistant", "agents.skillPromote": settingSections.agents, "lark.capture": "knowledge", "lark.knowledge": "knowledge",
-  "lark.commands": "assistant", "lark.guests": "assistant", "lark.invite": "assistant", "sessions.others": "assistant",
+  "agents.workBoard": "assistant", "agents.skillPromote": settingSections.agents, "sessions.others": "assistant",
   "agents.cloudTools": "security", "agents.ownSandbox": "security", "agents.fullAccess": "security", "agents.backendFullAccess": "security",
 };
 
-// A module whose section the core tables here still split by field (Feishu's, until L1d gives the module its
-// `fields`: docs/v2/restructure/channels-config.md 3.5) stays on the core settings path: saved field by field and
-// kept while the module is off. Its config declaration only names its secrets meanwhile (kernel/modules/config.ts).
-const splitInCore = (id: string) => Object.keys(sectionByPath).some(p => p.startsWith(id + "."));
-const moduleSettings = new Map<string, NonNullable<ModuleManifest["config"]>>();
-onModuleSync((enabled) => {
-  for (const id of moduleSettings.keys()) delete sectionByPath[id];
-  moduleSettings.clear();
-  for (const m of enabled) {
-    if (!m.config || splitInCore(m.id)) continue;
-    moduleSettings.set(m.id, m.config);
-    sectionByPath[m.id] = m.config.section;
-  }
-});
+export const sectionByPath: Record<string, Section> = { ...coreSectionByPath };
 
 // Identity, credentials, command execution and network destinations stay under the owner's control.
 export const ownerControls: Record<string, string[]> = {
@@ -61,18 +47,7 @@ export const ownerControls: Record<string, string[]> = {
     "POST /api/lark/doubao-send/test",
   ],
   "browserBridge": [],
-  "lark.commands": [],
-  "lark.invite": [],
-  "lark.guests": [],
   "sessions.others": [],
-  "lark.bots": [],
-  "lark.ownerOpenId": [],
-  "lark.appSecretEnv": [],
-  "lark.appId": [],
-  "lark.capture": [],
-  "lark.defaultSpace": [],
-  "telegram": [],
-  "onebot": [],
   "security": [
     "GET /api/security/protected-commands",
     "PUT /api/security/protected-commands",
@@ -243,16 +218,45 @@ export const ownerControls: Record<string, string[]> = {
   "documents.doclingArtifacts": [],
   "embeddings.model": [],
   "rerank.model": [],
-  "lark.knowledge": [],
 };
 export const ownerSettings = Object.keys(ownerControls);
-const publicOwnerFields = new Set(["workHours", "shares.expiryDays", "lark.defaultSpace", "port", "agents.accountIsolation", "auth", "mentions.reply", "lark.guests", "lark.commands", "lark.invite"]);
-const splitRoots = new Set([...Object.keys(sectionByPath), ...ownerSettings].filter(p => p.includes(".")).map(p => p.split(".")[0]));
+const corePublicOwnerFields = ["workHours", "shares.expiryDays", "port", "agents.accountIsolation", "auth", "mentions.reply"];
+const publicOwnerFields = new Set<string>(corePublicOwnerFields);
+const splitRootsOf = (paths: string[]) => paths.filter(p => p.includes(".")).map(p => p.split(".")[0]);
+const coreSplitRoots = splitRootsOf([...Object.keys(coreSectionByPath), ...ownerSettings]);
+const splitRoots = new Set(coreSplitRoots);
+const moduleSettings = new Map<string, NonNullable<ModuleManifest["config"]>>();
+
+onModuleSync(enabled => {
+  for (const path of Object.keys(sectionByPath)) delete sectionByPath[path];
+  Object.assign(sectionByPath, coreSectionByPath);
+  ownerSettings.splice(0, ownerSettings.length, ...Object.keys(ownerControls));
+  publicOwnerFields.clear();
+  for (const path of corePublicOwnerFields) publicOwnerFields.add(path);
+  splitRoots.clear();
+  for (const root of coreSplitRoots) splitRoots.add(root);
+  moduleSettings.clear();
+  // Even when a channel's option is still typed by core, its settings contribution belongs to the module.
+  for (const m of modules()) if (m.config) delete sectionByPath[m.id];
+  for (const { id, config } of enabled) {
+    if (!config) continue;
+    moduleSettings.set(id, config);
+    sectionByPath[id] = config.section;
+    for (const [relative, metadata] of Object.entries(config.fields ?? {})) {
+      const path = relative ? id + "." + relative : id;
+      sectionByPath[path] = metadata.section ?? config.section;
+      if (metadata.owner) ownerSettings.push(path);
+      if (metadata.public) publicOwnerFields.add(path);
+      if (relative) splitRoots.add(id);
+    }
+  }
+});
 type Values = Record<string, unknown>;
 const object = (v: unknown): v is Values => !!v && typeof v === "object" && !Array.isArray(v);
 const sectionOf = (path: string) => sectionByPath[path] ?? sectionByPath[path.split(".")[0]];
 function entries(config: Config): [string, unknown][] {
   const values: Values = { ...config };
+  for (const m of modules()) if (m.config && !moduleSettings.has(m.id)) delete values[m.id];
   for (const [id, setting] of moduleSettings) values[id] = moduleConfig({ config }, id, setting.schema);
   return Object.entries(values).flatMap(([key, val]): [string, unknown][] => splitRoots.has(key) && object(val)
     ? Object.entries(val).map(([child, v]) => [key + "." + child, v]) : [[key, val]]);
@@ -278,11 +282,13 @@ export function settingsPatch(config: Config, body: unknown): Values {
   if (!object(body)) throw new HttpError(400, "设置必须是对象");
   const result = { ...config };
   for (const [key, val] of Object.entries(body)) {
-    if (modules().some(m => m.id === key && m.config && !splitInCore(m.id)) && !moduleEnabled(key)) throw new HttpError(400, `模块已关闭：${key}`);
+    if (modules().some(m => m.id === key && m.config) && !moduleEnabled(key)) throw new HttpError(400, `模块已关闭：${key}`);
     if (!Object.hasOwn(settingSections, key) && !moduleSettings.has(key)) throw new HttpError(400, `不认识的设置：${key}`);
     const setting = moduleSettings.get(key);
     if (setting) {
-      const parsed = setting.schema.safeParse(val);
+      const raw = (config as Values)[key];
+      const patched = splitRoots.has(key) && object(val) ? { ...(object(raw) ? raw : {}), ...val } : val;
+      const parsed = setting.schema.safeParse(patched);
       if (!parsed.success) throw new HttpError(400, parsed.error.message);
       Object.assign(result, { [key]: parsed.data });
       continue;

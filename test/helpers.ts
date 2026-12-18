@@ -1,8 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { z } from "zod";
-import { channelsFields } from "../src/kernel/config/channels.ts";
+import { parseStoredLarkConfig, type LarkConfig } from "../src/adapters/channels/lark/module/config.ts";
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { one } from "../src/core/db.ts";
@@ -10,7 +9,7 @@ import { pgMode, recopyTestDatabase, usePostgresHome } from "./postgres-test-db.
 /** `describe.skipIf(sqliteOnly("…"))` for tests of what only a SQLite file has; see test/postgres-test-db.ts. */
 export { pgMode, sqliteOnly } from "./postgres-test-db.ts";
 
-export type TestLarkConfig = z.infer<typeof channelsFields.lark>;
+export type TestLarkConfig = LarkConfig;
 const testLarkConfigs = new WeakMap<Pick<App, "config">, TestLarkConfig>();
 
 /** Parse fixtures independently of whether the Lark module is active. Return a writable section
@@ -19,7 +18,7 @@ export function testLarkConfig(app: Pick<App, "config">): TestLarkConfig {
   const raw = app.config as unknown as Record<string, unknown>;
   const cached = testLarkConfigs.get(app);
   if (cached && cached === raw.lark) return cached;
-  const parsed = channelsFields.lark.parse(raw.lark ?? {});
+  const parsed = parseStoredLarkConfig(raw.lark ?? {});
   raw.lark = parsed;
   testLarkConfigs.set(app, parsed);
   return parsed;

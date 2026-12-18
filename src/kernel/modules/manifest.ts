@@ -19,12 +19,14 @@ import type { ConsumerDeclaration, ContextDeclaration } from "./context-types.ts
 export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
   schema: S;
   section: Section;
+  /** Paths relative to this section; the empty path controls the entire section. */
+  fields?: Record<string, { section?: Section; owner?: boolean; public?: boolean }>;
   /**
    * Fields of the section whose value names an environment variable holding a secret (`appSecretEnv`): read from
    * the section as stored, never parsed, for every module the host knows, on or off. A sandboxed run never sees them
    * (agent/run/own-run.ts sandboxSecretEnv).
    */
-  secretEnvKeys?: readonly string[];
+  secretEnvKeys?: readonly (string | { key: string; defaultName: string })[];
   /** Environment variables the module keeps secret whatever its settings say. Kept out of the sandbox the same way. */
   secretEnvLiterals?: readonly string[];
 };

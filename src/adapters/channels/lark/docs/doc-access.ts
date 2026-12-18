@@ -1,10 +1,11 @@
+import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { accessToken } from "../../../../kernel/identity/connections/connections.ts";
 import { authFetch } from "../../../../kernel/identity/connections/providers.ts";
 import { readLarkSecrets } from "../lark-setup.ts";
 
 /** The open platform's address for this tenant's brand (Feishu or Lark). */
-export const feishuBase = (app: App) => (readLarkSecrets(app.home)[app.config.lark.appId ?? ""]?.brand === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn");
+export const feishuBase = (app: App) => (readLarkSecrets(app.home)[larkConfig(app).appId ?? ""]?.brand === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn");
 
 /**
  * Ask Feishu, as the person, whether they may view the document (kernel/identity/visibility/doc-access.ts):

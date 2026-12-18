@@ -10,7 +10,7 @@ import type { App } from "../../../src/core/app.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { addMember, createUser, linkIdentity } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { DEFAULT_SIGNATURE } from "../../../src/kernel/config/channels.ts";
+import { DEFAULT_SIGNATURE } from "../../../src/adapters/channels/lark/module/config.ts";
 import { setDisabledModules } from "../../../src/kernel/modules/switch.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";

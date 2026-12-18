@@ -1,3 +1,4 @@
+import { larkConfig } from "../module/config.ts";
 import { registerWatchChannel } from "../../../../loops/intake/channel-points.ts";
 import { requireHostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { groupName, prefilterBatch, seedContext, watchChat, unwatchChat } from "../messages/lark-watch.ts";
@@ -18,7 +19,7 @@ registerWatchChannel("lark", {
   },
   groupName: (app, chatId) => groupName(app, chatId),
   seedContext: (app, context) => seedContext(app, context),
-  defaultPrefilter: (app) => app.config.lark.watchPrefilter !== false,
+  defaultPrefilter: (app) => larkConfig(app).watchPrefilter !== false,
   prefilter: prefilterBatch,
   captureNow(app, userId, chatId, name) {
     requireHostAccount(app, userId);
