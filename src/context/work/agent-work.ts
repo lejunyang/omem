@@ -1,3 +1,5 @@
+import { consumeWorkSupplements, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
+export { coordinateWorkSupplement, takeWorkTopicSupplement, supersededWorkReports } from "./work-supplement.ts";
 import { consumerActive } from "../../kernel/modules/context-state.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import type { App } from "../../core/app.ts";
@@ -294,6 +296,23 @@ export function markRound(app: App, work: AgentWork, runId: string, status: "don
  * against what the owner wants and either hands out the next round, reports a result, or asks
  * the owner — the loop runs without the owner pushing it, until it is done or stuck.
  */
+/** A backend without reliable per-worker steering rechecks only the selected finished work. */
+export function queueSettledWorkSupplement(app: App, worker: Run) {
+  if (worker.input.boardTaskId || worker.status === "cancelled") return;
+  return withinTx(app.db, () => {
+    const additions = waitingWorkSupplements(app, worker);
+    const scope = worker.input.assistantScope as AssistantScope | undefined;
+    const w = additions[0] && refreshWork(app, additions[0].workId);
+    if (!w || !scope) return;
+    try {
+      const id = queueAgentRound(app, w, { agent: String(worker.input.spec ?? "assistant"), task: workSupplementTask(worker, additions),
+        assistantScope: scope, execution: worker.input.execution as Execution | undefined, queuedBy: additions.at(-1)!.coordinatorId, spaceId: worker.spaceId ?? undefined });
+      consumeWorkSupplements(app, worker, additions);
+      return id;
+    } catch { return; } // Budget/authorization changed; keep history and the unapplied supplement.
+  });
+}
+
 export function onWorkRunSettled(app: App, run: Run): { work: AgentWork; coordinateRunId?: string } | null {
   const workId = (run.input as { agentWorkId?: string }).agentWorkId;
   if (!workId) return null;
@@ -303,6 +322,7 @@ export function onWorkRunSettled(app: App, run: Run): { work: AgentWork; coordin
   markRound(app, work, run.id, status);
   // Rounds of an older version's digest step are bookkeeping only; cancelled rounds wait for the owner.
   if ((run.input as { role?: string }).role || run.status === "cancelled") return { work };
+  if (queueSettledWorkSupplement(app, run)) return { work };
   const task = consumerActive("supervise.long-tasks") ? longTaskForRun(app, run.id) : null;
   if (task) {
     const note = `工作运行 ${run.id} ${status === "done" ? "已完成" : "失败"}：${truncate(String(run.output.answer ?? run.error ?? ""), 2000)}`;
@@ -360,8 +380,8 @@ export function workContext(app: App, work: AgentWork, forRunId: string): string
   const lines = msgs
     .filter((m) => m.run_id !== forRunId)
     .map((m) => {
-      const meta = JSON.parse(m.meta || "{}") as { agentReport?: { agent: string; round: number }; command?: boolean };
-      if (meta.command) return "";
+      const meta = JSON.parse(m.meta || "{}") as { agentReport?: { agent: string; round: number }; command?: boolean; workSupplement?: boolean };
+      if (meta.command || meta.workSupplement) return "";
       const who = m.role === "user" ? "本人" : meta.agentReport ? `${meta.agentReport.agent}（第 ${meta.agentReport.round} 轮报告）` : "主助手";
       return `- ${who}（${m.created_at.slice(5, 16).replace("T", " ")}）：${truncate(m.text.replace(/\s+/g, " "), meta.agentReport ? 600 : 400)}`;
     })

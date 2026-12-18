@@ -1,9 +1,10 @@
+import { consumeWorkSupplements, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
 import { autoFollowFor } from "../../loops/supervise/auto-follow.ts";
 import { wakeSupervisor } from "../../loops/supervise/supervisor.ts";
 import { workAgentSpec, workCommand, type BoardDevice, type Destination } from "./work-device.ts";
 import type { WorkResult, WorkRequest } from "./peer-work.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx } from "../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { deviceLabels, findPeer, nodeId } from "../../kernel/peers/peers.ts";
 import { addWorkMessage, enqueueCoordination, queueAgentRound, refreshWork, markRound, type AgentWork, type AssistantScope } from "./agent-work.ts";
@@ -18,9 +19,9 @@ type TaskRow = { id: string; work_id: string; seq: number; title: string; goal: 
 export type TaskPlan = Destination & { boardDevice?: BoardDevice; title: string; goal: string; accept: string; agent?: string; execution?: Execution; required?: boolean; deadline_minutes?: number; spaceId?: string; scope: AssistantScope };
 export type Decision = Destination & { boardDevice?: BoardDevice; task: string; decision: "accept" | "redo" | "block"; note?: string; execution?: Execution };
 
-function attempt(app: App, workId: string, id: string, plan: TaskPlan, by: string, note?: string) {
+function attempt(app: App, workId: string, id: string, plan: TaskPlan, by: string, note?: string, revised?: string) {
   const work = refreshWork(app, workId)!;
-  const task = [plan.title, plan.goal, "验收条件：" + plan.accept, note && "退回理由：" + note].filter(Boolean).join("\n\n");
+  const task = revised ?? [plan.title, plan.goal, "验收条件：" + plan.accept, note && "退回理由：" + note].filter(Boolean).join("\n\n");
   const runId = queueAgentRound(app, work, { task, taskId: id, boardDevice: plan.boardDevice, agent: plan.agent ?? "assistant", execution: plan.execution, assistantScope: plan.scope, spaceId: plan.spaceId, queuedBy: by });
   const queuedAt = now();
   const deadline = new Date(Date.parse(queuedAt) + plan.deadline_minutes! * 60000).toISOString();
@@ -132,6 +133,24 @@ function finishAttempt(app: App, t: TaskRow, status: string, report: string, at 
   markRound(app, work, t.run_id, status === "done" ? "done" : "failed");
 }
 
+/** The old attempt is kept as history. Its verdict is no longer the current output of this block. */
+export function queueSettledBoardSupplement(app: App, worker: Run) {
+  if (!["done","failed"].includes(worker.status)) return;
+  return withinTx(app.db, () => {
+    const t = one<TaskRow>(app.db, "select * from agent_work_tasks where run_id=? and status in ('done','failed')", worker.id);
+    if (!t) return;
+    const additions = waitingWorkSupplements(app, worker);
+    if (!additions.length || (JSON.parse(t.attempts) as Attempt[]).length >= 3) return;
+    try {
+      attempt(app, t.work_id, t.id, { ...t, agent: t.agent ?? undefined, execution: JSON.parse(t.execution ?? "null") ?? undefined,
+        scope: JSON.parse(t.scope), required: !!t.required, spaceId: t.space_id ?? undefined, deadline_minutes: t.deadline_minutes }, additions.at(-1)!.coordinatorId, undefined, workSupplementTask(worker, additions));
+      run(app.db, "update agent_work_tasks set status='rejected', verdict=null, notice=1 where id=?", t.id);
+      consumeWorkSupplements(app, worker, additions);
+      return true;
+    } catch { return; }
+  });
+}
+
 export function settleBoardRun(app: App, r: Run) {
   const workId = String(r.input.agentWorkId);
   tx(app.db, () => {
@@ -143,7 +162,7 @@ export function settleBoardRun(app: App, r: Run) {
     }
     const late = (r.finishedAt ?? now()) >= t.deadline_at;
     finishAttempt(app, t, late ? "failed" : r.status, late ? "超时" : String(r.error || r.output.answer || (r.status === "cancelled" ? "已取消" : "（没有输出）")), r.finishedAt ?? now());
-    coordinateIfReady(app, workId);
+    if (!queueSettledBoardSupplement(app, r)) coordinateIfReady(app, workId);
   });
   app.emit({ type: "work", workId });
 }

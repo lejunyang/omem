@@ -112,6 +112,7 @@ async function runAsk(ctx: RunContext) {
 }
 
 async function answerTurn(ctx: RunContext) {
+  if (ctx.run.input.workSupplement) return (await import("../../context/work/agent-work.ts")).coordinateWorkSupplement(ctx);
   const input = ctx.run.input as { conversationId: string; messageIds?: string[]; messageId?: string; userId?: string };
   const ids = input.messageIds ?? (input.messageId ? [input.messageId] : []);
   const all = threadMessages(ctx.app, input.conversationId, { limit: 400 });
@@ -265,9 +266,13 @@ async function answerTurn(ctx: RunContext) {
  * Feishu topic, else the conversation it was asked from), with each agent's full report folded below.
  */
 export async function deliverCoordination(ctx: RunContext, coordinate: { workId: string; sourceRunIds?: string[] }, answer: string, meta: Record<string, unknown> = {}) {
-  const { refreshWork, workDeliveryTarget, onlyMovedOn } = await import("../../context/work/agent-work.ts");
+  const { refreshWork, workDeliveryTarget, onlyMovedOn, supersededWorkReports } = await import("../../context/work/agent-work.ts");
   const work = refreshWork(ctx.app, coordinate.workId);
   const workConv = (ctx.run.input as { conversationId: string }).conversationId;
+  if (supersededWorkReports(ctx.app, coordinate.sourceRunIds ?? [])) {
+    // A late result is history only; the narrow recheck's result will produce the next summary.
+    return addMessage(ctx.app, workConv, "assistant", answer, ctx.run.id, { ...meta, progressOnly: true, supersededBySupplement: true });
+  }
   const reports = (coordinate.sourceRunIds ?? []).map((id) => {
     const row = one<{ input: string; output: string | null; status: string; error: string | null }>(ctx.app.db, "select input, output, status, error from runs where id = ?", id);
     if (!row) return "";

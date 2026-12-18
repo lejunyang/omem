@@ -1,0 +1,106 @@
+import { expect, it, vi } from "vitest";
+import { App } from "../../../src/core/app.ts";
+import { all, one, run } from "../../../src/core/db.ts";
+import { createUser } from "../../../src/core/users.ts";
+import { createThread, addMessage, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
+import { receive, registerThreadSender } from "../../../src/kernel/agent/session/inbox.ts";
+import { createRun, getRun, setRunOutput, type RunContext } from "../../../src/kernel/agent/run/runs.ts";
+import { userBy } from "../../../src/kernel/runs/run-trigger.ts";
+import { createAgentWork, workContext, type AssistantScope } from "../../../src/context/work/agent-work.ts";
+import { dispatchBoard, settleBoardRun } from "../../../src/context/work/work-board.ts";
+import { coordinateWorkSupplement, supersededWorkReports, waitingWorkSupplements } from "../../../src/context/work/work-supplement.ts";
+import { testApp } from "../../helpers.ts";
+
+const channel = "lark", chatId = "oc_fixture", topicId = "omt_original", larkSenderId = "ou_fixture";
+const scope: AssistantScope = { userId: "owner", spaces: null, denyTools: [], lark: { chats: [chatId] } };
+const titles = ["核对付款接口", "核对退款接口", "核对消息页面"];
+
+function openWork(app: App, root = createThread(app, { channel, key: `${chatId}#${topicId}`, spaceId: "personal", userId: "owner" })) {
+  const externalId = `request-${crypto.randomUUID()}`;
+  const m = addMessage(app, root.id, "user", "核对三个模块", null, { externalId, larkSenderId, topicId });
+  const r = createRun(app, { kind: "ask", userId: "owner", lane: root.id, title: "项目 A", spaceId: "personal",
+    input: { conversationId: root.id, messageIds: [m] }, trigger: { via: "chat", by: userBy(app, "owner") } });
+  run(app.db, "update runs set status='done' where id=?", r.id);
+  run(app.db, "update messages set run_id=? where id=?", r.id, m);
+  const work = createAgentWork(app, { askRunId: r.id, rootConversationId: root.id, spaceId: "personal", title: "项目 A", startMessage: "核对三个模块" });
+  const blocks = dispatchBoard(app, work, titles.map(title => ({ title, goal: title, accept: "说明当前状态", scope })), r.id);
+  const attempts = blocks.map(id => one<{ run_id: string }>(app.db, "select run_id from agent_work_tasks where id=?", id)!.run_id);
+  for (const id of attempts) run(app.db, "update runs set status='running' where id=?", id);
+  return { root, work, blocks, attempts, externalId };
+}
+const inbound = (overrides: Partial<Parameters<typeof receive>[1]> = {}) => ({
+  userId: "owner", channel, chatId, topicId, nativeWorkTopic: topicId, larkSenderId, isGroup: true, addressedToBot: true,
+  externalMessageId: "msg-extra", text: "核对退款接口：补查取消退款的场景。", ...overrides,
+});
+const coordinators = (app: App, workId: string) => all<{ id: string }>(app.db,
+  "select id from runs where lane=? and kind='ask'", `work-supplement:${workId}`).map(x => x.id);
+const context = (app: App, id: string): RunContext => ({ app, run: getRun(app, id), signal: new AbortController().signal, event() {}, output() {} });
+
+it("无引用的同话题补充只进入原工作一次；不向三个活跃块广播，重开后只补查受影响的块", async () => {
+  let app = testApp();
+  const send = vi.fn(async (_thread: unknown, _text: string, _meta: Record<string, unknown>) => {});
+  const unsub = registerThreadSender("lark", send);
+  try {
+    const { work, root, blocks, attempts } = openWork(app);
+    const first = await receive(app, inbound());
+    expect(first.reply).toContain("原工作");
+    expect(first.runId).toBeNull();
+    expect((await receive(app, inbound())).reply).toBeNull();
+    expect(coordinators(app, work.askRunId)).toHaveLength(1);
+    const coord = context(app, coordinators(app, work.askRunId)[0]);
+    await coordinateWorkSupplement(coord);
+    await coordinateWorkSupplement(coord); // IO may resume a coordinator after restart.
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][2]).toMatchObject({ larkReplyTo: "msg-extra", larkInThread: true });
+    expect(attempts.map(id => waitingWorkSupplements(app, getRun(app, id)).length)).toEqual([0, 1, 0]);
+    expect(supersededWorkReports(app, [attempts[1]])).toBe(true);
+    expect(supersededWorkReports(app, [attempts[0], attempts[2]])).toBe(false);
+    expect(workContext(app, work, attempts[0])).not.toContain("取消退款");
+    const home = app.home;
+    app.db.close();
+    app = App.open(home);
+    run(app.db, "update runs set status='done', output=? where id=?", JSON.stringify({ answer: "旧报告" }), attempts[1]);
+    settleBoardRun(app, getRun(app, attempts[1]));
+    const updated = one<{ run_id: string; attempts: string }>(app.db, "select run_id,attempts from agent_work_tasks where id=?", blocks[1])!;
+    expect(updated.run_id).not.toBe(attempts[1]);
+    expect(getRun(app, updated.run_id).input.task).toContain("取消退款");
+    expect(getRun(app, updated.run_id).input.task).toContain("不要重复");
+    expect(JSON.parse(updated.attempts)).toMatchObject([{ runId: attempts[1], status: "done", result: "旧报告" }, { runId: updated.run_id, status: "queued" }]);
+    expect(getRun(app, work.askRunId).status).toBe("done");
+    expect(threadMessages(app, root.id).some(m => m.meta.workSupplement)).toBe(false);
+    expect(threadMessages(app, work.workConversationId).filter(m => m.meta.workSupplement)).toHaveLength(1);
+    settleBoardRun(app, getRun(app, attempts[1]));
+    expect(one<{ run_id: string }>(app.db, "select run_id from agent_work_tasks where id=?", blocks[1])?.run_id).toBe(updated.run_id);
+    expect(blocks.filter((_, i) => i !== 1).map(id => one<{ run_id: string }>(app.db, "select run_id from agent_work_tasks where id=?", id)?.run_id)).toEqual([attempts[0], attempts[2]]);
+  } finally { unsub(); app.db.close(); }
+});
+
+it("同话题多项活跃要求澄清；授权的明确引用优先，错人、错群、错话题不接入", async () => {
+  const app = testApp();
+  try {
+    const a = openWork(app);
+    const b = openWork(app, a.root);
+    const many = await receive(app, inbound());
+    expect(many.reply).toContain("不止一项");
+    const member = createUser(app, { name: "小周", id: "member-x" });
+    const wrong = [
+      { userId: member.id, larkSenderId: "ou_other" },
+      { larkSenderId: "ou_unverified" },
+      { chatId: "oc_wrong" },
+      { nativeWorkTopic: "omt_wrong", topicId: "omt_wrong" },
+    ];
+    for (let i = 0; i < wrong.length; i++) await receive(app, inbound({ ...wrong[i], externalMessageId: `wrong-${i}` }));
+    expect(coordinators(app, a.work.askRunId)).toEqual([]);
+    expect(coordinators(app, b.work.askRunId)).toEqual([]);
+    setRunOutput(app, a.work.askRunId, { workProgress: { messageId: "progress-a" } });
+    const accepted = await receive(app, inbound({ externalMessageId: "quoted", quote: { messageId: "progress-a", text: "工作进度" } }));
+    expect(accepted.reply).toContain("原工作");
+    expect(coordinators(app, a.work.askRunId)).toHaveLength(1);
+    expect(coordinators(app, b.work.askRunId)).toEqual([]);
+    // Revocation after arrival, before classification, also blocks the recorded round.
+    run(app.db, "update users set disabled_at=? where id='owner'", new Date().toISOString());
+    const result = await coordinateWorkSupplement(context(app, coordinators(app, a.work.askRunId)[0]));
+    expect(result).toMatchObject({ quiet: true });
+    expect(a.attempts.map(id => waitingWorkSupplements(app, getRun(app, id)).length)).toEqual([0, 0, 0]);
+  } finally { app.db.close(); }
+});

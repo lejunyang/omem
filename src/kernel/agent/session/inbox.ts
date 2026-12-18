@@ -44,6 +44,8 @@ export type Inbound = Partial<ThreadAddress> & {
   topicRootId?: string;
   /** A group message addressed to this bot, not an unattended rule/watch trigger. */
   addressedToBot?: boolean;
+  /** Native incoming Feishu topic, never inferred from a recent reply. */
+  nativeWorkTopic?: string;
   /** The message this one replies to / quotes (Feishu 引用回复): sender, readable text and optional origin link. */
   quote?: { messageId?: string; sender?: string; text?: string; origin?: string };
   /** Wait this long for more messages before starting (defaults to sessions.mergeMs for chats, 0 for web). */
@@ -92,6 +94,13 @@ export const isFollowOptOut = (text: string) => /^(不用跟进|别跟了)[。�
 export async function receive(app: App, inb: Inbound, selected?: CommandTask): Promise<Received> {
   const { userId } = inb;
   if (typeof userId !== "string" || !userId.trim()) throw new HttpError(400, "接收消息需要明确发送人");
+  if (!selected && inb.addressedToBot && inb.isGroup && !inb.asker && !inb.speaker && !inb.fromAsk && !inb.text.trimStart().startsWith("/")
+    && inb.channel?.split(":")[0] === "lark" && inb.chatId && inb.nativeWorkTopic && inb.externalMessageId && inb.larkSenderId) {
+    const { takeWorkTopicSupplement } = await import("../../../loops/chat/front-desk.ts");
+    const accepted = takeWorkTopicSupplement(app, { userId, channel: inb.channel, chatId: inb.chatId, topicId: inb.nativeWorkTopic,
+      larkSenderId: inb.larkSenderId, messageId: inb.externalMessageId, text: inb.text.trim(), quote: inb.quote?.messageId });
+    if (accepted) return { thread: accepted.thread, messageId: accepted.messageId ?? null, runId: null, reply: accepted.reply, merged: false, started: null };
+  }
   const item = inb.itemId ? requireReadableItem(app, inb.itemId, userId) : undefined;
   let thread: Thread;
   let started: Received["started"] = null;

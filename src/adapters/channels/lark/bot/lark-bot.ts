@@ -523,6 +523,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           externalMessageId: m.messageId,
           larkSenderId: m.senderId,
           topicRootId: m.rootId,
+          nativeWorkTopic: m.topicId,
           addressedToBot: m.mentionsBot && !m.fromApp,
           openTopic: async () => {
             const topic = await openLarkTopic(m.messageId);

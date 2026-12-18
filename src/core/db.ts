@@ -379,6 +379,8 @@ export function run(db: Db, sql: string, ...params: SqlParams) {
   finally { noteSync(sqlName(sql), start, walDetail(db, start)); }
 }
 
-export function setKv(db: Db, key: string, value: string) {
-  run(db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, value);
+/** With replace=false, reserve a durable key exactly once. */
+export function setKv(db: Db, key: string, value: string, replace = true) {
+  return run(db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value where ?=1",
+    key, value, Number(replace)).changes === 1;
 }
