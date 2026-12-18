@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import type { App } from "../../core/app.ts";
 import { all, openDb, requireSqlite } from "../../core/db.ts";
 import { snapshotScript } from "./pull-snapshot.ts";
+import { portableScope, pullVerifiedPortableV2, type RequiredPortableV2 } from "./portable/source-gate.ts";
 
 /** `parts`: what was asked for (none: everything); `reused`: attachments the other side has that were not transferred because this machine has them. */
 export type Fetched = { dbDir: string; libraryDir: string; filesDir: string; fetchedFiles: string[]; parts?: PullPart[]; reused?: string[] };
@@ -34,7 +35,10 @@ export type PullSelection = { parts: PullPart[]; strip?: boolean; since?: string
  * quarter of an hour); `chunkBytes`: the size of a piece of the snapshot; `retryMs` / `pollMs`: the
  * first wait before asking again, and between looks at a snapshot being made (tests shorten them).
  */
-export type FetchOptions = { selection?: PullSelection; log?: (s: string) => void; dryRun?: boolean; haveFile?: (name: string) => boolean; stallMs?: number; chunkBytes?: number; retryMs?: number; pollMs?: number };
+export type FetchOptions = { selection?: PullSelection; log?: (s: string) => void; dryRun?: boolean; haveFile?: (name: string) => boolean; stallMs?: number; chunkBytes?: number; retryMs?: number; pollMs?: number;
+  /** Internal opt-in only. No CLI, config, HTTP request or peer announcement sets this. */
+  portableV2?: RequiredPortableV2<Fetched>;
+};
 
 export function parseParts(value: string | undefined | null): PullPart[] {
   if (value == null) return [...PULL_PARTS];
@@ -156,6 +160,8 @@ export function fileBatches(missing: string[], spare: string[] = [], size = 500)
 export async function fetchRemote(_app: App, host: string, remoteHome = "~/.omem", opts: FetchOptions = {}): Promise<Fetched> {
   if (!/^[A-Za-z0-9_.@:-]+$/.test(host) || host.startsWith("-")) throw new Error(`主机名不合法：${host}`);
   const selection = opts.selection ?? { parts: [...PULL_PARTS] };
+  if (opts.portableV2 !== undefined)
+    return pullVerifiedPortableV2(_app, { transport: "ssh", host, home: remoteHome }, portableScope(selection, opts.dryRun), opts.portableV2);
   const log = opts.log ?? (() => {});
   const dir = mkdtempSync(join(tmpdir(), "omem-pull-"));
   const home = remoteHome === "~/.omem" ? "$HOME/.omem" : sh(remoteHome);
@@ -369,8 +375,10 @@ async function fetchHeldSnapshot(app: App, peerId: string, selection: PullSelect
 }
 
 export async function fetchPeer(app: App, peerId: string, opts: FetchOptions = {}): Promise<Fetched> {
-  const { peerFetch } = await import("./peers.ts");
   const selection = opts.selection ?? { parts: [...PULL_PARTS] };
+  if (opts.portableV2 !== undefined)
+    return pullVerifiedPortableV2(app, { transport: "http", peerId }, portableScope(selection, opts.dryRun), opts.portableV2);
+  const { peerFetch } = await import("./peers.ts");
   const log = opts.log ?? (() => {});
   const dir = mkdtempSync(join(tmpdir(), "omem-pull-"));
   log(`从设备 ${peerId} 拉取：数据库、${selection.parts.map((p) => PULL_PART_LABELS[p]).join("、") || "（不带其他内容）"}…`);
