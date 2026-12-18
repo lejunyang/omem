@@ -10,7 +10,6 @@ import { AI_MINUTE, aiRateLimit, AiRateLimitWaitExpired } from "../../../../src/
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { decide, decideMany, resetDecisionCooldownForTests, setDecisionTransportForTests } from "../../../../src/kernel/asks/decision.ts";
 import type { DecisionSent } from "../../../../src/kernel/asks/decision-transport.ts";
-import { DECISION_SEND_ACTION } from "../../../../src/kernel/asks/decision-scenes.ts";
 import { audit, auditLog } from "../../../../src/kernel/identity/permissions.ts";
 import { auditRows } from "../../../../src/kernel/identity/audit-view.ts";
 import { activeRunId } from "../../../../src/kernel/runs/active-run.ts";
@@ -36,8 +35,8 @@ function setup(kind: "openai" | "ark" = "openai", baseUrl?: string) {
   setKey(app.home, provider.id, "fixture-private-credential");
   return { app, provider, model };
 }
-const events = (app: ReturnType<typeof testApp>) => all<{ at: string; actor: string; target: string; detail: string }>(app.db,
-  "select at,actor,target,detail from audit_events where action=? order by id", DECISION_SEND_ACTION).map(r => ({ ...r, detail: JSON.parse(r.detail) }));
+const events = (app: ReturnType<typeof testApp>) => all<{ at: number; detail: string }>(app.db,
+  "select at,detail from decision_send_samples order by id").map(r => ({ ...r, detail: JSON.parse(r.detail) }));
 
 it("无模型、排队到期和只启动 Promise 都算零次发送", async () => {
   const { app, provider, model } = setup();
@@ -69,9 +68,9 @@ it("同批多题只记实际一次；绑定可信后台运行，不保留正文�
   await activeRunId.run(owner.id, () => decideMany(app, material, { sampleA: q, sampleB: q }, { meter: { scenes: ["heartbeat"] } }));
   const [row] = events(app);
   expect(events(app)).toHaveLength(1);
-  expect(row).toMatchObject({ actor: "fixture-member", target: "decision", detail: { source: "background", via: "run", runId: owner.id, provider: "ark",
+  expect(row).toMatchObject({ detail: { source: "background", via: "run", runId: owner.id, provider: "ark",
     questions: 2, scenes: ["heartbeat"], candidate: 1, retry: 0, ordinal: 1, outcome: "http-ok", http: 200, usage: { input: 42, output: 3 } } });
-  expect(JSON.stringify(row)).not.toMatch(/fixture-private|ep-fixture|sampleA|sampleB/);
+  expect(JSON.stringify(row)).not.toMatch(/fixture-private|fixture-member|ep-fixture|sampleA|sampleB/);
   audit(app, "system", "test.fixture", "示例");
   expect(auditLog(app)).toMatchObject([{ action: "test.fixture" }]);
   expect(auditRows(app, "owner").rows).toMatchObject([{ action: "test.fixture" }]);
@@ -96,7 +95,7 @@ it("两个供应商回退是同一逻辑请求的两次发送；无有效运行�
     { call: rows[0].detail.call, source: "unknown", via: "unknown", provider: "ark", ordinal: 1, candidate: 1, retry: 0, outcome: "http-error", http: 503 },
     { call: rows[0].detail.call, source: "unknown", via: "unknown", provider: "cloudflare", ordinal: 2, candidate: 2, retry: 0, outcome: "http-ok", http: 200 },
   ]);
-  expect(rows.every(x => x.target === "decision" && !x.detail.runId)).toBe(true);
+  expect(rows.every(x => !x.detail.runId)).toBe(true);
   expect(JSON.stringify(rows)).not.toMatch(/fixture-(private|not-a-run|cf|other-key)|0000000000000000/);
 });
 
@@ -121,7 +120,7 @@ it("区分同一供应商的分钟重试，等队列期间仍只有上一笔", a
   ]);
 });
 
-it("已发后断开、拒答、无效答复和审计写失败不触发额外发送", async () => {
+it("已发后断开、拒答、无效答复和计量写失败不触发额外发送", async () => {
   const { app, provider, model } = setup();
   const outcomes = [
     () => { throw new TypeError("fixture-private-wire-error"); },
@@ -137,7 +136,7 @@ it("已发后断开、拒答、无效答复和审计写失败不触发额外发�
   const options = { only: { provider: provider.id, model }, probe: true };
   for (let i = 0; i < outcomes.length; i++) await expect(decide(app, material, q, options)).rejects.toThrow();
   expect(events(app).map(x => x.detail.outcome)).toEqual(["transport-error", "refused", "invalid-reply"]);
-  run(app.db, "drop table audit_events"); // Disposable fixture: simulate failed metering storage.
+  run(app.db, "drop table decision_send_samples"); // Disposable fixture: simulate failed metering storage.
   await expect(decide(app, material, q, options)).resolves.toMatchObject({ choice: "yes" });
   expect(n).toBe(4);
 });
@@ -168,7 +167,7 @@ it("真实 Node fetch 只记录 loopback 决策 POST，不记录旁路流量；�
       fetch(origin + "/unrelated", { method: "POST", body: "fixture-private-unrelated" }),
     ]);
     expect(received.sort()).toEqual(["/decisions", "/unrelated"]);
-    expect(events(app)).toMatchObject([{ actor: "system", target: "decision", detail: { source: "background", via: "schedule", provider: "openai", outcome: "http-ok", http: 200 } }]);
+    expect(events(app)).toMatchObject([{ detail: { source: "background", via: "schedule", provider: "openai", outcome: "http-ok", http: 200 } }]);
     expect(hasSubscribers("undici:request:bodySent")).toBe(subscribed);
     app.config.ai.providers[0].baseUrl = origin + "/redirect";
     const waiting = createRun(app, { kind: "ask", title: "互动示例", userId: "owner", input: { answer: true } });

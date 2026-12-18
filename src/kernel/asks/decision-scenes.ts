@@ -1,6 +1,3 @@
-/** Internal, low-detail transport ledger; excluded from the general security trail. */
-export const DECISION_SEND_ACTION = "decision.send";
-
 /** 场景定义同时供配置、设置页和报告使用。门槛只限制 risky，其他答案照常执行。 */
 export const DECISION_SCENES = {
   route: { label: "AI 组选型", risky: "decision", cautious: "static", default: 0.55, help: "首选组达到门槛并领先第二名至少 0.15 时采用模型排序，否则按规则里的组顺序。" },

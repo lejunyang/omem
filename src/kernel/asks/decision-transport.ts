@@ -41,8 +41,8 @@ const listeners = [
 
 /** Node fetch (Undici) emits bodySent after writing the request body to its socket.
  * Neither constructing a request nor trying to connect proves a model request went out. */
-export const nativeDecisionTransport: DecisionTransport = async (url, init, sent) => {
+export async function nativeDecisionTransport(url: string, init: RequestInit, sent: DecisionSent): Promise<Response> {
   if (++active === 1) for (const [channel, listener] of listeners) subscribe(channel, listener);
   try { return await current.run(sent, () => fetch(url, init)); }
   finally { if (--active === 0) for (const [channel, listener] of listeners) unsubscribe(channel, listener); }
-};
+}

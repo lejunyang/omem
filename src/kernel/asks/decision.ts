@@ -7,7 +7,7 @@ import { AI_MINUTE, AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts"
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../agent/ai/ai-request.ts";
 import type { Config } from "../../core/config.ts";
 import { decisionMeter, type DecisionCandidate, type DecisionMeterContext, type DecisionWire } from "./decision-meter.ts";
-import { nativeDecisionTransport, type DecisionTransport } from "./decision-transport.ts";
+import { nativeDecisionTransport, type DecisionSent, type DecisionTransport } from "./decision-transport.ts";
 import { arkDecisionUrl, baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, type CategoryStatus, type DecisionChoice, type DecisionMedia, keyOf } from "../agent/ai/ai-keys.ts";
 
 /**
@@ -39,14 +39,14 @@ export class DecisionRefused extends Error {}
 export type DecisionMediaInput = Partial<Record<DecisionMedia, string[]>>;
 
 type Fetch = typeof fetch;
-let transport = nativeDecisionTransport;
+let syntheticTransport: DecisionTransport | null = null;
 /** Tests replace the network. */
 export function setDecisionFetchForTests(f: Fetch | null) {
-  transport = f ? (url, init) => f(url, init) : nativeDecisionTransport;
+  syntheticTransport = f ? (url, init) => f(url, init) : null;
 }
 /** Tests with a synthetic transport explicitly say when a body went out, not when a promise started. */
 export function setDecisionTransportForTests(f: DecisionTransport | null) {
-  transport = f ?? nativeDecisionTransport;
+  syntheticTransport = f;
 }
 
 /** Whether a decision model is configured and usable now. */
@@ -231,8 +231,9 @@ async function post(url: string, headers: Record<string, string>, body: Record<s
     const retry = sentCalls++;
     wire = undefined;
     try {
-      const response = await transport(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) },
-        () => wire = rate?.meter?.sent(retry, signal));
+      const init: RequestInit = { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) };
+      const sent: DecisionSent = () => wire = rate?.meter?.sent(retry, signal);
+      const response = syntheticTransport ? await syntheticTransport(url, init, sent) : await nativeDecisionTransport(url, init, sent);
       // A fake transport can omit headers; real Undici already reports them per request (including redirects).
       currentWire()?.headers(response.status);
       return response;

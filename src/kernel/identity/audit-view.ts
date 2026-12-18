@@ -1,4 +1,3 @@
-import { DECISION_SEND_ACTION } from "../asks/decision-scenes.ts";
 import { chatName } from "../../loops/chat/owner-now.ts";
 import { currentRules } from "../agent/commands/operation-policy.ts";
 import type { App } from "../../core/app.ts";
@@ -179,8 +178,8 @@ function describe(app: App, r: Raw, d: Record<string, unknown>, n: ReturnType<ty
 
 export function auditRows(app: App, viewer: string, o: { group?: AuditGroup; before?: number; limit?: number } = {}): { rows: AuditRow[]; more: boolean } {
   const limit = Math.max(1, Math.min(200, o.limit ?? 50));
-  const where = ["action <> ?", o.group ? WHERE[o.group] : "1", o.before ? "id < ?" : "1"].join(" and ");
-  const raw = all<Raw>(app.db, `select id, at, actor, action, target, detail from audit_events where ${where} order by id desc limit ?`, DECISION_SEND_ACTION, ...(o.before ? [o.before] : []), limit + 1);
+  const where = [o.group ? WHERE[o.group] : "1", o.before ? "id < ?" : "1"].join(" and ");
+  const raw = all<Raw>(app.db, `select id, at, actor, action, target, detail from audit_events where ${where} order by id desc limit ?`, ...(o.before ? [o.before] : []), limit + 1);
   const n = names(app, viewer);
   // Rule titles as they are now: a rule that was since removed shows nothing.
   const rules = new Map<string, string>();
