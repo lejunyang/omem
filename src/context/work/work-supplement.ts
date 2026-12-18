@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, setKv, withinTx } from "../../core/db.ts";
 import { activeUser, findUser } from "../../core/users.ts";
 import { json, truncate } from "../../core/util.ts";
+import { guestIdentityOf } from "../../kernel/channels/points.ts";
 import { decideMany } from "../../kernel/asks/decision.ts";
 import { runOfLarkMessage } from "../../kernel/agent/host/home.ts";
 import { createRun, getRun, stopRequested, updateQueuedRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
@@ -23,7 +24,9 @@ export const supersededWorkReports = (app: App, ids: string[]) => ids.some(id =>
 const receiptKey = (s: Supplement) => `work-supplement:applied:${s.messageId}`;
 
 function originalSender(app: App, w: AgentWork, b: Address) {
-  if (!moduleEnabled(b.channel.split(":")[0]) || !activeUser(findUser(app, b.userId))) return null;
+  const [channel, bot = "main"] = b.channel.split(":");
+  if (!moduleEnabled(channel) || !activeUser(findUser(app, b.userId))
+    || guestIdentityOf(channel)?.userOf(app, b.larkSenderId, bot) !== b.userId) return null;
   const thread = findThread(app, w.workConversationId), root = findThread(app, w.rootConversationId);
   const topic = `${b.chatId}#${b.topicId}`;
   if (w.supersededBy || !thread || !root || thread.status !== "active" || root.status !== "active" || thread.userId !== b.userId
@@ -60,18 +63,23 @@ function liveTargets(app: App, w: AgentWork, userId: string): Target[] {
   });
 }
 
+const CANDIDATE_MAX = 32;
 function candidates(app: App, b: Address) {
-  const ids = all<{ id: string }>(app.db, `select distinct r.id from conversations t
-    join runs r on (r.lane=t.id or r.lane=t.parent_id)
-    where t.channel=? and t.external_id in (?,?) and t.status='active' and r.kind='ask' and r.status='done'`,
-    b.channel, `${b.chatId}#${b.topicId}`, b.chatId);
-  const known = ids.map(({ id }) => refreshWork(app, id)).filter((w): w is AgentWork => !!w);
+  const key = `${b.chatId}#${b.topicId}`;
+  // Start from indexed live runs and their direct parents. A completed old request, even in
+  // a room with many years of asks, is not a routing candidate just because its topic still exists.
+  const ids = all<{ id: string }>(app.db, `select distinct r.id from runs a join runs r on r.id=a.parent_id
+    where a.kind='agent' and a.status in ('queued','running') and r.kind='ask' and r.status='done'
+      and exists(select 1 from conversations t where t.channel=? and t.external_id in (?,?)
+        and t.status='active' and (t.id=r.lane or t.parent_id=r.lane))
+    limit ?`, b.channel, key, b.chatId, CANDIDATE_MAX + 1);
+  const known = ids.slice(0, CANDIDATE_MAX).map(({ id }) => refreshWork(app, id)).filter((w): w is AgentWork => !!w);
   const matches = known.flatMap(work => {
     const origin = originalSender(app, work, b);
     const targets = origin ? liveTargets(app, work, b.userId) : [];
     return origin && targets.length ? [{ work, origin, targets }] : [];
   });
-  return { matches, known };
+  return { matches, known, truncated: ids.length > CANDIDATE_MAX };
 }
 
 export function takeWorkTopicSupplement(app: App, b: Inbound): { thread: Thread; reply: string | null; messageId?: string } | null {
@@ -81,7 +89,7 @@ export function takeWorkTopicSupplement(app: App, b: Inbound): { thread: Thread;
     const prior = one<{ value: string }>(app.db, "select value from kv where key=?", key);
     const previous = prior && findThread(app, prior.value);
     if (previous) return { thread: previous, reply: null };
-    const { matches, known } = candidates(app, b);
+    const { matches, known, truncated } = candidates(app, b);
     let found = matches;
     let quoted = b.quote ? runOfLarkMessage(app, b.quote, b.chatId) : null;
     if (b.quote) {
@@ -94,10 +102,12 @@ export function takeWorkTopicSupplement(app: App, b: Inbound): { thread: Thread;
       // Fail closed on unresolved or unauthorized explicit targets; do not substitute a coincidental match.
       found = quoted ? found.filter(x => x.work.askRunId === quoted || x.work.rounds.some(r => r.runId === quoted)) : [];
     }
-    if (!found.length) {
-      const thread = known.flatMap(w => [findThread(app, w.rootConversationId), findThread(app, w.workConversationId)])
-        .find(t => t?.channel === b.channel && t.key === `${b.chatId}#${b.topicId}`);
-      return thread ? { thread, reply: "没有把这条消息加入现有工作。请由原发起人引用可操作的工作进度后补充。" } : null;
+    if (!found.length || (truncated && !quoted)) {
+      const thread = found[0]?.origin ?? known.flatMap(w => [findThread(app, w.rootConversationId), findThread(app, w.workConversationId)])
+        .find(t => t?.channel === b.channel && (t.key === `${b.chatId}#${b.topicId}` || (t.key === b.chatId && t.settings.lastTopicId === b.topicId)));
+      // No active work at all: normal new messages still go through the inbox. For rejected
+      // targets, don't confirm who owns anything or whether the quoted work exists.
+      return thread ? { thread, reply: "这条补充没有归入任务。若要接着已有工作，请引用你发起的那条消息。" } : null;
     }
     if (found.length > 1) return { thread: found[0].origin, reply: "这同一话题有不止一项工作进行中。请引用要补充的那项进度或原消息，我不会把这条补充发给其他任务。" };
     const { work, origin, targets } = found[0];
