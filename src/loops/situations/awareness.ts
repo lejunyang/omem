@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { decide, decisionReady } from "../../kernel/asks/decision.ts";
@@ -14,6 +15,7 @@ export { OWNER_WORDS };
 export const ACTIVE_FOLLOWS = "# 正在进行的跟进\n";
 
 export function activeSituationsNote(app: App, userId: string, conversationId?: string, spaces?: string[] | null) {
+  if (!moduleEnabled("situations")) return "";
   const lines = listSituations(app, userId, { status: "active" }).filter(i => i.conversationId !== conversationId && (!spaces || spaces.includes(i.spaceId)))
     .slice(0, 3).map(i => `- ${i.title}；开始 ${i.startedAt}；现状：${truncate(i.current.replace(/\s+/g, " "), 160)}；事项 ${i.itemId}`);
   return lines.length ? `${ACTIVE_FOLLOWS}${lines.join("\n")}` : "";
@@ -53,6 +55,7 @@ export function situationOwnerMoves(app: App, i: SituationInstance, limit = 30):
 }
 
 export async function deliverFeedback(app: App, i: SituationInstance) {
+  if (!moduleEnabled("situations")) return;
   const c = getContext(app, i.contextId);
   if (!c || i.closingRun || c.userId !== i.userId) return;
   const rows = all<{ seq: number; actor: string; text: string; runId: string | null; lane: string | null; userId: string | null; profile: string | null }>(app.db,
@@ -65,6 +68,7 @@ export async function deliverFeedback(app: App, i: SituationInstance) {
 }
 
 export async function relayOwnerMoves(app: App, i: SituationInstance) {
+  if (!moduleEnabled("situations")) return 0;
   const c = getContext(app, i.contextId);
   if (!c || i.closingRun || i.userId !== OWNER || c.userId !== i.userId) return 0;
   const moves = situationOwnerMoves(app, i);
@@ -90,6 +94,7 @@ export async function relayOwnerMoves(app: App, i: SituationInstance) {
 
 const ticking = new WeakSet<App>();
 export async function tickSituations(app: App) {
+  if (!moduleEnabled("situations")) return;
   if (ticking.has(app)) return;
   ticking.add(app);
   try {

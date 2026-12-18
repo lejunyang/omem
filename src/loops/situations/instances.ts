@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { noteSituationHuman, recordSituationMark } from "./marks.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
@@ -91,6 +92,7 @@ function makeInstance(app: App, c: ListenContext, about: string, refs: string[],
 }
 
 export async function deliverSituation(app: App, i: SituationInstance, c: ListenContext, text: string, meta: Record<string, unknown> = {}, closing = false) {
+  if (!moduleEnabled("situations")) return null;
   const { receive } = await import("../../kernel/agent/session/inbox.ts");
   const current = requireInstance(app, i.userId, i.id);
   if (current.status !== "active" || (!closing && current.closingRun)) return null;
@@ -111,6 +113,7 @@ export async function deliverSituation(app: App, i: SituationInstance, c: Listen
 }
 
 export async function startSituation(app: App, userId: string, contextId: string, about: string, source: { refs?: string[]; runId?: string } = {}) {
+  if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   const initial = requireSituation(app, userId, contextId);
   if (!about.trim() || about.length > 2000) throw new HttpError(400, "请说明这一次是关于什么（2000 字以内）");
   const fast = initial.knobs.firstLook ? await import("./first-look.ts") : null;
@@ -163,6 +166,7 @@ async function yieldsToGroupQuestion(app: App, e: RuleEvent, key: string) {
 
 export function routeSituation(app: App, c: ListenContext, e: RuleEvent, ruleId: string) {
   return serial(app, c.id, async (): Promise<{ detail: string; runId?: string; yielded?: boolean }> => {
+    if (!moduleEnabled("situations")) return { detail: "持续跟进模块已关闭", yielded: true };
     const live = requireSituation(app, c.userId, c.id);
     if (!activeSituation(live)) return { detail: "持续跟进已停用" };
     const key = e.message ? `lark:${e.message.id}` : e.key;
@@ -268,6 +272,7 @@ export function finishSituation(app: App, userId: string, id: string, summary?: 
 }
 
 export function updateSituation(app: App, i: SituationInstance, patch: { current?: string; extendMinutes?: number; summary?: string; mode?: "lead" | "assist"; title?: string; watch?: string[] }, runId: string) {
+  if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   if (i.status !== "active") throw new HttpError(409, "这一次跟进已经结束");
   if (!canWrite(app, i.userId, i.spaceId)) throw new HttpError(403, "不能写这个空间的跟进");
   if (patch.summary !== undefined) return finishSituation(app, i.userId, i.id, patch.summary, runId);
@@ -297,6 +302,7 @@ export function updateSituation(app: App, i: SituationInstance, patch: { current
 }
 
 export async function endSituationSignal(app: App, e: RuleEvent) {
+  if (!moduleEnabled("situations")) return new Set<string>();
   const ended = new Set<string>();
   if (!e.chat) return ended;
   if (e.message && e.sender && e.sender.kind !== "bot") (await import("./escalations.ts")).noteEscalationPresence(app, e.chat.id, [{ id: e.sender.id ?? "", name: e.sender.name }], Date.parse(e.at));
@@ -340,6 +346,7 @@ async function queueClose(app: App, i: SituationInstance, c: ListenContext | nul
 }
 
 export async function closeDueSituations(app: App, at = Date.now()) {
+  if (!moduleEnabled("situations")) return;
   const due = all<SituationInstance>(app.db, `select ${columns} from situation_instances where status='active' and window_until<=? and user_id=? order by window_until limit 30`, iso(at), OWNER);
   const quiet = all<SituationInstance>(app.db, `select ${columns} from situation_instances where status='active' and user_id=? and quiet_until is not null and quiet_until<=? order by quiet_until limit 30`, OWNER, iso(at));
   const candidates = new Map([...due, ...quiet].map(i => [i.id, i]));

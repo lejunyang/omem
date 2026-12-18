@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
@@ -13,6 +14,7 @@ import type { SituationInstance } from "./instances.ts";
 /** Put the look immediately ahead of the first handler turn in the same lane. A failure,
  * cancellation or restart cannot strand the handler waiting on an in-process callback. */
 export function queueSituationLook(app: App, i: SituationInstance, c: ListenContext, text: string, e?: RuleEvent, parentId?: string) {
+  if (!moduleEnabled("situations")) return null;
   if (!c.knobs.firstLook || looksToday(app, c.id) >= c.knobs.perDay) return null;
   const message = e?.kind === "message" ? e.message : undefined;
   const chat = message && e?.chat;
@@ -33,6 +35,7 @@ function probeEvent(text: string, e?: RuleEvent): Record<string, unknown> {
 }
 
 export function lookStillNeeded(app: App, instanceId: string) {
+  if (!moduleEnabled("situations")) return false;
   return !!one(app.db, "select 1 from situation_instances where id=? and status='active' and closing_run is null", instanceId);
 }
 
@@ -65,6 +68,7 @@ export function lookMaterial(o: Outcome, d: Delivered) {
 
 /** Later signals carry probe data only; never send a first-look card for them. */
 export async function probeSituationSignal(app: App, i: SituationInstance, c: ListenContext, text: string, e: RuleEvent) {
+  if (!moduleEnabled("situations")) return "";
   if (!c.knobs.probes?.length) return "";
   try {
     return probeMaterial(await runProbes(app, { names: c.knobs.probes, event: probeEvent(text, e), texts: [e.message?.text ?? text],

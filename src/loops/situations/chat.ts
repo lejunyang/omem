@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
@@ -12,6 +13,7 @@ import { deliverSituation, instanceOfThread, requireInstance, touchSituation, ty
 import { requireSituation } from "./settings.ts";
 
 export function claimingSituation(app: App, chatId: string) {
+  if (!moduleEnabled("situations")) return;
   if (!guestPolicyHandlers().some(policy => policy.channel === "lark")) return;
   return one<{ id: string }>(app.db, `select s.id from situation_instances s join listen_contexts c on c.id=s.context_id
     where s.chat_id=? and s.status='active' and s.chat_id is not null and s.user_id=? and s.closing_run is null
@@ -59,6 +61,7 @@ export function situationOfRun(app: App, runId: string | null, userId: string) {
 }
 
 export function situationChatScope(app: App, instance: SituationInstance, allowEnded = false) {
+  if (!moduleEnabled("situations")) return { chats: [], draft: true };
   const context = getContext(app, instance.contextId);
   if (context?.kind === "situation" && context.userId === instance.userId && (instance.status === "active" || allowEnded))
     return larkScopeOf(context, instance.chatId);
@@ -68,6 +71,7 @@ export function situationChatScope(app: App, instance: SituationInstance, allowE
 export function allowSituationInvite(app: App, runId: string | null, userId: string, input: { invites: { chat_id: string; people?: string[]; bots?: string[] }[]; bots_seen_in?: string[] }) {
   const instance = situationOfRun(app, runId, userId);
   if (!instance) return;
+  if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   const [invite] = input.invites;
   if (input.invites.length !== 1 || instance.chatId !== invite.chat_id || input.bots_seen_in?.length) throw new HttpError(403, "持续跟进只能邀请到这一次绑定的群");
   const allowed = requireSituation(app, OWNER, instance.contextId).knobs.escalations?.flatMap(e => e.steps.flatMap(s => s.kind === "command" ? [] : s.people)) ?? [];
@@ -82,6 +86,7 @@ export function situationSendError(error: unknown, canInvite = true) {
 }
 
 export function contextForBinding(app: App, instance: SituationInstance) {
+  if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
   if (instance.status !== "active") throw new HttpError(409, "这一次跟进已经结束");
   if (!canWrite(app, instance.userId, instance.spaceId)) throw new HttpError(403, "不能写这个空间的持续跟进");
   const context = requireSituation(app, instance.userId, instance.contextId);

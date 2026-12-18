@@ -42,7 +42,7 @@
 | 第一批 | N18a 关注模块：清单和入口判断 | `feat/module-intake` | 本机 Opus 子代理 | 600–800 |
 | 第一批 | N14c `repo.lessons` 的 task 注入 | `feat/repo-lessons-injection` | 编码 Agent | 250–350 |
 | 第一批 | N15 规则模块（已合入；旧登记留 R3） | `feat/module-rules` | 子代理 | 已验 |
-| 第一批 | N16 持续跟进模块 | `feat/module-situations` | 编码 Agent | 400–500 |
+| 第一批 | N16 持续跟进模块（已合入；停用期间积压的处理留 R3） | `feat/module-situations` | 子代理 | 已验 |
 | 第一批 | N17 有人找你模块（已合入；共享登记留 R3） | `feat/n17-mentions-module` | 子代理 | 已验 |
 | 第二批 | N14b 编码的接口（四十多条逐条搬权限） | `feat/module-coding-routes` | 编码 Agent | 350–450，等 N14a |
 | 第二批 | N18b `cases.near`、`cases.playbook` 注入 | `feat/cases-injections` | 本机 Opus 子代理 | 350–500，等 N18a |

@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import { decideScene, describeScene } from "../../../../kernel/asks/decision-log.ts";
 import type { App } from "../../../../core/app.ts";
 import { larkConfig } from "../module/config.ts";
@@ -241,6 +242,7 @@ export function listWatches(app: App) {
  * limit (`perDay`) applies whatever the mode. Returns why the batch is skipped, or null to hand it over.
  */
 export async function prefilterBatch(app: App, conversationId: string, batch: { id?: string; text: string; meta: Record<string, unknown> }[], signal?: AbortSignal, log?: { ref: string; reason: (text: string) => void }): Promise<string | null> {
+  if (!moduleEnabled("situations") && batch.some(m => typeof m.meta.situation === "string")) return "持续跟进模块已关闭";
   const ctx = contextOfConversation(app, conversationId);
   if (!ctx) return null;
   const limit = batch.some((m) => m.meta.addressed) ? null : watchBatchLimit(app, ctx, conversationId);

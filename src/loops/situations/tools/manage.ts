@@ -1,4 +1,5 @@
-import { def } from "../../../kernel/tools/registry.ts";
+import { moduleDef } from "../../../kernel/tools/registry.ts";
+const def = moduleDef("situations");
 import {
   saveSituationArgs, saveFromChat, startSituationArgs, startFromChat, escalateSituationArgs, escalateFromTurn,
   updateSituationArgs, updateFromTurn, proposeSituationArgs, proposeFromSettle,

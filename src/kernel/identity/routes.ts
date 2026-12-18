@@ -287,7 +287,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "DELETE /api/listen/:id": "self",
   "PUT /api/cases/:id": "self",
   "GET /api/members/:id/listen": "owner",
-  "POST /api/listen/:id/start": "owner",
   "GET /api/situation-instances": "owner",
   "GET /api/situation-instances/:id": "owner",
   "POST /api/situation-instances/:id/end": "owner",
