@@ -86,16 +86,6 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
       defaultSpace: getSpace(app, b.space).id,
     });
   });
-  server.post("/api/items/:id/split-requirements", async (req) => {
-    const id = (req.params as { id: string }).id;
-    const b = q(z.object({ space: z.string().optional(), note: z.string().max(4000).optional() }), req.body ?? {});
-    const item = requireItem(app, id, who(req), "write");
-    const target = b.space ? getSpace(app, b.space).id : item.spaceId;
-    readableSpace(req, target);
-    if (!canWrite(app, who(req), target)) throw new HttpError(403, `无权修改空间 ${target}`);
-    const { startReqSplit } = await import("../../loops/coding/tasks/req-split.ts");
-    return startReqSplit(app, { itemId: id, space: target, note: b.note, userId: who(req) });
-  });
   server.get("/api/items/:id/objects", async (req) => {
     const { itemObjects } = await import("../../loops/flows/plugins/objects.ts");
     return itemObjects(app, (req.params as { id: string }).id, who(req));

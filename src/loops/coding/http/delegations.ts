@@ -1,10 +1,12 @@
+import { hostname } from "node:os";
+import { bearerToken as bearer } from "../../../kernel/identity/http.ts";
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { listAgentSpecs, readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { applyCodeRun, codeApplyTargets, codeRunsAt, codeRepos, discardCodeRun } from "../code.ts";
+import { applyCodeRun, codeApplyTargets, codeFolders, codeRunsAt, codeRepos, discardCodeRun } from "../code.ts";
 import { actCodeGit, codeGitActionSchema, readCodeGit } from "../branch/code-git.ts";
 import { resolveRunProfile } from "../../../kernel/agent/run/runner.ts";
 import type { RoleName } from "../../../core/config.ts";
@@ -16,7 +18,8 @@ import { businessOf, findSpace, getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { requestReviewAudience } from "../../../kernel/identity/routes.ts";
 import { audit, canAccessRun } from "../../../kernel/identity/permissions.ts";
-import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
+import { accessibleSpaces, canWrite, OWNER, scopeFor } from "../../../core/users.ts";
+import { requireItem } from "../../../context/items/access.ts";
 import { getItem } from "../../../context/items/store.ts";
 import { queueCodeWork } from "../code-delegate.ts";
 import { workItem } from "../../../context/items/work/materials.ts";
@@ -24,21 +27,14 @@ import { readRunFile, type RunFile } from "../../../kernel/agent/run/run-file.ts
 import { q, who } from "../../../kernel/http/request.ts";
 import { requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
 
-export function registerCodeRoutes(server: FastifyInstance, app: App) {
-  // The delegations an editor opened on `folder` belongs to (the VS Code extension, docs/v2/adapters/ide.md).
-  server.get("/api/code-runs/at", async (req) => {
-    const { folder } = q(z.object({ folder: z.string().min(1) }), req.query);
-    return { runs: codeRunsAt(app, folder, who(req) === OWNER ? null : who(req)) };
-  });
-  // Reading a run is not running it: stopping or retrying is for its user, the owner, or whoever may read all runs.
-  // A read-only link to a review's conclusion for someone outside omem (core/shares.ts shareReview).
-  server.post("/api/runs/:id/share-review", async (req) => {
-    const id = (req.params as { id: string }).id;
-    const { shareReview } = await import("../../../kernel/identity/shares.ts");
-    const s = await shareReview(app, id, who(req));
-    audit(app, who(req), "share.review", id, { share: s.id });
-    return s;
-  });
+// 旧接口的运行归属检查，历史读取和修改都沿用。
+const ownRun = (app: App, req: FastifyRequest, id: string) => {
+  const owner = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id;
+  if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");
+};
+
+// 关掉编码仍能读已有记录，也能经通用运行接口停止旧队列。
+export function registerDelegationHistory(server: FastifyInstance, app: App) {
   server.post("/api/runs/:id/cancel", async (req) => {
     const id = (req.params as { id: string }).id;
     // Stopping a coding round from the page is the owner's stop: no automatic round after it.
@@ -54,10 +50,214 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const id = (req.params as { id: string }).id;
     return (await import("../../../kernel/agent/run/retry.ts")).retryRun(app, id);
   });
+  // CI of what the delegation pushed (agents/code-ci.ts): its watches, and look again / stop / fix once more.
+  server.get("/api/runs/:id/ci", async (req) => {
+    const m = await import("../checks/code-ci.ts");
+    const user = who(req);
+    return { watches: m.ciWatchesFor(app, user, { runId: (req.params as { id: string }).id }, scopeFor(app, user, null)) };
+  });
+  // ---- delegations driven by tasks (docs/v2/loops/coding/coding-loop.md; agents/code-tasks.ts, code-loop.ts)
+  server.get("/api/runs/:id/tasks", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const t = await import("../tasks/code-tasks.ts");
+    if (!t.isTaskWork(app, id)) return { taskMode: false };
+    const rootId = t.workRootOf(app, id);
+    if (!canAccessRun(app, who(req), rootId, "code.work.view")) throw new HttpError(404, "交办不存在");
+    const last = t.lastRound(app, rootId);
+    const w = t.workState(app, rootId);
+    return {
+      taskMode: true, rootId, tasks: t.listTasks(app, rootId), checkpoints: t.listCheckpoints(app, rootId), artifacts: (await import("../../../kernel/agent/run/artifacts.ts")).artifactCounts(app, rootId),
+      work: { budget: w.budget, budgetBy: w.budgetBy ?? null, until: w.until, round: Number(last.input.round ?? 1), lastRunId: last.id, paused: w.paused ?? null, viewed: w.viewed?.[who(req)] ?? 0, status: last.status, verdict: last.output.verdict ?? null, stage: last.output.reviewStage ?? null, reverts: (w.reverts ?? []).flatMap((r) => (r.seq !== undefined ? [r.seq] : [])), pending: (w.reverts ?? []).map(t.revertLabel), max: app.config.agents.autoAdvance.codeRoundsMax, look: w.look ? { checks: w.look.checks.map((c) => c.name), ai: Object.fromEntries(w.look.checks.map((c) => [c.name, w.lookAI?.[c.name] ?? null])) } : null },
+    };
+  });
+  // A file at a commit of the work's repositories (VS Code's two sides of a task's change).
+  server.get("/api/runs/:id/file-at", async (req) => {
+    const id = (req.params as { id: string }).id;
+    ownRun(app, req, id);
+    const o = q(z.object({ space: z.string().min(1), path: z.string().min(1).max(1000), rev: z.string().min(7).max(64) }), req.query);
+    const t = await import("../tasks/code-tasks.ts");
+    const { worktreesOf } = await import("../code.ts");
+    const bytes = t.fileAt(app, worktreesOf(app, t.workRootOf(app, id)), o.space, o.path, o.rev);
+    if (!bytes) return { missing: true, text: "" };
+    if (bytes.subarray(0, 8000).includes(0)) return { binary: true, text: "" };
+    return { text: bytes.toString("utf8") };
+  });
+  // One task's change, a stretch between checkpoints, everything since the viewer last looked, or the branch against another.
+  server.get("/api/runs/:id/task-diff", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const o = q(z.object({ tasks: z.string().regex(/^[\dTt, ]+$/).optional(), from: z.coerce.number().int().min(0).optional(), to: z.coerce.number().int().min(0).optional(), since: z.enum(["viewed"]).optional(), base: z.string().max(200).regex(/^(?!-)[\w./-]+$/, "分支名不对").optional(), work: z.enum(["1"]).optional() }), req.query);
+    const t = await import("../tasks/code-tasks.ts");
+    // Tasks and checkpoints only exist on a task-driven work; the whole change (`work`) and the branch
+    // against another (`base`) are there for every delegation and branch review, also one an outside
+    // Agent codes and has not handed in yet.
+    const byTask = o.tasks !== undefined || o.from !== undefined || o.to !== undefined || o.since !== undefined;
+    const taskWork = t.isTaskWork(app, id);
+    if (!taskWork && byTask) throw new HttpError(400, "这次交办不是按修改项推进的：只能看全部改动（work=1）或和某个分支比较（base=）");
+    const rootId = t.workRootOf(app, id);
+    if (!canAccessRun(app, who(req), rootId, "code.review.view")) throw new HttpError(404, "交办不存在");
+    const tasks = o.tasks ? o.tasks.split(/[,\s]+/).filter(Boolean).map((x) => t.parseTaskRef(x)) : undefined;
+    const { worktreesOf } = await import("../code.ts");
+    const work = !o.base && (!!o.work || (!taskWork && !byTask));
+    const allowed = spacesWithCapability(app,who(req),"code.review.view");
+    const trees = worktreesOf(app,rootId).filter(w => !allowed || allowed.includes(w.space));
+    return { patches: await t.workPatches(app,rootId,trees,{tasks,from:o.from,to:o.to,since:o.since,base:o.base,work,userId:who(req)}) };
+  });
+  // Every round of the delegation a coding run belongs to, with each check's findings.
+  server.get("/api/runs/:id/reviews", async (req) => {
+    const r = getRun(app, (req.params as { id: string }).id);
+    if (r.kind !== "code") throw new HttpError(400, "只有编码交办有评审");
+    const { checkLabel, lookName, reviewChecks, reviewsOf } = await import("../review/review.ts");
+    const chain = (r.output as { codeChain?: { rounds: string[] } }).codeChain;
+    const { rounds, children } = reviewRounds(app, chain?.rounds ?? [r.id], requestReviewAudience(app, req, who(req)));
+    const checks = reviewChecks(app);
+    const infos = new Map(checks.map((c) => [c.name, c]));
+    // A second look by another model is the check under its look name (code-overlap.ts).
+    const labels = Object.fromEntries(checks.flatMap((c) => [[c.name, c.label], [lookName(c.name), checkLabel(infos, lookName(c.name))]]));
+    const { getAsk } = await import("../../../kernel/asks/asks.ts");
+    // The owner's open decision on a round (plan to confirm, stopped review), answered from the run page.
+    const askOf = (id: unknown) => { try { const a = typeof id === "string" ? getAsk(app, id) : null; return a ? { id: a.id, status: a.status, question: a.question, options: a.options, answer: a.answer, handler: one<{ h: string | null }>(app.db, "select json_extract(context, '$.handler') h from asks where id = ?", a.id)?.h ?? null } : null; } catch { return null; } };
+    // A stage review under way: per check, when it started and the AI it runs on (the host's status lines
+    // tagged with the check; mid-round verifications carry `verify` and are left out). Only for running rounds.
+    const liveChecks = (roundId: string, reviewRuns: { id: string }[]) => {
+      const out: Record<string, { startedAt?: string; ai?: string }> = {};
+      const ids = [roundId, ...reviewRuns.map((c) => c.id)];
+      for (const e of all<{ c: string; t: string; at: string }>(app.db, `select json_extract(data, '$.check') c, json_extract(data, '$.text') t, at from run_events
+          where run_id in (select value from json_each(?)) and type = 'status' and json_extract(data, '$.phase') = 'reviewer' and json_extract(data, '$.verify') is null order by at`, JSON.stringify(ids))) {
+        if (!e.c) continue;
+        const o = (out[e.c] ??= {});
+        o.startedAt ??= e.at;
+        // The backend’s name may hold half-width brackets (“Codex (CLI)”); the reason follows in full-width ones.
+        const m = /^使用 AI：([^（]+)/.exec(e.t ?? "");
+        if (m) o.ai = m[1].trim();
+      }
+      return out;
+    };
+    // A review that waited for the owner (a confirmed plan, a retry, a later split) ran in runs of its own.
+    return {
+      rounds: rounds.map((x) => ({
+        runId: x.id, round: (x.input as { round?: number }).round ?? 1, status: x.status,
+        plan: x.output.reviewPlan ?? null, verdict: x.output.verdict ?? null, stage: x.output.reviewStage ?? null,
+        lead: x.output.reviewLead ?? null, stop: x.output.reviewStop ?? null, changePoints: (x.output.changePoints as { points?: unknown[] } | undefined)?.points ?? null, ask: askOf(x.output.reviewAskId), acceptedByOwner: !!x.output.acceptedByOwner,
+        reviewRuns: children.get(x.id) ?? [],
+        ...(["plan", "checks", "lead"].includes(String(x.output.reviewStage ?? "")) ? { live: liveChecks(x.id, children.get(x.id) ?? []) } : {}),
+      })),
+      reviews: reviewsOf(app, rounds.map((x) => x.id)),
+      labels,
+    };
+  });
+  // Later work on the branch a review's findings were handed to (review-fix.ts fixed_by), and the newest
+  // work on the branch after this one: an older review shows its findings' latest state and points
+  // questions and fixes at that code.
+  server.get("/api/runs/:id/latest-state", async (req) => {
+    const id = (req.params as { id: string }).id;
+    ownRun(app, req, id);
+    const { fixedByInfo, newerWork, workRuns } = await import("../review/review-fix.ts");
+    const runs = workRuns(app, id);
+    const marks = runs.map(() => "?").join(",");
+    const by = all<{ b: string }>(app.db, `select distinct f.fixed_by b from review_findings f join reviews r on r.id = f.review_id where r.code_run_id in (${marks}) and f.fixed_by is not null`, ...runs).map((x) => x.b);
+    return { fixedBy: fixedByInfo(app, by), newer: newerWork(app, id, who(req)) };
+  });
+  // A round without a requirement split of its own borrows the latest one on its work or branch (review-fix.ts inheritedSplit).
+  server.get("/api/runs/:id/inherited-split", async (req) => {
+    const id = (req.params as { id: string }).id;
+    ownRun(app, req, id);
+    return { split: (await import("../review/review-fix.ts")).inheritedSplit(app, id, who(req)) };
+  });
+  // Other unfinished delegations and branch reviews on the same branch, whose findings can be fixed together.
+  server.get("/api/runs/:id/same-branch", async (req) => {
+    const id = (req.params as { id: string }).id;
+    ownRun(app, req, id);
+    return (await import("../review/review-fix.ts")).sameBranchWork(app, id, who(req));
+  });
+  // What a re-review found of the earlier reviews' findings (agents/rereview.ts).
+  server.get("/api/runs/:id/prior", async (req) => {
+    const id = (req.params as { id: string }).id;
+    ownRun(app, req, id);
+    const { earlierReviews, judgedIn } = await import("../review/rereview.ts");
+    return { of: earlierReviews(app, id)[0] ?? null, findings: judgedIn(app, id) };
+  });
+  server.get("/api/runs/:id/review-sync", async req => {
+    const { id } = req.params as { id: string };
+    ownRun(app, req, id);
+    return (await import("../review/review-sync.ts")).reviewSyncView(app, id, who(req));
+  });
+
+  async function runFile(req: FastifyRequest): Promise<RunFile> {
+    const o = q(z.object({ space: z.string().optional(), path: z.string().min(1).max(1000) }), req.query);
+    return readRunFile(app, (req.params as { id: string }).id, o, who(req));
+  }
+  const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", bmp: "image/bmp", ico: "image/x-icon", svg: "image/svg+xml" };
+  const imageType = (path: string) => IMAGE_TYPES[path.split(".").pop()!.toLowerCase()];
+  server.get("/api/runs/:id/file", async (req) => {
+    const f = await runFile(req);
+    const meta = { from: f.from, space: f.space, path: f.path, size: f.size, ...(f.sourceId ? { sourceId: f.sourceId } : {}) };
+    // Images are shown, other binaries offered as a download (…/file/raw); text comes as lines.
+    if (imageType(f.path)) return { ...meta, binary: "image" };
+    if (f.size > 2 * 1024 * 1024) return { ...meta, binary: "large" };
+    const bytes = f.bytes();
+    if (bytes.subarray(0, 8000).includes(0)) return { ...meta, binary: "other" };
+    return { ...meta, lines: bytes.toString("utf8").split(/\r?\n/) };
+  });
+  server.get("/api/runs/:id/file/raw", async (req, reply) => {
+    const f = await runFile(req);
+    const type = imageType(f.path);
+    const name = f.path.split("/").pop()!.replace(/["\\r\n]/g, "_");
+    // Shown in an <img> or saved; never run as a page of this site (an SVG can carry script).
+    reply.header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    reply.header("content-disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`);
+    return reply.type(type ?? "application/octet-stream").send(f.bytes());
+  });
+  // One side of a binary in a run's diff, by the blob id the diff names (a deleted image, the old
+  // version of a changed one): read from the repository the run works in, nothing else.
+  server.get("/api/runs/:id/blob", async (req, reply) => {
+    const o = q(z.object({ space: z.string().min(1), oid: z.string().regex(/^[0-9a-f]{7,64}$/), path: z.string().min(1).max(1000) }), req.query);
+    const r = getRun(app, (req.params as { id: string }).id);
+    if (r.kind !== "code") throw new HttpError(400, "只有编码交办有文件");
+    const allowed = accessibleSpaces(app, who(req));
+    if (allowed && !allowed.includes(o.space)) throw new HttpError(404, `找不到文件 ${o.path}`);
+    const { worktreesOf } = await import("../code.ts");
+    const root = String(r.input.continueFrom ?? r.id);
+    const wt = worktreesOf(app, root).find((w) => w.space === o.space);
+    if (!wt && !((getRun(app, root).input as { repos?: string[] }).repos ?? []).includes(o.space)) throw new HttpError(404, `这次交办没有改 ${o.space}`);
+    const dir = wt && existsSync(wt.path) ? wt.path : findSpace(app, o.space)?.rootPath;
+    if (!dir) throw new HttpError(404, `找不到 ${o.space} 的仓库`);
+    const kind = spawnSync("git", ["cat-file", "-t", o.oid], { cwd: dir, encoding: "utf8", windowsHide: true });
+    if (kind.status !== 0 || kind.stdout.trim() !== "blob") throw new HttpError(404, `仓库里没有这个版本的 ${o.path}`);
+    const shown = spawnSync("git", ["cat-file", "blob", o.oid], { cwd: dir, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+    if (shown.status !== 0) throw new HttpError(404, `读不到这个版本的 ${o.path}`);
+    const type = imageType(o.path);
+    const name = o.path.split("/").pop()!.replace(/["\\\r\n]/g, "_");
+    reply.header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    reply.header("content-disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`);
+    return reply.type(type ?? "application/octet-stream").send(shown.stdout);
+  });
+}
+
+export function registerDelegationActions(server: FastifyInstance, app: App) {
+  // Folders to open in an editor; `local`: the page is on this machine (loopback, no token), so a
+  // local link works; otherwise the viewer reaches them over SSH (`host` keys their alias for it).
+  server.get("/api/runs/:id/folders", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const local = !bearer(req) && /^(127\.|::1$|::ffff:127\.)/.test(req.ip ?? "");
+    return { local, host: hostname(), platform: process.platform, folders: codeFolders(app, id) };
+  });
+  // The delegations an editor opened on `folder` belongs to (the VS Code extension, docs/v2/adapters/ide.md).
+  server.get("/api/code-runs/at", async (req) => {
+    const { folder } = q(z.object({ folder: z.string().min(1) }), req.query);
+    return { runs: codeRunsAt(app, folder, who(req) === OWNER ? null : who(req)) };
+  });
+  // A read-only link to a review's conclusion for someone outside omem (core/shares.ts shareReview).
+  server.post("/api/runs/:id/share-review", async (req) => {
+    const id = (req.params as { id: string }).id;
+    const { shareReview } = await import("../../../kernel/identity/shares.ts");
+    const s = await shareReview(app, id, who(req));
+    audit(app, who(req), "share.review", id, { share: s.id });
+    return s;
+  });
   // A round waiting for an outside Agent to code, done by this machine's Agents instead (review-fix.ts codeHere).
   server.post("/api/runs/:id/code-here", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     return (await import("../review/review-fix.ts")).codeHere(app, id, who(req));
   });
   server.get("/api/runs/:id/apply-targets",async (req) => codeApplyTargets(app, (req.params as { id: string }).id));
@@ -107,12 +307,6 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");
     return (await import("../code.ts")).queueMoveToTarget(app, id, who(req), body.mode);
   });
-  // CI of what the delegation pushed (agents/code-ci.ts): its watches, and look again / stop / fix once more.
-  server.get("/api/runs/:id/ci", async (req) => {
-    const m = await import("../checks/code-ci.ts");
-    const user = who(req);
-    return { watches: m.ciWatchesFor(app, user, { runId: (req.params as { id: string }).id }, scopeFor(app, user, null)) };
-  });
   server.post("/api/runs/:id/ci", async (req) => {
     const b = q(z.object({ action: z.enum(["recheck", "stop", "fix"]), watch: z.string().optional() }), req.body);
     const m = await import("../checks/code-ci.ts");
@@ -123,24 +317,10 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     discardCodeRun(app, (req.params as { id: string }).id);
     return { ok: true };
   });
-  // ---- delegations driven by tasks (docs/v2/loops/coding/coding-loop.md; agents/code-tasks.ts, code-loop.ts)
-  server.get("/api/runs/:id/tasks", async (req) => {
-    const id = (req.params as { id: string }).id;
-    const t = await import("../tasks/code-tasks.ts");
-    if (!t.isTaskWork(app, id)) return { taskMode: false };
-    const rootId = t.workRootOf(app, id);
-    if (!canAccessRun(app, who(req), rootId, "code.work.view")) throw new HttpError(404, "交办不存在");
-    const last = t.lastRound(app, rootId);
-    const w = t.workState(app, rootId);
-    return {
-      taskMode: true, rootId, tasks: t.listTasks(app, rootId), checkpoints: t.listCheckpoints(app, rootId), artifacts: (await import("../../../kernel/agent/run/artifacts.ts")).artifactCounts(app, rootId),
-      work: { budget: w.budget, budgetBy: w.budgetBy ?? null, until: w.until, round: Number(last.input.round ?? 1), lastRunId: last.id, paused: w.paused ?? null, viewed: w.viewed?.[who(req)] ?? 0, status: last.status, verdict: last.output.verdict ?? null, stage: last.output.reviewStage ?? null, reverts: (w.reverts ?? []).flatMap((r) => (r.seq !== undefined ? [r.seq] : [])), pending: (w.reverts ?? []).map(t.revertLabel), max: app.config.agents.autoAdvance.codeRoundsMax, look: w.look ? { checks: w.look.checks.map((c) => c.name), ai: Object.fromEntries(w.look.checks.map((c) => [c.name, w.lookAI?.[c.name] ?? null])) } : null },
-    };
-  });
   // The owner adds a task: it is coded in the next round (now, when nothing is running).
   server.post("/api/runs/:id/tasks", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({ title: z.string().trim().min(1).max(200), detail: z.string().max(8000).optional() }), req.body);
     const t = await import("../tasks/code-tasks.ts");
     if (!t.isTaskWork(app, id)) throw new HttpError(400, "这次交办不是按修改项推进的");
@@ -152,7 +332,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   // Another stage review of a task-driven delegation, from a checkpoint (code-loop.ts reviewAgain).
   server.post("/api/runs/:id/review-again", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({ from: z.number().int().min(0).optional() }), req.body ?? {});
     const t = await import("../tasks/code-tasks.ts");
     if (!t.isTaskWork(app, id)) throw new HttpError(400, "这次交办不是按修改项推进的");
@@ -161,7 +341,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/runs/:id/tasks/:seq", async (req) => {
     const { id, seq: raw } = req.params as { id: string; seq: string };
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({ action: z.enum(["answer", "skip", "reopen", "wontdo", "revert"]), choice: z.string().max(200).nullable().optional(), text: z.string().max(8000).optional(), redo: z.boolean().optional() }), req.body);
     const t = await import("../tasks/code-tasks.ts");
     const loop = await import("../code-loop.ts");
@@ -191,7 +371,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   // Take back a stretch (to a checkpoint), a file (as it was at a revision) or one hunk; the next round does it first.
   server.post("/api/runs/:id/revert", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({
       checkpoint: z.number().int().min(0).optional(),
       file: z.object({ space: z.string().min(1), path: z.string().min(1).max(1000), rev: z.string().min(7).max(64) }).optional(),
@@ -210,7 +390,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/runs/:id/work", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({ paused: z.boolean().optional(), viewed: z.number().int().min(0).optional() }), req.body);
     const t = await import("../tasks/code-tasks.ts");
     if (!t.isTaskWork(app, id)) throw new HttpError(400, "这次交办不是按修改项推进的");
@@ -224,37 +404,16 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     }
     return { work: t.workState(app, rootId), next: next?.id ?? null };
   });
-  // A file at a commit of the work's repositories (VS Code's two sides of a task's change).
-  server.get("/api/runs/:id/file-at", async (req) => {
+  server.post("/api/items/:id/split-requirements", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
-    const o = q(z.object({ space: z.string().min(1), path: z.string().min(1).max(1000), rev: z.string().min(7).max(64) }), req.query);
-    const t = await import("../tasks/code-tasks.ts");
-    const { worktreesOf } = await import("../code.ts");
-    const bytes = t.fileAt(app, worktreesOf(app, t.workRootOf(app, id)), o.space, o.path, o.rev);
-    if (!bytes) return { missing: true, text: "" };
-    if (bytes.subarray(0, 8000).includes(0)) return { binary: true, text: "" };
-    return { text: bytes.toString("utf8") };
-  });
-  // One task's change, a stretch between checkpoints, everything since the viewer last looked, or the branch against another.
-  server.get("/api/runs/:id/task-diff", async (req) => {
-    const id = (req.params as { id: string }).id;
-    const o = q(z.object({ tasks: z.string().regex(/^[\dTt, ]+$/).optional(), from: z.coerce.number().int().min(0).optional(), to: z.coerce.number().int().min(0).optional(), since: z.enum(["viewed"]).optional(), base: z.string().max(200).regex(/^(?!-)[\w./-]+$/, "分支名不对").optional(), work: z.enum(["1"]).optional() }), req.query);
-    const t = await import("../tasks/code-tasks.ts");
-    // Tasks and checkpoints only exist on a task-driven work; the whole change (`work`) and the branch
-    // against another (`base`) are there for every delegation and branch review, also one an outside
-    // Agent codes and has not handed in yet.
-    const byTask = o.tasks !== undefined || o.from !== undefined || o.to !== undefined || o.since !== undefined;
-    const taskWork = t.isTaskWork(app, id);
-    if (!taskWork && byTask) throw new HttpError(400, "这次交办不是按修改项推进的：只能看全部改动（work=1）或和某个分支比较（base=）");
-    const rootId = t.workRootOf(app, id);
-    if (!canAccessRun(app, who(req), rootId, "code.review.view")) throw new HttpError(404, "交办不存在");
-    const tasks = o.tasks ? o.tasks.split(/[,\s]+/).filter(Boolean).map((x) => t.parseTaskRef(x)) : undefined;
-    const { worktreesOf } = await import("../code.ts");
-    const work = !o.base && (!!o.work || (!taskWork && !byTask));
-    const allowed = spacesWithCapability(app,who(req),"code.review.view");
-    const trees = worktreesOf(app,rootId).filter(w => !allowed || allowed.includes(w.space));
-    return { patches: await t.workPatches(app,rootId,trees,{tasks,from:o.from,to:o.to,since:o.since,base:o.base,work,userId:who(req)}) };
+    const b = q(z.object({ space: z.string().optional(), note: z.string().max(4000).optional() }), req.body ?? {});
+    const item = requireItem(app, id, who(req), "write");
+    const target = b.space ? getSpace(app, b.space).id : item.spaceId;
+    const allowed = accessibleSpaces(app, who(req));
+    if (allowed && !allowed.includes(target)) throw new HttpError(403, `不能访问空间 ${target}`);
+    if (!canWrite(app, who(req), target)) throw new HttpError(403, `无权修改空间 ${target}`);
+    const { startReqSplit } = await import("../tasks/req-split.ts");
+    return startReqSplit(app, { itemId: id, space: target, note: b.note, userId: who(req) });
   });
   server.post("/api/delegate", async (req) => {
     // `space` is where the task belongs (a repository or a project); `repos` the repositories it changes.
@@ -309,70 +468,9 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
     const { REVIEW_FIELDS, REVIEW_FIELD_HELP, REVIEW_OPS } = await import("../review/review.ts");
     return { fields: REVIEW_FIELDS, descriptions: REVIEW_FIELD_HELP, ops: REVIEW_OPS };
   });
-  // Every round of the delegation a coding run belongs to, with each check's findings.
-  server.get("/api/runs/:id/reviews", async (req) => {
-    const r = getRun(app, (req.params as { id: string }).id);
-    if (r.kind !== "code") throw new HttpError(400, "只有编码交办有评审");
-    const { checkLabel, lookName, reviewChecks, reviewsOf } = await import("../review/review.ts");
-    const chain = (r.output as { codeChain?: { rounds: string[] } }).codeChain;
-    const { rounds, children } = reviewRounds(app, chain?.rounds ?? [r.id], requestReviewAudience(app, req, who(req)));
-    const checks = reviewChecks(app);
-    const infos = new Map(checks.map((c) => [c.name, c]));
-    // A second look by another model is the check under its look name (code-overlap.ts).
-    const labels = Object.fromEntries(checks.flatMap((c) => [[c.name, c.label], [lookName(c.name), checkLabel(infos, lookName(c.name))]]));
-    const { getAsk } = await import("../../../kernel/asks/asks.ts");
-    // The owner's open decision on a round (plan to confirm, stopped review), answered from the run page.
-    const askOf = (id: unknown) => { try { const a = typeof id === "string" ? getAsk(app, id) : null; return a ? { id: a.id, status: a.status, question: a.question, options: a.options, answer: a.answer, handler: one<{ h: string | null }>(app.db, "select json_extract(context, '$.handler') h from asks where id = ?", a.id)?.h ?? null } : null; } catch { return null; } };
-    // A stage review under way: per check, when it started and the AI it runs on (the host's status lines
-    // tagged with the check; mid-round verifications carry `verify` and are left out). Only for running rounds.
-    const liveChecks = (roundId: string, reviewRuns: { id: string }[]) => {
-      const out: Record<string, { startedAt?: string; ai?: string }> = {};
-      const ids = [roundId, ...reviewRuns.map((c) => c.id)];
-      for (const e of all<{ c: string; t: string; at: string }>(app.db, `select json_extract(data, '$.check') c, json_extract(data, '$.text') t, at from run_events
-          where run_id in (select value from json_each(?)) and type = 'status' and json_extract(data, '$.phase') = 'reviewer' and json_extract(data, '$.verify') is null order by at`, JSON.stringify(ids))) {
-        if (!e.c) continue;
-        const o = (out[e.c] ??= {});
-        o.startedAt ??= e.at;
-        // The backend’s name may hold half-width brackets (“Codex (CLI)”); the reason follows in full-width ones.
-        const m = /^使用 AI：([^（]+)/.exec(e.t ?? "");
-        if (m) o.ai = m[1].trim();
-      }
-      return out;
-    };
-    // A review that waited for the owner (a confirmed plan, a retry, a later split) ran in runs of its own.
-    return {
-      rounds: rounds.map((x) => ({
-        runId: x.id, round: (x.input as { round?: number }).round ?? 1, status: x.status,
-        plan: x.output.reviewPlan ?? null, verdict: x.output.verdict ?? null, stage: x.output.reviewStage ?? null,
-        lead: x.output.reviewLead ?? null, stop: x.output.reviewStop ?? null, changePoints: (x.output.changePoints as { points?: unknown[] } | undefined)?.points ?? null, ask: askOf(x.output.reviewAskId), acceptedByOwner: !!x.output.acceptedByOwner,
-        reviewRuns: children.get(x.id) ?? [],
-        ...(["plan", "checks", "lead"].includes(String(x.output.reviewStage ?? "")) ? { live: liveChecks(x.id, children.get(x.id) ?? []) } : {}),
-      })),
-      reviews: reviewsOf(app, rounds.map((x) => x.id)),
-      labels,
-    };
-  });
-  // Later work on the branch a review's findings were handed to (review-fix.ts fixed_by), and the newest
-  // work on the branch after this one: an older review shows its findings' latest state and points
-  // questions and fixes at that code.
-  server.get("/api/runs/:id/latest-state", async (req) => {
-    const id = (req.params as { id: string }).id;
-    ownRun(req, id);
-    const { fixedByInfo, newerWork, workRuns } = await import("../review/review-fix.ts");
-    const runs = workRuns(app, id);
-    const marks = runs.map(() => "?").join(",");
-    const by = all<{ b: string }>(app.db, `select distinct f.fixed_by b from review_findings f join reviews r on r.id = f.review_id where r.code_run_id in (${marks}) and f.fixed_by is not null`, ...runs).map((x) => x.b);
-    return { fixedBy: fixedByInfo(app, by), newer: newerWork(app, id, who(req)) };
-  });
-  // A file of a delegation as it is now: the worktree while it exists, else the repository (after apply).
-  // The owner's call on a finding, and starting the fix (src/loops/coding/review/review-fix.ts).
-  const ownRun = (req: FastifyRequest, id: string) => {
-    const owner = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", id)?.user_id;
-    if (who(req) !== OWNER && owner !== who(req)) throw new HttpError(404, "运行不存在");
-  };
   server.put("/api/runs/:id/findings/:fid", async (req) => {
     const p = req.params as { id: string; fid: string };
-    ownRun(req, p.id);
+    ownRun(app, req, p.id);
     const b = q(z.object({ decision: z.enum(["fix", "later", "wontfix"]).nullable(), note: z.string().max(2000).optional() }), req.body);
     const { setFindingDecision } = await import("../review/review-fix.ts");
     return setFindingDecision(app, p.id, Number(p.fid), b.decision, b.note);
@@ -380,21 +478,15 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   // The owner's rewrite of a finding's suggestion (empty: back to the reviewer's).
   server.put("/api/runs/:id/findings/:fid/suggestion", async (req) => {
     const p = req.params as { id: string; fid: string };
-    ownRun(req, p.id);
+    ownRun(app, req, p.id);
     const b = q(z.object({ text: z.string().max(8000) }), req.body);
     const { setFindingSuggestion } = await import("../review/review-fix.ts");
     return setFindingSuggestion(app, p.id, Number(p.fid), b.text);
   });
-  // A round without a requirement split of its own borrows the latest one on its work or branch (review-fix.ts inheritedSplit).
-  server.get("/api/runs/:id/inherited-split", async (req) => {
-    const id = (req.params as { id: string }).id;
-    ownRun(req, id);
-    return { split: (await import("../review/review-fix.ts")).inheritedSplit(app, id, who(req)) };
-  });
   // The owner marks findings as taken on by later work on the branch (`by`: one of its rounds), or open again (null).
   server.put("/api/runs/:id/findings-fixed", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({ ids: z.array(z.number().int()).min(1).max(200), by: z.string().max(40).nullable() }), req.body);
     const { markFindingsFixed } = await import("../review/review-fix.ts");
     return markFindingsFixed(app, id, b.ids, b.by, who(req));
@@ -403,61 +495,43 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   // rework the split it has by the owner's note.
   server.post("/api/runs/:id/change-points", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({ note: z.string().max(20000).optional(), revise: z.boolean().optional() }), req.body ?? {});
     const { requestSplit } = await import("../review/review-chain.ts");
     return requestSplit(app, id, { ...b, userId: who(req) });
   });
-  // Other unfinished delegations and branch reviews on the same branch, whose findings can be fixed together.
-  server.get("/api/runs/:id/same-branch", async (req) => {
-    const id = (req.params as { id: string }).id;
-    ownRun(req, id);
-    return (await import("../review/review-fix.ts")).sameBranchWork(app, id, who(req));
-  });
   // Re-review a branch review (agents/rereview.ts): the branch moved, the author answered, the owner has more to say.
   server.post("/api/runs/:id/rereview", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({ note: z.string().max(8000).optional(), inputs: z.string().max(30000).optional() }), req.body ?? {});
     const { startRereview } = await import("../review/rereview.ts");
     const r = await startRereview(app, id, { note: b.note, inputs: b.inputs }, who(req));
     return { runId: r.id };
   });
-  // What a re-review found of the earlier reviews' findings (agents/rereview.ts).
-  server.get("/api/runs/:id/prior", async (req) => {
-    const id = (req.params as { id: string }).id;
-    ownRun(req, id);
-    const { earlierReviews, judgedIn } = await import("../review/rereview.ts");
-    return { of: earlierReviews(app, id)[0] ?? null, findings: judgedIn(app, id) };
-  });
-  server.get("/api/runs/:id/review-sync", async req => {
-    const { id } = req.params as { id: string };
-    ownRun(req, id);
-    return (await import("../review/review-sync.ts")).reviewSyncView(app, id, who(req));
-  });
   server.post("/api/runs/:id/review-sync/publish", async req => {
     const { id } = req.params as { id: string };
-    ownRun(req, id);
+    ownRun(app, req, id);
     if (who(req) !== OWNER) throw new HttpError(403, "须由本人发起发布");
     const b = q(z.object({ object: z.string().min(1).max(500), findings: z.array(z.number().int().positive()).min(1).max(500) }), req.body);
     return (await import("../review/review-sync.ts")).offerReviewPublish(app, id, b);
   });
   server.post("/api/runs/:id/review-sync/resolve", async req => {
     const { id } = req.params as { id: string };
-    ownRun(req, id);
+    ownRun(app, req, id);
     if (who(req) !== OWNER) throw new HttpError(403, "须由本人发起结束讨论");
     const b = q(z.object({ findings: z.array(z.number().int().positive()).min(1).max(500) }), req.body);
     return (await import("../review/review-sync.ts")).offerReviewResolve(app, id, b.findings);
   });
   server.post("/api/runs/:id/review-sync/refresh", async req => {
     const { id } = req.params as { id: string };
-    ownRun(req, id);
+    ownRun(app, req, id);
     return (await import("../review/review-sync.ts")).refreshThreads(app, { runId: id, viewer: who(req) });
   });
   // The comment a finding was posted as on the platform the change is reviewed on, and its state.
   server.put("/api/runs/:id/findings/:fid/external", async (req) => {
     const { id, fid } = req.params as { id: string; fid: string };
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({ url: z.string().url().max(1000), ref: z.string().max(200).optional(), object: z.string().max(200).optional(), state: z.enum(["open", "resolved", "replied", "outdated"]).default("open") }), req.body);
     const { earlierReviews, setFindingExternal } = await import("../review/rereview.ts");
     const runs = new Set([id, ...earlierReviews(app, id)]);
@@ -465,7 +539,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/runs/:id/fix", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({
       findingIds: z.array(z.number().int()).max(200),
       text: z.string().max(20000).optional(),
@@ -485,7 +559,7 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   // The owner's words for a delegation while it runs, and the review its rounds get from now on (code-steer.ts).
   server.post("/api/runs/:id/notes", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({ text: z.string().min(1).max(20000) }), req.body);
     const { isTaskWork } = await import("../tasks/code-tasks.ts");
     if (isTaskWork(app, id)) {
@@ -497,59 +571,9 @@ export function registerCodeRoutes(server: FastifyInstance, app: App) {
   });
   server.put("/api/runs/:id/round-review", async (req) => {
     const id = (req.params as { id: string }).id;
-    ownRun(req, id);
+    ownRun(app, req, id);
     const b = q(z.object({ checks: z.array(z.string()).optional(), split: z.boolean().optional(), rotate: z.boolean().optional() }), req.body);
     const { setRoundReview } = await import("../code-steer.ts");
     return setRoundReview(app, id, b);
-  });
-
-  async function runFile(req: FastifyRequest): Promise<RunFile> {
-    const o = q(z.object({ space: z.string().optional(), path: z.string().min(1).max(1000) }), req.query);
-    return readRunFile(app, (req.params as { id: string }).id, o, who(req));
-  }
-  const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", bmp: "image/bmp", ico: "image/x-icon", svg: "image/svg+xml" };
-  const imageType = (path: string) => IMAGE_TYPES[path.split(".").pop()!.toLowerCase()];
-  server.get("/api/runs/:id/file", async (req) => {
-    const f = await runFile(req);
-    const meta = { from: f.from, space: f.space, path: f.path, size: f.size, ...(f.sourceId ? { sourceId: f.sourceId } : {}) };
-    // Images are shown, other binaries offered as a download (…/file/raw); text comes as lines.
-    if (imageType(f.path)) return { ...meta, binary: "image" };
-    if (f.size > 2 * 1024 * 1024) return { ...meta, binary: "large" };
-    const bytes = f.bytes();
-    if (bytes.subarray(0, 8000).includes(0)) return { ...meta, binary: "other" };
-    return { ...meta, lines: bytes.toString("utf8").split(/\r?\n/) };
-  });
-  server.get("/api/runs/:id/file/raw", async (req, reply) => {
-    const f = await runFile(req);
-    const type = imageType(f.path);
-    const name = f.path.split("/").pop()!.replace(/["\\r\n]/g, "_");
-    // Shown in an <img> or saved; never run as a page of this site (an SVG can carry script).
-    reply.header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
-    reply.header("content-disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`);
-    return reply.type(type ?? "application/octet-stream").send(f.bytes());
-  });
-  // One side of a binary in a run's diff, by the blob id the diff names (a deleted image, the old
-  // version of a changed one): read from the repository the run works in, nothing else.
-  server.get("/api/runs/:id/blob", async (req, reply) => {
-    const o = q(z.object({ space: z.string().min(1), oid: z.string().regex(/^[0-9a-f]{7,64}$/), path: z.string().min(1).max(1000) }), req.query);
-    const r = getRun(app, (req.params as { id: string }).id);
-    if (r.kind !== "code") throw new HttpError(400, "只有编码交办有文件");
-    const allowed = accessibleSpaces(app, who(req));
-    if (allowed && !allowed.includes(o.space)) throw new HttpError(404, `找不到文件 ${o.path}`);
-    const { worktreesOf } = await import("../code.ts");
-    const root = String(r.input.continueFrom ?? r.id);
-    const wt = worktreesOf(app, root).find((w) => w.space === o.space);
-    if (!wt && !((getRun(app, root).input as { repos?: string[] }).repos ?? []).includes(o.space)) throw new HttpError(404, `这次交办没有改 ${o.space}`);
-    const dir = wt && existsSync(wt.path) ? wt.path : findSpace(app, o.space)?.rootPath;
-    if (!dir) throw new HttpError(404, `找不到 ${o.space} 的仓库`);
-    const kind = spawnSync("git", ["cat-file", "-t", o.oid], { cwd: dir, encoding: "utf8", windowsHide: true });
-    if (kind.status !== 0 || kind.stdout.trim() !== "blob") throw new HttpError(404, `仓库里没有这个版本的 ${o.path}`);
-    const shown = spawnSync("git", ["cat-file", "blob", o.oid], { cwd: dir, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
-    if (shown.status !== 0) throw new HttpError(404, `读不到这个版本的 ${o.path}`);
-    const type = imageType(o.path);
-    const name = o.path.split("/").pop()!.replace(/["\\\r\n]/g, "_");
-    reply.header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
-    reply.header("content-disposition", `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`);
-    return reply.type(type ?? "application/octet-stream").send(shown.stdout);
   });
 }
