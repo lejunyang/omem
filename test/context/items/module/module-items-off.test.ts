@@ -91,7 +91,9 @@ function tune(app: App) {
   app.config.notify.quietStart = app.config.notify.quietEnd = 0;
   return app;
 }
-const late = () => { const d = new Date(); d.setUTCHours(23, 30, 0, 0); return d; };
+// One instant for the whole file, so a run that crosses midnight UTC sees the same day throughout.
+const LATE = (() => { const d = new Date(); d.setUTCHours(23, 30, 0, 0); return d.getTime(); })();
+const late = () => new Date(LATE);
 const snapshot = (app: App) => ({
   items: all(app.db, "select * from items order by id"),
   events: all(app.db, "select * from item_events order by id"),
