@@ -1,4 +1,4 @@
-import { type RouteRule, g, s, cap, STAGE_HOLDER } from "./rule.ts";
+import { type RouteRule, g, s, cap } from "./rule.ts";
 
 export const workRoutes: Record<string, RouteRule> = {
   // items and requirements (the handlers check whose item it is)
@@ -7,31 +7,10 @@ export const workRoutes: Record<string, RouteRule> = {
   // The service's own health (core/health.ts).
   "GET /api/health": "owner",
   "GET /api/incidents": cap("settings.system.view"),
-  "GET /api/flows": cap("flows.view", "list"),
-  "GET /api/flows/board": cap("flows.view", "list"),
-  "PUT /api/flows/:id/checks": "owner",
-  "DELETE /api/flows/:id/gates/:stage": "self",
-  "POST /api/flows/validate": "owner",
-  "PUT /api/flows/:id": "owner",
-  "DELETE /api/flows/:id": "owner",
-  "GET /api/items/:id/flow": cap("flows.view", "item:p.id"),
   "GET /api/long-tasks": cap("items.view", "own-list"),
   "GET /api/long-tasks/:id": "self",
   "POST /api/long-tasks": "self",
   "PATCH /api/long-tasks/:id": "self",
-  "POST /api/items/:id/flow/changes/:change": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow": cap("flows.operate", "item:p.id"),
-  "DELETE /api/items/:id/flow": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/confirm": STAGE_HOLDER,
-  "POST /api/items/:id/flow/stages/:stage/hold": STAGE_HOLDER,
-  "POST /api/items/:id/flow/stages/:stage/skip": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/done": STAGE_HOLDER,
-  "POST /api/items/:id/flow/stages/:stage/reopen": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/record": STAGE_HOLDER,
-  "POST /api/items/:id/flow/stages/:stage/tests/:test": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/round": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/follow": cap("flows.operate", "item:p.id"),
-  "POST /api/items/:id/flow/stages/:stage/budget": cap("flows.operate", "item:p.id"),
   "GET /api/rules": cap("rules.view"),
   "GET /api/rules/:id": cap("rules.view"),
   "POST /api/rules": cap("rules.edit"),

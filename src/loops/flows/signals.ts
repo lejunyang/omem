@@ -1,3 +1,4 @@
+import { contextActive, consumerActive } from "../../kernel/modules/context-state.ts";
 import { checkPluginSignals, pluginSignalWaiting } from "./plugins/signals.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -148,7 +149,8 @@ export async function checkGitSignalsAfterPush(app: App) {
 export function checkGitSignals(app: App): Promise<void> {
   const active = checks.get(app);
   if (active) return active;
-  const check = checkNow(app).then(() => checkUnclaimedCommits(app)).finally(() => { checks.delete(app); });
+  const check = (contextActive("flows") ? checkNow(app) : Promise.resolve())
+    .then(() => consumerActive("commit-claim") ? checkUnclaimedCommits(app) : undefined).finally(() => { checks.delete(app); });
   checks.set(app, check);
   return check;
 }

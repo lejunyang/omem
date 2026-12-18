@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../../kernel/tools/registry.ts";
+import { def, moduleDef } from "../../../kernel/tools/registry.ts";
 import { OWNER } from "../../../core/users.ts";
 import { flowItem, flowActor } from "../../../context/items/tools/flow.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -12,8 +12,10 @@ import { ownerAskedThisTurn } from "../../../kernel/tools/turn.ts";
 import { held } from "../../../kernel/tools/approval.ts";
 import { claimCommits } from "../commits.ts";
 
+const flowDef = moduleDef("flows");
+
 export function registerAttachObjectTool() {
-  def({
+  flowDef({
     name: "attach_object", description: "把平台对象的链接挂到事项上（如合并请求）；只读取当前状态，后续宿主自动跟进。需要已启用且认识此链接的插件。", write: true,
     schema: z.object({ item: z.string(), url: z.string().trim().min(1).max(4000) }),
     handler: async (ctx, a) => {
@@ -24,7 +26,7 @@ export function registerAttachObjectTool() {
 }
 
 export function registerFlowTools() {
-  def({
+  flowDef({
     name: "list_flows", description: "列出流程定义的 id、名称、说明和阶段；item 给出事项 id 时同时列出适用的流程。",
     schema: z.object({ item: z.string().optional() }), handler: async (ctx, a) => {
       const item = a.item ? flowItem(ctx, a.item, "read") : null;
@@ -35,7 +37,7 @@ export function registerFlowTools() {
     },
   });
 
-  def({
+  flowDef({
     name: "save_flow", description: "起草整份 YAML 流程；给本人看每段由谁做、关卡和完成要求，只有本人选择启用才保存到 library/_flows。一段可以交给某个人做：by: { person: <omem 用户 id、名字、owner 或 item-owner> }；开始前要某个人点头：gate: { person: <人> }。写的人要是能用 omem 的成员，开始流程时还要读得到那件事项。",
     write: true, schema: z.object({ yaml: z.string().max(60000) }), handler: async (ctx, a) => {
       if (ctx.userId !== OWNER) throw new HttpError(403, "只有主人能启用共享流程定义");
@@ -67,7 +69,7 @@ export function registerSubmitItemStepTool() {
 }
 
 export function registerFlowStartTool() {
-  def({
+  flowDef({
     name: "flow_start", description: "传 flow：开始已有模板；或传 stages（可同时给 name）：只为该事项开始一次性流程，不存模板。两者均不传才是本人要求的下一轮。同一事项只能有一个进行中的流程。stages 里一段可以交给某个人：by: { person: <id、名字或 item-owner> }，到了就发卡片给他、等他说做完；gate: { person: <人> } 是开始前由他点头。点到的人读不到这件事项时整份流程开始不了。",
     write: true, schema: z.object({ item: z.string(), flow: z.string().trim().min(1).optional(), name: z.string().trim().min(1).max(200).optional(), stages: inlineStages.optional() }), handler: async (ctx, a) => {
       flowItem(ctx, a.item, "flow");
@@ -80,7 +82,7 @@ export function registerFlowStartTool() {
 }
 
 export function registerReadFlowObjectTool() {
-  def({
+  flowDef({
     name: "read_flow_object", description: "对账时重读这件事项已挂对象的真实状态（只读平台）；读不到就返回原因，不把缓存说成现状。object 填 object:<id>。",
     write: true, schema: z.object({ item: z.string(), object: z.string() }),
     handler: async (ctx, a) => {
@@ -92,7 +94,7 @@ export function registerReadFlowObjectTool() {
 }
 
 export function registerReadFlowReviewsTool() {
-  def({
+  flowDef({
     name: "read_flow_reviews", description: "读已经结束的流程的回顾（宿主按记录算的：各段做了多久、等本人多久、卡住的原因、返工、跳过、关卡是不是每次直接同意、怎么结束的），新的在前。flow 给流程定义 id，item 给事项 id，都可以不给。",
     schema: z.object({ flow: z.string().optional(), item: z.string().optional(), limit: z.number().int().min(1).max(20).optional() }), handler: async (ctx, a) => {
       const { listReviews } = await import("../review.ts");

@@ -1,10 +1,11 @@
+import type { RunHandler } from "../../kernel/runs/handlers.ts";
 import { inlineId } from "./inline.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, localStamp, now, truncate } from "../../core/util.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { flowReviewOn } from "../../kernel/identity/member-assist.ts";
-import { createRun, registerHandler, runsInLane, runUser } from "../../kernel/agent/run/runs.ts";
+import { createRun, runsInLane, runUser } from "../../kernel/agent/run/runs.ts";
 import { quietReason } from "../chat/quiet.ts";
 import { getItem } from "../../context/items/store.ts";
 import { listFlows } from "./definitions.ts";
@@ -305,7 +306,7 @@ export function reviewText(r: FlowReview, timezone: string) {
   ].filter(Boolean).join("\n");
 }
 
-registerHandler("flow-review", async (ctx) => {
+export const runFlowReview: RunHandler = async ctx => {
   const { flowId, reviews, spaces } = ctx.run.input as { flowId: string; reviews: { itemId: string; startedAt: string }[]; spaces: string[] };
   const file = listFlows(ctx.app).find((f) => f.id === flowId);
   if (!file?.definition) return { quiet: true, summary: `流程 ${flowId} 已删除或读不了，不复盘` };
@@ -326,4 +327,4 @@ registerHandler("flow-review", async (ctx) => {
   run(ctx.app.db, "update runs set profile_id=? where id=?", result.profileId, ctx.run.id);
   const reason = quietReason(ctx.app, ctx.run.id);
   return { quiet: !!reason, summary: result.text.trim() || reason || "" };
-});
+};

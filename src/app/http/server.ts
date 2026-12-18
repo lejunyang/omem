@@ -19,7 +19,6 @@ import { registerBrowserBridge } from "../../adapters/remote/bridge/browser-brid
 import { registerTabPlanRoutes } from "../../adapters/remote/browser/browser-tabs-plan.ts";
 import { registerBrowserWatchRoutes } from "../../adapters/remote/watch/http.ts";
 import { registerAgentAccountRoutes } from "../../kernel/agent/agent-accounts-http.ts";
-import { registerFlowRoutes } from "../../loops/flows/http.ts";
 import { registerLongTaskRoutes } from "../../loops/supervise/long-tasks-http.ts";
 import type { App } from "../../core/app.ts";
 import { useRelayBase } from "../../kernel/agent/ai/ai-relay-addr.ts";
@@ -270,7 +269,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerTabPlanRoutes(server, app, who);
   // Each person's own AI accounts (docs/v2/kernel/agent-accounts.md).
   registerAgentAccountRoutes(server, app, who);
-  registerFlowRoutes(server, app, who);
   // What waits across modules, members' routine and assistant, parents, noise (items/work-http.ts); the work page
   // and a line's page are the lines module's (src/context/items/lines/module.ts).
   (await import("../../context/items/work/work-http.ts")).registerWorkCoreRoutes(server, app, who);

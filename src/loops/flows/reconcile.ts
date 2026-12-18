@@ -1,3 +1,4 @@
+import type { RunHandler } from "../../kernel/runs/handlers.ts";
 import type { z } from "zod";
 import type { reconcileResultSchema } from "./reconcile-schema.ts";
 import type { App } from "../../core/app.ts";
@@ -8,7 +9,7 @@ import { channelOf, deliverTo } from "../../kernel/channels/registry.ts";
 import { canWrite, OWNER, personalSpaceId } from "../../core/users.ts";
 import { toolAllowed } from "../../kernel/identity/tools.ts";
 import { chatName } from "../../kernel/agent/run/run-scope.ts";
-import { getRun, createRun, registerHandler, runsInLane, runUser, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
+import { getRun, createRun, runsInLane, runUser, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import { cancelAsk, createAsk, getAsk, registerAskHandler, reviseAsk } from "../../kernel/asks/asks.ts";
 import { itemAccess } from "../../context/items/access.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
@@ -338,7 +339,7 @@ export function reconcileReminder(app: App, f: ItemFlow, s: StageRow) {
   return [`最近一次对账：${result.summary ?? last.outcome}`, next ? `最小一步：${next}` : ""].filter(Boolean).join("\n");
 }
 
-registerHandler("flow-reconcile", async ctx => {
+export const runFlowReconcile: RunHandler = async ctx => {
   const { app, run: r } = ctx;
   const { itemId, since, through, focus } = asInput(r);
   const writeOutcome = (outcome: string, data: Record<string, unknown> = {}) => run(app.db, `update flow_signals
@@ -418,4 +419,4 @@ ${focus.facts.map(fact => fact.unlinked ? "本人的其他会话有新消息" : 
     if (e instanceof HttpError && [403, 409].includes(e.status)) return { quiet: true, summary: e.message };
     throw e;
   }
-});
+};

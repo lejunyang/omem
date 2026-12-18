@@ -1,3 +1,4 @@
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { existsSync } from "node:fs";
 import type { z } from "zod";
 import { claimSchema } from "./claim-schema.ts";
@@ -94,7 +95,7 @@ export async function finishCommitClaim(app: App, r: Run) {
     addChange(app, { itemId: item.id, type: "info", origin: "commit", source: `commits:${c.space_id}/${c.branch}@${r.id}`, refs: [`run:${r.id}`], runId: r.id, summary: `${c.branch} 分支上 ${b.commits.length} 条提交归到这件事`, detail: claim.reason });
     settle(app, c, b, `挂到了 ${item.title}`, item.id);
   });
-  const f = itemFlow(app, item.id);
+  const f = contextActive("flows") ? itemFlow(app, item.id) : null;
   const stage = f && !f.endedAt && f.definition.stages.find((s) => typeof s.by === "object" && "object" in s.by && s.by.object === "code-work" && ["pending", "gated"].includes(getStage(app, item.id, s.id).state));
   if (stage) {
     const { recordStage } = await import("./engine.ts");

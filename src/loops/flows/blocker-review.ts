@@ -1,10 +1,11 @@
+import type { RunHandler } from "../../kernel/runs/handlers.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { json, localStamp, truncate } from "../../core/util.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { decisionReady } from "../../kernel/asks/decision.ts";
 import { decideSceneMany, describeScene, type SceneResult } from "../../kernel/asks/decision-log.ts";
-import { addRunEvent, createRun, registerHandler, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
 import type { Item } from "../../context/items/store.ts";
 import { describeStage } from "./definitions.ts";
@@ -223,7 +224,7 @@ async function judgeBlockers(ctx: RunContext, batch: NonNullable<ReturnType<type
   return answers;
 }
 
-registerHandler(KIND, async ctx => {
+export const runFlowBlockerCheck: RunHandler = async ctx => {
   const { app, run: review, signal } = ctx;
   const id = String(review.input.itemId);
   const batch = planReview(app, id, new Date(), review.id);
@@ -269,7 +270,7 @@ registerHandler(KIND, async ctx => {
     addRunEvent(app, review.id, "status", { text: `${summary}\n${details}`, reconcileId });
     return { quiet: true, summary, ...(reconcileId ? { reconcileId } : {}) };
   });
-});
+};
 
 /** Keep the result beside the decision on the work timeline. */
 export function finishBlockerReview(app: App, itemId: string, focus: FocusedReconcile, outcome: string) {
