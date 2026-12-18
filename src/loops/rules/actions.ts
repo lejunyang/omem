@@ -310,6 +310,7 @@ async function runAction(app: App, rule: Rule, a: RuleAction, e: RuleEvent, reas
  * not routed to it again (lark-watch.ts).
  */
 async function contextAction(app: App, rule: Rule, a: Extract<RuleAction, { type: "context" }>, e: RuleEvent, reason: string): Promise<ActionResult> {
+  if (!(await import("../../kernel/modules/switch.ts")).moduleEnabled("intake")) return { action: "context", ok: false, detail: "关注模块已关闭" };
   const { adoptChat, getContext, LISTEN_CHANNEL } = await import("../intake/listen.ts");
   let c = getContext(app, a.context);
   if (!c || c.kind === "default") throw new HttpError(404, `没有这个关注：${a.context}`);

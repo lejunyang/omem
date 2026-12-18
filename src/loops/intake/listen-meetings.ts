@@ -1,3 +1,4 @@
+import { intakeEnabled, requireIntake } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { run } from "../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
@@ -38,6 +39,7 @@ const KIND_LABEL: Record<ListenContext["kind"], string> = { place: "看着几个
  * runs while this holds, rules or not (lark-meetings.ts tickMeetings).
  */
 export function ownerMeetingsWanted(app: App) {
+  if (!intakeEnabled()) return false;
   if (!meetingChannel()?.wanted(app)) return false;
   const c = defaultContext(app);
   return c.status === "active" && c.knobs.meetings !== "off";
@@ -45,6 +47,7 @@ export function ownerMeetingsWanted(app: App) {
 
 /** Whether a 关注 on this group looks at meetings started there. */
 export function groupMeetingWanted(app: App, chatId: string) {
+  if (!intakeEnabled()) return false;
   return contextsOfChat(app, chatId).some((c) => c.knobs.meetings !== "off");
 }
 
@@ -60,6 +63,7 @@ function contextFor(app: App, row: MeetingRow): ListenContext | null {
  * never for one a rule took (it has a plan) or one that is over. Returns what happened, or null.
  */
 export async function considerMeeting(app: App, meetingId: string): Promise<string | null> {
+  if (!intakeEnabled()) return null;
   const lm = meetingChannel();
   if (!lm) return null;
   const row = lm.meetingRow(app, meetingId) as MeetingRow | undefined;
@@ -94,6 +98,7 @@ export async function considerMeeting(app: App, meetingId: string): Promise<stri
 
 /** The owner answered the card (lark-actions.ts). Returns the card to show instead. */
 export async function decideListenMeeting(app: App, p: ListenMeetingCard, act: string, by: string) {
+  requireIntake();
   const lm = meetingChannel();
   const row = lm?.findMeetingRow(app, p.meetingId) as MeetingRow | undefined;
   const c = getContext(app, p.contextId);
@@ -175,6 +180,7 @@ export function listenMeetingHead(app: App, contextId: string, ownerAway: boolea
 
 /** What a listening run for a 关注 noted (a window that did not stay quiet, or the summary): into the 关注's conversation. */
 export function noteMeetingRun(app: App, x: ListenMeetingRun, runId: string, answer: string) {
+  if (!intakeEnabled()) return;
   const text = answer.trim();
   if (!text || text === "（没有输出）") return false;
   const c = getContext(app, x.contextId);

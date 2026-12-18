@@ -91,10 +91,15 @@ export type TurnResult = { text: string; agent: string; profileId: string; mode:
  */
 export async function threadTurn(ctx: RunContext, threadId: string, messages: ThreadMessage[], userId: string, promptOverride?: string, hostSlot = "conversation"): Promise<TurnResult> {
   const app = ctx.app;
-  await refreshForRun(app);
   const t = getThread(app, threadId);
   const situation = t.channel === "listen" && userId === "owner" ? instanceOfThread(app, t.id) : null;
   if (situation && !moduleEnabled("situations")) throw new Error("持续跟进模块已关闭");
+  // Older queued asks were not marked in run.input. Do not start a background watch on restart
+  // with intake off. Manual turns and separately owned situation threads still work.
+  if (!moduleEnabled("intake") && t.channel === "listen" && !situation && messages.length
+      && messages.every(m => typeof m.meta.speaker === "string" && (m.meta.chatId || m.meta.rule || m.meta.recheck || m.meta.firstLook)))
+    throw new Error("关注模块已关闭");
+  await refreshForRun(app);
   if (!promptOverride) stopPair(app, threadId, undefined, ctx.run.id);
   const situationClosing = !!situation && messages.some(m => m.meta.situationClose);
   // A 持续跟进 that works for a member who agreed (knobs.forMember): the round works for them, like a

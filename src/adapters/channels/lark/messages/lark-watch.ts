@@ -5,7 +5,7 @@ import { larkConfig } from "../module/config.ts";
 import { all, one, run } from "../../../../core/db.ts";
 import { messageSourceSpaces } from "../../../../kernel/identity/capture-space.ts";
 import { archivedMessageSpaces, watchSourceSpaces } from "../../../../kernel/base/message-origins.ts";
-import { now } from "../../../../core/util.ts";
+import { HttpError, now } from "../../../../core/util.ts";
 import { receive } from "../../../../kernel/agent/session/inbox.ts";
 import { rulesNaming } from "../../../../loops/rules/store.ts";
 import { ownerContextParts } from "../../../../loops/chat/owner-now.ts";
@@ -104,6 +104,7 @@ function memberMayTake(app: App, c: ListenContext, chatId: string) {
  * which of them handle it; one person's 关注 alone go on as before.
  */
 export async function routeWatchedMessages(app: App, chatId: string, chatName: string, messages: ChatMessage[], opts: { botOpenId?: string | null; ownerId?: string } = {}) {
+  if (!moduleEnabled("intake")) return 0;
   // A problem 有人找你 is following here (listen-problems.ts): its follow-up looks at the new messages a while later.
   followProblemMessages(app, chatId, messages, opts);
   if (!chatListened(app, chatId)) return 0;
@@ -208,6 +209,7 @@ export function answeredDirectly(app: App, chatId: string, messageId: string) {
 
 /** What the owner wants from a group, for the run that answers someone @-ing the bot there. */
 export function watchPurpose(app: App, chatId: string) {
+  if (!moduleEnabled("intake")) return "";
   const ctxs = contextsOfChat(app, chatId, OWNER);
   if (!ctxs.length) return "";
   const lines = ctxs.map((c) => `「${c.name}」：${c.note ?? "（没有写目的）"}${c.brief ? `\n${briefText(c)}` : ""}`);
@@ -219,6 +221,7 @@ export { inviteOwnBot } from "../identity/lark-invite.ts";
 
 /** Groups that a 关注 reads, for the rules page (each place 关注, by its first group). */
 export function listWatches(app: App) {
+  if (!moduleEnabled("intake")) return [];
   return listContexts(app, { kind: "place", activeOnly: true, userId: OWNER }).map((c) => ({
     contextId: c.id,
     chatId: c.chats[0],
@@ -335,6 +338,7 @@ export function groupName(app: App, chatId: string) {
  * still be answered); the rest is background in the conversation, summarized right away.
  */
 export async function seedContext(app: App, c: ListenContext) {
+  if (!moduleEnabled("intake")) return 0;
   if (!c.conversationId) return 0;
   const since = Date.parse(c.since);
   const backlogFrom = since - BACKLOG_MS[c.knobs.backlog];
@@ -379,6 +383,7 @@ export async function seedContext(app: App, c: ListenContext) {
  * 关注 of that group alone is made or updated. The profile's instructions say what to do, so no brief is asked.
  */
 export async function watchChat(app: App, chatId: string, w: { spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: "none" | "draft" | "auto"; note?: string }) {
+  if (!moduleEnabled("intake")) throw new HttpError(409, "关注模块已关闭");
   const { saveContext } = await import("../../../../loops/intake/listen.ts");
   const { userId } = hostAccount(app);
   const prev = contextsOfChat(app, chatId, userId).find((c) => c.kind === "place" && c.chats.length === 1);

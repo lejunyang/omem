@@ -328,7 +328,7 @@ export function startWorker(app: App) {
     try { hook(app); } catch (e) { console.warn(`[omem] 重启后合并排队的运行失败：${(e as Error).message}`); }
   }
   // Include deferred runs and blocked lanes, even if the module is back on by the time they are due.
-  if (hasDisabledRuns()) for (const row of all<Pick<Row, "id" | "kind" | "input">>(app.db, "select id, kind, input from runs where status='queued'")) cancelIfDisabled(app, row);
+  if (hasDisabledRuns()) for (const row of all<Pick<Row, "id" | "kind" | "input" | "lane">>(app.db, "select id, kind, input, lane from runs where status='queued'")) cancelIfDisabled(app, row);
   // Agent hosts still holding a turn wait for their run to take it back; those of runs that ended go (hosted.ts).
   const sweepHosts = () => void import("../host/hosted.ts").then(m => m.sweepAgentHosts(app)).catch(e => console.warn(`[omem] 清理 Agent 宿主失败：${(e as Error).message}`));
   sweepHosts();
@@ -465,11 +465,11 @@ function watchStalls(app: App) {
   }
 }
 
-export function disabledModuleForRun(app: App, row: Pick<Row, "kind" | "input">) {
-  return disabledRunModule(row, id => one<Pick<Row, "kind" | "input">>(app.db, "select kind, input from runs where id = ?", id));
+export function disabledModuleForRun(app: App, row: Pick<Row, "kind" | "input"> & Partial<Pick<Row, "lane">>) {
+  return disabledRunModule(row, id => one<Pick<Row, "kind" | "input">>(app.db, "select kind, input from runs where id = ?", id), app);
 }
 
-function cancelIfDisabled(app: App, row: Pick<Row, "id" | "kind" | "input">) {
+function cancelIfDisabled(app: App, row: Pick<Row, "id" | "kind" | "input" | "lane">) {
   const off = disabledModuleForRun(app, row);
   if (off) finishQueued(app, getRun(app, row.id), "cancelled", `模块 ${off} 已关闭`);
   return !!off;

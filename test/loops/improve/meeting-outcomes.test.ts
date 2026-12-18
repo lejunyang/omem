@@ -1,3 +1,6 @@
+import "../../../src/app/module-list.ts";
+import { syncModules } from "../../../src/kernel/modules/host.ts";
+import { disabledRunModule } from "../../../src/kernel/runs/handlers.ts";
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../../../src/core/app.ts";
@@ -43,14 +46,17 @@ const changes = (app: App, itemId: string) => all<{ type: string; summary: strin
 
 describe("会议结束后，把决定结构化地写到关联的事项", () => {
   it.each([
-    { extra: "短补充", archived: false, count: 0 },
+    { extra: "短补充", archived: false, count: 0, watch: false, off: false },
+    { extra: "新增的验收决定".repeat(36), archived: false, count: 0, watch: true, off: true },
+    { extra: "新增的验收决定".repeat(36), archived: false, count: 1, watch: false, off: true },
+    { extra: "新增的验收决定".repeat(36), archived: false, count: 1, watch: true, off: false },
     { extra: "新增的验收决定".repeat(36), archived: false, count: 1 },
     { extra: "新增的验收决定".repeat(36), archived: true, count: 1 },
-  ])("妙记补入同一材料，只在新增正文够长时排一次结果整理 ($archived, $count)", async ({ extra, archived, count }) => {
+  ])("妙记补入同一材料，只在新增正文够长时排一次结果整理 ($archived, $count)", async ({ extra, archived, count, watch, off }) => {
     const { app } = await setup();
     const heard = "会中已经听到的讨论".repeat(35);
     const at = new Date().toISOString();
-    const plan = { record: true, spec: "assistant", ruleName: "评审会", ruleId: "rule" };
+    const plan = { record: true, spec: "assistant", ruleName: "评审会", ruleId: "rule", ...(watch ? { contextId: "ctx_demo" } : {}) };
     run(app.db, "update lark_meetings set plan=?, ended_at=? where meeting_id='m_demo'", JSON.stringify(plan), at);
     run(app.db, "insert into lark_meeting_lines(meeting_id,key,seq,at_ms,kind,speaker,text) values('m_demo','a',1,?,'transcript','小王',?)", Date.now(), heard);
     if (archived) {
@@ -64,14 +70,29 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
       return { data: { minutes: [{ artifacts: { summary: `${heard}\n${extra}` } }] } };
     });
     try {
+      if (off) syncModules({ modules: { disabled: ["intake"] } });
       for (let i = 0; i < 2; i++) { resetMeetingsForTests(); await tickMeetings(app); }
       expect(fetched).toBe(archived ? 0 : 1);
       expect(one<{ text: string }>(app.db, "select text from sources where uri='lark:meeting:m_demo'")?.text).toContain(extra);
       const queued = all<{ input: string }>(app.db, "select input from runs where lane='meeting:m_demo' and kind='agent'");
       expect(queued).toHaveLength(count);
+      if (queued.length) expect(!!JSON.parse(queued[0].input).intakeWatch).toBe(!!watch);
+      if (watch && queued.length) {
+        const legacy: Record<string, unknown> = JSON.parse(queued[0].input);
+        delete legacy.intakeWatch;
+        syncModules({ modules: { disabled: ["intake"] } });
+        const check = (input: object) => disabledRunModule({ kind: "agent", lane: "meeting:m_demo", input: JSON.stringify(input) }, () => undefined, app);
+        expect(check(legacy)).toBeUndefined(); // 当前 plan 不足以认领旧任务。
+        createRun(app, { kind: "agent", userId: "owner", lane: "meeting:m_demo", title: "会后总结", input: { listenMeeting: { contextId: "ctx_demo", meetingId: "m_demo", final: true } } });
+        expect(check(legacy)).toBe("intake");
+        expect(check({ ...legacy, rule: { id: "other" } })).toBeUndefined();
+        expect(check({ ...legacy, task: "我想自己问一下会上讨论的内容" })).toBeUndefined();
+        expect(check({ ...legacy, meetingId: "m_other" })).toBeUndefined();
+      }
       if (count) expect(JSON.parse(queued[0].input)).toMatchObject({ silent: true, meetingId: "m_demo", task: expect.stringContaining("meeting_outcomes") });
     } finally {
       setLarkCliForTests(null);
+      syncModules({});
       resetMeetingsForTests();
     }
   });

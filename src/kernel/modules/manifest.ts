@@ -49,6 +49,8 @@ export type ModuleManifest = {
   /** Pending cards and runs still belong to their module even after a restart with it disabled. */
   askHandlers?: string[];
   runInputKeys?: string[];
+  /** Exact persisted provenance for queued work written before the input marker existed. Checked only when off. */
+  ownsLegacyRun?: (app: App, row: { kind: string; lane?: string | null }, input: Record<string, unknown>) => boolean;
   roles?: { name: string; file: URL; group: string; upkeep?: boolean }[];
   runKinds?: Record<string, RunHandler>;
   schedules?: { id: string; kind: string; cron: string; enabled: boolean; label: string; run(app: App, s: Schedule): unknown }[];

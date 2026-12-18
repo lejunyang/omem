@@ -156,7 +156,7 @@ export function lastSkip(app: App, userId: string): { at: string; reason: string
 }
 
 /** What a run of his 关注 carries: whose AI account sources it uses, counted in his cap (nothing for the owner's). */
-export const listenRunInput = (app: App, userId: string) => routineRunInput(app, userId);
+export const listenRunInput = (app: App, userId: string) => ({ ...routineRunInput(app, userId), intakeWatch: true });
 
 /**
  * The tools of the owner's that a member's own 关注 also uses at work: lark_send only drafts a text reply

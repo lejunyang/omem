@@ -6,7 +6,7 @@ import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { HttpError, truncate, now, localStamp } from "../../core/util.ts";
 import { OWNER } from "../../core/users.ts";
 import { one } from "../../core/db.ts";
-import { def } from "../../kernel/tools/registry.ts";
+import { def, moduleDef } from "../../kernel/tools/registry.ts";
 import { canReadRun } from "../../kernel/identity/permissions.ts";
 import { inScope } from "../../kernel/tools/scope.ts";
 
@@ -110,7 +110,7 @@ export function registerWakeTools() {
     },
   });
 
-  def({
+  moduleDef("intake")({
     name: "track_problem",
     description:
       "关注的处理和“有人找你”的处理用：看完一个群或话题里有人求助的问题后，记下它现在的状态，给你自己之后接着跟用（一个群或话题一条，再记就是更新）。" +

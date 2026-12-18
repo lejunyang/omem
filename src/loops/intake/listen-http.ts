@@ -1,3 +1,4 @@
+import { requireIntake } from "./enabled.ts";
 import { deleteSituation, saveSituation, situationRuleId } from "../situations/settings.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -333,6 +334,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
 
   // A rule that watches groups with an Agent becomes a 关注 (rules/to-listen.ts).
   server.post("/api/rules/:id/to-listen", async (req) => {
+    requireIntake();
     owner(req);
     const { ruleToContext } = await import("../rules/listen/to-listen.ts");
     return ruleToContext(app, (req.params as { id: string }).id);
