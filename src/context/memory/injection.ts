@@ -30,6 +30,8 @@ export function bindMemoryInjections(): void {
       const text = formatLessons(told, canRecall);
       return text ? `## 本人的偏好与以往经验（记忆中保存，按需遵循；与本次要求冲突时以本次为准）\n\n${text}` : "";
     },
+    // A supplied lesson string (e.g. replay) may lack the original structured references.
+    renderedItems: ({ told }) => told.text && !told.ids.length ? undefined : told.ids.length,
   });
   registerContextPredicate<"environment", LessonsInput>("memory", "memory.lessonsAvailable", "environment", "LessonsInput",
     ({ told, canRecall }) => moduleEnabled("memory") && !!formatLessons(told, canRecall));
@@ -37,6 +39,7 @@ export function bindMemoryInjections(): void {
   registerContextInjection<"task", PassiveTaskInput>("memory", "memory.passive", "task", "PassiveTaskInput", {
     mode: "sync",
     render: ({ hits, canRecall }) => formatPassiveBlock(hits, "这次任务", canRecall),
+    renderedItems: ({ hits }) => hits.length,
   });
   registerContextPredicate<"task", PassiveTaskInput>("memory", "memory.passiveAvailable", "task", "PassiveTaskInput",
     ({ hits }) => moduleEnabled("memory") && hits.length > 0);
@@ -44,6 +47,7 @@ export function bindMemoryInjections(): void {
   registerContextInjection<"turn", PassiveTurnInput>("memory", "memory.passive", "turn", "PassiveTurnInput", {
     mode: "sync",
     render: ({ hits, withTools }) => formatPassiveBlock(hits, "这条消息", withTools),
+    renderedItems: ({ hits }) => hits.length,
   });
   registerContextPredicate<"turn", PassiveTurnInput>("memory", "memory.passiveAvailable", "turn", "PassiveTurnInput",
     ({ hits }) => moduleEnabled("memory") && hits.length > 0);

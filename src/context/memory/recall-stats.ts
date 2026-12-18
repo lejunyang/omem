@@ -1,4 +1,5 @@
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { observeMemoryRecallIdCheck } from "../../kernel/base/diagnostics/injection-observability.ts";
 import type { App } from "../../core/app.ts";
 import { upkeepRoles } from "../../core/config.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -41,9 +42,10 @@ export function recordRecalls(app: App, ids: string[], ctx: { runId: string | nu
 /** A run "used" a memory when it cited it or wrote it into an item/page/message/run output. */
 export function markUsed(app: App, runId: string, memoryIds: string[]) {
   if (!moduleEnabled("memory")) return;
-  if (!memoryIds.length) return;
+  if (!memoryIds.length) { observeMemoryRecallIdCheck(app, 0); return; }
   const placeholders = memoryIds.map(() => "?").join(",");
-  run(app.db, `update memory_recalls set used = 1 where run_id = ? and used = 0 and memory_id in (${placeholders})`, runId, ...memoryIds);
+  const { changes } = run(app.db, `update memory_recalls set used = 1 where run_id = ? and used = 0 and memory_id in (${placeholders})`, runId, ...memoryIds);
+  observeMemoryRecallIdCheck(app, Number(changes));
 }
 
 export type ViaStats = { shown: number; used: number; memories: number; runs: number };
