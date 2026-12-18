@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-18
 ---
 
+## 2026-12-18　关掉的种类在调用方原生生效，设置新增 `context.disabled`（重构 R2）
+
+- 从 `src/kernel/modules/context-state.ts`（快照：`contextActive`、`consumerActive`）和 `src/kernel/agent/jobs/periodic.ts`、`src/main.ts` 读起。
+- `context.disabled` 可以在模块开着时单独关一个种类，和 `modules.disabled` 一起在打开数据目录时读进快照，改了要重启；启动日志列出关着的、不认识的和关不了的种类。
+- 关着的种类：巡检的杂事不调，启动不播种、不建索引、不做一次性迁移，向量不算；读写入口在边界返回 409。没标成做过，重新打开后的那次启动会补上。
+- 全开时不加条件；不认识的消费者 id 算在跑。
+
 ## 2026-12-18　关掉的种类不进检索候选、共用工具也不读写（重构 B0）
 
 - 从 `src/kernel/modules/context-classes.ts`（子类端口）和 `src/context/search/context-off.ts`（检索）读起。
