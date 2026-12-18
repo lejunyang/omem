@@ -1,4 +1,3 @@
-import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
