@@ -1,0 +1,86 @@
+import { rmSync } from "node:fs";
+import { expect, it } from "vitest";
+import { presetScheduleDefinition } from "../../../../src/app/presets.ts";
+import { configPresetScheduleIntent, editConfigDocument } from "../../../../src/core/config.ts";
+import { one, run } from "../../../../src/core/db.ts";
+import { stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
+import {
+  consumePresetScheduleIntent, presetScheduleIntentKey, presetScheduleReceipt, stagePresetScheduleIntent,
+} from "../../../../src/kernel/runs/preset-schedules.ts";
+import { catchUpSchedules, listSchedules, registerScheduleKind } from "../../../../src/kernel/runs/scheduler.ts";
+import { boot } from "../../../../src/main.ts";
+import { testApp, testHome } from "../../../helpers.ts";
+
+const change = (id: string, expectedEnabled: boolean | null, nextEnabled: boolean) => ({ id, kind: id, expectedEnabled, nextEnabled });
+const bootOptions = { host: "127.0.0.1", port: 0, quiet: true, background: false };
+
+it("先从同次读盘的私有计划启动，再按预设或人工状态播种；下一次启动不重放", async () => {
+  const home = testHome({ modules: { disabled: ["lark", "telegram", "onebot"] } });
+  try {
+    const before = testApp(home);
+    try {
+      run(before.db, "insert into schedules(id,kind,cron,config,enabled) values(?,?,?,?,?)",
+        "item-sweep", "item-sweep", "12 8 * * *", '{"keep":"演示"}', 1);
+      expect(editConfigDocument(home, raw => {
+        const changed = stagePresetScheduleIntent(before.db, raw, [
+          change("heartbeat", null, false), change("item-sweep", true, false),
+        ]);
+        return { changed, result: changed };
+      })).toBe(true);
+      expect(listSchedules(before).map(s => s.id)).not.toContain("heartbeat");
+      expect(listSchedules(before).find(s => s.id === "item-sweep")?.enabled).toBe(true);
+      run(before.db, "update schedules set cron=? where id=?", "14 8 * * *", "item-sweep");
+    } finally { before.db.close(); }
+
+    const first = await boot(home, bootOptions);
+    try {
+      expect(configPresetScheduleIntent(first.app.config)).toBeDefined();
+      expect(first.app.config).not.toHaveProperty(presetScheduleIntentKey);
+      expect(listSchedules(first.app).find(s => s.id === "heartbeat")).toMatchObject({
+        enabled: false, cron: presetScheduleDefinition("heartbeat")!.cron, lastRunAt: null,
+      });
+      expect(listSchedules(first.app).find(s => s.id === "item-sweep")).toMatchObject({
+        enabled: true, cron: "14 8 * * *", config: { keep: "演示" },
+      });
+      expect(presetScheduleReceipt(first.app.db)).toEqual({
+        generation: 1, applied: ["heartbeat"], skipped: [{ id: "item-sweep", reason: "manual-change" }],
+      });
+      const settings = await first.server.inject({ url: "/api/settings?section=system" });
+      expect(settings.statusCode, settings.body).toBe(200);
+      expect(settings.body).not.toContain(presetScheduleIntentKey);
+      run(first.app.db, "update schedules set enabled=1 where id=?", "heartbeat");
+    } finally { stopWorker(); await first.server.close(); first.app.db.close(); }
+
+    const second = await boot(home, bootOptions);
+    try {
+      expect(listSchedules(second.app).find(s => s.id === "heartbeat")?.enabled).toBe(true);
+      expect(presetScheduleReceipt(second.app.db)).toEqual({
+        generation: 1, applied: ["heartbeat"], skipped: [{ id: "item-sweep", reason: "manual-change" }],
+      });
+    } finally { stopWorker(); await second.server.close(); second.app.db.close(); }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 30_000);
+
+it("真正的补跑只跳过预设开启前错过的 cron，不影响一直启用的任务或后来错过的时刻", () => {
+  const app = testApp();
+  const fired: string[] = [];
+  registerScheduleKind("heartbeat", () => { fired.push("heartbeat"); });
+  registerScheduleKind("item-sweep", () => { fired.push("item-sweep"); });
+  try {
+    app.config.timezone = "UTC";
+    const last = "2026-05-01T08:00:00.000Z";
+    for (const [id, enabled] of [["heartbeat", 0], ["item-sweep", 1]] as const) {
+      run(app.db, "insert into schedules(id,kind,cron,enabled,last_run_at) values(?,?,?,?,?)", id, id, "0 9 * * *", enabled, last);
+    }
+    const raw: Record<string, unknown> = {};
+    expect(stagePresetScheduleIntent(app.db, raw, [change("heartbeat", false, true)])).toBe(true);
+    expect(consumePresetScheduleIntent(app.db, raw[presetScheduleIntentKey], presetScheduleDefinition, new Date("2026-05-01T10:00:00Z"))?.applied)
+      .toEqual(["heartbeat"]);
+    expect(catchUpSchedules(app, new Date("2026-05-01T10:02:00Z"))).toEqual(["item-sweep"]);
+    expect(one<{ last_run_at: string }>(app.db, "select last_run_at from schedules where id='heartbeat'")?.last_run_at).toBe(last);
+    // In the next day's simulated clock, the old schedule already ran its regular UTC 09:00 slot.
+    run(app.db, "update schedules set last_run_at=? where id='item-sweep'", "2026-05-02T09:00:00Z");
+    expect(catchUpSchedules(app, new Date("2026-05-02T10:02:00Z"))).toEqual(["heartbeat"]);
+    expect(fired).toEqual(["item-sweep", "heartbeat"]);
+  } finally { app.db.close(); }
+});
