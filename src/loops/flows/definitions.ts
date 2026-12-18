@@ -11,7 +11,8 @@ import type { App } from "../../core/app.ts";
 import { commitLibrary } from "../../core/git.ts";
 import { HttpError, stableJson } from "../../core/util.ts";
 import type { Item } from "../../context/items/store.ts";
-import { TOOL_GROUPS } from "../../agents/tool-help.ts";
+import { declaredGroupTools, TOOL_GROUPS } from "../../agents/tool-help.ts";
+import { drivenStage, stageDriver } from "./ports/ledger-ports.ts";
 import { pruneGateGrants } from "./gates.ts";
 import { pluginObjectKind } from "../../kernel/modules/plugins/catalog/objects.ts";
 
@@ -44,7 +45,7 @@ const carrier = z.union([
 export const gateSchema = z.union([z.enum(["auto", "confirm"]), personRef], { error: "关卡只能是 auto、confirm 或 { person: <人> }" });
 export const stageFields = z.object({
   id: slug, name: text(200), note: text(1000).optional(), needs: z.array(slug).optional(), when: text(300).optional(), by: carrier,
-  tools: z.array(z.string().refine((n) => TOOL_GROUPS.find((g) => g.id === "study")!.tools.includes(n), "阶段 tools 只允许 study 分组里的工具")).max(6).optional(),
+  tools: z.array(z.string().refine((n) => declaredGroupTools("study").includes(n), "阶段 tools 只允许 study 分组里的工具")).max(6).optional(),
   done: z.union([text(300), z.object({ signal: z.union([z.enum(["git.pushed", "git.merged"]), providerId]), with: providerParams }).strict(), z.object({ object: objectName, status: z.union([text(100), z.array(text(100)).min(1, "至少写一个状态")]) }).strict()], { error: "完成规则只能是 confirm、Git 信号、对象状态或一句话；其他规则在后续阶段实现" }).optional(),
   gate: gateSchema.default("auto"), fixed: z.boolean().default(false),
   confirm: z.literal("supervisor").optional(),
@@ -162,13 +163,33 @@ export function parseFlow(raw: string, installed = true, previous?: FlowDefiniti
   try { value = YAML.parse(raw); } catch (e) { throw new HttpError(400, `流程 YAML 格式不对：${(e as Error).message}`); }
   const parsed = flowSchema.safeParse(value, { error: () => "字段类型不对，或包含第一期不支持的字段" });
   if (!parsed.success) throw new HttpError(400, `流程定义不对：${parsed.error.issues.map((i) => `${i.path.join(".")}：${i.message}`).join("；")}`);
-  if (installed) for (const s of parsed.data.stages) {
+  if (installed) validateInstalledFlow(parsed.data, previous);
+  return parsed.data;
+}
+
+function validateInstalledFlow(flow: FlowDefinition, previous?: FlowDefinition) {
+  for (const s of flow.stages) {
     const old = previous?.stages.find(stage => stage.id === s.id);
+    const retained = old ? unavailableStudyReferences(old) : [];
+    const unavailable = unavailableStudyReferences(s).filter(ref => !retained.includes(ref));
+    if (unavailable.length) throw new HttpError(400, `研究功能不可用：${unavailable.join("、")}`);
     if (!sameHook(s.by, old?.by) && typeof s.by === "object" && "runner" in s.by) validateProvider(s.by.runner, stageRunners.get(s.by.runner)?.def, s.by.with);
     if (!sameHook(s.done, old?.done) && typeof s.done === "object" && "signal" in s.done && s.done.signal.includes(":"))
       validateProvider(s.done.signal, flowSignals.get(s.done.signal)?.def, s.done.with);
   }
-  return parsed.data;
+}
+
+/** Tool grammar is static; execution requires the current tool group and its stage driver. */
+function unavailableStudyReferences(stage: FlowStage) {
+  const active = TOOL_GROUPS.find(group => group.id === "study")?.tools ?? [];
+  const missing = (stage.tools ?? []).filter(name => !active.includes(name));
+  if (drivenStage(stage) && !stageDriver(stage) && typeof stage.by === "object" && "object" in stage.by) missing.push(stage.by.object);
+  return missing;
+}
+
+export function requireStudyStageAvailable(stages: readonly FlowStage[]) {
+  const missing = [...new Set(stages.flatMap(unavailableStudyReferences))];
+  if (missing.length) throw new HttpError(409, `研究功能不可用：${missing.join("、")}`);
 }
 
 /** Compare the capability and its effective parameters, independently of YAML key order. */
@@ -333,10 +354,11 @@ export function seedBuiltinFlows(app: App, packageRoot: string) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".yaml")) continue;
     const raw = readFileSync(join(dir, entry.name), "utf8");
-    const f = parseFlow(raw);
+    const f = parseFlow(raw, false);
     if (entry.name !== `${f.id}.yaml`) throw new HttpError(400, "内置流程 id 必须与文件名相同");
     const target = file(app, f.id);
-    if (existsSync(target)) continue;
+    if (existsSync(target) || f.stages.some(stage => unavailableStudyReferences(stage).length > 0)) continue;
+    validateInstalledFlow(f);
     mkdirSync(join(app.libraryDir, "_flows"), { recursive: true });
     writeFileSync(target, raw, { flag: "wx" });
     added.push(f.id);
