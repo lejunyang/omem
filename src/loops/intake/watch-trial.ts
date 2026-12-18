@@ -1,3 +1,4 @@
+import { intakeEnabled, requireIntake } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
@@ -37,6 +38,7 @@ const caseSource = (c: ListenContext) => (c.kind === "item" ? "item" : c.kind ==
 
 /** A case of this 关注 (reply_samples): what was asked, what the assistant drafted or posted. */
 export function recordCase(app: App, c: ListenContext, x: { chatId: string; chatName: string; runId: string | null; asker?: string; ask: string; replyTo?: string; draft?: string; decision?: "auto" | "quiet"; final?: string; replyId?: string; reason?: string }) {
+  requireIntake();
   const id = newId("rs");
   const at = now();
   run(
@@ -156,6 +158,7 @@ export async function watchExperience(app: App, c: ListenContext, about: { text:
  * for a 关注 in a space they can read. Null when there is none, or nothing learned yet.
  */
 export async function directExperience(app: App, p: { chatId: string; text: string; askerName?: string | null; userId: string; guest: boolean }): Promise<{ text: string; picked: WatchExperience["picked"] & { why: string } } | null> {
+  if (!intakeEnabled()) return null;
   if (p.guest || !p.chatId) return null;
   const { contextsOfChat } = await import("./listen.ts");
   const { accessibleSpaces } = await import("../../core/users.ts");
@@ -180,6 +183,7 @@ export async function directExperience(app: App, p: { chatId: string; text: stri
 
 /** Send the brief to the owner to confirm (a new 关注, or the handler redrafted it). */
 export async function askBrief(app: App, contextId: string, revised: boolean) {
+  if (!intakeEnabled()) return null;
   const c = getContext(app, contextId);
   if (!c?.brief) return null;
   return postIntakeQuestion(app, watchBriefQuestion(c, revised), c.chats[0] ?? null);
@@ -187,6 +191,7 @@ export async function askBrief(app: App, contextId: string, revised: boolean) {
 
 /** The owner confirmed (maybe edited) the brief, or stopped the 关注. Returns the card to show instead. */
 export async function decideBrief(app: App, p: { contextId: string; at: string }, act: string, form: Record<string, unknown> | null, by: string) {
+  requireIntake();
   const decided = { by, at: now(), timeZone: app.config.timezone };
   const c = getContext(app, p.contextId);
   if (!c || c.status !== "active") return intakeCards()!.render("watch-brief-result", { title: "已经不关注了", decided: { ...decided, verdict: "这张卡片过期了" } });
@@ -252,6 +257,7 @@ export function mustDraft(app: App, c: ListenContext, replyTo: string | undefine
 
 /** A reply the handler of a 关注 wants to post, as a draft card for the owner. Text replies only. */
 export async function draftWatchReply(app: App, d: { contextId: string; chatId: string; runId: string | null; target: Target; content: Content; delivery?: Delivery }) {
+  requireIntake();
   if (!intakeCards()) return null;
   const c = requireContext(app, d.contextId);
   const text = textOf(d.content);
@@ -275,6 +281,7 @@ function streak(app: App, c: ListenContext) {
 
 /** The owner answered a draft card. Returns the card to show instead. */
 export async function decideWatchDraft(app: App, p: WatchDraft, act: string, edited: string | null, by: string) {
+  requireIntake();
   const cards = intakeCards();
   if (!cards) throw new HttpError(400, "没有配置飞书");
   const decided = { by, at: now(), timeZone: app.config.timezone };
@@ -300,6 +307,7 @@ export async function decideWatchDraft(app: App, p: WatchDraft, act: string, edi
 
 /** Enough drafts sent as they were: ask once whether this 关注's replies may go out by themselves. */
 export async function maybeAskPromotion(app: App, contextId: string) {
+  if (!intakeEnabled()) return null;
   const c = getContext(app, contextId);
   // A member's 关注 stays on drafts (listen-member.ts): nothing to promote it to.
   if (!c || c.userId !== hostAccount(app).userId || c.knobs.reply !== "draft" || streak(app, c) < c.knobs.promoteAfter) return false;
@@ -311,6 +319,7 @@ export async function maybeAskPromotion(app: App, contextId: string) {
 }
 
 export async function decidePromotion(app: App, p: { contextId: string }, act: string, by: string) {
+  requireIntake();
   const c = getContext(app, p.contextId);
   const decided = { by, at: now(), timeZone: app.config.timezone };
   if (!c) return intakeCards()!.render("watch-brief-result", { title: "已经不关注了", decided: { ...decided, verdict: "这张卡片过期了" } });
@@ -323,6 +332,7 @@ export async function decidePromotion(app: App, p: { contextId: string }, act: s
 
 /** The owner disliked a message the bot posted: if a 关注 posted it by itself, that 关注 goes back to drafts. */
 export async function dislikedWatchReply(app: App, messageId: string) {
+  if (!intakeEnabled()) return false;
   const row = one<{ id: string; context_id: string | null; decision: string | null; final: string | null }>(app.db, "select id, context_id, decision, final from reply_samples where reply_id = ? and context_id is not null", messageId);
   if (!row?.context_id || row.decision !== "auto") return;
   const c = getContext(app, row.context_id);
@@ -336,6 +346,7 @@ export async function dislikedWatchReply(app: App, messageId: string) {
 
 /** A reply a 关注 posted by itself, kept for the dislike above and for its cases. */
 export function noteAutoReply(app: App, c: ListenContext, chatId: string, messageId: string, content: Content, replyTo?: string) {
+  if (!intakeEnabled()) return;
   const a = askOf(app, c, replyTo);
   recordCase(app, c, { chatId, chatName: chatName(app, chatId), runId: null, asker: a?.who, ask: a?.text ?? "", replyTo, decision: "auto", final: textOf(content) || "（卡片或文件）", replyId: messageId });
 }
@@ -473,6 +484,7 @@ export function shortenCheckedOnce(app: App) {
 
 /** A 关注's handler looked at a batch and said nothing: a case (the owner replying there later teaches when to speak). */
 export function noteQuiet(app: App, c: ListenContext, runId: string, messageIds: string[], reason: string) {
+  if (!intakeEnabled()) return;
   if (!c.conversationId || !messageIds.length) return null;
   const msgs = all<{ text: string; meta: string }>(app.db, `select text, meta from messages where conversation_id = ? and id in (${messageIds.map(() => "?").join(",")}) order by created_at`, c.conversationId, ...messageIds)
     .map((m) => ({ text: m.text.replace(/\n（飞书消息[\s\S]*$/, "").trim(), meta: json<{ speaker?: string; chatId?: string; externalId?: string; backlog?: boolean }>(m.meta, {}) }))

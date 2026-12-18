@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
@@ -16,7 +17,7 @@ import { contextsOfChat } from "../../../../loops/intake/listen.ts";
 import { OWNER } from "../../../../core/users.ts";
 
 /** A 关注 that may reply reads this group: it handles the messages for the owner there (one that only reads leaves them to this path). */
-const repliedByContext = (app: App, chatId: string) => contextsOfChat(app, chatId, OWNER).some((c) => c.knobs.reply !== "none");
+const repliedByContext = (app: App, chatId: string) => moduleEnabled("intake") && contextsOfChat(app, chatId, OWNER).some((c) => c.knobs.reply !== "none");
 import { resolveCitationsSync } from "../../../../kernel/channels/citations.ts";
 import { larkReply, settleAnsweredDrafts } from "./mention-reply.ts";
 import { buildCard, type CardBlock, type CardButton } from "./lark-send.ts";

@@ -15,6 +15,7 @@ import { mentionsModule } from "../loops/mentions/module.ts";
 import { learnModule } from "../loops/learn/module.ts";
 import { insightsModule } from "../loops/insights/module.ts";
 import { improveModule } from "../loops/improve/module.ts";
+import { intakeModule } from "../loops/intake/module.ts";
 import { profilesModule } from "../context/profiles/module.ts";
 import { mocksModule } from "../loops/mocks/module.ts";
 import { studiesModule } from "../loops/studies/module.ts";
@@ -29,7 +30,7 @@ import { flowsModule } from "../loops/flows/module.ts";
 
 import { codingModule } from "../loops/coding/module.ts";
 
-export const moduleList: readonly ModuleManifest[] = [skillsModule, memoryModule, wikiModule, workModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, larkModule, telegramModule, onebotModule, metricsModule, itemsModule, linesModule, flowsModule, rulesModule, mentionsModule, situationsModule, codingModule];
+export const moduleList: readonly ModuleManifest[] = [skillsModule, memoryModule, wikiModule, workModule, learnModule, insightsModule, improveModule, profilesModule, studiesModule, designsModule, mocksModule, uidesignModule, larkModule, telegramModule, onebotModule, metricsModule, itemsModule, linesModule, flowsModule, rulesModule, mentionsModule, situationsModule, codingModule, intakeModule];
 
 // Whichever loads first, this list or the host: the host takes the list from here once both are loaded.
 announceModules(moduleList);

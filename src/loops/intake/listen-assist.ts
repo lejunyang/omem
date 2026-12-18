@@ -1,3 +1,4 @@
+import { intakeEnabled, requireIntake } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, localStamp, now, truncate } from "../../core/util.ts";
@@ -80,6 +81,7 @@ function queue(app: App, c: ListenContext, item: Item, mode: "suggest" | "act", 
  * hours, and at most PER_DAY looks a day for each person's lines.
  */
 export async function assistDue(app: App, at = Date.now()) {
+  if (!intakeEnabled()) return [];
   const { runsInLane } = await import("../../kernel/agent/run/runs.ts");
   const start = new Date(at);
   start.setHours(0, 0, 0, 0);
@@ -114,6 +116,7 @@ export async function assistDue(app: App, at = Date.now()) {
  * 关注 yet gets one (only reading, suggesting). Returns the run, or the one already queued or running.
  */
 export async function refreshLine(app: App, itemId: string, by: string) {
+  requireIntake();
   const item = getItem(app, itemId);
   if (item.userId !== by) throw new HttpError(403, "只能更新自己的工作线");
   if (item.parentId) throw new HttpError(400, "这件事挂在上层下面：在它的工作线上更新");

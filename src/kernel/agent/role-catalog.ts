@@ -28,11 +28,9 @@ const coreRoles = [
   ["pair-checker", "loops/chat"],
   ["pair-watcher", "loops/chat"],
   ["guest", "loops/chat"],
-  ["listen-coach", "loops/intake"],
   ["outcome-reviewer", "loops/improve"],
   ["first-look", "loops/rules"],
   ["tab-organizer", "adapters/remote"],
-  ["listen-triage", "loops/intake"],
 ] as const;
 const coreNames = coreRoles.map(([name]) => name);
 const coreFiles = new Map<string, URL>(coreRoles.map(([name, dir]) => [name, new URL(`../../${dir}/roles/${name}.md`, import.meta.url)]));
@@ -47,13 +45,13 @@ export const roleNames: RoleName[] = [...coreNames];
  */
 const coreGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
   { id: "research", title: "调研", roles: ["researcher"] },
-  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "listen-triage", "summarizer", "tab-organizer"] },
+  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "summarizer", "tab-organizer"] },
   { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "commit-claim", "supervisor"] },
   { id: "code", title: "编码与评审", roles: [] },
   { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
   { id: "wiki", title: "Wiki", roles: ["wiki-checker", "distiller", "asks-writer"] },
   { id: "memory", title: "记忆与技能", roles: [] },
-  { id: "improve", title: "复盘与改进", roles: ["coach", "listen-coach", "outcome-reviewer", "ai-policy-writer"] },
+  { id: "improve", title: "复盘与改进", roles: ["coach", "outcome-reviewer", "ai-policy-writer"] },
 ];
 
 export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as readonly string[]).includes(name));

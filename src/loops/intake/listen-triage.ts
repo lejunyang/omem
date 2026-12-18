@@ -1,10 +1,11 @@
+import { intakeEnabled } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { larkBy } from "../../kernel/runs/run-trigger.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { listUsers, OWNER, personalSpaceId, userName } from "../../core/users.ts";
 import { json, now, truncate } from "../../core/util.ts";
-import { createRun, getRun, queuedInLane, registerHandler, runUser, updateQueuedRun, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, queuedInLane, runUser, updateQueuedRun, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
 import { contextOfConversation, type ListenContext } from "./listen.ts";
 import { listenRunInput, memberRunBlock, noteSkip } from "./listen-member.ts";
@@ -65,6 +66,7 @@ export function triagePerson(app: App, contexts: ListenContext[]): string | null
  * its lane takes them (its window does not move later, only earlier), else a new one.
  */
 export function queueTriage(app: App, chat: { id: string; name: string }, rows: { contextId: string; messageId: string }[], mergeMs: number, contexts: ListenContext[]): string | null {
+  if (!intakeEnabled()) return null;
   if (!rows.length) return null;
   const lane = laneOf(chat.id);
   const ids = rows.map((r) => r.messageId);
@@ -252,5 +254,3 @@ export function pullFromTriage(app: App, conversationId: string, externalIds: st
   }
   return rows.map((x) => x.id);
 }
-
-registerHandler(TRIAGE_KIND, (ctx) => runListenTriage(ctx));

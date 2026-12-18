@@ -1,4 +1,5 @@
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { intakeEnabled } from "./enabled.ts";
 import { escalationsSchema, type Escalation } from "../situations/escalation-schema.ts";
 import { conditionSchema, type Condition } from "../rules/types.ts";
 import { instanceOfThread } from "../situations/instances.ts";
@@ -240,6 +241,7 @@ export function contextsOfChat(app: App, chatId: string, userId?: string): Liste
 
 /** Whether any 关注 reads this group (one indexed lookup: the chat index). */
 export function chatListened(app: App, chatId: string) {
+  if (!intakeEnabled()) return false;
   return (chatSettings(app, "lark-watch", chatId).contexts ?? []).length > 0;
 }
 
@@ -503,6 +505,7 @@ export async function expireContexts(app: App, at = now()) {
   for (const c of due) {
     if (c.kind === "situation") await (await import("../situations/settings.ts")).saveSituation(app, c.userId, { id: c.id, status: "paused" });
     else saveContext(app, { id: c.id, kind: c.kind, status: "paused" });
+    if (!intakeEnabled() && c.kind === "place") continue;
     notify(app, { userId: c.userId, title: `不再关注「${c.name}」了`, body: `到了设定的时间（${localStamp(c.expiresAt!, app.config.timezone)}）。还要继续就再说一声，或在 连接 → 飞书会话 里打开。`, urgency: "later" });
   }
   return due.length;

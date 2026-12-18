@@ -1,3 +1,4 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { App } from "../../../core/app.ts";
 import { hostCaptureSpace } from "../../../kernel/identity/capture-space.ts";
@@ -370,7 +371,7 @@ async function listen(app: App, row: Row): Promise<void> {
   if (plan.importShared && (plan.record || plan.spec)) for (const s of shares) await importShared(app, fresh, s);
   const owner = await ownerIds(app);
   // Questions put to one of our bots and the owner's /ai 停, held by the rule's answer settings (meeting-answers.ts).
-  if (plan.answer || plan.proactive) {
+  if ((!plan.contextId || moduleEnabled("intake")) && (plan.answer || plan.proactive)) {
     const { considerLines } = await import("../../../loops/intake/meeting-answers.ts");
     await considerLines(app, fresh, plan, bots, lines, added, owner);
   }
@@ -391,7 +392,7 @@ const screened = new Map<string, number>();
  * with the next one.
  */
 async function considerWindow(app: App, row: Row, plan: MeetingPlan, ownerName: string | null) {
-  if (!plan.spec || plan.listen === "after") return;
+  if (!plan.spec || plan.listen === "after" || (plan.contextId && !moduleEnabled("intake"))) return;
   const lane = `meeting:${row.meeting_id}`;
   const fresh = all<LineRow>(app.db, "select seq, at_ms, kind, speaker, text from lark_meeting_lines where meeting_id = ? and seq > ? order by at_ms, seq", row.meeting_id, row.agent_seq);
   if (!fresh.some((l) => l.kind === "transcript" || l.kind === "chat")) return;
@@ -463,6 +464,7 @@ async function importShared(app: App, row: Row, s: { url: string; title: string 
  * never speaks in the meeting: questions put to a bot are answered by meeting-answers.ts.
  */
 function startAgent(app: App, row: Row, plan: MeetingPlan, opts: { final?: boolean } = {}) {
+  if (plan.contextId && !moduleEnabled("intake")) return;
   if (!plan.spec) return;
   const lane = `meeting:${row.meeting_id}`;
   const fresh = all<LineRow>(app.db, "select seq, at_ms, kind, speaker, text from lark_meeting_lines where meeting_id = ? and seq > ? order by at_ms, seq", row.meeting_id, row.agent_seq);
@@ -654,12 +656,12 @@ async function mergeMinutes(app: App, row: Row) {
   tx(app.db, () => {
     if (getRow(app, row.meeting_id)!.minutes_token) return;
     const plan = json<MeetingPlan | null>(fresh.plan, null);
-    if (src?.substantial && plan?.spec) {
+    if (src?.substantial && plan?.spec && (!plan.contextId || moduleEnabled("intake"))) {
       const lark = { chats: [], draft: false };
       const { userId } = hostAccount(app);
       createRun(app, { kind: "agent", userId, lane: `meeting:${row.meeting_id}`, spaceId: space,
         title: `补充会议「${row.topic || "无标题"}」的结果`,
-        input: { spec: plan.spec, ...assistantScope(plan.spec, space, lark, userId), lark, meetingId: row.meeting_id, silent: true,
+        input: { spec: plan.spec, ...assistantScope(plan.spec, space, lark, userId), lark, meetingId: row.meeting_id, silent: true, ...(plan.contextId ? { intakeWatch: true } : {}),
           task: `会后补到了妙记。读材料 ${src.id} 的“妙记”一节，结合会中记录，只整理补到的决定、待办和待定问题。\n\n${outcomesTask(app, row.meeting_id, userId)}` },
       });
     }

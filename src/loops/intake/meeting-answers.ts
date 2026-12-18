@@ -1,3 +1,4 @@
+import { requireIntake } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -338,7 +339,8 @@ export async function suggestFinding(app: App, runId: string | null, meetingId: 
   const m = await meetings();
   const row = m.meetingRow(app, meetingId);
   if (!row || row.status !== "listening") throw new HttpError(400, "这场会议已经不在旁听中");
-  const plan = json<AnswerPlan & { bots?: string[] }>(row.plan ?? "{}", { answer: false });
+  const plan = json<AnswerPlan & { bots?: string[]; contextId?: string }>(row.plan ?? "{}", { answer: false });
+  if (plan.contextId) requireIntake();
   if (!plan.proactive) throw new HttpError(403, "这条规则没有打开主动查");
   const s = answerState(row);
   if (s.paused) return `本人暂停了这场会的回答（${s.paused.by}），这条没有交给本人；之后不用再交。`;
@@ -377,6 +379,7 @@ export async function decideMeetingAnswer(app: App, d: DraftPayload, action: str
   const at = now();
   const tz = app.config.timezone;
   const row = m.meetingRow(app, d.meetingId);
+  if (json<{ contextId?: string }>(row?.plan ?? "{}", {}).contextId) requireIntake();
   const proactive = d.kind === "proactive";
   if (!proactive) await save(app, d.meetingId, (x) => void (x.drafts = Math.max(0, x.drafts - 1)));
   const asked = { at, asker: d.asker, question: d.question };

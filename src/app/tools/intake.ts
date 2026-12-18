@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { def } from "../../kernel/tools/registry.ts";
+import { def, moduleDef } from "../../kernel/tools/registry.ts";
 import { getRun, setRunOutput, addRunEvent } from "../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../core/util.ts";
 
@@ -53,7 +53,7 @@ export function registerIntakeTools() {
     },
   });
 
-  def({
+  moduleDef("intake")({
     name: "listen_triage",
     description:
       "交关注分诊的结果（只给 listen-triage 用）：一个群在几个人的关注里时，这一批消息每个关注要不要处理、哪几条是它的。每个关注一条；宿主只在 handle 为 true 的关注里开一轮处理，其余的记下跳过的原因。",

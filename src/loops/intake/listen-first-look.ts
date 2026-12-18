@@ -1,3 +1,4 @@
+import { intakeEnabled } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run as sql } from "../../core/db.ts";
 import { noteHandling, noteYield } from "../../kernel/runs/handling.ts";
@@ -60,6 +61,7 @@ export function looksToday(app: App, contextId: string) {
  * `addressed` (it @s the owner or the bot): past the day's `perDay` all the same, as its batch is.
  */
 export function queueListenLook(app: App, c: ListenContext, chat: { id: string; name: string }, m: LookMessage, opts: { addressed?: boolean } = {}): string | null {
+  if (!intakeEnabled()) return null;
   if (!c.knobs.firstLook || !c.conversationId) return null;
   const lane = laneOf(c.id, chat.id);
   const waiting = queuedInLane(app, lane, "first-look");
@@ -285,6 +287,7 @@ const TOLD_OWNER = ["notify", "ask_user"];
  * a card, a notice to the owner) only has the card closed: those words are the follow-up.
  */
 export async function deliverRequestedLooks(app: App, batch: Run, messages: { meta: Record<string, unknown> }[], answer: string | null) {
+  if (!intakeEnabled()) return;
   const requested = new Set(messages.map((message) => message.meta.firstLookRequested).filter((id): id is string => typeof id === "string"));
   const escalated = new Set(messages.map((message) => message.meta.firstLook).filter((id): id is string => typeof id === "string" && !requested.has(id)));
   if (!requested.size && !escalated.size) return;

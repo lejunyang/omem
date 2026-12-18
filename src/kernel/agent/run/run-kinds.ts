@@ -7,8 +7,8 @@ export const runKinds = [
   "wake",
   "triage", "digest", "peer-agent",
   "speaking-review", "quality-audit",
-  "listen-coach", "outcome-review", "asks-backfill", "problem-follow",
-  "first-look", "probe", "supervise", "tab-plan", "listen-triage",
+  "outcome-review", "asks-backfill",
+  "first-look", "probe", "supervise", "tab-plan",
 ] as const;
 export interface ModuleRunKinds {}
 export type CoreRunKind = (typeof runKinds)[number];

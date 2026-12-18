@@ -1,10 +1,11 @@
+import { intakeEnabled, requireIntake } from "./enabled.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { mergeOrigins, recordWatchMaterial, type Origins } from "../../kernel/base/message-origins.ts";
 import { readWatchOrigins } from "../../context/search/read-process.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../../core/util.ts";
-import { createRun, getRun, registerHandler, runsInLane } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, type RunContext, runsInLane } from "../../kernel/agent/run/runs.ts";
 import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { channelOf } from "../../kernel/channels/registry.ts";
@@ -131,6 +132,7 @@ function recheckTime(after: string, from = Date.now()) {
 
 /** The tool `track_problem`: say where a problem stands after looking at it. */
 export async function trackProblem(app: App, runId: string | null | undefined, input: z.input<typeof problemSchema>) {
+  requireIntake();
   if (!runId) throw new HttpError(403, "只有关注的处理和“有人找你”的处理能记在跟的问题");
   const a = problemSchema.parse(input);
   const s = scopeOf(app, runId);
@@ -227,6 +229,7 @@ function queueProblem(app: App, p: Problem, recheck: boolean) {
  * while later (more may come). Our own posts do not count. Returns how many follow-ups were queued.
  */
 export function followProblemMessages(app: App, chatId: string, messages: ChatMessage[], who: { botOpenId?: string | null }) {
+  if (!intakeEnabled()) return 0;
   const channel = channelOf(app, "lark");
   const open = all<Row>(app.db, "select * from listen_problems where chat_id = ? and context_id = ? and state != 'closed'", chatId, DEFAULT_CONTEXT_ID).map(toProblem);
   let n = 0;
@@ -275,7 +278,7 @@ export async function worthLooking(app: App, p: Problem, lines: string, opts: { 
   }
 }
 
-registerHandler("problem-follow", async (ctx) => {
+export async function runProblemFollow(ctx: RunContext) {
   const { app } = ctx;
   const p = getProblem(app, String(ctx.run.input.problemId));
   if (!p || p.state === "closed") return { quiet: true, summary: "问题已经结了" };
@@ -306,13 +309,14 @@ registerHandler("problem-follow", async (ctx) => {
   if (!stillCurrent()) return { quiet: true, summary: "问题已更新" };
   const r = continueProblem(app, p, rows.map((x) => x.message_id), ctx.run, ctx.run.input.recheck ? "到了定的回查时间" : "有新消息");
   return r ? { summary: "交回给接着处理的那次运行（在下面的“后续任务”里）", handleRun: r.id } : { quiet: true, summary: "没能接着处理：原来的处理找不到了" };
-});
+}
 
 /**
  * Heartbeat: problems whose time to look again came. A place's or a matter's goes into its conversation
  * as a note for the handler; a 有人找你 one comes back to its handling. Each recheck once.
  */
 export async function problemsDue(app: App, at = now()) {
+  if (!intakeEnabled()) return;
   const due = all<Row>(app.db, "select * from listen_problems where recheck_at is not null and recheck_at <= ? and state != 'closed' limit 20", at).map(toProblem);
   for (const p of due) {
     run(app.db, "update listen_problems set recheck_at = null where id = ?", p.id);

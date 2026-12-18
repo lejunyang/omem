@@ -1,3 +1,4 @@
+import { intakeEnabled, requireIntake } from "./enabled.ts";
 import { beforeBehavior, noteBehavior } from "../improve/behavior-changes.ts";
 import { situationCases } from "../situations/instances.ts";
 import type { App } from "../../core/app.ts";
@@ -5,7 +6,7 @@ import { all, one, run } from "../../core/db.ts";
 import { HttpError, now, truncate, sameJson } from "../../core/util.ts";
 import { hostAccount, requireHostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
-import { createRun, registerHandler, runsInLane } from "../../kernel/agent/run/runs.ts";
+import { createRun, type RunContext, runsInLane } from "../../kernel/agent/run/runs.ts";
 import { writeWorkFile } from "../../context/sources/work.ts";
 import { casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { defaultContext, getContext, listContexts, requireContext, saveContext, type ListenContext } from "./listen.ts";
@@ -64,6 +65,7 @@ function coachAccount(app: App, c: ListenContext, runId?: string) {
 
 /** Queue listen-coach for a 关注 (by hand, or when it is due). Returns the run, or null when one is waiting. */
 export function queueCoach(app: App, contextId: string) {
+  if (!intakeEnabled()) return null;
   const c = requireContext(app, contextId);
   const { userId, spaceId } = coachAccount(app, c);
   if (runsInLane(app, lane(c.id)).some(r => r.kind === "listen-coach" && runUser(app, r.id) === userId && (!r.spaceId || r.spaceId === spaceId))) return null;
@@ -72,6 +74,7 @@ export function queueCoach(app: App, contextId: string) {
 
 /** Heartbeat: 关注 with enough new cases and no lessons for a while get their coach run. */
 export function coachDue(app: App) {
+  if (!intakeEnabled()) return;
   defaultContext(app);
   let n = 0;
   // The owner's 关注 (and 有人找你): a member's own are not coached yet (listen-member.ts).
@@ -115,14 +118,14 @@ export function coachTask(app: App, c: ListenContext) {
   ].filter((x) => x !== "").join("\n");
 }
 
-registerHandler("listen-coach", async (ctx) => {
+export async function runListenCoach(ctx: RunContext) {
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const c = getContext(ctx.app, String(ctx.run.input.contextId));
   if (!c) return { quiet: true, summary: "关注已删除" };
   const { userId, spaceId } = coachAccount(ctx.app, c, ctx.run.id);
   const r = await runRole(ctx.app, { role: "listen-coach", spaceId, task: coachTask(ctx.app, c), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
   return { quiet: true, text: r.text };
-});
+}
 
 export type Scene = { name: string; when: string; reply: "yes" | "no" | "depends"; check?: string; answer?: string; follow?: string; avoid?: string; cases?: string[] };
 
@@ -154,6 +157,7 @@ function render(c: ListenContext, scenes: Scene[], cases: Map<string, CaseLite>,
 
 /** listen-coach's hand-in (tool submit_playbook): write the lessons, file the cases, and maybe propose a new brief. */
 export async function submitPlaybook(app: App, runId: string | null, input: { scenes: Scene[]; case_scenes?: { case: string; scene: string }[]; brief?: { handle: string[]; skip: string[]; valid: string }; notes?: string; change_effect?: string; change_reason?: string }, actor: "agent" | "user" = "agent") {
+  requireIntake();
   const contextId = runId ? (one<{ c: string | null }>(app.db, "select json_extract(input, '$.contextId') c from runs where id = ? and kind = 'listen-coach'", runId)?.c ?? null) : null;
   if (!runId || !contextId) throw new HttpError(403, "只有整理关注经验的运行可以交经验");
   const c = requireContext(app, contextId);
@@ -215,6 +219,7 @@ function ownCaseId(app: App, messageId: string, contextId: string) {
  * from someone else shortly before). Read-only towards Feishu; the coach is queued when it found enough.
  */
 export function learnFromHistory(app: App, contextId: string, opts: { chats: string[]; days: number }) {
+  requireIntake();
   const c = requireContext(app, contextId);
   coachAccount(app, c);
   const since = Date.now() - Math.min(Math.max(opts.days, 1), 60) * 86400_000;
@@ -254,6 +259,7 @@ export function learnFromHistory(app: App, contextId: string, opts: { chats: str
 }
 
 export function collectOwnerReplies(app: App) {
+  if (!intakeEnabled()) return 0;
   const key = "listen_owner_replies_ms";
   const from = Number(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? Date.now() - 3600_000);
   let latest = from;

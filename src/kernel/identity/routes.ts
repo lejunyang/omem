@@ -266,7 +266,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
       "GET /api/profile-options", "PUT /api/profiles/:name/skills", "POST /api/profile-proposals/:id/apply", "POST /api/profile-proposals/:id/reject",
       "GET /api/library-files/skill/:name", "PUT /api/library-files/skill/:name",
       "GET /api/wakes", "DELETE /api/wakes/:id",
-      "POST /api/listen/:id/coach", "POST /api/listen/:id/learn", "GET /api/lark/chats/:id/detail", "POST /api/items/:id/listen",
       "GET /api/notify-ignore-rules", "POST /api/notify-ignore-rules/delete", "POST /api/schedules/:id/run",
       "GET /api/archive-rules", "GET /api/archive-options", "POST /api/archive-rules", "PUT /api/archive-rules/order", "PUT /api/archive-rules/:id", "DELETE /api/archive-rules/:id", "POST /api/archive-rules/draft",
       "POST /api/archive/preview", "POST /api/archive/apply", "POST /api/archive/classify",
@@ -276,17 +275,6 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
     ].map((r) => [r, AGENTS]),
   ),
 
-  // 关注: the owner's own, and a member's own with 观察自己的群 (listen.own); the handlers keep each to theirs
-  // and let the owner read a member's (channels/listen-http.ts, docs/v2/context/team-work.md 第 3 节).
-  "GET /api/listen": "self",
-  "GET /api/listen/chats": "self",
-  "GET /api/listen/shared-lines": "self",
-  "GET /api/listen/:id": "self",
-  "POST /api/listen": "self",
-  "PUT /api/listen/:id": "self",
-  "DELETE /api/listen/:id": "self",
-  "PUT /api/cases/:id": "self",
-  "GET /api/members/:id/listen": "owner",
   "GET /api/situation-instances": "owner",
   "GET /api/situation-instances/:id": "owner",
   "POST /api/situation-instances/:id/end": "owner",

@@ -140,6 +140,8 @@
 
 **2c · N16 持续跟进已合入**：关闭后不认领新消息、不启动或续跑、不发升级；历史读取和已授权的手动结束保留。重开能新建跟进，停用期间的积压不补发仍须 R3 单独验收。
 
+**2c · N14a / N18a 已合入**：编码关闭时拦截普通进入和通用重试，旧运行仍可取消；编码 API 归属留给 N14b。关注关闭后停止关注自动调查与晚到妙记补记，原始材料及规则自己发起的会议照常；没有明确归属证据的旧队列不借同一个会议号归类。两处经验注入仍各自验收。
+
 ## 4. 合并时固定跑的检查
 
 每件合进 main 前在合并用的检出里跑：类型检查；`test/structure/`、`test/esm.test.ts` 和这一件点名的测试；动了运行种类或角色归属的（第 6 期的模块化）再加 `test/context/declarations/` 和 `test/kernel/extension-points.test.ts`（它们按核心和模块的运行种类核对）；带 SQL 的再加 `test/kernel/db/dialect/sql-inventory.test.ts` 和 `test/kernel/db/postgres/sql-pg-check.test.ts`；五份生成物重新生成（分层、结构清单、context 守卫、SQL 清点的 `--update-baseline`，加 `scripts/sql-pg-schema.ts`）。基线确实要涨的写进提交说明。全量测试、构建和 PostgreSQL 上的用例没有在本机跑（PostgreSQL 的由交办在它的环境里跑）。
