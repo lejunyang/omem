@@ -24,13 +24,13 @@ export async function requestWithAiLimit(
   provider: Provider,
   model: string,
   estimate: () => number,
-  options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; singleAttempt?: boolean; onWait?: (ms: number) => void; priority?: number },
+  options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; singleAttempt?: boolean; registeredAccount?: string; onWait?: (ms: number) => void; priority?: number },
   send: () => Promise<Response>,
 ): Promise<Result> {
-  const queue = aiRateLimit(app, provider, model);
+  const queue = aiRateLimit(app, provider, model, options.registeredAccount);
   if (!queue) return { response: await send() };
   const tokens = estimate();
-  const { retryUntil, singleAttempt, ...rest } = options;
+  const { retryUntil, singleAttempt, registeredAccount: _registeredAccount, ...rest } = options;
   const wait = { ...rest, priority: aiPriority(options.priority), signal: options.signal ?? new AbortController().signal };
   for (let retry = 0; ; retry++) {
     const settle = await queue.acquire(tokens, wait);

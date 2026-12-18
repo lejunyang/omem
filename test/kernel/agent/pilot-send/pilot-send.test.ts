@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { linkSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { all, exec, one, type Db } from "../../../../src/core/db.ts";
+import { all, exec, one, openSqliteFile, type Db } from "../../../../src/core/db.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { AI_MINUTE, aiRateLimit } from "../../../../src/kernel/agent/ai/ai-rate-limit.ts";
 import { decisionPilotRegistry } from "../../../../src/kernel/agent/ai/pilot-registry.ts";
@@ -124,6 +124,26 @@ for (const backend of ["sqlite", "postgres"] as const) describe.skipIf(backend =
     expect(debit()).toBe(0);
   });
 
+  it("checks actual database separation instead of treating another handle as another database", async () => {
+    const { ref } = register(), controller = pilot();
+    const same = openTarget(target);
+    try { expect(() => controller.prepare({ db: same }, ref)).toThrow(DecisionPilotDenied); }
+    finally { same.close(); }
+    if (target.backend === "postgres") {
+      await cluster!.psql("create database pilot_application_fixture;", true);
+      const separate = openTarget({ ...target, connection: { ...target.connection, database: "pilot_application_fixture" } });
+      try { expect(controller.prepare({ db: separate }, ref)).toMatchObject({ url: "https://ark.example.invalid/api/v1/systemone" }); }
+      finally { separate.close(); }
+    } else {
+      const path = join(dir, "fixture-hardlink.db");
+      linkSync(target.path, path);
+      const alias = openSqliteFile(path);
+      try { expect(() => controller.prepare({ db: alias }, ref)).toThrow(DecisionPilotDenied); }
+      finally { alias.close(); }
+    }
+    expect(count()).toBe(0); expect(debit()).toBe(0);
+  });
+
   it.each(["revoke", "stop", "remap-credential", "changed-material", "closed-window"] as const)
   ("rechecks queued authority (%s) without claiming or asking the legacy route", async reason => {
     vi.useFakeTimers();
@@ -131,13 +151,15 @@ for (const backend of ["sqlite", "postgres"] as const) describe.skipIf(backend =
     const p = { ...original, provider: { ...original.provider, limits: { rpm: 1 } } };
     refs.set(ref.invocationId, p);
     expect(controller.provision(ref, caps)).toBe(true);
-    await aiRateLimit(app, p.provider, p.model)!.acquire(10, { signal: new AbortController().signal });
+    const account = controller.prepare(app, ref).registeredAccount;
+    const queue = aiRateLimit(app, p.provider, p.model, account)!;
+    await queue.acquire(10, { signal: new AbortController().signal });
     await vi.advanceTimersByTimeAsync(AI_MINUTE - 5000);
     const network = vi.fn(async () => decisionOk());
     setDecisionTransportForTests(network);
     const pending = expect(decideRegisteredArk(app, controller, ref)).rejects.toBeInstanceOf(DecisionPilotDenied);
     await vi.advanceTimersByTimeAsync(20);
-    expect(aiRateLimit(app, p.provider, p.model)!.snapshot(Date.now()).queued).toBe(1);
+    expect(queue.snapshot(Date.now()).queued).toBe(1);
     expect(count()).toBe(0);
     if (reason === "revoke") expect(registry().revoke("approval", { instanceId, id: approvalId, generation: 1 })).toBe(true);
     else if (reason === "stop") controller.stop();
@@ -148,6 +170,22 @@ for (const backend of ["sqlite", "postgres"] as const) describe.skipIf(backend =
     await pending;
     expect(network).not.toHaveBeenCalled();
     expect(count()).toBe(0); expect(debit()).toBe(0);
+  });
+
+  it("the same provider alias and model cannot consume or replace the legacy minute queue", async () => {
+    const { ref, p: original } = register(), controller = pilot();
+    const p = { ...original, provider: { ...original.provider, limits: { rpm: 2 } } };
+    refs.set(ref.invocationId, p);
+    expect(controller.provision(ref, caps)).toBe(true);
+    const old = { ...p.provider, limits: { rpm: 1 } };
+    const legacyQueue = aiRateLimit(app, old, p.model)!;
+    await legacyQueue.acquire(10, { signal: new AbortController().signal });
+    const network = vi.fn(async () => decisionOk());
+    setDecisionTransportForTests(network);
+    await expect(decideRegisteredArk(app, controller, ref)).resolves.toMatchObject({ choice: "yes" });
+    expect(legacyQueue.snapshot(Date.now())).toMatchObject({ rpm: 1, requests: 1, queued: 0 });
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(count()).toBe(1); expect(debit()).toBe(4);
   });
 
   it("withholds a send when time crosses the approved window at commit and does not release its armed receipt", async () => {
