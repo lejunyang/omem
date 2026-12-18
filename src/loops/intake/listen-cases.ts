@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { accessibleSpaces, personalSpaceId } from "../../core/users.ts";
 import { can } from "../../kernel/identity/permissions.ts";
-import { readableSourceQuery } from "../../kernel/identity/visibility.ts";
+import { readableSourceIds, sourceVisible } from "../../kernel/identity/visibility.ts";
 import { truncate } from "../../core/util.ts";
 import type { ListenContext } from "./listen.ts";
 
@@ -42,10 +42,10 @@ function visibleIn(spaces: readonly string[] | null, space: string) { return spa
 export function readablePlaybookRow(app: App, c: BookContext, userId: string, readable: readonly string[] | null) {
   const space = playbookLocation(c);
   if (!visibleIn(readable, space) || !can(app, userId, "sources.view", space)) return;
-  const q = readableSourceQuery(app, userId, space);
-  return one<{ id: string; text: string; updated_at: string }>(app.db,
-    `select id, text, updated_at from sources where uri = ? and space_id = ? and id in (${q.sql}) limit 1`,
-    `work/${playbookPath(c)}`, space, ...q.params);
+  const file = one<{ id: string }>(app.db,
+    "select id from sources where uri = ? and space_id = ? and deleted_at is null limit 1", `work/${playbookPath(c)}`, space);
+  if (!file || sourceVisible(app, userId, file.id) !== true) return;
+  return one<{ id: string; text: string; updated_at: string }>(app.db, "select id, text, updated_at from sources where id = ?", file.id);
 }
 
 /** The demonstrated lessons of a 关注 (newest first), as text; empty when there are none. */
@@ -54,8 +54,19 @@ export function demoLessonsOf(app: App, c: BookContext, max = 3000, readable = a
   if (!visibleIn(readable, space) || !can(app, userId, "sources.view", space)) return "";
   const prefix = `work/${demoLessonsDir(c)}/`;
   // A range on uri, not LIKE: a 关注's name may hold `_` or `%`.
-  const q = readableSourceQuery(app, userId, space);
-  const rows = all<{ title: string; text: string }>(app.db, `select title, text from sources where space_id = ? and uri >= ? and uri < ? and kind = 'work' and id in (${q.sql}) order by updated_at desc limit 10`, space, prefix, `${prefix}￿`, ...q.params);
+  const rows: { title: string; text: string }[] = [];
+  // 只枚举这一目录的 ID；授权筛选在十条预算之前，不把整个空间的可见材料做一遍全量子查询。
+  for (let offset = 0; rows.length < 10; offset += 32) {
+    const candidates = all<{ id: string }>(app.db, "select id from sources where space_id = ? and uri >= ? and uri < ? and kind = 'work' and deleted_at is null order by updated_at desc, id desc limit 32 offset ?", space, prefix, `${prefix}￿`, offset);
+    if (!candidates.length) break;
+    const allowed = readableSourceIds(app, userId, candidates.map(r => r.id), space);
+    for (const c of candidates) if (allowed.has(c.id)) {
+      const row = one<{ title: string; text: string }>(app.db, "select title, text from sources where id = ?", c.id);
+      if (row) rows.push(row);
+      if (rows.length === 10) break;
+    }
+    if (candidates.length < 32) break;
+  }
   return rows.length ? truncate(rows.map((r) => `### ${r.title}\n\n${r.text.trim()}`).join("\n\n"), max) : "";
 }
 
