@@ -2,6 +2,7 @@ import { Command } from "commander";
 import "./kernel/agent/jobs.ts";
 import { packageVersion } from "./core/version.ts";
 import { decisionCommands } from "./app/cli/decision.ts";
+import { contextCommands } from "./app/cli-context.ts";
 import { modulesCommands } from "./app/cli-modules.ts";
 import { modules } from "./kernel/modules/host.ts";
 import { moduleEnabled } from "./kernel/modules/switch.ts";
@@ -31,6 +32,7 @@ const { open, runJob } = runtime;
 
 decisionCommands(program, open);
 modulesCommands(program, open);
+contextCommands(program, runtime.home);
 for (const m of modules()) {
   m.cli?.(program, () => {
     const app = open();

@@ -73,6 +73,7 @@ import { registerSystemRoutes } from "../../kernel/http/system.ts";
 import { registerPeerRoutes } from "../../kernel/peers/http/routes.ts";
 import { registerQualityRoutes } from "./quality.ts";
 import { registerSearchProviderRoutes } from "../../context/search/http/providers.ts";
+import { registerContextRoutes } from "./context.ts";
 import { registerSettingsRoutes } from "./settings.ts";
 import { authOf, who } from "../../kernel/http/request.ts";
 import { registerProposalRoutes } from "../../kernel/proposals/http.ts";
@@ -298,6 +299,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerQualityRoutes(server, app);
   registerSearchProviderRoutes(server, app);
   await registerSettingsRoutes(server, app);
+  registerContextRoutes(server, app);
 
   // ---------------------------------------------------------------- plugins
   registerPluginRoutes(server, app, who);

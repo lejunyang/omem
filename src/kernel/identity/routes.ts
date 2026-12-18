@@ -34,6 +34,9 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   // An old share card's proposal: the handler checks the card's saved list and the current decision.
   "GET /api/skills/share-asks/:askId/proposal": "self",
   "GET /api/modules": "self",
+  "GET /api/context": cap("settings.system.view"),
+  "HEAD /api/context": cap("settings.system.view"),
+  "PUT /api/context": cap("settings.system.edit"),
   "GET /api/runs/:id/git/*": "public",
   "POST /api/runs/:id/git/*": "public",
   "GET /api/situations/:contextId/marks": "owner",
