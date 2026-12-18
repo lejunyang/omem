@@ -1,7 +1,8 @@
 import type { Command } from "commander";
 import type { App } from "../../../core/app.ts";
+import type { PresetLookup } from "../plugins/scenario-metadata.ts";
 
-export function pluginCommands(program: Command, open: () => App) {
+export function pluginCommands(program: Command, open: () => App, presetExists?: PresetLookup) {
   const plugin = program.command("plugin").description("插件：打成场景包、列出、安装（本地目录、npm 包或 GitHub tag，源码先确认再构建）、链接开发目录、更新、删除、启用和停用（docs/v2/plugins.md）");
   plugin
     .command("list")
@@ -41,6 +42,9 @@ export function pluginCommands(program: Command, open: () => App) {
     .option("--flows <f1,f2>", "流程 id（流程页上的定义）")
     .option("--mcp <m1,m2>", "MCP 服务")
     .option("--space <id>", "空间 id，可重复；不含个人或代码仓库空间", (v: string, all: string[]) => [...all, v], [])
+    .option("--preset <id>", "引用内置预设（安装不应用）")
+    .option("--requires-modules <a,b>", "所需模块 ID；在接收端只提示未启用的依赖")
+    .option("--requires-context <x,y>", "所需知识种类 ID；在接收端只提示未启用的依赖")
     .option("--out <dir>", "输出目录，默认 <数据目录>/plugins-out/<id>/；不能写入仓库或正在使用的 plugins/")
     .option("--allow <file>", "允许一个含用户目录路径的包内文件，可重复", (v: string, all: string[]) => [...all, v], [])
     .action(async (o) => {
@@ -49,7 +53,8 @@ export function pluginCommands(program: Command, open: () => App) {
       const { loadPlugins } = await import("../plugins/registry.ts");
       const app = open();
       await loadPlugins(app);
-      const r = packPlugin(app, { ...o, spaces: o.space, agents: list(o.agents), skills: list(o.skills), rules: list(o.rules), flows: list(o.flows), mcp: list(o.mcp) });
+      const r = packPlugin(app, { ...o, spaces: o.space, agents: list(o.agents), skills: list(o.skills), rules: list(o.rules), flows: list(o.flows), mcp: list(o.mcp),
+        presetId: o.preset, requireModules: list(o.requiresModules), requireContext: list(o.requiresContext) }, presetExists);
       console.log(`已写入 ${r.dir}`);
       for (const warning of r.warnings) console.log(`提醒：${warning}`);
     });
@@ -61,7 +66,7 @@ export function pluginCommands(program: Command, open: () => App) {
       const app = open();
       let r;
       try {
-        r = await installPlugin(app, source);
+        r = await installPlugin(app, source, { presetExists });
       } catch (e) {
         if (!(e instanceof BuildNeeded)) throw e;
         const { plan } = e;
@@ -73,10 +78,12 @@ ${Object.entries(plan.scripts).map(([k, v]) => `  ${k}: ${v}`).join("\n")}
         if (!process.stdin.isTTY) throw new Error("没有在终端里确认，不运行包里的任何脚本，也没有安装");
         const { confirm } = await import("@inquirer/prompts");
         if (!(await confirm({ message: "运行这些命令并安装？", default: false }))) return console.log("没有构建，也没有安装");
-        r = await installPlugin(app, source, { build: plan.key });
+        r = await installPlugin(app, source, { build: plan.key, presetExists });
       }
       console.log(`已${r.replaced ? "更新" : "安装"} ${r.id}${r.version ? ` ${r.version}` : ""} → ${r.dir}${r.buildLog ? `\n构建的输出：${r.buildLog}` : ""}
 运行中的 omem 要重启才看得到；带代码的插件在 设置 → 插件 里看过权限、信任后才运行。`);
+      if (r.presetId) console.log(`可选预设：${r.presetId}（未应用）`);
+      for (const warning of r.warnings ?? []) console.log(`提醒：${warning}`);
     });
   plugin
     .command("link <dir>")

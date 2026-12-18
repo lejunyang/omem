@@ -16,12 +16,15 @@ import { ruleInputSchema } from "../../../loops/rules/types.ts";
 import { listFlows, readFlow } from "../../../loops/flows/definitions.ts";
 import { builtinPluginsDir, dataPluginsDir, manifestSchema, modulePluginDirs } from "./registry.ts";
 import { portableRule } from "./catalog/contributions.ts";
+import { PRESET_FILE, sceneIdSchema, sceneIdsSchema } from "./manifest.ts";
+import { sceneFiles, type PresetLookup } from "./scenario-metadata.ts";
 
 export const packSchema = z.object({
   id: z.string(), name: z.string().trim().min(1), description: z.string().default(""),
   agents: z.array(z.string()).default([]), skills: z.array(z.string()).default([]), rules: z.array(z.string()).default([]), mcp: z.array(z.string()).default([]),
   spaces: z.array(z.string()).default([]), flows: z.array(z.string()).default([]),
   out: z.string().optional(), allow: z.array(z.string()).default([]),
+  presetId: sceneIdSchema.optional(), requireModules: sceneIdsSchema.default([]), requireContext: sceneIdsSchema.default([]),
 });
 export type PackInput = z.input<typeof packSchema>;
 
@@ -71,10 +74,11 @@ export function packChoices(app: App) {
 }
 
 /** A code-free plugin; no MCP secret value is ever read into its manifest. */
-export function packPlugin(app: App, input: PackInput) {
+export function packPlugin(app: App, input: PackInput, presetExists?: PresetLookup) {
   const o = packSchema.parse(input);
   // Validate the id before it is used in any filesystem path.
   manifestSchema.parse({ id: o.id, name: o.name });
+  const scenario = sceneFiles(o, presetExists);
   const dir = resolve(o.out ?? join(app.home, "plugins-out", o.id));
   const target = canonical(dir);
   for (const live of [builtinPluginsDir(), ...modulePluginDirs().values(), resolve("plugins"), dataPluginsDir(app)]) {
@@ -158,8 +162,9 @@ export function packPlugin(app: App, input: PackInput) {
     if (!s) throw new HttpError(404, `没有 MCP 服务 ${name}`);
     definitions[name] = { description: s.description, readOnly: s.readOnly, ...(s.kind === "url" ? { url: s.url, headers: s.secrets.map((s) => s.name) } : { command: s.command, args: s.args, env: s.secrets.map((s) => s.name) }) };
   }
-  const manifest = manifestSchema.parse({ id: o.id, name: o.name, description: o.description, spaces, agents, skills, rules: ruleNames, flows, mcp: definitions, tools: [...tools] });
+  const manifest = manifestSchema.parse({ id: o.id, name: o.name, description: o.description, spaces, agents, skills, rules: ruleNames, flows, mcp: definitions, tools: [...tools], ...(scenario ? { scenario: scenario.metadata } : {}) });
   files.set("plugin.yaml", Buffer.from(YAML.stringify(manifest)));
+  if (scenario?.file) files.set(PRESET_FILE, scenario.file);
   const keys = secretValues(app), hits: string[] = [], personal = new Set<string>();
   for (const [file, bytes] of files) {
     if (bytes.includes(0)) continue;

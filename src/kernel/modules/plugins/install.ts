@@ -10,6 +10,7 @@ import { forgetPluginHooks } from "./hooks/hooks.ts";
 import { retireCredentialPlugin } from "../../agent/credentials/credential-registry.ts";
 import { readLinks } from "./catalog/links.ts";
 import { isBuiltinPlugin, dataPluginsDir, manifestSchema, type PluginManifest } from "./registry.ts";
+import { inspectScenario, type PresetLookup } from "./scenario-metadata.ts";
 
 /**
  * Installing someone else's plugin (docs/v2/plugins.md, “第三方插件”) into the data directory's
@@ -211,13 +212,19 @@ async function runBuild(app: App, plan: BuildPlan, steps: string[][], dir: strin
  * dependencies in without scripts, then swap the directory in. Returns the plugin's id; loading it (and
  * asking for trust) is the caller's.
  */
-export async function installPlugin(app: App, spec: string, opts: { build?: string } = {}): Promise<{ id: string; dir: string; version: string; replaced: boolean; buildLog?: string }> {
+export async function installPlugin(app: App, spec: string, opts: { build?: string; presetExists?: PresetLookup } = {}): Promise<{ id: string; dir: string; version: string; replaced: boolean; buildLog?: string; presetId?: string; warnings?: string[] }> {
   const src = parseSource(spec);
   const work = mkdtempSync(join(tmpdir(), "omem-plugin-"));
   try {
     const dir = await fetchInto(src, work);
     if (!existsSync(join(dir, "plugin.yaml"))) throw new HttpError(400, "包里没有 plugin.yaml：不是 omem 插件");
-    const manifest = manifestSchema.parse(YAML.parse(readFileSync(join(dir, "plugin.yaml"), "utf8")));
+    const checked = manifestSchema.safeParse(YAML.parse(readFileSync(join(dir, "plugin.yaml"), "utf8")));
+    if (!checked.success) {
+      if (checked.error.issues.some(issue => issue.path[0] === "scenario")) throw new HttpError(400, "场景包清单的预设或依赖声明不合法");
+      throw checked.error;
+    }
+    const manifest = checked.data;
+    const scenario = inspectScenario(dir, manifest.scenario, opts.presetExists);
     if (isBuiltinPlugin(manifest.id)) throw new HttpError(409, `插件 id ${manifest.id} 和内置插件重名`);
     if (readLinks(app)[manifest.id]) throw new HttpError(409, `插件 ${manifest.id} 链接着开发目录（${readLinks(app)[manifest.id].dir}）：先 omem plugin unlink ${manifest.id}`);
     const target = checkedTarget(app, manifest.id);
@@ -237,7 +244,7 @@ export async function installPlugin(app: App, spec: string, opts: { build?: stri
     writeFileSync(join(dir, INFO), JSON.stringify({ source: sourceText(src), version, installedAt: now() } satisfies InstallInfo, null, 2));
     if (replaced) rmSync(target, { recursive: true, force: true });
     cpSync(dir, target, { recursive: true });
-    return { id: manifest.id, dir: target, version, replaced, ...(buildLog ? { buildLog } : {}) };
+    return { id: manifest.id, dir: target, version, replaced, ...(buildLog ? { buildLog } : {}), ...scenario };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

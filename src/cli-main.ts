@@ -4,6 +4,7 @@ import { packageVersion } from "./core/version.ts";
 import { decisionCommands } from "./app/cli/decision.ts";
 import { contextCommands } from "./app/cli-context.ts";
 import { presetsCommands } from "./app/cli-presets.ts";
+import { presets } from "./app/presets.ts";
 import { modulesCommands } from "./app/cli-modules.ts";
 import { modules } from "./kernel/modules/host.ts";
 import { moduleEnabled } from "./kernel/modules/switch.ts";
@@ -55,7 +56,7 @@ cloudToolsCommand(program, runtime);
 doubaoCommands(program, open);
 // Register space share with the user commands, on the same space subtree.
 const space = sourceCommands(program, runtime);
-pluginCommands(program, open);
+pluginCommands(program, open, id => presets.some(p => p.id === id));
 userCommands(program, open, space);
 wikiCommands(program, runtime);
 workCommands(program, runtime);
