@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { metricProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { canWrite, personalSpaceId } from "../../core/users.ts";
 import { hostAccount, spaceJobUser } from "../../kernel/identity/space-jobs.ts";
@@ -10,6 +11,7 @@ import type { Run } from "../../kernel/agent/run/runs.ts";
 import { collectionScope, metricAccount, queueAgentMetrics } from "./agent-collection.ts";
 import { HttpError, json, newId, now, truncate, sameJson } from "../../core/util.ts";
 import { fingerprint, mayPropose, recordChoice } from "../items/choices.ts";
+import { collectFixedWindow, fixedWindowStatus, PERIOD as SCHEDULE_MS } from "./fixed-window.ts";
 
 /**
  * Metrics: the numbers of the owner's work the assistant keeps an eye on — events tracked by a
@@ -67,6 +69,7 @@ export type Metric = {
   providerId?: string;
   providerQuery?: unknown;
   providerUserId?: string;
+  fixedWindowVersion?: string;
   collectorUserId?: string;
   lastAttemptAt?: string;
   lastError?: string;
@@ -102,10 +105,9 @@ type Row = {
   space_id: string; schedule: MetricSchedule; settings: string; status: MetricStatus; defined_by: MetricDefiner; defined_run: string | null; confirmed_at: string | null;
   dropped_at: string | null; owner_note: string | null; view: string | null; last_at: string | null; created_at: string; updated_at: string;
 };
-type Settings = Pick<Metric, "baseline" | "threshold" | "direction" | "providerId" | "providerQuery" | "providerUserId" | "collectorUserId" | "lastAttemptAt" | "lastError" | "lastErrorAt">;
+type Settings = Pick<Metric, "baseline" | "threshold" | "direction" | "providerId" | "providerQuery" | "providerUserId" | "fixedWindowVersion" | "collectorUserId" | "lastAttemptAt" | "lastError" | "lastErrorAt">;
 
 const DEFAULT_THRESHOLD = 0.3;
-const SCHEDULE_MS: Record<Exclude<MetricSchedule, "none">, number> = { hourly: 3600_000, daily: 86400_000, weekly: 7 * 86400_000 };
 /** Taken (by schedule or on demand): kept ones and proposals. */
 export const COLLECTED: MetricStatus[] = ["active", "proposed"];
 
@@ -145,7 +147,7 @@ export function listMetrics(app: App, opts: { itemId?: string; itemIds?: string[
   return all<Row>(app.db, `select * from metrics ${where.length ? `where ${where.join(" and ")}` : ""} order by updated_at desc limit 500`, ...params).map(toMetric);
 }
 
-export type MetricInput = Partial<Omit<Metric, "lastAt" | "createdAt" | "updatedAt" | "baseline" | "planRef" | "view" | "definedBy" | "definedRun" | "confirmedAt" | "droppedAt" | "providerId" | "providerUserId" | "collectorUserId" | "lastAttemptAt" | "lastError" | "lastErrorAt">> & {
+export type MetricInput = Partial<Omit<Metric, "lastAt" | "createdAt" | "updatedAt" | "baseline" | "planRef" | "view" | "definedBy" | "definedRun" | "confirmedAt" | "droppedAt" | "providerId" | "providerUserId" | "fixedWindowVersion" | "collectorUserId" | "lastAttemptAt" | "lastError" | "lastErrorAt">> & {
   name: string;
   providerId?: string | null;
   baseline?: number | null;
@@ -242,7 +244,8 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
   };
   const settings: Settings = { ...(m.baseline !== undefined ? { baseline: m.baseline } : {}), ...(m.threshold !== undefined ? { threshold: m.threshold } : {}), ...(m.direction ? { direction: m.direction } : {}) };
   if (providerId) {
-    Object.assign(settings, { providerId, providerQuery, providerUserId: providerChanged ? userId : prev?.providerUserId });
+    const fixedWindowVersion = providerChanged ? metricProviders.get(providerId)?.def.fixedWindow?.sourceVersion : prev?.fixedWindowVersion;
+    Object.assign(settings, { providerId, providerQuery, providerUserId: providerChanged ? userId : prev?.providerUserId, fixedWindowVersion });
     if (!providerChanged) Object.assign(settings, { lastAttemptAt: prev?.lastAttemptAt, lastError: prev?.lastError, lastErrorAt: prev?.lastErrorAt });
   } else {
     const changed = !prev || !!prev.providerId || m.spaceId !== prev.spaceId || m.query !== prev.query ||
@@ -540,7 +543,8 @@ export function readMetric(app: App, idOrName: string, opts: { days?: number; di
   const table = metricTable(m, points);
   const { kind, chart, charts } = metricCharts(m, table);
   const changes = [...bySeries.entries()].map(([k, ps]) => ({ dims: json<Record<string, string>>(k, {}), change: changeOf(m, ps) }));
-  return { metric: m, points, changes, kind, chart, charts, table, latest: latestOf(table) };
+  const fixedCollection = fixedWindowStatus(app, m);
+  return { metric: m, points, changes, kind, chart, charts, table, latest: latestOf(table), ...(fixedCollection ? { fixedCollection } : {}) };
 }
 
 const STATUS_TEXT: Record<MetricStatus, string> = { active: "在看", paused: "暂停", proposed: "AI 提议，待本人确认（照样取数，变化不通知）", dropped: "本人不要了" };
@@ -738,7 +742,7 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
 
 const collecting = new WeakMap<App, Promise<string[]>>();
 export function collectDue(app: App, at = Date.now()): Promise<string[]> {
-  if (!moduleEnabled("metrics")) return Promise.resolve([]);
+  if (!moduleEnabled("metrics") || !contextActive("metrics")) return Promise.resolve([]);
   const pending = collecting.get(app);
   if (pending) return pending;
   const work = collectScheduled(app, at).finally(() => collecting.delete(app));
@@ -747,7 +751,15 @@ export function collectDue(app: App, at = Date.now()): Promise<string[]> {
 }
 
 async function collectScheduled(app: App, at: number) {
-  const due = listMetrics(app, { collected: true }).filter(m => {
+  const candidates = listMetrics(app, { collected: true });
+  const fixed = candidates.flatMap(m => {
+    const entry = m.providerId ? metricProviders.get(m.providerId) : undefined;
+    return entry?.def.fixedWindow ? [{ m, entry }] : [];
+  });
+  const fixedIds = new Set(fixed.map(f => f.m.id));
+  const due = candidates.filter(m => {
+    // A fixed binding never quietly falls back to the legacy collector, even after a provider is unloaded.
+    if (m.fixedWindowVersion || fixedIds.has(m.id)) return false;
     const last = latestAttempt(m);
     return m.schedule !== "none" && (!last || at - Date.parse(last) >= SCHEDULE_MS[m.schedule] - 5 * 60_000);
   });
@@ -765,6 +777,8 @@ async function collectScheduled(app: App, at: number) {
     const current = batch.filter(m => sameBinding(app, m));
     if (current.length) await collectProvider(app, current, at);
   }
+  // Fixed-window providers are part of the same host schedule but never enter recordPoints (which has send/write effects).
+  for (const { m, entry } of fixed) await collectFixedWindow(app, m, entry, at, id => getMetric(app, id));
   return created;
 }
 

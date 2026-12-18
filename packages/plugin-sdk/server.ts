@@ -36,11 +36,27 @@ export type ItemProvider = {
   pull(ctx: CallContext, req: { target: string; cursor?: string }): Promise<{ items: ExternalItem[]; cursor?: string; done: boolean }>;
   setStatus?(ctx: WriteContext, req: { key: string; status: string; expectedRevision?: string }): Promise<{ revision?: string; status: string }>;
 };
-export type MetricProvider = {
-  id: string; label: string; querySchema: ZodType;
-  collect(ctx: CallContext, req: { metrics: readonly { id: string; query: unknown }[]; from: string; to: string }): Promise<{
+type MetricRequest = { metrics: readonly { id: string; query: unknown }[]; from: string; to: string };
+type MetricProviderBase = { id: string; label: string; querySchema: ZodType };
+/** Whole-window aggregates, one per dimension set. An actual zero has to be returned explicitly. */
+export type MetricWindowResult =
+  | { status: "missing" | "partial"; revision: number }
+  | { status: "complete"; revision: number; coveredThrough: string; dataAt: string; samples: { value: number; dims?: Record<string, string> }[] };
+export type MetricProvider = MetricProviderBase & {
+  fixedWindow?: undefined;
+  collect(ctx: CallContext, req: MetricRequest): Promise<{
     metricId: string; at: string; value: number; dims?: Record<string, string>; source?: string;
   }[]>;
+};
+export type WindowMetricProvider = MetricProviderBase & {
+  /**
+   * Opt-in read-only shadow collection. The host requests exactly one metric and one UTC [from,to)
+   * window. Bump sourceVersion when query meaning/units or the calling identity of the source changes.
+   * revision is monotonic per source/window; coverage and data timestamps come from the source, not Date.now().
+   * No destructive read, cursor consumption, or async export. Connection-backed requests use GET/HEAD.
+   */
+  fixedWindow: { readOnly: true; sourceVersion: string };
+  collect(ctx: CallContext, req: MetricRequest): Promise<MetricWindowResult>;
 };
 export type DiffAnchor = { path: string; line: number; startLine?: number; side: "LEFT" | "RIGHT"; head: string };
 export type CommentRef = { id: string; url: string; revision?: string };
@@ -189,7 +205,7 @@ export type ProcessApi = {
   subscribe(def: Subscription): void;
   reviewProvider(def: ReviewProvider): void;
   itemProvider(def: ItemProvider): void;
-  metricProvider(def: MetricProvider): void;
+  metricProvider(def: MetricProvider | WindowMetricProvider): void;
   ciProvider(def: CiProvider): void;
   deviceProvider(def: DeviceProvider): void;
 };
