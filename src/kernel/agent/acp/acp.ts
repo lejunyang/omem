@@ -38,11 +38,7 @@ const REFUSED_RETRIES = 2;
 /** An agent that ends its turn over a refusal does so within seconds of it. */
 const REFUSED_END_MS = 30_000;
 
-/**
- * How long to wait before opening a fresh session when the agent listed less than it is known to have
- * (openAcpOnce `cutDown`): for a run whose model or level was named, and for the others (which go on with
- * the agent's defaults once these are used up).
- */
+/** Delays before opening a fresh session after a short catalog (openAcpOnce cutDown). */
 let catalogRetryMs = { named: [15_000, 30_000, 60_000, 120_000], other: [15_000, 45_000] };
 export function setCatalogRetryForTests(v: typeof catalogRetryMs) {
   const before = catalogRetryMs;
@@ -91,12 +87,9 @@ function distinctModels(p: ProbeInfo) {
 }
 
 /**
- * Open a session, and open a fresh one after a wait when the agent's list of models or thinking levels
- * came back cut down. An adapter that cannot fetch its model catalog at that moment (a flaky network, a
- * login being refreshed) serves a shorter built-in list without thinking levels; seen on a real machine,
- * the same backend lists everything again a minute or a few later, and a session started on the cut-down
- * list tends to hang. A run that named its model or level keeps trying for some minutes and then fails
- * with a retryable error; one that did not goes on with the agent's defaults after two tries.
+ * Network or login failures can leave only a built-in catalog without thinking levels. Such sessions
+ * may hang. Reopen until the requested model and level appear or report a retryable error. When
+ * neither was specified, accept the defaults after two retries.
  */
 export async function openAcp(profile: AgentProfile, opts: AcpOpenOptions, emitSetup: (e: AgentEvent) => void = () => {}): Promise<AcpHandle> {
   profile = { ...profile, idleTimeoutMs: idleTimeoutFor(profile) };

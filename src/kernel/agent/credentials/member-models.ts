@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { one,run } from "../../../core/db.ts";
+import { one, setKv } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { activeUser,findUser } from "../../../core/users.ts";
 import { credentialMethods } from "./credential-registry.ts";
@@ -33,7 +33,7 @@ function switches(app:App,id:string) {
 }
 export function setSourceSwitch(app:App,id:string,body:unknown) {
   source(id); const cfg=sourceSwitch.parse(body);
-  run(app.db,"insert or replace into kv(key,value) values(?,?)","member-model-source:"+id,JSON.stringify(cfg));
+  setKv(app.db, "member-model-source:" + id, JSON.stringify(cfg));
 }
 export function sourceViews(app:App) {
   return catalogSources().map(s=>{ const cfg=switches(app,s.id); return {id:s.id,name:s.def.name,credentialKind:s.method.kind, enabled:cfg.enabled,

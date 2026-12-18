@@ -479,7 +479,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       // Their own grant goes through the main bot's app: its open_id for them (another bot's is another app's).
       if (ref === "main" && !m.fromApp) askerId = m.senderId;
     }
-    if (m.chatType === "p2p" && userId === OWNER) kv(app, key("lark_owner_chat"), m.chatId);
+    const isOwner = userId === OWNER;
+    if (m.chatType === "p2p" && isOwner) kv(app, key("lark_owner_chat"), m.chatId);
     const text = spoken(m, !!supervisorThreadId);
     const recent = m.followsAsk ? recentAsks.get(askKey(m)) : undefined;
     const anchor = recent?.root ?? m.messageId;
@@ -495,7 +496,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       ...(m.chatType === "group" ? [rosterNote(app, ref), watchPurpose(app, m.chatId), await groupContext(m, topicId)] : []),
     ].filter(Boolean).join("\n\n");
     if (!text.trim()) return;
-    const spaceId = m.chatType === "group" ? groupSpace(m.chatId) : userId === OWNER ? cfg.defaultSpace : undefined;
+    const spaceId = m.chatType === "group" ? groupSpace(m.chatId) : isOwner ? cfg.defaultSpace : undefined;
     bindAnswerer(app, ref, { channel, chatId: m.chatId, topicId, isGroup: m.chatType === "group", spaceId, userId });
     let presentation: ReturnType<typeof startReplyProgress> | undefined;
     let runId: string | null = null;
@@ -548,7 +549,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
             runId = id;
             if (request.root) request.conversation = getRun(app, id).input.conversationId as string | undefined;
             // settings → 思考气泡: by default only the owner's own message gets one.
-            presentation = startReplyProgress(app, { chatId: m.chatId, messageId: replyMessageId, inThread: replyInThread }, id, { bubble: getRun(app, id).kind !== "front" && showThinking(app, userId === OWNER && !asker && !m.fromApp) });
+            presentation = startReplyProgress(app, { chatId: m.chatId, messageId: replyMessageId, inThread: replyInThread }, id, { bubble: getRun(app, id).kind !== "front" && showThinking(app, isOwner && !asker && !m.fromApp) });
           },
           onMerged: async () => {
             const { reactLark } = await import("../messages/lark-send.ts");

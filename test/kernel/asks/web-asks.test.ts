@@ -11,7 +11,7 @@ vi.mock("vue", async original => {
 const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock("../../../web/src/api.ts", () => ({ get, put }));
 vi.mock("../../../web/src/lib/caps.ts", () => ({ hasPerm: () => true, settingsCard: () => ({ view: true, edit: true }) }));
-vi.mock("../../../web/src/store.ts", () => ({ fmtTime: (s: string) => s, relTime: (s: string) => s, toast: vi.fn() }));
+vi.mock("../../../web/src/store.ts", () => ({ state: { me: null }, fmtTime: (s: string) => s, relTime: (s: string) => s, toast: vi.fn() }));
 vi.mock("../../../web/src/ui/HelpText.vue", () => ({ default: { render: () => null } }));
 // The web client uses bundler resolution; the root test project uses NodeNext.
 const { loadAsks, saveMemoryAsks, savePageAsks } = await import("../../../web/src/modules/search/lib/" + "asks.ts");

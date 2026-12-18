@@ -61,24 +61,11 @@ export { releaseAll, liveSessionInfo, releaseThreadSession, steerLiveTurn, nudge
 export { threadActor, renderMessages, coldContext, sinceLastTurn } from "./history.ts";
 
 /**
- * Agent sessions behind threads. Three levels of continuity, cheapest first:
- *
- * 1. Live: an ACP agent process stays connected after a reply, so the next
- *    message lands in the same session (the agent still has the files it read
- *    and the tool results). Released after `sessions.liveMinutes` idle or when
- *    more than `sessions.maxLive` are open (least recently used first).
- * 2. Resumed: the thread remembers the agent's session id; agents that offer
- *    session resume/load (Claude Code ACP, `claude --resume`, `codex exec
- *    resume`) continue it after a restart or release.
- * 3. Cold start: a new agent session gets the thread summary, linked threads'
- *    summaries and the recent messages, and can read the full history with
- *    `read_conversation`.
- *
- * After `sessions.maxTurns` turns a session is replaced by a fresh one built
- * from the summary, so long threads never outgrow the agent's context.
- *
- * Each person in a conversation has their own session (person-sessions.ts): a group where A, B and
- * A take turns resumes A's own session on A's second turn, with what was said in between.
+ * Each person has a session per thread, including intervening messages from other speakers.
+ * Reuse the live ACP process until sessions.liveMinutes idle or sessions.maxLive evicts the
+ * least recently used one. After release or restart, resume by session id when supported.
+ * A cold start uses the thread and linked summaries plus recent messages. read_conversation
+ * can recover the full history. Rebuild from the summary after sessions.maxTurns turns.
  */
 
 process.once("exit", releaseAll);
