@@ -4,14 +4,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { App } from "../../../../src/core/app.ts";
-import { all, exec, one, openSqliteFile, run, setKv } from "../../../../src/core/db.ts";
+import { all, exec, one, openSqliteFile, run, setKv, tx } from "../../../../src/core/db.ts";
 import { createUser } from "../../../../src/core/users.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { DECISION_PILOT_SCHEMA } from "../../../../src/kernel/agent/ai/pilot-registry-schema.ts";
 import { decisionPilotRegistry } from "../../../../src/kernel/agent/ai/pilot-registry.ts";
 import { assertNoLocalControlSchema, assertTrialOverwriteLeavesLocalControlsAlone, stageLocalControlFreeSqlite } from "./local-control-trial.ts";
 import { snapshotScript } from "../../../../src/kernel/peers/pull-snapshot.ts";
-import { overwriteLocal } from "../../../../src/kernel/peers/pull.ts";
+import { mergeLibrary, overwriteLocal } from "../../../../src/kernel/peers/pull.ts";
+import { buildSnapshot, fetchPeer } from "../../../../src/kernel/peers/pull-transfer.ts";
+import { assertIncomingPortableDb } from "../../../../src/kernel/peers/pull-snapshot.ts";
+import { bindHostVerifiedPortableV2, portableScope } from "../../../../src/kernel/peers/portable/source-gate.ts";
+import { verifyPortableSqlitePackage } from "../../../../src/kernel/peers/portable/package-proof.ts";
 import { PERSONAL_RULE_DRAFT_TRIAL_DDL } from "../../../../src/loops/rules/personal/draft-schema.ts";
 import { personalRuleDraft } from "../../../../src/loops/rules/personal/draft-store.ts";
 import { persistRule } from "../../../../src/loops/rules/store.ts";
@@ -127,6 +131,8 @@ it("覆盖前拒绝带本机对象的候选，普通旧版能通过，干净整�
   expect(() => assertNoLocalControlSchema(dbFile(ordinaryOld))).not.toThrow();
   // Model an incoming catalog that is not eligible. Never generate the old transport from this file.
   expect(() => guardedTrialOverwrite(local.home, remote.home)).toThrow(/本机记录结构/);
+  expect(() => overwriteLocal(local.home, remote.home)).toThrow(/不可携带的本机记录/);
+  expect(() => mergeLibrary(local, remote.home)).toThrow(/不可携带的本机记录/);
   expect(one(local.db, "select value from kv where key=?", "fixture-local-setting")).toEqual({ value: "保留这台假设备设置" });
   expect(one(local.db, "select id from rules where id=?", publicRule.id)).toBeUndefined();
 
@@ -156,7 +162,7 @@ it("干净收件也不能覆盖已有本机草稿、许可和批准，不碰目�
   const before = readdirSync(root).sort();
   const localFiles = [dbFile(local.home), dbFile(local.home) + "-wal"];
   const originalBytes = localFiles.map(file => existsSync(file) ? readFileSync(file) : null);
-  expect(() => guardedTrialOverwrite(local.home, candidate)).toThrow(/私人记录，未覆盖/);
+  expect(() => overwriteLocal(local.home, candidate)).toThrow(/私人记录，未覆盖/);
   expect(readdirSync(root).sort()).toEqual(before);
   for (const [i, file] of localFiles.entries()) {
     const original = originalBytes[i];
@@ -176,4 +182,75 @@ it("发现未声明的普通结构依赖时不猜修复，失败不留下任何�
   expect(() => stageLocalControlFreeSqlite(dbFile(remote.home), root)).toThrow(/结构依赖本机记录/);
   expect(readdirSync(root)).toEqual(["fixture-dependent"]);
   expect(existsSync(dbFile(remote.home))).toBe(true);
+});
+
+it.each([true, false])("生产共用脚本直接生成干净的数据库包：strip=%s，不需要试验副本", async strip => {
+  const root = fixtureRoot(), remote = appAt(root, "protected-remote");
+  installSyntheticLocalControls(remote);
+  const ordinary = upsertSource(remote, { spaceId: "personal", uri: "note:last-commit", kind: "note", title: "最后一条普通材料", text: ordinaryText });
+  // The regular generator now protects snapshots even when the receiver still expects version 1.
+  const legacy = await buildSnapshot(remote, { parts: [], strip }, root);
+  assertCleanFile(dbFile(legacy.dir));
+  expect(observed(dbFile(legacy.dir), db => one(db, "select text from sources where id=?", ordinary.id))).toEqual({ text: ordinaryText });
+  const selection = { parts: [], strip, portableV2: true, dryRun: false };
+  const built = await buildSnapshot(remote, selection, root);
+  const scope = portableScope(selection)!;
+  assertCleanFile(dbFile(built.dir));
+  await verifyPortableSqlitePackage(built.dir, scope);
+  expect(observed(dbFile(built.dir), db => one(db, "select text from sources where id=?", ordinary.id))).toEqual({ text: ordinaryText });
+  expect(one(remote.db, "select description from personal_rule_drafts where personal_owner_id=?", userId)).toEqual({ description: privateDraft });
+});
+
+it("已证明本机适配器的结果仍需可信 v2 范围与物理摘要；旧清单、空私表、不同模式都不给接收", async () => {
+  const root = fixtureRoot(), remote = appAt(root, "v2-package-source"), local = appAt(root, "v2-package-consumer");
+  const first = "2026-01-01T00:00:00.000Z", next = "2026-01-02T00:00:00.000Z";
+  const before = upsertSource(remote, { spaceId: "personal", uri: "note:old", kind: "note", title: "增量前", text: "旧普通内容" });
+  const after = upsertSource(remote, { spaceId: "personal", uri: "note:new", kind: "note", title: "增量后", text: ordinaryText });
+  run(remote.db, "update sources set updated_at=? where id=?", first, before.id);
+  run(remote.db, "update sources set updated_at=? where id=?", next, after.id);
+  const selection = { parts: [], strip: true, since: first };
+  const scope = portableScope(selection)!;
+  const built = await buildSnapshot(remote, { ...selection, portableV2: true }, root);
+  expect(observed(dbFile(built.dir), db => all(db, "select id from sources order by id"))).toEqual([{ id: after.id }]);
+  const manifestPath = join(built.dir, "pull-manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const target = { transport: "http", peerId: "fixture-source" } as const;
+  const identity = { transport: "http", origin: "https://fixture.example.invalid", peerIdentity: "fixture-id" } as const;
+  const fetched = { dbDir: built.dir, libraryDir: join(built.dir, "library"), filesDir: join(built.dir, "files"), fetchedFiles: [], parts: [] };
+  const ticket = bindHostVerifiedPortableV2(local, { target, identity, selection, verifiedBy: "http-source-prepared",
+    fetchV2Only: async () => fetched });
+  const fetch = () => fetchPeer(local, target.peerId, { selection, portableV2: { expectedIdentity: identity, ticket } });
+  await expect(fetch()).resolves.toEqual(fetched);
+  await expect(verifyPortableSqlitePackage(built.dir, { ...scope, strip: false })).rejects.toThrow(/范围或内容/);
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, portableV2: { ...manifest.portableV2, sha256: "0".repeat(64) } }));
+  await expect(fetch()).rejects.toThrow(/范围或内容/);
+  rmSync(manifestPath);
+  await expect(fetch()).rejects.toThrow(/范围或内容/);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  expect(() => overwriteLocal(local.home, built.dir)).toThrow(/不能覆盖整库/);
+  const preview = await buildSnapshot(remote, { ...selection, portableV2: true, dryRun: true }, root);
+  expect(() => mergeLibrary(local, preview.dir)).toThrow(/预览包不能写入/);
+  expect(one(local.db, "select id from sources where id=?", after.id)).toBeUndefined();
+  expect(() => mergeLibrary(local, preview.dir, { dryRun: true })).not.toThrow();
+  expect(one(local.db, "select id from sources where id=?", after.id)).toBeUndefined();
+  expect(() => mergeLibrary(local, built.dir)).not.toThrow();
+  expect(one(local.db, "select id from sources where id=?", after.id)).toEqual({ id: after.id });
+  await expect(buildSnapshot(remote, { parts: ["library"], portableV2: true }, root)).rejects.toThrow(/仅支持/);
+  exec(remote.db, PERSONAL_RULE_DRAFT_TRIAL_DDL);
+  expect(() => assertIncomingPortableDb(remote.home)).toThrow(/不可携带/);
+});
+
+it.each([true, false])("生产快照在未提交写入期间取已提交的一致 SQLite 视图：strip=%s", strip => {
+  const root = fixtureRoot(), remote = appAt(root, "commit-boundary");
+  const original = upsertSource(remote, { spaceId: "personal", uri: "note:consistent", kind: "note", title: "合成普通数据", text: ordinaryText });
+  exec(remote.db, PERSONAL_RULE_DRAFT_TRIAL_DDL); // Empty private schema is not portable either.
+  let exported!: string;
+  tx(remote.db, () => {
+    run(remote.db, "update sources set text=? where id=?", "尚未提交的合成内容", original.id);
+    exported = snapshotAt(root, remote.home, strip);
+  });
+  assertCleanFile(dbFile(exported));
+  expect(observed(dbFile(exported), db => one(db, "select text from sources where id=?", original.id)))
+    .toEqual({ text: ordinaryText });
+  expect(one(remote.db, "select text from sources where id=?", original.id)).toEqual({ text: "尚未提交的合成内容" });
 });
