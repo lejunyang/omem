@@ -45,7 +45,7 @@ import { registerRulePackRoutes } from "../../context/skills/http/rule-packs.ts"
 import { registerSecurityRoutes } from "../../kernel/agent/http/security.ts";
 import { registerEventRoutes } from "../../kernel/http/events.ts";
 import { registerSpaceRoutes } from "./spaces.ts";
-import { registerWorkspaceRoutes, registerBranchRoutes } from "../../loops/coding/http/repositories.ts";
+import { registerRepositoryHistory } from "../../loops/coding/http/repositories.ts";
 import { registerSourceAttentionRoutes } from "../../context/sources/http/attention.ts";
 import { registerDigestJobRoutes } from "../../context/memory/http/digest.ts";
 import { registerAgentLoadRoutes } from "../../kernel/agent/http/load.ts";
@@ -63,7 +63,7 @@ import { registerItemRoutes } from "./items.ts";
 import { registerRunRoutes } from "./runs.ts";
 import { registerIdeRoutes } from "./ide.ts";
 import { attachPeerStreams } from "../../kernel/peers/http/streams.ts";
-import { registerCodeRoutes } from "../../loops/coding/http/delegations.ts";
+import { registerDelegationHistory } from "../../loops/coding/http/delegations.ts";
 import { registerAskRoutes } from "./asks.ts";
 import { registerNotificationRoutes } from "../../kernel/asks/http/notifications.ts";
 import { registerArchiveRuleRoutes, registerArchiveRoutes } from "../../context/sources/http/archive.ts";
@@ -237,7 +237,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerSecurityRoutes(server, app);
   registerEventRoutes(server, app);
   registerSpaceRoutes(server, app);
-  registerWorkspaceRoutes(server, app);
+  registerRepositoryHistory(server, app);
   registerSourceAttentionRoutes(server, app);
   registerDigestJobRoutes(server, app);
   registerAgentLoadRoutes(server, app);
@@ -246,7 +246,6 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerSourceImportRoutes(server, app);
   registerStoredFileRoutes(server, app);
   registerSearchRoutes(server, app);
-  registerBranchRoutes(server, app);
   registerChatRoutes(server, app);
   registerAgentSpecRoutes(server, app);
   registerSkillTakeOverRoutes(server, app);
@@ -286,7 +285,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.addHook("onClose", async () => detachIdeWeb());
   server.addHook("onClose", async () => closeAcpServing());
 
-  registerCodeRoutes(server, app);
+  registerDelegationHistory(server, app);
   registerAskRoutes(server, app);
   registerNotificationRoutes(server, app);
   registerArchiveRuleRoutes(server, app);

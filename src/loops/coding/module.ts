@@ -1,4 +1,5 @@
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { codingRouteRules } from "./http/rules.ts";
 import { consumers } from "./consumers.ts";
 
 const roles = ["req-splitter", "business-analyst", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] as const;
@@ -29,4 +30,11 @@ export const codingModule: ModuleManifest = {
     "review-plan", "review-retry", "review-done", "review-escalation", "review-publish", "review-resolve",
   ],
   consumers,
+  routes: {
+    rules: codingRouteRules, legacy: Object.keys(codingRouteRules),
+    async register(server, app) {
+      (await import("./http/delegations.ts")).registerDelegationActions(server, app);
+      (await import("./http/repositories.ts")).registerRepositoryActions(server, app);
+    },
+  },
 };

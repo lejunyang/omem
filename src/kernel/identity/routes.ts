@@ -119,9 +119,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
 
   // spaces
   "GET /api/spaces/:id/lessons": "owner",
-  "POST /api/spaces/:id/lessons": "owner",
-  "PUT /api/spaces/:id/lessons/:lesson": "owner",
-  "DELETE /api/spaces/:id/lessons/:lesson": "owner",
+
   "GET /api/spaces": "self",
   "POST /api/spaces": g("spaces.create"),
   "GET /api/spaces/:id": s("space.read", "p.id"),
@@ -137,13 +135,9 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/spaces/:id/sync": cap("sources.edit", "p.id"),
   "GET /api/spaces/:id/citation-reach": s("space.read", "p.id"),
   "POST /api/spaces/:id/citation-reach/recheck": cap("sources.edit", "p.id"),
-  "GET /api/spaces/:id/workspaces": CODE,
-  "POST /api/spaces/:id/relink": CODE,
+
   "GET /api/spaces/:id/branches": s("space.read", "p.id"),
-  // Switching the branch the repository's own directory has checked out.
-  "PUT /api/spaces/:id/branches": CODE,
-  "POST /api/spaces/:id/branches/index": cap("sources.edit", "p.id"),
-  "DELETE /api/spaces/:id/branches/index": cap("sources.edit", "p.id"),
+
   // code indexes (sources/code-index-http.ts): baseline and followed branches; the notification checks its own hook token
   "GET /api/spaces/:id/code-index": s("space.read", "p.id"),
   "PUT /api/spaces/:id/code-index": s("space.manage", "p.id"),
@@ -191,7 +185,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/runs/:id": cap("runs.view", "run:p.id"),
   "GET /api/runs/:id/prompts/:seq": cap("runs.view", "run:p.id"),
   "GET /api/agent-work/:id/board": RUN,
-  "POST /api/runs/:id/share-review": RUN,
+
   "POST /api/runs/:id/cancel": cap("runs.operate", "run:p.id"),
   "POST /api/runs/:id/retry": cap("runs.operate", "run:p.id"),
   "POST /api/runs/:id/reply-outcome": "owner",
@@ -203,15 +197,10 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "GET /api/task-types": "self",
   "POST /api/task-types": "owner",
   "PUT /api/task-types/:id": "owner",
-  "GET /api/runs/:id/folders": CODE,
-  "GET /api/code-runs/at": CODE,
+
   "GET /api/code-works": cap("code.work.view", "list"),
   "GET /api/code-works/:id": cap("code.work.view", "run:p.id"),
-  "POST /api/delegate": CODE,
-  "POST /api/review-branch": CODE,
-  "GET /api/review-settings": cap("settings.assistant.view"),
-  "PUT /api/review-settings": cap("settings.assistant.edit"),
-  "GET /api/review-options": cap("settings.assistant.view"),
+
   "GET /api/ide/cli": CODE,
   "GET /api/ide/open": CODE,
   // Previews of a delegation's workspace (docs/v2/loops/coding/preview.md): the owner's commands and servers.
@@ -232,18 +221,20 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
 
   // Nothing to forward here: `omem peer open` answers this path itself on the owner's machine.
   "GET /api/local/forwards": "self",
-  ...Object.fromEntries(
-    [
-      "POST code-here", "GET review-sync", "POST review-sync/publish", "POST review-sync/resolve", "POST review-sync/refresh", "GET apply-targets", "POST apply", "GET branch", "POST branch", "POST sync", "GET git", "POST git", "POST move-to-target", "POST discard",
-      "GET tasks", "POST tasks", "POST review-again", "POST tasks/:seq", "POST revert", "POST work", "GET file-at", "GET task-diff", "GET reviews", "GET latest-state",
-      "PUT findings/:fid", "PUT findings/:fid/suggestion", "PUT findings/:fid/external", "POST rereview", "GET prior", "GET inherited-split", "PUT findings-fixed", "POST change-points", "GET same-branch", "POST fix", "POST notes",
-      "PUT round-review", "GET file", "GET file/raw", "GET blob", "GET ci", "POST ci",
-    ].map((r) => {
-      const [m, p] = r.split(" ");
-      const read = m === "GET" && (p === "tasks" || p === "ci" ? "code.work.view" : ["reviews", "task-diff"].includes(p) ? "code.review.view" : null);
-      return [`${m} /api/runs/:id/${p}`, read ? cap(read, "run:p.id") : CODE];
-    }),
-  ),
+  // 编码模块关闭也能查看旧交办、修改项和评审，沿用原有的成员能力与空间。
+  "GET /api/runs/:id/review-sync": CODE,
+  "GET /api/runs/:id/tasks": cap("code.work.view", "run:p.id"),
+  "GET /api/runs/:id/file-at": CODE,
+  "GET /api/runs/:id/task-diff": cap("code.review.view", "run:p.id"),
+  "GET /api/runs/:id/reviews": cap("code.review.view", "run:p.id"),
+  "GET /api/runs/:id/latest-state": CODE,
+  "GET /api/runs/:id/prior": CODE,
+  "GET /api/runs/:id/inherited-split": CODE,
+  "GET /api/runs/:id/same-branch": CODE,
+  "GET /api/runs/:id/file": CODE,
+  "GET /api/runs/:id/file/raw": CODE,
+  "GET /api/runs/:id/blob": CODE,
+  "GET /api/runs/:id/ci": cap("code.work.view", "run:p.id"),
 
   // the owner's own learning, and the start page that gathers everything
   "GET /api/home": "owner",

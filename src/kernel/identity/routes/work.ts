@@ -27,7 +27,6 @@ export const workRoutes: Record<string, RouteRule> = {
   "POST /api/items/:id/objects": cap("items.edit", "item:p.id"),
   "DELETE /api/items/:id/objects/:object": cap("items.edit", "item:p.id"),
   "POST /api/items/:id/objects/:object/actions/:action": cap("items.edit", "item:p.id"),
-  "POST /api/items/:id/split-requirements": cap("items.edit", "item:p.id"),
   "GET /api/requirements": cap("requirements.view", "q.space"),
   "GET /api/requirements/:id": cap("requirements.view", "req:p.id"),
   "POST /api/requirements": s("memory.write", "b.space"),

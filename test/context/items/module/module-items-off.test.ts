@@ -38,7 +38,7 @@ const HOUR = 3600_000, DAY = 24 * HOUR;
 const closed = { modules: { disabled: ["items"] } };
 const own = ["sync_assigned_item", "settle_items", "inspect_item_notification", "read_item_repair", "propose_item_update", "list_item_proposals", "resolve_item_proposal", "repair_item_association"];
 const shared = ["list_items", "read_item", "upsert_item"];
-const requirementTools = ["req_tree", "req_read", "save_requirements", "split_requirements"];
+const requirementTools = ["req_tree", "req_read", "save_requirements"];
 const moved = {
   "GET /api/item-sync": { g: "connector.use" },
   "PUT /api/item-sync": { g: "connector.use" },
@@ -64,11 +64,10 @@ const ownRequests = (id: string): Request[] => Object.keys(moved).map(key => {
   return { method, url: path.replace(":id", id).replace(":mid", "m1"), ...(method === "GET" ? {} : { payload: {} }) };
 });
 /**
- * Core routes that share the /api/items/:id/ prefix (flows, run progress, platform objects, parent, write-back,
- * splitting requirements): they answer the same with the module on or off. None of these requests writes.
+ * Routes independent of the items module that share the /api/items/:id/ prefix (run progress, platform objects, parent,
+ * write-back and coding’s split requirements): they answer the same with the module on or off. None of these requests writes.
  */
 const coreRequests = (id: string): Request[] => [
-  { method: "GET", url: `/api/items/${id}/flow` },
   { method: "GET", url: `/api/items/${id}/progress` },
   { method: "GET", url: `/api/items/${id}/objects` },
   { method: "PUT", url: `/api/items/${id}/parent`, payload: { parent: "i_missing" } },
@@ -126,6 +125,7 @@ it("全开：清单接管的工具、运行种类、定时、接口规则、消�
     const tools = toolList();
     for (const name of own) expect(tools.find(t => t.name === name)?.module, name).toBe("items");
     for (const name of [...shared, ...requirementTools]) expect(tools.find(t => t.name === name)?.module, name).toBeUndefined();
+    expect(tools.find(t => t.name === "split_requirements")?.module).toBe("coding");
     for (const kind of ["item-settle", "item-deadline-check"]) expect(__testHandlers.has(kind), kind).toBe(true);
     ensureDefaultSchedules(app);
     expect(defaultSchedule("item-digest")).toMatchObject({ kind: "item-digest", cron: "30 9 * * *", enabled: true });
@@ -149,11 +149,13 @@ it("全开：清单接管的工具、运行种类、定时、接口规则、消�
     expect((await http.inject("/api/item-sync")).statusCode).toBe(200);
     // Switched off with this server already up: its own registered routes close, the core's under its prefix stay.
     const core = await answers(http, coreRequests(item.id));
+    expect((await http.inject(`/api/items/${item.id}/flow`)).statusCode).toBe(200);
     syncModules(closed);
     for (const r of ownRequests(item.id)) {
       const res = await http.inject(r);
       expect([res.statusCode, res.json().error], `${r.method} ${r.url}`).toEqual([404, "模块已关闭"]);
     }
+    expect((await http.inject(`/api/items/${item.id}/flow`)).statusCode).toBe(404);
     expect(await answers(http, coreRequests(item.id))).toEqual(core);
   } finally { await http.close(); app.db.close(); }
 }, 90_000);
@@ -182,7 +184,7 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
   pull.mockClear();
   const onHttp = await serve(app);
   const coreOn = await answers(onHttp, coreRequests(stale.id)).finally(() => onHttp.close());
-  expect(coreOn.filter(a => a.request.startsWith("GET ")).map(a => a.status)).toEqual([200, 200, 200]);
+  expect(coreOn.filter(a => a.request.startsWith("GET ")).map(a => a.status)).toEqual([200, 200]);
   const before = snapshot(app);
   app.db.close();
 
@@ -195,11 +197,12 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
     ensureDefaultSchedules(app);
     expect(moduleEnabled("items")).toBe(false);
     expect(moduleSwitch().off).toContainEqual({ id: "items" });
-    // The A0 snapshot: the items module's kinds are off, flows go with them (requires items), requirements stay.
+    // flows now owns its context kind; the module switch records which dependency closed it.
+    expect(moduleSwitch().off).toContainEqual({ id: "flows", because: "items" });
     expect(contextState().off).toEqual([
       { id: "items", owner: "items", reason: "module" },
       { id: "lines", owner: "lines", reason: "module" },
-      { id: "flows", owner: "flows", reason: "requires items" },
+      { id: "flows", owner: "flows", reason: "module" },
     ]);
     expect(contextActive("requirements")).toBe(true);
     for (const id of ownConsumers) expect(contextState().stopped).toContainEqual({ id, owner: "items", reasons: ["module"] });
@@ -207,7 +210,7 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
     // Tools: its own are gone, the shared three and the requirement tools stay.
     const names = toolList().map(t => t.name);
     for (const name of own) expect(names, name).not.toContain(name);
-    for (const name of [...shared, ...requirementTools]) expect(names, name).toContain(name);
+    for (const name of [...shared, ...requirementTools, "split_requirements"]) expect(names, name).toContain(name);
     expect((await callTool(tool(app), "settle_items", { verdicts: [] })).isError).toBe(true);
     const progress = await callTool(tool(app), "upsert_item", { id: noted.id, note: "关着时记的进展" });
     expect(progress.isError, progress.text).toBe(false);

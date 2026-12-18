@@ -1,9 +1,10 @@
+import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
-import { defaultBaseRefAsync, fetchBranchAsync, git, gitAsync, gitBlobBatchAsync, repoRefsAsync, resolveRefAsync } from "../../../core/git.ts";
+import { defaultBaseRefAsync, fetchBranchAsync, listBranches, git, gitAsync, gitBlobBatchAsync, repoRefsAsync, resolveRefAsync } from "../../../core/git.ts";
 import { findSpace, getSpace, listSpaces, type Space } from "../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
 import { resolveCodeRefs } from "../../../context/sources/code/callgraph.ts";
@@ -254,6 +255,15 @@ export async function indexBranch(app: App, repoId: string, branch: string, opts
   // Merged into the base (its tip is where they meet): the copies' files are in the repository now.
   const n = await indexFiles(app, id, files, { branch, repo: repo.id, commit: tip.commit }, base === tip.commit ? repo.id : null);
   return { space: id, repo: repo.id, branch, baseRef, base, commit: tip.commit, files: n, deleted: deleted.length, refreshed: true };
+}
+
+/** 查已有分支不用开编码；显式刷新会联系远端并改本地引用。 */
+export async function readRepositoryBranches(root: string, fetch = false) {
+  if (fetch) {
+    if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭，不能刷新分支");
+    await fetchBranchAsync(root, "*");
+  }
+  return listBranches(root);
 }
 
 /** Branch indexes over a repository space (or all of them). */

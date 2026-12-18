@@ -1,8 +1,7 @@
 import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
-import { hostname } from "node:os";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { codeDiffView, codeFolders } from "../../loops/coding/code.ts";
+import { codeDiffView } from "../../loops/coding/code.ts";
 import { countRuns, getRun, listRuns, runAis, queueReason, runEvents, runUser, shownRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
@@ -14,7 +13,6 @@ import { interimMessages } from "../../loops/chat/live-progress.ts";
 import { canReadConversation, OWNER } from "../../core/users.ts";
 import { runWrites, visibleRunEvent, writeVisible } from "../../kernel/agent/run/run-writes.ts";
 import { itemsOfRun } from "../../context/items/work/materials.ts";
-import { bearerToken as bearer } from "../../kernel/identity/http.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
 export function registerRunRoutes(server: FastifyInstance, app: App) {
@@ -162,13 +160,6 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   server.get("/api/code/:id/improve", async (req) => {
     const { improvementOf } = await import("../../loops/improve/improve.ts");
     return improvementOf(app, (req.params as { id: string }).id);
-  });
-  // Folders to open in an editor; `local`: the page is on this machine (loopback, no token), so a
-  // local link works; otherwise the viewer reaches them over SSH (`host` keys their alias for it).
-  server.get("/api/runs/:id/folders", async (req) => {
-    const id = (req.params as { id: string }).id;
-    const local = !bearer(req) && /^(127\.|::1$|::ffff:127\.)/.test(req.ip ?? "");
-    return { local, host: hostname(), platform: process.platform, folders: codeFolders(app, id) };
   });
 }
 

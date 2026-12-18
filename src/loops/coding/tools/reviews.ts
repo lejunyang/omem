@@ -9,8 +9,8 @@ import { runUser, getRun } from "../../../kernel/agent/run/runs.ts";
 import { executionSchema, type Execution, validateExecution } from "../../../kernel/agent/execution.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
-import { fetchBranchAsync, listBranches, git, defaultBaseRef } from "../../../core/git.ts";
-import { branchIndexes } from "../branch/worktree-index.ts";
+import { git, defaultBaseRef } from "../../../core/git.ts";
+import { branchIndexes, readRepositoryBranches } from "../branch/worktree-index.ts";
 
 /** Git work before coding (src/loops/coding/branch/code-sync.ts). */
 const branchSyncFields = {
@@ -117,8 +117,7 @@ export function registerBranchHistoryTools() {
       const id = space(ctx, a.space);
       const root = findSpace(ctx.app, id)!.rootPath;
       if (!root) throw new HttpError(400, `空间 ${id} 没有关联 Git 仓库`);
-      if (a.fetch) await fetchBranchAsync(root, "*");
-      const list = listBranches(root).filter((b) => !a.query || b.name.toLowerCase().includes(a.query.toLowerCase())).slice(0, 60);
+      const list = (await readRepositoryBranches(root, a.fetch)).filter((b) => !a.query || b.name.toLowerCase().includes(a.query.toLowerCase())).slice(0, 60);
       const indexed = branchIndexes(ctx.app, id);
       return [
         `${id} 当前检出：${git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim()}；默认基线：${defaultBaseRef(root) ?? "（无）"}`,
