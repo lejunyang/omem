@@ -41,7 +41,7 @@ type MetricProviderBase = { id: string; label: string; querySchema: ZodType };
 /** Whole-window aggregates, one per dimension set. An actual zero has to be returned explicitly. */
 export type MetricWindowResult =
   | { status: "missing" | "partial"; revision: number }
-  | { status: "complete"; revision: number; coveredThrough: string; dataAt: string; samples: { value: number; dims?: Record<string, string> }[] };
+  | { status: "complete"; revision: number; coveredFrom: string; coveredThrough: string; dataAt: string; samples: { value: number; dims?: Record<string, string> }[] };
 export type MetricProvider = MetricProviderBase & {
   fixedWindow?: undefined;
   collect(ctx: CallContext, req: MetricRequest): Promise<{
@@ -53,7 +53,8 @@ export type WindowMetricProvider = MetricProviderBase & {
    * Opt-in read-only shadow collection. The host requests exactly one metric and one UTC [from,to)
    * window. Bump sourceVersion when query meaning/units or the calling identity of the source changes.
    * revision is monotonic per source/window; coverage and data timestamps come from the source, not Date.now().
-   * No destructive read, cursor consumption, or async export. Connection-backed requests use GET/HEAD.
+   * No destructive read, cursor consumption, or async export. This runs only as a trusted process provider:
+   * the connection adapter restricts GET/HEAD and redirects, not arbitrary execution inside trusted code.
    */
   fixedWindow: { readOnly: true; sourceVersion: string };
   collect(ctx: CallContext, req: MetricRequest): Promise<MetricWindowResult>;
