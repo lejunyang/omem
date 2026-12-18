@@ -286,22 +286,24 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   const handed = dueSweep.slice(0, gate.PATROL_BATCH - current.length);
   const deferred = new Set(handed.map(s => s.id));
   const fresh = [...handed.map(s => ({ ...s, since: s.since && s.since < page.since ? s.since : page.since })), ...current.filter(s => !deferred.has(s.id))];
+  const canFinish = () => stillAllowed() && gate.patrolReadable(app, userId, spaces, fresh, true).length === fresh.length;
   if (handed.length) ctx.event("status", { text: `这次连同之前预筛跳过的 ${handed.length} 份材料一起看${handed.length < dueSweep.length ? `（还有 ${dueSweep.length - handed.length} 份下次看）` : ""}` });
   if (!fresh.length) {
     ctx.signal.throwIfAborted();
-    gate.commitFresh(app, page);
+    gate.commitFresh(app, page, undefined, canFinish);
     return idle;
   }
   const sent = all<{ at: string; title: string }>(app.db, "select at, title from notifications where at > ? and user_id=? order by at", last, userId);
   const reactions = outcomeLine(outcomeStats(app, { sender: "heartbeat", userId }));
+  if (!canFinish()) return idle;
   if (!handed.length) {
     const extra: Record<string, string> = reactions ? { "本人对以往巡检提醒的反应": reactions } : {};
     const g = await gate.heartbeatGate(app, watching, fresh, sent, ctx.signal, extra, ctx.run.id);
     if (g.why) ctx.event("status", { text: g.why });
     ctx.signal.throwIfAborted();
-    if (!stillAllowed() || gate.patrolReadable(app, userId, spaces, fresh).length !== fresh.length) return idle;
+    if (!canFinish()) return idle;
     if (!g.look) {
-      const committed = gate.commitFresh(app, page, fresh);
+      const committed = gate.commitFresh(app, page, fresh, canFinish);
       if (committed === "committed") return { quiet: true, reminders: due.length, summary: g.why, gated: true };
       if (committed === "stale") return idle;
       ctx.event("status", { text: "补看队列已满，这一批直接看，不挤掉待补看的材料" });
@@ -315,7 +317,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   });
   // New chat lines, 整理's findings on them, and the chats and people the watched items involve (heartbeat-material.ts).
   const { patrolMaterial } = await import("../../../loops/supervise/heartbeat-material.ts");
-  if (!stillAllowed() || gate.patrolReadable(app, userId, spaces, fresh).length !== fresh.length) return idle;
+  if (!canFinish()) return idle;
   const patrol = patrolMaterial(app, fresh, page.since, watching.map((i) => i.id), { userId, scope: spaces });
   const toldTitles = new Set((await import("../../../loops/chat/owner-now.ts")).toldOwner(app, watching.map((i) => i.id)).map((t) => `${t.at} ${t.title}`));
   const others = sent.filter((n) => !toldTitles.has(`${n.at} ${n.title}`));
@@ -335,7 +337,8 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   ctx.signal.throwIfAborted();
   // A truncated or otherwise unfinished turn leaves the page eligible for retry.
   if (r.stopReason !== "end_turn") return { reminders: due.length, summary: "巡检没有完成，保留本批下轮再看" };
-  if (stillAllowed() && gate.commitFresh(app, page) === "committed" && handed.length) gate.swept(app, handed, ctx.run.id);
+  if (gate.commitFresh(app, page, undefined, canFinish) === "committed" && handed.length)
+    gate.swept(app, handed, ctx.run.id, canFinish);
   return { ...quietOf(ctx, r.text), reminders: due.length };
 }
 

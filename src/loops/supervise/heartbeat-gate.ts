@@ -21,7 +21,10 @@ import { ownerContextParts } from "../chat/owner-now.ts";
  * notice, it does not drop it. Without a decision model, with the gate off, with more new material
  * than the gate can be shown, or when the model fails, the agent runs as before.
  */
-export type Fresh = FreshSource;
+type Revision = { updated_at: string; hash: string };
+export type Fresh = FreshSource & { revision?: Revision };
+type SourceRow = FreshSource & Revision;
+const withRevision = ({ updated_at, hash, ...s }: SourceRow): Fresh => ({ ...s, revision: { updated_at, hash } });
 
 /** New sources the gate can be shown; past it nothing is skipped unseen. */
 const MAX_FRESH = 30;
@@ -39,16 +42,29 @@ const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select val
 type SourceCursor = { since: string; last?: { at: string; id: string }; until?: string };
 type Page = { sources: Fresh[]; since: string; prior: string; next: SourceCursor };
 
-export function patrolReadable(app: App, userId: string, spaces: string[], sources: Fresh[]): Fresh[] {
-  const allowed = new Set(spaces);
-  return sources.filter(s => allowed.has(s.space_id) && (s.kind !== "chat" || contextActive("chats")) &&
-    !closedClassOf("sources", s) &&
-    !!one(app.db, "select 1 from sources where id=? and space_id=? and kind=? and uri=? and deleted_at is null", s.id, s.space_id, s.kind, s.uri) &&
-    sourceVisible(app, userId, s.id) === true);
+function revisionOf(app: App, s: Fresh) {
+  return one<Revision>(app.db,
+    "select updated_at,hash from sources where id=? and space_id=? and kind=? and uri=? and deleted_at is null", s.id, s.space_id, s.kind, s.uri);
 }
 
-/** Read one bounded page of a frozen, half-open window. The legacy last-patrol time is used only
- * on first start; unlike that timestamp, this cursor says what actually reached its next stage. */
+const sameRevision = (a: Revision | undefined, b: Revision | undefined) =>
+  !!a && !!b && a.updated_at === b.updated_at && a.hash === b.hash;
+
+export function patrolReadable(app: App, userId: string, spaces: string[], sources: Fresh[], pinned = false): Fresh[] {
+  const allowed = new Set(spaces);
+  return sources.filter(s => {
+    if (!allowed.has(s.space_id) || (s.kind === "chat" && !contextActive("chats")) || closedClassOf("sources", s)) return false;
+    const current = revisionOf(app, s);
+    return !!current && (!pinned || sameRevision(current, s.revision)) && sourceVisible(app, userId, s.id) === true;
+  });
+}
+
+/**
+ * Read one bounded page in a frozen, half-open window. The legacy timestamp seeds just the first window.
+ * It pages the library's local publication time, not the event timestamp: normal upsertSource gives each
+ * new/revised material its local updated_at. A source written with an older updated_at behind the
+ * saved tuple (e.g. historical peer import, backdated SQL, or clock skew) is not covered by this cursor.
+ */
 export function freshPage(app: App, userId: string, since: string, at: string, limit: number): Page {
   // Pin the window before advancing the diagnostic timestamp or starting a fallible stage.
   // Use a conditional update so a second worker cannot reopen or overwrite a newer window.
@@ -70,8 +86,8 @@ export function freshPage(app: App, userId: string, since: string, at: string, l
   const { until, last } = cursor;
   // Leave the boundary millisecond to the next window, even across a restart. Never move back.
   if (until <= since) return { sources: [], since, prior, next: { since } };
-  const rows = all<Fresh & { updated_at: string }>(app.db,
-    `select id,space_id,uri,title,kind,updated_at from sources
+  const rows = all<SourceRow>(app.db,
+    `select id,space_id,uri,title,kind,updated_at,hash from sources
       where updated_at>=? and updated_at<? and (updated_at>? or (updated_at=? and id>?))
         and deleted_at is null and kind in ('chat','doc','note','web')
         and (?=1 or kind<>'chat')
@@ -81,16 +97,17 @@ export function freshPage(app: App, userId: string, since: string, at: string, l
   const sources = rows.slice(0, limit);
   const tail = sources.at(-1);
   const next = rows.length > limit && tail ? { since, until, last: { at: tail.updated_at, id: tail.id } } : { since: until };
-  return { sources, since, prior, next };
+  return { sources: sources.map(withRevision), since, prior, next };
 }
 
 /** Only a successful Agent turn or a durable deferral may move this page's checkpoint. */
-export function commitFresh(app: App, page: Page, skipped?: Fresh[]): "committed" | "stale" | "full" {
+export function commitFresh(app: App, page: Page, skipped?: Fresh[], allowed?: () => boolean): "committed" | "stale" | "full" {
   return tx(app.db, () => {
-    if (kv(app, SOURCE_CURSOR) !== page.prior) return "stale";
+    if (skipped) lockSkipped(app);
+    if (kv(app, SOURCE_CURSOR) !== page.prior || allowed?.() === false) return "stale";
     if (skipped && skippedWith(app, skipped).length > KEEP) return "full";
     if (!run(app.db, "update kv set value=? where key=? and value=?", JSON.stringify(page.next), SOURCE_CURSOR, page.prior).changes) return "stale";
-    if (skipped && !keepSkipped(app, skipped, page.since)) throw new Error("巡检补看队列已满");
+    if (skipped) keepSkippedLocked(app, skipped, page.since);
     return "committed";
   });
 }
@@ -103,8 +120,8 @@ const refIds = (refs: string[]) => refs.map((r) => r.replace(/^src:/, "").split(
 function liveSources(app: App, ids: string[], preview = false) {
   if (!ids.length) return [];
   const { userId } = hostAccount(app);
-  return all<Fresh & { snip: string }>(app.db,
-    `select id, space_id, uri, title, kind,
+  return all<SourceRow & { snip: string }>(app.db,
+    `select id, space_id, uri, title, kind, updated_at, hash,
        case when ?=0 then '' when kind='chat' then substr(text, -${SNIPPET}) else substr(text, 1, ${SNIPPET}) end snip
        from sources where deleted_at is null and id in (${ids.map(() => "?").join(",")})
          and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by updated_at desc`,
@@ -150,8 +167,21 @@ export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], 
   }
 }
 
+/** Serialize edits to both deferred KV values (SQLite writer transaction, PostgreSQL row lock). */
+function lockSkipped(app: App) {
+  setKv(app.db, SKIPPED, "[]", false);
+  run(app.db, "update kv set value=value where key=?", SKIPPED);
+}
+
 /** Remember what a "no" skipped, for the next sweep. */
 export function keepSkipped(app: App, fresh: Fresh[], since?: string): boolean {
+  return tx(app.db, () => {
+    lockSkipped(app);
+    return keepSkippedLocked(app, fresh, since);
+  });
+}
+
+function keepSkippedLocked(app: App, fresh: Fresh[], since?: string): boolean {
   const ids = skippedWith(app, fresh);
   // Never silently evict a deferred source. If full, read the current page now or retry it later.
   if (ids.length > KEEP) return false;
@@ -182,29 +212,44 @@ function skippedIds(app: App): string[] {
  * last sweep (or since the first skip). Empty when no sweep is due.
  */
 export function sweepDue(app: App): Fresh[] {
-  const ids = skippedIds(app);
-  if (!ids.length) return [];
-  const since = Date.parse(kv(app, SWEEP_AT) ?? "");
-  if (Number.isFinite(since) && Date.now() - since < app.config.heartbeat.sweepHours * 3600_000) return [];
-  const starts = skippedSince(app);
-  return liveSources(app, ids).map(({ snip: _snip, ...s }) => ({ ...s, ...(starts[s.id] ? { since: starts[s.id] } : {}) }));
+  const due = () => {
+    const at = Date.parse(kv(app, SWEEP_AT) ?? "");
+    return !Number.isFinite(at) || Date.now() - at >= app.config.heartbeat.sweepHours * 3600_000;
+  };
+  if (!skippedIds(app).length || !due()) return [];
+  return tx(app.db, () => {
+    lockSkipped(app);
+    if (!due()) return [];
+    const starts = skippedSince(app);
+    return liveSources(app, skippedIds(app)).map(({ snip: _snip, ...s }) => ({
+      ...withRevision(s), ...(starts[s.id] ? { since: starts[s.id] } : {}),
+    }));
+  });
 }
 
 /**
- * The agent looked at these skipped sources. Whatever of the list it was not handed (a tick takes
- * only so many) stays, and the sweep stays due: the next tick takes the rest. Sources deleted in
- * the meantime drop out. Only when nothing is left does the clock start again.
+ * Remove only the exact deferred version/window the Agent was offered. A later deferral or revision
+ * stays in the queue, as do materials not handed to this batch. Deleted sources need no sweep.
  */
-export function swept(app: App, handed: Fresh[], ref?: string) {
-  if (ref) recordDecisionSweep(app, handed.map((s) => s.id), ref);
-  const done = new Set(handed.map((s) => s.id));
-  const ids = skippedIds(app).filter((id) => !done.has(id));
-  const live = new Set(liveSources(app, ids).map(r => r.id));
-  const left = ids.filter((id) => live.has(id));
-  tx(app.db, () => {
+export function swept(app: App, handed: Fresh[], ref?: string, allowed?: () => boolean) {
+  const done = tx(app.db, () => {
+    lockSkipped(app);
+    if (allowed?.() === false) return [];
+    const { userId } = hostAccount(app);
+    const ids = skippedIds(app);
     const starts = skippedSince(app);
+    const live = new Map(liveSources(app, ids).map(r => [r.id, r]));
+    const done = new Set(handed.filter(s => {
+      const current = live.get(s.id);
+      return current && starts[s.id] === s.since && sameRevision(current, s.revision) &&
+        current.space_id === s.space_id && current.kind === s.kind && current.uri === s.uri &&
+        sourceVisible(app, userId, s.id) === true;
+    }).map(s => s.id));
+    const left = ids.filter(id => live.has(id) && !done.has(id));
     setKv(app.db, SKIPPED, JSON.stringify(left));
     setKv(app.db, SKIPPED_SINCE, JSON.stringify(Object.fromEntries(left.filter(id => starts[id]).map(id => [id, starts[id]]))));
     if (!left.length) setKv(app.db, SWEEP_AT, now());
+    return [...done];
   });
+  if (ref && done.length) recordDecisionSweep(app, done, ref);
 }
