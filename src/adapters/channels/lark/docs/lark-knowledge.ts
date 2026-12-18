@@ -7,6 +7,7 @@ import { HttpError, json, now, slugify } from "../../../../core/util.ts";
 import { runRole } from "../../../../kernel/agent/run/runner.ts";
 import { createRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { hostAccount, isHostJob, requireHostJob } from "../../../../kernel/identity/space-jobs.ts";
+import { consumerActive } from "../../../../kernel/modules/context-state.ts";
 import { runSpaceLimit } from "../../../../kernel/identity/run-subjects.ts";
 import { setNodeLevel } from "../../../../context/sources/intake/attention.ts";
 import { wikiNodesChanged } from "../../../../context/sources/catalog.ts";
@@ -207,6 +208,7 @@ function scoutCandidates(app: App, limit = SCOUT_BATCH) {
 
 /** Queue a kb-scout run for the next batch, unless one is waiting or running (other than `except`). */
 export function scheduleScout(app: App, except?: string): string | null {
+  if (!consumerActive("kb-scout")) return null;
   const account = hostAccount(app);
   const waiting = all<{ id: string }>(app.db, "select id from runs where kind = 'kb-scout' and status in ('queued','running') and id != ?", except ?? "");
   if (waiting.some(r => isHostJob(app, r, account) && runSpaceLimit(app, r.id) === null)) return null;
@@ -262,6 +264,7 @@ export function scoutAccount(app: App, runId: string) {
 
 /** The kb-scout run, declared by the lark module (module/data.ts). */
 export async function scoutRun(ctx: RunContext) {
+  if (!consumerActive("kb-scout")) return { quiet: true, summary: "飞书知识库筛选未启用" };
   const { userId, spaceId } = scoutAccount(ctx.app, ctx.run.id);
   const ids = (ctx.run.input.kbIds as string[] | undefined) ?? [];
   const kbs = ids.map((id) => getKb(ctx.app, id)).filter((k): k is KnowledgeBase => !!k && !k.goneAt && (k.status === "new" || k.status === "later"));

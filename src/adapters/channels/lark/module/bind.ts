@@ -7,12 +7,14 @@ import { hostAccount, requireHostJob } from "../../../../kernel/identity/space-j
 import { recordIncident } from "../../../../kernel/base/diagnostics/incidents.ts";
 import { createRun, type RunContext } from "../../../../kernel/agent/run/runs.ts";
 import { agent, quietOf } from "../../../../kernel/agent/jobs/role.ts";
+import { consumerActive } from "../../../../kernel/modules/context-state.ts";
 import { backupOnly } from "../../../../kernel/base/node-mode.ts";
 import { mark } from "../../../../kernel/base/diagnostics/loop-monitor.ts";
 import { bound, LARK_BOT_SETTLED } from "./bound.ts";
 
 /** The weekly screening of Feishu groups worth watching, by the direction the owner set. */
 export async function curateRun(ctx: RunContext) {
+  if (!consumerActive("curate")) return { quiet: true, summary: "飞书群筛选未启用" };
   const { userId, spaceId } = requireHostJob(ctx.app, ctx.run);
   const { direction } = ctx.run.input as { direction?: string };
   if (!direction?.trim()) return { quiet: true, summary: "还没有设置筛选方向" };
@@ -35,6 +37,7 @@ const failed = (app: App, what: string) => (e: Error) => {
 
 bound.schedules = {
   "lark-curate": (app, s) => {
+    if (!consumerActive("curate")) return;
     const { userId, spaceId } = hostAccount(app);
     return createRun(app, { kind: "curate", userId, spaceId, title: "筛选值得关注的飞书群", input: { direction: (s.config as { direction?: string }).direction } });
   },
