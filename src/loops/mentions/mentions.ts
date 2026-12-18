@@ -358,7 +358,7 @@ export async function runMention(ctx: RunContext) {
     return { summary: capNote(app, "triage", false) };
   }
   const tInput: TriageInput = { chatId: input.chatId, chatName: input.chatName, chatKind: input.chatKind, topicId: input.topicId, spaceId: ctx.run.spaceId ?? channel.spaceOf(app, input.chatId, open[0].id), messages: open };
-  const material = await triageMaterial(app, channel, tInput);
+  const material = await triageMaterial(app, channel, tInput, ctx.run.id);
   // Handed over by 整理 (handFound): nobody may have @-ed the owner; what it read the owner is wanted for is part of the case.
   if (input.found) material["整理读到的（这些消息没有点名本人时，是整理判断要本人做或定的事）"] = foundLine(app, input.found);
   const t = await triage(app, material, { needProgress: replyMode(app, channel, input.chatKind) === "auto", signal: ctx.signal, ref: ctx.run.id });

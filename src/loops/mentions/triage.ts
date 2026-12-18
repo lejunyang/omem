@@ -15,7 +15,8 @@ import { rulesNaming } from "../rules/store.ts";
 import { peopleChatsContext } from "../../context/sources/run-context.ts";
 import type { MentionChannel, MentionMessage } from "./channel.ts";
 import { habitLine } from "./reply-learn.ts";
-import { caseSite } from "../intake/injection.ts";
+import { runSpaceLimit } from "../../kernel/identity/run-subjects.ts";
+import { caseSite, globalCaseHistory } from "../intake/injection.ts";
 import { defaultContext } from "../intake/listen.ts";
 
 /**
@@ -119,9 +120,9 @@ export function handlerOptions(app: App): Record<string, string> {
 }
 
 /** Everything the triage reads, as named parts (a decision model takes them as state). */
-export async function triageMaterial(app: App, channel: MentionChannel, input: TriageInput): Promise<Record<string, string>> {
+export async function triageMaterial(app: App, channel: MentionChannel, input: TriageInput, runId?: string): Promise<Record<string, string>> {
   const userId = OWNER;
-  const spaces = accessibleSpaces(app, userId);
+  const spaces = runId ? runSpaceLimit(app, runId) : accessibleSpaces(app, userId);
   const where = input.chatKind === "p2p" ? `和 ${input.messages[0]?.sender ?? "对方"} 的私聊` : `群「${input.chatName}」${input.topicId ? "里的一个话题" : ""}`;
   const space = findSpace(app, input.spaceId);
   const related = relatedIds(app, input.spaceId).map((id) => findSpace(app, id)?.name ?? id);
@@ -147,10 +148,10 @@ export async function triageMaterial(app: App, channel: MentionChannel, input: T
   const known = peopleChatsContext(app, { chats: [input.chatId], people: unique.map((m) => ({ id: m.senderId, name: m.sender })) }, { userId: OWNER }, { heading: false, lines: false, maxChars: 1200, maxChats: 1 });
   // What the owner did with this person's and this chat's earlier messages (reply-learn.ts).
   const first = input.messages[input.messages.length - 1];
-  const habit = first ? habitLine(app, { askerId: first.senderId, askerName: first.sender, chatId: input.chatId, chatKind: input.chatKind }) : "";
+  const habit = first && globalCaseHistory(app, userId, spaces) ? habitLine(app, { askerId: first.senderId, askerName: first.sender, chatId: input.chatId, chatKind: input.chatKind }) : "";
   // The cases closest to these messages and the lessons of “someone looks for you” (channels/listen-cases.ts).
   // Not the owner's choices about items the assistant made (reply_samples source `item`, items/auto-cases.ts).
-  const site = caseSite(app, userId, input.spaceId, spaces);
+  const site = caseSite(app, userId, input.spaceId, spaces, runId);
   const cases = site.taskNear(first ? { askerId: first.senderId, askerName: first.sender, chatId: input.chatId, text } : null);
   const playbook = site.taskBook("triage", () => defaultContext(app));
   const sourceId = input.messages.find((m) => m.sourceId)?.sourceId;
