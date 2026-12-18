@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, setKv } from "../../../core/db.ts";
 import { git, gitAsync, repoRefsAsync, resolveRefAsync } from "../../../core/git.ts";
 import { remoteKey, remoteKeys } from "../../../kernel/base/repositories.ts";
 import { findSpace, listSpaces, spaceFamily, type Space } from "../../../core/spaces.ts";
@@ -243,11 +243,11 @@ export async function repoSyncTick(app: App) {
 
 /**
  * Libraries that had `repo-sync` off since before it was cheap (it never ran): turn it on once.
- * One whose owner turned it off after it ran stays off.
+ * One whose owner turned it off after it ran stays off, as does a schedule explicitly managed by
+ * a saved preset. Consume the old default in either case so it cannot reappear later.
  */
-export function adoptRepoSyncDefault(app: App) {
-  if (one(app.db, "select 1 from kv where key = 'repo_sync_default_on'")) return false;
-  run(app.db, "insert into kv(key,value) values('repo_sync_default_on', ?)", now());
+export function adoptRepoSyncDefault(app: App, keepExisting = false) {
+  if (!setKv(app.db, "repo_sync_default_on", now(), false) || keepExisting) return false;
   return run(app.db, "update schedules set enabled = 1 where id = 'repo-sync' and kind = 'repo-sync' and space_id is null and enabled = 0 and last_run_at is null").changes > 0;
 }
 
