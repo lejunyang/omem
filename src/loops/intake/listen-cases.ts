@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
+import { accessibleSpaces, personalSpaceId } from "../../core/users.ts";
 import { truncate } from "../../core/util.ts";
 import type { ListenContext } from "./listen.ts";
 
@@ -28,11 +29,20 @@ export function demoLessonsDir(c: Pick<ListenContext, "name" | "id"> & Partial<P
   return `${path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : path}/演示`;
 }
 
+type BookContext = Pick<ListenContext, "name" | "id" | "kind" | "spaceId" | "userId" | "playbookFile">;
+/** 和写入者使用同一空间。目录名不是身份；情境的教练把主经验写在本人的空间。 */
+export function playbookLocation(c: BookContext, demo = false) {
+  return (!demo && c.kind === "situation" ? null : c.spaceId) ?? personalSpaceId(c.userId);
+}
+function visibleIn(spaces: readonly string[] | null, space: string) { return spaces === null || spaces.includes(space); }
+
 /** The demonstrated lessons of a 关注 (newest first), as text; empty when there are none. */
-export function demoLessonsOf(app: App, c: Pick<ListenContext, "name" | "id"> & Partial<Pick<ListenContext, "kind" | "playbookFile">>, max = 3000) {
+export function demoLessonsOf(app: App, c: BookContext, max = 3000, readable = accessibleSpaces(app, c.userId)) {
+  const space = playbookLocation(c, true);
+  if (!visibleIn(readable, space)) return "";
   const prefix = `work/${demoLessonsDir(c)}/`;
   // A range on uri, not LIKE: a 关注's name may hold `_` or `%`.
-  const rows = all<{ title: string; text: string }>(app.db, "select title, text from sources where uri >= ? and uri < ? and kind = 'work' and deleted_at is null order by updated_at desc limit 10", prefix, `${prefix}￿`);
+  const rows = all<{ title: string; text: string }>(app.db, "select title, text from sources where space_id = ? and uri >= ? and uri < ? and kind = 'work' and deleted_at is null order by updated_at desc limit 10", space, prefix, `${prefix}￿`);
   return rows.length ? truncate(rows.map((r) => `### ${r.title}\n\n${r.text.trim()}`).join("\n\n"), max) : "";
 }
 
@@ -40,10 +50,12 @@ export function demoLessonsOf(app: App, c: Pick<ListenContext, "name" | "id"> & 
  * The lessons listen-coach wrote for a 关注 (its work file), as text, followed by what the owner
  * demonstrated (`demos: false` leaves those out); empty when there are none yet.
  */
-export function playbookOf(app: App, c: Pick<ListenContext, "name" | "id"> & Partial<Pick<ListenContext, "kind" | "playbookFile">>, max = 4000, opts: { demos?: boolean } = {}) {
-  const row = one<{ text: string }>(app.db, "select text from sources where uri = ? and deleted_at is null order by captured_at desc limit 1", `work/${playbookPath(c)}`);
+export function playbookOf(app: App, c: BookContext, max = 4000, opts: { demos?: boolean; readable?: string[] | null } = {}) {
+  const readable = opts.readable === undefined ? accessibleSpaces(app, c.userId) : opts.readable;
+  const space = playbookLocation(c);
+  const row = visibleIn(readable, space) && one<{ text: string }>(app.db, "select text from sources where space_id = ? and uri = ? and deleted_at is null order by captured_at desc limit 1", space, `work/${playbookPath(c)}`);
   const own = row ? row.text.trim() : "";
-  const shown = opts.demos === false ? "" : demoLessonsOf(app, c, Math.max(1000, Math.floor(max / 2)));
+  const shown = opts.demos === false ? "" : demoLessonsOf(app, c, Math.max(1000, Math.floor(max / 2)), readable);
   const text = [own, shown ? `## 本人演示过的做法\n\n${shown}` : ""].filter(Boolean).join("\n\n");
   return text ? truncate(text, max) : "";
 }
