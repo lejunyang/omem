@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import { testApp, testLarkConfig } from "../../helpers.ts";
 import { all, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
+import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
 import { setAuthFetchForTests } from "../../../src/kernel/identity/connections/providers.ts";
 import { storeConnection } from "../../../src/kernel/identity/vault.ts";
@@ -146,3 +146,15 @@ it("即使是同空间普通来源，也不覆盖某个 Wiki 读者的材料读�
   expect(can(app, reader, "sources.view", spaceId)).toBe(false);
   expect(dryRunWikiPublication(app, publisher, draft, review)).toEqual({ outcome: "blocked", reason: "source-access-not-confirmed" });
 });
+
+it.each(["per-reader-copy", "explicit-restriction-without-doc-id", "space-restriction-without-doc-id"] as const)(
+  "来源不能证实为普通材料时阻断：%s", (mode) => {
+    const { app, draft, reviewFor } = fixture();
+    const id = upsertSource(app, { spaceId, kind: "doc", uri: "fixture:" + mode, title: "合成资料", text: "SYNTHETIC_UNPROVEN_EVIDENCE",
+      meta: mode === "per-reader-copy" ? { perReader: true, capturedBy: publisher } : {} }).id;
+    if (mode === "explicit-restriction-without-doc-id") run(app.db, "update sources set visibility='lark-access' where id=?", id);
+    if (mode === "space-restriction-without-doc-id") updateSpace(app, spaceId, { settings: { larkAccess: true } });
+    const payload = { ...draft, body: `合成正文。[依据](src:${id})。` };
+    expect(dryRunWikiPublication(app, publisher, payload, reviewFor(id, payload))).toEqual({ outcome: "blocked", reason: "source-not-ordinary" });
+  },
+);

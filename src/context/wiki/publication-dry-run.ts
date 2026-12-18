@@ -6,6 +6,7 @@ import { spaceHome } from "../../kernel/identity/context-ownership.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { getSource } from "../sources/store.ts";
+import { perReaderCopy } from "../sources/shared/access.ts";
 import { checkSlug, extractCites } from "./pages/storage.ts";
 import { checkEvidence } from "./proposals/links.ts";
 
@@ -99,6 +100,10 @@ function decide(app: App, actorId: string, draft: WikiPublicationDraft, review: 
     catch (error) { if (error instanceof HttpError && error.status === 404) return blocked("source-version-changed"); throw error; }
     if (source.id !== pin.sourceId || source.deletedAt || source.hash !== pin.hash || source.updatedAt !== pin.updatedAt)
       return blocked("source-version-changed");
+    // The sharing gate also rejects expanded copies made under one reader. An explicit source
+    // restriction is not an ordinary grant even when a legacy row has lost its document id.
+    if (source.visibility !== "space" || perReaderCopy(source)
+      || (space.settings.larkAccess && source.kind === "doc" && !source.meta.documentId)) return blocked("source-not-ordinary");
     // Use the same conservative admissibility as promotion: per-reader Feishu grants (even for
     // everyone present now) are not evidence this is ordinary information for a team page.
     try { checkEvidence(app, draft.spaceId, [`src:${pin.sourceId}`]); }
