@@ -80,7 +80,7 @@ N10c（需求做成模块）：本人 12-18 定了需求留在核心，以核心
 - **测试要带够目录**：
   - 动飞书的，加 `test/kernel/channels`、`test/kernel/tools`、`test/kernel/config`。L1c 那次只跑了飞书目录，三条红到流水线上才发现。
   - 模块化的，加 `test/context/declarations/`、`test/kernel/extension-points.test.ts`、各 `module-*-off` 测试。
-  - 场景 B 端到端（`test/e2e/proposals-team.test.ts`）要先构建，本机有 chromium 才跑，约 80 秒。没有浏览器或没有构建产物时跳过并写“未执行”回执；流水线不装浏览器，在那里是跳过。
+  - 场景 B 端到端（`test/e2e/proposals-team.test.ts`）要先构建，本机有 chromium 才跑，约 80 秒。本机缺浏览器或构建时可跳过并写回执；独立 `team-browser` CI job 安装 Chromium、全新构建，缺前置即失败。严格模式隔离验证通过，远程 CI 待触发。
 - **写测试别依赖当天日期**：“今晚”这样的时刻在文件里只算一次。每次调用都重算的话，测试跨过 UTC 零点会出错（`492f51dc9`）。
 - **流水线偶发**：`test/kernel/peers/peer-sh.test.ts` 一条 20 秒超时；V8 自己崩（`Check failed: jit_page.has_value()`）。重跑就过，和改动无关。
 - **只在 Windows 本机红的**（流水线上过）：`redact-check` 2、`item-takeover` 3、`command-trouble` 4、`command-learning` 1、`credential-report` 1、`listen-ai-class` 1、`lark-send-file-path` 3、`lark-wiki` 1、`vectors` 2、`module-memory-off` 1、`restart-kill` 2、`own-run` 1、`mount-plan-golden` 7、`sandbox-conformance` 2，以及 `acp-permission`、`choose-ai`、`spawner*`、`code-round-sync`。拿不准就撤掉改动对照跑一次。
@@ -92,7 +92,7 @@ N10c（需求做成模块）：本人 12-18 定了需求留在核心，以核心
 - `src/kernel/channels/citation-readers.ts` 旁边的 `citationPositions.fetch` 扩展点现在没人用，之后删掉或改定义（用它会新开 lark-cli 上下文，丢掉成员同意的检查）。
 - 设置页的搜索索引里没有 `members.librarySpace`（全库空间）。
 - `test/kernel/modules/context-module-integration.test.ts` 里定时器有先后竞争，偶尔会慢；没修。
-- 场景 B 端到端遇到旧的构建会照旧跑旧代码，没有检查构建是不是最新的。
+- 场景 B 的 CI job 强制构建本次检出，不复用旧产物。本机单独执行前也要重新构建，否则测试仍可能指向旧产物。
 - 通知链接仍指 `#/ui/<askId>`，由网页桥接到统一详情（P4 当时有意没改）。
 
 ## 5. 要本人做或定的
