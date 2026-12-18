@@ -134,6 +134,10 @@ export function sqliteFilePath(db: Db): string | null {
   const path = sqliteFiles.get(db);
   return path && path !== ":memory:" ? path : null;
 }
+/** Backing main file reported by a live SQLite handle, including files opened without App migrations. */
+export function sqliteMainFilePath(db: Db): string | null {
+  return dbBackend(db) === "sqlite" && db.isOpen ? db.location("main") : null;
+}
 /** Size of the `-wal` file beside the database (0 when there is none). */
 export function walFileBytes(path: string): number {
   try { return statSync(`${path}-wal`).size; } catch { return 0; }
