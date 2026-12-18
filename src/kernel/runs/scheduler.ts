@@ -7,6 +7,7 @@ import { all, one, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
 import { mark } from "../base/diagnostics/loop-monitor.ts";
 import { withTrigger } from "./run-trigger.ts";
+import { presetScheduleCatchUpFloors } from "./preset-schedules.ts";
 import { scheduleHeld } from "../base/node-mode.ts";
 
 export type Schedule = { id: string; kind: string; cron: string; spaceId: string | null; config: Record<string, unknown>; enabled: boolean; lastRunAt: string | null };
@@ -185,10 +186,12 @@ const CATCH_UP_SKIP_NEXT_MS = 3600_000;
  * Schedules whose last scheduled time passed without a firing (last_run_at older than it): run each
  * once now and say so in the log. Tasks that run again within the hour wait for that; a schedule
  * that never ran is left alone (a new library or a newly enabled task starts at its next time), so
- * is one missed longer ago than CATCH_UP_WITHIN_MS.
+ * is one missed longer ago than CATCH_UP_WITHIN_MS. Presets that re-enable an existing task also
+ * leave its last run untouched and exclude times before the new activation.
  */
 export function catchUpSchedules(app: App, at = new Date()): string[] {
   const fired: string[] = [];
+  const presetFloors = presetScheduleCatchUpFloors(app.db);
   for (const s of listSchedules(app)) {
     if (!s.enabled || !s.lastRunAt || scheduleHeld(app, s.kind)) continue;
     const runner = runners.get(s.kind);
@@ -204,7 +207,7 @@ export function catchUpSchedules(app: App, at = new Date()): string[] {
     // Frequent tasks (every few minutes) just wait for their next time.
     if (!due || (next && next.getTime() - at.getTime() < CATCH_UP_SKIP_NEXT_MS)) continue;
     const late = at.getTime() - due.getTime();
-    if (late < CATCH_UP_AFTER_MS || late > CATCH_UP_WITHIN_MS || Date.parse(s.lastRunAt) >= due.getTime() || due.getTime() < zoneChangedAt) continue;
+    if (late < CATCH_UP_AFTER_MS || late > CATCH_UP_WITHIN_MS || Date.parse(s.lastRunAt) >= due.getTime() || due.getTime() < Math.max(zoneChangedAt, presetFloors[s.id] ?? 0)) continue;
     console.warn(`[omem] 定时任务 ${s.id} 错过了 ${due.toISOString()} 的时间点（上次 ${s.lastRunAt}），现在补跑`);
     fire(app, s, runner);
     fired.push(s.id);
