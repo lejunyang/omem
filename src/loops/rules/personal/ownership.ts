@@ -18,7 +18,7 @@ export function storedRuleOwnership(row: unknown): RuleOwnership {
 }
 
 /** Supplied by an authenticated host after the capability check, never decoded from rule input.
- * No route, capability grant, migration, store or runtime consumes this contract yet. */
+ * No route, capability grant, migration or production runtime consumes this contract yet. */
 export type TrustedPersonalRuleActor = Readonly<{ userId: string; manageOwnRules: "allowed" | "denied" | "unknown" }>;
 
 type ExistingOperation = "read" | "update" | "delete";
