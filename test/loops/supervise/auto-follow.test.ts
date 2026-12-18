@@ -7,6 +7,7 @@ import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { settingsPatch } from "../../../src/kernel/identity/settings-sections.ts";
 import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
+import { createUser, linkIdentity } from "../../../src/core/users.ts";
 import { conversationMessages, createThread, updateThread } from "../../../src/kernel/agent/session/threads.ts";
 import { setupLarkBot } from "../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
@@ -164,7 +165,7 @@ it("合成群不能证明当前成员时不发，也不会在后来重新入群�
   } finally { resetBot(); }
 });
 
-it.each(["话题变更", "任务已退出", "群绑定变更"] as const)("等待群成员核验时%s，原通知不外发", async reason => {
+it.each(["话题变更", "任务已退出", "群绑定变更", "飞书帐号被绑定到另一人"] as const)("等待群成员核验时%s，原通知不外发", async reason => {
   const { app, source } = setup();
   const thread = noticeTarget(app, source.spaceId, { group: true, lastTopicId: "omt_one", lastMessageId: "om_one" });
   const post = vi.fn(async () => ({ data: { message_id: "om_card" } }));
@@ -177,7 +178,10 @@ it.each(["话题变更", "任务已退出", "群绑定变更"] as const)("等待
     await vi.waitFor(() => expect(members).toHaveBeenCalledTimes(1));
     if (reason === "话题变更") updateThread(app, thread.id, { settings: { ...thread.settings, lastTopicId: "omt_two", lastMessageId: "om_two" } });
     else if (reason === "群绑定变更") testLarkConfig(app).appId = "cli_changed";
-    else await changeLongTask(app, task.id, { action: "detach" });
+    else if (reason === "飞书帐号被绑定到另一人") {
+      const other = createUser(app, { name: "合成管理员", id: "fixture-admin", role: "admin" });
+      linkIdentity(app, other.id, "lark", "ou_owner", { appId: "cli_fixture", verified: true });
+    } else await changeLongTask(app, task.id, { action: "detach" });
     release({ data: { items: [{ member_id: "ou_owner" }], has_more: false } });
     await vi.waitFor(() => expect(conversationMessages(app, thread.id)[0].meta).toMatchObject({ recoverSuppressed: "destination-not-authorized" }));
     expect(post).not.toHaveBeenCalled();
