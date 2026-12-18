@@ -14,12 +14,10 @@ import { roleNames, type RoleName } from "../../core/config.ts";
 import { findAgentSpec, readSkill, skillUsable } from "../../kernel/agent/prompt/specs.ts";
 import { getItem, isClosed } from "../../context/items/store.ts";
 import { hasRunner, runnerApproved, flowAppliesTo, readFlow, saveFlow } from "./definitions.ts";
-import { pollObjects } from "./plugins/objects.ts";
 import { stageOfRun } from "./objects.ts";
 import { attachLedgers, ledgerOf, requireLedger, stageDriver } from "./ports/ledger-ports.ts";
-import { checkGitSignals } from "./signals.ts";
 import { resetGateStreak, revokeGate } from "./gates.ts";
-import { initFollow, followContexts } from "./follow/index.ts";
+import { initFollow } from "./follow/index.ts";
 import { checkPeopleForItem, displayName } from "./people.ts";
 import { atomic, changeStage, held, getStage, itemFlow, itemStages, ownerWait, type FlowActor } from "./store.ts";
 import { inlineDefinition, inlineId, type InlineStart } from "./inline.ts";
@@ -36,7 +34,7 @@ import { question, blockerCard } from "./engine/questions.ts";
 import { localStage, type StageItem, batchTask, prepareStage } from "./engine/execution.ts";
 import { roundNow, advance, advanceNow, reportStage, RECONCILED_DONE, loadItemListeners } from "./engine/advance.ts";
 import { flowView } from "./engine/view.ts";
-import { contextActive, consumerActive } from "../../kernel/modules/context-state.ts";
+import { contextActive } from "../../kernel/modules/context-state.ts";
 import { requireContextOpen } from "../../kernel/modules/context-classes.ts";
 
 export { flowOperation } from "./engine/state.ts";
@@ -197,14 +195,8 @@ registerAskHandler("flow-save", async (app, ask, ctx) => {
 });
 
 export async function flowReminders(app: App, at = new Date()) {
-  if (!contextActive("flows")) {
-    if (consumerActive("item-follow")) await followContexts(app, at);
-    return;
-  }
+  if (!contextActive("flows")) return;
   attachFlows(app);
-  await checkGitSignals(app);
-  await pollObjects(app, at);
-  await followContexts(app, at);
   for (const { item_id: id } of all<{ item_id: string }>(app.db, "select item_id from item_flows where ended_at is null")) await serial(app, id, async () => {
     // Recover terminal runs missed during downtime, then remind only the still-waiting stages.
     await advanceNow(app, id, "例行检查", at);
