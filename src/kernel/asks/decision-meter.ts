@@ -7,7 +7,7 @@ import { answeringNow, someoneWaits } from "../agent/run/runs.ts";
 import { activeRunId } from "../runs/active-run.ts";
 import { firedBySchedule } from "../runs/run-trigger.ts";
 import { DECISION_SCENES, type DecisionScene } from "./decision-scenes.ts";
-import { recordDecisionSend, updateDecisionSend } from "../base/diagnostics/decision-send-store.ts";
+import { enqueueDecisionSample } from "../base/diagnostics/decision-send-queue.ts";
 import type { SentDecisionRequest } from "./decision-transport.ts";
 
 type Provider = Config["ai"]["providers"][number]["kind"];
@@ -37,7 +37,7 @@ export type DecisionWire = SentDecisionRequest & {
 };
 export type DecisionCandidate = { sent(retry: number, signal: AbortSignal): DecisionWire | undefined; rejected(kind: "invalid-reply" | "refused"): void };
 
-/** One ledger row per observed physical POST, inserted when its body is sent, then updated in place.
+/** One sample per physical POST, queued when its body is sent, then updated in place.
  * No payload/headers/URLs/model aliases/provider IDs/error text enter this ledger, even on failure. */
 export function decisionMeter(app: App, questions: number, context?: DecisionMeterContext, probe = false) {
   const call = newId("ds");
@@ -55,9 +55,9 @@ export function decisionMeter(app: App, questions: number, context?: DecisionMet
         const row: Frame = { call, provider, candidate, retry, ordinal: ++ordinal, questions, scenes, ...owner, outcome: "sent" };
         const start = performance.now();
         const key = `${call}:${row.ordinal}`;
-        const id = recordDecisionSend(app.db, key, JSON.stringify(row));
-        if (id === undefined) return;
-        const store = () => updateDecisionSend(app.db, id, key, JSON.stringify(row));
+        const at = Date.now();
+        if (!enqueueDecisionSample(app, { key, at, detail: JSON.stringify(row), insert: true })) return;
+        const store = () => enqueueDecisionSample(app, { key, at, detail: JSON.stringify(row), insert: false });
         const duration = () => Math.max(0, Math.round(performance.now() - start));
         const wire: DecisionWire = {
           headers(status) {

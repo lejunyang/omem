@@ -156,6 +156,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.addHook("onClose", async () => {
     stopNetworkPolicies(app);
     closeReadProcess(app);
+    await (await import("../../kernel/base/diagnostics/decision-send-queue.ts")).stopDecisionSendQueue(app);
     stopSpawner();
     const { releaseBackgroundSessions } = await import("../../kernel/agent/session/background-sessions.ts");
     await releaseBackgroundSessions(app);
