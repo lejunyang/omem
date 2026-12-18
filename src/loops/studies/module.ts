@@ -16,6 +16,7 @@ declare module "../../kernel/agent/run/run-kinds.ts" {
 
 export const studiesModule: ModuleManifest = {
   id: "studies",
+  requires: ["flows", "coding"],
   label: "研究",
   description: "按方向逐个试验、归并发现、交给改的研究流程，和另一台设备派来的试验",
   adopts: { runKinds: ["peer-trial"] },

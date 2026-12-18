@@ -13,6 +13,7 @@ import { tools } from "./module/tools.ts";
 
 export const uidesignModule: ModuleManifest = {
   id: "uidesign",
+  requires: ["coding"],
   consumers,
   label: "界面设计",
   description: "设计规范、简报、原型、走查和 Figma 画布",
