@@ -79,6 +79,7 @@ const coreConfigSchema = z.object({
   ide: systemFields.ide,
   preview: systemFields.preview,
   modules: systemFields.modules,
+  context: systemFields.context,
   node: systemFields.node,
   backups: systemFields.backups,
   wiki: knowledgeFields.wiki,

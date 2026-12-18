@@ -6,7 +6,7 @@ import { HttpError, json, newId, now, truncate, zonedParts } from "../../../core
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { createAsk, cancelAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { createRun, getRun, runUser, setRunOutput } from "../../../kernel/agent/run/runs.ts";
-import { moduleEnabled } from "../../../kernel/modules/switch.ts";
+import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { CODE_STARTERS } from "../../../agents/tool-help.ts";
 import type { RefTarget } from "../changes/changes.ts";
 import { validateItemRefs } from "./evidence.ts";
@@ -211,7 +211,7 @@ export const NEXT_CHOICES = CHOICES;
  * while the lines module is off (src/context/items/lines/module.ts).
  */
 export function lineNextDue(app: App, at = new Date(), userId: string) {
-  if (!moduleEnabled("lines")) return null;
+  if (!contextActive("lines")) return null;
   const local = zonedParts(at, app.config.timezone);
   if (local.hour * 60 + local.minute < cardMinute(app) || kv(app, CARD_DAY) === local.date) return null;
   setKv(app, CARD_DAY, local.date);
@@ -485,7 +485,7 @@ export async function createLine(app: App, p: { name: string; goal?: string; ite
  * while the lines module is off).
  */
 export async function decideProposal(app: App, p: Proposal, picked: string, lines: { id: string; label: string }[], userId: string) {
-  if (!moduleEnabled("lines")) return "";
+  if (!contextActive("lines")) return "";
   if (picked === "建") {
     if (openLines(app, userId).some((l) => norm(l.title) === norm(p.name))) return "";
     await createLine(app, p, userId, "user");

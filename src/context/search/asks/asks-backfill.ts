@@ -4,7 +4,7 @@ import { HttpError, json, now, zonedParts, zoneMidnight } from "../../../core/ut
 import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { requireSpaceJob, spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { createRun, isStopping, registerHandler, ResumeRunAt, type RunContext } from "../../../kernel/agent/run/runs.ts";
-import { moduleEnabled } from "../../../kernel/modules/switch.ts";
+import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { z } from "zod";
 
 export const asksBackfillConfig = z.object({ batchesPerDay: z.number().int().min(1).max(50).default(5) });
@@ -32,7 +32,7 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
     select 'mem:'||m.id, m.space_id, m.subject, m.updated_at,
       (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day')),
       (select count(*) from memory_recalls where memory_id=m.id and purpose='answer' and at >= date('now','-30 day') and used=1)
-    from memories m where m.asks='[]' and m.status='active' and m.kind in ('fact','experience')
+    from memories m where ?=1 and m.asks='[]' and m.status='active' and m.kind in ('fact','experience')
       and (m.valid_to is null or m.valid_to > ?) and (m.valid_from is null or m.valid_from <= ?)
   ) select c.* from candidates c join spaces s on s.id=c.spaceId
     join users u on u.id=s.owner_id and u.status='active' and u.disabled_at is null
@@ -42,7 +42,8 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
       and coalesce(json_extract(k.value,'$.attempts'),0)<2
       and not exists (select 1 from runs r where r.id=json_extract(k.value,'$.runId') and r.status in ('queued','running'))
     order by (case when c.target like 'page:%' then c.opened=0 else c.cited=0 end) desc, c.updatedAt desc, c.target limit 20`,
-  moduleEnabled("wiki") ? 1 : 0, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
+  // Pages and memories only while their kind is on (kernel/modules/context-state.ts: the wiki module off takes pages with it).
+  contextActive("pages") ? 1 : 0, contextActive("memory") ? 1 : 0, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
   return !spaceId && candidates.length ? askCandidates(app, candidates[0].spaceId, exclude) : candidates;
 }
 
@@ -88,7 +89,7 @@ export async function backfillAsks(ctx: RunContext) {
   const { userId, spaceId } = requireSpaceJob(ctx.app, ctx.run);
   const queuedTargets = ctx.run.input.targets as string[];
   // A batch queued before restart may still contain pages.
-  const targets = moduleEnabled("wiki") ? queuedTargets : queuedTargets.filter(target => !target.startsWith("page:"));
+  const targets = queuedTargets.filter(target => contextActive(target.startsWith("page:") ? "pages" : "memory"));
   if (!targets.length) return { quiet: true, written: 0, attempted: 0 };
   for (const target of targets) {
     const page = target.startsWith("page:");

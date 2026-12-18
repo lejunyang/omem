@@ -3,6 +3,7 @@ import { one } from "../../core/db.ts";
 import { foldChildContexts, syncRootContext } from "../../loops/intake/listen-items.ts";
 import { sharedLine } from "./members/people.ts";
 import { joinLine } from "./members/shared-lines.ts";
+import { closedClassRules, requireOpenClass } from "../../kernel/modules/context-classes.ts";
 import { getItem } from "./store.ts";
 import { rootOf, writeParent } from "./tree.ts";
 
@@ -16,6 +17,11 @@ import { rootOf, writeParent } from "./tree.ts";
  * only noted on the line as theirs too (then it stays where it is, and is returned so).
  */
 export function setParent(app: App, id: string, parent: string | null, actor: "agent" | "user" = "user", runId?: string) {
+  // A line's tree is the lines kind's (src/context/items/classes.ts): while it is off nothing is hung under one, and no line is moved.
+  if (closedClassRules("items").length) for (const [itemId, what] of [[id, "移动工作线"], [parent, "把事项挂到工作线下"]] as const) {
+    const row = itemId ? one<{ kind: string }>(app.db, "select kind from items where id = ?", itemId) : undefined;
+    if (row) requireOpenClass("items", row, what);
+  }
   const line = parent ? sharedLine(app, parent) : null;
   if (line) {
     const item = getItem(app, id);

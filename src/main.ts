@@ -14,6 +14,7 @@ import { backupOnly } from "./kernel/base/node-mode.ts";
 import { useProcessZone } from "./core/util.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
 import { moduleEnabled } from "./kernel/modules/switch.ts";
+import { consumerActive, contextActive } from "./kernel/modules/context-state.ts";
 import { embedPending, embedPendingMemories, embedPendingAsks } from "./context/search/vectors/embeddings.ts";
 import { readProcess } from "./context/search/read-process.ts";
 import { startMemoryWatch } from "./kernel/base/diagnostics/memory-watch.ts";
@@ -37,7 +38,7 @@ registerScheduleKind("digest", (app) => import("./context/memory/digest.ts").the
 // Stays in the core while the items module is off: its item part returns nothing then (src/context/items/module.ts),
 // the coding part goes on. The item digest and the sync of external items are that module's schedules.
 registerScheduleKind("item-sweep", (app) => {
-  void sweepItems(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); });
+  if (consumerActive("items.sweep")) void sweepItems(app).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); });
   // Coding work the owner finished outside its page (pushed by hand, or carried on by a newer delegation).
   void import("./loops/coding/branch/code-branch.ts").then((m) => m.settleCodeWorks(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); });
 });
@@ -46,11 +47,11 @@ registerScheduleKind("profile-review", (app) => {
   // Proposals nobody answered for 14 days expire; a notice goes out two days before.
   void import("./loops/improve/proposals/expiry.ts").then((m) => m.expireProposals(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); });
   // People's own skills worth offering to the team (agents/skill-promote.ts): told once each.
-  void import("./context/skills/skill-promote.ts").then((m) => m.promoteTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 个人技能的晋升提示失败：${(e as Error).message}`); });
+  if (consumerActive("skills.promote")) void import("./context/skills/skill-promote.ts").then((m) => m.promoteTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 个人技能的晋升提示失败：${(e as Error).message}`); });
   return reviews;
 });
 // The nightly second reading of reply outcomes (agents/outcome-review.ts).
-registerScheduleKind("outcome-review", (app) => void import("./loops/improve/outcome-review.ts").then((m) => m.scheduleOutcomeReview(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`); }));
+registerScheduleKind("outcome-review", (app) => consumerActive("outcome-review") && void import("./loops/improve/outcome-review.ts").then((m) => m.scheduleOutcomeReview(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`); }));
 registerScheduleKind("rule", (app, s) => import("./loops/rules/engine.ts").then((m) => m.fireScheduledRule(app, String((s.config as { ruleId?: string }).ruleId))));
 registerScheduleKind("activity", (app) => {
   import("./context/sources/activity.ts").then((m) => m.recordCodeActivity(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 记录代码活动失败：", e.message); });
@@ -95,9 +96,11 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   // Built-in roles copied only to attach a skill follow the source again (builtin-roles.ts).
   const { simplifyRoleCopies } = await import("./kernel/agent/prompt/builtin-roles.ts");
   for (const n of simplifyRoleCopies(app)) console.log(`[omem] 内置角色 ${n} 只多挂了技能或工具：改成叠加设置，以后跟着源码更新`);
-  for (const s of listSpaces(app)) syncWiki(app, s.id);
+  // What starts here goes by the snapshot opening the data directory settled (kernel/modules/context-state.ts: the
+  // modules and `context.disabled`): a closed kind's index, seeding and one-time upkeep wait for the start after it is on again.
+  if (contextActive("pages")) for (const s of listSpaces(app)) syncWiki(app, s.id);
   // Once: the old template's “还没查清” sections leave the pages for their open questions (wiki/migrate.ts).
-  (await import("./context/wiki/migrate.ts")).queueMigration(app);
+  if (consumerActive("wiki-migrate")) (await import("./context/wiki/migrate.ts")).queueMigration(app);
   // Forms that put a space's Wiki questions to the owner are no longer sent: the ones still open are closed, their
   // questions stay on their pages (wiki/questions.ts). With a Feishu bot this waits until it is up, so the cards
   // already in the chat turn into closed records saying why.
@@ -114,27 +117,30 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   {
     // repo-sync on for libraries that never ran it; overlays left from before they expired go now.
     const ci = await import("./context/sources/code/code-index.ts");
-    if (ci.adoptRepoSyncDefault(app)) console.log("[omem] 打开了每小时同步代码仓库（之前关着、从没运行过）");
+    if (consumerActive("sources.repo-sync") && ci.adoptRepoSyncDefault(app)) console.log("[omem] 打开了每小时同步代码仓库（之前关着、从没运行过）");
     void ci.expireOverlays(app).then((r) => r.dropped.length && console.log(`[omem] 清理了 ${r.dropped.length} 个过期的分支或交办索引`)).catch((e) => console.warn(`[omem] 清理分支索引失败：${(e as Error).message}`));
   }
   const { seedBuiltinSkills } = await import("./kernel/agent/prompt/specs.ts");
   const { packageRoot } = await import("./setup.ts");
-  seedBuiltinSkills(app, packageRoot());
-  (await import("./context/skills/rule-packs.ts")).seedBundledTaskRules(app, packageRoot());
-  const { seedBuiltinFlows } = await import("./loops/flows/definitions.ts");
-  seedBuiltinFlows(app, packageRoot());
-  const { attachFlows } = await import("./loops/flows/engine.ts");
-  attachFlows(app);
+  if (contextActive("skills")) {
+    seedBuiltinSkills(app, packageRoot());
+    (await import("./context/skills/rule-packs.ts")).seedBundledTaskRules(app, packageRoot());
+  }
+  // Flows need items (src/loops/flows/context/declarations.ts): with items off they are off, and nothing listens for them.
+  if (contextActive("flows")) (await import("./loops/flows/definitions.ts")).seedBuiltinFlows(app, packageRoot());
+  if (consumerActive("flows.engine")) (await import("./loops/flows/engine.ts")).attachFlows(app);
   // Groups watched the old way become 「关注」(channels/listen.ts).
   const moved = (await import("./loops/intake/listen.ts")).migrateWatches(app);
   if (moved) console.log(`[omem] 把 ${moved} 个盯群换成了关注`);
   // Items whose flow runs get their matter's 关注 (channels/listen-items.ts).
-  const listenItems = await import("./loops/intake/listen-items.ts");
-  const made = listenItems.migrateItemContexts(app);
-  if (made) console.log(`[omem] 给 ${made} 件在走流程的事项建了关注`);
-  // A work item's own 关注 from before it hung under a line goes into the line's (idempotent).
-  const folded = listenItems.foldChildContexts(app);
-  if (folded) console.log(`[omem] 把 ${folded} 个工作项的关注并进了上层`);
+  if (consumerActive("intake.items")) {
+    const listenItems = await import("./loops/intake/listen-items.ts");
+    const made = listenItems.migrateItemContexts(app);
+    if (made) console.log(`[omem] 给 ${made} 件在走流程的事项建了关注`);
+    // A work item's own 关注 from before it hung under a line goes into the line's (idempotent).
+    const folded = listenItems.foldChildContexts(app);
+    if (folded) console.log(`[omem] 把 ${folded} 个工作项的关注并进了上层`);
+  }
   // The routine switch a member kept on their account page goes into the owner's 成员的助手 for them (core/member-assist.ts).
   try {
     const routine = (await import("./kernel/identity/member-assist.ts")).moveLegacyRoutine(app);
@@ -148,6 +154,15 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   const switched = (await import("./kernel/modules/host.ts")).moduleSwitch();
   for (const id of switched.unknown) console.warn(`[omem] 设置 modules.disabled 里的 ${id} 不是内置模块，忽略`);
   for (const m of switched.off) console.log(`[omem] 模块 ${m.id} 已关闭${m.because ? `（它依赖的 ${m.because} 关着）` : ""}`);
+  // The context kinds, from the same snapshot: `context.disabled` and what the modules off took with them.
+  {
+    const { contextState } = await import("./kernel/modules/context-state.ts");
+    const { contextOffText } = await import("./kernel/modules/context-classes.ts");
+    const kinds = contextState();
+    for (const id of kinds.unknown) console.warn(`[omem] 设置 context.disabled 里的 ${id} 不是已声明的种类，忽略`);
+    for (const r of kinds.refused) console.warn(`[omem] 种类 ${r.id} 不能关${r.reason === "config" ? "" : `（${r.reason.replace("requires ", "它依赖的 ")} 关着）`}，照常开着`);
+    for (const o of kinds.off) console.log(`[omem] ${contextOffText(o.id)}`);
+  }
   const { loadPlugins } = await import("./kernel/modules/plugins/registry.ts");
   await loadPlugins(app);
   (await import("./kernel/modules/plugins/services/notifier.ts")).startNotifierOutlets(app);
@@ -169,7 +184,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
   }
   {
     const { backfillAutoFollow } = await import("./loops/supervise/auto-follow.ts");
-    await backfillAutoFollow(app);
+    if (consumerActive("supervise.long-tasks")) await backfillAutoFollow(app);
     const { sweepRepeatedQuestions } = await import("./loops/supervise/supervisor-report.ts");
     const repeated = sweepRepeatedQuestions(app);
     if (repeated) console.log(`[omem] 长任务：关掉 ${repeated} 张重复提问的旧卡片，同一个问题只留最新的一张`);
@@ -187,12 +202,12 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     const kept = (await import("./loops/improve/behavior-changes.ts")).settleOldChanges(app);
     if (kept) console.log(`[omem] ${kept} 条助手改动的通知过了撤回期，改动留下`);
     // Once: reviews' skill proposals still waiting take effect the way new ones do, told in one notice (agents/proposals.ts).
-    try {
+    if (contextActive("skills")) try {
       const adopted = (await import("./loops/improve/proposals/learning.ts")).adoptPendingReviewSkills(app);
       if (adopted && adopted.applied + adopted.left) console.log(`[omem] 复盘提的技能改动：${adopted.applied} 条直接生效，${adopted.left} 条仍等本人定`);
     } catch (e) { console.warn(`[omem] 处理待定的复盘技能改动失败：${(e as Error).message}`); }
     // Once: the drafts agents wrote while skills still waited for a replay or `/approve` are switched on, told in one notice (agents/proposals.ts).
-    try {
+    if (contextActive("skills")) try {
       const drafts = (await import("./loops/improve/proposals/learning.ts")).adoptDraftSkills(app);
       if (drafts && drafts.applied + drafts.left) console.log(`[omem] 存量的技能草稿：${drafts.applied} 个启用，${drafts.left} 个没有动`);
     } catch (e) { console.warn(`[omem] 启用存量的技能草稿失败：${(e as Error).message}`); }
@@ -200,7 +215,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     const n = backfillPushed(app);
     if (n) console.log(`[omem] ${n} 条以前推到飞书的通知记为已推送，网页不再算未读`);
     // Once: cases whose “查了什么” held whole commands are worked out again, short (channels/watch-trial.ts).
-    try {
+    if (contextActive("cases")) try {
       const shortened = (await import("./loops/intake/watch-trial.ts")).shortenCheckedOnce(app);
       if (shortened) console.log(`[omem] ${shortened} 个关注案例的“查了什么”改成了简短摘要`);
     } catch (e) { console.warn(`[omem] 缩短关注案例的“查了什么”失败：${(e as Error).message}`); }
@@ -274,6 +289,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       import("./loops/rules/fast.ts").then((m) => m.pollFastRules(app)).catch((e) => console.warn("[omem] 规则快速检查失败：", e.message));
     }, 60_000).unref();
     setInterval(() => {
+      if (!consumerActive("situations.follow")) return;
       mark("定时：持续跟进");
       import("./loops/situations/awareness.ts").then(m => m.tickSituations(app)).catch(e => console.warn("[omem] 持续跟进的检查失败：", e.message));
     }, 15_000).unref();
@@ -337,8 +353,9 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       const loop = async () => {
         try {
           while ((await embedPending(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
-          while ((await embedPendingMemories(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
-          while ((await embedPendingAsks(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
+          // Memories, and the questions written for pages and memories, are embedded only while their kind is on.
+          while (contextActive("memory") && (await embedPendingMemories(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
+          while ((contextActive("pages") || contextActive("memory")) && (await embedPendingAsks(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
         } catch (e) {
           console.warn("[omem] 向量化失败：", (e as Error).message);
         }

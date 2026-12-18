@@ -36,6 +36,7 @@ import { question, blockerCard } from "./engine/questions.ts";
 import { localStage, type StageItem, batchTask, prepareStage } from "./engine/execution.ts";
 import { roundNow, advance, advanceNow, reportStage, RECONCILED_DONE, loadItemListeners } from "./engine/advance.ts";
 import { flowView } from "./engine/view.ts";
+import { requireContextOpen } from "../../kernel/modules/context-classes.ts";
 
 export { flowOperation } from "./engine/state.ts";
 export { studyOperation, answerBlockerNow, advanceFlowNow, startRound, followStudyNow, type OwnerAction, stageCaller, recordStage, signStageTest, ownerAction, updateStageBudget, reopenStage, completeBySignal } from "./engine/actions.ts";
@@ -57,6 +58,8 @@ registerAskHandler("study-next-round", async (app, ask, ctx) => {
 }, (app, ctx, answer) => studyOperation(app, String(ctx.itemId), answer));
 
 export async function startFlow(app: App, itemId: string, flowId: string | InlineStart, by: FlowActor, runSpaces: string[] | null = null) {
+  // Flows need items (flows/context/declarations.ts): with items off no flow starts on one (the owner's 12-18 call).
+  requireContextOpen("flows", "开始流程");
   attachFlows(app);
   return serial(app, itemId, async () => {
     const item = by.userId ? requireItem(app, itemId, by.userId, "flow") : getItem(app, itemId);

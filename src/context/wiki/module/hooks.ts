@@ -31,8 +31,9 @@ export const hooks: Partial<ModuleManifest> = {
   // Background work only, and not on a backup-only device (main.ts returns before its loops there).
   async start({ app, background }) {
     if (!background) return;
-    const [mode, upkeep] = await Promise.all([import("../../../kernel/base/node-mode.ts"), import("../upkeep.ts")]);
-    if (mode.backupOnly(app)) return;
+    const [mode, upkeep, state] = await Promise.all([import("../../../kernel/base/node-mode.ts"), import("../upkeep.ts"), import("../../../kernel/modules/context-state.ts")]);
+    // With the module on but its pages off (`context.disabled`), nothing to keep up (kernel/modules/context-state.ts).
+    if (mode.backupOnly(app) || !state.contextActive("pages")) return;
     return upkeep.startWikiUpkeep(app);
   },
 };

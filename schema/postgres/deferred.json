@@ -1541,12 +1541,12 @@
         },
         {
           "file": "src/loops/chat/conversation-review.ts",
-          "line": 36,
+          "line": 38,
           "static": true
         },
         {
           "file": "src/loops/chat/conversation-review.ts",
-          "line": 41,
+          "line": 43,
           "static": true
         },
         {
@@ -1992,7 +1992,7 @@
         },
         {
           "file": "src/context/sources/jobs/ingest.ts",
-          "line": 203,
+          "line": 204,
           "static": true
         },
         {
@@ -2002,7 +2002,7 @@
         },
         {
           "file": "src/loops/chat/conversation-review.ts",
-          "line": 26,
+          "line": 28,
           "static": false
         },
         {
