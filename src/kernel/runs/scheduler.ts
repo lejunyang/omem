@@ -8,6 +8,7 @@ import { json, newId, now } from "../../core/util.ts";
 import { mark } from "../base/diagnostics/loop-monitor.ts";
 import { withTrigger } from "./run-trigger.ts";
 import { presetScheduleCatchUpFloors } from "./preset-schedules.ts";
+import { insertScheduleIfMissing } from "./schedule-rows.ts";
 import { scheduleHeld } from "../base/node-mode.ts";
 
 export type Schedule = { id: string; kind: string; cron: string; spaceId: string | null; config: Record<string, unknown>; enabled: boolean; lastRunAt: string | null };
@@ -44,7 +45,7 @@ export const scheduleLabels = Object.fromEntries(DEFAULTS.map((d) => [d.kind, d.
 
 export function ensureDefaultSchedules(app: App) {
   for (const d of DEFAULTS) {
-    run(app.db, "insert or ignore into schedules(id,kind,cron,config,enabled) values(?,?,?,?,?)", d.id, d.kind, d.cron, "{}", d.enabled ? 1 : 0);
+    insertScheduleIfMissing(app.db, d);
     // Only the cron moves; enabled, config and last run stay as they are.
     for (const old of d.previous ?? []) run(app.db, "update schedules set cron = ? where id = ? and kind = ? and cron = ? and space_id is null", d.cron, d.id, d.kind, old);
   }

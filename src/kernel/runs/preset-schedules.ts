@@ -1,8 +1,9 @@
 // 预设只留一份尚待启动应用的定时计划。配置的原子保存由调用方负责；完成记录和补跑下界只留在库里。
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { one, run, tx, type Db } from "../../core/db.ts";
+import { one, run, setKv, tx, type Db } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
+import { insertScheduleIfMissing } from "./schedule-rows.ts";
 
 export const presetScheduleIntentKey = "_presetScheduleIntent";
 const receiptKey = "preset-schedule-receipt";
@@ -74,7 +75,7 @@ export function consumePresetScheduleIntent(db: Db, raw: unknown, definition: (i
   if (generation <= readReceipt(db).generation) return null;
   return tx(db, () => {
     // PostgreSQL must serialize the read and claim too; SQLite's write transaction already does.
-    run(db, "insert into kv(key,value) values(?,?) on conflict(key) do nothing", receiptKey, JSON.stringify(initial()));
+    setKv(db, receiptKey, JSON.stringify(initial()), false);
     run(db, "update kv set value=value where key=?", receiptKey);
     const previous = readReceipt(db);
     if (generation <= previous.generation) return null;
@@ -92,8 +93,7 @@ export function consumePresetScheduleIntent(db: Db, raw: unknown, definition: (i
         ? run(db, `update schedules set enabled=? where id=? and kind=? and enabled=? and cron=? and config=?
             and space_id is null`,
           value, step.id, row.kind, row.enabled, row.cron, row.config).changes
-        : run(db, "insert into schedules(id,kind,cron,config,enabled) values(?,?,?,?,?) on conflict(id) do nothing",
-          step.id, step.kind, def.cron, "{}", value).changes;
+        : insertScheduleIfMissing(db, { id: step.id, kind: step.kind, cron: def.cron, enabled: step.enabled });
       if (!changed) { skipped.push({ id: step.id, reason: "manual-change" }); continue; }
       if (!step.enabled) delete floors[step.id];
       if (step.enabled && row && !row.enabled) floors[step.id] = at.getTime();
