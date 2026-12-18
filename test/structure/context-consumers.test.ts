@@ -3,19 +3,21 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import "../../src/app/context-list.ts";
 import { moduleList } from "../../src/app/module-list.ts";
 import { roleGroups, roleNames } from "../../src/kernel/agent/role-catalog.ts";
 import { runKinds } from "../../src/kernel/agent/run/run-kinds.ts";
-import { clearContextRegistryForTests, contextConsumers, registerConsumers, registerContext, validateContextRegistry } from "../../src/kernel/modules/context-registry.ts";
+import { clearContextRegistryForTests, contextConsumer, contextConsumers, registeredContextConsumers, registerConsumers, registerContext, validateContextRegistry } from "../../src/kernel/modules/context-registry.ts";
+import { consumerActive } from "../../src/kernel/modules/context-state.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
 import type { ConsumerDeclaration, ContextDeclaration } from "../../src/kernel/modules/context-types.ts";
 
 const loops = ["chat", "intake", "coding", "flows", "rules", "situations", "mentions", "supervise", "studies", "designs", "uidesign", "mocks", "learn", "insights", "improve"];
 const context = ["sources", "wiki", "memory", "skills", "work", "search", "profiles", "items", "metrics"];
-const directories = [...loops.map(name => `loops/${name}`), ...context.map(name => `context/${name}`)];
+const directories = [...loops.map(name => `loops/${name}`), ...context.map(name => `context/${name}`), "adapters/channels/lark"];
 const kinds = ["sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search", "items", "lines", "work", "asks", "flows", "requirements", "skills", "agents", "cases", "repo-lessons"];
-// 这两个目录已到 25 个文件的上限，声明放在子目录里。
-const subdirectory: Record<string, string> = { "loops/flows": "context/", "loops/uidesign": "module/" };
+// 流程和界面设计按目录大小拆开；飞书消费者和定时、运行清单放一起。
+const subdirectory: Record<string, string> = { "loops/flows": "context/", "loops/uidesign": "module/", "adapters/channels/lark": "module/" };
 const root = new URL("../../", import.meta.url);
 const declarations = await Promise.all(directories.map(async directory => {
   const file = new URL(`src/${directory}/${subdirectory[directory] ?? ""}consumers.ts`, root);
@@ -75,14 +77,30 @@ describe("context 消费者声明", () => {
     }
   });
 
-  it.each(["uidesign", "mocks"])("%s 的消费者只从自己的模块清单贡献", id => {
-    const own = declarations.find(d => d.directory === `loops/${id}`)!.consumers;
+  it.each([["uidesign", "loops/uidesign"], ["mocks", "loops/mocks"], ["lark", "adapters/channels/lark"]])("%s 的消费者只从自己的模块清单贡献", (id, dir) => {
+    const own = declarations.find(d => d.directory === dir)!.consumers;
     const manifest = moduleList.find(m => m.id === id)!;
     expect(manifest.consumers).toBe(own);
     expect(own.length).toBeGreaterThan(0);
-    const otherIds = new Set(declarations.filter(d => d.directory !== `loops/${id}`).flatMap(d => d.consumers.map(c => c.id)));
+    const otherIds = new Set(declarations.filter(d => d.directory !== dir).flatMap(d => d.consumers.map(c => c.id)));
     expect(own.filter(c => otherIds.has(c.id))).toEqual([]);
     expect(moduleList.filter(m => m.id !== id).flatMap(m => m.consumers ?? []).filter(c => own.some(o => o.id === c.id))).toEqual([]);
+  });
+
+  it("正式组装只由飞书开关注册群筛选、知识库归属，通用关注不随飞书关闭", () => {
+    const owned = ["curate", "kb-scout"];
+    try {
+      for (const disabled of [[], ["lark"], []]) {
+        syncModules({ modules: { disabled } });
+        for (const id of owned) {
+          expect(registeredContextConsumers().some(({ consumer }) => consumer.id === id)).toBe(false);
+          expect(contextConsumer(id)?.owner).toBe(disabled.length ? undefined : "lark");
+          expect(consumerActive(id)).toBe(!disabled.length);
+        }
+        expect(consumerActive("listen-triage")).toBe(true);
+        expect(consumerActive("problem-follow")).toBe(true);
+      }
+    } finally { syncModules({}); }
   });
 
   it("主助手不登记页面写入，记忆、事项和技能写入可选", () => {

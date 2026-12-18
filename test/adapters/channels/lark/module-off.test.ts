@@ -444,6 +444,16 @@ it.each([
   }
 }, 30_000);
 
+it.each([false, true])("飞书知识库接口只在模块开启时出现（关闭：%s）", async off => {
+  const app = testApp(testHome({ modules: { disabled: off ? ["lark"] : [] } }));
+  const server = await httpServer.startServer(app, { port: 0, host: "127.0.0.1", quiet: true, secure: false });
+  try {
+    const result = await server.inject({ url: "/api/lark/kb" });
+    expect(result.statusCode, result.body).toBe(off ? 404 : 200);
+    if (!off) expect(result.json().kbs).toEqual([]);
+  } finally { await server.close(); app.db.close(); }
+});
+
 it("关着重启：六种定时不列出、模块 start 不调、旧名的排队运行取消、两个角色都报模块已关闭；重开后照常", async () => {
   const home = testHome();
   const prepared = testApp(home);
