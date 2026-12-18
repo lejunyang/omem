@@ -2,13 +2,15 @@ import { rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
+import { openSqliteFile } from "../../../../src/core/db.ts";
 import {
   bindHostVerifiedPortableV2, choosePortableSource, portableScope,
   type BoundPortablePull, type PortableTarget, type PortableSourceIdentity, type PortableV2Ticket, type RequiredPortableV2,
 } from "../../../../src/kernel/peers/portable/source-gate.ts";
 import { fetchPeer, fetchRemote, type Fetched, type FetchOptions, type PullSelection } from "../../../../src/kernel/peers/pull-transfer.ts";
 
-const mock = vi.hoisted(() => ({ http: vi.fn(), process: vi.fn() }));
+const mock = vi.hoisted(() => ({ http: vi.fn(), process: vi.fn(), verify: vi.fn() }));
+vi.mock("../../../../src/kernel/peers/portable/package-proof.ts", () => ({ verifyPortableSqlitePackage: mock.verify }));
 vi.mock("../../../../src/kernel/peers/peers.ts", () => ({ peerFetch: mock.http }));
 vi.mock("node:child_process", async importOriginal => ({
   ...await importOriginal<typeof import("node:child_process")>(), spawnSync: mock.process,
@@ -19,7 +21,7 @@ const http: PortableTarget = { transport: "http", peerId: "fixture-peer" };
 const ssh: PortableTarget = { transport: "ssh", host: "fixture-ssh", home: "~/fixture-home" };
 const targets = [http, ssh] as const;
 const selected: PullSelection = { parts: [] };
-const result: Fetched = { dbDir: "fixture", libraryDir: "fixture/library", filesDir: "fixture/files", fetchedFiles: [] };
+const result: Fetched = { dbDir: "fixture", libraryDir: "fixture/library", filesDir: "fixture/files", fetchedFiles: [], parts: [] };
 const oldCalls: string[] = [];
 const identityFor = (target: PortableTarget): PortableSourceIdentity => target.transport === "http"
   ? { transport: "http", origin: "https://fixture.example.invalid", peerIdentity: "fixture-peer-fingerprint" }
@@ -39,6 +41,7 @@ function verifiedFor(
 }
 beforeEach(() => {
   oldCalls.length = 0;
+  mock.verify.mockReset().mockImplementation(async () => {});
   mock.http.mockReset().mockImplementation(async (_app, _peer, path: string, init?: { method?: string }) => {
     if (path === "/api/peer/snapshot" && init?.method === "POST") {
       oldCalls.push("http-held");
@@ -62,7 +65,7 @@ beforeEach(() => {
       if (args.includes("-tf")) return { ...ok, stdout: "omem.db\npull-manifest.json\n" };
       if (args.includes("-xf")) {
         oldCalls.push("unpack");
-        writeFileSync(join(options!.cwd!, "omem.db"), "synthetic-db-object");
+        openSqliteFile(join(options!.cwd!, "omem.db")).close();
         writeFileSync(join(options!.cwd!, "pull-manifest.json"), JSON.stringify({ parts: [] }));
         return ok;
       }
@@ -114,17 +117,18 @@ for (const endpoint of targets) describe(endpoint.transport, () => {
     await expect(fetchVia(endpoint, { ...gate, expectedIdentity })).resolves.toEqual(result);
     expect(fetchV2Only).toHaveBeenCalledTimes(1);
     expect(effects).toEqual(["pack-v2", "download-v2"]);
+    expect(mock.verify).toHaveBeenCalledTimes(1);
     expect(mock.http).not.toHaveBeenCalled();
     expect(mock.process).not.toHaveBeenCalled();
   });
 
   it("只允许批准的 parts/strip/since/dryRun，非法增量不能变全量", async () => {
     const fetchV2Only = vi.fn(async ({ scope }: BoundPortablePull) => {
-      expect(scope).toEqual({ parts: ["files", "library"], strip: true, since: "2026-01-01T00:00:00.000Z", dryRun: true });
+      expect(scope).toEqual({ parts: [], strip: true, since: "2026-01-01T00:00:00.000Z", dryRun: true });
       expect(Object.isFrozen(scope.parts)).toBe(true);
       return result;
     });
-    const selection = { parts: ["library", "files"], strip: true, since: "2026-01-01T00:00:00Z" } satisfies PullSelection;
+    const selection = { parts: [], strip: true, since: "2026-01-01T00:00:00Z" } satisfies PullSelection;
     const gate = verifiedFor(endpoint, fetchV2Only, selection, true);
     for (const [changed, dryRun] of [
       [{ ...selection, parts: ["library"] }, true],
@@ -140,7 +144,7 @@ for (const endpoint of targets) describe(endpoint.transport, () => {
     expect(fetchV2Only).not.toHaveBeenCalled();
     expect(mock.http).not.toHaveBeenCalled();
     expect(mock.process).not.toHaveBeenCalled();
-    const equivalent: PullSelection = { ...selection, parts: ["files", "library", "files"], since: "2026-01-01T08:00:00+08:00" };
+    const equivalent: PullSelection = { ...selection, since: "2026-01-01T08:00:00+08:00" };
     await expect(fetchVia(endpoint, gate, equivalent, true)).resolves.toEqual(result);
     expect(fetchV2Only).toHaveBeenCalledTimes(1);
   });

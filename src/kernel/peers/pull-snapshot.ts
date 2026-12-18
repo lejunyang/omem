@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+import { all, openSqliteFile } from "../../core/db.ts";
 import { providerDeviceTables } from "../../context/items/provider-schema.ts";
 
 // Older SSH hosts use the original mapping table. Clear either name before the target it references.
@@ -7,6 +10,39 @@ const snapshotProviderTables = providerDeviceTables.flatMap(t => t === "external
 // Keep these opaque, bounded diagnostics on the device even on a full overwrite.
 export const peerLocalDiagnosticTables = ["decision_send_samples"] as const;
 
+// Unregistered B2/A5 shapes are never part of a portable schema, even when they contain no rows.
+// Children precede parents when removing them from the disposable full copy.
+export const peerLocalControlTables = [
+  "personal_rule_drafts", "personal_rule_storage_grants",
+  "decision_pilot_roots", "decision_pilot_approvals", "decision_pilot_bindings",
+] as const;
+const localControlReference = `(?:^|[^a-z0-9_])(?:${peerLocalControlTables.join("|")})(?:$|[^a-z0-9_])`;
+const localControlNames = new Set<string>(peerLocalControlTables);
+const controlCatalogSql = "select type,name,tbl_name,sql from sqlite_master";
+type CatalogObject = { type: string; name: string; tbl_name: string; sql: string | null };
+const isLocalControl = (r: CatalogObject) => localControlNames.has(r.name.toLowerCase()) || localControlNames.has(r.tbl_name.toLowerCase());
+const refersLocalControl = new RegExp(localControlReference, "i");
+
+function containsLocalControls(file: string): boolean {
+  if (!lstatSync(file).isFile()) throw new Error("设备数据库不是常规文件");
+  const db = openSqliteFile(file, { readOnly: true });
+  try {
+    return all<CatalogObject>(db, controlCatalogSql).some(r => isLocalControl(r) || !!r.sql && refersLocalControl.test(r.sql));
+  } finally { db.close(); }
+}
+
+/** Catch unportable legacy objects before schema migration, merge, or accepting a replacement. */
+export function assertIncomingPortableDb(dir: string): void {
+  if (containsLocalControls(join(dir, "omem.db"))) throw new Error("设备快照包含不可携带的本机记录，未应用");
+}
+
+/** Do not rebind grants to imported users or silently lose private data on replacement. */
+export function assertOverwriteKeepsLocalControls(home: string): void {
+  const file = join(home, "omem.db");
+  if (lstatSync(file, { throwIfNoEntry: false }) && containsLocalControls(file))
+    throw new Error("本机有尚无安全恢复方案的私人记录，未覆盖");
+}
+
 // This runs only on a new snapshot/candidate file, not the live source or a supplied backup.
 // Full snapshots were already compacted by VACUUM INTO; secure_delete also wipes the payloads
 // (including overflow pages) released by the following deletes. Don't leave an old WAL image
@@ -14,8 +50,8 @@ export const peerLocalDiagnosticTables = ["decision_send_samples"] as const;
 const diagnosticScrub = String.raw`
 const LOCAL_DIAGNOSTICS = ${JSON.stringify(peerLocalDiagnosticTables)};
 function scrubLocalDiagnostics(db) {
-  const exists = db.prepare("select 1 from sqlite_master where type='table' and name=?");
-  const tables = LOCAL_DIAGNOSTICS.filter(name => exists.get(name));
+  const objects = new Set(mainCatalog(db).filter(r => r.type === 'table').map(r => r.name));
+  const tables = LOCAL_DIAGNOSTICS.filter(name => objects.has(name));
   if (!tables.length) return;
   if (db.prepare('pragma journal_mode=delete').get().journal_mode !== 'delete' ||
       db.prepare('pragma secure_delete=on').get().secure_delete !== 1)
@@ -24,7 +60,7 @@ function scrubLocalDiagnostics(db) {
   try {
     for (const name of tables) db.exec('delete from ' + name);
     // ANALYZE can retain index keys in sqlite_stat4 on a build that supports it.
-    for (const stats of ['sqlite_stat1', 'sqlite_stat4']) if (exists.get(stats))
+    for (const stats of ['sqlite_stat1', 'sqlite_stat4']) if (objects.has(stats))
       for (const name of tables) db.prepare('delete from ' + stats + ' where tbl=?').run(name);
     db.exec('commit');
   } catch (error) { db.exec('rollback'); throw error; }
@@ -43,6 +79,24 @@ export function scrubReplacementDiagnostics(directory: string) {
  * Only data and Git objects travel: repository hooks, credentials and ignored files stay put. */
 export const snapshotScript = String.raw`
 ${diagnosticScrub}
+const PRIVATE = ${JSON.stringify(peerLocalControlTables)};
+const privateNames = new Set(PRIVATE);
+const privateRef = new RegExp(${JSON.stringify(localControlReference)}, 'i');
+const mainCatalog = db => db.prepare("select type,name,tbl_name,sql from sqlite_master").all();
+const ownPrivate = row => privateNames.has(row.name.toLowerCase()) || privateNames.has(row.tbl_name.toLowerCase());
+function portableCatalog(rows) {
+  for (const row of rows) {
+    if (ownPrivate(row)) {
+      if (!privateNames.has(row.tbl_name.toLowerCase()) || !['table', 'index', 'trigger'].includes(row.type)
+          || (row.type === 'table' && (!row.sql || !/^\s*create\s+table\s/i.test(row.sql))))
+        throw new Error('本机记录结构不能安全排除，未生成快照');
+    } else if (row.sql && privateRef.test(row.sql)) {
+      throw new Error('便携结构依赖本机记录，未生成快照');
+    }
+  }
+  return rows.filter(row => !ownPrivate(row));
+}
+function compactInto(db, file) { db.prepare('vacuum into ?').run(file); }
 const fs = process.getBuiltinModule('node:fs');
 const path = process.getBuiltinModule('node:path');
 const { spawnSync } = process.getBuiltinModule('node:child_process');
@@ -52,6 +106,7 @@ const scrubReplacement = mode === 'scrub-replacement';
 // What the puller asked for (pull-transfer.ts PullSelection); an older puller passes nothing: everything.
 const opt = optJson ? JSON.parse(optJson) : {};
 const parts = Array.isArray(opt.parts) ? opt.parts : ['library', 'files', 'repos', 'runs'];
+if (opt.portableV2 && parts.length) throw new Error('当前 SQLite portable v2 仅支持数据库包');
 // What this device keeps to itself, and what a merge rebuilds from the sources it takes (search
 // chunks, code outline): neither travels in a stripped snapshot.
 const DEVICE = ["incidents", 'holiday_days', 'holiday_fetches', 'cloud_tool_usage', 'api_tokens', 'cli_logins', 'kv', 'lark_cursors', 'pull_aliases', 'pulled_repositories', 'lark_meetings', 'lark_meeting_lines', 'shares', 'session_cleanup', 'remote_recordings', 'lark_doc_subscriptions', 'platform_watches', 'flow_signals', 'item_follow_cursors', 'git_commit_cursors', 'plugin_deliveries', 'plugin_events', 'plugin_subscriptions', 'credential_kinds', 'credential_holds', 'credential_onboarding', 'credential_access', 'credential_run_grants', 'outlet_deliveries'];
@@ -65,6 +120,7 @@ const takenAt = new Date().toISOString();
 const since = opt.strip && typeof opt.since === 'string' && !Number.isNaN(Date.parse(opt.since)) ? new Date(opt.since).toISOString() : null;
 const CHANGED = { sources: 'updated_at', run_events: 'at' };
 let snap;
+let repack = false;
 if (opt.strip && !scrubReplacement) {
   // Table by table into a new file, inside one read of the live database: the derived tables are most
   // of it (vectors alone are gigabytes), and copying everything first only to delete them wrote all of
@@ -72,11 +128,11 @@ if (opt.strip && !scrubReplacement) {
   snap = new DatabaseSync(path.join(dest, 'omem.db'));
   snap.exec('pragma foreign_keys = off; pragma journal_mode = off; pragma synchronous = off');
   snap.prepare('attach database ? as src').run(path.join(home, 'omem.db'));
-  const master = snap.prepare("select type, name, sql from src.sqlite_master where sql is not null and name not like 'sqlite_%' order by rowid").all();
+  snap.exec('begin');
+  const master = portableCatalog(snap.prepare("select type, name, tbl_name, sql from src.sqlite_master where sql is not null and name not like 'sqlite_%' order by rowid").all());
   const virtual = master.filter((r) => r.type === 'table' && /^\s*create\s+virtual\s+table/i.test(r.sql)).map((r) => r.name);
   const shadowOf = (name) => virtual.find((v) => name.startsWith(v + '_'));
   const q = (name) => '"' + name.replace(/"/g, '""') + '"';
-  snap.exec('begin');
   for (const r of master) {
     if (r.type !== 'table' || shadowOf(r.name)) continue;
     snap.exec(r.sql);
@@ -95,9 +151,10 @@ if (opt.strip && !scrubReplacement) {
   }
   for (const r of master) if (r.type === 'index') snap.exec(r.sql);
   for (const r of master) if (r.type === 'view' || (r.type === 'trigger' && !VECTOR_TRIGGERS.includes(r.name))) snap.exec(r.sql);
-  if (snap.prepare("select 1 from sqlite_master where name = 'sqlite_sequence'").get() && snap.prepare("select 1 from src.sqlite_master where name = 'sqlite_sequence'").get()) {
+  // A target sequence exists only if a source AUTOINCREMENT table was recreated.
+  if (mainCatalog(snap).some(r => r.name === 'sqlite_sequence')) {
     snap.exec('delete from main.sqlite_sequence');
-    snap.exec('insert into main.sqlite_sequence select * from src.sqlite_sequence');
+    snap.exec("insert into main.sqlite_sequence select * from src.sqlite_sequence where name in (select name from main.sqlite_master where type = 'table')");
   }
   snap.exec('pragma main.user_version = ' + Number(snap.prepare('pragma src.user_version').get().user_version));
   snap.exec('commit');
@@ -105,7 +162,7 @@ if (opt.strip && !scrubReplacement) {
 } else {
   if (!scrubReplacement) {
     const db = new DatabaseSync(path.join(home, 'omem.db'), { readOnly: true });
-    db.prepare('vacuum into ?').run(path.join(dest, 'omem.db'));
+    compactInto(db, path.join(dest, 'omem.db'));
     db.close();
   }
   snap = new DatabaseSync(path.join(dest, 'omem.db'));
@@ -113,11 +170,17 @@ if (opt.strip && !scrubReplacement) {
     try { scrubLocalDiagnostics(snap); } finally { snap.close(); }
     process.exit(0);
   }
-  const has = (table) => !!snap.prepare("select 1 from sqlite_master where name=?").get(table);
+  const catalog = mainCatalog(snap);
+  const visible = portableCatalog(catalog);
+  const names = new Set(visible.map(r => r.name));
+  const has = table => names.has(table);
   // The vector change log belongs to this device's search process: drop it and its triggers.
-  for (const t of VECTOR_TRIGGERS) snap.exec('drop trigger if exists ' + t);
+  snap.exec('drop trigger if exists vector_log_insert; drop trigger if exists vector_log_update; drop trigger if exists vector_log_delete');
   if (has('vector_log')) snap.exec('delete from vector_log');
-  for (const table of DEVICE) if (has(table)) snap.exec('delete from ' + table);
+  repack = visible.length !== catalog.length;
+  const clear = DEVICE.filter(has).map(table => 'delete from ' + table);
+  if (repack) for (const table of PRIVATE) clear.push('drop table if exists ' + table);
+  for (const sql of clear) snap.exec(sql);
   scrubLocalDiagnostics(snap);
 }
 const manifest = { version: 1, home, parts, repositories: [], takenAt, since };
@@ -203,6 +266,34 @@ if (parts.includes('runs') && fs.existsSync(runs)) for (const run of fs.readdirS
     fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true });
   }
 }
+// A DROP (or a logical check) alone does not prove the old bytes are gone. Only the
+// physically rebuilt file can leave this private staging directory.
+const finalDb = path.join(dest, 'omem.db');
+const rebuilt = path.join(dest, 'portable-clean.tmp');
+if (repack) compactInto(snap, rebuilt);
 snap.close();
+if (repack) {
+  fs.rmSync(finalDb);
+  fs.renameSync(rebuilt, finalDb);
+}
+if (opt.portableV2) {
+  if (opt.portableV2.strip !== !!opt.strip || opt.portableV2.since !== since ||
+      !Array.isArray(opt.portableV2.parts) || opt.portableV2.parts.length || typeof opt.portableV2.dryRun !== 'boolean')
+    throw new Error('SQLite portable v2 生成范围不明确');
+  const file = path.join(dest, 'omem.db');
+  for (const suffix of ['-wal', '-shm', '-journal']) if (fs.existsSync(file + suffix))
+    throw new Error('SQLite portable v2 数据库未完成封存');
+  const h = process.getBuiltinModule('node:crypto').createHash('sha256');
+  const fd = fs.openSync(file, 'r');
+  let size = 0;
+  try {
+    const buffer = Buffer.alloc(256 * 1024);
+    for (let n; (n = fs.readSync(fd, buffer, 0, buffer.length, null));) {
+      h.update(buffer.subarray(0, n));
+      size += n;
+    }
+  } finally { fs.closeSync(fd); }
+  manifest.portableV2 = { policy: 'local-controls-excluded-v1', scope: opt.portableV2, size, sha256: h.digest('hex') };
+}
 fs.writeFileSync(path.join(dest, 'pull-manifest.json'), JSON.stringify(manifest));
 `;

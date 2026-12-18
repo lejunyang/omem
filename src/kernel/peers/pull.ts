@@ -24,7 +24,8 @@ import { columns, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pu
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
-import { peerLocalDiagnosticTables, scrubReplacementDiagnostics } from "./pull-snapshot.ts";
+import { assertPortableApplyMode } from "./portable/package-proof.ts";
+import { assertIncomingPortableDb, assertOverwriteKeepsLocalControls, peerLocalDiagnosticTables, scrubReplacementDiagnostics } from "./pull-snapshot.ts";
 export { fetchRemote, fetchPeer, snapshotStream, filesStream, parseParts, PULL_PARTS, PULL_PART_LABELS, type Fetched, type PullPart, type PullSelection } from "./pull-transfer.ts";
 
 /** Pull is a one-way merge of business data, library files, originals, repositories and run artifacts.
@@ -107,7 +108,10 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
   const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
   const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
-  // Validate the snapshot and schema before moving any local data.
+  // Validate both sides before schema migration or moving any local data.
+  assertIncomingPortableDb(dir);
+  assertPortableApplyMode(dir, "overwrite");
+  assertOverwriteKeepsLocalControls(home);
   openDb(join(dir, "omem.db")).close();
   readManifest(dir);
   // Meetings this device is following (lark-meetings.ts) stay with it; their records travel as sources.
@@ -137,6 +141,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
     try {
       const candidate = join(staging, "omem.db");
       cpSync(join(dir, "omem.db"), candidate);
+      assertIncomingPortableDb(staging);
       scrubReplacementDiagnostics(staging);
       renameSync(candidate, join(home, "omem.db"));
     } finally { rmSync(staging, { recursive: true, force: true }); }
@@ -259,10 +264,13 @@ export const PULL_SQLITE_ONLY = "设备间拉取（按 SQLite 文件打包、合
 export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun?: boolean; log?: (s: string) => void; preferRemote?: boolean } = {}): MergeReport {
   requireSqlite(app.db, PULL_SQLITE_ONLY);
   const log = opts.log ?? (() => {});
-  if (typeof fetched !== "string") narrow(fetched);
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
-  const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
-  const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
+  assertIncomingPortableDb(dir);
+  const databaseOnly = assertPortableApplyMode(dir, opts.dryRun ? "preview" : "merge");
+  const full = !databaseOnly && typeof fetched !== "string" ? fetched : null;
+  if (full) narrow(full);
+  const files = full?.filesDir ?? join(dir, "files");
+  const lib = full?.libraryDir ?? join(dir, "library");
   const report = {} as MergeReport;
   const tally = (name: string) => (report[name] ??= { added: 0, updated: 0, kept: 0 });
   const db = app.db;
