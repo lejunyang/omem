@@ -24,5 +24,6 @@ export const larkModule: ModuleManifest = {
   },
   roles: [{ name: "kb-scout", file: new URL("./roles/kb-scout.md", import.meta.url), group: "intake", upkeep: true }],
   config: larkModuleConfig,
+  channelSetup: async (app, out) => (await import("./module/setup.ts")).prepareLarkSetup(app, out),
   ...tools, ...http, ...data, ...start, ...cli,
 };

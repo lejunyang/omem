@@ -15,6 +15,7 @@ import { z } from "zod";
 import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import { toolList } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
+import { enabledModules } from "../../kernel/modules/host.ts";
 import { forgetRelayErrors, keyPaused, relayRequest, relayStats } from "../../kernel/agent/ai/ai-relay.ts";
 import { aiRateLimitStats } from "../../kernel/agent/ai/ai-rate-limit.ts";
 import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerModels, configSchema, prepareConfigSave } from "../../core/config.ts";
@@ -126,7 +127,8 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     // Everything else is read on use; these are only read when the service starts.
     const atStartup: [string, (c: typeof next) => unknown][] = [
       ["监听地址和端口", (c) => [c.host, c.port]],
-      ["飞书机器人的开关和应用", (c) => [c.lark.enabled, c.lark.appId, c.lark.appSecretEnv, c.lark.bots.map((b) => [b.id, b.appId, b.enabled])]],
+      ...enabledModules().flatMap(({ channelSettings }): [string, (c: typeof next) => unknown][] =>
+        channelSettings?.restart ? [[channelSettings.restart.label, channelSettings.restart.snapshot]] : []),
       ["Telegram", (c) => c.telegram],
       ["QQ / 微信（OneBot）", (c) => c.onebot],
       // Schedules and the run queue follow it at once (core/node-mode.ts); channels and background loops only from a start.
@@ -215,6 +217,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const configured = new Set(app.config.agents.profiles.map(p => p.id));
     const aliases = new Map(allProfiles(app.config).map(p => [p.id, p.aliases ?? []]));
     const owner = who(req) === OWNER;
+    const privateChat = owner ? enabledModules().find((m) => m.channelSettings?.privateChat)?.channelSettings?.privateChat?.(app) : undefined;
     return {
       builtin: builtinCommands(),
       backends: policyBackends(app, who(req)).map(b => ({ ...b, aliases: aliases.get(b.id) ?? [], configured: configured.has(b.id) })),
@@ -223,7 +226,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       match: app.config.commands.match,
       prefer: app.config.commands.prefer,
       conflicts: commandConflicts(app, who(req)),
-      ...(owner ? { privateChat: { enabled: app.config.lark.commands.enabled, ai: app.config.lark.commands.ai, group: app.config.lark.commands.group } } : {}),
+      ...(privateChat ? { privateChat } : {}),
     };
   });
   const putAiSettings = (field: "groups" | "policy", req: FastifyRequest) => {
