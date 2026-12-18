@@ -129,7 +129,7 @@ describe("digesting stored material in batches", () => {
     setDigestStatus(app, "owner", then.id, "stopped");
   });
 
-  it("runs a triage batch with an Agent, records what was done and queues the next", async () => {
+  it("does not accept a real ACP answer claiming all originals were triaged without a write", async () => {
     app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_SAY: "分好了：都是一般。" }, idleTimeoutMs: 60000 });
     app.config.agents.default = "fake";
     const server = await startServer(app, { port: 0, quiet: true });
@@ -140,11 +140,11 @@ describe("digesting stored material in batches", () => {
       run(app.db, "update runs set status = 'running' where id = ?", r.id);
       const out = await __testHandlers.get("triage")!({ app, run: r, signal: new AbortController().signal, event: (t, d) => addRunEvent(app, r.id, t, d), output: (d) => setRunOutput(app, r.id, d) }) as { summary: string };
       run(app.db, "update runs set status = 'done' where id = ?", r.id);
-      expect(out.summary).toContain("分好了");
+      expect(out.summary).toContain("确认 0 / 3");
       const after = getDigestJob(app, job.id);
-      expect(countDigest(app, after).left).toBe(2);
-      expect(after.runId).not.toBe(r.id);
-      expect(getRun(app, after.runId!).input.sourceIds).toHaveLength(2);
+      expect(countDigest(app, after).left).toBe(5);
+      expect(after.runId).toBeNull();
+      expect(after.body.failures).toBe(1);
     } finally {
       await server.close();
     }
