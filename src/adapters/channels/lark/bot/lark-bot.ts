@@ -177,7 +177,6 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     setInterval(() => void outlet.sendDeferred().catch(() => {}), 5 * 60_000).unref();
   }
 
-  const pending = new Map<string, NodeJS.Timeout>();
   const lastCapture = new Map<string, string>();
   const groupSpace = (chatId: string) => chatSpace(app, "lark", chatId);
   const captureGroup = (m: Inbound) => {
@@ -196,17 +195,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // Someone @-ing the owner here: triaged, maybe handled, before the owner is told (lark-mentions.ts); an @ of the bot is the bot's to answer.
     if (!m.mentions.includes(botOpenId ?? "")) queueMention(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, [message], ownerOpenId());
     if (r.status === "unchanged") return;
-    // Debounce: hand a burst of messages to the ingest role once.
-    const sourceId = r.id;
-    const key = `${spaceId}:${sourceId}`;
-    clearTimeout(pending.get(key));
-    pending.set(
-      key,
-      setTimeout(() => {
-        pending.delete(key);
-        scheduleIngest(app, spaceId, [sourceId], "飞书群新消息");
-      }, 5 * 60_000),
-    );
+    scheduleIngest(app, spaceId, [r.id], "", { origin: "飞书群新消息" });
   };
 
   /** What was said just before an @mention, in the same topic when there is one. */

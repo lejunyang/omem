@@ -45,7 +45,6 @@ export async function startOneBot(app: App) {
   let seq = 0;
   let stopped = false;
   let reconnect: NodeJS.Timeout | undefined;
-  const pending = new Map<string, NodeJS.Timeout>();
   const call = (action: string, params: Record<string, unknown>) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ action, params, echo: String(++seq) }));
   const inst: ChannelInstance = {
     id: "onebot", provider: "onebot", label: cfg.name, maxLength: 3000, caps: {},
@@ -68,8 +67,6 @@ export async function startOneBot(app: App) {
       stopped = true;
       undo();
       clearTimeout(reconnect);
-      for (const timer of pending.values()) clearTimeout(timer);
-      pending.clear();
       ws?.close();
     },
   };
@@ -89,15 +86,7 @@ export async function startOneBot(app: App) {
         title: `${cfg.name} 群 ${e.group_id}`,
         lines: [`[${at}] ${e.sender?.card || e.sender?.nickname || e.user_id}: ${text.replace(/\n/g, " ⏎ ")}`],
       });
-      const key = `${spaceId}:${r.id}`;
-      clearTimeout(pending.get(key));
-      pending.set(
-        key,
-        setTimeout(() => {
-          pending.delete(key);
-          scheduleIngest(app, spaceId, [r.id], `${cfg.name} 群新消息`);
-        }, 5 * 60_000),
-      );
+      scheduleIngest(app, spaceId, [r.id], "", { origin: `${cfg.name} 群新消息` });
       const mentionsBot = Array.isArray(e.message) && e.message.some((s) => s.type === "at" && String(s.data.qq) === String(e.self_id));
       if (mentionsBot) {
         const lines = sourceText(app, r.id).split("\n").filter(Boolean);
