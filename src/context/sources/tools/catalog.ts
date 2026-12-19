@@ -79,8 +79,8 @@ ${out.join("\n") || "（没有）"}`;
 function ingestChats(app: ToolContext["app"], runId: string | null) {
   const row = one<{ input: string }>(app.db, "select input from runs where id=? and kind='ingest'", runId);
   if (!row) return [];
-  const { sourceIds, readingTiers } = JSON.parse(row.input) as { sourceIds: string[]; readingTiers?: Record<string, unknown> };
-  return sourceIds.filter(id => (!readingTiers || Object.hasOwn(readingTiers, id))
+  const { sourceIds, readingTiers } = JSON.parse(row.input) as { sourceIds?: string[]; readingTiers?: Record<string, unknown> };
+  return (sourceIds ?? []).filter(id => (!readingTiers || Object.hasOwn(readingTiers, id))
     && one(app.db, "select 1 from sources where id=? and kind='chat'", id));
 }
 
