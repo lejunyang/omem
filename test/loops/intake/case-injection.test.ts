@@ -20,6 +20,9 @@ afterEach(() => { vi.useRealTimers(); syncModules({}); });
 it("五个真实入口沿用迁移之前的提示字节及各自预算", async () => {
   const app = testApp();
   try {
+    // The digests below were taken with times shown in this zone; the runner's own zone must not change them.
+    // Message times in a watched batch follow the process zone (session/history.ts), the rest the configured one.
+    process.env.TZ = app.config.timezone = "Asia/Tokyo";
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-07-01T06:00:00Z"));
     const chatId = "oc_case", chatName = "测试群", spaceId = "personal";

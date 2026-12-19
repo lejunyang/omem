@@ -6248,6 +6248,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 其他设置入口保存 | 设计模块开着或关着时，保存成员助手设置后 `lintOnFinish: false`、`compareOnMigrated: false` 和扩展字段在内存、文件及重新读取时都保留；公共 schema 再解析后保存其他设置也保留全部模块键 | `test/kernel/module-config.test.ts`（真实成员设置 HTTP 接口及配置读写） |
 | 关闭模块的配置 | 关闭时设置接口不返回模块键，修改返回 400“模块已关闭”，混合请求全部拒绝；保存别的设置后文件原值仍在。重新打开后分区和配置恢复 | 同上 |
 | 关闭设计模块的交付 | `modules.disabled` 含 `uidesign`：交付检查返回放行且不读取模块配置；假 ACP Agent 经 `finish_task` 将一项标成 `done`，不产生设计检查。原型记录 `migrated` 后跳过自动对照、不启动预览、不产生挂钩警告 | `test/kernel/module-config.test.ts`（真实宿主交付链及 ACP/MCP 桥接，Agent 为假进程；原型阶段入口） |
+| 网页开关模块 | 有系统设置编辑权限的人 `PUT /api/context` 带 `{module:"wiki", enabled:false}`：返回里 Wiki“设置关、当前开、重启后关”，依赖它的工作近况“重启后关”并写明是被 Wiki 带下去的，Wiki 的种类重启后关；`config.json` 的 `modules.disabled` 多了 `wiki`，审计记一条 `modules.update`，重复提交不改也不再记；重启后当前状态和设置一致；普通成员 403，不认识的模块、同时带 `id` 和 `module` 400 | `test/kernel/modules/context-settings.test.ts`；演示数据上 1440 和 390 宽度截图、溢出检查，点一次关 Wiki 看确认框和状态 |
 | 模块 CLI | 清单在解析前登记子命令；真实 `uidesign lint` 保持结果和退出码，关闭后退出 1 并提示“模块 uidesign 已关闭”；真实 `modules disable / enable` 只改 `modules.disabled`，模块设置保留 | 同上（真实 Node CLI 子进程）；`test/loops/uidesign/uidesign-lint-cli.test.ts` |
 | 关着启动 | 在临时数据目录先生成简报和原型，再关掉设计模块启动。旧卡不能答，排队的原型与修复任务取消，工具、评审授权、接口和档案均不可用。重开后自定义档案恢复 | `test/kernel/module-off.test.ts`，包含独立进程、假 ACP、本地 CLI 和 MCP |
 | 独立开关 Mock | 关闭后浏览器站点和 Mock 的旧地址返回 404，权限规则一起撤下，拉取仍包含 Mock 集和版本，提议留在本机 | 同上、`test/kernel/peers/pull-complete.test.ts` |

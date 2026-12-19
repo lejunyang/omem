@@ -165,3 +165,47 @@ it("正式 CLI 可单独读写种类，启种类不启用关闭的提供模块�
   expect(cli()).toContain("保留未识别的旧设置：old-kind");
   expect(spawnSync(process.execPath, [...args, "disable", "search"], { encoding: "utf8" })).toMatchObject({ status: 1, stderr: expect.stringContaining("核心种类 search 不可切换") });
 }, 60_000);
+
+it("HTTP 同一个入口开关模块：依赖它的模块和它提供的种类一起在重启后关；未知模块、同时写两种 id 拒绝", async () => {
+  const dir = home({ token: "test-api-owner-token" });
+  const start = async () => {
+    app = testApp(dir);
+    server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+  };
+  const headers = { authorization: "Bearer test-api-owner-token" };
+  await start();
+  createUser(app!, { id: "plain-member", name: "plain-member", role: "member" });
+  const member = { authorization: `Bearer ${createApiToken(app!, "plain-member", "test")}` };
+  const put = (data: Record<string, unknown>, as = headers) => server!.inject({ method: "PUT", url: "/api/context", headers: as, payload: data });
+  const row = (view: ContextSettings, id: string) => view.modules.find(m => m.id === id);
+
+  const before = (await server!.inject({ url: "/api/context", headers })).json() as ContextSettings;
+  expect(row(before, "wiki")).toMatchObject({ configuredEnabled: true, effectiveEnabled: true, nextEnabled: true });
+  expect(row(before, "work")?.requires).toContain("wiki");
+  expect(before.restartRequired).toBe(false);
+
+  expect((await put({ module: "wiki", enabled: false }, member)).statusCode).toBe(403);
+  for (const payload of [{ module: "no-such-module", enabled: false }, { module: "wiki", id: "pages", enabled: false }])
+    expect((await put(payload)).statusCode).toBe(400);
+  const saved = await put({ module: "wiki", enabled: false });
+  expect(saved.statusCode, saved.body).toBe(200);
+  expect(saved.json()).toMatchObject({ changed: true, restartRequired: true });
+  expect(row(saved.json(), "wiki")).toMatchObject({ configuredEnabled: false, effectiveEnabled: true, nextEnabled: false });
+  expect(row(saved.json(), "work")).toMatchObject({ configuredEnabled: true, effectiveEnabled: true, nextEnabled: false, blockedBy: "wiki" });
+  expect(kind(saved.json(), "pages")).toMatchObject({ effectiveEnabled: true, nextEnabled: false, nextReason: "module" });
+  expect(readConfigDocument(dir).modules).toEqual({ disabled: ["wiki"] });
+  const audit = () => one<{ count: number }>(app!.db, "select count(*) count from audit_events where action=? and target=?", "modules.update", "wiki")?.count;
+  expect(audit()).toBe(1);
+  expect((await put({ module: "wiki", enabled: false })).json().changed).toBe(false);
+  expect(audit()).toBe(1);
+
+  await close(); await start();
+  const actual = (await server!.inject({ url: "/api/context", headers })).json() as ContextSettings;
+  expect(actual.restartRequired).toBe(false);
+  expect(row(actual, "wiki")).toMatchObject({ effectiveEnabled: false, nextEnabled: false });
+  expect(row(actual, "work")).toMatchObject({ effectiveEnabled: false, blockedBy: "wiki" });
+  const restored = await put({ module: "wiki", enabled: true });
+  expect(restored.json()).toMatchObject({ changed: true, restartRequired: true });
+  expect(row(restored.json(), "work")).toMatchObject({ effectiveEnabled: false, nextEnabled: true });
+  expect(readConfigDocument(dir).modules).toEqual({ disabled: [] });
+}, 30_000);
