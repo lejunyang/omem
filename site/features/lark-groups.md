@@ -141,7 +141,7 @@
 
 ### 访客专用档案
 
-要让值班答疑群里的访客只查项目 A 的资料，先开启访客提问，再建一份已启用的 Agent 档案。比如把下面的内容保存到 `library/_agents/help-desk.md`。把 `project-a` 和 `duty-guide` 换成实际的空间 ID 和技能名。
+要让值班答疑群里的访客只查项目 A 的资料，先开启访客提问，再建一份已启用的 Agent 档案：在 Agent 页新建档案，打开“访客模式”逐项填；或者把下面的内容保存到 `library/_agents/help-desk.md`。绑到群上可以用 `/guest`，也可以在设置 → 采集 → 飞书会话里给这个群选访客档案。把 `project-a` 和 `duty-guide` 换成实际的空间 ID 和技能名。
 
 ```markdown
 ---

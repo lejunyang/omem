@@ -560,6 +560,10 @@ for (const [name, group, description] of [
 
 1. 先查清楚再回答
 2. 结论后面跟出处` }, "user");
+// A guest-only profile (the 访客模式 section of the form, the 访客档案 picker of a group).
+saveAgentSpec(app, { name: "help-desk", group: "值班", description: "答疑群里回答访客关于项目 A 的问题", tools: ["search", "read_source", "list_skills", "read_skill"], fullAccess: false,
+  guest: { notice: "当前是访客模式。我会根据项目资料回答，请勿发送个人信息。", noticeEvery: "chat", commands: ["help", "stop"], perDay: 30, perChatDay: 200, whenMemberPresent: "guest" },
+  prompt: "查值班手册回答问题，写清依据。资料里找不到就告诉对方。" }, "user");
 
 // ---- plugins: the built-in English practice and a data-directory plugin on the default page ------
 const journalDir = join(home, "plugins", "journal");

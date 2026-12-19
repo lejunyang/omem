@@ -175,12 +175,12 @@ function checkProfileWrite(app: App, name: string, plugin?: unknown) {
   if (existsSync(file)) checkProfile(app, name, splitFrontmatter(readFileSync(file, "utf8")).meta.plugin, true);
   checkProfile(app, name, plugin, true);
 }
-export function saveAgentSpec(app: App, input: Partial<z.input<typeof agentSpecSchema>> & { name: string; prompt?: string }, actor: "user" | "agent" = "agent") {
+export function saveAgentSpec(app: App, input: Omit<Partial<z.input<typeof agentSpecSchema>>, "guest"> & { name: string; prompt?: string; guest?: z.input<typeof guestSchema> | null }, actor: "user" | "agent" = "agent") {
   checkSpecName(input.name);
   checkProfileWrite(app, input.name, input.plugin);
   const prev = findAgentSpec(app, input.name);
   const { prompt, ...rest } = input;
-  const merged = agentSpecSchema.parse({ ...(prev ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) });
+  const merged = agentSpecSchema.parse({ ...(prev ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)), ...(rest.guest === null ? { guest: undefined } : {}) }); // `guest: null` takes the guest block off
   validateGuestCommands(merged.guest);
   // `group:<id>` is expanded when the profile runs (tool-help.ts expandTools): a group that does not exist would silently give nothing.
   if (merged.ai) {
