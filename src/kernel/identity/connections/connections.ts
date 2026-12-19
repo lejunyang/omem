@@ -198,7 +198,6 @@ export function pluginConnection(app: App, userId: string, provider: string) {
   const c = findConnection(app, userId, provider);
   if (!c || c.status !== "active") return null;
   const p = loginProvider(provider);
-  if (p?.credentialBinding && !p.credentialBinding(app, c.accountId)) return null;
   const base = p ? apiBaseOf(app, p)?.replace(/\/+$/, "") : null;
   return {
     account: c.accountName || c.accountId,

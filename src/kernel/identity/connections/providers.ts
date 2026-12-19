@@ -98,8 +98,6 @@ export type LoginProvider = {
    * JSON. Absent: `authorization: Bearer <token>`.
    */
   sign?(app: App, req: { url: URL; headers: Headers }, secret: string): void;
-  /** Reject a persisted credential after changing the endpoint or its approved authentication mode. */
-  credentialBinding?(app: App, accountId: string): boolean;
   /** The owner, known from configuration before any login (Feishu: lark.ownerOpenId among the aliases). */
   isOwner?(app: App, identity: ProviderIdentity): boolean;
   /**
