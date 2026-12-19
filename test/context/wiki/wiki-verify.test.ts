@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
-import { createRun, listRuns, startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, listRuns, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { all } from "../../../src/core/db.ts";
 import { createSpace, relateSpaces, updateSpace } from "../../../src/core/spaces.ts";
@@ -14,7 +14,7 @@ import { getGeneration, pageChecks, reportText, startGeneration } from "../../..
 import { getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { listQuestions } from "../../../src/context/wiki/questions.ts";
-import { auditCandidates } from "../../../src/context/sources/quality/audit.ts";
+import { auditCandidates, qualityOverview, scheduleAudit } from "../../../src/context/sources/quality/audit.ts";
 import { testApp } from "../../helpers.ts";
 
 const app = testApp();
@@ -203,3 +203,20 @@ it("takes what nobody is sure of out of the page and asks nobody; an answer hand
   expect(done.find((q) => q.id === left.id)).toMatchObject({ answer: "3000 元", note: "答案来自：小王在项目 A 群里回复；已写进页面" });
   expect((await callTool(agent, "read_page", { page: "overview" })).text).not.toContain("没查清的点");
 }, 120000);
+
+it("audits a page published with an open finding after three rounds and records the new verdict under wiki-write", async () => {
+  writeFileSync(checkFile, "always");
+  await generate("g-audit", [{ slug: "overview", title: "概览" }]);
+  const rec = pageChecks(app, "project", "overview")[0];
+  expect(rec).toMatchObject({ status: "open", rounds: 3 });
+  writeFileSync(checkFile, "pass");
+  const task = scheduleAudit(app)!;
+  const done = await waitForRun(app, task.id);
+  expect(done.output).toMatchObject({ audited: 1, ok: 1 });
+  expect(done.output.summary).toContain("wiki-write 100%（1 页）");
+  const overview = qualityOverview(app);
+  expect(overview.recent.find(r => r.auditRun === task.id)).toMatchObject({
+    category: "page", pipeline: "wiki-write", writerRun: rec.runId, target: "overview", why: "核对后仍有 1 条意见照发", verdict: "ok",
+  });
+  expect(overview.waiting).toBe(0);
+}, 180000);
