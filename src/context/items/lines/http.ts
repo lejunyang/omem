@@ -9,6 +9,7 @@ const rules: Record<string, RouteRule> = {
   "GET /api/work": cap("work.view", "list"),
   "GET /api/work/activities": cap("work.view", "list"),
   "GET /api/work/:id": cap("work.view", "list"),
+  "GET /api/work/lines/:id/overview": cap("work.view", "list"),
   "POST /api/work/:id/refresh": cap("items.operate", "item:p.id"),
   "POST /api/work/:id/tentative": cap("items.operate", "item:p.id"),
   "GET /api/work/ended": cap("work.view", "list"),

@@ -158,14 +158,14 @@ export function resourceSpace(app: App, kind: "source" | "item" | "design" | "me
 }
 
 type Target = { kind: "run" | "item" | "source" | "design"; id: string } | { spaceId: string; userId: string; status?: string };
-export function can(app: App, userId: string, perm: Perm | Capability, target?: string | Target | null): boolean {
+export function can(app: App, userId: string, perm: Perm | Capability, target?: string | Target | null, access?: ReturnType<typeof capabilityAccess>): boolean {
   if (disabledModuleCapability(perm)) return false;
   if (target && typeof target === "object") {
     if (!isCapability(perm)) return false;
     if ("spaceId" in target) {
       const own = target.userId === userId;
-      if (!own && !isOwner(app, userId) && (perm !== "items.view" || target.status === "candidate")) return false;
-      return !!capabilityAccess(app, userId, target.spaceId).source(perm, target.spaceId, own);
+      if (!own && (perm !== "items.view" || target.status === "candidate") && !isOwner(app, userId)) return false;
+      return !!(access ?? capabilityAccess(app, userId, target.spaceId)).source(perm, target.spaceId, own);
     }
     if (target.kind === "run") return canAccessRun(app, userId, target.id, perm);
     if (target.kind === "item") {
