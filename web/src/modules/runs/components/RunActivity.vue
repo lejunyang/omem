@@ -99,7 +99,10 @@ function stepArgs(s: Step) {
   return text.length > 4000 ? `${text.slice(0, 4000)}\n…（共 ${text.length} 字）` : text;
 }
 const shownStep = ref<string | null>(null);
-const statusLines = computed(() => events.value.filter((e) => e.type === "status" || e.type === "check").slice(-3));
+const statusLines = computed(() => events.value.filter((e) => (e.type === "status" && typeof e.data?.group_id !== "string") || e.type === "check").slice(-3));
+/** A light judgement this run went through (精读轻判 …): its records answer the owner only (`/api/ai/decision/records`). */
+const judgements = computed(() => events.value.filter((e) => e.type === "status" && typeof e.data?.group_id === "string" && typeof e.data?.task === "string"));
+const seesDecisions = computed(() => !state.me || state.me.role === "owner");
 const text = computed(() => events.value.filter((e) => e.type === "text").map((e) => e.data.text).join("") + live.value);
 const running = computed(() => run.value && ["queued", "running"].includes(run.value.status));
 
@@ -132,6 +135,10 @@ defineExpose({ text });
       <span v-if="running && steps.length" class="muted ellipsis last">{{ stepLabel(steps[steps.length - 1]) }}</span>
       <Icon :name="expanded ? 'down' : 'right'" :size="14" />
     </button>
+    <div v-for="j in judgements" :key="j.seq" class="judged small">
+      <span class="muted">{{ j.data.text }}</span>
+      <router-link v-if="seesDecisions" :to="{ path: '/decisions', query: { runId, group: j.data.group_id } }">看这次判断</router-link>
+    </div>
     <div v-if="!running && (writes.length || (link && steps.length))" class="wrote small">
       <template v-if="writes.length">
         <span class="muted">这次写下</span>
@@ -171,6 +178,14 @@ defineExpose({ text });
 </template>
 
 <style scoped>
+.judged {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* One column no wider than the place it sits in: a step's long command line is cut with an ellipsis
    instead of widening the list, the answer below it and the page. */
 .activity {
