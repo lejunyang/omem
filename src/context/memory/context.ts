@@ -26,7 +26,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
         },
       ],
     },
-    write: { tools: ["remember", "supersede", "forget", "organize_memories", "review_memories"], check: "checkMemory", review: "markReviewed" },
+    write: { tools: ["remember", "supersede", "forget", "organize_memories", "review_memories", "review_reply_outcomes"], check: "checkMemory", review: "markReviewed" },
     origin: { refs: ["mem:<id>", "src:<id>#Lx-Ly", "msg:<id>"], reader: "renderMemorySource" },
     version: ["supersede"], maintenance: ["memory-review", "memory-organize", "dream"], promotion: [],
     requires: ["sources", "search"],

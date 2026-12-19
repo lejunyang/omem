@@ -21,6 +21,9 @@ const { createRun } = await import("../../../src/kernel/agent/run/runs.ts");
 const { addMessage, createThread } = await import("../../../src/kernel/agent/session/threads.ts");
 const { callTool, issueToolToken, toolContextForToken } = await import("../../../src/agents/tools.ts");
 const { all, one, run } = await import("../../../src/core/db.ts");
+const { remember } = await import("../../../src/context/memory/store.ts");
+const { recordRecalls, markUsed } = await import("../../../src/context/memory/recall-stats.ts");
+const { writePage } = await import("../../../src/context/wiki/store.ts");
 const { createUser } = await import("../../../src/core/users.ts");
 const { ensureDefaultSchedules, listSchedules } = await import("../../../src/kernel/runs/scheduler.ts");
 const { clearInsightsCache, insights } = await import("../../../src/loops/insights/insights.ts");
@@ -75,6 +78,11 @@ const reviewer = (app: App, runId: string | null, role = "outcome-reviewer") =>
 const handle = (app: App, runId: string) => handlers.get("outcome-review")!({ app, run: getRun(app, runId), signal: new AbortController().signal, event: () => {}, output: () => {} } as never);
 const answer = (run_id: string, label: string, why = "依据：之后的那句话", missing?: string) => ({ run_id, label, why, ...(missing ? { missing } : {}) });
 
+function loggedReads(app: App, runId: string, opened: string[], id = runId) {
+  run(app.db, `insert into search_log(id, at, run_id, user_id, purpose, query, query_hash, opened)
+    values(?,?,?,'owner','answer','报销','demo',?)`, id, ago(30), runId, JSON.stringify(opened));
+}
+
 describe("回扫回答", () => {
   it("从最早的开始，一段是一个会话当天的回答；几个短会话可以一起；满一天才扫；一次只排一段；默认开着", () => {
     const app = fresh();
@@ -108,6 +116,86 @@ describe("回扫回答", () => {
     expect(task).toContain("件 rt_old「上上周的退款 UV」");
     expect(task).toContain("- 取数分析：从数据平台查数");
     expect(task.indexOf("上周 UV 是 1,284")).toBeLessThan(task.indexOf("PC 和移动端分开"));
+  });
+
+  it("每次回答下面只列本次带上的记忆和打开的普通页，同文的回答也各有自己的清单", () => {
+    const app = fresh();
+    const c = conversation(app);
+    const first = c.ask(30, "报销要留什么？", "请保留凭据。");
+    const next = c.ask(29, "出差呢？", "请保留凭据。");
+    const pref = remember(app, { spaceId: "personal", kind: "preference", content: "先写结论。", createdBy: "user" });
+    const fact = remember(app, { spaceId: "personal", kind: "fact", content: "报销要留凭据。".repeat(12) + "末尾", createdBy: "user" });
+    recordRecalls(app, [pref.id], { runId: first, via: "lesson" });
+    recordRecalls(app, [fact.id], { runId: first, via: "passive" });
+    recordRecalls(app, [fact.id], { runId: next, via: "recall" });
+    recordRecalls(app, [pref.id], { runId: next, purpose: "upkeep" });
+    for (const [slug, kind] of [["guide/travel", "guide"], ["state/work", "page"], ["example", "case"], ["people/member", "page"]]) {
+      writePage(app, "personal", slug, { meta: { title: "报销", kind }, body: "请保留凭据。" }, { commit: false });
+    }
+    const page = "page:personal/guide/travel";
+    loggedReads(app, first, [page, "src:source", "page:personal/example", "page:personal/state/work", "page:personal/people/member"]);
+    loggedReads(app, first, [page], "again");
+    const task = reviewTask(app, [{ runId: first }, { runId: next }]);
+    const [a, b] = task.split(`**回答 ${next}**`);
+    expect(a).toContain(`mem:${pref.id}（lesson）先写结论。`);
+    expect(a).toContain(`mem:${fact.id}（passive）报销要留凭据。`);
+    expect(a).not.toContain("末尾");
+    expect(a.match(/page:\S+/g)).toEqual([page]);
+    expect(b).toContain(`mem:${fact.id}（recall）`);
+    expect(b).not.toContain(pref.id);
+    expect(b).not.toContain(page);
+  });
+
+  it("清单各自截到 12 条记忆和 8 个页面，截掉的和其他回答的标记都忽略并提示", async () => {
+    const app = fresh();
+    const c = conversation(app);
+    const runId = c.ask(30, "差旅报销怎么办？", "请保留凭据。");
+    const other = c.ask(29, "住宿呢？", "附上发票。");
+    const ids = Array.from({ length: 14 }, (_, i) => remember(app, { spaceId: "personal", kind: "fact", content: `第 ${i} 项凭据`, createdBy: "user" }).id);
+    recordRecalls(app, ids, { runId, via: "lesson" });
+    recordRecalls(app, [ids[0]], { runId, via: "recall" });
+    recordRecalls(app, [ids[0]], { runId: other, via: "passive" });
+    markUsed(app, runId, [ids[1]]);
+    const pages = Array.from({ length: 9 }, (_, i) => `page:personal/guide/${i}`);
+    loggedReads(app, runId, pages);
+    loggedReads(app, other, ["page:personal/other"]);
+    const [sweep] = scheduleOutcomeReview(app);
+    const task = reviewTask(app, batchOf(sweep.input));
+    expect(task).toContain(`mem:${ids[0]}（lesson、recall）`);
+    expect(task).toContain(`mem:${ids[11]}`);
+    expect(task).not.toContain(ids[12]);
+    expect(task).toContain("另有 2 条记忆");
+    expect(task).toContain(pages[7]);
+    expect(task).not.toContain(pages[8]);
+    expect(task).toContain("另有 1 条页面");
+    const ignored = [`mem:${ids[12]}`, pages[8], "page:personal/other", "src:source"];
+    const helped = [`mem:${ids[0]}`, pages[7], pages[7], ...ignored];
+    const ctx = reviewer(app, sweep.id);
+    const args = { tasks: [{ title: "差旅报销", type: "咨询答疑", new_type: { description: "咨询办理流程" }, outcome: "done",
+      answers: [{ ...answer(runId, "resolved"), helped }, answer(other, "resolved")] }] };
+    const submitted = await callTool(ctx, "review_reply_outcomes", args);
+    expect(submitted.text).toContain("已忽略");
+    for (const ref of ignored) expect(submitted.text).toContain(ref);
+    expect(submitted.text).toContain("都交齐了");
+    expect((await callTool(ctx, "review_reply_outcomes", args)).text).toContain("已经交过了");
+    expect(all(app.db, "select memory_id, run_id, via from memory_recalls where helped = 1 order by id")).toEqual([
+      { memory_id: ids[0], run_id: runId, via: "lesson" }, { memory_id: ids[0], run_id: runId, via: "recall" },
+    ]);
+    expect(all(app.db, "select memory_id, helped from memory_recalls where used = 1")).toEqual([{ memory_id: ids[1], helped: 0 }]);
+    expect(all(app.db, "select * from page_helps")).toEqual([{ space_id: "personal", slug: "guide/7", day: replyOutcome(app, runId)!.at.slice(0, 10), n: 1 }]);
+  });
+
+  it("同一天两次回答用到同一页，按原回答日累计两次", async () => {
+    const app = fresh();
+    const c = conversation(app);
+    const ids = [c.ask(30, "报销要什么？", "保留凭据。"), c.ask(30, "怎么交？", "附上凭据。")];
+    const page = "page:personal/guide/travel";
+    for (const id of ids) loggedReads(app, id, [page]);
+    const [sweep] = scheduleOutcomeReview(app);
+    hand = () => [{ title: "差旅报销", type: "咨询答疑", new_type: { description: "咨询办理流程" }, outcome: "done",
+      answers: ids.map(id => ({ ...answer(id, "resolved"), helped: [page] })) }];
+    expect(await handle(app, sweep.id)).toMatchObject({ swept: 2 });
+    expect(all(app.db, "select day, n from page_helps")).toEqual([{ day: replyOutcome(app, ids[0])!.at.slice(0, 10), n: 2 }]);
   });
 
   it("交结论：分件、标注和缺的是什么、类型（没有的自动建）、查数记录；同意第一遍的记同意，不同的改判；本人标的不动", async () => {

@@ -192,6 +192,11 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
   const scope = accessibleSpaces(c.app, c.viewer);
   const visible = (space: string) => (!c.f.space || space === c.f.space) && (scope === null || scope.includes(space));
   const specific = runFiltered(c.f);
+  const recalls = all<{ id: number; at: string; run_id: string | null; purpose: string; via: string; used: number; helped: number }>(c.app.db,
+    "select id, at, run_id, purpose, via, used, helped from memory_recalls where at >= ? and at < ?", c.f.start, c.f.end).filter(r => r.run_id && c.ids.has(r.run_id));
+  const answers = recalls.filter(r => r.purpose === "answer");
+  const showHelpedMemories = shows("memory") && answers.some(r => r.helped);
+  const helpedPages: RecordRef[] = [];
   if (c.owner && !specific) {
     if (!c.f.space && shows(null)) {
       const labels = new Map(contextDeclarations().flatMap(({ declaration }) =>
@@ -203,7 +208,7 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
       if (carried.length) {
         s.charts.push({ title: "提示里自动带上的知识，各占多少字", kind: "hbar", unit: "字", labels: shown, series: [{ name: "字数", values: carried.map(row => row.chars) }] });
         s.charts.push({ title: "各带了几次", kind: "hbar", unit: "次", labels: shown, series: [{ name: "次数", values: carried.map(row => row.blocks) }] });
-        s.notes.push("自动带上的只记了带了几次、多少字，还没有记后来用没用上。");
+        s.notes.push(showHelpedMemories ? "注入按次数和字数统计。记忆另按来路统计被引用和回扫标为帮上了的次数。" : "自动带上的只记了带了几次、多少字，还没有记后来用没用上。");
       }
     }
     const pages = all<{ space_id: string; slug: string }>(c.app.db, "select space_id, slug from pages").filter(p => visible(p.space_id));
@@ -212,6 +217,10 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
     const pr = pages.map(p => ({ id: `${p.space_id}/${p.slug}`, at: "", label: `${p.space_id}/${p.slug}`, link: `#/wiki/${encodeURIComponent(p.space_id)}/${p.slug.split("/").map(encodeURIComponent).join("/")}`, value: readKeys.has(`${p.space_id}/${p.slug}`) ? 1 : 0 }));
     const readPages = pr.filter(p => p.value === 1);
     if ((pages.length || reads.length) && shows("page")) {
+      const helps = new Map(all<{ id: string; n: number }>(c.app.db,
+        `select p.id, sum(h.n) n from page_helps h join pages p on p.space_id = h.space_id and p.slug = h.slug
+         where h.day >= ? and h.day <= ? and p.created_at < ? group by p.id`, c.f.from, c.f.to, c.f.end).map(p => [p.id, p.n]));
+      for (const p of pr) if (helps.has(p.id)) helpedPages.push({ ...p, value: helps.get(p.id) });
       s.metrics.push(metric(c, "knowledge:pages", "现有页面", pages.length, pr), metric(c, "knowledge:read", "被读过的页面占比", ratio(readPages.length, pages.length), pr, "%", "全部阅读，无法区分回答或整理；明细为现存页面，值 1 表示期间读过、0 表示没读过。page_reads.day 按 UTC 日期记录。"));
       const point = metric(c, "knowledge:readPages", "被读过的页面", readPages.length, readPages);
       s.metrics.push(point);
@@ -220,9 +229,8 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
     const lessons = all<{ id: string; space_id: string; hits: number; last_hit_at: string | null }>(c.app.db, "select id, space_id, hits, last_hit_at from repo_lessons").filter(p => visible(p.space_id));
     if (lessons.length && shows(null)) s.metrics.push(metric(c, "knowledge:lessons", "仓库约定命中（累计）", lessons.reduce((n, p) => n + p.hits, 0), lessons.map(p => ({ id: p.id, at: p.last_hit_at ?? "", label: `仓库约定 · ${p.space_id}`, link: `#/settings?tab=spaces&space=${encodeURIComponent(p.space_id)}`, value: p.hits })), undefined, "累计值，没有逐次命中时间；不受期间限制，不做上一段对比。"));
   } else s.notes.push("页面的阅读和仓库约定的命中没有记下是谁、哪一件事，所以按人、场景等筛选时不显示。");
-  const recalls = all<{ id: number; at: string; run_id: string | null; purpose: string; used: number }>(c.app.db, "select id, at, run_id, purpose, used from memory_recalls where at >= ? and at < ?", c.f.start, c.f.end).filter(r => r.run_id && c.ids.has(r.run_id));
   for (const [purpose, label] of shows("memory") ? [["answer", "回答与办事"], ["upkeep", "后台整理"]] : []) {
-    const xs = recalls.filter(r => r.purpose === purpose);
+    const xs = purpose === "answer" ? answers : recalls.filter(r => r.purpose === purpose);
     const rr = xs.map(r => ({ id: String(r.id), at: r.at, label: `记忆召回 · ${label}`, link: `#/runs/${r.run_id}`, value: r.used }));
     if (recalls.length) s.metrics.push(metric(c, `knowledge:recall:${purpose}`, `${label}召回`, xs.length, rr), metric(c, `knowledge:hit:${purpose}`, `${label}引用率`, ratio(xs.filter(r => r.used).length, xs.length), rr, "%", "召回以后被用上的 ÷ 这类召回。不是检索质量的评测。"));
   }
@@ -233,8 +241,13 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
       if (!values.total || (only && only !== kind)) continue;
       const stages = [["total", "现有"], ["found", "被搜到"], ["opened", "被打开"], ["cited", "被引用"]] as const;
       const points = stages.map(([key, name]) => metric(c, `knowledge:funnel:${kind}:${key}`, `${label} · ${name}`, values[key], [], undefined, "按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"));
+      const labels: string[] = stages.map(([, name]) => name);
+      if (kind === "page" && helpedPages.length) {
+        labels.push("被标为帮上了");
+        points.push(metric(c, "knowledge:helped:page", "页面 · 被标为帮上了", helpedPages.length, helpedPages, undefined, "按回答的 UTC 日期统计，每个现有页面只算一次。明细列出每页帮上了几次。"));
+      }
       s.metrics.push(...points, metric(c, `knowledge:funnel:${kind}:never`, `${label} · 写成超过14天从没被搜到`, values.neverFound, funnel.neverFound.filter(r => r.kind === kind).map(r => ({ id: r.ref, at: r.writtenAt, label: r.title, link: r.ref.startsWith("page:") ? `#/wiki/${r.ref.slice(5)}` : r.ref.startsWith("mem:") ? "#/memory" : `#/sources/${r.ref.slice(4)}` })), undefined, "自启用记录后从没出现在前十；清理检索明细保留首次命中。清单三类合计最多50条。"));
-      s.charts.push({ title: `${label}检索漏斗`, kind: "hbar", labels: stages.map(([,name]) => name), series: [{ name: label, values: stages.map(([key]) => values[key]) }], points });
+      s.charts.push({ title: `${label}检索漏斗`, kind: "hbar", labels, series: [{ name: label, values: points.map(p => p.value!) }], points });
     }
     if (!c.f.space) {
       const misses = searchMissSummary(c.app, { from: c.f.start, to: c.f.end, ...(c.owner ? {} : { userId: c.viewer }) });
@@ -248,6 +261,21 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
   }
   const ms = s.metrics.filter(m => m.key.startsWith("knowledge:recall:"));
   if (ms.length) s.charts.push({ title: "记忆被召回是为了什么", kind: "hbar", labels: ms.map(m => m.label), series: [{ name: "召回", values: ms.map(m => m.value!) }], points: ms });
+  if (showHelpedMemories) {
+    const table = "回答与办事时，哪些记忆帮上了";
+    const sources = [["lesson", "按任务挑的偏好与经验"], ["passive", "按这轮对话带上"], ["recall", "助手主动查"]] as const;
+    const columns = [["used", "被引用"], ["helped", "回扫标为帮上了"]] as const;
+    const rows = sources.map(([via, row]) => columns.map(([key, col]) => {
+      const label = `${row} · ${col}`;
+      const hits = answers.filter(r => r.via === via && r[key]);
+      const records = hits.map(r => ({ id: String(r.id), at: r.at, label, link: `#/runs/${r.run_id}` }));
+      return metric(c, `knowledge:${key}:${via}`, label, hits.length, records, "次", undefined, { table, row, col });
+    }));
+    const points = rows.flat();
+    s.metrics.push(...points);
+    s.charts.push({ title: table, kind: "hbar", unit: "次", labels: sources.map(([, row]) => row),
+      series: columns.map(([, name], i) => ({ name, values: rows.map(row => row[i].value!) })), points });
+  }
   if (!s.metrics.length && !s.charts.length) s.empty = "还没有可归属的知识使用记录；阅读 Wiki、召回记忆或尝试技能后会填入。";
   s.notes.push("技能只数夜间复盘里试用的次数和胜负，不是全部调用。检索后什么都没打开是待核查线索，不能直接当作检索失败。");
   return s;
