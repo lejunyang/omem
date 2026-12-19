@@ -4,7 +4,7 @@ import type { App } from "../../../core/app.ts";
 import { allProfiles, providerFormats, type AgentProfile } from "../../../core/config.ts";
 import { keyOf } from "./ai-keys.ts";
 import { relayClient, relayTokenOk } from "./ai-relay-addr.ts";
-import { markDown, markOutOfQuota, outOfQuotaList, quotaResetAt } from "../backends/capacity.ts";
+import { markDown, markOutOfQuota, resumeAt } from "../backends/capacity.ts";
 import { agentRunError } from "../types.ts";
 import { classifyError, type ErrorKind } from "./ai-errors.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, oversizedText, requestWithAiLimit, streamWithAiUsage } from "./ai-request.ts";
@@ -74,9 +74,6 @@ export function relayFailure(app: App, profile: AgentProfile, since: number): (E
   return null;
 }
 
-export const resumeAt = (app: App, kind: ErrorKind, at: number) =>
-  kind === "daily" ? quotaResetAt("daily limit", new Date(at), app.config.timezone) : new Date(at + 24 * HOUR);
-
 /**
  * One error answer of a key's provider: kept for the API key page, and for an agent's backend the
  * key set aside by its kind; the owner told when it needs them. `profile`: the backend that got it
@@ -107,11 +104,7 @@ export function noteProviderError(app: App, provider: string, status: number, c:
   }
 }
 
-/** Whether a key's backends are set aside for a spent quota or a refused key, and until when. */
-export function keyPaused(app: App, provider: string) {
-  const q = outOfQuotaList(app).find((x) => x.source === `key:${provider}`);
-  return q ? { until: q.until, message: q.message } : null;
-}
+export { keyPaused } from "../backends/capacity.ts";
 
 /** The owner's "检查" passed: the key's own records start over. */
 export function forgetRelayErrors(app: App, provider: string) {

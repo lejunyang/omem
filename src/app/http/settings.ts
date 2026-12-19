@@ -16,7 +16,7 @@ import { listAgentProfiles } from "../../kernel/agent/run/runner.ts";
 import { toolList } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
 import { enabledModules } from "../../kernel/modules/host.ts";
-import { forgetRelayErrors, keyPaused, relayRequest, relayStats } from "../../kernel/agent/ai/ai-relay.ts";
+import { keyPaused, relayRequest, relayStats } from "../../kernel/agent/ai/ai-relay.ts";
 import { aiRateLimitStats } from "../../kernel/agent/ai/ai-rate-limit.ts";
 import { allProfiles, keyBackendsOf, keyedProfiles, providerFormats, providerModels, configSchema, prepareConfigSave } from "../../core/config.ts";
 import { rezoneScheduler } from "../../kernel/runs/scheduler.ts";
@@ -326,11 +326,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const only = q(z.object({ models: z.array(z.string().min(1).max(200)).max(20).optional() }), req.body ?? {}).models;
     const r: { ok: boolean; detail: string; anthropicUrl?: string } = await testProvider(p, key);
     if (!r.ok) return r;
-    // Checked and fine: its backends are used again (a spent quota or a refused key the relay noted is over).
-    const { clearOutOfQuota } = await import("../../kernel/agent/backends/capacity.ts");
-    clearOutOfQuota(app, `key:${p.id}`);
-    forgetRelayErrors(app, p.id);
-    (await import("../../kernel/asks/decision.ts")).clearDecisionPause(app, p.id);
+    (await import("../../kernel/asks/decision.ts")).clearProviderPause(app, p.id);
     await freshModels(p.id);
     if (p.kind !== "openai-compatible" && p.kind !== "ark") return r;
     // A third party: find its Anthropic-shaped address (Claude Code needs one; Ark's is known) and call the backends' model once.
