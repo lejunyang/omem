@@ -136,7 +136,11 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   let replacing = false;
   try {
     for (const name of ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos", PERSONAL_RULE_LOCAL_DIR])
-      if (existsSync(join(home, name))) { renameSync(join(home, name), join(backup, name)); moved.push(name); }
+      if (existsSync(join(home, name))) {
+        if (name === PERSONAL_RULE_LOCAL_DIR) mkdirSync(dirname(join(backup, name)), { recursive: true, mode: 0o700 });
+        renameSync(join(home, name), join(backup, name));
+        moved.push(name);
+      }
     replacing = true;
     const staging = mkdtempSync(join(home, ".pull-db-"));
     try {

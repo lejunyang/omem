@@ -1,3 +1,4 @@
+import { PERSONAL_RULE_LOCAL_DIR } from "../../../../src/core/local-state-paths.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,7 +44,7 @@ const roots: string[] = [];
 const apps = new Set<App>();
 const dbFile = (home: string) => join(home, "omem.db");
 afterEach(() => {
-  for (const a of apps) a.db.close();
+  for (const a of apps) if (a.db.isOpen) a.db.close();
   apps.clear();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -281,4 +282,27 @@ it("只有 A6 本机空表也不能进来件或被整库覆盖", async () => {
   const clean = await buildSnapshot(ordinary, { parts: [] }, root);
   expect(() => overwriteLocal(local.home, clean.dir)).toThrow(/私人记录，未覆盖/);
   expect(one(local.db, "select count(*) n from decision_pilot_balances")).toEqual({ n: 0 });
+});
+
+
+it("本机个人规则侧库不进入精简或全量包，整库覆盖只备份本机旧侧库且从不装入对端侧库", async () => {
+  const root = fixtureRoot(), local = appAt(root, "rules-local"), remote = appAt(root, "rules-peer");
+  const sidecar = (home: string) => join(home, PERSONAL_RULE_LOCAL_DIR, "state.sqlite");
+  for (const [app, marker] of [[local, "fixture-only-local"], [remote, "fixture-only-peer"]] as const) {
+    mkdirSync(join(app.home, PERSONAL_RULE_LOCAL_DIR), { recursive: true });
+    writeFileSync(sidecar(app.home), marker);
+  }
+  for (const strip of [true, false]) {
+    const built = await buildSnapshot(remote, { parts: [], strip }, root);
+    expect(existsSync(sidecar(built.dir))).toBe(false);
+    expect(readFileSync(dbFile(built.dir)).includes(Buffer.from("fixture-only-peer"))).toBe(false);
+  }
+  const fetched = await buildSnapshot(remote, { parts: [] }, root);
+  // Even if an unrelated file landed in the fetched directory, overwrite accepts only the defined paths.
+  mkdirSync(join(fetched.dir, PERSONAL_RULE_LOCAL_DIR), { recursive: true });
+  writeFileSync(sidecar(fetched.dir), "fixture-only-peer");
+  local.db.close();
+  const backup = overwriteLocal(local.home, fetched.dir);
+  expect(existsSync(sidecar(local.home))).toBe(false);
+  expect(readFileSync(sidecar(backup), "utf8")).toBe("fixture-only-local");
 });
