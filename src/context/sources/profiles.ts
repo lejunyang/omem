@@ -542,6 +542,14 @@ export function batchPeople(app: App, sourceId: string, from: number, reader: {
     });
 }
 
+/** 查聊天材料对应的会话和直接挂载的事项。只在事项里引用、没挂为材料的会话也保留。 */
+export function chatSourceLinks(app: App, ids: string[]) {
+  return all<{ id: string; uri: string; item_id: string | null }>(app.db,
+    `select s.id, s.uri, m.item_id from sources s
+      left join item_materials m on m.kind = 'source' and m.ref = s.id
+      where s.kind = 'chat' and s.deleted_at is null and s.id in (select value from json_each(?))`, JSON.stringify(ids));
+}
+
 /**
  * The open items of this person a chat is tied to: the chat's sources are among an item's materials,
  * some current finding of the chat points at it, or the item came from lines of this chat (its
@@ -552,7 +560,7 @@ export function batchPeople(app: App, sourceId: string, from: number, reader: {
 export function chatOpenItems(app: App, chatId: string, userId: string): { id: string; title: string }[] {
   const sources = all<{ id: string }>(app.db, "select id from sources where kind = 'chat' and deleted_at is null and (uri = ?1 or uri like ?2)", `lark:${chatId}`, `lark:${chatId}@%`).map((r) => r.id);
   const ids = new Set<string>([
-    ...all<{ item_id: string }>(app.db, "select distinct item_id from item_materials where kind = 'source' and ref in (select value from json_each(?))", JSON.stringify(sources)).map((r) => r.item_id),
+    ...chatSourceLinks(app, sources).flatMap(r => r.item_id ? [r.item_id] : []),
     ...all<{ item_id: string }>(app.db, "select distinct item_id from source_findings where chat_id = ? and item_id is not null and superseded_at is null and retracted = 0", chatId).map((r) => r.item_id),
     ...all<{ id: string }>(app.db, `select i.id from items i where i.user_id = ? and i.status not in ('done','cancelled','expired')
         and exists(select 1 from json_each(i.source_refs) j, json_each(?) s where j.value = 'src:' || s.value or substr(j.value, 1, length(s.value) + 5) = 'src:' || s.value || '#')

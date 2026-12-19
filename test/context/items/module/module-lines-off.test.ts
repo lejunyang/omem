@@ -1,5 +1,5 @@
 // N10b（docs/v2/restructure/context.md §3.3）：工作线做成可关的模块 lines（requires items）。全开时登记和行为同核心；
-// 关掉后线的三个工具、工作页和线的页的接口、线的三种卡、巡检里共同的线和线的观察收尾、看线和收尾的运行都停，
+// 关掉后线的工具、工作页和线的页的接口、线的三种卡、巡检里共同的线和线的观察收尾、看线和收尾的运行都停，
 // 父事项、事项的其他工具和接口、核心在 /api/work/ 下的接口照常；线的数据不动，再开原样。
 // /api/work/ 这段和工作近况（work 模块）共用：两边单独关掉时各只关自己的。
 import { spawnSync } from "node:child_process";
@@ -38,15 +38,16 @@ type Server = Awaited<ReturnType<typeof startServer>>;
 const DAY = 86_400_000;
 const linesOff = { modules: { disabled: ["lines"] } };
 const workOff = { modules: { disabled: ["work"] } };
-const lineTools = ["submit_line_state", "line_people", "propose_lines"];
+const lineTools = ["submit_line_state", "line_people", "propose_lines", "read_line_overview"];
 // The items module's own tools and the three shared ones: there with the lines module off.
 const itemTools = ["sync_assigned_item", "settle_items", "propose_item_update", "list_item_proposals", "resolve_item_proposal", "list_items", "read_item", "upsert_item"];
 const lineCards = ["line-next", "line-propose", "line-end"];
-/** The lines module's fifteen routes and their rules, as kernel/identity/routes/work.ts had them. */
+/** The lines module's routes and their rules. */
 const moved = {
   "GET /api/work": { cap: "work.view", at: "list" },
   "GET /api/work/activities": { cap: "work.view", at: "list" },
   "GET /api/work/:id": { cap: "work.view", at: "list" },
+  "GET /api/work/lines/:id/overview": { cap: "work.view", at: "list" },
   "POST /api/work/:id/refresh": { cap: "items.operate", at: "item:p.id" },
   "POST /api/work/:id/tentative": { cap: "items.operate", at: "item:p.id" },
   "GET /api/work/ended": { cap: "work.view", at: "list" },
@@ -71,7 +72,7 @@ const kept = {
   "PUT /api/me/assist": "self",
 };
 type Request = { method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; url: string; payload?: object };
-/** One request for each of the lines module's routes. None of them writes: bodies that fail their check, ids that are not there. */
+/** Requests on a personal line. None writes: bodies that fail their check, ids that are not there. */
 const lineRequests = (line: string): Request[] => [
   { method: "GET", url: "/api/work" },
   { method: "GET", url: "/api/work/activities" },
@@ -217,8 +218,8 @@ it("全开登记同核心；/api/work/ 下逐条：只关 work 时线和核心�
     for (const name of lineTools) expect(tools.find(t => t.name === name)?.module, name).toBe("lines");
     for (const [key, rule] of Object.entries({ ...moved, ...kept })) expect(ROUTE_RULES[key], key).toEqual(rule);
     expect(linesModule.routes?.legacy).toEqual(Object.keys(moved));
-    expect(TOOL_GROUPS.find(g => g.id === "lines")).toMatchObject({ capability: "items.edit", tools: ["line_people"] });
-    expect(expandTools(["group:lines"])).toEqual(["line_people"]);
+    expect(TOOL_GROUPS.find(g => g.id === "lines")).toMatchObject({ capability: "items.edit", tools: ["line_people", "read_line_overview"] });
+    expect(expandTools(["group:lines"])).toEqual(["line_people", "read_line_overview"]);
     expect(linesModule.consumers).toEqual(consumers.filter(c => c.id === "items.lines"));
     expect(contextConsumers().filter(c => c.consumer.id === "items.lines").map(c => c.owner)).toEqual(["lines"]);
     expect(contextDeclaration("lines")?.owner).toBe("lines");
@@ -243,13 +244,13 @@ it("全开登记同核心；/api/work/ 下逐条：只关 work 时线和核心�
     expect(await answers(http, lineRequests(line.id))).toEqual(linesOn);
     expect(await answers(http, coreRequests(item.id))).toEqual(coreOn);
 
-    // Only the lines off: its fifteen close, the core's (two under /api/work/) and the work module stay.
+    // Only the lines off: its routes close, the core's (two under /api/work/) and the work module stay.
     syncModules(linesOff);
     expect(moduleEnabled("work")).toBe(true);
     expect(roleNames.includes("work-state")).toBe(true);
     for (const key of Object.keys(moved)) expect(closedModuleRoute(...reach(key)), key).toBe(true);
     for (const key of Object.keys(kept)) expect(closedModuleRoute(...reach(key)), key).toBe(false);
-    for (const r of lineRequests(line.id)) {
+    for (const r of [...lineRequests(line.id), { method: "GET" as const, url: `/api/work/lines/${line.id}/overview` }]) {
       const res = await http.inject(r);
       expect([res.statusCode, res.json().error], `${r.method} ${r.url}`).toEqual([404, "模块已关闭"]);
     }
@@ -298,7 +299,7 @@ it("关掉后线的工具、接口、卡、巡检两项都停，父事项和事�
     expect(contextActive("items")).toBe(true);
     expect(contextState().stopped).toContainEqual({ id: "items.lines", owner: "lines", reasons: ["module"] });
 
-    // Tools: the lines' three are gone, the items' own and the shared ones stay; the group is still a known name.
+    // Tools: the lines' tools are gone, the items' own and the shared ones stay; the group is still a known name.
     const names = toolList().map(t => t.name);
     for (const name of lineTools) expect(names, name).not.toContain(name);
     for (const name of itemTools) expect(names, name).toContain(name);

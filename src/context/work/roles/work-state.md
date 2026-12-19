@@ -1,6 +1,6 @@
 ---
 description: 每晚整理本人的工作近况（在推进的几条线、最近活跃的会话文档和编码）、常打交道的人的人物卡和共享画像
-tools: [list_spaces, search, scan, read_source, list_sources, list_pages, read_page, write_page, recall, list_items, read_item, list_conversations, read_conversation, list_runs, read_run, list_skills, read_skill, lark_read, propose_lines, update_profile, read_profile, read_findings]
+tools: [list_spaces, search, scan, read_source, list_sources, list_pages, read_page, write_page, recall, list_items, read_item, read_line_overview, list_conversations, read_conversation, list_runs, read_run, list_skills, read_skill, lark_read, propose_lines, update_profile, read_profile, read_findings]
 writes: false
 modes: [read-only, default, plan]
 ---
