@@ -4,7 +4,7 @@ import { now, sha256, stableJson } from "../../../core/util.ts";
 import type { AgentSpec } from "../prompt/specs.ts";
 import type { runRole } from "../run/runner.ts";
 import { sessionForTurn } from "./live.ts";
-import { savePersonSession } from "./person-sessions.ts";
+import { personSessions, savePersonSession } from "./person-sessions.ts";
 import { getThread } from "./threads.ts";
 
 /** The guest run holds the question and reply. Only backend continuity belongs in the conversation. */
@@ -28,4 +28,14 @@ export function guestSession(app: App, threadId: string, senderId: string, userI
       run(app.db, "update conversations set updated_at = ?, agent_turns = ? where id = ?", now(), turns, threadId);
     },
   };
+}
+
+/** A handover runs in this conversation's lane. Once it takes the backend session, a guest cannot
+ * resume it and read what the rule's tools return. Keep the guest's turn count for the notice. */
+export function takeGuestSession(app: App, threadId: string) {
+  const [last] = personSessions(app, getThread(app, threadId));
+  if (!last?.session) return;
+  savePersonSession(app, threadId, { ...last, session: null });
+  const [profileId, , , model, effort] = last.key.split("|");
+  return { resumeSessionId: last.session, profileId, model: model || undefined, effort: effort || undefined };
 }

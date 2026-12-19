@@ -73,6 +73,11 @@ export function turnLine(ctx: ToolContext, permission: "items.edit" | "items.ope
 export function runLarkChat(ctx: ToolContext) {
   const convId = runThread(ctx);
   const conv = convId ? one<{ external_id: string | null }>(ctx.app.db, "select external_id from conversations where id = ? and (channel = 'lark' or channel like 'lark:%')", convId) : undefined;
+  // The profile's conversation key is private. A rule continuing it still replies to its trigger chat.
+  if (conv?.external_id?.startsWith("guest:")) {
+    const { handover, rule } = getRun(ctx.app, ctx.runId!).input as { handover?: { thread: string }; rule: { failureChatId: string } };
+    if (handover?.thread === "continue") return rule.failureChatId;
+  }
   return conv?.external_id?.split("#")[0] || null;
 }
 

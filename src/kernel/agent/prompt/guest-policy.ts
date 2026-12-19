@@ -12,6 +12,7 @@ export const guestSchema = z.object({
   })).default(["help", "stop"]),
   perDay: z.number().int().positive().default(30),
   perChatDay: z.number().int().positive().default(200),
+  whenMemberPresent: z.enum(["guest", "open"]).optional().describe("群里有 omem 用户时仍按访客权限回答（guest，默认），或交给主助手（open）"),
 });
 
 /** The bot delivers the answer itself. No access to the owner's conversations or other runs. */
