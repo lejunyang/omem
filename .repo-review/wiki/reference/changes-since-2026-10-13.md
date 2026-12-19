@@ -13,6 +13,12 @@ updated: 2026-12-19
 - 巡检保留按更新时间分页的游标：助手看完或预筛登记补看后才往后翻。
 - 现状和接下来的顺序见[实施状态](../../../docs/v2/restructure/automation-delivery.md)。
 
+## 2026-12-19　网页上开关内置模块（重构 U0）
+
+- 设置 → 系统 →“预设与模块”（原“预设与知识种类”）多了“模块”卡：每个内置模块一个开关，写 `modules.disabled`，重启服务后生效。
+- 关一个模块前列出依赖它、会一起关的模块；被带下去的模块在自己那一行写明原因。
+- 接口沿用种类开关的 `PUT /api/context`，带 `{module, enabled}`；`GET /api/context` 多返回 `modules`（设置、当前、重启后）和 `unknownModules`。从 `src/app/context-settings.ts` 读起。
+
 ## 2026-12-19　重构收尾里改了行为的几处改回去
 
 12-18 夜里到 12-19 的重构收尾（模块化、设置、最后一波）顺带改了几处模块开着时的行为，复核后改回原样，逐条对照见[交接](../../../docs/v2/restructure/handover-4-6.md)：

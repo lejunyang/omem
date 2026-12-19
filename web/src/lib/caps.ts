@@ -33,7 +33,13 @@ export type ContextKind = {
   configuredEnabled: boolean; effectiveEnabled: boolean; effectiveReason: string | null;
   nextEnabled: boolean; nextReason: string | null; blockedBy?: string;
 };
+/** A built-in module's switch: what is saved, what runs now, what the next start will run. */
+export type ModuleSwitch = {
+  id: string; label: string; description: string; requires: string[];
+  configuredEnabled: boolean; effectiveEnabled: boolean; nextEnabled: boolean; blockedBy?: string;
+};
 export type ContextSettings = {
+  modules: ModuleSwitch[]; unknownModules: string[];
   kinds: ContextKind[]; restartRequired: boolean; unknown: string[]; refused: { id: string; reason: string }[];
 };
 export const runningModules = shallowRef<RuntimeModule[] | null>(null);

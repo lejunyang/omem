@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { get, post, put, ApiError } from "../../../api";
-import { contextSettings, runningModules, settingsArea, type ContextKind, type ContextSettings } from "../../../lib/caps";
+import { contextSettings, runningModules, settingsArea, type ContextKind, type ContextSettings, type ModuleSwitch } from "../../../lib/caps";
 import { confirmDialog } from "../../../lib/dialog";
 import { state } from "../../../store";
 import { useSettings } from "../lib/ctx";
@@ -33,7 +33,26 @@ const problem = ref(""), contextProblem = ref(""), notice = ref("");
 const choices = computed(() => catalog.value?.presets.map(entry => ({ value: entry.id, label: entry.label })) ?? []);
 const presetName = (id: string) => choices.value.find(entry => entry.value === id)?.label ?? id;
 const kindName = (id: string) => contextSettings.value?.kinds.find(kind => kind.id === id)?.label ?? id;
-const moduleName = (id: string) => runningModules.value?.find(entry => entry.id === id)?.label ?? kindName(id);
+const moduleName = (id: string) => (contextSettings.value?.modules ?? runningModules.value)?.find(entry => entry.id === id)?.label ?? kindName(id);
+/** Modules that go off with this one at the next start: whatever requires it, directly or through another. */
+function dependants(id: string) {
+  const out = new Set<string>();
+  const list = contextSettings.value?.modules ?? [];
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const entry of list) {
+      if (out.has(entry.id) || !entry.nextEnabled || !entry.requires.some(need => need === id || out.has(need))) continue;
+      out.add(entry.id); grew = true;
+    }
+  }
+  return list.filter(entry => out.has(entry.id));
+}
+/** Says something only when there is something to know: a pending change, or a module another one keeps off. */
+function moduleState(entry: ModuleSwitch) {
+  const why = !entry.nextEnabled && entry.blockedBy ? `依赖的「${moduleName(entry.blockedBy)}」关着` : "";
+  if (entry.effectiveEnabled === entry.nextEnabled) return why;
+  return `重启后${entry.nextEnabled ? "打开" : "关闭"}${why && `（${why}）`}`;
+}
 const onOff = (enabled: boolean) => enabled ? "开" : "关";
 function reason(kind: ContextKind, next: boolean) {
   const cause = next ? kind.nextReason : kind.effectiveReason;
@@ -84,6 +103,21 @@ async function toggle(kind: ContextKind, enabled: boolean) {
   try {
     contextSettings.value = await put<ContextSettings>("/api/context", { id: kind.id, enabled });
     notice.value = `已保存「${kind.label}」的开关。`;
+  } catch (error) { contextProblem.value = (error as Error).message; }
+  finally { busy.value = false; }
+}
+async function toggleModule(entry: ModuleSwitch, enabled: boolean) {
+  if (busy.value || !editable.value) return;
+  busy.value = true;
+  notice.value = "";
+  preview.value = undefined;
+  try {
+    const pulled = enabled ? [] : dependants(entry.id);
+    if (pulled.length && !await confirmDialog(`关闭「${entry.label}」？`, {
+      message: `${pulled.map(other => `「${other.label}」`).join("、")}依赖它，重启后会一起关。数据和设置都留着。`, okText: "关闭",
+    })) return;
+    contextSettings.value = await put<ContextSettings>("/api/context", { module: entry.id, enabled });
+    notice.value = `已保存「${entry.label}」的开关，重启服务后生效。`;
   } catch (error) { contextProblem.value = (error as Error).message; }
   finally { busy.value = false; }
 }
@@ -150,6 +184,16 @@ async function apply() {
       </div>
     </SetCard>
     <div v-if="notice" role="status" class="small">{{ notice }}</div>
+    <SetCard v-if="contextSettings?.modules" id="set-modules" title="模块">
+      <template #aside><span v-if="!editable" class="badge">只读</span></template>
+      <template #help>模块是一组功能：关掉后它的工具、定时任务和页面不再提供，数据和设置留着。改动在重启服务后生效。</template>
+      <div v-if="contextSettings.unknownModules?.length" class="set-pad warning">设置里还写着不是内置模块的名字：{{ contextSettings.unknownModules.join('、') }}</div>
+      <SetRow v-for="entry in contextSettings.modules" :key="entry.id" :label="entry.label" :off="!entry.nextEnabled">
+        <template v-if="entry.description" #hint>{{ entry.description }}</template>
+        <span v-if="moduleState(entry)" class="small" :class="entry.effectiveEnabled !== entry.nextEnabled ? 'warning' : 'muted'">{{ moduleState(entry) }}</span>
+        <UiCheckbox switch :aria-label="entry.label" :model-value="entry.configuredEnabled" :disabled="!editable || busy" @change="toggleModule(entry, $event)" />
+      </SetRow>
+    </SetCard>
     <SetCard id="set-context" title="知识种类">
       <template #aside><span v-if="!editable" class="badge">只读</span></template>
       <template #help>开关表示保存的选择。关闭不删除数据，重新打开也不会自动开启所需的模块或其他种类。</template>

@@ -4,15 +4,22 @@ import type { App } from "../../core/app.ts";
 import { q, who } from "../../kernel/http/request.ts";
 import { audit } from "../../kernel/identity/permissions.ts";
 import { contextState } from "../../kernel/modules/context-state.ts";
-import { changeContext, contextSettings } from "../context-settings.ts";
+import { changeContext, changeModule, contextSettings } from "../context-settings.ts";
 
-const update = z.strictObject({ id: z.string().min(1).max(40), enabled: z.boolean() });
+const name = z.string().min(1).max(40);
+/** One switch at a time: a kind by `id`, a module by `module`. */
+const update = z.union([z.strictObject({ id: name, enabled: z.boolean() }), z.strictObject({ module: name, enabled: z.boolean() })]);
 export function registerContextRoutes(server: FastifyInstance, app: App) {
   server.get("/api/context", async () => contextSettings(app.home, contextState()));
   server.put("/api/context", async req => {
-    const { id, enabled } = q(update, req.body);
-    const result = changeContext(app.home, id, enabled, contextState());
-    if (result.changed) audit(app, who(req), "context.update", id, { enabled });
+    const body = q(update, req.body);
+    if ("module" in body) {
+      const result = changeModule(app.home, body.module, body.enabled, contextState());
+      if (result.changed) audit(app, who(req), "modules.update", body.module, { enabled: body.enabled });
+      return result;
+    }
+    const result = changeContext(app.home, body.id, body.enabled, contextState());
+    if (result.changed) audit(app, who(req), "context.update", body.id, { enabled: body.enabled });
     return result;
   });
 }
