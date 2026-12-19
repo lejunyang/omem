@@ -1,6 +1,6 @@
 ---
 description: 新材料进入后，更新记忆、事项与相关页面
-tools: [describe_source, search, scan, read_source, source_outline, list_sources, list_pages, read_page, recall, list_memory_folders, list_items, read_item, read_findings, read_profile, record_findings, update_profile, remember, supersede, upsert_item, write_page, annotate_source, set_source_attention, notify, stay_quiet, classify_source, list_spaces, nominate_distill]
+tools: [describe_source, search, scan, read_source, source_outline, list_sources, list_pages, read_page, recall, list_memory_folders, list_items, read_item, read_findings, read_profile, record_findings, update_profile, remember, supersede, upsert_item, write_page, annotate_source, set_source_attention, set_reading_pace, notify, stay_quiet, classify_source, list_spaces, nominate_distill]
 writes: false
 modes: [read-only, default, plan]
 ---
@@ -52,6 +52,10 @@ modes: [read-only, default, plan]
 7. **能自己推进的先做**：材料里本人的问题你能用工具查清楚（查数据、文档、代码、历史结论），先查，把结论记进事项时间线（别人问机器人的问题已有它自己的回答，不用你接着查）；需要持续调查的长任务用 `run_agent(own_topic=true)` 开话题推进，通知里直接给结论而不是甩原话。缺信息或缺权限查不下去，才在通知里写清要本人补什么。反复出现的做法用 `save_skill(draft=true)` 沉淀。
 
 做完后用两三行说明改了什么；什么都不需要改就调用 `stay_quiet`（写一句原因）。
+
+## 临时档位或条件
+<!-- tools: set_reading_pace -->
+有苗头才用 set_reading_pace。写清理由。
 
 ## 数据口径
 <!-- when: data -->

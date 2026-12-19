@@ -38,8 +38,8 @@ export function toolList(filter?: Set<string> | null) {
 }
 
 /** Leave out the tools that are not for this person now (Tool.available). */
-export function dropUnavailable(app: App, userId: string, names: Set<string>) {
-  for (const t of tools) if (t.available && names.has(t.name) && !t.available(app, userId)) names.delete(t.name);
+export function dropUnavailable(app: App, userId: string, names: Set<string>, turn?: Pick<ToolContext, "role" | "runId">) {
+  for (const t of tools) if (t.available && names.has(t.name) && !t.available(app, userId, turn)) names.delete(t.name);
 }
 
 export function contextToolNames(ctx: ToolContext) {
@@ -53,7 +53,7 @@ function namesForCaller(ctx: ToolContext) {
   const fixKept = ctx.userId !== OWNER ? [...names].filter((t) => extensions("runToolGrants").some((grant) => grant(ctx.app, ctx.userId, ctx.runId, t))) : [];
   trimTools(ctx.app, ctx.userId, names, ctx);
   for (const t of fixKept) names.add(t);
-  dropUnavailable(ctx.app, ctx.userId, names);
+  dropUnavailable(ctx.app, ctx.userId, names, ctx);
   if (ctx.role === "guest" || ctx.role === "gatekeeper") for (const name of WEB_TOOL_NAMES) names.delete(name);
   return names;
 }

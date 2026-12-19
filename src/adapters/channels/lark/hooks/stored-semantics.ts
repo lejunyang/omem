@@ -48,6 +48,20 @@ extend("lark", "storedChannelSemantics", {
       sourceId, from, sourceId, from, sourceId).map(s => s.sender_id);
   },
   participatedSince(app, chatId, userId, ids, since) {
+    if (typeof since !== "number") {
+      const { sourceId, from } = since;
+      for (const m of iterate<{ sender_id: string; self: number; mentions: string }>(app.db,
+        `select m.sender_id, m.mentions, case when m.sender_kind='owner'
+          and (case when p.kind='personal' then p.owner_id=? else ?=1 end)
+          and not exists(select 1 from identities i where i.channel='lark' and i.external_id=m.sender_id and i.user_id<>?)
+          then 1 else 0 end self
+         from lark_messages m left join sources s on s.id=m.source_id left join spaces p on p.id=s.space_id
+         where m.chat_id=? and m.message_id in (select message_id from lark_message_lines where source_id=? and line>=?
+           union select message_id from lark_messages where source_id=? and line>=?)`,
+        userId, Number(isOwner(app, userId)), userId, chatId, sourceId, from, sourceId, from))
+        if (m.self || ids.has(m.sender_id) || JSON.parse(m.mentions).some((mention: { id: string }) => ids.has(mention.id))) return true;
+      return false;
+    }
     // 个人空间采集的“本人”是该成员，共享空间里是实例本人。
     if (one(app.db, `select 1 from lark_messages m left join sources s on s.id=m.source_id left join spaces p on p.id=s.space_id
       where m.chat_id=? and m.create_ms>? and m.sender_kind='owner'

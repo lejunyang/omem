@@ -75,7 +75,7 @@ function entryFor(app: App, viewer: string, input: Filters): Entry {
 const sameJudges = (a?: Section, b?: Section) => [...(a?.judges ?? [])].sort().join("\n") === [...(b?.judges ?? [])].sort().join("\n");
 const judgesText = (s: Section) => s.judges?.length ? `由 ${s.judges.join("、")} 回扫` : "没有回扫过的";
 /** Numbers with no earlier self: running totals, the weeks of a period, single runs. */
-const NO_PREVIOUS = /^(knowledge:(lessons|pages|read|unopenedPages|idleMemories)$|distill:waitingForUse$|usage:week:|tokens:top:)/;
+const NO_PREVIOUS = /^(knowledge:(lessons|pages|read|unopenedPages|idleMemories)$|distill:waitingForUse$|usage:week:|tokens:top:|yield:pace:)/;
 /** A section built once per entry and its own filters: compared with the period before when asked. */
 function built(app: App, e: Entry, list: InsightEntry<Ctx>[], id: string, given: Record<string, string> | undefined): Section {
   const entry = list.find(x => x.id === id);
