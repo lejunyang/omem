@@ -156,7 +156,7 @@ it("定时的空转不算使用：安静结束的巡检、唤醒归后台，提�
 });
 
 it("每个板块有明确空状态，不用零冒充结果", () => {
-  const r = report(setup()); expect(r.sections).toHaveLength(10);
+  const r = report(setup()); expect(r.sections).toHaveLength(11);
   for (const s of r.sections) { expect(s.empty).toBeTruthy(); expect(s.error).toBeUndefined(); expect(s.metrics).toEqual([]); }
 });
 it("用量按本地天分场景、周内身份去重，整理单列且不进入成功率", () => {

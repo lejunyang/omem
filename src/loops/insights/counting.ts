@@ -28,7 +28,7 @@ export const DAILY_SQL = `select ${RUN_COLUMNS} from runs indexed by runs_insigh
  * from them, so choosing one does not take the others away); `runs`: after them.
  */
 export type Ctx = {
-  app: App; viewer: string; owner: boolean; f: Normal; runs: RunRow[]; base: RunRow[]; ids: Set<string>; records: Map<string, RecordRef[]>;
+  app: App; viewer: string; owner: boolean; canReadAllRuns: boolean; f: Normal; runs: RunRow[]; base: RunRow[]; ids: Set<string>; records: Map<string, RecordRef[]>;
   visible: (r: RunRow) => boolean; link: (key: string) => string; names: Names;
 };
 export const round = (n: number) => Math.round(n * 10) / 10;
@@ -175,7 +175,7 @@ export function context(app: App, viewer: string, f: Normal): Ctx {
   };
   const base = all<RunRow>(app.db, DAILY_SQL, f.start, f.end).filter(visible);
   const runs = base.filter(r => matchesFilters(f, r));
-  return { app, viewer, owner, f, runs, base, ids: new Set(runs.map(r => r.id)), records: new Map(), visible, names: names(app, base),
+  return { app, viewer, owner, canReadAllRuns: readable === null, f, runs, base, ids: new Set(runs.map(r => r.id)), records: new Map(), visible, names: names(app, base),
     link: key => `#/insights?${queryString(f)}&detail=${encodeURIComponent(key)}` };
 }
 

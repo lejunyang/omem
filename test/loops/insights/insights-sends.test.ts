@@ -1,0 +1,96 @@
+import { rmSync } from "node:fs";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { run } from "../../../src/core/db.ts";
+import { createUser } from "../../../src/core/users.ts";
+import { rememberModelNames } from "../../../src/kernel/agent/ai/ai-keys.ts";
+import { recordModelSend } from "../../../src/kernel/agent/ai/model-sends.ts";
+import { exportInsights, insightBreakdown, insights, insightsOverview } from "../../../src/loops/insights/insights.ts";
+import { testApp } from "../../helpers.ts";
+
+let app: ReturnType<typeof testApp>;
+beforeEach(() => {
+  app = testApp();
+  app.config.timezone = "Asia/Tokyo";
+});
+afterEach(() => {
+  app.db.close();
+  rmSync(app.home, { recursive: true, force: true });
+});
+
+const period = { from: "2026-12-20", to: "2026-12-21" };
+const onlySends = { sections: ["sends"] };
+const start = Date.parse("2026-12-19T15:00:00Z");
+const decision = { at: start, site: "decision", task: "triage", provider: "demo", model: "ep-demo" } as const;
+
+it("按实例日期取三天中的两天，跨发送处合并任务，按提供方分开同名模型", () => {
+  rememberModelNames({ "ep-demo": "模型 A" });
+  recordModelSend(app, { ...decision, at: start - 1, task: "outside" }, "ok", { input: 999, output: 999 });
+  recordModelSend(app, decision, "ok", { input: 10, output: 2 });
+  recordModelSend(app, decision, "refused");
+  recordModelSend(app, decision, "refused");
+  recordModelSend(app, { ...decision, site: "oneoff", task: "embed", model: "small" }, "ok", { input: 20 });
+  const end = Date.parse("2026-12-21T14:59:59.999Z");
+  recordModelSend(app, { ...decision, at: end, site: "oneoff" }, "failed");
+  const agent = { ...decision, at: end, site: "agent", task: "ask", provider: "agent-a" } as const;
+  recordModelSend(app, agent, "ok", { input: 40, output: 5 });
+  recordModelSend(app, agent, "failed");
+
+  const [s] = insights(app, "owner", period, onlySends).sections;
+  expect(s).toMatchObject({
+    id: "sends", title: "发了多少次模型请求",
+    description: "决策模型、不建运行的一次性调用和 Agent 启动各发了多少次，被限流或额度拒绝了多少。只数真正发出去的请求，排队等到过期的不算。",
+    notes: ["2026-12-19 起开始记，之前的没有。token 只算对方报了用量的那些。"],
+  });
+  expect(s.metrics.map(m => [m.label, m.value, m.unit])).toEqual([
+    ["发出的请求", 7, "次"], ["被拒绝", 2, "次"], ["失败", 2, "次"], ["输入 token", 70, "token"], ["输出 token", 7, "token"],
+  ]);
+  expect(s.charts).toMatchObject([
+    { kind: "area", stack: true, unit: "次", labels: ["2026-12-20", "2026-12-21"], series: [
+      { name: "决策模型", values: [3, 0] }, { name: "一次性调用", values: [1, 1] }, { name: "Agent 启动", values: [0, 2] },
+    ] },
+    { kind: "hbar", unit: "次", labels: ["triage", "ask", "embed"], series: [
+      { name: "发出的请求", values: [4, 2, 1] }, { name: "被拒绝", values: [2, 0, 0] }, { name: "失败", values: [1, 1, 0] },
+    ] },
+    { kind: "hbar", unit: "次", labels: ["demo · 模型 A", "agent-a · 模型 A", "demo · small"], series: [{ values: [4, 2, 1] }] },
+  ]);
+});
+
+it("空窗口只给空状态，有请求时补齐空白日期，输入和输出都是零才省去 token", () => {
+  recordModelSend(app, decision, "failed");
+  recordModelSend(app, { ...decision, at: start + 86_400_000 }, "ok", { input: 12 });
+  const first = { from: "2026-12-19", to: "2026-12-19" };
+  expect(insights(app, "owner", first, onlySends).sections[0]).toMatchObject({ empty: "这段时间还没有记录。", metrics: [], charts: [] });
+  const [s] = insights(app, "owner", { ...first, to: period.from }, onlySends).sections;
+  expect(s.metrics.map(m => m.value)).toEqual([1, 0, 1]);
+  expect(s.charts[0].series[0].values).toEqual([0, 1]);
+  expect(insights(app, "owner", period, onlySends).sections[0].metrics.map(m => m.value)).toEqual([2, 0, 1, 12, 0]);
+});
+
+it("任务超过 20 个时最后一行合并剩余任务的三项次数，模型只列前 12 个", () => {
+  for (let i = 1; i <= 22; i++) {
+    run(app.db, "insert into model_sends values(?, 'oneoff', ?, 'demo', ?, ?, ?, 0, 0)",
+      period.from, `task-${i}`, `model-${i}`, i === 1 ? "failed" : i === 2 ? "refused" : "ok", i);
+  }
+  const [s] = insights(app, "owner", period, onlySends).sections;
+  const [, tasks, models] = s.charts;
+  expect(tasks.labels).toEqual([...Array.from({ length: 19 }, (_, i) => `task-${22 - i}`), "其他"]);
+  expect(tasks.series.map(x => x.values.at(-1))).toEqual([6, 2, 1]);
+  expect(tasks.series[0].values.reduce((a, b) => a + b)).toBe(s.metrics[0].value);
+  expect(models.labels).toEqual(Array.from({ length: 12 }, (_, i) => `demo · model-${22 - i}`));
+});
+
+it("只有能看全实例运行的人在查看全库时能看到请求统计，收回权限后缓存也不再可见", () => {
+  const member = createUser(app, { id: "member-a", name: "小王" });
+  recordModelSend(app, decision, "ok");
+  expect(insights(app, "owner", period, onlySends).sections[0].metrics[0].value).toBe(1);
+  for (const filter of [{ space: "personal" }, { model: "ep-demo" }]) {
+    expect(insights(app, "owner", { ...period, ...filter }, onlySends).sections).toEqual([]);
+  }
+  app.config.members.ownerSeesPersonal = false;
+  for (const viewer of [member.id, "owner"]) {
+    expect(insightsOverview(app, viewer, period).index.map(s => s.id)).not.toContain("sends");
+    expect(insights(app, viewer, period, onlySends).sections).toEqual([]);
+    expect(exportInsights(app, viewer, period, "csv")).not.toContain("发了多少次模型请求");
+    expect(() => insightBreakdown(app, viewer, period, "sends:total")).toThrow("没有这项统计的明细");
+  }
+});
