@@ -10,7 +10,7 @@ import { chatFacts, factLine, type Reader } from "../sources/intake/chat-brief.t
 import { executionSchema, type Execution } from "../../kernel/agent/execution.ts";
 import { quietReason } from "../../loops/chat/quiet.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
-import { createRun, getRun, registerHandler, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, registerHandler, ResumeAfterSendBudget, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { runReadScope } from "../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -422,7 +422,7 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
   const task = mode === "triage"
     ? `给下面 ${sourceIds.length} 份材料分级（空间 ${job.spaceId}）。${goal}${choices ? `\n\n## 本人在这个空间定过的档\n\n${choices}` : ""}${folders ? `\n\n## 所在目录\n\n${folders}` : ""}\n\n## 材料\n\n${sourceLines(ctx.app, sourceIds, 300, reader, reader ? job.spaceId : undefined)}`
     : `整理下面 ${sourceIds.length} 份已经入库的材料（空间 ${job.spaceId}）。${goal}${forAgent}\n\n## 材料（重点关注的在前）\n\n${sourceLines(ctx.app, sourceIds, 0, reader)}\n\n## 正文（带行号，标注时用这些行号）\n\n${sourceBodies(ctx.app, sourceIds, b.chars ?? DIGEST_CHARS)}`;
-  let ok = false;
+  let ok = false, deferred = false;
   try {
     if (!sourceIds.length) {
       ok = true;
@@ -446,7 +446,14 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
     ok = true;
     const reason = quietReason(ctx.app, ctx.run.id);
     return { summary: r.text.trim() || reason || "", quiet: !!reason };
+  } catch (e) {
+    deferred = e instanceof ResumeAfterSendBudget;
+    throw e;
   } finally {
+    if (!deferred) finishBatch();
+  }
+
+  function finishBatch() {
     const at = now();
     if (ok) {
       for (const [id, hash] of batchSources(ctx.app, userId, job.spaceId, sourceIds)) {
