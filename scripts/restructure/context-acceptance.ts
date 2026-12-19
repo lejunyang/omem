@@ -167,14 +167,14 @@ async function scenario(id: PresetId) {
     });
     assert.match(posted.runId, /^r[a-z0-9]+$/);
     let detail: RunDetail | undefined;
-    const deadline = Date.now() + (fake ? 22_000 : 120_000);
+    const deadline = Date.now() + (fake ? 22_000 : 600_000);
     do {
       detail = await json<RunDetail>("/api/runs/" + posted.runId);
       if (!["queued", "running"].includes(detail.run.status)) break;
       await wait(150);
     } while (Date.now() < deadline);
     const run = detail.run;
-    assert.equal(run.status, "done", fake ? (run.error ?? "") + "\n" + server.log() : "调用者提供的 ACP 没有完成验收回合");
+    assert.equal(run.status, "done", (fake ? "" : "调用者提供的 ACP 没有完成验收回合：") + (run.error ?? "") + "\n" + server.log());
     const answer = run.output?.answer ?? "";
     for (const ref of [`src:${source.id}#L1`, "wiki:personal/guide/z0-fixture", `mem:${memory.id}`, ...Object.values(marks)])
       assert(answer.includes(ref), "未见应有证据：" + ref);
@@ -199,4 +199,4 @@ try {
     try { console.log("Z0 " + JSON.stringify(await scenario(id))); }
     catch (e) { console.error(id + "：" + (e as Error).message); process.exitCode = 1; }
   }
-} finally { rmSync(runRoot, { recursive: true, force: true, maxRetries: 3 }); }
+} finally { rmSync(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); }
