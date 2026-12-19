@@ -60,7 +60,7 @@ async function fixture(page: Page, access: "owner" | "edit" | "view" | "none", r
       if (request.method() === "PUT") enabled = request.postDataJSON().enabled;
       return json(context());
     }
-    if (path === "/api/presets") return json({ presets, presetId, pendingSchedules: !!presetId });
+    if (path === "/api/presets") return json({ presets, presetId });
     if (path.endsWith("/preview")) {
       const id = path.split("/")[3], blocking = id === "personal-notes";
       return json({ presetId: id, revision: revision(version), status: blocking ? "blocked" : "ready", requiresRestart: true,
@@ -72,7 +72,7 @@ async function fixture(page: Page, access: "owner" | "edit" | "view" | "none", r
     if (path.endsWith("/apply")) {
       if (version++ === 1) return json({ error: "预设涉及的设置已变化，请重新预览" }, 409);
       presetId = path.split("/")[3];
-      return json({ status: "saved", requiresRestart: true, pendingSchedules: true });
+      return json({ status: "saved", requiresRestart: true, scheduleChanges: 1, skipped: [] });
     }
     return json(path in data ? data[path] : []);
   });
@@ -199,7 +199,9 @@ built.each([1440, 390])("知识开关、预设确认、关闭态与直达（%i�
         await button("重新预览").click();
       }
     }
-    await page.getByText(/定时任务等待重启/).waitFor();
+    await page.getByText("上次保存：值班。").waitFor();
+    await page.getByText(/预设已保存。请手动重启服务/).waitFor();
+    expect(await page.getByText(/定时任务等待重启/).count()).toBe(0);
     expect(await overflowIssues(page)).toEqual([]);
     for (const [tab, card] of [["connect", "platforms"], ["lark", "telegram"], ["reply", "others"]]) {
       await page.goto(`${origin}/#/settings?tab=${tab}`);

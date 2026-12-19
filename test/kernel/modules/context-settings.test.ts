@@ -5,7 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, expect, it } from "vitest";
 import { changeContext, type ContextSettings } from "../../../src/app/context-settings.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { configPath, configPresetScheduleIntent, editConfigDocument, loadConfig, prepareConfigSave, readConfigDocument, saveConfig } from "../../../src/core/config.ts";
+import { configPath, editConfigDocument, loadConfig, prepareConfigSave, readConfigDocument, saveConfig } from "../../../src/core/config.ts";
 import { one } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { contextActive } from "../../../src/kernel/modules/context-state.ts";
@@ -37,15 +37,14 @@ afterEach(async () => {
 });
 const kind = (view: ContextSettings, id: string) => view.kinds.find(k => k.id === id);
 
-it("单项开关只改已列明字段，保留兄弟种类、未知旧项和私有调度计划；并发整份保存拒绝覆盖", () => {
-  const privateIntent = { id: "sample-intent", schedules: ["heartbeat"] };
+it("单项开关保留兄弟种类和未知旧项，旧定时计划按普通未知键处理，并发整份保存拒绝覆盖", () => {
+  const legacy = { id: "sample-intent", schedules: ["heartbeat"] };
   const dir = home({ context: { disabled: ["old-kind"], futureField: "保留" }, timezone: "UTC",
-    _presetScheduleIntent: privateIntent, token: "synthetic-secret" });
+    _presetScheduleIntent: legacy, token: "synthetic-secret" });
   const config = loadConfig(dir);
-  expect(configPresetScheduleIntent(config)).toEqual(privateIntent);
-  expect(config).not.toHaveProperty("_presetScheduleIntent");
+  expect(config).toHaveProperty("_presetScheduleIntent", legacy);
   const stale = prepareConfigSave({ ...config, timezone: "Asia/Shanghai" }, dir);
-  expect(stale.candidate).not.toHaveProperty("_presetScheduleIntent");
+  expect(stale.candidate).toHaveProperty("_presetScheduleIntent", legacy);
 
   const result = changeContext(dir, "people", false);
   expect(result.unknown).toEqual(["old-kind"]);
@@ -56,7 +55,7 @@ it("单项开关只改已列明字段，保留兄弟种类、未知旧项和私�
   expect(readConfigDocument(dir).context).toEqual({ disabled: ["old-kind", "people", "definitions"], futureField: "保留" });
 
   saveConfig({ ...loadConfig(dir), timezone: "Asia/Shanghai" }, dir);
-  expect(readConfigDocument(dir)).toMatchObject({ timezone: "Asia/Shanghai", _presetScheduleIntent: privateIntent, token: "synthetic-secret" });
+  expect(readConfigDocument(dir)).toMatchObject({ timezone: "Asia/Shanghai", _presetScheduleIntent: legacy, token: "synthetic-secret" });
   expect(readConfigDocument(dir).context).toEqual({ disabled: ["old-kind", "people", "definitions"], futureField: "保留" });
 });
 
