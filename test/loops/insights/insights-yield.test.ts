@@ -5,7 +5,7 @@ import { readsOf } from "../../../src/context/sources/findings.ts";
 import { ingestKept } from "../../../src/context/sources/intake/ingest-result.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
+import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
 import { visibleRunEvent } from "../../../src/kernel/agent/run/run-writes.ts";
 import { recordSourceBatch, runEvents } from "../../../src/kernel/agent/runs/events.ts";
 import { insightBreakdown, insights, insightsOverview } from "../../../src/loops/insights/insights.ts";
@@ -79,6 +79,32 @@ it("按三类后台运行数产出和安静占比，输入取每次最后一条�
   }
   expect(insightBreakdown(app, "owner", period, "yield:ingest:quiet").records).toMatchObject([{ id: "ingest-2", link: "#/runs/ingest-2" }]);
   expect(insightBreakdown(app, "owner", period, "yield:item-follow:ratio").records.map(r => r.id).sort()).toEqual(["item-follow-2", "item-follow-3"]);
+});
+
+it("各类后台任务按主模型实际使用的账号计数，明细只列可见运行", () => {
+  const { id } = createUser(app, { id: "reader", name: "小王" });
+  const space = personalSpaceId(id);
+  for (const [name, kind, user, payer, account] of [
+    ["key", "ingest", id, "owner", { key: true }],
+    ["shared", "ingest", id, "owner", { shared: true }],
+    ["member", "ingest", id, id, {}],
+    ["borrow", "ingest", id, "owner", { borrowed: true }],
+    ["space", "ingest", "owner", id, { borrowed: true }],
+    ["archive", "archive", "owner", "owner", {}],
+  ] as const) {
+    task(name, kind, user, space);
+    run(app.db, "update runs set payer_id=?, ai=? where id=?", payer, JSON.stringify({ account: { holder: payer, ...account } }), name);
+  }
+  task("no-model", "ingest", id, space);
+  const values = (viewer: string) => Object.fromEntries(insights(app, viewer, period, onlyYield).sections[0].metrics.map(m => [m.key, m.value]));
+  expect(values("owner")).toMatchObject({
+    "yield:ingest:runs": 6, "yield:ingest:quiet": 6, "yield:ingest:shared": 2, "yield:ingest:own": 2, "yield:ingest:owner": 1,
+    "yield:archive:shared": 0, "yield:archive:own": 0, "yield:archive:owner": 1,
+  });
+  expect(values(id)).toMatchObject({ "yield:ingest:runs": 5, "yield:ingest:own": 1 });
+  expect(insightBreakdown(app, id, period, "yield:ingest:own").records).toMatchObject([{ id: "member" }]);
+  expect(insightBreakdown(app, id, period, "yield:ingest:owner").records).toMatchObject([{ id: "borrow" }]);
+  expect(insightBreakdown(app, id, period, "yield:ingest:shared").records.map(r => r.id).sort()).toEqual(["key", "shared"]);
 });
 
 it("精读按事项去重、按变化逐条计数，合掉的跟进含预判跳过的批次，明细回到精读运行", () => {

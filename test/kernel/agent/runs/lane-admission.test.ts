@@ -65,7 +65,7 @@ it("第 4 次 P3 启动排到实例零点，P0 和 P2 照常运行，跨天后�
     });
   }
   const enqueue = (kind: keyof typeof roles) => createRun(app, {
-    kind, title: "核对项目 A", userId: "owner", input: { answer: kind === "ask" },
+    kind, title: "核对项目 A", userId: "owner", input: kind === "ask" ? { answer: true } : { answer: false, sourceIds: [] },
   }).id;
   try {
     for (let i = 1; i <= 4; i++) {
