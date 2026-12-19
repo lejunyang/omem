@@ -39,9 +39,13 @@ function parseStart(rule: Partial<StartRule>): StartRule {
   return startOf({ ...r.data, trigger: { ...r.data.trigger, once: "event", waitMinutes: 0, unless: [] } });
 }
 
-export function requireSituation(app: App, userId: string, id: string) {
+export function findSituation(app: App, userId: string, id: string) {
   const c = getContext(app, id);
-  if (!c || c.kind !== "situation" || c.userId !== userId || userId !== OWNER) throw new HttpError(404, "没有这条持续跟进的规则");
+  return c?.kind === "situation" && c.userId === userId && userId === OWNER ? c : null;
+}
+export function requireSituation(app: App, userId: string, id: string) {
+  const c = findSituation(app, userId, id);
+  if (!c) throw new HttpError(404, "没有这条持续跟进的规则");
   return c;
 }
 
