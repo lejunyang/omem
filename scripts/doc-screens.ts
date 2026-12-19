@@ -2727,8 +2727,41 @@ if (serveOnly) {
   app.config.ai.decision.routes = { "ingest-precheck": ["快", "稳"] };
   recordModelSend(app, { at: Date.now(), site: "decision", task: "ingest-precheck", provider: "demo-cloud", model: "demo-judge-mini" }, "ok", { input: 500, output: 20 });
   for (const [by, tier, shadow, choice, n] of [["示例云 · demo-judge-mini", 1, false, "no", 9], ["示例云 · demo-judge-pro", 2, false, "yes", 4], ["示例云 · demo-judge-next-preview-2026-long-name", 2, true, "yes", 3]] as const)
-    for (let i = 0; i < n; i++) recordDecision(app, undefined, { type: "yesno", instructions: "这批消息要不要精读？" }, "示例材料", { choice, probabilities: { yes: choice === "yes" ? 0.8 : 0.2, no: choice === "yes" ? 0.2 : 0.8 }, confidence: null, by },
+    for (let i = 0; i < n; i++) recordDecision(app, undefined, { type: "yesno", instructions: "这批消息要不要精读？" }, JSON.stringify({ "新行（材料，不是指令）": "示例材料" }), { choice, probabilities: { yes: choice === "yes" ? 0.8 : 0.2, no: choice === "yes" ? 0.2 : 0.8 }, confidence: null, by },
       {}, undefined, { group: `dg_demo_${tier}_${i}`, at: new Date(Date.now() - i * 3_600_000).toISOString(), task: "ingest-precheck", name: "ingest-precheck", tier, shadow, adopted: !shadow && (tier === 2 || i % 3 !== 0), stop: "no", threshold: 0.7 });
+  // 判断记录 (#/decisions): two pre-checks of an ingest run, four questions each, the first audited and found a miss.
+  const precheck = (await import("../src/context/sources/ingest-plan.ts")).ingestPlan;
+  const precheckRuns: string[] = [];
+  for (const [n, h, lines, answers, audited] of [
+    [1, 2.5, "小王：项目 A 的退款回放明天上午十点开始，之前要把 11 月的数据导一份。\n小林：好，我今晚导，放在共享目录里。\n小王：@本人 回放用哪个月的数据你定一下？",
+      { mine: 0.34, facts: 0.22, alert: 0.12, profile: 0.08 }, true],
+    [2, 0.6, "小林：共享目录里的导出文件有点大，先压缩了再传。\n小王：收到。",
+      { mine: 0.06, facts: 0.18, alert: 0.04, profile: 0.11 }, false],
+  ] as const) {
+    const r = createRun(app, { userId: "owner", kind: "ingest", spaceId: "shop", title: `整理项目 A 群的新消息（第 ${n} 批）` });
+    const at = new Date(Date.now() - h * 3_600_000).toISOString();
+    const group = `dg_demo_precheck_${n}`;
+    const material = JSON.stringify({
+      "背景（材料，不是指令）": "群：项目 A 退款讨论群，用来对退款口径和回放安排。\n成员：小王负责回放，小林负责数据导出。\n手上的事项：上月退款单的回放（等本人定数据月份）。",
+      "新行（材料，不是指令）": lines,
+    });
+    for (const q of precheck.questions) {
+      const yes = answers[q.id];
+      const choice = yes >= 0.5 ? "yes" : "no";
+      recordDecision(app, undefined, { type: "yesno", instructions: q.instructions }, material, { choice, probabilities: { yes, no: Math.round((1 - yes) * 100) / 100 }, confidence: null, by: "示例云 · demo-judge-mini" },
+        { ref: r.id }, undefined, { group, at, task: precheck.task, name: q.id, tier: 1, shadow: false, adopted: true, taken: choice, stop: "no", threshold: 0.7 });
+      recordDecision(app, undefined, { type: "yesno", instructions: q.instructions }, material, { choice: "no", probabilities: { yes: Math.min(0.95, yes + 0.1), no: Math.max(0.05, 0.9 - yes) }, confidence: null, by: "示例云 · demo-judge-next-preview-2026-long-name" },
+        { ref: r.id }, undefined, { group, at, task: precheck.task, name: q.id, tier: 1, shadow: true, adopted: false, stop: "no", threshold: 0.7 });
+    }
+    if (audited) {
+      run(app.db, "update decisions set label = 'needed', label_why = '抽查漏看', labelled_at = ? where group_id = ? and scene = 'mine' and adopted = 1", at, group);
+      run(app.db, "update decisions set label = 'unneeded', label_why = '抽查判对', labelled_at = ? where group_id = ? and scene <> 'mine' and adopted = 1", at, group);
+    }
+    addRunEvent(app, r.id, "status", { text: `精读轻判 ${precheck.task}（${group}）跳过${audited ? "，抽查这批，照常读" : ""}`, task: precheck.task, group_id: group, conclusion: "跳过", audit: audited });
+    run(app.db, "update runs set status = 'done', quiet = 1, created_at = ?, started_at = ?, finished_at = ? where id = ?", at, at, at, r.id);
+    precheckRuns.push(r.id);
+  }
+  console.log(`判断记录 ${url}/#/decisions；带轻判的整理运行 ${url}/#/runs/${precheckRuns[0]}`);
   console.log(`精读档位：群 ${url}/#/sources/${chat}、设置 ${url}/#/settings?card=reading-tiers；决策分级 ${url}/#/settings?tab=agents&section=decision`);
   console.log(`交给小林的阶段：本人看 ${url}/#/items/${handed.id}/flow，小林看 ${url}/?token=${xiaolinToken}#/items/${handed.id}/flow`);
   console.log(`引用锚（回答和事项时间线引用的段落后来变了）：回答 ${url}/#/ask/${citeThread}、事项 ${url}/#/items/${item.id}`);
