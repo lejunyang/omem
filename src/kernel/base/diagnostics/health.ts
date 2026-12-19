@@ -5,7 +5,7 @@ import { cleanupIncidents } from "./incidents.ts";
 import { readFileSync } from "node:fs";
 import { getHeapStatistics } from "node:v8";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, setKv } from "../../../core/db.ts";
 import { LONG_STALL_MS, takeLoopWindow, timed, UNTIMED } from "./loop-monitor.ts";
 import { memoryNow, rssOf } from "./memory-watch.ts";
 import { notifyHost, type NotifyInput } from "../../asks/notify.ts";
@@ -281,7 +281,7 @@ type Open = { id: string; since: string; good: number; last: string };
 const ALERTS_KEY = "health_alerts";
 const loadAlerts = (app: App): Partial<Record<AlertKind, Open>> => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", ALERTS_KEY)?.value ?? "{}");
 const saveAlerts = (app: App, a: Partial<Record<AlertKind, Open>>) =>
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", ALERTS_KEY, JSON.stringify(a));
+  setKv(app.db, ALERTS_KEY, JSON.stringify(a));
 
 const median = (xs: number[]) => {
   if (!xs.length) return 0;

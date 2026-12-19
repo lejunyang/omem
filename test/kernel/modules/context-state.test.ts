@@ -2,6 +2,7 @@
 // context.disabled 关可关的种类，requires 往下游传，subsetOf 不传；消费者按必需 / 可选读写停或少带；
 // injected() 对关着的种类返回空段。快照在 syncModules 里、各表重算之前定下，打开数据目录的入口都走它。
 import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../../src/core/app.ts";
 import { loadConfig } from "../../../src/core/config.ts";
@@ -18,7 +19,7 @@ import type { ConsumerDeclaration, ContextDeclaration, InjectionInput } from "..
 import { modules, setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../../src/kernel/modules/manifest.ts";
 import { insightsModule } from "../../../src/loops/insights/module.ts";
-import { testHome } from "../../helpers.ts";
+import { testApp, testHome } from "../../helpers.ts";
 
 function kind(id: string, extra: Partial<ContextDeclaration> = {}): ContextDeclaration {
   return {
@@ -291,12 +292,14 @@ describe("消费者", () => {
 
 describe("injected()", () => {
   type SampleInput = InjectionInput<"turn"> & { localTools: boolean; text: string };
-  const input = (): SampleInput => ({
-    slot: "turn", app: {} as SampleInput["app"], runId: null, beneficiary: "owner", spaceId: "space-a", readable: null,
-    tools: new Set(), scene: [], localTools: false, text: "配送验收",
-  });
 
   function setup() {
+    const app = testApp();
+    restores.push(() => { app.db.close(); rmSync(app.home, { recursive: true, force: true }); });
+    const input = (): SampleInput => ({
+      slot: "turn", app, runId: null, beneficiary: "owner", spaceId: "space-a", readable: null,
+      tools: new Set(), scene: [], localTools: false, text: "配送验收",
+    });
     isolated();
     registerContext("sample-core", [kind("sample.notes", {
       read: { search: false, injections: [{ id: "sample.block", slots: ["turn"], inputs: { turn: "SampleInput" }, order: 10, condition: { predicate: "sample.when" } }] },
@@ -305,11 +308,11 @@ describe("injected()", () => {
     const predicate = vi.fn((_: SampleInput) => true);
     registerContextInjection<"turn", SampleInput>("sample-core", "sample.block", "turn", "SampleInput", { mode: "sync", render });
     registerContextPredicate<"turn", SampleInput>("sample-core", "sample.when", "turn", "SampleInput", predicate);
-    return { render, predicate };
+    return { input, render, predicate };
   }
 
   it("种类开着：输出和以前相同", () => {
-    const { render, predicate } = setup();
+    const { input, render, predicate } = setup();
     allOn();
     expect(injected<"turn", SampleInput>("sample.block", input())).toBe("【示例】配送验收");
     expect(render).toHaveBeenCalledTimes(1);
@@ -317,7 +320,7 @@ describe("injected()", () => {
   });
 
   it("种类关着：返回空串，predicate 和 renderer 都不调", () => {
-    const { render, predicate } = setup();
+    const { input, render, predicate } = setup();
     syncModules({ context: { disabled: ["sample.notes"] } });
     expect(injectionActive("sample.block")).toBe(false);
     expect(injected<"turn", SampleInput>("sample.block", input())).toBe("");

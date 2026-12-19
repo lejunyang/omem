@@ -9,6 +9,8 @@ export type Section = {
   id: string; title: string; description: string; empty?: string; error?: string; off?: string; metrics: Metric[]; charts: Chart[]; notes: string[];
   /** The models that swept this period's answers (most answers first): reply outcomes of two periods compare only under the same ones. */
   judges?: string[];
+  /** 知识用上了没有 → 首轮带上的。items 只计已知条数，chars 按 UTF-16 代码单元计。 */
+  firstTurnInjections?: { injection: string; label: string; blocks: number; chars: number; items: number; blocksWithoutItems: number }[];
 };
 /** One record in a number's breakdown: who started it, how long it took and how it ended, when it is a run (or belongs to one). */
 export type BreakdownRecord = RecordRef & { by?: string; seconds?: number; result?: string };
