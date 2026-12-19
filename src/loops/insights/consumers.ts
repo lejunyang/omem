@@ -16,7 +16,7 @@ export const consumers: readonly ConsumerDeclaration[] = [
       { kind: "people", required: false }, { kind: "work", required: false }, { kind: "asks", required: false },
     ],
     writes: [],
-    files: ["insights.ts", "counting.ts", "sections.ts", "sections-work.ts", "tokens.ts", "search-funnel.ts"],
+    files: ["insights.ts", "counting.ts", "sections.ts", "sections-work.ts", "tokens.ts", "yield.ts", "search-funnel.ts"],
   },
   // learning-digest.ts：聚合学习变化后发通知，不写记忆。
   {

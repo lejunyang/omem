@@ -1,0 +1,182 @@
+import { rmSync } from "node:fs";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { callTool } from "../../../src/agents/tools.ts";
+import { readsOf } from "../../../src/context/sources/findings.ts";
+import { run } from "../../../src/core/db.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
+import { visibleRunEvent } from "../../../src/kernel/agent/run/run-writes.ts";
+import { recordSourceBatch, runEvents } from "../../../src/kernel/agent/runs/events.ts";
+import { insightBreakdown, insights, insightsOverview } from "../../../src/loops/insights/insights.ts";
+import { testApp } from "../../helpers.ts";
+
+let app: ReturnType<typeof testApp>;
+beforeEach(() => {
+  app = testApp();
+  app.config.timezone = "Asia/Tokyo";
+});
+afterEach(() => {
+  app.db.close();
+  rmSync(app.home, { recursive: true, force: true });
+});
+
+const at = "2026-12-10T01:00:00.000Z";
+const period = { from: "2026-12-10", to: "2026-12-10" };
+const onlyYield = { sections: ["yield"] };
+function task(id: string, kind: string, user: string, space: string, via = "schedule") {
+  run(app.db, "insert into runs(id,kind,status,created_at,started_at,finished_at,user_id,space_id,trigger) values(?,?,'done',?,?,?,?,?,?)",
+    id, kind, at, at, at, user, space, JSON.stringify({ via }));
+}
+function event(id: string, seq: number, type: string, data: object) {
+  run(app.db, "insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)", id, seq, at, type, JSON.stringify(data));
+}
+function chat(id: string, title: string, space: string) {
+  run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,'chat',?,?,?,?,?,?)",
+    id, space, id, title, id, Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行`).join("\n"), at, at);
+}
+
+it("按三类后台运行数产出和安静占比，输入取每次最后一条分项用量", () => {
+  for (const kind of ["ingest", "heartbeat", "item-follow"]) {
+    for (const n of [1, 2, 3]) task(`${kind}-${n}`, kind, "owner", "personal");
+  }
+  task("asked", "ask", "owner", "personal", "chat");
+  run(app.db, "update runs set quiet=1 where id='ingest-1'");
+  event("ingest-1", 1, "usage", { input: 20, output: 5 });
+  event("ingest-1", 2, "usage", { input: 100, output: 9, cached: 50 });
+  event("ingest-2", 1, "usage", { used: 300, size: 1000 });
+  event("ingest-3", 1, "usage", { input: 200, output: 10 });
+  event("ingest-3", 2, "tool-write", { name: "annotate_source" });
+  chat("a", "项目 A", "personal");
+  for (const id of ["f1", "f2"]) {
+    run(app.db, "insert into source_findings(id,source_id,kind,summary,run_id,by,created_at,updated_at) values(?,'a','info','背景','ingest-1','owner',?,?)", id, at, at);
+  }
+  run(app.db, "insert into memories(id,space_id,kind,content,run_id,created_at,updated_at,supersedes) values('m1','personal','fact','第一版','ingest-1',?,?,null),('m2','personal','fact','第二版','ingest-1',?,?,'m1')", at, at, at, at);
+  run(app.db, "insert into page_writes(space_id,slug,at,actor,run_id) values('personal','project-a',?,'agent','ingest-1')", at);
+  run(app.db, "insert into distill_nominations(id,kind,conclusion,space_id,run_id,created_at,updated_at) values('n1','knowledge','结论','personal','ingest-1',?,?)", at, at);
+  run(app.db, "insert into notifications(id,at,title,user_id,context) values('notice',?,'提醒','owner',?)", at, JSON.stringify({ runId: "heartbeat-1" }));
+  run(app.db, "insert into asks(id,run_id,user_id,kind,created_at) values('question','heartbeat-2','owner','question',?)", at);
+  run(app.db, "insert into items(id,space_id,kind,title,created_at,updated_at) values('i1','personal','todo','项目 A',?,?)", at, at);
+  for (const kind of ["updated", "note"]) {
+    run(app.db, "insert into item_events(item_id,at,kind,text,run_id) values('i1',?,?,'进展','item-follow-1')", at, kind);
+  }
+
+  const index = insightsOverview(app, "owner", period).index.map(s => s.id);
+  expect(index[index.indexOf("sends") + 1]).toBe("yield");
+  const [s] = insights(app, "owner", period, onlyYield).sections;
+  expect(s.title).toBe("后台任务留下了什么");
+  const values = Object.fromEntries(s.metrics.map(m => [m.key, m.value]));
+  expect(values).toMatchObject({
+    "yield:ingest:runs": 3, "yield:ingest:quiet": 1, "yield:ingest:ratio": 33.3, "yield:ingest:input": 300, "yield:ingest:coverage": 66.7,
+    "yield:ingest:memories": 1, "yield:ingest:findings": 2, "yield:ingest:pages": 1, "yield:ingest:nominations": 1,
+    "yield:heartbeat:runs": 3, "yield:heartbeat:quiet": 1, "yield:heartbeat:ratio": 33.3, "yield:heartbeat:notifications": 1, "yield:heartbeat:asks": 1,
+    "yield:item-follow:runs": 3, "yield:item-follow:quiet": 2, "yield:item-follow:ratio": 66.7, "yield:item-follow:items": 1,
+  });
+  expect(values["yield:heartbeat:input"]).toBeNull();
+  expect(values["yield:heartbeat:coverage"]).toBe(0);
+  for (const key of ["yield:ask:runs", "yield:ingest:items", "yield:heartbeat:findings", "yield:item-follow:notifications"]) {
+    expect(values).not.toHaveProperty(key);
+  }
+  expect(insightBreakdown(app, "owner", period, "yield:ingest:quiet").records).toMatchObject([{ id: "ingest-2", link: "#/runs/ingest-2" }]);
+  expect(insightBreakdown(app, "owner", period, "yield:item-follow:ratio").records.map(r => r.id).sort()).toEqual(["item-follow-2", "item-follow-3"]);
+});
+
+it("两类任务读到同一行算一批，同类多次、相邻但不重叠、对话读过都不增加份数", () => {
+  task("r1", "ingest", "owner", "personal");
+  task("r2", "ingest", "owner", "personal");
+  task("r3", "heartbeat", "owner", "personal");
+  task("r4", "ask", "owner", "personal", "chat");
+  chat("a", "项目 A", "personal");
+  chat("b", "项目 B", "personal");
+  event("r1", 1, "source-read", { source: "a", from: 3, to: 8 });
+  event("r2", 1, "source-read", { source: "a", from: 6, to: 8 });
+  event("r3", 1, "source-read", { source: "a", from: 8, to: 12 });
+  event("r1", 2, "source-read", { source: "a", from: 20, to: 22 });
+  event("r3", 2, "source-read", { source: "a", from: 23, to: 26 });
+  for (const id of ["r1", "r2", "r4"]) event(id, 3, "source-read", { source: "b", from: 2, to: 10 });
+  const detail = insightBreakdown(app, "owner", period, "yield:repeated");
+  expect(detail).toMatchObject({ label: "同一批新内容被几类任务读过", value: 1, total: 1 });
+  expect(detail.records[0].label).toContain("项目 A");
+  expect(detail.records[0].value).toMatch(/新增材料精读\D*2/);
+  expect(detail.records[0].value).toMatch(/巡检\D*1/);
+});
+
+it("实际调用 read_source 保留读取时的文档版本，随任务附上的正文另记一批，不授予修订权限", async () => {
+  const member = createUser(app, { id: "member-c", name: "小林" });
+  for (const [id, kind] of [["first", "ingest"], ["second", "heartbeat"], ["batch", "digest"]]) task(id, kind, "owner", "personal");
+  chat("doc-a", "项目 A", "personal");
+  run(app.db, "update sources set kind='doc' where id='doc-a'");
+  const read = async (runId: string, from: number) => {
+    const r = await callTool({ app, runId, actor: "agent", userId: "owner", spaceId: "personal", spaces: null, tools: null },
+      "read_source", { source: "doc-a", from, to: from });
+    expect(r.isError, r.text).toBe(false);
+  };
+  await read("first", 1);
+  const entry = runEvents(app, "first").find(e => e.type === "source-read")!;
+  expect(entry.data).toEqual({ source: "doc-a", from: 1, to: 1, version: at });
+  expect(visibleRunEvent(app, member.id, entry, true).data).toEqual({ source: "doc-a", from: 1, to: 1 });
+  const version = "2026-12-10T02:00:00.000Z";
+  run(app.db, "update sources set text = '第二版', updated_at = ? where id='doc-a'", version);
+  await read("second", 1);
+  recordSourceBatch(app, "batch", [2, 3].map(n => ({ source: "doc-a", from: n, to: n, version: at })));
+  const batch = runEvents(app, "batch");
+  expect(batch).toMatchObject([{ type: "source-batch", data: { reads: [{ source: "doc-a", from: 2, to: 3, version: at }] } }]);
+  expect(visibleRunEvent(app, member.id, batch[0], true).data).toEqual({});
+  expect(readsOf(app, "batch", "owner")).toEqual([]);
+  const detail = insightBreakdown(app, "owner", period, "yield:repeated");
+  expect(detail.total).toBe(1);
+  expect(detail.records[0].label).toContain(at);
+  expect(detail.records[0].value).toContain("存量材料精读");
+  expect(detail.records[0].value).not.toContain("巡检");
+});
+
+it("失败和进行中的运行只计启动，保存摘要算有写入，静默通知不计入提醒", () => {
+  for (const id of ["failed", "running", "saved", "silent"]) task(id, "thread-summary", "owner", "personal");
+  run(app.db, "update runs set status=id where id in ('failed','running')");
+  event("saved", 1, "summary-written", {});
+  run(app.db, "insert into notifications(id,at,title,user_id,context) values('silent',?,'已读','owner',?)", at, JSON.stringify({ runId: "silent", urgency: "silent" }));
+  const detail = insightBreakdown(app, "owner", period, "yield:thread-summary:ratio");
+  expect(detail.value).toBe(25);
+  expect(detail.records.map(r => r.id)).toEqual(["silent"]);
+});
+
+it("成员只数自己可见空间里的运行，明细还要过滤不可见的材料，撤权后重查", () => {
+  const member = createUser(app, { id: "member-a", name: "小王" });
+  createSpace(app, { id: "shared", name: "项目 A" });
+  addMember(app, "shared", member.id);
+  task("mine", "ingest", member.id, "shared");
+  task("patrol", "heartbeat", member.id, "shared");
+  task("other", "ingest", "owner", "shared");
+  task("hidden", "ingest", member.id, "personal");
+  chat("a", "项目 A", "shared");
+  chat("b", "项目 B", "personal");
+  chat("c", "受限材料", "shared");
+  run(app.db, "update sources set visibility='restricted' where id='c'");
+  for (const id of ["mine", "patrol", "other", "hidden"]) {
+    event(id, 1, "source-read", { source: "a", from: 1, to: 5 });
+    event(id, 2, "source-read", { source: "b", from: 1, to: 5 });
+    event(id, 3, "source-read", { source: "c", from: 1, to: 5 });
+  }
+  const mine = insightBreakdown(app, member.id, period, "yield:ingest:quiet");
+  expect(mine.records.map(r => r.id)).toEqual(["mine"]);
+  const reads = insightBreakdown(app, member.id, period, "yield:repeated");
+  expect(reads.value).toBe(1);
+  expect(reads.records[0].label).toContain("项目 A");
+  expect(reads.records[0].value).toMatch(/新增材料精读\D*1/);
+  const filtered = insightBreakdown(app, "owner", { ...period, space: "shared" }, "yield:repeated");
+  expect(filtered.value).toBe(2);
+  expect(filtered.records[0].value).toMatch(/新增材料精读\D*2/);
+  removeMember(app, "shared", member.id);
+  expect(insights(app, member.id, period, onlyYield).sections).toEqual([]);
+  expect(() => insightBreakdown(app, member.id, period, "yield:repeated")).toThrow("没有这项统计的明细");
+});
+
+it("只有本人或成员发起的对话、排队和启动前取消的任务时，概览和明细都不列这一节", () => {
+  const member = createUser(app, { id: "member-b", name: "小林" });
+  task("chat", "ask", "owner", "personal", "chat");
+  task("member", "ask", member.id, "personal-member-b", "member");
+  for (const status of ["queued", "cancelled"]) {
+    run(app.db, "insert into runs(id,kind,status,created_at,user_id,space_id) values(?,'ingest',?,?,'owner','personal')", status, status, at);
+  }
+  expect(insightsOverview(app, "owner", period).index.map(s => s.id)).not.toContain("yield");
+  expect(insights(app, "owner", period, onlyYield).sections).toEqual([]);
+});

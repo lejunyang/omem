@@ -14,6 +14,7 @@ import { canonicalSourceId } from "../links/duplicates.ts";
 import { readProcess } from "../../search/read-process.ts";
 import { type ReadRange, noteLocalRead } from "../findings.ts";
 import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
+import { mergePassages } from "../../../kernel/agent/runs/events.ts";
 import { getEntry } from "../shared/entries.ts";
 import { readEntry, resolveEntry, type EntryView } from "../shared/access.ts";
 import { ENTRY_REVOKED, ORIGINAL_GONE } from "../shared/cites.ts";
@@ -226,10 +227,14 @@ export const fmtLines = (text: string, start: number) =>
     .join("\n");
 
 /** What this run read, so a correction can be checked against it (sources/findings.ts requireReadBefore). */
-export function noteRead(ctx: ToolContext, r: ReadRange) {
+export function noteRead(ctx: ToolContext, r: ReadRange, version?: string, lines?: number[]) {
   if (ctx.view || ctx.shadow) return;
   try {
     if (!ctx.runId) noteLocalRead(ctx.userId, r);
-    else if (one(ctx.app.db, "select 1 from runs where id = ?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "source-read", { source: r.sourceId, from: r.from, to: r.to });
+    else if (one(ctx.app.db, "select 1 from runs where id = ?", ctx.runId)) {
+      // 修订凭据沿用工具的读取范围，统计只取这名读者实际看到的聊天行。
+      const reads = lines && mergePassages(lines.map(n => ({ source: r.sourceId, from: n, to: n })));
+      addRunEvent(ctx.app, ctx.runId, "source-read", { source: r.sourceId, from: r.from, to: r.to, version, reads });
+    }
   } catch (e) { console.warn(`[omem] 没记下读过的材料：${(e as Error).message}`); }
 }
