@@ -63,6 +63,7 @@ type Answer = Omit<DecisionResult, "by">;
 export type DecisionOptions = {
   task: string; timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean;
   stop?: string | ((answer: DecisionResult) => boolean); threshold?: number; ref?: string;
+  planVotes?: { name: string; answer: DecisionResult; tier: number | null; shadow: boolean }[];
   scenes?: Record<string, { scene?: DecisionScene; ref?: string; sources?: string[] }>;
 };
 const MAX_QUESTIONS = 8;
@@ -137,12 +138,13 @@ async function askTask(app: App, material: Material, questions: Questions, opts:
   const route = app.config.ai.decision.routes?.[opts.task];
   if (!route || opts.only || opts.probe) return decideQuestions(app, material, questions, opts, single);
   const { decideByTier } = await import("./decision-tiers.ts");
-  return decideByTier(app, material, questions, opts, route, (model, pending, timeoutMs) =>
-    decideQuestions(app, material, pending, { ...opts, timeoutMs }, single, model));
+  return decideByTier(app, material, questions, opts, route, (model, pending, timeoutMs, tier, shadow) =>
+    decideQuestions(app, material, pending, { ...opts, timeoutMs }, single, { model, tier, shadow }));
 }
 
-async function decideQuestions(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean, tierModel?: DecisionChoice): Promise<Record<string, DecisionResult> | null> {
-  const order = decisionOrder(app, Math.random, tierModel ?? opts.only, !!tierModel);
+async function decideQuestions(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean,
+  tierModel?: { model: DecisionChoice; tier: number; shadow: boolean }): Promise<Record<string, DecisionResult> | null> {
+  const order = decisionOrder(app, Math.random, tierModel?.model ?? opts.only, !!tierModel);
   if (!order.length) return null;
   const media = Object.fromEntries(Object.entries(opts.media ?? {}).filter(([, v]) => v?.length)) as DecisionMediaInput;
   // Judging without the picture would answer a different question: only the ones that read it are asked.
@@ -163,7 +165,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
   for (const s of asked) {
     try {
       const deadline = Date.now() + each;
-      const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, opts.task, trial);
+      const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, opts, trial);
       if (!opts.probe) down.delete(choiceKey(s));
       if (keyPaused(app, s.provider, s.model)) clearOutOfQuota(app, `key:${s.provider}`, s.model);
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
@@ -184,6 +186,10 @@ async function decideQuestions(app: App, material: Material, questions: Question
         tellFailure(app, s, e, asked.length > 1);
       }
     }
+  }
+  if (opts.planVotes && passed.length) {
+    for (const [name] of questions) opts.planVotes.push({ name, tier: tierModel?.tier ?? null, shadow: tierModel?.shadow ?? false,
+      answer: { choice: "", probabilities: {}, by: passed.at(-1)!, confidence: null } });
   }
   throw last ?? new AiRateLimitWaitExpired();
 }
@@ -237,13 +243,14 @@ function pauseAfter(app: App, s: Usable, e: unknown) {
   return pauseFor(c.kind, now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS;
 }
 
-async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number, task: string, trial: boolean) {
-  if (s.provider === "startlux") return startlux({ app, provider: s.provider, model: s.model, deadline, task, trial }, material, questions, signal, single);
+async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number, opts: DecisionOptions, trial: boolean) {
+  const request = { app, deadline, task: opts.task, trial, partial: !!opts.planVotes };
+  if (s.provider === "startlux") return startlux({ ...request, provider: s.provider, model: s.model }, material, questions, signal, single);
   const p = app.config.ai.providers.find((x) => x.id === s.provider)!;
   const key = keyOf(p.id, app.home);
   const by = `${p.name || p.id} · ${modelLabel(s.model)}`;
   const model = p.kind === "cloudflare" ? clefModel(s.model) : s.model;
-  const rate = { app, provider: p, model, deadline, task, trial };
+  const rate = { ...request, provider: p, model };
   if (p.kind === "openai" || p.kind === "openai-compatible") return { answers: await openaiDecide(baseOf(p), key, model, material, questions, signal, single, rate), by };
   if (p.kind === "ark") {
     const url = arkDecisionUrl(p);
@@ -255,7 +262,7 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   return { answers: await systemOne(url, { authorization: `Bearer ${key}` }, model, material, questions, signal, { single, media, rate }), by };
 }
 
-type RateContext = { app: App; provider: Config["ai"]["providers"][number] | "startlux"; model: string; deadline: number; task: string; trial: boolean };
+type RateContext = { app: App; provider: Config["ai"]["providers"][number] | "startlux"; model: string; deadline: number; task: string; trial: boolean; partial: boolean };
 async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate: RateContext, ark = false) {
   const encoded = JSON.stringify(body);
   const send = () => fetcher(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) });
@@ -272,13 +279,15 @@ async function post(url: string, headers: Record<string, string>, body: Record<s
 
 const best = (probs: Record<string, number>) => Object.entries(probs).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
 
-function readAnswers<A extends { type?: string }>(questions: Questions, single: boolean, find: (name: string) => A | undefined, read: (a: A, q: DecisionQuestion) => Answer): Record<string, Answer> {
+function readAnswers<A extends { type?: string }>(questions: Questions, single: boolean, partial: boolean, find: (name: string) => A | undefined, read: (a: A, q: DecisionQuestion) => Answer): Record<string, Answer> {
   const matched = questions.map(([name, q]) => ({ name, q, answer: find(name) }));
   // The legacy single-question API treated an absent answer as a refusal. For a batch,
   // a missing answer is a model error, even if another question was explicitly refused.
-  const missing = single ? undefined : matched.find(({ answer }) => !answer);
+  const missing = single || partial ? undefined : matched.find(({ answer }) => !answer);
   if (missing) throw new Error(`决策模型未返回问题「${missing.name}」的答案`);
   return Object.fromEntries(matched.map(({ name, q, answer }) => {
+    // 方案里漏答一道题，保留其余原始答案供逐题查看。
+    if (partial && (!answer || answer.type === "refusal")) return [name, { choice: "", probabilities: {}, confidence: null }];
     if (!answer || answer.type === "refusal") throw new DecisionRefused("决策模型拒绝回答这个问题");
     const result = read(answer, q);
     if (!single && !result.choice) throw new Error(`决策模型未返回问题「${name}」的答案`);
@@ -304,7 +313,7 @@ async function openaiDecide(base: string, key: string, model: string, material: 
   const body = await post(`${base}/decisions`, { authorization: `Bearer ${key}` }, { model, input, questions: items }, signal, rate);
   const answers = (body.answers ?? []) as OpenAIAnswer[];
   if (!Array.isArray(answers)) throw new Error("决策模型的答案不是数组");
-  return readAnswers(questions, single, (name) => answers.find((a) => a?.name === name) ?? (single ? answers[0] : undefined), (a, q) => {
+  return readAnswers(questions, single, rate.partial, (name) => answers.find((a) => a?.name === name) ?? (single ? answers[0] : undefined), (a, q) => {
     if (q.type === "yesno") return readYesNo(a.probability);
     const probabilities = Object.fromEntries((a.probabilities ?? []).map((x) => [String(x.value), Number(x.probability)]));
     return { choice: String(a.choice ?? best(probabilities)), probabilities, confidence: typeof a.confidence === "number" ? a.confidence : null };
@@ -351,7 +360,7 @@ async function systemOne(url: string, headers: Record<string, string>, model: st
   // Cloudflare's REST API wraps the body in {result, success, errors}.
   const body = raw?.answers ? raw : (raw?.result ?? raw);
   const answers = (body?.answers ?? {}) as Record<string, SystemOneAnswer>;
-  return readAnswers(questions, single, (name) => Object.hasOwn(answers, name) ? answers[name] : undefined, (a, q) => {
+  return readAnswers(questions, single, rate.partial, (name) => Object.hasOwn(answers, name) ? answers[name] : undefined, (a, q) => {
     if (ark) return readArkAnswer(a, q);
     if (a.type === "noul") return readYesNo(a.noul);
     const probabilities = Object.fromEntries(Object.entries(a.probabilities ?? {}).map(([k, v]) => [k, Number(v)]));

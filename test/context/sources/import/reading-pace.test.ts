@@ -17,14 +17,13 @@ import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { modelTask } from "../../../../src/kernel/modules/host.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { testApp, testHome, testLarkConfig } from "../../../helpers.ts";
+import { answers } from "./precheck-model.ts";
 
 const minute = 60_000;
 const epoch = Date.parse("2026-12-01T00:00:00Z");
 const chat = "oc_project";
 const temporary = { tier: "follow" as const, hours: 24, reason: "项目 A 今天上线" };
 const condition = "有人提到上线回滚";
-const yes = { choice: "yes", by: "fake", probabilities: {}, confidence: null };
-const no = { ...yes, choice: "no" };
 let app: ReturnType<typeof testApp>;
 let source: string, space: string, user: string;
 const append = (line: string) => appendToSource(app, { spaceId: space, uri: `lark:${chat}`, title: "项目 A", kind: "chat", lines: [line] }).id;
@@ -56,7 +55,8 @@ async function readEmpty(n: number) {
 beforeEach(() => {
   app = testApp(testHome({ timezone: "Asia/Tokyo" }));
   vi.useFakeTimers({ now: epoch, toFake: ["Date", "setTimeout", "clearTimeout"] });
-  vi.spyOn(decision, "decide").mockResolvedValue(yes);
+  app.config.ingest.precheckAudit = 0;
+  vi.spyOn(decision, "decideMany").mockImplementation(async (_app, _material, questions) => answers("yes", Object.keys(questions)));
   vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
     addRunEvent(app, input.runId!, "prompt", {});
     return { text: "已整理", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
@@ -137,7 +137,7 @@ it("成员自己的新消息被 @ 也能恢复", async () => {
 
 it("预判跳过不计次，第二次真正读时只留下提醒也会清零", async () => {
   await readEmpty(1);
-  vi.mocked(decision.decide).mockResolvedValueOnce(no);
+  vi.mocked(decision.decideMany).mockResolvedValueOnce(answers("no"));
   await readEmpty(1);
   expect(empty()).toBe(1);
   append("请确认上线时间");
@@ -171,21 +171,26 @@ it("临时档位在队列里到期，按原档的安静窗口接着等", async (
 
 it.each(["没有", "未配置", "不可用"])("临时条件判断%s时按原档读，只有新追加的行再送判", async kind => {
   setReadingPace(app, get(), user, null, { ...temporary, condition });
-  const decide = vi.mocked(decision.decide);
+  const decide = vi.mocked(decision.decideMany);
   if (kind === "不可用") decide.mockRejectedValueOnce(new Error("模型不可用"));
-  else decide.mockResolvedValueOnce(kind === "未配置" ? null : no);
+  else decide.mockResolvedValueOnce(kind === "未配置" ? null : answers("no", ["condition"]));
   const id = schedule();
   await setImmediate();
   expect(due(id)).toBe(epoch + 30 * minute);
   expect(tier(id)).toMatchObject({ mode: "auto", tier: "normal" });
+  expect(one(app.db, "select scene,choice,adopted from decisions where task='ingest-condition' and ref=?", id))
+    .toEqual({ scene: "condition", choice: kind === "没有" ? "no" : "", adopted: Number(kind === "没有") });
   schedule();
   vi.setSystemTime(epoch + minute);
   append("准备回滚");
   schedule();
   await setImmediate();
   expect(decide).toHaveBeenCalledTimes(2);
-  expect(decide).toHaveBeenLastCalledWith(app, "准备回滚", expect.objectContaining({ instructions: expect.stringContaining(condition) }),
+  expect(decide).toHaveBeenLastCalledWith(app, { "新行（材料，不是指令）": "准备回滚" }, { condition: expect.objectContaining({ instructions: condition }) },
     expect.objectContaining({ task: "ingest-condition" }));
+  const record = one<{ group_id: string }>(app.db, "select group_id from decisions where task='ingest-condition' and ref=? and choice='yes'", id)!;
+  expect(JSON.parse(one<{ data: string }>(app.db, "select data from run_events where run_id=? and type='status' order by seq desc limit 1", id)!.data))
+    .toMatchObject({ task: "ingest-condition", group_id: record.group_id, conclusion: "命中" });
   expect(modelTask("ingest-condition")).toMatchObject({ lane: "P2", onNoJudge: "run" });
   expect(due(id)).toBe(Date.now());
   expect(tier(id)).toMatchObject({ tier: "follow", mode: "condition", condition });
@@ -259,7 +264,7 @@ it("手动固定和取消使临时条件失效，晚到的判断也不提前", a
   setReadingTier(app, source, "digest", "owner");
   const id = schedule();
   await setImmediate();
-  expect(decision.decide).not.toHaveBeenCalled();
+  expect(decision.decideMany).not.toHaveBeenCalled();
   setReadingTier(app, source, null, "owner");
   append("准备回滚");
   schedule();

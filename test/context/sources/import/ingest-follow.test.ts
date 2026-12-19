@@ -20,6 +20,7 @@ import { startFlow } from "../../../../src/loops/flows/engine.ts";
 import { followContexts, followView, initFollow, recentChanges } from "../../../../src/loops/flows/follow/index.ts";
 import { setItemListening } from "../../../../src/loops/intake/listen-items.ts";
 import { testApp, testHome } from "../../../helpers.ts";
+import { answers } from "./precheck-model.ts";
 
 const chat = { spaceId: "personal", kind: "chat" as const, uri: "lark:oc_project", title: "项目 A", meta: { chatId: "oc_project", chatKind: "group" } };
 let app: ReturnType<typeof testApp>;
@@ -46,7 +47,8 @@ function setup() {
   app.baseUrl = "http://127.0.0.1:1";
   app.config.flows.follow.maxMessages = 1;
   cpSync("skills/library/item-follow", join(app.libraryDir, "_skills", "item-follow"), { recursive: true });
-  const judge = vi.spyOn(decision, "decide").mockResolvedValue({ choice: "yes", by: "fake", probabilities: {}, confidence: null });
+  app.config.ingest.precheckAudit = 0;
+  const judge = vi.spyOn(decision, "decideMany").mockResolvedValue(answers("yes"));
   const turns: { role: ToolContext["role"]; model?: string; profile: string; tools: string[]; task: string }[] = [];
   const act = vi.fn(async (_ctx: ToolContext) => {});
   vi.spyOn(acp, "runAcp").mockImplementation(async (profile, request) => {
@@ -215,7 +217,7 @@ it.each([false, true])("精读预判跳过也推进游标，只跟到送判时�
   const { id, item, judge, turns, append } = await linked();
   judge.mockImplementationOnce(async () => {
     if (appended) append(3, "周五发版");
-    return { choice: "no", by: "fake", confidence: 1, probabilities: {} };
+    return answers("no");
   });
   expect((await read(id)).output).toMatchObject({ ingestOutcome: "skipped", followRuns: 1 });
   expect(turns).toEqual([]);
@@ -247,7 +249,7 @@ it("预判期间取消精读，迟到的跳过结论不能推进游标", async (
   const controller = new AbortController();
   judge.mockImplementationOnce(async () => {
     controller.abort(new Error("取消精读"));
-    return { choice: "no", by: "fake", confidence: 1, probabilities: {} };
+    return answers("no");
   });
   await expect(read(id, controller.signal)).rejects.toThrow("取消精读");
   expect(turns).toEqual([]);
@@ -263,7 +265,7 @@ it.each(["精读完成", "预判跳过"])("上一批失败，下一批%s，事�
   await expect(read(id)).rejects.toThrow("精读失败");
   act.mockResolvedValue(undefined);
   append(3, "已收到通知");
-  if (outcome === "预判跳过") judge.mockResolvedValueOnce({ choice: "no", by: "fake", confidence: 1, probabilities: {} });
+  if (outcome === "预判跳过") judge.mockResolvedValueOnce(answers("no"));
   const next = await read(scheduleIngest(app, "personal", [source])!.id);
   expect(next.output.followRuns).toBe(1);
   await followContexts(app);

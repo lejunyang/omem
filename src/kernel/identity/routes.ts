@@ -67,6 +67,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "PUT /api/ai/groups": cap("settings.ai.edit"),
   "POST /api/ai/policy/propose": cap("settings.ai.edit"),
   "GET /api/ai/decision/report": "owner",
+  "GET /api/ai/decision/records": "owner",
+  "GET /api/ai/decision/records/:id": "owner",
   "GET /api/code/:id/improve": RUN,
   "DELETE /api/security/sandbox/layers/:identity": "owner",
   "GET /api/security/operation-facts": "owner",

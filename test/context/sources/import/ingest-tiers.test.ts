@@ -10,6 +10,7 @@ import { __testHandlers, addRunEvent, createRun, getRun, listRuns } from "../../
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { testApp, testHome } from "../../../helpers.ts";
+import { answers } from "./precheck-model.ts";
 
 const space = "personal";
 const epoch = Date.parse("2026-12-01T11:00:00Z");
@@ -24,7 +25,8 @@ const details = (id: string) => readingDetails(app, getSource(app, id), "owner")
 beforeEach(() => {
   app = testApp(testHome({ timezone: "Asia/Tokyo" }));
   vi.useFakeTimers({ now: epoch, toFake: ["Date", "setTimeout", "clearTimeout"] });
-  vi.spyOn(decision, "decide").mockResolvedValue({ choice: "yes", by: "fake", probabilities: {}, confidence: null });
+  app.config.ingest.precheckAudit = 0;
+  vi.spyOn(decision, "decideMany").mockResolvedValue(answers("yes"));
   vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
     addRunEvent(app, input.runId!, "prompt", {});
     return { text: "已整理", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
@@ -137,7 +139,7 @@ it.each(["手动整理", "附带要求"])("%s可以读到上限的材料", async
   expect(due(job.id)).toBe(epoch + 30_000);
   vi.setSystemTime(due(job.id));
   await read(job.id);
-  expect(decision.decide).not.toHaveBeenCalled();
+  expect(decision.decideMany).not.toHaveBeenCalled();
   expect(details(id).readsToday).toBe(7);
 });
 
@@ -148,7 +150,7 @@ it("排队、轻判跳过和其他人的精读都不计入本人的次数", asyn
   addRunEvent(app, other.id, "prompt", {});
   const job = scheduleIngest(app, space, [id])!;
   expect(details(id).readsToday).toBe(0);
-  vi.mocked(decision.decide).mockResolvedValue({ choice: "no", by: "fake", probabilities: {}, confidence: null });
+  vi.mocked(decision.decideMany).mockResolvedValue(answers("no"));
   await read(job.id);
   expect(ingestedTo(app, id)).toBe(1);
   expect(details(id).readsToday).toBe(0);

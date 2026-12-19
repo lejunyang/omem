@@ -122,6 +122,22 @@ it("分级决策按本地日期统计，影子另列，零值省略", () => {
   ]);
 });
 
+it("同一组内按题对照采用行，原模型池的回答也分题显示", () => {
+  for (const [id, scene, tier, label] of [["a", "mine", 1, "needed"], ["b", "alert", 1, "unneeded"], ["c", "mine", null, "unneeded"]] as const) {
+    run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,label,
+      group_id,tier,task,stop_choice) values(?,?,?,'模型 A','{}','{}','{}','no','no',0.7,?,?,?,'ingest-precheck','no')`,
+    id, new Date(start).toISOString(), scene, label, tier ? "tiered" : "pool", tier);
+  }
+  const [s] = insights(app, "owner", period, onlySends).sections;
+  expect(s.metrics.map(m => [m.cell?.row, m.cell?.col, m.value])).toEqual([
+    ["ingest-precheck · alert · 模型 A", "回答", 1],
+    ["ingest-precheck · alert · 模型 A", "与采用结论一致", 1],
+    ["ingest-precheck · mine · 模型 A", "回答", 2],
+    ["ingest-precheck · mine · 模型 A", "与采用结论一致", 2],
+    ["ingest-precheck · mine · 模型 A", "漏看", 1],
+  ]);
+});
+
 it("空窗口只给空状态，有请求时补齐空白日期，输入和输出都是零才省去 token", () => {
   recordModelSend(app, decision, "failed");
   recordModelSend(app, { ...decision, at: start + 86_400_000 }, "ok", { input: 12 });
