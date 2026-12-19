@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { get } from "../../../api";
-import { toast } from "../../../store";
-import HelpText from "../../../ui/HelpText.vue";
-import Icon from "../../../ui/Icon.vue";
-import Skeleton from "../../../ui/Skeleton.vue";
-import UiSegmented from "../../../ui/UiSegmented.vue";
-import UiSelect from "../../../ui/UiSelect.vue";
-import AiModelPick from "./AiModelPick.vue";
-import { modelLabel } from "../lib/model-names";
-import type { DecisionReport } from "../../../../../src/kernel/asks/decision-scenes";
+import { get } from "../../../../api";
+import { toast } from "../../../../store";
+import HelpText from "../../../../ui/HelpText.vue";
+import Icon from "../../../../ui/Icon.vue";
+import Skeleton from "../../../../ui/Skeleton.vue";
+import UiSegmented from "../../../../ui/UiSegmented.vue";
+import UiSelect from "../../../../ui/UiSelect.vue";
+import AiModelPick from "../AiModelPick.vue";
+import { modelLabel } from "../../lib/model-names";
+import type { DecisionReport } from "../../../../../../src/kernel/asks/decision-scenes";
 
 /**
  * 设置 → 后端与模型 → 决策 → 分级（config `ai.decision.tiers` / `routes`, src/kernel/asks/decision-tiers.ts）：

@@ -2,8 +2,7 @@
   "dirLimit": 25,
   "fileLimit": 800,
   "dirs": {
-    "test/context/items": 26,
-    "web/src/modules/agent/components": 26
+    "test/context/items": 26
   },
   "files": {},
   "owner": {

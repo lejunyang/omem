@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { loadModelNames, modelLabel } from "../lib/model-names";
 import DecisionCalibration from "../../insights/components/DecisionCalibration.vue";
-import DecisionTiers from "./DecisionTiers.vue";
+import DecisionTiers from "./decision/DecisionTiers.vue";
+import DecisionPlan from "./decision/DecisionPlan.vue";
 import HelpText from "../../../ui/HelpText.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import { computed, onMounted, ref, watch } from "vue";
@@ -525,6 +526,7 @@ const noProviders = computed(() => cat.value && cat.value !== "decision" && prov
       </template>
     </div>
     <DecisionTiers v-if="cat === 'decision'" :decision="catValue" :providers="tierProviders" :choices="view?.choices" @save="(patch) => setCat(patch, '已保存决策分级')" />
+    <DecisionPlan v-if="cat === 'decision'" />
     <DecisionCalibration v-if="cat === 'decision'":thresholds="catValue.thresholds" @save="(thresholds) => setCat({ thresholds })" />
     <form v-if="cat === 'decision'" class="card pad stack" @submit.prevent="tryDecision">
       <div class="section-title">试一下</div>
