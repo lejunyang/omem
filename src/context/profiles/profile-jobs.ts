@@ -321,7 +321,7 @@ export async function runRoleMerge(ctx: RunContext) {
     "",
     roleSourceText(role),
   ].join("\n");
-  const out = await askModel(ctx.app, prompt, { userId, timeoutMs: 10 * 60_000, signal: ctx.signal });
+  const out = await askModel(ctx.app, prompt, { task: "role-merge", userId, timeoutMs: 10 * 60_000, signal: ctx.signal });
   if (!out) throw new Error("模型没有给出合并结果；可以在 Agent 页手动编辑，或恢复源码版本");
   const text = out.replace(/^```[a-z]*\n?/i, "").replace(/\n?```\s*$/, "").trim();
   resolveRoleMerge(ctx.app, role, `${text}\n`, "agent");

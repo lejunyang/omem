@@ -215,12 +215,12 @@ export async function triage(app: App, material: Record<string, string>, opts: {
       const ask = { signal: opts.signal, timeoutMs: 20_000, ref: opts.ref };
       const both = pickHandler && opts.needProgress ? await decideSceneMany(app, material, {
         handler: { question: who }, progress: { scene: "progress", question: mayReply },
-      }, ask).catch((e) => {
+      }, { ...ask, task: "progress" }).catch((e) => {
         if (opts.signal?.aborted) throw e;
         // If one backend cannot answer both, the old path can still get each answer separately.
         return null;
       }) : null;
-      const h = pickHandler ? both?.handler ?? await decide(app, material, who, ask) : null;
+      const h = pickHandler ? both?.handler ?? await decide(app, material, who, { ...ask, task: "handler" }) : null;
       if (h && h.choice in handlers) {
         handler = h.choice;
         parts.push(part("交给", h, Object.fromEntries(Object.keys(handlers).map((k) => [k, k === "assistant" ? "主助手" : k]))));
@@ -248,7 +248,7 @@ async function general(app: App, material: Record<string, string>, handlers: Rec
     "",
     ...Object.entries(material).map(([k, v]) => `## ${k}\n${v}\n`),
   ].join("\n");
-  const v = jsonIn<Partial<Triage>>(await askModel(app, prompt, { userId: hostAccount(app).userId, timeoutMs: 60_000, signal }).catch(() => null));
+  const v = jsonIn<Partial<Triage>>(await askModel(app, prompt, { task: "triage", userId: hostAccount(app).userId, timeoutMs: 60_000, signal }).catch(() => null));
   if (!v || !v.action || !(v.action in ACTIONS)) return null;
   return {
     action: v.action,
@@ -277,7 +277,7 @@ export async function reminderPoint(app: App, material: Record<string, string>, 
     "",
     ...Object.entries(material).filter(([k]) => keep.includes(k)).map(([k, v]) => `## ${k}\n${v}\n`),
   ].join("\n");
-  const out = String(await askModel(app, prompt, { userId: hostAccount(app).userId, timeoutMs: 30_000, signal }).catch(() => "") ?? "").trim().split("\n").find((l) => l.trim())?.trim() ?? "";
+  const out = String(await askModel(app, prompt, { task: "reminder-point", userId: hostAccount(app).userId, timeoutMs: 30_000, signal }).catch(() => "") ?? "").trim().split("\n").find((l) => l.trim())?.trim() ?? "";
   if (!out || out.length > 120) return null;
   const none = /^无[:：，,\s]?/.test(out);
   return { what: truncate(out.replace(/^无[:：，,\s]*/, "").replace(/^[“"「]|[”"」]$/g, ""), 60), none };

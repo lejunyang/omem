@@ -1,0 +1,66 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { startServer } from "../../../../src/app/http/server.ts";
+import { createApiToken, createUser } from "../../../../src/core/users.ts";
+import { recordModelSend } from "../../../../src/kernel/agent/ai/model-sends.ts";
+import { testApp } from "../../../helpers.ts";
+
+describe("GET /api/runs/sends", () => {
+  const app = testApp();
+  const url = "/api/runs/sends";
+  const target = { provider: "demo", model: "small" };
+  let server: Awaited<ReturnType<typeof startServer>>;
+
+  beforeAll(async () => {
+    app.config.timezone = "Asia/Tokyo";
+    server = await startServer(app, { port: 0, quiet: true });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-19T15:00:00Z")); // Local midnight on the 20th.
+    const turn = { ...target, site: "decision", task: "triage", at: Date.now() } as const;
+    recordModelSend(app, turn, "ok", { input: 5, output: 1 });
+    recordModelSend(app, turn, "ok", { input: 7, output: 2 });
+    recordModelSend(app, { ...turn, at: Date.now() - 1 }, "refused");
+    recordModelSend(app, { ...turn, site: "oneoff", at: Date.parse("2026-12-13T15:00:00Z") }, "ok", { input: 3, output: 4 });
+    recordModelSend(app, { ...turn, site: "oneoff", task: "embed", at: Date.parse("2026-12-13T14:59:59Z") }, "failed");
+  });
+
+  afterAll(async () => {
+    vi.useRealTimers();
+    await server.close();
+    app.db.close();
+  });
+
+  it("groups sends by local day and sums the same task across sites over seven days", async () => {
+    const { daily, bySite, byTask } = (await server.inject({ url })).json();
+    expect(daily).toHaveLength(3);
+    expect(daily).toEqual(expect.arrayContaining([
+      { ...target, day: "2026-12-20", site: "decision", task: "triage", outcome: "ok", sends: 2, tokens_in: 12, tokens_out: 3 },
+      { ...target, day: "2026-12-19", site: "decision", task: "triage", outcome: "refused", sends: 1, tokens_in: 0, tokens_out: 0 },
+      { ...target, day: "2026-12-14", site: "oneoff", task: "triage", outcome: "ok", sends: 1, tokens_in: 3, tokens_out: 4 },
+    ]));
+    expect(bySite).toHaveLength(2);
+    expect(bySite).toEqual(expect.arrayContaining([
+      { site: "decision", sends: 3, tokens_in: 12, tokens_out: 3 },
+      { site: "oneoff", sends: 1, tokens_in: 3, tokens_out: 4 },
+    ]));
+    expect(byTask).toEqual([{ task: "triage", sends: 4, tokens_in: 15, tokens_out: 7 }]);
+  });
+
+  it("applies the day range to rows and totals and accepts up to 90 days", async () => {
+    const today = (await server.inject({ url: url + "?days=1" })).json();
+    expect(today.daily).toHaveLength(1);
+    expect(today.bySite).toEqual([{ site: "decision", sends: 2, tokens_in: 12, tokens_out: 3 }]);
+    expect(today.byTask).toEqual([{ task: "triage", sends: 2, tokens_in: 12, tokens_out: 3 }]);
+    expect((await server.inject({ url: url + "?days=90" })).json().daily).toHaveLength(4);
+    expect((await server.inject({ url: url + "?days=91" })).statusCode).toBe(400);
+  });
+
+  it("admits members like the model filter and withholds instance-wide totals", async () => {
+    const member = createUser(app, { id: "member-a", name: "小王" });
+    const headers = { authorization: "Bearer " + createApiToken(app, member.id, "test") };
+    const filters = await server.inject({ url: "/api/runs/ais", headers });
+    const sends = await server.inject({ url, headers });
+    expect(filters.statusCode).toBe(200);
+    expect(sends.statusCode).toBe(filters.statusCode);
+    expect(sends.json()).toEqual({ daily: [], bySite: [], byTask: [] });
+  });
+});

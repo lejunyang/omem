@@ -127,7 +127,7 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
   it.each(["定时", "手动", "直接关注"] as const)("%s 巡检遇到决策模型额度用完：只延后定时的普通材料，不让这批丢失", async mode => {
     try {
       setDecisionFetchForTests(async () => { asked++; return new Response(JSON.stringify({ error: { code: "insufficient_quota", message: "You exceeded your current quota" } }), { status: 429 }); });
-      await expect(decide(app, "合成限流样本", { type: "yesno", instructions: "要看吗" })).rejects.toThrow("429");
+      await expect(decide(app, "合成限流样本", { type: "yesno", instructions: "要看吗" }, { task: "heartbeat" })).rejects.toThrow("429");
       if (mode === "直接关注") upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "跟这份材料", sourceRefs: [sourceId] }, "user");
       const queued = createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检",
         trigger: mode === "手动" ? { via: "member" } : { via: "schedule", source: { kind: "schedule", id: "heartbeat", name: "巡检" } } });

@@ -40,7 +40,7 @@ it("用现有方舟 key 只试指定的接入点，一次读 3 种题型且不�
     return Response.json({ answers, usage: { input_tokens: 50, output_tokens: 0 } });
   });
   const state = { message: "项目甲刚恢复" };
-  expect(await decideMany(app, state, questions, { only: { provider: provider.id, model: "ep-fake" }, probe: true })).toMatchObject({
+  expect(await decideMany(app, state, questions, { task: "decision-test", only: { provider: provider.id, model: "ep-fake" }, probe: true })).toMatchObject({
     needsAction: { choice: "no", probabilities: { yes: 0.25, no: 0.75 }, confidence: null },
     intent: { choice: "update", probabilities: { update: 0.9, ask: 0.1 }, confidence: 0.7 },
     impact: { choice: "0", score: 1, probabilities: { 0: 0.5, 1: 0, 2: 0.5 } },
@@ -72,7 +72,7 @@ it.each([
   else delete replies[name];
   setDecisionFetchForTests(async () => Response.json({ answers: replies }));
   const order = decisionOrder(app);
-  await expect(decideMany(app, "材料", questions, { probe: true })).rejects.toThrow(error);
+  await expect(decideMany(app, "材料", questions, { task: "decision-test", probe: true })).rejects.toThrow(error);
   expect(decisionOrder(app)).toEqual(order);
 });
 

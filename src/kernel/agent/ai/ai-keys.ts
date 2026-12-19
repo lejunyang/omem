@@ -6,7 +6,7 @@ import { relayToken } from "./ai-relay-addr.ts";
 import { modelLabel, useEndpointNames } from "./model-names.ts";
 import { classifyError, type ErrorKind } from "./ai-errors.ts";
 import type { App } from "../../../core/app.ts";
-import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "./ai-request.ts";
+import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestModelText } from "./ai-request.ts";
 
 /**
  * API keys of the AI providers (`ai.providers`), in secrets/ai-keys.json beside the other secrets:
@@ -207,7 +207,7 @@ export async function findAnthropicUrl(baseUrl: string, key: string, fetcher: ty
  * reply of at most one token. Services often list models the account cannot call by that name (Ark
  * accounts that must use an endpoint ID): this is where that shows.
  */
-export async function tryBackendModel(p: Pick<Provider, "baseUrl" | "anthropicUrl" | "model">, key: string, fetcher: typeof fetch = fetch, kind = "openai-compatible", rate?: { app: App; provider: Provider }): Promise<{ ok: boolean; detail: string; endpointOnly?: boolean; served?: string }> {
+export async function tryBackendModel(p: Pick<Provider, "baseUrl" | "anthropicUrl" | "model">, key: string, fetcher: typeof fetch, kind: string, rate: { app: App; provider: Provider }): Promise<{ ok: boolean; detail: string; endpointOnly?: boolean; served?: string }> {
   if (!p.model) return { ok: false, detail: "还没有填写后端用的模型" };
   const calls: [string, string, Record<string, string>, Record<string, unknown>][] = [];
   if (p.baseUrl) calls.push(["OpenAI 格式", `${p.baseUrl.replace(/\/+$/, "")}/chat/completions`, { authorization: `Bearer ${key}` }, { model: p.model, messages: [{ role: "user", content: "ping" }], max_tokens: 1 }]);
@@ -221,17 +221,11 @@ export async function tryBackendModel(p: Pick<Provider, "baseUrl" | "anthropicUr
         method: "POST", headers: { ...headers, "content-type": "application/json" },
         body: encoded, signal: AbortSignal.timeout(30_000),
       });
-      const { response: r, errorText, settle, minuteRetriesExhausted } = rate
-        ? await requestWithAiLimit(rate.app, rate.provider, p.model, () => estimatedAiTokens(encoded, body), {}, send)
-        : { response: await send() };
-      const text = errorText ?? await r.text().catch(() => "");
+      const { response: r, text, payload, minuteRetriesExhausted } = await requestModelText(rate.app, rate.provider, p.model,
+        () => estimatedAiTokens(encoded, body), { site: "oneoff", task: "model-test" }, send, r => r.text().catch(() => ""));
       if (r.ok) {
         // The name it answered as: for an endpoint ID, the model behind it.
-        try {
-          const payload = JSON.parse(text);
-          settleAiUsage(settle, payload);
-          served ??= String(payload.model ?? "") || undefined;
-        } catch {}
+        served ??= String(payload?.model ?? "") || undefined;
         continue;
       }
       const c = classifyError(kind, r.status, text);

@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 286,
+  "sqliteVersion": 287,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1633,6 +1633,11 @@
     },
     {
       "table": "mock_sets",
+      "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "model_sends",
       "column": "rowid",
       "references": []
     },
