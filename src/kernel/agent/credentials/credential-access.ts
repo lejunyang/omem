@@ -42,12 +42,19 @@ export function knownAccess(app: App, kind: string, resource: string, user: stri
     since, kind, resource, user, since);
 }
 
-function sharedHolders(app: App, requester: string, kind: string, limit: number) {
+function sharedHolders(app: App, requester: string, kind: string, limit?: number) {
   return all<{ id: string }>(app.db, `select u.id from credential_holds h join users u on u.id=h.user_id
     where ${shares} and h.kind=? and (h.state='logged-in' or (h.user_id=? and h.state='none'))
     and (h.expires_at is null or h.expires_at>?) and h.user_id<>?
     and u.disabled_at is null and u.status='active' and u.kind='person'
-    order by (u.id=?) desc,h.last_used_at desc,u.id limit ?`, requester, kind, OWNER, Date.now(), requester, OWNER, limit);
+    order by (u.id=?) desc,h.last_used_at desc,u.id${limit === undefined ? "" : " limit ?"}`,
+    requester, kind, OWNER, Date.now(), requester, OWNER, ...(limit === undefined ? [] : [limit]));
+}
+
+export function selectReadLogin(app: App, requester: string, kind: string, holders?: { id: string }[]) {
+  if (usableCredential(app, requester, kind)) return requester;
+  if (app.config.credentials.lending === "auto")
+    return (holders ?? sharedHolders(app, requester, kind)).find(u => availableLogin(app, u.id, kind))?.id;
 }
 
 /** Includes private holders and known readers without a login; execution filters them by lending mode. */
@@ -119,8 +126,7 @@ export async function whoCan(app: App, requester: string, runId: string | null, 
         const { method, target } = job;
         const holders = sharedHolders(app, requester, method.kind, 5);
         if (!holders.some(user => user.id === target)) continue;
-        const holder = usableCredential(app, requester, method.kind) ? requester : app.config.credentials.lending === "auto"
-          ? holders.find(u => availableLogin(app, u.id, method.kind))?.id : undefined;
+        const holder = selectReadLogin(app, requester, method.kind, holders);
         if (!holder) continue;
         await checkAccess(app, requester, runId, method, holder, target, resource);
       }

@@ -383,25 +383,23 @@ async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], di
 }
 
 /**
- * A call someone approved on a card in the business chat (request_command_approval) and that runs on his
- * own login: the gate has checked the approval, his login and the rules for him (command-gate.ts
- * usePreRequest). His sharing setting does not matter here: his click on this exact call is his consent
- * for this one call. Never falls back to another login.
+ * Run on the login chosen at the gate. Card approval covers this exact call regardless of sharing.
+ * Guest queries using a shared login have no approval and are already audited at the gate.
  */
-export async function approvedExecution(ctx: ToolContext, entry: Entry, args: string[], holder: string, live: () => boolean, runSignal: AbortSignal, cwd = "") {
-  const { app, runId } = ctx, { method, command } = entry, name = nameForOthers(app, holder);
+export async function approvedExecution(ctx: ToolContext, entry: Entry, args: string[], holder: string, live: () => boolean, runSignal: AbortSignal, cwd = "", guestLoan?: string) {
+  const { app, runId } = ctx, { method, command } = entry, name = guestLoan ? "出借人" : nameForOthers(app, holder);
   if (!runId) return { decision: "deny" as const, message: "这条命令不在运行里，没有执行" };
   const requester = beneficiaryFor(ctx);
-  if (holder !== requester && command.describe) {
+  if (!guestLoan && holder !== requester && command.describe) {
     const operation = await describeCall(app, entry, { command: command.name, argv: args, cwd, member: requester, runId });
     if (operation?.lendable === false) return { decision: "deny" as const, message: "插件判定这次调用不能借用别人的登录，没有执行。" };
   }
   const display = [command.name, ...commandWords(args)].join(" ");
   const eligible = () => live() && !method.signal.aborted && (holder === OWNER || activeUser(findUser(app, holder))) &&
     (holder === OWNER ? availableLogin(app, OWNER, method.kind) : usableCredential(app, holder, method.kind));
-  const reason = `按 ${name} 在群里的批准，用 ${name} 的登录执行`;
+  const reason = guestLoan ?? `按 ${name} 在群里的批准，用 ${name} 的登录执行`;
   const ran = await runWith({ ...ctx, userId: requester, runId, commandCwd: cwd }, entry, args, holder, eligible, runSignal,
-    { reason, text: `${reason} ${display}。`, audited: "credentials.command", ownerApproved: holder === OWNER, holderApproved: true });
+    guestLoan ? undefined : { reason, text: `${reason} ${display}。`, audited: "credentials.command", ownerApproved: holder === OWNER, holderApproved: true });
   if (ran === "unavailable") return { decision: "deny" as const, message: `这台机器不能在${name}的账号环境里运行命令（需要沙箱），这条命令没有执行` };
   if (!ran) return { decision: "deny" as const, message: `无法用${name}的${method.name}运行这条命令，没有执行` };
   if (ran.aborted) return { decision: "allow" as const, execution: ran.execution, notice: reason };

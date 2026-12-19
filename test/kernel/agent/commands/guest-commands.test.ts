@@ -9,10 +9,12 @@ import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createUser, linkIdentity } from "../../../../src/core/users.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { matchesGuestArgs } from "../../../../src/kernel/agent/command-gate/guest.ts";
 import { commandGate, decideCommandCard } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { digest } from "../../../../src/kernel/agent/commands/operation-policy.ts";
 import { guestCredential } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
+import { credentialHold, setCredentialSharing } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import * as processes from "../../../../src/kernel/agent/host/spawn.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
@@ -49,7 +51,8 @@ beforeEach(() => {
   drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }),
     provides: { commands: [
       { name: command, judge, readOnly: [{ subcommand: ["user", "get"] }, { subcommand: ["group", "get"] }],
-        describe: ({ argv }) => ({ op: "user." + argv[1], effect: argv[1] === "edit" ? "write" : argv[1] === "list" ? "read" : "unknown" }) },
+        describe: ({ argv }) => ({ op: "user." + argv[1], effect: argv[1] === "edit" ? "write" : argv[1] === "list" ? "read" : "unknown",
+          ...(argv.includes("--private") && { lendable: false }) }) },
       { name: "other-cli", readOnly: [{ subcommand: ["user", "get"] }] },
     ] } });
 });
@@ -84,6 +87,33 @@ async function card() {
 }
 const rule = { id: "guest-rule", enabled: true, revision: 1, scope: { guest: true }, match: { kind: "command", executable: command } } as const;
 
+it("只跳过 lead 声明的参数，开关后的第一个词就是子命令", () => {
+  const prefix = ["user", "get"], lead = ["--site=", "--json"];
+  for (const args of [read, ["--site", "cn", "--json", ...read], ["--site=cn", ...read], ["--json", ...read, "--more"]])
+    expect(matchesGuestArgs(args, prefix, lead), args.join(" ")).toBe(true);
+  for (const args of [["--x", "danger", ...read], ["--json", "danger", ...read], ["--json=cn", ...read],
+    ["--site"], ["--site", ...read], ["--site=", ...read], ["--site", "--x", ...read], ["--site=cn", "user", "get-all"]])
+    expect(matchesGuestArgs(args, prefix, lead), args.join(" ")).toBe(false);
+  expect(matchesGuestArgs(["--site", "cn", "--json", ...read], prefix, ["--site="])).toBe(false);
+  expect(matchesGuestArgs(["--json", ...read], prefix)).toBe(false);
+  expect(matchesGuestArgs(["--json", ...read], ["--json", ...prefix])).toBe(true);
+  expect(matchesGuestArgs(["--json", ...read])).toBe(true);
+});
+
+it("直接调用和预申请共用 lead，插件、操作规则和审计仍看原始参数", async () => {
+  const allow = [{ command, prefix: ["user", "get"], lead: ["--site=", "--json"] }];
+  saveAgentSpec(app, { name: guestSpec, description: "答疑", prompt: "查询项目资料。", tools, guest: { allow } }, "user");
+  const ctx = turn(), args = ["--site", "cn", "--json", ...read];
+  expect((await gate(ctx, args)).decision).toBe("allow");
+  expect(judge).toHaveBeenCalledWith(expect.objectContaining({ argv: args, described: expect.objectContaining({ op: "user.cn" }) }), expect.anything());
+  expect(audits()[0].detail.argsHash).toBe(digest(args));
+  expect((await request(ctx, ["--site=cn", ...read])).text).toContain("只读命令不需要审批");
+  expect((await request(ctx, ["--x", "danger", ...read])).isError).toBe(true);
+  app.config.security.operationRules = [{ ...rule, match: { ...rule.match, argv: [{ index: 0, regex: "^--site$" }] }, action: "deny" }];
+  expect(await gate(ctx, args)).toMatchObject({ decision: "deny", message: expect.stringContaining("操作规则") });
+  expect(destinations).toEqual([]);
+});
+
 it("没有 guestSpec 的内置访客沿用原来的命令规则，拿不到本人的登录", async () => {
   const runId = createRun(app, { userId, kind: "guest", title: "访客提问", spaceId: "project-a", input: { senderId, chatId } }).id;
   const ctx = { app, actor: "agent" as const, role: "guest", userId, runId, commandHomeUser: null, spaceId: "project-a",
@@ -114,6 +144,73 @@ it("本人登录兜底关闭时，档案列出的只读命令仍用本人登录�
   expect(detail).toContain(command);
   expect(detail).not.toContain(sample);
   expect(destinations).toEqual([]);
+});
+
+it("本人登录优先，缺失或过期时只借插件、出借设置和持有人都允许的登录", async () => {
+  profile();
+  member("wang", "小王", true);
+  const ctx = turn(), kind = "fixture:account";
+  setCredentialSharing(app, "wang", kind, { scope: "all" });
+  run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in',?)", userId, kind, JSON.stringify({ scope: "self" }));
+  expect((await gate(ctx, read)).holder).toBeUndefined();
+  expect(audits()[0]).toMatchObject({ actor: userId, detail: { holder: userId } });
+  for (const state of ["missing", "expired", "none"]) {
+    run(app.db, "update credential_holds set state=? where user_id=? and kind=?", state, userId, kind);
+    expect(await gate(ctx, read)).toMatchObject({ decision: "allow", holder: "wang" });
+  }
+  expect(await gate(ctx, [...read, "--private"])).toEqual({ decision: "allow" });
+  expect(audits()[0]).toMatchObject({ actor: userId, detail: { holder: userId } });
+  for (const mode of ["off", "confirm"] as const) {
+    app.config.credentials.lending = mode;
+    expect(await gate(ctx, read)).toEqual({ decision: "allow" });
+    expect(audits()[0]).toMatchObject({ actor: userId, detail: { holder: userId } });
+  }
+  app.config.credentials.lending = "auto";
+  setCredentialSharing(app, "wang", kind, { scope: "self" });
+  expect(await gate(ctx, read)).toEqual({ decision: "allow" });
+  expect(destinations).toEqual([]);
+});
+
+it("本人没配登录时，命令入口用开放的成员目录查，审计和运行事件只记一次借用", async () => {
+  profile();
+  member("wang", "小王", true);
+  setCredentialSharing(app, "wang", "fixture:account", { scope: "all" });
+  const { app: _, ...ctx } = turn();
+  const token = issueToolToken(ctx);
+  const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
+  setSandboxSupportForTests({ ok: true, bwrap: "fixture" });
+  const launch = vi.spyOn(processes, "launch").mockImplementation(() => spawn(process.execPath, ["-e", ""]));
+  try {
+    const response = await server.inject({ method: "POST", url: "/api/command-gate", headers: { authorization: "Bearer " + token },
+      payload: { command, args: read, cwd: app.home, credentialExecution: true } });
+    expect(response.json()).toMatchObject({ decision: "allow", execution: { code: 0 }, notice: expect.stringContaining("成员开放") });
+    expect(launch).toHaveBeenCalledWith(command, read, expect.objectContaining({
+      sandbox: expect.objectContaining({ userId: "wang", home: accountHome(app, "wang") }),
+    }));
+    const detail = { runId: ctx.runId, guestSpec, holder: "wang", argsHash: digest(read), decision: "allow" };
+    expect(audits()).toMatchObject([{ actor: "wang", detail }]);
+    const events = runEvents(app, ctx.runId).filter(e => "holder" in e.data);
+    expect(events).toMatchObject([{ data: detail }]);
+    expect(credentialHold(app, "wang", "fixture:account").lastUsedAt).toBeTruthy();
+    expect(destinations).toEqual([]);
+  } finally {
+    launch.mockRestore();
+    setSandboxSupportForTests(undefined);
+    revokeToolToken(token);
+    await server.close();
+  }
+});
+
+it("成员开放了登录，写命令仍等指定的审批人批准并用批准人的登录", async () => {
+  profile();
+  member("wang", "小王", true);
+  setCredentialSharing(app, "wang", "fixture:account", { scope: "all" });
+  const result = gate(turn(), write);
+  const ask = await card();
+  expect(destinations).toEqual(["ou_owner"]);
+  await decideCommandCard(app, { askId: ask.id }, true, userId);
+  expect(await result).toEqual({ decision: "allow" });
+  expect(audits()).toMatchObject([{ actor: userId, detail: { holder: userId, askId: ask.id } }]);
 });
 
 it("名单外的程序和不匹配的前缀都直接拒绝，预申请也不能发卡", async () => {
