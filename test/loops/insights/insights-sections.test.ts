@@ -142,6 +142,58 @@ it("知识一块的“看哪类”只留那一类的数，别的块不受影响"
   expect(keys("nonsense")).toContain("knowledge:recall:answer");
 });
 
+it("记忆按来路并列引用和回扫标记，只算可见的回答与办事，没标时隐藏整组", () => {
+  const a = setup();
+  const knowledge = (user: string, kind = "all") => insights(a, user, filters, { sections: ["knowledge"], params: { knowledge: { kind } } }).sections[0];
+  const counts = (s: Section) => Object.fromEntries(s.metrics.filter(m => /^knowledge:(used|helped):/.test(m.key)).map(m => [m.key, m.value]));
+  run(a.db, "insert into injection_renders values('2026-11-05','memory.passive','turn',1,30,1,0)");
+  run(a.db, `insert into memory_recalls(memory_id,run_id,via,used,helped,purpose,at) values
+    ('m1','gpt-traex','lesson',1,0,'answer','2026-11-05T02:01:00.000Z'),
+    ('m2','gpt-traex','passive',1,1,'upkeep','2026-11-05T02:02:00.000Z'),
+    ('m3','member-run','passive',0,1,'answer','2026-10-31T02:03:00.000Z')`);
+  expect(counts(knowledge("owner"))).toEqual({});
+  run(a.db, `insert into memory_recalls(memory_id,run_id,via,used,helped,at) values
+    ('m4','gpt-traex','lesson',0,1,'2026-11-05T02:02:00.000Z'),
+    ('m5','member-run','passive',1,1,'2026-11-05T02:03:00.000Z'),
+    ('m6','gpt-traex','recall',0,1,'2026-11-05T02:04:00.000Z'),
+    ('m7','gpt-traex','recall',0,1,'2026-11-05T02:04:00.000Z')`);
+  clearInsightsCache(a);
+  const s = knowledge("owner");
+  expect(s.notes.join("")).not.toContain("还没有记后来用没用上");
+  const chart = s.charts.find(chart => chart.series.some(x => x.name === "回扫标为帮上了"))!;
+  expect(chart.series).toEqual([
+    { name: "被引用", values: [1, 1, 0] }, { name: "回扫标为帮上了", values: [1, 1, 2] },
+  ]);
+  expect(chart.points?.map(p => p.value)).toEqual([1, 1, 1, 1, 0, 2]);
+  expect(s.metrics.find(m => m.key === "knowledge:hit:answer")?.value).toBe(40);
+  expect(counts(knowledge("owner", "memory"))).toEqual(counts(s));
+  expect(counts(knowledge("owner", "page"))).toEqual({});
+  expect(counts(knowledge("member-a"))).toEqual({
+    "knowledge:used:lesson": 0, "knowledge:helped:lesson": 0, "knowledge:used:passive": 1,
+    "knowledge:helped:passive": 1, "knowledge:used:recall": 0, "knowledge:helped:recall": 0,
+  });
+  expect(insightRecords(a, "member-a", filters, "knowledge:helped:passive").records.map(r => r.link)).toEqual(["#/runs/member-run"]);
+});
+
+it("页面漏斗按现有页面去重，明细累加期间次数，按空间筛选，成员和按运行筛选时隐藏", () => {
+  const a = setup();
+  const knowledge = (user: string, f = filters) => insights(a, user, f, { sections: ["knowledge"] }).sections[0];
+  const funnel = (s: Section) => s.charts.find(chart => chart.title === "页面检索漏斗")!;
+  for (const space of ["personal", "shared"]) run(a.db, `insert into pages(id,space_id,slug,title,body,hash,updated_at,created_at)
+    values(?,?,'a/b','项目 A','','hash','2026-10-01','2026-10-01')`, `${space}/a/b`, space);
+  run(a.db, `insert into page_helps(space_id,slug,day,n) values
+    ('personal','a/b','2026-10-31',10), ('personal','a/b','2026-11-05',1),
+    ('shared','a/b','2026-11-01',2), ('shared','a/b','2026-11-15',1), ('shared','deleted','2026-11-05',1)`);
+  expect(funnel(knowledge("owner")).labels).toEqual(["现有", "被搜到", "被打开", "被引用", "被标为帮上了"]);
+  expect(funnel(knowledge("owner")).series[0].values).toEqual([2, 0, 0, 0, 2]);
+  const shared = { ...filters, space: "shared" };
+  expect(funnel(knowledge("owner", shared)).points?.at(-1)).toMatchObject({ key: "knowledge:helped:page", value: 1 });
+  expect(insightRecords(a, "owner", shared, "knowledge:helped:page").records).toMatchObject([{ id: "shared/a/b", value: 3 }]);
+  expect(funnel(knowledge("owner", { from: "2026-11-02", to: "2026-11-03" })).labels).toHaveLength(4);
+  expect(funnel(knowledge("member-a")).labels).toHaveLength(4);
+  expect(knowledge("owner", { ...filters, by: "user:owner" }).metrics.some(m => m.key === "knowledge:helped:page")).toBe(false);
+});
+
 it("自动带上的知识按所选日期合并各槽，按字数降序画成两张图，只在本人看全库时出现", () => {
   const a = setup();
   run(a.db, `insert into injection_renders(day, injection, slot, blocks, chars, items, blocks_without_items) values

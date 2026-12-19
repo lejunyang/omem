@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 288,
+  "sqliteVersion": 289,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1705,6 +1705,11 @@
       ]
     },
     {
+      "table": "page_helps",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "page_links",
       "column": "rowid",
       "references": []
@@ -2052,7 +2057,7 @@
         },
         {
           "file": "src/loops/improve/outcome-review.ts",
-          "line": 190,
+          "line": 193,
           "static": true
         }
       ]
