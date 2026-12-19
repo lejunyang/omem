@@ -322,7 +322,8 @@ it("没有关联事项，保留精读的原任务、工具和模型", async () =
       "describe_source", "search", "scan", "read_source", "source_outline", "list_sources", "list_pages", "read_page",
       "recall", "list_memory_folders", "list_items", "read_item", "read_findings", "read_profile", "record_findings",
       "update_profile", "remember", "supersede", "upsert_item", "write_page", "annotate_source", "set_source_attention",
-      "set_reading_pace", "notify", "stay_quiet", "nominate_distill", "list_skills", "read_skill", "wait_answer",
+      "set_reading_pace", "notify", "stay_quiet", "nominate_distill", "read_decision_plan", "propose_decision_plan",
+      "list_skills", "read_skill", "wait_answer",
     ],
   }]);
 });

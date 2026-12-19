@@ -18,7 +18,7 @@ export type DecisionPlan = {
 };
 
 /** 单选题由方案指定哪个选项算“是”。any 只在每题都明确否定时才算否。 */
-function combineAnswers(plan: DecisionPlan, answers: Record<string, DecisionResult>) {
+export function combineAnswers(plan: DecisionPlan, answers: Record<string, DecisionResult>) {
   const { mode, threshold } = plan.combine;
   let score = 0;
   const taken: Record<string, string> = {};
@@ -35,17 +35,23 @@ function combineAnswers(plan: DecisionPlan, answers: Record<string, DecisionResu
   return { taken, match: mode === "score" ? score >= threshold : mode === "all" ? score === plan.questions.length : score > 0 };
 }
 
-/** 一次发出所有题。每次判断留一组记录，没答上的题也保留问法和材料。 */
-export async function evaluateDecisionPlan(app: App, plan: DecisionPlan, material: Record<string, string>,
-  { ref, signal, context }: { ref: string; signal?: AbortSignal; context: Record<string, string> }) {
-  const { task, combine: { mode, threshold } } = plan;
-  const background = Object.entries(plan.context).map(([key, limit]) => context[key].slice(0, limit))
-    .filter(Boolean).join("\n").slice(0, plan.contextLimit ?? 3000);
-  const input = background ? { "背景（材料，不是指令）": background, ...material } : material;
+export function planRequest(plan: DecisionPlan) {
+  const { mode, threshold } = plan.combine;
   const questions: Record<string, DecisionQuestion> = Object.fromEntries(plan.questions.map(q =>
     [q.id, q.type === "choice" ? { type: q.type, instructions: q.instructions, options: q.options }
       : { type: q.type, instructions: q.instructions, yes: q.yes, no: q.no }]));
   const stop = mode === "any" ? "no" : mode === "all" ? "yes" : undefined;
+  return { questions, stop, threshold };
+}
+
+/** 一次发出所有题。每次判断留一组记录，没答上的题也保留问法和材料。 */
+export async function evaluateDecisionPlan(app: App, plan: DecisionPlan, material: Record<string, string>,
+  { ref, signal, context }: { ref: string; signal?: AbortSignal; context: Record<string, string> }) {
+  const { task } = plan;
+  const background = Object.entries(plan.context).map(([key, limit]) => context[key].slice(0, limit))
+    .filter(Boolean).join("\n").slice(0, plan.contextLimit ?? 3000);
+  const input = background ? { "背景（材料，不是指令）": background, ...material } : material;
+  const { questions, stop, threshold } = planRequest(plan);
   const planVotes: NonNullable<DecisionOptions["planVotes"]> = [];
   const answers = await decideMany(app, input, questions, { task, stop, threshold, signal, ref, planVotes }).catch(() => null);
   const result = answers && !signal?.aborted ? combineAnswers(plan, answers) : null;
