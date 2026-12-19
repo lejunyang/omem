@@ -5,6 +5,7 @@ import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-
 import { meetingEnded, ownerJoinedMeeting, resetMeetingsForTests, setMeetingConsumerForTests, tickMeetings } from "../../../../src/adapters/channels/lark/lark-meetings.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
+import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { settleMeetingAnswersForTests } from "../../../../src/loops/intake/meeting-answers.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { saveRule } from "../../../../src/loops/rules/store.ts";
@@ -31,6 +32,28 @@ describe("answering in the meeting", () => {
     await settleMeetingAnswersForTests();
   }
   const texts = (calls: { url: string; data?: any }[]) => calls.filter((c) => c.url.endsWith("/bots/message") && c.data.msg_type === "text").map((c) => c.data.content);
+
+  it.each([true, false])("关闭关注后照常记录会议，只有独立规则继续处理答复、旁听和总结（关注计划 %s）", async watch => {
+    const { app, calls, botEvents } = setup();
+    answerRule(app, { spec: "assistant" });
+    await ownerJoinedMeeting(app, { id: "m_live", no: "444444444", topic: "项目 A" });
+    if (watch) {
+      const { plan } = one<{ plan: string }>(app.db, "select plan from lark_meetings where meeting_id='m_live'")!;
+      run(app.db, "update lark_meetings set plan=? where meeting_id='m_live'", JSON.stringify({ ...JSON.parse(plan), contextId: "ctx_a" }));
+    }
+    setMeetingConsumerForTests(() => ({ stop() {} }));
+    botEvents.push([chat("pause", 1, ["ou_owner", "我"], "/ai 停"), said("s1", 2, ["ou_a", "小王"], "周五验收")]);
+    const screen = vi.spyOn(await import("../../../../src/kernel/asks/decision-log.ts"), "decideScene").mockResolvedValue(null);
+    try {
+      syncModules({ modules: { disabled: ["intake"] } });
+      await tick(app);
+      expect(calls.filter(c => c.url.endsWith("/bots/message"))).toHaveLength(watch ? 0 : 1);
+      expect(screen).toHaveBeenCalledTimes(watch ? 0 : 1);
+      await meetingEnded(app, "m_live", "会议结束");
+      expect(one<{ text: string }>(app.db, "select text from sources where uri='lark:meeting:m_live'")?.text).toContain("周五验收");
+      expect(all(app.db, "select id from runs where lane='meeting:m_live' and kind='agent'")).toHaveLength(watch ? 0 : 2);
+    } finally { screen.mockRestore(); syncModules({}); }
+  });
 
   it("a question naming the bot goes to a guest run; the answer waits on the owner's card by default", async () => {
     const { app, calls, cards, botEvents } = setup();

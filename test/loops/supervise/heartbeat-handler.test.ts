@@ -16,6 +16,7 @@ import { readyHome } from "../../helpers.ts";
 import { appendToSource, markIngestedTo, upsertSource } from "../../../src/context/sources/store.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
+import { syncModules } from "../../../src/kernel/modules/host.ts";
 
 describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-heartbeat-"));
@@ -167,6 +168,18 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
       await tick(scheduled);
       expect(asked).toBe(1);
       expect(gateBody.match(/精读：还没读到/g)).toHaveLength(2);
+    }, 60_000);
+
+    it("关闭关注后，原先关注的群聊精读没写入时留到补看", async () => {
+      const chat = appendToSource(app, { kind: "chat", spaceId: "personal", uri: "lark:oc_paused", title: "项目 A", lines: ["收到"] });
+      await ingest(sourceId, chat.id);
+      saveContext(app, { kind: "place", name: "项目 A", chats: ["oc_paused"], userId: "owner" });
+      syncModules({ modules: { disabled: ["intake"] } });
+      try {
+        advance(1);
+        expect((await tick(scheduled)).output.heartbeatDefer).toBe("precheck");
+        expect(asked).toBe(0);
+      } finally { syncModules({}); }
     }, 60_000);
 
     it.each(["关注", "持续跟进"])("%s 正在看的会话即使精读没写入也交预筛", async kind => {

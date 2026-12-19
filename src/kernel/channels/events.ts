@@ -4,6 +4,7 @@ import { extensions } from "../modules/extension-points.ts";
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
     groupUserCount: (app: App, chatId: string, presence?: GroupPresence) => number | undefined;
+    memberAddedEvents: typeof emitChannelEvents;
   }
 }
 

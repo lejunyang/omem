@@ -3,10 +3,15 @@ import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 import { consumers, coreConsumerIds } from "./consumers.ts";
 import { RULES_MODULE } from "./module/activation.ts";
 import type { StepOutput } from "./probes/probes.ts";
-import type { RuleAction, RuleEvent } from "./types.ts";
+import { ruleInputSchema, type RuleAction, type RuleEvent } from "./types.ts";
 
 declare module "../../kernel/agent/run/run-kinds.ts" {
   interface ModuleRunKinds { "rule-fire": true; "rule-script": true }
+}
+declare module "../../kernel/modules/extension-points.ts" {
+  interface ExtensionPoints {
+    taskRuleSeeds: { skill: string; parse: typeof ruleInputSchema.parse };
+  }
 }
 
 const rules: Record<string, RouteRule> = {
@@ -50,6 +55,9 @@ export const rulesModule: ModuleManifest = {
     { id: "rule-approver", label: "规则审批人判断", lane: "P1" },
   ],
   consumers: consumers.filter(c => !coreConsumerIds.includes(c.id)),
+  extends: {
+    taskRuleSeeds: [{ skill: "assigned-sweep", parse: input => ruleInputSchema.parse(input) }],
+  },
   adopts: { runKinds: ["rule-fire", "rule-script"] },
   runKinds: {
     async "rule-fire"(ctx) {

@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { operationRuleSchema, operationRulesSchema, type OperationRule } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
-import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
 import { listPlugins } from "../../kernel/modules/plugins/registry.ts";
 import { commandGateDir } from "../../kernel/agent/commands/command-gate.ts";
 import { currentRules, digest, saveOperationRules } from "../../kernel/agent/commands/operation-policy.ts";
@@ -14,7 +14,6 @@ import { one, run } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { ASSIGNED_SWEEP_RULE } from "../items/members/assigned-sweep.ts";
 import { saveRule } from "../../loops/rules/store.ts";
-import { ruleInputSchema } from "../../loops/rules/types.ts";
 
 const packRule = operationRuleSchema.pick({ id: true, title: true, match: true, action: true, approval: true }).strict();
 const manifestSchema = z.object({
@@ -134,13 +133,14 @@ export function disableRulePack(app: App, id: string) {
 /** Bundled task rules go on the rules page, not into the security policy packs above.
  * Seed once, always off. The owner's later edit, activation or removal is theirs. */
 export function seedBundledTaskRules(app: App, root: string) {
-  if (!moduleEnabled("rules")) return;
+  const seed = extensions("taskRuleSeeds")[0];
+  if (!seed) return;
   const marker = `rule_pack_seeded:${ASSIGNED_SWEEP_RULE}`;
   if (one(app.db, "select 1 from kv where key=?", marker)) return;
   if (!one(app.db, "select 1 from rules where id=?", ASSIGNED_SWEEP_RULE)) {
-    const file = join(root, "skills", "library", "assigned-sweep", "task-rule.yaml");
+    const file = join(root, "skills", "library", seed.skill, "task-rule.yaml");
     if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
-    const rule = ruleInputSchema.parse(YAML.parse(readFileSync(file, "utf8")));
+    const rule = seed.parse(YAML.parse(readFileSync(file, "utf8")));
     saveRule(app, { ...rule, id: ASSIGNED_SWEEP_RULE, enabled: false }, "user", OWNER);
   }
   run(app.db, "insert or ignore into kv(key,value) values(?,'1')", marker);

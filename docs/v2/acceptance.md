@@ -6293,6 +6293,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 关掉设计模块 | `modules.disabled` 含 `uidesign`，重启：`uidesign_*`、`figma_canvas_*` 不在登记表和运行的工具清单里，调用返回错误，四个工具分组和它在 `CORE_TOOLS` / `ROLE_TOOLS` / `CODE_STARTERS` 里的名字一起没了，别的工具不受影响；再用不含它的设置打开数据目录，这些都回来；启动日志有“模块 uidesign 已关闭”，不认识的 id 有一行提醒 | 同上 |
 | 只改设置没重启 | 这个进程里什么都不变（工具照常能用），不会一半生效；不经启动流程的入口（`omem tool`）每次打开数据目录都按设置来 | 同上 |
 | 依赖 | 被依赖的模块关着，依赖它的一起关并写明原因；依赖成环、id 重复时启动失败 | 同上（用测试里的假模块） |
+| 只关关注 | 群消息跳过关注，旧批次不能发言，规则交接返回失败。会议记录照存，独立规则仍能旁听和总结。 | `test/loops/intake/module-intake-off.test.ts`、`test/loops/intake/listen-items.test.ts`、`test/adapters/channels/lark/meeting-answers.test.ts` |
+| 只关规则 | 飞书仍记录进群成员，跳过进群事件。内置任务规则和插件规则都等重开后再导入，插件的 MCP 照常导入。 | `test/adapters/channels/lark/identity/guest-rules.test.ts`、`test/context/items/assigned-sweep.test.ts`、`test/kernel/modules/plugin-pack.test.ts` |
 | 命令行 | `omem modules` 列出每个模块开着还是关着；`omem modules disable uidesign` 把它写进 `config.json` 的 `modules.disabled` 并提示重启后生效，重复执行不改；不认识的 id 报错并列出可用的 | 同上；手动在临时数据目录跑过 |
 | 模块配置 | 设计模块的旧配置读回不变；缺省时 `lintOnFinish`、`compareOnMigrated` 都开。保存别的设置和三方合并保留模块键及其他进程的改动；模块配置归清单声明的分区，错误类型和越权写入被拒 | `test/kernel/module-config.test.ts`（真实设置 HTTP 接口及配置读写） |
 | 其他设置入口保存 | 设计模块开着或关着时，保存成员助手设置后 `lintOnFinish: false`、`compareOnMigrated: false` 和扩展字段在内存、文件及重新读取时都保留；公共 schema 再解析后保存其他设置也保留全部模块键 | `test/kernel/module-config.test.ts`（真实成员设置 HTTP 接口及配置读写） |

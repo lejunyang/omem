@@ -10,8 +10,7 @@ import { HttpError, now } from "../../../../core/util.ts";
 import { listMcpServers, saveMcpServer } from "../../../agent/mcp-servers.ts";
 import { listRules, saveRule } from "../../../../loops/rules/store.ts";
 import { addFlowIfMissing, flowExists } from "../../../../loops/flows/definitions.ts";
-import { ruleInputSchema } from "../../../../loops/rules/types.ts";
-import { moduleEnabled } from "../../switch.ts";
+import { extensions, type ExtensionPoints } from "../../extension-points.ts";
 import type { LoadedPlugin } from "../registry.ts";
 
 const secretName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/);
@@ -71,7 +70,7 @@ export function seedFlows(app: App, p: LoadedPlugin) {
   flowErrors.set(p.manifest.id, errors);
 }
 
-type ParsedRule = z.infer<typeof ruleInputSchema>;
+type ParsedRule = ReturnType<ExtensionPoints["taskRuleSeeds"]["parse"]>;
 /**
  * What of a rule may travel with a plugin. A script, where a rule forwards to and 完全访问 are the
  * owner's own choices on the rules page (rules/store.ts saveRule): a rule with a script or a forward
@@ -109,11 +108,11 @@ export function seedContributions(app: App, p: LoadedPlugin) {
   if (!p.enabled) return;
   const names = imported(app, p.manifest.id);
   const errors: Record<string, string> = {};
-  for (const file of moduleEnabled("rules") ? p.manifest.rules : []) {
+  for (const seed of extensions("taskRuleSeeds")) for (const file of p.manifest.rules) {
     if (Object.hasOwn(names, file)) continue;
     try {
       const raw = YAML.parse(readFileSync(join(p.dir, "rules", `${file}.yaml`), "utf8"));
-      const input = portableRule(ruleInputSchema.parse({ ...raw, enabled: false }), (id) => !!findSpace(app, id));
+      const input = portableRule(seed.parse({ ...raw, enabled: false }), (id) => !!findSpace(app, id));
       input.actions = input.actions.map((a) => {
         if ((a.type === "agent" || a.type === "watch" || a.type === "meeting-bot") && a.spec && p.manifest.agents.includes(a.spec)) return { ...a, spec: `${p.manifest.id}-${a.spec}` };
         return a;

@@ -7,7 +7,7 @@ import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { classify, closedClassOf } from "../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { modelTask } from "../../kernel/modules/host.ts";
-import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
 import { getRun } from "../../kernel/agent/runs/read.ts";
 import { runWrites } from "../../kernel/agent/run/run-writes.ts";
 import { chatsOfSources } from "../../context/sources/run-context.ts";
@@ -200,17 +200,7 @@ function ingestResults(app: App, userId: string, fresh: Fresh[]) {
 
 function watchedChat(app: App, userId: string, fresh: Fresh[]) {
   const chats = chatsOfSources(app, fresh.filter(s => s.kind === "chat").map(s => s.id));
-  if (!chats.length || !moduleEnabled("intake")) return false;
-  const at = now();
-  const contexts = all<{ chats: string }>(app.db,
-    `select chats from listen_contexts where user_id=? and kind in ('place','item') and status='active'
-      and (expires_at is null or expires_at>?)`, userId, at);
-  if (contexts.some(c => json<string[]>(c.chats, []).some(chat => chats.includes(chat)))) return true;
-  return moduleEnabled("situations") && all<{ chat_id: string }>(app.db,
-    `select s.chat_id from situation_instances s join listen_contexts c on c.id=s.context_id
-      where s.user_id=? and s.status='active' and s.closing_run is null and s.chat_id is not null
-        and c.user_id=? and c.kind='situation' and c.status='active' and (c.expires_at is null or c.expires_at>?)`,
-    userId, userId, at).some(r => chats.includes(r.chat_id));
+  return chats.length > 0 && extensions("watchContexts").some(w => w.watchesAnyChat(app, userId, chats));
 }
 
 type Preview = Fresh & { ingest?: string };
