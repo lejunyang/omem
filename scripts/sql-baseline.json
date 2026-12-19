@@ -409,7 +409,7 @@
       }
     },
     "json_extract": {
-      "count": 725,
+      "count": 724,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -492,7 +492,6 @@
         "src/context/profiles/proposals/list.ts": 1,
         "src/context/search/asks/asks-backfill.ts": 2,
         "src/context/search/browser/browser-context-query.ts": 2,
-        "src/context/search/search-log.ts": 1,
         "src/context/search/search.ts": 1,
         "src/context/skills/share/review.ts": 1,
         "src/context/sources/catalog/placement.ts": 1,
@@ -771,8 +770,7 @@
         "src/context/search/asks/ask-vectors.ts": 4,
         "src/context/search/asks/asks-backfill.ts": 3,
         "src/context/search/browser/browser-context-query.ts": 2,
-        "src/context/search/search-log.ts": 1,
-        "src/context/search/search.ts": 7,
+        "src/context/search/search.ts": 6,
         "src/context/search/sqlite-text-index.ts": 1,
         "src/context/search/vectors/vectors.ts": 1,
         "src/context/sources/findings.ts": 2,
@@ -785,11 +783,13 @@
         "src/context/sources/links/duplicates.ts": 1,
         "src/context/sources/people-work.ts": 1,
         "src/context/sources/profiles.ts": 8,
+        "src/context/sources/quality/audit.ts": 1,
         "src/context/sources/quality/levels.ts": 1,
         "src/context/sources/run-context.ts": 6,
         "src/context/sources/store.ts": 1,
         "src/context/sources/tools/resolve.ts": 1,
         "src/context/sources/work.ts": 1,
+        "src/context/wiki/checks.ts": 1,
         "src/context/wiki/coverage.ts": 2,
         "src/context/wiki/distill.ts": 7,
         "src/context/wiki/distill/nominations.ts": 6,
@@ -893,10 +893,9 @@
       "files": {}
     },
     "json_group_array": {
-      "count": 6,
+      "count": 5,
       "files": {
         "src/adapters/remote/grants.ts": 1,
-        "src/context/search/search-log.ts": 1,
         "src/context/wiki/miss-leads.ts": 1,
         "src/kernel/agent/session/turn-focus.ts": 1,
         "src/kernel/db/migrations/0150-0183.ts": 1,
