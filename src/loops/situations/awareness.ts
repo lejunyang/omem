@@ -112,5 +112,8 @@ export async function tickSituations(app: App) {
         console.warn(`[omem] 持续跟进 ${i.id} 的进展没有送达：${(e as Error).message}`);
       }
     }));
+    const { observeRound } = await import("./metric-observation.ts");
+    for (let k = 0; k < active.length; k += 3)
+      await Promise.all(active.slice(k, k + 3).map(i => observeRound(app, i).catch(() => console.warn("[omem] 跟进轮次的指标影子检查未完成"))));
   } finally { ticking.delete(app); }
 }

@@ -38,10 +38,12 @@ export type ItemProvider = {
 };
 type MetricRequest = { metrics: readonly { id: string; query: unknown }[]; from: string; to: string };
 type MetricProviderBase = { id: string; label: string; querySchema: ZodType };
-/** Whole-window aggregates, one per dimension set. An actual zero has to be returned explicitly. */
+type MetricWindowSample = { value: number; dims?: Record<string, string>; sampleCount?: number };
+/** Whole-window aggregates. Report a genuine zero explicitly. Optional sampleCount is the source
+ * population in this exact dimension, never the number of aggregate rows. */
 export type MetricWindowResult =
   | { status: "missing" | "partial"; revision: number }
-  | { status: "complete"; revision: number; coveredFrom: string; coveredThrough: string; dataAt: string; samples: { value: number; dims?: Record<string, string> }[] };
+  | { status: "complete"; revision: number; coveredFrom: string; coveredThrough: string; dataAt: string; samples: MetricWindowSample[] };
 export type MetricProvider = MetricProviderBase & {
   fixedWindow?: undefined;
   collect(ctx: CallContext, req: MetricRequest): Promise<{

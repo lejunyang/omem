@@ -5,6 +5,7 @@ import { consumers } from "./consumers.ts";
 // The runtime keeps the existing ask, first-look and item-settle kinds. The two keys mark only
 // work created by this module. Existing round history and the explicit end action stay readable.
 const start = "POST /api/listen/:id/start";
+const observe = "POST /api/situation-instances/:id/metric-observation";
 export const situationsModule: ModuleManifest = {
   id: "situations",
   requires: ["rules", "intake"],
@@ -16,8 +17,8 @@ export const situationsModule: ModuleManifest = {
   recoveredReplyAllowed: recoveredSituationReplyAllowed,
   routes: {
     sharedPrefix: true,
-    legacy: [start],
-    rules: { [start]: "owner" },
+    legacy: [start, observe],
+    rules: { [start]: "owner", [observe]: "owner" },
     async register(server, app, who) {
       (await import("./http.ts")).registerSituationStartRoute(server, app, who);
     },
