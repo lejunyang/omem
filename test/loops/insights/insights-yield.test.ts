@@ -80,6 +80,60 @@ it("按三类后台运行数产出和安静占比，输入取每次最后一条�
   expect(insightBreakdown(app, "owner", period, "yield:item-follow:ratio").records.map(r => r.id).sort()).toEqual(["item-follow-2", "item-follow-3"]);
 });
 
+it("按档位数可见材料和实际精读的批次，同档去重，轻判跳过只算材料", () => {
+  const member = createUser(app, { id: "member-d", name: "小林" });
+  createSpace(app, { id: "shared", name: "项目 A" });
+  addMember(app, "shared", member.id);
+  for (const id of ["a", "b", "c", "d", "stored", "hidden"]) chat(id, `材料 ${id}`, "shared");
+  run(app.db, "update sources set attention='reference' where id='stored'");
+  run(app.db, "insert into kv(key,value) values('ingest_to:stored','30')");
+  run(app.db, "update sources set visibility='restricted' where id='hidden'");
+  const follow = { tier: "follow", reason: "有未结事项" };
+  const digest = { tier: "digest", reason: "近期未参与" };
+  const batch = (id: string, readingTiers: Record<string, typeof follow>) => {
+    task(id, "ingest", member.id, "shared");
+    run(app.db, "update runs set input=? where id=?", JSON.stringify({ sourceIds: Object.keys(readingTiers), readingTiers }), id);
+  };
+  batch("mixed", { a: follow, b: follow, c: digest });
+  event("mixed", 1, "prompt", {});
+  event("mixed", 2, "prompt", {});
+  batch("again", { a: follow });
+  event("again", 1, "prompt", {});
+  batch("skipped", { d: { tier: "normal", reason: "近期参与" } });
+  run(app.db, "update runs set output=? where id='skipped'", JSON.stringify({ ingestOutcome: "skipped" }));
+  batch("restricted", { hidden: digest });
+  event("restricted", 1, "prompt", {});
+  const [s] = insights(app, member.id, period, onlyYield).sections;
+  const values = Object.fromEntries(s.metrics.filter(m => m.key.startsWith("yield:tier:")).map(m => [m.key, m.value]));
+  expect(values).toEqual({
+    "yield:tier:follow:sources": 2, "yield:tier:follow:runs": 2,
+    "yield:tier:normal:sources": 1,
+    "yield:tier:store:sources": 1,
+    "yield:tier:digest:sources": 1, "yield:tier:digest:runs": 1,
+  });
+  expect(insightBreakdown(app, member.id, period, "yield:tier:digest:sources").records).toMatchObject([{ id: "c", link: "#/sources/c" }]);
+  expect(insightBreakdown(app, member.id, period, "yield:tier:digest:runs").records).toMatchObject([{ id: "mixed", link: "#/runs/mixed" }]);
+  expect(insightBreakdown(app, "owner", period, "yield:tier:digest:runs").value).toBe(2);
+});
+
+it("所选日期只有只入库的追加材料，概览和明细仍显示可见的材料份数", () => {
+  const member = createUser(app, { id: "member-e", name: "小林" });
+  createSpace(app, { id: "shared", name: "项目 A" });
+  addMember(app, "shared", member.id);
+  for (const id of ["stored", "hidden"]) {
+    chat(id, `材料 ${id}`, "shared");
+    run(app.db, "update sources set reading_tier='store' where id=?", id);
+    run(app.db, "insert into kv(key,value) values(?,'30')", `ingest_to:${id}`);
+  }
+  run(app.db, "update sources set visibility='restricted' where id='hidden'");
+  expect(insightsOverview(app, member.id, period).index.map(s => s.id)).toContain("yield");
+  const [s] = insights(app, member.id, period, onlyYield).sections;
+  expect(s.metrics).toMatchObject([{ key: "yield:tier:store:sources", value: 1 }]);
+  expect(insightBreakdown(app, member.id, period, "yield:tier:store:sources").records).toMatchObject([{ id: "stored", link: "#/sources/stored" }]);
+  expect(insights(app, member.id, { ...period, origin: "background" }, onlyYield).sections).toEqual([]);
+  expect(insights(app, "owner", { ...period, space: "personal" }, onlyYield).sections).toEqual([]);
+});
+
 it("两类任务读到同一行算一批，同类多次、相邻但不重叠、对话读过都不增加份数", () => {
   task("r1", "ingest", "owner", "personal");
   task("r2", "ingest", "owner", "personal");

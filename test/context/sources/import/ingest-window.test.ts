@@ -4,6 +4,7 @@ import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { appendToSource, ingestedTo, ingestReadRanges, upsertSource } from "../../../../src/context/sources/store.ts";
+import { setReadingTier } from "../../../../src/context/sources/intake/attention.ts";
 import { scheduleIngest } from "../../../../src/kernel/agent/jobs.ts";
 import { __testHandlers, getRun, listRuns, startWorker, stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
@@ -34,7 +35,12 @@ afterEach(() => {
 });
 
 const due = (id: string) => Date.parse(one<{ not_before: string }>(app.db, "select not_before from runs where id=?", id)!.not_before) - epoch;
-const append = (lines: string[], source: typeof chat | typeof activity = chat) => appendToSource(app, { ...source, lines }).id;
+function append(lines: string[], source: typeof chat | typeof activity = chat) {
+  const { id } = appendToSource(app, { ...source, lines });
+  // 本组验证常规档的等待窗口。
+  if (source.kind === "chat") setReadingTier(app, id, "normal", "owner");
+  return id;
+}
 async function read(id: string) {
   run(app.db, "update runs set status='running' where id=?", id);
   const result = await __testHandlers.get("ingest")!({ app, run: getRun(app, id), signal: new AbortController().signal, event() {}, output() {} });
@@ -55,8 +61,9 @@ it("不同种类的追加合并，重复采集同一行不延后，预判只收�
   at(20);
   const replay = scheduleIngest(app, "personal", [b], "", { origin: "定时采集" })!;
   expect(replay.input.sourceNotes).toEqual({ [b]: "群新消息" });
-  expect(due(r.id)).toBe(40 * minute);
-  at(40);
+  // 后加入的另一份材料不推迟第一份材料的安静时间。
+  expect(due(r.id)).toBe(30 * minute);
+  at(30);
   expect(await read(r.id)).toMatchObject({ quiet: true, summary: "新增 3 行，预判没有要留的", ingestOutcome: "skipped" });
   expect(agent).not.toHaveBeenCalled();
   expect(judge).toHaveBeenCalledTimes(1);

@@ -122,12 +122,18 @@ export function emptyGuestSpace(app: App) {
   return "guest";
 }
 
-/** A question counts immediately. A pending run reserves a group reply until the gate decides. */
+/**
+ * A question counts immediately. A pending run reserves a group reply until the gate decides.
+ * The JSON paths are written out: the index on the sender only serves a literal path.
+ */
 function countGuestRuns(app: App, since: string, key: "senderId" | "chatId", id: string, max: number, spec = "") {
-  return all(app.db, `select id from runs where kind='guest' and created_at>? and json_extract(input,?)=?
+  if (key === "senderId")
+    return all(app.db, `select id from runs where kind='guest' and created_at>? and json_extract(input,'$.senderId')=?
+      and (?='' or json_extract(input,'$.guestSpec')=?) limit ?`, since, id, spec, spec, max).length;
+  return all(app.db, `select id from runs where kind='guest' and created_at>? and json_extract(input,'$.chatId')=?
     and (?='' or json_extract(input,'$.guestSpec')=?)
-    and (?='senderId' or status in ('queued','running') or (status='done' and json_extract(output,'$.answer')<>''))
-    limit ?`, since, `$.${key}`, id, spec, spec, key, max).length;
+    and (status in ('queued','running') or (status='done' and json_extract(output,'$.answer')<>''))
+    limit ?`, since, id, spec, spec, max).length;
 }
 
 /** Questions from this sender in the last hour (refused and ignored ones count too). */

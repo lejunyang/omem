@@ -11,15 +11,17 @@ import { memberOfSpace, teamSpacesFor } from "../intake/member-homing.ts";
 import { groupReadFor, peopleInGroup, planCopyRead, type CopyPlan } from "../intake/chat-copies.ts";
 import { docReadFor, planDocRead } from "../intake/doc-copies.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "../intake/homing.ts";
+import { ingestToday, readingOverride } from "../intake/reading.ts";
+import { automaticReadingTier, supportsReadingTier, type ReadingTier } from "../intake/reading-tier.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx, inTx } from "../../../core/db.ts";
 import { findSpace, relatedIds } from "../../../core/spaces.ts";
 import { HttpError, json, now, truncate } from "../../../core/util.ts";
 import { itemLessons } from "../../items/work/auto.ts";
-import { getSource, ingestedTo, markIngestedTo, sourceLineCount, sourceText } from "../store.ts";
+import { getSource, ingestedTo, markIngestedTo, sourceLineCount, sourceText, type Source } from "../store.ts";
 import { runRole } from "../../../kernel/agent/run/runner.ts";
 import { describeFlags, guardSource } from "../guard.ts";
-import { createRun, getRun, runUser, setRunOutput, updateQueuedRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import { cancelRun, createRun, getRun, runUser, setRunOutput, updateQueuedRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { recordRunStart } from "../../../kernel/agent/run/run-scope.ts";
 import { nearMemories } from "../../memory/passive.ts";
 import { broughtBy } from "../../memory/digest.ts";
@@ -44,27 +46,32 @@ function appendedText(app: App, id: string, lines: number) {
   return text.slice(pos + 1);
 }
 
-type AppendWindow = { since: number; ends: Record<string, number>; merged?: boolean };
+type AppendWindow = { ends: Record<string, number>; deadlines: Record<string, number>; merged?: boolean };
 type Append = { since: number; last: number; end: number };
+type Pending = { source: Source; start: number; append?: Append; fixed?: ReturnType<typeof automaticReadingTier> };
 
-/** Only new lines move the quiet deadline. The first unread line fixes the upper bound. */
-function appendDeadline(app: App, input: IngestInput, ids: string[], appends: Map<string, Append>, previous: number | null) {
-  const { quietMinutes, maxWaitMinutes, chatLines, chatChars } = app.config.ingest;
-  const at = Date.now();
-  const window: AppendWindow = input.appendWindow ??= { since: at, ends: {} };
-  let due = previous ?? at;
-  let full = false;
-  for (const id of ids) {
-    const { since, last, end } = appends.get(id)!;
-    if (window.ends[id] === end) continue;
-    if (previous !== null) window.merged = true;
-    window.ends[id] = end;
-    window.since = Math.min(window.since, since);
-    due = Math.max(due, last + quietMinutes * 60_000);
-    const lines = end - input.sourceStarts![id] + 1;
-    full ||= lines >= chatLines || appendedText(app, id, lines).length >= chatChars;
+/** Each automatic append keeps its own clock, even when a request brings the batch forward. */
+function appendDeadline(app: App, id: string, start: number, { since, last, end }: Append, tier?: Exclude<ReadingTier, "store">) {
+  const { chatLines, chatChars, tiers } = app.config.ingest;
+  const { quietMinutes, maxWaitMinutes } = tier ? tiers[tier] : app.config.ingest;
+  const lines = end - start + 1;
+  if (lines >= chatLines || appendedText(app, id, lines).length >= chatChars) return Date.now();
+  return Math.min(last + quietMinutes * 60_000, since + maxWaitMinutes * 60_000);
+}
+
+function dailyLimit(app: App, input: IngestInput, userId: string) {
+  const { counts, tomorrow } = ingestToday(app, userId);
+  const capped = new Set<string>();
+  for (const id of Object.keys(input.appendWindow!.ends)) {
+    const tier = input.readingTiers?.[id]?.tier;
+    if (tier && (counts.get(id) ?? 0) >= app.config.ingest.tiers[tier].maxRunsPerDay) capped.add(id);
   }
-  return full ? at : Math.min(due, window.since + maxWaitMinutes * 60_000);
+  return { capped, tomorrow };
+}
+
+function batchDeadline(app: App, input: IngestInput, userId: string, previous: number) {
+  const { capped, tomorrow } = dailyLimit(app, input, userId);
+  return Math.min(...input.sourceIds.map(id => capped.has(id) ? tomorrow : input.appendWindow!.deadlines[id] ?? previous));
 }
 
 /**
@@ -78,9 +85,7 @@ function appendDeadline(app: App, input: IngestInput, ids: string[], appends: Ma
  * goes to the 归属判断 run, and what that run already holds waits for it.
  */
 export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], note = "", opts: { soon?: boolean; origin?: string; from?: Record<string, number> } = {}) {
-  const groups = new Map<string, string[]>();
-  const startOf = new Map<string, number>();
-  const appends = new Map<string, Append>();
+  const groups = new Map<string, Pending[]>();
   for (const id of new Set(sourceIds)) {
     const s = getSource(app, id);
     // Not read here: still judged where it belongs, by the 归属判断 run (unless a 整理 holding it judges it).
@@ -92,7 +97,8 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
     // Material marked “only searchable” or “ignore” is not digested.
     const appended = typeof s.meta.appendedFrom === "number";
     // Not digested now: what is there is not owed later either.
-    if (s.deletedAt || s.level?.level === "reference" || s.level?.level === "ignore") {
+    const override = readingOverride(app, s);
+    if (s.deletedAt || override?.tier === "store") {
       if (appended && !s.deletedAt) markIngestedTo(app, id);
       unread();
       continue;
@@ -113,6 +119,8 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
       queueArchive(app, id, opts.from?.[id] !== undefined ? { start: opts.from[id] } : {});
       continue;
     }
+    const pending: Pending = { source: s, start: 1 };
+    if (override) pending.fixed = { tier: override.tier, reason: override.reason };
     if (appended) {
       const done = ingestedTo(app, id);
       const forced = opts.from?.[id];
@@ -120,51 +128,64 @@ export function scheduleIngest(app: App, spaceId: string, sourceIds: string[], n
       const end = sourceLineCount(app, id);
       if (forced === undefined && done && done >= end) { unread(); continue; }
       // From where the last run stopped, not from the last append: lines appended in between are not lost.
-      const start = forced ?? (done ? done + 1 : (s.meta.appendedFrom as number));
-      startOf.set(id, start);
+      pending.start = forced ?? (done ? done + 1 : (s.meta.appendedFrom as number));
       const last = Date.parse(s.updatedAt);
-      if (!note && !opts.soon) appends.set(id, { since: Number(s.meta.unreadSince ?? last), last, end });
-    } else startOf.set(id, 1);
+      if (!note && !opts.soon) pending.append = { since: Number(s.meta.unreadSince ?? last), last, end };
+    }
     // A group several people capture: what another copy read or will read is not owed here (sources/chat-copies.ts).
-    const shared = s.kind === "chat" ? planCopyRead(app, id, startOf.get(id)!) : null;
+    const shared = s.kind === "chat" ? planCopyRead(app, id, pending.start) : null;
     if (shared && !shared.read.length) {
       markIngestedTo(app, id);
-      startOf.delete(id);
       unread();
       continue;
     }
     // A document several people keep: this version is read through another copy (sources/doc-copies.ts).
     const doc = s.kind === "chat" ? null : planDocRead(app, id);
     if (doc && !doc.read) {
-      startOf.delete(id);
       unread();
       continue;
     }
-    groups.set(s.spaceId, [...(groups.get(s.spaceId) ?? []), id]);
+    if (!groups.has(s.spaceId)) groups.set(s.spaceId, []);
+    groups.get(s.spaceId)!.push(pending);
   }
   const enqueue = () => {
     let first: ReturnType<typeof createRun> | null = null;
-    for (const [space, ids] of groups) {
+    for (const [space, group] of groups) {
       // One waiting run per person and space. Keep each source's note when origins differ.
       const userId = spaceJobUser(app, space);
       if (!userId || !can(app, userId, "space.read", space) || !can(app, userId, "sources.view", space)) continue;
       const r = queuedIngest(app, space, userId);
       const at = Date.now();
       const origin = note || opts.origin || "";
-      let input: IngestInput = r ? { ...(r.input as IngestInput), spaceJob: true } : {
-        spaceJob: true, sourceIds: ids, sourceStarts: Object.fromEntries(ids.map(id => [id, startOf.get(id)!])), note: origin,
+      const waiting = r?.input as IngestInput | undefined;
+      let input: IngestInput = waiting ? { ...waiting, spaceJob: true } : {
+        spaceJob: true, sourceIds: group.map(p => p.source.id), sourceStarts: Object.fromEntries(group.map(p => [p.source.id, p.start])), note: origin,
       };
-      if (r) for (const id of ids) input = addToBatch(input, id, startOf.get(id)!, origin, !!note && !!input.appendWindow);
+      if (r) for (const p of group) input = addToBatch(input, p.source.id, p.start, origin, !!note && !!input.appendWindow);
+      const tiers = input.readingTiers ??= {};
       const due = r && one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", r.id)!.not_before;
       const previous = due ? Date.parse(due) : null;
       let next = previous ?? at;
-      // Once a document or an explicit request joined, later appends cannot push it back.
-      if (!ids.every(id => appends.has(id))) {
-        delete input.appendWindow;
-        next = r ? Math.min(next, at + 30_000) : at + 30_000;
-      } else if (!r || (input.appendWindow && !r.startedAt && next > at)) {
-        // A run already started and put back for its AI keeps its retry time.
-        next = appendDeadline(app, input, ids, appends, previous);
+      const window: AppendWindow = input.appendWindow ?? { ends: {}, deadlines: {} };
+      window.deadlines ??= {};
+      for (const { source, append, fixed } of group) {
+        const id = source.id;
+        const start = input.sourceStarts![id];
+        if (supportsReadingTier(source)) tiers[id] = fixed ?? automaticReadingTier(app, source, userId, start);
+        if (!append) {
+          delete window.ends[id];
+          delete window.deadlines[id];
+        } else if (id in window.ends || !waiting?.sourceIds.includes(id)) {
+          if (r && window.ends[id] !== append.end) window.merged = true;
+          window.ends[id] = append.end;
+          window.deadlines[id] = appendDeadline(app, id, start, append, tiers[id]?.tier);
+        }
+      }
+      input.appendWindow = Object.keys(window.ends).length ? window : undefined;
+      if (group.some(p => !p.append)) next = r ? Math.min(next, at + 30_000) : at + 30_000;
+      // Neither an explicit request nor a retry waiting for its AI can be postponed by new lines.
+      else if (!r || (!r.startedAt && next > at && onlyAppends(input))) {
+        next = batchDeadline(app, input, userId, next);
       }
       const notBefore = new Date(next).toISOString();
       const title = ingestTitle(input);
@@ -184,8 +205,42 @@ const ingestTitle = (input: Record<string, unknown>) => `整理新材料（${(in
 type IngestInput = Record<string, unknown> & {
   spaceJob?: boolean; sourceIds: string[]; sourceStarts?: Record<string, number>;
   note?: string; sourceNotes?: Record<string, string>; appendWindow?: AppendWindow;
+  readingTiers?: Record<string, ReturnType<typeof automaticReadingTier>>;
   copyLines?: Record<string, number[]>;
 };
+const onlyAppends = (input: IngestInput) => input.appendWindow && input.sourceIds.every(id => id in input.appendWindow!.ends);
+
+/** 固定或解除档位时，调整还在等新消息的批次。手动整理和已开始的运行保持原样。 */
+export function retimeIngest(app: App, source: Source) {
+  const { id, spaceId } = source;
+  const userId = spaceJobUser(app, spaceId);
+  if (!userId) return;
+  const row = one<{ id: string; not_before: string }>(app.db,
+    `select id,not_before from runs where kind='ingest' and space_id=? and user_id=?
+       and status='queued' and started_at is null and parent_id is null`, spaceId, userId);
+  if (!row) return;
+  let input = getRun(app, row.id).input as IngestInput;
+  const window = input.appendWindow;
+  if (!window?.ends[id]) return;
+  const choice = readingOverride(app, source);
+  if (choice?.tier === "store") {
+    input = partOf(input, input.sourceIds.filter(s => s !== id));
+    if (!input.sourceIds.length) cancelRun(app, row.id);
+    markIngestedTo(app, id);
+    if (sourceRoute(app, id)?.pending && canFile(app)) queueArchive(app, id);
+    if (!input.sourceIds.length) return;
+    if (!Object.keys(input.appendWindow!.ends).length) delete input.appendWindow;
+  } else {
+    const start = input.sourceStarts![id], last = Date.parse(source.updatedAt);
+    const append = { since: Number(source.meta.unreadSince ?? last), last, end: window.ends[id] };
+    const reading = choice ? { tier: choice.tier, reason: choice.reason } : automaticReadingTier(app, source, userId, start);
+    (input.readingTiers ??= {})[id] = reading;
+    (window.deadlines ??= {})[id] = appendDeadline(app, id, start, append, reading.tier);
+  }
+  const notBefore = onlyAppends(input) ? new Date(batchDeadline(app, input, userId, Date.parse(row.not_before))).toISOString() : undefined;
+  updateQueuedRun(app, row.id, { input, title: ingestTitle(input), notBefore });
+}
+
 /** Where a source in a batch came from (its own note once they differ, else the batch's). */
 const noteOf = (input: Record<string, unknown>, id: string) => (input.sourceNotes as Record<string, string> | undefined)?.[id] ?? String(input.note ?? "");
 
@@ -209,8 +264,25 @@ function addToBatch(input: Record<string, unknown>, id: string, start: number, n
 function partOf(input: IngestInput, ids: string[]): IngestInput {
   const pick = <T,>(m: Record<string, T> | undefined) => (m ? Object.fromEntries(ids.filter(id => id in m).map(id => [id, m[id]])) : undefined);
   const notes = pick(input.sourceNotes);
-  const appendWindow = input.appendWindow && { ...input.appendWindow, ends: pick(input.appendWindow.ends)! };
-  return { ...input, sourceIds: ids, sourceStarts: pick(input.sourceStarts) ?? {}, appendWindow, ...(notes ? { sourceNotes: notes } : {}) };
+  const appendWindow = input.appendWindow && { ...input.appendWindow, ends: pick(input.appendWindow.ends)!, deadlines: pick(input.appendWindow.deadlines) ?? {} };
+  return { ...input, sourceIds: ids, sourceStarts: pick(input.sourceStarts) ?? {}, readingTiers: pick(input.readingTiers), appendWindow, ...(notes ? { sourceNotes: notes } : {}) };
+}
+
+function joinBatches(input: IngestInput, later: IngestInput) {
+  if (later.spaceJob) input.spaceJob = true;
+  const ends = { ...input.appendWindow?.ends, ...later.appendWindow?.ends };
+  const deadlines = { ...input.appendWindow?.deadlines, ...later.appendWindow?.deadlines };
+  for (const id of later.sourceIds) {
+    // A specific request in either batch still takes precedence over automatic scheduling.
+    if (!later.appendWindow?.ends[id] || (input.sourceIds.includes(id) && !input.appendWindow?.ends[id])) {
+      delete ends[id];
+      delete deadlines[id];
+    }
+    input = addToBatch(input, id, later.sourceStarts?.[id] ?? 1, noteOf(later, id));
+  }
+  input.appendWindow = Object.keys(ends).length ? { ends, deadlines, merged: true } : undefined;
+  input.readingTiers = { ...input.readingTiers, ...later.readingTiers };
+  return input;
 }
 
 /** Folding batches cannot widen the snapshot of either one. A null scope is unrestricted. */
@@ -229,14 +301,11 @@ function queuedIngest(app: App, space: string, userId: string) {
   if (!rows.length) return null;
   const target = getRun(app, rows[0].id);
   if (rows.length === 1) return target;
-  let input: Record<string, unknown> = target.input;
+  let input = target.input as IngestInput;
   for (const { id } of rows.slice(1)) {
     const later = getRun(app, id);
-    if (!later.input.appendWindow) delete input.appendWindow;
-    if (later.input.spaceJob) input = { ...input, spaceJob: true };
     narrowQueuedBatch(app, target.id, runSpaceLimit(app, id));
-    const starts = later.input.sourceStarts as Record<string, number> | undefined;
-    for (const s of (later.input.sourceIds as string[] | undefined) ?? []) input = addToBatch(input, s, starts?.[s] ?? 1, noteOf(later.input, s));
+    input = joinBatches(input, later.input as IngestInput);
     if (run(app.db, "update runs set status='cancelled', quiet=1, finished_at=? where id=? and status='queued'", now(), id).changes) {
       setRunOutput(app, id, { mergedInto: target.id, summary: `并入 ${target.id} 一起整理` });
       app.emit({ type: "run", runId: id, status: "cancelled" });
@@ -295,10 +364,16 @@ function takeIngestBatch(ctx: RunContext): IngestInput {
     input.spaceJob ??= !ctx.run.parentId && (recorded === null || isOwner(app, userId));
     ingestAccount(ctx, input.spaceJob);
     const ids = input.sourceIds ?? [];
-    if (ids.length <= INGEST_BATCH) return readOnce(ctx, input);
+    // A previous batch can start its Agent after these lines were queued. Separate capped
+    // sources before claiming any lines, including when a manual request woke the batch.
+    const quota = input.appendWindow && dailyLimit(app, input, userId);
+    const ready = quota?.capped.size ? ids.filter(s => !quota.capped.has(s)) : ids;
+    if (ids.length <= INGEST_BATCH && ready.length === ids.length) return readOnce(ctx, input);
     if (input.appendWindow) delete input.appendWindow.merged;
-    const mine = partOf(input, ids.slice(0, INGEST_BATCH));
-    let rest: Record<string, unknown> = partOf(input, ids.slice(INGEST_BATCH));
+    const mine = partOf(input, ready.slice(0, INGEST_BATCH));
+    let rest = partOf(input, ids.filter(s => !mine.sourceIds.includes(s)));
+    const later = ready.length <= INGEST_BATCH;
+    const notBefore = later ? new Date(quota!.tomorrow).toISOString() : now();
     run(app.db, "update runs set input = ?, title = ? where id = ?", JSON.stringify(mine), ingestTitle(mine), id);
     // What it works on is what it reads now (run-scope.ts).
     run(app.db, "delete from run_scope where run_id = ? and via = 'input'", id);
@@ -306,17 +381,15 @@ function takeIngestBatch(ctx: RunContext): IngestInput {
     const limit = runSpaceLimit(app, id);
     const waiting = queuedIngest(app, space, userId);
     if (waiting) {
-      if (!waiting.input.appendWindow) delete rest.appendWindow;
-      if (waiting.input.spaceJob) rest.spaceJob = true;
       narrowQueuedBatch(app, waiting.id, limit);
-      const starts = waiting.input.sourceStarts as Record<string, number> | undefined;
-      for (const s of waiting.input.sourceIds as string[]) rest = addToBatch(rest, s, starts?.[s] ?? 1, noteOf(waiting.input, s));
-      updateQueuedRun(app, waiting.id, { input: rest, title: ingestTitle(rest), notBefore: now() });
+      rest = joinBatches(rest, waiting.input as IngestInput);
+      updateQueuedRun(app, waiting.id, { input: rest, title: ingestTitle(rest), ...(!later && { notBefore }) });
     } else {
       if (limit !== null) rest.spaces = limit;
-      createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore: now(), userId, title: ingestTitle(rest), input: rest });
+      createRun(app, { kind: "ingest", spaceId: space, lane: `ingest:${space}`, notBefore, userId, title: ingestTitle(rest), input: rest });
     }
-    ctx.event("status", { text: `这一批读前 ${INGEST_BATCH} 份，其余 ${ids.length - INGEST_BATCH} 份留给这个空间的下一批` });
+    if (quota?.capped.size) ctx.event("status", { text: `${quota.capped.size} 份材料已达每日精读上限，留到次日` });
+    if (!later) ctx.event("status", { text: `这一批读前 ${INGEST_BATCH} 份，其余 ${ready.length - INGEST_BATCH} 份留给这个空间的下一批` });
     return readOnce(ctx, mine);
   });
 }
@@ -481,6 +554,8 @@ export async function draftArchiveRule(ctx: RunContext) {
 
 export async function runIngest(ctx: RunContext, hooks: IngestHooks) {
   const batch = takeIngestBatch(ctx) as IngestInput & { copySkips?: Record<string, string>; groupUsers?: Record<string, string[]> };
+  // The window is only used for precheck when every source left to read was an automatic append.
+  if (!onlyAppends(batch)) delete batch.appendWindow;
   const { sourceStarts } = batch;
   const userId = runUser(ctx.app, ctx.run.id);
   const readable: string[] = [];
@@ -495,6 +570,11 @@ export async function runIngest(ctx: RunContext, hooks: IngestHooks) {
   checkIngestPrompt(ctx, userId, !!batch.spaceJob, readable, []);
   const judging = await homing.startJudging(ctx.app, ctx.run.id, ctx.run.spaceId!, readable, lineOf);
   const sourceIds = judging.keep;
+  if (batch.readingTiers && sourceIds.length !== batch.sourceIds.length) {
+    const input = getRun(ctx.app, ctx.run.id).input;
+    input.readingTiers = partOf(batch, sourceIds).readingTiers;
+    run(ctx.app.db, "update runs set input=? where id=?", JSON.stringify(input), ctx.run.id);
+  }
   if (!sourceIds.length) return { quiet: true, summary: "这批材料都交给了别的空间或“判断材料归属”" };
   try {
     return await readBatch(ctx, { ...batch, sourceIds }, judging, hooks);
