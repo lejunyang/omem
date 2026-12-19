@@ -162,22 +162,15 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
     const read = await call("list_sources", { space: "materials" });
     const blockedRead = await call("list_sources", { space: "excluded" });
     const blockedWrite = await call("write_page", { space: "materials", page: "forbidden", title: "禁止", summary: "禁止", body: "禁止" });
-    if (names.includes("submit_plan")) {
-      const written = await call("submit_plan", { pages: [
-        { slug: "index", title: "目录", kind: "index", question: "从哪里开始读？", outline: "链接到概览", entry_points: [] },
-        { slug: "overview", title: "概览", kind: "guide", question: "如何开始？", outline: "以示例说明", entry_points: ["materials:README.md"] },
-      ] });
-      await say(JSON.stringify({ prompt, read, blockedRead, blockedWrite, written }));
-      return { stopReason: "end_turn" as const };
-    }
+    const planner = names.includes("submit_plan");
+    if (planner) await call("submit_plan", { pages: [{ slug: "overview", title: "概览", kind: "guide", question: "如何开始？", outline: "以示例说明", entry_points: ["materials:README.md"] }] });
     // FAKE_WIKI_WRITE_FILE=long: the first version is far too long; questions: it hands in one question it left out.
-    const index = /^页面：index「/m.test(prompt);
-    const evidenceRun = /run:(r[a-z0-9]+)/.exec(prompt)?.[1];
-    const evidence = evidenceRun && names.includes("read_run") ? await call("read_run", { run_id: evidenceRun, call: 1 }) : undefined;
-    const target = index || writeMode === "corrections" || evidenceRun ? /^页面：([^「]+)「/m.exec(prompt)?.[1] ?? "overview" : "overview";
-    const body = index ? "- [[overview|概览]]" : writeMode === "long" ? "这一段讲退款的一个步骤。".repeat(700)
+    const evidenceRun = !planner && /run:(r[a-z0-9]+)/.exec(prompt)?.[1];
+    const body = planner ? "- [[overview|概览]]" : writeMode === "long" ? "这一段讲退款的一个步骤。".repeat(700)
       : writeMode === "corrections" ? "示例正文" : evidenceRun ? "先查退款单状态。[材料](src:README.md#L1-L1)" : "示例正文[材料](src:README.md#L1-L1)";
-    const written = await call("write_page", { page: target, title: index ? "目录" : evidenceRun ? "退款查询" : "概览", kind: index ? "index" : "guide", summary: "示例说明", body, ...(writeMode === "questions" ? { questions: ["退款是原路退回还是退到余额？"] } : {}) });
+    const evidence = evidenceRun && names.includes("read_run") ? await call("read_run", { run_id: evidenceRun, call: 1 }) : undefined;
+    const target = writeMode === "corrections" || evidenceRun ? /^页面：([^「]+)「/m.exec(prompt)?.[1] ?? "overview" : "overview";
+    const written = await call("write_page", { page: planner ? "index" : target, title: planner ? "目录" : evidenceRun ? "退款查询" : "概览", kind: planner ? "index" : "guide", summary: "示例说明", body, ...(writeMode === "questions" && !planner ? { questions: ["退款是原路退回还是退到余额？"] } : {}) });
     await say(JSON.stringify({ prompt, read, blockedRead, blockedWrite, written, ...(evidenceRun ? { evidence, names } : {}) }));
   } finally { await client.close(); }
   return { stopReason: "end_turn" as const };

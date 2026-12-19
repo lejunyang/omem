@@ -415,7 +415,7 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
   const reader = isOwner(ctx.app, userId) ? { userId, scope: [job.spaceId] } : null;
   const b = job.body;
   const goal = b.goal ? `\n\n## 本人要的\n\n${b.goal}` : "";
-  const forAgent = b.agent ? `\n\n## 经验写给谁\n\n这批材料的经验（遇到 X 先看 Y、某类问题的判断方法）写成 \`${b.agent}\` 的专属记忆：\`remember(kind="experience", agent="${b.agent}", …)\`；已有案例页就更新并在记忆里链接到它，缺页用 \`nominate_distill(kind="case")\` 提名。` : "";
+  const forAgent = b.agent ? `\n\n## 经验写给谁\n\n这批材料的经验（遇到 X 先看 Y、某类问题的判断方法）写成 \`${b.agent}\` 的专属记忆：\`remember(kind="experience", agent="${b.agent}", …)\`；案例写成页面（\`cases/<主题>\`），记忆里链接到它。` : "";
   // Hand-picked examples, full folders, other documents and chat history may include private sources.
   const choices = mode === "triage" && reader ? ownerChoices(ctx.app, job.spaceId) : "";
   const folders = mode === "triage" && reader ? folderLines(ctx.app, job.spaceId, sourceIds) : "";

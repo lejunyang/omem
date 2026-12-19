@@ -48,8 +48,8 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-12-04：加了“发现缺的或过时的就提名”（nominate_distill 进了主助手）之后。
   // 实测 2026-12-07：流程阶段交给指定的人（`by` / `gate: { person }`、ask_member_progress 不写人、“交给你的那一段”）之后。
 "assistant": ["agent", 22043, 20643, 1732, 1581],
-// 实测 2026-12-05：调研角色与 research 技能。
-"researcher": ["agent", 9254, 9201, 1902, 1849],
+// 实测 2026-12-19：researcher、dreamer 和 distiller 增加 nominate_distill，带上共同的提名说明。
+"researcher": ["agent", 9646, 9593, 1902, 1849],
   // 实测 2026-11-29：新页面放进目录、参照知识库层级的一条之后。
   // 实测 2026-11-30：四档改成对着“这个空间收什么”来定之后（ingest、triager）。
   // 实测 2026-12-02：整理改交整理结果（record_findings，带 whole_chat）、加“群和人的画像”一节之后。
@@ -77,7 +77,7 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
   // 实测 2026-12-02：事项通知按 need（decide / act / result / fyi）写、交 did 之后。
   // 实测 2026-12-03：加“对着本人和团队在做的事判断、聊天只读标出的新行”一段之后。
 "heartbeat": ["heartbeat", 8565, 8421, 4166, 4113],
-"dreamer": ["dream", 11479, 11230, 5269, 5216],
+"dreamer": ["dream", 11864, 11615, 5269, 5216],
   // 实测 2026-11-25：同一会话处理同步冲突后，固定场景为 7344 / 2915 字符（不含专用交办工具）。
   // 实测 2026-12-10：加了“界面规范”一节（交之前跑 uidesign_lint，交付时宿主也查）之后。
 "coder": ["code", 7625, 7572, 2968, 2915],
@@ -86,7 +86,7 @@ supervisor: ["supervise", 5703, 5650, 2612, 2559],
 "brief": ["brief", 8465, 8216, 3881, 3828],
 "curator": ["curate", 5889, 5745, 1874, 1821],
 "triager": ["triage", 5596, 5648, 3127, 3074],
-"distiller": ["digest", 8710, 8762, 3654, 3601],
+"distiller": ["digest", 9098, 9150, 3654, 3601],
 "summarizer": ["thread-summary", 2919, 2866, 1904, 1851],
 // 实测 2026-12-05：复核后可给真实记忆补问法，提案不补。
 "memory-reviewer": ["memory-review", 5410, 5357, 2812, 2759],

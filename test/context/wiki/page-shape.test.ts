@@ -87,11 +87,18 @@ describe("新页查重", () => {
     expect(related.notes.join("")).toContain("project-b:guide/budget");
   });
 
-  it("单字标题按原文查重。两个不同人物的短卡片可用同一个岗位名称", () => {
-    const card = "## 团队和角色\n项目 A 后端";
-    writePage(app, spaceId, "people/wang", { meta: { title: "小王", kind: "person" }, body: card }, { commit: false });
-    expect(check(card + " mem:role", { title: "小林", kind: "person" }).errors).toEqual([]);
+  it("目录、近况、人物卡和案例页的标题与正文都不参与知识页查重", () => {
+    const title = "项目 A 审批权限";
+    const body = "申请人提交后由项目负责人审批。";
+    for (const [slug, kind] of [["guide/index", "index"], ["state/work", "topic"], ["people/wang", "page"], ["sample", "case"]]) {
+      writePage(app, spaceId, slug, { meta: { title, kind }, body }, { commit: false });
+    }
+    expect(check(body + cite, { title }).errors).toEqual([]);
+  });
+
+  it("单字标题按原文查重。两页可以共用同一条短定义", () => {
     writePage(app, spaceId, "guide/line", { meta: { title: "线" }, body: "汇总长期任务。" }, { commit: false });
+    expect(check("汇总长期任务。" + cite, { title: "工作计划" }).errors).toEqual([]);
     expect(check("说明几个用法。" + cite, { title: "线" }).errors[0]).toMatchObject({ kind: "duplicate" });
   });
 });

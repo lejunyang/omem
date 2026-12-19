@@ -58,17 +58,13 @@ it("runs planning and writing through ACP/MCP, preserving requirements, user and
   const planned = await waitForRun(app, plan.id);
   expect(planned.status, planned.error ?? "").toBe("done");
   const children = listRuns(app, { parentId: plan.id });
-  expect(children).toHaveLength(2);
-  const writes = await Promise.all(children.map(child => waitForRun(app, child.id)));
-  expect(writes.map(w => w.output.page).sort()).toEqual(["project/index", "project/overview"]);
-  for (const written of writes) {
-    expect(written.status, written.error ?? "").toBe("done");
-    expect(written.input).toMatchObject({ instructions: focus, readSpaces: ["project", "materials"] });
-    const slug = (written.input.brief as { slug: string }).slug;
-    expect(written.output).toMatchObject({ published: true, draft: { slug } });
-    expect(pageChecks(app, "project", slug)[0]).toMatchObject({ runId: written.id, status: written.output.check });
-  }
-  for (const run of [planned, ...writes]) {
+  expect(children).toHaveLength(1);
+  const written = await waitForRun(app, children[0].id);
+  expect(written.status, written.error ?? "").toBe("done");
+  expect(written.input).toMatchObject({ instructions: focus, readSpaces: ["project", "materials"] });
+  expect(written.output).toMatchObject({ page: "project/overview", published: true, draft: { slug: "overview" } });
+  expect(pageChecks(app, "project", "overview")[0]).toMatchObject({ runId: written.id, status: written.output.check });
+  for (const run of [planned, written]) {
     expect(one<{ user_id: string }>(app.db, "select user_id from runs where id = ?", run.id)?.user_id).toBe("reader");
     const result = JSON.parse(String(run.output.summary));
     expect(result.prompt).toContain(focus);

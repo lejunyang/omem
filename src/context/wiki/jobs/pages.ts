@@ -138,7 +138,7 @@ export async function organizeWiki(ctx: RunContext) {
       ? `直接放了很多页的目录：${needs.crowded.map((c) => `${c.folder}/（${c.count}）`).join("、")}。先处理 ${needs.crowded[0].folder}/：用 list_pages(folder="${needs.crowded[0].folder}", direct=true, limit=${ORGANIZE_PAGES}) 读标题和摘要，按主题拆成子目录。这一轮最多处理 ${ORGANIZE_PAGES} 页，没处理完的留给下一轮。`
       : "",
     needs.unnamed.length
-      ? `这些目录的名字是英文，里面的页面是中文的，用户看目录认不出放的是什么：${needs.unnamed.slice(0, 40).map((u) => `${u.folder}/（${u.count} 页）`).join("、")}${needs.unnamed.length > 40 ? ` 等 ${needs.unnamed.length} 个` : ""}。按“目录名”一节处理：能用中文说清的整个目录改名，产品名、系统名这类本来就是英文的提名目录说明页。`
+      ? `这些目录的名字是英文，里面的页面是中文的，用户看目录认不出放的是什么：${needs.unnamed.slice(0, 40).map((u) => `${u.folder}/（${u.count} 页）`).join("、")}${needs.unnamed.length > 40 ? ` 等 ${needs.unnamed.length} 个` : ""}。按“目录名”一节处理：能用中文说清的整个目录改名，产品名、系统名这类本来就是英文的写一页 index 说明。`
       : "",
   ]
     .filter(Boolean)

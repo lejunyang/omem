@@ -186,7 +186,7 @@ export function registerPageWriteTools() {
   def({
     name: "write_page",
     description:
-      "先 read_page，再整体替换已有 Wiki 页面（Markdown，进入 Git 历史）。只有 Wiki 写作角色能建页，其他角色用 nominate_distill 提名新页。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。",
+      "创建或整体替换一篇 Wiki 页面（Markdown，会进入 Git 历史）。只有 Wiki 写作角色能新建知识页，其他角色用 nominate_distill 提名缺少的知识页。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。修改已有页面前先 read_page。",
     write: true,
     schema: z.object({
       page: z.string().describe("页面路径，如 overview、retrieval/how-search-works；index 是空间目录页"),
@@ -240,8 +240,8 @@ export function registerPageWriteTools() {
       // Neither the page as it is nor as it would be may be of a closed subclass: a person card does not become a plain page.
       for (const k of new Set([kind, previous?.meta.kind ?? kind])) requireOpenClass("pages", { slug, kind: k }, `写页面 ${id}/${slug}`);
       if (!knownKind(id, kind) && previous?.meta.kind !== kind) throw new HttpError(400, "未注册的页面类型：" + kind);
-      if (!existed && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
-        refuse(["nomination-required"], "只有 Wiki 写作角色可以新建页面。请用 nominate_distill 提名，kind 填 knowledge 或 case，detail 写草稿，refs 写依据，新页省略 target。", 403);
+      if (!existed && wc.isWikiKnowledgePage(id, slug, kind) && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
+        refuse(["nomination-required"], "只有 Wiki 写作角色可以新建知识页。请用 nominate_distill 提名，kind 填 knowledge，detail 写草稿，refs 写依据，新页省略 target。", 403);
       const checked = wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body: a.body.replace(/^#\s+.+\n+/, ""), before, readable: ctx.spaces, restoreLost: wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
       // Diagrams that will not draw (mermaid's own parser, the one the web page uses).
       checked.errors.push(...(await wc.mermaidIssues(checked.body)));
