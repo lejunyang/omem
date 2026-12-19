@@ -73,7 +73,7 @@ function entryFor(app: App, viewer: string, input: Filters): Entry {
 const sameJudges = (a?: Section, b?: Section) => [...(a?.judges ?? [])].sort().join("\n") === [...(b?.judges ?? [])].sort().join("\n");
 const judgesText = (s: Section) => s.judges?.length ? `由 ${s.judges.join("、")} 回扫` : "没有回扫过的";
 /** Numbers with no earlier self: running totals, the weeks of a period, single runs. */
-const NO_PREVIOUS = /^(knowledge:(lessons|pages|read|unopenedPages)$|usage:week:|tokens:top:)/;
+const NO_PREVIOUS = /^(knowledge:(lessons|pages|read|unopenedPages)$|distill:waitingForUse$|usage:week:|tokens:top:)/;
 /** A section built once per entry and its own filters: compared with the period before when asked. */
 function built(app: App, e: Entry, list: InsightEntry<Ctx>[], id: string, given: Record<string, string> | undefined): Section {
   const entry = list.find(x => x.id === id);
@@ -227,7 +227,7 @@ export function insightBreakdown(app: App, viewer: string, input: Filters, metri
   const offset = Math.max(0, Math.floor(opts.offset ?? 0) || 0);
   let previous = m?.previous;
   // Against the period before, unless the section already compared it (or the number has no earlier self).
-  if (previous === undefined && m && !/^(knowledge:(lessons|pages|read|unopenedPages)|usage:(week|day):|tokens:top:)/.test(metricKey) && !/:\d{4}-\d{2}-\d{2}/.test(metricKey)) {
+  if (previous === undefined && m && !/^(knowledge:(lessons|pages|read|unopenedPages)|distill:waitingForUse$|usage:(week|day):|tokens:top:)/.test(metricKey) && !/:\d{4}-\d{2}-\d{2}/.test(metricKey)) {
     try {
       const before = entryFor(app, viewer, { ...e.input, from: dayAdd(e.f.from, -e.f.days), to: dayAdd(e.f.from, -1), compare: false });
       const p = built(app, before, list, id, opts.params?.[id]).metrics.find(x => x.key === metricKey);

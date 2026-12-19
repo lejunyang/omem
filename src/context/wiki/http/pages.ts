@@ -11,7 +11,7 @@ import { audit, can, isOwner } from "../../../kernel/identity/permissions.ts";
 import { canWrite } from "../../../core/users.ts";
 import { kindList, checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext, pageVersion, readPage, replacePageAsks, staleDetailFor, syncWiki, wikiNav, writePage } from "../store.ts";
-import { upkeepStatus } from "../upkeep.ts";
+import { checkOnUse, upkeepStatus } from "../upkeep.ts";
 import { q, who, formatScope } from "../../../kernel/http/request.ts";
 
 export function registerWikiRoutes(server: FastifyInstance, app: App) {
@@ -46,7 +46,9 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
     const writer = can(app, who(req), "wiki.write", space);
     const questions = writer ? (await import("../questions.ts")).listQuestions(app, { spaceId: space, page: page.slug }) : undefined;
     const audit = isOwner(app, who(req)) ? one(app.db, "select at, verdict from quality_audits where space_id = ? and target = ? order by at desc limit 1", space, page.slug) : undefined;
-    return { ...page, context: pageContext(app, space, page.slug, { history: true, viewer: who(req) }), checks: pageChecks(app, space, page.slug), audit, ...(questions ? { questions } : {}) };
+    const context = pageContext(app, space, page.slug, { history: true, viewer: who(req) });
+    const notice = context.sources.some(s => s.stale) ? checkOnUse(app, page) : undefined;
+    return { ...page, context, checks: pageChecks(app, space, page.slug), audit, ...(questions ? { questions } : {}), ...(notice && { notice }) };
   });
   // Open questions of a space's pages (wiki/questions.ts): the list, answering one, dropping one,
   // having an agent look into the ones nobody has, and putting existing pages through the checks again.

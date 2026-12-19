@@ -10,6 +10,7 @@ import { fixVerified } from "../studies/fix.ts";
 import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
 import { UNOPENED_PAGE_DAYS, UNOPENED_PAGE_MIN_SHOWS, unopenedWikiPages } from "../../context/search/search-log.ts";
 import { distillStats, KIND_LABELS } from "../../context/wiki/distill.ts";
+import { waitingForUse } from "../../context/wiki/upkeep.ts";
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
 import { runFiltered } from "./filters.ts";
 import { sceneOf } from "./scenes.ts";
@@ -327,6 +328,23 @@ export function distillSection(c: Ctx): Section {
   const scope = accessibleSpaces(c.app, c.viewer);
   const spaces = c.f.space ? [c.f.space] : scope;
   const st = distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
+  const pageLink = (id: string) => `#/wiki/${id.split("/").map(encodeURIComponent).join("/")}`;
+  const waiting = waitingForUse(c.app, spaces);
+  if (waiting.length) s.metrics.push(metric(c, "distill:waitingForUse", "材料变了、等用到再改的页", waiting.length,
+    waiting.map(p => ({ id: p.id, label: p.title, at: p.at, link: pageLink(p.id) })), "页", "按当前状态统计。明细列出引用材料变化的时间。"));
+  const writes = all<{ space_id: string; slug: string; at: string; run_id: string; input: string }>(c.app.db,
+    `select w.space_id, w.slug, w.at, w.run_id, r.input from page_writes w join runs r on r.id = w.run_id and r.space_id = w.space_id
+     where r.kind = 'wiki-lint' and w.at >= ? and w.at < ? order by w.at`, c.f.start, c.f.end);
+  const rewritten = new Map<string, RecordRef>();
+  for (const w of writes) {
+    if (spaces && !spaces.includes(w.space_id)) continue;
+    const input = json<{ onUse?: boolean; pages?: string[] }>(w.input, {});
+    if (!input.onUse || !input.pages?.includes(w.slug)) continue;
+    const id = `${w.space_id}/${w.slug}`;
+    rewritten.set(id, { id, label: id, at: w.at, link: pageLink(id), run: w.run_id });
+  }
+  if (rewritten.size) s.metrics.push(metric(c, "distill:rewrittenOnUse", "因为被用到而补改的页", rewritten.size,
+    [...rewritten.values()], "页", "按所选日期内实际写回的页面统计。同一页改过多次，明细只列最后一次。"));
   const STATUS = { pending: "待写", written: "已写", merged: "并进已有", rejected: "否了", owner: "要主人看", insufficient: "材料不足" } as Record<string, string>;
   const ref = (n: (typeof st.rows)[number]) => {
     const out = json<string[]>(n.result, [])[0] ?? "";
@@ -371,7 +389,7 @@ export function distillSection(c: Ctx): Section {
   }
   if (st.backfill.started && st.backfill.all) s.metrics.push(metric(c, "distill:backfill", "以前回扫过的件看过的占比", ratio(st.backfill.done, st.backfill.all), [], "%", `共 ${st.backfill.all} 件，看过 ${st.backfill.done} 件；回扫没有新回答要扫时，每天在回扫的时段里补看几批，最新的先。不受期间限制。`));
   if (!s.metrics.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";
-  s.notes.push("过期按过期时间计，其余按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
+  s.notes.push("过期的提名按过期时间计，其余提名按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
   return s;
 }
 
