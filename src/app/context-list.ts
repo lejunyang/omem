@@ -26,10 +26,10 @@ import { consumers as memoryConsumers } from "../context/memory/consumers.ts";
 import { consumers as searchConsumers } from "../context/search/consumers.ts";
 import { consumers as workConsumers } from "../context/work/consumers.ts";
 import { consumers as chatConsumers } from "../loops/chat/consumers.ts";
-import { consumers as intakeConsumers } from "../loops/intake/consumers.ts";
+import { consumers as intakeConsumers, coreConsumerIds as intakeCore } from "../loops/intake/consumers.ts";
 import { flowsModule } from "../loops/flows/module.ts";
 import { consumers as flowsConsumers } from "../loops/flows/context/consumers.ts";
-import { consumers as rulesConsumers } from "../loops/rules/consumers.ts";
+import { consumers as rulesConsumers, coreConsumerIds as rulesCore } from "../loops/rules/consumers.ts";
 import { superviseModule } from "../loops/supervise/module.ts";
 import { consumers as superviseConsumers } from "../loops/supervise/consumers.ts";
 import { consumers as improveConsumers } from "../loops/improve/consumers.ts";
@@ -61,8 +61,8 @@ const coreContexts: readonly { owner: string; declarations: readonly ContextDecl
   { owner: "flows", declarations: flows },
 ];
 
-// 设计和 Mock 不进常驻清单，由模块清单的 consumers 字段提供。
-const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDeclaration[] }[] = [
+// 原来整组常驻的消费者拆给模块后，order 保留这组的声明顺序。
+const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDeclaration[]; order?: readonly ConsumerDeclaration[] }[] = [
   { owner: "sources", consumers: sourcesConsumers },
   // Wiki 自己的运行由 wiki 模块的清单提供，这里只留存量整理（digest）和目录同步（sync）。
   { owner: "wiki", consumers: wikiConsumers.filter(c => !wikiModule.consumers?.includes(c)) },
@@ -72,9 +72,9 @@ const coreConsumers: readonly { owner: string; consumers: readonly ConsumerDecla
   // 事项的消费者都由模块清单提供：收尾、临期预查、清点和外部同步归 items，工作线（items.lines）归 lines。
   { owner: "work", consumers: workConsumers.filter(c => !workModule.consumers?.includes(c)) },
   { owner: "chat", consumers: chatConsumers },
-  { owner: "intake", consumers: intakeConsumers },
+  { owner: "intake", consumers: intakeConsumers.filter(c => intakeCore.includes(c.id)), order: intakeConsumers },
   { owner: "flows", consumers: flowsConsumers.filter(c => !flowsModule.consumers?.includes(c)) },
-  { owner: "rules", consumers: rulesConsumers },
+  { owner: "rules", consumers: rulesConsumers.filter(c => rulesCore.includes(c.id)), order: rulesConsumers },
   { owner: "supervise", consumers: superviseConsumers.filter(c => !superviseModule.consumers?.includes(c)) },
   // 评测和夜间复盘的消费者由 improve 模块的清单提供，这里只留 coach、回扫回答、AI 规则草稿和助手改动的撤回。
   { owner: "improve", consumers: improveConsumers.filter(c => !improveModule.consumers?.includes(c)) },
@@ -91,4 +91,4 @@ const coreClasses = [
 
 for (const { owner, declarations } of coreContexts) registerContext(owner, declarations);
 for (const { owner, classes } of coreClasses) registerContextClasses(owner, classes);
-for (const { owner, consumers } of coreConsumers) registerConsumers(owner, consumers);
+for (const { owner, consumers, order } of coreConsumers) registerConsumers(owner, consumers, order);

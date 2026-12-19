@@ -2,7 +2,7 @@
 // 在各表重算之前定下这一份；之后的查询都读它。声明和消费者只读 context-list 已经登记进登记表的，
 // 这里不再登记清单的 context / consumers。登记表在同步之后又变了（测试清空、后登记），按它的版本重算。
 import { z } from "zod";
-import { contextDeclarations, contextRegistryVersion, registeredContextConsumers } from "./context-registry.ts";
+import { contextConsumers, contextDeclarations, contextRegistryVersion } from "./context-registry.ts";
 import type { ConsumerDeclaration, ContextDeclaration, ContextId } from "./context-types.ts";
 import type { ModuleManifest } from "./manifest.ts";
 
@@ -126,10 +126,7 @@ let snapshot: Snapshot | null = null;
 function compute(): Snapshot {
   const version = contextRegistryVersion();
   const contexts = contextDeclarations();
-  const consumers = [
-    ...registeredContextConsumers(),
-    ...settled.modules.flatMap(m => (m.consumers ?? []).map(consumer => ({ owner: m.id, consumer, module: m.id }))),
-  ];
+  const consumers = contextConsumers(settled.modules);
   const state = resolveContextState({ contexts, modules: settled.modules.map(m => m.id), modulesOff: settled.off, disabled: settled.disabled, consumers });
   const injections = new Map<string, ContextId>();
   for (const { declaration } of contexts) {
