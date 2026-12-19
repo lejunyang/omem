@@ -45,7 +45,7 @@ it("自由文本、调用栈与代码中的敏感键共用录制规则，含转�
   const text = redactDiagnosticText('reason access_token="sample token"\nat f (https://user:sample@example.test/a.js?code=sample:1:2)\nAuthorization: Bearer sample\nCookie: id=sample; a=sample');
   expect(text).not.toContain("sample");
   expect(text).toContain("at f");
-  const data = { capturedAt: 1, page: { url: page, title: "", userAgent: "", viewport: { width: 1, height: 1 } }, errors: Array.from({length:70}, () => ({ ...error(page), stack: "\0".repeat(8192) })), failedRequests: [], storageKeys: { local: [], session: [] } };
+  const data = { capturedAt: 1, page: { url: page, title: "", userAgent: "", viewport: { width: 1, height: 1 } }, errors: Array.from({length:70}, () => ({ ...error(page), stack: "\0".repeat(8192) })), requests: [], storageKeys: { local: [], session: [] } };
   fitDiagnostic(data);
   expect(JSON.stringify(data).length).toBeLessThanOrEqual(200_000);
   expect(data.errors).toHaveLength(70);

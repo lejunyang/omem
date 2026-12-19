@@ -72,7 +72,7 @@ export const SIDEPANEL_PAGES: SidepanelPage[] = [
     id: "diagnostic",
     title: "诊断",
     icon: "diag",
-    hint: "这一页攒下的报错和失败的请求，写一句话交给 omem",
+    hint: "查看接口请求、响应和页面报错，交给 omem 分析",
     component: DiagnosticPanel,
     // 导航上的报错数要跟着当前标签页一直更新
     persistent: true

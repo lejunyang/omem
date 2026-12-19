@@ -5,6 +5,7 @@ import {
   errorKey,
   errorLabel,
   filterCounts,
+  forAnalysis,
   isPreviousPage,
   formatDuration,
   requestKey,
@@ -26,7 +27,7 @@ const diagnostic: ClipDiagnostic = {
     { ...typeError, at: 30, snippet: "> 88 | sum + it.refund.refundAmount" },
     { ...typeError, at: 20 }
   ],
-  failedRequests: [
+  requests: [
     { at: 25, method: "POST", url: "https://shop.example.test/api/refunds/batch-approve", status: 500, type: "xmlhttprequest", durationMs: 1800 },
     { at: 5, method: "GET", url: "https://cdn.example.test/img/logo.png", status: 404, type: "image", durationMs: 220 }
   ],
@@ -34,6 +35,16 @@ const diagnostic: ClipDiagnostic = {
 };
 
 describe("「诊断」页的列表", () => {
+  it("同址并发单选和只发摘要都不带多余数据，目标消失时不扩大范围", () => {
+    const row = { ...diagnostic.requests[0], status: 200, requestHeaders: { Accept: "application/json" }, responseBody: '{"ok":false}' };
+    const data = { ...diagnostic, requests: [{ ...row, id: "a" }, { ...row, id: "b" }] };
+    const result = forAnalysis(data, requestKey(data.requests[1]), false);
+    expect(result.requests.map(r => r.id)).toEqual(["b"]);
+    expect(result.errors).toEqual([]);
+    expect(result.requests[0].responseBody).toBeUndefined();
+    expect(result.requests[0].requestHeaders).toBeUndefined();
+    expect(() => forAnalysis(data, "gone", true)).toThrow("重新选择");
+  });
   it("同一处报错合成一条记次数，取最近一次；和请求混排按时间倒序", () => {
     const entries = diagnosticEntries(diagnostic);
     expect(entries.map((entry) => [entry.group, entry.at, entry.times])).toEqual([
@@ -47,10 +58,10 @@ describe("「诊断」页的列表", () => {
   });
 
   it("去掉的条目发送前剔掉：报错去掉同一处的全部次数，请求逐条", () => {
-    const removed = new Set([errorKey(diagnostic.errors[0]), requestKey(diagnostic.failedRequests[1])]);
+    const removed = new Set([errorKey(diagnostic.errors[0]), requestKey(diagnostic.requests[1])]);
     const kept = withoutRemoved(diagnostic, removed);
     expect(kept.errors.map((error) => error.type)).toEqual(["console.warn"]);
-    expect(kept.failedRequests.map((request) => request.status)).toEqual([500]);
+    expect(kept.requests.map((request) => request.status)).toEqual([500]);
     // 原快照不动（撤销后还要用）
     expect(diagnostic.errors).toHaveLength(4);
   });
@@ -61,8 +72,8 @@ describe("「诊断」页的列表", () => {
     expect(errorLabel({ type: "resource", at: 0, message: "img 加载失败", file: "https://cdn.example.test/a.png" }).kind).toBe("资源");
     expect(errorLabel({ type: "console.error", at: 0, message: "x" }).kind).toBe("console.error");
     expect(shortLocation(typeError)).toBe("RefundDrawer.tsx:88");
-    expect(requestPath(diagnostic.failedRequests[0].url, diagnostic.page.url)).toBe("/api/refunds/batch-approve");
-    expect(requestPath(diagnostic.failedRequests[1].url, diagnostic.page.url)).toBe("cdn.example.test/img/logo.png");
+    expect(requestPath(diagnostic.requests[0].url, diagnostic.page.url)).toBe("/api/refunds/batch-approve");
+    expect(requestPath(diagnostic.requests[1].url, diagnostic.page.url)).toBe("cdn.example.test/img/logo.png");
     expect(formatDuration(220)).toBe("220 毫秒");
     expect(formatDuration(1800)).toBe("1.8 秒");
     expect(formatDuration(undefined)).toBe("");

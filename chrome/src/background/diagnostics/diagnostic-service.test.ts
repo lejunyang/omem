@@ -18,11 +18,11 @@ it("未授权站点的摘要说明权限，可借 activeTab 读到之后的页�
   });
   const service = createDiagnosticService();
   expect(await service.handleMessage({ type: "omem-diag:summary", tabId: 1 }, sender)).toMatchObject({
-    ok: true, summary: { errorCount: 0, failedRequestCount: 0, late: true, siteGranted: false, missingPermissions: ["失败请求需要授权这个站点"] }
+    ok: true, summary: { errorCount: 0, failedRequestCount: 0, late: true, siteGranted: false, missingPermissions: ["记录接口请求需要授权这个站点"] }
   });
   run.mockRejectedValueOnce(new Error("missing activeTab"));
   expect(await service.handleMessage({ type: "omem-diag:summary", tabId: 1 }, sender)).toMatchObject({
-    ok: true, summary: { missingPermissions: ["失败请求需要授权这个站点", "读取页面报错需要点击扩展图标或授权这个站点"] }
+    ok: true, summary: { missingPermissions: ["记录接口请求需要授权这个站点", "读取页面报错需要点击扩展图标或授权这个站点"] }
   });
   const page = await service.handleMessage({ type: "omem-diag:snapshot", tabId: 2 }, { url: "https://sample.test/" });
   expect(page).toMatchObject({ ok: false });
@@ -63,7 +63,7 @@ it("页面里的诊断桥经后台读 console 开关，管理页改了推给各�
       onChanged: { addListener: (fn: typeof changed) => { changed = fn; } }
     },
     tabs: { query: async () => [{ id: 1 }, { id: 2 }, {}], sendMessage: send, onUpdated: { addListener: () => undefined }, onRemoved: { addListener: () => undefined } },
-    webRequest: Object.fromEntries(["onBeforeRequest", "onCompleted", "onErrorOccurred"].map(name => [name, { addListener: () => undefined }]))
+    webRequest: Object.fromEntries(["onBeforeRequest", "onSendHeaders", "onBeforeRedirect", "onCompleted", "onErrorOccurred"].map(name => [name, { addListener: () => undefined }]))
   });
   const service = createDiagnosticService();
   // 网页里的内容脚本（sender.url 是网页地址）也能问：只是一个开关，不含令牌。

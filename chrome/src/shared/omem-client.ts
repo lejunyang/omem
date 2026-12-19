@@ -141,7 +141,21 @@ export interface ConversationMessage {
   id: string;
   role: string;
   text: string;
-  created_at?: string;
+  runId?: string | null;
+  meta?: { interim?: boolean; front?: boolean; demo?: { kind?: string } };
+  createdAt?: string;
+}
+
+export interface ConversationDetail {
+  messages: ConversationMessage[];
+  working?: { runId: string } | null;
+  front?: Array<{ runId: string; status: string }>;
+}
+
+export interface ConversationTurn {
+  conversationId: string;
+  messageId?: string | null;
+  runId?: string | null;
 }
 
 // ---------- 录制 ----------

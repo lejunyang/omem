@@ -15,7 +15,8 @@ import {
   browserSession,
   type ClipRequest,
   type ClipResponse,
-  type ConversationMessage,
+  type ConversationDetail,
+  type ConversationTurn,
   OmemError,
   type OmemMe,
   type OmemPeer,
@@ -53,6 +54,8 @@ export function useOmem() {
   let checkSeq = 0;
 
   const active = computed(() => connections.value.find((item) => item.id === activeId.value) ?? null);
+  const account = computed(() => status.value.state === "ok" && active.value
+    ? JSON.stringify([active.value.id, status.value.me.id]) : "");
   const writableSpaces = computed(() => {
     if (status.value.state !== "ok") return [];
     const writes = status.value.me.writes;
@@ -63,13 +66,19 @@ export function useOmem() {
     return writableSpaces.value.find((item) => item.id === preferred)?.id ?? writableSpaces.value.find((item) => item.id === "personal")?.id ?? writableSpaces.value[0]?.id ?? "";
   });
 
+  // 管理页可能给同一个连接重新登录，配对设备还依赖中转连接的登录。凭据变化时立即清掉旧账号的对话。
+  function endpoint() {
+    try { return active.value ? resolveEndpoint(active.value, connections.value) : null; }
+    catch { return null; }
+  }
+
   const onStorage = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-    if (area !== "local") return;
+    if (area !== "local" || !(CONNECTIONS_STORAGE_KEY in changes || ACTIVE_CONNECTION_STORAGE_KEY in changes)) return;
+    const before = endpoint();
     if (CONNECTIONS_STORAGE_KEY in changes) connections.value = normalizeConnections(changes[CONNECTIONS_STORAGE_KEY].newValue);
-    if (ACTIVE_CONNECTION_STORAGE_KEY in changes) {
-      activeId.value = String(changes[ACTIVE_CONNECTION_STORAGE_KEY].newValue ?? "");
-      void check();
-    }
+    if (ACTIVE_CONNECTION_STORAGE_KEY in changes) activeId.value = String(changes[ACTIVE_CONNECTION_STORAGE_KEY].newValue ?? "");
+    const after = endpoint();
+    if (ACTIVE_CONNECTION_STORAGE_KEY in changes || before?.token !== after?.token || before?.base !== after?.base) void check();
   };
 
   onMounted(async () => {
@@ -273,11 +282,26 @@ export function useOmem() {
     ];
   }
 
-  async function conversation(id: string): Promise<ConversationMessage[]> {
+  async function conversation(id: string, signal?: AbortSignal): Promise<ConversationDetail> {
     const connection = active.value;
-    if (!connection) return [];
-    const result = await requestFor(connection, connections.value)<{ messages: ConversationMessage[] }>(`/api/conversations/${encodeURIComponent(id)}`);
-    return result.messages;
+    if (!connection || !account.value) throw new Error("请先连接 omem");
+    return requestFor(connection, connections.value)<ConversationDetail>(`/api/conversations/${encodeURIComponent(id)}`, { signal });
+  }
+
+  /** 追问只向原会话追加文字。不要重传快照，也不把当前网页或新选的空间带到原会话里。 */
+  async function followUp(conversationId: string, text: string): Promise<ConversationTurn> {
+    const connection = active.value;
+    if (!connection || !account.value) throw new Error("请先连接 omem");
+    return requestFor(connection, connections.value)<ConversationTurn>("/api/ask", { body: { conversationId, text } });
+  }
+
+  /** 对话没有在跑的轮次、也还没等到回复时才查运行，区分排队和失败。 */
+  async function turnStatus(id: string, signal: AbortSignal) {
+    const connection = active.value;
+    if (!connection || !account.value) return;
+    const result = await requestFor(connection, connections.value)<{ run: { status: string; error?: string } }>(
+      `/api/runs/${encodeURIComponent(id)}?after=2147483647`, { signal });
+    return result.run;
   }
 
   /** 这个地址是不是本人能看的原型预览：是就给原型和场景，不是（404）或旧版 omem 没有这个接口时为 null。 */
@@ -326,6 +350,7 @@ export function useOmem() {
   }
 
   return {
+    account,
     active,
     activeId,
     addDirect,
@@ -334,6 +359,8 @@ export function useOmem() {
     check,
     connections,
     conversation,
+    followUp,
+    turnStatus,
     demos,
     importRecording,
     listPeers,

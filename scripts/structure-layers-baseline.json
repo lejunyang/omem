@@ -48,7 +48,7 @@
     "context:search>adapters:remote": 3,
     "context:skills>adapters:remote": 1,
     "context:skills>loops:rules": 2,
-    "context:sources>adapters:remote": 3,
+    "context:sources>adapters:remote": 2,
     "context:sources>loops:coding": 2,
     "context:sources>loops:flows": 2,
     "context:sources>loops:rules": 2,

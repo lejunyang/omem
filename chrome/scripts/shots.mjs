@@ -31,6 +31,8 @@ import { createTabsApi, shootTabs } from "./shots-tabs.mjs";
 
 /** 诊断测试页上两个接口和那张图：真实的失败状态码（和 e2e/diagnostic-panel-commands.ts 一样）。 */
 async function routeDiagnosticFixture(page) {
+  await page.route("**/e2e/api/refunds/check", route => route.fulfill({ status: 200, contentType: "application/json",
+    headers: { "X-Request-Id": "demo-42" }, body: JSON.stringify({ ok: false, message: "余额不足", available: 120, requested: 300 }) }));
   await page.route("**/e2e/api/refunds/batch-approve", (route) => route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"批量通过失败"}' }));
   await page.route("**/e2e/api/merchants/**", (route) => route.fulfill({ status: 403, contentType: "application/json", body: '{"error":"没有权限"}' }));
   await page.route("**/e2e/static/img/**", (route) => route.fulfill({ status: 404, body: "" }));
@@ -131,6 +133,11 @@ const fake = createHttpServer(async (req, res) => {
     "/api/spaces": [{ id: "refund", name: "退款改造" }, { id: "refund-web", name: "退款前端" }, { id: "personal", name: "个人" }],
     "/api/demos": { current: demo.on ? { id: "d-1", goal: "给商户开通退款权限", spaceId: "refund", startedAt, entries: { pick: 2, recording: 1 } } : null, recent: [] },
     "/api/browser/context": context,
+    "/api/clips": { mode: "ask", conversationId: "demo-diag", messageId: "question" },
+    "/api/conversations/demo-diag": { messages: [
+      { id: "question", role: "user", text: "为什么接口返回 200，退款还是失败了？\n\n## 网页诊断\n\nPOST /api/refunds/check" },
+      { id: "reply", role: "assistant", text: "退款校验接口 `POST /api/refunds/check` 返回了 **HTTP 200**，但响应体里写着 `ok: false`。\n\n```json\n{\n  \"message\": \"余额不足\",\n  \"available\": 120,\n  \"requested\": 300\n}\n```\n\n可用余额只有 120 元，低于申请的 300 元。可以用响应头里的 `X-Request-Id: demo-42` 核对这次请求。" }
+    ] },
     "/api/listen": [],
     "/api/items": []
   };
@@ -472,6 +479,22 @@ try {
   await side.getByTestId("diag-item").filter({ hasText: "merchant-logo" }).filter({ hasText: "GET" }).getByTestId("diag-remove").click();
   await side.getByTestId("diag-text").fill("点批量通过以后抽屉白屏");
   await sideShots("diag-{w}", () => side.evaluate(() => (document.querySelector("[data-page=diagnostic] .side-scroll").scrollTop = 0)));
+  if (wanted("side-diag-320-request") || wanted("side-diag-400-request") || wanted("side-chat-320") || wanted("side-chat-400")) {
+    await diagPage.evaluate(() => fetch("./api/refunds/check", {
+      method: "POST", headers: { "content-type": "application/json" }, body: '{"amount":300}'
+    }).then(r => r.json()));
+    await side.getByTestId("diag-filter").getByRole("radio", { name: /请求/ }).click();
+    await side.getByTestId("diag-search").fill("/check");
+    await side.getByTestId("diag-item").filter({ hasText: "refunds/check" }).getByTestId("diag-toggle").click();
+    await side.getByTestId("diag-only").click();
+    await side.getByTestId("diag-text").fill("为什么接口返回 200，退款还是失败了？");
+    await sideShots("diag-{w}-request", () => side.evaluate(() => (document.querySelector("[data-page=diagnostic] .side-scroll").scrollTop = 0)));
+    await side.getByTestId("diag-ask").click();
+    await side.getByTestId("conversation-assistant").waitFor({ timeout: 10_000 });
+    await sideShots("chat-{w}");
+    await side.getByTestId("conversation-sheet").getByRole("button", { name: "收起（Esc）" }).click();
+    await side.getByTestId("conversation-open").locator("..").getByText("清空输入框").click();
+  }
 
   // 诊断页：另一个标签页，没有报错
   const quiet = await browser.newPage();
@@ -801,7 +824,7 @@ try {
     }
     await page.getByTestId("request-row").first().click();
     await page.getByTestId("detail-tab-response").click();
-    await page.getByTestId("response-json-toggle").click();
+    await page.getByTestId("response-json-tree").waitFor();
     await page.waitForTimeout(300);
     await shoot(page, "panel-network");
 

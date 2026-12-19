@@ -87,7 +87,7 @@
 - [x] 扩展 e2e 覆盖 CDP Mock 对测试页请求的真实响应改写。
 - [x] Mock JS 脚本接口改为 `{ request, response }` 入参和 `{ status, headers, body }` 返回对象，并在规则面板提供说明弹窗。
 - [x] `pnpm test:e2e` 临时 patch `dist/manifest.json` 后自动还原 manifest。
-- [x] 请求详情 Payload 和 Response 支持 JSON 树视图，可在原文和可逐层展开的树状结构之间切换。
+- [x] Payload 和 Response 支持 JSON 树与原文切换。Response 默认按 JSON 展开，切请求后重新判断，解析失败保留原文。
 - [x] 修复 Network 工具栏“更多”面板顺序，确保其始终展示在全部筛选等业务展开面板上方。
 - [x] 修复保存筛选确认路径，确认保存成功后弹窗关闭，并补充 e2e 覆盖。
 
@@ -112,10 +112,12 @@
 - [x] 单元测试 `src/shared/recording.test.ts`，e2e `e2e/record.e2e.test.ts`。
 - [ ] 有界面的真实 Chrome 上验：授权弹窗、指出元素、DevTools 开着时的响应体、上传后助手整理。
 
-## 2026-11-29 网页报错诊断
+## 网页诊断和侧边栏对话
 
-- [x] 授权页面缓冲、按标签页记录失败请求、诊断消息、三种 clip 去向。
-- [x] 侧边栏接入诊断页（2026-11-29 第二批：角标、合并、展开、去掉和撤销、发送；e2e `diagnostic-panel.e2e.test.ts`）。
+- [x] 授权页面保留异常，按标签页保留最近 100 条 fetch、XHR 和其他失败请求。网络头和正文经扩展、服务端两次遮盖。
+- [x] 列表支持按地址查找、去掉与撤销、只分析一条、只发摘要，角标只统计报错和失败请求。
+- [x] 提问及录制、演示交给助手整理后，在侧边栏读完整回答、重开最近的对话、沿原会话追问。
+- [x] 测试覆盖 HTTP 200、超长 JSON、头和正文遮盖、上版数据、同址并发、账号隔离与追问。
 
 ## 2026-11-29 管理页
 
@@ -130,7 +132,7 @@
 - [x] 共用页面钩子采 fetch / XHR，录制开关同步，限量读取与停止取消。
 - [x] 三来源合并、Mock 取页面可见正文，普通请求优先取 DevTools 正文，页面事件双重校验，IndexedDB 计数和最近请求恢复。
 - [x] 单元测试覆盖采集类型、截断、流、伪造事件、合并与生命周期。
-- [x] 无 DevTools 的录制 e2e：JSON fetch / XHR、SSE、大响应、未录零 clone、停止、接着录、导航首批请求、子标签页和 worker 停止后重醒；Mock 与 Initiator 回归。
+- [x] 无 DevTools 的录制 e2e 覆盖 JSON fetch / XHR、SSE、大响应、诊断与录制共用一次 clone、停止、接着录、导航首批请求、子标签页和 worker 重醒。
 
 ## Mock 集
 

@@ -19,18 +19,18 @@ import { useInjectedPanelContext } from "../use-panel-context";
 
 const { activeDetailTab, detailTabs, openSourceLocation, selectedRecord } = useInjectedPanelContext();
 const showPayloadJson = ref(false);
-const showResponseJson = ref(false);
+const showResponseJson = ref(true);
 
 const payloadJson = computed(() => parseJsonView(selectedRecord.value?.requestBody ?? ""));
 const responseBodyText = computed(() => (selectedRecord.value ? responseText(selectedRecord.value) : ""));
 const responseJson = computed(() => parseJsonView(responseBodyText.value));
 
-// 切换请求后回到原文视图，避免上一条请求的 JSON 展开状态影响新选中的请求详情。
+// 响应体可能晚于选中事件到达。只记用户是否切到了原文，能否显示树由解析结果决定。
 watch(
   () => selectedRecord.value?.id,
   () => {
     showPayloadJson.value = false;
-    showResponseJson.value = false;
+    showResponseJson.value = true;
   }
 );
 </script>
@@ -126,6 +126,7 @@ watch(
         </div>
         <JsonTreeView
           v-if="showResponseJson && responseJson.node"
+          :key="selectedRecord.id"
           :node="responseJson.node"
           class="json-tree"
           data-testid="response-json-tree"

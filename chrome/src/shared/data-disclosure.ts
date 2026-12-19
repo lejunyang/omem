@@ -56,7 +56,7 @@ export const DISCLOSURE_GROUPS: DisclosureGroup[] = [
       // sidepanel/recording/use-recording.ts → use-omem.ts importRecording() POST /api/remote/recordings/import
       { title: "录制", text: "录完交给 omem 时，操作步骤、请求和响应（遮住密钥）、每一步的截图。" },
       // sidepanel/diagnostics/DiagnosticPanel.vue → POST /api/clips
-      { title: "诊断", text: "点「存为材料」或「问 omem」时，这一页的报错、失败的请求，和你选了带上的截图。" },
+      { title: "诊断", text: "点「问 omem」「存为材料」或「记进演示」时，发送保留的报错和网络请求。可附上遮盖常见凭据后的请求头、响应头、正文和可视区截图。" },
       // sidepanel/use-omem.ts startDemo / stopDemo：POST /api/demos、/api/demos/<id>/stop
       { title: "演示", text: "开始和结束演示；演示进行中你选的内容和录制。" },
       // background/mock/mock-sync-service.ts create / update / remove / revert / decide / assist
@@ -78,7 +78,7 @@ export const DISCLOSURE_GROUPS: DisclosureGroup[] = [
       // panel/：请求列表、筛选方案 omem.filterPresets、资源搜索
       { title: "DevTools 面板", text: "网络页记下的请求、筛选方案和资源搜索的结果。" },
       // IndexedDB omem-pick / omem-record / omem-mock 的 samples、diagnostic 缓冲、local- 开头的本地 Mock 集
-      { title: "还没发出的", text: "「选择」的记录、录制的数据、诊断攒下的报错、Mock 采到的样本和本地 Mock 集，在你点发送之前都只在这里。" },
+      { title: "还没发出的", text: "「选择」的记录、录制的数据、诊断记录的请求、响应和报错、Mock 采到的样本和本地 Mock 集，在你点发送之前都只在这里。" },
       { title: "设置", text: "各项开关、站点名单和「这一页」同意过的站点。" }
     ]
   }

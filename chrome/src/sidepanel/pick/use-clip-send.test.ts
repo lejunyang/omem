@@ -23,7 +23,7 @@ function harness(mode: SendMode, browser?: ClipRequest["browser"]) {
     : mode === "demo" ? { mode: "note", conversationId: "demo-a", messageId: "message-a" }
     : { mode: "ask", conversationId: "conversation-a", messageId: "message-a", runId: null };
   const send = vi.fn<(clip: Omit<ClipRequest, "space">) => Promise<ClipResponse>>().mockResolvedValue(response);
-  const omem = { space: ref("space-a"), send, webUrl: (path: string) => path } as unknown as OmemContext;
+  const omem = { account: ref("account-a"), space: ref("space-a"), send, webUrl: (path: string) => path } as unknown as OmemContext;
   const demo = { current: ref(null), refresh: vi.fn().mockResolvedValue(undefined) } as unknown as DemoContext;
   return { ...useClipSend(omem, demo), request: send };
 }

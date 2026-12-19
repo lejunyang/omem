@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { OPAQUE } from "../../shared/diagnostics/diagnostic-network";
+import { isFailedRequest } from "../../shared/diagnostics/diagnostic-data";
 import {
   type DiagnosticEntry,
   errorLabel,
@@ -16,7 +18,7 @@ import UiCode from "../../shared/ui/UiCode.vue";
 // 「诊断」页的一条（设计稿 side-diag）：第一行种类、位置和时间、次数、×；第二行是信息或请求路径，点了展开
 // 调用栈和出错处前后几行（报错），或完整地址和类型（请求）。当前页和“上一页的”两组共用这一个组件。
 const props = defineProps<{ entry: DiagnosticEntry; open: boolean; pageUrl: string }>();
-const emit = defineEmits<{ toggle: []; remove: [] }>();
+const emit = defineEmits<{ toggle: []; remove: []; only: [] }>();
 
 const tone = computed(() => (props.entry.request ? "is-request" : props.entry.error?.type === "console.warn" ? "is-warn" : "is-error"));
 const label = computed(() => (props.entry.error ? errorLabel(props.entry.error) : null));
@@ -37,6 +39,26 @@ const stack = computed(() => {
 });
 const snippet = computed(() => snippetWindow(props.entry.error?.snippet));
 
+const sections = computed(() => {
+  const request = props.entry.request;
+  if (!props.open || !request) return [];
+  const headers = (values?: Record<string, string>) => Object.entries(values ?? {}).map(([k, v]) => k + ": " + v).join("\n");
+  const sections = [];
+  for (const [label, value] of [
+    ["响应体", request.responseBody], ["响应头", headers(request.responseHeaders)],
+    ["请求头", headers(request.requestHeaders)], ["请求体", request.requestBody]
+  ] as const) {
+    if (!value) continue;
+    let code = value === OPAQUE ? "无法按 JSON 或表单遮盖敏感字段，未保存原文。" : value;
+    let json = false;
+    if (label.endsWith("体")) {
+      try { code = JSON.stringify(JSON.parse(value), null, 2); json = true; } catch { /* 表单或已遮盖的内容 */ }
+    }
+    sections.push({ label, code, json });
+  }
+  return sections;
+});
+
 function time(value: number): string {
   return new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }
@@ -47,7 +69,7 @@ function time(value: number): string {
     <div class="diag-top">
       <template v-if="entry.request">
         <span class="ui-method" :class="{ 'is-write': isWriteMethod(entry.request.method), 'is-delete': entry.request.method === 'DELETE' }">{{ entry.request.method }}</span>
-        <span class="ui-status is-bad">{{ entry.request.status ?? entry.request.error ?? "失败" }}</span>
+        <span class="ui-status" :class="isFailedRequest(entry.request) ? 'is-bad' : 'is-ok'">{{ entry.request.status ?? "失败" }}</span>
         <span class="diag-where">{{ [formatDuration(entry.request.durationMs), time(entry.at)].filter(Boolean).join(" · ") }}</span>
       </template>
       <template v-else-if="label">
@@ -65,6 +87,13 @@ function time(value: number): string {
         <span>{{ entry.request.url }}</span>
         <span class="ui-muted">{{ [entry.request.type, entry.request.error].filter(Boolean).join(" · ") }}</span>
         <span v-if="entry.request.page" class="ui-muted">发生时在 {{ entry.request.page }}</span>
+        <UiButton size="xs" data-testid="diag-only" @click="emit('only')">只分析这条请求</UiButton>
+        <p v-if="entry.request.detailsOmitted" class="ui-hint">部分详情超过长度限制，已省略。</p>
+        <p v-else-if="!entry.request.responseBody" class="ui-hint">没有可用的响应体。</p>
+        <details v-for="section in sections" :key="section.label" :open="section.label === '响应体'">
+          <summary>{{ section.label }}</summary>
+          <UiCode wrap :code="section.code" :label="section.label" :lang="section.json ? 'json' : 'text'" />
+        </details>
       </div>
       <template v-else-if="entry.error">
         <div v-if="stack.own.length || stack.more" class="diag-stack" data-testid="diag-stack">

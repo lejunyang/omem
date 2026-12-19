@@ -74,7 +74,7 @@ const runRecordBodiesScenario: BrowserCommand<[], BodyScenarioResult> = async co
     await page.goto(origin);
     await page.waitForFunction(() => Boolean((window as unknown as { __omemPageHook?: unknown }).__omemPageHook));
     tabId = await ext.evaluate(async target => (await chrome.tabs.query({})).find(tab => tab.url === target)?.id ?? -1, `${origin}/`);
-    // 钩子已安装不等于状态已确认；明确等关闭回包，再检查零 clone。
+    // 明确等录制关闭回包，再检查只留下诊断所需的一次 clone。
     await ext.evaluate(({ id, type }) => chrome.tabs.sendMessage(id, { type }), { id: tabId, type: HOOK_RECORDING_SYNC });
     await functions(page, "fetch", "/before");
     const beforeClones = await page.evaluate(() => (window as unknown as TestPage).cloneCount);

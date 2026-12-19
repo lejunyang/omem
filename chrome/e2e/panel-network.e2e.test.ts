@@ -33,7 +33,10 @@ describe("panel network e2e", () => {
       payloadTreeVisible: true,
       payloadNestedValueVisible: true,
       responseTreeVisible: true,
-      responseNestedValueVisible: true
+      responseNestedValueVisible: true,
+      rawVisible: true,
+      nonJsonRaw: true,
+      nextJsonExpanded: true
     });
   });
 

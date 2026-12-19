@@ -12,6 +12,8 @@ import HereConsent from "./here/HereConsent.vue";
 import HereRow from "./here/HereRow.vue";
 import HereSheet from "./here/HereSheet.vue";
 import ConnectionMenu from "./ConnectionMenu.vue";
+import ConversationSheet from "./conversation/ConversationSheet.vue";
+import { provideConversation } from "./conversation/use-conversation";
 import LoginPending from "./act/LoginPending.vue";
 import { type PageStatus, SIDEPANEL_PAGE_IDS, SIDEPANEL_PAGES, type SidepanelPage } from "./pages";
 import SideNav from "./SideNav.vue";
@@ -27,6 +29,9 @@ import { usePageContext } from "./here/use-page-context";
 // 各页是什么、有几页在 pages.ts，页面自己的内容和状态在各自的组件里；有输入框的页自己把输入框固定在底部。
 
 const omem = useOmem();
+const chat = provideConversation(omem);
+const lastConversation = chat.latest;
+const conversationOpen = computed(() => !!chat.current.value);
 const { status: omemStatus, active: omemActive, spaces: omemSpaces, space: omemSpace } = omem;
 /** 演示（shared/demo.ts）：跨页的状态，进行中时各页的发送改成记进演示，所以放在壳里，传给各页。 */
 const demo = useDemo(omem);
@@ -66,6 +71,8 @@ function show(id: string, save: boolean): void {
   if (!SIDEPANEL_PAGE_IDS.includes(id)) return;
   view.value = id;
   hereOpen.value = false;
+  // 「操作」页可能有待批准的请求，键盘切页或从提示条跳转后也要能直接看到。
+  if (conversationOpen.value) chat.close();
   if (save) void saveSidepanelView(chrome.storage.local, id).catch(() => undefined);
 }
 
@@ -168,6 +175,11 @@ function relogin(): void {
         <UiSelect variant="inline" size="sm" :model-value="omemSpace" :options="spaceOptions" aria-label="发到哪个空间" data-testid="omem-space" @change="(id) => omem.setSpace(String(id))" />
       </span>
       <UiButton
+        v-if="lastConversation" size="sm" variant="ghost" icon="chat" data-testid="conversation-reopen"
+        :aria-expanded="conversationOpen" :label="conversationOpen ? '收起对话' : '打开最近的对话'"
+        @click="conversationOpen ? chat.close() : chat.open({ conversationId: lastConversation })"
+      />
+      <UiButton
         v-if="isOwner && !demo.current.value"
         size="sm"
         variant="ghost"
@@ -211,6 +223,7 @@ function relogin(): void {
         </KeepAlive>
       </div>
       <HereSheet :open="hereOpen" :result="here?.result ?? null" :web-url="omem.webUrl" :watches="hereWatches" @close="hereOpen = false" @open-watch="openWatch" />
+      <ConversationSheet />
     </div>
     <UiDialogHost />
   </main>

@@ -4,6 +4,7 @@ import type { OmemContext } from "./use-omem";
 
 /** 刚结束的一次演示：侧栏显示“助手在整理”和去 omem 的链接。 */
 export interface DemoEnded {
+  conversationId: string;
   goal: string;
   organize: DemoOrganize;
   link: string | null;
@@ -86,9 +87,11 @@ export function useDemo(omem: OmemContext) {
     busy.value = true;
     error.value = "";
     try {
+      const account = omem.account.value;
       seq++;
       const result = await omem.stopDemo(demo.id, organize);
-      ended.value = { goal: demo.goal, organize, link: omem.webUrl(`/ask/${result.conversationId}`) };
+      if (account !== omem.account.value) return false;
+      ended.value = { conversationId: result.conversationId, goal: demo.goal, organize, link: omem.webUrl(`/ask/${result.conversationId}`) };
       current.value = null;
       return true;
     } catch (e) {
