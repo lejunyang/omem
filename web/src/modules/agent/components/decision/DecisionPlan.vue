@@ -2,26 +2,30 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { get, post, put } from "../../../../api";
 import { promptDialog } from "../../../../lib/dialog";
-import { hasPerm } from "../../../../lib/caps";
-import { fmtTime, relTime, state, toast } from "../../../../store";
+import { ownerCalled } from "../../../../lib/owner-name";
+import { state, toast } from "../../../../store";
 import HelpText from "../../../../ui/HelpText.vue";
 import Icon from "../../../../ui/Icon.vue";
-import RichText from "../../../../ui/RichText.vue";
 import Skeleton from "../../../../ui/Skeleton.vue";
 import UiSegmented from "../../../../ui/UiSegmented.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
+import DecisionPlanHistory from "./DecisionPlanHistory.vue";
 import {
-  BY_LABEL, COMBINE, MAX_QUESTIONS, PLAN_TASK, SCOPE_WORD, UNDO_MS, contextLabel, disabledByLayers, draftFrom, editedIn, emptyPatch,
-  originOf, ownLayer, patchFrom, patchSummary, replayText,
-  type Draft, type DraftQuestion, type PlanLayer, type PlanView, type Replay, type Scope,
+  COMBINE, DISABLED_IN, MAX_QUESTIONS, PLAN_TASK, SCOPE_WORD, contextLabel, draftFrom, editedIn, emptyPatch,
+  originOf, ownLayer, patchFrom, replayText,
+  type DisabledQuestion, type Draft, type DraftQuestion, type PlanVersion, type PlanView, type Replay, type Scope,
 } from "../../lib/decision-plan";
 
 /**
  * 设置 → 后端与模型 → 决策 → 精读轻判的题（`/api/ai/decision/plans`，src/kernel/asks/plans/）：新消息先问决策模型的
- * 几道题、怎么合起来算、带多少背景。本人改全局或某个群，成员只改自己的那一层（加题、改自己加的、停用没锁的）。
- * 改动先留在草稿里，“先看影响”按最近 7 天的轻判重算，保存时服务端再算一遍并写成新的一版。
+ * 几道题、怎么合起来算、带多少背景。本人改全局或某个群，成员只改自己的那一层（加题、改自己加的、停用没锁的、恢复自己停用的）。
+ * 成员从账号页进来（`member`）。改动先留在草稿里，“先看影响”按最近 7 天的轻判重算，保存时服务端再算一遍并写成新的一版。
+ *
+ * 谁算本人和服务端一致：实例的主人（`role === "owner"`），不看 `settings.manage`；没登录的本机访问也是本人。
  */
-const owner = computed(() => hasPerm("settings.manage"));
+const props = defineProps<{ member?: boolean }>();
+const owner = computed(() => !props.member && (!state.me || state.me.role === "owner"));
+const ownerName = computed(() => ownerCalled(state.me));
 const scope = ref<Scope>(owner.value ? "global" : "mine");
 const SCOPES = [{ value: "global" as Scope, label: "全局" }, { value: "chat" as Scope, label: "某个群" }];
 
@@ -31,7 +35,7 @@ const chats = ref<{ value: string; label: string; key: string; hint?: string }[]
 const chat = ref("");
 const typedChat = ref("");
 onMounted(() => {
-  void get<{ sources: ChatSource[] }>("/api/sources?kind=chat&limit=300").then((r) => {
+  if (owner.value) void get<{ sources: ChatSource[] }>("/api/sources?kind=chat&limit=300").then((r) => {
     const seen = new Set<string>();
     chats.value = r.sources.flatMap((s) => {
       const key = typeof s.meta?.chatId === "string" ? s.meta.chatId : s.uri.slice(s.uri.indexOf(":") + 1);
@@ -40,7 +44,7 @@ onMounted(() => {
       return [{ value: s.id, label: s.title || key, key }];
     });
   }).catch(() => {});
-  void get<{ id: string; name: string }[]>("/api/users").then((u) => (users.value = Object.fromEntries(u.map((x) => [x.id, x.name])))).catch(() => {});
+  if (owner.value) void get<{ id: string; name: string }[]>("/api/users").then((u) => (users.value = Object.fromEntries(u.map((x) => [x.id, x.name])))).catch(() => {});
 });
 const chatName = (key: string) => chats.value.find((c) => c.key === key || c.value === key)?.label ?? key;
 function useTypedChat() {
@@ -71,13 +75,18 @@ async function load() {
     if (request === seq) loading.value = false;
   }
 }
+/** 保存和撤回的回应里没有历史：再取一次，留着刚算出的影响。 */
+async function refresh(request: number) {
+  const r = await get<PlanView>(`/api/ai/decision/plans?task=${PLAN_TASK}${query.value ?? ""}`).catch(() => null);
+  if (r && request === seq) show(r);
+}
 watch([scope, chat], () => void load());
 onMounted(load);
 
 const draft = ref<Draft | null>(null);
 const editing = ref<string | null>(null);
 function show(r: PlanView) {
-  view.value = { plan: r.plan, layers: r.layers, locked: r.locked };
+  view.value = { plan: r.plan, layers: r.layers, locked: r.locked, disabled: r.disabled ?? view.value?.disabled ?? [], history: r.history ?? view.value?.history ?? [] };
   draft.value = draftFrom(view.value, scope.value);
   editing.value = null;
 }
@@ -117,8 +126,15 @@ function toggleOff(q: DraftQuestion) {
   q.off = !q.off;
   if (q.off && editing.value === q.id) editing.value = null;
 }
-const liveCount = computed(() => draft.value?.questions.filter((q) => !q.off).length ?? 0);
-const disabledElsewhere = computed(() => (view.value ? disabledByLayers(layers.value, new Set(view.value.plan.questions.map((q) => q.id))) : []));
+const liveCount = computed(() => (draft.value ? draft.value.questions.filter((q) => !q.off).length + draft.value.enable.length : 0));
+const disabled = computed(() => view.value?.disabled ?? []);
+const enabling = (d: DisabledQuestion) => !!draft.value?.enable.includes(d.id);
+function toggleEnable(d: DisabledQuestion) {
+  const dr = draft.value!;
+  dr.enable = enabling(d) ? dr.enable.filter((x) => x !== d.id) : [...dr.enable, d.id];
+}
+/** 恢复不了时说谁能：成员只能恢复自己停用的，别处停用的找本人。 */
+const enableHint = (d: DisabledQuestion) => (d.disabledIn === "member" ? "你停用的" : `只有${ownerName.value}能恢复`);
 
 // ---------------------------------------------------------------- add a question
 const fresh = ref({ id: "", instructions: "", weight: "" });
@@ -130,7 +146,7 @@ function addQuestion() {
   freshError.value = "";
   if (!id || !text) return void (freshError.value = "id 和问法都要填");
   if (!/^[\w-]{1,40}$/.test(id)) return void (freshError.value = "id 只用字母、数字、下划线或短横，最多 40 个");
-  if (d.questions.some((q) => q.id === id) || disabledElsewhere.value.some((q) => q.id === id)) return void (freshError.value = `已经有一道题叫「${id}」`);
+  if (d.questions.some((q) => q.id === id) || disabled.value.some((q) => q.id === id)) return void (freshError.value = `已经有一道题叫「${id}」`);
   if (liveCount.value >= MAX_QUESTIONS) return void (freshError.value = `最多 ${MAX_QUESTIONS} 道题，先停用一道`);
   d.questions.push({ id, instructions: text, weight: fresh.value.weight.trim(), added: true, off: false });
   fresh.value = { id: "", instructions: "", weight: "" };
@@ -170,14 +186,16 @@ async function save() {
     show(r);
     replay.value = { ...r.replay, preview: false };
     toast("已保存判断方案", "ok");
+    void refresh(request);
   } catch (e) {
     if (request === seq) saveError.value = (e as Error).message;
   } finally {
     busy.value = "";
   }
 }
-const young = (l: PlanLayer) => Date.now() - Date.parse(l.created_at) < UNDO_MS;
-async function revert(l: PlanLayer) {
+async function revert() {
+  const l = mineLayer.value;
+  if (!l) return;
   const why = await promptDialog("撤回这一版", {
     message: `${l.replaces ? "恢复成它替换掉的上一版" : "这一层回到没改过的样子"}。原因会记进审计。`,
     placeholder: "为什么撤回（可不填）", okText: "撤回", danger: true,
@@ -189,6 +207,7 @@ async function revert(l: PlanLayer) {
     const r = await post<PlanView>("/api/ai/decision/plans/revert", { task: PLAN_TASK, scope: scope.value, ...(scope.value === "chat" ? { chat: chat.value } : {}), reason: why.trim() || "在设置页撤回" });
     if (request === seq) show(r);
     toast("已撤回", "ok");
+    void refresh(request);
   } catch (e) {
     toast((e as Error).message, "error");
   } finally {
@@ -198,21 +217,22 @@ async function revert(l: PlanLayer) {
 
 // ---------------------------------------------------------------- reading
 const users = ref<Record<string, string>>({});
-const whoName = (id: string) => (id === state.me?.id ? "你" : users.value[id] ?? (id === "owner" ? state.me?.ownerName ?? "主人" : "别人"));
-const layerWhere = (l: PlanLayer) => (l.scope === "chat" ? `群「${chatName(l.scope_id)}」` : SCOPE_WORD[l.scope]);
+const whoName = (id: string) => (id === state.me?.id || (!state.me && id === "owner") ? "你" : users.value[id] ?? (id === "owner" ? ownerName.value : "别人"));
+const versionWhere = (v: PlanVersion) => (v.scope === "chat" ? `群「${chatName(v.scope_id)}」` : SCOPE_WORD[v.scope]);
+const history = computed(() => view.value?.history ?? []);
 const missedLink = (group: string) => ({ path: "/decisions", query: { task: PLAN_TASK, label: "needed", range: "7d", group } });
 const thresholdHint = computed(() => (draft.value?.mode === "score" ? "各题“是”的把握乘权重加起来，到这个数就精读" : "0–1：每题的把握低于它算拿不准；“任一”时拿不准也读"));
 const contextTotal = computed(() => Object.values(draft.value?.context ?? {}).reduce((s, v) => s + (Number(v) || 0), 0));
 </script>
 
 <template>
-  <div id="set-decision-plan" class="card pad stack plan-card">
-    <div class="section-title">精读轻判的题</div>
-    <HelpText>新消息攒成一批后，先让决策模型答这几道题，再决定精读还是跳过。改动先留在这里，看过影响再保存。</HelpText>
+  <div :id="member ? 'my-decision-plan' : 'set-decision-plan'" class="card pad stack plan-card">
+    <div v-if="!member" class="section-title">精读轻判的题</div>
+    <HelpText v-if="!member">新消息攒成一批后，先让决策模型答这几道题，再决定精读还是跳过。改动先留在这里，看过影响再保存。</HelpText>
 
     <div class="row wrap scope-row">
       <UiSegmented v-if="owner" v-model="scope" size="sm" aria-label="改哪一层" :options="SCOPES" />
-      <span v-else class="small muted">你的改动只影响为你做的精读；锁住的题只能由{{ state.me?.ownerName ?? "主人" }}改。</span>
+      <span v-else class="small muted">你的改动只影响为你做的精读；锁住的题只能由{{ ownerName }}改。</span>
       <template v-if="scope === 'chat'">
         <UiSelect :model-value="chat" size="sm" width="240px" placeholder="选一个群…" :options="chats" :search-at="8" aria-label="选一个群" @change="(v) => (chat = v as string)" />
         <input v-model="typedChat" class="input sm mono chat-input" placeholder="或填会话 id / 材料 id" aria-label="会话 id 或材料 id" @keydown.enter.prevent="useTypedChat" />
@@ -249,10 +269,19 @@ const contextTotal = computed(() => Object.values(draft.value?.context ?? {}).re
             </div>
           </div>
         </li>
+        <li v-for="d in disabled" :key="`off-${d.id}`" class="q" :class="{ off: !enabling(d), back: enabling(d) }">
+          <div class="q-head">
+            <code class="qid">{{ d.id }}</code>
+            <span class="badge">{{ DISABLED_IN[d.disabledIn] }}</span>
+            <span v-if="enabling(d)" class="small good">保存后恢复</span>
+            <span class="spacer" />
+            <span v-if="draft.mode === 'score' && enabling(d)" class="small muted">权重 {{ d.weight ?? "1" }}</span>
+            <button v-if="d.canEnable" class="btn ghost sm" type="button" :disabled="!enabling(d) && liveCount >= MAX_QUESTIONS" :title="!enabling(d) && liveCount >= MAX_QUESTIONS ? `最多 ${MAX_QUESTIONS} 道题，先停用一道` : undefined" @click="toggleEnable(d)">{{ enabling(d) ? "不恢复了" : "恢复" }}</button>
+            <span v-else class="small muted">{{ enableHint(d) }}</span>
+          </div>
+          <p class="q-text">{{ d.instructions }}</p>
+        </li>
       </ul>
-      <p v-if="disabledElsewhere.length" class="small muted">
-        已停用：<template v-for="(d, i) in disabledElsewhere" :key="d.id"><span v-if="i">、</span><code>{{ d.id }}</code>（{{ SCOPE_WORD[d.scope] }}）</template>。要恢复，撤回停用它的那一版。
-      </p>
 
       <details class="add" :open="!!fresh.id || !!fresh.instructions">
         <summary class="small"><Icon name="plus" :size="13" />加一道题<span class="muted">（现在 {{ liveCount }} / {{ MAX_QUESTIONS }}）</span></summary>
@@ -310,19 +339,9 @@ const contextTotal = computed(() => Object.values(draft.value?.context ?? {}).re
       </div>
 
       <div class="history">
-        <div class="sub small"><strong>改过的版本</strong><span class="muted"> · 生效中的各层，下面的先套用</span></div>
-        <p v-if="!layers.length" class="small muted">还没改过，用的是内置的 {{ view.plan.questions.length }} 道题。</p>
-        <p v-else-if="!mineLayer" class="small muted">{{ scope === "chat" ? "这个群还没单独改过" : scope === "mine" ? "你还没改过自己的" : "全局还没改过" }}，下面是它套用的。</p>
-        <div v-for="l in layers" :key="l.id" class="layer">
-          <div class="layer-head">
-            <strong class="small">{{ layerWhere(l) }}</strong>
-            <span class="small muted" :title="fmtTime(l.created_at)">{{ whoName(l.by_user) }} · {{ relTime(l.created_at) }} · 从{{ BY_LABEL[l.by] }}改的<template v-if="l.replaces"> · 替换了上一版</template></span>
-            <span class="spacer" />
-            <button v-if="l === mineLayer && young(l)" class="btn ghost sm" type="button" :disabled="!!busy" @click="revert(l)"><Icon name="history" :size="13" />撤回</button>
-          </div>
-          <RichText class="small layer-why" :text="l.reason" :lines="2" />
-          <p class="small muted layer-what">{{ patchSummary(l.patch) }}</p>
-        </div>
+        <div class="sub small"><strong>修改记录</strong><span class="muted"> · {{ scope === "mine" ? "你自己这一层的" : scope === "chat" ? "全局和这个群的" : "全局的" }}最近 20 版</span></div>
+        <p v-if="!history.length" class="small muted">{{ scope === "mine" ? "你还没改过自己的。" : layers.length ? "这一层还没改过。" : `还没改过，用的是内置的 ${view.plan.questions.length} 道题。` }}</p>
+        <DecisionPlanHistory v-else :history="history" :current="mineLayer?.id" :busy="!!busy" :where="versionWhere" :who="whoName" @revert="revert" />
       </div>
     </template>
   </div>
@@ -364,12 +383,15 @@ const contextTotal = computed(() => Object.values(draft.value?.context ?? {}).re
   color: var(--muted);
   text-decoration: line-through;
 }
-.q.fresh {
+.q.fresh,
+.q.back {
   box-shadow: inset 3px 0 0 var(--accent);
   padding-left: 10px;
 }
-.q-head,
-.layer-head {
+.good {
+  color: var(--ok);
+}
+.q-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -483,19 +505,6 @@ const contextTotal = computed(() => Object.values(draft.value?.context ?? {}).re
 }
 .impact p {
   margin: 0;
-}
-.layer {
-  display: grid;
-  gap: 2px;
-  padding: 6px 0;
-  min-width: 0;
-}
-.layer + .layer {
-  border-top: 1px dashed var(--line);
-}
-.layer-what {
-  margin: 0;
-  overflow-wrap: anywhere;
 }
 @media (max-width: 640px) {
   .add-row {

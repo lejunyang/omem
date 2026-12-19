@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError, get } from "../../../api";
-import { fmtTime } from "../../../store";
+import { fmtTime, state } from "../../../store";
 import Icon from "../../../ui/Icon.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
@@ -23,6 +23,8 @@ import {
  */
 const route = useRoute();
 const router = useRouter();
+// Members change their own questions on the account page; the AI settings are the owner's.
+const planLink = computed(() => (!state.me || state.me.role === "owner" ? "/settings?tab=agents&section=decision&card=decision-plan" : "/account?card=decision-plan"));
 const PAGE = 100;
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -169,7 +171,7 @@ function clearFilters() {
         <p>决策模型每次轻判问了什么、看了哪些材料、怎么答的。记录保留 90 天。</p>
       </div>
       <span class="spacer" />
-      <router-link class="btn ghost sm" to="/settings?tab=agents&section=decision&card=decision-plan">精读轻判的题</router-link>
+      <router-link class="btn ghost sm" :to="planLink">精读轻判的题</router-link>
       <router-link class="btn ghost sm" to="/settings?tab=agents&section=decision">决策设置</router-link>
       <button class="btn ghost sm" type="button" :disabled="loading" @click="load()">刷新</button>
     </div>
