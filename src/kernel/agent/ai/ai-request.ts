@@ -22,20 +22,20 @@ export const oversizedText = (model: string, o: { tokens: number; tpm: number })
  * refusal stops the model's queue for a minute and puts the retry at its tail, three times, or for as long
  * as `retryUntil` allows when that is later (background work that may wait).
  */
-export async function requestWithAiLimit(
+export async function requestWithAiLimit<T = never>(
   app: App,
   provider: Provider | string,
-  model: string | undefined,
+  model: string,
   estimate: () => number,
-  options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; onWait?: (ms: number) => void; priority?: number; trial?: boolean },
+  options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; onWait?: (ms: number) => void; priority?: number },
   send: () => Promise<Response>,
   onRetry?: (errorText: string) => void,
-): Promise<Result | { paused: NonNullable<ReturnType<typeof keyPaused>> }> {
-  const { retryUntil, trial, ...rest } = options;
-  const id = typeof provider === "string" ? provider : provider.id;
-  const paused = !trial && keyPaused(app, id);
-  if (paused) return { paused };
-  if (typeof provider === "string" || model === undefined) return { response: await send() };
+  checkPause?: () => T | null,
+): Promise<Result | T> {
+  const { retryUntil, ...rest } = options;
+  const paused = checkPause?.();
+  if (paused) return paused;
+  if (typeof provider === "string") return { response: await send() };
   const queue = aiRateLimit(app, provider, model);
   if (!queue) return { response: await send() };
   const tokens = estimate();
@@ -44,10 +44,10 @@ export async function requestWithAiLimit(
     const settle = await queue.acquire(tokens, wait);
     wait.signal.throwIfAborted();
     // Another model on the key may have spent its allowance while this one waited.
-    const paused = !trial && keyPaused(app, id);
+    const paused = checkPause?.();
     if (paused) {
       settle(0);
-      return { paused };
+      return paused;
     }
     const response = await send();
     if (response.ok) return { response, settle };
@@ -141,7 +141,7 @@ export async function requestModelText(
   options: { site: "decision" | "oneoff"; task: string; signal?: AbortSignal; deadline?: number; trial?: boolean },
   send: () => Promise<Response>, readText: (r: Response) => Promise<string> = r => r.text(),
 ) {
-  const { site, task, ...wait } = options;
+  const { site, task, trial, ...wait } = options;
   const target = { site, task, provider: typeof provider === "string" ? provider : provider.id, model };
   let at: number | undefined;
   const attempt = () => {
@@ -159,7 +159,10 @@ export async function requestModelText(
   let outcome: "ok" | "refused" | "failed" = "failed";
   const usage = new TokenUsage();
   try {
-    const result = await requestWithAiLimit(app, provider, model, estimate, wait, attempt, retry);
+    const result = await requestWithAiLimit(app, provider, model, estimate, wait, attempt, retry, trial ? undefined : () => {
+      const paused = keyPaused(app, target.provider, model);
+      return paused && { paused };
+    });
     if ("paused" in result) {
       const { reason, until } = result.paused;
       const payload = { error: { code: reason, message: `API key 已暂停到 ${until}` } };
@@ -179,7 +182,7 @@ export async function requestModelText(
       outcome = "ok";
     } else {
       const kind = classifyError(typeof provider === "string" ? provider : provider.kind, response.status, text).kind;
-      if (site === "oneoff" && (kind === "daily" || kind === "quota" || kind === "auth")) markKeyPaused(app, target.provider, kind);
+      if (site === "oneoff" && (kind === "daily" || kind === "quota" || kind === "auth")) markKeyPaused(app, target.provider, model, kind);
       if (kind === "rate" || kind === "daily" || kind === "quota") outcome = "refused";
     }
     return { response, text, payload, parseError, minuteRetriesExhausted };
