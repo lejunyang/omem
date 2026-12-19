@@ -69,7 +69,6 @@
 **2c 留下的**
 
 - 规则和关注的消费者没有迁进模块，`src/app/context-list.ts` 里仍由核心登记。所以关着时靠各处手工判断（约 250 处），和“照 2b”不一样。
-- N18b：`src/loops/mentions/triage.ts`、`handling.ts` 直接引入 `src/loops/intake/injection.ts`，设计要求经扩展点。
 - 有人找你的分诊和接手，材料读取范围收成了“本轮限定”；关注经验文件限定在关注所在的空间，并按材料权限过滤。放在别的空间的旧经验文件会读不到，存量有没有没查。
 - 模块清单多了两个字段：`ownsLegacyRun`（靠任务文字认旧队列，只有关注用）、`recoveredReplyAllowed`（只有持续跟进用）；多了两个扩展点 `workHeartbeat`、`beforeWorkRecovery`。
 - 持续跟进关着启动时，会取消等待中的升级，清掉还没转达的反馈副本（原事件在事项历史里）。

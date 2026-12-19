@@ -16,8 +16,7 @@ import { peopleChatsContext } from "../../context/sources/run-context.ts";
 import type { MentionChannel, MentionMessage } from "./channel.ts";
 import { habitLine } from "./reply-learn.ts";
 import { runSpaceLimit } from "../../kernel/identity/run-subjects.ts";
-import { caseSite, globalCaseHistory } from "../intake/injection.ts";
-import { defaultContext } from "../intake/listen.ts";
+import { extensions } from "../../kernel/modules/extension-points.ts";
 
 /**
  * The triage of a message looking for the owner (docs/v2/loops/mentions.md): one small judgement — ignore,
@@ -148,12 +147,13 @@ export async function triageMaterial(app: App, channel: MentionChannel, input: T
   const known = peopleChatsContext(app, { chats: [input.chatId], people: unique.map((m) => ({ id: m.senderId, name: m.sender })) }, { userId: OWNER }, { heading: false, lines: false, maxChars: 1200, maxChats: 1 });
   // What the owner did with this person's and this chat's earlier messages (reply-learn.ts).
   const first = input.messages[input.messages.length - 1];
-  const habit = first && globalCaseHistory(app, userId, spaces) ? habitLine(app, { askerId: first.senderId, askerName: first.sender, chatId: input.chatId, chatKind: input.chatKind }) : "";
+  const inputs = extensions("mentionCases")[0];
+  const habit = first && inputs?.globalCaseHistory(app, userId, spaces) ? habitLine(app, { askerId: first.senderId, askerName: first.sender, chatId: input.chatId, chatKind: input.chatKind }) : "";
   // The cases closest to these messages and the lessons of “someone looks for you” (channels/listen-cases.ts).
   // Not the owner's choices about items the assistant made (reply_samples source `item`, items/auto-cases.ts).
-  const site = caseSite(app, userId, input.spaceId, spaces, runId);
-  const cases = site.taskNear(first ? { askerId: first.senderId, askerName: first.sender, chatId: input.chatId, text } : null);
-  const playbook = site.taskBook("triage", () => defaultContext(app));
+  const site = inputs?.caseSite(app, userId, input.spaceId, spaces, runId);
+  const cases = site?.taskNear(first ? { askerId: first.senderId, askerName: first.sender, chatId: input.chatId, text } : null);
+  const playbook = site?.taskBook("triage", () => inputs.defaultContext(app));
   const sourceId = input.messages.find((m) => m.sourceId)?.sourceId;
   const reactions = sourceId ? outcomeLine(outcomeStats(app, { sourceId, userId })) : "";
   return {
