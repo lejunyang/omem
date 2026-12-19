@@ -241,7 +241,7 @@ export async function chooseAI(
   const mode = r.choose[o.scene];
   if (mode === "off") return skip(`这类运行（${SCENE[o.scene]}）设成了“不选”`);
   if (!routingCandidates(app).length) return skip("任务选型里没有候选");
-  const useDecision = decisionReady(app);
+  const useDecision = decisionReady(app, "choose-ai");
   if (!useDecision && mode !== "always") return skip("没有配置决策模型（设置 → 后端与模型 → 决策），这类运行只在有决策模型时选");
   const same = (p: AiPick) => p.profile === o.current.id && (p.model ?? "") === (o.current.model ?? "") && (p.effort ?? "") === (o.current.effort ?? "");
   // Options the run would not get anyway are not offered: left out (limit 0, quota spent, daily cap)
@@ -366,7 +366,7 @@ export async function fallbackOrder(
   const guidance = memberAi(app, o.userId).guidance;
   const candidates = routingCandidates(app);
   if (!r.automatic || (!guidance && !r.guidance.trim() && !candidates.some((c) => c.when.trim()))) return keep("没有选型说明");
-  if (!decisionReady(app)) return keep("没有配置决策模型");
+  if (!decisionReady(app, "fallback-order")) return keep("没有配置决策模型");
   const names = o.options.map((p) => label({ profile: p.id, model: p.model, effort: p.effort }));
   const key = JSON.stringify([o.scene, o.who, names, o.userId, guidance]);
   const now = o.now ?? Date.now();
