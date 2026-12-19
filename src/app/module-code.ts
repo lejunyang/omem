@@ -8,6 +8,7 @@ import { restoreReading } from "../context/sources/jobs/ingest.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
 import "../loops/flows/ports/item-heartbeat.ts";
 import { itemsFollowing } from "../loops/flows/follow/sources.ts";
+import { watchContext } from "../loops/chat/owner-now.ts";
 import { listenReason } from "../loops/intake/listen.ts";
 import { situationReason } from "../loops/situations/instances.ts";
 import "../loops/supervise/bind.ts";
@@ -50,6 +51,7 @@ import { distillNominationProposalKind } from "../context/wiki/distill/proposal-
 
 // 追加材料排队时，同步问各环节这个人正在跟什么。
 extend("items", "ingestItemsFollowing", itemsFollowing);
+extend("items", "ingestWatchContext", watchContext);
 extend("items", "ingestFollow", async (...args) => (await import("../loops/flows/follow/index.ts")).ingestFollow(...args));
 extend("intake", "ingestChatWatch", listenReason);
 extend("situations", "ingestChatWatch", situationReason);

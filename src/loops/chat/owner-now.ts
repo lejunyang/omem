@@ -3,6 +3,8 @@ import { all, one } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { json, localStamp, truncate } from "../../core/util.ts";
 import { OWNER_WORDS } from "../../kernel/identity/context-ownership.ts";
+import { isOwner } from "../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { workStateBrief } from "../../context/work/work-state.ts";
 import { personBrief } from "../../context/sources/run-context.ts";
 
@@ -108,6 +110,10 @@ export type Told = { id: string; at: string; itemId: string; title: string; gist
  * and one that never went out before a newer state took its place, are left out.
  */
 export function toldOwner(app: App, itemIds: string[], at = Date.now()): Told[] {
+  return toldFor(app, hostAccount(app).userId, itemIds, at);
+}
+
+function toldFor(app: App, userId: string, itemIds: string[], at: number): Told[] {
   const ids = [...new Set(itemIds)].slice(0, 200);
   if (!ids.length) return [];
   const rows = all<{ id: string; at: string; title: string; body: string; read_at: string | null; context: string | null }>(
@@ -116,7 +122,7 @@ export function toldOwner(app: App, itemIds: string[], at = Date.now()): Told[] 
       where user_id = ? and at >= ? and at <= ? and json_extract(context, '$.entityId') in (${ids.map(() => "?").join(",")})
         and json_extract(context, '$.replacedBy') is null
       order by at desc limit 60`,
-    OWNER, new Date(at - TOLD_MS).toISOString(), new Date(at).toISOString(), ...ids,
+    userId, new Date(at - TOLD_MS).toISOString(), new Date(at).toISOString(), ...ids,
   );
   const perItem = new Map<string, number>();
   const out: Told[] = [];
@@ -128,7 +134,7 @@ export function toldOwner(app: App, itemIds: string[], at = Date.now()): Told[] 
     if ((perItem.get(itemId) ?? 0) >= TOLD_PER_ITEM) continue;
     perItem.set(itemId, (perItem.get(itemId) ?? 0) + 1);
     const message = c.larkMessageId ?? c.pushed?.messageId;
-    const felt = message ? all<{ polarity: string }>(app.db, "select polarity from feedback where message_id = ? and actor_kind = 'owner' and removed_at is null order by at desc limit 3", message).map((f) => f.polarity) : [];
+    const felt = message && isOwner(app, userId) ? all<{ polarity: string }>(app.db, "select polarity from feedback where message_id = ? and actor_kind = 'owner' and removed_at is null order by at desc limit 3", message).map((f) => f.polarity) : [];
     const did = one<{ text: string }>(app.db, "select text from item_events where item_id = ? and actor = 'user' and kind != 'created' and at >= ? order by at desc limit 1", itemId, n.at);
     const said = one<{ text: string }>(
       app.db,
@@ -136,7 +142,7 @@ export function toldOwner(app: App, itemIds: string[], at = Date.now()): Told[] 
         where c.user_id = ? and m.created_at >= ? and ${OWNER_WORDS} and trim(m.text) != ''
           and c.id in (select ref from item_materials where item_id = ? and kind = 'conversation')
         order by m.created_at desc limit 1`,
-      OWNER, n.at, itemId,
+      userId, n.at, itemId,
     );
     const reaction = [
       c.quiet ? `没有推给本人（${truncate(c.quiet, 40)}）` : c.held ? "还没发出，在等固定时点的汇总" : c.pushed?.channel === "bundle" ? "随汇总发出" : message || c.pushed ? "已推到飞书" : "只在网页通知里",
@@ -154,7 +160,17 @@ export function toldOwner(app: App, itemIds: string[], at = Date.now()): Told[] 
 
 /** The same as lines for a task: `时间 事项 id「标题」：正文要点（本人的反应）`. */
 export function toldOwnerText(app: App, itemIds: string[], at = Date.now()): string {
-  return toldOwner(app, itemIds, at).map((t) => `- ${localStamp(t.at, app.config.timezone, { short: true })} ${t.itemId}「${truncate(t.title.replace(/\s+/g, " "), 40)}」${t.gist ? `：${t.gist}` : ""}（${t.reaction}）`).join("\n");
+  return toldText(app, toldOwner(app, itemIds, at));
+}
+
+function toldText(app: App, told: Told[]): string {
+  return told.map((t) => `- ${localStamp(t.at, app.config.timezone, { short: true })} ${t.itemId}「${truncate(t.title.replace(/\s+/g, " "), 40)}」${t.gist ? `：${t.gist}` : ""}（${t.reaction}）`).join("\n");
+}
+
+export function watchContext(app: App, userId: string, itemIds: string[]) {
+  const recent = toldText(app, toldFor(app, userId, itemIds, Date.now()));
+  const here = isOwner(app, userId) ? ownerNow(app) : "";
+  return `最近 24 小时已经告诉过本人的：\n${recent || "（无）"}${here ? `\n\n本人此刻：\n${here}` : ""}`;
 }
 
 export function ownerNow(app: App, at = Date.now()): string {

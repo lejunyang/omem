@@ -18,9 +18,9 @@ export function runNotices(app: App, query: { by: "notice"; userId: string; star
   const { by } = query;
   const [start, end] = by === "id" ? [null, null] : [query.start, query.end];
   // 用文本表达式和 JSON 表达式比较，SQLite 才能走 notifications_run。
-  return all<{ id: string; at: string; outcome: string | null; run_id: string; user_id: string }>(app.db,
+  return all<{ id: string; at: string; outcome: string | null; run_id: string; user_id: string; entity_id: string | null }>(app.db,
     `with notices as not materialized (
-      select id, at, outcome, user_id, json_extract(context, '$.runId') run_id from notifications
+      select id, at, outcome, user_id, json_extract(context, '$.runId') run_id, json_extract(context, '$.entityId') entity_id from notifications
       where coalesce(json_extract(context, '$.urgency'), '') != 'silent' and json_extract(context, '$.replacedBy') is null and json_extract(context, '$.bundle') is null
         and coalesce(outcome, '') != 'bundled')
      select * from notices where ? = 'notice' and user_id = ? and at >= ? and at < ?
