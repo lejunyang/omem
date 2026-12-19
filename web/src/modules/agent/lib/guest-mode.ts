@@ -3,7 +3,7 @@
  * copy of the server's rule for the tools a guest profile may never have, so the form can show them
  * before saving. The server stays the source of truth: its message is shown when a save is refused.
  */
-export type GuestAllow = { command: string; prefix?: string[] };
+export type GuestAllow = { command: string; prefix?: string[]; lead?: string[] };
 export type Guest = {
   notice: string;
   noticeEvery: "chat" | "topic";
@@ -25,7 +25,11 @@ export function guestFrom(g: Partial<Guest> | undefined | null): Guest | undefin
     notice: g.notice ?? b.notice,
     noticeEvery: g.noticeEvery ?? b.noticeEvery,
     commands: [...(g.commands ?? b.commands)],
-    ...(g.allow ? { allow: g.allow.map((a) => ({ command: a.command, ...(a.prefix ? { prefix: [...a.prefix] } : {}) })) } : {}),
+    ...(g.allow ? { allow: g.allow.map((a) => ({
+      command: a.command,
+      ...(a.prefix ? { prefix: [...a.prefix] } : {}),
+      ...(a.lead ? { lead: [...a.lead] } : {}),
+    })) } : {}),
     ...(g.approver ? { approver: g.approver } : {}),
     perDay: g.perDay ?? b.perDay,
     perChatDay: g.perChatDay ?? b.perChatDay,
@@ -92,15 +96,18 @@ export function guestDenied(list: string[], tools: Tool[], groups: Group[]): str
   return expandList(list, tools, groups).filter((n) => blocked.has(n) || (n === "request_command_approval" && !list.includes(n)));
 }
 
-/** Allowed command rows as typed: the sub-command prefix is space-separated words. */
-export type AllowRow = { command: string; prefix: string };
-export const rowsOf = (allow: GuestAllow[] | undefined): AllowRow[] => (allow ?? []).map((a) => ({ command: a.command, prefix: (a.prefix ?? []).join(" ") }));
+/** Allowed command rows as typed: both the sub-command and its leading options use spaces. */
+export type AllowRow = { command: string; prefix: string; lead: string };
+export const rowsOf = (allow: GuestAllow[] | undefined): AllowRow[] => (allow ?? []).map((a) => ({
+  command: a.command, prefix: (a.prefix ?? []).join(" "), lead: (a.lead ?? []).join(" "),
+}));
 export function allowOf(rows: AllowRow[]): GuestAllow[] {
   return rows.flatMap((r) => {
     const command = r.command.trim();
     const prefix = r.prefix.split(/\s+/).filter(Boolean);
-    if (!command && !prefix.length) return [];
-    return [{ command, ...(prefix.length ? { prefix } : {}) }];
+    const lead = r.lead.split(/\s+/).filter(Boolean);
+    if (!command && !prefix.length && !lead.length) return [];
+    return [{ command, ...(prefix.length ? { prefix } : {}), ...(lead.length ? { lead } : {}) }];
   });
 }
 
