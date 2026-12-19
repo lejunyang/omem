@@ -222,30 +222,4 @@ export const consumers: readonly ConsumerDeclaration[] = [
     writes: [],
     files: ["coverage.ts", "upkeep.ts"],
   },
-  // 未接线的只读发布预审，只核对候选引用的原件版本，不读取或写入页面。
-  {
-    id: "wiki.publication-dry-run",
-    roles: [],
-    runs: [],
-    reads: [{ kind: "sources", required: true }],
-    writes: [],
-    files: ["publication-dry-run.ts"],
-  },
-  // 仅合成宿主调用的正式提交路径。试点没有生产入口。
-  {
-    id: "wiki.publication-commit",
-    roles: [],
-    runs: [],
-    reads: [{ kind: "sources", required: true }, { kind: "pages", required: true }],
-    writes: [{ kind: "pages", required: true }],
-    files: ["publication-commit.ts", "verified-note.ts"],
-  },
-  {
-    id: "wiki.publication-current-read",
-    roles: [],
-    runs: [],
-    reads: [{ kind: "sources", required: true }, { kind: "pages", required: true }],
-    writes: [],
-    files: ["publication-read.ts"],
-  },
 ];

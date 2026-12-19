@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { dirname, join, relative, sep } from "node:path";
 import YAML from "yaml";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx, withinTx } from "../../../core/db.ts";
+import { all, one, run, tx } from "../../../core/db.ts";
 import { canonicalSourceId } from "../../sources/links/duplicates.ts";
 import { APPEND_ONLY } from "../../sources/links/anchor.ts";
 import { anchorHolder, dropHolder, refreshAnchors } from "../../sources/links/cite-anchors.ts";
@@ -142,12 +142,12 @@ export const citeKey = (sourceId: string, entryId: string | null | undefined) =>
  * of what each citation was when written. A share entry's citation keeps the original's id and hash and
  * the entry's id beside it (`entry_id`; null for an original cited directly).
  */
-export function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body: string, mtime: string, keep?: { fromId: string }, createdAt?: string, emit = true) {
+export function indexPage(app: App, spaceId: string, slug: string, meta: PageMeta, body: string, mtime: string, keep?: { fromId: string }, createdAt?: string) {
   const id = `${spaceId}/${slug}`;
   const hash = sha256(serializePage(meta, body));
   const existing = one<{ hash: string }>(app.db, "select hash from pages where id = ?", id);
   if (existing?.hash === hash) return false;
-  withinTx(app.db, () => {
+  tx(app.db, () => {
     const was = new Map(keep ? all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", keep.fromId).map((r) => [citeKey(r.source_id, r.entry_id), r.hash]) : []);
     run(
       app.db,
@@ -179,7 +179,7 @@ export function indexPage(app: App, spaceId: string, slug: string, meta: PageMet
     if (keep) anchorHolder(app, `page:${id}`);
     else refreshAnchors(app, `page:${id}`);
   });
-  if (emit) app.emit({ type: "changed", entity: "page", id, spaceId });
+  app.emit({ type: "changed", entity: "page", id, spaceId });
   return true;
 }
 

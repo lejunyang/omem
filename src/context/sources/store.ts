@@ -39,11 +39,6 @@ export type Source = {
   /** restricted: only its viewers and the space's managers; lark-access: a Feishu document read in full only by those Feishu lets view it (src/kernel/identity/visibility.ts). */
   visibility?: "space" | "restricted" | "lark-access";
 };
-/** Identity of the exact text/version returned by the original-material tool, for ingest coverage. */
-export function ingestTextRevision(s: Source) {
-  return ["doc", "web", "note"].includes(s.kind) ? sha256(JSON.stringify([s.id, s.spaceId, s.uri, s.kind, s.updatedAt, s.hash, s.title])) : undefined;
-}
-
 type Row = {
   visibility?: string | null;
   attention?: string | null;

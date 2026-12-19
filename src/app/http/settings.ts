@@ -330,7 +330,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const { clearOutOfQuota } = await import("../../kernel/agent/backends/capacity.ts");
     clearOutOfQuota(app, `key:${p.id}`);
     forgetRelayErrors(app, p.id);
-    (await import("../../kernel/asks/decision.ts")).clearDecisionPause(p.id);
+    (await import("../../kernel/asks/decision.ts")).clearDecisionPause(app, p.id);
     await freshModels(p.id);
     if (p.kind !== "openai-compatible" && p.kind !== "ark") return r;
     // A third party: find its Anthropic-shaped address (Claude Code needs one; Ark's is known) and call the backends' model once.

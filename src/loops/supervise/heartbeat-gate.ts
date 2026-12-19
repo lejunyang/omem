@@ -1,4 +1,3 @@
-import { DecisionCooling } from "../../kernel/asks/decision-pause.ts";
 import { decideScene, describeScene, recordDecisionSweep } from "../../kernel/asks/decision-log.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, setKv, tx } from "../../core/db.ts";
@@ -21,7 +20,6 @@ import { ownerContextParts } from "../chat/owner-now.ts";
  * agent in the next full sweep (at least every `heartbeat.sweepHours`), so a wrong "no" delays a
  * notice, it does not drop it. Without a decision model, with the gate off, with more new material
  * than the gate can be shown, or when the model fails, the default gate runs the agent as before.
- * The explicit batchGate pilot below instead records unjudged sources for a bounded future sweep.
  */
 type Revision = { updated_at: string; hash: string };
 export type Fresh = FreshSource & { revision?: Revision };
@@ -102,6 +100,11 @@ export function freshPage(app: App, userId: string, since: string, at: string, l
   return { sources: sources.map(withRevision), since, prior, next };
 }
 
+/** Start the next window at `at`, dropping any page in progress. */
+export function restartFresh(app: App, at: string) {
+  setKv(app.db, SOURCE_CURSOR, JSON.stringify({ since: at }));
+}
+
 /** Only a successful Agent turn or a durable deferral may move this page's checkpoint. */
 export function commitFresh(app: App, page: Page, skipped?: Fresh[], allowed?: () => boolean): "committed" | "stale" | "full" {
   return tx(app.db, () => {
@@ -174,14 +177,11 @@ export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], 
 }
 
 async function judgeGroup(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal: AbortSignal | undefined,
-  extra: Record<string, string>, ref?: string, allowed?: () => boolean): Promise<{ verdict: "look" | "defer" | "unknown" | "cooling"; why: string }> {
-  const { decisionReady } = await import("../../kernel/asks/decision.ts");
-  if (signal?.aborted || allowed?.() === false || !decisionReady(app)) return { verdict: "unknown", why: "" };
+  extra: Record<string, string>, ref?: string): Promise<{ verdict: "look" | "defer" | "unknown" | "cooling"; why: string }> {
+  const { decisionReady, DecisionCooling } = await import("../../kernel/asks/decision.ts");
+  if (signal?.aborted || !decisionReady(app)) return { verdict: "unknown", why: "" };
   try {
     const material = gateMaterial(app, watching, fresh, sent, extra);
-    // A small number of sources need not mean a small request (watch lists, titles, prior notices).
-    // In the pilot never truncate unseen input into a negative classification.
-    if (allowed && Buffer.byteLength(JSON.stringify(material)) > 32 * 1024) return { verdict: "unknown", why: "" };
     const r = await decideScene(app, "heartbeat", material, { type: "yesno", instructions: INSTRUCTIONS, yes: "要看", no: "不用看" }, { signal, ref, sources: fresh.map((s) => s.id) });
     if (!r) return { verdict: "unknown", why: "" };
     const said = describeScene(r, { yes: "要看", no: "不用看" });
@@ -190,38 +190,6 @@ async function judgeGroup(app: App, watching: Item[], fresh: Fresh[], sent: { ti
     if (e instanceof DecisionCooling) return { verdict: "cooling", why: "" };
     return { verdict: "unknown", why: `预筛没成（${(e as Error).message.slice(0, 120)}），直接交给助手` };
   }
-}
-
-// Five light judgments at most for a 60-source tick. At high water, admit at most one group
-// and drain at most two older groups even before their normal sweep is due.
-export const GATE_GROUP = 12;
-export const patrolPressure = (app: App) => skippedIds(app).length > KEEP - PATROL_BATCH;
-export const canDefer = (app: App, sources: Fresh[]) => skippedWith(app, sources).length <= KEEP;
-
-/** Only explicit watched source IDs bypass the classifier. Due sweep candidates bypass it at the caller. */
-export async function batchHeartbeatGate(app: App, watching: Item[], current: Fresh[], sent: { title: string }[], signal: AbortSignal,
-  extra: Record<string, string>, ref: string, allowed: () => boolean) {
-  const refs = explicitRefs(watching);
-  const look = current.filter(s => refs.has(s.id)), ordinary = current.filter(s => !refs.has(s.id));
-  const direct = look.length;
-  const later: Fresh[] = [];
-  let unknown = 0;
-  const budget = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-  for (let i = 0; i < ordinary.length; i += GATE_GROUP) {
-    signal.throwIfAborted();
-    const group = ordinary.slice(i, i + GATE_GROUP);
-    const { verdict } = budget.aborted ? { verdict: "unknown" } : await judgeGroup(app, watching, group, sent, budget, extra, ref, allowed);
-    if (verdict === "unknown" || verdict === "cooling") {
-      unknown = ordinary.length - i;
-      later.push(...ordinary.slice(i)); // No further model calls this tick. Not a negative verdict.
-      break;
-    }
-    (verdict === "look" ? look : later).push(...group);
-  }
-  signal.throwIfAborted();
-  if (!allowed()) return null;
-  const why = `巡检分批预筛：事项直接引用 ${direct} 份，要看 ${look.length - direct} 份，不用看 ${later.length - unknown} 份，未判定 ${unknown} 份`;
-  return { look, later, why };
 }
 
 /** Serialize edits to both deferred KV values (SQLite writer transaction, PostgreSQL row lock). */

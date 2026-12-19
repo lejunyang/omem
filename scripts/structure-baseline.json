@@ -4,15 +4,14 @@
   "dirs": {},
   "files": {},
   "owner": {
-    "total": 1168,
-    "outsideIdentity": 1117,
-    "files": 300
+    "total": 1169,
+    "outsideIdentity": 1118,
+    "files": 303
   },
   "channelImports": [
     "src/adapters/backends/doubao/doubao.ts",
     "src/app/module-code.ts",
-    "src/app/module-list.ts",
-    "src/app/setup/channels.ts"
+    "src/app/module-list.ts"
   ],
   "channelSql": [
     "src/adapters/remote/demos.ts",

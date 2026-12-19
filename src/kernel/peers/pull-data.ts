@@ -4,7 +4,6 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { all, openDb, run, sqliteAll, stmt, sqliteRun, sqliteExec, exec, sqliteOne, one } from "../../core/db.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { relocate } from "./pull-repos.ts";
-import { peerLocalDiagnosticTables } from "./pull-snapshot.ts";
 import { modules, onModuleSync } from "../modules/sync.ts";
 
 export type Row = Record<string, SQLInputValue>;
@@ -128,7 +127,6 @@ const corePullTables: Table[] = [
 ];
 
 /** Modules can pause data sync when disabled; by default their data still travels with pulls. */
-const privateDiagnostics: ReadonlySet<string> = new Set(peerLocalDiagnosticTables);
 export const pullTables: Table[] = [];
 onModuleSync(enabled => {
   const tables = [...corePullTables];
@@ -142,8 +140,7 @@ onModuleSync(enabled => {
       tables.splice(at + 1, 0, t);
     }
   }
-  // A legacy source can still include diagnostics; no pull declaration may opt them into the merge.
-  pullTables.splice(0, pullTables.length, ...tables.filter(t => !privateDiagnostics.has(t.name)));
+  pullTables.splice(0, pullTables.length, ...tables);
 });
 
 export function columns(db: DatabaseSync, table: string, schema = "main") {

@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 285,
+  "sqliteVersion": 286,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1026,17 +1026,12 @@
       "references": []
     },
     {
-      "table": "decision_send_samples",
-      "column": "id",
-      "references": []
-    },
-    {
       "table": "decision_sweeps",
       "column": "rowid",
       "references": [
         {
           "file": "src/kernel/asks/decision-log.ts",
-          "line": 199,
+          "line": 197,
           "static": true
         }
       ]
@@ -1526,7 +1521,7 @@
         },
         {
           "file": "src/adapters/channels/lark/bot/replies.ts",
-          "line": 136,
+          "line": 143,
           "static": true
         },
         {
@@ -1536,7 +1531,7 @@
         },
         {
           "file": "src/kernel/agent/session/inbox.ts",
-          "line": 437,
+          "line": 459,
           "static": true
         },
         {

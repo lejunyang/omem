@@ -182,7 +182,6 @@ class MinuteQueue {
 
 type ProviderState = { models: Map<string, MinuteQueue>; waits: Map<number, { count: number; ms: number }> };
 const states = new WeakMap<App, Map<string, ProviderState>>();
-const registeredStates = new WeakMap<App, Map<string, ProviderState>>();
 
 function pruneWaits(state: ProviderState, second: number) {
   for (const at of state.waits.keys()) {
@@ -191,15 +190,14 @@ function pruneWaits(state: ProviderState, second: number) {
   }
 }
 
-/** One legacy queue per configured key/model. A registered pilot shares only its attested account/model queue. */
-export function aiRateLimit(app: App, provider: Provider, model: string, registeredAccount?: string) {
+/** One queue per configured key and the model ID actually sent on the wire. */
+export function aiRateLimit(app: App, provider: Provider, model: string) {
   const limits = limitsFor(provider, model);
   if (!limits) return;
-  const store = registeredAccount === undefined ? states : registeredStates, key = registeredAccount ?? provider.id;
-  let providers = store.get(app);
-  if (!providers) store.set(app, providers = new Map());
-  let state = providers.get(key);
-  if (!state) providers.set(key, state = { models: new Map(), waits: new Map() });
+  let providers = states.get(app);
+  if (!providers) states.set(app, providers = new Map());
+  let state = providers.get(provider.id);
+  if (!state) providers.set(provider.id, state = { models: new Map(), waits: new Map() });
   const entry = state;
   let queue = entry.models.get(model);
   if (!queue) {

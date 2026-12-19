@@ -163,11 +163,7 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
  */
 export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
   if (!ctx.userId?.trim()) return { text: "工具调用缺少使用人。", isError: true };
-  const out = await withConsultationTool(ctx, () => callForCaller(ctx, name, args));
-  if (out.isError && ctx.role === "ingest" && ctx.runId && !ctx.shadow && !ctx.view) {
-    try { addRunEvent(ctx.app, ctx.runId, "ingest-tool-error", {}); } catch { /* Backend may also report the tool error. */ }
-  }
-  return out;
+  return withConsultationTool(ctx, () => callForCaller(ctx, name, args));
 }
 
 async function callForCaller(ctx: ToolContext, name: string, args: unknown) {

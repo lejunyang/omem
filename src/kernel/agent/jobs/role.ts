@@ -54,7 +54,7 @@ export async function agent(ctx: RunContext, role: RoleName, spaceId: string, ta
   } catch (e) {
     const message = (e as Error).message;
     if (ctx.signal.aborted || acted || Date.now() - started > RETRY_WITHIN_MS || !CONNECTION_LOST.test(message)) throw e;
-    ctx.event("status", { type: "status", text: `Agent 刚开始就断开了（${message}），重试一次`, recoveredError: true });
+    ctx.event("status", { type: "status", text: `Agent 刚开始就断开了（${message}），重试一次` });
     r = await attempt();
   }
   run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);

@@ -28,15 +28,13 @@ export function backfillPulledRepositories(db: DatabaseSync, home: string) {
 
 type Repository = { key: string; root: string; target: string | null; space: string | null; parent?: string | null; subpath?: string | null; origin?: string | null; branch: string | null; head: string | null; revision: string };
 /** `takenAt`: the other side's clock when the snapshot was taken; `since`: the moment it only holds changes after (null: everything). */
-export type PullManifest = { version: number; home: string; repositories: Repository[]; takenAt?: string; since?: string | null; portableV2?: unknown };
+export type PullManifest = { version: number; home: string; repositories: Repository[]; takenAt?: string; since?: string | null };
 
 export function readManifest(dir: string): PullManifest | null {
   const file = join(dir, "pull-manifest.json");
   if (!existsSync(file)) return null; // Older peers send only the database and library.
   const m = JSON.parse(readFileSync(file, "utf8")) as PullManifest;
-  const hasV2 = !!m && Object.hasOwn(m, "portableV2");
-  if (!m || !Array.isArray(m.repositories) || (m.version === 1 ? hasV2
-    : m.version !== 2 || !hasV2 || m.repositories.length !== 0)) throw new Error("不支持的拉取快照版本");
+  if (m.version !== 1 || !Array.isArray(m.repositories)) throw new Error("不支持的拉取快照版本");
   return m;
 }
 

@@ -1303,7 +1303,7 @@
         "src/kernel/db/sql-dialect/rules.ts": 1,
         "src/kernel/peers/pull.ts": 1,
         "src/kernel/runs/handling.ts": 1,
-        "src/kernel/runs/scheduler.ts": 1,
+        "src/kernel/runs/schedule-rows.ts": 1,
         "src/loops/chat/quiet-followup.ts": 1,
         "src/loops/flows/definitions.ts": 1,
         "src/loops/flows/object-actions.ts": 1,
@@ -1354,7 +1354,7 @@
       }
     },
     "on conflict": {
-      "count": 249,
+      "count": 248,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 5,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
@@ -1519,7 +1519,6 @@
         "src/loops/rules/store.ts": 1,
         "src/loops/situations/chat.ts": 1,
         "src/loops/studies/scope.ts": 1,
-        "src/loops/supervise/heartbeat-gate.ts": 1,
         "src/loops/supervise/weekly-report.ts": 2
       }
     },

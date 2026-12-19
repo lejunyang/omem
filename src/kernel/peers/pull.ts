@@ -1,4 +1,3 @@
-import { PERSONAL_RULE_LOCAL_DIR } from "../../core/local-state-paths.ts";
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import { providerDeviceTables } from "../../context/items/provider-schema.ts";
 import { readPluginManifests } from "../modules/plugins/registry.ts";
@@ -7,7 +6,7 @@ import { readSettingsRecord } from "../modules/plugins/store.ts";
 import { changedTelemetryDestination } from "../modules/plugins/telemetry/telemetry-destinations.ts";
 import { OWNER } from "../../core/users.ts";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -25,8 +24,6 @@ import { columns, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pu
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
-import { assertPortableApplyMode } from "./portable/package-proof.ts";
-import { assertIncomingPortableDb, assertOverwriteKeepsLocalControls, peerLocalDiagnosticTables, scrubReplacementDiagnostics } from "./pull-snapshot.ts";
 export { fetchRemote, fetchPeer, snapshotStream, filesStream, parseParts, PULL_PARTS, PULL_PART_LABELS, type Fetched, type PullPart, type PullSelection } from "./pull-transfer.ts";
 
 /** Pull is a one-way merge of business data, library files, originals, repositories and run artifacts.
@@ -109,10 +106,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
   const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
   const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
-  // Validate both sides before schema migration or moving any local data.
-  assertIncomingPortableDb(dir);
-  assertPortableApplyMode(dir, "overwrite");
-  assertOverwriteKeepsLocalControls(home);
+  // Validate the snapshot and schema before moving any local data.
   openDb(join(dir, "omem.db")).close();
   readManifest(dir);
   // Meetings this device is following (lark-meetings.ts) stay with it; their records travel as sources.
@@ -123,7 +117,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   // What omem learned from failed commands (agents/command-learning.ts): about this device's plugins, logins and repositories.
   deviceTables.push("command_trouble_reports", "learned_command_troubles", "command_trouble_proposals", "operation_facts");
   // Sandbox mount grants name paths on this machine's filesystem, so they stay with the device like the learned troubles.
-  deviceTables.push("sandbox_grants", ...peerLocalDiagnosticTables);
+  deviceTables.push("sandbox_grants");
   const deviceData = new Map<string, Row[]>();
   if (existsSync(join(home, "omem.db"))) {
     const old = openDb(join(home, "omem.db"));
@@ -135,21 +129,10 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   const moved: string[] = [];
   let replacing = false;
   try {
-    for (const name of ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos", PERSONAL_RULE_LOCAL_DIR])
-      if (existsSync(join(home, name))) {
-        if (name === PERSONAL_RULE_LOCAL_DIR) mkdirSync(dirname(join(backup, name)), { recursive: true, mode: 0o700 });
-        renameSync(join(home, name), join(backup, name));
-        moved.push(name);
-      }
+    for (const name of ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos"])
+      if (existsSync(join(home, name))) { renameSync(join(home, name), join(backup, name)); moved.push(name); }
     replacing = true;
-    const staging = mkdtempSync(join(home, ".pull-db-"));
-    try {
-      const candidate = join(staging, "omem.db");
-      cpSync(join(dir, "omem.db"), candidate);
-      assertIncomingPortableDb(staging);
-      scrubReplacementDiagnostics(staging);
-      renameSync(candidate, join(home, "omem.db"));
-    } finally { rmSync(staging, { recursive: true, force: true }); }
+    cpSync(join(dir, "omem.db"), join(home, "omem.db"));
     if (existsSync(lib)) cpSync(lib, join(home, "library"), { recursive: true });
     sanitizeLibrary(join(home, "library"));
     mkdirSync(join(home, "files"), { recursive: true });
@@ -269,13 +252,10 @@ export const PULL_SQLITE_ONLY = "设备间拉取（按 SQLite 文件打包、合
 export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun?: boolean; log?: (s: string) => void; preferRemote?: boolean } = {}): MergeReport {
   requireSqlite(app.db, PULL_SQLITE_ONLY);
   const log = opts.log ?? (() => {});
+  if (typeof fetched !== "string") narrow(fetched);
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
-  assertIncomingPortableDb(dir);
-  const databaseOnly = assertPortableApplyMode(dir, opts.dryRun ? "preview" : "merge");
-  const full = !databaseOnly && typeof fetched !== "string" ? fetched : null;
-  if (full) narrow(full);
-  const files = full?.filesDir ?? join(dir, "files");
-  const lib = full?.libraryDir ?? join(dir, "library");
+  const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
+  const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
   const report = {} as MergeReport;
   const tally = (name: string) => (report[name] ??= { added: 0, updated: 0, kept: 0 });
   const db = app.db;

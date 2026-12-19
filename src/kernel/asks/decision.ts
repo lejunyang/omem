@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { DecisionCooling, decisionPause } from "./decision-pause.ts";
+import { one, setKv } from "../../core/db.ts";
 import { notifyHostRecurring } from "./notify.ts";
 import { modelLabel } from "../agent/ai/model-names.ts";
 import { classifyError, pauseFor } from "../agent/ai/ai-errors.ts";
@@ -7,10 +7,6 @@ import { noteProviderError, resumeAt } from "../agent/ai/ai-relay.ts";
 import { AI_MINUTE, AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestWithAiLimit, settleAiUsage } from "../agent/ai/ai-request.ts";
 import type { Config } from "../../core/config.ts";
-import { DecisionPilotDenied, type DecisionPilot } from "../agent/ai/pilot-send.ts";
-import type { PilotReadInput } from "../agent/ai/pilot-registry.ts";
-import { decisionMeter, type DecisionCandidate, type DecisionMeterContext, type DecisionWire } from "./decision-meter.ts";
-import { nativeDecisionTransport, singleHopDecisionTransport, type DecisionSent, type DecisionTransport } from "./decision-transport.ts";
 import { arkDecisionUrl, baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, type CategoryStatus, type DecisionChoice, type DecisionMedia, keyOf } from "../agent/ai/ai-keys.ts";
 
 /**
@@ -42,14 +38,10 @@ export class DecisionRefused extends Error {}
 export type DecisionMediaInput = Partial<Record<DecisionMedia, string[]>>;
 
 type Fetch = typeof fetch;
-let syntheticTransport: DecisionTransport | null = null;
+let fetcher: Fetch = (...a) => fetch(...a);
 /** Tests replace the network. */
 export function setDecisionFetchForTests(f: Fetch | null) {
-  syntheticTransport = f ? (url, init) => f(url, init) : null;
-}
-/** Tests with a synthetic transport explicitly say when a body went out, not when a promise started. */
-export function setDecisionTransportForTests(f: DecisionTransport | null) {
-  syntheticTransport = f;
+  fetcher = f ?? ((...a) => fetch(...a));
 }
 
 /** Whether a decision model is configured and usable now. */
@@ -64,16 +56,45 @@ type Usable = CategoryStatus & DecisionChoice;
 type Material = string | Record<string, unknown>;
 type Questions = [string, DecisionQuestion][];
 type Answer = Omit<DecisionResult, "by">;
-export type DecisionOptions = { timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean; meter?: DecisionMeterContext };
+export type DecisionOptions = { timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean };
 const MAX_QUESTIONS = 8;
 
 /** A decision model that just failed is asked after the others for this long, not first on every call. */
 const COOL_MS = 5 * 60_000;
 const down = new Map<string, number>();
 const choiceKey = (c: DecisionChoice) => `${c.provider}\n${c.model}`;
+/**
+ * A decision model whose allowance is spent (the day's quota, the account's credit, a refused key) is
+ * not asked again until it comes back, and that is remembered across restarts, as it is for the agent
+ * backends (backends/capacity.ts). Checking the key in settings clears it; trying one model out asks anyway.
+ */
+const SPENT_KEY = "decision_spent";
+const SPENT = new Set(["daily", "quota", "auth"]);
+function spentOf(app: App): Record<string, number> {
+  try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", SPENT_KEY)?.value ?? "{}"); } catch { return {}; }
+}
+const spentUntil = (app: App, s: DecisionChoice, at = Date.now()) => {
+  const until = spentOf(app)[choiceKey(s)];
+  return until > at ? until : 0;
+};
+function setSpent(app: App, change: (st: Record<string, number>) => void) {
+  const st = spentOf(app), at = Date.now();
+  change(st);
+  for (const [k, until] of Object.entries(st)) if (!(until > at)) delete st[k];
+  setKv(app.db, SPENT_KEY, JSON.stringify(st));
+}
+/** Every decision model that could answer is out of quota until `until`; none was asked. */
+export class DecisionCooling extends Error {
+  readonly until: number;
+  constructor(until: number) {
+    super("决策模型的额度都用完了，恢复前不再问");
+    this.until = until;
+  }
+}
 /** The owner checked a key and it works: its decision models are asked in their usual place again. */
-export function clearDecisionPause(provider: string) {
+export function clearDecisionPause(app: App, provider: string) {
   for (const k of down.keys()) if (k.startsWith(`${provider}\n`)) down.delete(k);
+  if (Object.keys(spentOf(app)).some((k) => k.startsWith(`${provider}\n`))) setSpent(app, (st) => { for (const k of Object.keys(st)) if (k.startsWith(`${provider}\n`)) delete st[k]; });
 }
 /** Tests start from a clean slate. */
 export function resetDecisionCooldownForTests() {
@@ -109,23 +130,6 @@ export async function decide(app: App, material: Material, q: DecisionQuestion, 
   return (await decideQuestions(app, material, [["q", q]], opts, true))?.q ?? null;
 }
 
-/**
- * Opt-in trusted host entry. The approved packet and credential both come from that host, never
- * from caller material, the global decision defaults, or a historical run. No automatic fallback.
- */
-export async function decideRegisteredArk(app: App, pilot: DecisionPilot, ref: PilotReadInput, signal?: AbortSignal): Promise<DecisionResult> {
-  const ready = pilot.prepare(app, ref);
-  const remaining = ready.deadline - Date.now();
-  if (remaining <= 0) throw new DecisionPilotDenied();
-  const combined = AbortSignal.any([ready.signal, AbortSignal.timeout(Math.min(remaining, 30_000)), ...(signal ? [signal] : [])]);
-  const { key, model, material, question, provider } = ready.packet;
-  const answers = await systemOne(ready.url, { authorization: `Bearer ${key}`, "ark-beta-systemone-api": "true" },
-    model, material, [["q", question]], combined, { single: true, ark: true,
-      rate: { app, model, provider, deadline: Math.min(ready.deadline, Date.now() + 30_000),
-        pilot: { arm: ready.arm, registeredAccount: ready.registeredAccount } } });
-  return { ...answers.q, by: modelLabel(model) };
-}
-
 /** Ask every named question against the same material. Never mix answers from different models. */
 export async function decideMany(app: App, material: Material, questions: Record<string, DecisionQuestion>, opts: DecisionOptions = {}): Promise<Record<string, DecisionResult> | null> {
   const entries = Object.entries(questions);
@@ -145,40 +149,37 @@ async function decideQuestions(app: App, material: Material, questions: Question
   if (!capable.length) throw new Error("已配置的决策模型不支持档位评分");
   const able = capable.filter((s) => wanted.every((k) => s.media?.includes(k)));
   if (!able.length) throw new Error(`决策模型（${order.map((s) => s.detail).join("、")}）不读${wanted.filter((k) => !order.some((s) => s.media?.includes(k))).map((k) => MEDIA_LABEL[k]).join("、") || wanted.map((k) => MEDIA_LABEL[k]).join("、")}`);
+  // Out of quota: not asked until it is back (trying one out from settings asks regardless).
+  const asked = opts.only ? able : able.filter((s) => !spentUntil(app, s));
+  if (!asked.length) throw new DecisionCooling(Math.min(...able.map((s) => spentUntil(app, s))));
   // With others to fall back on, a hung one is not waited out in full.
-  const each = able.length > 1 ? Math.min(opts.timeoutMs ?? 30_000, 15_000) : (opts.timeoutMs ?? 30_000);
+  const each = asked.length > 1 ? Math.min(opts.timeoutMs ?? 30_000, 15_000) : (opts.timeoutMs ?? 30_000);
   const passed: string[] = [];
   let last: unknown;
-  const cooling: DecisionCooling[] = [];
-  const meter = decisionMeter(app, questions.length, opts.meter, opts.probe);
-  for (const [index, s] of able.entries()) {
-    let attempt: DecisionCandidate | undefined;
-    const provider = app.config.ai.providers.find(p => p.id === s.provider);
-    if (provider && s.provider !== "startlux") attempt = meter(provider.kind, index + 1);
+  for (const s of asked) {
     try {
       const deadline = Date.now() + each;
-      const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, attempt);
+      const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline);
       if (!opts.probe) down.delete(choiceKey(s));
+      if (spentUntil(app, s)) setSpent(app, (st) => { delete st[choiceKey(s)]; });
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
       return Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, { ...answer, by: via }]));
     } catch (e) {
       if (opts.signal?.aborted) throw e;
-      attempt?.rejected(e instanceof DecisionRefused ? "refused" : "invalid-reply");
       passed.push(s.detail);
       if (e instanceof AiRateLimitWaitExpired) continue;
-      if (e instanceof DecisionCooling) { cooling.push(e); continue; }
       last = e;
       // A refusal is about this question; anything else about the model: keep it out of the way for a
       // while, as long as the kind of error says (a per-minute limit a minute, a daily one till midnight,
       // spent credit a day or until the key is checked again; core/ai-errors.ts).
       if (!opts.probe && !(e instanceof DecisionRefused)) {
-        down.set(choiceKey(s), pauseAfter(app, s, e));
-        tellFailure(app, s, e, able.length > 1);
+        const pause = pauseAfter(app, s, e);
+        down.set(choiceKey(s), pause.until);
+        if (SPENT.has(pause.kind)) setSpent(app, (st) => { st[choiceKey(s)] = pause.until; });
+        tellFailure(app, s, e, asked.length > 1);
       }
     }
   }
-  // Only this typed result proves *every* applicable candidate was held. A mixed failure stays unknown.
-  if (cooling.length === able.length) throw new DecisionCooling(Math.min(...cooling.map(e => e.until)));
   throw last ?? new AiRateLimitWaitExpired();
 }
 
@@ -220,20 +221,20 @@ function pauseAfter(app: App, s: Usable, e: unknown) {
   const now = Date.now();
   const { status, body, minuteRetriesExhausted } = e as { status?: number; body?: string; minuteRetriesExhausted?: boolean };
   const p = app.config.ai.providers.find((x) => x.id === s.provider);
-  if (!status || !p) return now + COOL_MS;
+  if (!status || !p) return { until: now + COOL_MS, kind: "other" };
   const c = classifyError(p.kind, status, body ?? "");
   if (minuteRetriesExhausted) c.message = `${c.message} ${MINUTE_LIMIT_EXHAUSTED}`.trim();
   noteProviderError(app, p.id, status, p.kind === "ark" ? { ...c, code: /^[A-Za-z0-9_.-]{1,80}$/.test(c.code ?? "") ? c.code : "", message: "方舟决策请求未成功" } : c);
-  return pauseFor(c.kind, now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS;
+  return { until: pauseFor(c.kind, now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS, kind: c.kind };
 }
 
-async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number, meter?: DecisionCandidate) {
+async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number) {
   if (s.provider === "startlux") return startlux(app, material, questions, signal, single);
   const p = app.config.ai.providers.find((x) => x.id === s.provider)!;
   const key = keyOf(p.id, app.home);
   const by = `${p.name || p.id} · ${modelLabel(s.model)}`;
   const model = p.kind === "cloudflare" ? clefModel(s.model) : s.model;
-  const rate = { app, provider: p, model, deadline, meter };
+  const rate = { app, provider: p, model, deadline };
   if (p.kind === "openai") return { answers: await openaiDecide(baseOf(p), key, model, material, questions, signal, single, rate), by };
   if (p.kind === "ark") {
     const url = arkDecisionUrl(p);
@@ -245,56 +246,24 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   return { answers: await systemOne(url, { authorization: `Bearer ${key}` }, model, material, questions, signal, { single, media, rate }), by };
 }
 
-type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number; meter?: DecisionCandidate; pilot?: Pick<ReturnType<DecisionPilot["prepare"]>, "registeredAccount" | "arm"> };
+type RateContext = { app: App; provider: Config["ai"]["providers"][number]; model: string; deadline: number };
 async function post(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal, rate?: RateContext, ark = false) {
   const encoded = JSON.stringify(body);
-  // Registered member pilots have their own authority and admission; never borrow the host key's cooldown.
-  const pause = rate && !rate.pilot && headers.authorization ? decisionPause(rate.app, rate.provider.id, rate.provider.kind, url, rate.model, headers.authorization) : undefined;
-  pause?.check(); // Before a potentially long minute queue; before() checks again on admission.
-  let wire: DecisionWire | undefined;
-  const currentWire = () => wire;
-  let sentCalls = 0;
-  const send = async () => {
-    const retry = sentCalls++;
-    wire = undefined;
-    try {
-      const init: RequestInit = { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) };
-      const sent: DecisionSent = () => wire = rate?.meter?.sent(retry, signal);
-      if (rate?.pilot) {
-        signal.throwIfAborted();
-        if (Date.now() >= rate.deadline) throw new DecisionPilotDenied();
-        rate.pilot.arm(signal); // Durable reserve + arm commit synchronously before touching the transport.
-        if (Date.now() >= rate.deadline) throw new DecisionPilotDenied();
-        signal.throwIfAborted();
-      }
-      const transport = syntheticTransport ?? (rate?.pilot ? singleHopDecisionTransport : nativeDecisionTransport);
-      if (rate && pause) pause.before(rate.deadline);
-      const response = await transport(url, init, sent);
-      // A fake transport can omit headers; real Undici already reports them per request (including redirects).
-      currentWire()?.headers(response.status);
-      return response;
-    } catch (e) { currentWire()?.failed(); throw e; }
-  };
+  const send = () => fetcher(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: encoded, signal, ...(ark ? { redirect: "error" as const } : {}) });
+  const { response: r, errorText, settle, minuteRetriesExhausted } = rate
+    ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline }, send)
+    : { response: await send() };
+  const text = errorText ?? await r.text();
+  // Refused for the minute with no minute left before the deadline: skipped like a wait that would not fit, not set aside.
+  if (!r.ok && minuteRetriesExhausted && rate && Date.now() + AI_MINUTE >= rate.deadline) throw new AiRateLimitWaitExpired();
+  if (!r.ok) throw Object.assign(new Error(ark ? `方舟决策接口返回 ${r.status}` : `决策模型返回 ${r.status}：${text.slice(0, 300)}`), { status: r.status, body: text, minuteRetriesExhausted });
   try {
-    const { response: r, errorText, settle, minuteRetriesExhausted } = rate
-      ? await requestWithAiLimit(rate.app, rate.provider, rate.model, () => estimatedAiTokens(encoded, body, 256), { signal, deadline: rate.deadline, onRefused: pause?.refused, ...(rate.pilot ? { singleAttempt: true, registeredAccount: rate.pilot.registeredAccount } : {}) }, send)
-      : { response: await send() };
-    let text: string;
-    try { text = errorText ?? await r.text(); }
-    catch (e) { currentWire()?.failed(); if (!r.ok) pause?.refused(r, ""); throw e; }
-    if (!r.ok && errorText === undefined) pause?.refused(r, text);
-    // Refused for the minute with no minute left before the deadline: skipped like a wait that would not fit, not set aside.
-    if (!r.ok && minuteRetriesExhausted && rate && Date.now() + AI_MINUTE >= rate.deadline) throw new AiRateLimitWaitExpired();
-    if (!r.ok) throw Object.assign(new Error(ark ? `方舟决策接口返回 ${r.status}` : `决策模型返回 ${r.status}：${text.slice(0, 300)}`), { status: r.status, body: text, minuteRetriesExhausted });
-    try {
-      const payload = JSON.parse(text);
-      settleAiUsage(settle, payload);
-      currentWire()?.usage(payload);
-      return payload;
-    } catch {
-      throw new Error(ark ? "方舟决策接口返回的不是 JSON" : `决策模型返回的不是 JSON：${text.slice(0, 200)}`);
-    }
-  } finally { pause?.finish(); }
+    const payload = JSON.parse(text);
+    settleAiUsage(settle, payload);
+    return payload;
+  } catch {
+    throw new Error(ark ? "方舟决策接口返回的不是 JSON" : `决策模型返回的不是 JSON：${text.slice(0, 200)}`);
+  }
 }
 
 const best = (probs: Record<string, number>) => Object.entries(probs).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";

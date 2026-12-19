@@ -226,10 +226,10 @@ export const fmtLines = (text: string, start: number) =>
     .join("\n");
 
 /** What this run read, so a correction can be checked against it (sources/findings.ts requireReadBefore). */
-export function noteRead(ctx: ToolContext, r: ReadRange & { revision?: string }) {
+export function noteRead(ctx: ToolContext, r: ReadRange) {
   if (ctx.view || ctx.shadow) return;
   try {
     if (!ctx.runId) noteLocalRead(ctx.userId, r);
-    else if (one(ctx.app.db, "select 1 from runs where id = ?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "source-read", { source: r.sourceId, from: r.from, to: r.to, ...(r.revision ? { revision: r.revision } : {}) });
+    else if (one(ctx.app.db, "select 1 from runs where id = ?", ctx.runId)) addRunEvent(ctx.app, ctx.runId, "source-read", { source: r.sourceId, from: r.from, to: r.to });
   } catch (e) { console.warn(`[omem] 没记下读过的材料：${(e as Error).message}`); }
 }
