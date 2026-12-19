@@ -4,6 +4,7 @@ import { readsAsDocument } from "./sources";
 import { citedDocumentParts } from "../../../lib/cited-document";
 import { promptDialog } from "../../../lib/dialog";
 import type { SourceNote } from "../components/SourceAttention.vue";
+import type { ReadingTierView } from "../components/SourceReadingTier.vue";
 import { chatIdOf } from "../../profiles/lib/findings";
 import { sourceDisplay, type Lines } from "./source-display";
 import { fmtTime, toast } from "../../../store";
@@ -20,6 +21,8 @@ export type Detail = {
   /** A group chat (or a document linked there) of theirs filed in a space they cannot open: earlier lines blanked. */
   asReader?: boolean;
   notes: SourceNote[];
+  /** Chats only: the reading tier right now (src/context/sources/intake/reading.ts `readingDetails`). */
+  readingTier?: ReadingTierView;
 };
 
 export function useSourceView(detail: Ref<Detail | null>, raw: Ref<boolean>, hl: ComputedRef<{ from: number; to: number } | null>, route: RouteLocationNormalizedLoaded, router: Router) {

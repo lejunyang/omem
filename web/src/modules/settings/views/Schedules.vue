@@ -11,6 +11,7 @@ import CronEditor from "../../runs/components/CronEditor.vue";
 import Icon from "../../../ui/Icon.vue";
 import SetCard from "../components/SetCard.vue";
 import SetRow from "../components/SetRow.vue";
+import ReadingTiers from "../components/ReadingTiers.vue";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
@@ -272,7 +273,8 @@ async function saveIngest(key: "chatLines" | "chatChars" | "chatWaitMinutes", e:
       <SetRow label="不够时最多等几分钟" hint="1–240">
         <input class="input set-num" type="number" inputmode="numeric" min="1" max="240" aria-label="不够时最多等几分钟" :value="config.ingest.chatWaitMinutes" @change="saveIngest('chatWaitMinutes', $event, 240)" />
       </SetRow>
-    </SetCard></template>
+    </SetCard>
+    <ReadingTiers v-if="kindOn('chats') && config?.ingest?.tiers" /></template>
   </div>
 </template>
 
