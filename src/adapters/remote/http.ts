@@ -1,6 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { can } from "../../kernel/identity/permissions.ts";
+import { can, isOwner } from "../../kernel/identity/permissions.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { installed as emulatorInstalled } from "./emulator/release.ts";
+import { allowed as canEmulate } from "./emulator/sessions.ts";
 import { changeGrant, grantCandidates } from "./grants.ts";
 import { ask } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
@@ -101,7 +104,10 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
   server.get("/api/remote", async (req) => {
     const status = desktopControl.status();
     const device = deviceControl.status();
-    return { available: status.installed, version: status.version, device: { available: device.installed, version: device.version }, sessions: listSessions(app, who(req)), profiles: mayBrowse(app, who(req)) ? profiles(app, who(req)) : [], mayBrowse: mayBrowse(app, who(req)), desktop: who(req) === OWNER, windowAvailable: browserWindowAvailable() };
+    const user = who(req), desktop = isOwner(app, user), may = mayBrowse(app, user);
+    const emulator = moduleEnabled("emulator") && may && canEmulate(app, user) &&
+      ((desktop && (status.installed || device.installed)) || await emulatorInstalled(app.home));
+    return { available: status.installed, version: status.version, device: { available: device.installed, version: device.version }, emulator, sessions: listSessions(app, user), profiles: may ? profiles(app, user) : [], mayBrowse: may, desktop, windowAvailable: browserWindowAvailable() };
   });
   server.get("/api/remote/devices", async req => {
     const userId = who(req);

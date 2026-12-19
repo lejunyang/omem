@@ -43,6 +43,7 @@ const routes: RouteRecordRaw[] = [
   view("/plugin/:id", () => import("./modules/plugins/views/Plugin.vue"), "/plugin"),
   view("/runs/:id?", () => import("./modules/runs/views/Runs.vue"), "/runs"),
   // /remote/<会话> shows that session alone, filling the page (App.vue renders it without the app frame).
+  view("/remote/emulator", () => import("./modules/remote/views/Emulator.vue"), "/remote"),
   view("/remote/:id?", () => import("./modules/remote/views/Remote.vue"), "/remote"),
   view("/agents", () => import("./modules/agent/views/Agents.vue")),
   // 进化 (views/Evolution.vue): the unified proposals; for the owner also the change history and the evaluation sets.

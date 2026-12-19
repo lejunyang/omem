@@ -450,6 +450,7 @@ export async function setupInteractive(app: App) {
       { value: "guard", name: "注入标记（本地小模型，可选）" },
       { value: "desktop", name: "桌面与浏览器控制（ai-auto-desktop，可选）" },
       { value: "device", name: "Android 设备（ai-auto-android，可选）" },
+      { value: "emulator", name: "Android 模拟器（WasmDroid，下载约 952 MiB）" },
       { value: "ffmpeg", name: "附件压缩（ffmpeg，可选）" },
       { value: "sessions", name: "会话与并发" },
       { value: "schedules", name: "定时任务（巡检、简报、做梦、同步…）" },
@@ -476,6 +477,10 @@ export async function setupInteractive(app: App) {
       if (s === "channels") await setupChannelsSection(app);
       if (s === "guard") await setupGuardSection(config);
       if (s === "desktop" || s === "device") await setupRemoteControlSection(s === "desktop" ? "aad" : "aactl", guideOsdk);
+      if (s === "emulator") {
+        const { setupEmulator } = await import("./adapters/remote/emulator/release.ts");
+        await setupEmulator(app.home, {}, out);
+      }
       if (s === "ffmpeg") await setupFfmpegSection(config);
       if (s === "sessions") await setupSessionsSection(config);
       if (s === "schedules") await setupSchedulesSection(app);

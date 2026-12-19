@@ -20,13 +20,14 @@ export type RemoteAvailability = {
   available: boolean;
   desktop?: boolean;
   mayBrowse?: boolean;
+  emulator?: boolean;
   device?: { available: boolean } | null;
   sessions?: readonly ({ kind: string } | { ended: string })[];
 };
 
 /** An Android-only host can hand a session to a member without letting them open devices. */
-export function canShowRemote({ available, desktop, device, sessions }: RemoteAvailability) {
-  return available || !!(desktop && device?.available) || !!sessions?.some(s => "kind" in s && s.kind === "device");
+export function canShowRemote({ available, desktop, device, sessions, emulator }: RemoteAvailability) {
+  return available || !!emulator || !!(desktop && device?.available) || !!sessions?.some(s => "kind" in s && s.kind === "device");
 }
 
 /** A browser permission is useful only if this machine can open a browser. */

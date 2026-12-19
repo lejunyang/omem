@@ -56,8 +56,9 @@ const showSettings = ref(false);
 const settingsUsed = ref(false);
 /** `aactl` on this machine: device sessions, for the owner only. */
 const deviceTool = ref<DeviceTool | null>(null);
+const emulator = ref(false);
 const showRemote = computed(() => canShowRemote({
-  available: available.value, desktop: machine.value, device: deviceTool.value, sessions: sessions.value,
+  available: available.value, desktop: machine.value, device: deviceTool.value, sessions: sessions.value, emulator: emulator.value,
 }));
 
 // The address bar a browser session's viewer does not have.
@@ -86,10 +87,11 @@ function setConversation(id: string | null) {
 
 async function load() {
   try {
-    const r = await get<{ available: boolean; version: string | null; sessions: (Session | EndedGrant)[]; profiles: string[]; windowAvailable: boolean; mayBrowse?: boolean; desktop?: boolean; device?: DeviceTool }>("/api/remote");
+    const r = await get<{ available: boolean; version: string | null; sessions: (Session | EndedGrant)[]; profiles: string[]; windowAvailable: boolean; mayBrowse?: boolean; desktop?: boolean; device?: DeviceTool; emulator?: boolean }>("/api/remote");
     mayBrowse.value = r.mayBrowse ?? hasPerm("desktop.control");
     machine.value = r.desktop ?? hasPerm("desktop.control");
     deviceTool.value = r.device ?? null;
+    emulator.value = !!r.emulator;
     // Without aad only a phone can be opened here.
     kind.value = !machine.value ? "browser" : !r.available && r.device?.available ? "device" : kind.value;
     available.value = r.available;
@@ -477,6 +479,7 @@ const counts = (r: Recording) => {
             </button>
           </div>
           <span v-else class="spacer" />
+          <a v-if="emulator && (canControl || active)" class="btn sm nowrap" href="/?emulator=1#/remote/emulator" target="_blank" rel="noopener"><Icon name="phone" :size="14" />Android 模拟器<Icon name="external" :size="13" /></a>
           <div v-if="canControl" class="tools">
             <span class="muted small nowrap ver">{{ [available && `aad ${version}`, machine && deviceTool?.available && `aactl ${deviceTool.version}`].filter(Boolean).join(" · ") }}</span>
             <button class="btn sm" :class="showSettings ? 'primary' : 'ghost'" :aria-expanded="showSettings" @click="(showSettings = !showSettings), (settingsUsed = true)"><Icon name="settings" :size="14" />画面设置</button>
@@ -485,7 +488,12 @@ const counts = (r: Recording) => {
 
         <RemoteViewerSettings v-if="settingsUsed && !soloId && canControl" v-show="showSettings" :active="active?.mine === false ? null : active" :desktop-available="available" :version="version" @close="showSettings = false" @applied="(n) => active?.id === n.id && (active = { ...active, ...n })" />
 
-        <div v-if="!active && !canControl" class="handed-empty card pad" role="status">
+        <div v-if="!active && !canControl && emulator" class="handed-empty card pad">
+          <h2>Android 模拟器</h2>
+          <p class="muted small">在单独的标签页里启动手机，随时让助手接手。</p>
+          <a class="btn primary" href="/?emulator=1#/remote/emulator" target="_blank" rel="noopener">打开模拟器</a>
+        </div>
+        <div v-else-if="!active && !canControl" class="handed-empty card pad" role="status">
           <h2>{{ lost || "现在没有交给你的远程会话" }}</h2>
           <p class="muted small">{{ sessions.length ? "上面是别人交给你的会话，点一个打开。" : "有人把浏览器或设备会话交给你时，会出现在这里。" }}</p>
         </div>
