@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+// First, so that it is not first loaded from inside the inbox's own imports: a module evaluated while the
+// mocked inbox is loading its original gets the original for its later dynamic import() too.
+import "../../../../src/kernel/identity/connections/connect-wait.ts";
 import { roleFile } from "../../../../src/kernel/agent/role-catalog.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { one, run } from "../../../../src/core/db.ts";

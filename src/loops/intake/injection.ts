@@ -19,19 +19,34 @@ export type CasesNearTaskInput = CaseBase<"task"> & { target: Target | null };
 export type CasesNearTurnInput = CaseBase<"turn"> & { target: Target; picked: (ids: string[]) => void };
 export type CasesPlaybookTaskInput = CaseBase<"task"> & { site: "triage" | "handling" | "meeting"; context: () => ListenContext };
 export type CasesPlaybookTurnInput = CaseBase<"turn"> & { context: () => ListenContext };
-export const caseInputsOn = () => intakeEnabled() && contextActive("cases");
+// Function declarations throughout: app/context-code.ts may call registerCaseInjections while this module
+// is still half-loaded (an import cycle through the chat loop), and a const would not be initialised yet.
+export function caseInputsOn() { return intakeEnabled() && contextActive("cases"); }
 
 /** 老案例没有完整的、不可变的原始材料范围。能读这个群或某个关注，不等于能读全实例的草稿/个人反应。 */
-const globalCaseHistory = (app: App, userId: string, readable: Subject["readable"]) =>
-  caseInputsOn() && readable === null && hasAllSpaces(app, userId);
+function globalCaseHistory(app: App, userId: string, readable: Subject["readable"]) {
+  return caseInputsOn() && readable === null && hasAllSpaces(app, userId);
+}
 
-const mentionCases = { caseInputsOn, globalCaseHistory, caseSite, defaultContext, nearCases, problemsOf, problemLine, dropProblemOf };
+type MentionCases = {
+  caseInputsOn: typeof caseInputsOn; globalCaseHistory: typeof globalCaseHistory; caseSite: typeof caseSite;
+  defaultContext: typeof defaultContext; nearCases: typeof nearCases;
+  problemsOf: typeof problemsOf; problemLine: typeof problemLine; dropProblemOf: typeof dropProblemOf;
+};
+// The imported ones are reached at call time, for the same reason.
+function mentionCases(): MentionCases {
+  return {
+    caseInputsOn, globalCaseHistory, caseSite,
+    defaultContext: (...a) => defaultContext(...a), nearCases: (...a) => nearCases(...a),
+    problemsOf: (...a) => problemsOf(...a), problemLine: (...a) => problemLine(...a), dropProblemOf: (...a) => dropProblemOf(...a),
+  };
+}
 declare module "../../kernel/modules/extension-points.ts" {
-  interface ExtensionPoints { mentionCases: typeof mentionCases }
+  interface ExtensionPoints { mentionCases: MentionCases }
 }
 
 export function registerCaseInjections() {
-  extend("intake", "mentionCases", mentionCases);
+  extend("intake", "mentionCases", mentionCases());
   registerContextInjection<"task", CasesNearTaskInput>("intake", "cases.near", "task", "CasesNearTaskInput", {
     mode: "sync", render: i => i.target && globalCaseHistory(i.app, i.userId, i.readable) ? casesText(nearCases(i.app, i.target, 12).filter(c => c.chat_kind !== "item").slice(0, 6)) : "",
   });
