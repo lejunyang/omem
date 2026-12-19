@@ -194,7 +194,7 @@ const runOmemSendScenario: BrowserCommand<[string], OmemSendScenarioResult> = as
     await side.locator(".send-result.is-done").waitFor({ timeout: 20_000 });
     const askLink = (await side.locator(".send-result a").first().getAttribute("href")) ?? "";
     const conversationId = decodeURIComponent(askLink.split("/ask/")[1] ?? "");
-    await side.waitForTimeout(300);
+    await side.getByTestId("conversation-sheet").getByTestId("conversation-user").waitFor();
     await side.screenshot({ path: "e2e/__screenshots__/omem-send-done.png" });
     const conversation = (await (await fetch(`${omem.url}/api/conversations/${encodeURIComponent(conversationId)}`)).json()) as { messages: Array<{ role: string; text: string }> };
     return {

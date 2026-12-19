@@ -105,6 +105,9 @@ export interface PanelJsonDetailScenarioResult {
   payloadNestedValueVisible: boolean;
   responseTreeVisible: boolean;
   responseNestedValueVisible: boolean;
+  rawVisible: boolean;
+  nonJsonRaw: boolean;
+  nextJsonExpanded: boolean;
 }
 
 export interface PanelToolbarPanelsScenarioResult {
@@ -244,16 +247,24 @@ export const browserCommands = {
       const payloadNestedValueVisible = await page.getByText('"admin"').isVisible();
 
       await page.getByTestId("detail-tab-response").click();
-      await page.getByTestId("response-json-toggle").click();
+      await page.getByTestId("response-json-tree").waitFor();
       const responseTreeVisible = await page.getByTestId("response-json-tree").isVisible();
       await page.getByTestId("json-toggle-$.data.tags").click();
       const responseNestedValueVisible = await page.getByText('"json"').isVisible();
+      await page.getByTestId("response-json-toggle").click();
+      const rawVisible = await page.locator(".detail pre").filter({ hasText: '"tags":[' }).isVisible();
+      await emitPanelRequest(page, { url: "https://example.com/api/plain", responseBody: "plain text" });
+      await page.getByTestId("request-row").filter({ hasText: "plain" }).click();
+      const nonJsonRaw = await page.locator(".detail pre").filter({ hasText: "plain text" }).isVisible()
+        && !await page.getByTestId("response-json-toggle").isVisible();
+      await page.getByTestId("request-row").filter({ hasText: "json-detail" }).click();
+      const nextJsonExpanded = await page.getByTestId("response-json-tree").isVisible();
 
       return {
         payloadTreeVisible,
         payloadNestedValueVisible,
         responseTreeVisible,
-        responseNestedValueVisible
+        responseNestedValueVisible, rawVisible, nonJsonRaw, nextJsonExpanded
       };
     } finally {
       await page.close();

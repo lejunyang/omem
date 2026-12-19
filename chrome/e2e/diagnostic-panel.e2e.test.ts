@@ -25,11 +25,15 @@ test("侧边栏「诊断」页：角标跟着报错变，展开看栈和代码�
   expect(result.askText).toContain("点批量通过以后抽屉白屏");
   expect(result.askText).toContain("refundAmount");
   expect(result.askRequests).toContain("batch-approve");
+  for (const detail of ["api/stock", "api/prices", "trace-sent", "trace-received", "库存不足", "pageSize", "CNY"]) {
+    expect(result.askRequests).toContain(detail);
+  }
+  expect(result.askRequests).not.toContain("private-");
   expect(result.askRequests).not.toContain("verification-status");
   expect(result.hasScreenshot).toBe(true);
-  // 同标签页同源换页：上一页的三条失败请求（500、403、404 的图；换了页，之前去掉的不再算）折起来，当前页没有条目；展开后看得见
-  expect(result.previousText).toMatch(/^上一页的 3 条/);
+  // 同源换页后，两条 200 和三条失败记录折到上一页。
+  expect(result.previousText).toMatch(/^上一页的 5 条/);
   expect(result.currentRowsAfterNav).toBe(0);
-  expect(result.rowsWithPrevious).toBe(3);
-  expect(result.emptyTitle).toBe("这一页还没有报错");
+  expect(result.rowsWithPrevious).toBe(5);
+  expect(result.emptyTitle).toBe("还没有请求或报错");
 });

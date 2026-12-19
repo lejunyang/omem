@@ -1,5 +1,5 @@
-import type { ClipDiagnostic, DiagnosticError, FailedRequest } from "./diagnostic-messages";
-import { redactUrl } from "../recording/recording";
+import type { ClipDiagnostic, DiagnosticError, DiagnosticRequest } from "./diagnostic-messages";
+import { redactUrl } from "./diagnostic-network.ts";
 
 // 侧边栏「诊断」页的纯函数（设计稿 side-diag，设计说明 chrome/docs/changes/surfaces/design.md 3.3）：
 // 把后台的快照整理成列表（同一处报错合成一条带 ×N）、去掉的条目怎么认、发送前怎么剔掉、调用栈和代码片段怎么显示。
@@ -9,21 +9,22 @@ export type DiagnosticFilter = "all" | "errors" | "requests" | "console";
 
 export interface DiagnosticEntry {
   key: string;
-  /** errors：异常、拒绝、资源失败；console：console.warn / error；request：失败请求 */
+  /** errors：异常、拒绝、资源失败；console：console.warn / error；requests：接口和失败请求 */
   group: "errors" | "console" | "requests";
   /** 最近一次的时间（列表按它倒序） */
   at: number;
   /** 同一处报错出现了几次 */
   times: number;
   error?: DiagnosticError;
-  request?: FailedRequest;
+  request?: DiagnosticRequest;
 }
 
 export function errorKey(error: DiagnosticError): string {
   return ["e", error.type, error.message, error.file ?? "", error.line ?? "", error.column ?? ""].join("\u0000");
 }
 
-export function requestKey(request: FailedRequest): string {
+export function requestKey(request: DiagnosticRequest): string {
+  if (request.id) return "r:" + request.id;
   return ["r", request.at, request.method, request.url].join("\u0000");
 }
 
@@ -40,11 +41,11 @@ export function diagnosticEntries(diagnostic: ClipDiagnostic): DiagnosticEntry[]
     }
     errors.set(key, { key, group: error.type.startsWith("console.") ? "console" : "errors", at: error.at, times: 1, error });
   }
-  const requests = diagnostic.failedRequests.map((request): DiagnosticEntry => ({ key: requestKey(request), group: "requests", at: request.at, times: 1, request }));
+  const requests = diagnostic.requests.map((request): DiagnosticEntry => ({ key: requestKey(request), group: "requests", at: request.at, times: 1, request }));
   return [...errors.values(), ...requests].sort((a, b) => b.at - a.at);
 }
 
-/** 分段上的数：按次数算（和导航角标、popup 上的报错数一个口径），去掉的不传进来就不算。 */
+/** 分段上的数：按次数算，成功请求也算，去掉的不传进来就不算。 */
 export function filterCounts(entries: readonly DiagnosticEntry[]): Record<DiagnosticFilter, number> {
   const counts = { all: 0, errors: 0, requests: 0, console: 0 };
   for (const entry of entries) {
@@ -63,7 +64,18 @@ export function withoutRemoved(diagnostic: ClipDiagnostic, removed: ReadonlySet<
   return {
     ...diagnostic,
     errors: diagnostic.errors.filter((error) => !removed.has(errorKey(error))),
-    failedRequests: diagnostic.failedRequests.filter((request) => !removed.has(requestKey(request)))
+    requests: diagnostic.requests.filter((request) => !removed.has(requestKey(request)))
+  };
+}
+
+/** 选定一条后即使后台有新请求进来，也只发选中的那一条。已经被挤出缓冲时禁止退回全量。 */
+export function forAnalysis(diagnostic: ClipDiagnostic, only: string | null, details: boolean): ClipDiagnostic {
+  const requests = only ? diagnostic.requests.filter(row => requestKey(row) === only) : diagnostic.requests;
+  if (only && requests.length !== 1) throw new Error("选中的请求已不在列表中，请重新选择。");
+  return {
+    ...diagnostic,
+    errors: only ? [] : diagnostic.errors,
+    requests: details ? requests : requests.map(({ requestBody, responseBody, requestHeaders, responseHeaders, detailsOmitted, ...row }) => row)
   };
 }
 
@@ -137,7 +149,7 @@ export function snippetWindow(snippet: string | undefined, around = 3): { start:
 }
 
 /**
- * 这条失败请求是不是上一页的：后台在同一个标签页里同源换页时保留失败请求（跨源才清），每条记着发生时的页面地址
+ * 同一个标签页里同源换页时保留请求（跨源才清），每条记着发生时的页面地址
  * （遮盖后的）。和当前地址按同一套遮盖比较；没记地址的（旧数据、刚装好扩展）算当前页的，不往下藏。
  * 报错不分：页面缓冲随文档重建，留下的都是当前文档的。
  */

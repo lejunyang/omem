@@ -8,7 +8,7 @@
 
 | 期 | 做什么 | 扩展里（`chrome/src/`） | omem 里 |
 | --- | --- | --- | --- |
-| 一 | 报错后不开 F12 也能交给助手诊断 | `inject/runtime-buffer.ts`、`background/diagnostic-service.ts`、侧边栏「诊断」页 | `POST /api/clips` 加 `diagnostic` 字段，`src/context/sources/intake/clip-diagnostic.ts` |
+| 一 | 不开 F12 也能查看请求、响应和报错，交给助手诊断 | `inject/runtime-buffer.ts`、`background/diagnostics/`、侧边栏「诊断」页 | `POST /api/clips` 的 `diagnostic` 字段，`src/context/sources/intake/clip-diagnostic.ts` |
 | 二 | 录制不开 DevTools 也有响应体，接口和操作对得上 | `inject/page-hook.ts` 加响应体采集、`recording-service.ts` 合并 | `src/adapters/remote/recording/correlate.ts`，`read_recording` 和 `save_skill` 用它 |
 | 三 | 助手在本人的浏览器里操作，侧边栏里看得见、停得下 | `background/bridge-service.ts`、`background/actuator-service.ts`、`inject/dom-actuator.ts`、侧边栏「操作」页 | `src/adapters/remote/bridge/browser-bridge.ts`、工具分组 `browser` |
 | 四 | 本人不在电脑前，助手借这台浏览器的登录查东西，不打断正在看的页面 | `bridge-service.ts` 的同源请求和后台标签页、借用设置 | 操作规则的 `source: browser`，审批卡片 |
@@ -39,7 +39,7 @@ omem 这边能直接用的：
 
 ## 一、报错诊断
 
-页面出了错，本人常常没开 DevTools，刷新一遍又不一定复现。扩展在已授权的站点上一直留着最近的报错和失败请求；本人打开侧边栏的「诊断」页，看到这一页攒下了什么，写一句话，点「问 omem」。
+HTTP 200 可能带着业务错误。扩展在已授权站点留住最近的接口和报错，用户可以让助手从整批请求里找线索，也能指定一条分析。
 
 ### 记什么
 
@@ -47,11 +47,12 @@ omem 这边能直接用的：
 | --- | --- | --- |
 | 未捕获的异常、未处理的 Promise 拒绝、脚本和图片加载失败 | `inject/runtime-buffer.ts`，MAIN world，`document_start` | 最近 20 条：信息、文件、行列、调用栈 |
 | `console.error`、`console.warn` | 同上 | 最近 50 条：参数的摘要（每条 2K 字以内）、调用栈 |
-| 失败的请求（状态码 400 以上，或 `onErrorOccurred`） | `background/diagnostic-service.ts`，`chrome.webRequest` | 每个标签页最近 30 条：方法、地址、状态或错误、耗时、类型 |
+| fetch、XHR 和其他失败请求 | `background/diagnostics/diagnostic-requests.ts` 监听 `chrome.webRequest`，页面钩子补正文 | 每个标签页最近 100 条，含方法、地址、状态或错误、耗时、类型和能取到的请求头、响应头及正文 |
 
 - **注册**：`runtime-buffer` 作为单独的内容脚本加进 `page-hook-registration.ts`，CDP 开不开都注册，只对已授权站点。没授权的站点，本人点「诊断」时借 `activeTab` 现注入，只能记到之后的报错，页面上说明这一点。
 - **取快照**：后台用 `chrome.scripting.executeScript` 调页面里的 `__omemRuntimeBuffer.dump()`，返回 JSON 字符串。页面能伪造这份数据，后台只按形状和长度校验，当材料用。
-- **失败请求存哪**：service worker 随时被回收，环形缓冲放 `chrome.storage.session`（按标签页一个键，写入合并到 1 秒一次），标签页关闭和主文档跨源导航时清除，同源导航保留。监听沿用录制的做法，在 service worker 启动时同步注册。
+- **请求存储**按标签页写到 `chrome.storage.session`，每秒合并一次，主文档跨源导航和关页清空。同源换页保留，页面地址和本地请求编号只用于分组、去除和单选。
+- **响应体配对**由已授权站点的钩子与录制共用一次读取。页面事件只能补全已有的请求，后台核对发送标签页、文档、框架、时间、方法、地址和状态。同址并发无法确定归属时留空。成功的预检、普通静态资源、站点图标和诊断读取代码时发的请求会跳过。
 - **出错处的代码**：调用栈指到同源脚本时，在页面里 `fetch(文件, { cache: "force-cache" })` 取那一行前后各 15 行；压缩过的单行只取列号前后 300 字。有 source map 时的还原放到第二步。
 
 在 Chromium 148.0.7778.96 的独立测试配置里打开 DevTools Console，同一处警告和错误在包装前分别链接到 `sample.js:2` 和 `sample.js:3`。打开包装后，两条的来源都变成 `runtime-buffer.js:2`，展开栈仍能看到原调用行。因此 `omem.diagnostic.console` 默认关闭。异常、拒绝和资源失败照常记录。
@@ -74,19 +75,29 @@ interface ClipDiagnostic {
     stack?: string;
     snippet?: string;
   }>;
-  failedRequests: Array<{ at: number; method: string; url: string; type: string; status?: number; error?: string; durationMs?: number }>;
+  requests: Array<{
+    at: number; method: string; url: string; type: string;
+    status?: number; error?: string; durationMs?: number;
+    requestHeaders?: Record<string, string>; responseHeaders?: Record<string, string>;
+    requestBody?: string; responseBody?: string; detailsOmitted?: boolean;
+  }>;
   storageKeys: { local: string[]; session: string[] };
 }
 ```
 
 - **截图**：当前可视区一张，放进现有的 `images`。
-- **遮盖两次**：扩展用 `shared/recording.ts` 的规则遮地址和消息里的密钥，omem 收到后用 `src/adapters/remote/recording/redact.ts` 再遮一次。存储只带键名，不带值。
-- **变成什么**：`src/context/sources/intake/clip-diagnostic.ts` 把它写成一段 Markdown 接在本人的话后面（报错按时间排，失败请求一张表，代码片段用围栏），之后和别的 clip 一样：`ask` 起一轮，`source` 存成笔记，演示中 `turn: false` 记进演示。材料的 `meta.clip.kind` 记 `diagnostic`。
+- 扩展和 omem 各执行一次 `src/context/sources/intake/diagnostic-network.ts` 的遮盖规则。请求头、响应头各限 40 项，单值最多 400 字符。JSON 和表单每份最多 32 Ki 字符。超长 JSON 先遮盖再取能重新解析的摘要，截断的原文和无法识别的正文不交给模型。存储只带键名。
+- 按标签页给头和正文共留 150,000 个序列化字符，超出时先去掉旧详情。筛选后上传的整个诊断最多 200,000 字符。旧扩展的 `failedRequests` 仍收，最多 30 条，与 `requests` 二选一。
+- `clip-diagnostic.ts` 把请求表和同号的详情接到问题后面。每份详情用代码围栏隔开，标明来自网页。正文和问题共用 60,000 字符，超限先去代码片段，再缩短各请求的详情。提问、存材料、记进演示沿用 `ask`、`source` 和 `turn: false`。
 - **要不要改代码由助手定**：没有“诊断直接变交办”的路径。本人写“帮我修”，助手照常用它的工具判断是哪个仓库、要不要交办。
 
 ### 侧边栏
 
-已做（2026-11-29，`chrome/src/sidepanel/diagnostics/DiagnosticPanel.vue`）。跟着侧边栏所在窗口的当前标签页，导航角标是这一页攒的条数；列表按时间倒序，同一处报错合成一条带 ×N，点开看调用栈（同源的地址去掉、依赖库折成一行）和出错处前后几行，超过 20 条的折起来；条目可以去掉、撤销最后一次。底部输入框（可以不写）、「带上截图」、「问 omem」「存为材料」，演示中「记进演示」；发送时重取一次快照再剔掉去掉的条目。没授权的站点顶上写清缺什么并给「授权这个站点」，console 没开时列表下面给开关。条目列表用不截图的快照（`omem-diag:snapshot` 带 `screenshot: false`），摘要多了 `siteGranted`。协议见[扩展诊断接入说明](../../../chrome/docs/changes/diagnostics/design.md)。
+「诊断」按时间倒序，红标只算异常、console 和失败请求。相同报错合成一条，可以展开栈和代码。按地址搜索只改显示，点 × 排除请求，点「只分析这条请求」排除其余请求和报错。发送前重新核对网页、取快照，排除点击后新增的请求。截图和网络详情分别勾选。见[扩展诊断接入说明](../../../chrome/docs/changes/diagnostics/design.md)。
+
+「选择」「诊断」提问、录制和演示交给助手整理后，共用 `sidepanel/conversation/`。打开时从当前连接读取消息，等待回答期间每两秒刷新。用户追问走 `POST /api/ask`，只传 `conversationId` 和 `text`。浏览器会话按连接和账号记最近的对话编号，收起后停止读取。
+
+DevTools 的「网络」页仍按需读响应。Response 能解析为 JSON 就默认展开成树，点「看原文」可切换，切换请求后恢复默认。
 
 ## 二、录制：不开 DevTools 也有响应体，接口和操作对得上
 
@@ -96,14 +107,14 @@ interface ClipDiagnostic {
 
 页面钩子已经包着 `fetch` 和 XHR，采集并进它里面，不另包一层。
 
-- **开关**：桥在 `document_start` 和钩子 ready 时用 `omem-record:hook-state` 向后台查询，后台只按发送标签页返回 `tapBodies`、录制 ID 和当前连续录制区间的起点 `since`。开始时给已打开页面补注入；开始、停止、接着录、新标签页和 worker 醒来都通知桥重查。晚回的旧查询不覆盖新状态。接着录时更新区间起点并存入本地录制，worker 重醒后沿用它。停止会取消在读克隆和 XHR 监听。
+- **开关**：桥在 `document_start` 和钩子 ready 时用 `omem-record:hook-state` 向后台查询，后台只按发送标签页返回 `tapBodies`、录制 ID 和当前连续录制区间的起点 `since`。开始时给已打开页面补注入；开始、停止、接着录、新标签页和 worker 醒来都通知桥重查。晚回的旧查询不覆盖新状态。接着录时更新区间起点并存入本地录制，worker 重醒后沿用它。停止时释放录制持有的材料，诊断共用的读取可继续。
 - **fetch**：沿用 `wantsBody` 筛 JSON、文本、XML 和 GraphQL。原响应立即返回，克隆在返回链之外用 reader 读，累计 512 KiB 即取消；正文最多 `BODY_LIMIT`（32K 字符），超限标 `truncated`。SSE、opaque 和二进制响应不克隆。五秒仍未结束的流取消并丢弃。
-- **XHR 与 Mock**：新文档尚未确认录制状态时，XHR 在 send 处先保留元信息、引用和 loadend 监听，不读正文也不延迟原请求。确认开启后按请求开始时间筛选当前区间，完成时取正文；已经完成的请求在确认时读取。确认关闭直接清理，明确未录时不安装监听。待确认时每页最多跟踪 128 个 XHR，超过五秒会清理。`responseType` 是空、`text`、`json` 才取正文。Mock 命中时采集页面实际看到的改写结果，记 `responseMocked`；这个标记留在扩展本地。
+- **XHR 与 Mock**：新文档尚未确认录制状态时，XHR 在 send 处先保留元信息、引用和 loadend 监听，不读正文也不延迟原请求。确认开启后按请求开始时间筛选当前区间，完成时取正文；已经完成的请求在确认时读取。确认关闭时释放录制的引用。诊断仍可独立读取已授权页面的响应。待确认时每页最多跟踪 128 个 XHR，超过五秒会清理。`responseType` 是空、`text`、`json` 才取正文。Mock 命中时采集页面实际看到的改写结果，记 `responseMocked`；这个标记留在扩展本地。
 - **合并与遮盖**：`omem:hook-body` 带方法、地址、开始时间、状态、资源类型、MIME、正文、截断和 Mock 标记。桥与后台各校验一次固定形状和长度。后台遮盖后按标签页、方法、地址和三秒时间窗合并，三种来源任意先后到达均可，每种来源只匹配一次；Mock 后的正文、截断标记和来源取页面实际结果；普通请求优先取 DevTools 正文。截断 JSON 无法解析时沿用现有规则，正文整体遮盖，截断标记保留。
 - **存储与计数**：请求和 `RecordingSession.bodies` 在一个 IndexedDB 事务内保存。worker 醒来按时间索引恢复最近 400 条用于合并；上传不带本地的来源匹配信息。
 - **页面材料的边界**：页面能伪造事件。有效形状只会成为录制材料，不会据此执行脚本、发请求或改扩展设置；后台另外核对发送标签页、录制 ID 与时间范围。
 
-CDP 开启时不注册、也不补注入页面钩子，响应体仍由 DevTools 的 HAR 提供。omem 导入只将 `source` 枚举加上 `hook`，其他导入字段不变。
+CDP 开启时仍注册已授权站点的页面钩子，录制与诊断共用响应读取。停止录制会取消这一段录制的采集。若诊断仍需要这一份响应，读取继续，结果只进诊断。DevTools 的 HAR 仍可为录制提供正文。
 
 ### 对应关系
 
@@ -820,7 +831,7 @@ omem 侧负责登记、变化事件和规则。扩展侧已实现任务存储、
 | 对应关系在扩展里算，上传 `apiCorrelations` | omem 首次读取时由 Worker 计算，已结束的录制缓存结果 | 远程页录制和已有录制也能用，改算法无需重新发布扩展，读缓存无需重扫响应体 |
 | 回放技能里的步骤（`ReplayPanel`、`GET /api/skills/browser-executable`） | 固定步骤的技能带 `browser/steps.json`，由工具 `browser_replay` 在一次运行里回放，对不上时助手接手；其余技能由助手自己发步骤 | 11-14 去掉回放是因为录的多是每次不同的操作；回放放在运行里，审批、留痕和助手介入才是同一套 |
 | `POST /api/agent/actuate-step` | 工具分组 `browser` 加扩展的长轮询通道 | Agent 的动作一律走工具，由工具层校验和记录 |
-| 失败请求放 service worker 的内存 | 放 `chrome.storage.session` | MV3 的 service worker 会被回收 |
+| 网络请求只留在 service worker 的内存 | 放 `chrome.storage.session` | MV3 的 service worker 会被回收 |
 | 诊断拼成 Markdown 走现有的 clip | clip 加 `diagnostic` 字段，omem 里渲染 | omem 能再遮盖一次、限长 |
 | `POST /api/wakeup/watch-trigger`，后端调轻量模型判断 | omem 事件 `browser.watch.changed` 触发规则 | “遇到某类事就做某事”用规则表达 |
 | `POST /api/memory/context-match` | `POST /api/browser/context` | 返回的不只是记忆 |

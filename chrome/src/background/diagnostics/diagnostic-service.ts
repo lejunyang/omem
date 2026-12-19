@@ -3,8 +3,8 @@ import {
   DIAGNOSTIC_CHANGED, DIAGNOSTIC_CONSOLE_CHANGED, type ClipDiagnostic, type DiagnosticConsoleChanged, type DiagnosticConsoleResponse, type DiagnosticMessage, type DiagnosticResponse
 } from "../../shared/diagnostics/diagnostic-messages.ts";
 import { DIAGNOSTIC_CONSOLE_STORAGE_KEY, loadDiagnosticConsole } from "../../shared/diagnostics/diagnostic-console.ts";
-import { fitDiagnostic, parseBuffer, redactDiagnosticText } from "../../shared/diagnostics/diagnostic-data.ts";
-import { redactUrl } from "../../shared/recording/recording.ts";
+import { isFailedRequest, parseBuffer, redactDiagnosticText } from "../../shared/diagnostics/diagnostic-data.ts";
+import { redactUrl } from "../../shared/diagnostics/diagnostic-network.ts";
 import { captureVisible } from "../capture-visible.ts";
 import { createDiagnosticRequests } from "./diagnostic-requests.ts";
 import { addSnippets } from "./diagnostic-snippets.ts";
@@ -54,6 +54,7 @@ export function createDiagnosticService() {
       if (sender.tab?.id !== undefined && sender.frameId === 0) changed(sender.tab.id);
       return;
     }
+    if (message.type === "omem-diag:body") return requests.takeBody(sender, message.json);
     // 诊断桥自己读不了 storage.local（只对扩展页面开放，见 storage-access.ts），由后台代读。只是一个开关，谁问都可以答。
     if (message.type === "omem-diag:console") return { ok: true, enabled: await loadDiagnosticConsole() };
     // 只有扩展自己的页面能发起诊断，网页桥只能通知数字变了。
@@ -64,8 +65,8 @@ export function createDiagnosticService() {
     const target = { tabId };
     const url = new URL(tab.url);
     const granted = await chrome.permissions.contains({ origins: [url.protocol + "//" + url.hostname + "/*"] });
-    const missingPermissions: string[] = granted ? [] : ["失败请求需要授权这个站点"];
-    const failedRequests = await requests.read(tabId, tab.url);
+    const missingPermissions: string[] = granted ? [] : ["记录接口请求需要授权这个站点"];
+    const rows = granted ? await requests.read(tabId, tab.url) : [];
     let page: chrome.scripting.InjectionResult<string | null> | undefined;
     try {
       [page] = await chrome.scripting.executeScript({ target, world: "MAIN", func: dumpBuffer });
@@ -79,7 +80,8 @@ export function createDiagnosticService() {
     const buffer = parseBuffer(page?.result);
     if (page?.result != null && !buffer) return { ok: false, error: "页面报错缓冲格式不正确，请刷新页面后再试。" };
     const errors = buffer?.errors ?? [];
-    const summary = { tabId, errorCount: errors.length, failedRequestCount: granted ? failedRequests.length : 0, late: buffer?.late ?? false, siteGranted: granted, missingPermissions };
+    const summary = { tabId, errorCount: errors.length, requestCount: rows.length, failedRequestCount: rows.filter(isFailedRequest).length,
+      late: buffer?.late ?? false, siteGranted: granted, missingPermissions };
     if (message.type === "omem-diag:summary") return { ok: true, summary };
     if (!page || !buffer) return { ok: false, error: missingPermissions.join("。") };
     const [{ result: info }] = await chrome.scripting.executeScript({ target: { tabId, documentIds: [page.documentId] }, func: pageInfo });
@@ -95,9 +97,9 @@ export function createDiagnosticService() {
     const diagnostic: ClipDiagnostic = {
       capturedAt: Date.now(),
       page: { ...info.page, title: redactDiagnosticText(info.page.title).slice(0, 200), url: redactUrl(tab.url).slice(0, 2000) },
-      errors, failedRequests: granted ? failedRequests : [], storageKeys: info.storageKeys
+      errors, requests: rows, storageKeys: info.storageKeys
     };
-    fitDiagnostic(diagnostic);
+    // 等用户筛选、移除本地字段后再按上传上限裁剪，避免提前丢掉选中接口的正文。
     const screenshot = wantShot ? await captureVisible(tabId, tab.windowId, { format: "png" }, tab.url).catch(() => undefined) : undefined;
     // 同地址刷新也会换文档，不能把新文档的截图配给旧的报错。
     const alive = await chrome.scripting.executeScript({ target: { tabId, documentIds: [page.documentId] }, func: () => true }).catch(() => []);

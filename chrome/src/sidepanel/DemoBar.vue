@@ -9,6 +9,7 @@ import UiSelect from "../shared/ui/controls/UiSelect.vue";
 import UiTextarea from "../shared/ui/controls/UiTextarea.vue";
 import type { DemoContext } from "./use-demo";
 import type { OmemContext } from "./use-omem";
+import { useConversation } from "./conversation/use-conversation";
 
 // 侧边栏的「演示」横幅（设计说明 3.1 第 2 条）：演示中是一条蓝底横幅（计时、记下了什么、结束），
 // 「选择」页和录制的发送都改成记进这次演示。没在演示时，连接行上的「演示」按钮（壳里）打开这里的表单。
@@ -17,6 +18,10 @@ import type { OmemContext } from "./use-omem";
 const props = defineProps<{ omem: OmemContext; demo: DemoContext }>();
 const opening = defineModel<boolean>("opening", { default: false });
 const { current, ended, busy, error, now } = props.demo;
+const chat = useConversation();
+watch(ended, value => {
+  if (value && value.organize !== "none") chat.open(value);
+});
 
 const isOwner = computed(() => props.omem.status.value.state === "ok" && props.omem.status.value.me.id === "owner");
 const goal = ref("");
@@ -106,6 +111,7 @@ async function stop(organize: "skill" | "lessons" | "none"): Promise<void> {
 
     <div v-else-if="ended" class="demo-ended" data-testid="demo-ended">
       <span class="demo-ended-text">「{{ ended.goal }}」已结束{{ ended.organize === "none" ? "" : "，助手在整理" }}</span>
+      <button type="button" class="ui-link" @click="chat.open(ended)">查看对话</button>
       <a v-if="ended.link" :href="ended.link" target="_blank" rel="noreferrer">去看</a>
     </div>
     <UiNotice v-if="error" tone="danger" class="demo-error">{{ error }}</UiNotice>

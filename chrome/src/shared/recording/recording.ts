@@ -3,6 +3,9 @@
 // 一样的文件，助手按内置技能 skill-from-recording 整理成技能。
 // 这里只放纯数据和规则（可单元测试）：步骤和请求的形状、哪些输入框不记值、请求的遮盖、DevTools 记录的合并、上传内容。
 
+import { REDACTED, redactBody, sensitiveKey } from "../../../../src/kernel/base/network-redaction.ts";
+export { OPAQUE, REDACTED, redactBody, redactJson, redactUrl, sensitiveKey } from "../../../../src/kernel/base/network-redaction.ts";
+
 export type StepKind = "click" | "input" | "submit" | "enter" | "navigate" | "mark";
 
 /** 一个动作作用在什么元素上；字段名和 omem 的导入接口一致（src/adapters/remote/import.ts）。 */
@@ -105,75 +108,12 @@ export function isSensitiveField(field: { type?: string | null; autocomplete?: s
   return [field.name, field.id, field.label, field.placeholder].some((value) => !!value && SECRET_NAME.test(value));
 }
 
-// ---------- 遮盖（和 aad 的 redact_network、omem 的 src/adapters/remote/recording/redact.ts 同一套规则） ----------
-
-export const REDACTED = "[REDACTED]";
-export const OPAQUE = "[REDACTED OPAQUE BODY]";
-const WHOLE = new Set(["code", "returnto", "returnurl", "redirecturi", "redirecturl", "callback"]);
-const PARTS = ["authorization", "cookie", "setcookie", "password", "passwd", "pwd", "secret", "token", "ticket", "credential", "apikey", "otp", "verificationcode"];
-
-export function sensitiveKey(key: string): boolean {
-  const k = key.toLowerCase().replace(/[-_]/g, "");
-  return WHOLE.has(k) || PARTS.some((part) => k.includes(part));
-}
-
-/**
- * 去掉地址里的账号密码和看起来是密钥的查询参数。片段（#…）只留前端路由（#/orders），
- * 去掉它后面的参数：OAuth 隐式登录会把令牌放在片段里。
- */
-export function redactUrl(text: string): string {
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
-    return "[REDACTED URL]";
-  }
-  url.username = "";
-  url.password = "";
-  const route = /^#!?\//.test(url.hash) ? url.hash.split("?")[0] : "";
-  url.hash = route;
-  if ([...url.searchParams.keys()].some(sensitiveKey)) {
-    url.search = new URLSearchParams([...url.searchParams].map(([k, v]) => [k, sensitiveKey(k) ? REDACTED : v])).toString();
-  }
-  return url.toString();
-}
-
-export function redactJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactJson);
-  if (!value || typeof value !== "object") return value;
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (sensitiveKey(k) || /^(location|referer)$/i.test(k)) out[k] = REDACTED;
-    else if (/^(url|href|documentURL)$/.test(k) && typeof v === "string") out[k] = redactUrl(v);
-    else out[k] = redactJson(v);
-  }
-  return out;
-}
-
 /** 请求头：最多留 40 个，密钥类的换成占位。 */
 export function redactHeaders(headers: Array<{ name: string; value?: string }> | undefined): Record<string, string> | undefined {
   if (!headers?.length) return undefined;
   const out: Record<string, string> = {};
   for (const { name, value } of headers.slice(0, 40)) out[name] = sensitiveKey(name) || /^(location|referer)$/i.test(name) ? REDACTED : String(value ?? "").slice(0, 400);
   return out;
-}
-
-/** 请求体和响应体：JSON 和表单留下不敏感的部分，别的整个不要（同 aad：不认识的内容不假装安全）。 */
-export function redactBody(text: string | undefined | null): string | undefined {
-  if (text == null || text === "") return undefined;
-  if (text === OPAQUE) return text;
-  const trimmed = text.trim();
-  if (/^[[{"]/.test(trimmed) || /^(true|false|null|-?\d)/.test(trimmed)) {
-    try {
-      return JSON.stringify(redactJson(JSON.parse(trimmed)));
-    } catch {
-      // 截断的 JSON 解析不了：按不认识的内容处理
-    }
-  }
-  if (/^[\w.%[\]-]+=[^&\s]*(&[\w.%[\]-]+=[^&\s]*)*$/.test(trimmed)) {
-    return [...new URLSearchParams(trimmed)].map(([k, v]) => `${encodeURIComponent(k)}=${sensitiveKey(k) ? REDACTED : encodeURIComponent(v)}`).join("&");
-  }
-  return OPAQUE;
 }
 
 /** 先遮盖再截断：截断后的 JSON 解析不了，会被整个当成不认识的内容。 */

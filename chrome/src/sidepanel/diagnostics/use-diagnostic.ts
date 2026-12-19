@@ -1,7 +1,8 @@
 import { computed, onBeforeUnmount, onMounted, type Ref, ref, shallowRef, watch } from "vue";
 import { DIAGNOSTIC_CONSOLE_STORAGE_KEY, loadDiagnosticConsole, saveDiagnosticConsole } from "../../shared/diagnostics/diagnostic-console";
 import { type ClipDiagnostic, DIAGNOSTIC_CHANGED, type DiagnosticResponse, type DiagnosticSnapshot, type DiagnosticSummary } from "../../shared/diagnostics/diagnostic-messages";
-import { diagnosticEntries, samePage, withoutRemoved } from "../../shared/diagnostics/diagnostic-view";
+import { redactUrl } from "../../shared/diagnostics/diagnostic-network.ts";
+import { diagnosticEntries, requestKey, samePage, withoutRemoved } from "../../shared/diagnostics/diagnostic-view";
 
 // 侧边栏「诊断」页的数据（后台在 background/diagnostics/diagnostic-service.ts，消息在 shared/diagnostics/diagnostic-messages.ts）：
 // - 跟着当前标签页：这个窗口切了标签页、当前页换了地址就换目标；后台广播 omem-diag:changed 时重读。
@@ -37,6 +38,8 @@ export function useDiagnostic(root: Ref<HTMLElement | undefined>) {
   let windowId: number | undefined;
   let timer = 0;
   let seq = 0;
+  let reading = false;
+  let pending = false;
   const ownPrefix = chrome.runtime.getURL("");
 
   const removedSet = computed(() => new Set(removed.value));
@@ -56,7 +59,21 @@ export function useDiagnostic(root: Ref<HTMLElement | undefined>) {
   /** 读摘要；看得见时连条目一起读。只采用最新一次的结果。 */
   async function reload(): Promise<void> {
     clearTimeout(timer);
+    timer = 0;
     const my = ++seq;
+    reading = true;
+    pending = false;
+    try {
+      await readTarget(my);
+    } finally {
+      if (my === seq) {
+        reading = false;
+        if (pending) schedule();
+      }
+    }
+  }
+
+  async function readTarget(my: number): Promise<void> {
     const next = await findTarget();
     if (my !== seq) return;
     if (!next) {
@@ -99,8 +116,10 @@ export function useDiagnostic(root: Ref<HTMLElement | undefined>) {
 
   /** 合并一阵子里的多次变化，再读一次。 */
   function schedule(): void {
-    clearTimeout(timer);
-    timer = window.setTimeout(() => void reload(), RELOAD_DELAY_MS);
+    // 持续轮询的页面可能一直有变化，不能每次都推迟到下一次空闲。
+    // 获取同源代码可能比较慢。当前快照读完再补一次，避免连续的请求让每次结果都过期。
+    if (reading) pending = true;
+    else if (!timer) timer = window.setTimeout(() => void reload(), RELOAD_DELAY_MS);
   }
 
   async function refreshNow(): Promise<void> {
@@ -116,11 +135,18 @@ export function useDiagnostic(root: Ref<HTMLElement | undefined>) {
   async function snapshotForSend(withScreenshot: boolean): Promise<Pick<DiagnosticSnapshot, "diagnostic" | "screenshot">> {
     const tab = target.value;
     if (!tab) throw new Error("先切到要诊断的网页");
+    // 截图和读取代码期间可能又有新请求。只发送点击那一刻列表里已有的请求。
+    const shown = new Set(snapshot.value?.requests.map(requestKey));
     const response = await ask({ type: "omem-diag:snapshot", tabId: tab.id, screenshot: withScreenshot });
     if (!response.ok) throw new Error(response.error);
-    if (!response.snapshot) throw new Error("没有取到这一页的报错");
+    if (!response.snapshot) throw new Error("没有取到这一页的诊断记录");
+    if (tab.id !== target.value?.id || tab.url !== target.value.url || response.snapshot.diagnostic.page.url !== redactUrl(tab.url).slice(0, 2000)) {
+      throw new Error("网页已经切换，请核对要发送的请求。");
+    }
     snapshot.value = response.snapshot.diagnostic;
-    return { diagnostic: withoutRemoved(response.snapshot.diagnostic, removedSet.value), ...(withScreenshot && response.snapshot.screenshot ? { screenshot: response.snapshot.screenshot } : {}) };
+    const diagnostic = withoutRemoved(response.snapshot.diagnostic, removedSet.value);
+    diagnostic.requests = diagnostic.requests.filter(row => shown.has(requestKey(row)));
+    return { diagnostic, ...(withScreenshot && response.snapshot.screenshot ? { screenshot: response.snapshot.screenshot } : {}) };
   }
 
   function remove(key: string): void {
@@ -131,7 +157,7 @@ export function useDiagnostic(root: Ref<HTMLElement | undefined>) {
     removed.value = removed.value.slice(0, -1);
   }
 
-  /** 授权这个站点：失败请求和报错缓冲都要它。要在点击里直接申请（侧边栏里的点击算用户手势）。 */
+  /** 授权这个站点：接口请求和报错缓冲都要它。要在点击里直接申请（侧边栏里的点击算用户手势）。 */
   async function grantSite(): Promise<void> {
     const tab = target.value;
     if (!tab) return;
@@ -184,6 +210,7 @@ export function useDiagnostic(root: Ref<HTMLElement | undefined>) {
     await reload();
   });
   onBeforeUnmount(() => {
+    ++seq;
     clearTimeout(timer);
     observer?.disconnect();
     chrome.runtime.onMessage.removeListener(onMessage);

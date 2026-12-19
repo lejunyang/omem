@@ -1,5 +1,7 @@
-import { REDACTED, redactUrl, sensitiveKey } from "../recording/recording.ts";
-import type { ClipDiagnostic, DiagnosticError } from "./diagnostic-messages.ts";
+import { REDACTED, redactUrl, sensitiveKey } from "./diagnostic-network.ts";
+import type { ClipDiagnostic, DiagnosticError, DiagnosticRequest } from "./diagnostic-messages.ts";
+
+export const isFailedRequest = (row: DiagnosticRequest) => !!row.error || (row.status ?? 0) >= 400;
 
 /** 日志可能混有 URL、JSON 字段或请求头。字段名沿用录制里的敏感键规则。 */
 export function redactDiagnosticText(value: string): string {
@@ -52,13 +54,29 @@ export function parseBuffer(json: unknown): { late: boolean; errors: DiagnosticE
 export function fitDiagnostic(data: ClipDiagnostic): void {
   if (JSON.stringify(data).length <= 200_000) return;
   for (const entry of data.errors) delete entry.snippet;
-  for (let limit = 2048; JSON.stringify(data).length > 200_000; limit = Math.floor(limit / 2)) {
+  // 不切断 JSON，否则服务端无法再次遮盖。先省去较早的请求详情，始终保留方法、状态和时间。
+  let excess = JSON.stringify(data).length - 200_000;
+  for (const row of data.requests) {
+    if (excess <= 0) return;
+    if (!(row.requestHeaders || row.responseHeaders || row.requestBody || row.responseBody)) continue;
+    const before = JSON.stringify(row).length;
+    delete row.requestHeaders;
+    delete row.responseHeaders;
+    delete row.requestBody;
+    delete row.responseBody;
+    row.detailsOmitted = true;
+    excess -= before - JSON.stringify(row).length;
+  }
+  for (let limit = 2048; limit >= 1 && JSON.stringify(data).length > 200_000; limit = Math.floor(limit / 2)) {
     for (const entry of data.errors) {
       if (entry.stack) entry.stack = entry.stack.slice(0, limit);
       entry.message = entry.message.slice(0, limit);
       if (entry.file) entry.file = entry.file.slice(0, limit);
     }
-    for (const req of data.failedRequests) req.url = req.url.slice(0, limit);
+    for (const req of data.requests) {
+      req.url = req.url.slice(0, limit);
+      if (req.error) req.error = req.error.slice(0, limit);
+    }
     for (const keys of [data.storageKeys.local, data.storageKeys.session]) {
       for (let i = 0; i < keys.length; i++) keys[i] = keys[i].slice(0, limit);
     }

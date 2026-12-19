@@ -88,6 +88,43 @@ describe("共用钩子的采集开关", () => {
     expect(body).not.toHaveBeenCalled();
   });
 
+  it("关闭录制的握手不会取消首屏诊断，读完整 JSON 且不再克隆原响应", async () => {
+    const diagnose = vi.fn();
+    const tap = createBodyTap(undefined, undefined, false, diagnose);
+    const { xhr } = makeXhr();
+    const text = JSON.stringify({ data: "长".repeat(BODY_LIMIT), ok: false });
+    const original = response(text);
+    const clone = vi.spyOn(original, "clone");
+    const recorded = vi.fn();
+    document.addEventListener(HOOK_EVENT_BODY, recorded);
+    tap.xhr(xhr, "GET", url, 1, () => false);
+    tap.fetch(original, "GET", url, 2, false);
+    state(false);
+    xhr.dispatchEvent(new Event("loadend"));
+    expect(await original.text()).toBe(text);
+    await vi.waitFor(() => expect(diagnose).toHaveBeenCalledTimes(2));
+    expect(clone).toHaveBeenCalledOnce();
+    expect(diagnose).toHaveBeenCalledWith(expect.objectContaining({ type: "Fetch", body: text, truncated: false }));
+    expect(diagnose).toHaveBeenCalledWith(expect.objectContaining({ type: "XHR", body: '{"ok":true}' }));
+    expect(recorded).not.toHaveBeenCalled();
+  });
+
+  it("同时录制和诊断只读一次，录制仍按原上限截短", async () => {
+    const diagnose = vi.fn();
+    const tap = createBodyTap(undefined, undefined, false, diagnose);
+    state(true);
+    const text = JSON.stringify({ data: "a".repeat(BODY_LIMIT) });
+    const original = response(text);
+    const clone = vi.spyOn(original, "clone");
+    const recorded = vi.fn();
+    document.addEventListener(HOOK_EVENT_BODY, e => recorded(parseHookBody((e as CustomEvent).detail)));
+    tap.fetch(original, "GET", url, 2, false);
+    await vi.waitFor(() => expect(diagnose).toHaveBeenCalledOnce());
+    expect(clone).toHaveBeenCalledOnce();
+    expect(diagnose).toHaveBeenCalledWith(expect.objectContaining({ body: text, truncated: false }));
+    expect(recorded).toHaveBeenCalledWith(expect.objectContaining({ body: text.slice(0, BODY_LIMIT), truncated: true }));
+  });
+
   it("已确认未录时不装监听，开始或接着录不会补旧 XHR", () => {
     const tap = createBodyTap(); state(false);
     const { xhr, body } = makeXhr();

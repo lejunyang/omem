@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { buildDiagnosticClip } from "../../shared/diagnostics/diagnostic-clip";
-import { type DiagnosticFilter, filterCounts, isPreviousPage, matchesFilter } from "../../shared/diagnostics/diagnostic-view";
+import { type DiagnosticFilter, filterCounts, forAnalysis, isPreviousPage, matchesFilter, requestPath } from "../../shared/diagnostics/diagnostic-view";
 import UiButton from "../../shared/ui/controls/UiButton.vue";
 import UiCheckbox from "../../shared/ui/controls/UiCheckbox.vue";
 import UiEmpty from "../../shared/ui/feedback/UiEmpty.vue";
+import UiInput from "../../shared/ui/controls/UiInput.vue";
 import UiNotice from "../../shared/ui/feedback/UiNotice.vue";
 import UiSegmented from "../../shared/ui/controls/UiSegmented.vue";
 import UiSkeleton from "../../shared/ui/feedback/UiSkeleton.vue";
@@ -18,7 +19,7 @@ import { useDiagnostic } from "./use-diagnostic";
 import type { OmemContext } from "../use-omem";
 
 // 侧边栏的「诊断」页（设计稿 side-diag，方案 docs/v2/adapters/browser-extension.md 第一节）：
-// 当前标签页攒下的报错和失败请求，按时间倒序；同一处报错合成一条带 ×N；点开看调用栈和出错处前后几行；
+// 当前标签页的报错和网络请求，按时间倒序；同一处报错合成一条带 ×N；点开看调用栈和出错处前后几行；
 // 不想带上的可以去掉、可以撤销；底部写一句话（可以不写），「问 omem」「存为材料」，演示中「记进演示」。
 // 数据和跟着标签页走在 use-diagnostic.ts，发送和发送后的显示和「选择」页共用（use-clip-send.ts）。
 
@@ -33,15 +34,19 @@ const { target, notWeb, summary, entries, listError, loaded, loading, removed, c
 const sender = useClipSend(props.omem, props.demo);
 const sendState = sender.state;
 
-/** 一屏先列这么多条，更早的折起来（最多一百来条：报错 20、console 50、请求 30） */
+/** 一屏先列二十条，更早的折起来。 */
 const FIRST = 20;
 const filter = ref<DiagnosticFilter>("all");
 const showAll = ref(false);
 const openKey = ref<string | null>(null);
 const text = ref("");
 const withScreenshot = ref(true);
+const withDetails = ref(true);
+const search = ref("");
+const only = ref<string | null>(null);
+const selected = computed(() => entries.value.find(row => row.key === only.value)?.request);
 
-// 导航角标：这一页攒了几条（红色）；0 条时不显示
+// 导航角标只算报错和失败请求，正常响应不亮红标。
 watch(
   () => diag.total.value,
   (count) => emit("status", { count, tone: "danger" }),
@@ -49,8 +54,11 @@ watch(
 );
 // 换了一页：收起展开的、筛选回到全部
 watch(
-  () => target.value?.id,
-  () => {
+  () => [target.value?.id, target.value?.url] as const,
+  (next, last) => {
+    if (next[0] === last[0] && next[1] === last[1]) return;
+    search.value = "";
+    // 换页时不自动扩大已选的发送范围。找不到原请求时，须重新选一条或点“恢复全部”。
     openKey.value = null;
     showAll.value = false;
     showPrevious.value = false;
@@ -65,8 +73,15 @@ const filterOptions = computed(() => [
   { value: "requests" as const, label: `请求 ${counts.value.requests}` },
   { value: "console" as const, label: `console ${counts.value.console}` }
 ]);
-/** 当前页的条目和“上一页的”（同标签页同源换页前的失败请求，默认收起） */
-const inFilter = computed(() => entries.value.filter((entry) => matchesFilter(entry, filter.value)));
+/** 搜索只影响列表。发送范围由“去掉”和“只分析这条请求”决定。 */
+const inFilter = computed(() => {
+  const query = filter.value === "requests" ? search.value.trim().toLowerCase() : "";
+  return entries.value.filter(entry => {
+    if (!matchesFilter(entry, filter.value)) return false;
+    const r = entry.request;
+    return !query || !!r && [r.url, r.method, r.status, r.error].join(" ").toLowerCase().includes(query);
+  });
+});
 const filtered = computed(() => inFilter.value.filter((entry) => !isPreviousPage(entry, target.value?.url ?? "")));
 const previous = computed(() => inFilter.value.filter((entry) => isPreviousPage(entry, target.value?.url ?? "")));
 const showPrevious = ref(false);
@@ -80,7 +95,7 @@ const host = computed(() => {
     return "";
   }
 });
-/** 没授权的站点：失败请求收不到，报错缓冲是打开诊断时现注入的，只记得到之后的 */
+/** 没授权的站点收不到接口请求，报错缓冲是打开诊断时现注入的。 */
 const needsGrant = computed(() => !!summary.value && !summary.value.siteGranted);
 /** console 没开采集时在列表下面（或 console 分段里）给开关 */
 const showConsoleSwitch = computed(() => !consoleOn.value && loaded.value && !notWeb.value && (filter.value === "console" || filter.value === "all"));
@@ -89,7 +104,7 @@ function toggle(key: string): void {
   openKey.value = openKey.value === key ? null : key;
 }
 
-const canSend = computed(() => omemStatus.value.state === "ok" && (!!omemSpace.value || !!demoCurrent.value) && !!target.value && sendState.value?.phase !== "sending");
+const canSend = computed(() => omemStatus.value.state === "ok" && (!!omemSpace.value || !!demoCurrent.value) && !!target.value && loaded.value && !listError.value && (!only.value || !!selected.value) && sendState.value?.phase !== "sending");
 const sendHint = computed(() => {
   if (!omemActive.value) return "先连接 omem";
   if (omemStatus.value.state === "error") return omemStatus.value.message;
@@ -101,9 +116,13 @@ const sendHint = computed(() => {
 
 /** 发送：重新取快照（含截图），剔掉去掉的条目，按去向组装（shared/diagnostics/diagnostic-clip.ts）。 */
 function send(mode: SendMode): void {
+  const key = only.value;
+  const details = withDetails.value;
+  const question = text.value;
   void sender.send(mode, async ({ mode: apiMode, space, demo }) => {
     const snapshot = await diag.snapshotForSend(withScreenshot.value);
-    return buildDiagnosticClip(snapshot, { mode: apiMode, space, text: text.value, demo });
+    const diagnostic = forAnalysis(snapshot.diagnostic, key, details);
+    return buildDiagnosticClip({ ...snapshot, diagnostic }, { mode: apiMode, space, text: question, demo });
   });
 }
 
@@ -117,7 +136,7 @@ function clearAfterSend(): void {
   <div ref="root" class="side-body diag" data-testid="diag-page">
     <div class="side-scroll">
       <UiNotice v-if="needsGrant" tone="warn" class="side-notice" data-testid="diag-grant">
-        {{ host }} 没授权给扩展：收不到失败的请求，报错只能记到你打开诊断以后的。
+        授权 {{ host }} 并刷新网页后，扩展才能记录接口请求和响应。
         <template #actions>
           <UiButton size="xs" @click="diag.grantSite()">授权这个站点</UiButton>
         </template>
@@ -138,8 +157,9 @@ function clearAfterSend(): void {
           <UiButton size="xs" variant="ghost" icon="refresh" label="重新取一次" :busy="loading" data-testid="diag-refresh" @click="diag.refreshNow()" />
         </div>
         <UiSegmented v-model="filter" :options="filterOptions" aria-label="按种类筛" size="xs" block data-testid="diag-filter" />
+        <UiInput v-if="filter === 'requests'" v-model="search" type="search" size="sm" placeholder="按地址、方法或状态码查找" aria-label="查找请求" data-testid="diag-search" />
 
-        <ul class="diag-list" aria-label="报错和失败的请求">
+        <ul class="diag-list" aria-label="报错和网络请求">
           <DiagnosticItem
             v-for="entry in shown"
             :key="entry.key"
@@ -147,16 +167,17 @@ function clearAfterSend(): void {
             :open="openKey === entry.key"
             :page-url="target?.url ?? ''"
             @toggle="toggle(entry.key)"
+            @only="only = entry.key"
             @remove="diag.remove(entry.key)"
           />
         </ul>
         <UiButton v-if="hidden > 0" size="sm" variant="ghost" block data-testid="diag-more" @click="showAll = true">还有 {{ hidden }} 条更早的 · 展开</UiButton>
-        <p v-if="!filtered.length && !previous.length" class="ui-muted diag-none">这一类没有条目。</p>
+        <p v-if="!filtered.length && !previous.length" class="ui-muted diag-none">{{ filter === "requests" && search.trim() ? "没有匹配的请求。" : "这一类没有条目。" }}</p>
         <section v-if="previous.length" class="diag-previous" data-testid="diag-previous">
           <UiButton size="sm" variant="ghost" block :aria-expanded="showPrevious" data-testid="diag-previous-toggle" @click="showPrevious = !showPrevious">
-            上一页的 {{ previous.length }} 条（同一个标签页里换页前的失败请求） · {{ showPrevious ? "收起" : "展开" }}
+            上一页的 {{ previous.length }} 条请求 · {{ showPrevious ? "收起" : "展开" }}
           </UiButton>
-          <ul v-if="showPrevious" class="diag-list" aria-label="上一页的失败请求">
+          <ul v-if="showPrevious" class="diag-list" aria-label="上一页的请求">
             <DiagnosticItem
               v-for="entry in previous"
               :key="entry.key"
@@ -164,6 +185,7 @@ function clearAfterSend(): void {
               :open="openKey === entry.key"
               :page-url="target?.url ?? ''"
               @toggle="toggle(entry.key)"
+              @only="only = entry.key"
               @remove="diag.remove(entry.key)"
             />
           </ul>
@@ -173,8 +195,8 @@ function clearAfterSend(): void {
           <button class="ui-link" type="button" @click="diag.undo()">撤销</button>
         </p>
       </template>
-      <UiEmpty v-else icon="check" class="diag-empty" title="这一页还没有报错">
-        报错和失败的请求会攒在这里，不用开 DevTools。出了错再回来看，或点这里手动取一次。
+      <UiEmpty v-else icon="check" class="diag-empty" title="还没有请求或报错">
+        在网页上操作一次，这里会列出最近的 fetch、XHR 和失败请求。
         <template #actions>
           <UiButton size="sm" :busy="loading" data-testid="diag-refresh" @click="diag.refreshNow()">再取一次</UiButton>
         </template>
@@ -187,16 +209,24 @@ function clearAfterSend(): void {
     </div>
 
     <footer class="side-foot diag-foot">
-      <UiTextarea v-model="text" :rows="2" placeholder="说说你刚才在做什么，例如：点批量通过以后抽屉白屏（可以不写）" aria-label="说明" data-testid="diag-text" />
+      <div v-if="only" class="side-ph diag-scope">
+        <span class="ui-grow">{{ selected ? "只发 " + selected.method + " " + requestPath(selected.url, target?.url ?? "") : "选中的请求已不在列表中" }}</span>
+        <UiButton size="xs" variant="ghost" @click="only = null">恢复全部</UiButton>
+      </div>
+      <div v-if="counts.requests || only" class="diag-sharing">
+        <UiCheckbox v-model="withDetails" size="sm" data-testid="diag-details">带上请求头、响应头和正文</UiCheckbox>
+        <span class="ui-muted">{{ only ? (selected ? "1 条请求" : "") : "全部 " + counts.requests + " 条请求" }}</span>
+      </div>
+      <UiTextarea v-model="text" :rows="2" placeholder="想查什么？例如，哪个接口返回了空列表？" aria-label="说明" data-testid="diag-text" />
       <SendResult v-if="sendState" :state="sendState" @clear="clearAfterSend" />
       <p v-if="sendHint" class="send-hint">{{ sendHint }}</p>
       <div class="composer-actions">
         <UiCheckbox v-model="withScreenshot" size="sm" data-testid="diag-screenshot">带上截图</UiCheckbox>
         <span class="ui-grow" />
-        <UiButton v-if="demoCurrent" size="sm" variant="primary" :disabled="!canSend" data-testid="diag-demo" title="记进这次演示（报错、失败请求和截图一起），演示结束时交给助手整理" @click="send('demo')">记进演示</UiButton>
+        <UiButton v-if="demoCurrent" size="sm" variant="primary" :disabled="!canSend" data-testid="diag-demo" title="记进这次演示，结束时交给助手整理" @click="send('demo')">记进演示</UiButton>
         <template v-else>
           <UiButton size="sm" :disabled="!canSend" data-testid="diag-save-source" title="存成 omem 的一篇笔记材料，截图一起存" @click="send('source')">存为材料</UiButton>
-          <UiButton size="sm" variant="primary" :disabled="!canSend" data-testid="diag-ask" title="连同报错和失败请求发到 omem 的问答" @click="send('ask')">问 omem</UiButton>
+          <UiButton size="sm" variant="primary" :disabled="!canSend" data-testid="diag-ask" title="把诊断记录发到 omem 的问答" @click="send('ask')">问 omem</UiButton>
         </template>
       </div>
     </footer>
@@ -319,11 +349,32 @@ function clearAfterSend(): void {
 }
 .diag-detail {
   display: grid;
-  gap: 2px;
+  gap: 6px;
   min-width: 0;
   font-family: var(--mono);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+}
+.diag-detail details {
+  min-width: 0;
+  font-family: var(--sans);
+}
+.diag-detail summary {
+  cursor: pointer;
+  padding: 3px 0;
+  font-weight: 600;
+}
+.diag-detail .ui-code {
+  max-height: 280px;
+  overflow-y: auto;
+}
+.diag-sharing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
 }
 .diag-none {
   font-size: 12px;

@@ -42,9 +42,9 @@ const runDiagnosticScenario: BrowserCommand<[string], DiagnosticScenario> = asyn
     if (!response.ok || !response.snapshot) throw new Error(JSON.stringify(response));
     const { diagnostic, screenshot } = response.snapshot;
     const { errorCount: errors, failedRequestCount: requests, late } = response.summary;
-    const status = diagnostic.failedRequests.find(r => r.url.includes("diagnostic-missing"))?.status;
+    const status = diagnostic.requests.find(r => r.url.includes("diagnostic-missing"))?.status;
     // 确认合并写落盘后停止 worker，然后由扩展消息唤醒；持久 profile 只属于本测试进程。
-    await waitFor(() => ext.evaluate(async ([id, requests]) => (await chrome.storage.session.get("omem.diagnostic.requests." + id))["omem.diagnostic.requests." + id]?.requests?.length === requests, [tabId, requests] as const), "失败请求没有写入会话存储");
+    await waitFor(() => ext.evaluate(async ([id, requests]) => (await chrome.storage.session.get("omem.diagnostic.requests." + id))["omem.diagnostic.requests." + id]?.requests?.length === requests, [tabId, diagnostic.requests.length] as const), "失败请求没有写入会话存储");
     const cdp = await context.newCDPSession(ext);
     const { targetInfos } = await cdp.send("Target.getTargets");
     const target = targetInfos.find(t => t.type === "service_worker" && t.url === worker.url())!;
@@ -55,7 +55,7 @@ const runDiagnosticScenario: BrowserCommand<[string], DiagnosticScenario> = asyn
     const newOrigin = await worker.evaluate(() => performance.timeOrigin);
     assert.notEqual(newOrigin, oldOrigin, "worker 没有重新启动");
     if (!restarted.ok || !restarted.snapshot) throw new Error("唤醒后无法取快照");
-    assert.deepEqual(restarted.snapshot.diagnostic.failedRequests, diagnostic.failedRequests);
+    assert.deepEqual(restarted.snapshot.diagnostic.requests, diagnostic.requests);
     return {
       errors, requests, late, screenshot: Boolean(screenshot?.startsWith("data:image/")), status, storageKeys: diagnostic.storageKeys.local,
       snippet: diagnostic.errors.some(e => e.snippet?.includes('throw new Error("诊断样例异常")')),

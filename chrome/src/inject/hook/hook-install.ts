@@ -9,6 +9,8 @@ import { absoluteUrl, type Remember, type Candidates } from "./hook-request.ts";
 import { createHookEngine, type HookEngine } from "./hook-mock-engine.ts";
 import { MOCK_SAMPLE, MOCK_SAMPLING } from "../../shared/mock/mock-hook-wire.ts";
 import { createBodyTap, type BodyTap } from "./hook-bodies.ts";
+import { DIAGNOSTIC_BODY } from "../../shared/diagnostics/diagnostic-messages.ts";
+import { bodyPreview, redactUrl } from "../../shared/diagnostics/diagnostic-network.ts";
 import { type MockScriptInput, type MockScriptOutput, normalizeMockScriptResult } from "../../shared/mock/mock-script.ts";
 import type { RequestInitiator } from "../../shared/network/network.ts";
 import {
@@ -132,7 +134,15 @@ export function installPageHook(mode: "bridge" | "observer"): void {
   const gate = createHookGate(mode);
   patchDirectSubmit(gate);
   const engine = createHookEngine(invokeScript);
-  const record = createBodyTap();
+  // 只给已授权站点的桥送材料，DevTools 补装的观察钩子不采集。页面事件里不放原始请求或凭据。
+  const record = createBodyTap(undefined, undefined, false, mode === "bridge" ? (data) => {
+    const { body, truncated } = bodyPreview(data.body, data.truncated);
+    if (!body && !truncated) return;
+    const payload = { sessionId: "diagnostic", at: data.at, method: data.method, url: redactUrl(data.url),
+      status: data.status, type: data.type, mimeType: data.mimeType.split(";")[0], mocked: false,
+      body, truncated };
+    document.dispatchEvent(new CustomEvent(DIAGNOSTIC_BODY, { detail: JSON.stringify(payload) }));
+  } : undefined);
   const sample = createBodyTap(MOCK_SAMPLING, MOCK_SAMPLE, true);
   const tap: BodyTap = {
     fetch(...args) { gate.observed(args[1], args[2], args[0].status, args[3]); record.fetch(...args); sample.fetch(...args); },

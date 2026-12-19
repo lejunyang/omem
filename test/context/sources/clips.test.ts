@@ -142,6 +142,31 @@ describe("clips", async () => {
     }
   });
 
+  it("HTTP 200 的业务字段与两侧请求头都进材料，服务端独立遮盖凭据并为多条请求保留空间", async () => {
+    const { failedRequests, ...page } = diagnostic;
+    const request = {
+      at: 100, method: "POST", url: "https://example.test/orders?password=private-query", type: "xmlhttprequest", status: 200,
+      requestHeaders: { "X-Trace": "request-detail", "x-api-key": "private-api", Authorization: "Bearer private-auth" },
+      requestBody: '{"password":"private-pass","page":1}',
+      responseHeaders: { "Set-Cookie": "private-response", "X-Trace": "response-detail", "X-Session-Id": "private-id" },
+      responseBody: JSON.stringify({ token: "private-token", message: "余额不足", nested: { cookie: "private-cookie" }, list: "x".repeat(22_000) }),
+    };
+    const r = await post({ mode: "source", space: "proj-a", text: "提交失败在哪里？", diagnostic: {
+      ...page, requests: [request, request, { ...request, url: "https://example.test/last", responseBody: request.responseBody.replace("余额不足", "最后一条") }],
+    } });
+    expect(r.status).toBe(200);
+    const { text } = stored("sources", (await r.json()).sourceId);
+    expect(text.length).toBeLessThanOrEqual(60_000);
+    expect(text).not.toContain("private-");
+    for (const value of ["### 网络请求", "| 200 |", "request-detail", "response-detail", '"page":1', "余额不足", "最后一条", "已截短"]) {
+      expect(text).toContain(value);
+    }
+    for (const bad of [{ page: "local" }, { responseHeaders: { test: 10 } }, { responseBody: "x".repeat(32769) }]) {
+      const badRequest = await post({ mode: "source", space: "proj-a", text: "诊断", diagnostic: { ...page, requests: [{ ...request, ...bad }] } });
+      expect(badRequest.status).toBe(400);
+    }
+  });
+
   it("rejects malformed, individually oversized and collectively oversized diagnostics before storing images", async () => {
     const count = () => one<{ n: number }>(app.db, "select count(*) n from sources")!.n;
     const before = count();

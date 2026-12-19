@@ -1,4 +1,5 @@
 import { installGateBridge } from "./hook/gate-bridge.ts";
+import { DIAGNOSTIC_BODY } from "../shared/diagnostics/diagnostic-messages.ts";
 // 页面桥：ISOLATED world 内容脚本，和页面钩子成对注册（只在已授权站点）。
 // 从后台取 Mock 集的编译结果交给钩子；变了重发；把脚本变体和「已 Mock」转给后台。
 import { MOCK_ACK, MOCK_ENGINE_SYNC, MOCK_HIT, MOCK_SAMPLE, MOCK_SAMPLING, parseHit, parseScriptRequest, type MockEnginePayload } from "../shared/mock/mock-hook-wire.ts";
@@ -89,6 +90,13 @@ function installBridge(): void {
     if (message?.type !== HOOK_RECORDING_SYNC) return;
     void syncRecording().then(() => reply({ ok: true }));
     return true;
+  });
+
+  document.addEventListener(DIAGNOSTIC_BODY, (event) => {
+    const json = (event as CustomEvent).detail;
+    if (parseHookBody(json)?.sessionId === "diagnostic") {
+      void chrome.runtime.sendMessage({ type: "omem-diag:body", json }).catch(() => undefined);
+    }
   });
 
   document.addEventListener(HOOK_EVENT_BODY, (event) => {

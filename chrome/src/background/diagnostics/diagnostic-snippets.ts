@@ -54,6 +54,14 @@ export async function readScriptLines(file: string, targets: { line: number; col
   });
 }
 
+// 隔离世界取源码也会被 Chrome 算作这个标签页的 XHR。若当作新接口，快照会触发下一次快照。
+// 只在当前文档读这一份源码期间排除该地址，不能按 .js 后缀过滤网页自己发出的接口请求。
+const reading = new Map<string, number>();
+const scriptKey = (tabId: number, documentId: string, file: string) => JSON.stringify([tabId, documentId, file.split("#")[0]]);
+export function readingSnippet(tabId: number, documentId: string | undefined, file: string): boolean {
+  return !!documentId && reading.has(scriptKey(tabId, documentId, file));
+}
+
 export async function addSnippets(tabId: number, documentId: string, pageUrl: string, errors: DiagnosticError[]) {
   const files = new Map<string, Location[]>();
   for (const loc of snippetLocations(errors, pageUrl)) {
@@ -62,9 +70,15 @@ export async function addSnippets(tabId: number, documentId: string, pageUrl: st
     files.set(loc.file, targets);
   }
   await Promise.all([...files].map(async ([file, targets]) => {
+    const key = scriptKey(tabId, documentId, file);
+    reading.set(key, (reading.get(key) ?? 0) + 1);
     const [reply] = await chrome.scripting.executeScript({
       target: { tabId, documentIds: [documentId] }, func: readScriptLines, args: [file, targets]
-    }).catch(() => []);
+    }).catch(() => []).finally(() => {
+      const left = reading.get(key)! - 1;
+      if (left) reading.set(key, left);
+      else reading.delete(key);
+    });
     for (const [i, loc] of targets.entries()) {
       const snippet = reply?.result?.[i];
       if (typeof snippet === "string" && snippet.length > 0) {

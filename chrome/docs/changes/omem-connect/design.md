@@ -53,13 +53,21 @@
 - 每张截图校验是 PNG / JPEG / WebP、不超过 15 MB，存进 `files/`，建成图片材料（`kind: image`、`meta.original`、`meta.pageUrl`）。Agent 用 read_source 读到的是图片路径，能用自己的图片工具看；之后也能 describe_source 补描述、被检索和引用。
 - 正文里的 `{{image:key}}` 换成 `![标题](omem-file:<文件>)` 和「截图材料 src:<id>」；网页照常把它显示成图片。
 - `mode: "source"`：存成一篇笔记材料（`uri: clip/<id>`），和截图一起排进整理。
-- `mode: "ask"`：作为一条消息走问答（和网页上提问同一个入口），返回对话 id；扩展每 3 秒看一次，5 分钟内把助手的回答显示在侧栏里。
+- `mode: "ask"` 走问答入口，取得对话编号后打开侧边栏对话。
 - `mode: "ask"` 带 `conversationId` 和 `turn: false`：只记进那个对话（必须是发的人自己的），不起一轮，回答 `mode: "note"`。扩展只在演示中这样发（`src/shared/demo.ts` 的 `clipForDemo`，发到演示的对话、截图存进演示所在的空间），演示结束时 omem 把它和录制、本人的飞书消息一起交给助手（仓库 `docs/v2/adapters/remote.md`「演示」）。
 
-## 4. 没做的
+## 4. 在侧边栏读对话和追问
 
-- 演示之外发到已有的对话（接口支持 `conversationId`，界面只开新对话）。
-- 配对设备的网页链接；跨 iframe 的元素；读页面框架（React / Vue）的组件名（页面脚本挂在元素上的属性，内容脚本所在的隔离环境里读不到）。
+「选择」和「诊断」提问后直接打开 `src/sidepanel/conversation/ConversationSheet.vue`。演示和录制交给助手整理也会打开。关掉后点连接行的对话按钮，回到这个账号最近的对话。
+
+- 从 `GET /api/conversations/:id` 读消息。只折叠问题附带的长材料。助手回答按 Markdown 排版，经 DOMPurify 清理，只保留文字格式和 HTTP(S) 链接。
+- 等待回答时每两秒刷新，上一轮回答和过程消息不算本轮完成。必要时查运行状态。读取失败自动重试两次，也可点「刷新」。关掉或切账号时取消读取。
+- 追问只向 `POST /api/ask` 传原对话编号和新文字。重新从「选择」「诊断」带新材料提问会开新对话。演示中的剪藏按原约定记进演示。
+- `chrome.storage.session` 按连接编号和用户编号记最近的对话编号。内容和追问草稿只放在侧栏内存。配对设备也能读和追问，网页链接只在本机和远程连接上显示。
+
+### 仍未支持
+
+- 配对设备的网页链接、跨 iframe 的元素、页面框架（React / Vue）的组件名。
 
 ## 5. 验证
 

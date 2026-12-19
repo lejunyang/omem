@@ -15,6 +15,7 @@ import type { PageStatus } from "../pages";
 import type { DemoContext } from "../use-demo";
 import type { OmemContext } from "../use-omem";
 import { type TabChoice, useRecording } from "./use-recording";
+import { useConversation } from "../conversation/use-conversation";
 
 // 侧边栏的「录制」页（设计稿 side-record）：说要教什么、选标签页、开始；录的时候计时和三个数在一张卡上，
 // 步骤一条条出现，可以加标记、删步骤；停下后选“整理成技能”（交给助手）或“只保存”，上传给 omem，按钮固定在底部。
@@ -25,6 +26,7 @@ const props = defineProps<{ omem: OmemContext; demo: DemoContext }>();
 const demoCurrent = props.demo.current;
 const emit = defineEmits<{ status: [status: PageStatus] }>();
 const rec = useRecording();
+const chat = useConversation();
 const { session, items, isRecording, notice, pointing, pointed, now, loading } = rec;
 
 // 告诉壳是不是正在录（导航上的红点；打开侧边栏时正在录就切到这一页，见 pages.ts 的 preferWhenLive）
@@ -48,8 +50,9 @@ const editedGoal = ref("");
 type UploadState =
   | { phase: "sending"; organize: boolean }
   | { phase: "error"; message: string }
-  | { phase: "done"; organize: boolean; recordingId: string; link: string | null; demoGoal?: string };
+  | { phase: "done"; organize: boolean; recordingId: string; conversationId: string | null; link: string | null; demoGoal?: string };
 const uploadState = ref<UploadState | null>(null);
+watch(props.omem.account, () => { uploadState.value = null; });
 
 async function refreshTabs(): Promise<void> {
   tabChoices.value = await rec.tabs();
@@ -147,15 +150,21 @@ async function discard(): Promise<void> {
 async function upload(organize: boolean): Promise<void> {
   // 演示中上传的录制记进演示，不单独整理（选的关注和事项不用，演示自己连着）。
   const demo = demoCurrent.value;
+  const account = props.omem.account.value;
   uploadState.value = { phase: "sending", organize: demo ? false : organize };
   try {
     if (editedGoal.value !== (session.value?.goal ?? "")) await rec.setGoal(editedGoal.value);
+    if (account !== props.omem.account.value) return;
     const [kind, id] = target.value.split(":");
     const result = await rec.upload(props.omem, importFieldsForDemo(demo, { organize, ...(kind === "context" ? { contextId: id } : kind === "item" ? { itemId: id } : {}) }));
-    uploadState.value = { phase: "done", organize: demo ? false : organize, recordingId: result.recording.id, link: result.conversationId ? props.omem.webUrl(`/ask/${result.conversationId}`) : null, ...(demo ? { demoGoal: demo.goal } : {}) };
+    if (account !== props.omem.account.value) return;
+    uploadState.value = { phase: "done", organize: demo ? false : organize, recordingId: result.recording.id,
+      conversationId: result.conversationId, link: result.conversationId ? props.omem.webUrl(`/ask/${result.conversationId}`) : null,
+      ...(demo ? { demoGoal: demo.goal } : {}) };
+    if (!demo && organize && result.conversationId) chat.open({ conversationId: result.conversationId });
     if (demo) void props.demo.refresh();
   } catch (error) {
-    uploadState.value = { phase: "error", message: (error as Error).message };
+    if (account === props.omem.account.value) uploadState.value = { phase: "error", message: (error as Error).message };
   }
 }
 
@@ -180,6 +189,7 @@ function time(value: number): string {
         <template v-if="uploadState.phase === 'error'">上传失败：{{ uploadState.message }}</template>
         <template v-else-if="uploadState.phase === 'done'">
           <span>{{ uploadState.demoGoal ? `已记进演示「${uploadState.demoGoal}」，结束时一起整理。` : uploadState.organize ? "已交给助手整理成技能。" : "已保存到 omem。" }}录制 {{ uploadState.recordingId }}</span>
+          <button v-if="uploadState.conversationId && uploadState.organize" type="button" class="ui-link" @click="chat.open({ conversationId: uploadState.conversationId })">查看对话</button>
           <a v-if="uploadState.link" :href="uploadState.link" target="_blank" rel="noreferrer">在 omem 中继续</a>
         </template>
       </div>
