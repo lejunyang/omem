@@ -88,6 +88,58 @@ it("成员可停用会话单独加的题，锁题后该群恢复提问", async (
   expect((await read("lin", chat)).plan.questions.at(-1)).toMatchObject(add[0]);
 });
 
+it("同层恢复内置题和自加题，原来的顺序、问法、权重和其他停用项都保留", async () => {
+  const edit = [{ id: "facts", instructions: "项目 A 的约定变了吗？", weight: 2 }];
+  const before = JSON.parse((await save("owner", { add, edit })).text);
+  expect((await save("owner", { disable: ["facts", "alert", "release"] })).isError).toBe(false);
+  const text = (await call("owner", "read_decision_plan", {})).text;
+  const lines = text.split("\n").filter(line => line.includes("层停用"));
+  expect(lines).toHaveLength(3);
+  expect(lines[0]).toContain(edit[0].instructions);
+  expect(lines[2]).toContain(add[0].instructions);
+  expect((await save("owner", { add })).isError).toBe(true);
+  const restored = JSON.parse((await save("owner", { enable: ["release", "facts"] })).text);
+  expect(restored.layers[0].patch).toEqual({ add, edit, disable: ["alert"] });
+  expect(restored.plan.questions).toEqual(before.plan.questions.filter((q: { id: string }) => q.id !== "alert"));
+  expect((await save("owner", { enable: ["alert"] })).isError).toBe(false);
+  expect((await read("owner")).plan).toEqual(before.plan);
+  expect((await save("owner", { enable: ["unknown"] })).isError).toBe(true);
+});
+
+it("会话可以单独恢复全局停用的题，成员只恢复自己停用且没锁的题", async () => {
+  const chat = "oc_a";
+  appendToSource(app, { spaceId: personalSpaceId("lin"), uri: "lark:" + chat, kind: "chat", title: "项目 A", lines: ["周五验收"] });
+  await save("owner", { disable: ["facts", "profile"], locked: ["profile"] });
+  expect((await save("lin", { enable: ["facts"] })).text).toContain("只能恢复自己停用的题");
+  expect((await save("lin", { enable: ["profile"] })).text).toContain("锁住");
+  const local = { scope: "chat", chat };
+  await save("owner", { ...local, enable: ["facts", "profile"], disable: ["alert"], add });
+  expect((await read("lin", chat)).plan.questions.map((q: { id: string }) => q.id)).toEqual(["mine", "facts", "profile", "release"]);
+  expect((await read("owner")).plan.questions.map((q: { id: string }) => q.id)).toEqual(["mine", "alert"]);
+  expect((await save("lin", { enable: ["alert"], chat })).text).toContain("只能恢复自己停用的题");
+  expect((await save("lin", { disable: ["mine", "release"] })).isError).toBe(false);
+  expect((await save("lin", { enable: ["mine", "release"] })).isError).toBe(false);
+  expect((await read("lin", chat)).plan).toEqual((await read("owner", chat)).plan);
+  await save("owner", { ...local, disable: ["facts"] });
+  expect((await read("owner", chat)).layers[1].patch.enable).toEqual(["profile"]);
+  expect((await save("owner", { ...local, enable: ["facts"] })).isError).toBe(false);
+  expect((await read("owner", chat)).plan.questions[1]).toEqual(ingestPlan.questions[1]);
+  expect((await save("lin", { disable: ["facts"] })).isError).toBe(false);
+  expect((await read("lin", chat)).plan.questions.some((q: { id: string }) => q.id === "facts")).toBe(false);
+  expect((await save("lin", { enable: ["facts"] })).isError).toBe(false);
+  expect((await read("lin", chat)).plan.questions[1]).toEqual(ingestPlan.questions[1]);
+  expect((await read("lin")).plan.questions.map((q: { id: string }) => q.id)).toEqual(["mine", "alert"]);
+});
+
+it("会话停用的自加题仍保留 id，成员不能用同名题挡住恢复", async () => {
+  const chat = "oc_a";
+  appendToSource(app, { spaceId: personalSpaceId("lin"), uri: "lark:" + chat, kind: "chat", title: "项目 A", lines: ["周五验收"] });
+  await save("owner", { scope: "chat", chat, add, disable: ["release"] });
+  expect((await save("lin", { add })).text).toContain("id 重复");
+  const result = await save("owner", { scope: "chat", chat, enable: ["release"], edit: [{ id: "release", weight: 2 }] });
+  expect(JSON.parse(result.text).plan.questions.at(-1)).toMatchObject({ ...add[0], weight: 2 });
+});
+
 it("保存时校验题 id、问法、题数和背景总量，跨层叠加也不能超限", async () => {
   const extra = Array.from({ length: 5 }, (_, i) => ({ id: `q${i}`, instructions: "题".repeat(200) }));
   for (const patch of [

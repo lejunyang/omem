@@ -14,8 +14,10 @@ type Group = {
 };
 
 /** 同一次运行重试会产生多组判断。旧结论和抽查按组找，材料快照只在补问时取。 */
-export async function replayDecisionPlan(app: App, task: string, plan: DecisionPlan,
-  { days = 7, userId, chatId }: { days?: number; userId: string; chatId?: string }) {
+export async function replayDecisionPlan(app: App, task: string, base: DecisionPlan,
+  { days = 7, userId, chatId, enable, chatPlans }: {
+    days?: number; userId: string; chatId?: string; enable?: string[]; chatPlans?: Map<string, DecisionPlan>;
+  }) {
   const since = new Date(Date.now() - days * 86400_000).toISOString();
   const viewer = runAudience(app, userId);
   const rows = iterate<Adopted>(app.db, `select d.id,d.group_id,d.scene,d.choice,d.probabilities,d."by",d.label,d.ref,r.input,e.data
@@ -40,12 +42,15 @@ export async function replayDecisionPlan(app: App, task: string, plan: DecisionP
   const summary = { recomputed: 0, unavailable: 0, more: 0, less: 0, missed: 0, missedGroups: [] as string[] };
   let samples = 0;
   for (const [groupId, { id, input, answers, read, missed }] of groups) {
-    if (chatId) {
+    let plan = base;
+    if (chatId || chatPlans?.size) {
       const chats = batchChats(app, task, input);
-      if (chats.length !== 1 || chats[0] !== chatId) continue;
+      if (chatId && (chats.length !== 1 || chats[0] !== chatId)) continue;
+      if (chats.length === 1) plan = chatPlans?.get(chats[0]) ?? base;
     }
     const missing = plan.questions.filter(q => !Object.hasOwn(answers, q.id));
-    if (missing.length && samples < 30) {
+    // 恢复的题只用当时留下的答案，缺答的整组计入 unavailable。
+    if (missing.length && !missing.some(q => enable?.includes(q.id)) && samples < 30) {
       samples++;
       const { material } = one<{ material: string }>(app.db, "select material from decisions where id=?", id)!;
       const { questions, stop, threshold } = planRequest({ ...plan, questions: missing });

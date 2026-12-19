@@ -62,6 +62,23 @@ it("限当前批次，已分给别处的材料也不能提。全局和会话共�
   expect(attempts.find(result => result.isError)?.text).toContain("3 条待决定");
 });
 
+it("精读提议在当前会话恢复全局停用的题，采纳后生效，撤销后仍停用", async () => {
+  await callTool({ ...ctx, role: "assistant", runId: null }, "save_decision_plan", {
+    task, scope: "global", disable: ["facts"], reason: "暂停事实题",
+  });
+  const before = await read();
+  const result = await propose({ task, scope: "chat", chat: "oc_a", enable: ["facts"], reason: "项目 A 需要记下新约定" });
+  expect(result.isError, result.text).toBe(false);
+  const { ref } = JSON.parse(result.text);
+  const { proposal, review } = await readProposalDetail(app, caller, ref);
+  expect(proposal.change).toMatchObject({ patch: { enable: ["facts"] } });
+  expect(await read()).toEqual(before);
+  const applied = await decideProposal(app, caller, ref, { action: "adopt", version: proposal.version, askId: review!.askId });
+  expect((await read()).plan.questions[1].id).toBe("facts");
+  await decideProposal(app, caller, ref, { action: "undo", version: applied.version });
+  expect(await read()).toEqual(before);
+});
+
 it("采纳合并提议之后用户新加的题，撤销只对这次采纳写入的那一版生效", async () => {
   const { ref } = JSON.parse((await propose()).text);
   const { proposal, review } = await readProposalDetail(app, caller, ref);
