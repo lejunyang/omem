@@ -10,7 +10,7 @@ import { state, toast } from "../../../store";
 /** A conversation with the assistant beside the remote screen (views/Remote.vue): the same thread as on 问答. */
 type Message = { id: string; role: "user" | "assistant"; text: string; runId: string | null; createdAt: string; meta?: { runId?: unknown } };
 
-const props = defineProps<{ conversationId: string | null }>();
+const props = defineProps<{ conversationId: string | null; phoneSpace?: string }>();
 const emit = defineEmits<{ "update:conversationId": [id: string] }>();
 
 const messages = ref<Message[]>([]);
@@ -62,7 +62,7 @@ async function send() {
   if (!t || sending.value) return;
   sending.value = true;
   try {
-    const r = await post<{ conversationId: string; messageId: string | null; runId: string | null; reply: string | null }>("/api/ask", { text: t, space: state.space, conversationId: props.conversationId ?? undefined });
+    const r = await post<{ conversationId: string; messageId: string | null; runId: string | null; reply: string | null }>("/api/ask", { text: t, space: props.phoneSpace ?? state.space, conversationId: props.conversationId ?? undefined });
     text.value = "";
     if (r.conversationId !== props.conversationId) emit("update:conversationId", r.conversationId);
     else if (r.reply !== null) await load();
@@ -84,7 +84,8 @@ defineExpose({ load });
   <section class="rchat">
     <div ref="scroller" class="scroll">
       <div v-if="!messages.length" class="intro muted small">
-        先在这里说要教助手做什么，再点“开始录制”，在左边做一遍。停下后录制会交给助手整理成技能。
+        <template v-if="phoneSpace">可以说“看一下当前屏幕，打开设置”。助手会用这台手机的截图确认操作结果。登录、付款和发送前请自己接管。</template>
+        <template v-else>先在这里说要教助手做什么，再点“开始录制”，在左边做一遍。停下后录制会交给助手整理成技能。</template>
       </div>
       <template v-for="m in messages" :key="m.id">
         <div v-if="m.role === 'user'" class="msg user"><div class="bubble">{{ m.text }}</div></div>
@@ -106,7 +107,7 @@ defineExpose({ load });
       <AskCard v-for="a in waiting" :key="a.id" :ask="a" @answered="load" />
     </div>
     <form class="composer" @submit.prevent="send">
-      <textarea v-model="text" rows="2" placeholder="和助手说要教的事，或回答它的问题（Shift+Enter 换行）" @keydown.enter.exact.prevent="send" />
+      <textarea v-model="text" rows="2" :placeholder="phoneSpace ? '让助手操作这台手机…' : '和助手说要教的事，或回答它的问题（Shift+Enter 换行）'" @keydown.enter.exact.prevent="send" />
       <button class="btn primary icon" :disabled="sending || !text.trim()" aria-label="发送"><Icon name="send" :size="16" /></button>
     </form>
   </section>

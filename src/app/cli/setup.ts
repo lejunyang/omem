@@ -4,7 +4,7 @@ import type { CliRuntime } from "./runtime.ts";
 export function setupCommand(program: Command, { home, open }: CliRuntime) {
   program
     .command("setup [component]")
-    .description("设置向导：Agent、向量模型、重排模型、文档解析、渠道、会话、定时任务。也可直接 setup embeddings | rerank | documents | desktop | device | ffmpeg | shell-gate")
+    .description("设置向导：Agent、向量模型、重排模型、文档解析、渠道、会话、定时任务。也可直接 setup embeddings | rerank | documents | desktop | device | emulator | ffmpeg | shell-gate")
     .option("--model <id-or-dir>", "embeddings：模型 id、本地目录，或 bge-small-zh / bge-base-zh / bge-m3（经 osdk 下载）；rerank：模型 id 或本地目录（默认经 osdk 下载 bge-reranker-v2-m3）")
     .option("--confirm-rebuild <token>", "embeddings：确认上一次预览的索引重建")
     .option("--no-osdk", "不经 osdk，直接从 Hugging Face 下载")
@@ -12,7 +12,8 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
     .option("--off", "rerank：关闭重排")
     .option("--concurrency <n>", "ffmpeg：同时压缩几个文件")
     .option("--auto <mode>", "ffmpeg：新下载的附件自动压缩，lossy | lossless | off")
-    .option("--check", "shell-gate：只检查启动文件；database：检查驱动、连接和表结构版本")
+    .option("--from <dir>", "emulator 从本机已有的 WasmDroid 发布目录导入页面和系统镜像")
+    .option("--check", "shell-gate 检查启动文件，database 检查驱动、连接和表结构版本，emulator 校验已安装的镜像")
     .option("--install-driver", "database：安装/更新 PostgreSQL 可选驱动依赖，不提问")
     .option("--backend <backend>", "database：sqlite | postgres")
     .option("--init", "database：在空的 PostgreSQL 库里装 omem 的表（基线），记下结构版本")
@@ -22,6 +23,10 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
     .option("--switch", "database：和 --import-sqlite 一起用，核对通过后把 database.backend 改成 postgres")
     .option("--remove", "shell-gate：从启动文件里删掉 omem 写的那段")
     .action(async (component: string | undefined, o) => {
+      if (component === "emulator") {
+        const { setupEmulator } = await import("../../adapters/remote/emulator/release.ts");
+        return setupEmulator(home(), o);
+      }
       const { saveConfig, loadConfig } = await import("../../core/config.ts");
       const setup = await import("../../setup.ts");
       if (component === "database") {
@@ -139,6 +144,6 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         console.log(`同时压缩 ${media.concurrency} 个；新下载的附件${media.auto.enabled ? `自动${media.auto.mode === "lossy" ? "有损" : "无损"}压缩（${media.auto.deleteOriginals ? "删除" : "保留"}原文件）` : "不自动压缩"}`);
         return;
       }
-      throw new Error("用法：omem setup（交互式）| omem setup embeddings [--model …] | omem setup rerank [--model …] [--threads n] [--off] | omem setup documents | omem setup desktop | omem setup device | omem setup ffmpeg | omem setup shell-gate [--check] [--remove]");
+      throw new Error("用法：omem setup（交互式）| omem setup embeddings [--model …] | omem setup rerank [--model …] [--threads n] [--off] | omem setup documents | omem setup desktop | omem setup device | omem setup emulator [--from <dir> | --check] | omem setup ffmpeg | omem setup shell-gate [--check] [--remove]");
     });
 }

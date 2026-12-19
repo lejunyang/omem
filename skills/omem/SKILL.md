@@ -96,6 +96,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `uidesign-proto` | 界面设计的原型：在业务仓库里发起和推进原型（`uidesign_proto_start` / `_continue` / `_status` / `_comments`），原型处理者交版本和交付说明（`uidesign_proto_snapshot` / `_handoff`，只给原型处理者的档案）；原型可以是独立页面（`carrier: "page"`）；把确认的原型转成正式代码（`uidesign_proto_promote`，一次编码交办，要交办权） | [references/uidesign.md](references/uidesign.md) |
 | `browser` | 在本人的 Chrome 中列标签页、读页面、执行步骤、发同源请求 | [references/browser.md](references/browser.md) |
 | `remote` | 远程操作的录制：列出、读步骤和请求，整理成技能（配合 `save_skill` 的 `from_recording`） | [references/remote.md](references/remote.md) |
+| `emulator` | 在已授权的对话里看和操作一台 Android 模拟器 | [references/emulator.md](references/emulator.md) |
 | `ask` | 问本人（可带表单或交互页）、等回答、下一步按钮、在回答下展示表格和图表、写交互页、通知本人、精读判断方案 | [references/owner.md](references/owner.md) |
 | `wake` | 定时或按消息唤醒、规则、在跟的问题、提议预查、帮你回复交结果 | 同上 |
 | `mentions` | 有人找你：回复找你的人（`reply_to_asker`）、交处理结果（`mention_result`），只给处理这条消息的运行 | 同上 |

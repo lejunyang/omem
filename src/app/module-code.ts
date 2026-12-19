@@ -25,6 +25,7 @@ import "../loops/studies/hooks/flows.ts";
 import "./tools/studies.ts";
 import "../context/profiles/proposals/apply.ts";
 import "../adapters/channels/lark/tools/index.ts";
+import "../adapters/remote/emulator/tools/index.ts";
 import "../adapters/channels/lark/hooks/index.ts";
 import "../loops/designs/hooks/coding.ts";
 import "../loops/designs/tools/read.ts";

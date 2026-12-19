@@ -469,7 +469,9 @@ describe.skipIf(!found.ok)("场景 B：三人小团队，实例管理员离线",
       expect(JSON.parse(job.ai ?? "{}").profile).toBe("scenario-b");
     });
     await check(6, "web", "结论发回成员自己的对话", async () => {
-      await until("结论出现在对话里", async () => { await page.reload(); return (await page.getByText(CHECK_RESULT).count()) > 0; }, 30_000);
+      // The load event precedes the conversation request. Wait for the rendered reply.
+      await page.reload();
+      await visible(page.getByText(CHECK_RESULT), 30_000);
     });
     await shot(page, "6-member-result");
     await check(6, "data", "带结论的消息和通知只给小王", () => {
