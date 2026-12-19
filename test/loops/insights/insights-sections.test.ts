@@ -7,6 +7,8 @@ import { runWikiUpkeep, SETTLE_MS } from "../../../src/context/wiki/upkeep.ts";
 import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
+import { recordRecalls } from "../../../src/context/memory/recall-stats.ts";
+import { remember } from "../../../src/context/memory/store.ts";
 import { setModulesForTests, syncModules } from "../../../src/kernel/modules/host.ts";
 import { moduleList } from "../../../src/app/module-list.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -178,6 +180,41 @@ it("记忆按来路并列引用和回扫标记，只算可见的回答与办事�
     "knowledge:helped:passive": 1, "knowledge:used:recall": 0, "knowledge:helped:recall": 0,
   });
   expect(insightRecords(a, "member-a", filters, "knowledge:helped:passive").records.map(r => r.link)).toEqual(["#/runs/member-run"]);
+});
+
+it("本人看全库时能查到不再自动带的记忆和各自的次数，近 90 天没有这类记忆时隐藏", () => {
+  const a = setup();
+  const key = "knowledge:idleMemories";
+  const metric = (viewer: string, f: Filters = {}, kind = "all") => insights(a, viewer, f, {
+    sections: ["knowledge"], params: { knowledge: { kind } },
+  }).sections[0].metrics.find(m => m.key === key);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const first = remember(a, { spaceId: "personal", kind: "experience", content: "周报先写结论" });
+    const second = remember(a, { spaceId: "shared", kind: "experience", content: "发布前先跑回归测试" });
+    for (let i = 0; i < 20; i++) recordRecalls(a, [first.id, second.id], { runId: `task-${i}`, via: "lesson" });
+    vi.setSystemTime(Date.now() + 60 * 86_400_000);
+    recordRecalls(a, [second.id], { runId: "chat", via: "passive" });
+    recordRecalls(a, [first.id], { runId: "lookup", via: "recall" });
+    expect(metric("owner")).toMatchObject({ label: "因为带了没用上而不再自动带的记忆", value: 2, unit: "条" });
+    expect(metric("owner", {}, "memory")?.value).toBe(2);
+    expect(metric("owner", {}, "page")).toBeUndefined();
+    expect(metric("owner", { space: "shared" })).toBeUndefined();
+    expect(metric("owner", { by: "user:owner" })).toBeUndefined();
+    expect(metric("member-a")).toBeUndefined();
+    expect(() => insightBreakdown(a, "member-a", {}, key)).toThrow("没有这项统计的明细");
+    const { records, previous } = insightBreakdown(a, "owner", {}, key);
+    expect(previous).toBeUndefined();
+    for (const [m, value] of [[first, 20], [second, 21]] as const) {
+      expect(records.find(r => r.id === m.id)).toMatchObject({ label: expect.stringContaining(m.content), value, link: "#/memory" });
+    }
+    a.config.members.ownerSeesPersonal = false;
+    expect(metric("owner")).toBeUndefined();
+    expect(() => insightBreakdown(a, "owner", {}, key)).toThrow("没有这项统计的明细");
+    a.config.members.ownerSeesPersonal = true;
+    vi.setSystemTime(Date.now() + 31 * 86_400_000);
+    expect(metric("owner")).toBeUndefined();
+  } finally { vi.useRealTimers(); }
 });
 
 it("页面漏斗按现有页面去重，明细累加期间次数，按空间筛选，成员和按运行筛选时隐藏", () => {

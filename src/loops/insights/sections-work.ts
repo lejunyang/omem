@@ -1,8 +1,9 @@
 // The sections about work and knowledge: 编码交付, 流程, 研究, 知识用上了没有, 留下了什么, 发了多少次模型请求, 花了多少时间.
 import { all, iterate, one } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
-import { json, truncate } from "../../core/util.ts";
+import { json, now, truncate } from "../../core/util.ts";
 import { modelSendRows } from "../../kernel/agent/ai/model-sends.ts";
+import { IDLE_MEMORY_DAYS, idleMemories } from "../../kernel/agent/run/idle-memories.ts";
 import { injectionObservability } from "../../kernel/base/diagnostics/injection-observability.ts";
 import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import type { Direction, Trial, Finding } from "../studies/store.ts";
@@ -262,6 +263,12 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
       if (unopenedPages.length) s.metrics.push(metric(c, "knowledge:unopenedPages", "常被搜到却没人打开的页", unopenedPages.length, unopenedPages, "页",
         `最近 ${UNOPENED_PAGE_DAYS} 天，回答时搜到至少 ${UNOPENED_PAGE_MIN_SHOWS} 次、从未打开或引用的 Wiki 知识页。明细列出每页出现在前十名的次数。`));
       s.charts.push({ title: "页面被读的情况", kind: "hbar", labels: ["现存页面", "期间读过"], series: [{ name: "页面", values: [pages.length, readPages.length] }], points: [s.metrics[0], point] });
+    }
+    if (scope === null && !c.f.space && shows("memory")) {
+      const memories = idleMemories(c.app.db, null, now());
+      if (memories.length) s.metrics.push(metric(c, "knowledge:idleMemories", "因为带了没用上而不再自动带的记忆", memories.length,
+        memories.map(m => ({ id: m.id, at: "", label: truncate(m.subject ? `${m.subject} · ${m.content}` : m.content, 100), link: "#/memory", value: m.shown })),
+        "条", `明细列出每条记忆最近 ${IDLE_MEMORY_DAYS} 天自动带上的次数。`));
     }
     const lessons = all<{ id: string; space_id: string; hits: number; last_hit_at: string | null }>(c.app.db, "select id, space_id, hits, last_hit_at from repo_lessons").filter(p => visible(p.space_id));
     if (lessons.length && shows(null)) s.metrics.push(metric(c, "knowledge:lessons", "仓库约定命中（累计）", lessons.reduce((n, p) => n + p.hits, 0), lessons.map(p => ({ id: p.id, at: p.last_hit_at ?? "", label: `仓库约定 · ${p.space_id}`, link: `#/settings?tab=spaces&space=${encodeURIComponent(p.space_id)}`, value: p.hits })), undefined, "累计值，没有逐次命中时间；不受期间限制，不做上一段对比。"));

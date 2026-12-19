@@ -5,6 +5,8 @@ import type { RoleName } from "../../../core/config.ts";
 import { ownFolderNote } from "../../../context/memory/folders.ts";
 import { all } from "../../../core/db.ts";
 import { personalSpaceId } from "../../../core/users.ts";
+import { now } from "../../../core/util.ts";
+import { idleMemories } from "./idle-memories.ts";
 import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../prompt/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
 import { askVectorMatches, memoryScore } from "../../../context/search/asks/ask-vectors.ts";
@@ -125,20 +127,23 @@ async function taskLessons(app: App, spaceId: string, userId: string, own: strin
   }) : [];
   const questionScores = new Map(asked.map(h => [h.id, h.score]));
   const floor = app.config.memory.lessonFloor;
+  const idle = new Set(idleMemories(app.db, rows, view?.asOf ?? now()).map(r => r.id));
+  const eligible = (r: Lesson) => !idle.has(r.id);
   /** `whole`: a list this short is told whole (a profile's own experience while it is small). */
   const closest = (list: Lesson[], n: number, whole: number) => {
-    if (list.length <= whole || !q) return list.slice(0, n);
+    if (list.length <= whole || !q) return list.filter(eligible).slice(0, n);
     const scored = list.flatMap((r) => {
       const s = Math.max(memoryScore(r.embedding, q), questionScores.get(r.id) ?? -Infinity);
       if (s === -Infinity) return [];
       return [{ r, s }];
     });
     // No vectors yet (just written, or the model changed): the newest, as without a model.
-    if (!scored.length) return list.slice(0, n);
-    return scored.filter((x) => x.s >= floor).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
+    if (!scored.length) return list.filter(eligible).slice(0, n);
+    return scored.filter((x) => x.s >= floor && eligible(x.r)).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
   };
   const told = closest(exp, OWN_WHOLE, OWN_WHOLE);
-  return lessonSet(app, [...mine.filter((r) => r.kind === "preference").slice(0, OWN_PREFS), ...told, ...closest(shared, TASK_LESSONS, 0)], own, exp.length - told.length, canRecall, userId, view);
+  const prefs = mine.filter((r) => r.kind === "preference" && eligible(r)).slice(0, OWN_PREFS);
+  return lessonSet(app, [...prefs, ...told, ...closest(shared, TASK_LESSONS, 0)], own, exp.length - told.length, canRecall, userId, view);
 }
 
 type LessonInput = { role: RoleName; spec?: AgentSpec; spaceId: string; userId: string; task: string; replay?: ReplayArm };
