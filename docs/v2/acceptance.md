@@ -3700,7 +3700,8 @@ TraeX 与其他 ACP 的清理补验：
 | 决策提供方已用完本地分钟额度，分别在剩余时限足够和不足时请求 | 时限足够等到有位置再发。时限不足跳过，备用提供方可继续，下次保留原顺序。全部因等待时限跳过时，`fallback: general` 转通用模型，`fallback: none` 按否处理。设置页试用显示等待超过时限 | `test/kernel/asks/decision/decision-multi.test.ts`、`test/app/settings-restart.test.ts` |
 | 方舟返回 `SetLimitExceeded` / `AccountOverdueError` / `ModelAccountTpdRateLimitExceeded` | 运行几秒内以“额度用完”结束；前两种收到一条通知，key 那一行写“已暂停到 …”（每日用量到午夜，其余一天）；点“检查”通过后恢复 | 真实 codex-acp / claude-agent-acp 对假接口实测 |
 | 决策模型（例如 Cloudflare）返回每日额度用完（3036） | 换下一个决策模型，它排到最后直到午夜；API key 页那一行记下这条错误；本人私聊收到“决策模型「…」今天的额度用完了”，写恢复时间和这期间怎么判断，当天再出错只改这张卡 | 测试覆盖 |
-| 决策、一次性 HTTP 调用和 API key 中转共用一个提供方，分别模拟欠费、当日额度用尽、key 被拒和分钟限速 | 前三种在 `GET /api/agents/load` 的 `outOfQuota` 里各显示对应的 `reason` 和 `until`。同一提供方的请求停发，一次性调用记 `refused`。所有能答的模型都暂停时抛 `DecisionCooling`。重开主库仍暂停，到期、检查 key 通过或手动解除后恢复。分钟限速只在进程内退避。 | `test/kernel/agent/ai/key-pause.test.ts` |
+| 同一提供方的向量达到每日上限、图片鉴权失败，再模拟欠费 | 前两次只停对应模型，重开主库仍有效。欠费后整把 key 暂停，决策和一次性调用停发，中转仍请求上游。 `GET /api/agents/load` 的 `outOfQuota` 列出来源、原因和恢复时间。 | `test/kernel/agent/ai/key-pause.test.ts` |
+| 暂停期间指定 `only`、检查 key 或按提供方手动解除 | `only` 照问，答上后只清整把 key 和该模型的暂停。检查通过或手动解除清掉该提供方全部暂停。内置决策提供方连续失败和分钟限速只在进程内退避。 | `test/kernel/agent/ai/key-pause.test.ts` |
 | 设置 → 后端与模型 → 决策，提供方选 OpenAI | 模型下拉只有 `gpt-6-luna`（Decisions API 只接受它），页面不再列各家接口说明 | 测试覆盖 |
 | 在 设置 的“通用”和“API key”之间来回切，左侧菜单切换分类（包括刚打开还在加载时） | 页面不左右跳：滚动条的位置一直留着 | 1440 宽度下量过内容宽度不再变化 |
 | 语音 / 决策 / 图片生成 各选 OpenAI 提供方；决策再改选本机 StartLux | 状态分别显示“可用 · gpt-live-1 / gpt-6-luna / gpt-image-2”；StartLux 没装时写明要先 `omem setup` | 测试覆盖，网页待验 |

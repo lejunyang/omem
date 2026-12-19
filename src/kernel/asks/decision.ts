@@ -98,7 +98,7 @@ export function decisionOrder(app: App, rand: () => number = Math.random, only?:
   }
   const t = Date.now();
   const choices = order.map(s => {
-    const pause = keyPaused(app, s.provider);
+    const pause = !only && keyPaused(app, s.provider, s.model);
     return { ...s, pausedUntil: pause ? Date.parse(pause.until) : 0 };
   });
   const isDown = (s: typeof choices[number]) => s.pausedUntil > t || (down.get(choiceKey(s)) ?? 0) > t;
@@ -135,7 +135,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
   const able = capable.filter((s) => wanted.every((k) => s.media?.includes(k)));
   if (!able.length) throw new Error(`决策模型（${order.map((s) => s.detail).join("、")}）不读${wanted.filter((k) => !order.some((s) => s.media?.includes(k))).map((k) => MEDIA_LABEL[k]).join("、") || wanted.map((k) => MEDIA_LABEL[k]).join("、")}`);
   // Out of quota: not asked until it is back (trying one out from settings asks regardless).
-  const trial = !!opts.only && !!opts.probe;
+  const trial = !!opts.only;
   const asked = trial ? able : able.filter((s) => !s.pausedUntil);
   if (!asked.length) throw new DecisionCooling(Math.min(...able.map((s) => s.pausedUntil)));
   // With others to fall back on, a hung one is not waited out in full.
@@ -147,7 +147,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
       const deadline = Date.now() + each;
       const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, opts.task, trial);
       if (!opts.probe) down.delete(choiceKey(s));
-      if (keyPaused(app, s.provider)) clearOutOfQuota(app, `key:${s.provider}`);
+      if (keyPaused(app, s.provider, s.model)) clearOutOfQuota(app, `key:${s.provider}`, s.model);
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
       return Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, { ...answer, by: via }]));
     } catch (e) {
@@ -207,15 +207,15 @@ function pauseAfter(app: App, s: Usable, e: unknown) {
   const now = Date.now();
   const { status, body, minuteRetriesExhausted } = e as { status?: number; body?: string; minuteRetriesExhausted?: boolean };
   const p = app.config.ai.providers.find((x) => x.id === s.provider);
-  if (!status) return now + COOL_MS;
-  const c = classifyError(p?.kind ?? s.provider, status, body ?? "");
+  if (!status || !p) return now + COOL_MS;
+  const c = classifyError(p.kind, status, body ?? "");
   if (minuteRetriesExhausted) c.message = `${c.message} ${MINUTE_LIMIT_EXHAUSTED}`.trim();
-  if (p) noteProviderError(app, p.id, status, p.kind === "ark" ? { ...c, code: /^[A-Za-z0-9_.-]{1,80}$/.test(c.code ?? "") ? c.code : "", message: "方舟决策请求未成功" } : c);
+  noteProviderError(app, p.id, status, p.kind === "ark" ? { ...c, code: /^[A-Za-z0-9_.-]{1,80}$/.test(c.code ?? "") ? c.code : "", message: "方舟决策请求未成功" } : c);
   if (c.kind === "daily" || c.kind === "quota" || c.kind === "auth") {
-    markKeyPaused(app, s.provider, c.kind);
+    markKeyPaused(app, s.provider, s.model, c.kind);
     return null;
   }
-  return pauseFor(p ? c.kind : "other", now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS;
+  return pauseFor(c.kind, now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS;
 }
 
 async function ask(app: App, s: Usable, material: Material, questions: Questions, signal: AbortSignal, media: DecisionMediaInput, single: boolean, deadline: number, task: string, trial: boolean) {
