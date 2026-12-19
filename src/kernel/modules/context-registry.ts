@@ -1,9 +1,10 @@
 // 声明与绑定的进程级登记表；模块消费者随启用清单重算。
 import type { ConsumerDeclaration, ContextDeclaration, ContextId, Injection, InjectionInput, InjectionPort, InjectionPredicate, Slot } from "./context-types.ts";
+import type { ModuleManifest } from "./manifest.ts";
 import { onModuleSync } from "./sync.ts";
 
 type RegisteredContext = { owner: string; declaration: ContextDeclaration };
-type RegisteredConsumer = { owner: string; consumer: ConsumerDeclaration };
+type RegisteredConsumer = { owner: string; consumer: ConsumerDeclaration; module?: string };
 type Binding<T> = { owner: string; inputName: string; value: T };
 // 登记表容纳不同提供方的专有输入；读取时由提供方指定完整 payload 类型。
 type StoredPort = { mode: "sync" | "async"; render: (input: never) => string | Promise<string> };
@@ -14,6 +15,7 @@ function emptyRegistry() {
     contexts: new Map<ContextId, RegisteredContext>(),
     consumers: new Map<string, RegisteredConsumer>(),
     moduleConsumers: new Map<string, RegisteredConsumer>(),
+    consumerOrder: new Map<string, number>(),
     tools: new Map<string, ToolKinds>(),
     injections: new Map<string, Map<Slot, Binding<StoredPort>>>(),
     predicates: new Map<string, Map<Slot, Binding<InjectionPredicate<never>>>>(),
@@ -61,7 +63,7 @@ export function registerContext(owner: string, declarations: readonly ContextDec
   }
 }
 
-export function registerConsumers(owner: string, consumers: readonly ConsumerDeclaration[]): void {
+export function registerConsumers(owner: string, consumers: readonly ConsumerDeclaration[], order = consumers): void {
   const ids = new Set<string>();
   for (const consumer of consumers) {
     if (registry.consumers.has(consumer.id) || registry.moduleConsumers.has(consumer.id) || ids.has(consumer.id)) {
@@ -70,12 +72,21 @@ export function registerConsumers(owner: string, consumers: readonly ConsumerDec
     ids.add(consumer.id);
   }
   version++;
+  for (const { id } of order) registry.consumerOrder.set(id, registry.consumerOrder.size);
   for (const consumer of consumers) registry.consumers.set(consumer.id, { owner, consumer });
 }
 
 export const contextDeclarations = (): readonly RegisteredContext[] => [...registry.contexts.values()];
 export const contextDeclaration = (id: ContextId): RegisteredContext | undefined => registry.contexts.get(id);
-export const contextConsumers = (): readonly RegisteredConsumer[] => [...registry.consumers.values(), ...registry.moduleConsumers.values()];
+/** 平时只列启用的消费者。计算快照时传入全部模块，连同关掉的消费者一起按原登记顺序列出。 */
+export function contextConsumers(modules?: readonly ModuleManifest[]): readonly RegisteredConsumer[] {
+  const contributed = modules
+    ? modules.flatMap(m => (m.consumers ?? []).map(consumer => ({ owner: m.id, consumer, module: m.id })))
+    : registry.moduleConsumers.values();
+  const order = registry.consumerOrder;
+  return [...registry.consumers.values(), ...contributed].sort((a, b) =>
+    (order.get(a.consumer.id) ?? order.size) - (order.get(b.consumer.id) ?? order.size));
+}
 /** 经 registerConsumers 登记的消费者，不含随启用集合重算的模块消费者。 */
 export const registeredContextConsumers = (): readonly RegisteredConsumer[] => [...registry.consumers.values()];
 /** 登记表里种类和常驻消费者的版本，变了说明有效快照要重算。 */

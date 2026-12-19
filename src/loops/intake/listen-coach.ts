@@ -259,7 +259,6 @@ export function learnFromHistory(app: App, contextId: string, opts: { chats: str
 }
 
 export function collectOwnerReplies(app: App) {
-  if (!intakeEnabled()) return 0;
   const key = "listen_owner_replies_ms";
   const from = Number(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? Date.now() - 3600_000);
   let latest = from;

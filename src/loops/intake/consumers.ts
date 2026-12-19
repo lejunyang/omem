@@ -100,3 +100,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     files: ["listen-meetings.ts"],
   },
 ];
+
+// 关掉关注后，启动时仍按事项开关整理关联，指标工具仍由指标模块提供。
+export const coreConsumerIds = ["intake.items", "intake.metrics"];

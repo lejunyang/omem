@@ -61,3 +61,6 @@ export const consumers: readonly ConsumerDeclaration[] = [
     files: ["probes/probes.ts"],
   },
 ];
+
+// 关注和“有人找你”也用快速分诊和预查，关掉业务规则后仍可用。
+export const coreConsumerIds = ["first-look", "rules.probes"];
