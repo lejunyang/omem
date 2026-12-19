@@ -129,8 +129,14 @@ onModuleSync(enabled => {
   }
 });
 
-let jobs: Cron[] = [];
-let watchdog: NodeJS.Timeout | null = null;
+let scheduler: { app: App; jobs: Cron[]; watchdog: NodeJS.Timeout } | undefined;
+
+export function stopScheduler(app: App) {
+  if (scheduler?.app !== app) return;
+  for (const job of scheduler.jobs) job.stop();
+  clearInterval(scheduler.watchdog);
+  scheduler = undefined;
+}
 
 /** One firing: marks the schedule as run, then hands it to its kind. Nothing here may throw into croner. */
 function fire(app: App, s: Schedule, runner: Runner) {
@@ -156,8 +162,8 @@ let zoneChangedAt = 0;
 export function restartScheduler(app: App) {
   if (zoneNow && zoneNow !== app.config.timezone) zoneChangedAt = Date.now();
   zoneNow = app.config.timezone;
-  for (const j of jobs) j.stop();
-  jobs = [];
+  if (scheduler) stopScheduler(scheduler.app);
+  const jobs: Cron[] = [];
   for (const s of listSchedules(app)) {
     if (!s.enabled) continue;
     const runner = runners.get(s.kind);
@@ -166,14 +172,14 @@ export function restartScheduler(app: App) {
   }
   // A firing the timer missed (it happened twice for the nightly dream with no trace, and a service
   // that was down at the time misses it too) is made up for within a minute or so.
-  if (watchdog) clearInterval(watchdog);
-  watchdog = setInterval(() => catchUpSchedules(app), 60_000);
+  const watchdog = setInterval(() => catchUpSchedules(app), 60_000);
   watchdog.unref();
+  scheduler = { app, jobs, watchdog };
 }
 
 /** After the owner changed the time zone: the timers are made again in it, if this process runs them. */
 export function rezoneScheduler(app: App) {
-  if (watchdog && zoneNow !== app.config.timezone) restartScheduler(app);
+  if (scheduler && zoneNow !== app.config.timezone) restartScheduler(app);
 }
 
 /** How late a missed firing may still be made up: later than this it waits for its next time. */

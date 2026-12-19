@@ -1,5 +1,6 @@
 import { dbBackend, one } from "../../core/db.ts";
 import { sqliteFreeBytes, sqliteCompact } from "../../kernel/db/sqlite-file.ts";
+import { stopScheduler } from "../../kernel/runs/scheduler.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Command } from "commander";
@@ -25,11 +26,12 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
     .option("--host <host>", "监听地址")
     .option("--no-background", "只开网页和接口：不启动定时任务、渠道和采集（打开一份备份数据来看时用，配合 --home <目录>）")
     .action(async (o) => {
-      await boot(home(), { port: o.port, host: o.host, background: o.background });
+      const { app } = await boot(home(), { port: o.port, host: o.host, background: o.background });
       let stopping = false;
       const shutdown = async () => {
         if (stopping) return;
         stopping = true;
+        stopScheduler(app);
         (await import("../../kernel/agent/run/runs.ts")).stopWorker();
         // Turns running under agent hosts are held for the omem that comes back (agents/hosted.ts); their
         // tool calls wait from now on, and the calls omem is answering get a few seconds to finish.

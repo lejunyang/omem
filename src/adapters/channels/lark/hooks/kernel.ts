@@ -6,9 +6,6 @@ import { json } from "../../../../core/util.ts";
 import { chatSettings, type ChatSettings } from "../../../../kernel/agent/session/threads.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
 import type {} from "../../../../kernel/channels/points.ts";
-import { asLarkUser } from "../auth/lark-user.ts";
-import { larkCli } from "../lark-cli.ts";
-import { positionOf } from "../messages/lark-messages.ts";
 
 const subscriptionsOf = (app: App) => json<{ chatId: string; spaceId: string }[]>(one<{ value: string }>(app.db,
   "select value from kv where key='lark_subscriptions'")?.value, []);
@@ -45,18 +42,6 @@ extend("lark", "captureRouting", {
   sourceUri: chatId => `lark:${chatId}`,
 });
 
-extend("lark", "citationPositions", {
-  channel: "lark",
-  fetch: (app, userId, messageIds) => asLarkUser(app, userId, async () => {
-    const value = await larkCli(["im", "+messages-mget", "--message-ids", messageIds.join(","), "--no-reactions", "--as", "user", "--format", "json"], 15_000);
-    const messages = (value?.data?.messages ?? value?.data?.items ?? []) as { message_id?: string; message_position?: string | number }[];
-    return messages.flatMap((message) => {
-      const position = positionOf(message);
-      return message.message_id && position !== null ? [{ messageId: message.message_id, position }] : [];
-    });
-  }),
-});
-
 import type {} from "../../../../kernel/asks/channel-points.ts";
 import { readMessageIds } from "../lark-read.ts";
 import { ownerReactionsSeen } from "../cards/lark-feedback.ts";
@@ -70,10 +55,11 @@ extend("lark", "ownerReads", {
 });
 
 import type {} from "../../../../kernel/channels/citation-readers.ts";
-import { larkActing } from "../lark-cli.ts";
+import { larkActing, larkCli } from "../lark-cli.ts";
+import { positionOf } from "../messages/lark-messages.ts";
 
 // Read in the caller's lark-cli context as it is (a rule member's consent checks, a switched run's guard,
-// the run behind a connection prompt): asLarkUser would start a new one, so this is not `citationPositions`.
+// the run behind a connection prompt).
 extend("lark", "citationReaders", {
   channel: "lark",
   reader: () => larkActing()?.userId ?? null,
