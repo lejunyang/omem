@@ -141,6 +141,29 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     } finally { run(app.db, "delete from kv where key = 'decision_spent'"); }
   }, 60_000);
 
+  it.each(["run", "skip"] as const)("决策模型暂停时，定时巡检按 %s 处理普通材料，下一轮不重读", async onNoJudge => {
+    app.config.ai.decision.tasks = { "heartbeat:heartbeat": { onNoJudge } };
+    try {
+      setDecisionFetchForTests(async () => new Response(JSON.stringify({ error: { code: "insufficient_quota", message: "You exceeded your current quota" } }), { status: 429 }));
+      await expect(decide(app, "合成限流样本", { type: "yesno", instructions: "要看吗" }, { task: "heartbeat" })).rejects.toThrow("429");
+      const queued = createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检",
+        trigger: { via: "schedule", source: { kind: "schedule", id: "heartbeat", name: "巡检" } } });
+      const done = await waitForRun(app, queued.id);
+      expect(done.status).toBe("done");
+      expect(skipped()).toEqual([]);
+      if (onNoJudge === "run") expectStarted(done.id);
+      else {
+        expect(done.output).toMatchObject({ gated: true, summary: expect.stringContaining("跳过") });
+        expect(promptLog()).toEqual([]);
+      }
+      expect((await tick()).output.summary).toBe("没有新动静");
+      expect(promptLog()).toHaveLength(onNoJudge === "run" ? 1 : 0);
+    } finally {
+      delete app.config.ai.decision.tasks;
+      run(app.db, "delete from kv where key = 'decision_spent'");
+    }
+  }, 60_000);
+
   it("预筛认为要看时启动 Agent，任务列出新材料", async () => {
     probability = 0.9;
     const done = await tick();

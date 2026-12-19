@@ -24,6 +24,11 @@ export const itemsModule: ModuleManifest = {
   id: "items",
   label: "事项",
   description: "事项的整理、提醒、摘要、外部同步和事项页；关掉后流程也会停（流程依赖事项）",
+  modelTasks: () => [
+    { id: "item", label: "自动建事项", lane: "P1", onNoJudge: "run" },
+    { id: "item-settle:item-follow", label: "事项结算", lane: "P1" },
+    { id: "item-deadline-check:assistant", label: "事项到期检查", lane: "P1" },
+  ],
   // 名字都是核心原有的：存下的运行和改过的定时接着用。
   adopts: { runKinds: ["item-settle", "item-deadline-check"], schedules: ["item-digest", "item-provider-sync"] },
   // “今天”卡（today.ts）和临期预查卡（changes/deadline-check.ts）；外部回写的确认卡 item-provider-write 留在核心。

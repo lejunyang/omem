@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { DECISION_SCENES } from "../asks/decision-scenes.ts";
+import { noJudgeActions } from "../modules/manifest.ts";
+import { modelTask } from "../modules/host.ts";
 
 /** Agents that can run with an API key (`ai.providers`) instead of the login on this machine. */
 export const AI_KEY_BACKENDS = ["claude", "claude-cli", "codex", "codex-cli", "opencode"] as const;
@@ -108,6 +110,10 @@ export const providersFields = {
         others: z.array(z.object({ provider: z.string().min(1), model: z.string().default("") })).max(8).optional(),
         pick: z.enum(["fixed", "random"]).optional(),
         fallback: z.enum(["general", "none"]).default("general"),
+        tasks: z.record(
+          z.string().refine(id => modelTask(id)?.onNoJudge !== undefined, "任务未登记轻判不可用时的做法"),
+          z.object({ onNoJudge: z.enum(noJudgeActions) }),
+        ).optional(),
         routeMinGap: z.number().min(0).max(1).optional(),
         thresholds: z.object({
           route: z.number().min(0.5).max(0.99).default(DECISION_SCENES.route.default),

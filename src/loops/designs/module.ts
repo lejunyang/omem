@@ -24,6 +24,10 @@ export const designsModule: ModuleManifest = {
   requires: ["coding"],
   label: "方案",
   description: "编码前先写方案、评估别人写的技术方案，方案的版本、意见和确认，以及没走方案的交办交的变更说明",
+  modelTasks: () => [
+    { id: "design:tech-designer", label: "技术方案设计", lane: "P0" },
+    { id: "code:tech-designer", label: "编码方案设计", lane: "P0" },
+  ],
   adopts: { roles: ["tech-designer"], runKinds: ["design"] },
   roles: [{ name: "tech-designer", file: new URL("./roles/tech-designer.md", import.meta.url), group: "code" }],
   toolGroups: [

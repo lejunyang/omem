@@ -15,6 +15,11 @@ declare module "../../kernel/agent/run/run-kinds.ts" {
 export const memoryModule: ModuleManifest = {
   id: "memory", label: "记忆",
   description: "长期记忆：记、改、召回、复核、整理和做梦",
+  modelTasks: () => [
+    { id: "memory-review:memory-reviewer", label: "记忆复核", lane: "P2" },
+    { id: "memory-organize:memory-organizer", label: "记忆目录整理", lane: "P3" },
+    { id: "dream:dreamer", label: "做梦整理", lane: "P3" },
+  ],
   adopts: { roles: ["dreamer"], runKinds: ["dream"], schedules: ["memory-review", "memory-organize", "dream"] },
   roles: [
     { name: "dreamer", file: new URL("./roles/dreamer.md", import.meta.url), group: "memory", upkeep: true },
