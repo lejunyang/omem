@@ -2,6 +2,7 @@ import { one } from "../../core/db.ts";
 import { json } from "../../core/util.ts";
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 import { AGENTS } from "../../kernel/identity/routes/rule.ts";
+import { consumers, coreConsumerIds } from "./consumers.ts";
 
 declare module "../../kernel/agent/role-catalog.ts" {
   interface ModuleRoles { "listen-coach": true; "listen-triage": true }
@@ -30,6 +31,7 @@ export const intakeModule: ModuleManifest = {
   id: "intake",
   label: "关注",
   description: "群聊关注、关注旁听、问题回查和回复经验；关闭不影响材料导入和指标",
+  consumers: consumers.filter(c => !coreConsumerIds.includes(c.id)),
   adopts: { roles: ["listen-coach", "listen-triage"], runKinds: ["listen-coach", "listen-triage", "problem-follow"] },
   roles: [
     { name: "listen-coach", file: new URL("./roles/listen-coach.md", import.meta.url), group: "improve" },

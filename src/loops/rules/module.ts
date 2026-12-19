@@ -1,5 +1,6 @@
 import { AGENTS, cap, type RouteRule } from "../../kernel/identity/routes/rule.ts";
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
+import { consumers, coreConsumerIds } from "./consumers.ts";
 import { RULES_MODULE } from "./module/activation.ts";
 import type { StepOutput } from "./probes/probes.ts";
 import type { RuleAction, RuleEvent } from "./types.ts";
@@ -40,6 +41,7 @@ export const rulesModule: ModuleManifest = {
   id: RULES_MODULE,
   label: "规则",
   description: "业务规则与自动触发，不影响操作审批、成员身份撤回和 Agent 的临时唤醒",
+  consumers: consumers.filter(c => !coreConsumerIds.includes(c.id)),
   adopts: { runKinds: ["rule-fire", "rule-script"] },
   runKinds: {
     async "rule-fire"(ctx) {
