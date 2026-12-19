@@ -8,9 +8,7 @@ import { addRunEvent, createRun, listRuns, startWorker } from "./kernel/agent/ru
 import { startSessionCleanup } from "./kernel/agent/session/session-cleanup.ts";
 import { extensions } from "./kernel/modules/extension-points.ts";
 import { App } from "./core/app.ts";
-import { configPresetScheduleIntent } from "./core/config.ts";
-import { presets, presetScheduleDefinition } from "./app/presets.ts";
-import { consumePresetScheduleIntent } from "./kernel/runs/preset-schedules.ts";
+import { presets } from "./app/presets.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./kernel/runs/scheduler.ts";
 import { hostAccount, isHostJob } from "./kernel/identity/space-jobs.ts";
 import { backupOnly } from "./kernel/base/node-mode.ts";
@@ -84,19 +82,6 @@ export type BootOptions = { port?: number; host?: string; quiet?: boolean; backg
 
 export async function boot(home?: string, opts: BootOptions = {}) {
   const app = App.open(home);
-  // Read the intent from the same config snapshot as the module switches. It must take effect before
-  // default schedules seed their rows, and before any operations can enqueue or execute those schedules.
-  try {
-    const preset = consumePresetScheduleIntent(app.db, configPresetScheduleIntent(app.config), presetScheduleDefinition);
-    if (preset?.applied.length) console.log(`[omem] 预设定时已应用：${preset.applied.join("、")}`);
-    if (preset?.skipped.length) {
-      const why = { "manual-change": "保存预设后已修改", "definition-changed": "当前版本的定时定义已变化", "space-scoped": "仅用于特定空间" };
-      console.warn(`[omem] 预设定时未改动：${preset.skipped.map(({ id, reason }) => `${id}（${why[reason]}）`).join("、")}`);
-    }
-  } catch (e) {
-    app.db.close();
-    throw e;
-  }
   // Settle the disabled interval and old drafts before any listener can process a message or release a notification.
   (await import("./loops/mentions/state.ts")).syncMentionStartup(app);
   (await import("./loops/situations/state.ts")).syncSituationStartup(app);

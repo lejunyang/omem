@@ -7,7 +7,6 @@ import { all, one, run } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
 import { mark } from "../base/diagnostics/loop-monitor.ts";
 import { withTrigger } from "./run-trigger.ts";
-import { presetScheduleCatchUpFloors } from "./preset-schedules.ts";
 import { insertScheduleIfMissing } from "./schedule-rows.ts";
 import { scheduleHeld } from "../base/node-mode.ts";
 
@@ -177,6 +176,11 @@ export function restartScheduler(app: App) {
   scheduler = { app, jobs, watchdog };
 }
 
+/** Refresh existing timers without starting background jobs in setup or the CLI. */
+export function refreshScheduler(app: App) {
+  if (scheduler?.app === app) restartScheduler(app);
+}
+
 /** After the owner changed the time zone: the timers are made again in it, if this process runs them. */
 export function rezoneScheduler(app: App) {
   if (scheduler && zoneNow !== app.config.timezone) restartScheduler(app);
@@ -193,12 +197,10 @@ const CATCH_UP_SKIP_NEXT_MS = 3600_000;
  * Schedules whose last scheduled time passed without a firing (last_run_at older than it): run each
  * once now and say so in the log. Tasks that run again within the hour wait for that; a schedule
  * that never ran is left alone (a new library or a newly enabled task starts at its next time), so
- * is one missed longer ago than CATCH_UP_WITHIN_MS. Presets that re-enable an existing task also
- * leave its last run untouched and exclude times before the new activation.
+ * is one missed longer ago than CATCH_UP_WITHIN_MS.
  */
 export function catchUpSchedules(app: App, at = new Date()): string[] {
   const fired: string[] = [];
-  const presetFloors = presetScheduleCatchUpFloors(app.db);
   for (const s of listSchedules(app)) {
     if (!s.enabled || !s.lastRunAt || scheduleHeld(app, s.kind)) continue;
     const runner = runners.get(s.kind);
@@ -214,7 +216,7 @@ export function catchUpSchedules(app: App, at = new Date()): string[] {
     // Frequent tasks (every few minutes) just wait for their next time.
     if (!due || (next && next.getTime() - at.getTime() < CATCH_UP_SKIP_NEXT_MS)) continue;
     const late = at.getTime() - due.getTime();
-    if (late < CATCH_UP_AFTER_MS || late > CATCH_UP_WITHIN_MS || Date.parse(s.lastRunAt) >= due.getTime() || due.getTime() < Math.max(zoneChangedAt, s.spaceId === null ? (presetFloors[s.id] ?? 0) : 0)) continue;
+    if (late < CATCH_UP_AFTER_MS || late > CATCH_UP_WITHIN_MS || Date.parse(s.lastRunAt) >= due.getTime() || due.getTime() < zoneChangedAt) continue;
     console.warn(`[omem] 定时任务 ${s.id} 错过了 ${due.toISOString()} 的时间点（上次 ${s.lastRunAt}），现在补跑`);
     fire(app, s, runner);
     fired.push(s.id);

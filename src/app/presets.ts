@@ -87,6 +87,7 @@ export function presetScheduleDefinition(id: string): { id: string; kind: string
 
 export type PresetConfigPatch = PresetSettings & { presetId?: string; modules?: { disabled: string[] }; context?: { disabled: string[] } };
 export type PresetScheduleChange = { id: string; kind: string; expectedEnabled: boolean | null; nextEnabled: boolean };
+type SkippedSchedule = { id: string; reason: "manual-change" | "definition-changed" | "space-scoped" };
 export type PresetInput = {
   config: Record<string, unknown>;
   schedules: readonly { id: string; kind: string; enabled: boolean; scoped?: boolean }[];
@@ -106,6 +107,7 @@ export type PresetPlan = {
   requiresRestart: boolean;
   configPatch: PresetConfigPatch;
   schedules: readonly PresetScheduleChange[];
+  skipped: SkippedSchedule[];
   changes: readonly Change[];
   conflicts: readonly Conflict[];
   channels: readonly { id: ChannelId; connected: boolean }[];
@@ -154,6 +156,7 @@ export function previewPreset(presetId: string, current: PresetInput): PresetPla
   const configPatch: PresetConfigPatch = {};
   const changes: Change[] = [], conflicts: Conflict[] = [];
   const scheduleChanges: PresetScheduleChange[] = [];
+  const skipped: SkippedSchedule[] = [];
   // 去掉所有不相关的字段；解析失败只报告路径，不回显输入值或带着值的 Zod 错误。
   const settings = settingsSchema.safeParse(settingsObject(current.config));
   const declaredContexts = contextDeclarations();
@@ -165,7 +168,8 @@ export function previewPreset(presetId: string, current: PresetInput): PresetPla
     if (explicit) conflicts.push({ phase, path, code: "override", blocking: false });
   };
   const rawPreset = current.config.presetId;
-  const previousPreset = presets.find(p => p.id === rawPreset)?.id ?? null;
+  const previous = presets.find(p => p.id === rawPreset);
+  const previousPreset = previous?.id ?? null;
   // revision 只绑定模板涉及的明示值及标准行，不绑定其他用户配置、连接或凭据。
   const basis: unknown[] = [1, preset, previousPreset];
   if (!settings.success) {
@@ -222,24 +226,27 @@ export function previewPreset(presetId: string, current: PresetInput): PresetPla
 
   for (const s of preset.schedules) {
     const definition = presetScheduleDefinition(s.id);
-    if (!definition || definition.kind !== s.kind) {
-      blocked("schedules", s.id, "unavailable");
-      continue;
-    }
-    const matches = current.schedules.filter(row => row.id === s.id);
-    if (matches.length > 1 || matches.some(row => row.kind !== s.kind)) {
-      blocked("schedules", s.id, "schedule-kind");
+    const row = current.schedules.find(row => row.id === s.id);
+    if (!definition || definition.kind !== s.kind || (row && row.kind !== s.kind)) {
+      skipped.push({ id: s.id, reason: "definition-changed" });
+      conflicts.push({ phase: "schedules", path: s.id, code: definition?.kind === s.kind ? "schedule-kind" : "unavailable", blocking: false });
       basis.push([s.id, "conflict"]);
       continue;
     }
-    if (matches[0]?.scoped) {
-      blocked("schedules", s.id, "schedule-space");
+    if (row?.scoped) {
+      skipped.push({ id: s.id, reason: "space-scoped" });
+      conflicts.push({ phase: "schedules", path: s.id, code: "schedule-space", blocking: false });
       basis.push([s.id, "scope-conflict"]);
       continue;
     }
-    const expected = matches[0]?.enabled ?? null;
+    const expected = row?.enabled ?? null;
     basis.push([s.id, expected]);
     if (expected !== s.enabled) {
+      const prior = previous?.schedules.find(task => task.id === s.id);
+      if (row && prior && row.enabled !== prior.enabled) {
+        skipped.push({ id: s.id, reason: "manual-change" });
+        continue;
+      }
       scheduleChanges.push({ id: s.id, kind: s.kind, expectedEnabled: expected, nextEnabled: s.enabled });
       changed("schedules", s.id, expected, s.enabled, expected !== null);
     }
@@ -254,7 +261,8 @@ export function previewPreset(presetId: string, current: PresetInput): PresetPla
     ? ["existing-reply-authorization"] as const : [];
   basis.push(warnings.length > 0);
   return {
-    presetId, status, phases, requiresRestart: status === "ready" && changes.some(c => c.path !== "presetId"), configPatch, schedules: scheduleChanges, changes, conflicts,
+    presetId, status, phases, requiresRestart: status === "ready" && changes.some(c => c.phase === "config" && c.path !== "presetId"),
+    configPatch, schedules: scheduleChanges, skipped, changes, conflicts,
     revision: createHash("sha256").update(JSON.stringify(basis)).digest("hex"),
     channels: (preset.channels ?? []).map(id => ({ id, connected: current.connectedChannels?.includes(id) ?? false })),
     warnings,
