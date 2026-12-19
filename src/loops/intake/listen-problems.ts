@@ -11,7 +11,8 @@ import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { channelOf } from "../../kernel/channels/registry.ts";
 import { ownWatchRun } from "./listen-member.ts";
 import { addChange } from "../../context/items/changes/changes.ts";
-import { contextOfConversation, defaultContext, DEFAULT_CONTEXT_ID, getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
+import { DEFAULT_CONTEXT_ID, type Problem, type ProblemState } from "../../context/cases/records.ts";
+import { contextOfConversation, defaultContext, getContext, LISTEN_CHANNEL, type ListenContext } from "./listen.ts";
 
 /**
  * The problems a 「关注」 is helping with, one per group or topic (an on-call group is one ticket). The
@@ -27,15 +28,6 @@ import { contextOfConversation, defaultContext, DEFAULT_CONTEXT_ID, getContext, 
  *
  * Closed problems are what listen-coach learns “how far to follow” from (listen-coach.ts).
  */
-export type ProblemState = "open" | "waiting" | "blocked" | "closed";
-export type Problem = {
-  id: string; contextId: string; chatId: string; topicId: string; title: string; state: ProblemState;
-  known: string; awaiting: string; doneWhen: string; conclusion: string; recheckAt: string | null;
-  runId: string | null; rounds: number; createdAt: string; updatedAt: string; closedAt: string | null;
-  /** Messages up to here were looked at (a screening found nothing in them, or the handler saw them). */
-  seenMs: number;
-  sourceSpaces: Origins;
-};
 type Row = {
   id: string; context_id: string; chat_id: string; topic_id: string; title: string; state: ProblemState; known: string; awaiting: string;
   done_when: string; conclusion: string; recheck_at: string | null; run_id: string | null; rounds: number; created_at: string; updated_at: string; closed_at: string | null;

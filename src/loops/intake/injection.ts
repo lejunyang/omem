@@ -9,6 +9,7 @@ import type { InjectionInput } from "../../kernel/modules/context-types.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import { intakeEnabled } from "./enabled.ts";
 import { casesText, nearCases, playbookOf } from "./listen-cases.ts";
+import { dropProblemOf, problemLine, problemsOf } from "./listen-problems.ts";
 import { defaultContext, type ListenContext } from "./listen.ts";
 
 type Subject = Pick<InjectionInput, "runId" | "beneficiary" | "spaceId" | "readable">;
@@ -24,7 +25,7 @@ export const caseInputsOn = () => intakeEnabled() && contextActive("cases");
 const globalCaseHistory = (app: App, userId: string, readable: Subject["readable"]) =>
   caseInputsOn() && readable === null && hasAllSpaces(app, userId);
 
-const mentionCases = { caseInputsOn, globalCaseHistory, caseSite, defaultContext };
+const mentionCases = { caseInputsOn, globalCaseHistory, caseSite, defaultContext, nearCases, problemsOf, problemLine, dropProblemOf };
 declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints { mentionCases: typeof mentionCases }
 }
