@@ -14,7 +14,8 @@ type Tool = { name: string; description: string; write: boolean; roleOnly?: bool
 type Group = { id: string; label: string; tools: string[] };
 type Shown = Group & { items: Tool[]; wholeable: boolean };
 
-const props = withDefaults(defineProps<{ modelValue: string[]; tools: Tool[]; groups: Group[]; locked?: string[] }>(), { locked: () => [] });
+/** `blocked`: tools this profile may not have (a guest profile's); they cannot be ticked, a group holding one is ticked tool by tool. */
+const props = withDefaults(defineProps<{ modelValue: string[]; tools: Tool[]; groups: Group[]; locked?: string[]; blocked?: string[]; blockedLabel?: string }>(), { locked: () => [], blocked: () => [], blockedLabel: "不能用" });
 const emit = defineEmits<{ "update:modelValue": [value: string[]] }>();
 
 const open = ref(false);
@@ -40,6 +41,9 @@ const on = (g: Shown, t: Tool) => !left(t.name) && (has(t.name) || (whole(g) && 
 const picked = (g: Shown) => g.items.filter((t) => on(g, t)).length;
 const leftOut = (g: Shown) => g.tools.filter(left).length;
 const fixed = (name: string) => props.locked.includes(name);
+const barred = (name: string) => props.blocked.includes(name);
+/** A whole group would bring a blocked tool: it is picked one by one (unticking a group already whole stays possible). */
+const groupBarred = (g: Shown) => !whole(g) && g.items.some((t) => !t.roleOnly && barred(t.name));
 
 /** The group's box: off or some → the whole group; whole → none of it. */
 function toggleGroup(g: Shown) {
@@ -66,11 +70,13 @@ const drop = (entry: string) => emit("update:modelValue", props.modelValue.filte
 
 /** What is chosen, at a glance: whole groups first, then single tools; names that no longer exist stay removable. */
 const chips = computed(() => {
-  const out: { key: string; label: string; note?: string; mono?: boolean; missing?: boolean; title?: string; keep?: boolean; remove: () => void }[] = [];
+  const out: { key: string; label: string; note?: string; mono?: boolean; missing?: boolean; barred?: boolean; title?: string; keep?: boolean; remove: () => void }[] = [];
   for (const g of shownGroups.value) {
     if (!whole(g)) continue;
     const n = leftOut(g);
-    out.push({ key: `group:${g.id}`, label: g.label, note: n ? `整组，排除 ${n} 个` : "整组", title: `group:${g.id}${n ? `，排除 ${g.tools.filter(left).join("、")}` : ""}`, remove: () => toggleGroup(g) });
+    const bad = g.items.filter((t) => !t.roleOnly && !left(t.name) && barred(t.name)).map((t) => t.name);
+    out.push({ key: `group:${g.id}`, label: g.label, note: n ? `整组，排除 ${n} 个` : "整组", barred: !!bad.length,
+      title: bad.length ? `整组带进了${props.blockedLabel}的 ${bad.join("、")}` : `group:${g.id}${n ? `，排除 ${g.tools.filter(left).join("、")}` : ""}`, remove: () => toggleGroup(g) });
   }
   const covered = new Set(shownGroups.value.filter(whole).flatMap((g) => g.tools));
   for (const e of props.modelValue) {
@@ -81,7 +87,7 @@ const chips = computed(() => {
       if (!covered.has(e.slice(1))) out.push({ key: e, label: e, mono: true, missing: true, title: "排除的工具不在任何选中的分组里", remove: () => drop(e) });
     } else {
       const t = byName.value.get(e);
-      out.push({ key: e, label: e, mono: true, missing: !t, keep: fixed(e), title: fixed(e) ? "这个角色用它交结果，不能去掉" : t ? `${t.write ? "（写）" : ""}${t.description}` : "已不存在", remove: () => drop(e) });
+      out.push({ key: e, label: e, mono: true, missing: !t, barred: barred(e), keep: fixed(e), title: fixed(e) ? "这个角色用它交结果，不能去掉" : barred(e) ? `${props.blockedLabel}，保存前去掉` : t ? `${t.write ? "（写）" : ""}${t.description}` : "已不存在", remove: () => drop(e) });
     }
   }
   return out;
@@ -113,7 +119,7 @@ function stateOf(g: Shown) {
 <template>
   <div class="tool-picker">
     <div class="chips">
-      <span v-for="c in chips" :key="c.key" class="chip" :class="{ missing: c.missing }" :title="c.title">
+      <span v-for="c in chips" :key="c.key" class="chip" :class="{ missing: c.missing, barred: c.barred }" :title="c.title">
         <span class="chip-name" :class="{ mono: c.mono }">{{ c.label }}</span>
         <span v-if="c.note" class="chip-note">{{ c.note }}</span>
         <button v-if="!c.keep" type="button" class="chip-x" :aria-label="`移除 ${c.label}`" @click="c.remove()">×</button>
@@ -127,7 +133,7 @@ function stateOf(g: Shown) {
       <div class="groups">
         <div v-for="{ g, items } in visible" :key="g.id || '_other'" class="group" :class="{ on: whole(g) || picked(g) > 0 }">
           <div class="head">
-            <UiCheckbox v-if="g.wholeable" size="sm" :model-value="whole(g)" :aria-label="`整组：${g.label}`" @update:model-value="toggleGroup(g)" />
+            <UiCheckbox v-if="g.wholeable" size="sm" :model-value="whole(g)" :disabled="groupBarred(g)" :aria-label="`整组：${g.label}`" @update:model-value="toggleGroup(g)" />
             <span v-else class="no-box" />
             <button type="button" class="name" :aria-expanded="isOpen(g)" @click="toggleOpen(g)">
               <span class="label">{{ g.label }}</span>
@@ -136,9 +142,10 @@ function stateOf(g: Shown) {
             </button>
           </div>
           <div v-if="isOpen(g)" class="tools">
-            <UiCheckbox v-for="t in items" :key="t.name" size="sm" :model-value="on(g, t)" :disabled="fixed(t.name) && on(g, t)" :aria-label="t.name" @update:model-value="toggleTool(g, t)">
+            <UiCheckbox v-for="t in items" :key="t.name" size="sm" :model-value="on(g, t)" :disabled="(fixed(t.name) && on(g, t)) || (barred(t.name) && !on(g, t))" :aria-label="t.name" @update:model-value="toggleTool(g, t)">
               <span class="tool">
                 <span class="mono">{{ t.name }}</span>
+                <span v-if="barred(t.name)" class="tag bar">{{ blockedLabel }}</span>
                 <span v-if="t.write" class="tag">写</span>
                 <span v-if="fixed(t.name)" class="tag">这个角色用它交结果，不能去掉</span>
                 <span v-else-if="t.roleOnly" class="tag">内置角色交结果用，不随整组</span>
@@ -321,6 +328,14 @@ function stateOf(g: Shown) {
   background: var(--hover);
   color: var(--ink-2);
   white-space: nowrap;
+}
+.tag.bar {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.chip.barred {
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 .tag.off {
   background: var(--accent-soft);

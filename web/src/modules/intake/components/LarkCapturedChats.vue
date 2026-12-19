@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { moduleOn } from "../../../lib/caps";
-import { computed, ref } from "vue";
-import { put } from "../../../api";
+import { computed, onMounted, ref } from "vue";
+import { get, put } from "../../../api";
 import { fmtTime, relTime, state, toast } from "../../../store";
 import { spaceOptions } from "../../spaces/lib/spaces";
 import Icon from "../../../ui/Icon.vue";
@@ -26,7 +26,7 @@ export type CapturedChat = {
   spaceId: string;
   backfilling: boolean;
   /** What the chat's own commands set for the bot's answers there; only what differs from the default. */
-  answering?: { context?: "chat" | "isolated"; reply?: "topic"; idleHours?: number; spec?: string } | null;
+  answering?: { context?: "chat" | "isolated"; reply?: "topic"; idleHours?: number; spec?: string; guestSpec?: string } | null;
 };
 
 /**
@@ -78,6 +78,19 @@ async function call(c: CapturedChat, path: string, body: unknown, done: string) 
 const subscribe = (c: CapturedChat, on: boolean) => call(c, "subscription", { subscribed: on, name: c.name }, on ? `已订阅：${oneLine(c.name)}` : `已取消订阅：${oneLine(c.name)}`);
 const setSpace = (c: CapturedChat, spaceId: string) => call(c, "space", { spaceId }, `之后的消息采集到：${state.spaces.find((s) => s.id === spaceId)?.name ?? spaceId}`);
 const setPolicy = (c: CapturedChat, policy: Policy | "") => call(c, "policy", { policy: policy || null }, policy ? `已改为：${policyLabel.value[policy]}` : "已恢复默认");
+
+// 访客档案 of a group: the enabled profiles with a `guest` block (only the owner's GET /api/agents carries it).
+const guestSpecs = ref<{ name: string; description: string }[]>([]);
+onMounted(() => void get<{ name: string; description: string; status?: string; guest?: unknown }[]>("/api/agents")
+  .then((list) => (guestSpecs.value = list.filter((s) => s.guest && s.status !== "draft")))
+  .catch(() => {}));
+const isGroup = (c: CapturedChat) => c.kind === "group" || c.kind === "topic";
+function guestOptions(c: CapturedChat) {
+  const bound = c.answering?.guestSpec;
+  const list = guestSpecs.value.map((s) => ({ value: s.name, label: s.name, hint: s.description }));
+  return [{ value: "", label: "不用" }, ...list, ...(bound && !list.some((o) => o.value === bound) ? [{ value: bound, label: bound, hint: "档案已不可用" }] : [])];
+}
+const setGuest = (c: CapturedChat, spec: string) => call(c, "policy", { guestSpec: spec || null }, spec ? `访客提问由 ${spec} 回答` : "已清除访客档案");
 </script>
 
 <template>
@@ -91,6 +104,7 @@ const setPolicy = (c: CapturedChat, policy: Policy | "") => call(c, "policy", { 
       <label class="search-mini row"><Icon name="search" :size="13" /><input v-model="filter" placeholder="按名称筛选" aria-label="按名称筛选会话" /></label>
     </div>
     <p class="note muted small">打开开关即订阅：一定读取，按“保存并整理”。空间只影响之后采集的消息，已保存的不搬。</p>
+    <p v-if="guestSpecs.length" class="note muted small">群里绑了访客档案，访客的提问就由它回答，优先于规则选的档案。</p>
     <div v-if="!shown.length" class="muted small empty">{{ filter ? "没有名称匹配的会话" : "还没有订阅的会话" }}</div>
     <div v-else class="scroller">
       <VirtualList :items="shown" :item-key="(c) => c.chatId" :estimate="62">
@@ -105,6 +119,10 @@ const setPolicy = (c: CapturedChat, policy: Policy | "") => call(c, "policy", { 
               </div>
               <div v-if="answeringTags(c).length" class="answering">
                 <span v-for="t in answeringTags(c)" :key="t.text" class="badge" :title="t.title">{{ t.text }}</span>
+              </div>
+              <div v-if="isGroup(c) && (guestSpecs.length || c.answering?.guestSpec)" class="guest-line small">
+                <span class="muted">访客档案</span>
+                <UiSelect :model-value="c.answering?.guestSpec ?? ''" variant="inline" size="sm" :aria-label="`${oneLine(c.name)} 的访客档案`" :options="guestOptions(c)" @change="(v) => setGuest(c, v as string)" />
               </div>
               <div class="meta muted small">
                 <span>{{ kindLabel[c.kind] ?? c.kind }}</span>
@@ -226,6 +244,12 @@ a.name:hover {
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.guest-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 .meta {
   display: flex;

@@ -3,6 +3,16 @@ import { del, get, put } from "../../../api";
 import { confirmDialog } from "../../../lib/dialog";
 import { state, toast } from "../../../store";
 import type { Spec, SpecDetail, SpecSummary, useAgentCatalog } from "./agent-catalog";
+import { guestFrom } from "./guest-mode";
+
+/** A refused profile comes back as the schema's issue list in JSON: its messages, one after another. */
+function issueText(message: string) {
+  try {
+    const issues = JSON.parse(message) as { message?: string }[];
+    if (Array.isArray(issues) && issues.every((i) => typeof i?.message === "string")) return issues.map((i) => i.message).join("；");
+  } catch { /* plain text */ }
+  return message;
+}
 
 export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
   const { specName, creating, roles, specs, loadLists, router, skills, mcpServers } = catalog;
@@ -17,6 +27,8 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
   const dirty = ref(false);
   const detailLoading = ref(false);
   const saving = ref(false);
+  /** The server's message when the last save was refused (shown again next to 访客模式). */
+  const saveError = ref("");
 
   /** `quiet`: refresh in place (after a change on the page), keeping the scroll position. */
   let specSeq = 0;
@@ -32,7 +44,7 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
       if (!current()) return;
       specDetail.value = d;
       if ("tools" in d) {
-        form.value = { ...d, tools: [...d.tools], spaces: [...(d.spaces ?? [])], skills: d.skills.map(s => s.name) };
+        form.value = { ...d, tools: [...d.tools], spaces: [...(d.spaces ?? [])], skills: d.skills.map(s => s.name), guest: guestFrom(d.guest) };
         const file = await get<{ raw: string }>(`/api/library-files/agent/${encodeURIComponent(name!)}`);
         if (!current()) return;
         raw.value = file.raw;
@@ -40,6 +52,7 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
         form.value = { ...blank(), ...d };
       }
       dirty.value = false;
+      saveError.value = "";
     } catch (e) {
       if (current()) toast((e as Error).message, "error");
     } finally {
@@ -58,7 +71,13 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
     const name = creating.value ? form.value.name.trim() : specName.value!;
     if (creating.value && (!name || nameError.value)) return toast(nameError.value || "先填名称", "error");
     if (!form.value.description.trim()) return toast("写一句用途：做什么、什么时候交给它", "error");
+    const g = form.value.guest;
+    if (g && !(rawMode.value && !creating.value)) {
+      if (!form.value.tools.length) return toast("访客档案要在 omem 工具里明确列出工具", "error");
+      if (!(g.perDay > 0) || !(g.perChatDay > 0)) return toast("访客的提问上限要填正整数", "error");
+    }
     saving.value = true;
+    saveError.value = "";
     try {
       if (!creating.value && !fullSpec.value) {
         await put(`/api/agents/${encodeURIComponent(name)}`, { description: form.value.description.trim(), status: form.value.status });
@@ -79,7 +98,8 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
           tools: f.tools,
           mcpServers: f.mcpServers,
           writes: f.writes,
-          fullAccess: !!f.fullAccess,
+          fullAccess: !f.guest && !!f.fullAccess,
+          ...(f.guest ? { guest: f.guest } : {}),
           space: f.space ?? "",
           spaces: f.spaces,
           cwd: f.cwd?.trim() ?? "",
@@ -94,7 +114,8 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
       if (creating.value) await router.replace({ query: { tab: "agents", name } });
       else await loadSpec();
     } catch (e) {
-      toast((e as Error).message, "error");
+      saveError.value = issueText((e as Error).message);
+      toast(saveError.value, "error");
     } finally {
       saving.value = false;
     }
@@ -127,6 +148,6 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
   return {
     form, specDetail, fullSpec, raw, rawMode, dirty, detailLoading, saving, loadSpec, startNew, NAME, nameError,
     saveSpec, approveSpec, removeSpec, toggleRaw, spaceOptions, readableOptions, skillOptions, formTools,
-    formSpaces, formSkills, missingMcp, invalidateSpec,
+    formSpaces, formSkills, missingMcp, invalidateSpec, saveError,
   };
 }
