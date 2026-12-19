@@ -1,4 +1,5 @@
 import type { App } from "../../core/app.ts";
+import { NOT_MEETING } from "../../context/cases/records.ts";
 import { all, one } from "../../core/db.ts";
 import { accessibleSpaces, personalSpaceId } from "../../core/users.ts";
 import { can } from "../../kernel/identity/permissions.ts";
@@ -84,12 +85,7 @@ export function playbookOf(app: App, c: BookContext, max = 4000, opts: { demos?:
   return text ? truncate(text, max) : "";
 }
 
-/**
- * Cases about messages, not about going into a meeting (chat_kind 'meeting', listen-meetings.ts) or keeping an
- * item the assistant made (chat_kind 'item', items/auto-cases.ts): what
- * a reply, a draft streak or the owner's reply habits are read from. The coach reads both.
- */
-export const NOT_MEETING = "chat_kind not in ('meeting', 'item')";
+export { NOT_MEETING };
 
 export type CaseLite = {
   id: string; context_id: string | null; chat_id: string; chat_kind: string; chat_name: string; settled_at: string | null; asker_id: string | null; asker_name: string; ask: string;
