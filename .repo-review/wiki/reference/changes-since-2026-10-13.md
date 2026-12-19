@@ -5,6 +5,13 @@ kind: reference
 updated: 2026-12-19
 ---
 
+## 2026-12-19　按任务登记通道和轻判不可用时的做法（主动策略 A2）
+
+- 内核和各模块登记[模型任务](../../../docs/v2/restructure/automation-batches.md)。关掉模块仍能查历史任务的名称，重复登记会在启动时报错。
+- 迁移 0289 把 `lane` 加入 `model_sends` 的主键。旧计数保留空通道，新增计数按发送时的通道累计。
+- `GET /api/runs/sends` 的 `daily` 带通道，`byLane` 按通道汇总，`byTask` 带中文名和当前通道。
+- 决策模型都在暂停时，定时巡检默认把普通材料留到补看。实例可将 `ai.decision.tasks["heartbeat:heartbeat"].onNoJudge` 设为 `run` 直接交给助手，或设为 `skip` 跳过这批。
+
 ## 2026-12-19　数据页“花费”组加了“发了多少次模型请求”（主动策略 A1b）
 
 - 能看全部运行的人按日期查看全库时，在“用了多少 token”和“花了多少时间”之间能看到这一节。

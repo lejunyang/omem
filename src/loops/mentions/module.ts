@@ -12,6 +12,12 @@ export const mentionsModule: ModuleManifest = {
   id: "mentions",
   label: "有人找你",
   description: "分诊找本人的消息，调查并拟回复",
+  modelTasks: () => [
+    { id: "triage", label: "有人找你分诊", lane: "P1", onNoJudge: "run" },
+    { id: "progress", label: "直接答复判断", lane: "P1", onNoJudge: "run" },
+    { id: "handler", label: "选择接手人", lane: "P1", onNoJudge: "run" },
+    { id: "reminder-point", label: "提醒补要点", lane: "P1" },
+  ],
   consumers,
   adopts: { roles: ["mention-triage"], runKinds: ["mention"] },
   roles: [{ name: "mention-triage", file: new URL("./roles/mention-triage.md", import.meta.url), group: "chat" }],

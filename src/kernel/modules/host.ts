@@ -83,6 +83,7 @@ export { extensions };
 
 /** Tables kept outside the kernel put themselves in step with the enabled modules through this (sync.ts). */
 export { onModuleSync };
+export { modelTask } from "./model-tasks.ts";
 
 export type ModuleSwitch = { off: { id: string; because?: string }[]; unknown: string[]; tools: string[] };
 let last: ModuleSwitch = { off: [], unknown: [], tools: [] };

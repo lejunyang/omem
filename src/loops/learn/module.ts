@@ -16,6 +16,10 @@ export const learnModule: ModuleManifest = {
   id: "learn",
   label: "学习",
   description: "学习目标、每日出卡和间隔重复的复习卡片",
+  modelTasks: () => [
+    { id: "tutor:tutor", label: "手动制作复习卡", lane: "P0" },
+    { id: "learn-feed:tutor", label: "学习补卡", lane: "P3" },
+  ],
   adopts: { roles: ["tutor"], runKinds: ["tutor", "learn-feed"], schedules: ["learn"] },
   roles: [{ name: "tutor", file: new URL("./roles/tutor.md", import.meta.url), group: "wiki", upkeep: true }],
   toolGroups: [

@@ -51,7 +51,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   server.get("/api/runs/sends", async (req) => {
     const { days } = q(z.object({ days: z.coerce.number().int().min(1).max(90).default(7) }), req.query);
     // Instance totals have no user or space to filter by.
-    if (runAudience(app, who(req))) return { daily: [], bySite: [], byTask: [] };
+    if (runAudience(app, who(req))) return { daily: [], bySite: [], byTask: [], byLane: [] };
     return modelSendStats(app, days);
   });
   // People behind recent runs (the run page's “触发人” filter); someone other than the owner sees those of their own runs.

@@ -16,6 +16,9 @@ export const skillsModule: ModuleManifest = {
   id: "skills",
   label: "技能",
   description: "技能目录、个人技能、分组整理、收取 Agent 自带的技能和晋升提示；关掉后角色照常启动",
+  modelTasks: () => [
+    { id: "skill-organize:skill-organizer", label: "技能目录整理", lane: "P3" },
+  ],
   adopts: { roles: ["skill-organizer"], runKinds: ["skill-organize"] },
   roles: [
     { name: "skill-organizer", file: new URL("./roles/skill-organizer.md", import.meta.url), group: "memory", upkeep: true },
