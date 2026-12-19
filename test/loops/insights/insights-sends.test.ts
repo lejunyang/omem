@@ -75,6 +75,33 @@ it("拦下的请求单列次数，日图、任务、模型和通道都只数发�
   expect(lanes.series[0].values).toEqual([0, 1, 0, 0, 0]);
 });
 
+it("巡检按本地日期分开数预查、间隔和多看，只有跳过记录时也显示", () => {
+  const second = start + 86_400_000;
+  for (const [id, at, heartbeatDefer] of [
+    ["early", start - 1, "gap"], ["first", start, "precheck"], ["again", start + 1, "precheck"],
+    ["judged", start + 2, undefined], ["held", second, "gap"],
+  ] as const) {
+    run(app.db, "insert into runs(id,kind,status,created_at,output) values(?,'heartbeat','done',?,?)",
+      id, new Date(at).toISOString(), JSON.stringify({ gated: true, heartbeatDefer }));
+  }
+  for (const [id, at, taken, label] of [
+    ["lowered", second, "yes", "unneeded"], ["skipped", second, "no", "unneeded"],
+    ["needed", second, "yes", "needed"], ["late", second + 86_400_000, "yes", "unneeded"],
+  ] as const) {
+    run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,label)
+      values(?,?,'heartbeat','demo','{}','{}','{}','no',?,0.6,?)`, id, new Date(at).toISOString(), taken, label);
+  }
+  recordModelSend(app, { ...decision, task: "heartbeat", at: second }, "ok");
+  const [first] = insights(app, "owner", { ...period, to: period.from }, onlySends).sections;
+  expect(first.empty).toBeUndefined();
+  expect(first.metrics.map(m => [m.label, m.value])).toEqual([["巡检预查直接跳过的轮次", 2]]);
+  const [both] = insights(app, "owner", period, onlySends).sections;
+  expect(both.metrics.map(m => [m.label, m.value])).toEqual([
+    ["发出的请求", 1], ["被拒绝", 0], ["失败", 0],
+    ["巡检预查直接跳过的轮次", 2], ["因为间隔没到而推后的轮次", 1], ["起了 Agent 但没有要说的轮次", 1],
+  ]);
+});
+
 it("空窗口只给空状态，有请求时补齐空白日期，输入和输出都是零才省去 token", () => {
   recordModelSend(app, decision, "failed");
   recordModelSend(app, { ...decision, at: start + 86_400_000 }, "ok", { input: 12 });
