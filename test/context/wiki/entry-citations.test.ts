@@ -49,7 +49,7 @@ function setup() {
   const team = upsertSource(app, { spaceId: "project-a", kind: "doc", uri: "docs/规则.md", title: "规则", text: "规则一\n规则二" });
   const share = (spaceId: string) => insertEntry(app, { spaceId, sourceId: original.id, proposalId: null, createdBy: "writer" });
   const agent = (userId: string, spaceId: string, spaces: string[] | null) =>
-    toolContextForToken(app, issueToolToken({ userId, runId: null, spaceId, spaces, tools: null, actor: "agent" }))!;
+    toolContextForToken(app, issueToolToken({ userId, runId: null, spaceId, spaces, tools: null, actor: "agent", role: "wiki-writer" }))!;
   const writeAs = (userId: string, spaceId: string, page: string, body: string, spaces: string[] | null = null) =>
     callTool(agent(userId, spaceId, spaces), "write_page", { page, title: page, summary: "s", kind: "guide", body });
   // Ordered here: the two databases put nulls at different ends.

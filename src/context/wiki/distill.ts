@@ -11,7 +11,8 @@ import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
-import { pageExists } from "./store.ts";
+import { pageExists, resolveSourceRef } from "./store.ts";
+import { refsIn } from "./questions.ts";
 import type { NominationKind, NominationStatus, NominationRow } from "./distill/nominations.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
 
@@ -401,7 +402,7 @@ export async function runDistill(ctx: RunContext) {
       const material = ns.length ? ns : list;
       const allowed = readable(material);
       const w = createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId,
-        input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自回扫和事项收尾的提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
+        input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
       run(app.db, "update distill_nominations set write_run = ?, updated_at = ? where id in (select value from json_each(?))", w.id, now(), JSON.stringify(ns.map((n) => n.id)));
     }
   } else {
@@ -427,23 +428,31 @@ export async function runDistill(ctx: RunContext) {
 }
 
 /**
- * The writing run of a page a batch planned ended: its nominations are written (a new page) or merged (the
- * page was there), pointing at it; one that failed waits for another batch, twice failed goes to the owner.
+ * A published page counts as written (a new page) or merged (the page was there), unless its check ended
+ * with points still open: that one goes to the owner. A space with checks off, or a check that never
+ * answered (the nightly audit takes those first), counts as before. A writer that stopped for lack of
+ * material leaves the nomination waiting for that material; a failed run waits for another batch, twice failed goes to the owner.
  */
 export function settleWriteRun(app: App, r: Run) {
   if (!moduleEnabled("wiki")) return;
   const ids = (r.input as { distill?: string[] }).distill;
   if (!ids?.length || (r.status !== "done" && r.status !== "failed" && r.status !== "cancelled")) return;
-  const page = (r.output as { page?: string }).page;
+  const { page, published, check, stayQuiet } = r.output;
   const slug = (r.input as { brief?: { slug?: string } }).brief?.slug ?? "";
   const space = r.spaceId ?? "";
-  const ok = r.status === "done" && !!page;
+  const saved = r.status === "done" && published === true && page;
   const before = !!(r.input as { existed?: boolean }).existed;
   tx(app.db, () => {
     for (const n of rowsOf(app, ids)) {
       if (n.status !== "pending" || n.write_run !== r.id) continue;
-      if (ok) run(app.db, "update distill_nominations set status = ?, result = ?, written_at = ?, updated_at = ? where id = ?", before ? "merged" : "written", JSON.stringify([`page:${space}/${slug}`]), now(), now(), n.id);
-      else {
+      if (r.status === "done" && stayQuiet) {
+        run(app.db, "update distill_nominations set status = 'insufficient', note = ?, updated_at = ? where id = ?", String(stayQuiet), now(), n.id);
+      } else if (saved && check !== "open") {
+        run(app.db, "update distill_nominations set status = ?, result = ?, written_at = ?, updated_at = ? where id = ?", before ? "merged" : "written", JSON.stringify([`page:${space}/${slug}`]), now(), now(), n.id);
+      } else if (saved) {
+        // Published with the checker's points still open: the owner's to look at, not counted as written.
+        run(app.db, "update distill_nominations set status = 'owner', note = ?, updated_at = ? where id = ?", `页面 ${slug} 已发布，核对还有意见，请本人查看`, now(), n.id);
+      } else {
         const tries = n.tries + 1;
         run(app.db, "update distill_nominations set write_run = null, batch_run = null, tries = ?, status = ?, note = ?, updated_at = ? where id = ?", tries, tries >= MAX_TRIES ? "owner" : "pending", tries >= MAX_TRIES ? `页面 ${slug} 两次都没有写成，留给主人看` : "", now(), n.id);
       }
@@ -453,6 +462,16 @@ export function settleWriteRun(app: App, r: Run) {
 
 /** Writing runs that ended while nobody was listening (a restart): settled on the next tick. */
 export function settleWrites(app: App) {
+  // Planned again only when a material the nomination names changed. One that names none stays as it is:
+  // any new material in the space would send it round again, and the writer would stop for the same reason.
+  for (const n of all<NominationRow>(app.db, "select * from distill_nominations where status = 'insufficient'")) {
+    const changed = refsIn([...json<string[]>(n.refs, []), n.detail].join("\n")).some(ref => {
+      const source = resolveSourceRef(app, n.space_id, ref.slice(4).split("#")[0]);
+      return source && one(app.db, "select 1 from sources where id = ? and deleted_at is null and updated_at > ?", source.id, n.updated_at);
+    });
+    if (changed)
+      run(app.db, "update distill_nominations set status = 'pending', batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?", now(), n.id);
+  }
   for (const w of all<{ write_run: string }>(app.db, "select distinct write_run from distill_nominations where status = 'pending' and write_run is not null")) {
     try {
       const r = getRun(app, w.write_run);
