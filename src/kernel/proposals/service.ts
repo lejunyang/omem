@@ -69,7 +69,7 @@ function keptFor(app: App, userId: string, records: Proposal[]): Proposal[] {
  * Drafts are the resource owner's; pending ones the proposer's and current deciders'; results follow the
  * target's readers, narrowed by the kind's `visibleTo`.
  */
-function visible(app: App, userId: string, p: Proposal): boolean {
+export function proposalVisible(app: App, userId: string, p: Proposal): boolean {
   if (p.origin.userId === userId) return true;
   if (p.state === "draft") return false;
   if (p.decided?.by === userId) return true;
@@ -83,7 +83,7 @@ function visible(app: App, userId: string, p: Proposal): boolean {
 /** A kernel-table record the caller may see; hidden ones are "not found". */
 function load(app: App, ref: ProposalRef, caller: ProposalCaller): Proposal {
   const p = readProposal(app.db, ref);
-  if (!p || !visible(app, caller.userId, p)) throw new HttpError(404, "提议不存在");
+  if (!p || !proposalVisible(app, caller.userId, p)) throw new HttpError(404, "提议不存在");
   return p;
 }
 
@@ -272,7 +272,9 @@ function route(app: App, kind: ProposalKind, p: Proposal, write: (decision: NonN
 
 const NO_MANAGER = "目标暂时没有管理者，提议先留在草稿里";
 
-async function persist(app: App, kind: ProposalKind, created: Proposal, caller: ProposalCaller, origin: Proposal["origin"], draft: boolean): Promise<Proposal> {
+type ProposedChange = Pick<Proposal, "ref" | "from" | "to" | "title" | "change" | "evidence">;
+
+async function persist(app: App, kind: ProposalKind, created: ProposedChange, caller: ProposalCaller, origin: Proposal["origin"], draft: boolean): Promise<Proposal> {
   if (!native(kind)) throw new HttpError(400, `「${kind.label}」的提议由它自己的入口保存`);
   const at = Date.now();
   const p: Proposal = { ...created, ref: { kind: kind.id, id: created.ref.id || randomUUID() }, origin,
@@ -306,6 +308,12 @@ export async function submitProposal(app: App, caller: ProposalCaller, request: 
   opts.inScope?.(created);
   const origin = { type: caller.runId ? "agent" as const : "human" as const, userId: caller.userId, runId: caller.runId };
   return persist(app, kind, created, caller, origin, created.state === "draft");
+}
+
+/** A host proposal with a known destination goes straight to its deciders. No public create action. */
+export function submitHostProposal(app: App, ownerId: string, change: ProposedChange) {
+  const caller = { userId: ownerId, runId: null };
+  return persist(app, enabledKind(change.ref.kind), change, caller, { type: "host", ...caller }, false);
 }
 
 /** The host found a candidate: a draft only its resource owner sees until they submit it. */

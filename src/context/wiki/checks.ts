@@ -244,18 +244,18 @@ export function codeRefIssues(app: App, spaceId: string, body: string, spaces: s
   return { issues: issues.slice(0, 12), unresolved };
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+export const normalizePageText = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
 
 /** Pages in related spaces whose title is (nearly) the same as `title`: the same topic written elsewhere. */
 export function sameTopicElsewhere(app: App, spaceId: string, title: string, readable: string[] | null = null) {
-  const t = norm(title);
+  const t = normalizePageText(title);
   if (t.length < 2) return [];
   const out: { space: string; slug: string; title: string }[] = [];
   for (const sp of relatedIds(app, spaceId)) {
     if (readable && !readable.includes(sp)) continue;
     for (const p of listPages(app, sp)) {
       if (p.slug === "index" || p.slug.endsWith("/index")) continue;
-      const n = norm(p.title);
+      const n = normalizePageText(p.title);
       if (n === t || (Math.min(n.length, t.length) >= 4 && (n.includes(t) || t.includes(n)))) out.push({ space: sp, slug: p.slug, title: p.title });
     }
   }
@@ -294,7 +294,7 @@ export function checkPageContent(app: App, input: PageInput) {
 
 // 留得下“限额百元”这样的短定义。正文满两条短定义才单独据它查重。
 const MIN_PAGE_CHARS = 4;
-const MIN_DUPLICATE_BODY_CHARS = 2 * MIN_PAGE_CHARS;
+export const MIN_DUPLICATE_BODY_CHARS = 2 * MIN_PAGE_CHARS;
 
 function withoutHeadings(body: string) {
   return body.trim().replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "").replace(/^[ \t]*#{1,6}[ \t]+.*$/gm, "");
@@ -311,18 +311,22 @@ function pageText(body: string) {
   }).join("\n").trim();
 }
 
+export function duplicateBodyText(body: string) {
+  return normalizePageText(pageText(withoutHeadings(body)));
+}
+
 /** 同空间逐一比标题。正文和记忆一样先查全文索引，再比双字集合，避免每建一页就读整库正文。 */
 function duplicatePage(app: App, spaceId: string, title: string, text: string) {
   const pages = all<{ slug: string; title: string; kind: string }>(app.db, "select slug, title, kind from pages where space_id = ?", spaceId)
     .filter(p => isWikiKnowledgePage(spaceId, p.slug, p.kind));
-  const t = norm(title);
-  const same = pages.find(p => title.trim() === p.title.trim() || similarity(t, norm(p.title)) >= DEFAULT_DUPLICATE_THRESHOLD);
+  const t = normalizePageText(title);
+  const same = pages.find(p => title.trim() === p.title.trim() || similarity(t, normalizePageText(p.title)) >= DEFAULT_DUPLICATE_THRESHOLD);
   if (same) return same.slug;
-  const content = norm(text);
+  const content = normalizePageText(text);
   if (content.length < MIN_DUPLICATE_BODY_CHARS) return;
   const candidates = textIndex(app).query("page", { terms: queryTerms(text), spaces: [spaceId], limit: DUPLICATE_CANDIDATES_PER_SPACE });
   return candidates.find(({ data }) => pages.some(p => p.slug === data.slug)
-    && similarity(content, norm(pageText(withoutHeadings(data.body)))) >= DEFAULT_DUPLICATE_THRESHOLD)?.data.slug;
+    && similarity(content, duplicateBodyText(data.body)) >= DEFAULT_DUPLICATE_THRESHOLD)?.data.slug;
 }
 
 /** Agent 用 write_page 提交的新页和改稿都在这里检查。 */
