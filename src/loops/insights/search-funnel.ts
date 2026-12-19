@@ -19,12 +19,12 @@ const INVENTORY = `inventory as materialized (
 /** Counts distinct extant objects, with activity during [from,to), and lifetime first-hit observations. */
 export function searchFunnel(app: App, o: SearchRange): SearchFunnel {
   const params = { from: o.from, to: o.to, spaces: o.spaces === null ? null : JSON.stringify(o.spaces), user: o.userId ?? null, old: new Date(Date.parse(o.to) - 14 * 86400_000).toISOString() };
+  const window = "l.at >= :from and l.at < :to and l.purpose = 'answer' and (:user is null or l.user_id = :user)";
   const rows = all(app.db, `with ${INVENTORY},
-    logs as materialized (select results, opened, cited from search_log where at >= :from and at < :to and purpose = 'answer' and (:user is null or user_id = :user)),
     events as (
-      select distinct json_extract(h.value,'$.ref') ref, 1 found, 0 opened, 0 cited from logs, json_each(logs.results) h
-      union all select distinct h.value, 0, 1, 0 from logs, json_each(logs.opened) h
-      union all select distinct h.value, 0, 0, 1 from logs, json_each(logs.cited) h
+      select distinct json_extract(h.value,'$.ref') ref, 1 found, 0 opened, 0 cited from search_log l, json_each(l.results) h where ${window}
+      union all select distinct h.value, 0, 1, 0 from search_log l, json_each(l.opened) h where ${window} and l.opened != '[]'
+      union all select distinct h.value, 0, 0, 1 from search_log l, json_each(l.cited) h where ${window} and l.cited != '[]'
     ), activity as materialized (select ref, max(found) found, max(opened) opened, max(cited) cited from events group by ref)
     select v.kind, count(*) total, coalesce(sum(a.found),0) found, coalesce(sum(a.opened),0) opened, coalesce(sum(a.cited),0) cited,
       sum(v.writtenAt < :old and s.ref is null) neverFound

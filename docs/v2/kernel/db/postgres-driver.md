@@ -239,7 +239,9 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 ### 基线里的 JSON 表达式索引和外键
 
 - **索引和查询走同一条翻译**：生成器（`scripts/sql-pg-schema.ts` 的 `schemaObjects`）把 SQLite 的建索引语句整条交给翻译层，和运行时的查询是同一个 `translate`。`json_extract(input,'$.itemId')` 在两边都变成 `omem_compat.json_extract(input,'$.itemId')`；它是可内联的 SQL 函数，规划器在查询和索引两边都把它展开成 `omem_compat.json_scalar((input)::jsonb #> '{itemId}'::text[])`，所以能对上。计划里看到的就是展开后的样子，并不是两边写法不同。
-- **哪些查询用不上**：翻译层把 JSON 值和数字比较改写成 `json_compare(…)`、把 `is 数字` 改写成 `json_numeric`，这些表达式和只建在 `json_extract` 上的索引对不上。现有查询里没有拿索引列和数字字面量比的（和 `?` 参数比不改写）；`flow_runner_deadlines` 的条件里有 `is not 1`，索引和查询都翻成 `json_numeric(…) is distinct from 1`，对得上。`credential_ask_expiry` 的部分索引条件只有一种 handler，到期查询按两种 handler 取，两种库都用不上，留着没动。
+- **数值比较**。JSON 值和数值列比较时，翻译层给 `json_compare` 传入列标记，完整数字字符串先转成数值。和数字常量或表达式比较时，字符串排在数字之后。
+- **运行器期限**。运行器向 `item_stages.control` 写入毫秒数。翻译层把 `$.runnerDeadline` 的取值、排序和 `flow_runner_deadlines` 都译成 `json_numeric`，`$.reported` 的过滤条件两边也一致。
+- **哪些查询用不上**。只建在 `json_extract` 上的索引和 `json_compare`、`json_numeric` 的表达式不同。`credential_ask_expiry` 的部分索引限一种 handler，到期查询按两种 handler 取，两种库都用不上。
 - **外键**：生成器按 SQLite 的 `pragma foreign_key_list` 对每张表生成 `alter table … add foreign key`（放在基线末尾，不在建表语句里），`on update` / `on delete` 照抄。全表对照过一次，SQLite 的 70 个外键在 PostgreSQL 上都有，列、被引用列和动作一致（`long_tasks` 的三个也在）；PostgreSQL 多出的 4 个是 BM25 全文索引自己的表。
 - **守卫**：`test/kernel/db/pg-json-indexes.test.ts`。基线里每个 JSON 表达式索引都要在表里有一条取自产品代码的查询（列出来源文件，文件里还得有这些 JSON 路径），在 PostgreSQL 上按条件用上它（`postgresPlan` / `usesIndex`）；只靠 JSON 条件挑行的部分索引只要求读到它。用不上的列在 `unused` 里并写明原因，一旦能用上测试会提示挪走。新加的 JSON 索引没有对应查询就失败。外键两边逐条对照；兼容函数换了函数体后，索引能按新函数查到行。
 
@@ -280,7 +282,7 @@ omem setup database --check      # 打印连接、表结构版本、全文排序
 - **目录枚举会看到派生表**：`omem_compat.catalogue()` 列出当前 schema 的全部表，包括全文索引表（`chunks_text`、`*_bm25*` 等，带 `space_id`）和版本表。空间内容统计（`spaceContent`）可能把索引表算进去、按表名显示；有材料片段时它们才有行，所以“空间是否为空”的判断不受影响。
 - **设备间拉取、占用扫描**：PostgreSQL 上只拒绝，没有对应的实现。
 - **jsonb 的分组和排序**：`group by` / `order by` 一个 jsonb 列时按 jsonb 的规则比较，和 SQLite 按文本排的先后不同；翻译层对 jsonb 列位置的判断靠写法规则，CTE 原样传出的 jsonb 列碰到 `like` / `length` 仍会报错（`instr`、`glob` 有 jsonb 版兜住）。
-- **检索统计的 1 秒线**：检索漏斗六万条在 PostgreSQL 上 1.5 秒（改 jsonb 前 5.2 秒，SQLite 0.8 秒），慢在 `json_each` 逐个展开六十万个元素和 `json_extract` 的判类型；要过得改用已拆开的表（`search_seen`）或在确定是字符串时直接用 `->>`。
+- **检索统计的 1 秒线**。检索结果的 `ref` 由写入方保证是字符串。翻译层对 `search_log.results` 直接展开数组，按 `->>'ref'` 取值。六万条下的耗时和执行计划见[第四轮测试](pg-suite-report.md)。
 - ~~**检索读进程的连接**：不是只读会话，靠代码只发读任务。~~ 已改（2026-12-11）：读进程用启动参数 `default_transaction_read_only=on` 连库（重连也保留），经它发的写语句被 PostgreSQL 拒绝；只有全文检索那一步单开 `set transaction read write` 的事务（它要拿索引状态的 `FOR SHARE` 行锁，状态表可能要建）。每个任务开始前按剩余时间设 `statement_timeout`（剩余加 1 秒，至少 1 秒），服务因超时杀掉读进程后服务端的查询也会停；读进程收到 57014 时按检索超时报回。
 - **连接数**：服务一个连接，检索读进程每个通道一个，导入进程和附件引用线程用时各一个；没有连接池。
 

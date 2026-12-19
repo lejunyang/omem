@@ -98,6 +98,30 @@ describe("JSON 路径与比较（compat）", () => {
     same(sql("<"), [{ key: "eq:t" }]);
     same("select key from kv k join lark_messages m on m.message_id='eq:m1' where key in ('eq:t','eq:f') and json_extract(k.value,'$.n') < m.position and json_extract(k.value,'$.n') >= 3 order by key", [{ key: "eq:f" }]);
   });
+  it("数值列会转换完整的数字字符串，常量和表达式保留 JSON 字符串的类型", () => {
+    same(`select k.key from kv k join lark_messages m on m.message_id='eq:m1'
+      where k.key='eq:z' and m.position>json_extract(k.value,'$.n')
+      and json_extract(k.value,'$.n')>7 and json_extract(k.value,'$.n')>coalesce(m.position,0)`, [{ key: "eq:z" }]);
+    same(`select message_id from lark_messages where json_extract('{"n":" +.7e1 "}','$.n')=position
+      and json_extract('{"n":"4x"}','$.n')>position and message_id like 'eq:%'`, [{ message_id: "eq:m1" }]);
+    for (const db of dbs) {
+      run(db, "insert into metrics(id,name,status,created_at,updated_at) values('eq:d','小数','proposed','t','t')");
+      run(db, "insert into metric_points(metric_id,at,value,created_at) values('eq:d','t',2.5,'t')");
+    }
+    same(`select metric_id from metric_points p where p.metric_id='eq:d' and json_extract('{"n":"2.5"}','$.n')=p.value`,
+      [{ metric_id: "eq:d" }]);
+  });
+  it("运行器期限按毫秒数筛选并排序，JSON 字符串与同表数值列按数字比较", () => {
+    for (const db of dbs) {
+      run(db, "insert into items(id,space_id,kind,title,created_at,updated_at) values('eq:i','eq:s','task','项目 A','t','t')");
+      for (const ms of [100, 10, 9]) run(db, `insert into item_stages(item_id,stage_id,state,since,control,updated_at)
+        values('eq:i',?,'doing','t',?,'t')`, String(ms), JSON.stringify({ runnerDeadline: ms, version: "1" }));
+    }
+    same(`select stage_id from item_stages s where s.item_id='eq:i' and state='doing'
+      and json_extract(control,'$.runnerDeadline') <= ? and json_extract(control,'$.reported') is not 1
+      and json_extract(s.control,'$.version')=s.round order by json_extract(control,'$.runnerDeadline')`,
+    [{ stage_id: "9" }, { stage_id: "10" }], 12);
+  });
   it("翻译看不清列类型时，和文本列比较走文本比较", () => {
     // `t` is a text CTE column here, while another scope's `t` is a table with a numeric column of that name.
     same(`with t as (select key create_ms from kv where key like 'eq:%')

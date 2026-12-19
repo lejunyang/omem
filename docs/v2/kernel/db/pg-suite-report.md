@@ -135,9 +135,9 @@ Q 类的真实原因和第 3 节写的不同：带偏移的时间本来换算对
 | ~~PostgreSQL 基线缺外键~~：核实后不成立 | 生成器在基线末尾用 `alter table … add foreign key` 补外键 | SQLite 的 70 个外键 PostgreSQL 都有，`on update` / `on delete` 一致；守卫在 `test/pg-json-indexes.test.ts` |
 | ~~JSON 表达式索引和查询表达式对不上~~：核实后不成立 | 基线和查询走同一个翻译层，`omem_compat.json_extract` 是可内联的 immutable SQL 函数，两边都展开成 `json_scalar(…#>…)` | 39 个 JSON 索引里 38 个有产品查询按条件用上；`credential_ask_expiry` 两种库都用不上（部分索引条件只含一种 handler）。守卫 `test/pg-json-indexes.test.ts` 给每个索引配一条产品代码里的代表查询 |
 | ~~EXPLAIN 的结果被驱动按内层查询第一列的约定解析，第一列是 JSON 值时报 `Unexpected token`~~ | `sql-driver/values.ts` | 已修：驱动对 explain 不套输出约定（第 8 节） |
-| JSON 里的毫秒数和 `Date.now()` 比较时按文本比（`flow_runner_deadlines`） | 翻译层 | 位数相同时结果碰巧对，位数变了会错 |
+| ~~JSON 里的毫秒数和 `Date.now()` 比较时按文本比（`flow_runner_deadlines`）~~ | 翻译层 | 查询和索引都按数值处理期限（第 9 节） |
 | ~~`json_compare` 只补了文本版，右值是 double precision 列时仍找不到函数~~ | compat | 已修：补了实数、整数版（第 8 节） |
-| 翻译层的别名不分作用域（CTE 的 `t` 和别处的表 `t` 混在一起） | `sql-dialect` | 这一轮靠 `json_compare` 按实际类型选版本兜住 |
+| ~~翻译层的别名不分作用域（CTE 的 `t` 和别处的表 `t` 混在一起）~~ | `sql-dialect` | 按子查询、CTE 和集合运算分支解析别名（第 9 节） |
 | ~~`sql-pg-semantic-cases` 的 `json('…')` 投影：jsonb 会重排对象键~~ | 驱动 | 已修：`omem_compat.json`（第 8 节） |
 | ~~排序差异：NULL 在 `desc` 里 PostgreSQL 排前面（`memory-recall-scope`、`sql-dynamic-coverage`），同分时的先后（`attention`、`quality-audit`）~~ | R 类 | 第二次全量里只剩 `attention` 一条，已修（第 8 节） |
 
@@ -174,11 +174,11 @@ Q 类的真实原因和第 3 节写的不同：带偏移的时间本来换算对
 | 检索统计六万条要 1 秒内：PostgreSQL 约 5.5 秒（2026-12-11 JSON 列改 jsonb 后约 1.5 秒） | `search_log.results` 改成 jsonb 后不再解析文本 | 仍超线：慢在 `json_each` 逐个展开六十万个元素和 `json_extract` 的判类型。要过得改用已拆开的表（`search_seen`），或在确定是字符串时直接用 `->>` |
 | ~~检索读进程在 PostgreSQL 上不是只读会话~~ | `src/search/read-worker.ts` | 已改（2026-12-11）：读进程按只读连接打开，只有全文检索那一步单开读写事务；每个任务按剩余时间设 `statement_timeout`，见 `postgres-driver.md` 已知缺口 |
 | 研究“改后重跑”和修改队列的先后 | `tickFixQueue` | 两种库都有：评审一通过，修改队列就把发现标成已改好，之后重跑是 unclear / blocked 也不再打开；测试只在那次 tick 没赶上时过（`study-fix`，偶发）。是产品语义，要人定 |
-| JSON 值和数值列比较时 JSON 字符串 '4' | `json_compare` | SQLite 先把 '4' 当数字比，现在的 `json_compare` 一律按“字符串大于任何数字”。要翻译层告诉函数右边是列还是常量 |
-| 代码里约 34 处 `JSON.stringify(a) === JSON.stringify(b)` | 产品 | 比较的值如果经过 `json_set` / `json_patch` 写回，在 PostgreSQL 上会误判；这一轮只改了测试碰到的三处 |
-| 条件里的 cast 依赖求值顺序 | 产品 | PostgreSQL 不按书写顺序求 `and` 的两边，`cast` 写在过滤条件后面的别处也可能报 22P02 |
+| ~~JSON 值和数值列比较时 JSON 字符串 '4'~~ | `json_compare` | 比较数值列时先转完整数字字符串，比较常量时保留字符串类型（第 9 节） |
+| ~~代码里约 34 处 `JSON.stringify(a) === JSON.stringify(b)`~~ | 产品 | 直接比较共 24 次，另查间接比较。分支同步请求改用 `sameJson`（第 9 节） |
+| ~~条件里的 cast 依赖求值顺序~~ | 产品 | 改进循环和续轮把时间戳转换放进指定键的 `case when` 分支（第 9 节） |
 | 已有 PostgreSQL 库升级时 | compat | `json_each` 函数体变了，`--migrate` 会重建一次基于 compat 函数的索引；`rules_full_access` 的条件变了，已有库里的旧索引不会换（结果对，只是用不上），要等有 `schema/postgres/migrations` |
-| `flow_runner_deadlines` 毫秒数按文本比、别名不分作用域 | 翻译层 | 同第 7 节 |
+| ~~`flow_runner_deadlines` 毫秒数按文本比、别名不分作用域~~ | 翻译层 | 期限与索引使用同一数值表达式，别名按查询作用域解析（第 9 节） |
 
 ### 验证
 
@@ -190,3 +190,103 @@ Q 类的真实原因和第 3 节写的不同：带偏移的时间本来换算对
 | PostgreSQL | 同样那 2 条，加 `search-log-insights`（约 7.3 秒）、`search-process`（读进程不是只读会话）、`sql-dialect-equivalence` 和 `review-simplify-due`（负载下的求值顺序和计划，见上表） |
 
 `npm run typecheck`、`node scripts/sql-inventory.ts --check` 通过。
+
+## 9. 第四轮（2026-12 重构和主动策略之后）
+
+### 分片和对照
+
+本轮用 Windows 本机的 PostgreSQL 16.16。夹具创建临时集群，只监听回环地址，结束后删除。分片从 1 到 4 依次执行。定向验证把 `--shard=<片号>/4` 换成测试文件列表。SQLite 对照去掉 `OMEM_TEST_DATABASE`。
+
+```powershell
+$env:OMEM_SQL_DRIVER_DIR = '<驱动目录>'
+$env:OMEM_PG_BIN = '<conda PostgreSQL>/Library/bin'
+$env:OMEM_TEST_DATABASE = 'postgres'
+$env:OMEM_TEST_PG_DEBUG = '<临时日志目录>'
+npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
+```
+
+修前在 `721db2771` 跑完第 1 片后改为先修再跑全量。281 个文件里 23 失败、253 通过、5 跳过。2,374 条用例里 64 失败、2,182 通过、128 跳过，另有 6 个未处理错误。修前数字只计这一片。
+
+### 第一片排查
+
+| 用例 | 原因 | 改动或对照 |
+| --- | --- | --- |
+| `vectors` 换库后复用旧图 | SQLite 的 `drop trigger` 在 PostgreSQL 报 42601，清理目录的 EPERM 还会覆盖原错误 | 测试保留触发器，更新向量后清空日志。两种库都能造出旧图配新向量的状态 |
+| `catalog-incremental` 种子 10 第 100 步 | PostgreSQL 更新节点后，未排序查询中同名节点换位 | `catalog.ts` 按 `rowid` 读取，沿用 SQLite 原来扫描表的顺序。归档规则列表和排序共用原来的查询 |
+| `users` 首次解析身份，模块开、关各一条 | 审计详情经过 jsonb 后对象键序改变 | `users.test.ts` 解析详情后核对全部字段、行数、操作者和目标 |
+| `search-log-recall` 故障注入 | `failWrites` 主动抛出 P0001 | 原来六条都通过。检索记录写入失败时仍能召回 |
+| `browser-watches`、`replay`、`desktop-control` | 前两处单跑通过，后一处是 Windows 路径分隔符 | 修前与目录、身份一起选跑 6 条，PostgreSQL 失败 4 条，SQLite 失败 1 条。两边共同失败的是路径 |
+
+### 重跑合入 jsonb 时留下的用例
+
+| 文件 | 核对结果 |
+| --- | --- |
+| `flow-blocker-review` | 阻塞事实里的 `UNION ALL` 合并 jsonb 列和 `CASE` 生成的 JSON 文本。翻译层统一成紧凑文本，16 条通过 |
+| `mocks-conversation` | 会话查询的索引检查在内的 6 条通过 |
+| `behavior-changes` | 同一档案技能提议撤回后再次提出时，版本计算受 jsonb 键序影响。读回正文后按创建时的字段顺序算版本，原用例和新加的拒绝提议用例都通过 |
+| `catalog-incremental` | 第一片的节点顺序问题。与 `archive`、`users` 一起在两种库各过 43 条 |
+
+### 读写和翻译
+
+- `improve.ts` 清理过期锁、`code-chain.ts` 检查续轮锁都保留键的等值过滤。时间戳只在 `case when key = :key` 内转换。锁的阈值和比较符保持原样。
+- `search-funnel.ts` 按相同用户、用途和时间范围读取命中、打开和引用，跳过空的打开和引用数组。按对象去重、可见范围和首次命中统计沿用原规则。`search_seen` 记录首次命中，按时段、用户统计仍读 `search_log`。
+- 翻译层按每段查询绑定别名，内层可以引用外层的列，重名时取本层。集合运算中 jsonb 列与生成的 JSON 文本合并前统一成紧凑文本。
+- 数值列和 JSON 字符串比较时，`json_compare` 只转换完整数字。与数字常量比较时保留字符串类型。`flow_runner_deadlines` 和查询都按毫秒数取值、排序。
+
+#### JSON 对象键序复核
+
+以本地 `main`（`095669dc5`）为准，路径从 `src/` 起。相对 `721db2771`，这批提交新增的 `JSON.stringify` 用于 SQL 传参。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
+
+直接和间接比较中，`app/tools/coding/steering.ts:89,91` 改用 `sameJson`。同步前后都从 `runs.output` 读取 `branchSyncRequests`。同列经 `json_set` 写回时（如 `loops/coding/tasks/code-chain.ts:108`），嵌套的请求对象可能换键序。`sameJson` 忽略对象键序，保留数组顺序。
+
+另有三处把 `profile_proposals.body` 交给 `contentVersion`。`context/profiles/proposals/apply.ts` 的拒绝、`loops/improve/proposals/learning.ts` 的撤回和 `context/items/pending.ts` 的筛选都改用 `profileBodyVersion`。
+
+下表各处保留原比较。
+
+| 位置 | 比较的值 | 判断依据 |
+| --- | --- | --- |
+| `adapters/channels/lark/doc-events/records.ts:124`（两次） | 单元格值、用户列表 | 两次都取自事件内存缓存 |
+| `adapters/channels/lark/tools/documents.ts:105` | 授权范围的操作名 | `asks.context` 可经 SQL 改写，只比排好序的字符串数组 |
+| `app/http/settings.ts:125,138` | 云端工具配置、启动配置 | 当前配置和请求生成的候选配置 |
+| `context/items/store.ts:226,263` | 校验来源、判断来源是否变动 | `items.source_refs` 是字符串数组 |
+| `context/items/tools/proposals.ts:94` | 提议预期的来源 | 来源标识排序后逐项比 |
+| `context/memory/store.ts:266` | 合并前后的记忆问法 | `memories.asks` 是字符串数组 |
+| `context/search/postgres/postgres-text-status.ts:12` | 两次全文排序回退信息 | 上一份状态存在内存中 |
+| `context/wiki/pages/storage.ts:251,258` | 追加、替换页面问法 | 页面文件中的字符串数组 |
+| `context/wiki/tools/pages.ts:386` | 补问法前后的记忆 | 比的是 `memories.asks` 字符串数组 |
+| `core/config.ts:274,393` | 三方合并的配置值、后端参数 | 配置文件和参数数组 |
+| `kernel/agent/prompt/ai-policy-proposal.ts:120,166` | 策略草案、可选范围 | 以原配置为底，修改数组和标量 |
+| `kernel/agent/prompt/builtin-roles.ts:231,310,388` | 修改元数据、合并角色、简化副本 | 三处都取自角色文件和内存编辑结果 |
+| `kernel/modules/plugins/telemetry/telemetry-destinations.ts:18` | 解析后的地址 | 字符串数组 |
+| `kernel/modules/plugins/telemetry/telemetry-schema.ts:33` | 声明的发送目标 | 排好序的字符串数组 |
+| `kernel/modules/plugins/trust.ts:131` | 遥测声明 | 信任文件和插件清单 |
+| `loops/coding/branch/code-round-sync.ts:231` | 两次尝试的冲突路径 | Git 返回的路径数组 |
+
+单侧调用和间接比较中，下面各处也保留原写法。
+
+| 位置 | 比较的值 | 判断依据 |
+| --- | --- | --- |
+| `context/items/providers.ts:121,312` | 外部事项快照、关联身份 | `external_item_links.snapshot` 整列赋值，身份字段先按键排序 |
+| `context/metrics/metrics.ts:491` | 指标维度 | `dimsKey` 先按键排序 |
+| `kernel/agent/commands/command-args.ts:44` | 参数脱敏前后 | 同一份参数在内存里处理 |
+| `kernel/base/diagnostics/health.ts:433` | 告警处置前后 | 同一内存对象，`kv` 整体写回 |
+| `kernel/modules/plugins/trust.ts:80,93` | 后端声明、凭据声明摘要 | 来自信任文件和插件声明 |
+| `kernel/peers/pull-data.ts:484` | 重映射前后的记录文本 | 只处理 SQLite 文件 |
+| `loops/flows/signals.ts:200` | Git 信号的目标列表 | `keys` 整体写入，`json_patch` 只改 `reconcile` 记录 |
+| `setup.ts:488,504` | 向量、数据库配置 | 配置向导修改前后的内存对象 |
+| `adapters/channels/lark/board-lark-read.ts:86` | 分页查询 | 参数按键排序后在内存中比较 |
+| `adapters/channels/lark/cards/lark-code-progress.ts:288,479` | 卡片摘要、轮询状态 | 比对新建卡片的摘要和轮询缓存中的标量列表，`progress` 按查询返回的文本记录 |
+| `adapters/channels/lark/cards/lark-cot.ts:451` | 气泡状态 | 本次组装的记录与内存缓存 |
+| `adapters/channels/lark/cards/lark-work-progress.ts:138` | 工作进度卡片摘要 | `runs.output` 经 `json_set` 写入，取出的摘要是字符串 |
+| `adapters/remote/bridge/browser-bridge.ts:57,58` | 浏览器结果截断前后 | 同一串文本和它的前缀 |
+| `adapters/remote/ide/ide-web.ts:109` | 启动环境摘要 | 环境变量和进程记录文件 |
+| `adapters/remote/recording/recording-worker.ts:73,98` | 录制文件的缓存标记 | 文件属性数组 |
+| `context/search/read-worker.ts:123`、`context/search/vectors/embeddings.ts:66` | 模型缓存配置 | 内存中的向量配置 |
+| `context/sources/intake/archive.ts:383` | 归档规则版本摘要 | `archive_rules.body` 整列赋值 |
+| `kernel/agent/egress/network-policy.ts:132` | 网络策略 | 配置和内存缓存 |
+| `kernel/agent/runs/events.ts:62` | 事件脱敏前后 | 同一串文本在内存里处理 |
+| `kernel/agent/sandbox/sandbox-conformance.ts:319` | 失败清单摘要 | 每次按固定字段重建，报告整体写回 |
+| `kernel/agent/session/background-sessions.ts:77`、`kernel/agent/session/live.ts:120` | 会话复用、历史范围 | 前者先排序再取摘要，后者编码会话标识数组 |
+| `kernel/runs/holidays.ts:18`、`kernel/runs/work-hours.ts:60` | 节假日、工作时间缓存 | 工作时间和时区配置 |
+| `loops/coding/code-helpers.ts:252` | 编码助手进度 | 任务状态和 Git 输出组成的数组 |
+| `loops/mocks/proposals.ts:46` | 修改目标的摘要 | 从整份模拟数据快照取值 |
