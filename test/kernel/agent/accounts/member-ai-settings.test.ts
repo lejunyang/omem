@@ -48,7 +48,7 @@ describe("成员 AI 顺序设置与工具提示", () => {
 
   it("本人可完整保存顺序，整页设置和专用接口返回同一配置", async () => {
     const url = "/api/agent-accounts/members";
-    expect((await server.inject({ url })).json()).toEqual({ order: [], login: "meanwhile", spaceWork: { own: true, ownerBelow: 70 } });
+    expect((await server.inject({ url })).json()).toEqual({ order: [], login: "meanwhile", backgroundShared: true, spaceWork: { own: true, ownerBelow: 70 } });
     expect(ROUTE_RULES["GET " + url]).toBe("owner");
     expect(ROUTE_RULES["PUT " + url]).toBe("owner");
     expect((await server.inject({ url, method: "PUT", payload: members })).json()).toMatchObject(members);
@@ -64,6 +64,18 @@ describe("成员 AI 顺序设置与工具提示", () => {
     expect(app.config.agents.members.spaceWork).toEqual({ own: true, ownerBelow: 40 });
   });
 
+  it("本人可关闭后台任务优先用共享后端，单改成员 AI 顺序时保留开关", async () => {
+    const url = "/api/agent-accounts/members";
+    const off = { ...members, backgroundShared: false };
+    expect((await server.inject({ url, method: "PUT", payload: off })).json()).toMatchObject(off);
+    expect((await server.inject({ url: "/api/settings?section=members" })).json().config.agents.members).toMatchObject(off);
+    await server.inject({ url, method: "PUT", payload: { order: [], login: "wait" } });
+    expect(loadConfig(app.home).agents.members).toMatchObject({ order: [], login: "wait", backgroundShared: false });
+    const on = { ...members, backgroundShared: true };
+    expect((await server.inject({ url: "/api/settings", method: "PUT", payload: { agents: { members: on } } })).statusCode).toBe(200);
+    expect((await server.inject({ url })).json()).toMatchObject(on);
+  });
+
   it("成员即使获授设置编辑能力，也不能改成员 AI 顺序", async () => {
     for (const capability of ["settings.members.view", "settings.members.edit", "settings.ai.edit"]) {
       run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('member',?,'global','','allow','0','owner','0')", capability);
@@ -72,23 +84,26 @@ describe("成员 AI 顺序设置与工具提示", () => {
       expect((await server.inject({ url: "/api/agent-accounts/members", method, headers: memberHeaders, ...(method === "PUT" ? { payload: members } : {}) })).statusCode).toBe(403);
     }
     expect((await server.inject({ url: "/api/settings", method: "PUT", headers: memberHeaders, payload: { agents: { members } } })).statusCode).toBe(403);
-    expect(app.config.agents.members).toEqual({ order: [], login: "meanwhile", spaceWork: { own: true, ownerBelow: 70 } });
+    expect((await server.inject({ url: "/api/settings?section=members", headers: memberHeaders })).json().config).not.toHaveProperty("agents.members");
+    expect((await server.inject({ url: "/api/settings", method: "PUT", headers: memberHeaders, payload: { agents: { members: { backgroundShared: false } } } })).statusCode).toBe(403);
+    expect(app.config.agents.members).toEqual({ order: [], login: "meanwhile", backgroundShared: true, spaceWork: { own: true, ownerBelow: 70 } });
   });
 
   it("无效的用途、登录策略和额外字段均拒绝且不改原配置", async () => {
     for (const payload of [
       { order: [{ profile: "demo", use: "other" }] },
       { login: "later" },
+      { backgroundShared: "false" },
       { order: [{ profile: "", use: "own" }] },
       { order: [], extra: true },
     ]) {
       expect((await server.inject({ url: "/api/agent-accounts/members", method: "PUT", payload })).statusCode).toBe(400);
     }
-    expect(app.config.agents.members).toEqual({ order: [], login: "meanwhile", spaceWork: { own: true, ownerBelow: 70 } });
+    expect(app.config.agents.members).toEqual({ order: [], login: "meanwhile", backgroundShared: true, spaceWork: { own: true, ownerBelow: 70 } });
   });
 
   it("list_ai_backends 仅向成员展示自己的登录状态和配置的借用方式", async () => {
-    app.config.agents.members = { spaceWork: { own: true, ownerBelow: 70 }, login: "meanwhile", order: [
+    app.config.agents.members = { backgroundShared: true, spaceWork: { own: true, ownerBelow: 70 }, login: "meanwhile", order: [
       { profile: "demo", use: "own" }, { profile: "demo", use: "owner", model: "economy" },
     ] };
     const list = async (userId: string) => {

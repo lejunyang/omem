@@ -364,6 +364,8 @@ export const agentFields = {
           note: z.string().max(2000).optional(),
         }).strict()).max(100).default([]),
         login: z.enum(["meanwhile", "wait"]).default("meanwhile"),
+        /** Member background jobs try the role's shared backend before personal logins. */
+        backgroundShared: z.boolean().default(true),
         /**
          * Background work in a member's personal space (agents/space-payer.ts): `own` runs it on that member's
          * own AI account first; the owner's account then only when the run's AI was named or the owner's
@@ -371,7 +373,7 @@ export const agentFields = {
          */
         spaceWork: z.object({ own: z.boolean().default(true), ownerBelow: z.number().int().min(0).max(100).default(70) }).strict()
           .default(() => ({ own: true, ownerBelow: 70 })),
-      }).strict().default(() => ({ order: [], login: "meanwhile" as const, spaceWork: { own: true, ownerBelow: 70 } })),
+      }).strict().default(() => ({ order: [], login: "meanwhile" as const, backgroundShared: true, spaceWork: { own: true, ownerBelow: 70 } })),
       /**
        * Backends the owner turned off (agents/capacity.ts `disabledReason`), keyed by the account behind
        * them (`source`: codex covers its ACP agent and CLI fallback; `key:<id>` an API key's backends;
@@ -390,7 +392,7 @@ export const agentFields = {
         at: z.string().optional(),
       })).default({}),
     })
-    .default(() => ({ roleGroups: {}, disabled: {}, doubao: { project: "omem" }, cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, backendFullAccess: [], accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, skillPromote: { enabled: true, usedRuns: 5, usedDays: 14, alike: 0.86 }, accountsDefault: "owner" as const, accounts: {}, accountReminders: {}, members: { order: [], login: "meanwhile" as const, spaceWork: { own: true, ownerBelow: 70 } }, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, queueMaxPosition: 800, queue: [], workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true, codeOnQuota: "switch" as const }, codeCi: { enabled: true, maxFixRounds: 3, redeliver: "ask" as const, timeoutMinutes: 180, noneAfterMinutes: 10 }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
+    .default(() => ({ roleGroups: {}, disabled: {}, doubao: { project: "omem" }, cloudTools: cloudToolsSchema.parse({}), ownSandbox: { mode: "off" as const, writable: [], hidden: [] }, fullAccess: "per-role" as const, backendFullAccess: [], accountIsolation: "prefer" as const, restartHold: { enabled: true, minutes: 5 }, promptLog: { enabled: true, days: 14 }, skillSuggest: { enabled: true, limit: 4, threshold: 0.55, standout: 3.5 }, skillPromote: { enabled: true, usedRuns: 5, usedDays: 14, alike: 0.86 }, accountsDefault: "owner" as const, accounts: {}, accountReminders: {}, members: { order: [], login: "meanwhile" as const, backgroundShared: true, spaceWork: { own: true, ownerBelow: 70 } }, groups: emptyGroups(), policy: policySchema.parse({}), tiers: {}, roles: {}, roleModels: {}, fallback: [], networkPolicies: [], queueTimeoutMinutes: 30, queueMaxPosition: 800, queue: [], workBoard: { concurrency: 3, deadlineMinutes: 30 }, autoAdvance: { turns: 6, codeRounds: 3, codeRoundsMax: 12, taskLoop: true, parallelCoders: 3, preCheck: true, codeOnQuota: "switch" as const }, codeCi: { enabled: true, maxFixRounds: 3, redeliver: "ask" as const, timeoutMinutes: 180, noneAfterMinutes: 10 }, design: { mode: "auto" as const, confirm: "owner" as const }, progress: { messages: "milestones" as const, thinking: "own" as const }, capacity: { perModel: 3, limits: [], quotaAvoidAbove: 90, quotaPerDayBelow: 0, quotaBySource: {} }, routing: { automatic: true, guidance: "", candidates: [], choose: { conversation: "decision" as const, rules: "decision" as const, tasks: "off" as const }, pinnedFallback: "unavailable" as const }, profiles: [] })),
   /**
    * MCP servers the owner set up for agents (Agent 页 → MCP, agents/mcp-servers.ts): a command to
    * start (stdio) or a URL (HTTP). An Agent 档案 names the ones it uses (`mcpServers`), a built-in

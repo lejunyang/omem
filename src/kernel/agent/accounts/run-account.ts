@@ -18,7 +18,7 @@ import { accountOf } from "../sandbox/sandbox.ts";
  * one's login; `name`: a member holder's name then (the page names the owner itself). Runs on another
  * device (`peer`) or omem's cloud backend say nothing: the account is not here.
  */
-export type RunAccount = { holder: string; name?: string; login?: string; borrowed?: boolean; reason?: string; key?: true };
+export type RunAccount = { holder: string; name?: string; login?: string; borrowed?: boolean; reason?: string; key?: true; shared?: true };
 
 export function runAccount(app: App, profile: AgentProfile, userId: string): RunAccount | undefined {
   if (profile.peer) return undefined;
@@ -30,6 +30,7 @@ export function runAccount(app: App, profile: AgentProfile, userId: string): Run
   }
   if (profile.keyRef) return { holder: OWNER, key: true };
   const choice = selectedMemberAccount(profile);
+  if (choice?.backgroundShared) return { holder: choice.holder, shared: true, reason: choice.reason };
   const use = selectedCredential(profile);
   const own = accountOf(profile);
   const holder = use?.holder ?? own?.userId ?? choice?.holder ?? OWNER;

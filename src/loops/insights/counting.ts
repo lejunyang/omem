@@ -74,7 +74,7 @@ export function queryString(f: Normal) {
 
 /** One model under one name: backends report it as “GPT 6.1 Sol”, “GPT-6.1 Sol” or “gpt-6.1-sol”. */
 export const modelKey = (m: string | undefined | null) => (m ? m.trim().toLowerCase().replace(/[\s_]+/g, "-") : undefined);
-type Ai = { profile?: string; model?: string; raw?: string; recorded?: string };
+type Ai = { profile?: string; model?: string; raw?: string; recorded?: string; shared?: boolean };
 const aiCache = new WeakMap<RunRow, Ai>();
 /** The run's backend and model, read once per row: `model` is the key, `raw` as recorded, `recorded` the name the run kept. */
 export function aiOf(r: RunRow): Ai {
@@ -82,7 +82,8 @@ export function aiOf(r: RunRow): Ai {
   if (!v) {
     try {
       const j = JSON.parse(r.ai ?? "null") ?? {};
-      v = { profile: j.profile ?? r.profile_id ?? undefined, model: modelKey(j.model), raw: typeof j.model === "string" ? j.model : undefined, recorded: typeof j.modelName === "string" ? j.modelName : undefined };
+      v = { profile: j.profile ?? r.profile_id ?? undefined, model: modelKey(j.model), raw: typeof j.model === "string" ? j.model : undefined,
+        recorded: typeof j.modelName === "string" ? j.modelName : undefined, shared: j.account?.key || j.account?.shared };
     } catch { v = { profile: r.profile_id ?? undefined }; }
     aiCache.set(r, v);
   }
