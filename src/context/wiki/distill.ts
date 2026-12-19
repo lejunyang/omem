@@ -1,3 +1,4 @@
+import { queryTerms, terms } from "../search/tokenize.ts";
 import { missScoutBudget } from "./miss-scout.ts";
 import { queueMissLeads, missReadAccess, skipUnreadableMissLeads } from "./miss-leads.ts";
 import type { App } from "../../core/app.ts";
@@ -305,7 +306,35 @@ export async function roleBlocked(app: App, role: RoleName, user?: string): Prom
   }
 }
 
-/** The group to write next: one space and one sort, the fullest first, ready by count or by age. */
+const DEMAND_DAYS = 30;
+const QUERY_COVERAGE = 0.6;
+const EXPIRED_NOTE = "30 天没有人问到这个主题";
+
+function pageDemand(app: App, rows: NominationRow[], at: number, demand: Map<string, number>) {
+  const since = new Date(at - DEMAND_DAYS * DAY).toISOString();
+  const until = new Date(at).toISOString();
+  const queries = all<{ query: string }>(app.db,
+    `select s.query from search_log s join runs r on r.id = s.run_id
+     where r.space_id = ? and s.purpose = 'answer' and s.at >= ? and s.at <= ?`,
+    rows[0].space_id, since, until).map(s => queryTerms(s.query));
+  return rows.filter(n => {
+    const words = new Set(terms(`${n.object ?? ""} ${n.conclusion}`));
+    let score = 0;
+    for (const query of queries) {
+      const shared = query.filter(word => words.has(word)).length;
+      if (shared / query.length >= QUERY_COVERAGE) score++;
+    }
+    if (n.created_at > since && (n.corrected || n.origin === "sweep" || n.origin === "backfill" ||
+        (n.origin === "scout" && one(app.db, "select 1 from distill_leads where nomination = ? and kind = 'miss'", n.id)))) score++;
+    if (!score && n.created_at <= since) {
+      run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", EXPIRED_NOTE, until, n.id);
+      return false;
+    }
+    demand.set(n.id, score);
+    return true;
+  });
+}
+
 export function nextBatch(app: App, at = Date.now()): { space: string; group: string; ids: string[] } | null {
   const rows = all<NominationRow>(app.db, "select * from distill_nominations indexed by distill_nominations_status where status = 'pending' and batch_run is null order by created_at");
   const groups = new Map<string, NominationRow[]>();
@@ -319,20 +348,39 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
     const [space, group] = key.split("\u0000");
     return one<{ at: string | null }>(app.db, "select max(created_at) at from runs where kind = 'distill' and space_id = ? and json_extract(input, '$.group') = ?", space, group)?.at ?? "";
   };
-  const ready = [...groups].filter(([, rs]) => rs.length >= READY || at - Date.parse(rs[0].created_at) >= WAIT_MS)
+  const due = (rs: NominationRow[]) => rs.length >= READY || (rs.length > 0 && at - Date.parse(rs[0].created_at) >= WAIT_MS);
+  const demand = new Map<string, number>();
+  for (const [key, rs] of groups) {
+    if (groupOf(rs[0].kind) === "page" && due(rs)) groups.set(key, pageDemand(app, rs, at, demand));
+  }
+  const ready = [...groups].filter(([, rs]) => due(rs))
     .map(([key, rs]) => ({ key, rs, last: lastRun(key) }))
     .sort((a, b) => a.last.localeCompare(b.last) || b.rs.length - a.rs.length || a.rs[0].created_at.localeCompare(b.rs[0].created_at))
     .map(({ key, rs }) => [key, rs] as const);
-  const next = ready.find(([, rows]) => {
+  const eligible = ready.filter(([, rows]) => {
     const space = rows[0].space_id;
     const userId = spaceJobUser(app, space);
     return userId && can(app, userId, groupOf(rows[0].kind) === "page" ? "wiki.write" : "space.read", space);
   });
+  // 轮到页面才比较各空间最高分，同分沿用轮转顺序。
+  let next = eligible[0];
   if (!next) return null;
+  if (groupOf(next[1][0].kind) === "page") {
+    let highest = -1;
+    for (const batch of eligible) {
+      for (const n of batch[1]) {
+        const score = demand.get(n.id);
+        if (score !== undefined && score > highest) {
+          next = batch;
+          highest = score;
+        }
+      }
+    }
+  }
   const [key, rs] = next;
   const [space, group] = key.split("\u0000");
-  // Same topic together, the corrected first in each topic: they are what most needs keeping.
-  const sorted = [...rs].sort((a, b) => a.topic.localeCompare(b.topic) || b.corrected - a.corrected || a.created_at.localeCompare(b.created_at));
+  const sorted = [...rs].sort((a, b) => (demand.get(b.id) ?? 0) - (demand.get(a.id) ?? 0) ||
+    a.topic.localeCompare(b.topic) || b.corrected - a.corrected || a.created_at.localeCompare(b.created_at));
   return { space, group, ids: sorted.slice(0, group === "data" ? limits(app).writing.dataBatch : limits(app).writing.batch).map((r) => r.id) };
 }
 
@@ -384,6 +432,7 @@ export async function runDistill(ctx: RunContext) {
   const on = (e: { type: string }) => ctx.event(e.type, e);
   let summary = "";
   if (group === "page") {
+    list.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
     const r = await runRole(app, { role: "wiki-planner", stageKey: "distill/plan", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS });
     readable(list);
     summary = r.text.trim();
@@ -517,7 +566,10 @@ export function distillStats(app: App, o: { from: string; to: string; spaces: st
       const pending = x.target.startsWith("mem:") ? !!one(app.db, "select 1 from memories where id = ? and reviewed_at is null", x.target.slice(4)) : !!x.run_id && !!one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", x.run_id);
       return { ...x, changed, pending };
     });
-  return { rows, done, used, rechecks, backfill: backfillProgress(app) };
+  const expired = all<NominationRow>(app.db, `select * from distill_nominations
+    where status = 'rejected' and kind in ('knowledge','case') and note = ? and updated_at >= ? and updated_at < ?
+    order by updated_at desc`, EXPIRED_NOTE, o.from, o.to).filter(n => !o.spaces || o.spaces.includes(n.space_id));
+  return { rows, expired, done, used, rechecks, backfill: backfillProgress(app) };
 }
 
 // ---------------------------------------------------------------- tasks swept before nominating existed
