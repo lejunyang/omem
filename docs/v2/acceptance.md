@@ -5669,6 +5669,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ds-15 | 上线后第一次巡检 | 每份已有的工作文件一条 `file` 线索，同时排出 3 个“核查工作文件”运行；之后新写的工作文件不再排 | `test/context/wiki/distill.test.ts` |
 | ds-16 | 核查一份计划：提名改它自己，再提名补一份口径条目；其余交 nothing；另两个运行失败 | 两条提名都带这份的线索；失败运行的线索回到队列，`tries` 不变、`failures` 加一，失败 5 次标“核查运行失败了 5 次” | `test/context/wiki/distill.test.ts` |
 | ds-account | 在成员个人空间核查工作文件、提名案例并排队写页。中途移走文件、停用账号，或把子运行换成本机账号 | 核查、规划和写页都归成员。越权时停止，其他有效账号仍能排队。 | `test/kernel/identity/space-maintenance.test.ts` |
+| ds-refs | 回扫把小王和小林的回答归到同一件，给小王提名并合并旧提名。再用全都读不到的依据提名 | 提名只带小王能读的运行。依据全都读不到时，运行记下原因，跳过这次提名。本人能读全部依据时保留原顺序 | `test/context/wiki/distill/unreadable.test.ts` |
+| ds-batch | 小王个人空间的三条待写提名中，一条引用了小林个人空间的运行 | 规划和写作只读小王的空间。去掉这次引用后还有依据，三条一起写。只剩另外两条有依据时，第三条记为 `rejected`，退出队列，摘要写“1 条因依据读不到没有写” | `test/context/wiki/distill/unreadable.test.ts` |
 | ds-sweep | 让成员或单空间任务做全库回扫。给旧查数记录留空空间，再删掉其中一条的原运行 | 受限回扫被拒。旧记录按原回答的受益人核查，找不到原运行的跳过。 | `test/kernel/identity/space-maintenance.test.ts` |
 
 ## 大空间向量图索引（2026-12-10）

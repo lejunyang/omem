@@ -4,6 +4,8 @@ import { findSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
 import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { canReadRun } from "../../../kernel/identity/permissions.ts";
+import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
+import { addRunEvent } from "../../../kernel/agent/runs/events.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { findDefinition } from "../../metrics/definitions.ts";
@@ -178,6 +180,29 @@ export const evidenceRunId = (ref: string) => ref.startsWith("run:") ? ref.slice
 export const runLocation = (app: App, id: string) => one<{ space_id: string | null; chat_id: string | null }>(app.db,
   "select r.space_id, o.chat_id from runs r left join reply_outcomes o on o.run_id = r.id where r.id = ?", id);
 
+export const UNREADABLE_NOTE = "依据所在的空间这个账号读不到";
+
+/** 回扫能看全库，写作只能用目标空间的账号。运行本身和它所在的空间都要能读。 */
+export function readableRefs(app: App, userId: string, scope: string[] | null, refs: string[]) {
+  if (scope === null) return refs;
+  return refs.filter(ref => {
+    const id = evidenceRunId(ref);
+    if (!id) return true;
+    const location = runLocation(app, id);
+    if (!location) return true; // 旧查数记录可以早于现存的运行。
+    return (!location.space_id || scope.includes(location.space_id)) && canReadRun(app, userId, id);
+  });
+}
+
+/** 旧提名的 wrong 也可能是提名人自己写的。只替换宿主从各轮纠错备注拼出的原文。 */
+export function taskCorrection(app: App, taskId: string, refs: Set<string>, recorded: string | null) {
+  const rows = all<{ run_id: string; missing: string }>(app.db,
+    "select run_id, missing from reply_outcomes where task_id = ? and missing is not null", taskId);
+  const joined = (notes: typeof rows) => truncate(notes.map(r => r.missing).join("；"), 240) || null;
+  if (recorded && recorded !== joined(rows)) return recorded;
+  return joined(rows.filter(r => refs.has(`run:${r.run_id}`)));
+}
+
 /**
  * Record a nomination. One per task (or item) and kind while it waits: a second one for the same replaces
  * the first. Its space is where the material is, unless the nominator names another that the person it
@@ -249,12 +274,26 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   // 查法写进技能), so where the conversation happened does not hold it back for the owner.
   const owner = input.kind !== "method" && (widens(app, origin, space, task?.chat_id ?? null)
     || [...locations.values()].some((r) => r.space_id && widens(app, r.space_id, space, r.chat_id)));
-  const existing = task ? existingWrites(app, { runs: citedRuns }) : item ? existingWrites(app, { item: item.id }) : {};
+  const writer = spaceJobUser(app, space)!;
+  const writerScope = scopeFor(app, writer, null);
+  const evidence = [
+    ...(review ? [`conv:${review.id}`] : []),
+    ...(input.origin === "run" && input.runId ? [`run:${input.runId}`] : []),
+    ...explicit, ...citedRuns.map(id => `run:${id}`),
+    ...(item ? [`item:${item.id}`] : []),
+  ];
+  const refs = new Set(readableRefs(app, writer, writerScope, evidence));
+  if (evidence.length && !refs.size) {
+    const text = `未提名，${UNREADABLE_NOTE}`;
+    if (input.runId) addRunEvent(app, input.runId, "status", { text });
+    throw new HttpError(403, text);
+  }
+  const taskRuns = citedRuns.filter(id => refs.has(`run:${id}`));
+  const existing = task ? existingWrites(app, { runs: taskRuns }) : item ? existingWrites(app, { item: item.id }) : {};
   const corrected = (task?.corrections ?? 0) > 0 || !!input.wrong?.trim();
-  const wrong = input.wrong?.trim() || (corrected && task ? all<{ missing: string | null }>(app.db, "select missing from reply_outcomes where task_id = ? and missing is not null", task.id).map((r) => r.missing).join("；") : "") || null;
+  const wrong = input.wrong?.trim() || (corrected && task ? taskCorrection(app, task.id, refs, null) : null);
   const typeName = task?.type_id ? one<{ name: string }>(app.db, "select name from task_types where id = ?", task.type_id)?.name : null;
   const topic = input.topic?.trim() || (input.kind === "data" ? input.object?.trim() : null) || typeName || json<string[]>(task?.topics ?? "[]", [])[0] || "";
-  const refs = [...new Set([...(review ? [`conv:${review.id}`] : []), ...(input.origin === "run" && input.runId ? [`run:${input.runId}`] : []), ...explicit, ...citedRuns.map((r) => `run:${r}`), ...(item ? [`item:${item.id}`] : [])])].slice(0, 30);
   const status: NominationStatus = owner ? "owner" : "pending";
   if (owner) note = [note, `写进 ${space} 会让更多人读到材料中的内容，留给主人看`].filter(Boolean).join("；");
   const at = now();
@@ -269,10 +308,16 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   const cap = PER_RUN[input.origin];
   if (!same && cap && input.runId && (one<{ n: number }>(app.db, "select count(*) n from distill_nominations where run_id = ?", input.runId)?.n ?? 0) >= cap)
     throw new HttpError(429, `这次运行已经提名了 ${cap} 条：只提最要紧的`);
-  const other = same && same.run_id !== (input.runId ?? null);
-  const draft = input.detail?.trim() ?? "";
-  const detail = truncate(other && same.detail ? `${draft}\n\n另一次提名${same.by ? `（${same.by}）` : ""}写的：${same.detail}` : draft, 2000);
-  const allRefs = other ? [...new Set([...refs, ...json<string[]>(same.refs, [])])].slice(0, 30) : refs;
+  let draft = input.detail?.trim() ?? "";
+  if (same && same.run_id !== (input.runId ?? null)) {
+    const previous = json<string[]>(same.refs, []);
+    const kept = readableRefs(app, writer, writerScope, previous);
+    for (const ref of kept) refs.add(ref);
+    if (same.detail && (!previous.length || kept.length))
+      draft += `\n\n另一次提名${same.by ? `（${same.by}）` : ""}写的：${same.detail}`;
+  }
+  const detail = truncate(draft, 2000);
+  const allRefs = [...refs].slice(0, 30);
   const id = same?.id ?? newId("dn");
   run(app.db, `insert into distill_nominations(id, kind, conclusion, why, space_id, origin_space, task_id, item_id, finding_id, query_id, topic, object, corrected, wrong, refs, existing, status, note, origin, "by", run_id, target, detail, created_at, updated_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
