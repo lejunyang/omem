@@ -107,7 +107,9 @@ async function scenario(id: PresetId) {
   const revision = /^revision: ([a-f0-9]{64})$/m.exec(preview)?.[1];
   assert(revision, "CLI 没有返回预览版本");
   assert.equal(preview.includes("建议单独配置渠道：lark"), id !== "personal-notes");
-  assert.match(command(home, "presets", "apply", id, "--revision", revision), /下次启动后生效/);
+  const applied = command(home, "presets", "apply", id, "--revision", revision);
+  assert.match(applied, /定时开关已生效。 配置在服务下次启动后生效/);
+  assert.doesNotMatch(applied, /跳过定时任务/);
   const server = await start(home);
   try {
     const request = (path: string, data?: Record<string, unknown>) => fetch(server.base + path, {
@@ -120,10 +122,8 @@ async function scenario(id: PresetId) {
       if (!res.ok) throw Error(`${path}: HTTP ${res.status}${fake ? " " + await res.text().catch(() => "") : ""}`);
       return res.json() as Promise<T>;
     };
-    const receipt = await json<{ presetId: string; pendingSchedules: boolean; receipt: { skipped: unknown[] } }>("/api/presets");
-    assert.equal(receipt.presetId, id);
-    assert.equal(receipt.pendingSchedules, false);
-    assert.deepEqual(receipt.receipt.skipped, []);
+    const catalog = await json<{ presetId: string }>("/api/presets");
+    assert.equal(catalog.presetId, id);
     const repeated = await json<{ status: string; changes: { path: string }[] }>("/api/presets/" + id + "/preview", {});
     assert.notEqual(repeated.status, "blocked");
 

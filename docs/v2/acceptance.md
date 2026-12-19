@@ -6301,6 +6301,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 关闭设计模块的交付 | `modules.disabled` 含 `uidesign`：交付检查返回放行且不读取模块配置；假 ACP Agent 经 `finish_task` 将一项标成 `done`，不产生设计检查。原型记录 `migrated` 后跳过自动对照、不启动预览、不产生挂钩警告 | `test/kernel/module-config.test.ts`（真实宿主交付链及 ACP/MCP 桥接，Agent 为假进程；原型阶段入口） |
 | 网页开关模块 | 有系统设置编辑权限的人 `PUT /api/context` 带 `{module:"wiki", enabled:false}`：返回里 Wiki“设置关、当前开、重启后关”，依赖它的工作近况“重启后关”并写明是被 Wiki 带下去的，Wiki 的种类重启后关；`config.json` 的 `modules.disabled` 多了 `wiki`，审计记一条 `modules.update`，重复提交不改也不再记；重启后当前状态和设置一致；普通成员 403，不认识的模块、同时带 `id` 和 `module` 400 | `test/kernel/modules/context-settings.test.ts`；演示数据上 1440 和 390 宽度截图、溢出检查，点一次关 Wiki 看确认框和状态 |
 | 模块 CLI | 清单在解析前登记子命令；真实 `uidesign lint` 保持结果和退出码，关闭后退出 1 并提示“模块 uidesign 已关闭”；真实 `modules disable / enable` 只改 `modules.disabled`，模块设置保留 | 同上（真实 Node CLI 子进程）；`test/loops/uidesign/uidesign-lint-cli.test.ts` |
+| 切换预设时的定时任务 | 保存后立即核对定时开关，模块仍按当前状态运行。定义变化、限定空间或手动改过的任务保持原样，应用结果逐项说明原因。每小时跑一次的任务停用三天再启用，停用期间的任务不补跑。写配置失败时定时行恢复原样。带旧 `_presetScheduleIntent` 的配置能启动服务 | `test/kernel/runs/presets/`、`test/kernel/modules/preset-entry.test.ts`、`test/web/browser/context-settings.browser.test.ts` |
 | 关着启动 | 在临时数据目录先生成简报和原型，再关掉设计模块启动。旧卡不能答，排队的原型与修复任务取消，工具、评审授权、接口和档案均不可用。重开后自定义档案恢复 | `test/kernel/module-off.test.ts`，包含独立进程、假 ACP、本地 CLI 和 MCP |
 | 独立开关 Mock | 关闭后浏览器站点和 Mock 的旧地址返回 404，权限规则一起撤下，拉取仍包含 Mock 集和版本，提议留在本机 | 同上、`test/kernel/peers/pull-complete.test.ts` |
 | 模块角色和定时任务 | 关闭后保留角色名、改过的文件和定时记录，停止触发。启动时取消该模块尚未到执行时间的任务，其他任务继续排队。重新启用只登记一次，不恢复已取消的任务 | `test/kernel/module-roles.test.ts`（测试模块） |
