@@ -94,7 +94,7 @@ function relatedWords(app: App, n: Notification, runId: string) {
 
 export async function ownerKnowsBackgroundNotification(app: App, n: Notification) {
   if (!n.agentInitiated || !n.runId || n.userId !== OWNER || n.larkConversationId ||
-    n.askId || n.replyDraft || n.urgency === "urgent" || n.scheduled || n.tone === "warning" || !decisionReady(app)) return false;
+    n.askId || n.replyDraft || n.urgency === "urgent" || n.scheduled || n.tone === "warning" || !decisionReady(app, "notify-known")) return false;
   const owner = relatedWords(app, n, n.runId);
   if (!owner.length) return false;
   const result = await decideScene(app, "notify-known", { title: n.title, body: n.body, owner }, {

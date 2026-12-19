@@ -7,6 +7,7 @@ import { clearOutOfQuota, keyPaused, markKeyPaused, resumeAt } from "../agent/ba
 import { AI_MINUTE, AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, requestModelText } from "../agent/ai/ai-request.ts";
 import type { Config } from "../../core/config.ts";
+import type { DecisionScene } from "./decision-scenes.ts";
 import { arkDecisionUrl, baseOf, categoryStatus, clefModel, decisionStatus, decisionStatuses, type CategoryStatus, type DecisionChoice, type DecisionMedia, keyOf } from "../agent/ai/ai-keys.ts";
 
 /**
@@ -32,7 +33,7 @@ export type DecisionQuestion =
   | { type: "choice"; instructions: string; options: Record<string, string> }
   | { type: "yesno"; instructions: string; yes?: string; no?: string }
   | { type: "score"; instructions: string; levels: readonly string[] };
-export type DecisionResult = { choice: string; probabilities: Record<string, number>; confidence: number | null; score?: number; by: string };
+export type DecisionResult = { choice: string; probabilities: Record<string, number>; confidence: number | null; score?: number; by: string; id?: string };
 export class DecisionRefused extends Error {}
 /** Pictures, sound or video to judge along with the material: data URLs (`data:image/png;base64,…`). */
 export type DecisionMediaInput = Partial<Record<DecisionMedia, string[]>>;
@@ -45,7 +46,10 @@ export function setDecisionFetchForTests(f: Fetch | null) {
 }
 
 /** Whether a decision model is configured and usable now. */
-export function decisionReady(app: App) {
+export function decisionReady(app: App, task?: string) {
+  const { tiers, routes } = app.config.ai.decision;
+  const route = task && routes?.[task];
+  if (route) return route.some(name => tiers![name].models.some(c => decisionStatus(app.config, c, app.home, true).ready));
   return categoryStatus(app.config, "decision", app.home).ready;
 }
 
@@ -56,7 +60,11 @@ type Usable = CategoryStatus & DecisionChoice;
 type Material = string | Record<string, unknown>;
 type Questions = [string, DecisionQuestion][];
 type Answer = Omit<DecisionResult, "by">;
-export type DecisionOptions = { task: string; timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean };
+export type DecisionOptions = {
+  task: string; timeoutMs?: number; signal?: AbortSignal; media?: DecisionMediaInput; only?: DecisionChoice; probe?: boolean;
+  stop?: string | ((answer: DecisionResult) => boolean); threshold?: number; ref?: string;
+  scenes?: Record<string, { scene?: DecisionScene; ref?: string; sources?: string[] }>;
+};
 const MAX_QUESTIONS = 8;
 
 /** A decision model that just failed is asked after the others for this long, not first on every call. */
@@ -91,8 +99,8 @@ export function resetDecisionCooldownForTests() {
  * (`ai.decision`): `fixed` keeps their order, `random` puts any one of them first. One that failed
  * in the last few minutes goes to the back whichever way.
  */
-export function decisionOrder(app: App, rand: () => number = Math.random, only?: DecisionChoice) {
-  const ready = (only ? [decisionStatus(app.config, only, app.home)] : decisionStatuses(app.config, app.home)).filter((s) => s.ready);
+export function decisionOrder(app: App, rand: () => number = Math.random, only?: DecisionChoice, tier = false) {
+  const ready = (only ? [decisionStatus(app.config, only, app.home, tier)] : decisionStatuses(app.config, app.home)).filter((s) => s.ready);
   let order = ready;
   if (app.config.ai.decision.pick === "random" && ready.length > 1) {
     const first = ready[Math.min(ready.length - 1, Math.floor(rand() * ready.length))];
@@ -100,7 +108,7 @@ export function decisionOrder(app: App, rand: () => number = Math.random, only?:
   }
   const t = Date.now();
   const choices = order.map(s => {
-    const pause = !only && keyPaused(app, s.provider, s.model);
+    const pause = (!only || tier) && keyPaused(app, s.provider, s.model);
     return { ...s, pausedUntil: pause ? Date.parse(pause.until) : 0 };
   });
   const isDown = (s: typeof choices[number]) => s.pausedUntil > t || (down.get(choiceKey(s)) ?? 0) > t;
@@ -114,19 +122,27 @@ export function decisionOrder(app: App, rand: () => number = Math.random, only?:
  * one out from settings, whether or not it is among the configured ones).
  */
 export async function decide(app: App, material: Material, q: DecisionQuestion, opts: DecisionOptions): Promise<DecisionResult | null> {
-  return (await decideQuestions(app, material, [["q", q]], opts, true))?.q ?? null;
+  return (await askTask(app, material, [["q", q]], opts, true))?.q ?? null;
 }
 
-/** Ask every named question against the same material. Never mix answers from different models. */
+/** Ask every named question against the same material. In the original pool one model answers the whole batch. */
 export async function decideMany(app: App, material: Material, questions: Record<string, DecisionQuestion>, opts: DecisionOptions): Promise<Record<string, DecisionResult> | null> {
   const entries = Object.entries(questions);
   if (entries.length > MAX_QUESTIONS) throw new Error(`一次最多问 ${MAX_QUESTIONS} 个决策问题`);
   if (!entries.length) return {};
-  return decideQuestions(app, material, entries, opts, false);
+  return askTask(app, material, entries, opts, false);
 }
 
-async function decideQuestions(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean): Promise<Record<string, DecisionResult> | null> {
-  const order = decisionOrder(app, Math.random, opts.only);
+async function askTask(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean) {
+  const route = app.config.ai.decision.routes?.[opts.task];
+  if (!route || opts.only || opts.probe) return decideQuestions(app, material, questions, opts, single);
+  const { decideByTier } = await import("./decision-tiers.ts");
+  return decideByTier(app, material, questions, opts, route, (model, pending, timeoutMs) =>
+    decideQuestions(app, material, pending, { ...opts, timeoutMs }, single, model));
+}
+
+async function decideQuestions(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean, tierModel?: DecisionChoice): Promise<Record<string, DecisionResult> | null> {
+  const order = decisionOrder(app, Math.random, tierModel ?? opts.only, !!tierModel);
   if (!order.length) return null;
   const media = Object.fromEntries(Object.entries(opts.media ?? {}).filter(([, v]) => v?.length)) as DecisionMediaInput;
   // Judging without the picture would answer a different question: only the ones that read it are asked.
@@ -228,7 +244,7 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   const by = `${p.name || p.id} · ${modelLabel(s.model)}`;
   const model = p.kind === "cloudflare" ? clefModel(s.model) : s.model;
   const rate = { app, provider: p, model, deadline, task, trial };
-  if (p.kind === "openai") return { answers: await openaiDecide(baseOf(p), key, model, material, questions, signal, single, rate), by };
+  if (p.kind === "openai" || p.kind === "openai-compatible") return { answers: await openaiDecide(baseOf(p), key, model, material, questions, signal, single, rate), by };
   if (p.kind === "ark") {
     const url = arkDecisionUrl(p);
     if (!url) throw new Error("方舟决策接口地址无效");
@@ -378,7 +394,7 @@ export async function judgeYesNo(
     const v = await o.general();
     return v ? { ...v, reason: prefix + v.reason, by: "general" as const } : null;
   };
-  if (!o.preferDecision || !decisionReady(app)) return viaGeneral();
+  if (!o.preferDecision || !decisionReady(app, o.task)) return viaGeneral();
   try {
     const r = await decide(app, o.material, { type: "yesno", instructions: o.instructions, yes: o.yes, no: o.no }, { task: o.task, signal: o.signal });
     if (r) return { yes: r.choice === "yes", reason: describeDecision(r), by: "decision" };

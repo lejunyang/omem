@@ -202,7 +202,7 @@ const OWNER_DEFAULT = new Set(["本人确认完成", "本人做完了", "本人�
  * decision model reads the words against what this stage asks; unsure or unavailable leaves it open.
  */
 export async function ownerAlreadySaid(app: App, item: Item, f: ItemFlow, d: FlowStage) {
-  if (!d.needs.length || !decisionReady(app)) return null;
+  if (!d.needs.length || !decisionReady(app, "flow-done")) return null;
   const said = ownerWords(app, f, d.needs).find((r) => {
     const up = getStage(app, item.id, r.stage_id);
     return up.state === "done" && up.note === r.note;
