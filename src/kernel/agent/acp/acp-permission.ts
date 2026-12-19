@@ -128,9 +128,10 @@ export async function acpPermission(request: RequestPermissionRequest, opts: {
           break;
         }
         const { rule, action } = decide(opts.app, op, who);
-        if (action === "log") auditOperation(opts.app, op, who, rule, action, allowed ? "允许" : "拒绝");
+        const guestCommand = who.guestSpec && op.kind === "command";
+        if (action === "log" && !guestCommand) auditOperation(opts.app, op, who, rule, action, allowed ? "允许" : "拒绝");
         const judged = !rule && op.kind === "command" && op.argv && credentialCommand(op.executable, op.argv)?.command.judge;
-        if (action === "deny" || ((judged || action === "approve") && allowed)) {
+        if (guestCommand || action === "deny" || ((judged || action === "approve") && allowed)) {
           const throughWrapper = wrapper && raw.kind === "command" && existsSync(wrapper)
             && (raw.executable === basename(raw.executable) || resolve(raw.cwd!, raw.executable) === wrapper)
             && options.some(option => option.kind === "allow_once");
@@ -143,6 +144,7 @@ export async function acpPermission(request: RequestPermissionRequest, opts: {
             if (op.kind === "command") sawCommandGate(opts.app, ctx.runId, op.executable);
             break;
           }
+          if (guestCommand) message = "允许通过命令垫片执行 " + op.executable;
         }
       }
     }

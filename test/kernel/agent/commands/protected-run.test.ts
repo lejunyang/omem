@@ -2,9 +2,14 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { commandGateDir } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { commandGateDir, decideCommandCard } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { setOperationFact } from "../../../../src/kernel/agent/commands/operation-facts.ts";
 import { createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
+import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
+import { auditLog } from "../../../../src/kernel/identity/permissions.ts";
+import { acpPermission } from "../../../../src/kernel/agent/acp/acp-permission.ts";
+import { beginCommandTurn } from "../../../../src/kernel/tools/tokens.ts";
+import { listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { prepareRun, protectedCommandsNote } from "../../../../src/kernel/agent/run/runner.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
@@ -48,6 +53,44 @@ afterEach(async () => {
 });
 
 const runTool = (a: Record<string, unknown>) => callTool(toolContextForToken(app, token)!, "run_protected_command", { command: tool, ...a });
+
+it("访客通过命令垫片读本人登录，ACP 的一次批准只交给本轮垫片，工具记录不留参数或输出", async () => {
+  const drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }),
+    provides: { commands: [{ name: tool, readOnly: [{ subcommand: ["get"] }] }] } });
+  const guestSpec = "help-desk";
+  const input = { guestSpec, senderId: "ou_guest", senderName: "小林", chatId: "oc_duty" };
+  const spec = saveAgentSpec(app, { name: guestSpec, description: "答疑", prompt: "查资料。", tools: ["run_protected_command"],
+    guest: { allow: [{ command: tool }] } }, "user");
+  runId = createRun(app, { userId: "owner", kind: "guest", spaceId: "personal", title: "访客答疑", input }).id;
+  revokeToolToken(token);
+  token = issueToolToken({ actor: "agent", role: "guest", spec: guestSpec, commandHomeUser: null, userId: "owner", runId,
+    spaceId: "personal", spaces: [], tools: new Set(spec.tools) });
+  const finish = beginCommandTurn(token);
+  const guardedDir = commandGateDir(app)!;
+  const exe = join(app.home, "bin-fixtures", tool);
+  writeFileSync(join(home, "fixture-login"), "sample-owner");
+  if (process.platform === "win32") writeFileSync(exe + ".cmd", '@type "%USERPROFILE%\\fixture-login"\r\n');
+  else writeFileSync(exe, '#!/bin/sh\ncat "$HOME/fixture-login"\n', { mode: 0o755 });
+  const key = "sample-guest-parameter";
+  const permission = (name: string) => acpPermission({ sessionId: "guest", toolCall: { toolCallId: "sample", kind: "execute", title: name + " edit " + key,
+    rawInput: { command: [name, "edit", key] } }, options: [{ kind: "allow_once", optionId: "yes", name: "批准" },
+      { kind: "reject_once", optionId: "no", name: "拒绝" }] }, { app, token, backend: "fixture", cwd: home, guardedDir, writable: false });
+  try {
+    expect((await runTool({ args: ["get", key], cwd: home })).text).toContain("sample-owner");
+    expect((await runTool({ command: "plain-tool", args: [key] })).text).toContain("访客模式下这条命令不可用");
+    expect((await permission("plain-tool")).optionId).toBe("no");
+    expect((await permission(exe)).optionId).toBe("no");
+    const pending = permission(tool);
+    await vi.waitFor(() => expect(listAsks(app, { runId })).toHaveLength(1));
+    await decideCommandCard(app, { askId: listAsks(app, { runId })[0].id }, true, "owner");
+    expect(await pending).toMatchObject({ optionId: "yes", message: expect.not.stringContaining(key) });
+    expect((await runTool({ args: ["edit", key], cwd: home })).text).toContain("sample-owner");
+    expect(listAsks(app, { runId })).toHaveLength(1);
+    const logged = auditLog(app).filter(e => e.action === "credentials.command");
+    expect(logged.map(e => e.detail.decision)).toEqual(["allow", "deny", "deny", "deny", "allow"]);
+    expect(JSON.stringify([runEvents(app, runId), auditLog(app)])).not.toMatch(/sample-owner|sample-guest-parameter/);
+  } finally { finish!(); drop(); }
+});
 
 posixIt("运行登记的命令：经本轮的命令入口执行，参数、stdin、cwd 原样传过去，后端的密钥不给命令", async () => {
   const out = await runTool({ args: ["list", "--json", "a b"], stdin: "输入", cwd: home });

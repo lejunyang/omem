@@ -21,7 +21,7 @@ import { credentialMemberEnv, memberCommandLogin, usableCredential } from "../cr
 import { commandStateRels, credentialMethods, declaredPaths, type CredentialCommand, type CredentialMethod } from "../credentials/credential-registry.ts";
 import { launchRun } from "../egress/egress-run.ts";
 import { canonical, gitLoginPaths, standardCommandLogins, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
-import { currentRules, executableName } from "./operation-policy.ts";
+import { currentRules, digest, executableName } from "./operation-policy.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { withPinnedBinds } from "../sandbox/bwrap-spawn.ts";
 import { accountOf, bwrapArgs, egressRelayPath, sandboxSupport, type WorkspaceMounts } from "../sandbox/sandbox.ts";
@@ -368,7 +368,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
       }
       const support = sandboxSupport();
       if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
-      audit(app, user, "command.execute", call.command, { runId, argv: call.args, cwd: call.cwd, ...(asRequester && { holder: user }) });
+      audit(app, user, "command.execute", call.command, { runId, ...(forGuest && ctx.role === "guest" ? { argsHash: digest(call.args) } : { argv: call.args }), cwd: call.cwd, ...(asRequester && { holder: user }) });
       if (asRequester && runId) addRunEvent(app, runId, "status", { holder: user, command: call.command, reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
         text: `这一轮的 AI 借用${nameForOthers(app, OWNER)}的登录；${call.command} 用${userName(app, user)}自己的${entry!.method.name}运行。` });
       if (desktop) {
@@ -395,7 +395,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         let head = "";
         async function forward(stream: NodeJS.ReadableStream, fd: number) {
           for await (const chunk of stream) {
-            if (fd === 1 && head.length < 200) head += Buffer.from(chunk).toString("utf8", 0, 200 - head.length);
+            if (fd === 1 && !(forGuest && ctx.role === "guest") && head.length < 200) head += Buffer.from(chunk).toString("utf8", 0, 200 - head.length);
             if (!output.write(JSON.stringify([fd, Buffer.from(chunk).toString("base64")]) + "\n"))
               await once(output, "drain", { signal });
           }

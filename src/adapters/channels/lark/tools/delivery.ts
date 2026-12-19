@@ -2,8 +2,10 @@ import { z } from "zod";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { one } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
+import { getRun } from "../../../../kernel/agent/runs/read.ts";
 import { runLarkChat } from "../../../../kernel/tools/turn.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
+import type { GuestAsk } from "../bot/lark-guest.ts";
 
 const def = moduleDef("lark");
 
@@ -148,6 +150,12 @@ export function registerRequestCommandApprovalTool() {
     }),
     handler: async (ctx, a) => {
       if (ctx.larkDraft) throw new HttpError(400, "这次任务的飞书消息是草稿模式，不能发审批卡片");
+      // Only this card may go to the guest's chat. Other tools keep the token's empty chat list.
+      const guest = ctx.role === "guest" && ctx.runId ? getRun(ctx.app, ctx.runId).input as GuestAsk : undefined;
+      if (guest?.guestSpec) {
+        ctx = { ...ctx, larkChats: [guest.chatId], larkBot: guest.bot };
+        if (!a.reply_to && !a.chat_id) a = { ...a, chat_id: guest.chatId };
+      }
       if (!a.chat_id && !a.reply_to) throw new HttpError(400, "要写 reply_to（这件事的那条消息）或 chat_id");
       if (!!a.commands === !!a.command) throw new HttpError(400, "commands 和 command 二选一：几条命令用 commands，一条可以用 command + args");
       const calls = a.commands ?? [{ command: a.command!, args: a.args ?? [], cwd: a.cwd }];
