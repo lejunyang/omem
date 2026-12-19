@@ -264,7 +264,7 @@ export function distillSection(c: Ctx): Section {
   const scope = accessibleSpaces(c.app, c.viewer);
   const spaces = c.f.space ? [c.f.space] : scope;
   const st = distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
-  const STATUS = { pending: "待写", written: "已写", merged: "并进已有", rejected: "否了", owner: "要主人看" } as Record<string, string>;
+  const STATUS = { pending: "待写", written: "已写", merged: "并进已有", rejected: "否了", owner: "要主人看", insufficient: "材料不足" } as Record<string, string>;
   const ref = (n: (typeof st.rows)[number]) => {
     const out = json<string[]>(n.result, [])[0] ?? "";
     const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : out.startsWith("skill:") ? `#/agents?tab=skills&name=${encodeURIComponent(out.slice(6))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
@@ -276,14 +276,14 @@ export function distillSection(c: Ctx): Section {
       const xs = st.rows.filter((n) => n.kind === kind && n.status === "written");
       s.metrics.push(metric(c, `distill:written:${kind}`, label, xs.length, xs.map(ref), undefined, undefined, { table: "提名的结果", row: KIND_LABELS[kind], col: "已写" }));
     }
-    for (const [status, label] of [["merged", "并进已有"], ["rejected", "否了"], ["owner", "要主人看"], ["pending", "待写"]] as const) {
+    for (const [status, label] of [["merged", "并进已有"], ["rejected", "否了"], ["owner", "要主人看"], ["pending", "待写"], ["insufficient", "材料不足"]] as const) {
       const xs = st.rows.filter((n) => n.status === status);
       s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref)));
     }
     const used = st.used.filter((u) => u.uses > 0);
     s.metrics.push(metric(c, "distill:used", "写成后被用上的", used.length, used.map((u) => ({ ...ref(u.n), value: u.uses })), undefined, "页面按之后被读的次数，记忆按之后被召回并用上的次数，口径条目按之后被回答或页面引用的次数；明细的值是次数。技能暂无使用次数。"));
     s.metrics.push(metric(c, "distill:uses", "写成后被用的次数", st.used.reduce((n, u) => n + u.uses, 0), st.used.map((u) => ({ ...ref(u.n), value: u.uses }))));
-    const pts = s.metrics.filter((m) => m.key.startsWith("distill:written:") || ["distill:merged", "distill:rejected", "distill:owner", "distill:pending"].includes(m.key));
+    const pts = s.metrics.filter((m) => m.key.startsWith("distill:written:") || ["distill:merged", "distill:rejected", "distill:owner", "distill:pending", "distill:insufficient"].includes(m.key));
     s.charts.push({ title: "提名最后成了什么", kind: "hbar", labels: pts.map((m) => m.label), series: [{ name: "提名", values: pts.map((m) => m.value!) }], points: pts });
   }
   if (st.rechecks.length) {

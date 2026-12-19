@@ -28,7 +28,13 @@ declare module "../../kernel/agent/run/run-kinds.ts" {
 // The bulk digest (`digest`, src/context/memory/digest.ts) and directory sync (`sync`) are core runs whose
 // consumers are declared beside the Wiki's: they stay in the core (src/app/context-list.ts).
 const core = new Set(["digest", "sync"]);
-const role = (name: string, upkeep = false) => ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "wiki", ...(upkeep ? { upkeep } : {}) });
+const role = (name: string, options: { upkeep?: boolean; createsPages?: boolean } = {}) =>
+  ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "wiki", ...options });
+export const wikiRoles = [
+  role("wiki-planner", { upkeep: true }), role("wiki-writer", { upkeep: true, createsPages: true }),
+  role("wiki-linter", { upkeep: true }), role("wiki-organizer", { upkeep: true }),
+  role("distill-scout"), role("file-scout"), role("miss-scout"),
+];
 
 export const wikiModule: ModuleManifest = {
   id: "wiki",
@@ -41,10 +47,7 @@ export const wikiModule: ModuleManifest = {
     schedules: ["wiki-coverage", "wiki-resolve", "miss-scout"],
   },
   // Shared roles (wiki-checker, distiller and asks-writer) are registered in the core.
-  roles: [
-    role("wiki-planner", true), role("wiki-writer", true), role("wiki-linter", true), role("wiki-organizer", true),
-    role("distill-scout"), role("file-scout"), role("miss-scout"),
-  ],
+  roles: wikiRoles,
   toolGroups: [
     { id: "wiki", capability: "wiki.write", label: "Wiki", doc: "wiki", tools: ["list_pages", "read_page", "write_page", "correct_page", "move_page", "confirm_page", "generate_wiki", "submit_plan", "submit_page_check", "settle_wiki_question", "answer_wiki_question"] },
   ],

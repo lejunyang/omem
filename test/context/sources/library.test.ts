@@ -129,7 +129,8 @@ describe("tools", () => {
     expect(r.isError).toBe(false);
     expect(r.text).toContain("机密内容");
     expect(r.text).toContain(`src:${s.id}#L1-L1`);
-    const w = await callTool(open, "write_page", { page: "notes/x", title: "X", summary: "s", body: "# X\n正文" });
+    const note = importText(app, "personal", { title: "记录", text: "正文示例" });
+    const w = await callTool({ ...open, role: "wiki-writer" }, "write_page", { page: "notes/x", title: "X", summary: "s", body: `# X\n正文示例[记录](src:${note.id}#L1)` });
     expect(w.text).toMatch(/已创建页面/);
     expect(readPage(app, "personal", "notes/x").body.startsWith("正文")).toBe(true);
   });

@@ -122,12 +122,15 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
           ...w,
           args: JSON.parse(w.args),
         })),
-        rejected: all<{ content: string; codes: string }>(app.db, "select content, codes from memory_rejections where run_id = ?", s.id).map((x) => ({ content: x.content, codes: JSON.parse(x.codes) })),
+        rejected: all<{ content: string; codes: string }>(app.db, "select content, codes from memory_rejections where tool <> 'write_page' and run_id = ?", s.id).map((x) => ({ content: x.content, codes: JSON.parse(x.codes) })),
       })),
-      rejected: all<{ content: string; codes: string }>(app.db, "select content, codes from memory_rejections where run_id = ?", r.id).map((x) => ({ content: x.content, codes: JSON.parse(x.codes) })),
+      rejected: all<{ content: string; codes: string }>(app.db, "select content, codes from memory_rejections where tool <> 'write_page' and run_id = ?", r.id).map((x) => ({ content: x.content, codes: JSON.parse(x.codes) })),
     }));
     return {
       stats: memoryQualityStats(app, days),
+      wikiRejections: all(app.db, `select kind as role, agent_profile as backend, model, count(*) as rejected
+        from memory_rejections where tool = 'write_page' and at >= ?
+        group by kind, agent_profile, model order by rejected desc`, new Date(Date.now() - days * 86400_000).toISOString()),
       rejections: recentRejections(app, 40),
       pending: one<{ n: number }>(app.db, "select count(*) n from memories where status = 'active' and created_by = 'agent' and reviewed_at is null")?.n ?? 0,
       review: app.config.memory.review,

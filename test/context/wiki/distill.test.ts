@@ -234,7 +234,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(JSON.parse(write[0].input).readSpaces).toContain("logs");
     // The checked write finished: the nominations are written and point at the page.
     writePage(app, "shop", "cases/退款失败", { meta: { title: "退款失败", kind: "case" } as never, body: "正文" }, { runId: write[0].id });
-    run(app.db, "update runs set status = 'done', output = ? where id = ?", JSON.stringify({ page: "cases/退款失败" }), write[0].id);
+    run(app.db, "update runs set status = 'done', output = ? where id = ?", JSON.stringify({ page: "shop/cases/退款失败", published: true, check: "passed" }), write[0].id);
     distill.settleWriteRun(app, getRun(app, write[0].id));
     const done = all<{ status: string; result: string }>(app.db, "select status, result from distill_nominations where id in (?, ?)", ids[0], ids[1]);
     expect(done.map((d) => d.status)).toEqual(["written", "written"]);
@@ -255,6 +255,33 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     // Members see nothing of it.
     clearInsightsCache(app);
     expect(insights(app, "someone", { from: day(-1), to: day(1) }).sections.find((x) => x.id === "distill")?.metrics ?? []).toEqual([]);
+  });
+
+  it("规划不能直接把页面标成已写，已有页面覆盖的提名可以合并", () => {
+    const app = fresh();
+    writePage(app, "shop", "refund", { meta: { title: "退款", kind: "guide" }, body: "退款规则" }, { commit: false });
+    const { id } = distill.nominate(app, { userId: "owner", origin: "sweep", space: "shop", kind: "knowledge", conclusion: "退款原路返回" });
+    const batch = createRun(app, { userId: "owner", kind: "distill", spaceId: "shop", title: "规划", input: { group: "page", ids: [id] } });
+    const item = { id, result: ["page:refund"], note: "现页已覆盖" };
+    expect(distill.settleNominations(app, batch.id, [{ ...item, decision: "written" }])).toContain("核对通过并发布");
+    expect(one(app.db, "select status, written_at from distill_nominations where id = ?", id)).toEqual({ status: "pending", written_at: null });
+    distill.settleNominations(app, batch.id, [{ ...item, decision: "merged" }]);
+    expect(one(app.db, "select status from distill_nominations where id = ?", id)).toEqual({ status: "merged" });
+  });
+
+  it.each([
+    ["open", true, "owner"], ["unchecked", true, "owner"], ["off", true, "owner"],
+    ["passed", false, "pending"], ["passed", true, "merged"],
+  ] as const)("重启后按核对结果 %s 和发布状态 %s 结算已有页提名", (check, published, status) => {
+    const app = fresh();
+    const { id } = distill.nominate(app, { userId: "owner", origin: "sweep", space: "shop", kind: "knowledge", conclusion: "退款原路返回" });
+    const writer = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "shop", title: "补退款规则", input: { distill: [id], existed: true, brief: { slug: "refund" } } });
+    run(app.db, "update distill_nominations set write_run = ? where id = ?", writer.id, id);
+    run(app.db, "update runs set status = 'done', output = ? where id = ?", JSON.stringify({ page: "shop/refund", published, check }), writer.id);
+    distill.settleWrites(app);
+    expect(one(app.db, "select status, written_at, result from distill_nominations where id = ?", id)).toEqual({
+      status, written_at: status === "merged" ? expect.any(String) : null, result: status === "merged" ? '["page:shop/refund"]' : "[]",
+    });
   });
 
   it("经验交给 wiki-writer 记成经验记忆；没给结论的退回再等一次，两次都没有就留给本人", async () => {

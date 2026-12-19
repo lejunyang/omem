@@ -1,15 +1,16 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
-import { createRun, listRuns, startWorker, stopWorker } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, listRuns, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { all } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace, relateSpaces, updateSpace } from "../../../src/core/spaces.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { importText } from "../../../src/context/sources/import.ts";
-import { pageExists, readPage } from "../../../src/context/wiki/store.ts";
+import { pageExists, readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { nominate, nextBatch, settleWrites } from "../../../src/context/wiki/distill.ts";
 import { getGeneration, pageChecks, reportText, startGeneration } from "../../../src/context/wiki/verify.ts";
 import { getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
@@ -52,7 +53,7 @@ const lastNotice = () => all<{ title: string; body: string; context: string }>(a
 it("revises a page the checker found wrong, publishes it once it passes, and reports quietly", async () => {
   writeFileSync(checkFile, "once");
   const g = await generate("g1", [{ slug: "overview", title: "概览" }]);
-  expect(readPage(app, "project", "overview").body).toBe("示例正文（已按核对改）\n");
+  expect(readPage(app, "project", "overview").body).toBe("示例正文（已按核对改）[材料](src:README.md#L1-L1)\n");
   const rec = pageChecks(app, "project", "overview")[0];
   expect(rec).toMatchObject({ status: "passed", rounds: 2, fixed: 1, open: [] });
   expect(rec.history[0].findings[0]).toMatchObject({ kind: "negative" });
@@ -134,10 +135,57 @@ it("saves at once and records it when the space turned checking off", async () =
   updateSpace(app, "project", { settings: { wikiVerify: false } });
   writeFileSync(checkFile, "always");
   await generate("g4", [{ slug: "overview", title: "概览" }]);
-  expect(readPage(app, "project", "overview").body).toBe("示例正文\n");
+  expect(readPage(app, "project", "overview").body).toBe("示例正文[材料](src:README.md#L1-L1)\n");
   expect(pageChecks(app, "project", "overview")[0]).toMatchObject({ status: "off", rounds: 0 });
   updateSpace(app, "project", { settings: { wikiVerify: true } });
 }, 120000);
+
+it("材料不足时记下缺口，等所引材料有变化再规划", async () => {
+  writeFileSync(writeFile, "insufficient");
+  const source = importText(app, "project", { uri: "limits.md", text: "退款上限由业务线规定。" });
+  const { id } = nominate(app, { userId: "owner", origin: "sweep", space: "project", kind: "knowledge", conclusion: "项目 A 的退款上限", refs: [`src:${source.id}#L1-L1`] });
+  const title = "退款上限", slug = "limits";
+  const writer = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "project", title,
+    input: { brief: brief(slug, title), distillEvidence: true, distill: [id], readSpaces: ["project", "materials"] } });
+  run(app.db, "update distill_nominations set write_run = ? where id = ?", writer.id, id);
+  const g = startGeneration(app, { spaceId: "project", writes: [{ slug, title, runId: writer.id }] });
+  const finished = await waitForRun(app, writer.id);
+  writeFileSync(writeFile, "write");
+  const note = "材料缺少退款上限的正式规定。";
+  expect(finished.status, finished.error ?? "").toBe("done");
+  expect(finished.output).toMatchObject({ published: false, stayQuiet: note, summary: note });
+  expect(finished.output.stageResults).not.toHaveProperty("wiki/submit");
+  expect(pageExists(app, "project", slug)).toBe(false);
+  const row = () => one(app.db, "select status, note, written_at, write_run from distill_nominations where id = ?", id);
+  await vi.waitFor(() => {
+    expect(row()).toEqual({ status: "insufficient", note, written_at: null, write_run: writer.id });
+    expect(getGeneration(app, g.id)?.report).toMatchObject({ written: [], missing: [], notes: expect.arrayContaining([expect.stringContaining(note)]) });
+  });
+  expect(getGeneration(app, g.id)?.pages[0].runs).toEqual([writer.id]);
+  const list = await server.inject("/api/distill/nominations?status=insufficient");
+  expect(list.json().nominations).toMatchObject([{ id, note }]);
+  importText(app, "project", { uri: "other.md", text: "差旅报销制度" });
+  settleWrites(app);
+  const later = Date.now() + 3 * 86400_000;
+  expect(nextBatch(app, later)).toBeNull();
+  importText(app, "project", { uri: "limits.md", text: "项目 A 的退款上限是三千元。" });
+  settleWrites(app);
+  expect(row()).toMatchObject({ status: "pending", write_run: null, written_at: null });
+  expect(nextBatch(app, later)).toMatchObject({ group: "page", ids: [id] });
+}, 60000);
+
+it("核对后发现材料不足，保留旧页并结束本次写作", async () => {
+  writeFileSync(checkFile, "once");
+  writeFileSync(writeFile, "insufficient-after-check");
+  writePage(app, "project", "overview", { meta: { title: "概览", kind: "guide" }, body: "原来的退款规则。" }, { commit: false });
+  const before = readPage(app, "project", "overview");
+  const g = await generate("insufficient-revision", [{ slug: "overview", title: "概览" }]);
+  writeFileSync(writeFile, "write");
+  expect(g.pages[0].runs).toHaveLength(1);
+  expect(getRun(app, g.pages[0].runs[0]).output).toMatchObject({ published: false, wikiWriterStage: "wiki/revise/1" });
+  expect(g.report).toMatchObject({ written: [], missing: [] });
+  expect(readPage(app, "project", "overview")).toEqual(before);
+}, 90000);
 
 it("sends a page over the length limit back to be split, whatever the checker says", async () => {
   writeFileSync(checkFile, "pass");
@@ -148,7 +196,7 @@ it("sends a page over the length limit back to be split, whatever the checker sa
   // The checker passed it; the host's own length finding sent it back once, and the shorter version passed.
   expect(rec.history[0].findings).toEqual([expect.objectContaining({ kind: "length", basis: expect.stringContaining("宿主") })]);
   expect(rec).toMatchObject({ status: "passed", rounds: 2, fixed: 1 });
-  expect(readPage(app, "project", "overview").body).toBe("示例正文（已按核对改）\n");
+  expect(readPage(app, "project", "overview").body).toBe("示例正文（已按核对改）[材料](src:README.md#L1-L1)\n");
 }, 120000);
 
 it("takes what nobody is sure of out of the page and asks nobody; an answer handed in later is written into the page", async () => {

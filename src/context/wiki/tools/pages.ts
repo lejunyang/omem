@@ -18,6 +18,9 @@ import { knownKind, checkKind } from "../../../kernel/modules/plugins/catalog/fo
 import { keepOwnerSection } from "../../work/work-state.ts";
 import { setRunOutput, getRun } from "../../../kernel/agent/run/runs.ts";
 import { getMemory } from "../../memory/store.ts";
+import { logRejection } from "../../memory/quality.ts";
+import { provenance } from "../../memory/tools/validation.ts";
+import { wikiRoles } from "../module.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { executionSchema, validateExecution } from "../../../kernel/agent/execution.ts";
 import { generateWiki } from "../generate.ts";
@@ -146,7 +149,7 @@ export function registerWikiLeadTools() {
   def({
     name: "settle_nominations",
     description:
-      "给这批沉淀提名下结论。decision：page（规划时填页面路径，再用 submit_plan 交计划）/ written（新写成）/ merged（并进已有的或已有内容已覆盖）/ rejected（不写）/ owner（留给本人）。written / merged 的 result 写本空间的 page:<路径>、mem:<id> 或 src:<id>；查法批次填一个 skill:<技能名>。rejected / owner 的 note 写原因。",
+      "给这批沉淀提名下结论。要写页面一律用 decision=page，填页面路径，再用 submit_plan 交计划。宿主在核对通过并发布后记为写成。其他结论有 written（新写成的非页面内容）、merged（并进已有的或已有内容已覆盖）、rejected（不写）、owner（留给本人）。written / merged 的 result 写本空间的 page:<路径>、mem:<id> 或 src:<id>；查法批次填一个 skill:<技能名>。rejected / owner 的 note 写原因。",
     write: true,
     schema: z.object({
       items: z.array(z.object({
@@ -183,7 +186,7 @@ export function registerPageWriteTools() {
   def({
     name: "write_page",
     description:
-      "创建或整体替换一篇 Wiki 页面（Markdown，会进入 Git 历史）。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。修改已有页面前先 read_page。",
+      "先 read_page，再整体替换已有 Wiki 页面（Markdown，进入 Git 历史）。只有 Wiki 写作角色能建页，其他角色用 nominate_distill 提名新页。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。",
     write: true,
     schema: z.object({
       page: z.string().describe("页面路径，如 overview、retrieval/how-search-works；index 是空间目录页"),
@@ -212,12 +215,17 @@ export function registerPageWriteTools() {
     }),
     handler: async (ctx, a) => {
       const id = wikiSpace(ctx, a.space);
+      const refuse = (codes: string[], message: string, status = 400) => {
+        // A write_page row records the submitting role and slug, without copying the draft.
+        logRejection(ctx.app, id, { tool: "write_page", kind: ctx.role ?? ctx.spec ?? "agent", content: a.page }, codes.map(code => ({ code })), provenance(ctx));
+        throw new HttpError(status, message);
+      };
       // A page in a shared space is read by everyone there: it may not quote what only some of them may see.
       if (findSpace(ctx.app, id)?.kind !== "personal") {
         // A share entry is no source here: its original's limits are checked with the entry (wiki/checks.ts).
         const cited = [...new Set([...a.body.matchAll(/src:([A-Za-z0-9_-]{6,})/g)].map((m) => canonicalSourceId(ctx.app, m[1])))];
         const kept = cited.filter((c) => isRestricted(ctx.app, c));
-        if (kept.length) throw new HttpError(400, `共享空间的页面不能引用只对部分人开放的材料：${kept.join("、")}。换成可以公开给空间成员的依据，或写进个人空间。`);
+        if (kept.length) refuse(["cite-restricted"], `共享空间的页面不能引用只对部分人开放的材料：${kept.join("、")}。换成可以公开给空间成员的依据，或写进个人空间。`);
       }
       const existed = pageExists(ctx.app, id, a.page);
       // The host's checks (wiki/checks.ts): lost entries, citations that do not hold or others cannot open,
@@ -232,6 +240,8 @@ export function registerPageWriteTools() {
       // Neither the page as it is nor as it would be may be of a closed subclass: a person card does not become a plain page.
       for (const k of new Set([kind, previous?.meta.kind ?? kind])) requireOpenClass("pages", { slug, kind: k }, `写页面 ${id}/${slug}`);
       if (!knownKind(id, kind) && previous?.meta.kind !== kind) throw new HttpError(400, "未注册的页面类型：" + kind);
+      if (!existed && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
+        refuse(["nomination-required"], "只有 Wiki 写作角色可以新建页面。请用 nominate_distill 提名，kind 填 knowledge 或 case，detail 写草稿，refs 写依据，新页省略 target。", 403);
       const checked = wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body: a.body.replace(/^#\s+.+\n+/, ""), before, readable: ctx.spaces, restoreLost: wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
       // Diagrams that will not draw (mermaid's own parser, the one the web page uses).
       checked.errors.push(...(await wc.mermaidIssues(checked.body)));
@@ -240,8 +250,9 @@ export function registerPageWriteTools() {
       const ownerKept = body !== checked.body;
       checked.errors.push(...await checkKind(ctx.app, id, ctx.userId, kind, { slug, title: a.title, body }));
       if (checked.errors.length) {
-        wv.noteWriteCheck(ctx.app, ctx.runId, { rejected: [...new Set(checked.errors.map((e) => e.kind))] });
-        throw new HttpError(400, `页面没有保存，先改这些地方再提交：\n${checked.errors.map((e, i) => `${i + 1}. ${e.text}`).join("\n")}`);
+        const rejected = [...new Set(checked.errors.map((e) => e.kind))];
+        wv.noteWriteCheck(ctx.app, ctx.runId, { rejected });
+        refuse(rejected, `页面没有保存，先改这些地方再提交：\n${checked.errors.map((e, i) => `${i + 1}. ${e.text}`).join("\n")}`);
       }
       if (checked.fixes.length) wv.noteWriteCheck(ctx.app, ctx.runId, { restored: 1 });
       const questions = (a.questions ?? []).map((q) => (typeof q === "string" ? { question: q } : q)).filter((q) => q.question.trim());

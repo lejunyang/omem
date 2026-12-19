@@ -127,6 +127,7 @@ it("records reads only for answering roles and write provenance through tools", 
   expect((await callTool(ctx, "read_page", { page: slug })).isError).toBe(false);
   expect((await callTool({ ...ctx, role: "ingest" }, "read_page", { page: slug })).isError).toBe(false);
   expect(one<{ n: number }>(app.db, "select n from page_reads where slug = ?", slug)?.n).toBe(1);
+  writePage(app, "project", "tool-written", { meta: { title: "工具写入" }, body: "待修订的示例约定。" }, { actor: "user", commit: false });
   const result = await callTool(ctx, "write_page", { page: "tool-written", title: "工具写入", summary: "示例约定", body: "这是本人要求记录的示例约定。" });
   expect(result.isError, JSON.stringify(result)).toBe(false);
   expect(one(app.db, "select run_id from page_writes where slug = 'tool-written' order by id desc limit 1")).toMatchObject({ run_id: answering.id });

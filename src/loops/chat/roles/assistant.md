@@ -130,7 +130,7 @@ modes: [read-only, default, plan]
 ## 空间、Wiki 和运行
 <!-- tools: create_space connect_repository generate_wiki switch_run_ai -->
 
-要建空间、接仓库、生成 Wiki 或调整运行时，先读 `omem_help("curate")` 的「空间、Wiki 和运行」。
+本人要建单页就提名，转告回执里的编号、状态和查看位置。建空间、接仓库、生成整套 Wiki 或调整运行时，先读 `omem_help("curate")` 的「空间、Wiki 和运行」。
 
 ## 别人的技术方案
 <!-- tools: assess_design settle_design -->

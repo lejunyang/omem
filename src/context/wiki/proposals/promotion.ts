@@ -6,7 +6,7 @@ import { can } from "../../../kernel/identity/permissions.ts";
 import { knownKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { checkLibraryLanding } from "../../../kernel/proposals/library-target.ts";
 import type { Proposal } from "../../../kernel/proposals/types.ts";
-import { checkPageWrite } from "../checks.ts";
+import { checkPageContent } from "../checks.ts";
 import { checkSlug, extractCites, readPage, resolveSlug, type Page } from "../pages/storage.ts";
 import { checkAttachments, checkEvidence, promotionLinks } from "./links.ts";
 
@@ -90,7 +90,7 @@ export function checkedPromotion(app: App, p: Proposal) {
   refs.push(...extractCites(text).map(c => `src:${c.ref}${c.lineStart === null ? "" : `#L${c.lineStart}-L${c.lineEnd}`}`));
   checkEvidence(app, change.targetSpaceId, [...p.evidence.refs, ...refs]);
   checkAttachments(app, change.targetSpaceId, text);
-  const checked = checkPageWrite(app, { spaceId: change.targetSpaceId, slug: change.body.slug, kind: meta.kind, title: meta.title,
+  const checked = checkPageContent(app, { spaceId: change.targetSpaceId, slug: change.body.slug, kind: meta.kind, title: meta.title,
     body, before: target?.body ?? null, readable: [change.targetSpaceId], restoreLost: false });
   if (checked.errors.length) throw new HttpError(422, checked.errors.map(e => e.text).join("\n"));
   return { change, source, target };

@@ -4,6 +4,7 @@ import { json, newId, now } from "../../core/util.ts";
 import { backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
 import { queryTerms } from "../search/tokenize.ts";
 import { textIndex } from "../search/text-index.ts";
+import { DEFAULT_DUPLICATE_THRESHOLD, DUPLICATE_CANDIDATES_PER_SPACE, isEventLog, isHedging, isProcessLog, similarity } from "../shared/text-quality.ts";
 import { getMemory, type Memory, type MemoryKind } from "./store.ts";
 import { entryCite, entryCiteClosed } from "../sources/shared/cites.ts";
 
@@ -32,52 +33,13 @@ import { entryCite, entryCiteClosed } from "../sources/shared/cites.ts";
 
 export type MemoryProblem = { code: "hedge" | "too-long" | "process-log" | "restates-source" | "self-report" | "event-log" | "no-source" | "bad-source" | "duplicate" | "empty"; message: string; memoryId?: string };
 
-const HEDGE =
-  /不能(证明|当作|视为|推广|据此|把|确认|说明|代表|认定)|无法(确认|证实|核实|判断|证明)|未见(最终|合并|发版|人工|实际|完成|授权|恢复|修复|明确)?(回执|结论|记录|说明)|材料(中)?未(见|提及|说明)|尚(待|未|无)(确认|证实|核实|定论|证据)|未提供.*回执|不(应|宜|可)(视为|当作|理解为|推断|据此)|并不(意味|代表|说明|等于)|不足以(证明|说明|确认)|有待(确认|核实|验证|进一步)|须进一步(核对|确认)|只能说明|仅能说明|不排除|可能(并)?不/g;
-
-/** Clauses whose job is to disclaim rather than inform. */
-export function hedgeClauses(text: string) {
-  return (text.match(HEDGE) ?? []).length;
-}
-
-/** A memory is "hedging junk" when disclaimer clauses dominate and it carries no usable conclusion. */
-export function isHedging(content: string): boolean {
-  const clauses = hedgeClauses(content);
-  if (clauses === 0) return false;
-  const chars = content.length;
-  if (clauses >= 3) return true;
-  if (clauses >= 2 && chars > 120) return true;
-  // The leading statement itself is the disclaimer ("X 不能证明 Y").
-  const lead = content.split(/[。；;\n]/).filter(Boolean)[0] ?? "";
-  if (new RegExp(HEDGE.source).test(lead) && chars > 60) return true;
-  return false;
-}
-
-/** Narrations of what the agent did ("本次排查…", "经核对…") are run logs, not memories. */
-const PROCESS = /^(本次|这次|此次|今天|刚才)?(经(过)?|我(们)?|助理)?(核对|排查|检查|查看|查阅|读取|调查|确认)(了|过|后|发现)|^(本次|这次|此次)(材料|消息|会话|运行|排查|整理)/;
+export { hedgeClauses, isHedging, similarity } from "../shared/text-quality.ts";
 
 /** "截至 X 收录的《文档》说明…": copying a document into memory; the document is already searchable. */
 const RESTATES = /^(截至|截止)[^，。]{0,24}?(收录|入库|更新|发布)|^[^，。]{0,24}?(收录|入库)的|^[^，。]{0,30}?(收录|入库|发布|更新)的[《「“]/;
-/** "2026-10-16 某某在某群反馈/询问…": a retelling of what happened, dated at the front. */
-const EVENT_LOG = /^(\d{4}[-年./]\d{1,2}[-月./]\d{1,2}日?|\d{1,2}月\d{1,2}日)[^，。]{0,4}[，, ]?[^，。]{0,30}?(反馈|询问|问|说明|报告|表示|分享|指出|回应|回复|发布|通知|确认|提出|讨论|要求|答复)/;
 
 /** The assistant's own report is not a source of facts. */
 const SELF_REPORT = /(^|[，,]\s*)(助理|omem)(根据[^，。]{0,10})?(报告|答复|回复|汇报|说明|确认|表示)/;
-
-function bigrams(s: string) {
-  const t = s.replace(/[\s，。；、,.;:：！？!?“”"'（）()【】\[\]]/g, "").toLowerCase();
-  const out = new Set<string>();
-  for (let i = 0; i < t.length - 1; i++) out.add(t.slice(i, i + 2));
-  return out;
-}
-export function similarity(a: string, b: string) {
-  const x = bigrams(a);
-  const y = bigrams(b);
-  if (!x.size || !y.size) return 0;
-  let inter = 0;
-  for (const g of x) if (y.has(g)) inter++;
-  return inter / (x.size + y.size - inter);
-}
 
 export type CheckInput = {
   spaceId: string;
@@ -94,7 +56,7 @@ export type CheckInput = {
 };
 
 export function memoryLimits(app: App) {
-  return { maxChars: app.config.memory?.maxChars ?? 400, longChars: app.config.memory?.longChars ?? 180, duplicate: app.config.memory?.duplicateThreshold ?? 0.72 };
+  return { maxChars: app.config.memory?.maxChars ?? 400, longChars: app.config.memory?.longChars ?? 180, duplicate: app.config.memory?.duplicateThreshold ?? DEFAULT_DUPLICATE_THRESHOLD };
 }
 
 /** Write-time checks; an empty list means the memory may be stored. */
@@ -114,11 +76,11 @@ export function checkMemory(app: App, m: CheckInput): MemoryProblem[] {
       code: "too-long",
       message: `太长（${text.length} 字，上限 ${maxChars}）。如果里面是几条互相独立的结论，分成几条记忆分别 remember；如果是一整套规则、流程或清单，写成页面（write_page）或技能，记忆里只留一句结论并引用它；事件经过和材料摘要不记。`,
     });
-  if (PROCESS.test(text) || (m.kind === "experience" && /(排查|查看|读取|核对)了.*(然后|之后|再)/.test(text)))
+  if (isProcessLog(text, m.kind === "experience"))
     problems.push({ code: "process-log", message: "这是在叙述你这次做了什么（运行流水），不是以后可直接照做的做法或事实。experience 写成“遇到 X 时，做 Y（因为 Z）”；只是记录过程就不记。" });
   if (RESTATES.test(text))
     problems.push({ code: "restates-source", message: "这是在转述一份材料（“截至…收录的《…》说明…”）。材料本身可检索，不用抄进记忆；只记从中得出的、与本人直接相关的结论（例如本人的职责、承诺、决定），并用主语开头。" });
-  if (!problems.some((p) => p.code === "restates-source") && EVENT_LOG.test(text))
+  if (!problems.some((p) => p.code === "restates-source") && isEventLog(text))
     problems.push({ code: "event-log", message: "以“日期 + 某人说/问/反馈了什么”开头，是事件复述。写成以主语开头的结论（谁、什么、多少），日期填 valid_from；只是别人的问答或工单就不记。" });
   if (SELF_REPORT.test(text))
     problems.push({ code: "self-report", message: "这是助理自己的汇报，不是事实来源。本人确认过的结论直接写结论本身（例如“omem 仓库在 /home/…”），助理做了什么不需要记。" });
@@ -153,7 +115,7 @@ function nearDuplicate(app: App, spaceIds: string[], content: string, subject: s
   if (!terms.length || !spaceIds.length) return [];
   // Only asked to leave one run out when there is one: a sentinel string would be a parameter value,
   // and a NUL (the obvious one) cannot travel to PostgreSQL.
-  const rows = textIndex(app).query("memory", { terms, spaces: spaceIds, limit: 8 * spaceIds.length, visibility: ignoreRunId ? { ignoreRunId } : undefined })
+  const rows = textIndex(app).query("memory", { terms, spaces: spaceIds, limit: DUPLICATE_CANDIDATES_PER_SPACE * spaceIds.length, visibility: ignoreRunId ? { ignoreRunId } : undefined })
     .map(({ data: { id, space_id, content } }) => ({ id, space_id, content }));
   return rows
     .filter((r) => r.id !== replacing)
@@ -172,7 +134,7 @@ export function similarMemories(app: App, spaceIds: string[], content: string, s
 
 export type Provenance = { runId?: string | null; agentProfile?: string | null; model?: string | null; effort?: string | null; shadow?: boolean };
 
-export function logRejection(app: App, spaceId: string, input: { kind: string; content: string; tool: string }, problems: MemoryProblem[], p: Provenance) {
+export function logRejection<T extends { code: string }>(app: App, spaceId: string, input: { kind: string; content: string; tool: string }, problems: T[], p: Provenance) {
   run(
     app.db,
     "insert into memory_rejections(id,space_id,tool,kind,content,codes,run_id,agent_profile,model,effort,shadow,at) values(?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -290,7 +252,7 @@ export function memoryQualityStats(app: App, sinceDays = 30): ModelQuality[] {
   }
   for (const r of all<{ agent_profile: string | null; model: string | null; effort: string | null; codes: string }>(
     app.db,
-    "select agent_profile, model, effort, codes from memory_rejections where at >= ?",
+    "select agent_profile, model, effort, codes from memory_rejections where tool <> 'write_page' and at >= ?",
     since,
   )) {
     const v = get(label(r.agent_profile, r.model, r.effort));
@@ -305,7 +267,7 @@ export function memoryQualityStats(app: App, sinceDays = 30): ModelQuality[] {
 export function recentRejections(app: App, limit = 50) {
   return all<{ id: string; space_id: string; tool: string; kind: string; content: string; codes: string; run_id: string | null; agent_profile: string | null; model: string | null; effort: string | null; shadow: number; at: string }>(
     app.db,
-    "select * from memory_rejections order by at desc limit ?",
+    "select * from memory_rejections where tool <> 'write_page' order by at desc limit ?",
     limit,
   ).map((r) => ({ ...r, codes: json<string[]>(r.codes, []), shadow: !!r.shadow }));
 }

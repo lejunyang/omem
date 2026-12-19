@@ -23,7 +23,7 @@ import { PEOPLE_CHATS, triageMaterial } from "../../../src/loops/mentions/triage
 import { profileFacts } from "../../../src/context/sources/profiles.ts";
 import { personBrief } from "../../../src/context/sources/run-context.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { pageExists, readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
 
@@ -108,7 +108,22 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     expect(peopleDue(app, { since: new Date(base - 86400_000).toISOString(), limit: 1 })).toHaveLength(1);
   });
 
+  it("提名缺少的工作近况和人物卡，保留个人空间、指定路径和引用", async () => {
+    const r = await waitForRun(app, createRun(app, { userId: "owner", kind: "work-state", spaceId: "personal", title: "首次整理工作近况与人物卡" }).id);
+    expect(r.status, r.error ?? "").toBe("done");
+    for (const slug of ["state/work", "people/小王-wang", "people/小李-li"]) {
+      expect(pageExists(app, "personal", slug)).toBe(false);
+      const nomination = one(app.db, "select space_id, status, refs from distill_nominations where run_id = ? and detail like ?", r.id, slug + "%");
+      expect(nomination).toMatchObject({ space_id: "personal", status: "pending", refs: expect.stringContaining("src:") });
+    }
+  });
+
   it("writes the page and the cards each night, keeps the owner's section, and skips a night with nothing new", async () => {
+    for (const slug of ["people/小王-wang", "people/小李-li"]) {
+      writePage(app, "personal", slug, { meta: { title: slug.slice(7), kind: "person" }, body: "参与项目 A 的退款改造。" }, { actor: "user" });
+    }
+    store("oc_wang", "小王", [msg("oc_wang", "wang", "退款字段已核对", 30)]);
+    store("oc_team", "项目 A 讨论群", [msg("oc_team", "li", "评审时间已定", 31)]);
     writePage(app, "personal", "state/work", { meta: { title: "工作近况", kind: "topic" }, body: "## 摘要\n\n（还没整理）\n\n## 本人补充\n\n- 项目 A 的上线单：用技能 release-status 查状态" }, { actor: "user" });
     const r = await waitForRun(app, createRun(app, { userId: "owner", kind: "work-state", spaceId: "personal", title: "整理工作近况与人物卡" }).id);
     expect(r.status).toBe("done");

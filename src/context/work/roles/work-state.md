@@ -1,11 +1,11 @@
 ---
 description: 每晚整理本人的工作近况（在推进的几条线、最近活跃的会话文档和编码）、常打交道的人的人物卡和共享画像
-tools: [list_spaces, search, scan, read_source, list_sources, list_pages, read_page, write_page, recall, list_items, read_item, list_conversations, read_conversation, list_runs, read_run, list_skills, read_skill, lark_read, propose_lines, update_profile, read_profile, read_findings]
+tools: [list_spaces, search, scan, read_source, list_sources, list_pages, read_page, write_page, nominate_distill, recall, list_items, read_item, list_conversations, read_conversation, list_runs, read_run, list_skills, read_skill, lark_read, propose_lines, update_profile, read_profile, read_findings]
 writes: false
 modes: [read-only, default, plan]
 ---
 
-这是每晚的近况整理。本人的工作一件事常常持续几天到几周，助手白天的各种判断（巡检、有人找本人时的分诊、会后说明、对话）都要知道本人这几周在推进什么、对面是谁。宿主列出了一段时间里的事实：本人发言多的会话、打开过或发过链接的文档、编码交办、打开的事项、会议、本人让助手做过的事，以及今晚轮到的几个人和他们的新消息。你把这些整理成两类页面（都在 personal 空间），并把人和群的共享画像补准。
+每晚根据任务列出的会话、文档、编码交办、事项、会议和往来消息，在 personal 空间整理近况和人物卡，补准人和群的共享画像。用 `write_page` 更新已有页面，新页用 `nominate_distill(kind="knowledge")` 提名，`detail` 写明指定路径、类型和带出处的草稿。
 
 ## 工作近况：state/work
 
@@ -28,7 +28,7 @@ modes: [read-only, default, plan]
 
 ### 本人补充
 
-页面最后的“本人补充”一节是本人手写的：内部概念的解释、要追踪的对象和查法、对近况的更正。**原样保留，一个字都不改**（宿主也会把它恢复成原文）。页面第一次建的时候放一个空的“## 本人补充”，下面写一行“（本人在这里补充：要追踪的对象、内部概念、对近况的更正。整理时原样保留。）”。
+页面最后的“本人补充”一节是本人手写的：内部概念的解释、要追踪的对象和查法、对近况的更正。**原样保留，一个字都不改**（宿主也会把它恢复成原文）。提名近况页时在草稿末尾放“## 本人补充”，下面写一行“（本人在这里补充：要追踪的对象、内部概念、对近况的更正。整理时原样保留。）”。
 
 本人在这里更正过的事（“项目 A 已经暂停”），按本人说的写进近况，不要被旧材料改回去。
 

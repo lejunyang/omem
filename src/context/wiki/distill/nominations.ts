@@ -44,8 +44,8 @@ export const NOMINATION_KINDS = ["case", "knowledge", "experience", "data", "met
 export type NominationKind = (typeof NOMINATION_KINDS)[number];
 export const KIND_LABELS: Record<NominationKind, string> = { case: "排查案例", knowledge: "知识点", experience: "经验", data: "数据口径", method: "查法", file: "工作文件" };
 
-export type NominationStatus = "pending" | "written" | "merged" | "rejected" | "owner";
-export const STATUS_LABELS: Record<NominationStatus, string> = { pending: "待写", written: "已写", merged: "并进了已有的", rejected: "否了", owner: "要主人看" };
+export type NominationStatus = "pending" | "written" | "merged" | "rejected" | "owner" | "insufficient";
+export const STATUS_LABELS: Record<NominationStatus, string> = { pending: "待写", written: "已写", merged: "并进了已有的", rejected: "否了", owner: "要主人看", insufficient: "材料不足" };
 type Origin = "sweep" | "backfill" | "item" | "queries" | "ingest" | "review" | "run" | "scout";
 export type Existing = { memories?: string[]; pages?: string[]; files?: string[] };
 
@@ -345,6 +345,10 @@ export function settleNominations(app: App, runId: string, items: Settlement[]) 
     if (!n || !mine.has(s.id)) { out.push(`${s.id}：不在这一批里`); continue; }
     if (n.status !== "pending") { out.push(`${s.id}：已经是「${STATUS_LABELS[n.status]}」`); continue; }
     const note = s.note.trim();
+    if (group === "page" && s.decision === "written") {
+      out.push(`${s.id}：要写的页面用 page 交路径，核对通过并发布后才记为已写`);
+      continue;
+    }
     if (s.decision === "page") {
       if (group !== "page") { out.push(`${s.id}：这一批不写页面，用 written / merged`); continue; }
       const slug = s.page?.trim().replace(/^\[\[|\]\]$/g, "").replace(/^[^:]+:/, "");

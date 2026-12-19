@@ -463,7 +463,7 @@ export async function dream(ctx: RunContext) {
 
 ${shortcomingsText(gaps)}
 
-能补的就补：缺的事实或约定从材料里找到后记下来；同一类错误反复出现就写一条 experience 记忆，过程复杂的写成案例页（cases/）；需要本人提供的知识建一个 todo 事项问本人。补不了或本来就答得对的不用管。`
+能补的就补：缺的事实或约定从材料里找到后记下来；同一类错误反复出现就写一条 experience 记忆，过程复杂的更新已有案例页，缺页就用 nominate_distill 提名（kind=case）；需要本人提供的知识建一个 todo 事项问本人。补不了或本来就答得对的不用管。`
       : "",
     candidates.length ? `可能相关、还没关联的空间（宿主从引用、链接、依赖声明、标签里看到的迹象；读过后判断无关的，用 relate_spaces decline=true 记下原因，同样的迹象就不会再列出）：\n${candidates.map((c) => `- ${c.a} ↔ ${c.b}：${c.signals.join("；")}`).join("\n")}` : "",
     proactive.text,

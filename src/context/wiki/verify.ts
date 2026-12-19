@@ -18,6 +18,7 @@ import { cleanAsks } from "../search/asks.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { kindBrief } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { aiText } from "../../kernel/agent/ai/model-names.ts";
+import { quietReason } from "../../kernel/agent/jobs/role.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
@@ -126,7 +127,7 @@ export function pageChecks(app: App, spaceId: string, slug: string): CheckRecord
 
 // ---------------------------------------------------------------- one page
 
-async function role(ctx: RunContext, name: RoleName, spaceId: string, task: string, opts: { spaces?: string[]; readSpaces?: string[]; reuse?: boolean; ownAI?: boolean; distillEvidence?: boolean; hostSlot?: string }) {
+async function role(ctx: RunContext, name: RoleName, spaceId: string, task: string, opts: { spaces?: string[]; readSpaces?: string[]; reuse?: boolean; ownAI?: boolean; addTools?: string[]; denyTools?: string[]; hostSlot?: string }) {
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const userId = runUser(ctx.app, ctx.run.id);
   requirePerm(ctx.app, userId, name === "wiki-checker" ? "space.read" : "wiki.write", spaceId);
@@ -145,7 +146,8 @@ async function role(ctx: RunContext, name: RoleName, spaceId: string, task: stri
     userId,
     reuseSession: opts.reuse,
     ownAI: opts.ownAI,
-    ...(opts.distillEvidence ? { addTools: ["read_run"], denyTools: ["list_skills", "save_skill"] } : {}),
+    addTools: opts.addTools,
+    denyTools: opts.denyTools,
   });
   run(ctx.app.db, "update runs set profile_id = coalesce(profile_id, ?) where id = ?", r.profileId, ctx.run.id);
   return r;
@@ -324,19 +326,25 @@ export async function writeAndVerify(ctx: RunContext) {
     const saved = await stageResult(ctx, stage, "Wiki 写作阶段", async () => {
       if (activeWriter.stage === stage && activeWriter.draft) setRunOutput(app, ctx.run.id, { draft: activeWriter.draft });
       setRunOutput(app, ctx.run.id, { wikiWriterStage: stage });
-      const result = await role(ctx, "wiki-writer", spaceId, t, { spaces: [spaceId], readSpaces, reuse: true, distillEvidence: input.distillEvidence, hostSlot: stage });
+      const result = await role(ctx, "wiki-writer", spaceId, t, {
+        spaces: [spaceId], readSpaces, reuse: true, hostSlot: stage,
+        addTools: input.distillEvidence ? ["read_run", "stay_quiet"] : ["stay_quiet"],
+        denyTools: input.distillEvidence ? ["list_skills", "save_skill"] : undefined,
+      });
       return { result, draft: draftOf(app, ctx.run.id) };
     });
     if (saved.draft) setRunOutput(app, ctx.run.id, { draft: saved.draft });
-    return saved.result;
+    const missing = quietReason(app, ctx.run.id);
+    return { text: saved.result.text, skipped: missing ? { quiet: true, published: false, summary: missing } : null };
   };
-  let reply = (await writer(task, "wiki/initial")).text;
+  let reply = await writer(task, "wiki/initial");
+  if (verify && !reply.skipped && !draftOf(app, ctx.run.id)) reply = await writer(`你还没有用 write_page 提交页面 ${brief.slug}。按上面的计划写完并提交；被拒绝的话按返回的原因改了再提交。`, "wiki/submit");
+  if (reply.skipped) return reply.skipped;
   if (!verify) {
     if (!pageExists(app, spaceId, brief.slug)) throw new Error(`写作结束但没有提交页面 ${brief.slug}`);
     recordCheck(app, spaceId, brief.slug, { runId: ctx.run.id, at: now(), status: "off", rounds: 0, fixed: 0, ...writeCounts(app, ctx.run.id), open: [], notes: indexes.notes, history: [] });
-    return { summary: reply.trim(), page: `${spaceId}/${brief.slug}`, published: true, check: "off", notes: indexes.notes };
+    return { summary: reply.text.trim(), page: `${spaceId}/${brief.slug}`, published: true, check: "off", notes: indexes.notes };
   }
-  if (!draftOf(app, ctx.run.id)) reply = (await writer(`你还没有用 write_page 提交页面 ${brief.slug}。按上面的计划写完并提交；被拒绝的话按返回的原因改了再提交。`, "wiki/submit")).text;
   const first = draftOf(app, ctx.run.id);
   if (!first) throw new Error(`写作结束但没有提交页面 ${brief.slug}`);
   const history: CheckRecord["history"] = [];
@@ -348,7 +356,7 @@ export async function writeAndVerify(ctx: RunContext) {
   for (let round = 1; round <= CHECK_ROUNDS; round++) {
     const draft = draftOf(app, ctx.run.id)!;
     const checkScope = runReadScope(app, ctx.run.id, [...new Set([...readSpaces, ...relatedIds(app, spaceId)])]);
-    const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, checkerTask(app, userId, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), checkScope, `wiki/check/${round}`));
+    const checked = await stageResult(ctx, `wiki/check/${round}`, `Wiki 第 ${round} 轮核对`, async () => check(ctx, spaceId, checkerTask(app, userId, spaceId, brief, draft, checkScope, round, history, round > 1 ? reply.text : "", [...((getRun(app, ctx.run.id).output.writeNotes as string[] | undefined) ?? []), ...(/```\s*mermaid/i.test(draft.body) && !(await mermaidCheckable()) ? ["宿主这次没能检查 mermaid 图的语法（mermaid 没有加载成功），请按第 8 条看一下图"] : [])]), checkScope, `wiki/check/${round}`));
     const got = checked.got;
     if (!got) {
       // Published as it is and marked unchecked: the nightly audit takes such pages first (quality/audit.ts).
@@ -373,7 +381,8 @@ export async function writeAndVerify(ctx: RunContext) {
       break;
     }
     raised += got.findings.length;
-    reply = (await writer(reviseTask(draft, got.findings, round), `wiki/revise/${round}`)).text;
+    reply = await writer(reviseTask(draft, got.findings, round), `wiki/revise/${round}`);
+    if (reply.skipped) return reply.skipped;
   }
   // Raised before a revision and no longer there afterwards (roughly: an open one may be an old one still standing).
   const fixed = status === "open" ? Math.max(0, raised - open.length) : raised;
@@ -393,7 +402,7 @@ export async function writeAndVerify(ctx: RunContext) {
   const questions = [...(draft.questions ?? []).map((q) => q.question), ...fromChecker.keys()];
   const rec: CheckRecord = { runId: ctx.run.id, at: now(), status, rounds: history.length, fixed, ...writeCounts(app, ctx.run.id), open, notes, history, questions: [...new Set(questions)].filter(Boolean) };
   recordCheck(app, spaceId, p.slug, rec);
-  return { summary: reply.trim(), page: p.id, published: true, check: status, rounds: history.length, open: open.length, notes };
+  return { summary: reply.text.trim(), page: p.id, published: true, check: status, rounds: history.length, open: open.length, notes };
 }
 
 function writeCounts(app: App, runId: string) {
@@ -477,8 +486,8 @@ export function settleWikiRun(app: App, r: Run) {
   let retried = false;
   for (const p of g.pages) {
     const last = getRun(app, p.runs.at(-1)!);
-    const written = last.status === "done" && pageExists(app, g.spaceId, p.slug);
-    if (written || last.status === "cancelled" || p.runs.length >= WRITE_ATTEMPTS) continue;
+    const finished = last.status === "done" && (last.output.stayQuiet || pageExists(app, g.spaceId, p.slug));
+    if (finished || last.status === "cancelled" || p.runs.length >= WRITE_ATTEMPTS) continue;
     const again = createRun(app, { kind: "wiki-write", spaceId: g.spaceId, title: `重写：${p.title}（上次没有写成）`, input: { ...last.input, attempt: p.runs.length + 1, generation: g.id.startsWith("solo-") ? undefined : g.id }, parentId: last.parentId, userId: g.userId });
     p.runs.push(again.id);
     retried = true;
@@ -522,6 +531,10 @@ export function generationReport(app: App, g: Generation): GenerationReport {
       const w = (getRun(app, id).output.writeChecks as { rejected?: Record<string, number>; restored?: number } | undefined) ?? {};
       report.rejected += Object.values(w.rejected ?? {}).reduce((a, b) => a + b, 0);
       report.restored += w.restored ?? 0;
+    }
+    if (last.status === "done" && last.output.stayQuiet) {
+      report.notes.push(`「${p.title}」材料不足，暂缓写作。${last.output.stayQuiet}`);
+      continue;
     }
     if (!(last.status === "done" && pageExists(app, g.spaceId, p.slug))) {
       report.missing.push({ slug: p.slug, title: p.title, reason: last.status === "cancelled" ? "写作被取消" : truncate(last.error ?? "写作结束但没有提交页面", 160) });

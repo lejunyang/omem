@@ -1,6 +1,6 @@
 /**
  * Checks the host makes on a Wiki page an agent writes (write_page), before it is saved. Only what can
- * be decided from data the host has: links, citations, who may read what, the code index, length.
+ * be decided from data the host has: links, citations, who may read what, the code index, shape, length.
  * Whether a claim matches what it cites, whether a "not found" is true, whether another space already
  * covers the topic — that is the wiki-checker role's judgment (src/context/wiki/verify.ts). docs/v2/context/wiki-verify.md.
  */
@@ -10,6 +10,10 @@ import { headCommit } from "../../core/git.ts";
 import { HttpError } from "../../core/util.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { can } from "../../kernel/identity/permissions.ts";
+import { closedClassOf } from "../../kernel/modules/context-classes.ts";
+import { textIndex } from "../search/text-index.ts";
+import { queryTerms } from "../search/tokenize.ts";
+import { DEFAULT_DUPLICATE_THRESHOLD, DUPLICATE_CANDIDATES_PER_SPACE, isEventLog, isHedging, isProcessLog, similarity } from "../shared/text-quality.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
 import { resolveEntry } from "../sources/shared/access.ts";
 import { ENTRY_REVOKED, ORIGINAL_GONE, entryCite, entryCiteOpen, entryCiteText, type EntryCite } from "../sources/shared/cites.ts";
@@ -19,7 +23,11 @@ import { extractCites, extractLinks, folderOf, listPages, resolveSlug, resolveSo
 export const HARD_LENGTH = 12000;
 export const SOFT_LENGTH = 6000;
 
-export type Issue = { kind: "lost-entries" | "cite-missing" | "cite-deleted" | "cite-revoked" | "cite-range" | "cite-unreachable" | "plain-code" | "too-long" | "mermaid" | "plugin-kind"; text: string };
+export type Issue = {
+  kind: "lost-entries" | "cite-missing" | "cite-deleted" | "cite-revoked" | "cite-range" | "cite-unreachable" | "plain-code" | "too-long" | "mermaid" | "plugin-kind"
+    | "empty" | "no-source" | "process-log" | "event-log" | "hedge" | "duplicate";
+  text: string;
+};
 
 /** What a reader reads: link targets (`](src:…)`, `](https://…)`) and front matter do not count. */
 export function textLength(body: string) {
@@ -190,6 +198,8 @@ export function codeSpaces(app: App, spaceId: string, readable: string[] | null)
 /** Fenced code blocks and `[text](target)` links (whatever they point at) are not plain-text mentions. */
 const prose = (body: string) => body.replace(/```[\s\S]*?```/g, "").replace(/\[[^\]]*\]\([^)]*\)/g, "");
 
+const CODE_LOCATION = /(?<![\w/.-])((?:[\w.@-]+\/)*[\w.@-]+\.[A-Za-z][A-Za-z0-9]{0,5})(?::|#L)(\d+)(?:-L?(\d+))?/g;
+
 /**
  * Code named in plain text that the index can give a `src:` citation for: `path/file.ext:120` (or
  * `#L120`) whose file is a single original in the page's code spaces, and `` `symbolName` `` defined in
@@ -203,7 +213,7 @@ export function codeRefIssues(app: App, spaceId: string, body: string, spaces: s
   const text = prose(body);
   const cited = new Set(extractCites(body).map((c) => canonicalSourceId(app, c.ref)));
   const paths = new Set<string>();
-  for (const m of text.matchAll(/(?<![\w/.-])((?:[\w.@-]+\/)*[\w.@-]+\.[A-Za-z][A-Za-z0-9]{0,5})(?::|#L)(\d+)(?:-L?(\d+))?/g)) {
+  for (const m of text.matchAll(CODE_LOCATION)) {
     const [whole, path, a, b] = m;
     if (paths.has(whole) || /^\d+\.\d+$/.test(path) || /^https?$/i.test(path)) continue;
     paths.add(whole);
@@ -225,9 +235,10 @@ export function codeRefIssues(app: App, spaceId: string, body: string, spaces: s
   return { issues: issues.slice(0, 12), unresolved };
 }
 
+const norm = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+
 /** Pages in related spaces whose title is (nearly) the same as `title`: the same topic written elsewhere. */
 export function sameTopicElsewhere(app: App, spaceId: string, title: string, readable: string[] | null = null) {
-  const norm = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
   const t = norm(title);
   if (t.length < 2) return [];
   const out: { space: string; slug: string; title: string }[] = [];
@@ -242,8 +253,10 @@ export function sameTopicElsewhere(app: App, spaceId: string, title: string, rea
   return out.slice(0, 10);
 }
 
-/** What write_page refuses (`errors`), notes the writer gets back, and the body as it will be saved (lost entries put back). */
-export function checkPageWrite(app: App, input: { spaceId: string; slug: string; kind?: string; title: string; body: string; before: string | null; readable: string[] | null; restoreLost: boolean; writer?: PageWriter }) {
+type PageInput = { spaceId: string; slug: string; kind?: string; title: string; body: string; before: string | null; readable: string[] | null; restoreLost: boolean; writer?: PageWriter };
+
+/** Agent 写作和用户确认晋升已有页面时都要核实的内容。 */
+export function checkPageContent(app: App, input: PageInput) {
   const errors: Issue[] = [];
   const notes: string[] = [];
   let body = input.body;
@@ -268,6 +281,65 @@ export function checkPageWrite(app: App, input: { spaceId: string; slug: string;
   const same = input.before === null ? sameTopicElsewhere(app, input.spaceId, input.title, input.readable) : [];
   if (same.length) notes.push(`相关空间已有同主题的页面：${same.map((p) => `[[${p.space}:${p.slug}|${p.title}]]`).join("、")}。两边讲的是同一件事就链接过去、只写本空间特有的部分；说法不一致的在页面里写清以哪边为准`);
   return { errors, notes, body, fixes, length: len };
+}
+
+// 留得下“限额百元”这样的短定义。人物卡常共用“项目 A 后端”一类短语，正文满两条短定义才单独据它查重。
+const MIN_PAGE_CHARS = 4;
+const MIN_DUPLICATE_BODY_CHARS = 2 * MIN_PAGE_CHARS;
+
+function withoutHeadings(body: string) {
+  return body.trim().replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "").replace(/^[ \t]*#{1,6}[ \t]+.*$/gm, "");
+}
+
+const LINK = /\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]|!?\[([^\]\n]*)\]\([^\n)]*\)|https?:\/\/\S+|\b(?:mem|src):[\w-]+(?:#L\d+(?:-L?\d+)?)?/g;
+
+/** 去掉纯链接行，句子中链接的可见文字照计，如“限额为[100元](src:…)”。 */
+function pageText(body: string) {
+  return body.replace(CODE_LOCATION, "").replace(/^[ \t]*(?:[-+*]|\d+[.)、])[ \t]+/gm, "").split("\n").map(line => {
+    const plain = line.replace(LINK, "");
+    if (plain === line || !/[\p{L}\p{N}]/u.test(plain)) return plain;
+    return line.replace(LINK, (_, slug, alias, label) => alias ?? slug ?? label ?? "");
+  }).join("\n").trim();
+}
+
+/** 同空间逐一比标题。正文和记忆一样先查全文索引，再比双字集合，避免每建一页就读整库正文。 */
+function duplicatePage(app: App, spaceId: string, title: string, text: string) {
+  const pages = all<{ slug: string; title: string; kind: string }>(app.db, "select slug, title, kind from pages where space_id = ?", spaceId)
+    .filter(p => !isIndex(p.slug, p.kind) && !closedClassOf("pages", p));
+  const t = norm(title);
+  const same = pages.find(p => title.trim() === p.title.trim() || similarity(t, norm(p.title)) >= DEFAULT_DUPLICATE_THRESHOLD);
+  if (same) return same.slug;
+  const content = norm(text);
+  if (content.length < MIN_DUPLICATE_BODY_CHARS) return;
+  const candidates = textIndex(app).query("page", { terms: queryTerms(text), spaces: [spaceId], limit: DUPLICATE_CANDIDATES_PER_SPACE });
+  return candidates.find(({ data }) => pages.some(p => p.slug === data.slug)
+    && similarity(content, norm(pageText(withoutHeadings(data.body)))) >= DEFAULT_DUPLICATE_THRESHOLD)?.data.slug;
+}
+
+/** Agent 用 write_page 提交的新页和改稿都在这里检查。 */
+export function checkPageWrite(app: App, input: PageInput) {
+  const checked = checkPageContent(app, input);
+  const { errors } = checked;
+  const body = withoutHeadings(checked.body);
+  const text = pageText(body);
+  if (!isIndex(input.slug, input.kind)) {
+    if ((text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < MIN_PAGE_CHARS)
+      errors.push({ kind: "empty", text: `去掉标题和链接后正文不足 ${MIN_PAGE_CHARS} 个字。写清一条结论和依据，没有内容就不要建页。` });
+    if (input.before === null) {
+      if (!extractCites(body).length && !/\b(?:src|mem):[\w-]+/.test(body) && !prose(body).match(CODE_LOCATION))
+        errors.push({ kind: "no-source", text: "新页正文缺少出处。先找到材料，用 [依据](src:<材料id>#L起-L止)、mem:<记忆id> 或代码位置引用，或用 nominate_distill 提名。" });
+      const duplicate = duplicatePage(app, input.spaceId, input.title, text);
+      if (duplicate) errors.push({ kind: "duplicate", text: `本空间已有标题或正文高度相似的页面 [[${duplicate}]]。先用 read_page 读它，再用 write_page 修改已有页。` });
+    }
+  }
+  const narrative = prose(text).trim();
+  if (isProcessLog(narrative, true))
+    errors.push({ kind: "process-log", text: "正文记录了这次调查的过程。写查清的结论和依据，删去逐步排查的经过。" });
+  if (isEventLog(narrative))
+    errors.push({ kind: "event-log", text: "正文以日期和某人说过的话起头，成了流水账。把可复用的结论写在前面，引用原话作依据。" });
+  if (isHedging(narrative) || /可能[^。；\n]*(?:仅供参考|以实际为准)/.test(narrative))
+    errors.push({ kind: "hedge", text: "正文里有“无法确认”“可能……仅供参考”等免责话。只写有依据的结论，拿不准的点放进 questions。" });
+  return checked;
 }
 
 // ---------------------------------------------------------------- diagrams
