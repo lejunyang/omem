@@ -15,7 +15,7 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { pageExists, resolveSourceRef } from "./store.ts";
 import { refsIn } from "./questions.ts";
 import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
-import type { NominationKind, NominationStatus, NominationRow } from "./distill/nominations.ts";
+import { readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
 
 export { NOMINATION_KINDS, type NominationKind, KIND_LABELS, type NominationStatus, STATUS_LABELS, type NominationRow, existingWrites, nominatorOf, type NominateInput, nominate, reviewCorrected, type Settlement, settleNominations, afterSweep } from "./distill/nominations.ts";
@@ -410,11 +410,11 @@ export async function runDistill(ctx: RunContext) {
   const app = ctx.app;
   const space = ctx.run.spaceId!;
   const { ids = [], group } = ctx.run.input as { ids?: string[]; group?: string };
-  const list = rowsOf(app, ids).filter((n) => n.status === "pending");
-  if (!list.length) return { quiet: true, summary: "这批提名都已经有结论了" };
+  const pending = rowsOf(app, ids).filter((n) => n.status === "pending");
+  if (!pending.length) return { quiet: true, summary: "这批提名都已经有结论了" };
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const { userId } = requireSpaceJob(app, ctx.run);
-  if (list.some(n => n.space_id !== space || (n.batch_run && n.batch_run !== ctx.run.id)))
+  if (pending.some(n => n.space_id !== space || (n.batch_run && n.batch_run !== ctx.run.id)))
     throw new HttpError(403, "提名已换空间或不属于本批");
   const readable = (material: NominationRow[]) => {
     if (requireSpaceJob(app, ctx.run).userId !== userId) throw new HttpError(403, "提名写作账号已变化");
@@ -424,10 +424,31 @@ export async function runDistill(ctx: RunContext) {
     if (allowed.length !== requested.length) throw new HttpError(403, "提名的原始材料已不可读");
     return allowed;
   };
+  const writerScope = runSpaceLimit(app, ctx.run.id);
+  const changed: NominationRow[] = [];
+  const list = pending.filter(n => {
+    const refs = json<string[]>(n.refs, []);
+    const kept = readableRefs(app, userId, writerScope, refs);
+    const removed = kept.length !== refs.length;
+    // 原空间是整条提名的来源，删掉运行引用也不能绕过它。
+    if ((n.origin_space && writerScope && !writerScope.includes(n.origin_space)) || (removed && !kept.length)) {
+      n.status = "rejected";
+      n.note = UNREADABLE_NOTE;
+    }
+    if (removed || n.status === "rejected") {
+      n.refs = JSON.stringify(kept);
+      if (removed && n.task_id && n.wrong) n.wrong = taskCorrection(app, n.task_id, new Set(kept), n.wrong);
+      changed.push(n);
+    }
+    return n.status === "pending";
+  });
+  const skipped = pending.length - list.length;
   const readSpaces = readable(list);
+  for (const n of changed)
+    run(app.db, "update distill_nominations set refs = ?, wrong = ?, status = ?, note = ?, updated_at = ? where id = ?", n.refs, n.wrong, n.status, n.note, now(), n.id);
   const on = (e: { type: string }) => ctx.event(e.type, e);
   let summary = "";
-  if (group === "page") {
+  if (list.length && group === "page") {
     list.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
     const r = await runRole(app, { role: "wiki-planner", stageKey: "distill/plan", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS });
     readable(list);
@@ -450,7 +471,7 @@ export async function runDistill(ctx: RunContext) {
         input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
       run(app.db, "update distill_nominations set write_run = ?, updated_at = ? where id in (select value from json_each(?))", w.id, now(), JSON.stringify(ns.map((n) => n.id)));
     }
-  } else {
+  } else if (list.length) {
     const method = group === "method";
     const files = group === "data" || group === "file";
     const task = method ? methodTask(app, space, list) : group === "data" ? dataTask(app, space, list) : group === "file" ? fileTask(app, space, list) : experienceTask(app, space, list);
@@ -469,6 +490,7 @@ export async function runDistill(ctx: RunContext) {
   }
   const after = rowsOf(app, ids);
   const count = (s: NominationStatus) => after.filter((n) => n.status === s).length;
+  if (skipped) summary = [`${skipped} 条因依据读不到没有写。`, summary].filter(Boolean).join("\n");
   return { quiet: true, nominations: ids.length, written: count("written"), merged: count("merged"), rejected: count("rejected"), owner: count("owner"), writing: after.filter((n) => n.status === "pending" && n.write_run).length, summary: truncate(summary, 1500) };
 }
 
