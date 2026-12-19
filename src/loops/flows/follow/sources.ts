@@ -1,4 +1,7 @@
 import { contextActive } from "../../../kernel/modules/context-state.ts";
+import { classify } from "../../../kernel/modules/context-classes.ts";
+import { itemAccess } from "../../../context/items/access.ts";
+import type { Reading } from "../../../context/sources/jobs/ingest-follow.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, now, truncate } from "../../../core/util.ts";
@@ -79,14 +82,21 @@ export function sourcesOf(app: App, item: Item): Source[] {
  * lines can name the item, which is what the follow-up then reads instead of the lines.
  */
 export function itemsFollowing(app: App, sourceId: string, userId: string): { id: string; title: string }[] {
+  return followingItems(app, sourceId, userId).map(({ item }) => ({ id: item.id, title: item.title }));
+}
+
+function followingItems(app: App, sourceId: string, userId: string) {
   const s = one<Source>(app.db, "select id,kind,title,space_id,updated_at,uri,captured_at from sources where id=? and deleted_at is null", sourceId);
   if (!s || !KINDS.includes(s.kind) || s.kind === "conversation") return [];
-  const out: { id: string; title: string }[] = [];
+  const out: { item: Item; anchor: NonNullable<ReturnType<typeof followAnchor>>; source: Source }[] = [];
   for (const id of followingIds(app, s.uri, s.kind === "chat" ? larkChatOfUri(s.uri) : undefined)) {
     const item = one<{ user_id: string | null; status: string }>(app.db, "select user_id,status from items where id=?", id);
-    if (!item || (item.user_id ?? OWNER) !== userId || isClosed(item.status) || !followAnchor(app, id)) continue;
+    if (!item || (item.user_id ?? OWNER) !== userId || isClosed(item.status)) continue;
+    const anchor = followAnchor(app, id);
+    if (!anchor) continue;
     const full = getItem(app, id);
-    if (sourcesOf(app, full).some((x) => x.uri === s.uri)) out.push({ id, title: full.title });
+    const source = sourcesOf(app, full).find((x) => x.uri === s.uri);
+    if (source) out.push({ item: full, anchor, source });
   }
   return out;
 }
@@ -239,10 +249,10 @@ export function initFollow(app: App, id: string, reset = false) {
   initFindingsCursor(app, id, f.startedAt);
 }
 
-function initSource(app: App, id: string, anchor: string, s: Source) {
+function initSource(app: App, id: string, anchor: string, s: Source, startLine?: number) {
   if (one(app.db, "select 1 from item_follow_cursors where item_id=? and source_id=?", id, s.id)) return;
   run(app.db, "insert into item_follow_cursors(item_id,source_id,started_at,line,source_updated_at,seen,updated_at) values(?,?,?,?,?,?,?)",
-    id, s.id, anchor, isDoc(s) ? 0 : tail(app, s), s.updated_at, isDoc(s) ? JSON.stringify(hashesOf(docLines(app, s.id))) : null, now());
+    id, s.id, anchor, startLine ?? (isDoc(s) ? 0 : tail(app, s)), s.updated_at, isDoc(s) ? JSON.stringify(hashesOf(docLines(app, s.id))) : null, now());
 }
 
 function pending(app: App, s: Source, c: Cursor): { count: number; latest: number | null } {
@@ -263,11 +273,68 @@ export function followView(app: App, id: string) {
   });
 }
 
-/** A copy's new lines from people since the cursor, at most 200, as a batch hands them over. */
-export function chatRows(app: App, s: Source, c: Cursor) {
+/** 单独跟进一次取 200 行，精读按本批已经截好的末行取。 */
+export function chatRows(app: App, s: Source, c: Cursor, through?: number) {
   return all<{ line: number; text: string; owner: number; sender_id: string | null; at: number }>(app.db,
-    chatLines("line,substr(sender_name,1,80) || '（' || sender_kind || '）：' || substr(content,1,1200) text,sender_kind='owner' owner,sender_id,create_ms at", " order by line limit 200"), ...chatArgs(s, c))
+    chatLines("line,substr(sender_name,1,80) || '（' || sender_kind || '）：' || substr(content,1,1200) text,sender_kind='owner' owner,sender_id,create_ms at",
+      through === undefined ? " order by line limit 200" : " where line<=? order by line"), ...chatArgs(s, c), ...(through === undefined ? [] : [through]))
     .map(({ owner, sender_id, ...l }) => ({ ...l, ...(owner ? { owner: true } : sender_id ? { senderId: sender_id } : {}) }));
+}
+
+/** 精读已经有原文。运行只记每件事项能引用的范围，文档行指纹留到提交游标时用。 */
+type IngestPart = Pick<Part, "source" | "from" | "to" | "updatedAt"> & { selected?: number[] };
+export type IngestItem = { itemId: string; title: string; startedAt: string; parts: IngestPart[] };
+
+export function ingestFollowItems(app: App, userId: string, spaceId: string, reading: Reading[], copyLines?: Record<string, number[]>) {
+  const groups: GroupCache = new Map();
+  const items = new Map<string, { item: Item; flow: ItemFlow | null; input: IngestItem; cursors: Part[] }>();
+  const leads = new Map<string, Set<string>>();
+  for (const { sourceId, from, to, version } of reading) {
+    for (const { item, anchor, source } of followingItems(app, sourceId, userId)) {
+      // 只接手精读能写的普通事项。另一份副本的行号和游标归它自己的跟进。
+      if (source.id !== sourceId || item.spaceId !== spaceId || classify("items", item).length ||
+        !canWrite(app, userId, item.spaceId) || !itemAccess(app, userId, item, "write")) continue;
+      // 刚开始关注、还没轮到第一次跟进时，也要按关注时间筛这批新消息。
+      if (source.kind === "chat") initSource(app, item.id, anchor.startedAt, source, from - 1);
+      const c = one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=? and started_at=?", item.id, sourceId, anchor.startedAt);
+      if (!c) continue;
+      const part: IngestPart = { source: sourceId, from, to, updatedAt: version };
+      let seen: number[] | undefined, saved = true;
+      if (source.kind === "chat") {
+        const rows = chatRows(app, source, c, to);
+        const covered = new Set(json<number[]>(c.seen ?? "[]", []).filter(n => n > c.line));
+        const selected = copyLines?.[sourceId];
+        const fresh = rows.filter(r => r.line >= from && !covered.has(r.line) && (!selected || selected.includes(r.line)));
+        if (!fresh.length) continue;
+        part.from = fresh[0].line;
+        if (selected) part.selected = selected;
+        const chat = larkChatOfUri(source.uri);
+        const plan = chat ? groupPlan(app, chat, groups) : null;
+        // 同群另有精读不能代写的事项，仍由原来的主事项把这些行带给它们。
+        const shared = plan?.lead === item.id && plan.followers.some(f =>
+          (f.userId !== userId || f.source !== sourceId || f.spaceId !== spaceId) && mayCite(app, f.userId, `src:${sourceId}`));
+        saved = !plan || plan.lead === item.id && !shared;
+        // 聊天的 seen 暂存已跟过的行号，等补完前一批的空档或同群交接后再推进整段。
+        for (const r of fresh) covered.add(r.line);
+        if (shared || rows.some(r => !covered.has(r.line))) seen = [...covered];
+      } else {
+        if (!pending(app, source, c).count) continue;
+        seen = hashesOf(docLines(app, sourceId));
+      }
+      let entry = items.get(item.id);
+      if (!entry) {
+        entry = { item, flow: anchor.flow, input: { itemId: item.id, title: item.title, startedAt: anchor.startedAt, parts: [] }, cursors: [] };
+        items.set(item.id, entry);
+      }
+      entry.input.parts.push(part);
+      entry.cursors.push({ ...part, lines: [], seen });
+      if (saved) {
+        if (!leads.has(sourceId)) leads.set(sourceId, new Set());
+        leads.get(sourceId)!.add(item.id);
+      }
+    }
+  }
+  return { items: [...items.values()], leads };
 }
 
 /**
@@ -338,7 +405,8 @@ export function collect(app: App, item: Item, at: Date, groups?: GroupCache): Co
       const cut = until === null ? -1 : all200.findIndex((l) => l.at > until);
       const rows = cut < 0 ? all200 : all200.slice(0, cut);
       const reads = ingestRead(app, item.userId, s.id), onIt = ingestPending(app, item.userId, s.id);
-      if (!reads.r.length && !onIt) {
+      const followed = new Set(json<number[]>(c.seen ?? "[]", []).filter(n => n > c.line));
+      if (!reads.r.length && !onIt && !followed.size) {
         // Not digested by 整理 for this person: the lines as they are.
         if (cut < 0) {
           count += p.count;
@@ -353,7 +421,7 @@ export function collect(app: App, item: Item, at: Date, groups?: GroupCache): Co
       const raw: FollowLine[] = [];
       let to = c.line;
       for (const l of rows) {
-        if (readCovers(reads, l.line)) { to = l.line; continue; }
+        if (followed.has(l.line) || readCovers(reads, l.line)) { to = l.line; continue; }
         if (onIt) {
           if (at.getTime() - l.at < wait) { waiting.push(s.id); break; }
           if (!late.includes(s.id)) late.push(s.id);

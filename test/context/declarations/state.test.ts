@@ -136,8 +136,11 @@ describe("状态类种类声明", () => {
       });
       expect(app.config.sessions.turnContextChars).toBe(1800);
       expect(app.config.workState.briefChars).toBe(500);
-      for (const d of declarations) for (const i of d.read.injections) expect(i.condition?.predicate).toMatch(new RegExp(`^${d.id}\\.`));
-      expect(declarations.flatMap(d => d.read.injections.flatMap(i => i.slots.map(slot => `${i.id}:${slot}`)))).toHaveLength(3);
+      // 精读任务里“关联的事项”一节按这一轮有没有 note_item_change 出现，不走判定名。
+      const byTool = declarations.flatMap(d => d.read.injections).filter(i => !i.condition?.predicate);
+      expect(byTool.map(i => [i.id, i.condition?.tools])).toEqual([["items.ingest", [["note_item_change"]]]]);
+      for (const d of declarations) for (const i of d.read.injections) if (!byTool.includes(i)) expect(i.condition?.predicate).toMatch(new RegExp(`^${d.id}\\.`));
+      expect(declarations.flatMap(d => d.read.injections.flatMap(i => i.slots.map(slot => `${i.id}:${slot}`)))).toHaveLength(4);
     } finally { app.db.close(); }
   });
 
