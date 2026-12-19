@@ -109,7 +109,8 @@ it("巡检按天在事项的群里问，留提问、审计和运行事件，回�
   expect(context).toMatchObject({ teamLineId: line.id, progressItem: "检查", fromRun: "tick-1", group: { chatId: "oc_project", messageId: "om_question" } });
   const audit = one<{ detail: string }>(app.db, "select detail from audit_events where action = 'team-line.ask' and target = 'xw'");
   expect(JSON.parse(audit!.detail)).toMatchObject({ askId: id, runId: "tick-1", lineId: line.id });
-  expect(one(app.db, "select data from run_events where type='team-line.ask' and run_id='tick-1'")).toEqual({ data: audit!.detail });
+  const event = one<{ data: string }>(app.db, "select data from run_events where type='team-line.ask' and run_id='tick-1'");
+  expect(JSON.parse(event!.data)).toEqual(JSON.parse(audit!.detail));
   expect(await quote("已确认", "om_other", "xl")).toBe(false);
   expect(changes()).toEqual([]);
   expect(await quote("已核对一半")).toBe(true);

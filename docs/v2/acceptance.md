@@ -283,6 +283,7 @@
 12. 两种库分别运行 `test/context/metrics/owner-choices.test.ts` 和 `test/loops/improve/behavior-changes.test.ts`。档案技能提议拒绝或撤回后，同样的内容被拦下，改了挂载选项可以再提。jsonb 重排字段后沿用创建时的内容版本。
 13. 两种库运行 `test/loops/rules/listen/first-look-channel.test.ts`。关闭渠道再分享，原卡片的状态和存储原文都保持不变。
 14. `test/context/memory/passive-recall.test.ts` 给两个空间的记忆写入相同向量，按相反顺序更新。自动召回仍按空间和写入顺序返回。两种库都用 `test/kernel/agent/context-prompt-equivalence.test.ts` 逐字节对照。
+15. `team-line-ask.test.ts` 核对审计详情和运行事件的 JSON 内容完全相同。`entries-search.test.ts` 验证第 2,001 份分享可查，`import-process.test.ts` 导入 120 个文件时 HTTP 在一秒内响应。
 
 ## PostgreSQL 驱动第一期：可选依赖（2026-12-06）
 

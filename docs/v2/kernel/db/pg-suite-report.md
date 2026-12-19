@@ -260,6 +260,51 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 - SQLite 用同一批数据交替执行 `721db2771` 和本轮主查询，各三次。原来 2,061.3、1,708.9、1,661.2 毫秒，改后 1,559.1、1,574.3、1,453.9 毫秒，逐行相同。中位数从 1,708.9 降到 1,559.1 毫秒。
 - 原测试还计入未命中清单和首次观察时间。保留用例里两秒的查询断言和含造数在内的一分钟总时限。
 
+### 四片全量与 SQLite 对照
+
+全量固定在 `658292ad4`（0293）。下表的两个数字列都按失败、通过、跳过排列。最后一列是 Vitest 回传 `onTaskUpdate` 超时，另计。
+
+| 运行 | 文件 | 用例 | 回传超时 |
+| --- | --- | --- | --- |
+| PostgreSQL 1/4 | 14 / 267 / 5 | 26 / 2,375 / 109 | 3 |
+| PostgreSQL 2/4 | 18 / 259 / 9 | 44 / 2,218 / 148 | 8 |
+| PostgreSQL 3/4 | 15 / 266 / 5 | 32 / 2,781 / 83 | 5 |
+| PostgreSQL 4/4 | 7 / 269 / 7 | 6 / 2,354 / 107 | 1 |
+| PostgreSQL 合计 | 54 / 1,061 / 26 | 108 / 9,728 / 447 | 17 |
+| SQLite 重跑这 54 个文件 | 33 / 21 / 0 | 69 / 539 / 24 | 2 |
+
+按文件路径和完整用例名比较。两边都失败 63 条，只有 SQLite 失败 6 条，只有 PostgreSQL 失败 45 条。另有 `policy-proposal-provider` 在两边都遇到临时目录清理 EPERM，计入失败文件。下面按这 45 条第一次出现的现象和复跑结果分类。
+
+| 条数 | 用例 | 原因和复跑 |
+| ---: | --- | --- |
+| 3 | `sql-dialect-equivalence`、`first-look-channel`、`context-prompt-equivalence` | 分别涉及 JSON 的求值、键序和同分记忆的顺序，修法见下表 |
+| 3 | `entries-search` 批量分享 1 条、`import-process` 仓库和普通目录各 1 条 | 总时限分别为 20 秒和 30 秒。全量、19 文件复跑和单 worker 都超时。给 PostgreSQL 的整条用例分别留 60 秒和 90 秒，保留 2,001 份分享、120 个文件和 HTTP 一秒响应线 |
+| 5 | `channel-points`、`mocks-sites`、`rule-run-as`、`ai-spec`、`lark-code-progress` | 钩子超过 10 秒，原时限复跑通过 |
+| 24 | 记忆晋升 6、指标晋升 3、`flow-commits` 4、`study-workspace` 8、`plugins` 1、`doubao-cli` 1、`entries-search` 1 | 用例超过 20 秒，原时限复跑通过 |
+| 1 | `study-remote` 的改后重跑 | 用例超过 60 秒，原时限复跑通过 |
+| 3 | `study-remote` 两条、`study-workspace` 一条 | 临时库重置超时和连接断开，原文件复跑 27 条通过 |
+| 6 | `context-off` 未收到重排候选，`doubao-cli` 少一次清理，`pair-watch` 等待文件，`homing-scale` 和 `loop-monitor` 超过耗时线，`text-index` 快照不同 | 前五条原样复跑通过。`text-index` 两边都用 SQLite 夹具，四条原断言均通过 |
+
+在 0296 上按原用例名逐条查复跑记录。JSON 和卡片组过 2 条，记忆和全文索引组过 2 条，19 个文件复跑过 38 条，批量组过 3 条，覆盖 45 条。三个批量用例最后用时 18,805、24,984、23,323 毫秒。全量保留第一次运行的计数。
+
+两边共有的故障包括 Windows 路径、临时目录、进程信号和沙箱测试。`text-index-pg-token-audit` 两边都会另起临时集群，本机 PostgreSQL 拒绝环境里的 `C.UTF-8` 排序规则。研究“改后重跑”和修改队列的先后仍待产品决定。
+
+### 四片之后的定向复跑
+
+下面各组用 `npx vitest run <文件> --maxWorkers=2 --cache=false`。单 worker 行加用例名过滤。数字顺序同上。
+
+| 运行 | 文件 | 用例 | 回传超时 |
+| --- | --- | --- | --- |
+| 升级入口、JSON 真值、关闭渠道后分享，两库各 | 0 / 3 / 0 | 0 / 37 / 0 | 0 |
+| 记忆、问法、提示词与全文索引，两库各 | 0 / 4 / 0 | 0 / 43 / 0 | 0 |
+| PostgreSQL 其余文件和清理失败的文件 | 3 / 16 / 0 | 3 / 273 / 7 | 0 |
+| PostgreSQL 原时限，单 worker，批量分享和目录导入 | 2 / 0 / 0 | 3 / 0 / 8 | 0 |
+| PostgreSQL 补跑 0294–0296 的精读、判断、团队线等 | 1 / 39 / 0 | 1 / 429 / 0 | 1 |
+| 团队线单文件确认，PostgreSQL | 1 / 0 / 0 | 1 / 9 / 0 | 0 |
+| 团队线单文件确认，SQLite | 0 / 1 / 0 | 0 / 10 / 0 | 0 |
+| 批量分享、目录导入、团队线修后，两库各 | 0 / 3 / 0 | 0 / 21 / 0 | 0 |
+| PostgreSQL 补跑 `ae4e8068e` 的判断方案、定时和旧库升级 | 0 / 6 / 0 | 0 / 57 / 0 | 0 |
+
 ### 全量后修正的用例
 
 | 用例 | 原因 | 处理 |
@@ -267,12 +312,19 @@ npx vitest run --shard=<片号>/4 --maxWorkers=2 --cache=false
 | `sql-dialect-equivalence` 的 EXISTS | 子查询先扫描内表，启动时写入的时间戳被当成 JSON，报 22P02 | 清空测试库的 `kv` 后只写这组 JSON 样本，保留原查询和预期行 |
 | `first-look-channel` 关闭渠道后分享 | jsonb 重排卡片的对象键，读出的字符串与写入前不同 | 先解析并核对完整卡片及状态，操作后把存储的原文与操作前逐字比较 |
 | `context-prompt-equivalence` 的 with-vectors | 两条记忆的向量同分，PostgreSQL 更新后先读到后写的那条，提示词第 50,113 字节出现差异 | 没有问法向量时，自动召回按空间、再按写入顺序取候选。同分时沿用 SQLite 索引的顺序 |
+| `team-line-ask` 的巡检（0296 补跑） | `audit_events.detail` 是 jsonb，`run_events.data` 是文本，键顺序不同 | 两边解析后核对完整对象，保留提问、目标、运行和回答的断言 |
 
 SQLite 用 `EXPLAIN QUERY PLAN` 核对不限空间、单个空间和多个空间的查询，改前改后都用 `memories_embedded`，直接按索引读。全文索引写入和删除共用同一条编号查询。两种库各跑 4 个文件，43 条通过，含原提示词逐字节对照。
 
+### 后续可以精简的部分
+
+- 当所有在用的 PostgreSQL 库都执行过兼容索引更新，且支持的最早升级起点已越过旧索引版本，可以去掉每次升级检查旧索引的调用。保留历史升级脚本。
+- 当已部署的旧版本和库内索引都转用同一签名后，可以合并 `json_compare` 中仅转发参数的重载。需先复验 SQL 预编译和两库等价用例。
+- 把 `OMEM_TEST_PG_DEBUG` 的 SQL 日志留到有等价的失败记录功能再收掉。文件拉取、WAL、备份的 `sqliteOnly` 对应 SQLite 文件能力。
+
 ### JSON 对象键序复核
 
-以本地 `main`（`0da436746`）为准，路径从 `src/` 起。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
+以本地 `main`（`ae4e8068e`）为准，路径从 `src/` 起。两侧直接调用的比较仍有 23 行、24 次。另查了单侧调用和先保存再比较的写法。
 
 直接和间接比较中，`app/tools/coding/steering.ts:89,91` 改用 `sameJson`。同步前后都从 `runs.output` 读取 `branchSyncRequests`。同列经 `json_set` 写回时（如 `loops/coding/tasks/code-chain.ts:108`），嵌套的请求对象可能换键序。`sameJson` 忽略对象键序，保留数组顺序。
 

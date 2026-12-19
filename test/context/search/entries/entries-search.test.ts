@@ -7,6 +7,7 @@ import { revokeEntry } from "../../../../src/context/sources/shared/access.ts";
 import { entrySourcesFor } from "../../../../src/context/sources/shared/search.ts";
 import { presentHits } from "../../../../src/context/search/present.ts";
 import { entriesFixture, find, done, type App } from "./entries-fixture.ts";
+import { pgMode } from "../../../helpers.ts";
 
 /**
  * Who finds a shared original through search (docs/v2/restructure/proposals.md §2.5, P14a): the
@@ -73,7 +74,7 @@ it("past two thousand shares the last one is still found, by its words and by it
   expect(order.indexOf(entry.id)).toBe(2000);
   expect((await find(app, "lin", {}, "蓝莓券")).map(h => h.sourceId)).toEqual([entry.id]);
   expect((await find(app, "lin", { sourceIds: [last.id] }, "蓝莓券")).map(h => h.sourceId)).toEqual([entry.id]);
-});
+}, pgMode ? 60_000 : undefined); // 在临时 PostgreSQL 实例上逐条建 2,001 份材料和分享。
 
 it("source ids still limit the results", async () => {
   const { app, team, share } = setup();

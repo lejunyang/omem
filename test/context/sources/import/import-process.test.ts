@@ -6,7 +6,10 @@ import { createSpace, getSpace } from "../../../../src/core/spaces.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { importDirectory, syncDirectorySpace } from "../../../../src/context/sources/import.ts";
 import { listSources } from "../../../../src/context/sources/store.ts";
-import { testApp } from "../../../helpers.ts";
+import { pgMode, testApp } from "../../../helpers.ts";
+
+// 总时限包含子进程启动和 120 个文件的索引写入。HTTP 响应仍限一秒。
+const importTimeout = pgMode ? 90_000 : 30_000;
 
 function fixture() {
   const app = testApp();
@@ -44,7 +47,7 @@ it("keeps HTTP responsive during repository parsing and indexing, then syncs cha
     expect(await syncDirectorySpace(app, "example", undefined, "owner")).toMatchObject({ created: 0, updated: 1, removed: 1 });
     expect(listSources(app, { spaceId: "example", limit: 200 }).total).toBe(119);
   } finally { await server.close(); app.db.close(); }
-}, 30_000);
+}, importTimeout);
 
 it("imports ordinary directories in the same isolated path and cancels work when the app closes", async () => {
   const { app, root } = fixture();
@@ -62,4 +65,4 @@ it("imports ordinary directories in the same isolated path and cancels work when
     await rejected;
     await expect(syncDirectorySpace(app, "example", undefined, "owner")).rejects.toThrow();
   } finally { if (!closed) app.db.close(); }
-}, 30_000);
+}, importTimeout);
