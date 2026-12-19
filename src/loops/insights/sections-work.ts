@@ -2,6 +2,8 @@
 import { all, one } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { json, truncate } from "../../core/util.ts";
+import { injectionObservability } from "../../kernel/base/diagnostics/injection-observability.ts";
+import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import type { Direction, Trial, Finding } from "../studies/store.ts";
 import { fixVerified } from "../studies/fix.ts";
 import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
@@ -190,6 +192,19 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
   const visible = (space: string) => (!c.f.space || space === c.f.space) && (scope === null || scope.includes(space));
   const specific = runFiltered(c.f);
   if (c.owner && !specific) {
+    if (!c.f.space && shows(null)) {
+      const labels = new Map(contextDeclarations().flatMap(({ declaration }) =>
+        declaration.read.injections.map(i => [i.id, declaration.label] as const)));
+      const carried = injectionObservability(c.app, c.f.from, c.f.to).slice(0, 12);
+      // Several injections of one kind share its name: tell them apart by id.
+      const named = carried.map(row => labels.get(row.injection) ?? row.injection);
+      const shown = carried.map((row, i) => named.indexOf(named[i]) !== named.lastIndexOf(named[i]) ? `${named[i]}（${row.injection}）` : named[i]);
+      if (carried.length) {
+        s.charts.push({ title: "提示里自动带上的知识，各占多少字", kind: "hbar", unit: "字", labels: shown, series: [{ name: "字数", values: carried.map(row => row.chars) }] });
+        s.charts.push({ title: "各带了几次", kind: "hbar", unit: "次", labels: shown, series: [{ name: "次数", values: carried.map(row => row.blocks) }] });
+        s.notes.push("自动带上的只记了带了几次、多少字，还没有记后来用没用上。");
+      }
+    }
     const pages = all<{ space_id: string; slug: string }>(c.app.db, "select space_id, slug from pages").filter(p => visible(p.space_id));
     const reads = all<{ space_id: string; slug: string; day: string; n: number }>(c.app.db, "select space_id, slug, day, n from page_reads where day >= ? and day <= ?", c.f.from, c.f.to).filter(p => visible(p.space_id));
     const readKeys = new Set(reads.map(p => `${p.space_id}/${p.slug}`));
@@ -232,7 +247,7 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
   }
   const ms = s.metrics.filter(m => m.key.startsWith("knowledge:recall:"));
   if (ms.length) s.charts.push({ title: "记忆被召回是为了什么", kind: "hbar", labels: ms.map(m => m.label), series: [{ name: "召回", values: ms.map(m => m.value!) }], points: ms });
-  if (!s.metrics.length) s.empty = "还没有可归属的知识使用记录；阅读 Wiki、召回记忆或尝试技能后会填入。";
+  if (!s.metrics.length && !s.charts.length) s.empty = "还没有可归属的知识使用记录；阅读 Wiki、召回记忆或尝试技能后会填入。";
   s.notes.push("技能只数夜间复盘里试用的次数和胜负，不是全部调用。检索后什么都没打开是待核查线索，不能直接当作检索失败。");
   return s;
 }
