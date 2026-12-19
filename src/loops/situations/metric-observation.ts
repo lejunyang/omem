@@ -14,7 +14,7 @@ import { can } from "../../kernel/identity/permissions.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { metricProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
-import { getContext } from "../intake/listen.ts";
+import { findSituation } from "./settings.ts";
 import { requireInstance, type SituationInstance } from "./instances.ts";
 import { situationAccepts } from "./state.ts";
 
@@ -30,8 +30,8 @@ function liveRound(app: App, i: SituationInstance) {
   if (!moduleEnabled("situations") || !moduleEnabled("metrics") || !contextActive("metrics") ||
     i.status !== "active" || i.endedAt || i.closingRun || !situationAccepts(app, Date.parse(i.startedAt)) ||
     !(Date.parse(i.startedAt) <= at && at < Date.parse(i.windowUntil)) || (i.quietUntil && !(at < Date.parse(i.quietUntil)))) return;
-  const c = getContext(app, i.contextId);
-  if (!c || c.kind !== "situation" || c.userId !== i.userId || (c.spaceId ?? "personal") !== i.spaceId ||
+  const c = findSituation(app, i.userId, i.contextId);
+  if (!c || (c.spaceId ?? "personal") !== i.spaceId ||
     c.status !== "active" || (c.expiresAt && !(at < Date.parse(c.expiresAt)))) return;
   // A newer occurrence retires this slot, even if that occurrence subsequently ends.
   const [latest, next] = all<{ id: string; started_at: string }>(app.db, "select id,started_at from situation_instances where user_id=? and context_id=? order by started_at desc limit 2", i.userId, c.id);
