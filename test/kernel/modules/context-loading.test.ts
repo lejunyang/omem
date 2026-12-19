@@ -31,6 +31,8 @@ const firstBindings: readonly (readonly [string, Slot, string])[] = [
   ["cases.focus", "turn", "CasesFocusTurnInput"],
   ["cases.near", "task", "CasesNearTaskInput"], ["cases.near", "turn", "CasesNearTurnInput"],
   ["cases.playbook", "task", "CasesPlaybookTaskInput"], ["cases.playbook", "turn", "CasesPlaybookTurnInput"],
+  // 仓库经验的 task 注入（N14c）。
+  ["repo.lessons", "task", "RepoLessonsTaskInput"],
 ];
 const kinds = [
   "sources", "chats", "pages", "definitions", "people", "memory", "metrics", "search",

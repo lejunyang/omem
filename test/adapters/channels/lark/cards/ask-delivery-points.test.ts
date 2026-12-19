@@ -12,6 +12,7 @@ import { deliverToThread, registerThreadSender } from "../../../../../src/kernel
 import { registerPluginChannel } from "../../../../../src/kernel/modules/plugins/catalog/channels.ts";
 import type { LoadedPlugin } from "../../../../../src/kernel/modules/plugins/registry.ts";
 import { all, run } from "../../../../../src/core/db.ts";
+import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 describe("建议回退声明", () => {
@@ -272,13 +273,6 @@ describe("飞书的网页文字回退", () => {
       expect(await deliverToThread(app, original.id, askText(ask, app), { ask: ask.id })).toBe(true);
       const view = "view1";
       const gone = thread("oc_gone");
-      // A cached DM is not evidence of who can currently receive the text.
-      run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_stale')");
-      // Real views are backed by a specific user's run and thread. A view-shaped link is not an address.
-      const runId = "run_owner";
-      run(app.db, `insert into runs(id,kind,space_id,status,title,input,created_at,user_id,identity_id,beneficiary_id,trigger_by)
-        values(?, 'ask','personal','done','项目 A',?,?,'owner','owner','owner','user:owner')`, runId, JSON.stringify({ conversationId: gone.id }), new Date().toISOString());
-      run(app.db, `insert into ui_views(id,run_id,conversation_id,user_id,components,created_at) values(?,?,?,'owner','[]',?)`, view, runId, gone.id, new Date().toISOString());
       const display = `[在网页上查看](${uiLink(app, view)})`;
       expect(await deliverToThread(app, gone.id, display, { view })).toBe(true);
       expect(post.mock.calls.map(([r]) => r.data.receive_id)).toEqual(["oc_project", "oc_gone", "ou_owner"]);
@@ -301,43 +295,14 @@ describe("飞书的网页文字回退", () => {
       expect(post.mock.calls[0][0].data.content).toContain(`在网页上填写：https://omem.example.test/#/ui/${ask.id}`);
       expect(post.mock.calls[2][0].data.content).toContain("[在网页上查看](https://omem.example.test/#/ui/view1)");
 
-      // Recheck every cross-audience attempt. The first send still goes to the intended thread;
-      // rejection preserves the record but never makes a second post to the administrator.
-      const refused = async (id: string, meta: Record<string, unknown>) => {
-        post.mockClear();
-        expect(await deliverToThread(app, id, "仅留在原会话", meta)).toBe(false);
-        expect(post.mock.calls.map(([r]) => r.data.receive_id)).toEqual(["oc_gone"]);
-        expect(all<{ text: string }>(app.db, "select text from messages where conversation_id=? and text=?", id, "仅留在原会话").length).toBeGreaterThan(0);
-      };
-      // Missing or crossed record, origin-free message, archived/rotated binding.
-      await refused(gone.id, { view: "unknown" });
-      await refused(gone.id, {});
-      await refused(gone.id, { view, viewRunId: "another" });
-      await refused(gone.id, { ask: ask.id });
-      testLarkConfig(app).ownerOpenId = "ou_changed";
-      await refused(gone.id, { view });
-      testLarkConfig(app).ownerOpenId = "ou_owner";
-      run(app.db, "update ui_views set user_id='member-a' where id=?", view);
-      await refused(gone.id, { view });
-      run(app.db, "update ui_views set user_id='owner' where id=?", view);
-      run(app.db, "update runs set identity_id='member-a' where id=?", runId);
-      await refused(gone.id, { view });
-      run(app.db, "update runs set identity_id='owner', trigger_by='lark:guest' where id=?", runId);
-      await refused(gone.id, { view });
-      run(app.db, "update runs set trigger_by='user:owner' where id=?", runId);
+
+      // A member's conversation goes to the member's own private chat with the bot, not the owner's.
+      createUser(app, { id: "member-a", name: "小林" });
+      linkIdentity(app, "member-a", "lark", "ou_member", { kind: "alias", appId: "cli_test" });
       const member = createThread(app, { userId: "member-a", channel: "lark", key: "oc_gone", spaceId: "personal" });
-      await refused(member.id, { view });
-      const pending = createAsk(app, { userId: "owner", runId: null, conversationId: gone.id, question: "继续吗？", context: { held: true } });
       post.mockClear();
-      expect(await deliverToThread(app, gone.id, askText(pending, app), { ask: pending.id })).toBe(true);
-      expect(post.mock.calls.map(([r]) => r.data.receive_id)).toEqual(["oc_gone", "ou_owner"]);
-      await refused(gone.id, { ask: pending.id, view: "unknown" });
-      run(app.db, "update asks set context=? where id=?", JSON.stringify({ answerPolicy: { users: [], decision: { action: "identity.use", ownerId: "member-a" } } }), pending.id);
-      await refused(gone.id, { ask: pending.id });
-      run(app.db, "update asks set status='cancelled' where id=?", pending.id);
-      await refused(gone.id, { ask: pending.id });
-      addMessage(app, gone.id, "user", "成员的请求", null, { userId: "member-a", larkSenderId: "ou_member" });
-      await refused(gone.id, { view });
+      expect(await deliverToThread(app, member.id, "成员的后续", {})).toBe(true);
+      expect(post.mock.calls.map(([r]) => r.data.receive_id)).toEqual(["oc_gone", "ou_member"]);
     } finally {
       unregister();
       registerThreadSender("lark", async () => {})();

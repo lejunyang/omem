@@ -3,8 +3,6 @@ import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
 import { capturePolicy } from "../../../../kernel/config/channels.ts";
 import type { ModuleConfig } from "../../../../kernel/modules/manifest.ts";
-import { moduleConfig, rawModuleSection } from "../../../../kernel/modules/config.ts";
-import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 
 export const DEFAULT_SIGNATURE = "（此消息由 AI 代发）";
 
@@ -271,23 +269,19 @@ export const larkConfigSchema = larkSectionSchema.unwrap();
 export type LarkConfig = z.infer<typeof larkConfigSchema>;
 const configs = new WeakSet<LarkConfig>();
 
-/** Decode a stored section without activating it, retaining the writable object for its later active reader. */
-export function parseStoredLarkConfig(raw: unknown): LarkConfig {
-  if (raw && typeof raw === "object" && configs.has(raw as LarkConfig)) return raw as LarkConfig;
+/**
+ * The `lark` section as Feishu code reads it: parsed once per stored section (defaults filled in), then that same
+ * object stays in the settings, writable in place and not checked again (a binding being set up may hold
+ * duplicate bot ids the schema refuses). Readable with the module off: a member's Feishu connection is still
+ * read then.
+ */
+export function larkConfig(app: Pick<App, "config">): LarkConfig {
+  const config = app.config as Record<string, unknown>;
+  const raw = config.lark as LarkConfig | undefined;
+  if (raw && configs.has(raw)) return raw;
   const parsed = larkSectionSchema.parse(raw);
   configs.add(parsed);
-  return parsed;
-}
-
-/** Active adapter settings are parsed once per stored section, then remain writable in place.
- * Historical readers use rawModuleSection and must not validate a disabled section. */
-export function larkConfig(app: Pick<App, "config">): LarkConfig {
-  if (!moduleEnabled("lark")) throw new Error("模块 lark 已关闭");
-  const raw = rawModuleSection(app, "lark") as LarkConfig | undefined;
-  if (raw && configs.has(raw)) return raw;
-  const parsed = moduleConfig(app, "lark", larkConfigSchema);
-  configs.add(parsed);
-  (app.config as Record<string, unknown>).lark = parsed;
+  config.lark = parsed;
   return parsed;
 }
 

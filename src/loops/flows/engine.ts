@@ -13,7 +13,7 @@ import type { Execution } from "../../kernel/agent/execution.ts";
 import { roleNames, type RoleName } from "../../core/config.ts";
 import { findAgentSpec, readSkill, skillUsable } from "../../kernel/agent/prompt/specs.ts";
 import { getItem, isClosed } from "../../context/items/store.ts";
-import { requireStudyStageAvailable, hasRunner, runnerApproved, flowAppliesTo, readFlow, saveFlow } from "./definitions.ts";
+import { hasRunner, runnerApproved, flowAppliesTo, readFlow, saveFlow } from "./definitions.ts";
 import { stageOfRun } from "./objects.ts";
 import { attachLedgers, ledgerOf, requireLedger, stageDriver } from "./ports/ledger-ports.ts";
 import { resetGateStreak, revokeGate } from "./gates.ts";
@@ -73,7 +73,6 @@ export async function startFlow(app: App, itemId: string, flowId: string | Inlin
     // Everyone the flow names must be able to take this item's stages: an active person who can read it.
     checkPeopleForItem(app, f.stages, item);
     if (by.userId && item.userId !== by.userId) throw new HttpError(403, "只能开始自己的事项流程");
-    requireStudyStageAvailable(f.stages);
     if (itemFlow(app, itemId)?.endedAt === null) throw new HttpError(409, "事项已经在走一个流程");
     atomic(app, () => {
       for (const s of itemStages(app, itemId)) { withdraw(app, s); dropUpstream(app, s, "重新开始了流程"); }

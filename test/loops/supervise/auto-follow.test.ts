@@ -7,8 +7,7 @@ import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { settingsPatch } from "../../../src/kernel/identity/settings-sections.ts";
 import type { App } from "../../../src/core/app.ts";
 import { all, one, run } from "../../../src/core/db.ts";
-import { createUser, linkIdentity } from "../../../src/core/users.ts";
-import { conversationMessages, createThread, updateThread } from "../../../src/kernel/agent/session/threads.ts";
+import { conversationMessages, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { setupLarkBot } from "../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { onLarkSent, setLarkClient, setMentionResolver } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -105,8 +104,7 @@ it("飞书原群的退出按钮核对发起人，也接受本人不带 @ 的明�
   const reply = vi.fn(async () => ({ code: 0, data: { message_id: "om_reply" } }));
   const bot = await setupLarkBot(app, "main", {
     request: async () => ({ bot: { open_id: "ou_bot" } }),
-    im: { message: { create: post, reply }, chat: { get: async () => ({ data: { name: "项目群" } }) },
-      chatMembers: { get: async () => ({ data: { items: [{ member_id: "ou_owner" }], has_more: false } }) } },
+    im: { message: { create: post, reply }, chat: { get: async () => ({ data: { name: "项目群" } }) } },
   });
   try {
     const first = ensureAutoFollow(app, { ...source, threadId: thread.id })!;
@@ -134,101 +132,18 @@ it("飞书原群的退出按钮核对发起人，也接受本人不带 @ 的明�
   }
 });
 
-
-function noticeTarget(app: App, spaceId: string, settings: Parameters<typeof createThread>[1]["settings"]) {
-  const config = testLarkConfig(app);
-  config.appId = "cli_fixture";
-  config.ownerOpenId = "ou_owner";
-  return createThread(app, { userId: "owner", spaceId, channel: "lark", key: "oc_fixture", settings });
-}
-function noticeFixture(create = vi.fn(async () => ({ data: { message_id: "om_card" } })), get = vi.fn(async () =>
-  ({ data: { items: [{ member_id: "ou_owner" }], has_more: false } }))) {
-  return { request: async () => ({ bot: { open_id: "ou_fixture_bot" } }), im: { message: { create, reply: create }, chatMembers: { get } } };
-}
-function resetBot() { onLarkSent(null); setMentionResolver(null); setLarkClient(null); }
-
-it("合成群不能证明当前成员时不发，也不会在后来重新入群后补发旧提示", async () => {
+it("跟进提示发出前任务已经结束：不发，留在原会话", async () => {
   const { app, source } = setup();
-  const thread = noticeTarget(app, source.spaceId, { group: true });
-  const post = vi.fn(async () => ({ data: { message_id: "om_card" } }));
-  const members = vi.fn(async () => ({ data: { items: [] as { member_id: string }[], has_more: false } }));
-  await setupLarkBot(app, "main", noticeFixture(post, members));
+  const thread = createThread(app, { userId: "owner", spaceId: source.spaceId, channel: "lark", key: "oc_fixture", settings: { group: true } });
+  const post = vi.fn(async () => ({ code: 0, data: { message_id: "om_card" } }));
+  await setupLarkBot(app, "main", { request: async () => ({ bot: { open_id: "ou_fixture_bot" } }), im: { message: { create: post, reply: post } } });
   try {
     const task = ensureAutoFollow(app, { ...source, threadId: thread.id })!;
-    await vi.waitFor(() => expect(conversationMessages(app, thread.id)[0].meta).toMatchObject({ recoverSuppressed: "destination-not-authorized" }));
-    expect(members).toHaveBeenCalledTimes(1);
-    expect(post).not.toHaveBeenCalled();
-    members.mockResolvedValue({ data: { items: [{ member_id: "ou_owner" }], has_more: false } });
-    expect(ensureAutoFollow(app, { ...source, threadId: thread.id })?.id).toBe(task.id);
+    run(app.db, "update long_tasks set status='ended' where id=?", task.id);
+    await new Promise(r => setImmediate(r));
     await flushRecoveredReplies(app);
     expect(post).not.toHaveBeenCalled();
-  } finally { resetBot(); }
-});
-
-it.each(["话题变更", "任务已退出", "群绑定变更", "飞书帐号被绑定到另一人"] as const)("等待群成员核验时%s，原通知不外发", async reason => {
-  const { app, source } = setup();
-  const thread = noticeTarget(app, source.spaceId, { group: true, lastTopicId: "omt_one", lastMessageId: "om_one" });
-  const post = vi.fn(async () => ({ data: { message_id: "om_card" } }));
-  type Members = { data: { items: { member_id: string }[]; has_more: boolean } };
-  let release!: (value: Members) => void;
-  const members = vi.fn(() => new Promise<Members>(resolve => { release = resolve; }));
-  await setupLarkBot(app, "main", noticeFixture(post, members));
-  try {
-    const task = ensureAutoFollow(app, { ...source, threadId: thread.id })!;
-    await vi.waitFor(() => expect(members).toHaveBeenCalledTimes(1));
-    if (reason === "话题变更") updateThread(app, thread.id, { settings: { ...thread.settings, lastTopicId: "omt_two", lastMessageId: "om_two" } });
-    else if (reason === "群绑定变更") testLarkConfig(app).appId = "cli_changed";
-    else if (reason === "飞书帐号被绑定到另一人") {
-      const other = createUser(app, { name: "合成管理员", id: "fixture-admin", role: "admin" });
-      linkIdentity(app, other.id, "lark", "ou_owner", { appId: "cli_fixture", verified: true });
-    } else await changeLongTask(app, task.id, { action: "detach" });
-    release({ data: { items: [{ member_id: "ou_owner" }], has_more: false } });
-    await vi.waitFor(() => expect(conversationMessages(app, thread.id)[0].meta).toMatchObject({ recoverSuppressed: "destination-not-authorized" }));
-    expect(post).not.toHaveBeenCalled();
-  } finally { resetBot(); }
-});
-
-it.each(["结果未知", "锚点已撤回", "没有回执 ID"] as const)("合成话题回复原锚点遇到%s，不改投也不补投", async outcome => {
-  const { app, source } = setup();
-  const thread = noticeTarget(app, source.spaceId, { group: true, lastTopicId: "omt_one", lastMessageId: "om_one" });
-  const fixture = noticeFixture();
-  const reply = vi.fn(async () => {
-    if (outcome === "没有回执 ID") return { code: 0, data: {} };
-    throw new Error(outcome === "锚点已撤回" ? "230011 fixture recalled message" : "合成回复结果未知");
-  });
-  const post = fixture.im.message.create;
-  await setupLarkBot(app, "main", { ...fixture, im: { ...fixture.im, message: { create: post, reply } } });
-  try {
-    const task = ensureAutoFollow(app, { ...source, threadId: thread.id })!;
-    await vi.waitFor(() => expect(conversationMessages(app, thread.id)[0].meta).toMatchObject({
-      recoverSuppressed: outcome === "锚点已撤回" ? "destination-not-authorized" : "host-notice-delivery-uncertain",
-    }));
-    expect(conversationMessages(app, thread.id)[0].meta).not.toHaveProperty("deliveredAt");
-    expect(reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      path: { message_id: "om_one" },
-      data: expect.objectContaining({ reply_in_thread: true, content: expect.stringContaining('"action":"detach"') }),
-    }));
-    expect(ensureAutoFollow(app, { ...source, threadId: thread.id })?.id).toBe(task.id);
-    await flushRecoveredReplies(app);
-    expect(reply).toHaveBeenCalledTimes(1);
-    expect(post).not.toHaveBeenCalled();
-    expect(all(app.db, "select key from kv where key glob 'recovered-reply:*'")).toEqual([]);
-  } finally { resetBot(); }
-});
-
-it("没有可验证的机器人绑定时只留历史，绑定补齐后不传旧卡", async () => {
-  const { app, source } = setup();
-  const thread = noticeTarget(app, source.spaceId, { group: true });
-  const post = vi.fn(async () => ({ data: { message_id: "om_card" } }));
-  testLarkConfig(app).appId = "";
-  await setupLarkBot(app, "main", noticeFixture(post));
-  try {
-    const task = ensureAutoFollow(app, { ...source, threadId: thread.id })!;
     expect(conversationMessages(app, thread.id)[0].meta).toMatchObject({ autoFollowId: task.id });
-    testLarkConfig(app).appId = "cli_fixture";
-    await setupLarkBot(app, "main", noticeFixture(post));
-    await flushRecoveredReplies(app);
-    expect(post).not.toHaveBeenCalled();
-    expect(conversationMessages(app, thread.id)[0].meta).not.toHaveProperty("deliveredAt");
-  } finally { resetBot(); }
+    expect(all(app.db, "select key from kv where key glob 'recovered-reply:*'")).toEqual([]);
+  } finally { onLarkSent(null); setMentionResolver(null); setLarkClient(null); }
 });

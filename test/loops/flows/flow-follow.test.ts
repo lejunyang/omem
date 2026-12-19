@@ -248,9 +248,9 @@ describe("流程上下文跟进", () => {
     const t = await setup();
     expect(flowView(t.app, t.item.id).follow[0]).toMatchObject({ sourceId: t.src.id, line: 1, pending: 0 });
     await followContexts(t.app); expect(t.queued()).toHaveLength(0);
-    t.message(); await flowReminders(t.app); expect(t.queued()).toHaveLength(0);
+    t.message(); await followContexts(t.app); expect(t.queued()).toHaveLength(0);
     expect(flowView(t.app, t.item.id).follow[0].pending).toBe(1);
-    await flowReminders(t.app, new Date(Date.now() + 21 * 60000));
+    await followContexts(t.app, new Date(Date.now() + 21 * 60000));
     expect(t.queued()).toHaveLength(1); expect(String(t.queued()[0].input.task)).not.toContain("#L1]");
   });
   it("攒够三十条立即处理，多次并发巡检和运行期间都不会重排", async () => {

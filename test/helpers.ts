@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseStoredLarkConfig, type LarkConfig } from "../src/adapters/channels/lark/module/config.ts";
+import { larkConfig, type LarkConfig } from "../src/adapters/channels/lark/module/config.ts";
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { one } from "../src/core/db.ts";
@@ -10,19 +10,9 @@ import { pgMode, recopyTestDatabase, usePostgresHome } from "./postgres-test-db.
 export { pgMode, sqliteOnly } from "./postgres-test-db.ts";
 
 export type TestLarkConfig = LarkConfig;
-const testLarkConfigs = new WeakMap<Pick<App, "config">, TestLarkConfig>();
 
-/** Parse fixtures independently of whether the Lark module is active. Return a writable section
- * installed back into the config so adapters see the same mutations. */
-export function testLarkConfig(app: Pick<App, "config">): TestLarkConfig {
-  const raw = app.config as unknown as Record<string, unknown>;
-  const cached = testLarkConfigs.get(app);
-  if (cached && cached === raw.lark) return cached;
-  const parsed = parseStoredLarkConfig(raw.lark ?? {});
-  raw.lark = parsed;
-  testLarkConfigs.set(app, parsed);
-  return parsed;
-}
+/** The writable `lark` section with its defaults, the module on or off: the same object adapters read. */
+export const testLarkConfig = (app: Pick<App, "config">): TestLarkConfig => larkConfig(app);
 
 export function testApp(at?: string) { return openTestApp(at, pgMode ? "postgres" : "sqlite"); }
 /** A SQLite app also when the run is on PostgreSQL: for tests that compare the two backends or test the SQLite file itself. */

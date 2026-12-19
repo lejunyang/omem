@@ -1,14 +1,13 @@
 import { consumerActive } from "../../modules/context-state.ts";
-import { recoveredEntry, recoveryActor, recoveryAddress, type ReplyRecord } from "./recovery-policy.ts";
+import { modules } from "../../modules/sync.ts";
 import { moduleEnabled } from "../../modules/switch.ts";
-import { threadSender, threadSenderBinding, type BoundGroupNotice } from "./thread-senders.ts";
 import { consumeDoubleRequest } from "../../../loops/chat/pair/pair-double-request.ts";
 import type { App } from "../../../core/app.ts";
 import { requireReadableItem } from "../../../context/items/store.ts";
 import { messagePerson } from "./turn-others.ts";
 import { mayJoinTurn } from "../../../loops/chat/steer.ts";
 import { canWrite, OWNER, personalSpaceId, turnSpaceFor } from "../../../core/users.ts";
-import { HttpError, now, RUN_TITLE_MAX, truncate, sameJson, json } from "../../../core/util.ts";
+import { HttpError, now, RUN_TITLE_MAX, truncate, sameJson } from "../../../core/util.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { injectionScore } from "../../../context/sources/guard.ts";
 import type { CommandTask } from "../backends/ai-command.ts";
@@ -329,14 +328,13 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
     run(app.db, "update messages set run_id = ? where conversation_id = ? and id in (select value from json_each(?))", runId, thread.id, JSON.stringify(ids));
     app.emit({ type: "conversation", conversationId: thread.id });
   };
-  const address = !["cli", "web", "listen"].includes(thread.channel) && thread.key ? recoveryAddress(thread) : undefined;
   const waiting = queuedInLane(app, lane, kind);
   // A front burst uses the same reader and target throughout. An ask keeps its original user's permissions.
   const waitingUser = waiting ? (waiting.input.userId as string | undefined) ?? runUser(app, waiting.id) : OWNER;
   const fromFront = input.passedOn || opts.handedFromFront;
   // A transfer is authorized for exactly the messages from its front run. Never mix it with direct input.
   const compatibleTransfer = !input.passedOn && !waiting?.input.passedOn && !input.cardTurnOf && !waiting?.input.cardTurnOf;
-  if (waiting && (!address || sameJson(waiting.input.recoveryAddress ?? address, address)) && (workingRunId ? waitingUser === userId && waiting.input.frontPerson === messagePerson(messages)
+  if (waiting && (workingRunId ? waitingUser === userId && waiting.input.frontPerson === messagePerson(messages)
     && sameJson(waiting.input.workingRunIds ?? [waiting.input.workingRunId], workingRunIds)
     && sameJson(waiting.input.turnAi ?? null, input.turnAi ?? null)
     : !input.turnAi && !waiting.input.turnAi && !waiting.input.itemStepApproval && !waiting.input.aiLoginWait
@@ -359,7 +357,6 @@ export function queueTurn(app: App, thread: Thread, messages: Pick<ThreadMessage
     kind, lane, userId, trigger, spaceId: turnSpaceFor(app, userId, thread.spaceId), title: title(""),
     input: { conversationId: thread.id, messageIds: ids, ...(userId === OWNER ? {} : { userId }), ...answer,
       ...(workingRunId ? { workingRunId, workingRunIds, frontPerson: messagePerson(messages) } : thread.settings.situation && thread.settings.itemId ? { itemId: thread.settings.itemId } : {}), ...input,
-      ...(address ? { recoveryAddress: address } : {}),
       ...(thread.settings.situation ? { situation: thread.settings.situation } : {}) },
     notBefore: mergeMs ? notBefore : null,
   });
@@ -391,33 +388,14 @@ export function replyAddress(messages: Pick<ThreadMessage, "meta">[]) {
 
 // ---- delivering to threads -------------------------------------------------
 
-// Loaded without the rest of the inbox by producers that need the current transport binding.
-export { registerThreadSender } from "./thread-senders.ts";
+/** `messageId`: the omem message being sent, for channels that note what it became on their side. */
+type Sender = (thread: Thread, markdown: string, meta: Record<string, unknown>, messageId: string) => Promise<void>;
+const senders = new Map<string, Sender>();
 
-/** The caller already claimed this persisted host notice exactly once. It is never a recovered run. */
-export async function sendBoundGroupNotice(app: App, id: string, threadId: string, bound: BoundGroupNotice, authorize: () => boolean) {
-  const t = findThread(app, threadId);
-  const send = t && threadSender(t.channel);
-  const saved = t && savedAssistantMessage(app, t.id, id);
-  const meta = saved && json<Record<string, unknown> | null>(saved.meta, null);
-  if (!t || !send || !saved || saved.run_id !== null || !meta || meta.command !== true || typeof meta.autoFollowId !== "string"
-    || meta.deliveredAt || meta.larkMessageId || meta.recoverSuppressed) return false;
-  const recheck = () => {
-    const current = findThread(app, threadId);
-    return !!current && current.status === "active" && current.channel === "lark" && moduleEnabled("lark")
-      && current.settings.group === true && threadSender(current.channel) === send
-      && sameJson(recoveryAddress(current), bound.address)
-      && threadSenderBinding(send)?.(app, current.userId) === bound.senderBinding && authorize();
-  };
-  if (!recheck()) return false;
-  // Only these host-produced fields travel; never copy routing fields from editable text or metadata.
-  await send(t, saved.text, { autoFollowId: meta.autoFollowId, recoverReply: true,
-    ...(bound.replyTo ? { larkReplyTo: bound.replyTo, larkInThread: true } : {}) }, id, { userId: t.userId, recheck });
-  const acknowledged = savedAssistantMessage(app, t.id, id);
-  const channelId = acknowledged && json<{ larkMessageId?: unknown }>(acknowledged.meta, {}).larkMessageId;
-  if (typeof channelId !== "string" || !channelId) throw new HttpError(502, "原群未返回可验证的消息 ID");
-  markThreadDelivered(app, id);
-  return true;
+/** Channels register how to post into one of their threads (chat, topic). */
+export function registerThreadSender(channel: string, send: Sender) {
+  senders.set(channel, send);
+  return () => { if (senders.get(channel) === send) senders.delete(channel); };
 }
 
 /**
@@ -432,12 +410,11 @@ export async function deliverToThread(app: App, threadId: string, markdown: stri
   const id = addMessage(app, t.id, "assistant", markdown, recovering && typeof meta.runId === "string" ? meta.runId : null, { ...meta, ...(recovering ? {} : { deliveredAt: now() }) });
   if (recovering) {
     // Persist before sending: the channel may still be connecting after startup.
-    run(app.db, "insert into kv(key,value) values(?,?)", `recovered-reply:${id}`, JSON.stringify({ threadId: t.id, messageId: id, at: now(), address: recoveryAddress(t) }));
+    run(app.db, "insert into kv(key,value) values(?,?)", `recovered-reply:${id}`, JSON.stringify({ threadId: t.id, messageId: id, at: now() }));
     await flushRecoveredReplies(app);
-    const saved = one<{ meta: string }>(app.db, "select meta from messages where id=?", id);
-    return !!(saved && json<{ deliveredAt?: string }>(saved.meta, {}).deliveredAt);
+    return !one(app.db, "select 1 from kv where key = ?", `recovered-reply:${id}`);
   }
-  const send = threadSender(t.channel);
+  const send = senders.get(t.channel);
   if (!send) return false;
   try {
     await send(t, markdown, meta, id);
@@ -448,92 +425,65 @@ export async function deliverToThread(app: App, threadId: string, markdown: stri
   }
 }
 
-function markThreadDelivered(app: App, id: string) {
-  run(app.db, "update messages set meta = json_set(meta, '$.deliveredAt', ?) where id = ?", now(), id);
+/** A message already saved in the thread (a host notice) goes out like a saved reply: now, or once its channel is up, within a day. */
+export async function deliverSaved(app: App, threadId: string, messageId: string) {
+  queueSavedReply(app, threadId, messageId);
+  await flushRecoveredReplies(app);
+}
+
+function queueSavedReply(app: App, threadId: string, messageId: string) {
+  run(app.db, "insert or ignore into kv(key,value) values(?,?)", `recovered-reply:${messageId}`, JSON.stringify({ threadId, messageId, at: now() }));
 }
 
 const recoveringReplies = new Set<string>();
 const RECOVER_FOR_MS = 24 * 3600_000;
 /** Queue the saved answer after its live channel adapter could not deliver it; do not rerun the AI. */
 export function retryChannelReply(app: App, runId: string, at: { progressMessageId?: string; replyTo?: string; inThread?: boolean } = {}) {
-  const m = one<{ id: string; conversation_id: string; meta: string }>(app.db, "select id,conversation_id,meta from messages where run_id = ? and role = 'assistant' order by rowid desc limit 1", runId);
-  const t = m && findThread(app, m.conversation_id);
-  if (!m || !t) return false;
-  const meta = json<{ recoverSuppressed?: string; deliveredAt?: string }>(m.meta, {});
-  if (meta.recoverSuppressed || meta.deliveredAt) return false;
+  const m = one<{ id: string; conversation_id: string }>(app.db, "select id,conversation_id from messages where run_id = ? and role = 'assistant' order by rowid desc limit 1", runId);
+  if (!m) return false;
   run(app.db, "update messages set meta = json_patch(meta, ?) where id = ?", JSON.stringify({ runId, recoverReply: true, progressMessageId: at.progressMessageId, larkReplyTo: at.replyTo, larkInThread: at.inThread }), m.id);
-  run(app.db, "insert or ignore into kv(key,value) values(?,?)", `recovered-reply:${m.id}`, JSON.stringify({ threadId: t.id, messageId: m.id, at: now(), address: recoveryAddress(t) }));
+  queueSavedReply(app, m.conversation_id, m.id);
   return true;
 }
 
-function savedAssistantMessage(app: App, threadId: string, messageId: string) {
-  return one<{ text: string; meta: string; run_id: string | null }>(app.db,
-    "select text,meta,run_id from messages where id=? and conversation_id=? and role='assistant'", messageId, threadId);
+/**
+ * A module may hold back a saved reply of its own (持续跟进 reopened: nothing from the time it was off,
+ * src/loops/situations/state.ts). Every other reply passes.
+ */
+function moduleAllowsReply(app: App, t: Thread, runId: unknown, at: string | undefined) {
+  const r = typeof runId === "string" ? one<{ user_id: string | null; created_at: string }>(app.db, "select user_id, created_at from runs where id = ?", runId) : undefined;
+  const from = { userId: r?.user_id ?? t.userId, createdAt: Date.parse(r?.created_at ?? at ?? ""), threadSettings: t.settings };
+  return modules().every(m => m.recoveredReplyAllowed?.(app, from) !== false);
 }
 
-function savedReply(app: App, value: string) {
-  const entry = recoveredEntry(value);
-  if (!entry || typeof entry.threadId !== "string" || typeof entry.messageId !== "string") return null;
-  const t = findThread(app, entry.threadId);
-  const message = t && savedAssistantMessage(app, t.id, entry.messageId);
-  const meta = message && json<Record<string, unknown> | null>(message.meta, null);
-  return t && message && meta ? { t, entry, message, meta } : null;
-}
-
-function retireReply(app: App, key: string, entry: ReplyRecord | undefined, reason: string) {
-  const m = entry && one<{ meta: string }>(app.db, "select meta from messages where id=? and conversation_id=?", entry.messageId, entry.threadId);
-  if (entry && m) {
-    // History is still readable by its original audience, but a withheld reply must not look sent.
-    const meta = json<Record<string, unknown>>(m.meta, {});
-    run(app.db, "update messages set meta=? where id=? and conversation_id=?",
-      JSON.stringify({ ...meta, recoverSuppressed: reason }), entry.messageId, entry.threadId);
-  }
-  run(app.db, "delete from kv where key=?", key);
-}
-
-const recoveryRows = (app: App) => all<{ key: string; value: string }>(app.db,
-  "select key,value from kv where key glob 'recovered-reply:*' order by key");
-
-/** At startup before any adapter or worker. Does not send or wake the reply's run. */
-export function retireRecoveredReplies(app: App) {
-  for (const row of recoveryRows(app)) {
-    const saved = savedReply(app, row.value);
-    if (!saved || !recoveryActor(app, saved.t, saved.entry, saved.message.run_id, saved.meta))
-      retireReply(app, row.key, saved?.entry, "no-current-authority");
-  }
-}
-
-/** Retry saved channel replies only into their original thread with current authority. */
+/** Retry saved channel replies after a restart or a failed live delivery. */
 export async function flushRecoveredReplies(app: App) {
-  for (const row of recoveryRows(app)) {
+  for (const row of all<{ key: string; value: string }>(app.db, "select key,value from kv where key glob 'recovered-reply:*' order by key")) {
     const lock = `${app.home}:${row.key}`;
     // An earlier await may let another flush finish a later row from this snapshot.
     if (recoveringReplies.has(lock) || !one(app.db, "select 1 from kv where key = ?", row.key)) continue;
-    const saved = savedReply(app, row.value);
-    if (!saved) { retireReply(app, row.key, undefined, "no-saved-message"); continue; }
-    const { t, entry, message, meta } = saved;
-    const deadline = entry.at ? Date.parse(entry.at) + RECOVER_FOR_MS : NaN;
-    if (!Number.isFinite(deadline) || Date.now() > deadline) {
-      retireReply(app, row.key, entry, "expired");
+    const { threadId, messageId, at } = JSON.parse(row.value) as { threadId: string; messageId: string; at?: string };
+    const t = findThread(app, threadId);
+    const send = t && senders.get(t.channel);
+    // The conversation is gone, or its channel never came up (a watched group, a plugin's block: no
+    // sender at all) or kept failing for a day: the reply stays in the conversation, not in the queue.
+    if (!t || (at && Date.now() - Date.parse(at) > RECOVER_FOR_MS)) {
+      if (t) console.warn(`[omem] 恢复会话 ${t.id} 的回复一天内没能发出，不再重试（回复在会话记录里）`);
+      run(app.db, "delete from kv where key = ?", row.key);
       continue;
     }
-    const user = recoveryActor(app, t, entry, message.run_id, meta);
-    if (!user) { retireReply(app, row.key, entry, "no-current-authority"); continue; }
-    const send = threadSender(t.channel);
     if (!send) continue;
+    const message = one<{ text: string; meta: string }>(app.db, "select text,meta from messages where id = ? and conversation_id = ?", messageId, t.id);
+    if (!message) { run(app.db, "delete from kv where key = ?", row.key); continue; }
+    const meta = JSON.parse(message.meta) as Record<string, unknown>;
+    if (!moduleAllowsReply(app, t, meta.runId, at)) { run(app.db, "delete from kv where key = ?", row.key); continue; }
     recoveringReplies.add(lock);
     try {
-      await send(t, message.text, meta, entry.messageId, { userId: user, recheck: () => {
-        const current = one<{ value: string }>(app.db, "select value from kv where key=?", row.key);
-        const next = current && savedReply(app, current.value);
-        return !!next && threadSender(next.t.channel) === send
-          && recoveryActor(app, next.t, next.entry, next.message.run_id, next.meta) === user;
-      } });
-      markThreadDelivered(app, entry.messageId);
+      await send(t, message.text, meta, messageId);
+      run(app.db, "update messages set meta = json_set(meta, '$.deliveredAt', ?) where id = ?", now(), messageId);
       run(app.db, "delete from kv where key = ?", row.key);
     } catch (e) {
-      if (e instanceof HttpError && e.status === 403) retireReply(app, row.key, entry, "destination-not-authorized");
-      else console.warn(`[omem] 恢复会话 ${t.id} 的回复失败：${(e as Error).message}`);
+      console.warn(`[omem] 恢复会话 ${t.id} 的回复失败：${(e as Error).message}`);
     } finally { recoveringReplies.delete(lock); }
   }
 }

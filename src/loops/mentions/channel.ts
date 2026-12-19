@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { extend, extensions } from "../../kernel/modules/extension-points.ts";
+import { extend, extensions, registeredExtensions } from "../../kernel/modules/extension-points.ts";
 import type { Notification } from "../../kernel/asks/notify.ts";
 import type { Decided, DraftPayload, DropEffect, OpenDraft } from "./mention-reply.ts";
 
@@ -153,14 +153,15 @@ declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints { mentionChannels: MentionChannel }
 }
 
-/** Declared by a channel module (same id as its channel); its adapter is reachable only when that module is on. */
+/** Declared by a channel module (same id as its channel). The sweeps over every channel (`mentionChannels`) leave it out while that module is off. */
 export function registerMentionChannel(c: MentionChannel) {
   extend(c.id, "mentionChannels", c);
 }
 
 export function mentionChannel(id: string | undefined): MentionChannel {
   // Runs and handlings from before the channels were split carry no channel: they are Feishu's.
-  const c = mentionChannels().find(c => c.id === (id ?? "lark"));
+  // Found with its module off too: the channel itself then says it cannot reply (no bot configured).
+  const c = registeredExtensions("mentionChannels").find(r => r.handler.id === (id ?? "lark"))?.handler;
   if (!c) throw new Error(`“有人找你”没有渠道 ${id ?? "lark"}`);
   return c;
 }

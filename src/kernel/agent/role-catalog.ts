@@ -39,17 +39,19 @@ export const roleNames: RoleName[] = [...coreNames];
 /**
  * The built-in roles by what they are for, in the order the Agent page lists them. Every role is in
  * exactly one group (test/kernel/agent/role-groups.test.ts); a new role goes into the group of its use.
+ * A role a module adopts keeps its place here; it is listed only while its module is on.
  */
 const coreGroups: readonly { id: string; title: string; roles: readonly RoleName[] }[] = [
   { id: "research", title: "调研", roles: ["researcher"] },
-  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "summarizer", "tab-organizer"] },
-  { id: "work", title: "事项与流程", roles: ["heartbeat", "item-follow", "commit-claim"] },
-  { id: "code", title: "编码与评审", roles: [] },
-  { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "note-reviewer"] },
+  { id: "chat", title: "对话与代答", roles: ["assistant", "front-desk", "pair-scout", "pair-checker", "pair-watcher", "gatekeeper", "guest", "first-look", "mention-triage", "listen-triage", "summarizer", "tab-organizer"] },
+  { id: "work", title: "事项与流程", roles: ["heartbeat", "brief", "item-follow", "flow-reconcile", "commit-claim", "supervisor"] },
+  { id: "code", title: "编码与评审", roles: ["req-splitter", "business-analyst", "coder", "reviewer", "review-lead", "review-business", "review-arch", "review-history", "review-simplify", "review-style"] },
+  { id: "intake", title: "采集与归档", roles: ["ingest", "archivist", "archive-rule-writer", "triager", "curator", "note-reviewer"] },
   { id: "wiki", title: "Wiki", roles: ["wiki-checker", "distiller", "asks-writer"] },
   { id: "memory", title: "记忆与技能", roles: [] },
-  { id: "improve", title: "复盘与改进", roles: ["coach", "outcome-reviewer", "ai-policy-writer"] },
+  { id: "improve", title: "复盘与改进", roles: ["coach", "listen-coach", "outcome-reviewer", "ai-policy-writer"] },
 ];
+const coreListed = (i: number) => coreGroups[i].roles.filter(n => (coreNames as readonly string[]).includes(n));
 
 export const roleGroupOf = (name: string) => roleGroups.find((g) => (g.roles as readonly string[]).includes(name));
 
@@ -66,7 +68,7 @@ const coreUpkeep: ReadonlySet<string> = new Set<RoleName>([
 ]);
 
 
-export const roleGroups = coreGroups.map(g => ({ ...g, roles: [...g.roles] }));
+export const roleGroups = coreGroups.map((g, i) => ({ ...g, roles: coreListed(i) }));
 export const upkeepRoles = new Set(coreUpkeep);
 const files = new Map<string, URL>();
 const disabled = new Map<string, string>();
@@ -102,7 +104,7 @@ onModuleSync(enabled => {
   disabled.clear();
   files.clear();
   roleNames.splice(coreNames.length);
-  roleGroups.forEach((g, i) => g.roles.splice(coreGroups[i].roles.length));
+  roleGroups.forEach((g, i) => g.roles.splice(0, g.roles.length, ...coreListed(i)));
   upkeepRoles.clear();
   for (const name of coreUpkeep) upkeepRoles.add(name);
   for (const m of modules()) for (const { name, file, group, upkeep } of m.roles ?? []) {
@@ -113,4 +115,8 @@ onModuleSync(enabled => {
     g!.roles.push(name as RoleName);
     if (upkeep) upkeepRoles.add(name);
   }
+  roleGroups.forEach((g, i) => {
+    const at = (n: string) => { const k = coreGroups[i].roles.indexOf(n as RoleName); return k < 0 ? Infinity : k; };
+    g.roles.sort((a, b) => at(a) - at(b));
+  });
 });

@@ -65,7 +65,7 @@ it("关闭模块时不解析畸形原值；保存其他设置保持原样，恢�
     expect(app.config.mentions.enabled).toBe(false);
     expect(sectionByPath).not.toHaveProperty("lark");
     expect(ownerSettings).not.toContain("lark.ownerOpenId");
-    expect(() => larkConfig(app)).toThrow("模块 lark 已关闭");
+    expect(() => larkConfig(app)).toThrow(); // the malformed section, not the switch
     const update = await server.inject({ method: "PUT", url: "/api/settings", payload: { language: "en" } });
     expect(update.statusCode, update.body).toBe(200);
     expect(update.json().config).not.toHaveProperty("lark");
