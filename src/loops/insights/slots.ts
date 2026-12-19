@@ -7,7 +7,7 @@ import { extensions, registeredExtensions } from "../../kernel/modules/extension
 import { modules, onModuleSync } from "../../kernel/modules/sync.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 
-export const INSIGHT_SECTION_IDS = ["usage", "coverage", "shield", "others", "quality", "delivery", "flows", "study", "knowledge", "distill", "tokens", "sends", "cost"] as const;
+export const INSIGHT_SECTION_IDS = ["usage", "coverage", "shield", "others", "quality", "delivery", "flows", "study", "knowledge", "distill", "tokens", "sends", "yield", "cost"] as const;
 export const LEARNING_DIGEST_PART_IDS = ["sweep", "changes", "memories", "wiki", "cases", "miss-leads", "retrieval"] as const;
 export type NormalFilters = z.output<typeof insightFilters> & { from: string; to: string; start: string; end: string; days: number };
 export type RunRow = {

@@ -14,6 +14,7 @@
 | 能答的决策模型都在暂停时，定时巡检按任务设置处理普通材料。默认 `hold` 留到补看，`run` 直接交给助手，`skip` 跳过这批。聊天、事项直接引用的来源和手动巡检照常处理。 | 第 6 节，切片 A 第 2 项 | `src/loops/supervise/heartbeat-gate.ts` |
 | 巡检按更新时间分页。助手看完、预筛登记补看或按设置跳过这批后翻页。补看队列满了保留旧材料。 | 第 9 节“扫描游标和处理状态分开” | 同上、`src/kernel/agent/jobs/periodic.ts` |
 | 注入的公共出口按实例日期、注入和槽把渲染量累加到本机主库。“知识用上了没有”的接口按注入汇总选定日期内的块数、已知条数和字数 | 8.1 第一步已做 | `injection_renders`、`src/kernel/base/diagnostics/injection-observability.ts`、`src/loops/insights/sections-work.ts` |
+| 数据页按后台任务列出启动次数、安静占比、输入 token 和各类产出。点开明细看安静结束的运行，以及哪些任务读过同一版本的材料或同一段聊天。 | 8.1 已做 Y1 | `run_events`、`src/loops/insights/yield.ts` |
 
 模块在各自的 `module.ts` 登记任务，常驻任务列在 `src/kernel/modules/model-tasks.ts`。关掉模块仍能查到历史任务的名称和通道。定时巡检读取 `heartbeat:heartbeat` 的登记，实例可用 `ai.decision.tasks["heartbeat:heartbeat"].onNoJudge` 覆盖。
 

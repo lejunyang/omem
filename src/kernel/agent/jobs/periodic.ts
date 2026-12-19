@@ -19,6 +19,7 @@ import { replyOf } from "../types.ts";
 import { extensions, workHeartbeatPhases } from "../../modules/extension-points.ts";
 import { consumerActive, contextActive } from "../../modules/context-state.ts";
 import { createRun, runUser, type RunContext } from "../run/runs.ts";
+import { recordSourceBatch, type SourcePassage } from "../runs/events.ts";
 import { relationCandidates } from "../../identity/space-candidates.ts";
 import { sameTopicPairs } from "../../../context/memory/passive.ts";
 import { expireWorkFiles } from "../../../context/sources/work.ts";
@@ -82,13 +83,15 @@ export async function sweepItems(app: App) {
     // Nothing handled elsewhere to judge: look at what expires tomorrow, once each.
     const due = cs.length ? [] : expiringForReview(app, { userId, limit: SETTLE_BATCH });
     if (!cs.length && !due.length) continue;
+    const reads: SourcePassage[] = [];
     const settle = createRun(app, {
       kind: "item-settle", userId, spaceId: personalSpaceId(userId),
       title: cs.length ? `看看哪些事项已经办了（${cs.length}）` : `到期前看一眼（${due.length}）`,
       input: cs.length
-        ? { task: candidatesTask(app, cs), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs, ...(c.seen.length ? { findings: c.seen } : {}) })) }
+        ? { task: candidatesTask(app, cs, reads), checks: cs.map((c) => ({ id: c.item.id, latestMs: c.latestMs, ...(c.seen.length ? { findings: c.seen } : {}) })) }
         : { expiring: due.map((d) => d.item.id), task: expiringTask(app, due) },
     });
+    recordSourceBatch(app, settle.id, reads);
     if (userId === OWNER) out.settle = settle.id;
     else out.members = { ...out.members, [userId]: settle.id };
   }

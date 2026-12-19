@@ -103,3 +103,21 @@ export function runEvents(app: App, runId: string, afterSeq = 0) {
 export function forgetRunSequence(runId: string) {
   seqs.delete(runId);
 }
+
+export type SourcePassage = { source: string; from: number; to: number; version?: string };
+
+/** 同一份材料连续给出的行并成一段，保留中间跳过的空隙。 */
+export function mergePassages(passages: SourcePassage[]) {
+  const reads: SourcePassage[] = [];
+  for (const p of passages) {
+    const last = reads.at(-1);
+    if (last && last.source === p.source && last.version === p.version && last.to + 1 === p.from) last.to = p.to;
+    else reads.push({ ...p });
+  }
+  return reads;
+}
+
+/** 一批随任务发出的正文只记一次。source-read 单独保留给工具读取和修订凭据。 */
+export function recordSourceBatch(app: App, runId: string, passages: SourcePassage[]) {
+  if (passages.length) addRunEvent(app, runId, "source-batch", { reads: mergePassages(passages) });
+}
