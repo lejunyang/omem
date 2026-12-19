@@ -1929,6 +1929,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 19b | 巡检遇到能自己查清楚的问题 | 先查清再通知结论，需要继续的在单独话题里推进，不把原话和失败尝试发给本人 | 2026-10-20 待验 |
 | 19b-gate-no | 有等待事项，新增一份无关材料，决策模型返回“不用看”（概率 0.1） | 不创建 Agent 会话、不发 prompt；运行输出 `quiet: true`、`gated: true`，摘要含“不用看”；`heartbeat_skipped` 保存材料 ID | `test/loops/supervise/heartbeat-handler.test.ts` 假决策模型与真实 ACP 路径覆盖 |
 | 19b-gate-yes | 同样的事项和材料，决策模型返回“要看” | 助手启动，任务列出新材料 | 同上；真实模型判断待验 |
+| 19b-precheck | 精读读完文档和聊天，再分别试有写入、未读到最新版、事项引用或会话有人跟进。深查结束 30 分钟后再巡检。 | 全部已读、没留下记忆、事项更新或提醒且无关联时，零请求，材料留到补看。预筛逐份列精读结论。间隔内照发到期提醒，手动、事项直接引用或间隔为 0 时照常巡检。数据页只显示非零轮次。 | `test/loops/supervise/heartbeat-handler.test.ts`、`test/loops/insights/insights-sends.test.ts` |
 | 19b-gate-sweep | 跳过材料后将 `heartbeat_sweep_at` 移到 13 小时前，再巡检（无新增材料） | 不询问决策模型，助手任务带上跳过的材料；完成后 `heartbeat_skipped` 为 `[]` | 同上 |
 | 19b-gate-off | 关闭巡检预筛，再新增材料并巡检 | 直接启动助手，不询问决策模型；未配模型、模型失败或新材料超过 30 份也直接交给助手 | handler 覆盖关闭；`test/loops/supervise/heartbeat-gate.test.ts` 覆盖其余分支 |
 | 19b-gate-settings | 在 设置 → 定时任务 点开“巡检”那一行，切换预筛开关、修改补看间隔并刷新 | 开关保存为 `decision` / `off`；间隔默认 12 小时，只接受 1–72；无需重启；说明可跳转到 设置 → 后端与模型 → 决策；390px 宽无横向溢出 | Playwright 模拟设置 API 验证保存与刷新、1/72 边界、拒绝 73、配置链接；1440/390px 页面及说明弹层无横向溢出；真实服务保存待验 |

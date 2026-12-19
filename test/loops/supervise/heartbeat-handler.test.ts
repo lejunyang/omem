@@ -1,9 +1,10 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as roles from "../../../src/kernel/agent/jobs/role.ts";
-import { createRun, runEvents, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, runEvents, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import type { RunTrigger } from "../../../src/kernel/runs/run-trigger.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { clearOutOfQuota } from "../../../src/kernel/agent/backends/capacity.ts";
 import { addNotificationSink, notify } from "../../../src/kernel/asks/notify.ts";
@@ -12,7 +13,9 @@ import { decide, resetDecisionCooldownForTests, setDecisionFetchForTests } from 
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
-import { upsertSource } from "../../../src/context/sources/store.ts";
+import { appendToSource, markIngestedTo, upsertSource } from "../../../src/context/sources/store.ts";
+import { remember } from "../../../src/context/memory/store.ts";
+import { saveContext } from "../../../src/loops/intake/listen.ts";
 
 describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-heartbeat-"));
@@ -31,8 +34,9 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
   let gateBody = "";
   const promptLog = () => existsSync(prompts) ? readFileSync(prompts, "utf8").trim().split("\n").filter(Boolean).map((s) => JSON.parse(s) as string) : [];
   const skipped = () => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = 'heartbeat_skipped'")?.value ?? "[]");
-  const tick = async () => {
-    const queued = createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" });
+  const scheduled = { via: "schedule", source: { kind: "schedule", id: "heartbeat", name: "巡检" } } as const;
+  const tick = async (trigger?: RunTrigger) => {
+    const queued = createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检", trigger });
     const done = await waitForRun(app, queued.id);
     expect(done.error).toBeNull();
     expect(done.status).toBe("done");
@@ -52,6 +56,8 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     run(app.db, "delete from kv where key = 'notify_later_slot'");
     probability = 0.1;
     app.config.heartbeat.gate = "decision";
+    // This suite shares one home. A patrol from another test must not set this test's minimum gap.
+    run(app.db, "delete from runs where kind='heartbeat'");
     run(app.db, "delete from kv where key in ('heartbeat_at', 'heartbeat_skipped', 'heartbeat_sweep_at', 'heartbeat_skipped_since', 'heartbeat_source_cursor')");
     run(app.db, "update sources set deleted_at = ?", new Date().toISOString());
     run(app.db, "update items set status = 'done'");
@@ -67,6 +73,150 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
   afterAll(async () => {
     setDecisionFetchForTests(null);
     await server.close();
+  });
+
+  describe("精读预查与深查间隔", () => {
+    const advance = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000);
+    const ingest = async (...sourceIds: string[]) => {
+      const r = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料", input: { sourceIds } });
+      expect((await waitForRun(app, r.id)).status).toBe("done");
+      writeFileSync(prompts, "");
+      return r.id;
+    };
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      advance(1);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      app.config.heartbeat.minGapMinutes = 120;
+    });
+
+    it("整批文档和聊天已读且没有写入，零请求，12 小时后直接补看", async () => {
+      const chat = appendToSource(app, { kind: "chat", spaceId: "personal", uri: "lark:oc_daily", title: "项目 A", lines: ["收到"] });
+      await ingest(sourceId, chat.id);
+      advance(1);
+      const skippedRun = await tick(scheduled);
+      expect(skippedRun.output).toMatchObject({ gated: true, heartbeatDefer: "precheck" });
+      expect(asked).toBe(0);
+      expect(promptLog()).toEqual([]);
+      expect(skipped().sort()).toEqual([sourceId, chat.id].sort());
+      advance(12 * 60);
+      expectStarted((await tick(scheduled)).id);
+      expect(promptLog()[0]).toContain(chat.id);
+      expect(asked).toBe(0);
+      expect(skipped()).toEqual([]);
+    }, 60_000);
+
+    it("活动待办直接引用已读文档时仍预筛，预筛只列关注和等待事项", async () => {
+      await ingest(sourceId);
+      upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "核对清单", sourceRefs: [`src:${sourceId}#L1`] }, "user");
+      await tick(scheduled);
+      expect(asked).toBe(1);
+      expect(gateBody).toContain("精读：已读，没留下记忆、事项更新或提醒");
+      expect(gateBody).not.toContain("核对清单");
+    }, 60_000);
+
+    it("已关闭事项的引用和只转交分诊的 notify 都不算本轮有进展", async () => {
+      const runId = await ingest(sourceId);
+      upsertItem(app, undefined, { spaceId: "personal", title: "核对旧清单", status: "done", sourceRefs: [sourceId] }, "user");
+      addRunEvent(app, runId, "tool-write", { name: "notify", result: "已交给分诊" });
+      expect((await tick(scheduled)).output.heartbeatDefer).toBe("precheck");
+      expect(asked).toBe(0);
+      expect(promptLog()).toEqual([]);
+    }, 60_000);
+
+    it("只留了记忆也问预筛，后续未启动助手的整理不会盖掉这次精读", async () => {
+      const runId = await ingest(sourceId);
+      const memory = remember(app, { spaceId: "personal", kind: "experience", content: "项目 A 的菜单每周三由小林核对。", runId });
+      addRunEvent(app, runId, "tool-write", { name: "remember", args: { content: memory.content }, result: memory.id });
+      advance(1);
+      const at = new Date().toISOString();
+      run(app.db, `insert into runs(id,kind,user_id,space_id,status,input,created_at,finished_at)
+        values('handoff','ingest','owner','personal','done',?,?,?)`, JSON.stringify({ sourceIds: [sourceId] }), at, at);
+      await tick(scheduled);
+      expect(asked).toBe(1);
+      expect(gateBody).toContain("精读：已读，留下 1 条记忆");
+      expect(gateBody).not.toContain(memory.content);
+    }, 60_000);
+
+    it("同批的事项和提醒只显示事项标题和提醒状态", async () => {
+      const second = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "doc:list", title: "本周清单", text: "周五前核对。" });
+      const runId = await ingest(sourceId, second.id);
+      const item = upsertItem(app, undefined, { spaceId: "personal", title: "核对本周安排", detail: "核对明细只在事项里" }, "agent", runId);
+      addRunEvent(app, runId, "tool-write", { name: "upsert_item", args: { id: item.id } });
+      notify(app, { userId: "owner", runId, title: "请确认", body: "提醒正文只在通知里" }, { push: false });
+      addRunEvent(app, runId, "tool-write", { name: "notify", args: { body: "提醒正文只在通知里" } });
+      advance(1);
+      await tick(scheduled);
+      expect(asked).toBe(1);
+      expect(gateBody.match(/精读：已读，同批更新了事项「核对本周安排」 \/ 发了提醒/g)).toHaveLength(2);
+      expect(gateBody).not.toContain(item.detail);
+      expect(gateBody).not.toContain("提醒正文只在通知里");
+    }, 60_000);
+
+    it("文档换版、聊天追加后只推进了开始游标，均算还没读到", async () => {
+      const group = { kind: "chat", spaceId: "personal", uri: "lark:oc_more", title: "项目 A" } as const;
+      const chat = appendToSource(app, { ...group, lines: ["第一行"] });
+      await ingest(sourceId, chat.id);
+      advance(1);
+      run(app.db, "update sources set updated_at=? where id=?", new Date().toISOString(), sourceId);
+      appendToSource(app, { ...group, lines: ["第二行"] });
+      markIngestedTo(app, chat.id);
+      advance(1);
+      await tick(scheduled);
+      expect(asked).toBe(1);
+      expect(gateBody.match(/精读：还没读到/g)).toHaveLength(2);
+    }, 60_000);
+
+    it.each(["关注", "持续跟进"])("%s 正在看的会话即使精读没写入也交预筛", async kind => {
+      const chatId = kind === "关注" ? "oc_watch" : "oc_follow";
+      const chat = appendToSource(app, { kind: "chat", spaceId: "personal", uri: `lark:${chatId}/2026-12`, title: "项目 A", lines: ["收到"] });
+      await ingest(sourceId, chat.id);
+      if (kind === "关注") saveContext(app, { kind: "place", name: "项目 A", chats: [chatId], userId: "owner" });
+      else {
+        const c = saveContext(app, { kind: "situation", name: "项目 A 跟进", userId: "owner" });
+        run(app.db, `insert into situation_instances(id,context_id,user_id,item_id,conversation_id,space_id,title,status,started_at,window_until,current,chat_id)
+          values('sit_demo',?,'owner','i_follow','c_follow','personal','项目 A','active',?,?,'',?)`,
+        c.id, new Date().toISOString(), new Date(Date.now() + 3600_000).toISOString(), chatId);
+      }
+      advance(1);
+      await tick(scheduled);
+      expect(asked).toBe(1);
+      expect(gateBody.match(/精读：已读/g)).toHaveLength(2);
+    }, 60_000);
+
+    it.each(["普通", "直接引用", "手动", "不限"])("上次深查结束 30 分钟后的巡检 · %s", async mode => {
+      expect(app.config.heartbeat.minGapMinutes).toBe(120);
+      probability = 0.9;
+      expectStarted((await tick(scheduled)).id);
+      writeFileSync(prompts, "");
+      asked = 0;
+      advance(1);
+      const next = upsertSource(app, { spaceId: "personal", kind: "doc", uri: `doc:next-${mode}`, title: "项目 A 进展", text: "周五评审。" });
+      if (mode === "直接引用") upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "跟进评审", watch: { sources: [next.id] } }, "user");
+      if (mode === "不限") app.config.heartbeat.minGapMinutes = 0;
+      if (mode === "普通") upsertItem(app, undefined, { spaceId: "personal", kind: "reminder", title: "提交申请", remindAt: new Date().toISOString() }, "user");
+      advance(29);
+      const done = await tick(mode === "手动" ? { via: "member" } : scheduled);
+      if (mode === "普通") {
+        expect(done.output).toMatchObject({ gated: true, heartbeatDefer: "gap", reminders: 1 });
+        expect(one(app.db, "select id from notifications where title='提醒：提交申请'")).toBeTruthy();
+        expect(asked).toBe(0);
+        expect(promptLog()).toEqual([]);
+        expect(skipped()).toEqual([next.id]);
+        // The deferred tick does not restart the clock. The exact boundary is eligible.
+        upsertSource(app, { spaceId: "personal", kind: "doc", uri: "doc:boundary", title: "项目 A 公告", text: "已公布。" });
+        advance(90);
+        await tick(scheduled);
+        expect(promptLog()[0]).toContain("项目 A 公告");
+        expect(skipped()).toEqual([next.id]);
+      } else {
+        expect(promptLog()[0]).toContain(next.id);
+        expect(skipped()).toEqual([]);
+      }
+      expect(asked).toBe(1);
+    }, 60_000);
   });
 
   it("历史反应同时交给预筛和 Agent", async () => {

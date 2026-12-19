@@ -13,6 +13,7 @@
 | 决策和一次性 HTTP 调用遇到每日上限或鉴权失败只停当前模型，欠费或余额用完停整把 key。中转照常转发，上述错误按整把 key 记录。 | 第 6 节“额度用尽要记住”，切片 A 第 4 项 | `src/kernel/agent/backends/capacity.ts` 的 `keyPaused`，kv `agent_quota_exhausted` 按 `key:<provider>` 或 `key:<provider>\|<model>` 记录 |
 | 能答的决策模型都在暂停时，定时巡检按任务设置处理普通材料。默认 `hold` 留到补看，`run` 直接交给助手，`skip` 跳过这批。聊天、事项直接引用的来源和手动巡检照常处理。 | 第 6 节，切片 A 第 2 项 | `src/loops/supervise/heartbeat-gate.ts` |
 | 巡检按更新时间分页。助手看完、预筛登记补看或按设置跳过这批后翻页。补看队列满了保留旧材料。 | 第 9 节“扫描游标和处理状态分开” | 同上、`src/kernel/agent/jobs/periodic.ts` |
+| 巡检预查整批材料的精读结果，预筛逐份看结论。`heartbeat.minGapMinutes` 默认 120，手动巡检和事项直接引用的来源照常处理。数据页按轮统计预查跳过、间隔推后和深查后无事可报。 | 第 2.1 节、第 6 节 P2，H1 | `src/loops/supervise/heartbeat-gate.ts`、`src/loops/insights/sections-work.ts` |
 | 注入的公共出口按实例日期、注入和槽把渲染量累加到本机主库。“知识用上了没有”的接口按注入汇总选定日期内的块数、已知条数和字数 | 8.1 第一步已做 | `injection_renders`、`src/kernel/base/diagnostics/injection-observability.ts`、`src/loops/insights/sections-work.ts` |
 
 模块在各自的 `module.ts` 登记任务，常驻任务列在 `src/kernel/modules/model-tasks.ts`。关掉模块仍能查到历史任务的名称和通道。定时巡检读取 `heartbeat:heartbeat` 的登记，实例可用 `ai.decision.tasks["heartbeat:heartbeat"].onNoJudge` 覆盖。

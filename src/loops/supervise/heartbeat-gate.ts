@@ -4,18 +4,23 @@ import { all, one, run, setKv, tx } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
-import { closedClassOf } from "../../kernel/modules/context-classes.ts";
+import { classify, closedClassOf } from "../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { modelTask } from "../../kernel/modules/host.ts";
+import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { getRun } from "../../kernel/agent/runs/read.ts";
+import { runWrites } from "../../kernel/agent/run/run-writes.ts";
+import { chatsOfSources } from "../../context/sources/run-context.ts";
+import { ingestedTo, ingestRead, sourceLineCount } from "../../context/sources/store.ts";
 import type { FreshSource } from "./heartbeat-material.ts";
 import type { Item } from "../../context/items/store.ts";
 import { ownerContextParts } from "../chat/owner-now.ts";
 
 /**
- * Before a heartbeat tick hands its new material to the agent (minutes of work that nearly always
- * end in "nothing to tell"), the decision model is asked whether any of it could bear on what the
- * owner watches or waits for. It sees titles and a short piece of each new source, which of them is
- * where an item came from, the items, what was already sent, and where the owner is right now.
+ * Ordinary scheduled batches wait for the minimum gap after the last patrol agent. Before asking
+ * the decision model, check whether ingest already read the entire batch without leaving anything
+ * for the owner. The model sees each source's title, snippet and ingest result, the watched items,
+ * what was already sent, and where the owner is right now.
  *
  * A "no" skips the agent for this tick. What was skipped is not lost: it is kept and handed to the
  * agent in the next full sweep (at least every `heartbeat.sweepHours`), so a wrong "no" delays a
@@ -134,7 +139,83 @@ function liveSources(app: App, ids: string[], preview = false) {
     preview ? 1 : 0, ...ids, userId);
 }
 
-export function gateMaterial(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], extra: Record<string, string> = {}): Record<string, string> {
+/** Ingest records writes for a whole run. Never include memory labels or notification text. */
+function ingestResult(app: App, userId: string, runId: string) {
+  const ingest = getRun(app, runId);
+  const writes = runWrites(app, ingest);
+  const memories = writes.filter(w => w.tool === "remember" || w.tool === "supersede").length;
+  const items = all<{ kind: string; title: string }>(app.db,
+    `select distinct i.id, i.kind, i.title from item_events e join items i on i.id=e.item_id
+      where e.run_id=? and e.kind<>'reminded' and i.user_id=?`, runId, userId)
+    .filter(i => !classify("items", i).length);
+  // A notify call that handed the matter to triage left no notification for this user.
+  const notified = writes.some(w => w.tool === "notify") && all<{ context: string }>(app.db,
+    "select context from notifications where user_id=? and at between ? and ?",
+    userId, ingest.startedAt, ingest.finishedAt).some(n => json<{ runId?: string }>(n.context, {}).runId === runId);
+  const changes = [
+    memories && `留下 ${memories} 条记忆`,
+    items.length && `更新了事项「${items.map(i => i.title).join("」「")}」`,
+    notified && "发了提醒",
+  ].filter(Boolean);
+  return changes.join(" / ");
+}
+
+/** Match completed reads to the latest ingest of this version, once per batch. */
+function ingestResults(app: App, userId: string, fresh: Fresh[]) {
+  const pending = new Map<string, { space: string; version: string }>();
+  for (const s of fresh) {
+    if (classify("sources", s).some(kind => kind !== "chats")) continue;
+    const read = ingestRead(app, userId, s.id);
+    if (!read.v) continue;
+    if (s.kind === "chat") {
+      // The cursor alone also advances for skipped chats and when a run starts.
+      const to = ingestedTo(app, s.id);
+      if (!to || to < sourceLineCount(app, s.id) || !read.r.some(([a, b]) => a <= to && to <= b)) continue;
+    } else if (read.v !== s.revision?.updated_at) continue;
+    pending.set(s.id, { space: s.space_id, version: read.v });
+  }
+  const results = new Map<string, string>();
+  if (!pending.size) return results;
+  const since = [...pending.values()].map(s => s.version).sort()[0];
+  // An ingest that handed off all its sources can finish without ever running the reader.
+  const runs = all<{ id: string; input: string; space_id: string; finished_at: string }>(app.db,
+    `select id,input,space_id,finished_at from runs where user_id=? and kind='ingest' and status='done'
+      and profile_id is not null and finished_at>=? order by finished_at desc`, userId, since);
+  for (const r of runs) {
+    const { sourceIds } = JSON.parse(r.input) as { sourceIds: string[] };
+    const ids = sourceIds.filter(id => {
+      const s = pending.get(id);
+      return s && s.space === r.space_id && s.version <= r.finished_at;
+    });
+    if (!ids.length) continue;
+    const detail = ingestResult(app, userId, r.id);
+    for (const id of ids) {
+      results.set(id, detail && sourceIds.length > 1 ? `同批${detail}` : detail);
+      pending.delete(id);
+    }
+    if (!pending.size) break;
+  }
+  return results;
+}
+
+function watchedChat(app: App, userId: string, fresh: Fresh[]) {
+  const chats = chatsOfSources(app, fresh.filter(s => s.kind === "chat").map(s => s.id));
+  if (!chats.length || !moduleEnabled("intake")) return false;
+  const at = now();
+  const contexts = all<{ chats: string }>(app.db,
+    `select chats from listen_contexts where user_id=? and kind in ('place','item') and status='active'
+      and (expires_at is null or expires_at>?)`, userId, at);
+  if (contexts.some(c => json<string[]>(c.chats, []).some(chat => chats.includes(chat)))) return true;
+  return moduleEnabled("situations") && all<{ chat_id: string }>(app.db,
+    `select s.chat_id from situation_instances s join listen_contexts c on c.id=s.context_id
+      where s.user_id=? and s.status='active' and s.closing_run is null and s.chat_id is not null
+        and c.user_id=? and c.kind='situation' and c.status='active' and (c.expires_at is null or c.expires_at>?)`,
+    userId, userId, at).some(r => chats.includes(r.chat_id));
+}
+
+type Preview = Fresh & { ingest?: string };
+
+export function gateMaterial(app: App, watching: Item[], fresh: Preview[], sent: { title: string }[], extra: Record<string, string> = {}): Record<string, string> {
   const snippets = new Map(liveSources(app, fresh.map(s => s.id), true).map(r => [r.id, r.snip.replace(/\s+/g, " ").trim()]));
   const from = new Map<string, string[]>();
   for (const i of watching) for (const id of refIds(i.sourceRefs)) from.set(id, [...(from.get(id) ?? []), i.title]);
@@ -143,7 +224,10 @@ export function gateMaterial(app: App, watching: Item[], fresh: Fresh[], sent: {
   return {
     关注和等待中的事项: watching.map((i) => `- [${i.kind === "waiting" ? "等待" : "关注"}] ${i.title}${i.waitingOn ? `（等 ${i.waitingOn}）` : ""}${i.watch?.query ? `：关注 ${i.watch.query}` : ""}`).join("\n"),
     上次巡检以来的新材料: ordered
-      .map((s) => `- ${s.space_id}「${s.title}」(${s.kind})${from.has(s.id) ? `，事项「${from.get(s.id)!.join("」「")}」的来源` : ""}${snippets.get(s.id) ? `：${s.kind === "chat" ? "…" : ""}${snippets.get(s.id)}` : ""}`)
+      .map((s) => {
+        const ingest = s.ingest === undefined ? "还没读到" : `已读，${s.ingest || "没留下记忆、事项更新或提醒"}`;
+        return `- ${s.space_id}「${s.title}」(${s.kind})${from.has(s.id) ? `，事项「${from.get(s.id)!.join("」「")}」的来源` : ""}${snippets.get(s.id) ? `：${s.kind === "chat" ? "…" : ""}${snippets.get(s.id)}` : ""}\n  精读：${ingest}`;
+      })
       .join("\n"),
     这段时间已经发给本人的通知: sent.map((n) => `- ${n.title}`).join("\n") || "（无）",
     ...ownerContextParts(app, { now: true, state: true }),
@@ -153,23 +237,38 @@ export function gateMaterial(app: App, watching: Item[], fresh: Fresh[], sent: {
 }
 
 const INSTRUCTIONS =
-  "这是定期巡检前的预筛。材料里有本人关注或在等的事项，和上次巡检以来新增或变化的材料（标题和一小段内容；聊天给的是最新的一段）。判断这些新材料里有没有值得助手读一遍的：对方回复了本人在等的事、关注的项目有新进展或新阻塞、有人点名本人或给本人派了事、截止时间变了、和某个事项说的是同一件事。有任何一份可能是，就选“要看”。新材料都和这些事项无关（别的群的闲聊、系统通知、无关的文档），或者说的是本人此刻就在场、已经知道的事，选“不用看”。拿不准选“要看”。";
+  "这是定期巡检前的预筛。材料里有本人关注或在等的事项，和上次巡检以来新增或变化的材料（标题和一小段内容；聊天给的是最新的一段）。判断这些新材料里有没有值得助手读一遍的：对方回复了本人在等的事、关注的项目有新进展或新阻塞、有人点名本人或给本人派了事、截止时间变了、和某个事项说的是同一件事。有任何一份可能是，就选“要看”。新材料都和这些事项无关（别的群的闲聊、系统通知、无关的文档），或者说的是本人此刻就在场、已经知道的事，选“不用看”。精读已读且什么都没留下的材料，除非它关系到列出的事项，否则不用看。拿不准选“要看”。";
 
 const explicitRefs = (watching: Item[]) => new Set(watching.flatMap(i => {
   const selected = Array.isArray(i.watch?.sources) ? i.watch.sources.filter(x => typeof x === "string") : [];
   return refIds([...i.sourceRefs, ...selected]);
 }));
 
-export type Gate = { look: boolean; why: string; skip?: true };
+export type Gate = { look: boolean; why: string; skip?: true; defer?: "precheck" | "gap" };
 
 /** Whether the agent should look at this tick's new material; `why` goes on the run. */
-export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal?: AbortSignal, extra: Record<string, string> = {}, ref?: string, scheduled = false): Promise<Gate> {
+export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal?: AbortSignal,
+  extra: Record<string, string> = {}, ref?: string, tick?: { schedule?: string; active: Item[] }): Promise<Gate> {
+  const { userId } = hostAccount(app);
+  const refs = explicitRefs((tick?.active ?? watching).filter(i => !classify("items", i).length));
+  const related = fresh.some(s => refs.has(s.id));
+  const gap = app.config.heartbeat.minGapMinutes;
+  if (tick?.schedule && !related && gap && one(app.db,
+    "select 1 from runs where kind='heartbeat' and user_id=? and profile_id is not null and finished_at>? limit 1",
+    userId, new Date(Date.now() - gap * 60_000).toISOString())) {
+    return { look: false, defer: "gap", why: `上次巡检助手结束还不到 ${gap} 分钟，这批材料留到补看` };
+  }
   if (app.config.heartbeat.gate === "off") return { look: true, why: "" };
+  const results = ingestResults(app, userId, fresh);
+  if (!related && fresh.every(s => results.get(s.id) === "") && !watchedChat(app, userId, fresh)) {
+    return { look: false, defer: "precheck", why: "巡检预查：精读已读完，没留下记忆、事项更新或提醒，这批材料留到补看" };
+  }
   if (fresh.length > MAX_FRESH) return { look: true, why: `新材料 ${fresh.length} 份，超过预筛能看的 ${MAX_FRESH} 份，直接交给助手` };
-  const result = await judgeGroup(app, watching, fresh, sent, signal, extra, ref);
+  const preview = fresh.map(s => ({ ...s, ingest: results.get(s.id) }));
+  const result = await judgeGroup(app, watching, preview, sent, signal, extra, ref);
   if (result.verdict === "cooling") {
     const refs = explicitRefs(watching);
-    if (scheduled && fresh.length && fresh.every(s => s.kind !== "chat" && !refs.has(s.id))) {
+    if (tick?.schedule === "heartbeat" && fresh.length && fresh.every(s => s.kind !== "chat" && !refs.has(s.id))) {
       const task = modelTask("heartbeat:heartbeat")!;
       const action = app.config.ai.decision.tasks?.[task.id]?.onNoJudge ?? task.onNoJudge;
       if (action === "hold") return { look: false, why: "决策模型仍在限流；这批普通材料未判，留到补看，不启动助手" };
@@ -180,7 +279,7 @@ export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], 
   return { look: result.verdict !== "defer", why: result.why };
 }
 
-async function judgeGroup(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal: AbortSignal | undefined,
+async function judgeGroup(app: App, watching: Item[], fresh: Preview[], sent: { title: string }[], signal: AbortSignal | undefined,
   extra: Record<string, string>, ref?: string): Promise<{ verdict: "look" | "defer" | "unknown" | "cooling"; why: string }> {
   const { decisionReady, DecisionCooling } = await import("../../kernel/asks/decision.ts");
   if (signal?.aborted || !decisionReady(app)) return { verdict: "unknown", why: "" };
