@@ -2761,8 +2761,17 @@ if (serveOnly) {
     run(app.db, "update runs set status = 'done', quiet = 1, created_at = ?, started_at = ?, finished_at = ? where id = ?", at, at, at, r.id);
     precheckRuns.push(r.id);
   }
+  // One change to the pre-check's questions (设置 → 决策 → 精读轻判的题): a global question added in a conversation.
+  {
+    const { preparePlanChange, writePlanLayer } = await import("../src/kernel/asks/plans/layers.ts");
+    const { next } = preparePlanChange(app, { task: precheck.task, scope: "global", scope_id: "", patch: {
+      add: [{ id: "review", instructions: "新行里有没有人在等本人评审、确认或签字？", weight: 2 }],
+      combine: { threshold: 0.6 },
+    } }, null);
+    writePlanLayer(app, { ...next, reason: "项目 A 上线前评审多，小王几次等确认都被跳过了" }, "agent", "owner");
+  }
   console.log(`判断记录 ${url}/#/decisions；带轻判的整理运行 ${url}/#/runs/${precheckRuns[0]}`);
-  console.log(`精读档位：群 ${url}/#/sources/${chat}、设置 ${url}/#/settings?card=reading-tiers；决策分级 ${url}/#/settings?tab=agents&section=decision`);
+  console.log(`精读档位：群 ${url}/#/sources/${chat}、设置 ${url}/#/settings?card=reading-tiers；决策分级 ${url}/#/settings?tab=agents&section=decision、精读轻判的题 ${url}/#/settings?tab=agents&section=decision&card=decision-plan`);
   console.log(`交给小林的阶段：本人看 ${url}/#/items/${handed.id}/flow，小林看 ${url}/?token=${xiaolinToken}#/items/${handed.id}/flow`);
   console.log(`引用锚（回答和事项时间线引用的段落后来变了）：回答 ${url}/#/ask/${citeThread}、事项 ${url}/#/items/${item.id}`);
   console.log(`整理结果与画像：群 ${url}/#/sources/${chat}、测试群 ${url}/#/sources/${qaChat}、工作线 ${url}/#/work/${refundLine.id}?tab=findings、事项 ${url}/#/items/${negDefect.id}、人物卡 ${url}/#/wiki/personal/people/${encodeURIComponent("小王-xiaowang")}`);
