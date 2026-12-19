@@ -4,6 +4,7 @@
 // so the manifests themselves can stay thin (src/app/module-list.ts).
 import "./context-code.ts";
 import { extend } from "../kernel/modules/extension-points.ts";
+import { contextActive } from "../kernel/modules/context-state.ts";
 import { restoreReading } from "../context/sources/jobs/ingest.ts";
 import { ingestPlan, ingestChatIds, resolvePlanChat } from "../context/sources/ingest-plan.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
@@ -51,6 +52,11 @@ import { registerNominateDistillTool } from "../loops/rules/tools/wiki.ts";
 import { registerProposalKind } from "../kernel/proposals/registry.ts";
 import { wikiPromotionProposalKind } from "../context/wiki/proposals/provider.ts";
 import { distillNominationProposalKind } from "../context/wiki/distill/proposal-provider.ts";
+
+extend("lines", "groupAnswers", {
+  enabled: app => app.config.work.teamLines.ask !== "off" && contextActive("lines"),
+  take: async (app, answer) => (await import("../context/items/members/team-line-replies.ts")).answerTeamLineReply(app, answer),
+});
 
 // 追加材料排队时，同步问各环节这个人正在跟什么。
 extend("items", "ingestItemsFollowing", itemsFollowing);

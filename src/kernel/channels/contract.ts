@@ -116,6 +116,8 @@ export type ChannelInstance = {
   chat?(chatId: string): Promise<{ name: string; kind: "p2p" | "group"; members?: ChatMember[] } | null>;
   /** Whether this instance's own bot is in the chat; null when the channel could not tell. */
   inChat?(chatId: string): Promise<boolean | null>;
+  /** Address plain text to a bound user. Null unless the bot and user are both in this group. */
+  groupMention?(chatId: string, userId: string): Promise<((text: string) => string) | null>;
   /** Where a turn in this thread may post, and the note a group turn carries. Left out: only back into the thread, no note. */
   thread?: {
     scope(t: Thread, userId: string): { chats: string[] | null; draft?: boolean; bot?: string };

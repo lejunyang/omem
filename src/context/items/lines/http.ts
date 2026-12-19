@@ -26,9 +26,9 @@ const rules: Record<string, RouteRule> = {
 
 export const http: Partial<ModuleManifest> = {
   routes: {
-    // 路径照旧，都不在 /api/lines/ 下。/api/work/ 这段和工作近况（work 模块）、核心共用：两边关掉时各只关自己登记的。
+    // /api/work/ 和工作近况（work 模块）、核心共用，各自只关自己登记的路径。新接口用 /api/lines/。
     legacy: Object.keys(rules),
-    rules,
+    rules: { ...rules, "PUT /api/lines/:id/settings": "self" },
     async register(server, app, who) {
       (await import("../work/work-http.ts")).registerLineRoutes(server, app, who);
     },

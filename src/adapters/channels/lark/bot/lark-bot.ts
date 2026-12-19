@@ -172,7 +172,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     void closeStaleBubbles(app).catch((e) => console.warn(`[omem] 没能结束上次留下的思考气泡：${(e as Error).message}`));
   }
 
-  const { nameOf, reply, lookups } = registerBotReplies(app, ref, client, channel, cfg);
+  const { nameOf, reply, lookups, groupAnswer } = registerBotReplies(app, ref, client, channel, cfg);
 
   if (!extra) {
     const outlet = larkNotificationOutlet(app);
@@ -432,13 +432,15 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           const { endSituationSignal } = await import("../../../../loops/situations/instances.ts");
           await endSituationSignal(app, { key: `lark:${m.messageId}`, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: m.text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
         }
-        if (asksBot && !reviewCommand && !m.fromApp) {
+        let claimed = !extra && !m.fromApp && (m.parentId || m.rootId || m.topicId) && await groupAnswer(m, who, spoken);
+        if (!claimed && asksBot && !reviewCommand && !m.fromApp) {
           const { claimSituationQuestion } = await import("../../../../loops/situations/chat.ts");
-          if (await claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref, at: Number(m.createTime) })) {
-            markAddressed(app, `lark:${m.messageId}`);
-            if (keeps) answeredDirectly(app, m.chatId, m.messageId);
-            return;
-          }
+          claimed = await claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref, at: Number(m.createTime) });
+        }
+        if (claimed) {
+          markAddressed(app, `lark:${m.messageId}`);
+          if (keeps) answeredDirectly(app, m.chatId, m.messageId);
+          return;
         }
         supervisorThreadId = supervisorTopic(m);
         const addressed = asksBot || !!supervisorThreadId || (reviewCommand && keeps && !m.quote?.messageId && !m.mentions.length);

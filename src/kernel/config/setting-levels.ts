@@ -47,7 +47,10 @@ type AssistKey<K> = K extends `members.assist.${infer Name}` ? Name : never;
 export const selfAssistSchema = z.strictObject({
   push: z.boolean().nullable().optional(),
   today: z.boolean().nullable().optional(),
-} satisfies Record<AssistKey<At<"personal">>, z.ZodType>);
+} satisfies Record<AssistKey<At<"personal">>, z.ZodType>).extend({
+  quietStart: z.number().int().min(0).max(23).nullable().optional(),
+  quietEnd: z.number().int().min(0).max(23).nullable().optional(),
+});
 
 export const spaceSettings = {
   sessionOthers: { key: "sessions.others", schema: sessionOthersSchema.nullable() },

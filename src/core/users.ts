@@ -42,8 +42,8 @@ export interface UserSettings {
    * read until startup moves it there, then cleared.
    */
   lineRoutine?: boolean;
-  /** What a member switched for themselves of what the owner gives them (core/member-assist.ts): push, daily card. */
-  assist?: { push?: boolean; today?: boolean };
+  /** 成员自己的推送和每日事项卡开关，以及团队线问进度的免打扰时段。 */
+  assist?: { push?: boolean; today?: boolean; quietStart?: number; quietEnd?: number };
   memberAi?: import("../kernel/agent/accounts/member-ai.ts").MemberAi;
 }
 export type User = {

@@ -215,6 +215,14 @@ export const workFields = {
   workLines: z.object({
     watchDays: z.number().int().min(1).max(60).default(14),
   }).default(() => ({ watchDays: 14 })),
+  work: z.object({
+    teamLines: z.object({
+      ask: z.enum(["off", "group", "group-and-private"]).default("off"),
+      stallDays: z.number().int().positive().default(5),
+      repeatDays: z.number().int().positive().default(2),
+      perPersonDay: z.number().int().positive().default(3),
+    }).prefault({}),
+  }).prefault({}),
   /**
    * The owner's work state (docs/v2/context/work-state.md): the nightly `work-state` job hands the role of
    * that name `days` of facts (chats the owner spoke in, documents, coding, items, meetings, asks)

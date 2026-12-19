@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp, testLarkConfig } from "../../../../helpers.ts";
 import { one, run } from "../../../../../src/core/db.ts";
+import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
+import { createProgressAsk } from "../../../../../src/context/items/members/member-progress.ts";
 import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../../../src/kernel/agent/session/threads.ts";
 import { deliverToThread } from "../../../../../src/kernel/agent/session/inbox.ts";
 import { answerAsk, createAsk, getAsk, lapseAsk, LARK_SUGGESTION_FALLBACK_MS, reviseAsk, showSuggestions } from "../../../../../src/kernel/asks/asks.ts";
-import { notify, notificationCardOf } from "../../../../../src/kernel/asks/notify.ts";
+import { inQuietHours, notify, notificationCardOf } from "../../../../../src/kernel/asks/notify.ts";
+import { setSelfAssist } from "../../../../../src/kernel/identity/member-assist.ts";
 import { channelOf, clearChannels } from "../../../../../src/kernel/channels/registry.ts";
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { startLarkBot } from "../../../../../src/adapters/channels/lark/bot/lark-bot.ts";
@@ -125,6 +128,30 @@ it("deliverTo 仍覆盖会话，command-gate 已有审批卡时不另发卡", as
   const held = createAsk(app, { userId: "owner", runId: null, question: "批准项目 A 的命令？", kind: "approval", context: { handler: "command-gate", lark: { id: "card_demo" } } });
   await expect.poll(() => getAsk(app, held.id).shownAt).not.toBeNull();
   expect(sent()).toHaveLength(1);
+});
+
+it("团队线按成员时段选好的私聊卡直接由主机器人发出，手动进展提问仍按全局时段补发", async () => {
+  app.config.notify.quietStart = 22; app.config.notify.quietEnd = 9;
+  app.config.work.teamLines.ask = "group-and-private";
+  vi.setSystemTime(new Date("2026-04-01T08:00:00+08:00"));
+  const member = createUser(app, { name: "小林", id: "member" });
+  linkIdentity(app, member.id, "lark", "ou_member");
+  setSelfAssist(app, member.id, { quietStart: 22, quietEnd: 7 });
+  expect(inQuietHours(app, new Date(), member.id)).toBe(false);
+  await start(); await start("extra");
+  createProgressAsk(app, "item_group", member.id, "已经在群里问过了", { teamLineId: "line_a", noCard: true });
+  createProgressAsk(app, "item_a", member.id, "联调现在到哪了？", { teamLineId: "line_a" });
+  createProgressAsk(app, "item_b", member.id, "评审通过了吗？", { askedBy: "owner", toName: member.name });
+  await expect.poll(() => sent().length).toBe(1);
+  expect(sent()[0].args).toMatchObject({ params: { receive_id_type: "open_id" }, data: {
+    receive_id: "ou_member", msg_type: "interactive", content: expect.stringContaining("联调现在到哪了？"),
+  } });
+  expect(sent()[0].args.data.content).toContain("现在说不了");
+  vi.setSystemTime(new Date("2026-04-01T09:00:00+08:00"));
+  await releaseDeferredAsks(app);
+  expect(sent()).toHaveLength(2);
+  expect(sent()[1].args.data.content).toContain("评审通过了吗？");
+  expect(extraRequests).toEqual([]);
 });
 
 it("夜间提问由生产登记补发一次，已回答或失效的卡不补发", async () => {

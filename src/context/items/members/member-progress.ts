@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, setKv } from "../../../core/db.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { createAsk, registerAskHandler, reviseAsk } from "../../../kernel/asks/asks.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
@@ -65,6 +65,14 @@ export function unableSince(app: App, itemId: string, userId: string, at = Date.
 const questionText = (app: App, item: Item, question: string, link: string, by: string) =>
   `「${item.title}」的进展：${question.trim()}\n\n[打开这件事](${link})\n\n你的回答会原样记到这件事上，并告诉${displayName(app, by)}。`;
 
+/** 提问归收件人。发起运行可能对他不可见，只在上下文里记来源。 */
+export function createProgressAsk(app: App, itemId: string, userId: string, question: string, context: Record<string, unknown>) {
+  return createAsk(app, {
+    runId: null, conversationId: null, userId, question, options: [{ label: UNABLE_OPTION }], allowText: true,
+    context: { handler: PROGRESS_HANDLER, progressItem: itemId, ...context },
+  }).id;
+}
+
 /** Ask (or ask again, revising the open question). Checked first; the caller decided it may be sent now. */
 export async function askMemberProgress(app: App, input: { itemId: string; member: string; question: string; runId?: string | null; by: string }) {
   const { item, member, link } = checkProgressAsk(app, input.itemId, input.member);
@@ -79,11 +87,7 @@ export async function askMemberProgress(app: App, input: { itemId: string; membe
     askId = open.id;
     updated = true;
   } else {
-    // No run on the question: it is the member's, and the owner's run need not be one they may read.
-    askId = createAsk(app, {
-      runId: null, conversationId: null, userId: member.id, question: text, options: [{ label: UNABLE_OPTION }], allowText: true,
-      context: { handler: PROGRESS_HANDLER, progressItem: item.id, askedBy: input.by, toName: member.name, fromRun: input.runId ?? null },
-    }).id;
+    askId = createProgressAsk(app, item.id, member.id, text, { askedBy: input.by, toName: member.name, fromRun: input.runId ?? null });
   }
   audit(app, input.by, "member-progress.ask", member.id, { itemId: item.id, askId, updated, runId: input.runId ?? null, question: truncate(input.question, 300) });
   return { askId, updated, member: { id: member.id, name: member.name }, item: { id: item.id, title: item.title } };
@@ -94,17 +98,20 @@ registerAskHandler(PROGRESS_HANDLER, async (app, ask, ctx) => {
   if (!one(app.db, "select 1 from items where id = ?", itemId)) return;
   const item = getItem(app, itemId);
   const who = userName(app, ask.userId);
-  const said = ask.answer?.replace(new RegExp(`^${UNABLE_OPTION}：?`), "").trim() ?? "";
+  const said = ctx.teamLineId && ask.choice === null ? ask.answer! : ask.answer?.replace(new RegExp(`^${UNABLE_OPTION}：?`), "").trim() ?? "";
   const asker = typeof ctx.askedBy === "string" ? ctx.askedBy : OWNER;
-  if (ask.choice === 0 && !said) {
-    run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", COOL(item.id, ask.userId), now());
-    addItemEvent(app, item.id, "note", `问了${who}进展，${who}说现在说不了`, "user");
+  if ((ask.choice === 0 && !said) || (ctx.teamLineId && said === UNABLE_OPTION)) {
+    setKv(app.db, COOL(item.id, ask.userId), now());
+    addItemEvent(app, item.id, "note", `问了${who}进展，${who}说现在说不了`, ctx.teamLineId ? "host" : "user");
+    if (ctx.teamLineId) return;
     notify(app, { userId: asker, title: `${who}现在说不了「${truncate(item.title, 30)}」的进展`, body: `${PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问 ta 这件事。`, urgency: "later", link: `#/work/${item.id}` });
     return;
   }
   run(app.db, "delete from kv where key = ?", COOL(item.id, ask.userId));
   // The answer word for word, once: keyed by this question.
-  recordChange(app, { itemId: item.id, type: "info", origin: "member", source: `ask:${ask.id}`, summary: `${who}：${said}`, detail: said, runId: null });
+  recordChange(app, { itemId: item.id, type: "info", origin: "member", source: `ask:${ask.id}`,
+    summary: `${who}${ctx.together ? "（一起回答的）" : ""}：${said}`, detail: said, runId: null });
+  if (ctx.teamLineId) return; // 共同的线由 tellLineChanges 汇总通知。
   notify(app, { userId: asker, title: `${who}回了「${truncate(item.title, 30)}」的进展`, body: truncate(said, 1500), urgency: "later", link: `#/work/${item.id}` });
 }, (_app, ask, _ctx, by) => {
   if (by !== ask.userId) throw new HttpError(403, "只有被问的人能回答");

@@ -111,6 +111,7 @@ const coreConfigSchema = z.object({
   studies: workFields.studies,
   flows: workFields.flows,
   workLines: workFields.workLines,
+  work: workFields.work,
   workState: workFields.workState,
   media: systemFields.media,
   diag: systemFields.diag,

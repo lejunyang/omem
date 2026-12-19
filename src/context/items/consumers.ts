@@ -72,9 +72,10 @@ export const consumers: readonly ConsumerDeclaration[] = [
     runs: [],
     reads: [
       { kind: "items", required: false }, { kind: "lines", required: true }, { kind: "sources", required: false },
-      { kind: "chats", required: false }, { kind: "metrics", required: false }, { kind: "asks", required: false },
+      { kind: "chats", required: false }, { kind: "metrics", required: false }, { kind: "asks", required: false }, { kind: "flows", required: false },
     ],
     writes: [{ kind: "items", required: false }, { kind: "lines", required: true }, { kind: "asks", required: false }, { kind: "chats", required: false }],
-    files: ["changes/lifecycle.ts", "members/line-overview.ts", "members/shared-lines.ts", "notice-actions.ts", "work/lines.ts"],
+    files: ["changes/lifecycle.ts", "members/line-overview.ts", "members/member-progress.ts", "members/shared-lines.ts", "members/team-line-ask.ts",
+      "members/team-line-replies.ts", "members/team-line-results.ts", "notice-actions.ts", "work/lines.ts"],
   },
 ];

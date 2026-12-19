@@ -1,6 +1,7 @@
 import { larkConfig, type LarkConfig } from "../module/config.ts";
 import { rawModuleSection } from "../../../../kernel/modules/config.ts";
 import { larkMainIds } from "../identity/open-id.ts";
+import { inChat as memberInChat } from "../identity/lark-credential-confirm.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { identitiesOf } from "../../../../core/users.ts";
@@ -54,6 +55,12 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
     // Posted as the caller's bot: the ref names that bot's channel.
     const speaker = botFor(meta) ?? currentBot();
     return refOf(to, await sendLark(target(to, meta), meta.plain ? { text: markdown } : { markdown }), speaker === "main" ? "lark" : `lark:${speaker}`);
+  };
+  const inChat = async (chatId: string) => {
+    try {
+      const response = await larkClientFor(bot).im.chatMembers.isInChat({ path: { chat_id: chatId } });
+      return response?.code === 0 && typeof response.data?.is_in_chat === "boolean" ? response.data.is_in_chat : null;
+    } catch { return null; }
   };
   return {
     id, provider: "lark", label: extra?.id ?? "飞书", maxLength: 18000,
@@ -126,11 +133,15 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       if (owner) users.set(owner, ownerUserId);
       return { ...basic, members: people.map(m => ({ externalId: m.member_id, name: m.name ?? "", userId: users.get(m.member_id) ?? null, bot: false })) };
     },
-    inChat: async (chatId) => {
-      try {
-        const response = await larkClientFor(bot).im.chatMembers.isInChat({ path: { chat_id: chatId } });
-        return response?.code === 0 && typeof response.data?.is_in_chat === "boolean" ? response.data.is_in_chat : null;
-      } catch { return null; }
+    inChat,
+    async groupMention(chatId, userId) {
+      const person = externalId(userId);
+      if (!person || !await inChat(chatId)) return null;
+      const chat = await larkClientFor(bot).im.chat.get({ path: { chat_id: chatId } });
+      if (chat.data?.chat_mode !== "group" && chat.data?.chat_mode !== "topic") return null;
+      if (!await memberInChat(bot, chatId, person, "open_id")) return null;
+      // 事项标题是正文，里面写的飞书标签不能再 @ 到其他人。
+      return text => `<at user_id="${person}"></at> ${text.replace(/<at\b/gi, "＜at")}`;
     },
     progress: (to, runId, options) => {
       if (options?.reply) return replyProgress(app, bot, to, runId, options.reply.answersOwner);
