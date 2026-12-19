@@ -21,14 +21,13 @@ export function searchFunnel(app: App, o: SearchRange): SearchFunnel {
   const params = { from: o.from, to: o.to, spaces: o.spaces === null ? null : JSON.stringify(o.spaces), user: o.userId ?? null, old: new Date(Date.parse(o.to) - 14 * 86400_000).toISOString() };
   const window = "l.at >= :from and l.at < :to and l.purpose = 'answer' and (:user is null or l.user_id = :user)";
   const rows = all(app.db, `with ${INVENTORY},
-    events as (
-      select distinct json_extract(h.value,'$.ref') ref, 1 found, 0 opened, 0 cited from search_log l, json_each(l.results) h where ${window}
-      union all select distinct h.value, 0, 1, 0 from search_log l, json_each(l.opened) h where ${window} and l.opened != '[]'
-      union all select distinct h.value, 0, 0, 1 from search_log l, json_each(l.cited) h where ${window} and l.cited != '[]'
-    ), activity as materialized (select ref, max(found) found, max(opened) opened, max(cited) cited from events group by ref)
-    select v.kind, count(*) total, coalesce(sum(a.found),0) found, coalesce(sum(a.opened),0) opened, coalesce(sum(a.cited),0) cited,
+    hits as materialized (select distinct json_extract(h.value,'$.ref') ref from search_log l, json_each(l.results) h where ${window}),
+    opens as materialized (select distinct h.value ref from search_log l, json_each(l.opened) h where ${window} and l.opened != '[]'),
+    cites as materialized (select distinct h.value ref from search_log l, json_each(l.cited) h where ${window} and l.cited != '[]')
+    select v.kind, count(*) total, count(hits.ref) found, count(opens.ref) opened, count(cites.ref) cited,
       sum(v.writtenAt < :old and s.ref is null) neverFound
-    from visible v left join activity a on a.ref = v.ref left join search_seen s on s.ref = v.ref and s.first_at < :to group by v.kind`, params) as (FunnelCounts & { kind: FunnelKind })[];
+    from visible v left join hits on hits.ref=v.ref left join opens on opens.ref=v.ref left join cites on cites.ref=v.ref
+    left join search_seen s on s.ref = v.ref and s.first_at < :to group by v.kind`, params) as (FunnelCounts & { kind: FunnelKind })[];
   const byKind = Object.fromEntries((["page", "memory", "definition"] as const).map(k => [k, { total: 0, found: 0, opened: 0, cited: 0, neverFound: 0 }])) as Record<FunnelKind, FunnelCounts>;
   for (const { kind, ...counts } of rows) byKind[kind] = counts;
   const neverFound = all(app.db, `with ${INVENTORY} select v.kind, v.ref, v.title, v.writtenAt from visible v
