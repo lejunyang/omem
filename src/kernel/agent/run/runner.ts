@@ -164,6 +164,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   await refreshForRun(app);
   const row = input.runId ? one<{ kind: RunKind; input: string; parent_id: string | null }>(app.db, "select kind, input, parent_id from runs where id = ?", input.runId) : undefined;
   const runKind = row?.kind;
+  if (input.replay?.injection && runKind !== "replay-arm") throw new Error("只有重答臂可以对照注入");
   const needsHost = !!(input.requiresLocal || input.cwd || input.spec?.cwd || input.spec?.writes || input.worktrees ||
     input.worktreeAccess || input.reviewCheck || input.reviewLead || input.preCheck || input.role === "coder" ||
     runKind === "code" || runKind === "review" || runKind === "study-trial" || runKind === "peer-trial");

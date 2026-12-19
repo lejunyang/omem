@@ -1,3 +1,4 @@
+import { latestUsage } from "./evals/pairing.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { exampleRun, replayEvidence, ownsExample, privateStudyUser, studyRunUser, type HistoryRow } from "./study-user.ts";
@@ -185,6 +186,7 @@ export function axisApplies(app: App, axis: ReplayAxis, c: AxisContext): boolean
   const { pre, touched, signal } = c;
   const notFound = signal === "notFound";
   switch (axis) {
+    case "I1": return true; // 候选要到基线渲染时才知道。
     case "K1": return !!pre.skill;
     case "R1": return !notFound || pre.own > 0;
     case "R2": return pre.other > 0 && (!notFound || (pre.own === 0 && pre.ignored === 0));
@@ -206,13 +208,27 @@ export function chooseAxis(app: App, c: AxisContext): ReplayAxis | null {
   const plan = app.config.replay.plan[c.signal] ?? DEFAULT_REPLAY_PLAN[c.signal];
   for (const a of plan) {
     if (a === "random") {
-      const open = REPLAY_AXES.filter((x) => (x === "K1" || !c.tried.has(x)) && axisApplies(app, x, c));
+      const open = REPLAY_AXES.filter((x) => x !== "I1" && (x === "K1" || !c.tried.has(x)) && axisApplies(app, x, c));
       if (open.length) return open[Math.floor(Math.random() * open.length)];
       continue;
     }
-    if ((a === "K1" || !c.tried.has(a)) && axisApplies(app, a, c)) return a;
+    if ((a === "I1" || a === "K1" || !c.tried.has(a)) && axisApplies(app, a, c)) return a;
   }
   return null;
+}
+
+// 同题没试过的优先，其次轮到全库最久没试的。
+function nextInjection(app: App, runId: string, rendered: Set<string>) {
+  const tried = new Set<string>();
+  const recent = new Map<string, string>();
+  for (const row of all<{ base_run_id: string; variant: string; at: string }>(app.db,
+    "select base_run_id, variant, at from replays where axis = 'I1' and verdict in ('win','tie','loss') order by at")) {
+    const { injection } = JSON.parse(row.variant);
+    if (row.base_run_id === runId) tried.add(injection);
+    recent.set(injection, row.at);
+  }
+  return [...rendered].sort((a, b) => Number(tried.has(a)) - Number(tried.has(b)) ||
+    (recent.get(a) ?? "").localeCompare(recent.get(b) ?? ""))[0];
 }
 
 const triedOn = (app: App, runId: string) => new Set(all<{ axis: string }>(app.db, "select axis from replays where base_run_id = ? and status != 'failed'", runId).map((r) => r.axis));
@@ -383,13 +399,15 @@ export function applyEffects(app: App, replayId: string) {
   const r = one<ReplayRow>(app.db, "select * from replays where id = ?", replayId);
   if (!r || !["win", "loss"].includes(r.verdict ?? "")) return [];
   const userId = hostAccount(app).userId, { base: original } = replayEvidence(app, r, userId);
-  const variant = json<{ exclude?: string[]; spec?: string; question?: string; candidateId?: string }>(r.variant, {});
+  const variant = json<{ exclude?: string[]; spec?: string; question?: string; injection?: string; candidateId?: string }>(r.variant, {});
   const checks = json<{ baseline?: ArmCheck; variant?: ArmCheck }>(r.checks, {});
   const touched = json<Touched>(r.touched, { memories: [], sources: [], pages: [] });
   const win = r.verdict === "win";
   const out: string[] = [];
   const cited = (c?: ArmCheck) => [...new Set((c?.cites ?? []).filter((x) => x.ok && x.ref.startsWith("src:")).map((x) => canonicalSourceId(app, /src:([\w-]+)/.exec(x.ref)![1])))];
-  if (r.axis === "K1" && variant.candidateId) {
+  if (r.axis === "I1") {
+    out.push(addEffect(app, r.id, { targetKind: "injection", targetId: variant.injection!, effect: win ? "hurt" : "helped", note: win ? "关掉后答得更好" : "关掉后答得更差", status: "applied" }));
+  } else if (r.axis === "K1" && variant.candidateId) {
     if (one(app.db, "select 1 from replay_effects where replay_id = ? and target_kind = 'skill'", r.id)) return [];
     const id = variant.candidateId;
     out.push(addEffect(app, r.id, { targetKind: "skill", targetId: id, effect: win ? "helped" : "hurt", note: win ? "加上技能后答得更好" : "加上技能后答得更差", status: "applied" }));
@@ -519,7 +537,7 @@ export async function runReplay(ctx: RunContext) {
     ...(axis === "W1" ? { noPages: true } : {}),
   };
   const replayId = newId("rp");
-  const axisTitle = `${AXIS_LABEL[axis]}${skill ? `「${skill.name}」` : ""}`;
+  let axisTitle = `${AXIS_LABEL[axis]}${skill ? `「${skill.name}」` : ""}`;
   const variant = { ...(skill ? { candidateId: skill.id, skillName: skill.name } : {}), label: axisTitle, question: truncate(q.question.replace(/\s+/g, " "), 200), ...(axis === "M1" ? { exclude: excluded } : {}), ...(variantAI !== ai ? { ai: variantAI } : {}), ...(research ? { spec: research.name } : spec ? { spec: spec.name } : {}) };
   run(
     app.db,
@@ -528,13 +546,28 @@ export async function runReplay(ctx: RunContext) {
   );
   ctx.event("status", { text: `复盘 ${replayId}：${SIGNAL_LABEL[signal]} → ${axisTitle}` });
   try {
-    const b = await runArm(app, ctx, q, "复盘重答（基线）", { view: baseView, axis: null, ai, spec });
-    const v = await runArm(app, ctx, q, `复盘重答（${axis}）`, { view, axis, ai: variantAI, spec: research ?? spec, spaces: axis === "R2" ? null : undefined, skill });
+    const collect = axis === "I1" ? new Set<string>() : undefined;
+    const b = await runArm(app, ctx, q, "复盘重答（基线）", { view: baseView, axis: null, ai, spec, injection: collect && { collect } });
+    let omit: string | undefined;
+    if (collect) {
+      omit = nextInjection(app, q.run.id, collect);
+      if (!omit) {
+        run(app.db, "update replays set baseline_run_id = ?, status = 'failed', verdict = 'failed', finished_at = ? where id = ?", b.runId, now(), replayId);
+        return { quiet: true, summary: b.error ?? "基线没有带上可供对照的注入" };
+      }
+      axisTitle += `「${omit}」`;
+      run(app.db, "update replays set variant = ? where id = ?", JSON.stringify({ ...variant, label: axisTitle, injection: omit }), replayId);
+    }
+    const v = await runArm(app, ctx, q, `复盘重答（${axis}）`, { view, axis, injection: omit ? { omit } : undefined, ai: variantAI, spec: research ?? spec, spaces: axis === "R2" ? null : undefined, skill });
     run(app.db, "update replays set baseline_run_id = ?, arm_run_id = ? where id = ?", b.runId, v.runId, replayId);
     const bc = checkArm(app, q.asOf, b.answer, b.error);
     const vc = checkArm(app, q.asOf, v.answer, v.error);
     crossCheck(bc, vc);
-    const cost = { baseline: { ms: b.ms, peak: b.peak }, variant: { ms: v.ms, peak: v.peak }, judge: { ms: 0 } };
+    const baselineUsage = omit ? latestUsage(app, b.runId).usage : undefined;
+    const variantUsage = omit ? latestUsage(app, v.runId).usage : undefined;
+    const cost = {
+      ...(baselineUsage?.reported && variantUsage?.reported ? { inputSaved: baselineUsage.input - variantUsage.input } : {}),
+      baseline: { ms: b.ms, peak: b.peak }, variant: { ms: v.ms, peak: v.peak }, judge: { ms: 0 } };
     let verdict: string;
     let judged: Record<string, unknown> = { profile: judge.profile.id, model: judge.profile.model, sameFamily: sameFamily(app, judge.profile, { id: ai.profile, model: ai.model }) };
     let taskType: string | null = null;
@@ -586,6 +619,8 @@ export async function scheduleReplays(app: App, opts: { runId?: string; axis?: R
     return { skipped: reason, runs: [] as string[] };
   }
   if (opts.axis && !(REPLAY_AXES as readonly string[]).includes(opts.axis)) throw new HttpError(400, `没有这个轴：${opts.axis}`);
+  if (opts.axis === "I1" && !Object.values(app.config.replay.plan).some(plan => plan.includes("I1")))
+    throw new HttpError(400, "先在 replay.plan 里加上 I1");
   if (opts.runId) {
     const r = exampleRun(app, opts.runId, userId), q = questionOf(app, r, userId);
     if (!q) throw new HttpError(400, `运行 ${opts.runId} 不是可以复盘的问答或档案运行`);

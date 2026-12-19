@@ -28,6 +28,7 @@ export const AXIS_LABEL: Record<ReplayAxis, string> = {
   W2: "先读 Wiki 页面",
   A1: "模型降一档",
   A2: "模型升一档",
+  I1: "关掉一种注入",
   K1: "加挂一个候选技能",
 };
 export const VERDICT_LABEL: Record<string, string> = { win: "变体胜", loss: "基线胜", tie: "持平", void: "作废（泄题）", failed: "没跑完" };

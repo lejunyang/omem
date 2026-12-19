@@ -194,6 +194,27 @@ it("页面漏斗按现有页面去重，明细累加期间次数，按空间筛�
   expect(knowledge("owner", { ...filters, by: "user:owner" }).metrics.some(m => m.key === "knowledge:helped:page")).toBe(false);
 });
 
+it("只展示所选日期判完的注入对照，两边都报输入量才累计差值", () => {
+  const a = setup();
+  const show = (viewer = "owner") => insights(a, viewer, filters, { sections: ["knowledge"] }).sections[0];
+  const chart = () => show().charts.find(c => c.title === "关掉它重答的结果");
+  expect(chart()).toBeUndefined();
+  const add = (id: string, injection: string, verdict: string, inputSaved?: number) =>
+    run(a.db, "insert into replays(id, axis, signal, variant, base_run_id, as_of, status, verdict, cost, at) values(?, 'I1', 'normal', ?, 'base', ?, 'done', ?, ?, ?)",
+      id, JSON.stringify({ injection }), "2026-11-01", verdict, JSON.stringify({ inputSaved }), "2026-11-05T10:00:00Z");
+  add("rp1", "skills.index", "win", 50);
+  add("rp2", "skills.index", "tie", -10);
+  add("rp3", "skills.index", "loss");
+  add("rp4", "memory.lessons", "loss");
+  add("rp5", "memory.lessons", "void", 100);
+  clearInsightsCache(a);
+  expect(chart()).toMatchObject({ kind: "hbar", labels: ["技能（skills.index）", "记忆（memory.lessons）"], series: [
+    { name: "变好", values: [1, 0] }, { name: "一样", values: [1, 0] }, { name: "变差", values: [1, 1] },
+  ] });
+  expect(show().notes.join("")).toContain("2 次可比，关掉后合计少用 40");
+  expect(show("member-a").charts.some(c => c.title === "关掉它重答的结果")).toBe(false);
+});
+
 it("自动带上的知识按所选日期合并各槽，按字数降序画成两张图，只在本人看全库时出现", () => {
   const a = setup();
   run(a.db, `insert into injection_renders(day, injection, slot, blocks, chars, items, blocks_without_items) values
