@@ -30,6 +30,7 @@ import type { AddressInfo } from "node:net";
 import { invite, savePeers } from "../src/kernel/peers/peers.ts";
 import { setKey } from "../src/kernel/agent/ai/ai-keys.ts";
 import { recordModelSend } from "../src/kernel/agent/ai/model-sends.ts";
+import { observeInjectionRender } from "../src/kernel/base/diagnostics/injection-observability.ts";
 import { pluginStore, readSettingsRecord, writeSettingsRecord } from "../src/kernel/modules/plugins/store.ts";
 import { registerFormats } from "../src/kernel/modules/plugins/catalog/formats.ts";
 import type { PluginManifest } from "../src/kernel/modules/plugins/registry.ts";
@@ -1590,6 +1591,9 @@ run(app.db, "update items set updated_at = ? where id = ?", ago(0, 6), ticketLin
     if (daysAgo === 2) recordModelSend(app, decision, "refused");
     if (daysAgo === 1) recordModelSend(app, agent, "failed");
   }
+  // 知识用上了没有 → what the prompts carried along by themselves.
+  for (const [injection, slot, chars, items] of [["memory.passive", "turn", 620, 4], ["skills.index", "environment", 480, 6], ["work.summary", "turn", 350, 2], ["people.context", "cold", 180, 1]] as const)
+    for (let i = 0; i < 6; i++) observeInjectionRender(app, injection, slot, chars, items);
 }
 
 // ---- Pair · 帮查 (docs/v2/loops/pairing.md): the data page's block, and one answer with the line under it --
