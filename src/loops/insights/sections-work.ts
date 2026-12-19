@@ -399,8 +399,22 @@ function pageProducerChart(c: Ctx, s: Section) {
  */
 export function distillSection(c: Ctx): Section {
   const s = section("distill");
-  const specific = runFiltered(c.f);
-  if (!c.owner || specific) { s.empty = "提名不按人、场景、模型记，这些筛选下不显示。"; return s; }
+  // Only this section needs ingest output. Keep the daily run query on its covering index.
+  const batches = c.runs.filter(r => r.kind === "ingest" && r.status === "done");
+  if (batches.length) {
+    const rows = iterate<{ id: string; output: string }>(c.app.db,
+      "select id, output from runs where kind = 'ingest' and status = 'done' and created_at >= ? and created_at < ?", c.f.start, c.f.end);
+    const outcomes = new Map<string, string>();
+    for (const { id, output } of rows) if (c.ids.has(id)) outcomes.set(id, JSON.parse(output).ingestOutcome);
+    for (const [key, label] of [["skipped", "精读前预判为不用读的批次"], ["merged", "合并等待后一次读完的批次"]] as const) {
+      const rs = batches.filter(r => outcomes.get(r.id) === key);
+      if (rs.length) s.metrics.push(metric(c, `distill:ingest:${key}`, label, rs.length, refs(rs), "批", "按精读批次排队的时间统计。"));
+    }
+  }
+  if (!c.owner || runFiltered(c.f)) {
+    if (!s.metrics.length) s.empty = "提名不按人、场景、模型记，这些筛选下不显示。";
+    return s;
+  }
   const scope = accessibleSpaces(c.app, c.viewer);
   const spaces = c.f.space ? [c.f.space] : scope;
   const st = distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });

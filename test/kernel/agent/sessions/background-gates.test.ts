@@ -64,30 +64,31 @@ describe("hourly reviews wait for a batch", () => {
 describe("a few chat lines wait to be read with what follows", () => {
   const chat = { spaceId: "personal", kind: "chat" as const, uri: "chat:gate", title: "项目 A 群" };
 
-  it("a short line waits 15 minutes, more lines join without hurrying it, enough of them bring it forward", () => {
+  it("a short line waits 30 minutes, more lines join without hurrying it, 300 lines bring it forward", () => {
     const app = setup();
+    const capture = { origin: "飞书群新消息" };
     const a = appendToSource(app, { ...chat, lines: ["小王：好的"] });
-    const r = scheduleIngest(app, "personal", [a.id], "飞书群新消息")!;
-    expect(dueOf(app, r.id)).toBeGreaterThan(14 * 60_000);
+    const r = scheduleIngest(app, "personal", [a.id], "", capture)!;
+    expect(dueOf(app, r.id)).toBeGreaterThan(29 * 60_000);
     appendToSource(app, { ...chat, lines: ["小李：收到"] });
-    expect(scheduleIngest(app, "personal", [a.id], "飞书群新消息")!.id).toBe(r.id);
-    expect(dueOf(app, r.id)).toBeGreaterThan(14 * 60_000);
-    appendToSource(app, { ...chat, lines: Array.from({ length: 13 }, (_, i) => `小王：第 ${i} 条`) });
-    expect(scheduleIngest(app, "personal", [a.id], "飞书群新消息")!.id).toBe(r.id);
+    expect(scheduleIngest(app, "personal", [a.id], "", capture)!.id).toBe(r.id);
+    expect(dueOf(app, r.id)).toBeGreaterThan(29 * 60_000);
+    appendToSource(app, { ...chat, lines: Array.from({ length: 298 }, (_, i) => `小王：第 ${i} 条`) });
+    expect(scheduleIngest(app, "personal", [a.id], "", capture)!.id).toBe(r.id);
     expect(dueOf(app, r.id)).toBeLessThanOrEqual(30_000);
     expect(one<{ input: string }>(app.db, "select input from runs where id = ?", r.id)!.input).toContain(`"${a.id}":1`);
   });
 
   it("a long message, a document in the batch or a rule's capture does not wait", () => {
     const app = setup();
-    const long = appendToSource(app, { ...chat, uri: "chat:long", lines: [`小王：${"退款口径按已发货的行算。".repeat(50)}`] });
-    expect(dueOf(app, scheduleIngest(app, "personal", [long.id], "飞书群新消息")!.id)).toBeLessThanOrEqual(30_000);
+    const long = appendToSource(app, { ...chat, uri: "chat:long", lines: [`小王：${"退款口径按已发货的行算。".repeat(2500)}`] });
+    expect(dueOf(app, scheduleIngest(app, "personal", [long.id], "", { origin: "飞书群新消息" })!.id)).toBeLessThanOrEqual(30_000);
 
     // That run is under way; a short line after it waits on its own again.
     run(app.db, "update runs set status = 'running' where kind = 'ingest'");
     const short = appendToSource(app, { ...chat, uri: "chat:short", lines: ["小林：好"] });
-    const waiting = scheduleIngest(app, "personal", [short.id], "飞书新消息")!;
-    expect(dueOf(app, waiting.id)).toBeGreaterThan(14 * 60_000);
+    const waiting = scheduleIngest(app, "personal", [short.id], "", { origin: "飞书新消息" })!;
+    expect(dueOf(app, waiting.id)).toBeGreaterThan(29 * 60_000);
     const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "doc:gate", title: "退款方案", text: "按行退" });
     expect(scheduleIngest(app, "personal", [doc.id], "飞书新消息")!.id).toBe(waiting.id);
     expect(dueOf(app, waiting.id)).toBeLessThanOrEqual(30_000);
