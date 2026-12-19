@@ -5,6 +5,7 @@ import { noteHandling } from "../../kernel/runs/handling.ts";
 import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { truncate } from "../../core/util.ts";
 import type { MentionInfo } from "./channel.ts";
+import { mentionRecords } from "./reply-learn.ts";
 
 /**
  * What a 有人找你 handling (or the fast look before it) leaves to the owner to decide, as a card with
@@ -55,7 +56,7 @@ registerAskHandler(MENTION_DECIDE, async (app, ask, context) => {
   if (!option?.then && !own) {
     // Nothing for the assistant to do after it: the owner has it from here.
     for (const id of m.messageIds) noteHandling(app, { event: id, actor: "mention", decision: "handed", runId: c.mentionRun, reason: `本人定了「${option?.label ?? answer}」，不用助手再做` });
-    (await import("../intake/listen-problems.ts")).dropProblemOf(app, c.mentionRun, `本人定了「${option?.label ?? answer}」，不再跟`);
+    mentionRecords().dropProblemOf(app, c.mentionRun, `本人定了「${option?.label ?? answer}」，不再跟`);
     return;
   }
   const text = [

@@ -1,5 +1,5 @@
-import { NOT_MEETING, nearCases } from "../intake/listen-cases.ts";
-import { defaultContext } from "../intake/listen.ts";
+import { NOT_MEETING } from "../../context/cases/records.ts";
+import { registeredExtensions } from "../../kernel/modules/extension-points.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
@@ -44,6 +44,9 @@ const flat = (s: string, n: number) => truncate(s.replace(/\s+/g, " ").trim(), n
 /** Cases about messages: not meetings, and not the owner's choices about items the assistant made (items/auto-cases.ts). */
 const MESSAGES = `${NOT_MEETING} and source != 'item'`;
 
+/** 关注关着时，“有人找你”仍读写样本、接续和关闭旧问题。提示里的案例和经验由 extensions 按开关提供。 */
+export const mentionRecords = () => registeredExtensions("mentionCases")[0].handler;
+
 /** A message looking for the owner reached the flow (whether or not the owner had seen it by then). Once per mention run. */
 export function noteAsk(app: App, runId: string, channel: MentionChannel, chat: { chatId: string; chatName: string; chatKind: string; topicId: string | null }, messages: MentionMessage[], what = "") {
   if (!messages.length) return;
@@ -52,7 +55,7 @@ export function noteAsk(app: App, runId: string, channel: MentionChannel, chat: 
     `insert into reply_samples(id, channel, chat_id, chat_kind, chat_name, topic_id, asker_id, asker_name, ask, what, message_ids, last_ms, created_at, context_id)
      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set what = case when excluded.what != '' then excluded.what else reply_samples.what end`,
     runId, channel.id, chat.chatId, chat.chatKind, chat.chatName, chat.topicId, last.senderId, last.sender,
-    truncate(messages.map((m) => m.text).join("\n"), 800), what, JSON.stringify(messages.map((m) => m.id)), Math.max(...messages.map((m) => m.atMs)), now(), defaultContext(app).id);
+    truncate(messages.map((m) => m.text).join("\n"), 800), what, JSON.stringify(messages.map((m) => m.id)), Math.max(...messages.map((m) => m.atMs)), now(), mentionRecords().defaultContext(app).id);
 }
 /** The handling that took the sample's messages. */
 export function noteHandling(app: App, mentionRun: string, handleRun: string, what: string) {
@@ -145,7 +148,7 @@ function outcome(s: Row) {
 /** The samples that say something (a decision, the owner's own reply, or a settled silence), nearest first: this person, this chat, then the rest. */
 function nearest(app: App, to: { askerId: string | null; chatId: string; text?: string }, limit: number) {
   // With the new message: the cases closest to it (same person, same chat, alike in words; channels/listen-cases.ts).
-  if (to.text) return nearCases(app, { askerId: to.askerId, chatId: to.chatId, text: to.text }, limit * 2).filter((c) => c.chat_kind !== "item").slice(0, limit) as unknown as Row[];
+  if (to.text) return mentionRecords().nearCases(app, { askerId: to.askerId, chatId: to.chatId, text: to.text }, limit * 2).filter((c) => c.chat_kind !== "item").slice(0, limit) as unknown as Row[];
   const since = new Date(Date.now() - RECENT_MS).toISOString();
   const said = `(decision is not null or owner_reply is not null or settled_at is not null) and ${MESSAGES}`;
   const pick = (where: string, n: number, ...params: (string | number)[]) => all<Row>(app.db, `select * from reply_samples where created_at > ? and ${said} and ${where} order by created_at desc limit ?`, since, ...params, n);
