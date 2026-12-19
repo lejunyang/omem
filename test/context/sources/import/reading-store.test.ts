@@ -3,7 +3,6 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { upsertItem } from "../../../../src/context/items/store.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
 import { fixedReadingTier, setAttention, setReadingTier } from "../../../../src/context/sources/intake/attention.ts";
-import { readingModule } from "../../../../src/context/sources/intake/module.ts";
 import { setReadingPace } from "../../../../src/context/sources/intake/reading-pace.ts";
 import { proposeReadingStore, type ReadingStoreChange } from "../../../../src/context/sources/intake/reading-store.ts";
 import { readingDetails, recordReading } from "../../../../src/context/sources/intake/reading.ts";
@@ -111,7 +110,7 @@ it("每周按人和空间各取读空最多的 20 个，已有待决定提议就
   const other = chat("b", 10, "project");
   const schedule = defaultSchedule(kind)!;
   expect(schedule).toMatchObject({ enabled: true, cron: "15 9 * * 1" });
-  await readingModule.schedules![0].run(app, schedule);
+  await proposeReadingStore(app);
   const entries = await pending(owner);
   expect(entries).toHaveLength(2);
   const batch = entries.find(p => p.from.level === "personal")!;
