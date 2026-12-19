@@ -93,7 +93,7 @@
 
 ## 精读判断方案
 
-- 主助手和精读用 `read_decision_plan(task, chat?)` 看生效的题和背景、各层由谁在何时修改、锁住了哪些题。`task` 填 `ingest-precheck`。`chat` 填会话 id 或聊天材料 id。
+- 主助手和精读用 `read_decision_plan(task, chat?)` 看生效的题和背景、各层由谁在何时修改、锁住了哪些题。`disabled` 每行列一道停用的题，标明停在哪一层、谁能恢复。`task` 填 `ingest-precheck`。`chat` 填会话 id 或聊天材料 id。
 - 对话里明确要求修改时，主助手用 `save_decision_plan(task, scope, reason, …)`。`reason` 写修改原因。本人用 `global` 或 `mine` 改全局，用 `chat` 并传 `chat` 单改一个会话。成员用 `mine` 改自己的方案。
 - 保存前先用最近 7 天的判断回放，保存后立即生效。告诉对方会多读、少读各多少批，有几批没法重算，少读的批次里有几批曾经抽查出漏看。7 天内用同一范围和 `revert=true` 撤回到上一版。
 - 精读自己想改时用 `propose_decision_plan`，填写和保存时相同的修改项和原因。`scope` 选 `global` 或 `chat`，会话限本批正在读的。每个任务最多 3 条待决定的提议，本人采纳后生效。
@@ -104,6 +104,7 @@
 | --- | --- |
 | `add`、`edit` | 对象数组。加题填 `id` 和问法 `instructions`，可带权重 `weight`。改题填 `id` 和要改的字段。成员只能改自己加的题。 |
 | `disable`、`locked` | 分别列停用、锁住的题 id。成员只能停用未锁的题。本人可设锁。 |
+| `enable` | 保存或提议恢复题目时列出题 id，如 `["facts"]`。本人可以在原层恢复，也可以只在某个会话恢复全局停用的题。成员只能恢复自己停用且没锁的题。回放沿用原答案，缺答案的批次计入 `unavailable`。 |
 | `combine` | 本人可改 `mode` 和门槛 `threshold`。`any` 任一题为是就读，`all` 全部为是才读，`score` 把各题为是的概率乘权重求和，达到门槛就读。 |
 | `context` | 本人按类设背景字数，合计最多 4000 字。`chat` 群画像，`people` 发言人，`items` 未结事项，`findings` 整理结果，`pace` 档位和临时条件。 |
 

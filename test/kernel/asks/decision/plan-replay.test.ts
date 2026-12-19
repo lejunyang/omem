@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { startServer } from "../../../../src/app/http/server.ts";
 import { appendToSource } from "../../../../src/context/sources/store.ts";
 import { all, run } from "../../../../src/core/db.ts";
-import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { addRunEvent, createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { recordDecision } from "../../../../src/kernel/asks/decision-log.ts";
 import type { DecisionPlan } from "../../../../src/kernel/asks/decision-plan.ts";
+import { previewDecisionPlan, saveDecisionPlan } from "../../../../src/kernel/asks/plans/manage.ts";
 import { replayDecisionPlan } from "../../../../src/kernel/asks/plans/replay.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 
@@ -103,4 +105,59 @@ it("只算本人可读的自己的运行，回放单群时排除多群批次", a
   expect((await replayDecisionPlan(app, task, plan, owner)).recomputed).toBe(1);
   expect((await replayDecisionPlan(app, task, plan, { userId: member })).recomputed).toBe(3);
   expect((await replayDecisionPlan(app, task, plan, { userId: member, chatId: "oc_a" })).recomputed).toBe(1);
+});
+
+it("成员预览和保存恢复题都只重算自己的旧答案，缺答案单列，漏看组号也只给自己的", async () => {
+  const judge = vi.spyOn(decision, "decideMany").mockResolvedValue(null);
+  const server = await startServer(app, { port: 0, quiet: true });
+  const member = createUser(app, { id: "lin", name: "小林" }).id;
+  const headers = { authorization: "Bearer " + createApiToken(app, member) };
+  const url = "/api/ai/decision/plans";
+  try {
+    const global = { task, scope: "global", disable: ["alert", "profile"], reason: "只看回复和事实" };
+    expect((await server.inject({ method: "PUT", url, payload: global })).statusCode).toBe(200);
+    const target = { task, scope: "mine", reason: "调整事实题" };
+    expect((await server.inject({ method: "PUT", url, headers, payload: { ...target, disable: ["facts"] } })).statusCode).toBe(200);
+    const ref = batch(member, personalSpaceId(member));
+    record(ref, 1, false);
+    record(ref, 2, false, true);
+    record(ref, 3, false);
+    record(batch("owner", "personal"), 4, false, true);
+    run(app.db, "update decisions set choice='yes',probabilities=? where group_id='dg-1' and scene='facts' and adopted=1",
+      JSON.stringify({ yes: 0.9, no: 0.1 }));
+    run(app.db, "update decisions set adopted=0 where group_id='dg-3' and scene='facts'");
+    const payload = { ...target, enable: ["facts"] };
+    const preview = await server.inject({ method: "POST", url: url + "/replay", headers, payload });
+    expect(preview.json()).toEqual({ recomputed: 2, unavailable: 1, more: 1, less: 1, missed: 1, missedGroups: ["dg-2"] });
+    const saved = await server.inject({ method: "PUT", url, headers, payload });
+    expect(saved.json().replay).toEqual(preview.json());
+    expect(judge).not.toHaveBeenCalled();
+  } finally {
+    await server.close();
+  }
+});
+
+it("成员恢复会话单独加的题，只在该会话的单群批次重算这道题", async () => {
+  const judge = vi.spyOn(decision, "decideMany").mockResolvedValue(null);
+  const userId = createUser(app, { id: "lin", name: "小林" }).id;
+  const space = personalSpaceId(userId);
+  const [a, b] = ["oc_a", "oc_b"].map(chat => appendToSource(app, {
+    spaceId: space, kind: "chat", uri: "lark:" + chat, title: "项目 A", lines: ["收到"],
+  }).id);
+  const editor = { app, userId: "owner", spaces: null }, member = { app, userId, spaces: null };
+  await saveDecisionPlan(editor, { task, scope: "global", disable: ["alert", "profile"], reason: "只看回复和事实" }, "user");
+  const add = [{ id: "review", instructions: "要评审吗？" }];
+  await saveDecisionPlan(editor, { task, scope: "chat", chat: a, add, reason: "跟进评审" }, "user");
+  await saveDecisionPlan(member, { task, scope: "mine", disable: ["review"], reason: "暂停评审" }, "user");
+  const ref = batch(userId, space, [a]);
+  record(ref, 1, false);
+  recordDecision(app, undefined, { type: "yesno", instructions: add[0].instructions }, "{}",
+    { choice: "yes", probabilities: { yes: 1, no: 0 }, confidence: null, by: "a" }, { ref }, undefined,
+    { group: "dg-1", at: new Date().toISOString(), name: "review", task, tier: 1, threshold: 0.7, stop: "no", adopted: true, shadow: false });
+  record(ref, 2, false);
+  record(batch(userId, space, [b]), 3, false);
+  record(batch(userId, space, [a, b]), 4, false);
+  expect(await previewDecisionPlan(member, { task, scope: "mine", enable: ["review"] }))
+    .toMatchObject({ recomputed: 3, more: 1, unavailable: 1 });
+  expect(judge).not.toHaveBeenCalled();
 });
