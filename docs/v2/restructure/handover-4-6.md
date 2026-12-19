@@ -79,7 +79,6 @@
 - Q0 让定时和模块开关一起等重启生效，为此加了 `_presetScheduleIntent`（写在 config.json 里）、KV 回执、手动改动的指纹、启动补跑的下界。意图或回执格式坏了，启动会直接退出；上一次的意图没被消费时不能再应用一次。应用时直接改定时那几行就不需要这一套。
 - Q0 和设计不同的：开关接口是 `PUT /api/context` 带 `{id, enabled}`，设计是 `/:id`（模块开关沿用它，带 `{module, enabled}`）；值班预设把回答回扫关了，设计写“可开”；团队研发预设多开了关注。
 - U0：成员打开 `/graph` 现在要有 `wiki.view`；`/api/modules/context` 返回 404 以外的错误时前端初始化会失败；没开飞书时“回复”设置里代答那一块整块隐藏；`/items/:id/flow` 的路由守卫挪进了 `App.vue` 的 watch。
-- Telegram、OneBot 的设置段加了 `fields: {"": {owner: true}}`，看起来整段变成只有本人能改，没核实。
 - `/ai拉群` 的首答判断从“有内容”改成了“不是 null”，空字符串也会发出去（`2cc064dcd`）。
 
 **更早留下的，还在**
