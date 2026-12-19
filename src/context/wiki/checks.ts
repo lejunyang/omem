@@ -10,8 +10,7 @@ import { headCommit } from "../../core/git.ts";
 import { HttpError } from "../../core/util.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { can } from "../../kernel/identity/permissions.ts";
-import { classify } from "../../kernel/modules/context-classes.ts";
-import { pageKind } from "../../kernel/modules/plugins/catalog/formats.ts";
+import { isIndex, isWikiKnowledgePage } from "./pages/kind.ts";
 import { textIndex } from "../search/text-index.ts";
 import { queryTerms } from "../search/tokenize.ts";
 import { DEFAULT_DUPLICATE_THRESHOLD, DUPLICATE_CANDIDATES_PER_SPACE, isEventLog, isHedging, isProcessLog, similarity } from "../shared/text-quality.ts";
@@ -35,12 +34,7 @@ export function textLength(body: string) {
   return body.replace(/\]\([^)]*\)/g, "]").replace(/\s+/g, "").length;
 }
 
-const isIndex = (slug: string, kind?: string) => slug === "index" || slug.endsWith("/index") || kind === "index";
-
-/** Wiki 的知识页。目录、其他种类的页面和插件页面各按原有规则写入。 */
-export function isWikiKnowledgePage(spaceId: string, slug: string, kind?: string) {
-  return !isIndex(slug, kind) && !classify("pages", { slug, kind }).length && !pageKind(spaceId, kind);
-}
+export { isWikiKnowledgePage };
 
 /** Check the current page class and exact former paths together for a batch of search results. */
 export function wikiKnowledgePageIds(app: App, ids: string[], exceptAlias?: string) {
