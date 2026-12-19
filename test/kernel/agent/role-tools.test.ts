@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { applyProposal } from "../../../src/context/profiles/proposals/apply.ts";
 import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
 import { skillCandidates } from "../../../src/loops/improve/replay-skills.ts";
@@ -10,6 +12,37 @@ import { DEFAULT_SPEC_TOOLS, readAgentSpec, saveAgentSpec, saveSkill, setSkillSt
 import { expandTools } from "../../../src/agents/tool-help.ts";
 import { revokeToolToken } from "../../../src/agents/tools.ts";
 import { testApp } from "../../helpers.ts";
+
+it("只有主助手对话能保存判断方案，精读只能读和提议", async () => {
+  const { peerToolNames } = await import("../../../src/kernel/agent/host/peer-agent.ts");
+  const app = testApp();
+  app.baseUrl = "http://127.0.0.1:1";
+  const read = "read_decision_plan", save = "save_decision_plan", propose = "propose_decision_plan";
+  const plans = [read, save, propose];
+  const selected = (options: Parameters<typeof prepareRun>[1]) => {
+    const prep = prepareRun(app, options);
+    const result = plans.filter(t => prep.tools.has(t));
+    revokeToolToken(prep.token);
+    return result;
+  };
+  const chat = { actor: { role: "assistant" }, spaceId: "personal", runId: null, scene: { chat: true, kind: "ask" } } as const;
+  expect(selected(chat)).toEqual([read, save]);
+  for (const role of ["member", "viewer", "observer"]) {
+    const { id } = createUser(app, { id: role, name: "小林", role });
+    const tools = selected({ ...chat, userId: id, spaceId: personalSpaceId(id) });
+    if (role === "member") expect(tools).toEqual([read, save]);
+    else expect(tools).not.toContain(save);
+  }
+  expect(selected({ ...chat, guestTurn: true })).toEqual([]);
+  expect(selected({ ...chat, scene: { chat: false, kind: "agent" } })).toEqual([]);
+  for (const role of ["guest", "heartbeat", "dreamer"] as const)
+    expect(selected({ ...chat, actor: { role }, addTools: plans })).toEqual([]);
+  const run = createRun(app, { kind: "ingest", title: "整理项目 A", spaceId: "personal", userId: "owner" });
+  expect(selected({ actor: { role: "ingest" }, runId: run.id, spaceId: "personal", scene: { chat: false, kind: "ingest" } })).toEqual([read, propose]);
+  expect(plans.filter(t => peerToolNames().has(t))).toEqual([]);
+  expect(handInTools({}, plans)).toEqual([]);
+  app.db.close();
+});
 
 describe("picking tools by group", () => {
   it("keeps the owner's pick for a built-in role as an overlay: the role goes on following the source", () => {

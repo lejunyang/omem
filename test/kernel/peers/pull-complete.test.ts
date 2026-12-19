@@ -94,7 +94,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // Subscriptions and pending external writes are tied to this device's connections.
       "item_provider_targets", "external_item_links", "item_provider_writes",
       // Decision material and the source-to-sweep links remain private to this device.
-      "decisions", "decision_sweeps",
+      "decisions", "decision_sweeps", "decision_plan_layers",
       // Which messages link which document (sources/doc-links.ts): rebuilt from lark_messages.
       "lark_doc_links",
       // Who can see what in Feishu (auth/lark-readers-sync.ts): kept up by this device's own background listing.
@@ -114,11 +114,15 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);
   });
 
-  it.each([true, false])("keeps model sends and injection renders local in snapshots and on overwrite (strip=%s)", async strip => {
+  it.each([true, false])("keeps model sends, injection renders and decision plans local in snapshots and on overwrite (strip=%s)", async strip => {
     const local = testApp(), remote = testApp();
     for (const [app, n] of [[local, 1], [remote, 2]] as const) {
       run(app.db, "insert into model_sends(day,site,task,provider,model,outcome,sends,tokens_in,tokens_out) values('2026-12-19','oneoff','embed','demo','small','ok',?,0,0)", n);
       run(app.db, "insert into injection_renders values('2026-12-19','work.summary','turn',?,20,0,1)", n);
+      run(app.db, `insert into decision_plan_layers(id,task,scope,scope_id,patch,status,"by",by_user,reason,created_at,replaces)
+        values(?,'ingest-precheck','global','','{"locked":["mine"]}','reverted','user','owner','锁题','2026-12-19',null),
+              (?,'ingest-precheck','global','','{"locked":["facts"]}','active','user','owner','改锁题','2026-12-20',?)`,
+        `old-${n}`, `current-${n}`, `old-${n}`);
     }
     const copy = await snapshot(remote, { parts: ["files"], strip });
     local.db.close();
@@ -128,6 +132,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       try {
         expect(all(opened.db, "select sends from model_sends")).toEqual([]);
         expect(all(opened.db, "select blocks from injection_renders")).toEqual([]);
+        expect(all(opened.db, "select id from decision_plan_layers")).toEqual([]);
       }
       finally { opened.db.close(); }
       overwriteLocal(local.home, copy);
@@ -135,6 +140,9 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       try {
         expect(all(restored.db, "select sends from model_sends")).toEqual([{ sends: 1 }]);
         expect(all(restored.db, "select blocks from injection_renders")).toEqual([{ blocks: 1 }]);
+        expect(all(restored.db, "select id,replaces from decision_plan_layers order by id")).toEqual([
+          { id: "current-1", replaces: "old-1" }, { id: "old-1", replaces: null },
+        ]);
       }
       finally { restored.db.close(); }
     } finally { cleanupFetched(copy); }

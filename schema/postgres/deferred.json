@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 294,
+  "sqliteVersion": 295,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1021,6 +1021,11 @@
       "references": []
     },
     {
+      "table": "decision_plan_layers",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "decision_sweeps",
       "column": "rowid",
       "references": [
@@ -2002,7 +2007,7 @@
         },
         {
           "file": "src/context/sources/jobs/ingest.ts",
-          "line": 295,
+          "line": 296,
           "static": true
         },
         {

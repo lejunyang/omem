@@ -40,6 +40,7 @@ import {
 } from "../loops/rules/tools/manage.ts";
 import { registerSituationTools } from "../loops/situations/tools/manage.ts";
 import { registerSaveRuleTool } from "./tools/rules.ts";
+import { registerDecisionPlanTools } from "../kernel/asks/tools/decision-plan.ts";
 import { registerAskUserTool } from "../loops/supervise/tools/asks.ts";
 import { registerAskControlTools } from "../loops/coding/tools/asks.ts";
 import { registerDisplayTools } from "../kernel/tools/display.ts";
@@ -124,6 +125,7 @@ function registerBuiltInTools() {
   registerListRulesTool();
   registerSituationTools();
   registerSaveRuleTool();
+  registerDecisionPlanTools();
   registerIgnoreNotificationRuleTool();
   registerAskUserTool();
   registerAskControlTools();

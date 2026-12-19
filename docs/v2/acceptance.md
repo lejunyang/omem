@@ -3751,6 +3751,7 @@ TraeX 与其他 ACP 的清理补验：
 | decision-multi-trial | 试用接口指定提供方和模型 | 只测试指定模型，不改变保存的列表 | `test/app/settings-restart.test.ts` |
 | decision-tiers | 给精读预判配两级和一个影子，分别模拟分歧、暂停、低把握、超时和抽查写入 | 同级并行，按合议方式和最低把握决定是否继续。超时交回调用方。每个请求计数，每题最多采用一行。同一运行抽查结果固定，精读留下成果时，报告和数据页给说可跳过的模型各记一次漏看。 | `test/kernel/asks/decision/decision-tiers.test.ts`、`decision-log.test.ts`、`test/context/sources/import/ingest-window.test.ts`、`test/loops/insights/insights-sends.test.ts` |
 | decision-R6 | 假模型分别走原模型池和分级路线。让成员读群消息，模拟漏答、抽查、重试和临时条件命中，按运行编号分页查判断。 | 背景只列可读的事项，超过 3000 字从末尾裁。四题全否且每题把握至少 0.7 才可跳过。运行事件和逐题答案共用组号。抽查按题标注，报告和数据页按题对照。临时条件命中仍立即读。只有本人能查记录和材料，按运行可见范围返回。 | `test/kernel/asks/decision/decision-plan.test.ts`、`decision-records.test.ts`、`test/context/sources/import/ingest-precheck-context.test.ts`、`ingest-window.test.ts`、`reading-pace.test.ts`、`test/loops/insights/insights-sends.test.ts` |
+| decision-R7 | 在对话里分别改全局、单个会话和个人题目。用单群与多群材料触发轻判，回放后采纳精读提议，再撤销。 | 成员可改自加题、停用未锁的题。多群跳过会话层。每层只留一个生效版本，7 天内能退回上一版。每个任务最多 3 条待决定提议。改合成方式只重算，缺新题最多补问 30 组，抽查漏看最多列 10 个组号。 | `test/kernel/asks/decision/decision-plan-layers.test.ts`、`decision-plans-http.test.ts`、`plan-replay.test.ts`、`test/kernel/proposals/decision-plan.test.ts`、`test/context/sources/import/ingest-plan.test.ts` |
 | decision-ark | 复用方舟 key，用虚构文字试一个未保存的接入点；假接口混合是非、选择和评分，乱序/漏答/无效概率 | 按题 ID 读结果；待选档与期望分分开；缺失或错误返回失败，试用不改默认或后台冷却；只走同源 HTTPS，不跟重定向。 |
 | decision-batch | 同一份材料一次问是 / 否和选择题；先问的模型漏一题；有些题带场景 | 两种接口都按题名取答案；漏答则换模型重问整批；仅有场景的题单独套门槛、写记录并截短材料；超过 8 题不发请求 | `test/kernel/asks/decision/decision-batch.test.ts` |
 
