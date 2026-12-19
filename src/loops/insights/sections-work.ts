@@ -196,6 +196,32 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
     if (!c.f.space && shows(null)) {
       const labels = new Map(contextDeclarations().flatMap(({ declaration }) =>
         declaration.read.injections.map(i => [i.id, declaration.label] as const)));
+      const results = new Map<string, { win: number; tie: number; loss: number; paired: number; saved: number }>();
+      for (const row of all<{ variant: string; cost: string; verdict: "win" | "tie" | "loss" }>(c.app.db,
+        "select variant, cost, verdict from replays where axis = 'I1' and verdict in ('win','tie','loss') and at >= ? and at < ? order by at", c.f.start, c.f.end)) {
+        const { injection } = JSON.parse(row.variant);
+        const { inputSaved } = JSON.parse(row.cost);
+        const counts = results.get(injection) ?? { win: 0, tie: 0, loss: 0, paired: 0, saved: 0 };
+        counts[row.verdict]++;
+        if (inputSaved !== undefined) {
+          counts.paired++;
+          counts.saved += inputSaved;
+        }
+        results.set(injection, counts);
+      }
+      if (results.size) {
+        const rows = [...results.values()];
+        const names = [...results.keys()].map(id => labels.has(id) ? `${labels.get(id)}（${id}）` : id);
+        s.charts.push({ title: "关掉它重答的结果", kind: "hbar", unit: "次", labels: names, series: [
+          { name: "变好", values: rows.map(r => r.win) },
+          { name: "一样", values: rows.map(r => r.tie) },
+          { name: "变差", values: rows.map(r => r.loss) },
+        ] });
+        s.notes.push("样本很少时不能下结论。输入 token 只统计两边都上报用量的重答。");
+        rows.forEach((r, i) => {
+          if (r.paired) s.notes.push(`${names[i]} 有 ${r.paired} 次可比，关掉后合计${r.saved < 0 ? "多" : "少"}用 ${Math.abs(r.saved)} 个输入 token。`);
+        });
+      }
       const carried = injectionObservability(c.app, c.f.from, c.f.to).slice(0, 12);
       // Several injections of one kind share its name: tell them apart by id.
       const named = carried.map(row => labels.get(row.injection) ?? row.injection);

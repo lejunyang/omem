@@ -21,12 +21,12 @@ export type ReplayView = {
 };
 
 function toView(app: App, r: ReplayRow): ReplayView {
-  const v = json<{ question?: string; skillName?: string }>(r.variant, {});
+  const v = json<{ question?: string; skillName?: string; injection?: string }>(r.variant, {});
   const j = json<{ reason?: string; by?: string; agree?: boolean; sameFamily?: boolean }>(r.judge, {});
   const c = json<{ baseline?: ArmCheck; variant?: ArmCheck }>(r.checks, {});
   const issues = (x?: ArmCheck) => [...(x?.leaks ?? []), ...(x?.problems ?? [])];
   return {
-    id: r.id, at: r.at, finishedAt: r.finished_at, status: r.status, signal: r.signal, axis: r.axis, axisLabel: `${AXIS_LABEL[r.axis] ?? r.axis}${v.skillName ? `「${v.skillName}」` : ""}`, verdict: r.verdict, verdictLabel: VERDICT_LABEL[r.verdict ?? ""] ?? "进行中",
+    id: r.id, at: r.at, finishedAt: r.finished_at, status: r.status, signal: r.signal, axis: r.axis, axisLabel: `${AXIS_LABEL[r.axis] ?? r.axis}${v.skillName || v.injection ? `「${v.skillName ?? v.injection}」` : ""}`, verdict: r.verdict, verdictLabel: VERDICT_LABEL[r.verdict ?? ""] ?? "进行中",
     taskType: r.task_type, question: v.question ?? "", reason: j.reason ?? "", by: j.by ?? null, agree: j.agree ?? null, sameFamily: !!j.sameFamily, baseRunId: r.base_run_id, runId: r.task_run_id,
     checks: { baseline: issues(c.baseline), variant: issues(c.variant) },
     effects: all<{ id: string; effect: string; target_kind: string; target_id: string | null; note: string; status: string }>(app.db, "select id, effect, target_kind, target_id, note, status from replay_effects where replay_id = ? order by at", r.id).map((e) => ({ id: e.id, effect: e.effect, targetKind: e.target_kind, targetId: e.target_id, note: e.note, status: e.status })),

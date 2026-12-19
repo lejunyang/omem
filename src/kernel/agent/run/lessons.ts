@@ -167,4 +167,4 @@ export async function lessonsForTask(app: App, input: LessonInput) {
  * the question's time. An evaluation arm (evals/run.ts) is one whose view also carries its case's
  * frozen evidence and recording; `roleText` runs it on another version of its role's instructions.
  */
-export type ReplayArm = { view: RunView; tools: string[]; roleText?: string };
+export type ReplayArm = { view: RunView; tools: string[]; roleText?: string; injection?: { collect: Set<string> } | { omit: string } };
