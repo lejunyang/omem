@@ -1,5 +1,6 @@
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { intakeEnabled } from "./enabled.ts";
+import { DEFAULT_CONTEXT_ID } from "../../context/cases/records.ts";
 import { escalationsSchema, type Escalation } from "../situations/escalation-schema.ts";
 import { conditionSchema, type Condition } from "../rules/types.ts";
 import { instanceOfThread } from "../situations/instances.ts";
@@ -128,7 +129,7 @@ export type ListenContext = {
 };
 
 export const LISTEN_CHANNEL = "listen";
-export const DEFAULT_CONTEXT_ID = "listen_default";
+export { DEFAULT_CONTEXT_ID };
 export const DEFAULT_BATCH_MINUTES = 10;
 export const DEFAULT_KNOBS: ListenKnobs = {
   listen: "relevant",

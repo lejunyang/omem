@@ -7,7 +7,7 @@ import { HttpError, truncate } from "../../core/util.ts";
 import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { mentionChannel, mentionChannels, type MentionInfo } from "./channel.ts";
 import { mentionOf } from "./mentions.ts";
-import { DROP_REASONS, noteDecision, noteOwnerAnswered, ownerAnswered, reasonLabel, REFUSALS } from "./reply-learn.ts";
+import { DROP_REASONS, mentionRecords, noteDecision, noteOwnerAnswered, ownerAnswered, reasonLabel, REFUSALS } from "./reply-learn.ts";
 import { afterRefusal, endReplyRest, suggestReplyPromotion } from "./reply-ladder.ts";
 
 // What a channel's reply (MentionChannel.reply) reads from this loop, in one place.
@@ -235,7 +235,7 @@ export async function decideMentionReply(app: App, payload: DraftPayload, send: 
     audit(app, runUser(app, payload.runId), "lark.mention-reply.drop", m.chatId, { runId: payload.runId, reason: known, ...(words ? { note: truncate(words, 300) } : {}) });
     noteDecision(app, payload.runId, "dropped", null, known, words);
     // The owner keeps this one: what the handling would have followed after the reply is not followed.
-    (await import("../intake/listen-problems.ts")).dropProblemOf(app, payload.runId, `本人没有发这条回复${known ? `（${reasonLabel(known)}）` : ""}，不再跟`);
+    mentionRecords().dropProblemOf(app, payload.runId, `本人没有发这条回复${known ? `（${reasonLabel(known)}）` : ""}，不再跟`);
     const why = known ? reasonLabel(known) : "";
     const effect = dropEffect(app, m, known, words);
     return drafts.dropped(app, payload, m, { ...decided, verdict: why ? `决定不发（${why}）` : "决定不发", words }, effect, shown);
@@ -281,7 +281,7 @@ export async function settleAnsweredDrafts(app: App, chatId?: string) {
       if (!drafts.close(app, d)) continue;
       settled++;
       noteOwnerAnswered(app, d.runId, said, false);
-      (await import("../intake/listen-problems.ts")).dropProblemOf(app, d.runId, "本人在那里自己回了，不再跟");
+      mentionRecords().dropProblemOf(app, d.runId, "本人在那里自己回了，不再跟");
       if (d.shown) await drafts.answered(app, d, m, said, dropEffect(app, m, "self", null));
       // Its question closes too: no answer from the web afterwards. The card shows what it says above.
       if (d.askId) lapseAsk(app, d.askId, "本人在那里自己回了", "你已经自己回了");
