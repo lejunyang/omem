@@ -1937,6 +1937,8 @@ pnpm run dev                # 打开 http://localhost:5173
 | 19-link | 通知正文不带 URL，仅 link 为外部 HTTPS 地址；再试站内路由与事项已有同一链接 | 飞书卡片有可打开的外链按钮；站内路由和非法协议不生成按钮；事项保留已处理/忽略且外链不重复 | 假客户端回归：`test/kernel/asks/notify/notification-card.test.ts` |
 | 19a | 普通群消息本人已读、非紧急、已处理 | 不推送通知；高优先级/过期/定时提醒仍推送，夜间普通提醒静默而定时提醒照发 | 2026-10-20 待真机验 |
 | 19b | 巡检遇到能自己查清楚的问题 | 先查清再通知结论，需要继续的在单独话题里推进，不把原话和失败尝试发给本人 | 2026-10-20 待验 |
+| 19b-R8 | 关注的群里来了消息，等待的人回了话。分别在精读排队和读完后巡检，再试只入库、成员精读和 `supervise.heartbeat.material` 设为 `agent`。 | 精读只列本次用户自己的可读事项，附“在盯的事”技能和近 24 小时的提醒。巡检记下“交给精读”，同一条答复只提醒一次，在事项时间线上也只记一次。安静时段、本人已读或已回复时，两边按相同规则处理。只入库或选 `agent` 时巡检照常处理。 | `test/context/sources/import/ingest-watch.test.ts` |
+| 19b-R8-yield | 在“后台任务留下了什么”对照巡检和精读记录。 | 巡检分列为新材料启动助手和交给精读的轮次。两种情况出现在同一轮时各计一次。精读分列带了关注或等待事项的批次和对应的提醒数。 | `test/loops/insights/insights-yield.test.ts` |
 | 19b-gate-no | 有等待事项，新增一份无关材料，决策模型返回“不用看”（概率 0.1） | 不创建 Agent 会话、不发 prompt；运行输出 `quiet: true`、`gated: true`，摘要含“不用看”；`heartbeat_skipped` 保存材料 ID | `test/loops/supervise/heartbeat-handler.test.ts` 假决策模型与真实 ACP 路径覆盖 |
 | 19b-gate-yes | 同样的事项和材料，决策模型返回“要看” | 助手启动，任务列出新材料 | 同上；真实模型判断待验 |
 | 19b-precheck | 精读读完文档和聊天，再分别试有写入、未读到最新版、事项引用或会话有人跟进。深查结束 30 分钟后再巡检。 | 全部已读、没留下记忆、事项更新或提醒且无关联时，零请求，材料留到补看。预筛逐份列精读结论。间隔内照发到期提醒，新材料不进补看、间隔到了和后来的材料一起判，手动、事项直接引用或间隔为 0 时照常巡检。数据页只显示非零轮次。 | `test/loops/supervise/heartbeat-handler.test.ts`、`test/loops/insights/insights-sends.test.ts` |

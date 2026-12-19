@@ -101,6 +101,7 @@ const coreConfigSchema = z.object({
   mcp: agentFields.mcp,
   quality: knowledgeFields.quality,
   heartbeat: workFields.heartbeat,
+  supervise: workFields.supervise,
   firstLook: channelsFields.firstLook,
   feedback: channelsFields.feedback,
   agentSkills: agentFields.agentSkills,

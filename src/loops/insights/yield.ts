@@ -24,7 +24,7 @@ import type { RecordRef, Section } from "./types.ts";
 
 const OUTPUT = {
   memories: "新记忆", findings: "整理结果", items: "事项更新", itemChanges: "事项变化", pages: "页面写入",
-  nominations: "提名", notifications: "通知", asks: "提问",
+  nominations: "提名", notifications: "通知", watchNotices: "关注和等待事项的提醒", asks: "提问",
 };
 type RunTier = Exclude<ReadingTier, "store">;
 const TIER_NAMES: Record<RunTier, string> = { follow: "跟", normal: "常规", digest: "汇总" };
@@ -159,12 +159,14 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
   // 轻判跳过的批次也有档位。只有发过提示词的运行才算起了精读，每次运行里的重试只算一次。
   const tiers = new Map<RunTier, { source: string; run: RunRow; prompted: boolean }[]>();
   const follows: (RecordRef & { value: number })[] = [];
-  // 通用查询的覆盖索引里没有付费人。这里一起取，只有精读需要读正文和查提示词。
+  // 通用查询的覆盖索引里没有付费人。这里一起取，只有精读和巡检需要读正文和查提示词。
   const owner = hostAccount(c.app).userId;
   const accounts = new Map<string, MemberAccountUse>();
+  const materialAgent: RecordRef[] = [], materialIngest: RecordRef[] = [];
+  const watchItems = new Map<string, Set<string>>();
   for (const r of iterate<{ id: string; payer_id: string | null; input: string | null; output: string | null; prompted: number | null }>(db,
-    `select r.id, r.payer_id, case when r.kind = 'ingest' then r.input end input, case when r.kind = 'ingest' then r.output end output,
-       case when r.kind = 'ingest' then exists(select 1 from run_events e where e.run_id = r.id and e.type = 'prompt') end prompted
+    `select r.id, r.payer_id, case when r.kind in ('ingest','heartbeat') then r.input end input, case when r.kind in ('ingest','heartbeat') then r.output end output,
+       case when r.kind in ('ingest','heartbeat') then exists(select 1 from run_events e where e.run_id = r.id and e.type = 'prompt') end prompted
      from runs r where r.created_at >= ? and r.created_at < ?`, ...range)) {
     const run = runs.get(r.id);
     if (!run) continue;
@@ -172,9 +174,18 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
     else if (r.payer_id === owner) accounts.set(r.id, "owner");
     else if (r.payer_id && (r.payer_id === run.user_id || run.user_id === owner && run.space_id === personalSpaceId(r.payer_id))) accounts.set(r.id, "own");
     if (r.input === null) continue;
-    const { followRuns } = JSON.parse(r.output!) as { followRuns?: number };
+    const { followRuns, materialIngest: handed } = JSON.parse(r.output!) as { followRuns?: number; materialIngest?: boolean };
+    if (run.kind === "heartbeat") {
+      // 巡检只有新材料和补看才会起 Agent。混合批次两边各算一次。
+      if (r.prompted) materialAgent.push(refRun(run));
+      if (handed) materialIngest.push(refRun(run));
+      continue;
+    }
     if (run.status === "done" && followRuns) follows.push({ ...refRun(run), value: followRuns });
-    const { readingTiers } = JSON.parse(r.input) as { readingTiers?: Record<string, { tier: RunTier }> };
+    const { readingTiers, watchItems: items } = JSON.parse(r.input) as {
+      readingTiers?: Record<string, { tier: RunTier }>; watchItems?: { itemId: string }[];
+    };
+    if (r.prompted && items?.length) watchItems.set(run.id, new Set(items.map(i => i.itemId)));
     for (const [source, { tier }] of Object.entries(readingTiers ?? {})) {
       sources.add(source);
       if (!tiers.has(tier)) tiers.set(tier, []);
@@ -249,9 +260,12 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
     if (a.kind === "question") add(a.run_id, "asks");
     else writes.add(a.run_id);
   }
-  for (const n of runNotices(c.app, { by: "run", start: c.f.start, end: c.f.end }))
-    if (runs.has(n.run_id) && (c.owner || n.user_id === c.viewer)) add(n.run_id, "notifications");
-  return { counts, writes, reads, materials, tiers, follows, accounts };
+  for (const n of runNotices(c.app, { by: "run", start: c.f.start, end: c.f.end })) {
+    if (!runs.has(n.run_id) || (!c.owner && n.user_id !== c.viewer)) continue;
+    add(n.run_id, "notifications");
+    if (n.entity_id && watchItems.get(n.run_id)?.has(n.entity_id)) add(n.run_id, "watchNotices");
+  }
+  return { counts, writes, reads, materials, tiers, follows, accounts, materialAgent, materialIngest, watchItems };
 }
 
 export function yieldSection(c: Ctx): Section {
@@ -276,7 +290,7 @@ export function yieldSection(c: Ctx): Section {
       metric(c, "yield:pace:temporary", "生效中的临时设置", pace.temporary.length, pace.temporary, "个"));
   }
   if (!runs.size) return s;
-  const { counts, writes, reads, materials, tiers, follows, accounts } = results(c, runs);
+  const { counts, writes, reads, materials, tiers, follows, accounts, materialAgent, materialIngest, watchItems } = results(c, runs);
   const usage = tokenUsage(c);
   for (const [kind, rows] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
     const row = names.get(kind)!;
@@ -293,6 +307,14 @@ export function yieldSection(c: Ctx): Section {
     cell("ratio", "安静占比", ratio(quiet.length, rows.length), quiet, "%");
     cell("input", "输入", reported.length ? reported.reduce((n, r) => n + r.value, 0) : null, reported, "token");
     cell("coverage", "用量覆盖率", ratio(reported.length, rows.length), reported, "%");
+    if (kind === "heartbeat") {
+      cell("materialAgent", "新材料起 Agent", materialAgent.length, materialAgent, "次");
+      cell("materialIngest", "交给精读", materialIngest.length, materialIngest, "次");
+    }
+    if (kind === "ingest") {
+      const batches = refs(rows.filter(r => watchItems.has(r.id)));
+      cell("watchBatches", "带关注和等待事项", batches.length, batches, "批");
+    }
     for (const key of Object.keys(OUTPUT) as Output[]) {
       const records: RecordRef[] = [];
       let total = 0;
@@ -300,7 +322,7 @@ export function yieldSection(c: Ctx): Section {
         const value = counts.get(r.id)?.[key];
         if (value) { records.push({ ...refRun(r), value }); total += value; }
       }
-      if (total) cell(key, OUTPUT[key], total, records, "条");
+      if (total || (key === "watchNotices" && kind === "ingest")) cell(key, OUTPUT[key], total, records, "条");
     }
   }
   for (const tier of Object.keys(TIER_NAMES) as RunTier[]) {

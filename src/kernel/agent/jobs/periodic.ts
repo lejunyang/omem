@@ -293,18 +293,25 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   const deferred = new Set(handed.map(s => s.id));
   const observed = [...handed.map(s => ({ ...s, since: s.since && s.since < page.since ? s.since : page.since })), ...current.filter(s => !deferred.has(s.id))];
   const canFinish = () => stillAllowed() && gate.patrolReadable(app, userId, spaces, observed, true).length === observed.length;
-  const fresh = observed;
+  const fresh = gate.patrolRemainder(app, userId, watching, observed, page.since);
+  const delegated = observed.length - fresh.length;
+  const material = delegated ? { materialIngest: true } : {};
+  if (delegated) ctx.event("status", { text: `在盯或在等的事项有 ${delegated} 份新材料交给精读了` });
   if (handed.length) ctx.event("status", { text: `这次连同之前预筛跳过的 ${handed.length} 份材料一起看${handed.length < dueSweep.length ? `（还有 ${dueSweep.length - handed.length} 份下次看）` : ""}` });
   if (!fresh.length) {
     ctx.signal.throwIfAborted();
-    gate.commitFresh(app, page, undefined, canFinish);
+    const committed = gate.commitFresh(app, page, undefined, canFinish);
+    if (delegated && committed === "committed") {
+      if (handed.length) gate.swept(app, handed, ctx.run.id, canFinish);
+      return { ...idle, ...material, summary: `${due.length ? idle.summary + "，" : ""}${delegated} 份新材料交给精读了` };
+    }
     return idle;
   }
   const sent = all<{ at: string; title: string }>(app.db, "select at, title from notifications where at > ? and user_id=? order by at", last, userId);
   const reactions = outcomeLine(outcomeStats(app, { sender: "heartbeat", userId }));
   if (!canFinish()) return idle;
   const extra: Record<string, string> = reactions ? { "本人对以往巡检提醒的反应": reactions } : {};
-  if (!handed.length) {
+  if (!fresh.some(s => deferred.has(s.id))) {
     const schedule = ctx.run.trigger?.via === "schedule" ? ctx.run.trigger.source?.id : undefined;
     const g = await gate.heartbeatGate(app, watching, fresh, sent, ctx.signal, extra, ctx.run.id, { schedule, active });
     if (g.why) ctx.event("status", { text: g.why });
@@ -315,7 +322,10 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
       // not put off to the sweep (a reply the owner waits for would then be half a day late).
       if (g.defer === "gap") return { quiet: true, reminders: due.length, summary: g.why, heartbeatDefer: g.defer };
       const committed = gate.commitFresh(app, page, g.skip ? undefined : fresh, canFinish);
-      if (committed === "committed") return { quiet: true, reminders: due.length, summary: g.why, gated: true, ...(g.defer && { heartbeatDefer: g.defer }) };
+      if (committed === "committed") {
+        if (handed.length) gate.swept(app, handed, ctx.run.id, canFinish);
+        return { quiet: true, reminders: due.length, summary: g.why, gated: true, ...material, ...(g.defer && { heartbeatDefer: g.defer }) };
+      }
       if (committed === "stale") return idle;
       if (g.defer) return { quiet: true, reminders: due.length, summary: "补看队列已满，保留本批下轮再看", heartbeatDefer: g.defer };
       ctx.event("status", { text: "补看队列已满，这一批直接看，不挤掉待补看的材料" });
@@ -351,7 +361,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
   if (r.stopReason !== "end_turn") return { reminders: due.length, summary: "巡检没有完成，保留本批下轮再看" };
   const committed = gate.commitFresh(app, page, undefined, canFinish);
   if (committed === "committed" && handed.length) gate.swept(app, handed, ctx.run.id, canFinish);
-  return { ...quietOf(ctx, r.text), reminders: due.length };
+  return { ...quietOf(ctx, r.text), reminders: due.length, ...(committed === "committed" && material) };
 }
 
 // -------------------------------------------------------------------- dream

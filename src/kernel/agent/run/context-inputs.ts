@@ -81,8 +81,11 @@ export function injected<S extends Slot, I extends InjectionInput<S> & Condition
   if (binding.value.mode === "async") throw new Error(`context 注入 ${id} 槽 ${input.slot} 是 async 端口，运行和会话入口同步拼接`);
   if (!matchesContextCondition(injection.condition ?? {}, input.slot, input)) return "";
   const text = binding.value.render(input) as string;
-  const rendered = replayBlock(input.replayInjection, id, text && injection.taskSkill
-    ? `${text}\n\n${readSkill(input.app, injection.taskSkill).body}` : text);
+  const { taskSkill } = injection;
+  const skills = typeof taskSkill === "string" ? [taskSkill]
+    : taskSkill?.filter(s => matchesContextCondition(s.condition, input.slot, input)).map(s => s.name) ?? [];
+  const rendered = replayBlock(input.replayInjection, id, text && skills.length
+    ? [text, ...skills.map(name => readSkill(input.app, name).body)].join("\n\n") : text);
   if (rendered.length) observeInjectionRender(input.app, injection.id, input.slot, rendered.length, binding.value.renderedItems?.(input));
   return rendered;
 }
@@ -142,7 +145,7 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
 }
 
 /** task 槽：相关记忆和相近技能，接在任务正文后面。hits 的引用已由调用方按现在的材料改写（passive.ts citedHits）。 */
-export function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"]; ingestItems?: string[] }): string[] {
+export function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"]; ingestItems?: { follow: string[]; watch: string[]; recent: string } }): string[] {
   const task = { ...base, slot: "task" as const, task: input.task };
   return [
     injected<"task", PassiveTaskEntryInput & ConditionInput>("memory.passive", { ...task, hits: input.hits, canRecall: input.canRecall }),
