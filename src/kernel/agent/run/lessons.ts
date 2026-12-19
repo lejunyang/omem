@@ -150,7 +150,7 @@ type LessonInput = { role: RoleName; spec?: AgentSpec; spaceId: string; userId: 
 
 /** The lessons that bear on a task run (a conversation gets the standing ones instead, see prepareRun). */
 export async function lessonsOfTask(app: App, input: LessonInput): Promise<LessonSet> {
-  if (input.role === "guest" && !input.spec) return { text: "", ids: [] };
+  if (input.role === "guest") return { text: "", ids: [] };
   const tools = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : loadRole(input.role, app).tools;
   return taskLessons(app, input.spec?.space && !input.spaceId ? input.spec.space : input.spaceId, input.userId, input.spec?.name ?? input.role, `${input.spec?.description ?? loadRole(input.role, app).description}
 ${input.task}`, tools.includes("recall"), input.replay?.view);

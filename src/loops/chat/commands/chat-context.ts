@@ -1,5 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { chatContextOf, chatSettings, findThread, setChatSettings, type ChatContext, type Thread } from "../../../kernel/agent/session/threads.ts";
+import { isOwner } from "../../../kernel/identity/permissions.ts";
 import { chatWatch } from "../channel-points.ts";
 import { chatKey, refuse, type Command } from "./types.ts";
 
@@ -30,6 +31,19 @@ function contextLine(t: Thread, ctx: ChatContext, group: boolean) {
 }
 
 export const chatContextCommands: Record<string, Command> = {
+  guest: {
+    usage: "/guest [档案名|off]",
+    help: "本人查看、设置或清除当前飞书群的访客档案",
+    run: ({ app, thread, args, inb }) => {
+      if (!isOwner(app, inb.userId)) return refuse("只有本人可以设置访客档案。");
+      if (!thread.key || thread.channel.split(":")[0] !== "lark" || !inb.isGroup) return refuse("请在飞书群里使用 /guest。");
+      const chatId = chatKey(thread);
+      if (!args) return `本群的访客档案：${chatSettings(app, thread.channel, chatId).guestSpec ?? "未设置"}。`;
+      const guestSpec = args === "off" ? undefined : args;
+      setChatSettings(app, thread.channel, chatId, { guestSpec });
+      return guestSpec ? `本群的访客提问由 ${guestSpec} 回答。` : "已清除本群的访客档案。";
+    },
+  },
   context: {
     chain: "sets",
     usage: "/context [群共用|按话题|话题独立]（也可写 chat|topic|isolated）",

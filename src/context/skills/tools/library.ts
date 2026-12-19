@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { OWNER, scopeFor, userName } from "../../../core/users.ts";
 import { mayOwnSkills, listPersonalSkills, findPersonalSkill, readPersonalSkillFile } from "../personal-skills.ts";
-import { skillsOutsideScope, findAgentSpec, listSkills, skillUsable, findSkill, readSkill, readSkillFile } from "../../../kernel/agent/prompt/specs.ts";
+import { skillIndexEntries, skillsOutsideScope, findAgentSpec, listSkills, skillUsable, findSkill, readSkill, readSkillFile } from "../../../kernel/agent/prompt/specs.ts";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { notePersonalSkillRead } from "../skill-promote.ts";
@@ -40,6 +40,10 @@ function registerSkillReadTools() {
     description: "列出技能（可复用的做法：步骤、格式、检查清单）。分组里的技能只列分组，group=分组名 列出这一组的技能、用途和是否启用。",
     schema: z.object({ include_drafts: z.boolean().optional(), group: z.string().optional().describe("列出这一组的全部技能（含停用的）") }),
     handler: async (ctx, a) => {
+      if (ctx.role === "guest") {
+        const { entries } = skillIndexEntries(ctx.app, [], new Set(), ctx.profileSkills);
+        return entries.filter(s => !a.group || s.group === a.group).map(s => `- ${s.name}：${s.description}`).join("\n") || "还没有技能。";
+      }
       const { loadSkillGroups, skillEnabled } = await import("../skill-groups.ts");
       const { listSkillGroups, readSkillGroup } = await import("../agent-skills.ts");
       const hidden = hiddenSkills(ctx);
@@ -63,8 +67,8 @@ function registerSkillReadTools() {
     schema: z.object({ name: z.string().describe("技能名，或技能分组名（返回这一组按用途列出的技能）"), file: z.string().optional().describe("读技能目录里的附带文件；分组的 purposes/NN.md 是某个用途下各技能的说明") }),
     handler: async (ctx, a) => {
       const hidden = hiddenSkills(ctx);
-      if (hidden?.has(a.name)) throw new HttpError(404, `没有名为 ${a.name} 的技能`);
-      if (!findSkill(ctx.app, a.name)) {
+      if (hidden?.has(a.name) || (ctx.role === "guest" && !ctx.profileSkills?.includes(a.name))) throw new HttpError(404, `没有名为 ${a.name} 的技能`);
+      if (ctx.role !== "guest" && !findSkill(ctx.app, a.name)) {
         const { loadSkillGroups } = await import("../skill-groups.ts");
         const { groupHub } = await import("../agent-skills.ts");
         const hub = groupHub(ctx.app, a.name, loadSkillGroups(ctx.app, hidden));

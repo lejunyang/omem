@@ -34,7 +34,7 @@ export interface ToolContext {
   boardAccess?: "read" | "write";
   /** A task received from a peer. Its tool token owns the authorized chat continuations. */
   incomingWork?: { chatPages: Map<string, string> };
-  /** Skills explicitly assigned to the actor of a cross-device board run. */
+  /** Skills explicitly assigned to a guest profile or cross-device board actor. */
   profileSkills?: string[];
   /** Item discovery only; never grants ordinary read or write tool access. */
   itemDiscoverySpaces?: string[] | null;
