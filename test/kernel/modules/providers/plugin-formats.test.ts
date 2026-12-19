@@ -20,7 +20,7 @@ import { readPage } from "../../../../src/context/wiki/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 const app = testApp();
-const ctx: ToolContext = { userId: "owner", app, actor: "agent", role: "wiki-writer", runId: null, spaceId: "personal", spaces: null, tools: null };
+const ctx: ToolContext = { userId: "owner", app, actor: "agent", runId: null, spaceId: "personal", spaces: null, tools: null };
 const dir = join(app.home, "documents");
 const payload = JSON.stringify({ title: "directoryrecord", body: "第一行\n第二行" });
 let server: Awaited<ReturnType<typeof startServer>>;
@@ -141,7 +141,7 @@ it("only takes over a built-in format explicitly, rejects invalid output before 
 
 it("uses the registered template, returns check findings to the writer, and schedules periodic upkeep", async () => {
   const source = importText(app, "personal", { uri: "api-spec", text: "请求参数为编号" });
-  const args = { page: "api/example", title: "示例接口", kind: "api-reference", summary: "示例", body: `## 请求\n请求参数为编号。[参数](src:${source.id}#L1-L1)` };
+  const args = { page: "api/example", title: "示例接口", kind: "api-reference", summary: "示例", body: `## 请求\n[参数](src:${source.id}#L1-L1)` };
   expect(kindBrief("personal", args.kind)).toContain("## 用途");
   expect((await callTool(ctx, "write_page", args)).text).toContain("缺少小节：返回");
   expect((await callTool(ctx, "write_page", { ...args, body: args.body + "\n## 返回\n结果" })).isError).toBe(false);
@@ -165,9 +165,11 @@ it("uses the registered template, returns check findings to the writer, and sche
 it("can turn off source-change upkeep for one kind", async () => {
   api.wikiPageKind({ kind: "manual", label: "手册", describe: "人工维护", template: "## 操作", upkeep: { onSourcesChanged: false } });
   const source = importText(app, "personal", { uri: "doc", kind: "doc", text: "旧版" });
+  const body = `[材料](src:${source.id}#L1-L1)`;
   for (const kind of ["manual", "guide"]) {
-    const body = `${kind === "manual" ? "手册按旧版维护" : "指南适用于旧版"}。[材料](src:${source.id}#L1-L1)`;
-    expect((await callTool(ctx, "write_page", { page: kind, title: kind, kind, summary: "示例", body })).isError).toBe(false);
+    const writer = kind === "guide" ? { ...ctx, role: "wiki-writer" } : ctx;
+    const args = { page: kind, title: kind, kind, summary: "示例", body: kind === "guide" ? "指南适用于旧版。" + body : body };
+    expect((await callTool(writer, "write_page", args)).isError).toBe(false);
   }
   importText(app, "personal", { uri: "doc", kind: "doc", text: "新版" });
   const due = pagesToCheck(app, "personal", Date.now() + 86400000);
@@ -180,13 +182,12 @@ it("saves on check timeout and keeps existing pages and records readable after u
   const timeout = AbortSignal.timeout.bind(AbortSignal);
   const deadline = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => timeout(ms === 15000 ? 20 : ms));
   try {
-    const source = importText(app, "personal", { uri: "slow-check", text: "检查超时仍可保存。" });
-    expect((await callTool(ctx, "write_page", { page: "slow", title: "慢检查", summary: "测试", kind: "slow", body: `检查超时仍可保存。[依据](src:${source.id}#L1)` })).isError).toBe(false);
+    expect((await callTool(ctx, "write_page", { page: "slow", title: "示例", summary: "测试", kind: "slow", body: "正文" })).isError).toBe(false);
   } finally { deadline.mockRestore(); }
   const file = join(app.home, "reload.jsonl");
   writeFileSync(file, payload);
   const parsed = (await importFile(app, "personal", file, { user: "owner" }))!;
-  const page = { page: "api/unloaded", title: "示例", summary: "说明", kind: "api-reference", body: `## 请求\n读取记录\n## 返回\n两行数据。[记录](src:${parsed.id}#L1)` };
+  const page = { page: "api/unloaded", title: "示例", summary: "说明", kind: "api-reference", body: "## 请求\n\n## 返回" };
   expect((await callTool(ctx, "write_page", page)).isError).toBe(false);
   untrustPlugin(app, "formats");
   expect(readSource(app, parsed.id).source.meta.display).toBeTruthy();

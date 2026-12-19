@@ -16,12 +16,41 @@ const server = await startServer(app, { port: 0, quiet: true });
 afterAll(async () => { await server.close(); app.db.close(); });
 const ctx: ToolContext = { app, actor: "agent", role: "ingest", userId: "owner", runId: null, spaceId, spaces: [spaceId], tools: null, agentProfile: "fake", model: "writer-a" };
 
-it("收录只能更新已有页，写作角色可以新建。目录页也要经过写作角色", async () => {
-  for (const args of [page, { ...page, kind: "index", page: "guide/index" }]) {
-    const denied = await callTool(ctx, "write_page", args);
-    expect(denied).toMatchObject({ isError: true, text: expect.stringContaining("nominate_distill") });
-    expect(pageExists(app, spaceId, args.page)).toBe(false);
+it("近况整理角色可以首次创建工作近况，保留带日期的流水记录", async () => {
+  const body = "2026-12-01 小王反馈项目 A 已上线。";
+  const saved = await callTool({ ...ctx, role: "work-state" }, "write_page", {
+    page: "state/work", kind: "topic", title: "工作近况", summary: "项目进展", body,
+  });
+  expect(saved.isError, saved.text).toBe(false);
+  expect(readPage(app, spaceId, "state/work").body.trim()).toBe(body);
+});
+
+it("规划角色可以直接新建只有导航链接的目录页", async () => {
+  const body = "- [[guide/expense|报销审核]]";
+  const saved = await callTool({ ...ctx, role: "wiki-planner" }, "write_page", {
+    page: "guide/index", kind: "index", title: "指南", summary: "指南目录", body,
+  });
+  expect(saved.isError, saved.text).toBe(false);
+  expect(readPage(app, spaceId, "guide/index").body.trim()).toBe(body);
+});
+
+it("人物卡和案例页按路径或类型直接建页，引用仍须有效", async () => {
+  for (const [page, kind] of [["people/wang", "page"], ["team/lin", "person"], ["cases/errors", "page"], ["refund", "case"]]) {
+    const args = { page, kind, title: page, summary: "示例", body: "记录" };
+    const saved = await callTool(ctx, "write_page", args);
+    expect(saved.isError, saved.text).toBe(false);
+    const bad = await callTool(ctx, "write_page", { ...args, body: `[制度](src:${source.id}#L99)` });
+    expect(bad.text).toContain("超出材料范围");
   }
+});
+
+it("非写作角色新建有出处的普通知识页仍须提名", async () => {
+  const denied = await callTool(ctx, "write_page", { ...page, page: "guide/new" });
+  expect(denied).toMatchObject({ isError: true, text: expect.stringContaining("nominate_distill") });
+  expect(pageExists(app, spaceId, "guide/new")).toBe(false);
+});
+
+it("写作角色新建知识页后，收录角色可以更新", async () => {
   const saved = await callTool({ ...ctx, role: "wiki-writer" }, "write_page", page);
   expect(saved.isError, saved.text).toBe(false);
   expect((await callTool(ctx, "write_page", { ...page, body: "差旅报销交财务审核。" })).isError).toBe(false);

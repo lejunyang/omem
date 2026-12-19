@@ -10,7 +10,8 @@ import { headCommit } from "../../core/git.ts";
 import { HttpError } from "../../core/util.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { can } from "../../kernel/identity/permissions.ts";
-import { closedClassOf } from "../../kernel/modules/context-classes.ts";
+import { classify } from "../../kernel/modules/context-classes.ts";
+import { pageKind } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { textIndex } from "../search/text-index.ts";
 import { queryTerms } from "../search/tokenize.ts";
 import { DEFAULT_DUPLICATE_THRESHOLD, DUPLICATE_CANDIDATES_PER_SPACE, isEventLog, isHedging, isProcessLog, similarity } from "../shared/text-quality.ts";
@@ -35,6 +36,11 @@ export function textLength(body: string) {
 }
 
 const isIndex = (slug: string, kind?: string) => slug === "index" || slug.endsWith("/index") || kind === "index";
+
+/** Wiki 的知识页。目录、其他种类的页面和插件页面各按原有规则写入。 */
+export function isWikiKnowledgePage(spaceId: string, slug: string, kind?: string) {
+  return !isIndex(slug, kind) && !classify("pages", { slug, kind }).length && !pageKind(spaceId, kind);
+}
 
 /** A link written on `spaceId`'s page, as `{space, slug}` of the page it opens now (null: no such page). */
 function target(app: App, spaceId: string, link: string): { space: string; slug: string } | null {
@@ -283,7 +289,7 @@ export function checkPageContent(app: App, input: PageInput) {
   return { errors, notes, body, fixes, length: len };
 }
 
-// 留得下“限额百元”这样的短定义。人物卡常共用“项目 A 后端”一类短语，正文满两条短定义才单独据它查重。
+// 留得下“限额百元”这样的短定义。正文满两条短定义才单独据它查重。
 const MIN_PAGE_CHARS = 4;
 const MIN_DUPLICATE_BODY_CHARS = 2 * MIN_PAGE_CHARS;
 
@@ -305,7 +311,7 @@ function pageText(body: string) {
 /** 同空间逐一比标题。正文和记忆一样先查全文索引，再比双字集合，避免每建一页就读整库正文。 */
 function duplicatePage(app: App, spaceId: string, title: string, text: string) {
   const pages = all<{ slug: string; title: string; kind: string }>(app.db, "select slug, title, kind from pages where space_id = ?", spaceId)
-    .filter(p => !isIndex(p.slug, p.kind) && !closedClassOf("pages", p));
+    .filter(p => isWikiKnowledgePage(spaceId, p.slug, p.kind));
   const t = norm(title);
   const same = pages.find(p => title.trim() === p.title.trim() || similarity(t, norm(p.title)) >= DEFAULT_DUPLICATE_THRESHOLD);
   if (same) return same.slug;
@@ -319,18 +325,17 @@ function duplicatePage(app: App, spaceId: string, title: string, text: string) {
 /** Agent 用 write_page 提交的新页和改稿都在这里检查。 */
 export function checkPageWrite(app: App, input: PageInput) {
   const checked = checkPageContent(app, input);
+  if (!isWikiKnowledgePage(input.spaceId, input.slug, input.kind)) return checked;
   const { errors } = checked;
   const body = withoutHeadings(checked.body);
   const text = pageText(body);
-  if (!isIndex(input.slug, input.kind)) {
-    if ((text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < MIN_PAGE_CHARS)
-      errors.push({ kind: "empty", text: `去掉标题和链接后正文不足 ${MIN_PAGE_CHARS} 个字。写清一条结论和依据，没有内容就不要建页。` });
-    if (input.before === null) {
-      if (!extractCites(body).length && !/\b(?:src|mem):[\w-]+/.test(body) && !prose(body).match(CODE_LOCATION))
-        errors.push({ kind: "no-source", text: "新页正文缺少出处。先找到材料，用 [依据](src:<材料id>#L起-L止)、mem:<记忆id> 或代码位置引用，或用 nominate_distill 提名。" });
-      const duplicate = duplicatePage(app, input.spaceId, input.title, text);
-      if (duplicate) errors.push({ kind: "duplicate", text: `本空间已有标题或正文高度相似的页面 [[${duplicate}]]。先用 read_page 读它，再用 write_page 修改已有页。` });
-    }
+  if ((text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < MIN_PAGE_CHARS)
+    errors.push({ kind: "empty", text: `去掉标题和链接后正文不足 ${MIN_PAGE_CHARS} 个字。写清一条结论和依据，没有内容就不要建页。` });
+  if (input.before === null) {
+    if (!extractCites(body).length && !/\b(?:src|mem):[\w-]+/.test(body) && !prose(body).match(CODE_LOCATION))
+      errors.push({ kind: "no-source", text: "新页正文缺少出处。先找到材料，用 [依据](src:<材料id>#L起-L止)、mem:<记忆id> 或代码位置引用，或用 nominate_distill 提名。" });
+    const duplicate = duplicatePage(app, input.spaceId, input.title, text);
+    if (duplicate) errors.push({ kind: "duplicate", text: `本空间已有标题或正文高度相似的页面 [[${duplicate}]]。先用 read_page 读它，再用 write_page 修改已有页。` });
   }
   const narrative = prose(text).trim();
   if (isProcessLog(narrative, true))
