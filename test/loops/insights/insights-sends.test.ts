@@ -68,7 +68,7 @@ it("空窗口只给空状态，有请求时补齐空白日期，输入和输出�
 
 it("任务超过 20 个时最后一行合并剩余任务的三项次数，模型只列前 12 个", () => {
   for (let i = 1; i <= 22; i++) {
-    run(app.db, "insert into model_sends values(?, 'oneoff', ?, 'demo', ?, ?, ?, 0, 0)",
+    run(app.db, "insert into model_sends(day,site,task,provider,model,outcome,sends,tokens_in,tokens_out) values(?, 'oneoff', ?, 'demo', ?, ?, ?, 0, 0)",
       period.from, `task-${i}`, `model-${i}`, i === 1 ? "failed" : i === 2 ? "refused" : "ok", i);
   }
   const [s] = insights(app, "owner", period, onlySends).sections;

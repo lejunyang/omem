@@ -31,6 +31,16 @@ export type ModuleConfig<S extends z.ZodObject = z.ZodObject> = {
   secretEnvLiterals?: readonly string[];
 };
 
+export const noJudgeActions = ["run", "hold", "skip"] as const;
+export type ModelTask = {
+  id: string;
+  label: string;
+  /** 向量、重排等任务内的步骤没有独立通道。 */
+  lane?: "P0" | "P1" | "P2" | "P3";
+  /** 只有经过轻判的任务才填。A2 由心跳巡检读取，其余入口在 B1 接入。 */
+  onNoJudge?: (typeof noJudgeActions)[number];
+};
+
 export type ModuleManifest = {
   /** Lower-case letters and digits, as a plugin id. Names the settings key, the capability prefix and `/api/<id>/`. */
   id: string;
@@ -57,6 +67,8 @@ export type ModuleManifest = {
   recoveredReplyAllowed?: (app: App, from: { userId: string; createdAt: number; threadSettings: Readonly<Record<string, unknown>> }) => boolean;
   roles?: { name: string; file: URL; group: string; upkeep?: boolean }[];
   runKinds?: Record<string, RunHandler>;
+  /** 历史计数也要查，按全部内置角色展开，含已关闭模块。 */
+  modelTasks?: (roles: readonly string[]) => readonly ModelTask[];
   schedules?: { id: string; kind: string; cron: string; previous?: readonly string[]; enabled: boolean; label: string; run(app: App, s: Schedule): unknown }[];
   /** The groups its tools are in (tool-help.ts TOOL_GROUPS): `capability` is a capability or permission name, `doc` the page skills/omem/references/<doc>.md. */
   toolGroups?: { id: string; label: string; capability: string; doc: string; tools: string[] }[];

@@ -16,6 +16,15 @@ export const codingModule: ModuleManifest = {
   id: "coding",
   label: "编码与评审",
   description: "编码交办、需求拆分、评审、工作区和 CI；关闭后保留历史、材料和需求读取",
+  modelTasks: () => [
+    { id: "req-split:req-splitter", label: "需求拆分", lane: "P0" },
+    { id: "code:business-analyst", label: "编码需求预判", lane: "P0" },
+    { id: "code:coder", label: "交办编码", lane: "P0" },
+    { id: "agent:coder", label: "并行编码", lane: "P0" },
+    ...["code", "review", "agent"].flatMap(kind => roles.filter(role => role.startsWith("review")).map(role => ({
+      id: `${kind}:${role}`, label: kind === "agent" ? "编码复看" : "编码评审", lane: "P0" as const,
+    }))),
+  ],
   adopts: { roles, runKinds: ["code", "review", "req-split"], schedules: ["review-thread-sync"] },
   roles: roles.map(name => ({ name, file: new URL(`./roles/${name}.md`, import.meta.url), group: "code", upkeep: name === "req-splitter" })),
   runKinds: {

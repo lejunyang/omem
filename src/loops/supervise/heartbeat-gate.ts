@@ -6,6 +6,7 @@ import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
+import { modelTask } from "../../kernel/modules/host.ts";
 import type { FreshSource } from "./heartbeat-material.ts";
 import type { Item } from "../../context/items/store.ts";
 import { ownerContextParts } from "../chat/owner-now.ts";
@@ -105,7 +106,7 @@ export function restartFresh(app: App, at: string) {
   setKv(app.db, SOURCE_CURSOR, JSON.stringify({ since: at }));
 }
 
-/** Only a successful Agent turn or a durable deferral may move this page's checkpoint. */
+/** Advance after a completed turn, durable deferral or explicit skip. */
 export function commitFresh(app: App, page: Page, skipped?: Fresh[], allowed?: () => boolean): "committed" | "stale" | "full" {
   return tx(app.db, () => {
     if (skipped) lockSkipped(app);
@@ -159,7 +160,7 @@ const explicitRefs = (watching: Item[]) => new Set(watching.flatMap(i => {
   return refIds([...i.sourceRefs, ...selected]);
 }));
 
-export type Gate = { look: boolean; why: string };
+export type Gate = { look: boolean; why: string; skip?: true };
 
 /** Whether the agent should look at this tick's new material; `why` goes on the run. */
 export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], sent: { title: string }[], signal?: AbortSignal, extra: Record<string, string> = {}, ref?: string, scheduled = false): Promise<Gate> {
@@ -169,7 +170,10 @@ export async function heartbeatGate(app: App, watching: Item[], fresh: Fresh[], 
   if (result.verdict === "cooling") {
     const refs = explicitRefs(watching);
     if (scheduled && fresh.length && fresh.every(s => s.kind !== "chat" && !refs.has(s.id))) {
-      return { look: false, why: "决策模型仍在限流；这批普通材料未判，留到补看，不启动助手" };
+      const task = modelTask("heartbeat:heartbeat")!;
+      const action = app.config.ai.decision.tasks?.[task.id]?.onNoJudge ?? task.onNoJudge;
+      if (action === "hold") return { look: false, why: "决策模型仍在限流；这批普通材料未判，留到补看，不启动助手" };
+      if (action === "skip") return { look: false, skip: true, why: "决策模型仍在限流，跳过这批普通材料" };
     }
     return { look: true, why: "预筛限流；这批材料照常交给助手" };
   }

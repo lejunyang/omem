@@ -306,7 +306,7 @@ export async function heartbeat(ctx: RunContext, { offerDeadlineChecks, queueDea
     ctx.signal.throwIfAborted();
     if (!canFinish()) return idle;
     if (!g.look) {
-      const committed = gate.commitFresh(app, page, fresh, canFinish);
+      const committed = gate.commitFresh(app, page, g.skip ? undefined : fresh, canFinish);
       if (committed === "committed") return { quiet: true, reminders: due.length, summary: g.why, gated: true };
       if (committed === "stale") return idle;
       ctx.event("status", { text: "补看队列已满，这一批直接看，不挤掉待补看的材料" });
