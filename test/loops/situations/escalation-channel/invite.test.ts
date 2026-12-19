@@ -162,4 +162,25 @@ describe("升级邀请的改前行为对照", () => {
     compareBaseline("disabled", { invite, status: pending.status, targets: JSON.parse(pending.targets), error: JSON.parse(pending.steps)[0].error, audits: audits() });
     expect(create).not.toHaveBeenCalled();
   });
+  it("目录查询期间关闭飞书，丢弃已查到的名单并只记本地失败", async () => {
+    const instance = await setup([{ kind: "invite", people: ["小王"] }]);
+    const handler = points.situationChats("lark")!;
+    const create = vi.fn(), send = vi.fn();
+    setLarkClient({ im: { chatMembers: { create }, message: { create: send } } } as never);
+    vi.spyOn(points, "situationChats").mockReturnValue({ ...handler, async resolvePeople() {
+      await Promise.resolve();
+      syncModules({ modules: { disabled: ["lark"] } });
+      return [{ id: "ou_wang", name: "小王", ids: ["ou_wang"] }];
+    } });
+    await escalateSituation(app, instance, "manual", "请核对", "run_invite");
+    const pending = one<{ status: string; step_at: string | null; targets: string; steps: string }>(app.db,
+      "select status,step_at,targets,steps from situation_escalations")!;
+    expect(pending).toMatchObject({ status: "waiting", step_at: null, targets: "[]" });
+    const error = JSON.parse(readFileSync(fixture, "utf8")).disabled.invite.message;
+    expect(JSON.parse(pending.steps)).toMatchObject([{ kind: "invite", error, targets: [] }]);
+    expect(create).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(audits()).toEqual([]);
+  });
+
 });

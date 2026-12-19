@@ -17,9 +17,10 @@ type Pending = { id: string; instance_id: string; context_id: string; scene: str
 const iso = (ms: number) => new Date(ms).toISOString();
 
 type Target = { id: string; name: string; ids: string[] };
+const CHANNEL_UNAVAILABLE = "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务";
 function requireEscalationChannel() {
   const chats = situationChats("lark");
-  if (!moduleEnabled("lark") || !chats?.resolvePeople || !chats.invitePeople) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
+  if (!moduleEnabled("lark") || !chats?.resolvePeople || !chats.invitePeople) throw new HttpError(503, CHANNEL_UNAVAILABLE);
   return { resolvePeople: chats.resolvePeople, invitePeople: chats.invitePeople };
 }
 async function escalationTargets(app: App, people: string[], chatId?: string) {
@@ -44,14 +45,19 @@ async function inviteTargets(app: App, i: SituationInstance, targets: Target[], 
   }
 }
 
-/** Recheck after directory lookups and every outgoing step. A detached group is not a destination. */
-function liveTarget(app: App, i: SituationInstance, p?: Pending) {
-  if (!moduleEnabled("situations") || !moduleEnabled("lark") || !i.chatId) return false;
+/** The round must still own its waiting step even to record a local, non-sent result. */
+function liveRoundTarget(app: App, i: SituationInstance, p?: Pending) {
+  if (!moduleEnabled("situations") || !i.chatId) return false;
   const fresh = requireInstance(app, i.userId, i.id);
   if (fresh.status !== "active" || fresh.closingRun || fresh.chatId !== i.chatId || !situationResumable(app, fresh)) return false;
   if (p && (!situationAccepts(app, Date.parse(p.started_at)) || !one(app.db,
     "select 1 from situation_escalations where id=? and step=? and status='waiting'", p.id, p.step))) return false;
   return true;
+}
+
+/** Recheck channel availability as well before any outgoing step. */
+function liveTarget(app: App, i: SituationInstance, p?: Pending) {
+  return moduleEnabled("lark") && liveRoundTarget(app, i, p);
 }
 
 export async function escalateSituation(app: App, i: SituationInstance, scene: string, note: string, runId: string, at = Date.now()) {
@@ -78,9 +84,12 @@ async function executeStep(app: App, p: Pending, i: SituationInstance, at: numbe
     requireEscalationChannel();
     if (step.kind !== "command") targets = await escalationTargets(app, step.people, step.kind === "mention" ? i.chatId! : undefined);
   } catch (e) { error = (e as Error).message; }
-  if (!liveTarget(app, i, p)) return;
+  if (!liveRoundTarget(app, i, p)) return;
+  const channelOff = !moduleEnabled("lark");
+  // Keep a local failure receipt, never a send/invite or a fake response clock for a step that did not run.
+  if (channelOff) { targets = []; error = CHANNEL_UNAVAILABLE; }
   // Persist recipients and the wait before writing outward; live events can arrive during the request.
-  run(app.db, "update situation_escalations set step_at=?,due_at=?,targets=? where id=?", iso(at), iso(at + scene.waitMinutes * 60_000), JSON.stringify(targets), p.id);
+  run(app.db, "update situation_escalations set step_at=?,due_at=?,targets=? where id=?", channelOff ? null : iso(at), iso(at + scene.waitMinutes * 60_000), JSON.stringify(targets), p.id);
   try {
     if (error) throw new Error(error);
     // The main bot's instance; written as is (no citation rewriting), and failing when the bot is not connected.
