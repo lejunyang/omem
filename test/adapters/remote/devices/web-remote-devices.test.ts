@@ -10,6 +10,8 @@ describe("device sessions on the remote page (web/src/modules/remote/lib/devices
     expect(canShowRemote({ ...onlyDevice, sessions: [{ ended: "revoked" }] })).toBe(false);
     expect(canShowRemote({ available: true })).toBe(true);
     expect(canShowRemote({ available: false })).toBe(false);
+    expect(canShowRemote({ available: false, emulator: true })).toBe(true);
+    expect(canStartRemote({ available: false, emulator: true })).toBe(false);
   });
 
   it("成员有浏览器权限但机器只装了 aactl 时，能看交来的手机，不能新建会话", () => {

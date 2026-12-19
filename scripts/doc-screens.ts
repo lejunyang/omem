@@ -2820,7 +2820,7 @@ async function prepareRemoteDemo(page: Page) {
   const agent = { ...session, id: "rs_demo2", title: "预发 · 退款申请页", browser: { name: "Chrome", url: "https://staging.example.com/refund/apply", profile: null }, viewers: 0, runId: "r_demo_check", spaceId: "shop", grants: [] };
   const sessions = [session, agent];
   const caps: Record<string, string[]> = { xiaozhou: ["remote.view"], xiaolin: ["remote.view", "remote.operate"], xiaowu: [] };
-  await page.route("**/api/remote", (r) => r.fulfill({ json: { available: true, version: "0.0.9", sessions, profiles: ["后台"], windowAvailable: true } }));
+  await page.route("**/api/remote", (r) => r.fulfill({ json: { available: true, version: "0.0.9", sessions, profiles: ["后台"], windowAvailable: true, emulator: true } }));
   await page.route("**/api/remote/recordings", (r) => r.fulfill({ json: [] }));
   await page.route("**/api/remote/browser-profiles", (r) => r.fulfill({ json: [] }));
   await page.route("**/api/remote/sessions/*/view", (r) => {
@@ -3228,7 +3228,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   // The picker is entirely synthetic, including the attached devices and plugin pool.
   { name: "remote-devices", path: "/remote", before: async (p) => {
     await p.route("**/api/remote", r => r.fulfill({ json: {
-      available: false, version: null, desktop: true, mayBrowse: true, device: { available: true, version: "0.0.1" },
+      available: false, version: null, desktop: true, mayBrowse: true, emulator: true, device: { available: true, version: "0.0.1" },
       sessions: [], profiles: [], windowAvailable: false,
     } }));
     await p.route("**/api/remote/browser-profiles", r => r.fulfill({ json: [] }));
@@ -3244,6 +3244,14 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     } }));
   }, prepare: async p => {
     await p.getByText("退款回归机", { exact: true }).waitFor();
+  } },
+  { name: "remote-emulator", path: "/remote/emulator", before: async p => {
+    await p.route("**/api/emulator/status", r => r.fulfill({ json: {
+      installed: true, host: true, network: true, chromium: true, version: "v0.0.1", phones: [],
+    } }));
+  }, prepare: async p => {
+    await p.getByRole("radio", { name: "omem 服务端" }).click();
+    await p.getByLabel("手机名称").fill("测试机");
   } },
   // 远程 → 交给成员: 小林 already operates it; 小周 is handed it to watch for two hours through the sheet.
   { name: "remote-grants", path: "/remote", before: prepareRemoteDemo, prepare: async (p) => {

@@ -4,6 +4,8 @@
 
 第三种会话是设备：一台经 ADB 连在这台机器上的 Android 手机，画面和人工操作由 ai-auto-android（`aactl`）提供，omem 同样只起停进程、转发画面和管授权；设备会话不录制。只装了 `aactl` 时，本人可以新建设备会话。获授权的成员可以从导航或直达链接查看交给自己的设备。
 
+也可以在“远程”页单独打开 [Android 模拟器](#android-模拟器)。用户选择在自己的浏览器里运行，或由本人在服务端启动。用户手动授权后，右侧对话和本人的飞书私聊可以操作这台手机。
+
 ## 用法
 
 1. 在“远程”页新建会话，选择“浏览器”“桌面”或“设备”。
@@ -126,7 +128,7 @@
 
 | 接口 | 参数与结果 |
 | --- | --- |
-| `GET /api/remote` | 包含 `device: { available, version }`，对应 aactl。原有顶层的 `available`、`version` 仍对应 aad。 |
+| `GET /api/remote` | `device: { available, version }` 对应 aactl，`available`、`version` 对应 aad。`emulator` 表示当前用户是否能看到模拟器入口。 |
 | `GET /api/remote/devices` | 仅本人。返回 `{ devices, providers }`。ADB 列表每项有 `serial, model, state, session`。型号未知或没有会话时相应字段为 `null`。来源每项有 `id, label, offers`，单个来源失败时该项带 `error`，其余照常返回。 |
 | `POST /api/remote/devices/connect` | 仅本人。提交 `{ address }`，格式为 `host:port`。连接后返回 `{ serial }`。 |
 | `POST /api/remote/sessions` | 本人可提交 `{ kind: "device", serial }`，或 `{ kind: "device", provider, key?, minutes? }`。 |
@@ -141,6 +143,29 @@
 来源在 `acquire` 的结果里带 `held: true` 表示这台设备在这次调用前就由这个人占着（比如他在别处占用后来这里看画面）：这种设备不记占用审计，关会话时不归还。ADB 端点在打开前已经连着的，关会话时也不断开，只断开这次会话自己连上的。
 
 会话关闭时，omem 关掉 assist 的标准输入，等待进程退出，再断开为该租约连接的 ADB 端点并归还设备。占用成功后遇到连接或启动失败，也执行同样的清理。断开或归还失败会记日志，归还结果和占用都记在 `audit_events`。aactl 0.0.1 缺少 `devices disconnect`，宿主用 `aactl doctor --json` 找到它实际使用的 adb，再执行 `adb disconnect`。
+
+### Android 模拟器
+
+`emulator` 模块在“团队研发”预设启用。安装镜像与启用模块分开。运行 `omem setup emulator` 会调用 osdk 0.0.17 的 `cache fetch`，也可用 `--from <目录>` 导入。两种方式都在临时目录检查文件类型、长度和 SHA-256，再把目录移到 `remote/wasmdroid/v0.0.1/`。`--check` 只检查这份安装。
+
+版本、文件和摘要见 `src/adapters/remote/emulator/release.ts`。首台手机启动时复核文件，页面从 ZIP 读取，系统镜像按区间读。每次响应在内存里调整资源路径、用户存储、内存和存档限制。升级发布包时要重新核对 `bundle.ts` 的替换点。缺匹配或多处匹配都停止加载。
+
+| 接口 | 作用 |
+| --- | --- |
+| `GET /api/emulator/status` | 安装情况、能否使用服务端和网络、当前用户在线的手机。 |
+| `POST /api/emulator/phones` | 传 `mode`（`browser` 或 `host`）、`name`、`memory`（2048、3072、4096 MiB，默认 3072）、`network`、`adb`。后两项默认关闭。每人最多四台，不能重复启动同一份资料。 |
+| `POST /api/emulator/phones/:id/access` | `access` 为 `off`、`chat` 或 `direct`。首次授权创建独立网页对话，`direct` 还允许这个人的飞书私聊。同一个人只能授权一台手机接收私聊操作。 |
+| `POST /api/emulator/phones/:id/act` | 人工截图、点按、滑动、按键、输入或存档。人工输入先收回对话授权。 |
+| `GET /api/emulator/phones/:id/frame` | 仅本人查看自己服务端手机的缩略画面。浏览器手机在本地显示。 |
+| `DELETE /api/emulator/phones/:id` | 停止手机、收回授权、关闭中继和调试端口。保存期间不能停止。 |
+
+用户须有个人空间读取权和自己的远程浏览器权限。只读访客和观察者不能启动。只有本人能在服务端开手机。服务端从 omem 回环地址启动独立的无头 Chromium，使用一次性启动票据。勾选 ADB 才把手机调试端口转到服务端 `127.0.0.1` 的随机端口，本机装有 aactl 时尝试自动连接。仍需在手机上确认调试密钥。
+
+模拟器页为 `/?emulator=1#/remote/emulator`。代理要保留 `Cross-Origin-Opener-Policy: same-origin`、`Cross-Origin-Embedder-Policy: require-corp`，转发 `/phone/` 的 HTTP、Range、WebSocket 请求和原始主机名。页面和工作线程的存储按用户、运行位置、名称、内存、联网选项分开。存档留在运行手机的浏览器资料里。数据盘 4 GiB，存档内未压缩的变更块上限 2 GiB。
+
+每台手机的 `/phone/:id/` 使用单独的 HttpOnly Cookie。控制通道只接受固定操作，串行执行，按请求编号核对返回。网络通道用 Wisp v1，仅在用户勾选联网并有 `emulator.network` 能力时开放。服务端检查 DNS 结果，直接连接通过检查的公网地址，限制 TCP 80 和 443。用 Fake IP 代理时，可用 `OMEM_EMULATOR_FAKE_IP_DOMAINS` 列出允许解析到 `198.18.*` 的域名后缀，逗号分隔。禁止直接传入这段地址。
+
+`emulator_status` 和 `emulator_control` 从本次提问找手机，不接受模型传入的设备号。运行须由同一用户在个人空间主动提问，且在授权后创建。群聊、后台任务、转交、其他网页对话不能调用。每次操作前和收到结果后都核对授权，收回授权后不再交付截图。授权和操作记审计，助手操作还记运行事件。服务重启或手机掉线会结束授权。
 
 ## 录制
 

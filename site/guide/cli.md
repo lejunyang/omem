@@ -106,6 +106,10 @@ omem doubao status | auth [--app <appId>] | send-test  # 查看豆包权限、�
 omem setup embeddings --model bge-small-zh              # 开启本地向量检索（可选 bge-base-zh / bge-m3）
 omem setup rerank [--threads 16]                        # 开启本地重排模型 bge-reranker-v2-m3（--off 关闭）
 omem setup desktop                                      # 安装或更新桌面与浏览器控制组件（aad）
+omem setup device                                       # 安装或更新 Android 设备工具（aactl）
+omem setup emulator                                     # 安装 WasmDroid 页面和系统镜像
+omem setup emulator --from ./local-data                 # 首次安装也可从本机导入原始发布文件
+omem setup emulator --check                             # 只校验已有文件
 omem setup ffmpeg [--concurrency 4 --auto lossy]        # 安装 ffmpeg 并配置附件自动压缩
 omem setup shell-gate [--check | --remove]              # 让 Agent 起的 bash、zsh 先找到 omem 的命令垫片（命令规则和录像才生效）
 
