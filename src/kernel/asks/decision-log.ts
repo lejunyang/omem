@@ -5,6 +5,7 @@ import { decide, decideMany, describeDecision, type DecisionOptions, type Decisi
 import { runClasses, type RunClass } from "../agent/run/run-classes.ts";
 import { completionRate, DECISION_SCENES, type DecisionScene, type DecisionReport, type RouteResults, type RouteClassReport } from "./decision-scenes.ts";
 import { json, newId, now, untilAbort } from "../../core/util.ts";
+import { judgedTasks } from "../modules/host.ts";
 
 export { DECISION_SCENES, type DecisionScene } from "./decision-scenes.ts";
 type Material = string | Record<string, unknown>;
@@ -285,7 +286,7 @@ export function decisionReport(app: App, { days = 30 } = {}): DecisionReport {
     return { scene, ...s, threshold: sceneThreshold(app, scene), ...base, labelled: base.needed + base.unneeded + base.unclear, labelsEnabled, thresholds, suggested: labelsEnabled ? suggested : null,
       suggestion: !labelsEnabled ? "这个场景只记录，不标注结果" : base.labelledRiskyChoices < 20 ? enough : suggested === null ? "已知漏看仍超过 5%，先按现在的门槛" : `可考虑门槛 ${suggested}，只供参考，不会自动修改` };
   });
-  return { days, scenes, routes: routeReport(app, since), models: decisionModelStats(app, since, iso(Date.now() + 1), false) };
+  return { days, scenes, routes: routeReport(app, since), models: decisionModelStats(app, since, iso(Date.now() + 1), false), tasks: judgedTasks() };
 }
 export type { DecisionReport } from "./decision-scenes.ts";
 

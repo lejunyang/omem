@@ -28,7 +28,7 @@ export type RouteClassReport = { classId: string; name: string; decision: RouteR
 export type DecisionModelReport = {
   task: string; questionId?: string; model: string; shadow: boolean; answers: number; agreement: number; misses: number; wasted: number;
 };
-export type DecisionReport = { days: number; scenes: DecisionSceneReport[]; routes: RouteClassReport[]; models: DecisionModelReport[] };
+export type DecisionReport = { days: number; scenes: DecisionSceneReport[]; routes: RouteClassReport[]; models: DecisionModelReport[]; tasks: { id: string; label: string }[] };
 
 export function completionRate({ completed, settled }: RouteResults) {
   return settled ? `${Math.round(100 * completed / settled)}%（${completed}/${settled}）` : "暂无已知结果";

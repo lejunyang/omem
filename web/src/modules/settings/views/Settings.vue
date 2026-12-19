@@ -114,7 +114,7 @@ const CARDS: Record<string, Tab> = {
   "memory-quality": "search", rerank: "search", embeddings: "search", "passive-memory": "search", "run-context": "search", "search-providers": "search", "asks-backfill": "search", "distill-limits": "search", citations: "search",
   "agent-accounts": "members", "credential-holds": "members", "member-assist": "members", "member-privacy": "members", "member-library": "members", "member-space-work": "members", desktop: "peers", device: "peers", "web-url": "peers", "preview-share": "peers", "accept-work": "peers", "node-mode": "peers",
   "lark-docs": "connect", "lark-recent-docs": "connect", "lark-kb": "connect", "lark-capture": "connect", platforms: "connect", "source-parsers": "connect",
-  timezone: "schedules",
+  timezone: "schedules", "chat-ingest": "schedules", "reading-tiers": "schedules",
   shortcuts: "commands", "ai-commands": "commands", "builtin-commands": "commands", "command-match": "commands", "command-conflicts": "commands",
   "operation-rules": "security", "rule-packs": "security", "operation-facts": "security", sandbox: "security", "sandbox-grants": "security", "sandbox-conformance": "security", "full-access": "security", "tool-approvals": "security", egress: "security", "cloud-tools": "security", credentials: "security", "learned-troubles": "security", trail: "security",
 };
