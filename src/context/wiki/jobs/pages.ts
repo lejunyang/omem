@@ -13,6 +13,7 @@ import { citeChanges, citeChangesText } from "../../sources/links/cite-anchors.t
 import { createRun, runUser, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
+import { syncLintPages } from "../upkeep.ts";
 
 // --------------------------------------------------------------------- wiki
 
@@ -167,8 +168,11 @@ export async function syncSpace(ctx: RunContext) {
   ctx.event("status", { text: `新增 ${report.created}，更新 ${report.updated}，移除 ${report.removed}，未变 ${report.unchanged}` });
   const space = getSpace(ctx.app, spaceId);
   // The sync is the core's; checking the pages it affected is the wiki module's.
-  if ((report.updated || report.removed) && moduleEnabled("wiki") && space.settings.autoLint !== false && can(ctx.app, userId, "wiki.write", spaceId) && listPages(ctx.app, spaceId).length && stalePages(ctx.app, spaceId, userId).length)
-    createRun(ctx.app, { kind: "wiki-lint", spaceId, userId, title: "检查受影响页面", parentId: ctx.run.id });
+  if ((report.updated || report.removed) && moduleEnabled("wiki") && space.settings.autoLint !== false && can(ctx.app, userId, "wiki.write", spaceId) && listPages(ctx.app, spaceId).length) {
+    const stale = stalePages(ctx.app, spaceId, userId).map(p => p.page_id.slice(spaceId.length + 1));
+    const pages = syncLintPages(ctx.app, spaceId, stale);
+    if (pages.length) createRun(ctx.app, { kind: "wiki-lint", spaceId, userId, title: "检查受影响页面", parentId: ctx.run.id, input: { pages } });
+  }
   return { created: report.created, updated: report.updated, removed: report.removed, unchanged: report.unchanged, skipped: report.skipped.length, ...(sub ? { submodules: sub } : {}) };
 }
 

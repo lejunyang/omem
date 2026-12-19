@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { one } from "../../../src/core/db.ts";
+import { describe, expect, it, vi } from "vitest";
+import { one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { passiveBlock, passiveRecall, sameTopicPairs } from "../../../src/context/memory/passive.ts";
+import { nearMemories, passiveBlock, passiveRecall, sameTopicPairs } from "../../../src/context/memory/passive.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
-import { recallStats, recordRecalls } from "../../../src/context/memory/recall-stats.ts";
+import { markUsed, recallStats, recordRecalls } from "../../../src/context/memory/recall-stats.ts";
+import { setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { remember, updateMemoryText } from "../../../src/context/memory/store.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
@@ -28,6 +29,53 @@ async function setup() {
 }
 
 describe("passive recall", () => {
+  it("skips only memories carried 20 times without a citation or help in the last 90 days", async () => {
+    const { app, ids } = await setup();
+    const input = { text: "项目 A 周二发布前要做什么？", spaces: ["personal"], userId: "owner", threshold: 0, limit: 3 };
+    const carried = async () => (await passiveRecall(app, input)).map(h => h.memory.id);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      recordRecalls(app, [ids.other, ids.deploy], { runId: "old", via: "passive" });
+      markUsed(app, "old", [ids.deploy]);
+      vi.setSystemTime(Date.now() + 91 * 86_400_000);
+      for (let i = 0; i < 19; i++) recordRecalls(app, [ids.deploy, ids.pref, ids.other], { runId: `chat-${i}`, via: "passive" });
+      const before = await carried();
+      expect(new Set(before)).toEqual(new Set([ids.deploy, ids.pref, ids.other]));
+      recordRecalls(app, [ids.deploy, ids.pref], { runId: "twentieth", via: "passive" });
+      run(app.db, "update memory_recalls set helped = 1 where run_id = ? and memory_id = ?", "twentieth", ids.pref);
+      expect(await carried()).toEqual(before.filter(id => id !== ids.deploy));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("fills the slot before reranking and restores it only after a recall result was used", async () => {
+    const { app, ids } = await setup();
+    const input = { text: "项目 A 每周二下午发布，发布前要先跑回归测试。", spaces: ["personal"], userId: "owner", threshold: 0, limit: 1 };
+    const first = async () => (await passiveRecall(app, input)).map(h => h.memory.id);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      expect(await first()).toEqual([ids.deploy]);
+      const asOf = new Date().toISOString();
+      vi.setSystemTime(Date.now() + 1000);
+      for (let i = 0; i < 20; i++) recordRecalls(app, [ids.deploy], { runId: `chat-${i}`, via: "passive" });
+      expect(await first()).toEqual([ids.pref]);
+      expect((await nearMemories(app, input))[0].memory.id).toBe(ids.deploy);
+      expect((await passiveRecall(app, { ...input, asOf }))[0].memory.id).toBe(ids.deploy);
+      app.config.rerank = { ...app.config.rerank, enabled: true, top: 1 };
+      setRerankerForTests((_q, passages) => passages.map(() => 1));
+      expect(await first()).toEqual([ids.pref]);
+      app.config.rerank.enabled = false;
+      const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: "lookup", spaceId: "personal", spaces: ["personal"], tools: new Set(["recall"]), actor: "agent" }))!;
+      const found = await callTool(ctx, "recall", { query: "发布前要先跑回归测试" });
+      expect(found.text).toContain(ids.deploy);
+      expect(await first()).toEqual([ids.pref]);
+      markUsed(app, "lookup", [ids.deploy]);
+      expect(await first()).toEqual([ids.deploy]);
+    } finally {
+      setRerankerForTests(null);
+      vi.useRealTimers();
+    }
+  });
+
   it("adds only memories above the gate, within the run's spaces and agent, of every kind but what the run was already told", async () => {
     const { app, ids } = await setup();
     const hits = await passiveRecall(app, { text: "项目 A 周二发布前要做什么？", spaces: ["personal"], userId: "owner", threshold: 0.5 });

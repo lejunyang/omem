@@ -13,7 +13,7 @@ import { def } from "../../../kernel/tools/registry.ts";
 import { requireContextOpen } from "../../../kernel/modules/context-classes.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
 import { citeText } from "../../../context/sources/links/cite-anchors.ts";
-import { CHAT_ASPECTS, PERSON_ASPECTS, currentFact, retractProfileFact, writeProfileFact, readProfile } from "../../../context/sources/profiles.ts";
+import { CHAT_ASPECTS, CHAT_KIND_CODES, PERSON_ASPECTS, currentFact, retractProfileFact, writeProfileFact, readProfile } from "../../../context/sources/profiles.ts";
 
 // ------------------------------------------------------------------ 整理结果与画像 (docs/v2/context/source-findings.md)
 
@@ -148,15 +148,16 @@ export function registerFindingTools() {
 
   def({
     name: "update_profile",
-    description: "新增或修订一条群或人的画像事实。subject：chat:<群 id> 或 person:<open_id / 邮箱>（任务里列出的 person:<…> 照抄；宿主认不出的人会拒绝）。aspect：群 purpose 用途、kind 类型（单事临时群 / 项目群 / 值班工单群 / 公开讨论群 / 通知群）、topic 最近在谈的事、driver 某话题谁在推；人 role 角色和团队、works_on 在做什么、key_in 在哪个群或话题里是关键人物。topic / driver / key_in 要写 topic（话题短语）；works_on 对得上本人的事项或工作线时带 item_id，事项结束后这条就算过去的事。text 一句话，refs 至少一条引用：群的要引这个群的消息，人的要引他说的话、@ 他或点到他名字的行。同一条事实再说一遍只会补上引用；同一方面已经有一条（群的用途和类型、人的角色、同一话题或同一事项）时说法变了要带 revises（旧事实 id）和 reason 修订，宿主不收并排的第二条。修订时引用的行要在本次运行里先 read_source 读过；retract 标那条有误。怎么和某人打交道不写这里，写本人的人物卡。",
+    description: "新增或修订一条群或人的画像事实。subject：chat:<群 id> 或 person:<open_id / 邮箱>（任务里列出的 person:<…> 照抄；宿主认不出的人会拒绝）。aspect：群 purpose 用途、kind 类型（单事临时群 / 项目群 / 值班工单群 / 公开讨论群 / 通知群）、topic 最近在谈的事、driver 某话题谁在推；人 role 角色和团队、works_on 在做什么、key_in 在哪个群或话题里是关键人物。topic / driver / key_in 要写 topic（话题短语）；works_on 对得上本人的事项或工作线时带 item_id，key_in 可带普通事项的 item_id，事项结束后这条就算过去的事。text 一句话，refs 至少一条引用：群的要引这个群的消息，人的要引他说的话、@ 他或点到他名字的行。同一条事实再说一遍可补引用和类型代码；同一方面已经有一条（群的用途和类型、人的角色、同一话题或同一事项）时说法变了要带 revises（旧事实 id）和 reason 修订，宿主不收并排的第二条。修订时引用的行要在本次运行里先 read_source 读过；retract 标那条有误。怎么和某人打交道不写这里，写本人的人物卡。",
     write: true,
     schema: z.object({
       subject: z.string().trim().min(1),
       aspect: z.enum([...CHAT_ASPECTS, ...PERSON_ASPECTS]),
+      kind_code: z.enum(CHAT_KIND_CODES).optional().describe("kind 用的群类型代码。temporary 单事临时群，project 项目群，duty 值班工单群，public 公开讨论群，notice 通知群"),
       topic: z.string().trim().max(60).optional(),
       text: z.string().trim().min(1).max(300),
       refs: lineRefs,
-      item_id: z.string().trim().min(1).nullable().optional().describe("works_on：他在做的是本人的哪件事项或哪条工作线（id）；修订时传 null 去掉"),
+      item_id: z.string().trim().min(1).nullable().optional().describe("works_on 对应的事项或工作线 id，key_in 对应的普通事项 id，修订时传 null 去掉"),
       revises: z.string().optional(),
       retract: z.boolean().optional().describe("和 revises 一起用：那条事实有误，不再给别的运行"),
       reason: z.string().trim().max(500).optional(),
@@ -174,7 +175,7 @@ export function registerFindingTools() {
         return `已把 ${old.id} 标为有误（${retractProfileFact(ctx.app, old.id, a.reason!, w)}）`;
       }
       if (a.revises) requireReadBefore(ctx.app, ctx.runId, w.userId, [], a.refs);
-      const r = await writeProfileFact(ctx.app, { subject: a.subject, aspect: a.aspect, topic: a.topic ?? null, text: a.text, refs: a.refs, itemId: a.item_id, revises: a.revises ?? null, reason: a.reason ?? null }, w);
+      const r = await writeProfileFact(ctx.app, { subject: a.subject, aspect: a.aspect, kindCode: a.kind_code, topic: a.topic ?? null, text: a.text, refs: a.refs, itemId: a.item_id, revises: a.revises ?? null, reason: a.reason ?? null }, w);
       return r.action === "merged" ? `这条事实已有（${r.id}，${r.subject}），补上了引用` : r.action === "revised" ? `已修订 ${a.revises} → ${r.id}（${r.subject}）` : `已记下 ${r.id}（${r.subject}）`;
     },
   });

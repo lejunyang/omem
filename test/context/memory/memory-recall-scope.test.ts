@@ -15,6 +15,7 @@ import { boot } from "../../../src/main.ts";
 import { ensureFolder, ownFolderNote } from "../../../src/context/memory/folders.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { markUsed, memoriesWithRecall, recallPurpose, recallStats, recordRecalls } from "../../../src/context/memory/recall-stats.ts";
+import { idleMemories } from "../../../src/kernel/agent/run/idle-memories.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { readProcess, SearchTimeout } from "../../../src/context/search/read-process.ts";
 import { fakeEmbedder, testApp, readyHome } from "../../helpers.ts";
@@ -71,6 +72,37 @@ describe("memory recall scope", () => {
     expect(recallPurpose("ingest")).toBe("upkeep");
     for (const name of ["heartbeat", "investigator", undefined]) expect(recallPurpose(name)).toBe("answer");
     expect([...upkeepRoles].every((name) => (roleNames as readonly string[]).includes(name))).toBe(true);
+  });
+
+  it("never counts a preference as idle: it is followed, not cited", () => {
+    const app = setup();
+    const pref = memory(app, "回答用中文。", { kind: "preference" });
+    const plain = memory(app, "项目 A 发布前先跑回归测试。");
+    for (let i = 0; i < 25; i++) recordRecalls(app, [pref.id, plain.id], { runId: `task-${i}`, via: "lesson" });
+    expect(idleMemories(app.db, [pref, plain], new Date().toISOString()).map(r => r.id)).toEqual([plain.id]);
+    expect(idleMemories(app.db, null, new Date().toISOString()).map(r => r.id)).toEqual([plain.id]);
+  });
+
+  it("fills a task lesson slot after 20 unused automatic recalls and restores it when a lookup helped", async () => {
+    const app = setup();
+    app.config.embeddings.provider = "none";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const ids = Array.from({ length: 9 }, (_, i) => {
+        vi.setSystemTime(Date.now() + 1000);
+        return memory(app, `项目 A 发布前的检查步骤 ${i}`).id;
+      }).reverse();
+      const first = ids[0];
+      for (let i = 0; i < 19; i++) recordRecalls(app, [first], { runId: `task-${i}`, via: "lesson" });
+      recordRecalls(app, [first], { runId: "search", via: "recall" });
+      expect(await lessonIdsForTask(app, task())).toEqual(ids.slice(0, 8));
+      recordRecalls(app, [first], { runId: "chat", via: "passive" });
+      expect(await lessonIdsForTask(app, task())).toEqual(ids.slice(1));
+      recordRecalls(app, [first], { runId: "lookup", via: "recall" });
+      expect(await lessonIdsForTask(app, task())).toEqual(ids.slice(1));
+      run(app.db, "update memory_recalls set helped = 1 where run_id = ?", "lookup");
+      expect(await lessonIdsForTask(app, task())).toEqual(ids.slice(0, 8));
+    } finally { vi.useRealTimers(); }
   });
 
   it("orders folder hints by count, describes them and prefixes spaces only across spaces", () => {

@@ -114,13 +114,17 @@ export const workFields = {
   }).default(() => ({ ownerSeesPersonal: true, assist: { defaults: memberAssistValues.parse({}), people: {} } })),
   /**
    * The heartbeat (agents/jobs.ts): due reminders are delivered by the host; the agent is only needed
-   * when new material may bear on something watched or waited for. `gate: decision` asks the decision
-   * model first (agents/heartbeat-gate.ts) and skips the agent on a "no"; what was skipped is handed
-   * to the agent in a full sweep at least every `sweepHours`. `off`: the agent looks every time.
+   * when new material may bear on something watched or waited for. Ordinary scheduled batches wait
+   * `minGapMinutes` after a patrol. The decision gate checks ingest results before asking the model.
+   * Deferred sources are handed to the agent in a full sweep every `sweepHours`.
    */
   heartbeat: z
-    .object({ gate: z.enum(["off", "decision"]).default("decision"), sweepHours: z.number().min(1).max(72).default(12) })
-    .default({ gate: "decision", sweepHours: 12 }),
+    .object({
+      gate: z.enum(["off", "decision"]).default("decision"),
+      sweepHours: z.number().min(1).max(72).default(12),
+      minGapMinutes: z.number().min(0).default(120),
+    })
+    .default({ gate: "decision", sweepHours: 12, minGapMinutes: 120 }),
   /**
    * Nightly replay (docs/v2/loops/replay.md): the scheduled job `replay` (off by default) picks `max` past
    * questions a night and answers each again as of its time, a baseline re-run against one variant.

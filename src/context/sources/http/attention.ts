@@ -1,12 +1,16 @@
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { addSourceNote, applyAttentionRulesToExisting, deleteAttentionRule, LEVEL_LABELS, LEVELS, levelCounts, levelOf, listAttentionRules, NOTE_KINDS, removeSourceNote, saveAttentionRule, selectSources, setAttention, sourceFilter, sourceNotes, reviewQueue, reviewSourceNote, reviewNodeLevel, reviewLevelAudit } from "../intake/attention.ts";
+import { addSourceNote, applyAttentionRulesToExisting, deleteAttentionRule, LEVEL_LABELS, LEVELS, levelCounts, levelOf, listAttentionRules, NOTE_KINDS, removeSourceNote, saveAttentionRule, selectSources, setAttention, setReadingTier, sourceFilter, sourceNotes, reviewQueue, reviewSourceNote, reviewNodeLevel, reviewLevelAudit } from "../intake/attention.ts";
 import type { App } from "../../../core/app.ts";
 import { HttpError } from "../../../core/util.ts";
 import { hiddenSourceIds, setVisibility, sourceVisible, viewersOf } from "../../../kernel/identity/visibility.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
-import { listSources } from "../store.ts";
+import { getSource, listSources } from "../store.ts";
+import { READING_TIERS, supportsReadingTier } from "../intake/reading-tier.ts";
+import { retimeIngest } from "../jobs/ingest.ts";
+import { readingDetails } from "../intake/reading.ts";
+import { isOwner } from "../../../kernel/identity/permissions.ts";
 import { q, who, ownerOnly } from "../../../kernel/http/request.ts";
 
 export function registerSourceAttentionRoutes(server: FastifyInstance, app: App) {
@@ -33,9 +37,18 @@ export function registerSourceAttentionRoutes(server: FastifyInstance, app: App)
     return { counts: levelCounts(app, spacesWithCapability(app, who(req), "sources.view"), o.space), labels: LEVEL_LABELS };
   });
   server.put("/api/sources/:id/attention", async (req) => {
-    const b = q(z.object({ level: z.enum(LEVELS).nullable() }), req.body);
-    setAttention(app, [(req.params as { id: string }).id], b.level, who(req) === OWNER ? "owner" : "member");
-    return levelOf(app, (req.params as { id: string }).id);
+    const b = q(z.object({
+      level: z.enum(LEVELS).nullable().optional(),
+      readingTier: z.enum(READING_TIERS).nullable().optional(),
+    }).refine(v => v.level !== undefined || v.readingTier !== undefined, "请指定关注级别或精读档位"), req.body);
+    const id = (req.params as { id: string }).id;
+    const user = who(req), by = isOwner(app, user) ? "owner" : "member";
+    if (b.readingTier !== undefined && !supportsReadingTier(getSource(app, id))) throw new HttpError(400, "这类材料没有精读档位");
+    if (b.level !== undefined) setAttention(app, [id], b.level, by);
+    if (b.readingTier === undefined) return levelOf(app, id);
+    const source = getSource(app, id);
+    if (setReadingTier(app, id, b.readingTier, by)) retimeIngest(app, source);
+    return { ...levelOf(app, id), readingTier: readingDetails(app, source, user) };
   });
   server.post("/api/sources/attention", async (req) => {
     ownerOnly(req);

@@ -99,7 +99,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       else if (job.op === "text-query") result = await measure(`${job.stage}.sql`, async () => textQuery(job));
       else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
         const { scanAskVectors, scanMemoryVectors } = await import("./asks/ask-vectors.ts");
-        result = job.op === "ask-vectors" ? scanAskVectors(db, job.vector, job.options) : scanMemoryVectors(db, job.vector, job.sql, job.params, job.threshold, job.limit);
+        result = job.op === "ask-vectors" ? scanAskVectors(db, job.vector, job.options) : scanMemoryVectors(db, job);
       }
       else if (job.op === "browser-context") {
         const { queryBrowserContext } = await import("./browser/browser-context-worker.ts");

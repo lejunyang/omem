@@ -246,6 +246,14 @@ export function chatListened(app: App, chatId: string) {
   return (chatSettings(app, "lark-watch", chatId).contexts ?? []).length > 0;
 }
 
+export function listenReason(app: App, chatId: string, userId: string) {
+  if (contextsOfChat(app, chatId, userId).length) return "有生效的关注在看这个会话";
+  // “有人找你”的问题跟着会话走，默认关注本身没有群清单。
+  if (one(app.db, `select 1 from listen_problems p join listen_contexts c on c.id=p.context_id
+    where p.chat_id=? and p.state<>'closed' and c.user_id=? and c.status='active' and (c.expires_at is null or c.expires_at>?) limit 1`,
+    chatId, userId, now())) return "这个会话有还在跟的问题";
+}
+
 export function contextOfConversation(app: App, conversationId: string | null | undefined): ListenContext | null {
   if (!conversationId) return null;
   const r = one<Row>(app.db, "select * from listen_contexts where conversation_id = ?", conversationId);

@@ -8,7 +8,7 @@ import { entryCite, entryCiteView, ORIGINAL_GONE, type EntryCiteView } from "../
 import { commitLibrary, git } from "../../core/git.ts";
 import { getSpace, spaceDir } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, serializePage, indexPage, removeIndex, resolveSlug, aliasesOf, type PageSummary, listPages } from "./pages/storage.ts";
+import { type PageMeta, citeStale, checkSlug, wikiDir, pageFile, parsePage, serializePage, indexPage, removeIndex, resolveSlug, aliasesOf, type PageSummary, listPages, savePageEdit } from "./pages/storage.ts";
 
 export { type PageMeta, type Page, APPEND_ONLY, type PageCite, checkSlug, parsePage, serializePage, extractLinks, extractCites, resolveSourceRef, writePage, addPageAsks, replacePageAsks, deletePage, resolveSlug, readPage, pageExists, pageContext, pageAsOf, pageVersion, type PageSummary, listPages, syncWiki } from "./pages/storage.ts";
 
@@ -271,8 +271,7 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
     const { meta, body } = parsePage(readFileSync(file, "utf8"));
     const next = rewriteLinks(body, sp, { space: spaceId, map });
     if (next === body) continue;
-    writeFileSync(file, serializePage(meta, next));
-    indexPage(app, sp, slug, meta, next.trim() + "\n", statSync(file).mtime.toISOString(), { fromId: `${sp}/${slug}` });
+    savePageEdit(app, sp, slug, meta, next);
     linksFixed++;
   }
   commitLibrary(app.libraryDir, opts.message ?? `${opts.actor ?? "agent"}: move ${moves.length} pages in ${spaceId}`);
@@ -338,8 +337,7 @@ export function restoreAliases(app: App, spaceId: string, opts: { dryRun?: boole
     restored.push({ page, aliases: missing });
     if (opts.dryRun) continue;
     const next = { ...meta, aliases: [...have, ...missing] };
-    writeFileSync(file, serializePage(next, body));
-    indexPage(app, spaceId, page, next, body.trim() + "\n", statSync(file).mtime.toISOString(), { fromId: `${spaceId}/${page}` });
+    savePageEdit(app, spaceId, page, next, body);
   }
   if (restored.length && !opts.dryRun) commitLibrary(app.libraryDir, `omem: restore old paths of ${restored.length} pages in ${spaceId}`);
   return { dryRun: !!opts.dryRun, pages: restored.length, aliases: restored.reduce((n, r) => n + r.aliases.length, 0), sample: restored.slice(0, 20) };
@@ -353,8 +351,7 @@ export function restoreAliases(app: App, spaceId: string, opts: { dryRun?: boole
 export function rewritePageBody(app: App, spaceId: string, slug: string, body: string, opts: { message: string; commit?: boolean }) {
   const file = pageFile(app, spaceId, slug);
   const { meta } = parsePage(readFileSync(file, "utf8"));
-  writeFileSync(file, serializePage(meta, body));
-  indexPage(app, spaceId, slug, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), { fromId: `${spaceId}/${slug}` });
+  savePageEdit(app, spaceId, slug, meta, body);
   if (opts.commit !== false) commitLibrary(app.libraryDir, opts.message);
 }
 
@@ -376,28 +373,40 @@ export function confirmPage(app: App, spaceId: string, slugInput: string) {
 /**
  * Pages whose cited originals changed since they were written, with what changed: a cited passage
  * changed or its source went (citation anchors), or, for citations without an anchor, the source's
- * hash differs. A passage that only moved does not count. Chats that only grew are included (callers
- * leave them out by `kind`). A share entry's citation is listed by the entry's id, the change judged on its
+ * hash differs. A passage that only moved does not count. The maintenance selection leaves out
+ * chats that only grew. A share entry's citation is listed by the entry's id, the change judged on its
  * original, with neither title nor path (`entry: "hidden"`): who may see them is `staleDetailFor`'s.
  */
-export function staleDetail(app: App, spaceId: string) {
-  const rows = all<{ page_id: string; source_id: string; entry_id: string | null; uri: string; title: string; kind: string; updated_at: string; deleted_at: string | null }>(
+export function changedPages(app: App, spaceId?: string, unread?: { since: string; slug?: string }) {
+  const where = [citeStale(!unread)];
+  const params: string[] = [];
+  if (spaceId) { where.push("p.space_id = ?"); params.push(spaceId); }
+  if (unread?.slug) { where.push("p.slug = ?"); params.push(unread.slug); }
+  if (unread) {
+    where.push("not exists (select 1 from page_reads r where r.space_id = p.space_id and r.slug = p.slug and r.day >= ? and r.n > 0)");
+    params.push(unread.since);
+  }
+  const rows = all<{ page_id: string; space_id: string; slug: string; page_kind: string; page_title: string; source_id: string; entry_id: string | null; uri: string; title: string; kind: string; updated_at: string; deleted_at: string | null }>(
     app.db,
-    `select distinct c.page_id, c.source_id, c.entry_id, s.uri, s.title, s.kind, s.updated_at, s.deleted_at from page_cites c join sources s on s.id = c.source_id
-     join pages p on p.id = c.page_id where p.space_id = ? and ${citeStale(true)}`,
-    spaceId,
+    `select distinct c.page_id, p.space_id, p.slug, p.kind page_kind, p.title page_title, c.source_id, c.entry_id, s.uri, s.title, s.kind, s.updated_at, s.deleted_at
+     from page_cites c join sources s on s.id = c.source_id join pages p on p.id = c.page_id where ${where.join(" and ")}`,
+    ...params,
   );
   type Changed = { id: string; uri: string; title: string; kind: string; updatedAt: string; deleted: boolean; entry?: EntryCiteView["state"]; note?: string };
-  const by = new Map<string, { slug: string; sources: Changed[] }>();
+  const by = new Map<string, { id: string; spaceId: string; slug: string; kind: string; title: string; sources: Changed[] }>();
   for (const r of rows) {
     const s: Changed = r.entry_id
       ? { id: r.entry_id, uri: "", title: "", kind: r.kind, updatedAt: r.updated_at, deleted: !!r.deleted_at, entry: "hidden" }
       : { id: r.source_id, uri: r.uri, title: r.title, kind: r.kind, updatedAt: r.updated_at, deleted: !!r.deleted_at };
-    const e = by.get(r.page_id) ?? { slug: r.page_id.slice(spaceId.length + 1), sources: [] };
+    const e = by.get(r.page_id) ?? { id: r.page_id, spaceId: r.space_id, slug: r.slug, kind: r.page_kind, title: r.page_title, sources: [] };
     e.sources.push(s);
     by.set(r.page_id, e);
   }
-  return [...by.values()].sort((a, b) => (a.slug < b.slug ? -1 : 1));
+  return [...by.values()];
+}
+
+export function staleDetail(app: App, spaceId: string) {
+  return changedPages(app, spaceId).map(({ slug, sources }) => ({ slug, sources })).sort((a, b) => (a.slug < b.slug ? -1 : 1));
 }
 
 /**

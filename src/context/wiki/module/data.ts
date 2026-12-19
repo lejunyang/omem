@@ -48,9 +48,10 @@ export const data: Partial<ModuleManifest> = {
       },
     },
     {
-      id: "wiki-resolve", kind: "wiki-resolve", cron: "40 5 * * *", enabled: true, label: "Wiki 未决问题：每晚先查被读得最多的页面上的几个，长期没人读的页面上的旧问题不再追（没有未决问题时什么都不做）",
+      id: "wiki-resolve", kind: "wiki-resolve", cron: "40 5 * * *", enabled: true, label: "Wiki 夜间维护：提议合并重复页，优先查常读页面上的未决问题，长期没人读的页面上的旧问题不再追",
       run(app) {
         void import("../verify.ts").then(m => m.resolveNightly(app)).catch(e => failed(app, e, "夜间处理 Wiki 未决问题失败"));
+        void import("../proposals/merge.ts").then(m => m.proposePageMerges(app)).catch(e => failed(app, e, "夜间提议合并重复页失败"));
       },
     },
   ],

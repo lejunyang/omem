@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { App } from "../../core/app.ts";
-import { run, one } from "../../core/db.ts";
+import { all, iterate, run, one, tx } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
-import { recallPurpose } from "../memory/recall-stats.ts";
+import { wikiKnowledgePageIds } from "../wiki/checks.ts";
+import { isSearchAnswer } from "./answer.ts";
 import { extractLinks } from "../wiki/store.ts";
 import type { Hit } from "./search.ts";
 import { searchRun } from "./trace.ts";
@@ -12,6 +13,58 @@ type Entry = { id: string; refs: Set<string>; opened: Set<string>; other: Set<st
 type Turn = { userId: string; spaceId: string | null; spaces: number; recent: Entry[]; cited: Set<string> };
 const turns = new WeakMap<App, Map<string, Turn>>();
 const warn = (e: unknown) => console.warn("[omem] 检索使用记录失败：", (e as Error).message);
+
+export const UNOPENED_PAGE_DAYS = 30;
+export const UNOPENED_PAGE_MIN_SHOWS = 10;
+// A full pass over a month of the log, on the main thread: a few times a day. In between the counts follow each search, open and citation below.
+const PAGE_COUNTS_TTL = 6 * 3600_000;
+// null means an open or citation in the window, regardless of how often the page appears later.
+type PageCounts = Map<string, number | null>;
+const pageCounts = new WeakMap<App, { at: number; counts: PageCounts }>();
+
+function countPages(counts: PageCounts, refs: Iterable<string>, used: boolean) {
+  for (const ref of refs) {
+    if (!ref.startsWith("page:")) continue;
+    const id = ref.slice(5);
+    const n = counts.get(id);
+    counts.set(id, used || n === null ? null : (n ?? 0) + 1);
+  }
+}
+
+/** One pass over the indexed time range per PAGE_COUNTS_TTL; the writes below keep it current in between. */
+function recentPageCounts(app: App, at: number) {
+  const cached = pageCounts.get(app);
+  if (cached && at >= cached.at && at - cached.at < PAGE_COUNTS_TTL) return cached.counts;
+  const counts: PageCounts = new Map();
+  for (const row of iterate<{ results: string; opened: string; cited: string }>(app.db,
+    "select results, opened, cited from search_log where purpose = 'answer' and at >= ? and at <= ? and results like '%\"ref\":\"page:%'",
+    new Date(at - UNOPENED_PAGE_DAYS * 86400_000).toISOString(), new Date(at).toISOString())) {
+    const results: SearchResult[] = JSON.parse(row.results);
+    countPages(counts, new Set(results.map(h => h.ref)), false);
+    countPages(counts, JSON.parse(row.opened), true);
+    countPages(counts, JSON.parse(row.cited), true);
+  }
+  pageCounts.set(app, { at, counts });
+  return counts;
+}
+
+/** Current knowledge pages only. For ranking, look up just this answer's candidates and spare exact matches. */
+export function unopenedWikiPages(app: App, at = Date.now(), search?: { hits: Hit[]; query: string }): ReadonlyMap<string, number> {
+  const pages = new Map<string, number>();
+  const query = search?.query.trim();
+  let candidates: string[] | undefined;
+  if (search) {
+    const runId = searchRun.getStore();
+    if (!runId || !turns.get(app)?.has(runId)) return pages;
+    candidates = search.hits.filter(h => h.type === "page" && h.title !== query && h.path !== query && h.id !== query).map(h => h.id);
+    if (!candidates.length) return pages;
+  }
+  const counts = recentPageCounts(app, at);
+  const ids = (candidates ?? [...counts.keys()]).filter(id => (counts.get(id) ?? 0) >= UNOPENED_PAGE_MIN_SHOWS);
+  if (!ids.length) return pages;
+  for (const id of wikiKnowledgePageIds(app, ids, query)) pages.set(id, counts.get(id)!);
+  return pages;
+}
 
 type SearchObserver = { search(query: string): void; open(refs: string[]): void; cite(refs: string[]): void };
 const observers = new WeakMap<App, Map<string, SearchObserver>>();
@@ -23,13 +76,7 @@ export function observeSearchRun(app: App, runId: string, observer: SearchObserv
   return () => map.delete(runId);
 }
 
-/** Answering scenes only; a mention's triage run is followed by an agent with input.mention. */
-export function isSearchAnswer(kind: string, input: Record<string, unknown> = {}) {
-  if (recallPurpose(typeof input.spec === "string" ? input.spec : null) !== "answer") return false;
-  if (kind === "ask" || kind === "front") return !input.wake && !input.coordinate && !input.handoff;
-  // 「下一步」（lineNext）和关注里帮着看的（listenAssist）也是在替人查东西，和有人找你的处理一样算回答。
-  return kind === "guest" || kind === "lark-command" || kind === "first-look" || (kind === "agent" && (!!input.mention || !!input.lineNext || !!input.listenAssist));
-}
+export { isSearchAnswer };
 
 export function beginSearchLog(app: App, ctx: { id: string; kind: string; input: Record<string, unknown>; userId: string; spaceId: string | null }) {
   if (!isSearchAnswer(ctx.kind, ctx.input)) return;
@@ -59,7 +106,10 @@ export function recordSearch(app: App, query: string, spaces: string[] | undefin
     const results: SearchResult[] = hits.slice(0, 10).map((h, i) => ({ kind: h.type, ref: searchResultRef(h), space: h.spaceId, rank: i + 1, score: h.score, via: h.via }));
     run(app.db, `insert into search_log(id, at, run_id, user_id, purpose, query, query_hash, spaces, results, top_score)
       values(?,?,?,?, 'answer',?,?,?,?,?)`, id, now(), runId, turn.userId, query.slice(0, 500), createHash("sha256").update(query).digest("hex"), spaces?.length ?? turn.spaces, JSON.stringify(results), hits[0]?.score ?? null);
-    turn.recent.push({ id, refs: new Set(results.map(h => h.ref)), opened: new Set(), other: new Set() });
+    const refs = new Set(results.map(h => h.ref));
+    const cached = pageCounts.get(app);
+    if (cached) countPages(cached.counts, refs, false);
+    turn.recent.push({ id, refs, opened: new Set(), other: new Set() });
     if (turn.recent.length > 30) turn.recent.shift();
   } catch (e) { warn(e); }
 }
@@ -80,6 +130,8 @@ export function recordSearchOpen(app: App, runId: string | null, ref: string, re
       if (matched.every(r => entry.opened.has(r))) continue;
       const opened = new Set([...entry.opened, ...matched]);
       run(app.db, "update search_log set opened = ? where id = ?", JSON.stringify([...opened]), entry.id);
+      const cached = pageCounts.get(app);
+      if (cached) countPages(cached.counts, matched, true);
       entry.opened = opened;
     }
     if (!matches.size) {
@@ -116,8 +168,20 @@ export function finishSearchLog(app: App, runId: string) {
     // Parse JSON so the answer's newlines and quoted links are real text, rather than JSON escapes.
     const strings = (v: unknown): string[] => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
     if (output) for (const text of strings(JSON.parse(output))) recordSearchCites(app, runId, text);
-    run(app.db, `update search_log set cited = (select json_group_array(distinct json_extract(h.value, '$.ref'))
-      from json_each(search_log.results) h where json_extract(h.value, '$.ref') in (select value from json_each(?))) where run_id = ?`, JSON.stringify([...turn.cited]), runId);
+    // Only citations of returned results count. Use the same intersection for storage and the cache.
+    if (!turn.cited.size) return;
+    const cited = new Set<string>();
+    tx(app.db, () => {
+      for (const row of all<{ id: string; results: string }>(app.db, "select id, results from search_log where run_id = ?", runId)) {
+        const results: SearchResult[] = JSON.parse(row.results);
+        const matched = new Set(results.map(h => h.ref).filter(ref => turn.cited.has(ref)));
+        if (!matched.size) continue;
+        run(app.db, "update search_log set cited = ? where id = ?", JSON.stringify([...matched]), row.id);
+        for (const ref of matched) cited.add(ref);
+      }
+    });
+    const cached = pageCounts.get(app);
+    if (cached) countPages(cached.counts, cited, true);
   } catch (e) { warn(e); }
   finally { turns.get(app)?.delete(runId); }
 }

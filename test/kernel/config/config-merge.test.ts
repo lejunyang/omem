@@ -23,6 +23,36 @@ it("preserves API key limits for older settings clients and lets the owner clear
   expect(patch({ ...edit, limits: null }).limits).toBeUndefined();
 });
 
+it("精读默认等安静 30 分钟，读旧配置时沿用指定的等待时间，显式的新键优先", () => {
+  const home = mkdtempSync(join(tmpdir(), "omem-ingest-config-"));
+  const fresh = loadConfig(home);
+  expect(fresh.ingest).toMatchObject({ quietMinutes: 30, maxWaitMinutes: 180, chatLines: 300, chatChars: 30_000 });
+  saveConfig(fresh, home);
+  expect(loadConfig(home).ingest).toEqual(fresh.ingest);
+
+  writeFileSync(join(home, "config.json"), JSON.stringify({ ingest: { chatWaitMinutes: 12 } }));
+  const legacy = loadConfig(home);
+  expect(legacy.ingest.quietMinutes).toBe(12);
+  legacy.ingest.quietMinutes = 25;
+  legacy.ingest.maxWaitMinutes = 120;
+  saveConfig(legacy, home);
+  expect(loadConfig(home).ingest).toMatchObject({ quietMinutes: 25, maxWaitMinutes: 120, chatWaitMinutes: 12 });
+});
+
+it("精读按档位配置，常规档逐项沿用实例的等待时间", () => {
+  const tiers = (ingest: object) => configSchema.parse({ ingest }).ingest.tiers;
+  expect(tiers({})).toEqual({
+    follow: { quietMinutes: 10, maxWaitMinutes: 30, maxRunsPerDay: 12 },
+    normal: { quietMinutes: 30, maxWaitMinutes: 180, maxRunsPerDay: 6 },
+    digest: { quietMinutes: 240, maxWaitMinutes: 720, maxRunsPerDay: 2 },
+  });
+  expect(tiers({ chatWaitMinutes: 9 }).normal.quietMinutes).toBe(9);
+  expect(tiers({ quietMinutes: 8, chatWaitMinutes: 9, maxWaitMinutes: 45 }).normal)
+    .toEqual({ quietMinutes: 8, maxWaitMinutes: 45, maxRunsPerDay: 6 });
+  expect(tiers({ quietMinutes: 8, maxWaitMinutes: 45, tiers: { normal: { quietMinutes: 7, maxRunsPerDay: 3 } } }).normal)
+    .toEqual({ quietMinutes: 7, maxWaitMinutes: 45, maxRunsPerDay: 3 });
+});
+
 it("旧流程配置补齐提交检查默认值，并保持各次加载独立", () => {
   const home = mkdtempSync(join(tmpdir(), "omem-commits-config-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ flows: {} }));

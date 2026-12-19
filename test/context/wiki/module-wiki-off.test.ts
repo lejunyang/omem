@@ -299,6 +299,7 @@ it("关闭时巡检、回扫、同步、抽检和启动不排 Wiki 的活，同�
       await sync();
       const doc = findSourceByUri(app, "project", "guide.md")!;
       writePage(app, "project", "guide", { meta: { title: "说明", summary: "说明", kind: "guide" }, body: `[说明](src:${doc.id}#L1-L1)` }, { commit: false });
+      run(app.db, "insert into page_reads(space_id, slug, day, n) values('project', 'guide', ?, 1)", new Date().toISOString().slice(0, 10));
       writeFileSync(join(root, "guide.md"), "改过的第二版\n");
       expect(await sync()).toMatchObject({ updated: 1 });
       expect(one<{ text: string }>(app.db, "select text from sources where id = ?", doc.id)?.text).toContain("第二版");

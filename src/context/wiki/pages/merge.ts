@@ -1,0 +1,57 @@
+import { renameSync } from "node:fs";
+import type { App } from "../../../core/app.ts";
+import { all, tx } from "../../../core/db.ts";
+import { commitLibrary } from "../../../core/git.ts";
+import { HttpError } from "../../../core/util.ts";
+import { aliasesOf, archivePageIndex, indexPage, indexPageLinks, pageExists, pageFile, readPage, savePageEdit, type Page } from "./storage.ts";
+
+/** 只改别名，保留正文、问法和引用核对状态。 */
+function saveAliases(app: App, page: Page, aliases: string[], createdAt?: string) {
+  const meta = { ...page.meta };
+  if (aliases.length) meta.aliases = aliases;
+  else delete meta.aliases;
+  savePageEdit(app, page.spaceId, page.slug, meta, page.body, createdAt);
+}
+
+/** 指向两页的链接可能出现在同一篇文章里。按原文重算反向链接，撤销时仍能分开。 */
+function relink(app: App, targetId: string) {
+  for (const p of all<{ id: string; space_id: string; body: string }>(app.db,
+    "select p.id, p.space_id, p.body from pages p join page_links l on l.from_id = p.id where l.to_id = ?", targetId))
+    indexPageLinks(app, p.id, p.space_id, p.body);
+}
+
+export function mergePage(app: App, spaceId: string, keep: string, merge: string, proposalId: string) {
+  const source = readPage(app, spaceId, merge);
+  const target = readPage(app, spaceId, keep);
+  const file = pageFile(app, spaceId, merge);
+  // 原件随知识库进 Git。syncWiki 只收录 .md，旧路径交给 page_aliases。
+  renameSync(file, `${file}.${proposalId}.merged`);
+  tx(app.db, () => {
+    // 先接过旧别名，保留页正文也可能用它链接原页。
+    saveAliases(app, target, [...new Set([...aliasesOf(target.meta), merge, ...aliasesOf(source.meta)])]);
+    archivePageIndex(app, source.id);
+    relink(app, source.id);
+  });
+  commitLibrary(app.libraryDir, `user: 将 Wiki 页 ${source.id} 合并到 ${target.id}`);
+  app.emit({ type: "changed", entity: "page", id: source.id, spaceId });
+}
+
+export function restoreMergedPage(app: App, spaceId: string, keep: string, merge: string, proposalId: string, createdAt: string) {
+  if (pageExists(app, spaceId, merge)) throw new HttpError(409, "原路径已有页面，不能覆盖");
+  const target = readPage(app, spaceId, keep);
+  const file = pageFile(app, spaceId, merge);
+  renameSync(`${file}.${proposalId}.merged`, file);
+  const source = readPage(app, spaceId, merge);
+  const current = new Set(aliasesOf(target.meta));
+  const previous = aliasesOf(source.meta);
+  // 连续合并后可以分开撤销。已随其他原件恢复的别名仍归那一页。
+  const returning = previous.filter(a => current.has(a));
+  for (const alias of [merge, ...returning]) current.delete(alias);
+  tx(app.db, () => {
+    saveAliases(app, target, [...current]);
+    if (returning.length !== previous.length) saveAliases(app, source, returning, createdAt);
+    else indexPage(app, spaceId, merge, source.meta, source.body, source.updatedAt, { fromId: source.id }, createdAt);
+    relink(app, target.id);
+  });
+  commitLibrary(app.libraryDir, `user: 撤销 Wiki 页合并，恢复 ${spaceId}/${merge}`);
+}

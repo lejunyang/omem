@@ -292,7 +292,7 @@ async function pollLarkOnce(app: App) {
       })
       .catch((e) => console.warn("[omem] 重试飞书文档失败：", (e as Error).message));
 
-  for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], "飞书新消息、日程或妙记");
+  for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], "", { origin: "飞书新消息、日程或妙记" });
   return { chats: read, messages, spaces: [...touched.keys()] };
 }
 
