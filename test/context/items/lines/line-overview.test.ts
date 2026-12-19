@@ -198,8 +198,9 @@ it("300 件和 1 件的查询次数相同，截到 200 件后保留全量汇总�
   expect(view.noChat).toHaveLength(300);
 });
 
-it("事项与流程里能读事项的后台角色也能读取共同的线的近况", () => {
-  for (const role of ["item-follow", "flow-reconcile", "commit-claim", "work-state", "brief", "heartbeat", "supervisor"] as const) {
+it("写工作近况和简报的后台角色能读共同的线的近况，别的后台角色不带", () => {
+  for (const role of ["item-follow", "flow-reconcile", "commit-claim", "heartbeat", "supervisor"] as const) expect(loadRole(role, app).tools, role).not.toContain("read_line_overview");
+  for (const role of ["work-state", "brief"] as const) {
     expect(loadRole(role, app).tools, role).toEqual(expect.arrayContaining(["read_item", "read_line_overview"]));
   }
 });
