@@ -4,12 +4,13 @@ import type { App } from "../../../core/app.ts";
 import { allProfiles, providerFormats, type AgentProfile } from "../../../core/config.ts";
 import { keyOf } from "./ai-keys.ts";
 import { relayClient, relayTokenOk } from "./ai-relay-addr.ts";
-import { markDown, markOutOfQuota, outOfQuotaList, quotaResetAt } from "../backends/capacity.ts";
+import { markDown, markOutOfQuota, resumeAt } from "../backends/capacity.ts";
 import { agentRunError } from "../types.ts";
 import { classifyError, type ErrorKind } from "./ai-errors.ts";
 import { estimatedAiTokens, MINUTE_LIMIT_EXHAUSTED, oversizedText, requestWithAiLimit, streamWithAiUsage } from "./ai-request.ts";
 import { AiRateLimitWaitExpired } from "./ai-rate-limit.ts";
 import { notifyHost } from "../../asks/notify.ts";
+export { keyPaused } from "../backends/capacity.ts";
 
 /**
  * omem's relay for backends run on an API key: the agent talks to `/api/ai/relay/<provider>/
@@ -38,20 +39,23 @@ export type RelayError = { at: number; status: number; kind: ErrorKind; code: st
 
 // ------------------------------------------------------------------ what it saw
 
-type Seen = { errors: RelayError[]; told?: number };
+// A local refusal must fail this backend's turn too, without counting another provider error.
+type RelayFailure = RelayError | { at: number; backend: string; pausedUntil: string };
+type Seen = { errors: RelayFailure[]; told?: number };
 const seen = new WeakMap<App, Map<string, Seen>>();
-const seenOf = (app: App, provider: string) => {
+const rememberFailure = (app: App, provider: string, failure: RelayFailure) => {
   let m = seen.get(app);
   if (!m) seen.set(app, (m = new Map()));
   let s = m.get(provider);
   if (!s) m.set(provider, (s = { errors: [] }));
+  s.errors = [...s.errors.filter((x) => failure.at - x.at < HOUR).slice(-199), failure];
   return s;
 };
 const HOUR = 3_600_000;
 
 /** Errors of one key in the last hour, by kind, and the latest: for the API key page. */
 export function relayStats(app: App, provider: string, now = Date.now()) {
-  const errors = (seen.get(app)?.get(provider)?.errors ?? []).filter((e) => now - e.at < HOUR);
+  const errors = (seen.get(app)?.get(provider)?.errors ?? []).filter((e): e is RelayError => !("pausedUntil" in e) && now - e.at < HOUR);
   if (!errors.length) return null;
   const counts: Partial<Record<ErrorKind, number>> = {};
   for (const e of errors) counts[e.kind] = (counts[e.kind] ?? 0) + 1;
@@ -63,8 +67,9 @@ export function relayFailure(app: App, profile: AgentProfile, since: number): (E
   if (!profile.keyRelay || !profile.keyRef) return null;
   const e = (seen.get(app)?.get(profile.keyRef)?.errors ?? []).filter((x) => x.at >= since && x.backend === profile.id).at(-1);
   if (!e) return null;
-  const what = `${e.code || e.status}${e.message ? `：${e.message}` : ""}`;
   const name = profile.name ?? profile.id;
+  if ("pausedUntil" in e) return Object.assign(agentRunError(`${name} 的 API key 已暂停到 ${e.pausedUntil}`, "quota"), { resetAt: new Date(e.pausedUntil) });
+  const what = `${e.code || e.status}${e.message ? `：${e.message}` : ""}`;
   if (e.kind === "rate") return agentRunError(`${name} 被提供方限流（${what}），换一个后端`, "rate-limit");
   if (e.kind === "daily" || e.kind === "quota" || e.kind === "auth") {
     const err = agentRunError(`${name} 的 API key ${e.kind === "daily" ? "今天的用量到上限了" : e.kind === "auth" ? "被提供方拒绝" : "额度用完或欠费"}（${what}）`, "quota") as Error & { resetAt?: Date };
@@ -74,23 +79,18 @@ export function relayFailure(app: App, profile: AgentProfile, since: number): (E
   return null;
 }
 
-export const resumeAt = (app: App, kind: ErrorKind, at: number) =>
-  kind === "daily" ? quotaResetAt("daily limit", new Date(at), app.config.timezone) : new Date(at + 24 * HOUR);
-
 /**
  * One error answer of a key's provider: kept for the API key page, and for an agent's backend the
  * key set aside by its kind; the owner told when it needs them. `profile`: the backend that got it
  * (none for omem's own calls, the decision models).
  */
 export function noteProviderError(app: App, provider: string, status: number, c: ReturnType<typeof classifyError>, profile?: AgentProfile) {
-  const s = seenOf(app, provider);
   const now = Date.now();
-  const e: RelayError = { at: now, status, ...c, backend: profile?.id ?? "" };
-  s.errors = [...s.errors.filter((x) => now - x.at < HOUR).slice(-199), e];
+  const s = rememberFailure(app, provider, { at: now, status, ...c, backend: profile?.id ?? "" });
   const what = `${c.code || status}${c.message ? `：${c.message}` : ""}`;
   if (profile && c.kind === "rate") markDown(app, profile, `提供方限流（${what}）`, now, "backend", 60_000);
   if (c.kind === "daily" || c.kind === "quota" || c.kind === "auth") {
-    if (profile) markOutOfQuota(app, profile, what, new Date(now), resumeAt(app, c.kind, now), false);
+    if (profile) markOutOfQuota(app, profile, what, new Date(now), resumeAt(app, c.kind, now), false, c.kind);
     // Something the owner has to do (top up, raise the limit, a new key): said once in a while, not per request.
     if (c.kind !== "daily" && (!s.told || now - s.told > 6 * HOUR)) {
       s.told = now;
@@ -105,12 +105,6 @@ export function noteProviderError(app: App, provider: string, status: number, c:
       } catch {}
     }
   }
-}
-
-/** Whether a key's backends are set aside for a spent quota or a refused key, and until when. */
-export function keyPaused(app: App, provider: string) {
-  const q = outOfQuotaList(app).find((x) => x.source === `key:${provider}`);
-  return q ? { until: q.until, message: q.message } : null;
 }
 
 /** The owner's "检查" passed: the key's own records start over. */
@@ -214,16 +208,14 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
       activity(`还在按 API key 的限额排队或重试，已等 ${Math.round((Date.now() - waitStarted) / 60_000)} 分钟`);
     }, 60_000) : undefined;
     try {
-      result = fields
-        ? await requestWithAiLimit(app, p, fields.model,
-          () => estimatedAiTokens(body!, fields, /(?:embeddings|rerank|images\/generations)$/.test(rest) ? 0 : 4096), {
+      result = await requestWithAiLimit(app, p, fields?.model,
+        () => estimatedAiTokens(body!, fields!, /(?:embeddings|rerank|images\/generations)$/.test(rest) ? 0 : 4096), {
           signal: gone.signal,
           deadline,
           retryUntil: answerWaitMs ? undefined : deadline,
           priority,
           onWait: (ms) => activity?.(`按 API key 的限额等了 ${Math.max(1, Math.round(ms / 1000))} 秒`),
-        }, send)
-        : { response: await send() };
+        }, send);
     } catch (e) {
       if (gone.signal.aborted) return reply;
       if (e instanceof AiRateLimitWaitExpired) {
@@ -239,6 +231,11 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
       return reply.code(502).send({ error: { code: "omem_relay_unreachable", message: `omem 转发：连不上 ${new URL(url).host}：${(e as Error).message}` } });
     } finally {
       clearInterval(still);
+    }
+    if ("paused" in result) {
+      const { reason, until } = result.paused;
+      rememberFailure(app, provider, { at: Date.now(), backend, pausedUntil: until });
+      return reply.code(reason === "auth" ? 401 : 400).send({ error: { code: "omem_key_paused", message: `API key 已暂停到 ${until}` } });
     }
     const { response: r, errorText, settle, minuteRetriesExhausted, oversized } = result;
     if (r.ok) {

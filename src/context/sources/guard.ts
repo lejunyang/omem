@@ -44,7 +44,7 @@ export async function injectionScore(app: App, text: string): Promise<number | n
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
     const { response: res, payload, parseError } = await requestModelText(app, cfg.provider, "StartLux-Decision", () => 0,
-      { site: "oneoff", task: "injection-guard" }, send, async r => r.ok ? r.text() : "");
+      { site: "oneoff", task: "injection-guard" }, send);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     if (parseError) throw parseError;
     const body = payload as { answers: { q: { probabilities: Record<string, number> } } };

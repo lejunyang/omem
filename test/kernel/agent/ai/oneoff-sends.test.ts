@@ -4,6 +4,7 @@ import { testEmbedding } from "../../../../src/context/search/vectors/embeddings
 import { injectionScore } from "../../../../src/context/sources/guard.ts";
 import { all } from "../../../../src/core/db.ts";
 import { setKey, tryBackendModel } from "../../../../src/kernel/agent/ai/ai-keys.ts";
+import { clearOutOfQuota } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { generateImage } from "../../../../src/kernel/base/media/images.ts";
 import { transcribe } from "../../../../src/kernel/base/media/voice.ts";
 import { testApp } from "../../../helpers.ts";
@@ -52,6 +53,7 @@ it("counts media calls and model probes by configured provider, including quota 
   try {
     await expect(generateImage(app, { prompt: "项目 A", signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" });
     await expect(generateImage(app, { prompt: "项目 A" })).rejects.toThrow("403");
+    clearOutOfQuota(app, `key:${provider.id}`);
     expect(await transcribe(app, Buffer.from("audio"), "audio/webm")).toBe("文字");
     await tryBackendModel({ baseUrl: "https://example.org", model: "demo" }, "key", fetch, provider.kind, { app, provider });
     expect(all(app.db, "select task,outcome,sends,tokens_in,tokens_out from model_sends where site='oneoff' and provider='demo' order by task")).toEqual([
